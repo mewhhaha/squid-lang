@@ -78,7 +78,7 @@ function Home() {
               {measurements.modules - 1} modules and patched four constants in the WebAssembly.
             </p>
             <p className="small">
-              Build times are medians on a machine running other workloads.{" "}
+              Build times are medians under light system load.{" "}
               <a href={links.benchmarks}>See the measurements</a>.
             </p>
           </div>

@@ -1,7 +1,7 @@
 {
   "gdevVersion": "0.17.0",
   "modules": 339,
-  "coldMs": 672,
-  "nativeMs": 1012,
-  "editMs": 24
+  "coldMs": 352,
+  "nativeMs": 506,
+  "editMs": 13
 }

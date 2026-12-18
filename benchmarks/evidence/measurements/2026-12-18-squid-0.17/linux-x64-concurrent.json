@@ -1,0 +1,859 @@
+{
+  "commit": "1a9b11341e2510d86d0469adb74bfdc6e041184b",
+  "compiler": "7ae84abdc0e2bfa5a8bf3cc7c55348bdf0f50bff62b4bf7a63f63ad11513c673",
+  "aot": "9a9cd3778957b32ac3ed0b019ffe5a49225e64f59cd6dd7902f2beaa2c568f1d",
+  "inputs": "a1eddba8fd2f4d7c61844553a4d5fdde1b8ea9daa0040fe30cb301a1a0a0f0e1",
+  "controls": [
+    "f3dc6be4a029a38f03b0a5605311ce8b115da7d04b24286264032933ba3e2fee",
+    "b89a29dd06d5b6c316c42b24100fe96470ac00a6b3aba663c93ee052de430e2e"
+  ],
+  "sessions": [
+    [
+      {
+        "ms": 22.532,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 24.283,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 20.426,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 24.636,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 22.156,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 23.604,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 21.838,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 20.349,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 22.159,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 23.887,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      }
+    ],
+    [
+      {
+        "ms": 20.371,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 27.234,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 22.79,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 24.88,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 21.551,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 25.96,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 21.053,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 25.039,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 22.317,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 28.038,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      }
+    ],
+    [
+      {
+        "ms": 26.546,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 21.545,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 22.044,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 18.843,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 26.558,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 24.104,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 29.96,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 22.378,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 25.506,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 16.402,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      }
+    ],
+    [
+      {
+        "ms": 28.637,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 29.166,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 24.662,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 24.146,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 22.311,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 24.189,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 23.52,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 49.314,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 29.94,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      },
+      {
+        "ms": 16.761,
+        "operands": 4,
+        "fresh": 1,
+        "analysis": {
+          "path": "relocate",
+          "lambdaSetsReused": true,
+          "storageHits": 0,
+          "proofSites": 3,
+          "proofsRestored": false,
+          "inputs": "literals",
+          "storageInvalidated": 0,
+          "storageWalks": 0,
+          "storageEntries": 0,
+          "replayedInstances": 0,
+          "validationUs": 0,
+          "summaryBytes": 462764
+        }
+      }
+    ]
+  ],
+  "fresh": [
+    {
+      "wasmMs": 747.856,
+      "nativeMs": 1098.005,
+      "modules": 339,
+      "wasmBytes": 6691344,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 656.495,
+      "nativeMs": 1061.026,
+      "modules": 339,
+      "wasmBytes": 6691344,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 734.334,
+      "nativeMs": 1106.674,
+      "modules": 339,
+      "wasmBytes": 6691344,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 752.409,
+      "nativeMs": 1091.024,
+      "modules": 339,
+      "wasmBytes": 6691344,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 719.489,
+      "nativeMs": 1042.209,
+      "modules": 339,
+      "wasmBytes": 6691344,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 694.457,
+      "nativeMs": 948.046,
+      "modules": 339,
+      "wasmBytes": 6691344,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 402.661,
+      "nativeMs": 554.256,
+      "modules": 339,
+      "wasmBytes": 6691266,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 353.555,
+      "nativeMs": 510.3,
+      "modules": 339,
+      "wasmBytes": 6691344,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 358.824,
+      "nativeMs": 511.16,
+      "modules": 339,
+      "wasmBytes": 6691344,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 363.036,
+      "nativeMs": 515.217,
+      "modules": 339,
+      "wasmBytes": 6691266,
+      "nativeBytes": 8852200
+    },
+    {
+      "wasmMs": 354.515,
+      "nativeMs": 505.684,
+      "modules": 339,
+      "wasmBytes": 6691266,
+      "nativeBytes": 8852200
+    }
+  ]
+}
