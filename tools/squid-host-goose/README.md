@@ -26,9 +26,17 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime 2fb153c8](https://github.com/mewhhaha/wtime/commit/2fb153c8f3be6bfbcca48c32e7d888a0ef104b3a).
+[wtime 19ec5a3f](https://github.com/mewhhaha/wtime/commit/19ec5a3fba22b1ad3e11058503b2efb7a9401a5f).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
+
+The host uses the shared word readers from
+[Goose 18e08345](https://github.com/mewhhaha/goose-to-wasm/blob/18e08345abd14b0ac5d76da26e9448db70bf8b77/stdlib/binary.goose).
+If the compiler bundles a different `binary.goose`, the first host build
+downloads that one module over HTTPS and verifies its SHA-256 digest.
+Later builds can use the verified `build/binary-<revision>.goose` cache
+offline. The build stages the module in a temporary library and leaves
+the compiler installation and Squid compiler build unchanged.
 
 The CLI uses `SQUID_GOOSE_HOST` if set. Otherwise it looks beside the CLI
 executable, then in the Squid checkout's `build/` directory. A missing host
@@ -706,3 +714,42 @@ Ten more rounds alternated the order of the two readers on the large
 request alone. The slice saved 5.2% at the median (10 of 10 rounds).
 All replays returned the same bytes. Compare within each row because
 the second comparison excludes the compiler, CLI and smaller case.
+
+### Shared word readers
+
+The host protocol and the Wasm decoder use Goose's `binary::u32le` and
+`binary::u64le`. Single and grouped register loads now use `binary::u32le`
+in place of `fast_page_u32le`. The guest range check, absent-page handling
+and page-crossing fallback still run in wtime. Explicitly inlining
+`fast_load_word` keeps the checked access inside the register loop.
+In the decoder, two small functions keep the inline readers outside
+`decode_expr`. Expanding them there exhausted the Goose compiler's stack
+when building wtime's asynchronous component test.
+
+For the full rolling test, the release CLI ran
+`squid test --goose --jobs 1 tests/lang/batch_a/reductions_ownership_execution.sq`
+against wtime 2fb153c8 and the updated host. Both builds used `goosew`
+v2026.6-2, the same pinned Goose library and Clang 23.1.5 at `-O2`.
+To reduce variation under background load, each round time-shared one
+logical CPU between the builds and rotated launch order. Times include
+user and system CPU time for child processes. Paired changes use the
+median of the percentage differences within rounds.
+
+Across ten rounds, median CPU time went from 2.818 s to 2.788 s.
+The shared build used 0.53% less CPU time in the median pair and won
+nine rounds. All twenty runs passed both tests and all six assertions.
+
+Twelve more rounds replayed the 65,536-element request directly with
+the updated decoder in all three hosts. Each launch order ran twice.
+The last two builds both marked `fast_load_word` as `inline` to isolate
+the reader choice.
+
+| Register reader | Median CPU seconds | Paired CPU saving with shared reader | Shared wins |
+|---|---:|---:|---:|
+| Specialized, original inlining | 2.546 | 1.23% | 11/12 |
+| Specialized, explicit inline | 2.560 | 0.73% | 9/12 |
+| Shared, explicit inline | 2.516 | — | — |
+
+Every replay returned the same bytes. The small differences indicate
+similar performance on this Linux x64 workload. Compare builds within
+each experiment because background load varied between batches.
