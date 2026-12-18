@@ -9,6 +9,11 @@ imports. It does not need `wtime-cli` or `wtime-aot`.
 
 ## Build and verify
 
+The [Squid 0.17.0 Linux x64 archive](https://github.com/mewhhaha/squid-lang/releases/tag/v0.17.0)
+includes `bin/squid-host-goose`. From the extracted directory, run
+`bin/squid run --goose examples/streams.sq run 7`. It prints `7`.
+The other release archives use the embedded engine and omit the extra host.
+
 From the Squid repository root, with [wtime](https://github.com/mewhhaha/wtime)
 checked out in `../wtime`, run
 

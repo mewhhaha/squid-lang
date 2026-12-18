@@ -18,7 +18,7 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-**0.17.0 preview** · [Single-use streams](#streams-in-0170) · [See the stream example](https://mewhhaha.github.io/squid-lang/tour#streams)
+**[Download Squid 0.17.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.17.0)** · [Single-use streams](#streams-in-0170) · [See the stream example](https://mewhhaha.github.io/squid-lang/tour#streams)
 
 ![Squid 0.16.0 builds Gdev in 393 ms to Wasm and 588 ms to native x64. The lighting edit takes 17 ms.](benchmarks/evidence/measurements/2026-12-16-squid-0.16/overview.svg)
 
@@ -388,7 +388,10 @@ This prints `42`. The override applies to ahead-of-time compilation.
 You can also [compile and run a scalar export directly with the Goose tools](compiler-goose/README.md#running-with-goose-wtime).
 
 For interpreted execution, `squid run` and `squid test` default to the embedded
-Rust runtime. To try the [native Goose wtime host](tools/squid-host-goose/README.md)
+Rust runtime. The Linux x64 archive also includes the optional Goose wtime
+host. From the extracted directory, run `bin/squid run --goose examples/streams.sq run 7`.
+
+To [build the Goose host from source](https://github.com/mewhhaha/squid-lang/blob/v0.17.0/tools/squid-host-goose/README.md)
 after `just build`, check out the Goose version of wtime at `../wtime` and run
 
 ```sh

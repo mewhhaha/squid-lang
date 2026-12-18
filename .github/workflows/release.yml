@@ -78,6 +78,20 @@ jobs:
       - name: Build native squid CLI with embedded wtime
         run: |
           RUSTFLAGS="-D warnings" cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
+      - name: Build the optional Goose host for Linux x64
+        if: matrix.arch == 'x64'
+        env:
+          WTIME_ROOT: ${{ runner.temp }}/goose-wtime
+          WTIME_REV: 19ec5a3fba22b1ad3e11058503b2efb7a9401a5f
+          WTIME_SHA: 3c1f61b767f43d57bfb5a869e617c89c93f0e9ba82b775ecf4d53b3eec20de8c
+        run: |
+          archive="$RUNNER_TEMP/goose-wtime.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://codeload.github.com/mewhhaha/wtime/tar.gz/$WTIME_REV" -o "$archive"
+          printf '%s  %s\n' "$WTIME_SHA" "$archive" | sha256sum -c -
+          mkdir -p "$WTIME_ROOT"
+          tar -xzf "$archive" --strip-components=1 -C "$WTIME_ROOT"
+          python3 scripts/build_goose_host.py
       - name: Fetch pinned wtime binaries, verify bundle, and package Linux tarball
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
@@ -107,6 +121,10 @@ jobs:
           install -m 755 compiler-goose/build/squidc-goose "$STAGE/bin/squidc"
           install -m 755 /tmp/wtime/wtime-cli "$STAGE/bin/wtime-cli"
           install -m 755 /tmp/wtime/wtime-aot "$STAGE/bin/wtime-aot"
+          if [ "$ARCH" = x64 ]; then
+            install -m 755 build/squid-host-goose "$STAGE/bin/squid-host-goose"
+            install -m 644 "$RUNNER_TEMP/goose-wtime/LICENSE-MIT" "$STAGE/LICENSE-wtime-MIT"
+          fi
           cp -R std LICENSE README.md CHEATSHEET.md IDIOMS.md "$STAGE/"
           cp examples/streams.sq "$STAGE/examples/"
           cp docs/language/guide.md "$STAGE/docs/language/guide.md"
@@ -117,6 +135,11 @@ jobs:
           "$STAGE/bin/squid" --version
           test "$("$STAGE/bin/squid" run "$STAGE/examples/streams.sq" run 7)" = "7"
           test "$("$STAGE/bin/squid" run "$STAGE/examples/streams.sq" run 0)" = "9"
+          if [ "$ARCH" = x64 ]; then
+            test "$("$STAGE/bin/squid" run --goose "$STAGE/examples/streams.sq" run 7)" = "7"
+            test "$("$STAGE/bin/squid" run --goose "$STAGE/examples/streams.sq" run 0)" = "9"
+            "$STAGE/bin/squid" test --goose tests/std
+          fi
           "$STAGE/bin/squid" guide --list >/dev/null
           "$STAGE/bin/squid" guide --cheatsheet >/dev/null
           "$STAGE/bin/squid" guide --idioms >/dev/null
@@ -429,6 +452,8 @@ jobs:
           - Pass arrays, views and lazy sources to a single-use `[T]` parameter. A second read of a named stream on the same path is a compile-time error.
           - Write producers with `produce:` and `yield`. Returning from a consumer stops the producer immediately. Scoped builders and labeled destinations support nested traversals.
           - `iter.collect_array` can reserve space once through simple `[T]` helpers, maps, `take`, `skip` and `zip`. Zipped streams use the shorter input length.
+          - Skip ahead in pure random-access streams. Custom producers can expose an offset with `iter.seekable`. For repeated queries on filtered data, `iter.adaptive_filter` selects positions, a bitmap or a mix of both.
+          - The Linux x64 archive includes the optional [Goose wtime host](https://github.com/mewhhaha/squid-lang/blob/v__VER__/tools/squid-host-goose/README.md). Try `squid run --goose examples/streams.sq run 7` or `squid test --goose`. Tests in a file can reuse the compiled module.
           - Generic loops specialize for borrowed collections and streams. The compiler also reuses validated record fields across repeated array traversals.
           - The editor refreshes importer diagnostics after dependency changes and renames references inside interpolated strings.
 
