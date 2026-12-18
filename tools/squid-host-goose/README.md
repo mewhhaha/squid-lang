@@ -26,7 +26,7 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime 2367547f](https://github.com/mewhhaha/wtime/commit/2367547f2c1192ad029bc2df4af552b3a3e61dfd).
+[wtime ac5b7bad](https://github.com/mewhhaha/wtime/commit/ac5b7bad0d7acfd08b28f54d5b52b0ae16d7088b).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
@@ -618,3 +618,65 @@ little-endian read to one unaligned word load where supported. The
 10.6% decoder share bounds the direct opportunity on this baseline.
 Actual savings are unknown. This needs portable handling of byte order,
 alignment and traps, including reads near the end of a page.
+
+### Four-entry cache and native word loads
+
+[Wtime ac5b7bad](https://github.com/mewhhaha/wtime/commit/ac5b7bad0d7acfd08b28f54d5b52b0ae16d7088b)
+keeps four page numbers and offsets (64 bytes) per register loop. Both
+individual and grouped 32-bit loads share the cache with 32-bit stores
+to private sparse memory zero. Range checks still precede access. Flat
+memory and words crossing page boundaries use the existing checked
+helpers. Each loop exit discards the offsets before growth, rollback
+or host re-entry.
+The regression test exercises colliding pages, unaligned reads, zero
+stores and allocation while another page is cached.
+
+The candidate that passed an optional cache slice through the general
+helpers was slightly slower on the large case. In three direct replays,
+median CPU time was 2.735 s on the previous host, 2.779 s with the slice
+and 2.290 s with the fixed array local to the register interpreter.
+Only the fixed array shipped.
+
+The full rolling test above ran with the release CLI and one job pinned
+to one logical CPU. Each comparison covered all six orders of its three
+builds. Values are median user plus system CPU seconds including children.
+Compare within columns because the machine was under shared load.
+
+| Linux x64 build | Full test | Inlining control |
+|---|---:|---:|
+| Previous host (2367547f) | 3.6670 | — |
+| Four-entry cache (ac5b7bad) | 2.8780 | 2.7810 |
+| Cache and inline byte reads | — | 2.6065 |
+| Cache and native word reads | 2.6920 | 2.5110 |
+
+The cache saved 21.5% and won all six rounds against the previous host.
+The native read experiment saved another 6.5% and 9.7% against the cache
+in the two comparisons, winning all 12 rounds. All 36 invocations passed
+both tests and six assertions. Direct replies matched the previous host
+byte for byte at both case sizes.
+
+For the experiment, both sparse read sites in `runtime/fast.goose`
+used this temporary Goose helper in place of `binary::u32le`.
+
+```goose
+fn page_word(data: const u8[:], at: i64) -> u32 {
+    let b = data[at..at+4];
+    return (b[0] as u32) | ((b[1] as u32) << 8) | ((b[2] as u32) << 16) | ((b[3] as u32) << 24);
+}
+```
+
+With `goosew --target c -O2` and Clang `-O2`, the four-byte slice let
+Clang emit one unaligned 32-bit `movl` after bounds checks. The control
+used the same expression with `data[at+i]` for each byte. Both helpers
+inlined, but the control retained four bounds checks, byte loads and
+shifts. The slice won four of six rounds against this control and
+reduced median CPU time by 3.7%. In eight more direct replays of the
+large case, alternating the order, it won six rounds and reduced the
+median from 2.1834 s to 2.0904 s (4.3%).
+
+The isolated benefit includes both fewer checks and the wider load.
+The complete helper also benefits from inlining. A short-term change
+could use the slice locally at these two sites. A larger change to the
+Goose standard library could benefit other readers but needs separate
+checks for code size, out-of-range diagnostics and other backends.
+Both read helpers remain experiments.
