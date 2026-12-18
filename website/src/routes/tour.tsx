@@ -134,9 +134,8 @@ const stops: Array<Stop> = [
     text: (
       <>
         <p>
-          In the 0.17.0 preview, <code>[U32]</code> is a stream you can traverse once. Pass a view
-          straight to <code>hits</code>. The <code>produce</code> block starts when the loop asks
-          for a value.
+          In Squid, <code>[U32]</code> is a stream you can traverse once. Pass a view straight to{" "}
+          <code>hits</code>. The <code>produce</code> block starts when the loop asks for a value.
         </p>
         <p>
           Given <code>#[0, 7, 9]</code>, the producer skips zero and yields seven. Returning from

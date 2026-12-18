@@ -50,7 +50,7 @@ function Home() {
           </div>
           <p className="small">
             <Link to="/tour" hash="streams">
-              Preview streams in Squid 0.17.0
+              Try single-use streams in Squid {VERSION}
             </Link>
           </p>
           <p className="hero-hint" aria-live="polite">
@@ -78,7 +78,8 @@ function Home() {
               {measurements.modules - 1} modules and patched four constants in the WebAssembly.
             </p>
             <p className="small">
-              Build times are medians. <a href={links.benchmarks}>See the measurements</a>.
+              Build times are medians on a machine running other workloads.{" "}
+              <a href={links.benchmarks}>See the measurements</a>.
             </p>
           </div>
           <Race />
@@ -204,7 +205,7 @@ function Home() {
           <h2>Get Squid.</h2>
           <p>
             Download the bundle for your system, put its <code>bin</code> folder on your{" "}
-            <code>PATH</code>, and run something.
+            <code>PATH</code>, and try the stream example from the extracted folder.
           </p>
           <div className="actions">
             <a href={links.releases} className="button">
@@ -215,11 +216,7 @@ function Home() {
             </a>
           </div>
         </div>
-        <Code
-          lang="shell"
-          code={install}
-          label="Commands to run, check and build a Squid program"
-        />
+        <Code lang="shell" code={install} label="Commands to check and run the stream example" />
       </section>
     </main>
   );
