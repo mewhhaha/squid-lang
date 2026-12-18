@@ -545,3 +545,76 @@ children. All 18 invocations passed both tests and all six assertions.
 The memory change reduced median CPU time by 19.8%. Direct writes saved
 another 5.3% relative to that build and won five of six rounds. Together
 the changes saved 24.1% against the previous host in this comparison.
+
+### Sparse page reuse after direct local writes
+
+Repeated sparse page lookup is the next target on wtime 2367547f.
+Six direct replays per case sampled the release host's instruction
+pointer roughly once per millisecond of thread CPU time. The groups
+below are exclusive. The large case spent 14.5% in `mem_bucket` alone,
+included in the page helpers row.
+
+| Location | 4,096 elements (1,278 samples) | 65,536 elements (19,546 samples) |
+|---|---:|---:|
+| Fetch, decode and dispatch | 23.9% | 24.3% |
+| Remaining register loop and inlined operations | 34.1% | 34.4% |
+| Sparse page lookup and allocation helpers | 16.7% | 18.9% |
+| `binary::u32le` | 8.5% | 10.6% |
+| Checked 32-bit load and store helpers | 9.0% | 6.9% |
+| Elsewhere | 7.7% | 5.0% |
+
+A separate trace counted 24,587,733 grouped reads, 27,460,376 single
+loads and 22,265,543 stores within sparse pages for register opcodes 48
+and 51 in the large case. Only 989 of those 74,313,652 requests found
+the page absent. Simulating a last-page cache over this trace gave
+93.6% hits. Four direct-mapped entries gave 98.8%. These estimates
+span the whole trace. The cache experiments below reset on each entry
+to the register loop.
+
+The release CLI ran `squid test --goose --jobs 1
+tests/lang/batch_a/reductions_ownership_execution.sq --json` on one
+logical CPU under shared load. Times are median user plus system CPU
+seconds including child processes. Each build ran in every position
+once within its comparison.
+
+| First comparison, five rounds | CPU seconds |
+|---|---:|
+| Release host | 3.834 |
+| Batch consecutive register moves when polling is off | 3.824 |
+| Replace the word reader with `wdec::fast_u32le` | 3.829 |
+| Verified page directory for memory zero | 3.472 |
+| Directory and alternative word reader | 3.410 |
+
+Batching could bypass 45.3 million of 401.9 million dispatches but
+still had to decode and copy each move. Both word readers compiled to
+four checked byte loads. Neither change alone saved even 1% at the
+median. The directory won all five rounds against the release host,
+saving 9.4% at the median. In three more large replays with the directory,
+the page helpers accounted for 779 of 9,101 samples (8.6%).
+
+| Second comparison, four rounds | Cache data | CPU seconds |
+|---|---:|---:|
+| Release host | None | 3.7210 |
+| Verified directory | Up to 16 KiB per Store | 3.3195 |
+| Last page | 16 bytes per register loop | 3.2420 |
+| Four direct-mapped pages | 64 bytes per register loop | 3.1870 |
+
+The four-entry cache beat the release host and the last-page cache in
+every round, and the directory in three rounds. It cut median CPU time
+by 14.4% against the release host. The median of the four within-round
+reductions was 12.4%. All 41 CLI runs passed both tests and all six
+assertions. Each temporary host also reproduced the original replies
+byte for byte at both sizes. No runtime changes shipped in this profile.
+
+Start with a four-entry cache of resident page numbers and offsets
+for memory zero. Keep the checked helpers and sparse fallback. Discard
+entries when leaving the loop and verify that offsets remain valid
+across growth and re-entry.
+This is a localized runtime change. Scattered accesses that repeatedly
+map to the same slot could pay for extra checks with few hits.
+
+A larger follow-up would teach the Goose backend to lower a checked
+little-endian read to one unaligned word load where supported. The
+10.6% decoder share bounds the direct opportunity on this baseline.
+Actual savings are unknown. This needs portable handling of byte order,
+alignment and traps, including reads near the end of a page.
