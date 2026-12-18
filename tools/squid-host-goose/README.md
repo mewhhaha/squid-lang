@@ -26,7 +26,7 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime ac5b7bad](https://github.com/mewhhaha/wtime/commit/ac5b7bad0d7acfd08b28f54d5b52b0ae16d7088b).
+[wtime 2fb153c8](https://github.com/mewhhaha/wtime/commit/2fb153c8f3be6bfbcca48c32e7d888a0ef104b3a).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
@@ -675,8 +675,34 @@ large case, alternating the order, it won six rounds and reduced the
 median from 2.1834 s to 2.0904 s (4.3%).
 
 The isolated benefit includes both fewer checks and the wider load.
-The complete helper also benefits from inlining. A short-term change
-could use the slice locally at these two sites. A larger change to the
-Goose standard library could benefit other readers but needs separate
-checks for code size, out-of-range diagnostics and other backends.
-Both read helpers remain experiments.
+
+### Checked native word reads
+
+[wtime 2fb153c8](https://github.com/mewhhaha/wtime/commit/2fb153c8f3be6bfbcca48c32e7d888a0ef104b3a)
+uses `fast_page_u32le` for individual and grouped 32-bit reads from
+resident sparse pages in the register interpreter. It keeps the guest
+range checks and takes a four-byte slice of the backing store. Flat
+memory, page crossings and stores follow their previous paths.
+
+On Linux x64, Clang 23.1.5 at `-O2` emitted a single `movl` for each
+word in both paths. The bytewise control replaced only the helper body
+with the same shifts and ORs applied to `data[at]` through `data[at+3]`.
+Both helpers inlined. The control retained four bounds checks, byte
+loads and shifts. The previous host used `binary::u32le`.
+
+| Median CPU seconds | Previous host | Inline bytewise | Four-byte slice |
+|---|---:|---:|---:|
+| Full rolling test | 3.1935 | 3.0345 | 2.8275 |
+| 65,536 elements alone | — | 2.72870 | 2.58695 |
+
+The full test ran on one logical CPU under shared load. It used the
+release CLI with one job on `reductions_ownership_execution.sq`.
+Twelve rounds covered each build order twice. All 36 runs passed
+both tests and all six assertions. The slice reduced
+median CPU time by 6.8% against inline byte reads (12 of 12 rounds) and
+11.5% against the previous host (12 of 12 rounds).
+
+Ten more rounds alternated the order of the two readers on the large
+request alone. The slice saved 5.2% at the median (10 of 10 rounds).
+All replays returned the same bytes. Compare within each row because
+the second comparison excludes the compiler, CLI and smaller case.
