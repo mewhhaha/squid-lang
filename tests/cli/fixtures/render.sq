@@ -1,0 +1,105 @@
+import * as render from "ink/render"
+import * as math from "ink/math"
+import * as vector from "std/vector"
+const pack = func (vectors: #[vector.Vec4]) -> (draws: #[render.Draw]) -> (prefix: &[vector.Vec4]): #[F32] => return do:
+  let output: #[F32] = #[]
+  output := @storage.push self (U32.to_f32 vectors.length)
+  for value in vectors:
+    output := @storage.push self value.x
+    output := @storage.push self value.y
+    output := @storage.push self value.z
+    output := @storage.push self value.w
+  output := @storage.push self (U32.to_f32 draws.length)
+  for draw in draws:
+    output := @storage.push self (U32.to_f32 draw.mesh)
+    output := @storage.push self (U32.to_f32 draw.material)
+    for lane in math.Mat4.lanes draw.matrix:
+      output := @storage.push self lane
+    case draw.parameters of
+      $Nothing => do:
+        output := @storage.push self 0.0
+      $Just value => do:
+        output := @storage.push self 1.0
+        output := @storage.push self value.x
+        output := @storage.push self value.y
+        output := @storage.push self value.z
+        output := @storage.push self value.w
+    output := @storage.push self (U32.to_f32 draw.extra.count)
+    for index in 0 .. draw.extra.count:
+      let value = vectors.at (@u32.add draw.extra.start index)
+      output := @storage.push self value.x
+      output := @storage.push self value.y
+      output := @storage.push self value.z
+      output := @storage.push self value.w
+  for value in prefix:
+    output := @storage.push self value.x
+    output := @storage.push self value.y
+    output := @storage.push self value.z
+    output := @storage.push self value.w
+  return output
+
+io const stream = func (input: U32) => return do:
+  let access = render.empty_frame ()
+  access.vectors := @storage.push self (math.vec4 (-1.0) (-0.0) 10.0 11.0)
+  access.vectors := @storage.push self (math.vec4 (-2.0) 12.0 13.0 14.0)
+  let extra_0: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0]
+  access := render.push_extra ($render.Draw {mesh: 1, material: 11, matrix: math.Mat4.identity, parameters: $Just (math.vec4 (U32.to_f32 input) 1.0 (-0.0) (-1.0)), extra: render.no_span}) (&extra_0[0..2]) self
+  let extra_1: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 2.0 2.0 (-0.0), math.vec4 4.0 4.0 5.0 6.0]
+  access := render.push_extra ($render.Draw {mesh: 2, material: 12, matrix: math.Mat4.identity, parameters: $Nothing, extra: render.no_span}) (&extra_1[0..2]) self
+  let extra_2: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 3.0 2.0 (-0.0), math.vec4 5.0 4.0 5.0 6.0]
+  access := render.push_extra ($render.Draw {mesh: 3, material: 13, matrix: math.Mat4.identity, parameters: $Just (math.vec4 (U32.to_f32 input) 3.0 (-0.0) (-1.0)), extra: render.no_span}) (&extra_2[0..2]) self
+  let extra_3: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 4.0 2.0 (-0.0), math.vec4 6.0 4.0 5.0 6.0]
+  access := render.push_extra ($render.Draw {mesh: 4, material: 14, matrix: math.Mat4.identity, parameters: $Nothing, extra: render.no_span}) (&extra_3[0..2]) self
+  let prefix = access.vectors.view 0 2
+  return pack access.vectors access.draws prefix
+io const emit = func (input: U32) => return do:
+  let access = render.empty_frame ()
+  access.vectors := @storage.push self (math.vec4 (-1.0) (-0.0) 10.0 11.0)
+  access.vectors := @storage.push self (math.vec4 (-2.0) 12.0 13.0 14.0)
+  let extra_0: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0]
+  let (span_0, next_0) = render.store_vectors (&extra_0[0..2]) access
+  let rows_0: #[render.Draw] = #[$render.Draw {mesh: 1, material: 11, matrix: math.Mat4.identity, parameters: $Just (math.vec4 (U32.to_f32 input) 1.0 (-0.0) (-1.0)), extra: span_0}]
+  access := render.emit rows_0 next_0
+  let extra_1: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 2.0 2.0 (-0.0), math.vec4 4.0 4.0 5.0 6.0]
+  let (span_1, next_1) = render.store_vectors (&extra_1[0..2]) access
+  let rows_1: #[render.Draw] = #[$render.Draw {mesh: 2, material: 12, matrix: math.Mat4.identity, parameters: $Nothing, extra: span_1}]
+  access := render.emit rows_1 next_1
+  let extra_2: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 3.0 2.0 (-0.0), math.vec4 5.0 4.0 5.0 6.0]
+  let (span_2, next_2) = render.store_vectors (&extra_2[0..2]) access
+  let rows_2: #[render.Draw] = #[$render.Draw {mesh: 3, material: 13, matrix: math.Mat4.identity, parameters: $Just (math.vec4 (U32.to_f32 input) 3.0 (-0.0) (-1.0)), extra: span_2}]
+  access := render.emit rows_2 next_2
+  let extra_3: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 4.0 2.0 (-0.0), math.vec4 6.0 4.0 5.0 6.0]
+  let (span_3, next_3) = render.store_vectors (&extra_3[0..2]) access
+  let rows_3: #[render.Draw] = #[$render.Draw {mesh: 4, material: 14, matrix: math.Mat4.identity, parameters: $Nothing, extra: span_3}]
+  access := render.emit rows_3 next_3
+  let prefix = access.vectors.view 0 2
+  return pack access.vectors access.draws prefix
+io const overlap = func (input: U32) => return do:
+  let seed: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0, math.vec4 7.0 8.0 9.0 10.0]
+  let access = render.empty_frame ()
+  let (_, access) = render.store_vectors (&seed[0..3]) access
+  access := render.push_extra ($render.Draw {mesh: 1, material: 2, matrix: math.Mat4.identity, parameters: $Just (math.vec4 (-0.0) 0.0 2.0 3.0), extra: render.no_span}) (&seed[0..2]) self
+  access := render.push_extra ($render.Draw {mesh: 3, material: 4, matrix: math.Mat4.identity, parameters: $Nothing, extra: render.no_span}) (&seed[1..3]) self
+  let prefix = access.vectors.view 0 3
+  return pack access.vectors access.draws prefix
+io const self_rows = func (input: U32) => return do:
+  let seed: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0]
+  let access = render.empty_frame ()
+  access := render.push_extra ($render.Draw {mesh: 5, material: 6, matrix: math.Mat4.identity, parameters: $Nothing, extra: render.no_span}) (&seed[0..2]) self
+  let snap1 = @copy access.draws
+  for draw in snap1:
+    let extra = @copy access.vectors
+    access := render.push_extra draw (extra.view draw.extra.start (@u32.add draw.extra.start draw.extra.count)) self
+  let snap2 = @copy access.draws
+  for draw in snap2:
+    let extra = @copy access.vectors
+    access := render.push_extra draw (extra.view draw.extra.start (@u32.add draw.extra.start draw.extra.count)) self
+  let prefix = access.vectors.view 0 2
+  return pack access.vectors access.draws prefix
+io const empty_after_freeze = func (input: U32) => return do:
+  let access = render.empty_frame ()
+  let empty: #[render.Draw] = #[]
+  access := render.emit empty self
+  let frozen_vectors = @freeze access.vectors
+  let frozen_draws = @freeze access.draws
+  return #[U32.to_f32 input, U32.to_f32 frozen_vectors.length, U32.to_f32 frozen_draws.length]

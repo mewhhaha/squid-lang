@@ -1,0 +1,5 @@
+import * as readers from "./readers"
+func missing (): U32 =>
+  let pair = readers.stages readers.read readers.log_size
+  return use pair.logged #[1]
+io main (): U32 => missing ()

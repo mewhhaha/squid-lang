@@ -29,7 +29,9 @@ each version of the carried record. A whole-record move during iteration,
 an escaping alias, or an unrecognized backedge prevents this recovery. The
 ordinary ownership checks still apply to the updated siblings.
 
-See the [executed and rejected cases](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/serve_soundness_and_misc/index_proofs.rs)
+See the [borrowed slice example](../../tests/cli/guest/strict_indexing_proves_matching_borrowed_slice_lengths.sq),
+[rejected programs](../../tests/cli/rejected/),
+[proof invalidation after edits](../../tests/cli/test_projects.py)
 and the [user guide](../language/guide.md#named-owners-and-explicit-copies).
 
 ### Complete rows in flat arrays and views

@@ -1,0 +1,13 @@
+import * as readers from "./readers"
+func apply (f: #[U32] -> U32 ! {| e}) -> (xs: #[U32]): U32 ! {| e} =>
+  return use f xs
+func observe (): U32 =>
+  let pair = readers.stages readers.read readers.log_size
+  let size = pair.pure #[1, 2, 3]
+  return do (@effect.provider readers.Log.write (func n => n + 4)):
+    use logged <- pair.logged #[1, 2]
+    use again <- apply readers.log_size #[1, 2]
+    return size + logged + again
+io main (): U32 =>
+  let rows = readers.hold #[{ id: 8, flag: true }]
+  return (rows.at 0).id + observe () + apply readers.read #[1, 2, 3]

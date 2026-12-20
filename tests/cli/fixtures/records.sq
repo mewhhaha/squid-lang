@@ -1,0 +1,22 @@
+type Pack [unused, selected] is data = $Pack { unused: unused, selected: selected }
+const identity = func value => return value
+const packed = $Pack { unused: identity, selected: func (value: U32) => return value + 1 }
+const invoke = func callback => return callback 1
+const sum = func packed => return func (left: U32) => return func (right: U32) => return do:
+  let $Pack { selected } = packed
+  break selected (left + right)
+const run = func packed => return func (value: U32) => return do:
+  let $Pack { selected } = packed
+  break selected value
+const capture = func packed => return func (value: U32) => return invoke (func extra => return do:
+  let $Pack { selected } = packed
+  break selected (value + extra))
+
+io const answer = func (value: U32) => return run packed value
+io const captured = func (value: U32) => return capture packed value
+io const partial = func (value: U32) => return invoke (run packed)
+io const partial_pair = func (value: U32) => return invoke (sum packed value)
+io const partial_chain = func (value: U32) => return do:
+  let callback = sum packed
+  break invoke (callback value)
+io const effectful = func (host: U32 -> U32 ! {Foreign}) => return capture packed (host 40)

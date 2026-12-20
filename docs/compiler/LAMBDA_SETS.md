@@ -233,6 +233,12 @@ by unit, byte offset and emitting instance.
 
 ## Checking decisions after edits
 
+The [retained project tests](../../tests/cli/test_projects.py) edit callback targets,
+constants and captures. They check the reuse decisions in the build reply,
+inspect the generated calls and execute the changed exports. The
+[instruction tests](../../tests/cli/test_codegen.py) also cover polymorphic
+callbacks, records and frozen closures.
+
 For large sets, `--report-alloc` reports the number of members, the
 decision to keep an indirect call and the result of the storage and
 division checks separately. An open ambient effect row can occur on a

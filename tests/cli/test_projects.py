@@ -201,3 +201,241 @@ io answer (n: U32): U32 => return do:
             self.wasm.unlink()
             self.assertFalse(build())
             self.assertEqual(self.wasm.read_bytes(), expected)
+
+    def test_entry_interface_order(self):
+        root = HERE / "fixtures/entry-interface-order"
+        for name, stage, code, span in [
+            ("imported-index", "emit", "entry_type", "index #[]"),
+            ("generic-function-prefix", "check-project", "array_bounds", "@array.get #[] 0"),
+            ("runtime-array-prefix", "check-project", "array_bounds", "@array.get #[] 0"),
+        ]:
+            entry = root / (name + ".sq")
+            with self.subTest(name=name), ProjectClient(
+                executable=COMPILER, entry=entry, prelude=root / "prelude.sq",
+            ) as client:
+                build = client.build()
+                self.assertFalse(build.success)
+                error, = build.diagnostics
+                self.assertEqual((error["filename"], error["stage"], error["code"]), (str(entry), stage, code))
+                self.assertEqual(entry.read_bytes()[error["start"]:error["end"]], span.encode())
+
+    def test_borrowed_slice_proof_invalidated(self):
+        source = (HERE / "guest/strict_indexing_proves_matching_borrowed_slice_lengths.sq").read_text()
+        self.entry.write_text(source)
+        with self.session() as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            shorter = source.replace("offset..end]", "offset..(end - 1)]")
+            error = server.build(sources={self.entry: shorter})
+            self.assertFalse(error.success)
+            self.assertEqual(error.diagnostics[0]["code"], "index_proof_required")
+            self.assertEqual(error.revision, good.revision)
+            restored = server.build()
+            self.assertEqual(restored.wasm, good.wasm)
+            self.wasm.write_bytes(restored.wasm)
+            self.assertEqual(cli("run", self.wasm, "read", "2"), "18")
+
+    def test_closure_targets_after_literal_edits(self):
+        self.entry.write_text('import * as helper from "./helper"\n'
+                              'io run (x: U32): U32 => return helper.apply_picked (x > 3) x\n')
+        helper = self.tmp / "helper.sq"
+        source = """pub func pick (flag: Bool): U32 -> U32 =>
+  return if flag then (func v => v + 10) else (func v => v * 2)
+pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
+  let f = pick flag
+  return f x
+"""
+        helper.write_text(source)
+        with self.session() as server:
+            for add, mul, strategy in [(10, 2, "fresh"), (11, 2, "relocate"), (100, 5, "fresh")]:
+                edit = source.replace("+ 10", f"+ {add}").replace("* 2", f"* {mul}")
+                result = server.build(sources={helper: edit})
+                self.assertTrue(result.success, result.diagnostics)
+                analysis = result.stats["analysis"]
+                self.assertEqual(analysis["path"], strategy)
+                if strategy == "relocate":
+                    self.assertIs(analysis["lambdaSetsReused"], True)
+                self.wasm.write_bytes(result.wasm)
+                wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True, timeout=30)
+                self.assertNotIn("call_indirect", wat)
+                self.assertEqual(cli("run", self.wasm, "run", "2"), str(2 * mul))
+                self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + add))
+
+    def test_parallel_recheck_reuses_lambda_sets(self):
+        imports = []
+        for i in range(16):
+            (self.tmp / f"m{i}.sq").write_text("pub func id (x: U32): U32 => x\n")
+            imports.append(f'import * as m{i} from "./m{i}"\n')
+        self.entry.write_text("".join(imports) + 'import * as helper from "./helper"\n'
+                              'io run (x: U32): U32 => helper.apply x\n')
+        path = self.tmp / "helper.sq"
+        source = "const enabled = true\npub func apply (x: U32): U32 => if enabled then x + 1 else x + 3\n"
+        path.write_text(source)
+        with self.session(frontend_workers=4) as server:
+            cold = server.build()
+            edited = server.build(sources={path: source.replace("true", "false")})
+            for result, expected in [(cold, "6"), (edited, "8")]:
+                self.assertTrue(result.success, result.diagnostics)
+                self.wasm.write_bytes(result.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "5"), expected)
+            self.assertEqual(edited.stats["analysis"]["path"], "relocate")
+            self.assertIs(edited.stats["analysis"]["lambdaSetsReused"], True)
+            self.assertEqual(server.build().wasm, cold.wasm)
+
+    def test_storage_replay_after_callback_change(self):
+        source = (HERE / "compiler/replay_reuses_storage_only_with_matching_callback_inputs.sq").read_text()
+        self.entry.write_text(source)
+        with self.session(runtime_index_checks=True) as server:
+            self.assertTrue(server.build().success)
+            wide = source.replace("+ 4", "+ 400")
+            result = server.build(sources={self.entry: wide})
+            self.assertTrue(result.success, result.diagnostics)
+            analysis = result.stats["analysis"]
+            self.assertEqual((analysis["path"], analysis["storageHits"]), ("replay", 1))
+            self.wasm.write_bytes(result.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "3"), "1206")
+            error = server.build(sources={self.entry: "io run (x: U32): U32 => #[]"})
+            self.assertFalse(error.success)
+            self.assertEqual(error.revision, result.revision)
+            allocating = wide.replace("x + 1", "(@array.fill 2 (x * 2))[0]")
+            changed = server.build(sources={self.entry: allocating})
+            self.assertTrue(changed.success, changed.diagnostics)
+            analysis = changed.stats["analysis"]
+            self.assertEqual(analysis["storageHits"], 0)
+            self.assertIs(analysis["lambdaSetsReused"], False)
+            self.wasm.write_bytes(changed.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "4"), "1612")
+
+    def test_ink_render_copies(self):
+        # The archived Ink modules use dynamic indexing, including in their codec.
+        options = dict(imports={"ink/": HERE / "fixtures/ink"}, runtime_index_checks=True)
+        self.entry.write_bytes((HERE / "fixtures/render.sq").read_bytes())
+        with self.session(frontend_workers=1, **options) as cold:
+            result = cold.build()
+            self.assertTrue(result.success, result.diagnostics)
+        with self.session(frontend_workers=4, semantic_workers=4, **options) as parallel:
+            self.assertEqual(parallel.build().wasm, result.wasm)
+            self.assertEqual(parallel.build().wasm, result.wasm)
+        self.wasm.write_bytes(result.wasm)
+        subprocess.run(["node", HERE / "render.mjs", self.wasm], check=True, timeout=30)
+
+    def test_generic_record_captures_across_edits(self):
+        declarations = (HERE / "fixtures/records.sq").read_text().split("io const answer")[0]
+        lib = self.tmp / "lib.sq"
+        self.entry.write_text('import * as lib from "./lib"\n'
+                              'io const answer = func (value: U32) => return lib.capture lib.packed value\n')
+        edits = [
+            (declarations, "42"),
+            (declarations.replace("value + 1", "value + 2"), "43"),
+            (declarations.replace("callback 1", "callback 3"), "44"),
+            (declarations.replace("value + 1", "missing"), None),
+            (declarations, "42"),
+        ]
+        with self.session() as server:
+            for source, expected in edits:
+                result = server.build(sources={lib: source})
+                with self.session() as cold:
+                    fresh = cold.build(sources={lib: source})
+                self.assertEqual(result.success, expected is not None, result.diagnostics)
+                self.assertEqual(result.wasm, fresh.wasm)
+                self.assertEqual(result.diagnostics, fresh.diagnostics)
+                if expected is None:
+                    self.assertFalse(result.wasm)
+                    continue
+                self.wasm.write_bytes(result.wasm)
+                self.assertEqual(cli("run", self.wasm, "answer", "40"), expected)
+
+    def test_single_and_mixed_callback_arrays(self):
+        # The union has 16 targets, but each singleton call can still be direct.
+        functions = range(1, 17)
+        source = """func apply (fs: #[U32 -> U32]) -> (x: U32): U32 =>
+  let acc = x
+  for f in fs:
+    acc := f acc
+  return acc
+"""
+        source += "".join(f"func f{i} (x: U32): U32 => return x * 3 + {i}\n" for i in functions)
+        source += "io run (x: U32): U32 =>\n  let acc = x\n"
+        source += "".join(f"  acc := apply #[f{i}] acc\n" for i in functions)
+        source += "  return acc\n"
+        self.entry.write_text(source)
+        with self.session() as server:
+            original = None
+            for targets in ("f1", "f1, f2", "f1"):
+                result = server.build(sources={self.entry: source.replace("#[f1]", f"#[{targets}]")})
+                self.assertTrue(result.success, result.diagnostics)
+                self.wasm.write_bytes(result.wasm)
+                expected = 7 * 3 + 1
+                if targets == "f1":
+                    wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True, timeout=30)
+                    self.assertNotIn("call_indirect", wat)
+                    if original is None:
+                        original = result.wasm
+                    self.assertEqual(result.wasm, original)
+                else:
+                    expected = expected * 3 + 2
+                for i in range(2, 17):
+                    expected = expected * 3 + i
+                self.assertEqual(cli("run", self.wasm, "run", "7"), str(expected))
+
+    def test_stream_seek_rechecks_out_of_line_helpers(self):
+        rows = self.tmp / "rows.sq"
+        source = """@[noinline]
+func adjust (x: U32): U32 => 12u32 + x
+pub func map_rows (xs: [U32]): [U32] => [adjust x | x <- xs]
+"""
+        rows.write_text(source)
+        self.entry.write_text("""import * as iter from "std/iter"
+import * as rows from "./rows"
+io tail (n: U32): U32 =>
+  let source = iter.seekable (func offset => iter.range offset 4)
+  return source |> rows.map_rows |> iter.skip n |> iter.sum
+""")
+        with self.session() as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            self.assertEqual(cli("run", self.wasm, "tail", "2"), "29")
+            # Skipping the first two outputs must still evaluate the division at x = 0.
+            edited = server.build(sources={rows: source.replace("12u32 + x", "12u32 / x")})
+            self.assertTrue(edited.success, edited.diagnostics)
+            self.wasm.write_bytes(edited.wasm)
+            cli("run", self.wasm, "tail", "2", status=3)
+            self.assertEqual(server.build().wasm, good.wasm)
+
+    def test_associated_type_rejection_preserves_revision(self):
+        library = self.tmp / "library.sq"
+        source = """type Identity a { item } is trait = { id: a -> item }
+const U32.Identity: Identity U32 { item: U32 } = { id: func value => return value }
+const make: a -> a.item where { Identity a } = func value => return Identity.id value
+"""
+        library.write_text(source)
+        self.entry.write_text('import { Identity, make } from "./library"\n'
+                              'io const answer: Unit -> (Identity.item U32) = func () => return make 42\n')
+        with ProjectClient(executable=COMPILER, entry=self.entry) as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            recursive = source.replace("{ item: U32 }", "{ item: Identity.item U32 }")
+            broken = server.build(sources={library: recursive})
+            self.assertFalse(broken.success)
+            self.assertEqual(broken.revision, first.revision)
+            self.assertIn(broken.diagnostics[0]["code"], ("recursive_associated_type", "invalid_constraint"))
+            restored = server.build()
+            self.assertEqual(restored.wasm, first.wasm)
+            self.wasm.write_bytes(restored.wasm)
+            self.assertEqual(cli("run", self.wasm, "answer", "()"), "42")
+
+    def test_imported_readers_keep_independent_callback_effects(self):
+        fixtures = HERE / "fixtures"
+        (self.tmp / "readers.sq").write_bytes((fixtures / "readers.sq").read_bytes())
+        self.entry.write_bytes((fixtures / "pure_and_logged.sq").read_bytes())
+        with self.session() as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            self.assertEqual(cli("run", self.wasm, "main", "()"), "26")
+            rejected = server.build(sources={self.entry: (fixtures / "missing_log.sq").read_text()})
+            self.assertFalse(rejected.success)
+            self.assertFalse(rejected.wasm)
+            self.assertEqual(rejected.revision, good.revision)
+            self.assertEqual(server.build().wasm, good.wasm)

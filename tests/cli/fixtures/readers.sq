@@ -1,0 +1,6 @@
+pub func hold (xs: own #[a]): *#[a] => @freeze xs
+pub func read (xs: &[U32]): U32 => xs.length
+pub type Log is effect = { write: U32 -> U32 }
+pub func log_size (xs: &[U32]): U32 ! { Log } => return use Log.write xs.length
+type Reader = &[U32] -> U32 ! {| e}
+pub func stages (pure: Reader) -> (logged: Reader) => { pure, logged }
