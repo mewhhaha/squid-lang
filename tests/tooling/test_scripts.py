@@ -1,5 +1,6 @@
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import importlib.util
 from io import BytesIO, StringIO
 import json
 import os
@@ -27,6 +28,32 @@ RELEASE = ROOT / build_compiler.RELEASE_COMPILER
 
 
 class BuildTests(unittest.TestCase):
+    def test_generated_program_cache(self):
+        spec = importlib.util.spec_from_file_location("compiler_build", ROOT / "compiler-goose/build.py")
+        driver = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(driver)
+        with tempfile.TemporaryDirectory() as temp:
+            build = Path(temp)
+            source = build / "squid_goose.c"
+            source.write_bytes(b"first")
+
+            def compile_object(stage, command, timeout):
+                Path(command[-1]).write_bytes(source.read_bytes())
+
+            def program(opt="-O2", cc="clang"):
+                return driver.cached_object("compile program", source, build, [cc], [opt], cc, 10)
+
+            with patch.object(driver, "call", side_effect=compile_object) as compile:
+                first = program()
+                self.assertEqual(program(), first)
+                self.assertEqual(compile.call_count, 1)
+                self.assertNotEqual(program("-O0"), first)
+                self.assertNotEqual(program(cc="other"), first)
+                source.write_bytes(b"other")
+                self.assertEqual(program().read_bytes(), b"other")
+                self.assertEqual(first.read_bytes(), b"first")
+                self.assertEqual(compile.call_count, 4)
+
     def test_build_commands(self):
         build = ["sh", "compiler-goose/build.sh"]
         self.assertEqual(build_compiler.build_command(), [*build, "--release"])

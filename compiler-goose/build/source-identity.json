@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/.local/opt/goose-to-wasm-v2026.6-11-linux-x64/bin/stdlib"
   },
-  "digest": "366b9a67ea2bbe3fde2249f50a15b6c89a042fed8006d3898766d3304b6ab7a7",
+  "digest": "16476b6ead6704cc0a54e9639529efac041521ac02b017eafbb9d704544638e1",
   "goose": "/home/jacobt/.local/opt/goose-to-wasm-v2026.6-11-linux-x64/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -135,9 +135,9 @@
   ],
   "sources": [
     {
-      "bytes": 23589,
+      "bytes": 24041,
       "path": "build.py",
-      "sha256": "aa0ad0c459f902e0c2e6234b0f6ca2644d559b9f5c9635d79beb28866fbb2bef"
+      "sha256": "8565a5b0ed4c181633700b85482bea1fe396d2e014917876ace4921d9439614d"
     },
     {
       "bytes": 5746,
@@ -545,9 +545,9 @@
       "sha256": "da551a0335e85a163c038f6c9382fbf62a9fc0c8bb6abd8f7ef7c986c84b773f"
     },
     {
-      "bytes": 37715,
+      "bytes": 41105,
       "path": "src/driver/cli_project.goose",
-      "sha256": "32f2ea6ed04f041be553ecb953408ae7c24ca3c54837ec72c787d5ec77cb73d5"
+      "sha256": "c55ce10d396273d27ace3e27b2296c3aaaaf6f77b39864e6a614a1ba82e28745"
     },
     {
       "bytes": 15967,
@@ -570,9 +570,9 @@
       "sha256": "ca992b32b87d6246bdd2296385de2c3679d35287f5d234a5f7d8163e9d741e00"
     },
     {
-      "bytes": 14698,
+      "bytes": 14858,
       "path": "src/driver/prelude_image.goose",
-      "sha256": "705ddbc55e35a37602bdeca6ccc18ee59de15996ef1d085c1e2a01f1c0b720de"
+      "sha256": "3996b58281ecb223f151aaf8130198a3f1435ed0912c4dc56f1d0bdcb79158f3"
     },
     {
       "bytes": 420,
@@ -775,9 +775,9 @@
       "sha256": "87073b946a2e11e51f5fda3f3e00b2b8c90a807c60768997df78b28ca70b70d3"
     },
     {
-      "bytes": 15098,
+      "bytes": 15234,
       "path": "src/reuse/parse_batch.goose",
-      "sha256": "ca5e09af1ca6b3e28d343cdcc0dbc2b13cd7f952abdd1add478e3e926716d20c"
+      "sha256": "fc3ed589478b4614cb51016bcf2d89f3a907258e0b3cc8bdb3da091c5d73d63e"
     },
     {
       "bytes": 40624,
@@ -820,9 +820,9 @@
       "sha256": "b4f707d515764d9fdc33bdc94af43935c71d763e59a67934cd665c0a868dcc05"
     },
     {
-      "bytes": 102356,
+      "bytes": 102567,
       "path": "src/reuse/project.goose",
-      "sha256": "83bf02bab13a73cda7173c8ae2849fab1b52907e65ae664361d3f2663ef3d9d5"
+      "sha256": "d34bf6d071a5f474ed15ccbb2a5458fdc0e79e20b3248d6db5e360c663fb9ef1"
     },
     {
       "bytes": 6998,

@@ -60,8 +60,8 @@ GENERATED_SOURCES = (
 )
 
 
-def digest_file(path: Path) -> str:
-    value = hashlib.sha256()
+def digest_file(path: Path, prefix: bytes = b"") -> str:
+    value = hashlib.sha256(prefix)
     with path.open("rb") as source:
         for part in iter(lambda: source.read(1024 * 1024), b""):
             value.update(part)
@@ -322,10 +322,10 @@ def cached_object(stage: str, source: Path, build: Path, compiler: list[str],
     if source.parent == ROOT / "native":
         for header in sorted(source.parent.glob("*.h")):
             headers += frame(header.name.encode()) + frame(header.read_bytes())
-    key = hashlib.sha256(frame(source.read_bytes()) + frame(headers) + frame(
-        json.dumps({"cc": cc_digest, "flags": flags,
-                    "host": sys.platform, "machine": platform.machine()},
-                   sort_keys=True).encode())).hexdigest()
+    # Stream the generated C file rather than allocating multiple copies.
+    target = json.dumps({"cc": cc_digest, "flags": flags, "host": sys.platform,
+                         "machine": platform.machine()}, sort_keys=True).encode()
+    key = digest_file(source, frame(target) + frame(headers))
     output = build / f"{source.stem}-{key[:24]}.o"
     if output.exists():
         print(f"build: {stage} cached", file=sys.stderr, flush=True)
@@ -364,12 +364,10 @@ def write_prelude_call(header, packet: bytes) -> None:
     header.write(");\n")
 
 
-def link_with_prelude(compiler, flags, program, runtime, native_objects, link_flags,
+def link_with_prelude(compiler, flags, obj, runtime, native_objects, link_flags,
                       output, build, timeout):
     with tempfile.TemporaryDirectory(dir=build, prefix="prelude-") as directory:
         tmp = Path(directory)
-        obj = tmp / "program.o"
-        call("compile program", compiler + flags + ["-c", str(program), "-o", str(obj)], timeout)
         bootstrap = tmp / output.name
         objects = [str(obj), str(runtime), *map(str, native_objects)]
         call("link bootstrap", compiler + flags + objects + link_flags + ["-o", str(bootstrap)], timeout)
@@ -449,6 +447,8 @@ def main() -> None:
     generate_sources(args.stage_timeout)
     if args.generate_only:
         return
+    # Custom flags can refer to external inputs such as a PGO profile.
+    custom_flags = bool(args.cflag)
     optimization = "-O0"
     if args.release:
         optimization = "-O2"
@@ -485,29 +485,36 @@ def main() -> None:
     program = build / "squid_goose.c"
     header = build / "squid_goose.h"
     compiler = [str(cc)] + cc_words[1:]
-    runtime_object = cached_object("compile runtime", runtime, build, compiler,
-        args.cflag, record["configuration"]["cc_sha256"], args.stage_timeout)
-    native_objects = []
-    for source in sorted((ROOT / "native").glob("*.c")):
-        flags = args.cflag
-        if sys.platform == "linux" and source.name == "main.c":
-            flags = [*flags, "-DSQUID_PROCESS_EXIT_REGIONS"]
-            link_flags.append("-Wl,--wrap=gs_release_regions")
-        native_objects.append(cached_object("compile " + source.stem, source,
-            build, compiler, flags, record["configuration"]["cc_sha256"],
-            args.stage_timeout))
-    call("emit program", [str(goose), "-o", str(program), "--header", str(header),
-          args.inline, "--stdlib", args.stdlib, str(ROOT / "src/main.goose")], args.stage_timeout)
-    args.output = args.output.resolve()
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    suffix = ".exe" if sys.platform == "win32" else ""
-    pending_output = args.output.with_name(f"{args.output.stem}.{os.getpid()}.tmp{suffix}")
-    try:
-        link_with_prelude(compiler, args.cflag, program, runtime_object, native_objects,
-                          link_flags, pending_output, build, args.stage_timeout)
-        pending_output.replace(args.output)
-    finally:
-        pending_output.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(dir=build, prefix="objects-") as directory:
+        objects = build
+        if custom_flags:
+            objects = Path(directory)
+        cc_digest = record["configuration"]["cc_sha256"]
+        runtime_object = cached_object("compile runtime", runtime, objects, compiler,
+            args.cflag, cc_digest, args.stage_timeout)
+        native_objects = []
+        for source in sorted((ROOT / "native").glob("*.c")):
+            flags = args.cflag
+            if sys.platform == "linux" and source.name == "main.c":
+                flags = [*flags, "-DSQUID_PROCESS_EXIT_REGIONS"]
+                link_flags.append("-Wl,--wrap=gs_release_regions")
+            native_objects.append(cached_object("compile " + source.stem, source,
+                objects, compiler, flags, cc_digest,
+                args.stage_timeout))
+        call("emit program", [str(goose), "-o", str(program), "--header", str(header),
+              args.inline, "--stdlib", args.stdlib, str(ROOT / "src/main.goose")], args.stage_timeout)
+        args.output = args.output.resolve()
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        suffix = ".exe" if sys.platform == "win32" else ""
+        pending_output = args.output.with_name(f"{args.output.stem}.{os.getpid()}.tmp{suffix}")
+        try:
+            obj = cached_object("compile program", program, objects, compiler,
+                                args.cflag, cc_digest, args.stage_timeout)
+            link_with_prelude(compiler, args.cflag, obj, runtime_object, native_objects,
+                              link_flags, pending_output, build, args.stage_timeout)
+            pending_output.replace(args.output)
+        finally:
+            pending_output.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

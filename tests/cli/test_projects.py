@@ -165,6 +165,37 @@ io answer (n: U32): U32 => return do:
                 build = server.build(sources={self.entry: source})
                 self.assertTrue(build.success, build.diagnostics)
 
+    def test_cached_build_rechecks_prelude_before_skipping_parse(self):
+        self.entry.write_text("io main (): U32 => 42\n")
+        prelude = self.tmp / "prelude.sq"
+        source = (ROOT / "std/prelude.sq").read_bytes()
+        prelude.write_bytes(source)
+        cache = self.tmp / "program.bin"
+        cmd = [COMPILER, "build-project", self.entry, self.wasm, "--prelude", prelude,
+               "--run-cache", cache]
+
+        def build():
+            output = subprocess.check_output(cmd, timeout=30)
+            return json.loads(output.splitlines()[-1])
+
+        first = build()
+        self.assertGreater(first["syntax_nodes"], 0)
+        expected = self.wasm.read_bytes()
+        self.wasm.unlink()
+        hit = build()
+        self.assertEqual(hit["syntax_nodes"], 0)
+        self.assertEqual(hit["body_elaborations"], 0)
+        self.assertEqual(hit["files"], first["files"])
+        self.assertEqual(hit["source_bytes"], first["source_bytes"])
+        self.assertEqual(self.wasm.read_bytes(), expected)
+        prelude.write_bytes(source + b"\n// project customization\n")
+        self.assertGreater(build()["syntax_nodes"], first["syntax_nodes"])
+        self.assertEqual(build()["syntax_nodes"], 0)
+        prelude.write_bytes(source + b"\npub func broken (\n")
+        self.assertNotEqual(subprocess.run(cmd, capture_output=True, timeout=30).returncode, 0)
+        prelude.write_bytes(source + b"\n// project customization\n")
+        self.assertEqual(build()["syntax_nodes"], 0)
+
     def test_dependency_cache_requires_exact_inputs(self):
         lib = self.tmp / "lib.sq"
         lib.write_text("const value = 42\n")

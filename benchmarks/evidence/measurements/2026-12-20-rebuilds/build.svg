@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="552" font-family="DejaVu Sans,sans-serif" role="img" aria-labelledby="title">
+<title id="title">Squid build speedups by program</title>
+<rect x="0" y="0" width="1060.00" height="552" rx="4" fill="#102133"/>
+<text x="34" y="47" text-anchor="start" font-size="30" fill="#ebf3fb" font-weight="bold">Squid build speedups</text>
+<text x="1024" y="44" text-anchor="end" font-size="17" fill="#a3b8cd" font-weight="normal">Linux x64   /   8 alternating pairs   /   identical Wasm</text>
+<text x="34" y="84" text-anchor="start" font-size="17" fill="#a3b8cd" font-weight="normal">Elapsed time before ÷ after   ·   Each column uses its own scale</text>
+<text x="285" y="132" text-anchor="start" font-size="20" fill="#8fbcff" font-weight="bold">Fresh build</text>
+<text x="581" y="132" text-anchor="end" font-size="17" fill="#8fbcff" font-weight="normal">1.21× median</text>
+<text x="34" y="175" text-anchor="start" font-size="19" fill="#ebf3fb" font-weight="normal">Array filtering</text>
+<rect x="285" y="160" width="208.00" height="17" rx="4" fill="#24394d"/>
+<rect x="285" y="160" width="103.84" height="17" rx="4" fill="#8fbcff"/>
+<text x="581" y="175" text-anchor="end" font-size="19" fill="#8fbcff" font-weight="bold">1.23×</text>
+<text x="34" y="228" text-anchor="start" font-size="19" fill="#ebf3fb" font-weight="normal">Byte library tests</text>
+<rect x="285" y="213" width="208.00" height="17" rx="4" fill="#24394d"/>
+<rect x="285" y="213" width="101.68" height="17" rx="4" fill="#8fbcff"/>
+<text x="581" y="228" text-anchor="end" font-size="19" fill="#8fbcff" font-weight="bold">1.21×</text>
+<text x="34" y="281" text-anchor="start" font-size="19" fill="#ebf3fb" font-weight="normal">ECS</text>
+<rect x="285" y="266" width="208.00" height="17" rx="4" fill="#24394d"/>
+<rect x="285" y="266" width="128.12" height="17" rx="4" fill="#8fbcff"/>
+<text x="581" y="281" text-anchor="end" font-size="19" fill="#8fbcff" font-weight="bold">1.52×</text>
+<text x="34" y="334" text-anchor="start" font-size="19" fill="#ebf3fb" font-weight="normal">1,000-function chain</text>
+<rect x="285" y="319" width="208.00" height="17" rx="4" fill="#24394d"/>
+<rect x="285" y="319" width="85.76" height="17" rx="4" fill="#8fbcff"/>
+<text x="581" y="334" text-anchor="end" font-size="19" fill="#8fbcff" font-weight="bold">1.02×</text>
+<text x="34" y="387" text-anchor="start" font-size="19" fill="#ebf3fb" font-weight="normal">Runtime coordination</text>
+<rect x="285" y="372" width="208.00" height="17" rx="4" fill="#24394d"/>
+<rect x="285" y="372" width="208.00" height="17" rx="4" fill="#8fbcff"/>
+<text x="581" y="387" text-anchor="end" font-size="19" fill="#8fbcff" font-weight="bold">2.47×</text>
+<text x="34" y="440" text-anchor="start" font-size="19" fill="#ebf3fb" font-weight="normal">Streams</text>
+<rect x="285" y="425" width="208.00" height="17" rx="4" fill="#24394d"/>
+<rect x="285" y="425" width="91.31" height="17" rx="4" fill="#8fbcff"/>
+<text x="581" y="440" text-anchor="end" font-size="19" fill="#8fbcff" font-weight="bold">1.08×</text>
+<text x="34" y="493" text-anchor="start" font-size="19" fill="#ebf3fb" font-weight="normal">Fibonacci</text>
+<rect x="285" y="478" width="208.00" height="17" rx="4" fill="#24394d"/>
+<rect x="285" y="478" width="91.11" height="17" rx="4" fill="#8fbcff"/>
+<text x="581" y="493" text-anchor="end" font-size="19" fill="#8fbcff" font-weight="bold">1.08×</text>
+<path d="M 369.3 146 v 360" stroke="#f8ffff" stroke-width="1" opacity=".8" stroke-dasharray="3,3"/>
+<text x="369.3099809873439" y="531" text-anchor="middle" font-size="16" fill="#a3b8cd" font-weight="normal">1×</text>
+<text x="630" y="132" text-anchor="start" font-size="20" fill="#67e4bd" font-weight="bold">Unchanged build</text>
+<text x="1024" y="132" text-anchor="end" font-size="17" fill="#67e4bd" font-weight="normal">21.10× median</text>
+<rect x="630" y="160" width="306.00" height="17" rx="4" fill="#24394d"/>
+<rect x="630" y="160" width="306.00" height="17" rx="4" fill="#67e4bd"/>
+<text x="1024" y="175" text-anchor="end" font-size="19" fill="#67e4bd" font-weight="bold">39.54×</text>
+<rect x="630" y="213" width="306.00" height="17" rx="4" fill="#24394d"/>
+<rect x="630" y="213" width="284.29" height="17" rx="4" fill="#67e4bd"/>
+<text x="1024" y="228" text-anchor="end" font-size="19" fill="#67e4bd" font-weight="bold">36.74×</text>
+<rect x="630" y="266" width="306.00" height="17" rx="4" fill="#24394d"/>
+<rect x="630" y="266" width="172.08" height="17" rx="4" fill="#67e4bd"/>
+<text x="1024" y="281" text-anchor="end" font-size="19" fill="#67e4bd" font-weight="bold">22.24×</text>
+<rect x="630" y="319" width="306.00" height="17" rx="4" fill="#24394d"/>
+<rect x="630" y="319" width="163.30" height="17" rx="4" fill="#67e4bd"/>
+<text x="1024" y="334" text-anchor="end" font-size="19" fill="#67e4bd" font-weight="bold">21.10×</text>
+<rect x="630" y="372" width="306.00" height="17" rx="4" fill="#24394d"/>
+<rect x="630" y="372" width="120.88" height="17" rx="4" fill="#67e4bd"/>
+<text x="1024" y="387" text-anchor="end" font-size="19" fill="#67e4bd" font-weight="bold">15.62×</text>
+<rect x="630" y="425" width="306.00" height="17" rx="4" fill="#24394d"/>
+<rect x="630" y="425" width="32.51" height="17" rx="4" fill="#67e4bd"/>
+<text x="1024" y="440" text-anchor="end" font-size="19" fill="#67e4bd" font-weight="bold">4.20×</text>
+<rect x="630" y="478" width="306.00" height="17" rx="4" fill="#24394d"/>
+<rect x="630" y="478" width="24.18" height="17" rx="4" fill="#67e4bd"/>
+<text x="1024" y="493" text-anchor="end" font-size="19" fill="#67e4bd" font-weight="bold">3.13×</text>
+<path d="M 637.7 146 v 360" stroke="#f8ffff" stroke-width="1" opacity=".8" stroke-dasharray="3,3"/>
+<text x="637.7386204130863" y="531" text-anchor="middle" font-size="16" fill="#a3b8cd" font-weight="normal">1×</text>
+</svg>

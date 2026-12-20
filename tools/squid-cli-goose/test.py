@@ -260,6 +260,65 @@ io noop (): Unit => ()
             self.assertEqual(wasm.read_bytes(), other.read_bytes())
             self.assertNotEqual(record.stat().st_mtime, 1000000000)
 
+    @unittest.skipUnless(os.name == "posix", "requires file symlinks")
+    def test_cached_import_resolution(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
+            root = Path(tmp)
+            src = root / "main.sq"
+            module = root / "chosen.sq"
+            first, second = root / "first.sq", root / "second.sq"
+            first.write_text("pub func answer (): U32 => 10\n")
+            second.write_text("pub func answer (): U32 => 20\n")
+            # The first target stays reachable through a second import.
+            src.write_text('import * as a from "./chosen"\nimport * as b from "./first"\n'
+                           'io main (): U32 => a.answer () + b.answer ()\n')
+            module.symlink_to(first)
+            self.assertEqual(cli("run", src), "20\n")
+            module.unlink()
+            module.symlink_to(second)
+            self.assertEqual(cli("run", src), "30\n")
+            second.write_text("pub func answer (): U32 => true\n")
+            cli("build", src, status=1)
+            second.write_text("pub func answer (): U32 => 20\n")
+            self.assertEqual(cli("run", src), "30\n")
+
+    @unittest.skipUnless(os.name == "posix", "requires file symlinks")
+    def test_transitive_cached_build(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
+            root = Path(tmp)
+            src = root / "main.sq"
+            mid = root / "mid.sq"
+            link = root / "leaf.sq"
+            a, b = root / "a.sq", root / "b.sq"
+            wasm = root / "out.wasm"
+            a.write_text("pub func val (): U32 => 11\n")
+            b.write_text("pub func val (): U32 => 29\n")
+            link.symlink_to(a)
+            mid.write_text('import * as l from "./leaf"\npub func get (): U32 => l.val ()\n')
+            src.write_text('import * as m from "./mid"\nio main (): U32 => m.get ()\n')
+            cli("check", src)
+            cli("build", src, wasm)
+            self.assertEqual(cli("run", wasm), "11\n")
+            record, = (root / "squid-run").iterdir()
+            os.utime(record, (1000000000, 1000000000))
+            cli("build", src, wasm)
+            self.assertEqual(record.stat().st_mtime, 1000000000)
+            # Same-mtime edit to a transitive leaf must invalidate.
+            st = a.stat()
+            a.write_text("pub func val (): U32 => 12\n")
+            os.utime(a, ns=(st.st_atime_ns, st.st_mtime_ns))
+            cli("build", src, wasm)
+            self.assertNotEqual(record.stat().st_mtime, 1000000000)
+            self.assertEqual(cli("run", wasm), "12\n")
+            # Transitive symlink retarget must also invalidate.
+            os.utime(record, (1000000000, 1000000000))
+            link.unlink()
+            link.symlink_to(b)
+            cli("build", src, wasm)
+            self.assertNotEqual(record.stat().st_mtime, 1000000000)
+            self.assertEqual(cli("run", wasm), "29\n")
+            cli("check", src)
+
     def test_run_cache(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
             root = Path(tmp)

@@ -25,6 +25,7 @@ import parse.symbols;
 import reuse.project;
 import reuse.dependency_cli;
 import support.goosehash;
+import support.bytes;
 namespace dep = squid_reuse_dependency_cli;
 import reuse.frozen_dependency;
 import .prelude_image;
@@ -85,9 +86,10 @@ fn processProject(writer:squid_io::Writer,command:Command,filename:const u8[:],o
  var written=error;if error==Error.none {stats.success=accepted;stats.total_us=elapsed(started);if profile.present {stats.phase_profile=profile.value.record();}stats.memory=meter.counts();written=emit(writer,stats);}
  if installation.present {installation.value.restore();}if profile.present {profile.value.deinit();}return accepted&&written==Error.none,written;
 }
+let parallel_units:i64=16;
 fn effectiveWorkers(policy:Policy,units:i64,source_bytes:i64)->u8 {
  if policy.frontend_workers!=0 {return policy.frontend_workers;}
- if units>=16 && source_bytes>=65536 {
+ if units>=parallel_units && source_bytes>=65536 {
   var cap:u8=4;
   if source_bytes>=524288 {cap=8;}
   if source_bytes>=2097152 {cap=16;}
@@ -95,54 +97,140 @@ fn effectiveWorkers(policy:Policy,units:i64,source_bytes:i64)->u8 {
  }
  return 1;
 }
-// Look up the executable only after ordinary import resolution and parsing.
-// Hash the actual loaded bytes and edges, including any symlink retargets.
-// A compiled prelude has no source slice here. Its verified contents belong
-// to the compiler identity, and its canonical filename is still part of the key.
-fn runKey(loaded:const Project&)->u8[32] {
- var hash=squid_support_goosehash::init256();
- hash.update("squid-run-v1");
- hash.update(squid_config_state::configured_identity);
- dep::word(hash,loaded.entry);
- dep::word(hash,loaded.prelude_unit);
- dep::word(hash,loaded.compiled_modules.len as u64);
- dep::word(hash,loaded.units.len as u64);
- for unit,i in loaded.units.items {
-  dep::text(hash,loaded.filename((i+1) as u32));
-  dep::text(hash,unit.source);
-  dep::word(hash,unit.is_std as u64);
-  dep::word(hash,unit.implicit_prelude as u64);
-  dep::word(hash,unit.imports.len);
-  for edge in loaded.unitImports((i+1) as u32) {dep::word(hash,edge.target);}
+// The cache is a checksum followed by a source manifest and the Wasm.
+// Replay canonicalization for every import, including repeated imports via
+// different symlinks. A changed input or damaged record takes the normal path.
+let run_limit:i64=67108864;
+let manifest_limit:i64=2097152;
+fn runTracing()->bool {
+ for name in ["SQUID_NO_LSS\0","SQUID_LSS_TRACE\0","SQUID_EMIT_TRACE\0","SQUID_EXPLAIN_SHARING\0"] {
+  if squid_native::environment_size(name[0])>=0 {return true;}
  }
+ return false;
+}
+fn runChecksum(options:Options,bytes:const u8[:])->u8[32] {
+ var hash=squid_support_goosehash::init256();
+ hash.update("squid-run-v2");
+ hash.update(squid_config_state::configured_identity);
+ hash.update(dep::settings(options));
+ dep::word(hash,require_index_proofs as u64);
+ hash.update(bytes);
  return hash.final();
 }
 
-let run_limit:i64=67108864;
-fn restoreRun(path:const u8[:],key:const u8[:],output:const u8[:],stats:ProjectStats&)->bool {
+fn writePath(writer:squid_bytes::Writer,path:const u8[:]) {
+ writer.write_u32(path.len as u32);
+ writer.write(path);
+}
+fn readPath(bytes:const u8[:],at:i64&)->const u8[:] {
+ if bytes.len-at>=4 {
+  let n=squid_bytes::get_u32(bytes,at);
+  at+=4;
+  if n>0 && n<=bytes.len-at {at+=n;return bytes[at-n..at];}
+ }
+ return default<const u8[:]>();
+}
+
+// Capture before lowering releases loaded source storage.
+fn runManifest(loaded:const Project&,record:u8[>..<]&) {
+ record.resize(32,0);
+ let writer=squid_bytes::Writer{record};
+ writer.write_u32(loaded.units.len as u32);
+ writer.write_u32(loaded.entry);
+ writer.write_u32(loaded.prelude_unit);
+ writer.write_u32(loaded.compiled_modules.len as u32);
+ for unit,i in loaded.units.items {
+  let id=(i+1) as u32;
+  writePath(writer,loaded.filename(id));
+  writer.write_u8(unit.is_std as u8);
+  let digest=squid_support_goosehash::hash256(unit.source);
+  writer.write(digest[..]);
+  let imports=loaded.unitImports(id);
+  writer.write_u32(imports.len as u32);
+  for edge in imports {
+   if edge.target==0 || edge.target>loaded.units.len {record.clear();return;}
+   writePath(writer,loaded.symbols.get(edge.path));
+   writePath(writer,loaded.filename(edge.target));
+   if record.len>manifest_limit {record.clear();return;}
+  }
+ }
+}
+
+fn restoreRun(path:const u8[:],entry:const u8[:],options:Options,output:const u8[:],stats:ProjectStats&)->bool {
  var input=project::FileInputs{..};
  var record:u8[>..<]=[];
- if input.read(path,run_limit+64,record)!=Error.none || record.len<72 || record[..32]!=key {return false;}
- let wasm=record[64..];
- let checksum=squid_support_goosehash::hash256(wasm);
- if record[32..64]!=checksum[..] || squid_io::write_file(output,wasm)!=Error.none {return false;}
+ if input.read(path,run_limit+manifest_limit,record)!=Error.none || record.len<56 {return false;}
+ let bytes=record[..];
+ let checksum=runChecksum(options,bytes[32..]);
+ if bytes[..32]!=checksum[..] {return false;}
+ let count=squid_bytes::get_u32(bytes,32);
+ let root=squid_bytes::get_u32(bytes,36);
+ let prelude=squid_bytes::get_u32(bytes,40);
+ let embedded=squid_bytes::get_u32(bytes,44);
+ if count>options.max_files || root==0 || root>count || prelude>count ||
+    (prelude!=0)!=options.prelude_path.present || embedded>1 || (embedded!=0 && prelude!=1) {return false;}
+ var std_root:u8[>..<]=[];
+ if options.std_root.present && input.canonical(options.std_root.value,std_root)!=Error.none {return false;}
+ var scratch:u8[>..<]=[];
+ var resolved:u8[>..<]=[];
+ var total:i64=0;
+ var at:i64=48;
+ for index in count {
+  let id=index+1;
+  let name=readPath(bytes,at);
+  if name.len==0 || bytes.len-at<37 {return false;}
+  scratch.clear();
+  if id==root && (input.canonical(entry,scratch)!=Error.none || scratch[..]!=name) {return false;}
+  if id==prelude && (input.canonical(options.prelude_path.value,scratch)!=Error.none || scratch[..]!=name) {return false;}
+  scratch.clear();
+  if input.canonical(name,scratch)!=Error.none || scratch[..]!=name {return false;}
+  let is_std=id==prelude || project::isStdPath(name,options,std_root[..]);
+  if bytes[at]!=is_std as u8 {return false;}
+  if id==embedded {
+   var size:u32=0;
+   if !squid_native::standard_prelude_file(name[0],name.len as u64,options.max_source_bytes as u64,size) {return false;}
+   total+=size;
+  } else {
+   scratch.clear();
+   if input.read(name,options.max_source_bytes,scratch)!=Error.none {return false;}
+   let digest=squid_support_goosehash::hash256(scratch[..]);
+   if digest[..]!=bytes[at+1..at+33] {return false;}
+   total+=scratch.len;
+  }
+  if total>options.max_total_source_bytes {return false;}
+  let imports=squid_bytes::get_u32(bytes,at+33);
+  at+=37;
+  for i in imports {
+   let raw=readPath(bytes,at);
+   let target=readPath(bytes,at);
+   scratch.clear();
+   resolved.clear();
+   if raw.len==0 || target.len==0 || input.resolve(name,raw,options,resolved)!=Error.none ||
+      input.canonical(resolved[..],scratch)!=Error.none || scratch[..]!=target {return false;}
+  }
+ }
+ let wasm=bytes[at..];
+ if at>manifest_limit || wasm.len<8 || wasm.len>run_limit || squid_io::write_file(output,wasm)!=Error.none {return false;}
+ stats.files=count;
+ stats.source_bytes=total;
  stats.wasm_bytes=wasm.len;
  return true;
 }
 
-fn saveRun(path:const u8[:],key:const u8[:],output:const u8[:]) {
+fn saveRun(path:const u8[:],options:Options,output:const u8[:],record:u8[>..<]&) {
  var input=project::FileInputs{..};
- var record:u8[>..<]=[];
- record.append(key);
- record.resize(64,0);
- if input.read(output,run_limit,record)!=Error.none {return;}
- let checksum=squid_support_goosehash::hash256(record[64..]);
- for byte,i in checksum {record[32+i]=byte;}
- // Cache failures must never fail a successful guest build.
+ if record.len>manifest_limit || input.read(output,run_limit,record)!=Error.none {return;}
+ let checksum=runChecksum(options,record[32..]);
+ for byte,i in checksum {record[i]=byte;}
  let _=dep::publish(path,record[..]);
 }
 
 fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,output:Text,policy:Policy,started:u64,stats:ProjectStats&,error_detail:u8[>..]&,check_only:bool,exiting:bool,prelude:const u8[:],prelude_lengths:const u32[:],prelude_text:u8[:],prelude_module:const squid_reuse_frozen_dependency::Module?,run_cache:const u8[:])->bool,Error {
+ let cacheable=run_cache.len!=0 && options.input_mode==project::InputMode.project && !runTracing();
+ if cacheable && restoreRun(run_cache,filename,options,output.value,stats) {
+  stats.load_us=elapsed(started);
+  return true,Error.none;
+ }
  var seed_path:u8[>..]=[];
  var seed_symbols:squid_reuse_frozen_dependency::Symbol[>..]=[];
  var seed_modules:squid_reuse_frozen_dependency::Module[1]=[default<squid_reuse_frozen_dependency::Module>()];
@@ -150,9 +238,12 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  var associated:i64=0;
  var loaded=Project{};
  var reused=false;
- if command==Command.build_project && options.input_mode==project::InputMode.project &&
+ if (command==Command.build_project || command==Command.check_project) && options.input_mode==project::InputMode.project &&
     options.prelude_path.present && policy.frontend_workers<=1 && squid_inference_limits::configured()>=1000000 {
-  let ready,failure=squid_prelude_image::loadEntry(filename,options,prelude,prelude_lengths,prelude_text,prelude_module,seed_path,seed_symbols,seed_modules[..],resolution,associated,loaded);
+  // Let the parallel loader handle projects that reach the worker threshold.
+  var seed_options=options;
+  if policy.frontend_workers==0 {seed_options.max_files=min(options.max_files,parallel_units-1);}
+  let ready,failure=squid_prelude_image::loadEntry(filename,seed_options,policy.frontend_workers==0,prelude,prelude_lengths,prelude_text,prelude_module,seed_path,seed_symbols,seed_modules[..],resolution,associated,loaded);
   if failure!=Error.none {return false,failure;}
   reused=ready;
  }
@@ -168,21 +259,10 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  // creates freelists which the process will never allocate from again.
  let reclaim_at_exit=exiting && reused && loaded.units.len==2 && loaded.source_bytes<=524288;
  if reclaim_at_exit {stats.memory_scope="Process exit reclaims the final project owners. Allocation accounting is inactive.";}
- let cacheable=run_cache.len!=0 && loaded.diagnostics.len==0 && loaded.input_mode==project::InputMode.project;
- var key:u8[32]=[0;32];
- if cacheable {
-  key=runKey(loaded);
-  if restoreRun(run_cache,key[..],output.value,stats) {
-   stats.files=loaded.units.len;
-   stats.source_bytes=loaded.source_bytes;
-   stats.load_us=elapsed(started);
-   squid_direct_writer::setEmitWorkers(1);
-   loaded.deinit();
-   return true,Error.none;
-  }
- }
+ var record:u8[>..<]=[];
+ if cacheable && loaded.diagnostics.len==0 {runManifest(loaded,record);}
  let accepted,error=projectLoaded(writer,command,filename,output,policy,started,stats,loaded,error_detail,check_only,spent,reclaim_at_exit);
- if cacheable && accepted && error==Error.none {saveRun(run_cache,key[..],output.value);}
+ if record.len!=0 && accepted && error==Error.none {saveRun(run_cache,options,output.value,record);}
  squid_direct_writer::setEmitWorkers(1);
  let release_start=now();if !reclaim_at_exit {loaded.deinit();}stats.teardown_us+=elapsed(release_start);
  return accepted,error;

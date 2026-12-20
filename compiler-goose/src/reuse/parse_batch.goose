@@ -254,8 +254,7 @@ fn runParseLane<P>(loader:Loader<P>&)->bool {
         }
     }
 }
-fn prepareParseBatch<P>(loader:Loader<P>&,entry:const u8[:],workers:u8) {
-    if workers==1 || squid_native::platform_is_linux()==0 {return;}
+fn probeParseBatch<P>(loader:Loader<P>&,entry:const u8[:]) {
     let batch .= loader.parse_batch;
     var dir_owned:const u8[:][>..<]=[];
     {
@@ -287,6 +286,12 @@ fn prepareParseBatch<P>(loader:Loader<P>&,entry:const u8[:],workers:u8) {
     }
     for s in dir_owned {releaseSource(s);}
     dir_owned.clear();
+}
+
+fn prepareParseBatch<P>(loader:Loader<P>&,entry:const u8[:],workers:u8) {
+    if workers==1 || squid_native::platform_is_linux()==0 {return;}
+    probeParseBatch(loader,entry);
+    let batch .= loader.parse_batch;
     if batch.inputs.items.len<16 || batch.total<65536 {return;}
     var width=min(10,workers);
     if width==0 {

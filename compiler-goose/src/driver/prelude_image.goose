@@ -272,9 +272,8 @@ fn verifySeed(raw:const u8[:],lengths:const u32[:],text:const u8[:],m:const Modu
     return tables(unused,raw,lengths,text,m.exports,m.interface,m.core);
 }
 
-// Modifications to the shipped source, custom preludes and projects with
-// imports take the ordinary loader. Only an exact source match admits a seed.
-fn loadEntry(entry:const u8[:],options:project::Options,
+// Only an exact match for the shipped prelude can reuse its checked image.
+fn loadEntry(entry:const u8[:],options:project::Options,probe_serial:bool,
              raw:const u8[:],lengths:const u32[:],text:u8[:],template_module:const Module?,
              seed_path:u8[>..]&,seed_symbols:Symbol[>..]&,seed_modules:Module[:],
              resolution:i64&,associated:i64&,loaded:project::Project&)->bool,Error {
@@ -315,8 +314,11 @@ fn loadEntry(entry:const u8[:],options:project::Options,
     module.core.owner_id=squid_native::fresh_owner_id();
     module.core.types.owner_id=squid_native::fresh_owner_id();
     let seed_value=Frozen{symbols:seed_symbols[..],modules:seed_modules};
-    let project,failure=project::loadCompiledReadOnly(entry,options,seed_value,inputs,true);
+    var project,failure=project::loadCompiledReadOnly(entry,options,seed_value,inputs,probe_serial);
     if failure!=ok {return false,ok;}
+    // A speculative load can hit the serial file limit. Retry with the real
+    // limits so it cannot change the user-visible diagnostics.
+    if project.diagnostics.len!=0 {project.deinit();return false,ok;}
     resolution=res;
     associated=assoc;
     loaded=project;

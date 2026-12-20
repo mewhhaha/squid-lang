@@ -397,8 +397,10 @@ squid test tests/std/iter.sq --json
 ```
 
 Repeated `squid build file.sq` and `squid run file.sq` calls [reuse compiled Wasm](tools/squid-cli-goose/README.md#running-from-source)
-when the source, imports and compiler configuration still match. Use
-`--no-cache` to skip this step. On Linux x64 the [rolling example](benchmarks/evidence/measurements/2026-12-20-rolling/queues.md)
+when the source, imports and compiler configuration still match. In a
+[seven-program comparison](benchmarks/evidence/measurements/2026-12-20-rebuilds/README.md),
+fresh builds were 1.21× faster at the median and unchanged builds were
+21.10× faster. Use `--no-cache` to bypass reuse. On Linux x64 the [rolling example](benchmarks/evidence/measurements/2026-12-20-rolling/queues.md)
 took 177 ms with reuse and 388 ms without. Adding `--aot` for native
 execution reduced the repeated call to 38 ms. Small programs can take
 longer with `--aot`. Running a prebuilt `.wasm` file also skips parsing.

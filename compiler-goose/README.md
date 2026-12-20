@@ -15,12 +15,24 @@ Core, serves projects, and emits WebAssembly directly.
   Goose, and the test runners.
 - `tests/` has the recorded references and the laws.
 
+## Source builds
+
+The compiler embeds a checked copy of the standard prelude. A serial
+project can reuse it across imports when the installed prelude still
+matches the embedded bytes. Automatic worker selection switches to the
+ordinary loader at 16 modules, including the prelude. A speculative load
+that encounters diagnostics retries with the original project limits.
+The prelude still counts toward the project's inference budget.
+
+For unchanged projects, the [CLI build cache](../tools/squid-cli-goose/README.md#running-from-source)
+can skip the frontend entirely. Use `--no-cache` to measure a fresh build.
+
 ## Build
 
 From the repository root:
 
 - `just build-compiler` (or `python3 scripts/build_compiler.py --release`) writes the optimized compiler,
-  `compiler-goose/build/squidc-goose`, in about two minutes using `goosew`.
+  `compiler-goose/build/squidc-goose`, using `goosew`.
   Pen, the sibling checkouts and the tests' default path run this file.
 - `just dev` (or `python3 scripts/build_compiler.py --dev`) writes a debug compiler,
   `compiler-goose/build/squidc-goose-dev`, in under a minute.
@@ -43,7 +55,11 @@ are declined as stale.
   `goosew` on `PATH`, or an auto-fetched pinned release cached under
   `compiler-goose/build/goosew/`.
 - Then `build.py` has `goosew` emit C and compiles it with `clang`. It
-  regenerates `src/source_identity.goose`.
+  regenerates `src/source_identity.goose`. Standard development and release
+  builds reuse object files by C content, native headers, compiler digest,
+  compiler flags and platform. They still refresh the embedded prelude and
+  link the executable. Custom `--cflag` builds use temporary objects because
+  their options can reference external inputs such as a training profile.
 
 For a local profile-guided build, use `sh compiler-goose/build.sh --pgo`.
 The `--ink-root DIR` option adds seven Ink test projects to the five

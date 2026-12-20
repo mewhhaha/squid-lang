@@ -37,11 +37,13 @@ also exercise individual formatter and guest execution cases.
 
 ## Running from source
 
-`squid build file.sq` and `squid run file.sq` share the last successful Wasm build for that entry in
-`squid-run` under `XDG_CACHE_HOME`, `LOCALAPPDATA` or `$HOME/.cache`.
-The compiler resolves imports and parses the project each time. It can
-skip type checking, lowering and Wasm emission when the loaded source
-bytes, resolved graph, prelude and configured compiler identity match.
+`squid build file.sq` and `squid run file.sq` share the last successful Wasm
+build for that entry in `squid-run` under `XDG_CACHE_HOME`, `LOCALAPPDATA`
+or `$HOME/.cache`. Each record includes the list of source files and imports
+observed during compilation. The compiler checks the file contents, resolves
+each import again and verifies the prelude, compiler settings and Wasm
+checksum. When everything matches it can skip parsing, checking, lowering
+and emitting Wasm. A same-size edit with an unchanged timestamp still counts.
 Changing an argument or export still executes the guest with the new input.
 
 Pass `--no-cache` to either command to bypass reads and writes.
@@ -50,8 +52,8 @@ their reports describe the current invocation.
 The separate native library cache for `--aot` stays active. Generated
 projects using the compiler server, explicit dependency artifacts, source
 input mode and allocation reports bypass Wasm reuse. A missing, damaged
-or unwritable cache falls back to ordinary compilation. Modules larger
-than 64 MiB are left uncached. Keep the matching `squidc` with the CLI.
+or unwritable cache falls back to ordinary compilation. Records with more than 2 MiB of
+source metadata or 64 MiB of Wasm are left uncached. Keep the matching `squidc` with the CLI.
 
 ## Editor
 
