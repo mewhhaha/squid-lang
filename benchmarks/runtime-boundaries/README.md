@@ -1,5 +1,8 @@
 # Runtime representation boundaries
 
+[Bulk memory in the default interpreter](../evidence/measurements/2026-12-20-bulk/README.md)
+compares two Goose wtime releases on the same Wasm, with a scalar control.
+
 These public kernels reproduce the numeric-row and ownership costs reported in
 issues #29–#36. `rows.sq` keeps the wide constructor behind an import, so the
 construction case exercises the module boundary too. The two-field nominal and

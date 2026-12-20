@@ -24,7 +24,7 @@ The scalar example prints `42`. The last command checks the process
 protocol, uses WABT's `wat2wasm` for isolation tests and runs the Squid suites.
 
 Rebuild the host with `just build-goose-host`. The build verifies and caches
-[wtime 0.18.4](https://github.com/mewhhaha/wtime/commit/fcbf0e5e9870585465c47ddda02c0326fea78d5c).
+[wtime 0.18.10](https://github.com/mewhhaha/wtime/commit/94b8172c2fe3829f4b1e5d21e0d21bd38764d765).
 Set `WTIME_ROOT` to test a local Goose wtime checkout. `GOOSEW_BIN` and
 `CC` override the build tools. To fetch standalone Goose wtime tools for
 a local AOT test, run `python3 scripts/goose_wtime.py` and set

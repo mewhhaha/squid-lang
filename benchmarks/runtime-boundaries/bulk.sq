@@ -1,0 +1,22 @@
+// Allocate a byte buffer and concatenate it with itself. Check both ends,
+// the seam and the interior without timing a full scalar traversal.
+io duplicate (n: U32): U32 =>
+  if n < 3:
+    return 0
+  let values = @array.fill n 42u8
+  if values.length == 0:
+    return 0
+  values[0] := 17u8
+  values[values.length - 1] := 99u8
+  let twice = @array.concat values values
+  if twice.length <= n or twice[0] != 17u8 or twice[n - 1] != 99u8 or twice[n] != 17u8:
+    return 0
+  if twice[twice.length - 1] != 99u8 or twice[twice.length - 2] != 42u8:
+    return 0
+  return twice.length
+
+io sum (n: U32): U32 =>
+  let total = 0
+  for i in 0..n:
+    total := self + i
+  return total

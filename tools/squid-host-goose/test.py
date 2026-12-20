@@ -68,6 +68,14 @@ class GooseHost(unittest.TestCase):
         self.assertEqual(cli("run", self.source, "packet", data),
                          ("#[" + "2, " * 20000 + "10]\n", ""))
 
+    def test_bulk_memory(self):
+        wasm = self.source.with_suffix(".wasm")
+        cli("build", ROOT / "benchmarks/runtime-boundaries/bulk.sq", wasm)
+        for size in (3, 65535, 65536, 65537, 4194304):
+            with self.subTest(size=size):
+                self.assertEqual(cli("run", wasm, "duplicate", str(size)), (f"{2 * size}\n", ""))
+        self.assertEqual(cli("run", wasm, "sum", "500000"), ("445698416\n", ""))
+
     def test_reports(self):
         stdout, _ = cli("test", self.source, "--jobs", "2", "--json", code=1)
         result = json.loads(stdout)

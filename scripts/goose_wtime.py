@@ -10,30 +10,30 @@ import zipfile
 from pathlib import Path
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
-VERSION = "v0.18.4"
-REVISION = "fcbf0e5e9870585465c47ddda02c0326fea78d5c"
-SOURCE_SHA = "4fca038aa5b5388791efbe482a4eb11770e62d697a855fb6a66089880500c275"
+VERSION = "v0.18.10"
+REVISION = "94b8172c2fe3829f4b1e5d21e0d21bd38764d765"
+SOURCE_SHA = "94bcacae7617d998e9429135f0a6985d7a0f40c8eb6fb1f3bf44594629603768"
 # SHA-256 of the wtime-cli and wtime-aot archives, respectively.
 TOOLS = {
     "aarch64-apple-darwin": (
-        "5a19c82dbd81b1759e2d3ddf2cb9179254c4b7c534192063e4524dbca47fe6d5",
-        "a057db164ffbaebdaa3a5d3c479e6235c2cc2da9f2f752556abb43fd26617c36",
+        "31d66061fc6b9b57a0bb77217cc905e943414b7e10bd48db08aabb7adedb6fb2",
+        "3dd922be6947e0330ffa3550137dccbfcb32ea8bf6de15122893909254c28f1d",
     ),
     "aarch64-unknown-linux-gnu": (
-        "49366ba6551ec554023babff0e8338955492d76c3f84879f5f92a646e58f7714",
-        "ffd94fd9e7e6b5bd84d1c50d1060aa0bf86d713c6301e12145824be48e87e8a2",
+        "effdd90ab1030129c1b1532e9d1aa0c76fe49e616b69eda0d76de64c3f340246",
+        "5cc5758a83eb0868d077fcefb72e39798720921c038b80420a5528df3d030e9c",
     ),
     "x86_64-apple-darwin": (
-        "8a0e28bc7ea7227c100a35c1c1e0dc2dc1ecbfd6ffbf30db70ec7c4ecb0b4089",
-        "1a5de327dd2ab916cb9a76fbab351e4b0d3a4ebe265e21c4fd7eb37784bbae8f",
+        "697f82d219c43bdc71e8566bd20d38be904bc1b0ef7d66bd0339cb6ab256768f",
+        "3762953c79f4e6407faf8aed9ec8f3ea7b3bb4c98e69fb39a3470164f58dc249",
     ),
     "x86_64-pc-windows-msvc": (
-        "05d68f47905fa5814bcbc417d40495760374a428a218a92b0f83b13f931a231e",
-        "abc396fcbc042a0ed4f6fe06b73b29271461eaa0c2b2b9208ed8412ae1fffe7a",
+        "51b94a8d05458ea0db2fca37a9c5f9747a426c4e236dba05ff5bf0b7faacaea5",
+        "7267f331f9bf96b08b6331700454fea846c93bbf79e063bf37926e2f0f2e1f17",
     ),
     "x86_64-unknown-linux-gnu": (
-        "2bc6319d3223b788459ca9fd22c7bb78f5a2c0e2ca30aa2ab9b5058dbc5d6902",
-        "ba500fc871c266666832b08ac325ab6297c5c53a407a7fda4908eeb366d796ad",
+        "d475026692820d2378fcc8b192f959140db3547d63dcb4a9a01733d3b663510f",
+        "99774d3f369bef75a20932ac422e048837004b8f402f2e6cd00a94b3c14d3cbf",
     ),
 }
 
