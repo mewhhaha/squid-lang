@@ -241,7 +241,7 @@ jobs:
 
           Standalone Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
 
-          ### What's inside every archive
+          ### Included tools and files
           - `bin/squid` — Goose CLI for ABI 8 (`squid check`, `squid build [--aot] [--wasi] [--wasm-opt[=LEVEL]] [--report-alloc]`, `squid run [--aot]`, `squid test`, `squid dependencies`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
           - `bin/squid-host-goose` — Goose wtime execution host
           - `bin/squid-aot-runner` — native execution helper for Linux and macOS
@@ -253,11 +253,13 @@ jobs:
 
           ### What's new
 
-          - The CLI, formatter, linter and language server are now written in Goose.
+          - Goose now powers the only Squid CLI, including the formatter, linter, language server and test runner. The compiler and execution host use Goose too. Building Squid from source no longer requires Rust or Cargo.
+          - The CLI builds standalone WASI commands, runs source generators and checks optimization policies against the emitted Wasm.
+          - The integration suite now checks live callbacks, trap recovery, incremental edits and native asset handling.
           - Every archive is unpacked and tested before upload. Linux and macOS also check native execution with `squid run --aot`.
           - Guest optimization policy checks require Python 3 and WABT. Install Binaryen for `--wasm-opt`.
 
-          The guest ABI stays at 8 and the project session protocol stays at 2.
+          The guest ABI stays at 8 and the session protocol stays at 2.
 
           [Streams guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md#single-use-streams) · [Runnable example](https://github.com/mewhhaha/squid-lang/blob/v__VER__/examples/streams.sq)
           EOF

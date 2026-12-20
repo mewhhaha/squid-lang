@@ -71,6 +71,18 @@ def verify(bundle, work):
     run("--help", tool="wtime-aot")
     if os.name == "posix":
         run("run", "--aot", source, "answer", "2", expected="42")
+    # Exercise live project lookup without SQUID_HOME or a checkout on PATH.
+    project = work / "generated"
+    project.mkdir()
+    (project / "squid.json").write_text(json.dumps({"generators": [{
+        "module": "./shape", "input": "input.txt", "generator": "generator.sq",
+        "inputMode": "text", "exportName": "emit",
+    }]}))
+    (project / "generator.sq").write_text("io emit (x: #[U32]): #[U32] => x\n")
+    (project / "input.txt").write_text("pub func answer (): U32 => 42\n")
+    main = project / "main.sq"
+    main.write_text('import { answer } from "./shape"\nio main (): U32 => answer ()\n')
+    run("run", main, expected="42")
     shutil.copytree(ROOT / "tests/std", work / "tests/std")
     report = json.loads(run("test", "tests/std", "--json"))
     if not report["success"] or not report["testsPassed"]:

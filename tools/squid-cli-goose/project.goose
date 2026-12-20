@@ -35,7 +35,10 @@ fn int_field(n: json::Node?, key: Text) -> i64 {
 fn home() -> u8[>..] {
     var root: u8[>..] = [];
     if env("SQUID_HOME",root) { return root; }
-    return str(resource_dir(),"..");
+    // resource_dir ends in a separator. Keep the prelude path free of
+    // bin/.. so live projects and imports identify the same standard library.
+    let dir = resource_dir();
+    return str(parent(dir[..dir.len-1]));
 }
 
 fn tool(key: Text, name: Text) -> u8[>..] {
