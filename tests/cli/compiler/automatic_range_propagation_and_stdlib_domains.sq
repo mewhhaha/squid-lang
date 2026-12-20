@@ -1,0 +1,40 @@
+import * as sort from "std/sort"
+import * as bytes from "std/bytes"
+import * as bigint from "std/bigint"
+
+const N = 8
+type Row = #[N; U32]
+
+io main (x: U32): U32 =>
+  let lut: #[16; U32] = Array.create 16 1
+  let hex_digit = lut[x & 15]
+
+  let ring: #[6; U32] = #[10, 20, 30, 40, 50, 60]
+  let rem_val = ring[x % 6]
+
+  let mod3 = case x % 3 of
+    0 => 1
+    1 => 2
+    2 => 3
+
+  let row: Row = Array.create N 5
+  let row_sum = 0
+  for i in 0..N:
+    row_sum := self + row[i]
+
+  let rec: { row: #[4; Text] } = { row: Array.create 4 "hi" }
+
+  let tz_lut: #[33; U32] = Array.create 33 2
+  let tz_val = tz_lut[bytes.first_mask_bit x]
+
+  let ord_score = case sort.compare x 10 of
+    -1 => 100
+    0 => 200
+    1 => 300
+
+  let bi_score = case bigint.cmp (bigint.from_u64 1) (bigint.from_u64 2) of
+    -1 => 7
+    0 => 8
+    1 => 9
+
+  return hex_digit + rem_val + mod3 + row_sum + rec.row.length + tz_val + ord_score + bi_score

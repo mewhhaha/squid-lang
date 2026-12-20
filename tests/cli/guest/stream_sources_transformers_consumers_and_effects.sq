@@ -1,0 +1,71 @@
+import * as iter from "std/iter"
+
+io test_pipelines (n: U32): #[U32] =>
+  let r_sum = iter.range 0 n
+    |> iter.map (func x => return x * x + 1)
+    |> iter.filter (func x => return x % 2 == 0)
+    |> iter.sum
+
+  let arr: #[U32] = iter.range 0 n
+    |> iter.filter_map (func x => return if x % 3 == 0 then $Just (x * 2) else $Nothing)
+    |> iter.collect_array
+
+  let arr_sum = iter.from_array arr |> iter.sum
+  let view_sum = iter.from_view (&arr[0 .. arr.length]) |> iter.sum
+
+  let packed: %[U32] = iter.range 1 6 |> iter.collect_packed
+  let packed_prod = iter.from_packed packed |> iter.product
+
+  let seq: ~[U32] = iter.range 1 5 |> iter.collect_seq
+  let seq_sum = iter.from_seq seq |> iter.sum
+
+  let zip_sum = iter.zip_arrays arr arr
+    |> iter.map (func pair =>
+      let (a, b) = pair
+      return a + b)
+    |> iter.sum
+
+  let enum_sum = iter.range 10 15
+    |> iter.enumerate
+    |> iter.map (func pair =>
+      let (idx, v) = pair
+      return idx * v)
+    |> iter.sum
+
+  let take_skip = iter.range 0 20
+    |> iter.skip 5
+    |> iter.take 4
+    |> iter.sum
+
+  let step_sum = iter.range_step 1 10 3 |> iter.sum
+  let rep_sum = iter.repeat 5 7 |> iter.sum
+  let flat_sum = iter.range 1 4
+    |> iter.flat_map (func k => return iter.range 0 k)
+    |> iter.sum
+
+  let found = case (iter.range 0 10 |> iter.find (func x => return x * x > 20)) of
+    $Just v => v
+    $Nothing => 0
+
+  let has_big = if (iter.range 0 10 |> iter.any (func x => return x > 8)) then 1 else 0
+  let all_pos = if (iter.range 1 10 |> iter.all (func x => return x > 0)) then 1 else 0
+  let cnt = iter.range 0 10 |> iter.filter (func x => return x % 2 == 0) |> iter.count
+
+  let scan_sum = iter.range 1 6
+    |> iter.scan_state 0 (func acc -> x => return acc + x)
+    |> iter.sum
+
+  let scan_weighted = iter.range 1 5
+    |> iter.scan 0 (func acc -> x =>
+      let next = acc + x
+      return (next, next * 2))
+    |> iter.sum
+
+  let (logged, _) = @state.run 0 (func () =>
+    use _ <- iter.range 1 5 |> iter.for_each (func x =>
+      use cur <- @state.get (func () => return 0)
+      use _ <- @state.set (cur + x)
+      return ())
+    return ())
+
+  return #[r_sum, arr.length, arr_sum, view_sum, packed_prod, seq_sum, zip_sum, enum_sum, take_skip, step_sum, rep_sum, flat_sum, found, has_big, all_pos, cnt, logged, scan_sum, scan_weighted]

@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+io sample (): U32 => do:
+  let value: Rune = 0xd800
+  return value.to_u32

@@ -1,0 +1,5 @@
+// rejects: non_exhaustive_match
+func bad (xs: #[U32]): U32 => case xs of
+  [] => 0
+  [a] => a
+io main (): U32 => bad #[1]

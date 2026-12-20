@@ -1,0 +1,42 @@
+import * as simd from "std/simd"
+
+func stencil_pass (src: #[U8]) -> (dst: own #[U8]) -> (w: U32): #[U8] =>
+  let wm1 = w - 1
+  for y in 1 .. wm1:
+    let row = y * w
+    let up = row - w
+    let dn = row + w
+    let x: U32 = 1
+    for ever:
+      if x + 17 > w:
+        break
+      let u0 = simd.load_u8x16 (up + x - 1) src
+      let m1 = simd.load_u8x16 (row + x) src
+      let d2 = simd.load_u8x16 (dn + x + 1) src
+      let s = simd.u8_add (simd.u8_add u0 m1) d2
+      dst := simd.store_u8x16 (row + x) s self
+      x := self + 16
+    for tx in x .. wm1:
+      let dst_i = row + tx
+      if dst_i >= dst.length:
+        return @panic "oob"
+      dst[dst_i] := (((src.at (up + tx - 1)).to_u32 + (src.at (row + tx)).to_u32 + (src.at (dn + tx + 1)).to_u32) & 255).to_u8
+  return dst
+
+io run_stencil (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
+  let w = args[0]
+  let src_len = args[1]
+  let dst_len = args[2]
+  let src = @array.fill src_len 0u8
+  if src.length < src_len:
+    return 0
+  for i in 0 .. src_len:
+    src[i] := ((i * 37 + 11) & 63).to_u8
+  let dst = @array.fill dst_len 0u8
+  let out = stencil_pass src dst w
+  let acc: U32 = 0
+  for i in 0 .. out.length:
+    acc := self * 31 + out[i].to_u32
+  return acc

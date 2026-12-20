@@ -1,0 +1,13 @@
+io check_u32 (x: U32): U32 =>
+  let a = (x / 3) ^ (x % 3)
+  let b = (x / 7) ^ (x % 7)
+  let c = (x / 10) ^ (x % 10)
+  let d = (x / 1000) ^ (x % 1000)
+  return a ^ b ^ c ^ d
+
+io check_u64 (x: U64): U64 =>
+  let a = (x / 3u64) ^ (x % 3u64)
+  let b = (x / 7u64) ^ (x % 7u64)
+  let c = (x / 10u64) ^ (x % 10u64)
+  let d = (x / 1000u64) ^ (x % 1000u64)
+  return a ^ b ^ c ^ d

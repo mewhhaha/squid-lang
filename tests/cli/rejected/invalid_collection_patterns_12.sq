@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+func bad (x: U32): U32 => case x of
+  [a] => a
+  _ => 0
+io main (): U32 => bad 5

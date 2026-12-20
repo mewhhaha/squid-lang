@@ -1,0 +1,10 @@
+// rejects: aliased_update
+func run (f: U32 -> U32): U32 => return f 0
+io bad (): U32 =>
+  let grid = #[#[1], #[2], #[3], #[4]]
+  let shared = #[9]
+  let _ = run (func i => return do:
+    let _ = @simd.store grid 0 (shared, #[5], #[6], #[7])
+    break 0)
+  grid[0][0] := 99
+  return shared[0]

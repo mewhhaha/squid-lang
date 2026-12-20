@@ -1,0 +1,5 @@
+func first (xs: #[U32]) -> (i: U32): U32 =>
+  if i == 0:
+    return xs[0]
+  return first #[] (i - 1)
+io run (n: U32): U32 => first #[n] n

@@ -1,0 +1,14 @@
+io const matched = func (flag: Bool) : U32 => do:
+  let candidate = if flag then $Just 42 else $Nothing
+  if let $Just value = candidate:
+    return value
+  return 7
+io const fallback = func (flag: Bool) : U32 => do:
+  let $Just value = if flag then $Just 42 else $Nothing else:
+    return 9
+  return value
+io const looped = func (flag: Bool) : U32 => do:
+  for index in 0..3:
+    if flag:
+      return index + 40
+  return 7

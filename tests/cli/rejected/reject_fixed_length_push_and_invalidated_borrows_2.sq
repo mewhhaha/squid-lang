@@ -1,0 +1,7 @@
+// rejects: aliased_update
+io const bad = func () => return do:
+  let items: Array U32 = #[42]
+  let first = &items[0]
+  let alias = items
+  let shrunk = @storage.truncate alias 0
+  break @storage.load first

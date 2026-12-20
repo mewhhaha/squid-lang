@@ -1,0 +1,5 @@
+// rejects: parallel_mutable_capture
+type Box is data = $Box { items: #[U32] }
+io bad (n: U32): U32 =>
+  let b = $Box { items: @array.fill n 3 }
+  return @par_reduce 0 (func a -> c => a + c) #[b.items[i] | i <- 0 .. b.items.length]

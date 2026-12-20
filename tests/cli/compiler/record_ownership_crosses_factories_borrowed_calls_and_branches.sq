@@ -1,0 +1,16 @@
+const make = func value => return { a: value, b: value, c: value, d: value, e: value, f: value,
+  g: value, h: value, i: value, j: value, k: value, l: value,
+  m: value, n: value, o: value, p: value, q: value, r: value + 1 }
+const read = func record => return record.a + record.b + record.c + record.d + record.e + record.f +
+  record.g + record.h + record.i + record.j + record.k + record.l + record.m + record.n +
+  record.o + record.p + record.q + record.r
+io const storage_probe = func (value: U32) => return #[value]
+io const fold = func (count: U32) => return do:
+  let sum = 0
+  for value in 0..count:
+    let record = make value
+    if value % 2 == 0:
+      sum := self + read record
+    else:
+      sum := self + read record + 1
+  break sum

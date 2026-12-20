@@ -1,0 +1,13 @@
+import * as text from "std/text"
+import * as test from "std/test"
+
+func compute (n: U32) =>
+  @trace (text.concat "λ: " (text.format #[n, n + 1]))
+  return n + 1
+
+io main (n: U32): U32 => compute n
+
+@[test.suite]
+test "trace through suite":
+  use answer <- compute 6
+  use test.eq "answer" 7 answer

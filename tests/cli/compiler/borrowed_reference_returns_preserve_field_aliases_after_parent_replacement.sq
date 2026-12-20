@@ -1,0 +1,16 @@
+const identity = func value => return value
+io const run = func (count: U32) => return do:
+  let fresh = #[7, 42]
+  let direct = identity fresh
+  let rows = @array.generate 2 (func index => return #[index, index + 1])
+  let field = identity rows[0]
+  rows := @array.set rows 0 #[90, 91]
+  for index in 0..count:
+    let pressure = @array.fill 8192 index
+    if pressure[8191] != index:
+      @panic "lost pressure"
+  if 0 < rows.length:
+    let head = rows[0]
+    if 1 < direct.length and 1 < field.length and 0 < head.length:
+      break #[direct[1], field[0], field[1], head[0], fresh[0]]
+  break #[]

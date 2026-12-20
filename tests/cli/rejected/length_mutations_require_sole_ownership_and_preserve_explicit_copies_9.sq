@@ -1,0 +1,9 @@
+// rejects: aliased_update
+func add_one (xs: #[U32]): Unit =>
+  xs := @storage.push self 9
+  return ()
+io bad (): U32 =>
+  let rows: #[U32] = #[1]
+  let saved = rows
+  add_one rows
+  return @storage.length saved

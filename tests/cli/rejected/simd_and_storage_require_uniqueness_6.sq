@@ -1,0 +1,7 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let grid = #[#[1], #[2], #[3], #[4]]
+  let shared = #[9]
+  let g2 = @simd.store grid 0 (shared, #[5], #[6], #[7])
+  g2[0][0] := 99
+  return shared[0]

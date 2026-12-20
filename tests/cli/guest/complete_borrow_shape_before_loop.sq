@@ -1,0 +1,19 @@
+type Choice is data = $No | $Rows &[U32]
+io const answer = func (): Array U32 => return do:
+  let owner: Array U32 = #[42]
+  let total = 0
+  for i in 0 .. 2:
+    let rows: Array Choice = #[$No]
+    rows[0] := $Rows (&owner[0..1])
+    let copied = @copy rows
+    total := self + (case copied.at 0 of
+      $No => 0
+      $Rows view => view.at 0)
+  let counts = @array.generate 2 (func i => return do:
+    let generated_rows: Array Choice = #[$No]
+    generated_rows[0] := $Rows (&owner[0..1])
+    let copied = @copy generated_rows
+    return case copied.at 0 of
+      $No => 0
+      $Rows view => view.at 0)
+  return #[total, counts.at 0, counts.at 1]

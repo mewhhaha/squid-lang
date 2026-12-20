@@ -1,0 +1,59 @@
+import * as simd from "std/simd"
+
+func f32_bits (x: F32): U32 =>
+  let (b, _, _, _) = simd.f32_bits (x, 0.0, 0.0, 0.0)
+  return b
+
+io matmul_rect (packed: U32): #[U32] =>
+  let rows = packed & 63
+  let inner = (packed >> 6) & 63
+  let cols = (packed >> 12) & 63
+  let mode = (packed >> 18) & 15
+  let a = @array.fill 4096 0.0
+  let b = @array.fill 4096 0.0
+  let c_len = if mode == 3 and rows > 0 and cols > 0 then rows * cols - 1 else 4096
+  if c_len < rows * cols:
+    return @panic "oob"
+  let c = @array.fill 4096 0.0
+  let zero = U32.to_f32 (packed & 0)
+  let inf = 1.0 / zero
+  for i in 0 .. (rows * inner):
+    a[i] := U32.to_f32 ((i * 7 + 3) % 19) * 0.125
+  for i in 0 .. (inner * cols):
+    b[i] := U32.to_f32 ((i * 11 + 5) % 17) * 0.25
+  if mode == 1 and rows >= 4 and inner >= 1 and cols >= 9:
+    // Inject +Inf * 0.0 NaNs into all 4 rows in both SIMD col 2 and scalar tail col (cols - 1)
+    a[0 * inner] := inf
+    a[1 * inner] := inf
+    a[2 * inner] := inf
+    a[3 * inner] := inf
+    b[2] := 0.0
+    b[cols - 1] := 0.0
+  if mode == 2:
+    // Self-aliased c == b (square rows == inner == cols)
+    for i in 0 .. rows:
+      let row_a = i * inner
+      let row_c = i * cols
+      for k in 0 .. inner:
+        let aik = a[row_a + k]
+        let row_b = k * cols
+        for j in 0 .. cols:
+          b[row_c + j] := self + aik * b[row_b + j]
+    let out = @array.fill (inner * cols) 0
+    for i in 0 .. out.length:
+      if i < b.length:
+        out[i] := f32_bits b[i]
+    return out
+  for i in 0 .. rows:
+    let row_a = i * inner
+    let row_c = i * cols
+    for k in 0 .. inner:
+      let aik = a[row_a + k]
+      let row_b = k * cols
+      for j in 0 .. cols:
+        c[row_c + j] := self + aik * b[row_b + j]
+  let out = @array.fill (rows * cols) 0
+  for i in 0 .. out.length:
+    if i < c.length:
+      out[i] := f32_bits c[i]
+  return out

@@ -1,0 +1,73 @@
+type Skip is data = $Skip
+type FieldId is data = $FieldId U32
+
+type Codec a is trait = { encode: a -> #[U32] }
+const U32.Codec: Codec U32 = { encode: func x => #[x] }
+const Bool.Codec: Codec Bool = { encode: func b => #[if b then 1 else 0] }
+
+type Player is data = $Player {
+  @[$FieldId 10]
+  id: U32,
+  @[$FieldId 20]
+  hp: U32 = 100,
+  @[$FieldId 30]
+  alive: Bool = true,
+  @[$Skip]
+  cached_score: U32 = 0,
+}
+
+func scale_and_append (items: own #[F32]) -> (factor: F32): #[F32] =>
+  for i in 0 .. items.length:
+    items[i] := self * factor
+  items := self.push factor
+  return items
+
+func encode_record (val: t): #[U32] =>
+  let out: #[U32] = #[]
+  #for field in #fields t:
+    #if not (field.has_tag $Skip):
+      out := self.push (field.tag $FieldId)
+      for word in Codec.encode val.(field):
+        out := self.push word
+  return out
+
+func score_move (board: own #[U32]) -> (slot: U32) -> (piece: U32): (U32, #[U32]) =>
+  let score = fork board:
+    if slot < board.length:
+      board[slot] := piece
+    board := self.push piece
+    let acc: U32 = 0
+    for cell in board:
+      acc := self + cell
+    return acc
+  return (score, board)
+
+type Counter is data = $Counter { tick: U32, history: #[U32] }
+
+func init_counter (start: U32): Counter =>
+  return $Counter { tick: start, history: #[] }
+
+func step_counter (st: own Counter) -> (delta: U32): (Counter, U32) =>
+  let $Counter { tick, history } = st
+  let next = tick + delta
+  history := self.push next
+  return ($Counter { tick: next, history }, next)
+
+io test_readme_patterns (): U32 =>
+  let base = #[1.0, 2.0, 3.0]
+  let snapshot = @copy base
+  let updated = scale_and_append base 2.0
+  let p1 = @f32.to_u32 (snapshot[0] + updated.at 3)
+
+  let encoded = encode_record ($Player { id: 7 })
+  let p2 = encoded.length * 1000 + encoded.at 0 + encoded.at 1 + encoded.at 2 + encoded.at 3 + encoded.at 4 + encoded.at 5
+
+  let (preview, restored) = score_move #[1, 2, 3] 1 99
+  let p3 = preview * 100 + restored.at 1 * 10 + restored.length
+
+  let c0 = init_counter 10
+  let (c1, n1) = step_counter c0 5
+  let (c2, n2) = step_counter c1 7
+  let $Counter { tick: _, history } = c2
+  let p4 = n1 + n2 + history.length * 100 + history.at 1
+  return p1 + p2 + p3 + p4

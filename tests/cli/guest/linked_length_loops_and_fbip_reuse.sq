@@ -1,0 +1,73 @@
+type Tree is data =
+  | $Leaf U32
+  | $Node { left: Tree, value: U32, right: Tree }
+
+type BigRec is data = $BigRec {
+  f0: U32, f1: U32, f2: U32, f3: U32,
+  f4: U32, f5: U32, f6: U32, f7: U32,
+  f8: U32, f9: U32, f10: U32, f11: U32,
+  f12: U32, f13: U32, f14: U32, f15: U32,
+  f16: U32, f17: U32
+}
+
+func dot_linked (a: #[n; U32]) -> (b: #[n; U32]): U32 =>
+  let acc = 0
+  for i in 0..a.length:
+    let p = @storage.index a i
+    acc := self + a[p] * b[p]
+  return acc
+
+func dot_shared_linked (a: *#[n; U32]) -> (b: *#[n; U32]): U32 =>
+  let acc = 0
+  for i in 0..a.length:
+    let p = @storage.index a i
+    acc := self + a[p] * b[p]
+  return acc
+
+func tree_value (t: Tree): U32 =>
+  case t of
+    $Leaf n => n
+    $Node { left, value, right } => value + tree_value left + tree_value right
+
+func test_fbip_tree (iters: U32): U32 =>
+  let cur = $Node { left: $Leaf 1, value: 0, right: $Leaf 2 }
+  for i in 0..iters:
+    cur := case cur of
+      $Node { left, value, right } => $Node { left: right, value: value + i, right: left }
+      $Leaf n => $Leaf n
+  return tree_value cur
+
+func test_fbip_alias_safety (): U32 =>
+  let a = $Node { left: $Leaf 1, value: 10, right: $Leaf 2 }
+  let b = a
+  b := case b of
+    $Node { left, value, right } => $Node { left: left, value: 99, right: right }
+    $Leaf n => $Leaf n
+  // a must NOT be clobbered by updating b!
+  return tree_value a * 1000 + tree_value b
+
+func test_fbip_big_record (iters: U32): U32 =>
+  let r = $BigRec {
+    f0: 0, f1: 1, f2: 2, f3: 3,
+    f4: 4, f5: 5, f6: 6, f7: 7,
+    f8: 8, f9: 9, f10: 10, f11: 11,
+    f12: 12, f13: 13, f14: 14, f15: 15,
+    f16: 16, f17: 17
+  }
+  for i in 0..iters:
+    r.f0 := self + i
+  return r.f0 + r.f17
+
+func test_linked_dot (): U32 =>
+  let a: #[4; U32] = #[1, 2, 3, 4]
+  let b: #[4; U32] = #[10, 20, 30, 40]
+  let sa: *#[4; U32] = @freeze a
+  let sb: *#[4; U32] = @freeze b
+  let c: #[4; U32] = #[1, 2, 3, 4]
+  let d: #[4; U32] = #[10, 20, 30, 40]
+  return dot_linked c d + dot_shared_linked sa sb
+
+io run_dot (): U32 => test_linked_dot ()
+io run_tree (iters: U32): U32 => test_fbip_tree iters
+io run_alias (): U32 => test_fbip_alias_safety ()
+io run_big (iters: U32): U32 => test_fbip_big_record iters

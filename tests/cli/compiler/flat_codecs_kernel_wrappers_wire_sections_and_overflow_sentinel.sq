@@ -1,0 +1,77 @@
+import * as flat from "std/flat"
+
+type Big20 is data = $Big20 {
+  f0: U32, f1: U32, f2: U32, f3: U32, f4: U32,
+  f5: U32, f6: U32, f7: U32, f8: U32, f9: U32,
+  f10: U32, f11: U32, f12: U32, f13: U32, f14: U32,
+  f15: U32, f16: U32, f17: U32, f18: U32, f19: U32
+}
+
+type Packet is data = $Packet {
+  flag: Bool,
+  grid: #[2; #[3; U32]],
+  bigs: #[3; Big20]
+}
+
+type KItem is data = $KItem { a: U32, flag: Bool, c: F32 }
+type KOut is data = $KOut { sum: U32, ok: Bool }
+type KPrep is data = $KPrep { scale: U32, table: #[U32] }
+
+func mk_big (v: U32): Big20 => return $Big20 {
+  f0: v, f1: @u32.add v 1, f2: 2, f3: 3, f4: 4,
+  f5: 5, f6: 6, f7: 7, f8: 8, f9: 9,
+  f10: 10, f11: 11, f12: 12, f13: 13, f14: 14,
+  f15: 15, f16: 16, f17: 17, f18: 18, f19: @u32.add v 19
+}
+
+func prep_k (w: #[U32]): KPrep => return $KPrep { scale: if w.length > 0 then w[0] else 0, table: @copy w }
+func run_k (ctx: KPrep) -> (it: KItem): KOut =>
+  let s = @u32.add (@u32.mul ctx.scale it.a) (@f32.to_u32 it.c)
+  return $KOut { sum: s, ok: it.flag }
+
+func run_var (n: U32): #[U32] => return @array.fill n 7
+
+#kernel func double_fixed (x: U32): U32 => return @u32.mul x 2
+#kernel const prepared_k: Kernel [#[U32], KItem, KOut] = { prepare: prep_k, run: run_k }
+#kernel func var_k (n: U32): #[U32] => return run_var n
+
+io test_flat_roundtrip (seed: U32): #[U32] =>
+  let r0: #[3; U32] = #[seed, @u32.add seed 1, @u32.add seed 2]
+  let r1: #[3; U32] = #[10, 20, 30]
+  let grid: #[2; #[3; U32]] = #[r0, r1]
+  let bigs: #[3; Big20] = #[mk_big seed, mk_big (@u32.add seed 100), mk_big (@u32.add seed 200)]
+  let p = $Packet {
+    flag: true,
+    grid: grid,
+    bigs: bigs
+  }
+  let enc = flat.encode p
+  // Verify decode returns $Just with fresh non-aliasing values (1 + 6 + 60 = 67 words!)
+  let dec1: Maybe Packet = flat.decode enc
+  let dec_sum = case dec1 of
+    $Nothing => 0
+    $Just q => do:
+      let g = q.grid
+      let g1 = g[1]
+      let bs = q.bigs
+      break @u32.add (@u32.add (if q.flag then 1 else 0) g1[2]) (@u32.add bs[0].f19 bs[2].f0)
+  // Verify wrong length returns $Nothing
+  let dec2: Maybe Packet = flat.decode #[1, 2, 3]
+  let bad_len = case dec2 of
+    $Nothing => 1
+    $Just _ => 0
+  // Verify non-canonical Bool (> 1) returns $Nothing in @flat.decode!
+  // Field order of Packet (UTF-8 sorted!): bigs (60), flag (1 at index 60), grid (6)
+  let bad_enc = @copy enc
+  if bad_enc.length > 60:
+    bad_enc[60] := 2
+  let dec3: Maybe Packet = flat.decode bad_enc
+  let bad_bool = case dec3 of
+    $Nothing => 1
+    $Just _ => 0
+  // Verify represented Kernel handle getters match squid:kernels!
+  let kid = flat.kernel_id prepared_k
+  let (bh_lo, bh_hi) = flat.kernel_binding_hash prepared_k
+  let (ch_lo, ch_hi) = flat.kernel_ctx_hash prepared_k
+  let (ih_lo, ih_hi) = flat.kernel_io_hash prepared_k
+  return #[enc.length, dec_sum, bad_len, bad_bool, kid, bh_lo, bh_hi, ch_lo, ch_hi, ih_lo, ih_hi]

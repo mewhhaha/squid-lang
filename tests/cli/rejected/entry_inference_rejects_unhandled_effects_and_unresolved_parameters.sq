@@ -1,0 +1,5 @@
+// rejects: entry_type
+effect Read: Unit -> U32
+io const invalid = func value => return do:
+  use ignored <- Read ()
+  break value + 1

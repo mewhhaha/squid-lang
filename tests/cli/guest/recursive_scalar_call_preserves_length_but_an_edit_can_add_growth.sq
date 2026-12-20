@@ -1,0 +1,10 @@
+@[noinline]
+func weigh (x: U32) -> (n: U32): U32 =>
+  if n == 0:
+    return x
+  return weigh (x + 2) (n - 1)
+io run (xs: #[U32]): U32 =>
+  let sum = 0
+  for i in 0..xs.length:
+    sum := self + weigh xs[i] 3
+  return sum

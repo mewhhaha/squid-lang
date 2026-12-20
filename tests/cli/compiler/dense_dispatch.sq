@@ -1,0 +1,31 @@
+type Tok is data =
+  | $A
+  | $B U32
+  | $C { x: U32, y: U32 }
+  | $D (U32, U32)
+  | $E
+
+io int_dense (x: U32): U32 =>
+  return case x of
+    10 => 100
+    11 => 200
+    13 => 400
+    14 => 500
+    v => v + 1
+
+io tok_dense (k: U32): U32 =>
+  let arr: #[Tok] = #[$A, $B 7, $C { x: 3, y: 4 }, $D (8, 9), $E]
+  if k >= arr.length:
+    return 0
+  return case arr[k] of
+    $A => 1
+    $B n => n * 2
+    $C (x, y) => x * 10 + y
+    $D (a, b) => a + b
+    $E => 99
+
+io wildcard_first (x: U32): U32 =>
+  return case x of
+    _ => 77
+    0 => 1
+    1 => 2

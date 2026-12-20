@@ -1,0 +1,17 @@
+import * as simd from "std/simd"
+
+func sum_slice (xs: #[U8]) -> (s: U32) -> (e: U32): U32 =>
+  let total = 0u32
+  if s <= e and e <= xs.length:
+    let v = &xs[s..e]
+    let blocks = v.length >> 4
+    for b in 0..blocks:
+      let blk = simd.load_u8x16 (b * 16) v
+      total := self + simd.u8_sum_all blk
+    let n = v.length
+    for i in (blocks * 16)..n:
+      total := self + v[i].to_u32
+  return total
+
+io proven_slice_and_simd (xs: #[U8]): U32 =>
+  return sum_slice xs 0 xs.length

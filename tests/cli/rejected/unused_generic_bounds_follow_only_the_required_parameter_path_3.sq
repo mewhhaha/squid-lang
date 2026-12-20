@@ -1,0 +1,2 @@
+// rejects: index_proof_required
+func get (w: { pool: { state: #[U32] }, other: a }) => (w.pool.state[0], w.other)

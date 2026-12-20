@@ -1,0 +1,9 @@
+@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => return xs[i]
+io run (n: U32): U32 =>
+  if n == 0:
+    let xs: #[U32] = #[n, 2]
+    return read xs n
+  else:
+    let ys: #[U32] = #[0, n, 2, 3, 4]
+    return read ys n

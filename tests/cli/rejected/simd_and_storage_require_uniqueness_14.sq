@@ -1,0 +1,8 @@
+// rejects: aliased_update
+func run (f: U32 -> U32): U32 => return f 0
+io bad (): U32 =>
+  let xs: #[U32] = #[1, 2]
+  let _ = run (func i => return do:
+    xs := @storage.push self 3
+    break xs[0])
+  return xs[2]

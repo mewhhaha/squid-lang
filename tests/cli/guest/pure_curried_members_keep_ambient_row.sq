@@ -1,0 +1,8 @@
+effect Read: Unit -> U32
+type Box is data = $Box U32
+const Box.add: Box -> U32 -> U32 = func box => return func offset => return case box of
+  $Box value => @u32.add value offset
+const reader = @effect.provider Read (func () => return 2)
+io const answer = func () => return do reader:
+  use offset <- Read ()
+  break ($Box 40).add offset

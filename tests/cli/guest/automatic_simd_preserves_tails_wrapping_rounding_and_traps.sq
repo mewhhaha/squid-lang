@@ -1,0 +1,7 @@
+io const integers = func count => return @array.generate count (func index => return index * 4294967295 + 17)
+io const floats = func count => return @array.generate count (func index => return (@u32.to_f32 index * 16777216.0 + 1.0) - @u32.to_f32 index * 16777216.0)
+io const division = func count => return @array.generate count (func index => return 12 / (4 - index))
+io const branching = func count => return @array.generate count (func index => return if index < 3 then index else 0)
+io const captured = func count => return do:
+  let values = #[10, 20, 30, 40]
+  break @array.generate count (func index => return values.at index)

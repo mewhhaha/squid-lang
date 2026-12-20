@@ -1,0 +1,45 @@
+func dot3 (a: #[3; U32]) -> (b: #[3; U32]): U32 =>
+  let [ax, ay, az] = a
+  let [bx, by, bz] = b
+  return ax * bx + ay * by + az * bz
+
+func head_and_tail_len (v: #[4; U32]): U32 =>
+  let [first, ...rest] = v
+  if rest.length < 3:
+    return 0
+  return first * 10 + rest.length + rest[0] + rest[2]
+
+func bool_pair (p: #[2; Bool]): U32 => case p of
+  [true, true] => 3
+  [true, false] => 2
+  [false, true] => 1
+  [false, false] => 0
+
+func sum_pairs (rows: #[#[2; U32]]): U32 =>
+  let acc: U32 = 0
+  for [x, y] in rows:
+    acc := self + x * y
+  return acc
+
+func nested_and_multi (rows: #[#[2; U32]]) -> (opt: Maybe #[U32]): U32 => case rows, opt of
+  [[a, b], ..., [c, d]], $Just [head, ...rest] => a + b * 10 + c * 100 + d * 1000 + head + rest.length
+  [[a, b]], $Just [] => a + b
+  _, _ => 0
+
+io run_dot3 (): U32 => dot3 #[1, 2, 3] #[4, 5, 6]
+io run_head_tail (): U32 => head_and_tail_len #[7, 10, 20, 30]
+io run_bool_pair (bits: U32): U32 => bool_pair #[(bits & 2) != 0, (bits & 1) != 0]
+io run_sum_pairs (): U32 =>
+  let p0: #[2; U32] = #[2, 3]
+  let p1: #[2; U32] = #[4, 5]
+  let p2: #[2; U32] = #[6, 7]
+  return sum_pairs #[p0, p1, p2]
+io run_nested_multi (mode: U32): U32 =>
+  let p0: #[2; U32] = #[1, 2]
+  let p1: #[2; U32] = #[3, 4]
+  let p2: #[2; U32] = #[5, 6]
+  if mode == 0:
+    return nested_and_multi #[p0, p1, p2] ($Just #[7, 8, 9])
+  if mode == 1:
+    return nested_and_multi #[p0] ($Just #[])
+  return nested_and_multi #[] $Nothing

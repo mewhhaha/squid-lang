@@ -1,0 +1,29 @@
+io roundtrip_cb (cb: Array U32 -> Array U32): Array U32 =>
+  // 2-word (8B payload + 4B hdr = 12B) fits in 16B bank; host replies with 3 words (16B) and 5 words (24B) without squid:reset!
+  let r1 = cb #[11, 22]
+  let r2 = cb #[33, 44]
+  if r1.length >= 3 and r2.length >= 5:
+    return #[r1.length, r1[0], r1[2], r2.length, r2[0], r2[4]]
+  return #[]
+
+func alloc_heap_u32 (n: U32) -> (v: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for _ in 0..n:
+    out := @storage.push self v
+  return out
+
+io heap_at_limit_packet (xs: #[U32]): #[U32] =>
+  // Fill heap_live_bytes to 127.75 MiB (only 256 KiB free in 128 MiB heap_budget!)
+  let a = alloc_heap_u32 16000000 1
+  let b = alloc_heap_u32 8000000 2
+  let c = alloc_heap_u32 4000000 3
+  let d = alloc_heap_u32 2000000 4
+  let e = alloc_heap_u32 1000000 5
+  let f = alloc_heap_u32 500000 6
+  let g = alloc_heap_u32 250000 7
+  let h = alloc_heap_u32 125000 8
+  let k = alloc_heap_u32 62500 9
+  // Return a 1 MiB (262144-word) packet (> 256 KiB free heap!) proving transport pool is 100% independent of heap_budget!
+  let fill_val = if xs.length > 0 and a.length > 0 and k.length > 0 then @u32.add xs[0] (@u32.add a[0] k[0]) else 0
+  let out = @array.fill 262144 fill_val
+  return out

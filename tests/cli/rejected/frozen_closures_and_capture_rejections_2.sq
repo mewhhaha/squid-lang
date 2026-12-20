@@ -1,0 +1,5 @@
+// rejects: own_function_value
+io bad (): U32 =>
+  let arr = #[10, 20, 30]
+  let f: *(U32 -> U32) = @freeze (func i => arr[i])
+  return f 0

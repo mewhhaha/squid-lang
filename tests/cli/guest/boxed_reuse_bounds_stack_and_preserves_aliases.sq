@@ -1,0 +1,36 @@
+type BigAccess is data = $BigAccess {
+  entities: #[U32],
+  a: #[U32], b: #[U32], c: #[U32], d: #[U32],
+  e: #[U32], f: #[U32], g: #[U32], h: #[U32],
+  m0: U32, m1: U32, m2: U32, m3: U32,
+  m4: U32, m5: U32, m6: U32, m7: U32,
+}
+
+func push_with (entities: #[U32]) -> (xs: own #[U32]) -> (v: U32): #[U32] =>
+  xs := @storage.push self (v + entities.length)
+  return xs
+
+func fill_loop (access: own BigAccess) -> (n: U32): BigAccess =>
+  for i in 0 .. n:
+    let id = access.entities.length
+    access.entities := @storage.push self id
+    access.m0 := self + 1
+    access.a := push_with access.entities self i
+    access.m1 := self + 1
+    access.b := push_with access.entities self (i + 1)
+    access.m2 := self + 1
+    access.c := push_with access.entities self (i + 2)
+    access.m3 := self + 1
+    if access.a.length > 0:
+      access.a := self.replace 0 i
+    access.m4 := self + 1
+  return access
+
+io main (n: U32): U32 =>
+  let acc = $BigAccess {
+    entities: #[], a: #[], b: #[], c: #[], d: #[],
+    e: #[], f: #[], g: #[], h: #[],
+    m0: 0, m1: 0, m2: 0, m3: 0, m4: 0, m5: 0, m6: 0, m7: 0,
+  }
+  acc := fill_loop self n
+  return acc.entities.length + acc.a.at 0 + acc.m4

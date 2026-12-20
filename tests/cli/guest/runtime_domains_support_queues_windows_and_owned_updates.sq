@@ -1,0 +1,32 @@
+import * as index from "std/index"
+
+func take_first (queue: #[Index n]): Maybe (Index n) => queue.get 0
+
+io queued_dynamic (values: #[U32]): U32 =>
+  return @storage.with_indices values (func domain => return do:
+    let $Just raw = domain.get 0 else:
+      break 0
+    let $Just proof = index.checked domain raw else:
+      break 0
+    let $Just queued = take_first #[proof] else:
+      break 0
+    break domain[queued]
+  )
+
+io window_total (values: #[U32]): U32 =>
+  if values.length == 0:
+    return 0
+  let window = &values[1..values.length]
+  return @storage.with_indices window (func domain => return do:
+    let total = 0
+    for i in index.all_view domain:
+      total := self + domain[i]
+    break total
+  )
+
+io increment_dynamic (values: own #[U32]): #[U32] =>
+  return @storage.with_indices values (func (own domain) => return do:
+    for i in index.all domain:
+      domain[i] := domain[i] + 1
+    break domain
+  )

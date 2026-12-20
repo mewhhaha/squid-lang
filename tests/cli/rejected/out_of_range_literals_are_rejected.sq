@@ -1,0 +1,2 @@
+// rejects: integer_range
+const bad: I32 = 2147483648

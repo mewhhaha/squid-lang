@@ -1,0 +1,23 @@
+type BigEvent is data =
+  | $Tick
+  | $Big { a: U64, b: U64, c: U64, d: U64, e: U64, f: U64, g: U64, h: U64 }
+
+io test_density (n: U32): #[U32] =>
+  let evs: %[BigEvent] = Packed.with_capacity 64
+  for i in 0..n:
+    if i % 100 == 0:
+      let v = i.to_u64
+      evs := self.push ($Big { a: v, b: v + 1u64, c: 0u64, d: 0u64, e: 0u64, f: 0u64, g: 0u64, h: 1u64 })
+    else:
+      evs := self.push $Tick
+  let ticks: U32 = 0
+  let bigs: U32 = 0
+  let sum_h: U32 = 0
+  for ev in evs:
+    case ev of
+      $Tick =>
+        ticks := self + 1
+      $Big { h } =>
+        bigs := self + 1
+        sum_h := self + h.to_u32
+  return #[evs.length, ticks, bigs, sum_h]

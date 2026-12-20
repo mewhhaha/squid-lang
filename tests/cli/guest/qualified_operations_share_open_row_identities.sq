@@ -1,0 +1,5 @@
+type Signal a is effect = { get: Unit -> a }
+const read: Unit -> a ! {| e} where { operation Signal.get a } = func () => return Signal.get a ()
+const invoke: (Unit -> a ! {| e}) -> a ! {| e} where { type_rep a, effect_rep ! {| e} } = func callback => return callback ()
+io const answer = func () : U32 => return do (@effect.provider (Signal.get U32) (func () => return 42)):
+  break invoke (func () => return read ())

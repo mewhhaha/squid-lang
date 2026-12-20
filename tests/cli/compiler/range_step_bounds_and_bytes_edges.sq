@@ -1,0 +1,36 @@
+import * as bytes from "std/bytes"
+
+func scan_prefix_len (buf: &[U8]) -> (start: U32) -> (delim: U8): U32 =>
+  if start >= buf.length:
+    return 0
+  let idx = start
+  for i in start..buf.length:
+    if buf[i] == delim:
+      break
+    idx := i + 1
+  let slice = buf.view start idx
+  return slice.length
+
+io test_scan_prefix (buf: &[U8]): U32 =>
+  let a = scan_prefix_len buf 0 58u8
+  let b = scan_prefix_len buf 4 58u8
+  let c = scan_prefix_len buf 3 58u8
+  let d = scan_prefix_len buf 10 58u8
+  return a * 1000 + b * 100 + c * 10 + d
+
+io lines_stats (buf: &[U8]): U32 =>
+  let count: U32 = 0
+  let total_len: U32 = 0
+  let cr_seen: U32 = 0
+  for line in bytes.lines buf:
+    count := self + 1
+    total_len := self + line.length
+    for b in line:
+      if b == 13u8:
+        cr_seen := self + 1
+  return count * 10000 + total_len * 10 + cr_seen
+
+io parse_edge (buf: &[U8]): U32 =>
+  return case bytes.parse_u32_view buf of
+    $Just v => v
+    $Nothing => 123456

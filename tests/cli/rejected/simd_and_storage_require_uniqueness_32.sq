@@ -1,0 +1,5 @@
+// rejects: own_argument
+func sneak (xs: #[U32]): *#[U32] => return @freeze xs
+io bad (): U32 =>
+  let s = sneak #[1]
+  return s[0]

@@ -1,0 +1,4 @@
+// rejects: kernel_callable
+func bad_step (st: U32) -> (cmd: U32): (U32, U32) => return (st, cmd)
+func init_p (seed: U32): U32 => return seed
+#process const p: Process [U32, U32, U32] = { init: init_p, step: bad_step }

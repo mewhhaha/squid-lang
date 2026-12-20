@@ -1,0 +1,27 @@
+type PureSub is data = $PureSub {
+  s0: U32, s1: U32, s2: U32, s3: U32, s4: U32, s5: U32, s6: U32, s7: U32,
+  s8: U32, s9: U32, s10: U32, s11: U32, s12: U32, s13: U32, s14: U32, s15: U32,
+  s16: U32, s17: U32,
+}
+type MixedOwner is data = $MixedOwner {
+  xs: #[U32],
+  sub: PureSub,
+}
+
+func overwrite_sub (m: own MixedOwner): MixedOwner =>
+  m.sub.s0 := 777
+  m.sub.s17 := 666
+  return m
+
+io main (): U32 =>
+  let rec = $MixedOwner {
+    xs: #[1, 2, 3],
+    sub: $PureSub {
+      s0: 11, s1: 0, s2: 0, s3: 0, s4: 0, s5: 0, s6: 0, s7: 0,
+      s8: 0, s9: 0, s10: 0, s11: 0, s12: 0, s13: 0, s14: 0, s15: 0,
+      s16: 0, s17: 22,
+    },
+  }
+  let saved_sub = rec.sub
+  let updated = overwrite_sub rec
+  return saved_sub.s0 * 10000 + saved_sub.s17 * 100 + updated.sub.s0

@@ -1,0 +1,2 @@
+// rejects: unsupported_expression
+io main (): #[U32] => return [1, 2, 3]

@@ -1,0 +1,2 @@
+// rejects: type_mismatch
+io nope (xs: U32) => return @spark #[x | x <- xs]

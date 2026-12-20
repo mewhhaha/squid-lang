@@ -1,0 +1,3 @@
+// rejects: type_mismatch
+const identity = func (value: U32) => return value
+io const answer = identity(20, 22)

@@ -1,0 +1,22 @@
+func scope_pair (n1: U32) -> (n2: U32): U32 =>
+  let a = @array.fill n1 3
+  let b = @array.fill n2 5
+  let i1 = @u32.sub n1 1
+  let i2 = @u32.sub n2 1
+  if i1 < a.length and i2 < b.length:
+    return @u32.add a[i1] b[i2]
+  return 0
+
+io fill_60m (_: #[U32]): #[U32] =>
+  let a = @array.fill 15000000 7
+  return #[a[0], a[14999999]]
+
+io fill_80m (_: #[U32]): #[U32] =>
+  let a = @array.fill 20000000 9
+  return #[a[0], a[19999999]]
+
+io reversed_rewind (_: #[U32]): #[U32] =>
+  // Warmup (32K, 10M, 80M) -> Scope 1 (80M, 10M) -> rewind -> Scope 2 (10M, 80M)
+  let s1 = scope_pair 20000000 2500000
+  let s2 = scope_pair 2500000 20000000
+  return #[s1, s2]

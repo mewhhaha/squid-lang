@@ -1,0 +1,57 @@
+import * as simd from "std/simd"
+
+func f32_bits (x: F32): U32 =>
+  let (b, _, _, _) = simd.f32_bits (x, 0.0, 0.0, 0.0)
+  return b
+
+io check_matmul (packed: U32): U32 =>
+  let rows = (packed >> 16) & 255
+  let n = (packed >> 8) & 255
+  let m = packed & 255
+  if rows > 16 or n > 16 or m > 16:
+    return 0
+  let a = @array.fill 256 0.0
+  let b = @array.fill 256 0.0
+  let c1 = @array.fill 256 0.0
+  let c2 = @array.fill 256 0.0
+  let s: U32 = 12345
+  let rn = rows * n
+  let nm = n * m
+  let rm = rows * m
+  for i in 0 .. rn:
+    s := self * 1664525 + 1013904223
+    a[i] := U32.to_f32 (s & 127) * 0.0625
+  for i in 0 .. nm:
+    s := self * 1664525 + 1013904223
+    b[i] := U32.to_f32 (s & 127) * 0.0625
+  for row in 0 .. rows:
+    let ro = row * n
+    let co = row * m
+    for k in 0 .. n:
+      let aik = a[ro + k]
+      let ko = k * m
+      for col in 0 .. m:
+        let dst = co + col
+        c1[dst] := c1[dst] + aik * b[ko + col]
+  let r: U32 = 0
+  for ever:
+    if r >= rows:
+      break
+    let k: U32 = 0
+    for ever:
+      if k >= n:
+        break
+      let aik = a[r * n + k]
+      let col: U32 = 0
+      for ever:
+        if col >= m:
+          break
+        let dst = r * m + col
+        c2[dst] := c2[dst] + aik * b[k * m + col]
+        col := self + 1
+      k := self + 1
+    r := self + 1
+  for i in 0 .. rm:
+    if f32_bits c1[i] != f32_bits c2[i]:
+      return 0xdeadbeef
+  return 1

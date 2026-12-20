@@ -1,0 +1,53 @@
+type TNode is data = $TNode { l: U32, r: U32 }
+const NONE: U32 = 0xFFFFFFFF
+
+func build_tree (pool: own #[TNode]) -> (d: U32): (#[TNode], U32) =>
+  if d == 0:
+    let idx = pool.length
+    pool := self.push ($TNode { l: NONE, r: NONE })
+    return (pool, idx)
+  let (p1, l) = build_tree pool (d - 1)
+  let (p2, r) = build_tree p1 (d - 1)
+  let idx = p2.length
+  let p3 = p2.push ($TNode { l, r })
+  return (p3, idx)
+
+func check_tree (pool: #[TNode]) -> (idx: U32): U32 =>
+  if idx >= pool.length:
+    return 0
+  let nd = pool[idx]
+  if nd.l == NONE:
+    return 1
+  return 1 + check_tree pool nd.l + check_tree pool nd.r
+
+func even_push (n: U32) -> (acc: own #[U32]): #[U32] =>
+  if n == 0:
+    return acc
+  acc := self.push (n * 2)
+  return odd_push (n - 1) acc
+
+func odd_push (n: U32) -> (acc: own #[U32]): #[U32] =>
+  if n == 0:
+    return acc
+  acc := self.push (n * 2 + 1)
+  return even_push (n - 1) acc
+
+io test_rec_own (depth: U32): #[U32] =>
+  // Pre-sized pool
+  let p_pre: #[TNode] = Array.with_capacity ((1 << (depth + 1)) - 1)
+  let (tree1, root1) = build_tree p_pre depth
+  let c1 = check_tree tree1 root1
+
+  // Tiny initial capacity to force heap reallocation mid-recursion
+  let p_grow: #[TNode] = Array.with_capacity 4
+  let (tree2, root2) = build_tree p_grow depth
+  let c2 = check_tree tree2 root2
+
+  // Mutually recursive with own in parameter position 1 (non-first)
+  let m0: #[U32] = Array.with_capacity 2
+  let m1 = even_push 10 m0
+  let msum: U32 = 0
+  for i in 0 .. m1.length:
+    msum := self + m1[i]
+
+  return #[c1, c2, tree1.length, tree2.length, m1.length, msum]

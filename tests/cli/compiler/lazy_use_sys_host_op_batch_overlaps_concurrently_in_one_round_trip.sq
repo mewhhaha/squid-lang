@@ -1,0 +1,36 @@
+import * as fs from "std/fs"
+import * as net from "std/net"
+import * as sys_wire from "std/sys_wire"
+import * as time from "std/time"
+
+io run_batch (host: #[U32] -> #[U32] ! {Foreign}): U32 ! {Foreign} =>
+  return use sys_wire.with_host host (func () =>
+    return use fs.with_sys (func () =>
+      return use time.with_sys (func () =>
+        return use net.with_sys (func () =>
+          // 6 heterogeneous host ops (including 4x 60ms blocking sleeps/HTTP calls)
+          // must fuse into ONE single OP_BATCH Sys.call and overlap concurrently!
+          use _ <~ time.Clock.sleep_nanos 60_000_000u64
+          use _ <~ time.Clock.sleep_nanos 60_000_000u64
+          use fa <~ fs.read_string "/a.txt"
+          use fb <~ fs.read_string "/b.txt"
+          use h1 <~ net.http_get "https://api.local/one"
+          use h2 <~ net.http_get "https://api.local/two"
+          let score: U32 = 0
+          if let $Ok s = fa:
+            if s == "hello": score := self + 1u32
+          if let $Ok s = fb:
+            if s == "squid": score := self + 1u32
+          if let $Ok r1 = h1:
+            if r1.status == 200u32:
+              if let $Just b1 = r1.body_string:
+                if b1 == "ONE": score := self + 1u32
+          if let $Ok r2 = h2:
+            if r2.status == 200u32:
+              if let $Just b2 = r2.body_string:
+                if b2 == "TWO": score := self + 1u32
+          return score
+        )
+      )
+    )
+  )

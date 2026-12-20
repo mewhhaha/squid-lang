@@ -1,0 +1,12 @@
+// rejects: aliased_update
+const pool: #[U32] = #[1, 2, 3]
+func fill (dst: own #[Unit -> Unit]): #[Unit -> Unit] =>
+  dst := @storage.push self (func () => do:
+    let _ = @storage.push pool 99
+    return ())
+  return dst
+func run_fill (): U32 =>
+  let dst: #[Unit -> Unit] = #[]
+  dst := fill self
+  dst[0] ()
+  return pool[@u32.sub pool.length 1]

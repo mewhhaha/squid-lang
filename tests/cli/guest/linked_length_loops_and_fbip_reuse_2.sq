@@ -1,0 +1,9 @@
+func dot (a: #[n; U32]) -> (b: #[n; U32]): U32 =>
+  let acc = 0
+  for i in 0..a.length:
+    acc := self + a[i] * b[i]
+  return acc
+io main (): U32 =>
+  let a: #[4; U32] = #[1, 2, 3, 4]
+  let b: #[4; U32] = #[10, 20, 30, 40]
+  return dot a b

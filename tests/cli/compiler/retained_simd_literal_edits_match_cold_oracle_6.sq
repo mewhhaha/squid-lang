@@ -1,0 +1,7 @@
+type Vec2 = { x: F32, y: F32 }
+io run (n: U32): U32 =>
+  let p = @array.fill n { x: 4.0, y: 8.0 }
+  for i in 0..p.length:
+    let q = p[i]
+    p[i] := { x: q.x * 0.50, y: q.y * 0.25 }
+  return @f32.to_u32 ((p.at 0).x + (p.at (n - 1)).x)

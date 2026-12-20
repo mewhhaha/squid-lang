@@ -1,0 +1,3 @@
+io const answer: (Unit -> Unit ! {Foreign}) -> U32 ! {Foreign} = func before => return do:
+  before ()
+  break @product.get (@panic "projected") 0

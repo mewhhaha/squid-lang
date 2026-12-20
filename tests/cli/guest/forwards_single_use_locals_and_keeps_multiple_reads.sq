@@ -1,0 +1,11 @@
+io use_once (input: U32): U32 =>
+  let widened = input.to_u64
+  return (widened + 10u64).to_u32 + 13u32
+
+io use_twice (input: U32): U32 =>
+  let widened = input.to_u64
+  let sum = widened + 10u64
+  return (sum * widened).to_u32
+
+io guarded (input: U32): Bool =>
+  return input != 0 and 100 / input > 4

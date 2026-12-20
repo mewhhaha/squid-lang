@@ -1,0 +1,11 @@
+import * as array from "std/array"
+
+func sum (values: #[U32]): U32 =>
+  let ids = array.generate values.length (func (i: U32) => i)
+  let copy = array.generate values.length (func (i: U32) => values[ids[i]])
+  let total = 0u32
+  for x in copy:
+    total := total + x
+  return total
+
+io run (v: U32): U32 => return sum #[2u32, v, 7]

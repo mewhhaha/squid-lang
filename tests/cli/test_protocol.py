@@ -1,0 +1,180 @@
+"""Conformance checks at the framed compiler boundary, including terminal errors."""
+
+from io import BytesIO
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from support import COMPILER
+from scripts.integration.project_client import HEADER, encode_frame, read_frame
+
+OPEN = dict(kind="open", version=1, id=1, entry="/main.sq")
+BUILD = dict(kind="build", id=2, epoch="1", revision=0)
+SOURCE = dict(path="/main.sq", start=0, length=0)
+
+
+def frame(metadata, payload=b""):
+    if isinstance(metadata, bytes):
+        return HEADER.pack(len(metadata), len(payload)) + metadata + payload
+    return b"".join(encode_frame(metadata, [payload]))
+
+
+def close(request_id, revision):
+    return frame(dict(kind="close", id=request_id, epoch="1", revision=revision))
+
+
+class Protocol(unittest.TestCase):
+    def exchange(self, packets, error=None):
+        result = subprocess.run([COMPILER, "serve-project"], input=b"".join(packets),
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, int(error is not None), result.stderr)
+        if error:
+            self.assertEqual(result.stderr.decode().strip().splitlines()[-1], "squidc: " + error)
+        stream = BytesIO(result.stdout)
+        hello, payload = read_frame(stream)
+        self.assertEqual(payload, b"")
+        self.assertRegex(hello.pop("compilerIdentity"), "^[0-9a-f]{64}$")
+        self.assertEqual(hello, dict(kind="hello", protocol="squid-project", version=1,
+                                     maxFrameBytes=67108864, capabilities=[
+                                         "project-build", "utf8_bytes", "abort-disposes-process",
+                                         "source-overlays", "native-assets-v1",
+                                         "editor-completion-v1", "editor-check-v1"]))
+        replies = []
+        while stream.tell() < len(result.stdout):
+            replies.append(read_frame(stream))
+        return replies
+
+    def terminal(self, code, packet, opening=None):
+        packets = []
+        expected = []
+        if opening:
+            packets.append(frame(opening))
+            expected.append((dict(kind="open", id=1, epoch="1", revision=0), b""))
+        packets.append(packet)
+        with self.subTest(code=code, request=packet[:180]):
+            self.assertEqual(self.exchange(packets, code), expected)
+
+    def test_framing_and_startup(self):
+        for packet in [b"\x01\x02", HEADER.pack(2, 0), HEADER.pack(2, 1) + b"{}"]:
+            self.terminal("TruncatedFrame", packet)
+        for size in [(0, 0), (16777217, 0), (1, 67108864)]:
+            self.terminal("FrameTooLarge", HEADER.pack(*size))
+        for data in [b"?", b"\xff"]:
+            self.terminal("SyntaxError", frame(data))
+        self.terminal("DuplicateField", frame(b'{"kind":"open","id":1,"id":2}'))
+        self.terminal("UnknownField", frame(dict(OPEN, unknown=0)))
+        self.terminal("UnexpectedToken", frame(dict(OPEN, id=True)))
+        self.terminal("NotOpen", frame(dict(kind="build", id=1)))
+        self.terminal("InvalidOpen", frame(dict(OPEN, entry="relative")))
+        self.terminal("RequestOrder", frame(dict(OPEN, id=0)))
+        for override in [{}, dict(version=2), dict(version="2"), dict(version=None)]:
+            self.terminal("VersionMismatch", frame(dict(kind="open", id=1, entry="/main.sq", **override)))
+        self.assertEqual(self.exchange([]), [])
+        self.assertEqual(len(self.exchange([frame(OPEN)])), 1)
+
+    def test_request_order_and_overlay_partitions(self):
+        self.terminal("AlreadyOpen", frame(dict(OPEN, id=2)), OPEN)
+        self.terminal("RequestOrder", frame(dict(BUILD, id=1)), OPEN)
+        for metadata in [dict(BUILD, revision=1), dict(BUILD, epoch="2"),
+                         dict(kind="build", id=2, revision=0)]:
+            self.terminal("RevisionMismatch", frame(metadata), OPEN)
+        for extra in [dict(version=1), dict(snapshot=0), dict(filename="/x"), dict(position=0)]:
+            self.terminal("InvalidRequest", frame(BUILD | extra), OPEN)
+        self.terminal("InvalidRequest", frame(dict(BUILD, kind="close"), b"x"), OPEN)
+        self.terminal("SourceLimit", frame(dict(BUILD, sources=[SOURCE] * 4097)), OPEN)
+        self.terminal("DuplicateField", frame(
+            b'{"kind":"build","id":2,"epoch":"1","revision":0,"sources":'
+            b'[{"path":"/main.sq","start":0,"length":0,"length":0}]}'), OPEN)
+        for field in ("sources", "assetSources"):
+            opening = dict(OPEN, nativeAssets={})
+            for part, data in [(dict(SOURCE, start=1), b""),
+                               (dict(SOURCE, deleted=True, length=1), b"x"), (SOURCE, b"y")]:
+                self.terminal("InvalidSources", frame(BUILD | {field: [part]}, data), opening)
+        self.terminal("InvalidSources", frame(dict(BUILD, sources=[dict(SOURCE, length=1)]), b"\xff"), OPEN)
+        self.terminal("InvalidRequest", frame(dict(BUILD, assetSources=[SOURCE])), OPEN)
+        self.terminal("InvalidRequest", frame(dict(BUILD, kind="close", assetSources=[SOURCE])),
+                      dict(OPEN, nativeAssets={}))
+        for invalid in [dict(filename="/" + "雪" * 1366), dict(position=None),
+                        dict(snapshot=None), dict(filename=None)]:
+            complete = dict(BUILD, kind="complete", snapshot=1, position=0, filename="/x")
+            self.terminal("InvalidCompletionRequest", frame(complete | invalid), OPEN)
+
+    def test_zero_snapshot_is_recoverable(self):
+        invalid = dict(BUILD, kind="complete", snapshot=0, position=0, filename="/main.sq")
+        _, (reply, data), closed = self.exchange([frame(OPEN), frame(invalid), close(3, 0)])
+        self.assertEqual((reply["success"], reply["revision"], data), (False, 0, b""))
+        self.assertEqual(reply["diagnostics"][0]["code"], "invalid_completion")
+        self.assertEqual(closed, (dict(kind="close", id=3, epoch="1", revision=0), b""))
+
+    def test_native_options(self):
+        item = dict(module="/asset.sq", path="/input", kind="json")
+        self.terminal("InvalidNativeAssets", frame(dict(OPEN, nativeAssets=dict(roots=["relative"]))))
+        self.terminal("UnknownField", frame(dict(OPEN, nativeAssets=dict(unknown=True))))
+        ref = dict(item, kind="reference", type="Content", export="content")
+        for mapping in [dict(item, module="relative.sq"), dict(item, module="/asset.json"),
+                        dict(item, type="Content"), ref, dict(ref, mediaType=""),
+                        dict(ref, mediaType="x\ny"), dict(ref, mediaType="😀" * 129),
+                        dict(ref, mediaType="a" * 257), dict(ref, mediaType="x\ry"),
+                        dict(ref, mediaType="x\0")]:
+            self.terminal("InvalidNativeAssets", frame(dict(OPEN, nativeAssets=dict(imports=[mapping]))))
+
+    def test_completion_and_rejections_preserve_the_committed_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = Path(tmp) / "main.sq"
+            entry.write_text("io const answer = 42\n")
+            path = str(entry)
+            queries = [
+                "// 雪\nconst work = func (value: U32) : U32 => return va|",
+                "const work = func (value: U32) : U32 => return do:\n"
+                "  let original = value\n  value := true\n  break @ho|le",
+                "const good = 42\nconst bad = (\nconst invented = 3\nconst work = goo|",
+                "const bad = (\n// goo|",
+                "|雪",
+            ]
+            packets = [frame(dict(OPEN, entry=path)), frame(BUILD)]
+            for index, marked in enumerate(queries, 3):
+                left, right = marked.split("|")
+                data = (left + right).encode()
+                offset = len(left.encode())
+                if index == 7:
+                    offset = 1  # inside the multibyte character
+                packets.append(frame(dict(BUILD, id=index, revision=1, kind="complete", snapshot=index,
+                                          position=offset, filename=path,
+                                          sources=[dict(path=path, start=0, length=len(data))]), data))
+            packets.extend([
+                frame(dict(BUILD, id=8, revision=1, kind="complete", snapshot=8, position=0,
+                           filename=path + ".missing")),
+                frame(dict(BUILD, id=9, revision=1, sources=[dict(SOURCE, path=path)] * 2)),
+                frame(dict(BUILD, id=10, revision=1, filename=None, position=None, snapshot=None)),
+                close(11, 2),
+            ])
+            replies = self.exchange(packets)
+        self.assertEqual(len(replies), 11)
+        for index, (meta, data) in enumerate(replies, 1):
+            self.assertEqual((meta["id"], meta["epoch"]), (index, "1"))
+            if 3 <= index <= 9:
+                self.assertEqual((meta["revision"], data), (1, b""))
+            if 3 <= index <= 8:
+                self.assertEqual((meta["kind"], meta["snapshot"]), ("complete", index))
+                self.assertLessEqual(len(frame(meta)), 256 * 1024 + HEADER.size)
+        first, scope, broken, comment, invalid, missing, duplicate = [m for m, _ in replies[2:9]]
+        item, = first["items"]
+        self.assertEqual((item["insertText"], item["kind"], item["match"]), ("value", "value", "exact"))
+        context = first["context"]
+        self.assertEqual(context["nodes"][context["expected"]]["kind"], "u32")
+        self.assertEqual([(i["insertText"], i["match"]) for i in scope["items"]
+                          if i["insertText"] in ("original", "value")],
+                         [("original", "exact"), ("value", "incompatible")])
+        self.assertEqual(scope["replace"]["end"] - scope["replace"]["start"], 5)
+        self.assertIsNone(broken["context"])
+        self.assertTrue(broken["diagnostics"])
+        self.assertEqual([i["insertText"] for i in broken["items"]], ["good"])
+        self.assertEqual((comment["items"], comment["diagnostics"], comment["context"]), ([], [], None))
+        for reply, code in [(invalid, "invalid_position"), (missing, "missing_source"),
+                            (duplicate, "DuplicateSourcePath")]:
+            self.assertFalse(reply["success"])
+            self.assertEqual(reply["diagnostics"][0]["code"], code)
+        self.assertTrue(replies[1][1].startswith(b"\0asm"))
+        self.assertEqual(replies[1][1], replies[9][1])
+        self.assertEqual(replies[-1], (dict(kind="close", id=11, epoch="1", revision=2), b""))

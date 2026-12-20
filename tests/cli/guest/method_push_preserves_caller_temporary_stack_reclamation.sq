@@ -1,0 +1,15 @@
+type Boxed = { a: U32, b: U32, c: U32, d: U32, e: U32, view: &[U32] }
+func make_row (base: &[U32]) -> (i: U32): Boxed =>
+  return { a: i, b: i + 1, c: i + 2, d: i + 3, e: i + 4, view: base }
+io main (count: U32): U32 =>
+  let backing: #[U32] = #[10, 20, 30, 40]
+  let view = &backing[0..backing.length]
+  let out: #[Boxed] = #[]
+  for i in 0 .. count:
+    out := self.push (make_row view i)
+  let total = 0
+  for row in out:
+    let rv = row.view
+    if 0 < rv.length:
+      total := self + row.a + rv[0]
+  return total

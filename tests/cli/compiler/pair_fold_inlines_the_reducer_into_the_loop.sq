@@ -1,0 +1,4 @@
+import * as iter from "std/iter"
+
+io score (values: #[U32]): U32 =>
+  return iter.fold_pairs (func (total, (a, b)) => total + 3 * a + b) 0u32 values

@@ -1,0 +1,2 @@
+// rejects: entry_type
+io const answer = #[].at 0

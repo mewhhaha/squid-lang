@@ -1,0 +1,7 @@
+// rejects: spent_value
+io bad (): U32 =>
+  let g = #[1, 2]
+  let rec = { g: g, tag: 0 }
+  let _ = @freeze rec.g
+  rec.g := @storage.push self 3
+  return rec.g[2]

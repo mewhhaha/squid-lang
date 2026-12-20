@@ -1,0 +1,11 @@
+func square (i: U32): U32 => return @u32.mul i i
+func table (bias: U32): Array U32 => return @array.generate 4 (func (i: U32): U32 => return @u32.add (square i) bias)
+func add_table (bias: U32): (U32 -> U32) => return do:
+  let rows: Array U32 = table bias
+  return func (index: U32): U32 => return if @u32.lt index (@array.length rows) then @array.get rows index else 0
+func choose (flag: Bool): (U32 -> U32) => return if flag then square else (func (n: U32): U32 => return n)
+io rows (): Array U32 => return #run (table 2)
+io generated (i: U32): U32 => return (#run (add_table 2)) i
+io selected (i: U32): U32 => return (#run (choose true)) i
+io empty (): U32 => return #run (@array.length (@array.generate 0 (func (i: U32): U32 => return @u32.div i 0)))
+io filled (): Array U32 => return #run (@array.fill 3 7)

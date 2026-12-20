@@ -1,0 +1,16 @@
+// rejects: type_mismatch
+type State s is effect = {
+  get: Unit -> s,
+  put: s -> Unit,
+}
+io main (): U32 =>
+  let n: U32 = 10
+  handler h_state: State U32 =>
+    get () => n
+    put v => n := v
+  let g: Bool = (func () =>
+    use x <- State.get ()
+    return x
+  ).handle h_state
+    .run ()
+  return if g then 1 else 0

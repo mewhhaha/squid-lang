@@ -1,0 +1,31 @@
+io const sliced = func (count: U32) => return do:
+  let source = @array.generate count (func i => return i)
+  let values = @array.slice source 0 count
+  for i in 0 .. values.length:
+    values[i] := self + 1
+  break #[source.at 0, source.at (count - 1), values.at 0, values.at (count - 1)]
+io const branched = func (count: U32) => return do:
+  let values = @array.fill count 0
+  for i in 0 .. values.length:
+    if i % 2 == 0:
+      values[i] := i + 1
+    else:
+      values[i] := i + 3
+  break values
+io const retained = func (flag: Bool) => return do:
+  let values = #[10, 20]
+  let previous = values.copy
+  if flag:
+    values[0] := 1
+  else:
+    values[0] := 3
+  break #[previous[0], previous[1], values[0], values[1]]
+io const nested_slice = func (value: U32) => return do:
+  let source = #[#[value], #[value]]
+  let values = #[source[0].copy, source[1].copy]
+  values[0] := do:
+    let row = self
+    if 0 < row.length:
+      row[0] := value + 1
+    break row
+  break #[source[0].at 0, source[1].at 0, values[0].at 0, values[1].at 0]

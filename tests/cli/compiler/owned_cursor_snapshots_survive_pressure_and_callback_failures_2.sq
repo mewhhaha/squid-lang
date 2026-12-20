@@ -1,0 +1,46 @@
+io const snapshots = func (count: U32) => return do:
+  let cursor = { index: 0, limit: count }
+  let original = cursor
+  let total = 0
+  for index in 0..count:
+    let saved = cursor
+    if index == 7:
+      break
+    cursor := { index: self.index + 1, limit: self.limit }
+    total := self + saved.index + cursor.index
+  break #[total, original.index, cursor.index, cursor.limit]
+io const nested = func (count: U32) => return do:
+  let total = 0
+  for outer in 0..count:
+    let cursor = { index: outer, limit: count }
+    for inner in 0..3:
+      let old = cursor
+      cursor := { index: self.index + inner, limit: self.limit }
+      total := self + old.index + cursor.index
+  break total
+io const captured = func (count: U32) => return do:
+  let cursor = { index: count, limit: count + 1 }
+  let read = func () => return cursor.index
+  cursor := { index: 999, limit: self.limit }
+  break read () + cursor.index
+io const references = func (seed: U32) => return do:
+  let cursor = { value: #[seed, seed + 1], index: 0 }
+  let saved = cursor
+  cursor := { value: #[99, 100], index: 1 }
+  for index in 0..64:
+    let pressure = @array.fill 8192 index
+    if pressure[8191] != index:
+      @panic "pressure"
+  let sv = saved.value
+  let cv = cursor.value
+  let si = saved.index
+  let ci = cursor.index
+  if si < sv.length and ci < cv.length:
+    break #[sv[si], cv[ci]]
+  break #[]
+io const suspend = func (host: U32 -> U32 ! {Foreign}) => return do:
+  let cursor = { index: 41, limit: 99 }
+  let saved = cursor
+  use next <- host cursor.index
+  cursor := { index: next, limit: self.limit }
+  break #[saved.index, cursor.index, saved.limit, cursor.limit]

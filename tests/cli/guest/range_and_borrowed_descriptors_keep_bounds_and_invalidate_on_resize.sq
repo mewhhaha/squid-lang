@@ -1,0 +1,42 @@
+io write_range (input: U32): U32 =>
+  let count = 8
+  let rows = @array.fill count 0
+  for i in 0 .. 8:
+    rows[i] := input + i
+  return rows[7]
+io long_range (input: U32): U32 =>
+  let rows = @array.fill 8 0
+  for i in 0 .. 9:
+    rows := self.replace i (input + i)
+  return rows.at 7
+func nested (words: #[U32]) -> (count: U32): U32 =>
+  let sum = words.at 0
+  for i in 0 .. 2:
+    for j in 0 .. count:
+      if i == 0:
+        sum := self + words.at j
+      else:
+        sum := self + words.at (j + 1)
+  return sum
+io borrowed (words: #[U32]): U32 => return nested words (words.at 0)
+io grown (value: U32): U32 =>
+  let rows = #[10]
+  let before = rows[0]
+  rows := @storage.push self value
+  if rows.length > 1:
+    return before + rows[1] + rows.length
+  return 0
+io truncated (choose: U32): U32 =>
+  let rows = #[10, 20]
+  let before = rows[1]
+  if choose == 0:
+    rows := @storage.truncate self 1
+  else:
+    rows[0] := 30
+  return before + rows.at 1
+io merged (choose: U32): U32 =>
+  let rows = if choose == 0 then #[10] else #[20]
+  if rows.length > 0:
+    rows[0] := self + 1
+    return rows[0]
+  return 0

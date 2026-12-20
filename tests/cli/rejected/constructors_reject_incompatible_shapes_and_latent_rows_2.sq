@@ -1,0 +1,3 @@
+// rejects: type_mismatch
+type Box is data= $Box {value:F32}
+io const answer= $Box 42

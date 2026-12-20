@@ -5,13 +5,18 @@ specific check from the repository root after building, use the commands below.
 
 | Command | What it checks |
 | --- | --- |
-| `build/squid test tests/cli/rejected` | Each of 178 invalid programs must produce the diagnostic named in its first line. |
-| `python3 tests/cli/test_guests.py` | Compile 176 programs to Wasm and check 336 calls, plus a bounds trap and deterministic shared imports with one and four frontend workers. |
+| `build/squid test tests/cli/rejected` | Each of 418 invalid programs must produce the diagnostic named in its first line. |
+| `python3 tests/cli/test_guests.py` | Check 981 calls, including 89 expected traps. Compare retained and fresh Wasm from 332 programs with different worker counts. |
 | `python3 tools/squid-cli-goose/test.py` | CLI and language server behavior, including the 40 input and output pairs in `formatter.json`. |
 | `python3 tools/squid-cli-goose/compare.py` | Formatted bytes and ordered lint diagnostics for each file in `examples`, `std`, `tests/lang` and `tests/std`. A second format pass must leave the output unchanged. |
 
+Run all integration tests with `python3 -m unittest discover -s tests/cli`.
+The compiler gate also runs this command after building the CLI and host.
+
 Each row in [calls.json](guest/calls.json) lists an exported function, its
-arguments and the expected printed result. The key is the source filename
+arguments and the expected printed result. The marker `!trap` requires
+exit status 3. Programs in `runtime/` use runtime index checks. Programs in
+`compiler/` exercise compilation and Wasm validation without an export oracle. The key is the source filename
 without its extension. The [editor record](editor.json) stores SHA-256
 digests from the previous CLI. Use `compare.py --record` only after
 reviewing an intentional change.

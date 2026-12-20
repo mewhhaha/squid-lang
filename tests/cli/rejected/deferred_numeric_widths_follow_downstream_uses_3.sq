@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io bad (c: Bool): U32 => do:
+  let x = 0
+  let y = 1.5
+  return if c then x else y

@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+func read (rows: Array U32) -> (k: U32): U32 => return rows.at k
+io run (n: U32) : U32 => return do:
+  let rows = #[n, 2]
+  break read (own rows) 1

@@ -1,0 +1,46 @@
+import * as index from "std/index"
+
+type Edge n is data = $Edge { from: 0..<n, to: 0..<n }
+type Graph n is data = $Graph { weights: #[n; U32], edges: #[Edge n] }
+
+func edge_weight (g: Graph n) -> (e: Edge n): U32 =>
+  return g.weights[e.from] + g.weights[e.to]
+
+func sum_graph (g: Graph n): U32 =>
+  let total = 0
+  for e in g.edges:
+    total := self + edge_weight g e
+  return total
+
+func read_concrete (xs: #[3; U32]) -> (i: Index 3): U32 =>
+  return xs[i]
+
+io fixed_graph (_: Unit): U32 =>
+  let weights: #[4; U32] = #[10, 20, 30, 40]
+  let $Just i0 = index.checked weights 0 else:
+    return 0
+  let $Just i2 = index.checked weights 2 else:
+    return 0
+  let $Just i3 = index.checked weights 3 else:
+    return 0
+  let g: Graph 4 = $Graph {
+    weights,
+    edges: #[$Edge { from: i0, to: i2 }, $Edge { from: i2, to: i3 }],
+  }
+  return sum_graph g
+
+io dynamic_graph (ws: #[U32]): U32 =>
+  return @storage.with_indices ws (func sized => return do:
+    let $Just i0 = index.checked sized 0 else:
+      break 0
+    let $Just last = index.checked sized (sized.length - 1) else:
+      break 0
+    let g = $Graph { weights: sized, edges: #[$Edge { from: i0, to: last }] }
+    break sum_graph g
+  )
+
+io concrete_index (_: Unit): U32 =>
+  let xs: #[3; U32] = #[11, 22, 33]
+  let $Just idx = index.checked xs 1 else:
+    return 0
+  return read_concrete xs idx

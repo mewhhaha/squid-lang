@@ -1,0 +1,6 @@
+// rejects: spark_capture
+io bad (n: U32): #[U32] =>
+  let total = 0
+  return @par_spark #[(do:
+    total := self + i
+    return i) | i <- 0 .. n]

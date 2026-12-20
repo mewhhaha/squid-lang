@@ -1,0 +1,3 @@
+// rejects: unsupported_type
+func f (x: 1 | "a"): U32 => 0
+io main (): U32 => return 0

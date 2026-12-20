@@ -1,0 +1,24 @@
+import * as simd from "std/simd"
+const shuffled = simd.f32_shuffle
+io const floating = func (values: Array F32): Array U32 => return do:
+  if values.length < 8:
+    return #[]
+  let input = &values[0..8]
+  let left = (input[0], input[1], input[2], input[3])
+  let right = (input[4], input[5], input[6], input[7])
+  let (a, b, c, d) = simd.f32_bits (shuffled (0, 5, 2, 7) left right)
+  let (e, f, g, h) = simd.f32_bits (shuffled (4, 1, 6, 3) left right)
+  let (i, j, k, l) = simd.f32_bits (simd.f32_swizzle (3, 2, 1, 0) left)
+  let (m, n, o, p) = simd.f32_bits (simd.f32_broadcast 0 left)
+  let (q, r, s, t) = simd.f32_bits (simd.f32_broadcast 3 left)
+  return #[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t]
+io const integers = func (values: Array U32): Array U32 => return do:
+  if values.length < 8:
+    return #[]
+  let input = &values[0..8]
+  let left = (input[0], input[1], input[2], input[3])
+  let right = (input[4], input[5], input[6], input[7])
+  let (a, b, c, d) = simd.u32_shuffle (7, 0, 5, 2) left right
+  let (e, f, g, h) = simd.u32_swizzle (3, 2, 1, 0) left
+  let (i, j, k, l) = simd.u32_broadcast 3 left
+  return #[a, b, c, d, e, f, g, h, i, j, k, l]

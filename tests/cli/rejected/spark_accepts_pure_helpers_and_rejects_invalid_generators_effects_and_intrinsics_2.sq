@@ -1,0 +1,2 @@
+// rejects: spark_generator
+io nope (xs: Array U32) => return @spark #[x | x <- xs, x <- xs]

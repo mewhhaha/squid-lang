@@ -1,0 +1,5 @@
+io const main = func (host: U32 -> U32 ! {Foreign}) => return do:
+  use first <- host 40
+  use second <- host first
+  break @u32.add first second
+io const pure = func () => return 7

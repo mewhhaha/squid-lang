@@ -1,0 +1,2 @@
+const add = func value => return @u32.add value 2
+io const answer = (add)(40)

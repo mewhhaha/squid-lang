@@ -1,0 +1,3 @@
+// rejects: unknown_value
+func compute_total (x: U32): U32 => return x + 1
+io main (): U32 => return compute_totla 5

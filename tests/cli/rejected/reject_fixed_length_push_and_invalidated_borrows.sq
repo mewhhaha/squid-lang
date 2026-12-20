@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io const bad = func () => return do:
+  let fixed: #[1; U32] = #[42]
+  fixed := @storage.push self 1
+  break 0

@@ -1,0 +1,6 @@
+io const exchange = func (host: Array U32 -> Array U32 ! {Foreign}) => return do:
+  let request: Array U32 = #[]
+  for 0 .. 153600:
+    request := @storage.push self 42
+  use response <- host request
+  return response.at 153599 + request.at 0

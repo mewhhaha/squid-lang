@@ -1,0 +1,20 @@
+import * as array from "std/array"
+const chunks = @array.generate 2048 (func i => return {start: i * 2, count: 2})
+const payload = @array.generate 4096 (func i => return i / 2 + i % 2)
+const flattened = array.flatten chunks payload
+const joined = array.concat flattened flattened
+const custom = do:
+  let output = @array.fill 4096 0
+  let start = 0
+  for chunk in chunks:
+    for i in 0..2:
+      let dst = start + i
+      let src = chunk.start + i
+      if dst < output.length and src < payload.length:
+        output[dst] := payload[src]
+    start := start + 2
+  break output
+io const answers = func () => return do:
+  if flattened.length >= 4096 and joined.length >= 8192 and custom.length >= 4096:
+    break #[flattened[4095], joined[8191], custom[4095]]
+  break #[]

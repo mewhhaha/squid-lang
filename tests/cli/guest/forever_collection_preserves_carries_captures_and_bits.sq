@@ -1,0 +1,21 @@
+io const run = func (limit: U32) : U32 => return do:
+  let older = @array.fill 4096 65552
+  let read = func index => return if @u32.lt index (@array.length older) then @array.get older index else 0
+  let values = #[0]
+  let index = 0
+  for ever:
+    if @u32.eq index limit:
+      break @u32.add (@array.get values 0) (read 4095)
+    let discarded = @array.fill 8192 index
+    values[0] := @u32.add self 1
+    index := @u32.add self 1
+io const floating = func (limit: U32) : F32 => return do:
+  let total = 0.0
+  let index = 0
+  for ever:
+    if @u32.eq index limit:
+      break total
+    let discarded = @array.fill 8192 index
+    total := @f32.add self 0.5
+    index := @u32.add self 1
+io const memory = func () : Array U32 => return #[]

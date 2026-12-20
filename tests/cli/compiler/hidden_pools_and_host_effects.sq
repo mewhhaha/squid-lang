@@ -1,0 +1,9 @@
+const pool: Array U32 = #[4, 14]
+const peek = func (value: {x: U32}) -> (index: U32): {x: U32} => return do:
+  if @u32.lt index (@array.length pool):
+    value.x := @u32.add self pool[index]
+  return value
+io const answer = func (input: U32): Array U32 => return do:
+  let a = peek {x: input} 0
+  let b = peek {x: input} 1
+  return #[a.x,b.x,pool[1]]

@@ -1,0 +1,6 @@
+// rejects: result_not_owned
+func bad (_: U32): U32 =>
+  let _r: &U32 = region:
+    let tmp = #[1u32, 2u32, 3u32]
+    return &tmp[0u32]
+  return 0u32

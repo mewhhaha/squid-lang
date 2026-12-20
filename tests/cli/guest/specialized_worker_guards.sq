@@ -1,0 +1,50 @@
+data WideBox = $WideBox {
+  a: U32, b: U32, c: U32, d: U32,
+  e: U32, f: U32, g: U32, h: U32,
+  i: U32, j: U32, k: U32, l: U32,
+  m: U32, n: U32, o: U32, p: U32,
+}
+
+func make_wide (x: U32): WideBox =>
+  return $WideBox {
+    a: x, b: x + 1, c: x + 2, d: x + 3,
+    e: x + 4, f: x + 5, g: x + 6, h: x + 7,
+    i: x + 8, j: x + 9, k: x + 10, l: x + 11,
+    m: x + 12, n: x + 13, o: x + 14, p: x + 15,
+  }
+
+// 1. Boxed tuple return (> 16 words) containing an own #[U32] mutated in a loop.
+func commit_wide (idx: U32) -> (box: WideBox) -> (xs: own #[U32]): (WideBox, #[U32], Bool) =>
+  if idx >= xs.length:
+    return (box, xs, false)
+  for k in 0 .. xs.length:
+    if k == idx:
+      xs[k] := xs[k] + 100
+  return (make_wide (box.a + 1), xs, true)
+
+// 2. Polymorphic small helper called from a looping helper over #[U32].
+func valid_span (n: U32) -> xs => n <= xs.length
+
+func check_spans (xs: #[U32]) -> (n: U32): U32 =>
+  let acc: U32 = 0
+  for i in 0 .. n:
+    if valid_span (i + 1) xs and i < xs.length:
+      acc := self + xs[i]
+  return acc
+
+// 3. Closure-specialized helper taking a #[U32] and a function argument.
+func fold_with (f: U32 -> U32) -> (xs: #[U32]): U32 =>
+  let acc: U32 = 0
+  for i in 0 .. xs.length:
+    acc := self + f xs[i]
+  return acc
+
+io test_worker_soundness (idx: U32): #[U32] =>
+  let xs: #[U32] = #[10, 20, 30, 40]
+  let (wb, xs2, ok) = commit_wide idx (make_wide 5) xs
+  let span_sum = check_spans xs2 6
+  let folded1 = fold_with (func v => v * 2) xs2
+  let folded2 = fold_with (func v => v + 3) xs2
+  if xs2.length < 3:
+    return #[]
+  return #[wb.a, wb.p, xs2[0], xs2[2], if ok then 1 else 0, span_sum, folded1, folded2]

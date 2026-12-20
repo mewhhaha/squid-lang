@@ -1,0 +1,62 @@
+io test_copy (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
+  let n = args[0]
+  let dst_len = args[1]
+  let src_len = args[2]
+  let src = @array.fill src_len 0
+  let dst = @array.fill dst_len 0
+  if src.length < src_len:
+    return 0
+  for i in 0 .. src_len:
+    src[i] := i * 17 + 3
+  if n > dst.length or n > src.length:
+    return @panic "oob"
+  for i in 0 .. n:
+    dst[i] := src[i]
+  // Self-copy must also work identically.
+  for i in 0 .. n:
+    dst[i] := dst[i]
+  let h: U32 = 0
+  for i in 0 .. dst.length:
+    h := self * 131 + dst[i]
+  return h
+
+io test_eq_bound (args: #[U32]): #[U32] =>
+  if args.length < 3:
+    return #[]
+  let n = args[0]
+  let r0 = args[1]
+  let arr_len = args[2]
+  let perm = @array.fill arr_len 0
+  let cnt = @array.fill arr_len 2
+  if perm.length < arr_len or cnt.length < arr_len:
+    return #[]
+  for i in 0 .. arr_len:
+    perm[i] := i + 10
+  let r = r0
+  let done = false
+  for ever:
+    if r == n:
+      done := true
+      break
+    if perm.length == 0 or r >= perm.length or r >= cnt.length:
+      return @panic "oob"
+    let p0 = perm[0]
+    let i: U32 = 0
+    for ever:
+      if i >= r:
+        break
+      perm[i] := perm[i + 1]
+      i := self + 1
+    perm[r] := p0
+    cnt[r] := self - 1
+    if cnt[r] > 0:
+      break
+    r := self + 1
+  let sum: U32 = if done then 1000 else 0
+  if cnt.length < perm.length:
+    return #[]
+  for i in 0 .. perm.length:
+    sum := self + perm[i] * (i + 1) + cnt[i]
+  return #[r, sum]

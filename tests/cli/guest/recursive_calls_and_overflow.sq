@@ -1,0 +1,4 @@
+const factorial = func (value: U32) : U32 => return
+  if @u32.lt value 2 then 1 else @u32.mul value (factorial (@u32.sub value 1))
+io const run = func (value: U32) : U32 => return factorial value
+io const wrap = func (value: U32) : U32 => return @u32.add value 1

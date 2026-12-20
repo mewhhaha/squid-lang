@@ -1,0 +1,52 @@
+func skip_ws (text: #[U8]) -> (pos: U32): U32 =>
+  let n = text.length
+  let p = pos
+  for ever:
+    if p >= n:
+      break
+    let c = text[p]
+    if c != 32u8 and c != 9u8 and c != 10u8 and c != 13u8:
+      break
+    p := self + 1
+  return p
+
+func emit_uint_digits (out: own #[U8]) -> (v: U32): #[U8] =>
+  if v == 0:
+    return out.push 48u8
+  let digits = @array.fill 10 0u8
+  let k: U32 = 0
+  let x = v
+  for ever:
+    if x == 0 or k >= digits.length:
+      break
+    digits[k] := (48 + (x % 10)).to_u8
+    k := self + 1
+    x := self / 10
+  for ever:
+    if k == 0:
+      break
+    k := self - 1
+    if k < digits.length:
+      out := self.push digits[k]
+  return out
+
+func scan_and_emit (text: #[U8]) -> (out: own #[U8]) -> (pos: U32): (#[U8], U32) =>
+  let p = skip_ws text pos
+  if p >= text.length:
+    return (out, p)
+  let acc: U32 = 0
+  for ever:
+    if p >= text.length:
+      break
+    let c = text[p]
+    if c < 48u8 or c > 57u8:
+      break
+    acc := self * 10 + (c.to_u32 - 48)
+    p := self + 1
+  out := emit_uint_digits self (acc * 2)
+  out := self.push 44u8
+  return scan_and_emit text out p
+
+io run_worker_helpers (text: #[U8]): #[U8] =>
+  let (out, _) = scan_and_emit text #[] 0
+  return out

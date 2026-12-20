@@ -1,0 +1,7 @@
+func first (xs: #[1; U32]): U32 => xs[0]
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let sum = 0u32
+  for i in 0..n:
+    sum := self + first xs
+  return sum

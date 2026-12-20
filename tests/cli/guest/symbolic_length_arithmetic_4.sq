@@ -1,0 +1,35 @@
+type Vec2 is data = $Vec2 { x: F32, y: F32 }
+type Robots n is data = $Robots { pos: #[n; Vec2], vel: #[n; Vec2] }
+
+func spawn (r: own Robots n) -> (p: Vec2) -> (v: Vec2): Robots (n + 1) =>
+  let $Robots { pos, vel } = r
+  return $Robots { pos: pos.append p, vel: vel.append v }
+
+func despawn (r: own Robots (n + 1)): (Robots n, Vec2) =>
+  let $Robots { pos, vel } = r
+  let (pos2, last_p) = pos.pop_last
+  let (vel2, _) = vel.pop_last
+  return ($Robots { pos: pos2, vel: vel2 }, last_p)
+
+func merge_robots (a: Robots m) -> (b: Robots n): Robots (m + n) =>
+  $Robots { pos: a.pos.concat b.pos, vel: a.vel.concat b.vel }
+
+func total_x (r: Robots n): F32 =>
+  let acc = 0.0
+  for i in 0..r.pos.length:
+    acc := self + r.pos[i].x + r.vel[i].x
+  return acc
+
+io run_lockstep (_: Unit): F32 =>
+  let r2: Robots 2 = $Robots {
+    pos: #[$Vec2 { x: 1.0, y: 0.0 }, $Vec2 { x: 2.0, y: 0.0 }],
+    vel: #[$Vec2 { x: 10.0, y: 0.0 }, $Vec2 { x: 20.0, y: 0.0 }],
+  }
+  let r3: Robots 3 = spawn r2 ($Vec2 { x: 3.0, y: 0.0 }) ($Vec2 { x: 30.0, y: 0.0 })
+  let extra: Robots 1 = $Robots {
+    pos: #[$Vec2 { x: 4.0, y: 0.0 }],
+    vel: #[$Vec2 { x: 40.0, y: 0.0 }],
+  }
+  let r4: Robots 4 = merge_robots r3 extra
+  let (r3_back, dropped) = despawn r4
+  return total_x r3_back + dropped.x

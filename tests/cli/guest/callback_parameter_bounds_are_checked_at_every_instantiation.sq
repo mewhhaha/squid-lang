@@ -1,0 +1,6 @@
+type World = { salt: { state: #[1; U32] } }
+func head access: U32 => access.salt.state[0]
+func restore (read: world -> U32) -> (value: world) => read value
+func decode access => restore head access
+func run_with (world: World): U32 => decode world
+io run (n: U32): U32 => run_with { salt: { state: #[n] } }

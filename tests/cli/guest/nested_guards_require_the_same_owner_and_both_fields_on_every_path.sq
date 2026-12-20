@@ -1,0 +1,9 @@
+type Pool = { state: #[U32], tag: U32 }
+type World = { salt: Pool }
+func head access: U32 => access.salt.state[0]
+func guarded (world: own World) -> (n: U32): U32 =>
+  if world.salt.state.length == 0:
+    return 0
+  world.salt.tag := n
+  return head world
+io probe (xs: #[U32]): U32 => guarded { salt: { state: @copy xs, tag: 0 } } 8

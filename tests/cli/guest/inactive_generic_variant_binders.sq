@@ -1,0 +1,9 @@
+type Wrapped [left, right] is data = $Wrapped { value: left, count: right }
+type Read is data = $Items { rows: Wrapped [&[U32], U32], next: U32 } | $Reset U32
+const read = func (rows: &[U32]) -> (reset: Bool): Read => return
+  if reset then $Reset 7 else $Items { rows: $Wrapped { value: rows, count: 1 }, next: 3 }
+io const answer = func (reset: Bool): U32 => return do:
+  let values: Array U32 = #[42]
+  return case read (&values[0..1]) reset of
+    $Reset next => next
+    $Items {rows, next} => rows.value.at 0 + next

@@ -1,0 +1,6 @@
+io rec_sum (depth: U32): U32 =>
+  let buf = Array.create 8 0u32
+  buf[0] := depth + 10
+  buf[7] := depth * 3 + 1
+  let child = if depth > 0 then rec_sum (depth - 1) else 0
+  return buf[0] + buf[7] + child

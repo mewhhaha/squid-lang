@@ -1,0 +1,2 @@
+// rejects: type_mismatch
+func generated (): U32 => return 1.5

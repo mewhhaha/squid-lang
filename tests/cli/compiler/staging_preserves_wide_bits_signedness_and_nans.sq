@@ -1,0 +1,10 @@
+func calculate (): (U64, I64, F64) =>
+  let nan = F64.from_bits 0xfff8000000000001
+  let result: U64 = (U64.mul 0xffffffff 0xffffffff) >> 32
+  let negative: I64 = -4294967297
+  return (result, negative >> 32, F64.ceil nan)
+const staged = #run (calculate ())
+io values (): #[U32] =>
+  let (a, b, c) = staged
+  let d = (F64.to_bits c) >> 32
+  return #[a.to_u32, b.to_u32, d.to_u32]

@@ -1,0 +1,12 @@
+const step = func (value: U32): U32 => return @u32.add value 1
+const twice = func (value: U32): U32 => return step (step value)
+const four = func (value: U32): U32 => return twice (twice value)
+const negative = func (value: F32): F32 => return @f32.neg value
+const reverse = func (value: F32): F32 => return negative (negative value)
+const identity = func value => return value
+io const answer = func (input: U32): U32 => return do:
+  let marker: Array U32 = #[input]
+  return four (identity marker[0])
+io const floating = func (input: F32): F32 => return do:
+  let marker: Array F32 = #[input]
+  return reverse (identity marker[0])

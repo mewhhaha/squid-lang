@@ -1,0 +1,57 @@
+type ReadWrite = "GET" | "POST"
+type Method = "GET" | "POST" | "DELETE"
+
+// Unannotated function automatically refines to "GET" | "POST"
+func pick_method (write: Bool) =>
+  if write then "POST" else "GET"
+
+// Exhaustive match without wildcard (compiles to br_table on compact tag!)
+func status_code (m: Method): U32 =>
+  case m of
+    "GET" => 200
+    "POST" => 201
+    "DELETE" => 204
+
+func accept_method (m: Method): U32 => status_code m
+
+func text_len (t: Text): U32 => t.length
+
+func match_text (t: Text): U32 =>
+  case t of
+    "alpha" => 1
+    "beta" => 2
+    _ => 9
+
+io run_string_checks (): #[U32] =>
+  let m1 = pick_method false
+  let m2 = pick_method true
+  let m3: Method = "DELETE"
+
+  // Subset widening: "GET" | "POST" -> "GET" | "POST" | "DELETE"
+  let c1 = accept_method m1
+  let c2 = accept_method m2
+  let c3 = accept_method m3
+
+  // Equality (both sides)
+  let eq1 = m1 == "GET"
+  let eq2 = "POST" == m2
+  let ne1 = m1 != m2
+  let cross_eq = m2 == m3
+
+  // Widening to Text and .to_text
+  let t1: Text = m1
+  let t2 = m2.to_text
+  let t3 = m3.to_text
+  let len_ok = text_len m1 == 3 and t1.length == 3 and t2.length == 4 and t3.length == 6
+
+  // String pattern matching on plain Text
+  let pt1 = match_text "alpha"
+  let pt2 = match_text "beta"
+  let pt3 = match_text "gamma"
+
+  return #[
+    if c1 == 200 and c2 == 201 and c3 == 204 then 1 else 0,
+    if eq1 and eq2 and ne1 and not cross_eq then 1 else 0,
+    if len_ok then 1 else 0,
+    if pt1 == 1 and pt2 == 2 and pt3 == 9 then 1 else 0,
+  ]

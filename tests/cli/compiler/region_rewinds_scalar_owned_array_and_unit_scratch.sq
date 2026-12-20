@@ -1,0 +1,63 @@
+import * as arr from "std/array"
+
+// 1. Scalar return: 2000 iterations * 16384 U32 (64 KiB each) = 128 MiB scratch
+//    inside a tight 4 MiB stack + 4 MiB heap budget — succeeds ONLY with O(1) rewind!
+io bench_scalar_region (iters: U32): U32 =>
+  let total = 0u32
+  for i in 0u32..iters:
+    let score: U32 = region:
+      let scratch = @spark #[i + k | k <- 0u32..16384u32]
+      if scratch.length >= 16384u32:
+        return scratch[0u32] + scratch[16383u32]
+      return 0u32
+    total := total + score
+  return total
+
+// 2. Owned array return (stack-allocated small result outliving 64 KiB scratch):
+io bench_owned_array_region (iters: U32): U32 =>
+  let acc = 0u32
+  for i in 0u32..iters:
+    let out: #[U32] = region:
+      let scratch = @spark #[i + k | k <- 0u32..16384u32]
+      if scratch.length >= 16384u32:
+        let res = #[scratch[0u32], scratch[100u32], scratch[16383u32]]
+        return res
+      return #[0u32, 0u32, 0u32]
+    if out.length >= 3u32:
+      acc := acc + out[0u32] + out[1u32] + out[2u32]
+  return acc
+
+// 3. Owned array return (heap-grown result detaching with zero copy while scratch rewinds):
+io bench_heap_array_region (iters: U32): U32 =>
+  let acc = 0u32
+  for i in 0u32..iters:
+    let out: #[U32] = region:
+      let scratch = @spark #[i + k | k <- 0u32..16384u32]
+      let res: #[U32] = #[]
+      if scratch.length >= 16384u32:
+        res := res.push scratch[1u32]
+        res := res.push scratch[16382u32]
+      return res
+    if out.length >= 2u32:
+      acc := acc + out[0u32] + out[1u32]
+  return acc
+
+// 4. Statement-form Unit region writing into outer array:
+io unit_region_write (n: U32): U32 =>
+  let dst = #[0u32, 0u32, 0u32, 0u32]
+  for i in 0u32..n:
+    region:
+      let tmp = @spark #[i + k | k <- 0u32..4096u32]
+      if tmp.length >= 4096u32:
+        dst[0u32] := dst[0u32] + tmp[0u32]
+        dst[1u32] := dst[1u32] + tmp[4095u32]
+  return dst[0u32] + dst[1u32]
+
+// 5. Contextual keyword safety: identifier, param, and record field named `region`:
+type Box = { region: U32 }
+io use_region_ident (region: U32): U32 =>
+  let b: Box = { region: region + 10u32 }
+  let inner: U32 = region:
+    let tmp = #[b.region, 2u32, 3u32]
+    return tmp[0u32] + tmp[1u32] + tmp[2u32]
+  return inner

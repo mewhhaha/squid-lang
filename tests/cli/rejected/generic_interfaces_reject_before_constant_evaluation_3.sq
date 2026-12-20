@@ -1,0 +1,3 @@
+// rejects: entry_type
+io const earlier: U32 = @panic "earlier"
+io const answer = #[].at 0

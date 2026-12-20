@@ -1,0 +1,23 @@
+import * as simd from "std/simd"
+const plus = simd.u32_add (1, 2, 3, 4)
+const operation = simd.u32_mul
+const calculate = func seed => return simd.u32_sum (operation (plus (seed, seed, seed, seed)) (5, 6, 7, 8))
+io const runtime = func seed => return calculate seed
+io const staged = calculate 9
+io const flags = func seed => return simd.u32_sum (simd.u32_xor (simd.u32_and (seed, seed, seed, seed) (1, 2, 4, 8)) (1, 2, 4, 8))
+io const snapshot = func seed => return do:
+  let before = #[seed, seed + 1, seed + 2, seed + 3, 99]
+  let after = simd.store 1 (simd.u32_add (simd.load 0 before) (10, 20, 30, 40)) before.copy
+  if after.length < 5:
+    break #[]
+  break #[before[1], after[0], after[1], after[2], after[3], after[4]]
+io const invalid_load = func index => return simd.u32_sum (simd.load index #[1, 2, 3, 4])
+io const invalid_store = func index => return simd.store index (1, 2, 3, 4) #[1, 2, 3, 4]
+io const ordered = func (value: F32) => return simd.f32_sum (16777216.0, value, value, -16777216.0)
+io const regrouped = func (value: F32) => return simd.f32_sum_pairwise (16777216.0, value, value, -16777216.0)
+io const converted = func (value: F32) => return do:
+  let (a, b, c, d) = simd.to_u32 (value, -1.0, 4294967296.0, 0.0 / 0.0)
+  break #[a, b, c, d]
+io const floating = func (value: F32) => return do:
+  let (a, b, c, d) = simd.f32_sqrt (simd.f32_mul (value, 2.0, 3.0, 4.0) (value, 2.0, 3.0, 4.0))
+  break #[a, b, c, d]

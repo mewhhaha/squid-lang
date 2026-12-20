@@ -1,0 +1,3 @@
+// rejects: type_mismatch
+type Pair is data= $Pair {x:U32,y:F32}
+io const answer= $Pair 42

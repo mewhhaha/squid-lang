@@ -1,0 +1,89 @@
+func leaf_push (arr: own #[U32]) -> (v: U32): (#[U32], U32) =>
+  arr := @storage.push self v
+  let n = arr.length
+  return (arr, n)
+
+func mid_push (arr: own #[U32]) -> (v: U32): (#[U32], U32) =>
+  let (arr2, n) = leaf_push arr v
+  let last = n - 1
+  let val = if n > 0 and last < arr2.length then arr2[last] + n else 0
+  return (arr2, val)
+
+func top_push (arr: own #[U32]) -> (v: U32): (#[U32], U32) =>
+  return mid_push arr (v * 2)
+
+io nested_grow_ops (n: U32): U32 =>
+  let arr: #[U32] = #[]
+  let acc: U32 = 0
+  for i in 0 .. n:
+    let (next_arr, delta) = top_push arr (i + 1)
+    arr := next_arr
+    acc := self + delta
+    if i < arr.length:
+      arr[i] := arr[i] + 1
+  if arr.length >= 2:
+    let last = @storage.pop arr
+    acc := self + last
+    arr := @storage.truncate self (arr.length - 1)
+  for i in 0 .. arr.length:
+    acc := self + arr[i]
+  return acc
+
+io nested_grow_oob (n: U32): U32 =>
+  let arr: #[U32] = #[]
+  for i in 0 .. n:
+    arr := @storage.push self i
+  arr := @storage.truncate self (n - 1)
+  return arr.at (n - 1)
+
+func step_spark (px: #[F32]) -> (vx: #[F32]): #[F32] =>
+  if vx.length < px.length:
+    return #[]
+  return @spark #[px[i] + vx[i] | i <- 0 .. px.length]
+
+// Uniquely-owned array forwarded into inlined spark helper (in-place reuse!)
+io spark_inline_unique (n: U32): #[F32] =>
+  let px = @array.fill n 0.0
+  let vx = @array.fill n 0.0
+  if px.length < n or vx.length < n:
+    return #[]
+  for i in 0 .. n:
+    px[i] := U32.to_f32 (i + 1)
+    vx[i] := 0.5
+  let out = px
+  for _ in 0 .. 8:
+    out := step_spark out vx
+  return out
+
+// Aliased array passed to inlined spark helper MUST NOT corrupt alias 'saved'!
+io spark_inline_aliased (n: U32): #[F32] =>
+  let px = @array.fill n 0.0
+  let vx = @array.fill n 0.0
+  if px.length < n or vx.length < n:
+    return #[]
+  for i in 0 .. n:
+    px[i] := U32.to_f32 (i + 1)
+    vx[i] := 10.0
+  let saved = px
+  let out = px
+  for _ in 0 .. 4:
+    out := step_spark out vx
+  let res = @array.fill (n * 2) 0.0
+  if saved.length < n or out.length < n or res.length < n:
+    return res
+  for i in 0 .. n:
+    res[i] := saved[i]
+    let j = n + i
+    if j < res.length:
+      res[j] := out[i]
+  return res
+
+// Direct spark inside loop referencing outer loop-invariant array MUST NOT overwrite outer array!
+io spark_direct_invariant_safe (n: U32): #[F32] =>
+  let vx = @array.fill n 10.0
+  let out = @array.fill n 1.0
+  for _ in 0 .. 4:
+    if out.length < n or vx.length < n:
+      break
+    out := @spark #[out[i] + vx[i] | i <- 0 .. n]
+  return out

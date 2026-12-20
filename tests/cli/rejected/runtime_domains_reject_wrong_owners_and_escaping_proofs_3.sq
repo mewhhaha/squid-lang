@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+func choose (domain: #[n; U32]) -> (proof: Index n): U32 =>
+  let one: #[n; U32] = #[0]
+  return one[proof]
+io read (values: #[U32]): U32 =>
+  @storage.with_indices values (func domain => choose domain (@storage.index domain 0))

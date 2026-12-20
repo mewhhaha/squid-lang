@@ -1,0 +1,10 @@
+io scale (x: U32): U32 => x * 2 + x / 3
+func times (x: U32): U32 => x * 2
+func plus (x: U32): U32 => x + 1
+@[noinline]
+func apply (f: U32 -> U32) -> (n: U32): U32 =>
+  let sum = 0
+  for i in 0..n:
+    sum := self + f i + 4
+  return sum
+io run (n: U32): U32 => apply plus n

@@ -1,0 +1,4 @@
+// rejects: parallel_mutable_capture
+io bad (n: U32): #[U32] =>
+  let xs = @array.fill n 7
+  return @par_spark #[xs[i] + 1 | i <- 0 .. xs.length]

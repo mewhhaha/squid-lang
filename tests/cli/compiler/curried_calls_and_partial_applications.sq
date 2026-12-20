@@ -1,0 +1,5 @@
+func add (left: U32) -> (right: U32) : U32 => return @u32.add left right
+const plus_two = add 2
+const identity = func value => return value
+io apply (value: U32) : U32 => return identity (plus_two value)
+io answer () : U32 => return add 20 22

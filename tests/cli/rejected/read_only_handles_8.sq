@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+io bad (): U32 =>
+  let rows: Array U32 = #[1, 2]
+  let s = @freeze rows
+  s := @storage.push self 3
+  return 0

@@ -1,0 +1,3 @@
+// rejects: missing_implementation
+import { Default } from "std/default"
+io main (): #[1..; U32] => return Default.default ()

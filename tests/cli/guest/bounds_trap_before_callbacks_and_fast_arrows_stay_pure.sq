@@ -1,0 +1,5 @@
+import * as summary from "std/summary"
+const add = func (left: U32) => return func (right: U32) => return @u32.add left right
+const bad = func (left: U32) => return func (right: U32) => return @u32.div left right
+io const query = func (input: Array U32) => return summary.query bad 0 (input.at 0) (input.at 1) (summary.build add 0 #[0,0,0])
+io const set = func (index: U32) => return summary.length (summary.set bad index 0 (summary.build add 0 #[0,0,0]))

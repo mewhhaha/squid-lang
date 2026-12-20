@@ -1,0 +1,5 @@
+// rejects: non_exhaustive_match
+func bad (opt: Maybe U32): U32 =>
+  case opt of
+    $Just v => v
+io main (_: Unit): U32 => bad ($Just 1)

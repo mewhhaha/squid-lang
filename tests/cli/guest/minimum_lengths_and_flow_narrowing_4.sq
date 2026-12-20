@@ -1,0 +1,48 @@
+func ends_sum (xs: #[1..; U32]): U32 =>
+  return xs.first + xs.last
+
+func at_least_three (xs: #[3..; U32]): U32 =>
+  return xs.first + xs[1] + xs[2] + xs.last
+
+func head_plus_tail_len (xs: #[1..; U32]): U32 =>
+  let [head, ...tail] = xs
+  return head + tail.length
+
+func case_exhaustive (xs: #[1..; U32]): U32 =>
+  case xs of
+    [h, ...rest] => h * 10 + rest.length
+
+func push_keeps_non_empty (xs: own #[1..; U32]) -> (v: U32): U32 =>
+  let ys: #[1..; U32] = xs.push v
+  return ys.first + ys.last
+
+func sum_dynamic (xs: #[U32]): U32 =>
+  let acc = 0
+  for x in xs:
+    acc := self + x
+  return acc
+
+io run_non_empty (_: Unit): U32 =>
+  let a: #[1..; U32] = #[10, 20, 30]
+  let b: #[3..; U32] = #[5, 6, 7, 8]
+  let fixed: #[3; U32] = #[100, 200, 300]
+  // Widen #[3; U32] -> #[1..; U32] and #[1..; U32] -> #[U32]
+  let s1 = ends_sum a + ends_sum fixed + at_least_three b
+  let s2 = head_plus_tail_len a + case_exhaustive a + sum_dynamic a
+  let s3 = push_keeps_non_empty (#[7, 8]) 9
+  return s1 + s2 + s3
+
+io guarded_first (xs: #[U32]): U32 =>
+  if xs.length == 0:
+    return 0
+  return xs.first + xs.last
+
+io guarded_is_empty (xs: #[U32]): U32 =>
+  if not xs.is_empty:
+    return ends_sum xs
+  return 0
+
+io via_non_empty (xs: #[U32]): U32 =>
+  case xs.non_empty of
+    $Just ne => ne.first + ne.last
+    $Nothing => 0

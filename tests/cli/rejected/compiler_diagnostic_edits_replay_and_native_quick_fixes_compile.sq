@@ -1,0 +1,3 @@
+// rejects: unknown_name
+type Opt is data = $Just U32 | $Nothing
+func main (): Opt => return Just 1

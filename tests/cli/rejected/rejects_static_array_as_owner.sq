@@ -1,0 +1,10 @@
+// rejects: own_argument
+const STATIC_ARR: #[U32] = #[1, 2, 3, 4]
+
+func mutate_it (a: own #[U32]): #[U32] =>
+  a[0] := 99
+  return a
+
+io run (n: U32): U32 =>
+  let b = mutate_it STATIC_ARR
+  return b[0] + n

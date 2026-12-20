@@ -1,0 +1,4 @@
+io run (xs: #[U32]): U32 =>
+  if xs.length >= 2:
+    return xs[1]
+  return 0

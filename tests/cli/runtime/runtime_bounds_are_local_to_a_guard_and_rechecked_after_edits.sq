@@ -1,0 +1,8 @@
+func second (xs: #[U32]): U32 => return xs[1]
+io probe (xs: #[U32]): U32 =>
+  if xs.length < 2:
+    return 0
+  return second xs
+io dynamic (i: U32): U32 =>
+  let xs = #[7, 9]
+  return xs[i]

@@ -1,0 +1,18 @@
+func fold (f: U32 -> U32 -> U32) -> (init: U32) -> (xs: #[U32]): U32 =>
+  let acc = init
+  for x in xs:
+    acc := f self x
+  return acc
+func make_op (k: U32): U32 -> U32 -> U32 => func a -> b => a * k + b
+const (><) = make_op 10
+io const hof_sum = func (): U32 => fold (+) 0 #[10, 20, 12]
+io const partial_op = func (): U32 =>
+  let add10 = (+) 10
+  return add10 32
+io const ignore_named_add = func (): U32 =>
+  let add = func left -> right => @u32.sub left right
+  return 20 + 22
+io const local_shadow = func (): U32 =>
+  let (+) = func (a: U32) -> (b: U32): U32 => @u32.mul a b
+  return 6 + 7
+io const closure_op = func (): U32 => 4 >< 2

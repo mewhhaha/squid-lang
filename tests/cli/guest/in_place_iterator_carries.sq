@@ -1,0 +1,57 @@
+type SwapIter is data = $SwapIter { a: U32, b: U32, left: U32 }
+func SwapIter.iter (self: SwapIter): SwapIter => self
+func SwapIter.next (self: SwapIter): Maybe (U32, SwapIter) =>
+  if self.left == 0:
+    return $Nothing
+  return $Just (self.a, $SwapIter { a: self.b, b: self.a + self.b, left: self.left - 1 })
+
+type TagItem is data = $Zero | $Val U32
+
+func next_tagged (k: U32): Maybe (TagItem, U32) =>
+  if k == 0:
+    return $Nothing
+  if (k & 1) == 0:
+    return $Just ($Zero, k - 1)
+  return $Just ($Val (k * 10), k - 1)
+
+io fib_iter (n: U32): U32 =>
+  let sum: U32 = 0
+  for x in $SwapIter { a: 1, b: 1, left: n }:
+    sum := self + x
+  return sum
+
+// Negative #1: manual loop reads old cursor AFTER next_step -> must not clobber old cursor!
+io manual_read_old (n: U32): U32 =>
+  let cur = $SwapIter { a: 2, b: 5, left: n }
+  let acc: U32 = 0
+  for ever:
+    let $Just (v, rest) = cur.next else:
+      break
+    // Uses old cur.b AFTER rest is produced!
+    acc := self + v * 10 + cur.b
+    cur := rest
+  return acc
+
+// Negative #2: manual loop reads carry.outgoing after loop exits (both $Nothing and mid-body break)!
+io manual_outgoing (packed: U32): U32 =>
+  let n = packed / 1000
+  let stop_at = packed % 1000
+  let cur = $SwapIter { a: 1, b: 2, left: n }
+  for ever:
+    let $Just (v, rest) = cur.next else:
+      break
+    cur := rest
+    if v >= stop_at:
+      break
+  return cur.a * 10000 + cur.b * 100 + cur.left
+
+// Negative #3: refutable item pattern ($Val x) inside $Just with outgoing cursor read!
+io refutable_item (start: U32): U32 =>
+  let cur: U32 = start
+  let acc: U32 = 0
+  for ever:
+    let $Just ($Val v, rest) = next_tagged cur else:
+      break
+    acc := self + v
+    cur := rest
+  return acc * 100 + cur

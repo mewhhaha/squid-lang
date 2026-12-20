@@ -1,0 +1,39 @@
+io sum_u8_view (v: &[U8]): U32 =>
+  let acc: U32 = 0
+  for b in v:
+    acc := self + U8.to_u32 b
+  return acc
+
+io sum_u8_subslice_ctrl (v: &[U8]): U32 =>
+  if v.length < 4:
+    return 0
+  let sub = &v[2..v.length - 1]
+  let acc: U32 = 0
+  for b in sub:
+    if b == 45u8:
+      continue
+    if b == 33u8:
+      break
+    acc := self + U8.to_u32 b
+  return acc
+
+io sum_u32_view (v: &[U32]): U32 =>
+  let acc: U32 = 0
+  for x in v:
+    acc := self + x
+  return acc
+
+io sum_u32_subslice (v: &[U32]): U32 =>
+  if v.length < 3:
+    return 0
+  let sub = &v[1..v.length - 1]
+  let acc: U32 = 0
+  for x in sub:
+    acc := self + x * 2
+  return acc
+
+io sum_u64_view (v: &[U64]): U64 =>
+  let acc: U64 = 0u64
+  for x in v:
+    acc := self + x
+  return acc

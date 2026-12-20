@@ -1,0 +1,32 @@
+type Beat is data = $Up | $Down
+io const direct = func (n: U32) : U32 => return do:
+  let beat = if n > 0 then $Up else $Down
+  let count = 2
+  case beat of
+    $Up => do:
+      count := self + 5
+      break ()
+    $Down => do:
+      count := self + 1
+  break count
+io const looped = func (n: U32) : U32 => return do:
+  let total = 0
+  for index in 0..n:
+    let beat = if index % 2 == 0 then $Up else $Down
+    case beat of
+      $Up => do:
+        total := self + 10
+      $Down => do:
+        total := self + 1
+  break total
+io const breaking = func (n: U32) : U32 => return do:
+  let total = 0
+  for index in 0..10:
+    let beat = if index < n then $Up else $Down
+    case beat of
+      $Up => do:
+        total := self + 2
+      $Down => do:
+        total := self + 100
+        break
+  break total

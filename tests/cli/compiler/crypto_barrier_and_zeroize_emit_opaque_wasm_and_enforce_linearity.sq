@@ -1,0 +1,23 @@
+import * as crypto from "std/crypto"
+
+io check_crypto (input: #[U8]): U32 =>
+  let copy_buf = @copy input
+  let same = crypto.constant_time_eq (&input[..]) (&copy_buf[..])
+  let choice: U32 = if same then 1 else 0
+  let picked = crypto.ct_select_u64 choice 1u64 0u64
+  crypto.zeroize_bytes copy_buf
+  return picked.to_u32
+
+io leak_canary (): U32 =>
+  let buf: #[U8] = Array.with_capacity 64
+  for i in 0..24:
+    buf := self.push (0xa0u8 + i.to_u8)
+  return buf.length
+
+io wipe_canary (): U32 =>
+  let buf: #[U8] = Array.with_capacity 64
+  for i in 0..24:
+    buf := self.push (0xa0u8 + i.to_u8)
+  let len = buf.length
+  @crypto.zeroize buf
+  return len

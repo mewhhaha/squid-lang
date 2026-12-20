@@ -1,0 +1,19 @@
+func fib (n: U32): U32 =>
+  if n <= 1u32:
+    return n
+  return fib (n - 1u32) + fib (n - 2u32)
+
+func weighted_sum (xs: &[U32]) -> (k: U32): U32 =>
+  let acc: U32 = 0
+  for i in 0..xs.length:
+    acc := self + xs[i] * (i + k)
+  return acc
+
+io run (x: U32): U32 =>
+  let shared: *#[U32] = @freeze #[1u32, 2u32, 3u32, 4u32]
+  let view = &shared[..]
+  use a <~ fib x
+  use b <~ fib (x + 1u32)
+  use c <~ weighted_sum view 2u32
+  use d <~ weighted_sum view 5u32
+  return a + b + c + d

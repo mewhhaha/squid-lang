@@ -1,0 +1,35 @@
+func insert_top3 (a: U32) -> (b: U32) -> (c: U32) -> (v: U32): (U32, U32, U32) =>
+  if v >= a:
+    return (v, a, b)
+  if v >= b:
+    return (a, v, b)
+  if v >= c:
+    return (a, b, v)
+  return (a, b, c)
+
+func rot3 (a: U32) -> (b: U32) -> (c: U32): (U32, U32, U32) =>
+  return (b, c, a)
+
+func swap2 (a: U32) -> (b: U32): (U32, U32) =>
+  return (b, a)
+
+io top3_sum (xs: #[U32]): U32 =>
+  let top: (U32, U32, U32) = (0, 0, 0)
+  for x in xs:
+    let (a, b, c) = top
+    top := insert_top3 a b c x
+  let (a, b, c) = top
+  return a * 10000 + b * 100 + c
+
+io test_cycles (steps: U32): U32 =>
+  let tri: (U32, U32, U32) = (1, 2, 3)
+  let pair: (U32, U32) = (10, 20)
+  for i in 0..steps:
+    let (a, b, c) = tri
+    tri := rot3 a b c
+    if (i & 1) == 0:
+      let (x, y) = pair
+      pair := swap2 x y
+  let (a, b, c) = tri
+  let (x, y) = pair
+  return a * 10000 + b * 1000 + c * 100 + x + y * 2

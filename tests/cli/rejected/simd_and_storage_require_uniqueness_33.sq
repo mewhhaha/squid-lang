@@ -1,0 +1,6 @@
+// rejects: own_argument
+io bad (): U32 =>
+  let xs = #[1]
+  let alias = xs
+  let s = @freeze xs
+  return alias[0] + s[0]

@@ -1,0 +1,6 @@
+// rejects: function_return_required
+func bad (flag: Bool): U32 =>
+  let x: U32 = region:
+    if flag:
+      return 1u32
+  return x

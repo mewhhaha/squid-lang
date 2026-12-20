@@ -1,0 +1,6 @@
+func head access: U32 => access.salt.state[0]
+func bump (own w) =>
+  w.tag := 9u32
+  return w
+func pick (own w) => head (bump w)
+io run (n: U32): U32 => pick { salt: { state: #[n] }, tag: 0u32 }

@@ -1,0 +1,9 @@
+// rejects: aliased_update
+func f (xs: #[(U32, U32)]): #[(U32, U32)] =>
+  if xs.length > 0:
+    xs[0] := (1, 2)
+  return xs
+io main (): U32 =>
+  let out = f #[(0, 0)]
+  let (a, b) = out.at 0
+  return a + b

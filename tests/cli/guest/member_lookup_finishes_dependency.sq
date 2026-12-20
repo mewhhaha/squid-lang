@@ -1,0 +1,7 @@
+type Box is data = $Box U32
+const Box.get = func box => return case box of
+  $Box value => value
+const read = func value => return value.get
+const first = read ($Box 40)
+const second = @u32.add first 2
+io const answer = func () => return @u32.add first second

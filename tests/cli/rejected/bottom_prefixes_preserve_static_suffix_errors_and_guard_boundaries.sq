@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io const answer:Unit->U32=func()=> return do:
+  let stop=(@panic "stop",0)
+  let bad:U32=true
+  break 42

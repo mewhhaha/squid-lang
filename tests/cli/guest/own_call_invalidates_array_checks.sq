@@ -1,0 +1,55 @@
+type Span is data = $Span { start: U32, count: U32 }
+
+// Deliberately large enough to stay non-inlined while taking `labels: own #[U32]`
+// and growing it via bulk push loop, mirroring ink/ui/tree.store_node + declare_owned.
+func push_pair (a: &[U32]) -> (b: &[U32]) -> (c: &[U32]) -> (labels: own #[U32]): (Span, #[U32]) =>
+  let s = labels.length
+  for x in a:
+    labels := @storage.push self x
+  let d = labels.length
+  for x in b:
+    labels := @storage.push self x
+  let e = labels.length
+  for x in c:
+    labels := @storage.push self x
+  let total = a.length + b.length + c.length + (d - s) * 0 + (e - d) * 0
+  return ($Span { start: s, count: total }, labels)
+
+// Small wrapper that gets inlined and returns (labels, spans).
+func declare_pair (a: &[U32]) -> (b: &[U32]) -> (c: &[U32]) -> (labels: own #[U32]) -> (spans: own #[Span]): (#[U32], #[Span]) =>
+  let (sp, labels) = push_pair a b c labels
+  spans := @storage.push self sp
+  return (labels, spans)
+
+func check_spans (labels: &[U32]) -> (spans: &[Span]): U32 =>
+  let sum: U32 = 0
+  for sp in spans:
+    let start = sp.start
+    let count = sp.count
+    if start > labels.length or count > labels.length - start:
+      return @panic "span outside labels"
+    let end = start + count
+    if end <= labels.length:
+      for i in start .. end:
+        sum := self + labels[i]
+  return sum
+
+io test_own_call_invalidation (n: U32): #[U32] =>
+  let src = #[10, 20, 30]
+  let empty: #[U32] = #[]
+  let a = &src[0..1]
+  let b = &src[1..2]
+  let c = &empty[0..0]
+  let labels: #[U32] = #[]
+  let spans: #[Span] = #[]
+  let (labels, spans) = declare_pair a b c labels spans
+  let (labels, spans) = declare_pair a b c labels spans
+  let (labels, spans) = declare_pair a b c labels spans
+  // First check caches `labels` (base, length=6) in checked_arrays.
+  let first = check_spans (&labels[0..labels.length]) (&spans[0..spans.length])
+  // Subsequent declare_pair calls grow `labels` past initial capacity (6 -> 8 -> 10).
+  let (labels, spans) = declare_pair a b c labels spans
+  let (labels, spans) = declare_pair a b c labels spans
+  // Must NOT reuse stale length=6 or stale pre-realloc base!
+  let second = check_spans (&labels[0..labels.length]) (&spans[0..spans.length])
+  return #[first, second, labels.length, spans.length + n * 0]

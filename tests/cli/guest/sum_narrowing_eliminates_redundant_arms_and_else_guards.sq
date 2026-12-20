@@ -1,0 +1,59 @@
+type State is data = $Idle | $Running { tick: U32 } | $Failed U32
+type Envelope is data = $Envelope { payload: Maybe #[U32], state: State }
+
+func maybe_sum (opt: Maybe #[U32]): U32 =>
+  if opt != $Nothing:
+    let $Just xs = opt
+    return xs.length
+  return 0
+
+func swapped_check (opt: Maybe U32): U32 =>
+  if $Nothing == opt:
+    return 0
+  return case opt of
+    $Just v => v * 2
+
+func is_some_and_is_none (opt: Maybe U32): U32 =>
+  let total = 0
+  if opt.is_some:
+    let $Just v = opt
+    total := self + v
+  if not opt.is_none:
+    total := self + case opt of
+      $Just v => v + 1
+  return total
+
+func result_preds (res: Result [U32, U32]): U32 =>
+  if res.is_ok:
+    let $Ok v = res
+    return v + 100
+  let $Err e = res
+  return e
+
+func state_after_idle (s: State): U32 =>
+  if s == $Idle:
+    return 0
+  return case s of
+    $Running { tick } => tick
+    $Failed code => code + 1000
+
+func envelope_narrow (env: Envelope): U32 =>
+  let out = 0
+  if env.payload != $Nothing:
+    let $Just xs = env.payload
+    out := self + xs.length
+  if env.state != $Idle:
+    out := self + case env.state of
+      $Running { tick } => tick
+      $Failed code => code
+  return out
+
+io run_sum_narrow (_: Unit): U32 =>
+  let a = maybe_sum ($Just #[1, 2, 3]) + maybe_sum $Nothing
+  let b = swapped_check ($Just 7) + swapped_check $Nothing
+  let c = is_some_and_is_none ($Just 10) + is_some_and_is_none $Nothing
+  let d = result_preds ($Ok 5) + result_preds ($Err 9)
+  let e = state_after_idle $Idle + state_after_idle ($Running { tick: 42 }) + state_after_idle ($Failed 3)
+  let f = envelope_narrow ($Envelope { payload: $Just #[8, 9], state: $Running { tick: 11 } })
+  // a=3, b=14, c=21, d=105+9=114, e=42+1003=1045, f=2+11=13 -> total = 1210
+  return a + b + c + d + e + f

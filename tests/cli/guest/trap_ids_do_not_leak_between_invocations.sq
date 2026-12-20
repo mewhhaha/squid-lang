@@ -1,0 +1,4 @@
+io first_panic (): U32 => return @panic "first panic"
+io second_panic (): U32 => return @panic "second panic"
+io div_zero (): U32 => return @u32.div 1 0
+io ok_value (): U32 => return 42

@@ -1,0 +1,4 @@
+// rejects: invalid_operator
+io bad (): U32 => do:
+  let x = -1
+  return x + 1u32

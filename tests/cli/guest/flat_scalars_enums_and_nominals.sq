@@ -1,0 +1,82 @@
+type Color is data = $Red | $Green | $Blue
+type Chain is data = $End | $Link { v: U32, next: Chain }
+
+func chain_sum (c: Chain): U32 =>
+  let cur = c
+  let acc: U32 = 0
+  for ever:
+    case cur of
+      $End =>
+        break
+      $Link { v, next } =>
+        acc := self + v
+        cur := next
+  return acc
+
+io test_flat_ops (): #[U32] =>
+  let u: %[U32] = Packed.with_capacity 4
+  u := self.push 10
+  u := self.push 20
+  u := self.reserve 16
+  let extra_p = %[30, 40]
+  u := self.extend extra_p
+  let arr = #[50, 60, 70]
+  u := self.extend_array arr
+  u := self.extend_view (&arr[1..3])
+  // u = [10, 20, 30, 40, 50, 60, 70, 60, 70] -> sum = 410, len = 9
+  let snap = u.copy
+  let (u2, pval) = u.pop
+  u := u2
+  // snap still has 9 items; u has 8 items
+  let joined = Packed.concat snap %[1, 2]
+  let as_arr = joined.to_array
+  let round = as_arr.to_packed
+  let back = Array.from_packed round
+  let dst_arr: #[U32] = #[9]
+  dst_arr := self.extend_packed %[8, 7]
+
+  // Packed Bool & U64 & F64 & Color & recursive Chain
+  let flags: %[Bool] = %[true, false, true, true]
+  let tcount: U32 = 0
+  for f in flags:
+    if f:
+      tcount := self + 1
+  let wide: %[U64] = %[100u64, 200u64, 300u64]
+  let wsum: U64 = 0u64
+  for w in wide:
+    wsum := self + w
+  let cols: %[Color] = %[$Red, $Green, $Blue, $Green]
+  let cscore: U32 = 0
+  for col in cols:
+    case col of
+      $Red =>
+        cscore := self + 1
+      $Green =>
+        cscore := self + 10
+      $Blue =>
+        cscore := self + 100
+  let c1 = $Link { v: 3, next: $Link { v: 4, next: $End } }
+  let c2 = $Link { v: 10, next: $End }
+  let chains: %[Chain] = %[c1, $End, c2]
+  let chsum: U32 = 0
+  for ch in chains:
+    chsum := self + chain_sum ch
+
+  let sum_back: U32 = 0
+  for x in back:
+    sum_back := self + x
+  if dst_arr.length < 3:
+    return #[]
+  return #[
+    u.length,
+    snap.length,
+    pval,
+    joined.length,
+    back.length,
+    sum_back,
+    dst_arr[0] + dst_arr[1] + dst_arr[2],
+    tcount,
+    wsum.to_u32,
+    cscore,
+    chsum,
+  ]

@@ -1,0 +1,8 @@
+// rejects: own_argument
+func wipe_borrowed (buf: #[U8]): Unit =>
+  @crypto.zeroize buf
+  return ()
+io bad (): U32 =>
+  let buf: #[U8] = #[1u8, 2, 3]
+  wipe_borrowed buf
+  return buf.length

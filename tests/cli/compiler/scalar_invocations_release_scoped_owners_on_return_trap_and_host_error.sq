@@ -1,0 +1,7 @@
+io run (host: U32 -> U32 ! {Foreign}) : U32 ! {Foreign} => return do:
+  let values: Array U32 = #[7, 11]
+  use at <- host values[0]
+  if at >= values.length:
+    return @panic "outside the invocation"
+  use result <- host values[at]
+  return values[at] + result

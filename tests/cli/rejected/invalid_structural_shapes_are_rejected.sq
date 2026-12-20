@@ -1,0 +1,2 @@
+// rejects: duplicate_record_field
+io const answer = ({ x: 1, x: 2 }).x

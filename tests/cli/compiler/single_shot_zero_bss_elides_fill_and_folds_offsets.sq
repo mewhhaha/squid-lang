@@ -1,0 +1,13 @@
+io test_bss (idx: U32): U32 =>
+  let zeros: #[64; _] = Array.create 64 0u32
+  let nines: #[16; _] = Array.create 16 9u32
+  zeros[0] := 100
+  zeros[63] := 200
+  if idx < zeros.length:
+    zeros[idx] := self + 5
+  let total: U32 = 0
+  for i in 0..zeros.length:
+    total := self + zeros[i]
+  for j in 0..nines.length:
+    total := self + nines[j]
+  return total

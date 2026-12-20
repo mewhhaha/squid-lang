@@ -1,0 +1,43 @@
+func read_sum (xs: #[U32]): U32 =>
+  let s: U32 = 0
+  for i in 0 .. xs.length:
+    s := self + xs[i]
+  return s
+
+func bump_first (m: own #[U32]): #[U32] =>
+  if m.length == 0:
+    return m
+  m[0] := m[0] + 1
+  return m
+
+func with_val (n: U32) -> (f: U32 -> #[U32]): #[U32] => f n
+
+io test_lambda_small_arrays (n: U32): #[U32] =>
+  // Case 1: small literal inside lambda passed to callee (mirrors six-more-ecs_membership_edits)
+  let r1 = with_val n (func (x: U32): #[U32] =>
+    let ids = #[0, x / 2, x - 1]
+    return #[read_sum ids])
+  // Case 2: 1-element literal inside lambda mutated and loop-carried across calls (mirrors incremental-query_cached/uncached)
+  let r2 = with_val n (func (x: U32): #[U32] =>
+    let meta: #[U32] = #[0]
+    let acc: U32 = 0
+    for i in 0 .. 4:
+      if i == 2 and meta.length > 0:
+        meta[0] := 0
+      meta := bump_first self
+      if meta.length > 0:
+        acc := self + meta[0]
+    return #[acc, meta.at 0])
+  // Case 3: small literal inside lambda grown via bulk push loop (mirrors followup-six-publish_*)
+  let r3 = with_val n (func (x: U32): #[U32] =>
+    let out: #[U32] = #[1, 2, 3, x]
+    for i in 0 .. 3:
+      for w in #[i, i + 1, i + 2]:
+        out := @storage.push self w
+    return out)
+  // Case 4: genuinely non-escaping small literal inside lambda (positive DirectArray path)
+  let r4 = with_val n (func (x: U32): #[U32] =>
+    let local_arr = #[x, x + 1, x + 2]
+    local_arr[1] := local_arr[0] + local_arr[2]
+    return #[local_arr[0] + local_arr[1] + local_arr[2]])
+  return #[r1.at 0, r2.at 0, r2.at 1, r3.length, r3.at (r3.length - 1), r4.at 0]

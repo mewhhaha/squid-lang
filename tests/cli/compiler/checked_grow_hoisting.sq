@@ -1,0 +1,21 @@
+func fill_and_bump (dst: own #[U32]) -> (n: U32): #[U32] =>
+  let seed: U32 = 17
+  for i in 0 .. n:
+    seed := (self * 1103515245 + 12345) & 0xFFFF
+    dst := self.push (seed ^ i)
+  dst := Array.reserve self n
+  let extra = #[10u32, 20u32, 30u32]
+  for _ in 0 .. 5:
+    dst := Array.extend self extra
+  for i in 0 .. dst.length:
+    dst[i] := self + 1
+  return dst
+
+io run_grow (n: U32): #[U32] =>
+  // Start with tiny capacity so push grows past initial stack backing onto heap mid-loop.
+  let buf: #[U32] = Array.with_capacity 4
+  let filled = fill_and_bump buf n
+  let sum: U32 = 0
+  for i in 0 .. filled.length:
+    sum := self + filled[i]
+  return #[filled.length, sum]

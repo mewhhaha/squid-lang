@@ -1,0 +1,6 @@
+effect Read: Unit -> U32
+const alias = Read
+io const answer = func (host: Unit -> U32 ! {Foreign}) => return do:
+  let provider = @effect.provider Read host
+  break do provider:
+    break @u32.add (alias ()) (alias ())

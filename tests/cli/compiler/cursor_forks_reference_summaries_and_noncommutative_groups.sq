@@ -1,0 +1,51 @@
+import * as rolling from "std/rolling"
+const add = func (left: U32) => return func (right: U32) => return @u32.add left right
+const image = func (p: {a: U32, b: U32, c: U32}) => return func (index: U32) => return case index of
+  0 => p.a
+  1 => p.b
+  _ => p.c
+const combine = func (left: {a: U32, b: U32, c: U32}) => return func (right: {a: U32, b: U32, c: U32}) => return {a: image left right.a, b: image left right.b, c: image left right.c}
+const inverse = func (p: {a: U32, b: U32, c: U32}) => return do:
+  let a = 0
+  let b = 0
+  let c = 0
+  for index in 0..3:
+    let value = image p index
+    if @u32.eq value 0:
+      a := index
+    if @u32.eq value 1:
+      b := index
+    if @u32.eq value 2:
+      c := index
+  break {a, b, c}
+const permutation = func (index: U32) => return case @u32.rem index 6 of
+  0 => {a: 0, b: 1, c: 2}
+  1 => {a: 1, b: 0, c: 2}
+  2 => {a: 2, b: 1, c: 0}
+  3 => {a: 0, b: 2, c: 1}
+  4 => {a: 1, b: 2, c: 0}
+  _ => {a: 2, b: 0, c: 1}
+const code = func value => return @u32.add (@u32.add (@u32.mul value.a 9) (@u32.mul value.b 3)) value.c
+io const monoid = func (width: U32) => return #[code value | value <- rolling.monoid combine {a: 0, b: 1, c: 2} width (@array.generate 257 permutation)]
+io const group = func (width: U32) => return #[code value | value <- rolling.group combine inverse {a: 0, b: 1, c: 2} width (@array.generate 257 permutation)]
+io const forks = func (width: U32) => return do:
+  let original = rolling.monoid add 0 width (@array.generate 32 (func index => return index))
+  use first <- original.next
+  let $Just (a, rest) = first else:
+    break #[]
+  let saved = rest
+  use second <- rest.next
+  let $Just (b, next) = second else:
+    break #[]
+  let pressure = @array.fill 8192 99
+  use repeated <- saved.next
+  let $Just (again, _) = repeated else:
+    break #[]
+  use third <- next.next
+  let $Just (c, _) = third else:
+    break #[]
+  break #[a, b, again, c]
+io const references = func (count: U32) => return do:
+  let values = @array.generate count (func index => return #[index])
+  let windows = rolling.monoid (func (left: Array U32) => return func (right: Array U32) => return @array.concat left right) #[] 3 values
+  break #[@u32.add (@u32.add (window.at 0) (window.at 1)) (window.at 2) | window <- windows]

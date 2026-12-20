@@ -1,0 +1,157 @@
+type Pos is data = $Pos { x: F32, y: F32, z: F32 }
+type Vel is data = $Vel { vx: F32, vy: F32, vz: F32 }
+type PairU32 = { a: U32, b: U32 }
+
+func make_pos (n: U32): #[Pos] =>
+  let ps: #[Pos] = #[]
+  for i in 0..n:
+    let f = U32.to_f32 (i + 1)
+    ps := self.push ($Pos { x: f * 0.5, y: f * 1.25, z: f * 2.0 })
+  return ps
+
+func make_vel (n: U32): #[Vel] =>
+  let vs: #[Vel] = #[]
+  for i in 0..n:
+    let f = U32.to_f32 ((i & 7) + 1)
+    vs := self.push ($Vel { vx: f * 0.25, vy: f * 0.5, vz: f * 0.75 })
+  return vs
+
+// 1. Contiguous k==3 cross-nominal AoS SIMD (Pos += Vel and Pos += Vel * dt)
+io aos3_add (n: U32): #[F32] =>
+  let ps = make_pos n
+  let vs = make_vel n
+  let len = min ps.length vs.length
+  for _ in 0..4:
+    if ps.length < len or vs.length < len:
+      break
+    for i in 0..len:
+      let $Pos { x, y, z } = ps[i]
+      let $Vel { vx, vy, vz } = vs[i]
+      ps[i] := $Pos { x: x + vx, y: y + vy, z: z + vz }
+  if ps.length < len:
+    return #[]
+  let out: #[F32] = #[]
+  for i in 0..len:
+    let $Pos { x, y, z } = ps[i]
+    out := self.push x
+    out := self.push y
+    out := self.push z
+  return out
+
+io aos3_fma (n: U32): #[F32] =>
+  let ps = make_pos n
+  let vs = make_vel n
+  let dt: F32 = 0.5
+  let len = min ps.length vs.length
+  if ps.length < len or vs.length < len:
+    return #[]
+  for i in 0..len:
+    let $Pos { x, y, z } = ps[i]
+    let $Vel { vx, vy, vz } = vs[i]
+    ps[i] := $Pos { x: x + vx * dt, y: y + vy * dt, z: z + vz * dt }
+  let out: #[F32] = #[]
+  for i in 0..len:
+    let $Pos { x, y, z } = ps[i]
+    out := self.push x
+    out := self.push y
+    out := self.push z
+  return out
+
+// 2. Shape 2 indirect ids[k] AoS SIMD: contiguous, non-zero offset contiguous, sparse increasing, unsorted+duplicates
+io aos3_indirect (ids: #[U32]): #[F32] =>
+  let n: U32 = 24
+  let ps = make_pos n
+  let vs = make_vel n
+  for _ in 0..5:
+    for k in 0..ids.length:
+      let id = ids[k]
+      if id >= ps.length or id >= vs.length:
+        return @panic "oob"
+      let $Pos { x, y, z } = ps[id]
+      let $Vel { vx, vy, vz } = vs[id]
+      ps[id] := $Pos { x: x + vx, y: y + vy, z: z + vz }
+  if ps.length < n:
+    return #[]
+  let out: #[F32] = #[]
+  for i in 0..n:
+    let $Pos { x, y, z } = ps[i]
+    out := self.push x
+    out := self.push y
+    out := self.push z
+  return out
+
+// Self-aliasing indirect update (ps[id] += ps[id])
+io aos3_indirect_self_alias (ids: #[U32]): #[F32] =>
+  let ps = make_pos 12
+  for _ in 0..3:
+    for k in 0..ids.length:
+      let id = ids[k]
+      if id >= ps.length:
+        return @panic "oob"
+      let $Pos { x, y, z } = ps[id]
+      ps[id] := $Pos { x: x + x, y: y + y, z: z + z }
+  if ps.length < 12:
+    return #[]
+  let out: #[F32] = #[]
+  for i in 0..12:
+    let $Pos { x, y, z } = ps[i]
+    out := self.push x
+    out := self.push y
+    out := self.push z
+  return out
+
+// Canonical NaN check through k==3 AoS SIMD + outer deferred-NaN loop
+io aos3_nan_canon (_: U32): #[F32] =>
+  let inf: F32 = 1.0 / 0.0
+  let ps: #[Pos] = #[]
+  let vs: #[Vel] = #[]
+  for _ in 0..8:
+    ps := self.push ($Pos { x: inf, y: 1.0, z: 0.0 })
+    vs := self.push ($Vel { vx: -inf, vy: 2.0, vz: 3.0 })
+  for _ in 0..3:
+    if ps.length < 8 or vs.length < 8:
+      break
+    for i in 0..8:
+      let $Pos { x, y, z } = ps[i]
+      let $Vel { vx, vy, vz } = vs[i]
+      ps[i] := $Pos { x: x + vx, y: y + vy, z: z + vz }
+  if ps.length < 8:
+    return #[]
+  let $Pos { x, y, z } = ps[7]
+  return #[x, y, z]
+
+// 3. #[T] SIMD reductions (+ and ^, U32/U64/record) & fast range-push (auto-grow, non-empty, const, AoS record)
+io arr_simd_red_and_fast_push (n: U32): #[U32] =>
+  let a: #[U32] = #[]
+  for i in 0..n:
+    a := self.push (i * 7 + 3)
+  let b: #[U32] = #[100, 200]
+  for i in 0..n:
+    b := self.push 9
+  let pairs: #[PairU32] = #[]
+  for i in 0..n:
+    pairs := self.push { a: i + 1, b: i * 2 + 3 }
+  let u64s: #[U64] = #[]
+  for i in 0..n:
+    u64s := self.push (i.to_u64 * 3u64 + 2u64)
+
+  let sum_a: U32 = 0
+  for x in a:
+    sum_a := self + x
+  let xor_a: U32 = 0
+  for x in a:
+    xor_a := self ^ x
+  let sum_b: U32 = 0
+  for x in b:
+    sum_b := self + x
+  let sum_p: U32 = 0
+  for { a: pa, b: pb } in pairs:
+    sum_p := self + pa + pb
+  let sum_64: U64 = 0u64
+  for x in u64s:
+    sum_64 := self + x
+  let xor_64: U64 = 0u64
+  for x in u64s:
+    xor_64 := self ^ x
+
+  return #[a.length, sum_a, xor_a, sum_b, sum_p, sum_64.to_u32, xor_64.to_u32]

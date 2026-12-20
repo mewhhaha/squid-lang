@@ -1,0 +1,8 @@
+// rejects: aliased_update
+func sneak (xs: #[U32]): U32 =>
+  let r = { g: xs, other: #[1] }
+  r.g := @storage.push self 2
+  return r.g[0] + r.other[0]
+io bad (): U32 =>
+  let items: #[U32] = #[1]
+  return sneak items

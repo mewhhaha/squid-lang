@@ -1,0 +1,31 @@
+io zero_captures (seed: U32): U32 =>
+  let k = func x => return x
+  let a = k 1
+  let g = func (n: U32) =>
+    let h = func y => return k y
+    let u = h 4
+    let f = h 2.5
+    return u + n + (if f > 2.0 then 10 else 0)
+  return a + g seed
+
+io one_capture (offset: U32): U32 =>
+  let k = func x => return (x, offset)
+  let (a, _) = k 1
+  let g = func (n: U32) =>
+    let h = func y => return k y
+    let (u, o1) = h 3
+    let (f, o2) = h 2.5
+    return u + o1 + o2 + n + (if f > 2.0 then 100 else 0)
+  return a + g 5
+
+io multi_and_chained_captures (c1: U32): U32 =>
+  let c2 = c1 + 2
+  let k1 = func x => return (x, c1, c2)
+  let k2 = func y => return k1 y
+  let (a, _, _) = k2 2
+  let g = func (n: U32) =>
+    let h = func z => return k2 z
+    let (u, x1, x2) = h 7
+    let (f, y1, y2) = h 1.5
+    return u + x1 + x2 + y1 + y2 + n + (if f > 1.0 then 1000 else 0)
+  return a + g 3

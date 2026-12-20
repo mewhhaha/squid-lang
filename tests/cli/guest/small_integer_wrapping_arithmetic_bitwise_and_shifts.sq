@@ -1,0 +1,32 @@
+io i8_wrap (x: I8): I8 => x + 1i8
+io i8_sub (x: I8): I8 => x - 1i8
+io i8_mul (x: I8): I8 => x * 3i8
+io i8_neg (x: I8): I8 => -x
+io i8_abs (x: I8): I8 => x.abs
+io i8_not (x: I8): I8 => x.bit_not
+io i8_shl (x: I8): I8 => x << 1i8
+io i8_shr (x: I8): I8 => x >> 1i8
+io i8_div (x: I8): I8 => x / (-1i8)
+io i8_rem (x: I8): I8 => x % (-1i8)
+io i8_cmp (x: I8): Bool => x < 0i8
+
+io u16_wrap (x: U16): U16 => x + 1u16
+io u16_sub (x: U16): U16 => x - 1u16
+io u16_not (x: U16): U16 => x.bit_not
+io u16_shl (x: U16): U16 => x << 17u16
+io u16_shr (x: U16): U16 => x >> 1u16
+io u16_div (x: U16): U16 => x / 10u16
+
+io i16_wrap (x: I16): I16 => x + 1i16
+io i16_neg (x: I16): I16 => -x
+io i16_abs (x: I16): I16 => x.abs
+io i16_not (x: I16): I16 => x.bit_not
+io i16_shr (x: I16): I16 => x >> 1i16
+io i16_div (x: I16): I16 => x / (-1i16)
+io i16_rem (x: I16): I16 => x % (-1i16)
+
+io contextual (_: Unit): I32 =>
+  let a: I8 = -128
+  let b: U16 = 65535
+  let c: I16 = -32768
+  return a.to_i32 + b.to_i32 + c.to_i32

@@ -1,0 +1,7 @@
+io run (n: U32): U32 =>
+  let s: U32 = 1
+  let acc: U32 = 0
+  for _ in 0..n:
+    s := s * 1664525 + 1013904223
+    acc := acc ^ (s & 255)
+  return acc

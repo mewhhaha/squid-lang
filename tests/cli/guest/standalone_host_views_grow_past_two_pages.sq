@@ -1,0 +1,21 @@
+io sum_u8 (buf: &[U8]): U64 =>
+  let acc: U64 = 0u64
+  for b in buf:
+    acc := self + U32.to_u64 (U8.to_u32 b)
+  return acc
+
+io sum_u32 (buf: &[U32]): U64 =>
+  let acc: U64 = 0u64
+  for i in 0..buf.length:
+    acc := self + U32.to_u64 buf[i]
+  return acc
+
+io dot_f64 (buf: &[F64]): F64 =>
+  let acc: F64 = 0.0f64
+  for x in buf:
+    acc := self + x * x
+  return acc
+
+io get_oob (buf: &[U8]): U32 =>
+  let bad = View.view buf 0 (buf.length + 1)
+  return bad.length

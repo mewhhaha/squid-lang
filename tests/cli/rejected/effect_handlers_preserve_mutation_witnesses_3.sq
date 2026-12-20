@@ -1,0 +1,12 @@
+// rejects: aliased_update
+const pool: #[U32] = #[1, 2, 3]
+effect Fire: Unit -> Unit
+func touch_pool (_: Unit): Unit =>
+  let _ = @storage.push pool 66
+  return ()
+func run_stored_op (): U32 =>
+  let f = Fire
+  let _ = do @effect.provider Fire touch_pool:
+    use f ()
+    break ()
+  return pool[@u32.sub pool.length 1]

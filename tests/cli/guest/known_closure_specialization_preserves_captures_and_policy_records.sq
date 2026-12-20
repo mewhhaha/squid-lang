@@ -1,0 +1,43 @@
+type Policy = {
+  accept: U32 -> Bool,
+  score: U32 -> U32 -> U32,
+}
+
+func accept_all (_: U32): Bool => true
+
+func make_accept_all (): U32 -> Bool => accept_all
+
+// Large enough not to inline into callers, exercising named ClosureSpec specialization.
+func run_policy (n: U32) -> (pol: Policy) -> (bias: U32): U32 =>
+  let acc: U32 = 0
+  let kept: U32 = 0
+  for i in 0 .. n:
+    if pol.accept i:
+      kept := self + 1
+      let v = pol.score i bias
+      acc := self + v
+    else:
+      acc := self + 1
+  if kept > 0:
+    return acc + kept
+  return acc
+
+func tail_loop (n: U32) -> (acc: U32) -> (f: U32 -> U32): U32 =>
+  if n == 0:
+    return acc
+  return tail_loop (n - 1) (acc + f n) f
+
+io test_specialize (n: U32): #[U32] =>
+  let k: U32 = 3
+  let p1: Policy = {
+    accept: make_accept_all (),
+    score: func (x: U32) -> (b: U32): U32 => x * k + b,
+  }
+  let p2: Policy = {
+    accept: func (x: U32): Bool => (x & 1) == 0,
+    score: func (x: U32) -> (b: U32): U32 => x + b * 2,
+  }
+  let r1 = run_policy n p1 5
+  let r2 = run_policy n p2 7
+  let r3 = tail_loop n 0 (func (x: U32): U32 => x + k)
+  return #[r1, r2, r3]

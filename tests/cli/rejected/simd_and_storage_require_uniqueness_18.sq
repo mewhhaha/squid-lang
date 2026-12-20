@@ -1,0 +1,5 @@
+// rejects: aliased_update
+func trim (xs: #[U32]): U32 =>
+  xs := @storage.truncate self 0
+  return xs.length
+io bad (): U32 => return trim #[1, 2]

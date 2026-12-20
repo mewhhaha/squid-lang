@@ -1,0 +1,26 @@
+type Pair is data = $Pair { x: U32, y: F32 }
+type Box a is data = $Box { value: a }
+type Wrapped is data = $Wrapped { value: (U32,F32) }
+type Action is data = $Action { action: Unit -> F32, offset: U32 }
+type Empty is data = $Empty {}
+const unbox = func box => return case box of
+  $Box value => value
+io const pair_value = func (value:U32) => return case $Pair {y:2.5,x:value} of
+  $Pair payload => @f32.add (@u32.to_f32 (@product.get payload 0)) (@product.get payload 1)
+io const tuple_value = func (value:U32) => return case $Pair {y:2.5,x:value} of
+  $Pair (x,y) => @f32.add (@u32.to_f32 x) y
+io const named_value = func (value:U32) => return case $Pair {y:2.5,x:value} of
+  $Pair {y,x} => @f32.add (@u32.to_f32 x) y
+io const local_value = func (value:U32) => return do:
+  let $Pair payload = $Pair {y:2.5,x:value}
+  break @f32.add (@u32.to_f32 (@product.get payload 0)) (@product.get payload 1)
+io const one_u32 = func (value:U32) => return unbox ($Box {value})
+io const one_f32 = func (value:F32) => return unbox ($Box {value})
+io const wrapped_value = func (value:F32) => return case $Wrapped {value:(40,value)} of
+  $Wrapped payload => @f32.add (@u32.to_f32 (@product.get payload 0)) (@product.get payload 1)
+io const higher_value = func (value:F32) => return case $Action {offset:40,action:func()=> return value} of
+  $Action (action,offset) => @f32.add (action ()) (@u32.to_f32 offset)
+io const folded = case $Pair {y:2.5,x:40} of
+  $Pair payload => @f32.add (@u32.to_f32 (@product.get payload 0)) (@product.get payload 1)
+io const empty = case $Empty {} of
+  $Empty {} => 42

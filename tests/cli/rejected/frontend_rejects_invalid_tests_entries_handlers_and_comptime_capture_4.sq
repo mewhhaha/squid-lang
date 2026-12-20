@@ -1,0 +1,2 @@
+// rejects: entry_type
+test "returns u32" => 42

@@ -1,0 +1,11 @@
+type Pool = { values: #[U32], tag: U32 }
+type World = { pool: Pool }
+func change (world: own World) -> (n: U32) =>
+  world.pool.tag := n
+  return world
+func guarded (world: own World) -> (n: U32): U32 =>
+  if world.pool.values.length == 0:
+    return 0
+  let next = change world n
+  return next.pool.values[0]
+io run (xs: #[U32]): U32 => guarded { pool: { values: @copy xs, tag: 0 } } 8

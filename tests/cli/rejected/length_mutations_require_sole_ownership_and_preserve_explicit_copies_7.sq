@@ -1,0 +1,6 @@
+// rejects: own_argument
+io bad (): U32 =>
+  let rows: #[U32] = #[1]
+  let saved = rows
+  rows := self.push 2
+  return saved.length

@@ -1,0 +1,130 @@
+type Event is data =
+  | $Tick
+  | $Big { a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32 }
+
+type Particle is data = $Particle {
+  id: U32,
+  x: F32,
+  y: F32,
+  z: F32,
+  vx: F32,
+  vy: F32,
+  hp: U32,
+}
+
+io test_packed_sum_seq (): #[U32] =>
+  let evs: ~[Event] = ~[]
+  for i in 0..2000:
+    if i % 100 == 0:
+      evs := evs.push ($Big { a: i, b: i + 1, c: i + 2, d: i + 3, e: i + 4, f: i + 5, g: i + 6, h: i + 7 })
+    else:
+      evs := evs.push $Tick
+  // Forward fused for+case scan
+  let tick_fwd: U32 = 0
+  let big_fwd: U32 = 0
+  for ev in evs:
+    case ev of
+      $Tick =>
+        tick_fwd := self + 1
+      $Big { a, h } =>
+        big_fwd := self + a + h
+  // Reversed fused for+case scan
+  let tick_rev: U32 = 0
+  let big_rev: U32 = 0
+  for ev in evs.reverse:
+    case ev of
+      $Tick =>
+        tick_rev := self + 1
+      $Big { a, h } =>
+        big_rev := self + a + h
+  // Random index on Tick and Big (forward & reversed)
+  let evs_rev = evs.reverse
+  if evs.length < 1901 or evs_rev.length < 100:
+    return #[]
+  let idx_0 = case evs[0] of
+    $Tick => 9999
+    $Big { h } => h
+  let idx_1 = case evs[1] of
+    $Tick => 111
+    $Big _ => 9999
+  let idx_1900 = case evs[1900] of
+    $Tick => 9999
+    $Big { a } => a
+  let rev_idx_99 = case evs_rev[99] of
+    $Tick => 9999
+    $Big { a } => a
+  // Mutate same-variant ($Big -> $Big) and cross-variant ($Tick -> $Big, $Big -> $Tick)
+  evs[0] := $Tick
+  evs[1] := $Big { a: 500, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 700 }
+  evs[100] := $Big { a: 800, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 900 }
+  let after_0 = case evs[0] of
+    $Tick => 1
+    $Big _ => 0
+  let after_1 = case evs[1] of
+    $Tick => 0
+    $Big { a, h } => a + h
+  let after_100 = case evs[100] of
+    $Tick => 0
+    $Big { a, h } => a + h
+  // Split & concat
+  let (l, r) = evs.split 500
+  let joined = r.concat l
+  let joined_ticks: U32 = 0
+  let joined_big_sum: U32 = 0
+  for ev in joined:
+    case ev of
+      $Tick =>
+        joined_ticks := self + 1
+      $Big { a, h } =>
+        joined_big_sum := self + a + h
+  return #[
+    tick_fwd, big_fwd, tick_rev, big_rev,
+    idx_0, idx_1, idx_1900, rev_idx_99,
+    after_0, after_1, after_100,
+    joined_ticks, joined_big_sum,
+  ]
+
+io test_packed_soa_seq (): #[U32] =>
+  let ps: ~[Particle] = ~[]
+  for i in 0..1500:
+    ps := ps.push ($Particle {
+      id: i,
+      x: i.to_f32,
+      y: (i * 2).to_f32,
+      z: 1.0,
+      vx: 0.5,
+      vy: 0.25,
+      hp: i * 10 + 5,
+    })
+  // Touched-column forward scan (only id & hp!)
+  let sum_id_fwd: U32 = 0
+  let sum_hp_fwd: U32 = 0
+  for p in ps:
+    sum_id_fwd := self + p.id
+    sum_hp_fwd := self + p.hp
+  // Touched-column reversed scan
+  let sum_id_rev: U32 = 0
+  let sum_hp_rev: U32 = 0
+  for p in ps.reverse:
+    sum_id_rev := self + p.id
+    sum_hp_rev := self + p.hp
+  // Direct field update + random index
+  if ps.length < 751:
+    return #[]
+  ps[750].hp := 99999
+  let p750_id = ps[750].id
+  let p750_hp = ps[750].hp
+  let p750_y = ps[750].y.to_u32
+  // Split + concat preserves all columns
+  let (a, b) = ps.split 750
+  let c = b.concat a
+  if c.length < 1:
+    return #[]
+  let c0_id = c[0].id
+  let c0_hp = c[0].hp
+  let c0_y = c[0].y.to_u32
+  return #[
+    sum_id_fwd, sum_hp_fwd, sum_id_rev, sum_hp_rev,
+    p750_id, p750_hp, p750_y,
+    c0_id, c0_hp, c0_y,
+  ]

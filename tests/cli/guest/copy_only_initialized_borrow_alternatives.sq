@@ -1,0 +1,11 @@
+type Choice is data = $No | $Rows &[U32] | $Other Bool
+io const answer = func (borrow: Bool): U32 => return do:
+  let owner: Array U32 = #[42]
+  let plain: Array Choice = #[$No, $Other true]
+  let copied = @array.generate plain.length (func i => return plain.at i)
+  let mixed: Array Choice = #[if borrow then $Rows (&owner[0..1]) else copied.at 1]
+  let again = @array.generate mixed.length (func i => return mixed.at i)
+  return case again.at 0 of
+    $No => 0
+    $Rows rows => rows.at 0
+    $Other flag => if flag then 7 else 8

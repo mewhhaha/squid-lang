@@ -1,0 +1,6 @@
+const twice: a -> a where { associated "add" a a a } = func value => return value + value
+const alias = twice
+io const answer = func () => return do:
+  let local = func value => return alias value
+  let integer = local 20
+  break @u32.add integer (@f32.to_u32 (local 1.0))

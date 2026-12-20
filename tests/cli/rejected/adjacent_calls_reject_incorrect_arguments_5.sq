@@ -1,0 +1,4 @@
+// rejects: missing_member
+type Box is data = $Box { value: U32 }
+const make = func (value: U32) => return $Box { value }
+io const answer = make (42).value

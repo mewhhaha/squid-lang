@@ -1,0 +1,25 @@
+const temporary = func (x: U32) => return do:
+  let items: Array U32 = #[x]
+  break items[0]
+const choose = func (flag: Bool): Array U32 => return
+  if flag then #[40] else #[41]
+io const grow = func () => return do:
+  let items: Array U32 = #[42]
+  for i in 0..5000:
+    let pushed = @storage.push items i
+    let used = temporary i
+  if 0 < items.length:
+    let reference = &items[0]
+    break @u32.add (@storage.load reference) (@storage.length items)
+  break 0
+io const shrink = func () => return do:
+  let items: Array U32 = #[42, 7]
+  let reference = &items[0]
+  let saved = @storage.load reference
+  let removed = @storage.pop items
+  break @u32.add saved removed
+io const returned = func (flag: Bool) => return do:
+  let items = choose flag
+  let grown = @storage.push items 1
+  let holder = {items: items, value: 1}
+  break holder.items.at 0

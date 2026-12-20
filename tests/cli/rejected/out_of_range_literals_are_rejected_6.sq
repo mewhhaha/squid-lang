@@ -1,0 +1,2 @@
+// rejects: float_range
+const bad: F64 = 1e309

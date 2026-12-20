@@ -1,0 +1,200 @@
+type TerrainLike is data = $TerrainLike {
+  cols: U32,
+  rows: U32,
+  cell: F32,
+  ox: F32, oy: F32, oz: F32,
+  min_h: F32, max_h: F32,
+  heights: #[F32],
+}
+type MeshLike is data = $MeshLike {
+  ox: F32, oy: F32, oz: F32,
+  sx: F32, sy: F32, sz: F32,
+  verts: #[F32],
+  tris: #[U32],
+}
+type ShapeKind is data =
+  | $Box
+  | $Sphere
+  | $Capsule
+  | $Brush
+  | $Heightfield TerrainLike
+  | $Mesh MeshLike
+
+type Collider is data = $Collider {
+  shape: ShapeKind,
+  sx: F32, sy: F32, sz: F32,
+  radius: F32,
+  height: F32,
+  ox: F32, oy: F32, oz: F32,
+  friction: F32,
+  restitution: F32,
+  layer: U32,
+  mask: U32,
+  trigger: Bool,
+}
+
+type BigBoxed is data = $BigBoxed {
+  a0: U32, a1: U32, a2: U32, a3: U32,
+  a4: U32, a5: U32, a6: U32, a7: U32,
+  a8: U32, a9: U32, a10: U32, a11: U32,
+  a12: U32, a13: U32, a14: U32, a15: U32,
+  a16: U32,
+  items: #[U32],
+}
+
+type MixedProc is data =
+  | $PSmall U32
+  | $PPacked (Bool, Bool)
+  | $PBig BigBoxed
+  | $PMed TerrainLike
+
+type MixedWide is data =
+  | $TagSmall U64
+  | $TagPacked (Bool, U8)
+  | $TagBig BigBoxed
+  | $TagMed TerrainLike
+
+type Source is data = $Source {
+  id: U32,
+  px: F32, py: F32, pz: F32,
+  collider: Maybe Collider,
+}
+
+type OutlineProcState is data = $OutlineProcState {
+  active: Maybe Collider,
+  kinds: #[ShapeKind],
+  mixed: #[MixedProc],
+}
+
+const STATIC_SHAPE: ShapeKind = $Heightfield ($TerrainLike {
+  cols: 3, rows: 2, cell: 1.0,
+  ox: 0.0, oy: 0.0, oz: 0.0,
+  min_h: 0.0, max_h: 4.0,
+  heights: #[7.0, 9.0],
+})
+
+const STATIC_MAYBE: Maybe Collider = $Just ($Collider {
+  shape: STATIC_SHAPE,
+  sx: 2.0, sy: 2.0, sz: 2.0,
+  radius: 1.0, height: 1.0,
+  ox: 0.0, oy: 0.0, oz: 0.0,
+  friction: 0.5, restitution: 0.0,
+  layer: 4, mask: 255,
+  trigger: true,
+})
+
+func mk_box_col (i: U32): Collider =>
+  $Collider {
+    shape: $Box,
+    sx: U32.to_f32 i, sy: 2.0, sz: 3.0,
+    radius: 0.5, height: 1.0,
+    ox: 0.0, oy: 0.0, oz: 0.0,
+    friction: 0.5, restitution: 0.1,
+    layer: 1, mask: 255,
+    trigger: (i & 1) == 0,
+  }
+
+func mk_terrain_col (i: U32): Collider =>
+  let h: #[F32] = #[U32.to_f32 i, U32.to_f32 (i + 1)]
+  return $Collider {
+    shape: $Heightfield ($TerrainLike {
+      cols: 2, rows: 1, cell: 1.0,
+      ox: 0.0, oy: 0.0, oz: 0.0,
+      min_h: 0.0, max_h: 10.0,
+      heights: h,
+    }),
+    sx: 1.0, sy: 1.0, sz: 1.0,
+    radius: 0.0, height: 0.0,
+    ox: 0.0, oy: 0.0, oz: 0.0,
+    friction: 0.8, restitution: 0.0,
+    layer: 2, mask: 255,
+    trigger: false,
+  }
+
+func mk_big (v: U32): BigBoxed =>
+  $BigBoxed {
+    a0: v, a1: v + 1, a2: v + 2, a3: v + 3,
+    a4: v + 4, a5: v + 5, a6: v + 6, a7: v + 7,
+    a8: v + 8, a9: v + 9, a10: v + 10, a11: v + 11,
+    a12: v + 12, a13: v + 13, a14: v + 14, a15: v + 15,
+    a16: v + 16,
+    items: #[v, v * 2],
+  }
+
+func mk_static_like (): ShapeKind =>
+  $Heightfield ($TerrainLike {
+    cols: 3, rows: 2, cell: 1.0,
+    ox: 0.0, oy: 0.0, oz: 0.0,
+    min_h: 0.0, max_h: 4.0,
+    heights: #[7.0, 9.0],
+  })
+
+func op_init (seed: U32): OutlineProcState =>
+  let kinds: #[ShapeKind] = #[$Box, mk_static_like ()]
+  let mixed: #[MixedProc] = #[$PSmall seed, $PBig (mk_big seed)]
+  let active: Maybe Collider = if seed == 0 then $Nothing else $Just (mk_terrain_col seed)
+  return $OutlineProcState { active, kinds, mixed }
+
+func col_score (mc: Maybe Collider): U32 =>
+  case mc of
+    $Nothing => 1
+    $Just c =>
+      c.layer + (if c.trigger then 10 else 0) + F32.to_u32 c.sx + (case c.shape of
+        $Box => 2
+        $Heightfield t => t.cols + F32.to_u32 (t.heights.at 1)
+        _ => 0)
+
+func op_step (st: own OutlineProcState) -> (cmd: U32): (OutlineProcState, #[U32]) =>
+  let spec = fork st:
+    st.kinds := @storage.push self $Sphere
+    return st.kinds.length
+  let next_active: Maybe Collider = if cmd == 0 then $Nothing else $Just (mk_terrain_col cmd)
+  st.active := next_active
+  st.kinds := @storage.push self (if (cmd & 1) == 0 then $Box else mk_static_like ())
+  st.mixed := @storage.push self ($PPacked ((cmd & 1) == 0, cmd > 2))
+  let ksum: U32 = 0
+  for k in st.kinds:
+    ksum := self + (case k of
+      $Box => 1
+      $Sphere => 2
+      $Heightfield t => t.cols + F32.to_u32 (t.heights.at 0)
+      _ => 0)
+  let msum: U32 = 0
+  for m in st.mixed:
+    msum := self + (case m of
+      $PSmall u => u
+      $PPacked (f1, f2) => (if f1 then 7 else 0) + (if f2 then 3 else 0)
+      $PBig bb => bb.a0 + bb.a16 + bb.items.at 1
+      $PMed t => t.cols)
+  let cur_score = col_score st.active
+  return (st, #[spec, cur_score, ksum, msum])
+
+#process const outline_proc: Process [U32, U32, #[U32]] = { init: op_init, step: op_step }
+
+io test_static_and_outline (n: U32): #[U32] =>
+  let kinds: #[ShapeKind] = #[]
+  let sources: #[Source] = #[]
+  for i in 0 .. n:
+    let k: ShapeKind = case @u32.rem i 5 of
+      0 => $Box
+      1 => $Sphere
+      2 => $Capsule
+      3 => $Brush
+      _ => mk_static_like ()
+    kinds := @storage.push self k
+    let mc: Maybe Collider = if @u32.rem i 4 == 0 then $Nothing else $Just (mk_box_col i)
+    sources := @storage.push self ($Source { id: i, px: U32.to_f32 i, py: 0.0, pz: 0.0, collider: mc })
+  let ksum: U32 = 0
+  for i in 0 .. kinds.length:
+    ksum := self + (case kinds[i] of
+      $Box => 1
+      $Sphere => 2
+      $Capsule => 3
+      $Brush => 4
+      $Heightfield t => t.cols + F32.to_u32 (t.heights.at 0)
+      $Mesh m => m.tris.at 0)
+  let ssum: U32 = 0
+  for i in 0 .. sources.length:
+    ssum := self + col_score sources[i].collider
+  let static_score = col_score STATIC_MAYBE
+  return #[ksum, ssum, static_score]

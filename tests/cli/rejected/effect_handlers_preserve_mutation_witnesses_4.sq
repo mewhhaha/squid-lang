@@ -1,0 +1,15 @@
+// rejects: aliased_update
+const pool: #[U32] = #[1, 2, 3]
+type Bump is effect = { bump: Unit -> Unit }
+func touch_pool (): Unit =>
+  let _ = @storage.push pool 55
+  return ()
+func run_nested_with (): U32 =>
+  handler outer_bump: Bump =>
+    bump () => touch_pool ()
+  handler inner_bump: Bump =>
+    bump () => use Bump.bump ()
+  (func () => use Bump.bump ()).handle inner_bump
+    .handle outer_bump
+    .run ()
+  return pool[@u32.sub pool.length 1]

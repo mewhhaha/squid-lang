@@ -1,0 +1,30 @@
+const lut_i8: #[I8] = #[-128i8, -1i8, 0i8, 127i8]
+const lut_u16: #[U16] = #[0u16, 256u16, 65535u16]
+const lut_i16: #[I16] = #[-32768i16, -1i16, 32767i16]
+
+io roundtrip_i8 (xs: #[I8]): #[I8] =>
+  let out: #[I8] = #[]
+  for x in xs:
+    out := self.push (x + 1i8)
+  return out
+
+io roundtrip_u16 (xs: #[U16]): #[U16] =>
+  let out: #[U16] = #[]
+  for x in xs:
+    out := self.push (x + 10u16)
+  return out
+
+io roundtrip_i16 (xs: #[I16]): #[I16] =>
+  let out: #[I16] = #[]
+  for x in xs:
+    out := self.push (-x)
+  return out
+
+io sum_view_i16 (xs: &[I16]): I32 =>
+  let acc: I32 = 0
+  for i in 0..xs.length:
+    acc := acc + xs[i].to_i32
+  return acc
+
+io read_luts (_: Unit): I32 =>
+  return lut_i8[0].to_i32 + lut_i8[3].to_i32 + lut_u16[2].to_i32 + lut_i16[0].to_i32

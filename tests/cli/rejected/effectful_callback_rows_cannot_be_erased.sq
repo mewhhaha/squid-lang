@@ -1,0 +1,4 @@
+// rejects: effect_mismatch
+effect Read: Unit -> U32
+const consume: (Unit -> U32 ! {}) -> U32 = func callback => return callback ()
+io const answer: Unit -> U32 ! {Read} = func unit => return consume Read

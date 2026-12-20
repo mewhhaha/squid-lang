@@ -1,0 +1,3 @@
+// rejects: own_parameter
+func twice own => return own + own
+io run (n: U32) : U32 => return twice n

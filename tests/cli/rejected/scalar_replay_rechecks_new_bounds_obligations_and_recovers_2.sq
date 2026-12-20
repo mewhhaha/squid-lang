@@ -1,0 +1,4 @@
+// rejects: index_proof_required
+io read (i: U32): U32 =>
+  let xs = #[7u32]
+  return xs[i]

@@ -1,0 +1,48 @@
+func (%%) (a: U32) -> (b: U32): U32 => a * 10 + b
+
+func sum_packed (xs: %[U32]): U32 =>
+  let acc: U32 = 0
+  for x in xs:
+    acc := self + x
+  return acc
+
+func push_and_sum (xs: own %[U32]) -> (extra: U32): U32 =>
+  let out = xs.push extra
+  return sum_packed out
+
+io test_syntax_and_ops (): #[U32] =>
+  let empty: %[U32] = %[]
+  let tight=%[1,2,3]
+  let bytes: %[U8] = %[10, 20, 30]
+  let bsum: U32 = 0
+  for b in bytes:
+    bsum := self + b.to_u32
+  let arr = #[2, 4, 6, 8]
+  let comp1 = %[y | x <- arr, x > 2, let y = x * 3]
+  let comp2 = %[x + 1 | x <- tight]
+  let comp3 = %[i * i | i <- #[0, 1, 2, 3, 4]]
+  let sp1 = %[100, ...tight, 200]
+  let sp2 = %[5, ...arr, 6]
+  let rem1 = 17 % 5
+  let rem2 = (%) 17 5
+  let custom = 4 %% 2
+  let app1 = sum_packed %[10, 20, 30]
+  let app2 = push_and_sum %[1, 2] 9
+  let empty_flag = if empty.is_empty then 1 else 0
+  let tight_flag = if tight.is_empty then 1 else 0
+  return #[
+    empty.length,
+    empty_flag,
+    tight_flag,
+    bsum,
+    sum_packed comp1,
+    sum_packed comp2,
+    sum_packed comp3,
+    sum_packed sp1,
+    sum_packed sp2,
+    rem1,
+    rem2,
+    custom,
+    app1,
+    app2,
+  ]

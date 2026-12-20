@@ -1,0 +1,5 @@
+// rejects: spark_effectful
+io bad (cb: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
+  return @par_reduce 0 (func a -> b => do:
+    use v <- cb (a + b)
+    return v) #[i | i <- 0 .. 16]

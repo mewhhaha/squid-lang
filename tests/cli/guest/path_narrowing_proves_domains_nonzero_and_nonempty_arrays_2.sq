@@ -1,0 +1,39 @@
+type Method = "GET" | "POST" | "PUT" | "DELETE"
+type Config is data = $Config { count: U32 }
+type Request is data = $Request { method: Method, cfg: Config, items: #[U32] }
+
+func only_post (m: "POST"): U32 => 100
+func div_by_nz (n: U32) -> (d: 1..): U32 => n / d
+func ends_sum (xs: #[1..; U32]): U32 => xs.first + xs.last
+
+func handle_req (req: Request): U32 =>
+  let score = 0
+  if req.method == "POST":
+    score := self + only_post req.method
+  else:
+    score := self + case req.method of
+      "GET" => 10
+      "PUT" => 20
+      "DELETE" => 30
+  if req.cfg.count > 0:
+    score := self + div_by_nz 120 req.cfg.count + (240 / req.cfg.count)
+  if req.items.length > 0:
+    score := self + req.items.first + req.items.last
+  if not req.items.is_empty:
+    score := self + ends_sum req.items
+  return score
+
+func early_return_path (cfg: Config): U32 =>
+  if cfg.count == 0:
+    return 0
+  return div_by_nz 60 cfg.count + (120 / cfg.count)
+
+io run_paths (_: Unit): U32 =>
+  let r1 = $Request { method: "POST", cfg: $Config { count: 4 }, items: #[3, 5, 9] }
+  let r2 = $Request { method: "PUT", cfg: $Config { count: 0 }, items: #[] }
+  let r3 = $Request { method: "DELETE", cfg: $Config { count: 6 }, items: #[7] }
+  // r1: 100 + (30 + 60) + (3 + 9) + (3 + 9) = 214
+  // r2: 20 + 0 + 0 + 0 = 20
+  // r3: 30 + (20 + 40) + (7 + 7) + (7 + 7) = 118
+  // early_return_path 3 = 20 + 40 = 60, early_return_path 0 = 0
+  return handle_req r1 + handle_req r2 + handle_req r3 + early_return_path ($Config { count: 3 }) + early_return_path ($Config { count: 0 })

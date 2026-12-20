@@ -1,0 +1,8 @@
+// rejects: missing_implementation
+import { Codec } from "std/codec"
+io main (): U32 =>
+  let b: #[U32] = #[]
+  let dec: Maybe 1.. = Codec.decode b
+  return case dec of
+    $Just x => x
+    $Nothing => 0

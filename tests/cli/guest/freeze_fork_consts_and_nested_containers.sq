@@ -1,0 +1,118 @@
+type Event is data = $Tick | $Val U32 | $Pair { a: U32, b: U32 }
+type Vec2 is data = $Vec2 { x: U32, y: U32 }
+
+const CONST_FLAT: %[U32] = %[3, 6, 9]
+const CONST_EVENTS: %[Event] = %[$Tick, $Val 10, $Pair { a: 4, b: 5 }]
+const CONST_SOA: %[Vec2] = %[$Vec2 { x: 1, y: 2 }, $Vec2 { x: 3, y: 4 }]
+const CONST_NESTED: %[#[U32]] = %[#[1, 2], #[3, 4, 5]]
+
+func sum_frozen_events (f: *%[Event]): U32 =>
+  let total: U32 = 0
+  for ev in f:
+    case ev of
+      $Tick =>
+        total := self + 1
+      $Val v =>
+        total := self + v
+      $Pair { a, b } =>
+        total := self + a + b
+  return total + f.length
+
+func sum_frozen_soa (f: *%[Vec2]): U32 =>
+  let total: U32 = 0
+  for v in f:
+    total := self + v.x + v.y
+  return total
+
+io test_freeze_fork_const_nested (): #[U32] =>
+  // 1. Freeze split-stream & SoA & flat
+  let fe: *%[Event] = @freeze (%[$Tick, $Val 20, $Pair { a: 2, b: 3 }])
+  let fs: *%[Vec2] = @freeze (%[$Vec2 { x: 7, y: 8 }, $Vec2 { x: 9, y: 10 }])
+  let f_ev_sum = sum_frozen_events fe
+  let f_ev_copy = fe.copy
+  let f_ev_copy_grown = f_ev_copy.push ($Val 100)
+  let f_soa_sum = sum_frozen_soa fs
+
+  // 2. Fork rollback across growth on split-stream, SoA, and flat
+  let evs: %[Event] = %[$Tick, $Val 5]
+  let spec_ev_len = fork evs:
+    for i in 0..20:
+      evs := self.push ($Pair { a: i, b: i + 1 })
+    return evs.length
+  let evs_after_fork: U32 = 0
+  for ev in evs:
+    case ev of
+      $Tick =>
+        evs_after_fork := self + 1
+      $Val v =>
+        evs_after_fork := self + v
+      $Pair { a, b } =>
+        evs_after_fork := self + a + b
+
+  let pts: %[Vec2] = %[$Vec2 { x: 2, y: 3 }]
+  let spec_pt_len = fork pts:
+    for i in 0..16:
+      pts := self.push ($Vec2 { x: i, y: i })
+    return pts.length
+  let pts_after_fork: U32 = 0
+  for p in pts:
+    pts_after_fork := self + p.x + p.y
+
+  // 3. Module const reads & copy isolation
+  let cf_sum: U32 = 0
+  for x in CONST_FLAT:
+    cf_sum := self + x
+  let cf_mut = CONST_FLAT.copy
+  cf_mut := self.push 100
+  let ce_sum: U32 = 0
+  for ev in CONST_EVENTS:
+    case ev of
+      $Tick =>
+        ce_sum := self + 1
+      $Val v =>
+        ce_sum := self + v
+      $Pair { a, b } =>
+        ce_sum := self + a + b
+  let cs_sum: U32 = 0
+  for v in CONST_SOA:
+    cs_sum := self + v.x + v.y
+  let cn_sum: U32 = 0
+  for row in CONST_NESTED:
+    for x in row:
+      cn_sum := self + x
+
+  // 4. Nested %[#[U32]] and %[%[U32]] with copy isolation
+  let inner_a: #[U32] = #[10, 20]
+  let inner_b: #[U32] = #[30]
+  let nest1: %[#[U32]] = %[inner_a, inner_b]
+  let nest1_copy = nest1.copy
+  let nest1_sum: U32 = 0
+  for row in nest1_copy:
+    for x in row:
+      nest1_sum := self + x
+  let nest2: %[%[U32]] = %[%[1, 2], %[3, 4, 5]]
+  let nest2_sum: U32 = 0
+  for sub in nest2:
+    for x in sub:
+      nest2_sum := self + x
+
+  return #[
+    f_ev_sum,
+    fe.length,
+    f_ev_copy_grown.length,
+    f_soa_sum,
+    spec_ev_len,
+    evs.length,
+    evs_after_fork,
+    spec_pt_len,
+    pts.length,
+    pts_after_fork,
+    cf_sum,
+    CONST_FLAT.length,
+    cf_mut.length,
+    ce_sum,
+    cs_sum,
+    cn_sum,
+    nest1_sum,
+    nest2_sum,
+  ]

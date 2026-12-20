@@ -133,7 +133,8 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
             cli_test,
             Step("host-test", ["python3", "tools/squid-host-goose/test.py"], compiler=compiler),
             Step("editor-corpus", ["python3", "tools/squid-cli-goose/compare.py"]),
-            Step("guest-exports", ["python3", "tests/cli/test_guests.py"], compiler=compiler),
+            Step("cli-integration", ["python3", "-m", "unittest", "discover", "-s", "tests/cli"],
+                 compiler=compiler),
             guests("guest-rejections", ["tests/cli/rejected"]),
         ])
         if preflight:

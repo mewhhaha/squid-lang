@@ -1,0 +1,4 @@
+const add = func pair => return do:
+  let (left, right) = pair
+  break @u32.add left right
+io const answer = add(20, 22)

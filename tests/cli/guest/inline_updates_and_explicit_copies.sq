@@ -1,0 +1,19 @@
+type Point is data = $Point {z: U32, x: F32}
+type World is data = $World {points: Array Point}
+const points: Array Point = #[$Point (7, 1.5)]
+io const answer = func (step: F32): Array F32 => return do:
+  let current = $Point (points[0].z, points[0].x + step)
+  let world = $World #[current]
+  let checkpoint = @copy world.points
+  let before = world.points.at 0
+  world.points := do:
+    let pts = self
+    if 0 < pts.length:
+      pts[0].x := self + 1.0
+    break pts
+  let row = world.points.at 0
+  row.z := 42
+  let record = {nested: {z: 3, x: 2.0}, count: 1}
+  let old = record
+  record.nested.x := self * 2.0
+  return #[(world.points.at 0).x, (checkpoint.at 0).x, before.x, U32.to_f32 row.z, U32.to_f32 points[0].z, record.nested.x, old.nested.x]

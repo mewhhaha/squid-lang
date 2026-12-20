@@ -1,0 +1,2 @@
+// rejects: index_proof_required
+func get w -> (i: U32): U32 => w.state[i]

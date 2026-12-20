@@ -3,39 +3,62 @@
 import concurrent.futures
 import json
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 
-HERE = Path(__file__).resolve().parent
-CLI = HERE.parents[1] / "build/squid"
-
-
-def cli(*args):
-    proc = subprocess.run([CLI, *args], capture_output=True, text=True, timeout=60)
-    if proc.returncode:
-        raise AssertionError((args, proc.returncode, proc.stdout, proc.stderr))
-    return proc.stdout.strip()
+from support import COMPILER, HERE, ROOT, ProjectClient, cli
 
 
 class Guests(unittest.TestCase):
     def test_exports(self):
-        sources = HERE / "guest"
-        calls = json.loads((sources / "calls.json").read_text())
-        self.assertEqual(set(calls), {path.stem for path in sources.glob("*.sq")})
+        calls = json.loads((HERE / "guest/calls.json").read_text())
+        fixtures = {p.stem: p for p in (HERE / "guest").glob("*.sq")}
+        runtime = {p.stem: p for p in (HERE / "runtime").glob("*.sq")}
+        self.assertEqual(set(calls) - runtime.keys(), set(fixtures))
 
         def check(name):
             with tempfile.TemporaryDirectory() as work:
                 wasm = Path(work) / "guest.wasm"
-                cli("build", sources / (name + ".sq"), wasm)
+                if name in runtime:
+                    cli("build", runtime[name], wasm, "--runtime-index-checks")
+                else:
+                    cli("build", fixtures[name], wasm)
                 for *args, expected in calls[name]:
-                    self.assertEqual(cli("run", wasm, *args), expected, (name, args))
+                    if expected == "!trap":
+                        cli("run", wasm, *args, status=3)
+                    else:
+                        self.assertEqual(cli("run", wasm, *args), expected, (name, args))
 
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        with concurrent.futures.ThreadPoolExecutor(6) as pool:
             jobs = {name: pool.submit(check, name) for name in calls}
             for name, result in jobs.items():
                 with self.subTest(name=name):
                     result.result()
+
+    def test_retained_compilation(self):
+        # Replacing the same entry stresses invalidation across unrelated programs.
+        # Compare every result with a new process using a different worker count.
+        for folder in ("compiler", "runtime"):
+            paths = sorted((HERE / folder).glob("*.sq"))
+            self.assertTrue(paths)
+            with tempfile.TemporaryDirectory() as tmp:
+                entry = Path(tmp) / "main.sq"
+                options = dict(executable=COMPILER, entry=entry, std_root=ROOT / "std",
+                               prelude=ROOT / "std/prelude.sq", runtime_index_checks=folder == "runtime")
+                with ProjectClient(**options, frontend_workers=4, semantic_workers=4) as retained:
+                    for path in paths:
+                        with self.subTest(program=path.stem):
+                            sources = {entry: path.read_text()}
+                            with ProjectClient(**options, frontend_workers=1, semantic_workers=1) as cold:
+                                reference = cold.build(sources=sources)
+                            self.assertTrue(reference.success, reference.diagnostics)
+                            build = retained.build(sources=sources)
+                            self.assertTrue(build.success, build.diagnostics)
+                            self.assertEqual(build.wasm, reference.wasm)
+                            wasm = Path(tmp) / "output.wasm"
+                            wasm.write_bytes(build.wasm)
+                            cli("validate", wasm)
+                    retained.close()
 
     def test_runtime_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -43,8 +66,7 @@ class Guests(unittest.TestCase):
             wasm = Path(tmp) / "read.wasm"
             cli("build", source, wasm, "--runtime-index-checks")
             self.assertEqual(cli("run", wasm, "read", "1"), "9")
-            trap = subprocess.run([CLI, "run", wasm, "read", "2"], capture_output=True, timeout=10)
-            self.assertEqual(trap.returncode, 3)
+            cli("run", wasm, "read", "2", status=3)
 
     def test_shared_imports(self):
         with tempfile.TemporaryDirectory() as tmp:

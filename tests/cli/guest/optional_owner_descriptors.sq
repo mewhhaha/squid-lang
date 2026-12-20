@@ -1,0 +1,14 @@
+const choose = func (value: U32): Maybe (Array U32) => return do:
+  if value == 0:
+    return $Nothing
+  let rows: Array U32 = #[value, value + 1]
+  return $Just rows
+io const answer = func (value: U32): U32 => return do:
+  let result = choose value
+  let other = choose (value + 2)
+  let total = case result of
+    $Just rows => rows.at 0 + rows.at 1
+    $Nothing => 10
+  let $Just rows = other else:
+    return 999
+  return total + rows.at 0 + rows.at 1

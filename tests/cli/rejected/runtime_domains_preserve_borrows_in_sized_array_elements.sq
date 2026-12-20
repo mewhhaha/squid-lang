@@ -1,0 +1,11 @@
+// rejects: aliased_update
+func repeat (values: #[n; U32]): #[n; &[U32]] =>
+  return @array.fill (@storage.length values) (&values[0..values.length])
+
+io increment_dynamic (values: own #[U32]): #[U32] =>
+  return @storage.with_indices values (func (own domain) => return do:
+    let refs = repeat domain
+    for i in 0..refs.length:
+      domain[i] := refs[i].length
+    break domain
+  )

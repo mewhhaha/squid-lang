@@ -1,0 +1,24 @@
+func probe_table (bits: U32) -> (steps: U32) -> (short_len: U32): U32 =>
+  let nslots = 1 << bits
+  let mask = nslots - 1
+  let alloc_len = if short_len != 0 then short_len else nslots
+  let slots = @array.fill alloc_len 0
+  if nslots != 0 and nslots <= slots.length:
+    for i in 0 .. steps:
+      let idx = (i * 2654435761) & (nslots - 1)
+      slots[idx] := slots[idx] + 1
+  else:
+    for i in 0 .. steps:
+      let idx = (i * 2654435761) & mask
+      if idx >= slots.length:
+        return @panic "oob"
+      slots[idx] := slots[idx] + 1
+  let acc: U32 = 0
+  for i in 0 .. slots.length:
+    acc := self + slots[i]
+  return acc
+
+io run_probe (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
+  return probe_table args[0] args[1] args[2]

@@ -1,0 +1,93 @@
+io test_reverse_split_concat_slice (): #[U32] =>
+  let base: ~[U32] = ~[]
+  for i in 0..100:
+    base := base.push i
+  // Keep focus dirty by inserting/removing before reverse!
+  let dirty = base.copy
+  dirty := dirty.insert 50 999
+  let rev_dirty = dirty.reverse
+  // dirty[50] == 999, len == 101 => rev_dirty[50] == 999, rev_dirty[0] == 99, rev_dirty[100] == 0
+  if rev_dirty.length < 101:
+    return #[]
+  let r_first = rev_dirty[0]
+  let r_mid = rev_dirty[50]
+  let r_last = rev_dirty[100]
+  let rr = rev_dirty.reverse
+  if rr.length < 51:
+    return #[]
+  let rr_mid = rr[50]
+  let rr_first = rr[0]
+
+  // Mutate reversed sequence directly
+  let rev_edit = base.reverse
+  if rev_edit.length < 100 or base.length < 100:
+    return #[]
+  rev_edit[0] := 777
+  rev_edit[99] := 888
+  // base must be untouched (CoW!)
+  let base_0 = base[0]
+  let base_99 = base[99]
+  let re_0 = rev_edit[0]
+  let re_99 = rev_edit[99]
+
+  // reverse_range on [0..10): reverse [2..7) -> [0, 1, 6, 5, 4, 3, 2, 7, 8, 9]
+  let small: ~[U32] = ~[]
+  for i in 0..10:
+    small := small.push i
+  let rr_small = small.reverse_range 2 7
+
+  // split + concat + slice on multi-level tree (N = 1000)
+  let big: ~[U32] = ~[]
+  for i in 0..1000:
+    big := big.push i
+  let (left, right) = big.split 333
+  let joined = right.concat left
+  // joined = [333..999, 0..332]
+  if joined.length < 1000:
+    return #[]
+  let j0 = joined[0]
+  let j666 = joined[666]
+  let j667 = joined[667]
+  let j999 = joined[999]
+
+  // Split a REVERSED sequence!
+  let rev_big = big.reverse
+  let (rl, rr2) = rev_big.split 400
+  // rev_big = [999..0]; rl = [999..600] (len 400), rr2 = [599..0] (len 600)
+  if rl.length < 400 or rr2.length < 600:
+    return #[]
+  let rl_0 = rl[0]
+  let rl_last = rl[399]
+  let rr2_0 = rr2[0]
+  let rr2_last = rr2[599]
+
+  // Slice a reversed sequence and iterate with break/continue
+  let sub = rev_big.slice 100 110
+  // sub = [899, 898, ..., 890]
+  let loop_sum: U32 = 0
+  let loop_count: U32 = 0
+  for x in sub:
+    if x == 895:
+      continue
+    if x == 892:
+      break
+    loop_sum := self + x
+    loop_count := self + 1
+  // visited: 899, 898, 897, 896, (skip 895), 894, 893, (break 892) => count=6, sum=5377
+
+  // For loop over dirty-focus reversed sequence
+  let dirty_rev_sum: U32 = 0
+  for x in rev_dirty:
+    dirty_rev_sum := self + x
+  // sum(0..99) + 999 = 4950 + 999 = 5949
+
+  let out = #[
+    r_first, r_mid, r_last, rr_mid, rr_first,
+    base_0, base_99, re_0, re_99,
+    j0, j666, j667, j999,
+    rl.length, rl_0, rl_last, rr2.length, rr2_0, rr2_last,
+    loop_count, loop_sum, dirty_rev_sum,
+  ]
+  for x in rr_small:
+    out := out.push x
+  return out

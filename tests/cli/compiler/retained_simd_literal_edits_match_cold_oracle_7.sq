@@ -1,0 +1,7 @@
+io run (n: U32): U32 =>
+  let flags = @array.fill n true
+  let acc: U32 = 0
+  for i in 0..flags.length:
+    if flags[i]:
+      acc := @type.call "add" acc 1
+  return acc

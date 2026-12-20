@@ -1,0 +1,10 @@
+io bins (n: U32): #[U32] =>
+  let counts = @array.fill 4 0u32
+  if counts.length < 4:
+    return @panic "bins"
+  let state = 17u32
+  for _ in 3..n:
+    state := self * 1664525 + 1013904200 + 23
+    let k = (state >> 16) & 3
+    counts[k] := counts[k] * 31 + state
+  return counts.push state

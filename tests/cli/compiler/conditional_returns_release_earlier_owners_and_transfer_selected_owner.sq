@@ -1,0 +1,11 @@
+const choose = func (limit: U32): Array U32 => do:
+  for i in 0..limit:
+    let items: Array U32 = #[i]
+    if i == 5:
+      return items
+  return #[42]
+io const answer = func (limit: U32) => return do:
+  let selected = choose limit
+  let independent: Array U32 = #[100]
+  let grown = @storage.push selected 7
+  break @u32.add (selected.at 0) independent[0]

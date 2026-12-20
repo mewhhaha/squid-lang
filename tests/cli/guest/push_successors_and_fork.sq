@@ -1,0 +1,51 @@
+func scale_and_append (items: own #[F32]) -> (factor: F32): #[F32] =>
+  for i in 0 .. items.length:
+    items[i] := self * factor
+  items := @storage.push self factor
+  return items
+
+func push_return (items: own #[U32]) -> (x: U32): #[U32] =>
+  return @storage.push items x
+
+func push_loop (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0 .. n:
+    out := @storage.push self (i * 2)
+  return out
+
+func bulk_copy_storage (src: #[U32]): #[U32] =>
+  let out: #[U32] = #[100]
+  for v in src:
+    out := @storage.push self v
+  return out
+
+func field_push (): U32 =>
+  let rec = { items: #[1, 2], tag: 7 }
+  rec.items := @storage.push self 3
+  rec.items := @storage.push self 4
+  return rec.items.length * 100 + rec.items.at 3 + rec.tag
+
+func fork_push (board: own #[U32]) -> (slot: U32) -> (piece: U32): (U32, #[U32]) =>
+  let score = fork board:
+    if slot < board.length:
+      board[slot] := piece
+    board := @storage.push self piece
+    let acc: U32 = 0
+    for cell in board:
+      acc := self + cell
+    return acc
+  return (score, board)
+
+io test_storage_push (): U32 =>
+  let base = #[1.0, 2.0, 3.0]
+  let snap = @copy base
+  let updated = scale_and_append base 2.0
+  let s1 = @f32.to_u32 (snap[0] + updated.at 3)
+
+  let chained = @storage.push (@storage.push #[10] 20) 30
+  let direct = push_return #[1, 2] 3
+  let looped = push_loop 4
+  let bulk = bulk_copy_storage #[5, 6, 7]
+  let (preview, restored) = fork_push #[1, 2, 3] 1 99
+  let fp = field_push ()
+  return s1 + chained.at 2 + direct.at 2 + looped.at 3 + bulk.length + bulk.at 3 + preview + restored.at 1 + restored.length + fp

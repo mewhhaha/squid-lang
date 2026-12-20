@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+io bad (): U32 =>
+  let xs: #[10; _] = Array.create 1000 10
+  return xs[0]

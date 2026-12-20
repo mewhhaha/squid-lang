@@ -1,0 +1,131 @@
+import * as array from "std/array"
+
+type Vec2 is data = $Vec2 { x: F32, y: F32 }
+type SoaPair is data = $SoaPair { px: #[F32], vx: #[F32] }
+
+// 2A: inline array.generate with captures, aggregates, and early return inside closure
+io gen_inline_early_return (n: U32): U32 =>
+  let bias: U32 = 2
+  let pts = array.generate n (func i =>
+    if i == 0:
+      return $Vec2 { x: 100.0, y: 200.0 }
+    let v = U32.to_f32 (i + bias)
+    return $Vec2 { x: v, y: v * 2.0 })
+  let acc = 0.0
+  for i in 0 .. pts.length:
+    let $Vec2 { x, y } = pts[i]
+    acc := self + x + y
+  return F32.to_u32 acc
+
+// 2A fallback: allocating generator closure (nested array inside generator)
+io gen_allocating_fallback (n: U32): U32 =>
+  let rows = array.generate n (func i => @array.fill 3 (i + 1))
+  let total: U32 = 0
+  for i in 0 .. rows.length:
+    let row = rows[i]
+    if row.length >= 3:
+      total := self + row[0] + row[2]
+  return total
+
+// 2B: register-only F32 loop vs observable canonical NaN bit boundaries
+io f32_nan_boundaries (seed: U32): #[F32] =>
+  let zero = U32.to_f32 (seed & 0)
+  let raw_nan = zero / zero
+  let neg_nan = F32.neg (zero / zero)
+  let abs_nan = F32.abs (zero / zero)
+  let stored = #[zero / zero, (1.0 / zero) - (1.0 / zero)]
+  // Register-only loop (Mandelbrot shape): NaN elided internally, exact count out
+  let zr = 0.0
+  let zi = 0.0
+  let it: U32 = 0
+  for ever:
+    if it >= 20:
+      break
+    let zr2 = zr * zr
+    let zi2 = zi * zi
+    if zr2 + zi2 > 4.0:
+      break
+    let next_zi = 2.0 * zr * zi + 0.25
+    zr := zr2 - zi2 + 0.5
+    zi := next_zi
+    it := self + 1
+  return #[raw_nan, neg_nan, abs_nan, stored[0], stored[1], U32.to_f32 it]
+
+// 2C: uniquely-owned destructured own struct + in-place spark reuse over non-multiple-of-4 length
+func step_owned_pair (st: own SoaPair) -> (steps: U32): (SoaPair, U32) =>
+  let $SoaPair { px, vx } = st
+  let n = px.length
+  for _ in 0 .. steps:
+    if px.length < n or vx.length < n:
+      break
+    px := @spark #[px[i] + vx[i] | i <- 0 .. n]
+  let sum = 0.0
+  if px.length >= n:
+    for i in 0 .. n:
+      sum := self + px[i]
+  return ($SoaPair { px, vx }, F32.to_u32 (sum * 10.0))
+
+io spark_reuse_owned (n: U32): U32 =>
+  let px = array.generate n (func i => U32.to_f32 i)
+  let vx = @array.fill n 0.5
+  let (_, out) = step_owned_pair ($SoaPair { px, vx }) 6
+  return out
+
+// 2C: aliased array MUST NOT be mutated by spark
+io spark_aliased_no_corrupt (n: U32): U32 =>
+  let px = array.generate n (func i => U32.to_f32 (i + 1))
+  let saved = px
+  if px.length < n:
+    return 0
+  px := @spark #[px[i] * 2.0 + 1.0 | i <- 0 .. n]
+  let s_old = 0.0
+  let s_new = 0.0
+  if saved.length < n or px.length < n:
+    return 0
+  for i in 0 .. n:
+    s_old := self + saved[i]
+    s_new := self + px[i]
+  return F32.to_u32 s_old * 10000 + F32.to_u32 s_new
+
+// 2C: non-zero start / mismatched length / shifted offset fall back cleanly
+io spark_reuse_guards (n: U32): U32 =>
+  let px = array.generate n (func i => U32.to_f32 (i + 1))
+  if px.length < n or n < 1:
+    return 0
+  let shifted = @spark #[px[i + 1] + 10.0 | i <- 0 .. (n - 1)]
+  let sub = @spark #[px[i] * 2.0 | i <- 1 .. n]
+  let acc = 0.0
+  if sub.length < shifted.length:
+    return 0
+  for i in 0 .. shifted.length:
+    acc := self + shifted[i] + sub[i]
+  return F32.to_u32 acc
+
+// 2D: length alias + if-merge CheckedArray + guard CheckedBound + OOB trap preservation
+io guard_bounds_ok (n: U32): U32 =>
+  let flags = @array.fill n true
+  if flags.length < n:
+    return 0
+  if n > 0:
+    flags[0] := false
+  if n > 1:
+    flags[1] := false
+  let m: U32 = 2
+  for ever:
+    if m >= n:
+      break
+    flags[m] := false
+    m := self + 2
+  let count: U32 = 0
+  for i in 0 .. n:
+    if flags[i]:
+      count := self + 1
+  return count
+
+io guard_bounds_trap (n: U32): U32 =>
+  let arr = @array.fill n 7
+  let bad = n + 1
+  let acc: U32 = 0
+  for i in 0 .. bad:
+    acc := self + arr.at i
+  return acc

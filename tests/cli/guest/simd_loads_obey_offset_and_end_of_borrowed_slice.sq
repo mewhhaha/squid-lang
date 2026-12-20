@@ -1,0 +1,5 @@
+import * as simd from "std/simd"
+func lanes (rows: &[U32]) -> (i: U32): U32 => return simd.u32_sum (simd.load i rows)
+io answer (i: U32): U32 => return do:
+  let rows = #[100, 1, 2, 4, 8, 200]
+  return lanes (&rows[1..5]) i

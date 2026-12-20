@@ -1,0 +1,17 @@
+import * as rolling from "std/rolling"
+type Input is data = $Input {index: U32, pull: U32 -> U32 ! {Foreign}}
+const Input.iter = func (cursor: Input) => return cursor
+const Input.next = func (cursor: Input) => return do:
+  use value <- cursor.pull cursor.index
+  break $Just (#[value], $Input {index: @u32.add cursor.index 1, pull: cursor.pull})
+const combine = func (left: Array U32) => return func (right: Array U32) => return @array.concat left right
+io const run = func (host: U32 -> U32 ! {Foreign}) => return do:
+  let cursor = rolling.monoid combine #[] 3 ($Input {index: 0, pull: host})
+  let out: Array U32 = #[]
+  for _ in 0..2:
+    use step <- cursor.next
+    let $Just (window, rest) = step else:
+      break
+    out := @array.append self (@u32.add (@u32.add (window.at 0) (window.at 1)) (window.at 2))
+    cursor := rest
+  break out

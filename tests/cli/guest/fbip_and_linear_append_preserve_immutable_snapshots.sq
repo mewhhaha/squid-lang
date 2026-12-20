@@ -1,0 +1,77 @@
+type Big is data = $Big {
+  a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32,
+  i: U32, j: U32, k: U32, l: U32, m: U32, n: U32, o: U32, p: U32, q: U32, r: U32
+}
+type Outer is data = | $Wrap Big | $None
+type Tree is data = | $Leaf U32 | $Node { left: Tree, value: U32, right: Tree }
+
+func big (a: U32) -> (b: U32): Big =>
+  $Big { a, b, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0, j: 0, k: 0, l: 0, m: 0, n: 0, o: 0, p: 0, q: 0, r: 0 }
+
+func tree_val (t: Tree): U32 =>
+  case t of
+    $Leaf n => n
+    $Node { left, value, right } => value
+
+func mutate_copy (orig: Big): U32 =>
+  let c = orig
+  c.a := self
+  c.b := 999
+  return c.b
+
+io test_c10a (): U32 =>
+  let base = big 10 0
+  let sum = 0
+  for idx in 0..3:
+    let next = base
+    next.a := self + 100
+    sum := sum + next.a
+  return sum
+
+io test_c10b (flag: Bool): U32 =>
+  let x = big 10 0
+  let k = 0
+  if flag:
+    let x2 = x
+    x2.a := 999
+    k := x2.a
+  else:
+    x := big 20 0
+  return x.a * 1000 + k
+
+io test_c10c (flag: Bool): U32 =>
+  let a = #[10, 20]
+  let b: #[U32] = #[]
+  if flag:
+    b := @array.append a 99
+  else:
+    a := #[1, 2]
+  if 0 < b.length:
+    b[0] := 777
+  return a.length * 1000 + a.at 0
+
+io test_c11 (): U32 =>
+  let orig = big 1 2
+  let res = mutate_copy orig
+  return orig.b * 1000 + res
+
+io test_c12 (): U32 =>
+  let x: Outer = $Wrap (big 11 2)
+  let saved = big 0 0
+  let out: Outer = $None
+  case x of
+    $Wrap inner =>
+      saved := inner
+      out := $Wrap (big 99 99)
+    $None =>
+      out := $None
+  return saved.a
+
+io test_c13 (): U32 =>
+  let shared = $Node { left: $Leaf 1, value: 42, right: $Leaf 2 }
+  let cur = $Node { left: $Leaf 1, value: 10, right: $Leaf 2 }
+  for i in 0..2:
+    cur := case cur of
+      $Node { left, value, right } => if i == 0 then shared else $Node { left, value: 999, right }
+      $Leaf n => $Leaf n
+  return tree_val shared * 1000 + tree_val cur

@@ -1,0 +1,8 @@
+const POOL: #[U32] = #[10, 20, 30, 40]
+io get_pool (): #[U32] => return POOL
+io read_pool (index: U32): U32 => return if index < POOL.length then POOL[index] else 0
+io mutate (items: own #[U32]): U32 =>
+  if items.length < 1:
+    return 0
+  items[0] := 77
+  return items[0]

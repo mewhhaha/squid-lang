@@ -1,0 +1,17 @@
+import * as ring from "std/ring"
+
+io mem64_workload (n: U32): U32 =>
+  let sum: U32 = region:
+    let a = @spark #[i * 3u32 + 1u32 | i <- 0u32..n]
+    let va = &a[0u32..a.length]
+    let b = @par_spark #[va[i] ^ 0x55aa55aau32 | i <- 0u32..va.length]
+    let vb = &b[0u32..b.length]
+    let q = ring.new 64u32 0u32
+    for i in 0u32..vb.length:
+      q := ring.push_overwrite q vb[i]
+    let acc = @par_reduce 0u32 (+) #[vb[i] | i <- 0u32..vb.length]
+    let head = case ring.peek_front q of
+      $Just v => v
+      $Nothing => 0u32
+    return acc + head
+  return sum

@@ -1,0 +1,20 @@
+type State a is effect = { get: Unit -> a, set: a -> Unit }
+type Builder [world,scope] is data = $Builder { initial: world, scope: world -> scope }
+const empty = func () => return do:
+  let scope = func world => return func action => return do:
+    use result <- action ()
+    break (world,result)
+  break $Builder { initial: (), scope }
+const insert = func initial => return func builder => return do:
+  let $Builder { initial: previous_initial, scope: previous_scope } = builder
+  let scope = func world => return func action => return do:
+    let (current,previous) = world
+    use outcome <- @effect.run State.get State.set current (func () => return previous_scope previous action)
+    let (next,(previous_next,result)) = outcome
+    break ((next,previous_next),result)
+  break $Builder { initial: (initial,previous_initial), scope }
+const built = insert 42 (insert 1.5 (empty ()))
+io const answer = func () => return do:
+  let $Builder { initial,scope } = built
+  let (_,result) = scope initial (func () => return #[42])
+  break result

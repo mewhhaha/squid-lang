@@ -1,0 +1,13 @@
+io const answer = func (present: Bool): U32 => return do:
+  let source: Array U32 = #[21]
+  let early_empty: Array {rows: &[U32]} = #[]
+  let populated: Array {rows: &[U32]} = #[{rows: &source[0..1]}]
+  let late_empty: Array {rows: &[U32]} = #[]
+  let first = if present then populated else early_empty
+  let second = if present then populated else late_empty
+  let total = 0
+  for item in first:
+    total := self + item.rows.at 0
+  for item in second:
+    total := self + item.rows.at 0
+  return total

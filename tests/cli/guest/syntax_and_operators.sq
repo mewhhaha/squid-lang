@@ -1,0 +1,59 @@
+func (~) (a: U32) -> (b: U32): U32 => a * 100 + b
+func (~~) (a: U32) -> (b: U32): U32 => a * 10 + b
+
+func sum_seq (xs: ~[U32]): U32 =>
+  let acc: U32 = 0
+  for x in xs:
+    acc := self + x
+  return acc
+
+func push_and_sum (xs: own ~[U32]) -> (extra: U32): U32 =>
+  let out = xs.push extra
+  return sum_seq out
+
+func frozen_head (xs: *~[U32]): U32 => if xs.length > 0 then xs[0] else 0
+func tight_arrow (): ~[U32] =>~[7, 8, 9]
+
+io test_syntax_and_ops (): #[U32] =>
+  let empty: ~[U32] = ~[]
+  let tight=~[1,2,3]
+  let bytes: ~[U8] = ~[10, 20, 30]
+  let bsum: U32 = 0
+  for b in bytes:
+    bsum := self + b.to_u32
+  let arr = #[2, 4, 6, 8]
+  let packed = %[3, 5, 7]
+  let comp1 = ~[y | x <- arr, x > 2, let y = x * 3]
+  let comp2 = ~[x + 1 | x <- tight]
+  let comp3 = ~[i * i | i <- #[0, 1, 2, 3, 4]]
+  let sp1 = ~[100, ...tight, 200]
+  let sp2 = ~[5, ...arr, 6]
+  let sp3 = ~[1, ...packed, 2]
+  let op1 = 17 ~ 5
+  let op2 = (~) 17 5
+  let op3 = 4 ~~ 2
+  let app1 = sum_seq ~[10, 20, 30]
+  let app2 = push_and_sum ~[1, 2] 9
+  let frz: *~[U32] = @freeze ~[44, 55]
+  let fh = frozen_head frz
+  let ta = sum_seq (tight_arrow ())
+  let empty_flag = if empty.is_empty then 1 else 0
+  let tight_flag = if tight.is_empty then 1 else 0
+  return #[
+    empty.length,
+    empty_flag,
+    tight_flag,
+    bsum,
+    sum_seq comp1,
+    sum_seq comp2,
+    sum_seq comp3,
+    sum_seq sp1,
+    sum_seq sp2 + sum_seq sp3,
+    op1,
+    op2,
+    op3,
+    app1,
+    app2,
+    fh,
+    ta,
+  ]

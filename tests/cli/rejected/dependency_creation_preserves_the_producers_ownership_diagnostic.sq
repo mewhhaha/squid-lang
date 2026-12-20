@@ -1,0 +1,2 @@
+// rejects: result_not_owned
+pub func example (x: String): String => return x

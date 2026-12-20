@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+func grow (xs: own #[U32]): #[U32] => @storage.push xs 1
+func bad (xs: own #[?n; U32]): #[?n; U32] => grow xs
+io answer (): U32 => (bad #[1]).length

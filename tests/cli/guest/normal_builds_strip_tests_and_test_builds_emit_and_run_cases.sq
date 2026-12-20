@@ -1,0 +1,15 @@
+import * as test from "std/test"
+
+func helper (x: U32): U32 => x * 2
+io prod (x: U32): U32 => helper x + 1
+
+@[test.suite]
+test "private helper suite":
+  use test.eq "doubled" 10 (helper 5)
+
+test "bool shortcut" => helper 21 == 42
+
+test "unit fallthrough":
+  let _ = helper 3
+
+test expect_trap "explicit panic" => @panic "boom"

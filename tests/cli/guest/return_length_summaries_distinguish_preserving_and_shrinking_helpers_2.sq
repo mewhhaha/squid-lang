@@ -1,0 +1,24 @@
+import * as array from "std/array"
+
+func scale_and_append (xs: own #[U32]) -> (extra: U32): #[U32] =>
+  for i in 0 .. xs.length:
+    xs[i] := self * 2
+  xs := self.push extra
+  return xs
+
+func mirror_middle (n: U32): U32 =>
+  if n < 3:
+    return 0
+  let seq = Seq.ramp 0 1 n
+  let reversed = seq.reverse_range 1 (n - 1)
+  return reversed[1] + reversed[n - 2]
+
+io run_summaries (): U32 =>
+  let base: #[U32] = #[10, 20, 30]
+  let mapped = array.map (func x => x + 1) base
+  let sums = array.prefix_sums base
+  let grown = scale_and_append base.copy 99
+  let acc: U32 = 0
+  for i in 0 .. base.length:
+    acc := self + mapped[i] + sums[i]
+  return acc + grown[0] + grown[3] + mirror_middle 8

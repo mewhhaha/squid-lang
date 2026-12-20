@@ -1,0 +1,11 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let xs = #[0, 0, 0, 0]
+  let seed = #[0, 0, 0, 0]
+  let r = &seed
+  let seen = 0
+  for i in 0..2:
+    let _ = @simd.store xs 0 (@u32.add i 10, 0, 0, 0)
+    seen := (@storage.load r)[0]
+    r := &xs
+  return seen

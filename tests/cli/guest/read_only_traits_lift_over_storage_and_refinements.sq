@@ -1,0 +1,65 @@
+import { Eq } from "std/equality"
+import { Hash } from "std/hash"
+import { Ord, Ordering } from "std/ord"
+import { Format } from "std/text"
+import * as text from "std/text"
+
+@[derive(Eq, Hash, Ord)]
+type Pair is data = $Pair { a: U32, b: U32 }
+
+func same_generic (x: t) -> (y: t): Bool where { Eq t } => Eq.eq x y
+
+func cmp_u32 (o: Ordering): U32 =>
+  if o.is_less then 0 else if o.is_equal then 1 else 2
+
+io run (_: Unit): #[U32] =>
+  // 1. Shared *T lifts Eq, Hash, Ord (via Trait.method, generic where, and postfix .method)
+  let p1: *Pair = @freeze ($Pair { a: 3, b: 4 })
+  let p2: *Pair = @freeze ($Pair { a: 3, b: 4 })
+  let p3: *Pair = @freeze ($Pair { a: 3, b: 9 })
+  let shared_eq = Eq.eq p1 p2 and not (Eq.eq p1 p3) and p1.eq p2 and same_generic p1 p2
+  let shared_hash = Hash.hash p1 == Hash.hash p2
+  let shared_ord = cmp_u32 (Ord.cmp p1 p3) == 0 and cmp_u32 (Ord.cmp p1 p2) == 1
+
+  // 2. Fixed-size #[3; U32] and shared *#[U32] lift Eq, Hash, Ord, Format
+  let fa: #[3; U32] = #[10, 20, 30]
+  let fb: #[3; U32] = #[10, 20, 30]
+  let fc: #[3; U32] = #[10, 20, 31]
+  let fixed_ok = Eq.eq fa fb and not (Eq.eq fa fc) and Hash.hash fa == Hash.hash fb and
+    cmp_u32 (Ord.cmp fa fc) == 0 and text.equal (Format.format fa) "[10, 20, 30]"
+
+  let sa: *#[U32] = @freeze #[7, 8]
+  let sb: *#[U32] = @freeze #[7, 8]
+  let shared_arr_ok = Eq.eq sa sb and Hash.hash sa == Hash.hash sb and text.equal (Format.format sa) "[7, 8]"
+
+  // 3. Non-empty #[1..; U32] lifts Eq, Hash, Ord, Format
+  let ne_ok = case Array.non_empty #[5u32, 6u32] of
+    $Just ne1 =>
+      case Array.non_empty #[5u32, 6u32] of
+        $Just ne2 => Eq.eq ne1 ne2 and Hash.hash ne1 == Hash.hash ne2 and text.equal (Format.format ne1) "[5, 6]"
+        $Nothing => false
+    $Nothing => false
+
+  // 4. Open-ended integer domain 1.. lifts Eq, Hash, Ord, Format and still widens == against scalars
+  let nz1: 1.. = 42
+  let nz2: 1.. = 42
+  let nz3: 1.. = 99
+  let cmp_dom: -1i32..=1i32 = 0i32
+  let dom_ok = Eq.eq nz1 nz2 and Hash.hash nz1 == Hash.hash nz2 and cmp_u32 (Ord.cmp nz1 nz3) == 0 and text.equal (Format.format nz1) "42" and cmp_dom == 0i32 and nz1 == 42u32
+
+  // 5. Bounded index 0..<n lifts Eq, Hash, Ord, Format and compares directly with U32
+  let idx_ok = do:
+    let xs: #[4; U32] = #[1, 2, 3, 4]
+    let i1: 0..<4 = 1
+    let i2: 0..<4 = 1
+    let i3: 0..<4 = 3
+    break Eq.eq i1 i2 and Hash.hash i1 == Hash.hash i2 and cmp_u32 (Ord.cmp i1 i3) == 0 and text.equal (Format.format i1) "1" and xs[i1] == 2 and i1 == 1u32
+
+  return #[
+    if shared_eq and shared_hash and shared_ord then 1 else 0,
+    if fixed_ok then 1 else 0,
+    if shared_arr_ok then 1 else 0,
+    if ne_ok then 1 else 0,
+    if dom_ok then 1 else 0,
+    if idx_ok then 1 else 0,
+  ]

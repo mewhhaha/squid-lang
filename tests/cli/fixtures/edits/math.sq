@@ -1,0 +1,6 @@
+type Vec2 is data = $Vec2 { x: F32, y: F32 }
+const zero = $Vec2 { x: 0.0, y: 0.0 }
+const unit = $Vec2 { x: 1.0, y: 1.0 }
+const dot = func (a: Vec2) => return func (b: Vec2) => return a.x * b.x + a.y * b.y
+const scale = func (k: F32) => return func (v: Vec2) => return $Vec2 { x: k * v.x, y: k * v.y }
+const add = func (a: Vec2) => return func (b: Vec2) => return $Vec2 { x: a.x + b.x, y: a.y + b.y }

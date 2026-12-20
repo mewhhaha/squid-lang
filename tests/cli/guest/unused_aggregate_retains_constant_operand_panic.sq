@@ -1,0 +1,6 @@
+type Maybe a is data = $Just a | $Nothing
+const identity = func value => return value
+const bad: U32 = @panic "constant operand"
+io const answer = func () : U32 => return do:
+  let ignored = (identity, bad)
+  break 0

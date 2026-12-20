@@ -1,0 +1,15 @@
+type Columns is data = $Columns { bias: U32, xs: &[U32], ys: &[U32] }
+
+func sum (cols: Columns) -> (k: U32): U32 =>
+  let total = cols.bias
+  for i in 0..cols.xs.length:
+    if i < cols.ys.length:
+      total := self + cols.xs[i] + k * cols.ys[i]
+  return total
+
+io run (n: U32): U32 =>
+  let xs = #[90u32, n, 4u32, 5u32, 60u32]
+  let cols = $Columns { bias: 3, xs: &xs[1..3], ys: &xs[2..4] }
+  use a <~ sum cols 2
+  use b <~ sum cols 5
+  return a + b

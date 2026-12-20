@@ -1,0 +1,2 @@
+// rejects: index_proof_required
+func get (xs: #[U32]) -> other => (xs[0], other)

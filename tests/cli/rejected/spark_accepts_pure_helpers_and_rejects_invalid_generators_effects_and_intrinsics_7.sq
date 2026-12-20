@@ -1,0 +1,3 @@
+// rejects: spark_effectful
+effect Ping: Unit -> U32
+io nope (xs: Array U32): Array U32 ! { Ping } => return @spark #[Ping () | x <- xs]

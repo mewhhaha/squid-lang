@@ -1,0 +1,33 @@
+func (++) left -> right => @type.call "concat" left right
+type Combine a is trait = { combine: a -> a -> a }
+type Box is data = $Box U32
+const Box.Combine: Combine Box = { combine: func ($Box a) -> ($Box b) => $Box (a + b) }
+func (<+>) left -> right => @type.call "combine" left right
+func combine3 (x: a): a where { Combine a } => x <+> x <+> x
+func (<<+) (xs: own #[U32]) -> (x: U32): #[U32] => xs.push x
+type Tick is effect = U32 -> Unit
+func check_eq (x: a) -> (y: a): Unit ! { Tick } where { Combine a } =>
+  use Tick 1
+  return ()
+
+io const arr_cat = func (): U32 =>
+  let out = #[10, 20] ++ #[12]
+  return out.at 0 + out.at 1 + out.at 2
+io const trait_op = func (): U32 =>
+  let $Box v = combine3 ($Box 14)
+  return v
+io const own_op = func (): U32 =>
+  let buf: #[U32] = #[]
+  buf := self <<+ 10 <<+ 32
+  return buf.at 0 + buf.at 1
+io const effectful_arg_op = func (): U32 =>
+  let count = 0
+  handler on_tick: Tick => func (n: U32) =>
+    count := self + n
+    return ()
+  let _ = (func (): Unit ! { Tick } =>
+    use check_eq ($Box (40 + 2)) (($Box 20) <+> ($Box 22))
+    return ()
+  ).handle on_tick
+    .run ()
+  return count

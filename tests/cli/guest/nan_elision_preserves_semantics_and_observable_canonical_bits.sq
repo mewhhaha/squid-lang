@@ -1,0 +1,13 @@
+io check_nan (z: U32): #[U32] =>
+  let a: F32 = U32.to_f32 z
+  let b: F32 = a / a
+  let c: F32 = b * 2.0 + 1.0
+  let eq_self: U32 = if c == c then 1 else 0
+  let ne_self: U32 = if c != c then 1 else 0
+  let lt_one: U32 = if c < 1.0 then 1 else 0
+  let sat: U32 = c.to_i64.to_u32
+  let d: F64 = U32.to_f64 z
+  let e: F64 = d / d
+  let d_eq: U32 = if e == e then 1 else 0
+  let d_sat: U32 = e.to_i64.to_u32
+  return #[eq_self, ne_self, lt_one, sat, d_eq, d_sat]

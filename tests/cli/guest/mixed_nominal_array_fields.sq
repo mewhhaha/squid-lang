@@ -1,0 +1,10 @@
+type Point is data = $Point { x: U32, y: U32 }
+type Bucket is data = $Bucket { points: Array Point }
+io const run = func () : U32 => return do:
+  let bucket = $Bucket { points: #[$Point { y: 1, x: 10 }, $Point { y: 2, x: 20 }] }
+  bucket.points := do:
+    let pts = self
+    if 1 < pts.length:
+      pts[1].x := @u32.add self 2
+    break pts
+  break @u32.add (bucket.points.at 1).x (bucket.points.at 1).x

@@ -1,0 +1,14 @@
+import * as array from "std/array"
+const copied = func (items: Array a): Array a => return array.generate items.length (func index => return items.at index)
+io const answer = func (count: U32): Array U32 => return do:
+  let storage: Array U32 = #[1]
+  let values = array.generate count (func index => return index + 10)
+  let checkpoint = copied values
+  let replaced = array.replace 0 42 values
+  let filled = array.fill 2 7
+  let joined = array.concat (array.slice 0 1 replaced) filled
+  let borrowed = joined.view 1 joined.length
+  let extended = array.push 9 borrowed
+  if 1 < joined.length:
+    joined[1] := 100
+  return array.concat #[values.at 0, checkpoint.at 0, @storage.length storage] extended

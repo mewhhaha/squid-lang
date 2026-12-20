@@ -1,0 +1,150 @@
+type BigEvent is data =
+  | $Tick
+  | $Big { a: U64, b: U64, c: U64, d: U64, e: U64, f: U64, g: U64, h: U64 }
+
+type Particle is data = $Particle {
+  id: U32,
+  x: F32,
+  y: F32,
+  z: F32,
+  vx: F32,
+  vy: F32,
+  hp: U32,
+}
+
+io test_empty_and_drain (): #[U32] =>
+  let e: ~[U32] = ~[]
+  let e_rev = e.reverse
+  let (el, er) = e.split 0
+  let ec1 = e.concat e
+  let ec2 = e.concat ~[7, 8]
+  let ec3 = ~[9, 10].concat e
+  let esl = e.slice 0 0
+  let err = e.reverse_range 0 0
+  let rep0 = Seq.repeat 0 42
+  let rmp0 = Seq.ramp 10 3 0
+  let empty_arr: #[U32] = #[]
+  let sp0 = Seq.from_frozen_array (@freeze empty_arr)
+  let e_sum: U32 = 0
+  for x in e:
+    e_sum := self + x
+  // Build 100 items, pop_front 50 and pop 50 down to empty, then refill!
+  let d: ~[U32] = ~[]
+  for i in 0..100:
+    d := d.push i
+  let front_sum: U32 = 0
+  for _ in 0..50:
+    let (nd, v) = d.pop_front
+    d := nd
+    front_sum := self + v
+  let back_sum: U32 = 0
+  for _ in 0..50:
+    let (nd, v) = d.pop
+    d := nd
+    back_sum := self + v
+  let drained_len = d.length
+  d := d.push_front 111
+  d := d.push 222
+  if d.length < 2:
+    return #[]
+  return #[
+    e_rev.length, el.length, er.length, ec1.length, ec2.length, ec3.length,
+    esl.length, err.length, rep0.length, rmp0.length, sp0.length, e_sum,
+    front_sum, back_sum, drained_len, d[0], d[1],
+  ]
+
+io test_heterogeneous_and_height3 (): #[U32] =>
+  // Height-3 tree: 20,000 items (> 16*16*64 = 16,384 leaves-per-height-2)
+  let h3: ~[U32] = ~[]
+  for i in 0..20_000:
+    h3 := h3.push i
+  let (hl, hr) = h3.split 4000
+  let h3_rot = hr.concat hl
+  let h3_rev = h3_rot.reverse
+  let h3_sum: U32 = 0
+  for x in h3_rev:
+    h3_sum := self + x
+
+  // Heterogeneous tree: RAMP + FROZEN_SPAN + REPEAT + FLAT literal!
+  let arr: #[U32] = Array.with_capacity 50
+  for i in 0..50:
+    arr := arr.push (1000 + i)
+  let s_ramp = Seq.ramp 0 2 50
+  let s_span = Seq.from_frozen_array (@freeze arr)
+  let s_rep = Seq.repeat 50 777
+  let s_flat = ~[9001, 9002, 9003]
+  let combo = ((s_ramp.concat s_span).concat s_rep).concat s_flat
+  // Length = 153: [0..98 even] + [1000..1049] + [777 x 50] + [9001, 9002, 9003]
+  if combo.length < 153:
+    return #[]
+  let c0 = combo[0]
+  let c49 = combo[49]
+  let c50 = combo[50]
+  let c100 = combo[100]
+  let c152 = combo[152]
+  // Reverse & mutate across leaf boundaries
+  let combo_rev = combo.reverse
+  if combo_rev.length < 153:
+    return #[]
+  let cr0 = combo_rev[0]
+  let cr152 = combo_rev[152]
+  let combo_ed = combo.copy
+  if combo_ed.length < 126:
+    return #[]
+  combo_ed[25] := 5555
+  combo_ed[75] := 6666
+  combo_ed[125] := 7777
+  let combo_sum: U32 = 0
+  for x in combo_ed:
+    combo_sum := self + x
+
+  // Multi-version CoW branching from a shared base
+  let base = ~[i | i <- #[10, 20, 30, 40, 50]]
+  let v1 = base.copy
+  v1 := v1.push_front 1
+  let v2 = base.copy
+  v2 := v2.insert 2 99
+  let v3 = base.reverse
+  if v3.length < 1:
+    return #[]
+  v3[0] := 500
+  if h3_rot.length < 16001 or h3_rev.length < 1 or base.length < 5 or v1.length < 1 or v2.length < 3:
+    return #[]
+  return #[
+    h3_rot.length, h3_rot[0], h3_rot[16000], h3_rev[0], h3_sum,
+    combo.length, c0, c49, c50, c100, c152, cr0, cr152, combo_sum,
+    base[0], base[4], v1[0], v2[2], v3[0],
+  ]
+
+io test_packed_sum_lazy_upgrade_and_soa_edits (): #[U32] =>
+  // 10,000 events: 99% $Tick, 1% 64B $Big, PLUS upgrading an all-$Tick leaf!
+  let evs: ~[BigEvent] = ~[]
+  for i in 0..10_000:
+    if i >= 500 and i % 100 == 0:
+      let v = i.to_u64
+      evs := evs.push ($Big { a: v, b: 1u64, c: 2u64, d: 3u64, e: 4u64, f: 5u64, g: 6u64, h: 7u64 })
+    else:
+      evs := evs.push $Tick
+  // Indices 0..499 are purely $Tick leaves (zero $Big sub-buffers allocated!).
+  // Now upgrade index 100 in-place to $Big!
+  if evs.length < 102:
+    return #[]
+  evs[100] := $Big { a: 4242u64, b: 0u64, c: 0u64, d: 0u64, e: 0u64, f: 0u64, g: 0u64, h: 8u64 }
+  let upgraded = case evs[100] of
+    $Tick => 0
+    $Big { a, h } => a.to_u32 + h.to_u32
+  let still_tick = case evs[101] of
+    $Tick => 1
+    $Big _ => 0
+
+  // SoA insert / remove / push_front / pop_front / full replace
+  let ps: ~[Particle] = ~[]
+  for i in 0..80:
+    ps := ps.push ($Particle { id: i, x: 1.0, y: 2.0, z: 3.0, vx: 4.0, vy: 5.0, hp: i * 2 })
+  ps := ps.push_front ($Particle { id: 900, x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, hp: 9000 })
+  ps := ps.insert 40 ($Particle { id: 800, x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, hp: 8000 })
+  let (ps1, pf) = ps.pop_front
+  let (ps2, rm) = ps1.remove 39
+  if ps2.length < 40:
+    return #[]
+  return #[upgraded, still_tick, pf.id, pf.hp, rm.id, rm.hp, ps2.length, ps2[39].id]

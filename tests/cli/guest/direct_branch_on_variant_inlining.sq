@@ -1,0 +1,101 @@
+type Trace is effect = U32 -> U32
+type OptU32 is data = $None | $Val U32
+
+func inline_u32 (x: U32): Maybe U32 =>
+  if x == 0:
+    return $Nothing
+  if x == 7:
+    return $Nothing
+  return $Just (x * 10 + 1)
+
+@[cold]
+func cold_u32 (x: U32): Maybe U32 =>
+  if x == 0:
+    return $Nothing
+  return $Just (x + 500)
+
+func dynamic_u32 (mode: U32) -> (saved: Maybe U32): Maybe U32 =>
+  if mode == 0:
+    return $Nothing
+  if mode == 1:
+    return saved
+  return cold_u32 mode
+
+func effect_u32 (x: U32): Maybe U32 =>
+  let total: U32 = 10
+  handler h_trace: Trace => delta =>
+    total := self + delta
+    return total
+  let v = @handle h_trace (func () =>
+    use r <- Trace x
+    return r
+  )
+  if x == 0:
+    return $Nothing
+  return $Just (total + v)
+
+func effect_nested_u32 (x: U32): Maybe U32 ! {Trace} =>
+  use v <- Trace x
+  if x == 0:
+    return $Nothing
+  return $Just v
+
+io test_branch_variant (x: U32): U32 =>
+  // 1. if-let with scalar merge (no else)
+  let s: U32 = 3
+  if let $Just v = inline_u32 x:
+    s := self + v
+  // 2. if-let with DirectArray merge (no else)
+  let arr: #[U32] = #[0, 0, 0, 0, 0, 0, 0, 0]
+  if let $Just v = inline_u32 x:
+    let slot = v & 7
+    arr[slot] := self + 1
+  // 3. Swapped match arms ($Nothing first, $Just second)
+  let swapped: U32 = case inline_u32 x of
+    $Nothing => 70
+    $Just v => v + 2
+  // 4. Cold non-inlined fallback
+  let cold_res: U32 = case cold_u32 x of
+    $Just v => v
+    $Nothing => 9
+  // 5. Direct Tag.construct scrutinees
+  let direct_none: U32 = case $None of
+    $Val v => v
+    $None => 11
+  let direct_some: U32 = case $Val 13u32 of
+    $Val v => v
+    $None => 0
+  // 6. let-else on flat nominal inside a loop
+  let loop_sum: U32 = 0
+  let k: U32 = if x > 4 then 4 else x
+  for ever:
+    let $Just v = inline_u32 k else:
+      break
+    loop_sum := self + v
+    k := self - 1
+  let arr_sum: U32 = 0
+  for i in 0..arr.length:
+    arr_sum := self + arr[i]
+  return s + arr_sum * 100 + swapped + cold_res + direct_none + direct_some + loop_sum
+
+io test_dynamic_and_effects (packed: U32): U32 =>
+  let mode = packed / 100
+  let flag = packed % 100
+  let saved: Maybe U32 = if flag == 0 then $Nothing else $Just 42
+  let d: U32 = 0
+  if let $Just v = dynamic_u32 mode saved:
+    d := v
+  let e1: U32 = case effect_u32 flag of
+    $Just v => v
+    $Nothing => 1000
+  let acc: U32 = 5
+  handler h_outer: Trace => delta =>
+    acc := self + delta
+    return acc
+  let e2: U32 = @handle h_outer (func () =>
+    use r <- effect_nested_u32 flag
+    return case r of
+      $Just v => v
+      $Nothing => 2000
+  )
+  return d * 10000 + e1 + e2 + acc

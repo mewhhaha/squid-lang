@@ -1,0 +1,52 @@
+io range (args: #[U32]): #[U32] =>
+  if args.length < 3:
+    return #[]
+  let x = args[0]
+  let d = args[1]
+  let count = args[2]
+  let q: U32 = 99
+  let r: U32 = 99
+  for i in 0 .. count:
+    q := (x + i) / d
+    r := (x + i) % d
+  return #[q, r]
+io guarded (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
+  let x = args[0]
+  let d = args[1]
+  let enabled = args[2]
+  let r: U32 = 99
+  for i in 0 .. 2:
+    if i == enabled:
+      r := x % d
+  return r
+io infinite (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
+  let x = args[0]
+  let d = args[1]
+  let out: U32 = 99
+  for ever:
+    out := x / d
+    break
+  return out
+io early_break (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
+  let d = args[0]
+  let stop = args[1]
+  let out: U32 = 99
+  for ever:
+    if stop == 1:
+      break
+    out := 12 / d
+    break
+  return out
+io changing (count: U32): U32 =>
+  let d: U32 = 2
+  let out: U32 = 0
+  for i in 0 .. count:
+    out := self + ((17 + i) / d)
+    d := self - 1
+  return out

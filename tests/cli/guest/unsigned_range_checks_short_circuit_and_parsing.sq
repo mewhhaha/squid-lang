@@ -1,0 +1,70 @@
+import * as bytes from "std/bytes"
+
+type TriSum is data = $Empty | $One U32 | $Two (U32, U32)
+
+io u8_out (b: U8): Bool => return b < 48 or b > 57
+io u8_out_rev (b: U8): Bool => return b > 57 or b < 48
+io u8_out_le_ge (b: U8): Bool => return b <= 47 or b >= 58
+io u8_in (b: U8): Bool => return b >= 9 and b <= 13
+io u8_in_flip (b: U8): Bool => return 9 <= b and b <= 13
+io u8_in_strict (b: U8): Bool => return b > 8 and b < 14
+io u8_edge_zero (b: U8): Bool => return b < 0 or b > 5
+io u8_edge_max (b: U8): Bool => return b >= 250 and b <= 255
+io u8_singleton (b: U8): Bool => return b >= 42 and b <= 42
+io u8_inverted_or (b: U8): Bool => return b < 50 or b > 40
+io u8_inverted_and (b: U8): Bool => return b >= 50 and b <= 40
+
+io u32_out (x: U32): Bool => return x < 100 or x > 200
+io u32_in (x: U32): Bool => return x >= 0xfffffff0u32 and x <= 0xffffffffu32
+io u32_edge_hi (x: U32): Bool => return x < 1 or x > 0xffffffffu32
+
+// Short-circuit preservation: RHS reads arr[x] which traps if evaluated when x >= arr.length!
+io sc_or (x: U32): Bool =>
+  let arr: #[U8] = #[7u8, 0u8, 5u8]
+  return x >= arr.length or arr[x] == 0
+
+io sc_and (x: U32): Bool =>
+  let arr: #[U8] = #[7u8, 0u8, 5u8]
+  return x < arr.length and arr[x] == 7
+
+func make_maybe (k: U32): Maybe U32 =>
+  if k == 0:
+    return $Nothing
+  if (k & 1) == 0:
+    return $Nothing
+  return $Just (k * 100 + 7)
+
+func make_tri (k: U32): TriSum =>
+  if k == 0:
+    return $Empty
+  if k == 1:
+    return $One 777
+  if k == 2:
+    return $Two (11, 22)
+  return $Empty
+
+io test_unit_deliver (n: U32): U32 =>
+  let acc: U32 = 0
+  for k in 0..n:
+    let m = make_maybe k
+    let dm = case m of
+      $Nothing => 1
+      $Just v => v
+    acc := self + dm
+    let t = make_tri (k % 4)
+    let dt = case t of
+      $Empty => 2
+      $One x => x
+      $Two (a, b) => a + b
+    acc := self + dt
+  return acc
+
+io parse_view_code (input: &[U8]): U64 =>
+  return case bytes.parse_u32_view input of
+    $Nothing => 0xffffffffffffffffu64
+    $Just v => U32.to_u64 v
+
+io parse_bytes_code (arr: #[U8]): U64 =>
+  return case bytes.parse_u32 arr 0 arr.length of
+    $Nothing => 0xffffffffffffffffu64
+    $Just v => U32.to_u64 v

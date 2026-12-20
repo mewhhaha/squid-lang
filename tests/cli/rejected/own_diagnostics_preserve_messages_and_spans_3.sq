@@ -1,0 +1,3 @@
+// rejects: own_parameter
+const own = 3
+io run (n: U32) : U32 => return n

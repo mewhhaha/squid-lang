@@ -1,0 +1,6 @@
+// rejects: unsupported_attribute
+@[inline]
+@[cold]
+func both (x: U32): U32 => return x
+
+io main (x: U32): U32 => return both x

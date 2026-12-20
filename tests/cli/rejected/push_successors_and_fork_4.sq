@@ -1,0 +1,6 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let a = #[1]
+  let b = @storage.push a 2
+  a[0] := 99
+  return b[0]

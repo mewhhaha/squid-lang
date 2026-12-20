@@ -1,0 +1,90 @@
+type Bit = 0 | 1
+type Dir = 0 | 1 | 2 | 3
+type Sign = -1 | 0 | 1
+type Byte = 0..=255
+type IdentChar = 'a'..='z' | '0'..='9' | '_'
+
+// Unannotated functions automatically refine to literal unions!
+func bit ok => if ok then 1 else 0
+func sign (x: I32) => if x < 0 then -1 else if x > 0 then 1 else 0
+func dir_of (flag: Bool) => if flag then 2 else 0
+
+func expect_bit (b: 0 | 1): U32 => b
+func expect_u8 (x: U8): U8 => x
+func expect_u32 (x: U32): U32 => x
+func expect_i32 (x: I32): I32 => x
+func expect_u64 (x: U64): U64 => x
+func expect_i64 (x: I64): I64 => x
+func expect_range (x: 0..10): U32 => x
+func expect_sign (s: Sign): I32 => s
+
+// Exhaustive matching on integer unions and ranges without wildcard
+func dir_name (d: Dir): U32 =>
+  case d of
+    0 => 10
+    1 => 20
+    2 => 30
+    3 => 40
+
+func byte_bucket (b: Byte): U32 =>
+  case b of
+    0..128 => 1
+    128..=255 => 2
+
+func classify_ident (c: IdentChar): U32 =>
+  case c of
+    'a'..='z' => 1
+    '0'..='9' => 2
+    '_' => 3
+
+func sign_score (s: Sign): I32 =>
+  case s of
+    -1 => -10
+    0 => 0
+    1 => 10
+
+io run_checks (): #[U32] =>
+  let b0 = bit false
+  let b1 = bit true
+  // Widen 0 | 1 to U8, U32, I32, U64, I64, 0..10, and match exhaustively
+  let w_u8 = expect_u8 b1
+  let w_u32 = expect_u32 b1
+  let w_i32 = expect_i32 b1
+  let w_u64 = expect_u64 b1
+  let w_i64 = expect_i64 b1
+  let w_rng = expect_range b1
+  let w_bit = expect_bit b1
+
+  let s_neg = sign (-5)
+  let s_zero = sign 0
+  let s_pos = sign 9
+  let s_sum = sign_score s_neg + sign_score s_zero + sign_score s_pos
+  let s_i64: I64 = s_neg
+
+  let d: Dir = dir_of true
+  let dn = dir_name d
+
+  let lo_b: Byte = 42
+  let hi_b: Byte = 200
+  let bb = byte_bucket lo_b * 10 + byte_bucket hi_b
+
+  let ic1: IdentChar = 'm'
+  let ic2: IdentChar = '7'
+  let ic3: IdentChar = '_'
+  let ic_code = classify_ident ic1 * 100 + classify_ident ic2 * 10 + classify_ident ic3
+
+  // Operators on domain values unwrap to carrier seamlessly
+  let arith = b1 + 41
+  let other: 1 | 2 = 2
+  let joined = if true then b0 else other
+  let joined_u32: U32 = joined
+
+  return #[
+    if b0 == 0 and b1 == 1 then 1 else 0,
+    if w_u8 == 1 and w_u32 == 1 and w_i32 == 1 and w_u64 == 1 and w_i64 == 1 and w_rng == 1 and w_bit == 1 then 1 else 0,
+    if expect_sign s_neg == -1 and expect_sign s_pos == 1 and s_sum == 0 and s_i64 == -1 then 1 else 0,
+    if dn == 30 then 1 else 0,
+    if bb == 12 then 1 else 0,
+    if ic_code == 123 then 1 else 0,
+    if arith == 42 and joined_u32 == 0 then 1 else 0,
+  ]

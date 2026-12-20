@@ -1,0 +1,55 @@
+type Pair is data = $Pair { a: U32, b: U32 }
+
+func sum_tail (n: U32) -> (acc: U32): U32 =>
+  if n == 0:
+    return acc
+  return sum_tail (n - 1) (acc + n)
+
+// Parallel parameter swap: a and b swap every iteration; sequential overwrite would corrupt!
+func swap_tail (n: U32) -> (a: U32) -> (b: U32): U32 =>
+  if n == 0:
+    return a * 1000 + b
+  return swap_tail (n - 1) b (a + 1)
+
+// Multi-word record parameter swap at deep recursion
+func pair_tail (n: U32) -> (p: Pair): U32 =>
+  case p of
+    $Pair { a, b } =>
+      if n == 0:
+        return a * 10000 + b
+      return pair_tail (n - 1) ($Pair { a: b, b: a + 1 })
+
+// Read-only array threaded through 50,000 self-tail calls
+func sum_arr_tail (n: U32) -> (arr: #[U32]) -> (acc: U32): U32 =>
+  if n == 0:
+    return acc
+  if arr.length < 4:
+    return acc
+  let idx = n & 3
+  return sum_arr_tail (n - 1) arr (acc + arr[idx])
+
+// Tail call inside fork must NOT jump past fork teardown (tco_inhibit safety)
+func fork_in_body (n: U32): U32 =>
+  let a = #[10]
+  let inner = fork a:
+    a[0] := 99
+    if n > 0:
+      return fork_in_body (n - 1)
+    return 1
+  return a[0] + inner
+
+io run_sum (n: U32): U32 =>
+  return sum_tail n 0
+
+io run_swap (n: U32): U32 =>
+  return swap_tail n 10 20
+
+io run_pair (n: U32): U32 =>
+  return pair_tail n ($Pair { a: 3, b: 7 })
+
+io run_arr_sum (n: U32): U32 =>
+  let a = #[1, 2, 3, 4]
+  return sum_arr_tail n a 0
+
+io run_fork_check (n: U32): U32 =>
+  return fork_in_body n

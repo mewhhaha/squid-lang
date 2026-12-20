@@ -1,0 +1,16 @@
+// rejects: aliased_update
+const pool: #[U32] = #[1, 2, 3]
+type SetSlot is effect = { set: (Unit -> Unit) -> Unit }
+func call_op (): Unit ! { SetSlot } =>
+  use SetSlot.set (func () => do:
+    let _ = @storage.push pool 77
+    return ())
+  return ()
+func run_with_cell (): U32 =>
+  let slot: Unit -> Unit = func () => return ()
+  handler h_slot: SetSlot =>
+    set f => slot := f
+  call_op.handle h_slot
+    .run ()
+  slot ()
+  return pool[@u32.sub pool.length 1]

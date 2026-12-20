@@ -1,0 +1,2 @@
+const unused = @u32.div 1 0
+io const answer = func () : U32 => return 42

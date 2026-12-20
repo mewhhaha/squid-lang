@@ -1,0 +1,17 @@
+import * as eqm from "std/equality"
+import * as hashm from "std/hash"
+import * as ordm from "std/ord"
+import * as codecm from "std/codec"
+
+@[derive(eqm.Eq, hashm.Hash, ordm.Ord, codecm.Codec)]
+type Pair is data = $Pair { a: U32, b: I16 }
+
+io run_qualified (_: Unit): U32 =>
+  let x = $Pair { a: 10, b: -5i16 }
+  let y = $Pair { a: 10, b: 3i16 }
+  let dec: Maybe Pair = codecm.decode (codecm.encode x)
+  if dec.is_some:
+    let $Just v = dec
+    if eqm.eq v x and hashm.hash v == hashm.hash x and (ordm.cmp x y).is_less:
+      return 1
+  return 0

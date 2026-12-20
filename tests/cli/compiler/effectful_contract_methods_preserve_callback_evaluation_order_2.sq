@@ -1,0 +1,21 @@
+effect Tick: U32 -> U32
+type Box is data = $Box U32
+type MakeEffect a is trait = {
+  make: a -> (U32 -> U32 ! {Tick}) ! {Tick}
+}
+func make_box_effect (b: Box): (U32 -> U32 ! {Tick}) ! {Tick} =>
+  let $Box v = b
+  use _ <- Tick 10
+  return func (y: U32) => return do:
+    use _ <- Tick 30
+    return v + y
+const Box.MakeEffect: MakeEffect Box = {
+  make: func (b: Box) => return make_box_effect b,
+}
+const run: a -> (U32 -> U32 ! {Tick}) where { MakeEffect a } = func x -> y => return do:
+  use f <- MakeEffect.make x
+  use _ <- Tick 20
+  return f y
+io main (log: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
+  return do (@effect.provider Tick log):
+    return run ($Box 50) 7

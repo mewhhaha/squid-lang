@@ -1,0 +1,63 @@
+import * as array from "std/array"
+type World is data = $World { counts: Array U32, other: Array U32 }
+io literal (n: U32) : U32 => return do:
+  let rows = #[1, 2, 3]
+  rows[0] := n
+  rows[1] := self + n
+  break rows[0] + rows[1]
+io intrinsics (n: U32) : U32 => return do:
+  let filled = @array.fill 3 0
+  let generated = @array.generate 3 (func index => return index)
+  filled[1] := n
+  generated[2] := self + n
+  break filled[1] + generated[2]
+io copied (n: U32) : U32 => return do:
+  let rows = #[1, 2]
+  let saved = rows
+  let snapshot = @copy rows
+  if 0 < snapshot.length:
+    snapshot[0] := n
+  break saved[0] * 100 + snapshot.at 0
+io comprehension (n: U32) : U32 => return do:
+  let doubled = #[x * 2 | x <- #[1, 2, 3]]
+  if 0 < doubled.length:
+    doubled[0] := n
+  break doubled.at 0 + doubled.at 2
+io looped (n: U32) : U32 => return do:
+  let rows = #[0, 0, 0]
+  for i in 0..3:
+    rows[i] := n + i
+  break rows[0] + rows[2]
+io early_exit (n: U32) : U32 => return do:
+  let rows = #[1, 2]
+  if n == 0:
+    return array.fold_left U32.add 0 rows
+  rows[0] := n
+  break rows[0]
+io sibling (n: U32) : U32 => return do:
+  let rows = #[1, 2]
+  let total = 0
+  if n == 0:
+    total := array.fold_left U32.add 0 rows
+  else:
+    rows[0] := n
+  break total + rows[0]
+io deep (n: U32) : U32 => return do:
+  let grid = #[#[1, 2], #[3, 4]]
+  grid[1] := do:
+    let row = self
+    if 0 < row.length:
+      row[0] := n
+    break row
+  break grid[1].at 0 + grid[0].at 1
+io record_root (n: U32) : U32 => return do:
+  let shared = #[0, 0]
+  let world = { counts: shared, other: #[1, 1] }
+  world.other := self.replace 1 n
+  world.counts := #[5, 5]
+  world.counts := self.replace 0 n
+  break world.other.at 1 + world.counts.at 0 + shared[0]
+io nominal_root (n: U32) : U32 => return do:
+  let world = $World { counts: #[0, 0], other: #[1] }
+  world.counts := self.replace 1 n
+  break world.counts.at 1

@@ -1,0 +1,6 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let pool: Array U32 = #[1, 2]
+  let lk = ^pool[0]
+  pool[0] := 9
+  return @storage.load lk

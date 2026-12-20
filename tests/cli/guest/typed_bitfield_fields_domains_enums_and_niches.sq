@@ -1,0 +1,145 @@
+type Kind is data = $Air | $Water | $Earth | $Fire
+type Method = "GET" | "POST" | "PUT" | "DELETE"
+
+@[packed(U8)]
+type TinyFlags is data = $TinyFlags {
+  alive: Bool,
+  visible: Bool,
+  team: 0..=3,
+  kind: Kind,
+}
+
+@[packed]
+type UnitStats is data = $UnitStats {
+  hp: 0..=100,
+  dx: -8..=7,
+  month: 1..=12,
+  method: Method,
+  ver: 42..=42,
+}
+
+@[packed(U32)]
+type Rgba is data = $Rgba { r: U8, g: U8, b: U8, a: U8 }
+
+@[packed(U64)]
+type Entity is data = $Entity {
+  id: U32,
+  offset: I16,
+  flags: TinyFlags,
+  bias: -4..=3,
+}
+
+@[packed(U32)]
+type Flags20 is data = $Flags20 {
+  b0: Bool, b1: Bool, b2: Bool, b3: Bool, b4: Bool,
+  b5: Bool, b6: Bool, b7: Bool, b8: Bool, b9: Bool,
+  b10: Bool, b11: Bool, b12: Bool, b13: Bool, b14: Bool,
+  b15: Bool, b16: Bool, b17: Bool, b18: Bool, b19: Bool,
+}
+
+func kind_num (k: Kind): U32 => case k of
+  $Air => 0
+  $Water => 1
+  $Earth => 2
+  $Fire => 3
+
+func method_num (m: Method): U32 => case m of
+  "GET" => 10
+  "POST" => 20
+  "PUT" => 30
+  "DELETE" => 40
+
+io test_tiny (_: Unit): U32 =>
+  let f = $TinyFlags { alive: true, visible: false, team: 3, kind: $Fire }
+  let a: U32 = if f.alive then 1 else 0
+  let v: U32 = if f.visible then 1 else 0
+  let k = kind_num f.kind
+  let t: U32 = f.team
+  f.visible := true
+  f.team := 1
+  f.kind := $Water
+  let v2: U32 = if f.visible then 1 else 0
+  let t2: U32 = f.team
+  let k2 = kind_num f.kind
+  return a * 100000 + v * 10000 + t * 1000 + k * 100 + v2 * 10 + t2 + k2 * 1000000
+
+io test_stats (_: Unit): I32 =>
+  let s = $UnitStats { hp: 87, dx: -7, month: 12, method: "POST", ver: 42 }
+  let $UnitStats { hp, dx, month, method, ver } = s
+  let hp_i: I32 = hp.to_i32
+  let dx_i: I32 = dx
+  let mo_i: I32 = month.to_i32
+  let me_i: I32 = (method_num method).to_i32
+  let ver_i: I32 = ver.to_i32
+  s.dx := 6
+  s.month := 1
+  let dx2: I32 = s.dx
+  let mo2: I32 = s.month.to_i32
+  return hp_i + dx_i + mo_i + me_i + ver_i + dx2 * 1000 + mo2 * 10000
+
+io test_rgba_array (n: U32): U32 =>
+  let arr: #[Rgba] = Array.create n ($Rgba { r: 10u8, g: 20u8, b: 30u8, a: 255u8 })
+  for i in 0..n:
+    arr[i].g := (i & 255).to_u8
+    arr[i].a := 128u8
+  let sum: U32 = 0
+  for i in 0..n:
+    sum := sum + arr[i].r.to_u32 + arr[i].g.to_u32 + arr[i].b.to_u32 + arr[i].a.to_u32
+  return sum
+
+io test_nested_u64 (_: Unit): I32 =>
+  let e = $Entity {
+    id: 0x12345678,
+    offset: -1234i16,
+    flags: $TinyFlags { alive: true, visible: true, team: 2, kind: $Earth },
+    bias: -4,
+  }
+  e.flags.alive := false
+  e.flags.kind := $Fire
+  e.bias := 3
+  let a: I32 = if e.flags.alive then 1 else 0
+  let v: I32 = if e.flags.visible then 1 else 0
+  let k: I32 = (kind_num e.flags.kind).to_i32
+  let b: I32 = e.bias
+  let o: I32 = e.offset.to_i32
+  let ok_id: I32 = if e.id == 0x12345678 then 1 else 0
+  return ok_id * 100000 + a * 10000 + v * 1000 + k * 100 + b * 10 + (o + 1234)
+
+io test_flags20 (_: Unit): U32 =>
+  let f = $Flags20 {
+    b0: true, b1: false, b2: true, b3: false, b4: false,
+    b5: false, b6: false, b7: false, b8: false, b9: false,
+    b10: false, b11: false, b12: false, b13: false, b14: false,
+    b15: false, b16: false, b17: true, b18: false, b19: true,
+  }
+  f.b18 := true
+  f.b0 := false
+  let $Flags20 { b0, b2, b17, b18, b19 } = f
+  let acc: U32 = 0
+  if b0:
+    acc := acc + 1
+  if b2:
+    acc := acc + 2
+  if b17:
+    acc := acc + 4
+  if b18:
+    acc := acc + 8
+  if b19:
+    acc := acc + 16
+  return acc
+
+io test_maybe_niche (_: Unit): U32 =>
+  let xs: #[Maybe TinyFlags] = #[
+    $Nothing,
+    $Just ($TinyFlags { alive: true, visible: true, team: 2, kind: $Earth }),
+    $Nothing,
+  ]
+  let total: U32 = 0
+  for item in xs:
+    case item of
+      $Nothing =>
+        total := total + 100
+      $Just f =>
+        let t: U32 = f.team
+        total := total + t + (kind_num f.kind) * 10
+  return total

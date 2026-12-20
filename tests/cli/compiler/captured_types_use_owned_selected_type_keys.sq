@@ -1,0 +1,7 @@
+const capture = func value => return func (ignored: Unit) => return value
+const invoke = func callback => return callback ()
+io const answer = func () => return do:
+  let kept: Array U32 = #[0]
+  let whole = invoke (capture 40)
+  let fraction = invoke (capture 1.25)
+  return @u32.add (@u32.add whole (@f32.to_u32 fraction)) (@storage.length kept)

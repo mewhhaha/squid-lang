@@ -1,0 +1,12 @@
+io xor_in_place (parts: own (#[U8], &[U8])): #[U8] =>
+  let (dst, src) = parts
+  let n = if dst.length < src.length then dst.length else src.length
+  for i in 0..n:
+    if i < dst.length and i < src.length:
+      dst[i] := dst[i] ^ src[i]
+  return dst
+
+io append_grow (parts: own (#[U8], &[U8])): #[U8] =>
+  let (dst, src) = parts
+  dst := Array.extend_view dst src
+  return dst

@@ -1,0 +1,17 @@
+func (++) (a: U32) -> (b: U32): U32 => a * 10 + b
+func (*+) (a: U32) -> (b: U32): U32 => a * b + 1
+func (**) (base: U32) -> (exp: U32): U32 =>
+  let acc = 1
+  for _ in 0..exp:
+    acc := self * base
+  return acc
+func inc (x: U32): U32 => x + 1
+func dbl (x: U32): U32 => x * 2
+func as_u32 (b: Bool): U32 => if b then 1 else 0
+io const prec_test = func (): U32 => 1 ++ 2 *+ 3
+io const pow_right = func (): U32 => 2 ** 3 ** 2
+io const mul_pow = func (): U32 => 3 * 2 ** 3
+io const pipe_left = func (): U32 => 5 |> inc |> dbl
+io const pipe_right = func (): U32 => dbl <| inc <| 5
+io const not_pipe = func (): U32 => not false |> as_u32
+io const not_cmp = func (): Bool => not 1 == 2

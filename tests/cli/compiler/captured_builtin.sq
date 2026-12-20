@@ -1,0 +1,10 @@
+const make_adder = func value => return func other => return @u32.add value other
+const compose = func first => return func second => return func value => return first (second value)
+io const add_forty = make_adder 40
+io const expected = add_forty 2
+io const answer = func () => return do:
+  let value = 999
+  let increment = make_adder 1
+  let result = compose increment add_forty
+  break result 1
+io const folded = answer ()

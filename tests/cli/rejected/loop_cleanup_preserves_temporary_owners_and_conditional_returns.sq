@@ -1,0 +1,9 @@
+// rejects: aliased_update
+const shrink_rhs = func (rows: Array U32): U32 => return do:
+  rows := @storage.truncate self 0
+  return 42
+io const invalid = func (): U32 => return do:
+  let rows: Array U32 = #[1]
+  let alias = rows
+  rows[0] := shrink_rhs alias
+  return rows[0]

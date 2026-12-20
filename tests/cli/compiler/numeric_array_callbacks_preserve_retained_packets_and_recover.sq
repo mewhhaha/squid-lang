@@ -1,0 +1,6 @@
+const invoke = func action => return func value => return action value
+io const main = func (host: Array F32 -> Array F32 ! {Foreign}) => return do:
+  let retained = @array.fill 70000 9.5
+  use first <- invoke host #[1.5, 2.5]
+  use second <- invoke host first
+  break #[retained.at 69999, first.at 0, second.at 69999]

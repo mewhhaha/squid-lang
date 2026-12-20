@@ -1,0 +1,11 @@
+import { sort } from "std/sort"
+
+func ordered (xs: own #[n; U32]): #[n; U32] => sort xs
+func lengths (xs: #[?n; U32]) -> (ys: #[?n; U32]): U32 => xs.length + ys.length
+
+io answer (): U32 =>
+  let xs: #[3; U32] = #[6, 2, 4]
+  let [low, high, ...] = ordered xs
+  let ys: #[U32] = sort #[3, 5]
+  ys := @storage.push self 7
+  return low * high + lengths ys #[1]

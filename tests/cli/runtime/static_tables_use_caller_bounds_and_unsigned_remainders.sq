@@ -1,0 +1,11 @@
+const sizes: #[U32] = #[2, 4, 6, 8, 10, 12, 14]
+const count: U32 = 7
+func lookup (special: Bool) -> (i: U32): U32 =>
+  return if special and i == 3 then 1 else sizes[i]
+io scan (start: U32): U32 =>
+  let total = 0u32
+  for i in start .. count:
+    total := self + lookup (start == 0) i
+  return total
+io wrapped (i: U32): U32 => lookup false (i % count)
+io unchecked_input (i: U32): U32 => lookup false i

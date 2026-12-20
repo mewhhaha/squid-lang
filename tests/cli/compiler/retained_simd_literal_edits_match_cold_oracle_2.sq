@@ -1,0 +1,7 @@
+io run (n: U32): U32 =>
+  let arr = @array.fill n 0
+  let s: U32 = 1
+  for i in 0..arr.length:
+    s := s * 1664527 + 1013904223
+    arr[i] := s
+  return arr.at 0 ^ arr.at (n - 1)

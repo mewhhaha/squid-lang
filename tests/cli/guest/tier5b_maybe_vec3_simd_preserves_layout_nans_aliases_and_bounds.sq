@@ -1,0 +1,91 @@
+import * as simd from "std/simd"
+
+func f32_bits (x: F32): U32 =>
+  let (b, _, _, _) = simd.f32_bits (x, 0.0, 0.0, 0.0)
+  return b
+
+type Pos is data = $Pos { x: F32, y: F32, z: F32 }
+type Vel is data = $Vel { vx: F32, vy: F32, vz: F32 }
+
+// 5B-1 + 5B-2: scrambled field construction, sub, $Nothing preservation, NaN canonicalization, indirect dense_ids!
+io vec3_indirect_step (packed: U32): #[U32] =>
+  let n = packed & 255
+  let steps = (packed >> 8) & 255
+  let mode = (packed >> 16) & 255
+  let pos: #[Maybe Pos] = @array.fill n $Nothing
+  let vel: #[Maybe Vel] = @array.fill n $Nothing
+  if pos.length < n or vel.length < n:
+    return #[]
+  let zero = U32.to_f32 (packed & 0)
+  let inf = 1.0 / zero
+  for i in 0 .. n:
+    let f = U32.to_f32 (i + 1)
+    if (i % 3) != 1:
+      let y0 = if i == 3 then inf else f * 2.0
+      let vy0 = if i == 3 then (if mode == 1 then inf else 0.0 - inf) else 0.5
+      pos[i] := $Just ($Pos { x: f, y: y0, z: f * 0.25 })
+      vel[i] := $Just ($Vel { vx: 0.25, vy: vy0, vz: 0.125 })
+  let ids = @array.fill n 0
+  if ids.length < n:
+    return #[]
+  for i in 0 .. n:
+    ids[i] := if mode == 2 and i == (n - 1) then n else (n - 1 - i)
+  if mode == 1:
+    // Subtract with scrambled field ordering in record literal
+    for _ in 0 .. steps:
+      for k in 0 .. n:
+        let id = ids[k]
+        if id >= pos.length or id >= vel.length:
+          return @panic "oob"
+        if let $Just ($Pos { z, x, y }) = pos[id]:
+          if let $Just ($Vel { vz, vx, vy }) = vel[id]:
+            pos[id] := $Just ($Pos { z: z - vz, y: y - vy, x: x - vx })
+  else:
+    // Add via indirect index scan (mode=0 valid, mode=2 traps on ids[n-1] == n)
+    for _ in 0 .. steps:
+      for k in 0 .. n:
+        let id = ids[k]
+        if id >= pos.length or id >= vel.length:
+          return @panic "oob"
+        if let $Just ($Pos { x, y, z }) = pos[id]:
+          if let $Just ($Vel { vx, vy, vz }) = vel[id]:
+            pos[id] := $Just ($Pos { x: x + vx, y: y + vy, z: z + vz })
+  let out = @array.fill (n * 4) 0
+  if pos.length < n:
+    return out
+  for i in 0 .. n:
+    let base = i * 4
+    if base < out.length and 4 <= out.length - base:
+      case pos[i] of
+        $Just ($Pos { x, y, z }) =>
+          out[base] := 1
+          out[base + 1] := f32_bits x
+          out[base + 2] := f32_bits y
+          out[base + 3] := f32_bits z
+        $Nothing =>
+          out[base] := 0
+  return out
+
+// Self-aliased pos == vel (doubling every lane)
+io vec3_self_alias (n: U32): #[U32] =>
+  let pos: #[Maybe Pos] = @array.fill n $Nothing
+  if pos.length < n:
+    return #[]
+  for i in 0 .. n:
+    let f = U32.to_f32 (i + 1)
+    pos[i] := $Just ($Pos { x: f, y: f * 2.0, z: f * 3.0 })
+  for _ in 0 .. 3:
+    for i in 0 .. n:
+      if let $Just ($Pos { x, y, z }) = pos[i]:
+        if let $Just ($Pos { x: vx, y: vy, z: vz }) = pos[i]:
+          pos[i] := $Just ($Pos { x: x + vx, y: y + vy, z: z + vz })
+  let out = @array.fill n 0
+  if out.length < n:
+    return out
+  for i in 0 .. n:
+    case pos[i] of
+      $Just ($Pos { x, y, z }) =>
+        out[i] := F32.to_u32 (x + y + z)
+      $Nothing =>
+        out[i] := 0
+  return out

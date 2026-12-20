@@ -1,0 +1,6 @@
+// rejects: aliased_update
+io main (): U32 =>
+  let a = #[1, 2, 3]
+  let b = a
+  a[0] := 99
+  return a[0] + b[0]

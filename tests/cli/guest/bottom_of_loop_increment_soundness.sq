@@ -1,0 +1,38 @@
+// Continue-free range loop (uses bottom-of-loop increment)
+io sum_no_continue (packed: U32): U32 =>
+  let a = packed / 100
+  let b = packed % 100
+  let s: U32 = 0
+  for i in a..b:
+    s := self + i
+  return s
+
+// Negative test: range loop WITH continue MUST still advance index on continue
+io sum_with_continue (n: U32): U32 =>
+  let s: U32 = 0
+  for i in 0..n:
+    if (i & 1) == 0:
+      continue
+    s := self + i
+  return s
+
+// Outer continue-free loop containing an inner loop WITH continue
+io nested_inner_continue (n: U32): U32 =>
+  let s: U32 = 0
+  for i in 0..n:
+    for j in 0..n:
+      if j == i:
+        continue
+      s := self + 1
+  return s
+
+// Early break preserving induction variable in carry
+io find_first_gt (packed: U32): U32 =>
+  let n = packed / 100
+  let target = packed % 100
+  let found: U32 = 999
+  for i in 0..n:
+    if i * i > target:
+      found := i
+      break
+  return found

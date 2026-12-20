@@ -1,0 +1,3 @@
+// rejects: GPU_FRONTEND_SYNTAX_ERROR
+infixl 60 (+) = add
+io const answer = 20 + 22

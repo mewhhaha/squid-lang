@@ -1,0 +1,2 @@
+// rejects: unknown_modifier
+io func f () => return 1

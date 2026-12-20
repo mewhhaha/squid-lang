@@ -1,0 +1,11 @@
+type SliceHolder = { span: &[U32], tag: U32 }
+io main (): #[U32] =>
+  let base: #[U32] = #[10, 20, 30, 40]
+  let total = 0
+  for round in 0 .. 4000:
+    let local: #[SliceHolder] = #[]
+    for i in 0 .. 16:
+      local := @storage.push self { span: &base[0..4], tag: (round + i) % 4 }
+    let items = #[{ span: &base[0..4], tag: (round + j) % 4 } | j <- base]
+    total := self + (local.at (round % 16)).span.at (local.at 0).tag + (items.at 0).span.at (items.at 1).tag
+  return #[total]

@@ -1,0 +1,162 @@
+type Event is data =
+  | $Tick
+  | $Delta I32
+  | $Spawn { id: U32, x: F32, y: F32, vx: F32, vy: F32, hp: U32, kind: U8 }
+  | $Tag U8
+  | $Reset
+
+type BigBox is data = $BigBox { a: U32, b: U32, c: U32, d: U32, e: U32, f: U32 }
+
+type Skewed is data =
+  | $Small U32
+  | $Huge { a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32, i: U32, j: U32 }
+
+func score_event (ev: Event): U32 => case ev of
+  $Tick => 1
+  $Delta d => if d < 0i32 then 0 else d.to_u32
+  $Spawn { id, hp, kind } => id + hp + kind.to_u32
+  $Tag b => b.to_u32
+  $Reset => 1000
+
+func make_events (): %[Event] =>
+  let evs: %[Event] = Packed.with_capacity 4
+  evs := self.push $Tick
+  evs := self.push ($Delta 15i32)
+  evs := self.push ($Spawn { id: 7, x: 1.0, y: 2.0, vx: 3.0, vy: 4.0, hp: 50, kind: 3u8 })
+  evs := self.push ($Tag 9u8)
+  evs := self.push $Tick
+  evs := self.push $Reset
+  evs := self.push ($Delta (-5i32))
+  return evs
+
+io test_split_sum (): #[U32] =>
+  let evs = make_events ()
+  // 1. Fused tag-only scan (zero payload loads!)
+  let ticks: U32 = 0
+  let resets: U32 = 0
+  for ev in evs:
+    case ev of
+      $Tick =>
+        ticks := self + 1
+      $Reset =>
+        resets := self + 1
+      _ =>
+        ()
+
+  // 2. Fused selective-variant scan (loads only $Delta and $Tag, skips $Spawn!)
+  let delta_sum: I32 = 0i32
+  let tag_sum: U32 = 0
+  for ev in evs:
+    case ev of
+      $Delta d =>
+        delta_sum := self + d
+      $Tag b =>
+        tag_sum := self + b.to_u32
+      _ =>
+        ()
+
+  // 3. Fused full 5-variant case (tests caseLevel binary chain & rebinds)
+  let full_score: U32 = 0
+  let spawn_hp: U32 = 0
+  for ev in evs:
+    case ev of
+      $Tick =>
+        full_score := self + 1
+      $Delta d =>
+        if d > 0i32:
+          full_score := self + d.to_u32
+      $Spawn { id, hp, kind } =>
+        full_score := self + id + hp + kind.to_u32
+        spawn_hp := self + hp
+      $Tag b =>
+        full_score := self + b.to_u32
+      $Reset =>
+        full_score := self + 1000
+
+  // 4. General materialization path (passes ev whole to helper)
+  let general_score: U32 = 0
+  for ev in evs:
+    general_score := self + score_event ev
+
+  // 5. Fused loop with continue & break (stops at $Reset)
+  let before_reset: U32 = 0
+  for ev in evs:
+    case ev of
+      $Reset =>
+        break
+      $Tick =>
+        before_reset := self + 1
+        continue
+      $Delta d =>
+        if d > 0i32:
+          before_reset := self + d.to_u32
+      _ =>
+        ()
+
+  // 6. Copy isolation, extend (packed-to-packed bulk copy), pop in lockstep, to_array/from_array
+  let copy1 = evs.copy
+  let extended = evs.extend copy1
+  let (after_pop1, p1) = extended.pop
+  let (after_pop2, p2) = after_pop1.pop
+  let pop1_score = score_event p1
+  let pop2_score = score_event p2
+
+  let arr = copy1.to_array
+  let rebuilt = Packed.from_array arr
+  let rebuilt_score: U32 = 0
+  for ev in rebuilt:
+    rebuilt_score := self + score_event ev
+
+  // 7. Wave C 2-variant nullable-pointer niche: %[Maybe BigBox]
+  let boxes: %[Maybe BigBox] = %[
+    $Nothing,
+    $Just ($BigBox { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }),
+    $Nothing,
+    $Just ($BigBox { a: 10, b: 20, c: 30, d: 40, e: 50, f: 60 }),
+  ]
+  let box_sum: U32 = 0
+  let nothing_count: U32 = 0
+  for mb in boxes:
+    case mb of
+      $Nothing =>
+        nothing_count := self + 1
+      $Just ($BigBox { a, f }) =>
+        box_sum := self + a + f
+
+  // 8. Wave C skewed cold-outlined sum: %[Skewed]
+  let skew: %[Skewed] = %[
+    $Small 5,
+    $Huge { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10 },
+    $Small 7,
+  ]
+  let skew_sum: U32 = 0
+  for sk in skew:
+    case sk of
+      $Small v =>
+        skew_sum := self + v
+      $Huge { a, j } =>
+        skew_sum := self + a + j
+  // Also materialize Skewed whole via pop!
+  let (_, last_sk) = skew.pop
+  let last_sk_val = case last_sk of
+    $Small v => v
+    _ => 0
+
+  return #[
+    ticks,
+    resets,
+    delta_sum.to_u32,
+    tag_sum,
+    full_score,
+    spawn_hp,
+    general_score,
+    before_reset,
+    after_pop2.length,
+    pop1_score,
+    pop2_score,
+    rebuilt_score,
+    box_sum,
+    nothing_count,
+    skew_sum,
+    last_sk_val,
+  ]

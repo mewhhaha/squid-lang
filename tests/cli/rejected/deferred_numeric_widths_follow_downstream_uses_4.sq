@@ -1,0 +1,4 @@
+// rejects: integer_range
+io bad (): U8 => do:
+  let x = 256
+  return x + 1u8

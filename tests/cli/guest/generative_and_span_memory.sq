@@ -1,0 +1,84 @@
+io test_generative_and_span (): #[U32] =>
+  let rep = Seq.repeat 1_000_000 42
+  if rep.length < 1_000_000:
+    return #[]
+  let r0 = rep[0]
+  let r_mid = rep[500_000]
+  let r_last = rep[999_999]
+  let rep_sub = rep.slice 100 110
+  let rep_sub_sum: U32 = 0
+  for x in rep_sub:
+    rep_sub_sum := self + x
+  // Edit middle of 1M repeat without materializing whole 1M!
+  let rep_ed = rep.copy
+  if rep_ed.length < 500_002:
+    return #[]
+  rep_ed[500_000] := 99
+  let rep_orig_mid = rep[500_000]
+  let rep_ed_mid = rep_ed[500_000]
+  let rep_ed_neigh = rep_ed[500_001]
+
+  let rmp = Seq.ramp 10 3 1_000_000
+  if rmp.length < 1_000_000:
+    return #[]
+  let m0 = rmp[0]
+  let m_mid = rmp[500_000]
+  let m_last = rmp[999_999]
+  let rmp_rev = rmp.reverse
+  if rmp_rev.length < 1_000_000:
+    return #[]
+  let mr0 = rmp_rev[0]
+  let mr_last = rmp_rev[999_999]
+  let rmp_sub = rmp.slice 100 105
+  // 10 + 3*100 = 310, 313, 316, 319, 322
+  let rmp_sub_rev = rmp_sub.reverse
+  let small_ramp = Seq.ramp 1 1 1000
+  let sum_fwd: U32 = 0
+  for x in small_ramp:
+    sum_fwd := self + x
+  let sum_rev: U32 = 0
+  for x in small_ramp.reverse:
+    sum_rev := self + x
+  // Edit middle of small_ramp
+  let sr_ed = small_ramp.copy
+  if small_ramp.length < 501 or sr_ed.length < 502:
+    return #[]
+  sr_ed[500] := 99999
+  let sr_orig = small_ramp[500]
+  let sr_new = sr_ed[500]
+  let sr_next = sr_ed[501]
+
+  // Zero-copy from_frozen_array
+  let arr: #[U32] = Array.with_capacity 10_000
+  for i in 0..10_000:
+    arr := arr.push (i * 7 + 1)
+  let frz = @freeze arr
+  let sp = Seq.from_frozen_array frz
+  let sp_rev = sp.reverse
+  if sp.length < 5001 or sp_rev.length == 0 or frz.length < 5001:
+    return #[]
+  let sp0 = sp[0]
+  let sp5000 = sp[5000]
+  let sp_rev0 = sp_rev[0]
+  let sp_slice = sp.slice 10 15
+  let sp_slice_sum: U32 = 0
+  for x in sp_slice:
+    sp_slice_sum := self + x
+  // Mutate sp copy -> frz stays untouched
+  let sp_ed = sp.copy
+  if sp_ed.length < 5001:
+    return #[]
+  sp_ed[5000] := 123456
+  let frz_still = frz[5000]
+  let sp_ed_val = sp_ed[5000]
+  let sp_ed_prev = sp_ed[4999]
+  if rmp_sub.length < 5 or rmp_sub_rev.length < 5:
+    return #[]
+
+  return #[
+    rep.length, r0, r_mid, r_last, rep_sub_sum, rep_orig_mid, rep_ed_mid, rep_ed_neigh,
+    rmp.length, m0, m_mid, m_last, mr0, mr_last,
+    rmp_sub[0], rmp_sub[4], rmp_sub_rev[0], rmp_sub_rev[4],
+    sum_fwd, sum_rev, sr_orig, sr_new, sr_next,
+    sp.length, sp0, sp5000, sp_rev0, sp_slice_sum, frz_still, sp_ed_val, sp_ed_prev,
+  ]

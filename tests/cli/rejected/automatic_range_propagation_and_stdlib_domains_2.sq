@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+import * as bytes from "std/bytes"
+io bad (): U32 =>
+  let b = bytes.append_f64_fixed 13 1.5 (bytes.builder ())
+  return b.length

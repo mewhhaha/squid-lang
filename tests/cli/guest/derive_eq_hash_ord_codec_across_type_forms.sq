@@ -1,0 +1,98 @@
+import { Eq, eq } from "std/equality"
+import { Hash, hash } from "std/hash"
+import { Ord, cmp, min, max } from "std/ord"
+import { Codec, encode, decode } from "std/codec"
+
+@[derive(Eq, Hash, Ord, Codec)]
+type Color is data = $Red | $Green | $Blue
+
+@[derive(Eq, Hash, Ord, Codec)]
+type Point is data = $Point { x: F32, y: F32 }
+
+@[derive(Eq, Hash, Ord, Codec)]
+type Shape is data = $Empty | $Circle F32 | $Pair (U16, I8) | $Rect { w: U32, h: U32 }
+
+@[derive(Eq, Hash, Ord, Codec)]
+type Box a is data = $Box { item: a, tag: U8 }
+
+@[derive(Eq, Hash, Ord, Codec)]
+type UserId is opaque = U64
+
+func make_uid (n: U64): UserId => $UserId n
+
+@[packed]
+@[derive(Eq, Hash, Ord)]
+type Flags is data = $Flags { active: Bool, mode: 0..=7, priority: 0..=15 }
+
+io run_derives (_: Unit): U32 =>
+  let ok = 0
+  // Enum Eq/Hash/Ord/Codec
+  if eq $Red $Red and not (eq $Red $Blue):
+    ok := self + 1
+  if hash $Green == hash $Green and hash $Red != hash $Blue:
+    ok := self + 1
+  if (cmp $Red $Green).is_less and (cmp $Blue $Green).is_greater and (cmp $Green $Green).is_equal:
+    ok := self + 1
+  let c_dec: Maybe Color = decode (encode $Blue)
+  if c_dec.is_some:
+    let $Just c = c_dec
+    if eq c $Blue:
+      ok := self + 1
+
+  // Record with floats (-0.0 == +0.0 consistency across Eq/Hash/Ord)
+  let p1 = $Point { x: 0.0, y: 2.5 }
+  let p2 = $Point { x: -0.0, y: 2.5 }
+  let p3 = $Point { x: 1.0, y: -3.0 }
+  if eq p1 p2 and hash p1 == hash p2 and (cmp p1 p2).is_equal and (cmp p1 p3).is_less:
+    ok := self + 1
+  let p_dec: Maybe Point = decode (encode p3)
+  if p_dec.is_some:
+    let $Just pv = p_dec
+    if eq pv p3:
+      ok := self + 1
+
+  // Multi-variant mixed sum (nullary, single, tuple with U16/I8, record)
+  let s0 = $Empty
+  let s1 = $Circle 3.5
+  let s2 = $Pair (500u16, -12i8)
+  let s3 = $Rect { w: 10, h: 20 }
+  let s4 = $Rect { w: 10, h: 25 }
+  if eq s2 ($Pair (500u16, -12i8)) and not (eq s2 s3) and (cmp s0 s1).is_less and (cmp s1 s2).is_less and (cmp s3 s4).is_less:
+    ok := self + 1
+  let s2_dec: Maybe Shape = decode (encode s2)
+  let s3_dec: Maybe Shape = decode (encode s3)
+  if s2_dec.is_some and s3_dec.is_some:
+    let $Just d2 = s2_dec
+    let $Just d3 = s3_dec
+    if eq d2 s2 and eq d3 s3:
+      ok := self + 1
+
+  // Generic data type Box a
+  let b1: Box Shape = $Box { item: s2, tag: 7u8 }
+  let b2: Box Shape = $Box { item: s3, tag: 7u8 }
+  if eq b1 ($Box { item: $Pair (500u16, -12i8), tag: 7u8 }) and (cmp b1 b2).is_less:
+    ok := self + 1
+  let b_dec: Maybe (Box Shape) = decode (encode b1)
+  if b_dec.is_some:
+    let $Just bv = b_dec
+    if eq bv b1 and hash bv == hash b1:
+      ok := self + 1
+
+  // Opaque newtype UserId
+  let u1 = make_uid 42u64
+  let u2 = make_uid 99u64
+  if eq u1 (make_uid 42u64) and not (eq u1 u2) and hash u1 == hash 42u64 and eq (min u1 u2) u1 and eq (max u1 u2) u2:
+    ok := self + 1
+  let u_dec: Maybe UserId = decode (encode u2)
+  if u_dec.is_some:
+    let $Just uv = u_dec
+    if eq uv u2:
+      ok := self + 1
+
+  // Packed bitfield with derived Eq, Hash, Ord
+  let f1 = $Flags { active: true, mode: 3, priority: 10 }
+  let f2 = $Flags { active: true, mode: 3, priority: 12 }
+  if eq f1 ($Flags { active: true, mode: 3, priority: 10 }) and not (eq f1 f2) and (cmp f1 f2).is_less and hash f1 == hash ($Flags { active: true, mode: 3, priority: 10 }):
+    ok := self + 1
+
+  return ok

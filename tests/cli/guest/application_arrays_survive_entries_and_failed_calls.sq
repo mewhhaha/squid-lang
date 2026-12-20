@@ -1,0 +1,18 @@
+const values: Array U32 = #[40, 9]
+const other: Array {amount: U32} = #[{amount: 7}]
+io const count = func (add: Bool) => return do:
+  let local = @copy values
+  if add:
+    local := @storage.push self 11
+  return @storage.length local
+io const advance = func (n: U32) => return do:
+  let scratch: Array U32 = #[n]
+  let local = @copy values
+  let previous = @copy local
+  local := @storage.truncate self 0
+  local := @storage.push self scratch[0]
+  return @u32.add (previous.at 0) (local.at 0)
+io const read = func (index: U32) => return do:
+  let scratch: Array U32 = #[17]
+  return @u32.add (values.at index) (@u32.sub scratch[0] 17)
+io const second = func () => return other[0].amount

@@ -1,0 +1,28 @@
+io f32_to_i8 (x: F32): I8 => x.to_i8
+io f32_to_u16 (x: F32): U16 => x.to_u16
+io f32_to_i16 (x: F32): I16 => x.to_i16
+io sign_ext_i8_u32 (x: I8): U32 => x.to_u32
+io sign_ext_i8_i64 (x: I8): I64 => x.to_i64
+io sign_ext_i16_i32 (x: I16): I32 => x.to_i32
+io zero_ext_u16_u32 (x: U16): U32 => x.to_u32
+
+io match_i8 (x: I8): U32 => case x of
+  -128i8 => 1
+  -10i8..= -1i8 => 2
+  0i8 => 3
+  1i8..=10i8 => 4
+  127i8 => 5
+  _ => 99
+
+io match_u16 (x: U16): U32 => case x of
+  0u16 => 10
+  1u16 => 20
+  2u16 => 30
+  3u16 => 40
+  65535u16 => 50
+  _ => 0
+
+io staged_i8 (_: Unit): I8 => #run (-128i8 + 1i8)
+io staged_u16 (_: Unit): U16 => #run (65535u16 + 2u16)
+io staged_i16 (_: Unit): I16 => #run (32767i16 + 1i16)
+io staged_conv (_: Unit): I8 => #run (200.5f32.to_i8)

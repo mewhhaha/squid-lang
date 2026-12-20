@@ -1,0 +1,236 @@
+type Tag6 = 0..=6
+type Nibble = 0..=15
+type TwoBit = 0..=3
+type Bit = 0 | 1
+type Method = "GET" | "POST" | "DELETE"
+type Entity = { tag: Tag6, x: F32, y: F32 }
+
+type Status is data = $Ok (0..=127) | $Err (-128..= -1)
+type Band is data = $Low (0..=100) | $High (101..=200)
+
+const ROWS = 3
+const COLS = 4
+type Grid = #[ROWS * COLS; U32]
+type Padded = #[ROWS + 1; U32]
+type HalfCols = #[COLS / 2; U32]
+type Reduced = #[COLS - 1; U32]
+
+// 1. Contextual propagation into $Just / collections / Array.create
+func ctx_fill (): U32 =>
+  let a: #[4; Tag6] = Array.create 4 5
+  return a[0] + a[3]
+
+// 2. Control-flow narrowing (if guards, early return, signed nonneg div, StrDomain)
+func guard_tag (x: U32): U32 =>
+  if x <= 6:
+    let t: Tag6 = x
+    return t + 10
+  return 99
+
+func early_return_div (x: I32) -> (d: I32): I32 =>
+  if x < 0i32:
+    return 0i32
+  if d <= 0i32:
+    return 0i32
+  return x / d
+
+func narrow_method (m: Method): U32 =>
+  if m == "GET":
+    return 1
+  return case m of
+    "POST" => 2
+    "DELETE" => 3
+
+// 3. Interval arithmetic
+func grid_lookup (g: #[16; U32]) -> (r: 0..4) -> (c: 0..4): U32 =>
+  let idx: 0..16 = r * 4 + c
+  return g[idx]
+
+func clamp_tag (x: U32): Tag6 =>
+  if x < 6 then x else 6
+
+func high_nibble (b: 0..=255): Nibble => b >> 4
+
+// 4. @domain.check
+func parse_tag (x: U32): Maybe Tag6 => @domain.check x
+func parse_method (s: Text): Maybe Method => @domain.check s
+
+// 5. Domain-bounded for-loops
+func sum_all_tags (): U32 =>
+  let lut: #[7; U32] = #[10, 20, 30, 40, 50, 60, 70]
+  let acc = 0u32
+  for c in Tag6:
+    acc := acc + lut[c]
+  return acc
+
+func count_all_methods (): U32 =>
+  let acc = 0u32
+  for m in Method:
+    let v: U32 = case m of
+      "GET" => 1
+      "POST" => 10
+      "DELETE" => 100
+    acc := acc + v
+  return acc
+
+// 6. Nested niche, record-field niche, disjoint-domain sum niche
+func sum_nested_maybe (xs: Array (Maybe (Maybe Tag6))): U32 =>
+  let acc = 0u32
+  for e in xs:
+    let v: U32 = case e of
+      $Nothing => 1000
+      $Just inner => case inner of
+        $Nothing => 100
+        $Just t => t
+    acc := acc + v
+  return acc
+
+func sum_nested_bool (xs: Array (Maybe (Maybe Bool))): U32 =>
+  let acc = 0u32
+  for e in xs:
+    let v: U32 = case e of
+      $Nothing => 1000
+      $Just inner => case inner of
+        $Nothing => 100
+        $Just b => if b then 10 else 1
+    acc := acc + v
+  return acc
+
+func sum_entities (xs: Array (Maybe Entity)): U32 =>
+  let acc = 0u32
+  for e in xs:
+    let v: U32 = case e of
+      $Nothing => 500
+      $Just ent => ent.tag + ent.x.to_u32 + ent.y.to_u32
+    acc := acc + v
+  return acc
+
+func sum_statuses (xs: Array Status): I32 =>
+  let acc = 0i32
+  for s in xs:
+    let v: I32 = case s of
+      $Ok code => code.to_i32
+      $Err err => err * 10i32
+    acc := acc + v
+  return acc
+
+func sum_bands (xs: Array Band): U32 =>
+  let acc = 0u32
+  for b in xs:
+    let v: U32 = case b of
+      $Low lo => lo
+      $High hi => hi + 1000
+    acc := acc + v
+  return acc
+
+// 7. Bit-packed %[T] (1-bit, 2-bit, 4-bit)
+func test_bitpacked (): U32 =>
+  let bits: %[Bool] = %[true, false, true, true, false, false, true, false, true]
+  for i in 0u32..40u32:
+    bits := bits.push (i % 3 == 0)
+  let (bits2, popped_b) = bits.pop
+  let true_cnt = 0u32
+  for b in bits2:
+    if b:
+      true_cnt := true_cnt + 1
+
+  let twobits: %[TwoBit] = %[]
+  for i in 0u32..32u32:
+    let v: TwoBit = i & 3
+    twobits := twobits.push v
+  let tb_sum = 0u32
+  for v in twobits:
+    tb_sum := tb_sum + v
+
+  let nibs: %[Nibble] = %[]
+  for i in 0u32..25u32:
+    let v: Nibble = i & 15
+    nibs := nibs.push v
+  let (nibs2, nib_pop) = nibs.pop
+  let nib_sum = 0u32
+  for v in nibs2:
+    nib_sum := nib_sum + v
+
+  let mbp: %[Maybe Bool] = %[$Nothing, $Just false, $Just true, $Nothing, $Just true]
+  let mb_sum = 0u32
+  for e in mbp:
+    let d: U32 = case e of
+      $Nothing => 100
+      $Just b => if b then 10 else 1
+    mb_sum := mb_sum + d
+
+  let pm: %[Method] = %["GET", "POST", "DELETE", "GET"]
+  let pm_pat = case pm of
+    [first, ..., last] => (if first == "GET" then 1 else 0) + (if last == "GET" then 1 else 0)
+    _ => 0
+
+  return true_cnt + (if popped_b then 1000 else 0) + tb_sum + nib_pop + nib_sum + mb_sum + pm_pat
+
+io test_extended (): #[U32] =>
+  // Contextual $Just in arrays
+  let mt: Array (Maybe Tag6) = #[$Nothing, $Just 0, $Just 6]
+  let mt_ok = case mt[1] of
+    $Just v => v + (case mt[2] of
+      $Just w => w
+      $Nothing => 0)
+    $Nothing => 0
+  let mm: Array (Maybe Method) = #[$Nothing, $Just "GET", $Just "DELETE"]
+  let mm_ok = case mm[2] of
+    $Just m => narrow_method m
+    $Nothing => 0
+
+  // Length arithmetic
+  let g: Grid = Array.create 12 1
+  let p: Padded = Array.create 4 2
+  let hc: HalfCols = Array.create 2 3
+  let red: Reduced = Array.create 3 4
+  let len_sum = g.length + p.length + hc.length + red.length
+
+  // Interval arithmetic
+  let g16: #[16; U32] = #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  let gl = grid_lookup g16 2 3
+  let ct = clamp_tag 100 + clamp_tag 4
+  let hn = high_nibble 0xab
+
+  // @domain.check
+  let c1: U32 = case parse_tag 5 of
+    $Just t => t
+    $Nothing => 99
+  let c2: U32 = case parse_tag 99 of
+    $Just t => t
+    $Nothing => 88
+  let c3: U32 = case parse_method "POST" of
+    $Just m => narrow_method m
+    $Nothing => 99
+  let c4: U32 = case parse_method "PATCH" of
+    $Just m => narrow_method m
+    $Nothing => 77
+
+  // Advanced niches
+  let nm: Array (Maybe (Maybe Tag6)) = #[$Nothing, $Just $Nothing, $Just ($Just 0), $Just ($Just 6)]
+  let nb: Array (Maybe (Maybe Bool)) = #[$Nothing, $Just $Nothing, $Just ($Just false), $Just ($Just true)]
+  let ents: Array (Maybe Entity) = #[$Nothing, $Just ({ tag: 3, x: 10.0, y: 20.0 }), $Just ({ tag: 6, x: 1.0, y: 2.0 })]
+  let stats: Array Status = #[$Ok 100, $Err (-5), $Ok 0, $Err (-1)]
+  let bands: Array Band = #[$Low 0, $Low 100, $High 101, $High 200]
+
+  return #[
+    ctx_fill (),
+    mt_ok,
+    mm_ok,
+    guard_tag 4 + guard_tag 10,
+    (early_return_div 99i32 7i32).to_u32,
+    narrow_method "GET" + narrow_method "POST" + narrow_method "DELETE",
+    len_sum,
+    gl,
+    ct,
+    hn,
+    c1 + c2 + c3 + c4,
+    sum_all_tags (),
+    count_all_methods (),
+    sum_nested_maybe nm,
+    sum_nested_bool nb,
+    sum_entities ents,
+    (sum_statuses stats).to_u32,
+    sum_bands bands,
+    test_bitpacked (),
+  ]

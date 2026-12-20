@@ -1,0 +1,8 @@
+io nan_bits (z: U32): #[U32] =>
+  let a: F32 = U32.to_f32 z
+  let q32: F32 = (0.0 - a) / a
+  let b32: U32 = F32.to_bits q32
+  let d: F64 = U32.to_f64 z
+  let q64: F64 = (0.0f64 - d) / d
+  let b64: U64 = F64.to_bits q64
+  return #[b32, (b64 & 0xFFFFFFFFu64).to_u32, (b64 >> 32u64).to_u32]

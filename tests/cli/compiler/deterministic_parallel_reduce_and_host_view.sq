@@ -1,0 +1,12 @@
+func add_f64 (a: F64) -> (b: F64): F64 => a + b
+
+io sum_u64 (n: U32): U64 =>
+  // Non-identity init (100u64) must be applied exactly once even across 32 chunks!
+  return @par_reduce 100u64 (func a -> b => a + b) #[((i.to_u64 + 1u64) * 3u64) | i <- 0 .. n]
+
+io sum_f64_bits (n: U32): U64 =>
+  let acc = @par_reduce 0.5f64 add_f64 #[1.0f64 / (i.to_f64 + 1.0f64) | i <- 0 .. n]
+  return acc.to_bits
+
+io sum_host_view (buf: &[U8]): U64 =>
+  return @par_reduce 0u64 (func a -> b => a + b) #[b.to_u64 * 7u64 | b <- buf]

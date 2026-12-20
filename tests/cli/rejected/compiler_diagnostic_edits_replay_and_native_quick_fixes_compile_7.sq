@@ -1,0 +1,4 @@
+// rejects: result_not_owned
+type Box is data = $Box { rows: #[U32] }
+func duplicate (b: Box): Box => b
+io main (): U32 => (duplicate ($Box { rows: #[1] })).rows.length

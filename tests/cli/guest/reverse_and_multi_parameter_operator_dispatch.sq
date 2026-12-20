@@ -1,0 +1,77 @@
+import { Vec2, Vec3 } from "std/vector"
+import { Add, Sub, Mul } from "std/ops"
+import { Eq } from "std/equality"
+
+type Mat2 is data = $Mat2 { a: F32, b: F32, c: F32, d: F32 }
+
+type Point2 is data = $Point2 { x: F32, y: F32 }
+
+@[derive(Eq)]
+type TagPair is data = $TagPair { id: U32, label: String }
+
+// Simultaneous multi-operand Mul implementations on Mat2 and Vec2
+const Mat2.MulVec2: Mul [Mat2, Vec2] { output: Vec2 } = {
+  mul: func m -> v => $Vec2 { x: m.a * v.x + m.b * v.y, y: m.c * v.x + m.d * v.y },
+}
+
+const Mat2.MulF32: Mul [Mat2, F32] { output: Mat2 } = {
+  mul: func m -> s => $Mat2 { a: m.a * s, b: m.b * s, c: m.c * s, d: m.d * s },
+}
+
+const F32.MulMat2: Mul [F32, Mat2] { output: Mat2 } = {
+  mul: func s -> m => $Mat2 { a: s * m.a, b: s * m.b, c: s * m.c, d: s * m.d },
+}
+
+// Affine Point - Point -> Vec2 and Point + Vec2 -> Point
+const Point2.SubPoint2: Sub [Point2, Point2] { output: Vec2 } = {
+  sub: func p -> q => $Vec2 { x: p.x - q.x, y: p.y - q.y },
+}
+
+const Point2.AddVec2: Add [Point2, Vec2] { output: Point2 } = {
+  add: func p -> v => $Point2 { x: p.x + v.x, y: p.y + v.y },
+}
+
+// Generic mixed-operand function using Mul [a, b] { output: out }
+func apply_mul (x: a) -> (y: b): out where { Mul [a, b] { output: out } } => x * y
+
+io run (_: Unit): #[F32] =>
+  // 1. Built-in Vec2 / Vec3 both v * s and s * v (without even needing std/ops!)
+  let v2 = $Vec2 { x: 2.0, y: 3.0 }
+  let v2_r = v2 * 4.0
+  let v2_l = 4.0 * v2
+  let v3 = $Vec3 { x: 1.0, y: 2.0, z: 3.0 }
+  let v3_l = 3.0 * v3
+
+  // 2. Multi-operand traits with associated output: Mat2 * Vec2, Mat2 * F32, F32 * Mat2
+  let m = $Mat2 { a: 2.0, b: 1.0, c: 0.0, d: 3.0 }
+  let mv = m * v2
+  let ms = m * 2.0
+  let sm = 2.0 * m
+  let gen_mv = apply_mul m v2
+
+  // 3. Combined trait lifting + mixed-operand trait: (*Mat2) * (*Vec2)
+  let shared_m: *Mat2 = @freeze m
+  let shared_v: *Vec2 = @freeze v2
+  let shared_mv = shared_m * shared_v
+
+  // 4. Affine Point2 - Point2 -> Vec2 and Point2 + Vec2 -> Point2
+  let p1 = $Point2 { x: 10.0, y: 20.0 }
+  let p2 = $Point2 { x: 3.0, y: 5.0 }
+  let delta = p1 - p2
+  let p3 = p2 + delta
+
+  // 5. Derived Eq enables == operator on user structs
+  let t1 = $TagPair { id: 7, label: "ok" }
+  let t2 = $TagPair { id: 7, label: "ok" }
+  let eq_ok = if t1 == t2 then 1.0 else 0.0
+
+  return #[
+    v2_r.x, v2_l.x, v2_l.y,
+    v3_l.x, v3_l.z,
+    mv.x, mv.y,
+    ms.a, sm.d,
+    gen_mv.x,
+    shared_mv.x, shared_mv.y,
+    delta.x, p3.x, p3.y,
+    eq_ok,
+  ]

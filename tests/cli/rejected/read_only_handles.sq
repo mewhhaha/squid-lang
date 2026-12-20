@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+io bad (): U32 =>
+  let rows = #[1, 2]
+  let r: &#[U32] = &rows
+  r[0] := 9
+  return 0

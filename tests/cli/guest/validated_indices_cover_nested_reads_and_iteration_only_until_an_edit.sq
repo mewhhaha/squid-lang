@@ -1,0 +1,11 @@
+func gather (xs: own #[U32]) -> (ids: own #[U32]): U32 =>
+  for id in ids:
+    if id >= xs.length:
+      return 0
+  let sum = 0u32
+  for k in 0 .. ids.length:
+    sum := sum + xs[ids[k]]
+  for id in ids:
+    sum := sum + xs[id]
+  return sum
+io run (ids: own #[U32]): U32 => return gather #[7u32, 11, 13] ids

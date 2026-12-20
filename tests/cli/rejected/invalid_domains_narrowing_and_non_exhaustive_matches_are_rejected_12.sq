@@ -1,0 +1,6 @@
+// rejects: non_exhaustive_match
+func f (m: "GET" | "POST" | "DELETE"): U32 =>
+  case m of
+    "GET" => 1
+    "POST" => 2
+io main (): U32 => return f "GET"

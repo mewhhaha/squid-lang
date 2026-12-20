@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+func bad (values: #[U32]) -> (prior: Index n): U32 =>
+  @storage.with_indices values (func domain => domain[prior])
+io read (): U32 => 0

@@ -1,0 +1,3 @@
+// rejects: record_constructor
+type Empty is data= $Empty
+io const answer= $Empty {}

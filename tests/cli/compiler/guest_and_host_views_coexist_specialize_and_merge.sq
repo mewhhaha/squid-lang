@@ -1,0 +1,24 @@
+func sum_view (v: &[U8]): U32 =>
+  let acc: U32 = 0
+  for i in 0..v.length:
+    acc := self + U8.to_u32 v[i]
+  return acc
+
+io mixed (parts: (U32, &[U8])): U32 =>
+  let (pick, host_buf) = parts
+  let guest_arr: #[U8] = #[10u8, 20u8, 30u8, 40u8]
+  let guest_view: &[U8] = Array.view guest_arr 1 4
+  let host_sub: &[U8] = View.view host_buf 1 (host_buf.length - 1)
+  // Specialized direct calls (vm=0 for guest_view, vm=1 for host_sub)
+  let s_guest = sum_view guest_view
+  let s_host = sum_view host_sub
+  // Dynamic merge (vm=2): backing memory chosen at runtime
+  let dyn_view: &[U8] = if pick == 0 then guest_view else host_sub
+  let s_dyn = sum_view dyn_view
+  // Nested slicing of dynamic view + Array.extend_view (memory.copy 0 1 / 0 0)
+  let sub_dyn: &[U8] = View.view dyn_view 0 2
+  let out: #[U8] = #[]
+  out := Array.extend_view out sub_dyn
+  if out.length < 2:
+    return 0
+  return s_guest * 10000 + s_host * 100 + s_dyn + U8.to_u32 out[0] + U8.to_u32 out[1]

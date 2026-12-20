@@ -1,0 +1,31 @@
+type BoxedCarry = {
+  rows: #[U32],
+  a: #[U32], b: #[U32], c: #[U32], d: #[U32],
+  e: #[U32], f: #[U32], g: #[U32], h: #[U32],
+}
+
+func replace_rows (w: own BoxedCarry) -> (k: U32): BoxedCarry =>
+  let scratch = @array.fill 64 k
+  w.rows := #[k, scratch[0] + 1, scratch[63] + 2]
+  return w
+
+io direct_loop (n: U32): U32 =>
+  let w: BoxedCarry = {
+    rows: #[0, 0, 0],
+    a: #[1], b: #[2], c: #[3], d: #[4],
+    e: #[5], f: #[6], g: #[7], h: #[8],
+  }
+  for i in 0 .. n:
+    let scratch = @array.fill 64 i
+    w.rows := #[i, scratch[0] + 1, scratch[63] + 2]
+  return w.rows.at 0 + w.rows.at 1 + w.rows.at 2 + w.h.at 0
+
+io callee_loop (n: U32): U32 =>
+  let w: BoxedCarry = {
+    rows: #[0, 0, 0],
+    a: #[1], b: #[2], c: #[3], d: #[4],
+    e: #[5], f: #[6], g: #[7], h: #[8],
+  }
+  for i in 0 .. n:
+    w := replace_rows w i
+  return w.rows.at 0 + w.rows.at 1 + w.rows.at 2 + w.h.at 0

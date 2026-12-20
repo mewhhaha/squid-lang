@@ -1,0 +1,5 @@
+// rejects: guard_fallthrough
+io const answer=func()=> return do:
+  let value=42 else:
+    let _ = 0
+  break value

@@ -1,0 +1,4 @@
+// rejects: typed_hole
+// 雪
+const incomplete = func (value: U32) : U32 => return @hole
+io const answer = 42

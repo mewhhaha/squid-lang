@@ -1,0 +1,6 @@
+// rejects: index_proof_required
+pub func sum (values: #[U32]) -> (ids: #[U32]): U32 =>
+  let total = 0u32
+  for i in ids:
+    total := total + values[i]
+  return total

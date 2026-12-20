@@ -1,0 +1,33 @@
+func alloc_heap_u32 (n: U32) -> (v: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for _ in 0..n:
+    let next = if out.length > 0 then out[0] else v
+    out := @storage.push self next
+  return out
+
+io logical_oom (_: #[U32]): #[U32] =>
+  // Two 64 MiB blocks during second realloc -> logical heap_live_bytes (64+32+64 = 160 MiB > 128 MiB) -> offset 640 MUST be 0!
+  let a = alloc_heap_u32 16000000 1
+  let b = alloc_heap_u32 16000000 2
+  if a.length > 0 and b.length > 0:
+    return #[a[0], b[0]]
+  return #[]
+
+io warm_class_a (_: #[U32]): #[U32] =>
+  // Carve 4 x 16 MiB blocks (64 MiB total in heap_top, freed to 16 MiB free list on return)
+  let a = alloc_heap_u32 4000000 1
+  let b = alloc_heap_u32 4000000 2
+  let c = alloc_heap_u32 4000000 3
+  let d = alloc_heap_u32 4000000 4
+  if a.length > 0 and b.length > 0 and c.length > 0 and d.length > 0:
+    return #[a[0], b[0], c[0], d[0]]
+  return #[]
+
+io alloc_64m (_: #[U32]): #[U32] =>
+  // Fresh: needs 64M+32M+16M+... = 128M -> succeeds!
+  // Warm after warm_class_a: 64M already sitting in 16 MiB free list -> logical heap_live_bytes <= 96 MiB passes,
+  // yet physical heap_top + 64M > 128M -> traps with Page-0 offset 640 == 1!
+  let a = alloc_heap_u32 16000000 7
+  if a.length > 0:
+    return #[a[0]]
+  return #[]

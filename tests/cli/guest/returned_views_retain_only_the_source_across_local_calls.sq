@@ -1,0 +1,20 @@
+func forward (left: #[U32]) -> (right: #[U32]): &[U32] =>
+  return select left right
+func select (left: #[U32]) -> (right: #[U32]): &[U32] =>
+  let count = @storage.length left
+  if count <= right.length:
+    return &right[0..count]
+  return &right[0..right.length]
+
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let ys = #[7]
+  let view1 = select xs ys
+  if view1.length == 0:
+    return 0
+  xs[0] := xs[0] + view1[0]
+  let view2 = forward xs ys
+  xs[0] := xs[0] + 1
+  if view2.length == 0:
+    return 0
+  return xs[0] + view2[0]

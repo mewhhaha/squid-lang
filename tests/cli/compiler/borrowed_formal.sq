@@ -1,0 +1,13 @@
+const walk: &U32 -> own Array U32 -> U32 -> Array U32 = func (value: &U32) -> (sink: own Array U32) -> (n: U32): Array U32 => return do:
+  if @u32.lt 0 sink.length:
+    sink[0] := @u32.add sink[0] (@storage.load value)
+  if @u32.lt 0 n:
+    return walk value own sink (@u32.sub n 1)
+  return sink
+io const bad = func (n: U32) => return do:
+  let values: Array U32 = #[1]
+  let sink: Array U32 = #[0]
+  sink := walk (&values[0]) sink n
+  if @u32.lt 0 sink.length:
+    return sink[0]
+  return 0

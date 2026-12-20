@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io bad (): U32 =>
+  let s: *#[U32] = @freeze #[1, 2]
+  s[0] := 9
+  return 0

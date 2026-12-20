@@ -1,0 +1,71 @@
+func bump_first (xs: own #[U32]) -> (delta: U32): #[U32] =>
+  if xs.length > 0:
+    xs[0] := xs[0] + delta
+  return xs
+
+func test_basic_fork (): U32 =>
+  let xs = #[10, 20, 30]
+  let spec = fork xs:
+    xs[0] := 99
+    xs[0] := 100
+    xs[2] := 300
+    return xs[0] + xs[1] + xs[2]
+  // Original xs must be bit-for-bit untouched
+  return spec * 1000 + xs[0] + xs[1] + xs[2]
+
+func test_grow_fork (): U32 =>
+  let buf: #[U32] = #[1, 2]
+  let spec = fork buf:
+    for i in 0..20:
+      buf := @storage.push self (i + 10)
+    if buf.length > 0:
+      buf[0] := 999
+    return buf.length * 10000 + buf.at 0 + buf.at 21
+  // After rollback, buf still has length 2 and values [1, 2], and can still grow!
+  buf := @storage.push self 3
+  return spec + buf.length * 100 + buf.at 0 + buf.at 1 + buf.at 2
+
+func test_resize_and_seal_fork (): U32 =>
+  let buf: #[U32] = #[5, 10, 15, 20]
+  let spec = fork buf:
+    let p = @storage.pop buf
+    buf := @storage.truncate self 2
+    buf := @storage.push self 77
+    return p + buf.length * 100 + buf.at 0 + buf.at 2
+  // After rollback, buf is still #[5, 10, 15, 20] and push still works!
+  buf := @storage.push self 25
+  return spec * 1000 + buf.length * 100 + buf.at 0 + buf.at 1 + buf.at 2 + buf.at 3 + buf.at 4
+
+func test_nested_and_own_fork (): U32 =>
+  let a = #[1, 2]
+  let b = #[10, 20]
+  let outer_res = fork a, b:
+    a := bump_first a 100
+    b[1] := 50
+    let inner_res = fork a:
+      if a.length > 0:
+        a[0] := 999
+      return a.at 0 + b[1]
+    // After inner fork, a[0] is back to 101 (outer fork's mutation), NOT 999!
+    return inner_res * 1000 + a.at 0 + b[1]
+  // After outer fork, a is [1, 2] and b is [10, 20]
+  return outer_res + a[0] + b[1]
+
+func test_fork_returns_fresh_and_copy (): U32 =>
+  let xs = #[3, 4, 5]
+  let fresh: #[U32] = fork xs:
+    xs[0] := 50
+    let out = #[xs[0], xs[1], 0]
+    out[2] := 77
+    return out
+  let snap: #[U32] = fork xs:
+    xs[1] := 88
+    return @copy xs
+  // xs is still [3, 4, 5]; fresh is [50, 4, 77]; snap is [3, 88, 5]
+  return fresh.at 0 + fresh.at 1 + fresh.at 2 + snap.at 0 + snap.at 1 + snap.at 2 + xs[0] + xs[1] + xs[2]
+
+io run_basic (): U32 => test_basic_fork ()
+io run_grow (): U32 => test_grow_fork ()
+io run_resize (): U32 => test_resize_and_seal_fork ()
+io run_nested (): U32 => test_nested_and_own_fork ()
+io run_fresh (): U32 => test_fork_returns_fresh_and_copy ()

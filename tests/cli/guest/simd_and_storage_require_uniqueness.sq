@@ -1,0 +1,35 @@
+func step_move (p: own #[U32]) -> (v: U32): #[U32] =>
+  for i in 0..1:
+    p := @simd.store p i (v, v + 1, v + 2, v + 3)
+  return p
+
+func step_inplace (p: own #[U32]) -> (v: U32): #[U32] =>
+  for i in 0..1:
+    p := @simd.store self i (v, v + 1, v + 2, v + 3)
+  return p
+
+type ViewAccess is data = $ViewAccess { view: &[U32], count: U32 }
+
+func push_check (checks: own #[U32]) -> (v: U32): #[U32] =>
+  checks := @storage.push self v
+  return checks
+
+func inspect_access (access: own ViewAccess) -> (v: U32) -> (checks: own #[U32]): (ViewAccess, #[U32]) =>
+  checks := push_check self v
+  checks := push_check self (v + 1)
+  return (access, checks)
+
+io ok (v: U32): U32 =>
+  let a = @simd.store #[0, 0, 0, 0] 0 (v, 1, 2, 3)
+  let b = step_move a (v + 10)
+  let c = step_inplace b (v + 20)
+  let rec = { lanes: #[0, 0, 0, 0], tag: 1 }
+  rec.lanes := @simd.store self 0 (1, 2, 3, 4)
+  let g: #[U32] = #[v]
+  let frozen = @freeze g
+  let seed: #[U32] = #[10, 20]
+  let access = $ViewAccess { view: @storage.view seed 0 2, count: 0 }
+  let checks: #[U32] = #[]
+  let (access, checks) = inspect_access access v checks
+  let frozen_checks = @freeze checks
+  return c.at 0 + c.at 3 + rec.lanes.at 2 + frozen.at 0 + access.view.at 0 + frozen_checks.at 0 + frozen_checks.at 1

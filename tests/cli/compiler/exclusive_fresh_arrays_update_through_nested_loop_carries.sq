@@ -1,0 +1,14 @@
+const fill = func count => return func value => return @array.fill count value
+io const build = func (count: U32) : Array U32 => return do:
+  let values = fill (@u32.mul count 2) 0
+  for outer in 0 .. count:
+    for inner in 0 .. 2:
+      let pos = @u32.add (@u32.mul outer 2) inner
+      if pos < values.length:
+        values[pos] := outer
+  break values
+io const floating = func (count: U32) : Array F32 => return do:
+  let values = @array.generate count (func index => return @u32.to_f32 index)
+  for index in 0 .. values.length:
+    values[index] := @f32.add self 0.5
+  break values

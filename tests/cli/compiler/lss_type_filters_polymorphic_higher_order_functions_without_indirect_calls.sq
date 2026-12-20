@@ -1,0 +1,8 @@
+func apply_twice (f: a -> a) -> (x: a): a => return f (f x)
+func inc32 (x: U32): U32 => return x + 1
+func inc64 (x: U64): U64 => return x + 10u64
+
+io run (x: U32): U32 =>
+  let a = apply_twice inc32 x
+  let b = apply_twice inc64 x.to_u64
+  return a + b.to_u32

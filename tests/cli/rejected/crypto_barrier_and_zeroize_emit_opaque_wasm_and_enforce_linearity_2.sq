@@ -1,0 +1,5 @@
+// rejects: spent_value
+io bad (): U32 =>
+  let buf: #[U8] = #[1u8, 2, 3]
+  @crypto.zeroize buf
+  return buf.length

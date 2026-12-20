@@ -1,0 +1,8 @@
+io run (xs: #[U32]): U32 =>
+  let i = xs[0]
+  let a = xs[1]
+  let b = xs[2]
+  let c = xs[3]
+  if i < a and a < b and b < c and c <= xs.length:
+    return xs[i + 2]
+  return 0

@@ -1,0 +1,4 @@
+// rejects: non_exhaustive_match
+io const answer=func()=> return do:
+  let (true,value)=(true,42)
+  break value

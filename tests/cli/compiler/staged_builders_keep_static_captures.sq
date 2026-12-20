@@ -1,0 +1,17 @@
+type Builder callback is data = $Builder { run: callback }
+const add_step = func (amount: U32) => return func builder => return do:
+  let $Builder { run: previous } = builder
+  break $Builder { run: func (value: U32) => return @u32.add (previous value) amount }
+const staged = do:
+  let builder = $Builder { run: func value => return value }
+  builder := add_step 10 self
+  builder := add_step 20 self
+  break builder
+const unused = @panic "unreachable constant"
+io const answer = func (value: U32) : U32 => return do:
+  let $Builder { run } = staged
+  break run value
+const worker = do:
+  let base = 40
+  break func (value: U32) => return @u32.add base value
+io const work = func (value: U32) : U32 => return worker value

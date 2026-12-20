@@ -1,0 +1,5 @@
+// rejects: own_function_value
+func bad_wrap (cb: U32 -> U32): *(U32 -> U32) => @freeze cb
+io main (): U32 =>
+  let f = bad_wrap (func x => x + 1)
+  return f 5

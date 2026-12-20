@@ -1,0 +1,7 @@
+// rejects: aliased_update
+func put (grid: Array (Array U32)) -> (row: Array U32) : U32 => return do:
+  grid := @storage.push self row
+  break 0
+io run (n: U32) : U32 => return do:
+  let grid: Array (Array U32) = #[#[n], #[2]]
+  break put grid #[3] + grid[0][0]

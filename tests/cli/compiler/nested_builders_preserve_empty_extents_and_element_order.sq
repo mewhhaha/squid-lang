@@ -1,0 +1,23 @@
+io const rectangle = func count => return do:
+  let result: Array U32 = #[]
+  for x in 0..count:
+    for y in 2..5:
+      result := #[...self, x * 10 + y]
+  break result
+io const product = func (values: Array U32) => return #[x * 10 + y | x <- values, y <- values]
+io const reversed = func count => return do:
+  let result: Array U32 = #[]
+  for x in count..2:
+    result := #[...self, x]
+  break result
+io const ragged = func count => return do:
+  let result: Array U32 = #[]
+  for x in 0..count:
+    for y in 0..x:
+      result := #[...self, x * 10 + y]
+  break result
+io const observed = func count => return do:
+  let result: Array U32 = #[]
+  for x in 0..count:
+    result := #[...self, result.length]
+  break result

@@ -1,0 +1,2 @@
+// rejects: unknown_intrinsic
+io nope (xs: Array U32) => return @spark.within 100 #[x | x <- xs]

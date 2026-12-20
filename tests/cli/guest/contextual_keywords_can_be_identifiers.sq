@@ -1,0 +1,6 @@
+const entry: U32 = 30
+const io: U32 = 10
+func kernel (process: U32): U32 => return @u32.add process (@u32.add entry io)
+io answer (): U32 =>
+  let process: U32 = 2
+  return kernel process

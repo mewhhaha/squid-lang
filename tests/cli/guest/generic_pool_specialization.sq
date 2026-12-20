@@ -1,0 +1,15 @@
+type Pool a is data = $Pool {values: Array a}
+const empty = func (): Pool a => return $Pool #[]
+const add = func (pool: own Pool a) -> (value: a): Pool a => return do:
+  pool.values := @storage.push self value
+  return pool
+const first = func (pool: Pool a): a => return pool.values.at 0
+const create = func (value: a): Pool a => return do:
+  let pool: Pool a = empty ()
+  return add pool value
+io const answer = func (): Array F32 => return do:
+  let integers = create 41
+  let floats = create 2.5
+  let points = create {x: 1.5, z: 9}
+  integers := add self 42
+  return #[U32.to_f32 (first integers), first floats, (first points).x, U32.to_f32 (integers.values.at 1)]

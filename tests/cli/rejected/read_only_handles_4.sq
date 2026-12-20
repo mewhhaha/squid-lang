@@ -1,0 +1,6 @@
+// rejects: missing_field
+io bad (): U32 =>
+  let p = { x: 1, y: 2 }
+  let r: &{ x: U32, y: U32 } = &p
+  r.x := 9
+  return 0

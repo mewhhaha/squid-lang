@@ -1,0 +1,8 @@
+// rejects: entry_type
+io const answer=func(flag:Bool)=> return do:
+  let value=42
+  if flag:
+    value:=@panic "stop"
+  else:
+    value:=@panic "stop"
+  break 42

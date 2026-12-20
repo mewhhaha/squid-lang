@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+io sample (): U32 => do:
+  let value: #[Char] = "é"
+  return value.length

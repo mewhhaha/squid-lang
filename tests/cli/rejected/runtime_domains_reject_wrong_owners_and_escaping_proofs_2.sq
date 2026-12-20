@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+func leaked (values: #[U32]) =>
+  @storage.with_indices values (func domain => @storage.indices domain)
+io read (): U32 => 0

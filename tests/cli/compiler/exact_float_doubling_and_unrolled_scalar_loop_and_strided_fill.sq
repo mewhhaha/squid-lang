@@ -1,0 +1,75 @@
+import * as simd from "std/simd"
+
+// 4E-1: 2.0 * x and x * 2.0 bit-identical across signed zero, subnormal, Inf, NaN
+io mul_two_bits (bits: U32): #[U32] =>
+  let (x, _, _, _) = simd.f32_from_bits (bits, 0, 0, 0)
+  let a = 2.0 * x
+  let b = x * 2.0
+  let (ab, bb, _, _) = simd.f32_bits (a, b, 0.0, 0.0)
+  return #[ab, bb]
+
+// 4E-2: 2x unrolled pure-scalar for-ever loop across odd/even limits and early exit
+io forever_unroll2 (limit: U32): U32 =>
+  let zr = 0.25
+  let zi = 0.125
+  let it: U32 = 0
+  for ever:
+    if it >= limit:
+      break
+    let zr2 = zr * zr
+    let zi2 = zi * zi
+    if zr2 + zi2 > 4.0:
+      break
+    let next_zi = 2.0 * zr * zi + 0.3
+    zr := zr2 - zi2 + 0.2
+    zi := next_zi
+    it := self + 1
+  return it * 1000 + F32.to_u32 ((zr + zi + 10.0) * 100.0)
+
+// 4E-3: 4x unrolled strided fill on Bool, U32, and F32 across strides and limits
+io strided_fill_bool (packed: U32): #[U32] =>
+  let n = packed & 255
+  let start = (packed >> 8) & 255
+  let stride = (packed >> 16) & 255
+  let flags = @array.fill n true
+  if flags.length < n:
+    return #[]
+  let m = start
+  for ever:
+    if m >= n:
+      break
+    flags[m] := false
+    m := self + stride
+  let out = @array.fill n 0
+  if out.length < n:
+    return out
+  for i in 0 .. n:
+    if flags[i]:
+      out[i] := 1
+  return out
+
+io strided_fill_u32 (packed: U32): #[U32] =>
+  let n = packed & 255
+  let start = (packed >> 8) & 255
+  let stride = (packed >> 16) & 255
+  let xs = @array.fill n 7
+  if xs.length < n:
+    return xs
+  let m = start
+  for ever:
+    if m >= n:
+      break
+    xs[m] := 42
+    m := self + stride
+  return xs
+
+io strided_fill_oob (n: U32): U32 =>
+  let flags = @array.fill n true
+  let limit = n + 3
+  let m: U32 = 0
+  for ever:
+    if m >= limit:
+      break
+    flags := self.replace m false
+    m := self + 2
+  return 0

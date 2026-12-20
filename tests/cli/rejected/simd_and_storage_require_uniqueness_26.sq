@@ -1,0 +1,6 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let xs = #[1]
+  let box = { g: xs }
+  xs := @storage.push self 2
+  return box.g[0]

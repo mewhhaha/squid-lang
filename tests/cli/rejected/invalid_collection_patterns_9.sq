@@ -1,0 +1,9 @@
+// rejects: result_not_owned
+func bad (xs: own #[U32]): U32 =>
+  let v: &[U32] = fork xs:
+    xs := self.push 99
+    return case xs of
+      [_, ...rest] => rest
+      [] => &xs[0..0]
+  return v.length
+io main (): U32 => bad #[1, 2, 3]

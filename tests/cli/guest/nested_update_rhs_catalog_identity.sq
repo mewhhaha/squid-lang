@@ -1,0 +1,9 @@
+const changed = func () : U32 => return do:
+  let values = #[1]
+  values[0] := do:
+    let other = #[40]
+    other[0] := @u32.add self 2
+    break other[0]
+  break values[0]
+io const folded = changed ()
+io const run = func () : U32 => return changed ()

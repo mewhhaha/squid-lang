@@ -1,0 +1,6 @@
+// rejects: non_exhaustive_match
+func f (x: 0..=255): U32 =>
+  case x of
+    0..128 => 1
+    129..=255 => 2
+io main (): U32 => return f 0

@@ -1,0 +1,15 @@
+io const numeric = func (input: F32) => return do:
+  let rows: Array {x: F32, y: U32} = #[{y: 1, x: input}]
+  let pushed = @storage.push rows {x: @f32.add input 1.0, y: 2}
+  break @f32.add (rows.at 0).x (rows.at 1).x
+io const exits = func (limit: U32) => return do:
+  let outer: Array U32 = #[42]
+  let total = 0
+  for i in 0..limit:
+    let temporary: Array U32 = #[i]
+    if i == 2:
+      continue
+    if i == 5:
+      break
+    total := @u32.add self temporary[0]
+  break @u32.add outer[0] total

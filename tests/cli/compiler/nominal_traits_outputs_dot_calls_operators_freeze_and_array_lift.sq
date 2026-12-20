@@ -1,0 +1,66 @@
+type Eq a is trait = { eq: a -> a -> Bool }
+type Boxer a is trait = { wrap: a -> #[a] }
+type Mul left { right, out } is trait = { mul: left -> right -> out }
+type Collection c { item } is trait = {
+  len: c -> U32,
+  get: c -> U32 -> item,
+}
+
+type Vec2 is data = $Vec2 { x: U32, y: U32 }
+
+func Vec2.scale (v: Vec2) -> (k: U32): Vec2 => $Vec2 { x: v.x * k, y: v.y * k }
+
+const U32.Eq: Eq U32 = { eq: U32.eq }
+const U32.Boxer: Boxer U32 = { wrap: func v => #[v] }
+const U32.Mul: Mul U32 { right: U32, out: U32 } = { mul: U32.mul }
+const Vec2.Eq: Eq Vec2 = { eq: func a -> b => a.x == b.x and a.y == b.y }
+const Vec2.Mul: Mul Vec2 { right: U32, out: Vec2 } = { mul: Vec2.scale }
+
+const Array.Collection: Collection #[a] { item: a } = {
+  len: func xs => @array.length xs,
+  get: func xs -> i => xs.at i,
+}
+
+const Array.Eq: Eq #[a] where { Eq a } = {
+  eq: func xs -> ys =>
+    if xs.length != ys.length:
+      return false
+    for i in 0..xs.length:
+      if not (xs[i].eq ys[i]):
+        return false
+    return true
+}
+
+func square (x: a): a where { Mul a { right: a, out: a } } => x * x
+
+func first_plus_len (xs: c): U32 where { Collection c { item: U32 } } =>
+  xs.get 0 + xs.len
+
+func first_item (xs: c): c.item where { Collection c } => xs.get 0
+
+func same_generic (x: a) -> (y: a): Bool where { Eq a } => x.eq y
+
+func use_explicit_dict (d: Eq a) -> (x: a) -> (y: a): Bool => d.eq x y
+
+io main (): U32 =>
+  let a = square 7
+  let v = $Vec2 { x: 3, y: 4 }
+  let v2 = v * 5
+  let eq_vec = if v.eq ($Vec2 { x: 3, y: 4 }) then 1 else 0
+  let eq_gen = if same_generic v ($Vec2 { x: 3, y: 4 }) then 1 else 0
+  let eq_dict = if use_explicit_dict Vec2.Eq v2 ($Vec2 { x: 15, y: 20 }) then 1 else 0
+  let xs: #[U32] = #[10, 20, 30]
+  let fl = first_plus_len xs
+  let fi = first_item xs
+  // Read-only lift to *T
+  let fv: *Vec2 = @freeze ($Vec2 { x: 3, y: 4 })
+  let fv2: *Vec2 = @freeze ($Vec2 { x: 3, y: 4 })
+  let eq_shared = if fv.eq fv2 then 1 else 0
+  // Array trait lift: #[U32] and *#[U32] covered by Array.Eq and Array.Collection
+  let grow: #[U32] = #[10, 20, 30]
+  let eq_grow = if grow.eq grow then 1 else 0
+  let fl_grow = first_plus_len grow
+  let frozen_arr: *#[U32] = @freeze grow
+  let eq_frozen_arr = if frozen_arr.eq frozen_arr then 1 else 0
+  let boxed: #[U32] = Boxer.wrap 9
+  return a + v2.x + v2.y + eq_vec + eq_gen + eq_dict + fl + fi + eq_shared + eq_grow + fl_grow + eq_frozen_arr + boxed.at 0

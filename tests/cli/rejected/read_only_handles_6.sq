@@ -1,0 +1,5 @@
+// rejects: missing_field
+io bad (): U32 =>
+  let s: *{ x: U32, y: U32 } = @freeze { x: 1, y: 2 }
+  s.x := 9
+  return 0

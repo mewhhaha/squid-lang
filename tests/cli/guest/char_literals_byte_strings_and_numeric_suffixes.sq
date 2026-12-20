@@ -1,0 +1,55 @@
+func classify (ch: U8): U32 => case ch of
+  'a' => 1
+  '\n' => 2
+  '\0' => 3
+  '\x7f' => 4
+  '\'' => 5
+  _ => 0
+
+io check_literals (_: Unit): Array U32 =>
+  let a = 'a'
+  let nl = '\n'
+  let nul = '\0'
+  let hex_ch = '\x7f'
+  let sq = '\''
+  let dq = '\"'
+  let uni: U32 = 'é'
+  let txt = "ab"
+  let txt_eq: U32 = if txt[0] == 'a' and 'b' == txt[1] then 1 else 0
+  let bs = b"Hi\r\n\0\xff"
+  let empty = b""
+  let u8v = 0xff_u8
+  let u32v = 0x1f32
+  let i32v = -42i32
+  let u64v = 100_000_000_000u64
+  let i64min = -9223372036854775808i64
+  let f32v = 1f32 + 2.5_f32
+  let f64v = 1f64 + 2.25_f64
+  let ok_i32: U32 = if i32v == -42 then 1 else 0
+  let ok_u64: U32 = if u64v == 100000000000u64 then 1 else 0
+  let ok_i64: U32 = if i64min < 0i64 then 1 else 0
+  let ok_f32: U32 = if f32v == 3.5f32 then 1 else 0
+  let ok_f64: U32 = if f64v == 3.25f64 then 1 else 0
+  let ok_dq: U32 = if dq == 34u8 then 1 else 0
+  return #[
+    classify a,
+    classify nl,
+    classify nul,
+    classify hex_ch,
+    classify sq,
+    ok_dq,
+    uni,
+    txt_eq,
+    bs.length,
+    U8.to_u32 bs[0],
+    U8.to_u32 bs[4],
+    U8.to_u32 bs[5],
+    empty.length,
+    U8.to_u32 u8v,
+    u32v,
+    ok_i32,
+    ok_u64,
+    ok_i64,
+    ok_f32,
+    ok_f64,
+  ]

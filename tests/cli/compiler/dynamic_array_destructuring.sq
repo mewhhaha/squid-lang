@@ -1,0 +1,61 @@
+io const pinned = 77
+
+func classify (xs: #[U32]): U32 => case xs of
+  [] => 1
+  [^pinned] => 2
+  [only] => 10 + only
+  [a, b] => 100 + a * 3 + b
+  [first, ...mid, last] if first == last => 1000 + first + mid.length
+  [first, ...rest] => 2000 + first + (if rest.length > 0 then rest[0] else 0) + rest.length
+
+func sum_view (v: &[U32]): U32 => case v of
+  [] => 0
+  [head, ...tail] => head + sum_view tail
+
+func nested_and_suffix (xs: #[Maybe U32]): U32 => case xs of
+  [$Just a, $Nothing, ..., $Just z] => a * 10 + z
+  [..., $Just last] => last
+  _ => 0
+
+func frozen_match (xs: *#[U32]): U32 => case xs of
+  [a, ...rest, z] => a + z + sum_view rest
+  _ => 0
+
+func let_else_and_if_let (xs: #[U32]): U32 =>
+  let [first, ...rest] = xs else:
+    return 0
+  let bonus = do:
+    if let [second, ..._] = rest:
+      break second * 10
+    break 0
+  return first + bonus
+
+func mutate_after_scalar_case (xs: own #[U32]): U32 =>
+  let head = case xs of
+    [a, b] => a + b
+    _ => 0
+  xs := self.push head
+  return xs.length * 100 + xs.at (xs.length - 1)
+
+const STAGED_RESULT: U32 = #run do:
+  let p0: #[2; U32] = #[10, 3]
+  let p1: #[2; U32] = #[20, 7]
+  let sums = @spark #[a + b | [a, b] <- #[p0, p1]]
+  if sums.length < 2:
+    break 0
+  break sums[0] * 100 + sums[1]
+
+io run_classify (xs: #[U32]): U32 => classify xs
+io run_sum_view (xs: #[U32]): U32 => sum_view (&xs[0..xs.length])
+io run_nested (mode: U32): U32 =>
+  if mode == 0:
+    return nested_and_suffix #[$Just 4, $Nothing, $Just 99, $Just 8]
+  if mode == 1:
+    return nested_and_suffix #[$Nothing, $Just 5]
+  return nested_and_suffix #[$Nothing]
+io run_frozen (xs: #[U32]): U32 =>
+  let f: *#[U32] = @freeze xs.copy
+  return frozen_match f
+io run_let_else (xs: #[U32]): U32 => let_else_and_if_let xs
+io run_mutate (xs: #[U32]): U32 => mutate_after_scalar_case xs.copy
+io run_staged (): U32 => STAGED_RESULT

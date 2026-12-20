@@ -1,0 +1,47 @@
+type Bump a is trait = { bump: a -> a }
+const U32.Bump: Bump U32 = { bump: func x => x + 1 }
+const F32.Bump: Bump F32 = { bump: func x => x + 0.5 }
+const Bool.Bump: Bump Bool = { bump: func x => not x }
+
+type Small is data = $Small { ratio: F32, flag: Bool, count: U32 }
+type Large is data = $Large {
+  a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32,
+  i: U32, j: U32, k: U32, l: U32, m: U32, n: U32, o: U32, p: U32,
+  ratio: F32, flag: Bool,
+}
+type Vec is data = $Vec { x: U32, y: U32 }
+type Pair = { right: Vec, left: Vec }
+
+func bump (value: t): t =>
+  let r = value
+  #for field in #fields t:
+    r.(field) := Bump.bump self
+  return r
+
+io main (): Bool =>
+  let r: { n: U32, m: U32 } = { n: 3, m: 5 }
+  #for field in #fields { n: U32, m: U32 }:
+    r.(field) := self + 1
+  let tiny = bump ($Small { ratio: 1.5, flag: true, count: 7 })
+  let big = bump ($Large {
+    a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9,
+    j: 10, k: 11, l: 12, m: 13, n: 14, o: 15, p: 16, ratio: 2.0, flag: false,
+  })
+  let large_rows: #[1; Large] = #[big]
+  #for field in #fields Large:
+    large_rows[0].(field) := Bump.bump self
+  let outer = { inner: tiny }
+  let rows: #[2; Small] = #[tiny, tiny]
+  let pair: Pair = { right: $Vec { x: 8, y: 9 }, left: $Vec { x: 6, y: 7 } }
+  #for field in #fields Small:
+    rows[1].(field) := Bump.bump self
+    outer.inner.(field) := Bump.bump self
+  #for field in #fields Pair:
+    pair.(field).x := self + 3
+  return r.n == 4 and r.m == 6 and
+    tiny.ratio == 2.0 and not tiny.flag and tiny.count == 8 and
+    big.a == 2 and big.p == 17 and big.ratio == 2.5 and big.flag and
+    large_rows[0].a == 3 and large_rows[0].p == 18 and not large_rows[0].flag and
+    rows[0].count == 8 and rows[1].count == 9 and rows[1].flag and
+    outer.inner.count == 9 and outer.inner.ratio == 2.5 and
+    pair.right.x == 11 and pair.left.x == 9 and pair.left.y == 7

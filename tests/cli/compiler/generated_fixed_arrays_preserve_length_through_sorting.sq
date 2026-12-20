@@ -1,0 +1,8 @@
+import * as array from "std/array"
+import { sort } from "std/sort"
+
+io answer (count: U32): U32 =>
+  let values: #[3; U32] = array.generate 3 (func i => 3 - i)
+  let [a, b, c] = sort values
+  let dynamic: #[U32] = array.generate count (func i => i)
+  return 100 * a + 10 * b + c + dynamic.length

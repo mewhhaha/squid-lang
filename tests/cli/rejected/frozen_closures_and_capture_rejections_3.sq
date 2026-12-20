@@ -1,0 +1,6 @@
+// rejects: own_function_value
+func pick (arr: #[U32]) -> (i: U32): U32 => arr[i]
+io bad (): U32 =>
+  let arr = #[10, 20, 30]
+  let f: *(U32 -> U32) = @freeze (pick arr)
+  return f 0

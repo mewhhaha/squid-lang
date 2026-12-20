@@ -1,0 +1,4 @@
+type Box is data = $Box { value: U32 }
+const Box.add = func receiver => return func amount => return $Box { value: @u32.add receiver.value amount }
+const make = func value => return $Box { value }
+io const answer = make(40).add(2).value

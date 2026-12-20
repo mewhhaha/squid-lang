@@ -1,0 +1,7 @@
+func check_item (i: U32): U32 =>
+  if i == 137:
+    @panic "worker boom"
+  return i
+
+io boom (n: U32): U32 =>
+  return @par_reduce 0 (func a -> b => a + b) #[check_item i | i <- 0 .. n]

@@ -1,0 +1,104 @@
+type Log is effect = { write: U32 -> Unit }
+type State s is effect = {
+  get: Unit -> s,
+  put: s -> Unit,
+}
+type Outer is effect = { emit: U32 -> Unit }
+type Ask is effect = { get: Unit -> U32 }
+
+const quiet: Log = { write: func _ => () }
+const fixed_ask: Ask = { get: func () => 7 }
+const quiet_outer: Outer = { emit: func _ => () }
+const quiet_env = layer quiet fixed_ask
+const triple_env = layer quiet fixed_ask
+  .layer quiet_outer
+
+func emit_pair (a: U32) -> (b: U32): Unit !{ Log } =>
+  use Log.write a
+  use Log.write b
+  return ()
+
+func run_with_log (h: Log) -> (x: U32): U32 =>
+  h.run (func () => use Log.write x)
+  return x + 1
+
+func run_with_env (env: Layer [Log, Ask]) -> (x: U32): U32 =>
+  return (func v =>
+    use Log.write v
+    use k <- Ask.get ()
+    return v + k
+  ).handle env
+    .run x
+
+func bump_state (delta: U32): U32 !{ State U32, Log } =>
+  use cur <- State.get ()
+  let next = cur + delta
+  use State.put next
+  use Log.write next
+  return next
+
+func push_grow (a: own #[U32]) -> (x: U32): #[U32] =>
+  a := @storage.push self x
+  return a
+
+io main (): U32 =>
+  // 1. Pre-built effect record, passing Log/Layer as parameter, 3-layer Layer.layer, and 'with' usable as an identifier
+  let with = 9
+  let r1 = run_with_log quiet with
+  let r_env = run_with_env quiet_env 3
+  let r_triple = triple_env.run (func () =>
+    use Log.write 1
+    use Outer.emit 2
+    use k <- Ask.get ()
+    return k
+  )
+
+  // 2. Local handlers linearly shadowing outer U32 and dynamic array, chained via .handle ... .run
+  let log: #[U32] = #[]
+  let n = 10
+  handler h_log: Log =>
+    write x => log := push_grow self x
+  handler h_state: State U32 =>
+    get () => n
+    put v => n := v
+  let total = (func () =>
+    use a <- bump_state 5
+    use b <- bump_state 7
+    return a + b
+  ).handle h_log
+    .handle h_state
+    .run ()
+
+  // 3. Handler performing an outer effect composed via .handle chain
+  let outer_sum = 0
+  handler h_outer: Outer =>
+    emit x => outer_sum := outer_sum + x
+  handler h_log2: Log =>
+    write x => use Outer.emit (x * 2)
+  (func () => use emit_pair 3 4).handle h_log2
+    .handle h_outer
+    .run ()
+
+  // 4. handler + @handle inside for loop with early break
+  let acc = 0
+  for i in 0..10:
+    handler h_acc: Log =>
+      write x => acc := acc + x
+    @handle h_acc (func () => use Log.write i)
+    if i == 4:
+      break
+
+  // 5. Direct argument passing to .run value + local stateful layer bundling
+  let log2: #[U32] = #[]
+  let m = 20
+  handler h_log3: Log =>
+    write x => log2 := push_grow self x
+  handler h_state2: State U32 =>
+    get () => m
+    put v => m := v
+  let local_env = layer h_log3 h_state2
+  let bumped = bump_state.handle local_env
+    .run 4
+
+  // r1=10, r_env=10, r_triple=7, total=37, n=22, log.length=2, log[0]+log[1]=37, outer_sum=14, acc=10, bumped=24, m=24, log2[0]=24
+  return r1 + r_env + r_triple + total + n + log.length + log.at 0 + log.at 1 + outer_sum + acc + bumped + m + log2.at 0

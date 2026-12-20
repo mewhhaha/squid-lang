@@ -1,0 +1,7 @@
+// rejects: aliased_update
+io run (n: U32) : U32 => return do:
+  let whole = (#[n, 2], #[3])
+  let (left, right) = whole
+  left[0] := 9
+  let (again, other) = whole
+  break left[0] + again[0]

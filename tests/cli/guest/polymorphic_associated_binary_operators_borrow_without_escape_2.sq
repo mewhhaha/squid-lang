@@ -1,0 +1,20 @@
+type Box is data = $Box { xs: #[U32] }
+func push_box (b: own Box): Box =>
+  b.xs := @storage.push self 1
+  return b
+func step policy -> (own access) =>
+  let acc: F32 = 0.0
+  for i in 0..3:
+    let h: F32 = policy.rise access () 1.0 2.0 + 0.5
+    let nested: F32 = policy.stack_top (policy.rise access ()) 1.0 + 0.5
+    acc := self + h + nested
+    access.b := push_box self
+  return (access, acc)
+io const answer = func (): U32 =>
+  let a = { b: $Box { xs: #[] } }
+  let p = {
+    rise: func _ -> _ -> (x: F32) -> (z: F32) => x + z,
+    stack_top: func g -> (x: F32) => g x 2.0,
+  }
+  let (r, acc) = step p a
+  return r.b.xs.length + F32.to_u32 acc

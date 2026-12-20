@@ -1,0 +1,25 @@
+io mandel_check (packed: U32): U32 =>
+  let size = packed & 255
+  let limit = (packed >> 8) & 255
+  let inv = 1.0 / U32.to_f32 size
+  let total: U32 = 0
+  for py in 0 .. size:
+    let ci = U32.to_f32 py * inv * 2.4 - 1.2
+    for px in 0 .. size:
+      let cr = U32.to_f32 px * inv * 2.4 - 1.8
+      let zr: F32 = 0.0
+      let zi: F32 = 0.0
+      let it: U32 = 0
+      for ever:
+        if it >= limit:
+          break
+        let zr2 = zr * zr
+        let zi2 = zi * zi
+        if zr2 + zi2 > 4.0:
+          break
+        let nzi = 2.0 * zr * zi + ci
+        zr := zr2 - zi2 + cr
+        zi := nzi
+        it := self + 1
+      total := self + it
+  return total

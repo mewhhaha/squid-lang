@@ -1,0 +1,3 @@
+// rejects: missing_record_field
+type Pair is data= $Pair {x:U32,y:U32}
+io const answer= $Pair {x:42}

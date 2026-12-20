@@ -1,0 +1,7 @@
+// rejects: non_exhaustive_match
+func bad (xs: #[Bool]): U32 => case xs of
+  [] => 0
+  [false, ...] => 2
+  [true, ..., false] => 3
+  [true, ..., true] => 4
+io main (): U32 => bad #[true]

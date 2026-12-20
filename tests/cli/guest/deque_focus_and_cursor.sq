@@ -1,0 +1,127 @@
+type Box2 is data = $Box2 { a: U32, b: U32 }
+
+io test_deque_and_focus (): #[U32] =>
+  let s: ~[U32] = ~[]
+  s := s.push 10
+  s := s.push 20
+  s := s.push_front 5
+  s := s.push_front 1
+  // s = [1, 5, 10, 20]
+  s := s.insert 2 7
+  // s = [1, 5, 7, 10, 20]
+  s := s.insert 0 0
+  s := s.insert s.length 99
+  // s = [0, 1, 5, 7, 10, 20, 99]
+  let (s1, p_back) = s.pop
+  let (s2, p_front) = s1.pop_front
+  let (s3, p_mid) = s2.remove 2
+  // s3 = [1, 5, 10, 20], p_back=99, p_front=0, p_mid=7
+  if s3.length > 1:
+    s3[1] := 55
+  let g0 = case s3.get 0 of
+    $Just v => v
+    $Nothing => 9999
+  let g_oob = case s3.get 10 of
+    $Just v => v
+    $Nothing => 7777
+  let out = s3.to_array
+  out := out.push p_back
+  out := out.push p_front
+  out := out.push p_mid
+  out := out.push g0
+  out := out.push g_oob
+  return out
+
+io test_large_tree_and_cursor (): #[U32] =>
+  // Build 4000 items (forces height >= 2, >125 leaves)
+  let s: ~[U32] = ~[]
+  for i in 0..2000:
+    s := s.push (2000 + i)
+  for i in 0..2000:
+    s := s.push_front (1999 - i)
+  // Now s should be [0, 1, ..., 3999]
+  if s.length < 4000:
+    return #[]
+  let mismatch: U32 = 0
+  for i in 0..4000:
+    if s[i] != i:
+      mismatch := self + 1
+  // Cursor-local middle streak: insert 200 items at index 2000..2200
+  for k in 0..200:
+    s := s.insert (2000 + k) (100000 + k)
+  // Verify length and spot checks
+  let len1 = s.length
+  if s.length < 2201:
+    return #[]
+  let mid_ok: U32 = 0
+  for k in 0..200:
+    if s[2000 + k] == 100000 + k:
+      mid_ok := self + 1
+  let after_mid = s[2200]
+  // Remove the 200 inserted items back out from index 2000
+  let rem_sum: U32 = 0
+  for k in 0..200:
+    let (next_s, v) = s.remove 2000
+    s := next_s
+    rem_sum := self + v
+  let len2 = s.length
+  if s.length < 4000:
+    return #[]
+  // Verify exact restoration [0..3999]
+  let restore_mismatch: U32 = 0
+  for i in 0..4000:
+    if s[i] != i:
+      restore_mismatch := self + 1
+  // Mutate scattered indices across leaves
+  for i in 0..100:
+    let idx = i * 37
+    if idx < s.length:
+      s[idx] := idx * 3
+  let mut_mismatch: U32 = 0
+  for i in 0..100:
+    let idx = i * 37
+    if idx < s.length and s[idx] != idx * 3:
+      mut_mismatch := self + 1
+  return #[mismatch, len1, mid_ok, after_mid, rem_sum, len2, restore_mismatch, mut_mismatch]
+
+io test_nested_index_update (): #[U32] =>
+  let boxes: ~[Box2] = ~[$Box2 { a: 1, b: 2 }, $Box2 { a: 3, b: 4 }]
+  if boxes.length < 2:
+    return #[]
+  boxes[1].b := 40
+  let nested: ~[#[U32]] = ~[#[10, 20], #[30, 40]]
+  if nested.length < 2:
+    return #[]
+  nested[0] := do:
+    let row = self
+    if 1 < row.length:
+      row[1] := 200
+    break row
+  return #[boxes[0].a, boxes[1].a, boxes[1].b, nested[0].at 0, nested[0].at 1, nested[1].at 0]
+
+io trap_oob_read (): U32 =>
+  let s = ~[1, 2, 3]
+  let idx: U32 = 3
+  if idx < s.length:
+    return s[idx]
+  return @panic "oob"
+
+io trap_empty_pop (): U32 =>
+  let s: ~[U32] = ~[]
+  let (_, v) = s.pop
+  return v
+
+io trap_empty_pop_front (): U32 =>
+  let s: ~[U32] = ~[]
+  let (_, v) = s.pop_front
+  return v
+
+io trap_oob_insert (): U32 =>
+  let s = ~[1, 2]
+  let s2 = s.insert 3 9
+  return s2.length
+
+io trap_bad_slice (): U32 =>
+  let s = ~[1, 2, 3, 4]
+  let sub = s.slice 3 1
+  return sub.length

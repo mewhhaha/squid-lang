@@ -1,0 +1,46 @@
+type Beat is data = $Up | $Down
+const step = func n => return n + 1
+const build = func start => return do:
+  start := step self
+  start := step self
+  break start
+io const arm = func (n: U32) : U32 => return do:
+  let beat = if n > 0 then $Up else $Down
+  let count = 2
+  let result = case beat of
+    $Up => do:
+      count := count + 5
+      break count
+    $Down => do:
+      count := self + 1
+      break count
+  break result
+io const branch = func (n: U32) : U32 => return do:
+  let count = 0
+  if n > 0:
+    count := 7
+  else:
+    count := 3
+  break count
+io const chosen = func (n: U32) : U32 => return do:
+  let beat = if n > 0 then $Up else $Down
+  let count = 0
+  count := case beat of
+    $Up => 7
+    $Down => 3
+  break count
+io const guarded = func (n: U32) : U32 => return do:
+  let held = n
+  break case n of
+    0 => do:
+      let total = 1
+      if held == 0:
+        held := 9
+        total := held + 1
+      break total
+    _ => 2
+io const looped = func (n: U32) : U32 => return do:
+  let total = 0
+  for 0 .. n:
+    total := self + 2
+  break total + build 0

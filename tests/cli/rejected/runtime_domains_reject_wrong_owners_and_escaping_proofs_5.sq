@@ -1,0 +1,3 @@
+// rejects: type_mismatch
+io resize (values: own #[U32]): #[U32] =>
+  @storage.with_indices values (func (own domain) => @storage.truncate domain 0)

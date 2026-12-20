@@ -1,0 +1,9 @@
+type Number = U32
+type Pair a = (a, a)
+type Value = Box Number
+type Box a is data = $Box { value: a }
+const Box.read = func box => return func () => return box.value
+const first = func (pair: Pair a) => return @product.get pair 0
+const number: Value = $Box { value: 40 }
+io const answer = func () => return @u32.add (number.read ()) (first (2, 3))
+io const fraction = func () => return first (1.5, 2.5)

@@ -1,0 +1,6 @@
+func head xs: U32 => xs[0]
+io run (n: U32): U32 =>
+  let a = #[n]
+  if n == 1:
+    a := #[]
+  return head a

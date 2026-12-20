@@ -1,0 +1,28 @@
+import { lines, parse_u32 } from "std/text"
+
+io parsed_ids (input: Text): U32 =>
+  let parsed = #[parse_u32 line | line <- lines input]
+  let total = 0
+  for $Just id in parsed:
+    total := self * 10 + id
+    if id == 3:
+      break
+  return total
+
+io first_digit_of_single_character_lines (input: Text): U32 =>
+  let total = 0
+  for [digit] in lines input:
+    total := self * 10 + digit - 48
+  return total
+
+io packed_matches (): U32 =>
+  let total = 0
+  for (true, value) in %[(false, 9), (true, 2), (false, 8), (true, 4)]:
+    total := self * 10 + value
+  return total
+
+io literal_range (limit: U32): U32 =>
+  let count = 0
+  for 2 in 0..limit:
+    count := self + 1
+  return count

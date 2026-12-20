@@ -1,0 +1,3 @@
+type Box is data = $Box { value: U32 }
+const factory = func () => return func value => return $Box { value: @u32.add value 2 }
+io const answer = func () => return factory()(40).value

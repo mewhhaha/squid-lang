@@ -1,0 +1,64 @@
+type Pt is data = $Pt { x: U32, y: U32 }
+type Event is data = $Idle | $Hit U32 | $Move { dx: U32, dy: U32 }
+
+func packed_flat (p: %[U32]): U32 => case p of
+  [] => 0
+  [only] => only
+  [a, b] => a * 10 + b
+  [a, _, ..., y, z] => a + y * 10 + z * 100
+  [a, ..._, z] => a + z
+
+func packed_soa (p: %[Pt]): U32 => case p of
+  [] => 0
+  [$Pt { x, y }] => x + y
+  [$Pt { x: x0 }, ..., $Pt { y: y1 }] => x0 * 100 + y1
+
+func packed_split_sum (p: %[Event]): U32 => case p of
+  [] => 0
+  [$Idle] => 1
+  [$Hit a, ..., $Hit b, $Move { dx, dy }] => a + b * 10 + dx * 100 + dy * 1000
+  [_, $Hit second, ..._, $Idle] => 50000 + second
+  [$Move { dx, dy }, ...] => 90000 + dx + dy
+  _ => 999
+
+io run_flat (mode: U32): U32 =>
+  if mode == 0:
+    return packed_flat %[]
+  if mode == 1:
+    return packed_flat %[9]
+  if mode == 2:
+    return packed_flat %[3, 4]
+  if mode == 3:
+    return packed_flat %[1, 2, 5]
+  return packed_flat %[2, 99, 88, 3, 4]
+
+io run_soa (mode: U32): U32 =>
+  if mode == 0:
+    return packed_soa %[$Pt { x: 4, y: 7 }]
+  let pts: %[Pt] = %[$Pt { x: 3, y: 1 }, $Pt { x: 9, y: 9 }, $Pt { x: 2, y: 8 }]
+  let frozen_pts: *%[Pt] = @freeze pts
+  return case frozen_pts of
+    [$Pt { x: x0 }, ..., $Pt { y: y1 }] => x0 * 100 + y1
+    _ => 0
+
+io run_split (mode: U32): U32 =>
+  if mode == 0:
+    return packed_split_sum %[]
+  if mode == 1:
+    return packed_split_sum %[$Idle]
+  if mode == 2:
+    return packed_split_sum %[$Hit 7, $Idle, $Move { dx: 1, dy: 2 }, $Hit 5, $Move { dx: 3, dy: 4 }]
+  if mode == 3:
+    return packed_split_sum %[$Idle, $Hit 42, $Move { dx: 1, dy: 1 }, $Idle]
+  return packed_split_sum %[$Move { dx: 11, dy: 22 }, $Idle]
+
+io run_split_fork (): U32 =>
+  let evs: %[Event] = %[$Hit 3, $Idle, $Hit 6]
+  let inside = fork evs:
+    evs := self.push ($Move { dx: 2, dy: 4 })
+    return packed_split_sum evs
+  // After fork rollback, evs must be back to length 3 ending in $Hit 6
+  let after = case evs of
+    [$Hit a, $Idle, $Hit b] => a * 10 + b
+    _ => 0
+  return inside * 100 + after

@@ -1,0 +1,7 @@
+// rejects: own_argument
+io const bad = func () => return do:
+  let items: Array U32 = #[42]
+  let alias = items
+  let fixed = @storage.share items
+  let grown = @storage.push alias 1
+  break fixed[0]

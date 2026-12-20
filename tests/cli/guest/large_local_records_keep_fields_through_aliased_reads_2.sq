@@ -1,0 +1,28 @@
+import * as array from "std/array"
+const replace = array.replace
+io const wrapped = func (count: U32) => return do:
+  let values = array.fill count 0
+  for i in 0..count:
+    values := replace i (i + 1) values
+  break values
+io const direct = func (count: U32) => return do:
+  let values = array.fill count 0.0
+  for i in 0..count:
+    if i < values.length:
+      values := @array.set values i (F32.from i)
+  break values
+io const snapshots = func () => return do:
+  let original = #[1, 2, 3]
+  let values = original
+  let saved = func () => return values[0]
+  values := replace 0 99 values
+  if values.length > 0:
+    break #[original[0], saved (), values[0]]
+  break #[]
+io const nested = func () => return do:
+  let original = #[#[1], #[2]]
+  let first = original[0]
+  let changed = replace 0 99 first
+  if first.length > 0 and changed.length > 0:
+    break #[first[0], changed[0]]
+  break #[]

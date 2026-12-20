@@ -1,0 +1,54 @@
+type Big5 is data = $Big5 { a: U32, b: U32, c: U32, d: U32, e: U32 }
+
+func helper_store_fresh (dst: own #[#[U32]]) -> (v: U32): #[#[U32]] =>
+  let fresh = #[v, @u32.add v 1, @u32.add v 2]
+  if dst.length > 0:
+    dst[0] := fresh
+  return dst
+
+func helper_simd_store_fresh (dst: own #[#[U32]]) -> (v: U32): #[#[U32]] =>
+  let a = #[v]
+  let b = #[@u32.add v 1]
+  let c = #[@u32.add v 2]
+  let d = #[@u32.add v 3]
+  return @simd.store dst 0 (a, b, c, d)
+
+io test_escape_helpers (x: U32): #[U32] =>
+  let holder: #[#[U32]] = #[#[0], #[0], #[0], #[0]]
+  holder := helper_store_fresh holder x
+  if holder.length < 1:
+    return #[]
+  let h0 = holder[0]
+  if h0.length < 3:
+    return #[]
+  let a0 = h0[0]
+  let a2 = h0[2]
+  holder := helper_simd_store_fresh holder (@u32.add x 10)
+  if holder.length < 4:
+    return #[]
+  let r0 = holder[0]
+  let r1 = holder[1]
+  let r2 = holder[2]
+  let r3 = holder[3]
+  if r0.length < 1 or r1.length < 1 or r2.length < 1 or r3.length < 1:
+    return #[]
+  return #[a0, a2, r0[0], r1[0], r2[0], r3[0]]
+
+io test_box_simd_and_fork (x: U32): #[U32] =>
+  let mk = func (k: U32): Big5 => return $Big5 { a: k, b: @u32.add k 1, c: @u32.add k 2, d: @u32.add k 3, e: @u32.add k 4 }
+  let arr: #[Big5] = #[mk x, mk (@u32.add x 10), mk (@u32.add x 20), mk (@u32.add x 30)]
+  let (b0, b1, b2, b3) = @simd.load arr 0
+  // Roll back a 4-lane @simd.store of 5-word boxed structs inside fork!
+  let _ = fork arr:
+    let _ = @simd.store arr 0 (mk 90, mk 91, mk 92, mk 93)
+    return 1
+  // Roll back a growing #[U32] realloc inside nested fork!
+  let g: #[U32] = #[1, 2]
+  let _ = fork g:
+    for i in 0..64:
+      g := @storage.push self i
+    let _ = fork g:
+      g := @storage.push self 999
+      return 2
+    return 3
+  return #[b0.e, b1.e, b2.e, b3.e, arr[0].a, arr[3].e, g.length, g[1]]

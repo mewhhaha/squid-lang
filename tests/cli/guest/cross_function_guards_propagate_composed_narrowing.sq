@@ -1,0 +1,36 @@
+type Method = "GET" | "POST" | "PUT" | "DELETE"
+type Request is data = $Request { method: Method, retries: U32, items: #[U32], body: Maybe U32 }
+
+func is_positive (n: U32): Bool => n > 0
+func is_write_method (m: Method): Bool => m == "POST" or m == "PUT"
+func is_non_empty (xs: #[a]): Bool => xs.length > 0
+func is_present (x: Maybe a): Bool => x != $Nothing
+func is_valid_write (r: Request): Bool =>
+  return is_write_method r.method and is_positive r.retries and is_non_empty r.items and is_present r.body
+
+func div_nz (n: U32) -> (d: 1..): U32 => n / d
+
+func process (req: Request): U32 =>
+  if is_valid_write req:
+    let method_code = case req.method of
+      "POST" => 100
+      "PUT" => 200
+    let per_try = div_nz 60 req.retries + (120 / req.retries)
+    let ends = req.items.first + req.items.last
+    let $Just b = req.body
+    return method_code + per_try + ends + b
+  if not is_present req.body:
+    return 1
+  let $Just b = req.body
+  return b + 10
+
+io run_guards (_: Unit): U32 =>
+  let r1 = $Request { method: "POST", retries: 3, items: #[4, 8], body: $Just 7 }
+  let r2 = $Request { method: "PUT", retries: 6, items: #[5], body: $Just 2 }
+  let r3 = $Request { method: "GET", retries: 0, items: #[], body: $Just 9 }
+  let r4 = $Request { method: "DELETE", retries: 0, items: #[], body: $Nothing }
+  // r1: 100 + (20 + 40) + (4 + 8) + 7 = 179
+  // r2: 200 + (10 + 20) + (5 + 5) + 2 = 242
+  // r3: 9 + 10 = 19
+  // r4: 1
+  return process r1 + process r2 + process r3 + process r4

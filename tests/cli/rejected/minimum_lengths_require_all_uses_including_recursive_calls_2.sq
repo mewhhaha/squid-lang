@@ -1,0 +1,2 @@
+// rejects: index_proof_required
+func head xs: U32 => xs[0]

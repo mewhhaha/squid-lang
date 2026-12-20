@@ -1,0 +1,16 @@
+// rejects: index_proof_required
+type World = { salt: { state: #[U32] } }
+type Hooks world = { reset: own world -> world }
+func head access: U32 => access.salt.state[0]
+func begin (hooks: Hooks world) -> (own access): U32 =>
+  let before = head access
+  access := hooks.reset (own access)
+  return head access + before
+func reset (w: own World): World =>
+  w.salt.state := #[]
+  return w
+func read (world: own World): U32 =>
+  if world.salt.state.length == 0:
+    return 0
+  return begin { reset } world
+io run (n: U32): U32 => read { salt: { state: #[n] } }

@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+io bad (): Bool => do:
+  let x = 0
+  return x

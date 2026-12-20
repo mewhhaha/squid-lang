@@ -1,0 +1,6 @@
+io const bad = func () => return do:
+  let values: Array U32 = #[40]
+  values[0] := do:
+    let removed = @storage.pop values
+    break 42
+  return values.at 0

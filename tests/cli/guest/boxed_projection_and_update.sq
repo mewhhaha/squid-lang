@@ -1,0 +1,29 @@
+type Xf is data = $Xf {
+  a: F32, b: F32, c: F32, d: F32,
+  e: F32, f: F32, g: F32, h: F32,
+  tx: F32, ty: F32, tz: F32, pad: F32
+}
+type Node is data = $Node {
+  parent: U32,
+  local: Xf,
+  world: Xf
+}
+func mk_xf (v: F32): Xf =>
+  $Xf { a: v, b: 0.0, c: 0.0, d: 0.0, e: 0.0, f: v, g: 0.0, h: 0.0, tx: v, ty: v * 2.0, tz: v * 3.0, pad: 1.0 }
+
+io test_boxed (n: U32): #[F32] =>
+  let pool = @array.generate n (func i => $Node { parent: i, local: mk_xf (F32.from i), world: mk_xf 1.0 })
+  let snap = pool.copy
+  if pool.length < n or snap.length < n:
+    return #[]
+  for i in 0..n:
+    pool[i].world := mk_xf (pool[i].local.tz + 5.0)
+    pool[i].local.tx := pool[i].local.tx + 10.0
+  let sum_w = 0.0
+  let sum_l = 0.0
+  let sum_snap = 0.0
+  for i in 0..n:
+    sum_w := self + pool[i].world.tx
+    sum_l := self + pool[i].local.tx
+    sum_snap := self + snap[i].world.tx + snap[i].local.tx
+  return #[sum_w, sum_l, sum_snap]

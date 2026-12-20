@@ -1,0 +1,108 @@
+func merge_range (src: #[U32]) -> (dst: own #[U32]) -> (lo: U32) -> (mid: U32) -> (hi: U32): #[U32] =>
+  if mid > src.length or hi > src.length or hi > dst.length or mid > hi:
+    return @panic "oob"
+  let i = lo
+  let j = mid
+  let k = lo
+  for ever:
+    if i >= mid or j >= hi:
+      break
+    if k >= dst.length:
+      return @panic "oob"
+    if src[i] <= src[j]:
+      dst[k] := src[i]
+      i := self + 1
+    else:
+      dst[k] := src[j]
+      j := self + 1
+    k := self + 1
+  for ever:
+    if i >= mid:
+      break
+    if k >= dst.length:
+      return @panic "oob"
+    dst[k] := src[i]
+    i := self + 1
+    k := self + 1
+  for ever:
+    if j >= hi:
+      break
+    if k >= dst.length:
+      return @panic "oob"
+    dst[k] := src[j]
+    j := self + 1
+    k := self + 1
+  return dst
+
+func merge_pass (src: #[U32]) -> (dst: own #[U32]) -> (width: U32) -> (n: U32): #[U32] =>
+  let lo: U32 = 0
+  let step = width << 1
+  for ever:
+    if lo >= n:
+      break
+    let mid = lo + width
+    if mid > n:
+      mid := n
+    let hi = lo + step
+    if hi > n:
+      hi := n
+    dst := merge_range src self lo mid hi
+    lo := self + step
+  return dst
+
+io sort_vec (n: U32): #[U32] =>
+  let a = @array.fill n 0
+  let b = @array.fill n 0
+  if a.length < n:
+    return a
+  let s: U32 = 98765
+  for i in 0 .. n:
+    s := self * 1664525 + 1013904223
+    a[i] := s
+  let width: U32 = 1
+  let in_b = false
+  for ever:
+    if width >= n:
+      break
+    b := merge_pass a self width n
+    width := self << 1
+    if width >= n:
+      in_b := true
+      break
+    a := merge_pass b self width n
+    width := self << 1
+  return if in_b then b else a
+
+// Self-overlapping copy-tail (dst == src, k = i + 1) must fall back from memory.copy!
+io aliased_copy_tail (n: U32): #[U32] =>
+  let a = @array.fill n 0
+  if a.length < n:
+    return a
+  for idx in 0 .. n:
+    a[idx] := idx + 1
+  let i: U32 = 0
+  let k: U32 = 1
+  let lim = if n > 0 then n - 1 else 0
+  if lim > a.length:
+    return a
+  for ever:
+    if i >= lim or k >= a.length:
+      break
+    a[k] := a[i]
+    i := self + 1
+    k := self + 1
+  return a
+
+// OOB dst in 2-way merge loop or copy-tail must trap!
+io merge_dst_oob (packed: U32): #[U32] =>
+  let n_src = packed & 255
+  let n_dst = (packed >> 8) & 255
+  let mid = (packed >> 16) & 255
+  let hi = (packed >> 24) & 255
+  let src = @array.fill n_src 0
+  if src.length < n_src:
+    return src
+  for idx in 0 .. n_src:
+    src[idx] := idx * 2 + 1
+  let dst = @array.fill n_dst 0
+  return merge_range src dst 0 mid hi

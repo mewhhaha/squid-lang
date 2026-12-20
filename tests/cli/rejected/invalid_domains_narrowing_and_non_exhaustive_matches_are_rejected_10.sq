@@ -1,0 +1,6 @@
+// rejects: non_exhaustive_match
+func f (x: 0 | 1 | 2): U32 =>
+  case x of
+    0 => 1
+    1 => 2
+io main (): U32 => return f 0

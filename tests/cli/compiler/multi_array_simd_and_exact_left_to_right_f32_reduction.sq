@@ -1,0 +1,110 @@
+import * as simd from "std/simd"
+
+func f32_bits (x: F32): U32 =>
+  let (b, _, _, _) = simd.f32_bits (x, 0.0, 0.0, 0.0)
+  return b
+
+io multi_init (packed: U32): U32 =>
+  let n = packed >> 4
+  let seed = packed & 15
+  let px = @array.fill n 0.0
+  let vx = @array.fill n 0.0
+  let ax = @array.fill n 0.0
+  if px.length < n or vx.length < n or ax.length < n:
+    return 0
+  let base = U32.to_f32 (seed & 15)
+  for i in 0 .. n:
+    let fi = U32.to_f32 (i & 1023)
+    px[i] := base + fi * 0.01
+    vx[i] := fi * 0.02
+    ax[i] := 0.5 - fi * 0.001
+  let sp: F32 = 0.0
+  for i in 0 .. n:
+    sp := self + px[i]
+  let sv: F32 = 0.0
+  for i in 0 .. n:
+    sv := self + vx[i]
+  let sa: F32 = 0.0
+  for i in 0 .. n:
+    sa := self + ax[i]
+  return f32_bits (sp + sv + sa)
+
+io multi_init_ref (packed: U32): U32 =>
+  let n = packed >> 4
+  let seed = packed & 15
+  let px = @array.fill n 0.0
+  let vx = @array.fill n 0.0
+  let ax = @array.fill n 0.0
+  if px.length < n or vx.length < n or ax.length < n:
+    return 0
+  let base = U32.to_f32 (seed & 15)
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      break
+    let fi = U32.to_f32 (i & 1023)
+    px[i] := base + fi * 0.01
+    vx[i] := fi * 0.02
+    ax[i] := 0.5 - fi * 0.001
+    i := self + 1
+  let sp: F32 = 0.0
+  let j: U32 = 0
+  for ever:
+    if j >= n:
+      break
+    sp := self + px[j]
+    j := self + 1
+  let sv: F32 = 0.0
+  let k: U32 = 0
+  for ever:
+    if k >= n:
+      break
+    sv := self + vx[k]
+    k := self + 1
+  let sa: F32 = 0.0
+  let l: U32 = 0
+  for ever:
+    if l >= n:
+      break
+    sa := self + ax[l]
+    l := self + 1
+  return f32_bits (sp + sv + sa)
+
+io exact_f32_sum_order (n: U32): U32 =>
+  let xs = @array.fill n 0.0
+  if xs.length < n:
+    return 0
+  for i in 0 .. n:
+    xs[i] := if i == 0 then 16777216.0 else 0.75
+  let s1: F32 = 0.0
+  for i in 0 .. n:
+    s1 := self + xs[i]
+  let s2: F32 = 0.0
+  let j: U32 = 0
+  for ever:
+    if j >= n:
+      break
+    s2 := self + xs[j]
+    j := self + 1
+  return if f32_bits s1 == f32_bits s2 then f32_bits s1 else 0xdeadbeef
+
+io f32_sum_nan_canon (n: U32): U32 =>
+  let xs = @array.fill n 1.0
+  if xs.length < n:
+    return 0
+  if n > 3:
+    xs[3] := 0.0 / 0.0
+  let s: F32 = 0.0
+  for i in 0 .. n:
+    s := self + xs[i]
+  return f32_bits s
+
+io f32_sum_oob (n: U32): U32 =>
+  let xs = @array.fill n 1.0
+  let s: F32 = 0.0
+  let lim = n + 1
+  if lim > xs.length:
+    return @panic "oob"
+  for i in 0 .. lim:
+    s := self + xs[i]
+  return f32_bits s

@@ -1,0 +1,33 @@
+io zipped (xs: #[U32]): U32 =>
+  let mul = func (p: (U32, U32)) =>
+    let (a, b) = p
+    return a * b
+  let sum = func (acc: U32) -> (x: U32) => acc + x
+  let step = func (acc: U32) -> (p: (U32, U32)) =>
+    let v = mul p
+    let next = sum acc v
+    return next
+  if xs.length == 0:
+    return 0
+  let ys = xs.view 1 xs.length
+  let total: U32 = 0
+  for i in 0..ys.length:
+    if i < xs.length:
+      let next = step total (xs[i], ys[i])
+      total := next
+  return total
+
+io scanned (xs: #[U32]): U32 =>
+  let add = func (a: U32) -> (b: U32) => a + b
+  let xor = func (a: U32) -> (b: U32) => a ^ b
+  let step = func (p: (U32, U32)) -> (x: U32) =>
+    let (state, acc) = p
+    let prefix = add state x
+    let next = xor acc prefix
+    return (prefix, next)
+  let pair: (U32, U32) = (7, 11)
+  for x in xs:
+    let next = step pair x
+    pair := next
+  let (_, result) = pair
+  return result

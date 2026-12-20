@@ -1,0 +1,3 @@
+// rejects: non_exhaustive_match
+func select (v: Bool): U32 => case v of
+  true if v => 1

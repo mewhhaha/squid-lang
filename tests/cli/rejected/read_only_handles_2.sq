@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+io bad (): U32 =>
+  let pool: Array #[U32] = #[#[1, 2]]
+  let lk: ^#[U32] = ^pool[0]
+  lk[0] := 9
+  return 0

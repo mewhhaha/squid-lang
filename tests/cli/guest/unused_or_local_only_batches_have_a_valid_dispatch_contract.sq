@@ -1,0 +1,8 @@
+func copy_rows (xs: #[U32]): #[U32] => @copy xs
+io run (n: U32): U32 =>
+  let xs = #[n, 3u32]
+  use a <~ copy_rows xs
+  use b <~ copy_rows xs
+  if a.length == 0 or b.length < 2:
+    return 0
+  return a[0] + b[1]

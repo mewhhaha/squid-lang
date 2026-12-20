@@ -1,0 +1,5 @@
+// rejects: aliased_update
+const table: #[U32] = #[1]
+io bad (): U32 =>
+  let updated = @storage.push table 2
+  return updated[0]

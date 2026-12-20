@@ -1,0 +1,9 @@
+const DIVISOR: U32 = 19
+io global_constant (x: U32): U32 => return x / DIVISOR
+io staged_constant (x: U32): U32 => return x / (#run (10 + 9))
+io bound_constant (x: U32): U32 =>
+  let d = 19
+  let alias = d
+  return x / alias
+io discarded_dividend (values: #[U32]): U32 => return values.at 0 * 0
+io discarded_remainder (values: #[U32]): U32 => return values.at 0 % 1

@@ -1,0 +1,3 @@
+// rejects: record_constructor
+type Box is data= $Box U32
+io const answer= $Box {x:missing}

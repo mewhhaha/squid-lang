@@ -1,0 +1,28 @@
+func append_and_sum (a: own #[U64]) -> (len: U32) -> (v: U64): (#[U64], U32) =>
+  if len < a.length:
+    a[len] := v
+  else:
+    a := self.push v
+  return (a, len + 1)
+
+func mutate_and_keep_snapshot (n: U32): (U32, U32) =>
+  let cur = @array.fill 4 10u64
+  let snap = cur.copy
+  let len: U32 = 0
+  for i in 0 .. n:
+    let (next_a, next_len) = append_and_sum cur len (i.to_u64 + 1u64)
+    cur := next_a
+    len := next_len
+  let snap_sum: U32 = 0
+  for i in 0 .. snap.length:
+    snap_sum := self + snap[i].to_u32
+  let cur_sum: U32 = 0
+  if len > cur.length:
+    return (0, 0)
+  for i in 0 .. len:
+    cur_sum := self + cur[i].to_u32
+  return (snap_sum, cur_sum)
+
+io run_cow (n: U32): #[U32] =>
+  let (s, c) = mutate_and_keep_snapshot n
+  return #[s, c]

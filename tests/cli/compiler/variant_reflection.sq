@@ -1,0 +1,27 @@
+type Deprecated is data = $Deprecated
+type Weight is data = $Weight U32
+
+type Color is data =
+  @[$Weight 10]
+  $Red
+  | @[Deprecated]
+  @[$Weight 20]
+  $Green
+  | $Blue U32
+
+func inspect_colors (): U32 =>
+  let acc = 0
+  #for v in #variants Color:
+    acc := acc + v.index + v.name.length
+    #if v.has_tag Deprecated:
+      acc := acc + 1000
+    #if v.has_tag $Weight:
+      acc := acc + v.tag $Weight
+  return acc
+
+io main (): U32 =>
+  // Red: index 0 + len 3 + weight 10 = 13
+  // Green: index 1 + len 5 + deprecated 1000 + weight 20 = 1026
+  // Blue: index 2 + len 4 = 6
+  // Total = 1045
+  return inspect_colors ()

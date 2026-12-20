@@ -1,0 +1,7 @@
+io run (): U32 =>
+  let items = #[1, 2]
+  items := @storage.reserve self 4
+  items := @storage.push self 3
+  items := @storage.truncate self 2
+  items := @storage.extend self #[4]
+  return items.length * 10 + items.at 2

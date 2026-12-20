@@ -1,0 +1,18 @@
+type Pair is data = $Pair { count: U32, value: F32 }
+const advance = func pair => return $Pair { count: pair.count + 1, value: pair.value + 0.25 }
+io const iterate = func (count: U32) => return do:
+  let value = $Pair { count: 0, value: -0.5 }
+  let previous = value
+  for i in 0..count:
+    previous := value
+    value := advance value
+  break #[F32.from value.count, value.value, F32.from previous.count, previous.value]
+io const branch = func (flag: Bool) => return do:
+  let original = $Pair { count: 7, value: -0.0 }
+  let changed = if flag then advance original else $Pair { count: 3, value: 1.5 }
+  break #[F32.from original.count, original.value, F32.from changed.count, changed.value]
+io const captured = func () => return do:
+  let value = $Pair { count: 1, value: 1.0 }
+  let read = func () => return value.count
+  value := advance value
+  break read () + value.count

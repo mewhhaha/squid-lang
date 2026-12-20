@@ -1,0 +1,48 @@
+@[packed(U8)]
+type TinyFlags is data = $TinyFlags {
+  alive: Bool,
+  visible: Bool,
+  team: 0..=3,
+}
+
+@[packed(U64)]
+type TaggedFloat is data = $TaggedFloat {
+  val: F32,
+  tag: 0..=15,
+  valid: Bool,
+}
+
+io test_tagged_f32 (x: F32): F32 =>
+  let tf = $TaggedFloat { val: x, tag: 9, valid: true }
+  tf.tag := 12
+  let t: U32 = tf.tag
+  return if tf.valid and t == 12 then tf.val else 0.0f32
+
+io test_packed_stream (n: U32): U32 =>
+  let p: %[TinyFlags] = %[]
+  for i in 0..n:
+    let team: 0..=3 = case (i & 3) of
+      0 => 0
+      1 => 1
+      2 => 2
+      _ => 3
+    p := self.push ($TinyFlags {
+      alive: (i & 1) == 0,
+      visible: (i & 2) == 0,
+      team: team,
+    })
+  let total: U32 = 0
+  for f in p:
+    let a: U32 = if f.alive then 1 else 0
+    let t: U32 = f.team
+    total := total + a + t
+  return total
+
+io test_dense_memory (n: U32): U32 =>
+  let xs: #[TinyFlags] = Array.create n ($TinyFlags { alive: true, visible: false, team: 2 })
+  let ys: #[Maybe TinyFlags] = Array.create n ($Just ($TinyFlags { alive: true, visible: true, team: 1 }))
+  let zs: #[I16] = Array.create n (-5i16)
+  return xs.length + ys.length + zs.length
+
+// A packet entry makes the module's linear memory visible to the host.
+io memory_probe (): #[U32] => return #[]

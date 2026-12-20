@@ -1,0 +1,113 @@
+import * as simd from "std/simd"
+
+func make_f32 (bits: U32) : F32 => return do:
+  let (x, _, _, _) = simd.f32_from_bits (bits, 0, 0, 0)
+  break x
+
+// Non-canonical negative NaN with payload 0x00012345 (0xffc12345).
+const non_canon_nan: F32 = make_f32 0xffc12345
+const inf: F32 = 1.0 / 0.0
+const neg_inf: F32 = -1.0 / 0.0
+
+func apply_f32_op (op: U32) -> (a: F32) -> (b: F32) : F32 => return
+  if op == 0 then a + b
+  else if op == 1 then a - b
+  else if op == 2 then a * b
+  else if op == 3 then a / b
+  else if op == 4 then sqrt a
+  else if op == 5 then floor a
+  else if op == 6 then ceil a
+  else if op == 7 then trunc a
+  else if op == 8 then F32.neg (a / b)
+  else if op == 9 then F32.abs a
+  else if op == 10 then F32.min a b
+  else if op == 11 then F32.max a b
+  else if op == 12 then (if a == b then a + b else a)
+  else sqrt (a * a + b * b)
+
+// Spark SIMD path: range-affine contiguous streams over 2 inputs.
+func spark_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return do:
+  if ys.length < xs.length:
+    break #[]
+  break @spark #[apply_f32_op op xs[i] ys[i] | i <- 0..xs.length]
+
+// Scalar loop path for exact bit-for-bit comparison.
+func scalar_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return do:
+  if ys.length < xs.length:
+    break #[]
+  break @array.generate xs.length (func (i: U32) : F32 => return if i < xs.length and i < ys.length then apply_f32_op op xs[i] ys[i] else 0.0)
+
+const sample_a: #[F32] = #[
+  0.0, -0.0, 1.5, -2.25,
+  inf, neg_inf, 0.0, non_canon_nan,
+  -1.0, 3.75, -3.75, 0.5,
+  9.0
+]
+const sample_b: #[F32] = #[
+  0.0, 0.0, 2.5, 4.0,
+  inf, inf, inf, 1.0,
+  2.0, 1.25, 2.0, -0.0,
+  0.0
+]
+
+io run_spark_op (op: U32) : #[F32] => return spark_f32_op op sample_a sample_b
+io run_scalar_op (op: U32) : #[F32] => return scalar_f32_op op sample_a sample_b
+
+// Verify #run comptime staging matches runtime bit-for-bit on NaNs and non-canonicalizing ops.
+const staged_nan_checks: #[F32] = #run #[
+  0.0 / 0.0,
+  (1.0 / 0.0) - (1.0 / 0.0),
+  0.0 * (1.0 / 0.0),
+  sqrt (-1.0),
+  F32.neg (0.0 / 0.0),
+  F32.abs (0.0 / 0.0),
+  if false then (0.0 / 0.0) else -0.0,
+  if true then (0.0 / 0.0) else -0.0,
+  F32.min (0.0 / 0.0) 1.0,
+  F32.min 1.0 (0.0 / 0.0),
+]
+io get_staged_nan_checks (unused: U32) : #[F32] => return staged_nan_checks
+
+// Runtime spark SIMD over NaNs (including non-canonical 0xffc12345 from f32_from_bits).
+io get_spark_nan_checks (unused: U32) : #[F32] => return do:
+  let a = #[0.0, inf, 0.0, -1.0, non_canon_nan, non_canon_nan, non_canon_nan, non_canon_nan]
+  let b = #[0.0, inf, inf, 1.0, 1.0, 1.0, 1.0, 1.0]
+  let r0 = @spark #[a[i] / b[i] | i <- 0..4]
+  let r1 = @spark #[a[i] - b[i] | i <- 0..4]
+  let r2 = @spark #[a[i] * b[i] | i <- 0..4]
+  let r3 = @spark #[sqrt a[i] | i <- 0..4]
+  let r4 = @spark #[floor a[i] | i <- 4..8]
+  let r5 = @spark #[ceil a[i] | i <- 4..8]
+  let r6 = @spark #[trunc a[i] | i <- 4..8]
+  let r7 = @spark #[a[i] + b[i] | i <- 4..8]
+  let r8 = @spark #[F32.neg (a[i] / b[i]) | i <- 0..4]
+  let r9 = @spark #[F32.abs a[i] | i <- 4..8]
+  let r10 = @spark #[a[i] | i <- 4..8]
+  let conds = #[false, true, false, true]
+  let r11 = @spark #[if conds[i] then (0.0 / 0.0) else a[4 + i] | i <- 0..4]
+  let r12 = @spark #[F32.min a[4 + i] b[4 + i] | i <- 0..4]
+  let r13 = @spark #[F32.min b[4 + i] a[4 + i] | i <- 0..4]
+  if r0.length < 4 or r1.length < 4 or r2.length < 4 or r3.length < 4 or r4.length < 4 or r5.length < 4 or r6.length < 4 or r7.length < 4 or r8.length < 4 or r9.length < 4 or r10.length < 4 or r11.length < 4 or r12.length < 4 or r13.length < 4:
+    break #[]
+  break #[
+    r0[0], r1[1], r2[2], r3[3],
+    r4[0], r5[0], r6[0], r7[0],
+    r8[0], r9[0], r10[0], r11[0], r11[1], r12[0], r13[0]
+  ]
+
+// std/simd relaxed_madd / relaxed_nmadd canonicalize NaN to 0x7fc00000 while
+// preserving separate rounding and leaving neg/abs/min/max uncanonicalized.
+io get_std_simd_nan (unused: U32) : #[F32] => return do:
+  let (m0, m1, m2, m3) = simd.f32_relaxed_madd (0.0, non_canon_nan, 1.5, inf) (inf, 1.0, 2.0, 0.0) (1.0, 2.0, 3.0, 0.0)
+  let (n0, n1, n2, n3) = simd.f32_relaxed_nmadd (0.0, non_canon_nan, 1.5, 2.0) (inf, 1.0, 2.0, 3.0) (1.0, 2.0, 10.0, 5.0)
+  let (g0, g1, g2, g3) = simd.f32_neg (0.0 / 0.0, non_canon_nan, 1.0, -0.0)
+  let (a0, a1, a2, a3) = simd.f32_abs (non_canon_nan, 0.0 / 0.0, -2.0, -0.0)
+  break #[m0, m1, m2, m3, n0, n1, n2, n3, g0, g1, a0, a1]
+
+// #run comptime evaluation of spark expressions (both array and range sources).
+const staged_spark_range: #[U32] = #run (@spark #[i * 3 + 1 | i <- 0..6])
+const staged_spark_arr: #[F32] = #run (@spark #[x + 1.0 | x <- #[1.0, -0.0, 0.0 / 0.0, sqrt (-1.0), 2.5]])
+io get_staged_spark_range (unused: U32) : #[U32] => return staged_spark_range
+io get_staged_spark_arr (unused: U32) : #[F32] => return staged_spark_arr
+io get_runtime_spark_arr (unused: U32) : #[F32] => return
+  @spark #[x + 1.0 | x <- #[1.0, -0.0, 0.0 / 0.0, sqrt (-1.0), 2.5]]

@@ -1,0 +1,3 @@
+func head xs: U32 => xs[0]
+func apply f -> v => f v
+io run (n: U32): U32 => head #[n] + apply head #[]

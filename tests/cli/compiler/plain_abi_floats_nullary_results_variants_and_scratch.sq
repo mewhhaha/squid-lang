@@ -1,0 +1,38 @@
+type Choice is data = $Count U32 | $Pair {x: U32, y: U32}
+const floating = func (input: F32): F32 => return do:
+  let row = {value: input}
+  row.value := @f32.neg self
+  return row.value
+const unit = func (): Unit => return do:
+  let values: Array U32 = #[1]
+  values[0] := 2
+  return ()
+const aggregate = func (): {x: U32, y: U32} => return do:
+  let row = {x: 2, y: 3}
+  row.x := @u32.add self 5
+  return row
+const choose = func (flag: Bool) -> (input: U32): Choice => return do:
+  let row = {value: input}
+  row.value := @u32.add self 1
+  if flag:
+    return $Count row.value
+  return $Pair {x: row.value, y: 17}
+const total = func (input: U32): U32 => return do:
+  let values: Array U32 = #[input, @u32.add input 1]
+  return @u32.add values[0] values[1]
+io const answer = func (bits: U32): Array U32 => return do:
+  let marker: Array U32 = #[bits]
+  let (input,a,b,c) = @simd.u32x4.from_bits (bits,bits,bits,bits)
+  let result = floating input
+  let (output,d,e,f) = @simd.f32x4.bits (result,result,result,result)
+  unit ()
+  unit ()
+  let record = aggregate ()
+  let again = aggregate ()
+  let first = total marker[0]
+  let second = total (@u32.add marker[0] 1)
+  let choice = choose (@u32.eq (@u32.rem bits 2) 0) bits
+  let selected = case choice of
+    $Count value => value
+    $Pair {x,y} => @u32.add x y
+  return #[output,record.x,record.y,again.x,again.y,first,second,marker[0],selected]

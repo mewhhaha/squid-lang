@@ -1,0 +1,152 @@
+import * as simd from "std/simd"
+
+const floats = #[0.0, -0.0, 1.0, -1.0, 0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0, 0.5, -0.5, 1e-45, 3.0, -3.0]
+const integers = #[0, 1, 2, 31, 32, 33, 0x80000000, 0xFFFFFFFF, 0x7FFFFFFF, 12345, 64, 5]
+const float_at = func (index: U32) : F32 => return floats[index % floats.length]
+const integer_at = func (index: U32) : U32 => return integers[index % integers.length]
+const float_quad = func (start: U32) : simd.F32x4 => return (float_at start, float_at (start + 1), float_at (start + 2), float_at (start + 3))
+const integer_quad = func (start: U32) : simd.U32x4 => return (integer_at start, integer_at (start + 1), integer_at (start + 2), integer_at (start + 3))
+const mask = func (holds: Bool) : U32 => return if holds then 0xFFFFFFFF else 0
+
+const float_vector = func (op: U32) => return func (a: simd.F32x4) => return func (b: simd.F32x4) : simd.F32x4 => return
+  if op == 0 then simd.f32_min a b
+  else if op == 1 then simd.f32_max a b
+  else if op == 2 then simd.f32_add a b
+  else if op == 3 then simd.f32_mul a b
+  else if op == 4 then simd.f32_select (simd.f32_lt a b) a b
+  else simd.f32_div a b
+const float_scalar = func (op: U32) => return func (x: F32) => return func (y: F32) : F32 => return
+  if op == 0 then F32.min x y
+  else if op == 1 then F32.max x y
+  else if op == 2 then x + y
+  else if op == 3 then x * y
+  else if op == 4 then (if x < y then x else y)
+  else x / y
+const float_compare = func (op: U32) => return func (a: simd.F32x4) => return func (b: simd.F32x4) : simd.U32x4 => return
+  if op == 0 then simd.f32_eq a b
+  else if op == 1 then simd.f32_ne a b
+  else if op == 2 then simd.f32_lt a b
+  else if op == 3 then simd.f32_le a b
+  else if op == 4 then simd.f32_gt a b
+  else simd.f32_ge a b
+const float_holds = func (op: U32) => return func (x: F32) => return func (y: F32) : Bool => return
+  if op == 0 then x == y
+  else if op == 1 then x != y
+  else if op == 2 then x < y
+  else if op == 3 then x <= y
+  else if op == 4 then x > y
+  else x >= y
+const integer_vector = func (op: U32) => return func (a: simd.U32x4) => return func (b: simd.U32x4) : simd.U32x4 => return
+  if op == 0 then simd.u32_min a b
+  else if op == 1 then simd.u32_max a b
+  else if op == 2 then simd.u32_eq a b
+  else if op == 3 then simd.u32_ne a b
+  else if op == 4 then simd.u32_lt a b
+  else if op == 5 then simd.u32_le a b
+  else if op == 6 then simd.u32_gt a b
+  else if op == 7 then simd.u32_ge a b
+  else if op == 8 then simd.u32_andnot a b
+  else if op == 9 then simd.u32_select a b (simd.u32_not b)
+  else simd.u32_not a
+const integer_scalar = func (op: U32) => return func (x: U32) => return func (y: U32) : U32 => return
+  if op == 0 then min x y
+  else if op == 1 then max x y
+  else if op == 2 then mask (x == y)
+  else if op == 3 then mask (x != y)
+  else if op == 4 then mask (x < y)
+  else if op == 5 then mask (x <= y)
+  else if op == 6 then mask (x > y)
+  else if op == 7 then mask (x >= y)
+  else if op == 8 then x & (y ^ 0xFFFFFFFF)
+  else if op == 9 then (y & x) | ((y ^ 0xFFFFFFFF) & (x ^ 0xFFFFFFFF))
+  else x ^ 0xFFFFFFFF
+const shifted = func (op: U32) => return func (count: U32) => return func (a: simd.U32x4) : simd.U32x4 => return
+  if op == 0 then simd.u32_shl count a
+  else if op == 1 then simd.u32_shr count a
+  else simd.u32_sar count a
+
+io const vector_floats = func (op: U32) : Array F32 => return do:
+  let out: Array F32 = #[]
+  for i in 0..floats.length:
+    for j in 0..floats.length:
+      let (a, b, c, d) = float_vector op (float_quad i) (float_quad j)
+      out := #[...out, a, b, c, d]
+  break out
+io const scalar_floats = func (op: U32) : Array F32 => return do:
+  let out: Array F32 = #[]
+  for i in 0..floats.length:
+    for j in 0..floats.length:
+      for k in 0..4:
+        out := #[...out, float_scalar op (float_at (i + k)) (float_at (j + k))]
+  break out
+io const vector_float_masks = func (op: U32) : Array U32 => return do:
+  let out: Array U32 = #[]
+  for i in 0..floats.length:
+    for j in 0..floats.length:
+      let (a, b, c, d) = float_compare op (float_quad i) (float_quad j)
+      out := #[...out, a, b, c, d]
+  break out
+io const scalar_float_masks = func (op: U32) : Array U32 => return do:
+  let out: Array U32 = #[]
+  for i in 0..floats.length:
+    for j in 0..floats.length:
+      for k in 0..4:
+        out := #[...out, mask (float_holds op (float_at (i + k)) (float_at (j + k)))]
+  break out
+io const vector_integers = func (op: U32) : Array U32 => return do:
+  let out: Array U32 = #[]
+  for i in 0..integers.length:
+    for j in 0..integers.length:
+      let (a, b, c, d) = integer_vector op (integer_quad i) (integer_quad j)
+      out := #[...out, a, b, c, d]
+  break out
+io const scalar_integers = func (op: U32) : Array U32 => return do:
+  let out: Array U32 = #[]
+  for i in 0..integers.length:
+    for j in 0..integers.length:
+      for k in 0..4:
+        out := #[...out, integer_scalar op (integer_at (i + k)) (integer_at (j + k))]
+  break out
+io const vector_shifts = func (op: U32) : Array U32 => return do:
+  let out: Array U32 = #[]
+  for i in 0..integers.length:
+    for j in 0..integers.length:
+      let (a, b, c, d) = shifted op (integer_at j) (integer_quad i)
+      out := #[...out, a, b, c, d]
+  break out
+io const scalar_shifts = func (op: U32) : Array U32 => return do:
+  let out: Array U32 = #[]
+  for i in 0..integers.length:
+    for j in 0..integers.length:
+      for k in 0..4:
+        let x = integer_at (i + k)
+        let count = integer_at j
+        out := #[...out, if op == 0 then x << count else x >> count]
+  break out
+io const float_table = func (unused: U32) : Array F32 => return floats
+io const lane_bits = func (unused: U32) : Array U32 => return do:
+  let out: Array U32 = #[]
+  for i in 0..floats.length:
+    let (a, b, c, d) = simd.f32_bits (float_quad i)
+    out := #[...out, a, b, c, d]
+  break out
+io const lane_floats = func (unused: U32) : Array F32 => return do:
+  let out: Array F32 = #[]
+  for i in 0..integers.length:
+    let (a, b, c, d) = simd.f32_from_bits (integer_quad i)
+    out := #[...out, a, b, c, d]
+  break out
+io const reductions = func (unused: U32) : Array U32 => return do:
+  let out: Array U32 = #[]
+  for i in 0..integers.length:
+    let lanes = integer_quad i
+    out := #[...out, if simd.any_true lanes then 1 else 0, if simd.all_true lanes then 1 else 0]
+  break out
+const staged_float_table = vector_floats 0
+const staged_mask_table = vector_float_masks 1
+const staged_integer_table = vector_integers 9
+const staged_shift_table = vector_shifts 2
+io const staged_floats = func (unused: U32) : Array F32 => return staged_float_table
+io const staged_masks = func (unused: U32) : Array U32 => return staged_mask_table
+io const staged_integers = func (unused: U32) : Array U32 => return staged_integer_table
+io const staged_shifts = func (unused: U32) : Array U32 => return staged_shift_table

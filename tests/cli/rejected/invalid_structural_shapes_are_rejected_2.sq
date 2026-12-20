@@ -1,0 +1,2 @@
+// rejects: missing_member
+io const answer = ({ x: 1 }).y

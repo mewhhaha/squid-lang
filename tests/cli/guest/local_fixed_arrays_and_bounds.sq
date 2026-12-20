@@ -1,0 +1,18 @@
+io test_lut (x: U32): U32 =>
+  let lut = #[10, 20, 30, 40, 50, 60, 70, 80]
+  return lut[x & 7] + lut[0] + @array.length lut
+
+io test_hist (n: U32): U32 =>
+  let hist = @array.fill 16 0
+  for i in 0..n:
+    hist[i & 15] := self + 1
+  let total = 0
+  for i in 0..16:
+    total := self + hist[i] * (i + 1)
+  return total
+
+io test_oob (idx: U32): U32 =>
+  let small = #[1, 2, 3, 4]
+  if idx < small.length:
+    return small[idx]
+  return @panic "oob"

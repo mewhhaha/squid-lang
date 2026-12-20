@@ -1,0 +1,3 @@
+// rejects: type_mismatch
+func f (m: "GET" | "POST"): Bool => m == "GOT"
+io main (): Bool => return f "GET"

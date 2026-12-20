@@ -1,0 +1,5 @@
+// rejects: pattern_arity
+func bad (xs: #[3; U32]): U32 =>
+  let [a, b] = xs
+  return a + b
+io main (): U32 => bad #[1, 2, 3]

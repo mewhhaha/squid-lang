@@ -1,0 +1,8 @@
+effect Tick: U32 -> U32
+func one (x: U32): U32 => return x + 1
+func two (x: U32): U32 => return x * 2
+io run (n: U32): U32 =>
+  let impl = if n > 10 then one else two
+  return do (@effect.provider Tick impl):
+    use x <- Tick n
+    return x

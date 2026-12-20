@@ -1,0 +1,85 @@
+type Particle is data = $Particle {
+  x: F32,
+  y: F32,
+  vx: F32,
+  vy: F32,
+  hp: U32,
+  alive: Bool,
+  pad: Unit,
+}
+
+func particle_score (p: Particle): U32 =>
+  if p.alive then p.hp + p.x.to_u32 + p.y.to_u32 else 0
+
+func build_particles (): %[Particle] =>
+  let ps: %[Particle] = Packed.with_capacity 4
+  ps := self.push ($Particle { x: 10.0, y: 20.0, vx: 1.0, vy: 2.0, hp: 100, alive: true, pad: () })
+  ps := self.push ($Particle { x: 30.0, y: 40.0, vx: 3.0, vy: 4.0, hp: 200, alive: false, pad: () })
+  ps := self.push ($Particle { x: 50.0, y: 60.0, vx: 5.0, vy: 6.0, hp: 300, alive: true, pad: () })
+  return ps
+
+io test_soa (): #[U32] =>
+  let ps = build_particles ()
+  // 1. Touched-column virtual projection: reads ONLY hp and alive (never loads x, y, vx, vy!)
+  let alive_hp: U32 = 0
+  for p in ps:
+    if p.alive:
+      alive_hp := self + p.hp
+
+  // 2. Destructuring pattern on nominal SoA record (reads only x and hp)
+  let x_hp_sum: U32 = 0
+  for $Particle { x, hp } in ps:
+    x_hp_sum := self + x.to_u32 + hp
+
+  // 3. Whole materialization (passes p to helper)
+  let whole_sum: U32 = 0
+  for p in ps:
+    whole_sum := self + particle_score p
+
+  // 4. Structural record SoA (mixed widths: U32, U8, F64, Bool)
+  let recs: %[{ a: U32, b: U8, c: F64, d: Bool }] = %[
+    { a: 10, b: 1u8, c: 2.0f64, d: true },
+    { a: 20, b: 2u8, c: 3.0f64, d: false },
+    { a: 30, b: 4u8, c: 5.0f64, d: true },
+  ]
+  let rec_partial: U32 = 0
+  for r in recs:
+    if r.d:
+      rec_partial := self + r.a + r.b.to_u32
+  let rec_destr: U32 = 0
+  for { a, c } in recs:
+    rec_destr := self + a + c.to_u32
+
+  // 5. Tuple SoA
+  let tups: %[(U32, F32, Bool)] = %[
+    (11, 2.0, true),
+    (22, 3.0, false),
+    (33, 4.0, true),
+  ]
+  let tup_sum: U32 = 0
+  for (n, _, ok) in tups:
+    if ok:
+      tup_sum := self + n
+
+  // 6. Copy, extend, pop, to_array/from_array on SoA
+  let ps2 = ps.copy
+  let ps_ext = ps.extend ps2
+  let (ps_popped, last_p) = ps_ext.pop
+  let $Particle { hp: last_hp } = last_p
+  let as_arr = ps2.to_array
+  let rebuilt = as_arr.to_packed
+  let reb_sum: U32 = 0
+  for p in rebuilt:
+    reb_sum := self + p.hp
+
+  return #[
+    alive_hp,
+    x_hp_sum,
+    whole_sum,
+    rec_partial,
+    rec_destr,
+    tup_sum,
+    ps_popped.length,
+    last_hp,
+    reb_sum,
+  ]

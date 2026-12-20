@@ -1,0 +1,10 @@
+io const answer = func () => return do:
+  let pool: Array U32 = #[40, 42]
+  let rows: Array {value: U32, target: ^U32} = #[]
+  let grown = @storage.push rows {value: 1, target: ^pool[0]}
+  let grown = @storage.push rows {target: ^pool[1], value: 2}
+  let row = rows.at 1
+  let copied = @copy rows
+  if 0 < copied.length:
+    copied[0] := {value: 9, target: ^pool[1]}
+  break @u32.add (@storage.load row.target) (rows.at 0).value

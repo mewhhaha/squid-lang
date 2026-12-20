@@ -1,0 +1,32 @@
+type Box a is data = $Box { value:a }
+type Pair is data = $Pair { x:U32,y:F32 }
+type Wrapped is data = $Wrapped { value:(U32,F32) }
+type Action is data = $Action { action:U32 -> F32 }
+const box = $Box
+const pair = $Pair
+const unbox = func value => return case value of
+  $Box payload => payload
+const total = func value => return case value of
+  $Pair (x,y) => @f32.add (@u32.to_f32 x) y
+const invoke = func constructor => return func value => return unbox (constructor value)
+const ready = invoke $Box
+const retain = func () => return do:
+  let constructor = $Box
+  break func value => return unbox (constructor value)
+io const unsigned = func (value:U32) => return ready value
+io const floating = func (value:F32) => return unbox (box value)
+io const captured = func (value:F32) => return (retain ()) value
+io const local = func (value:F32) => return do:
+  let constructor = $Box
+  break unbox (constructor value)
+io const mixed = func (value:U32) => return total (pair (value,2.5))
+io const wrapped = func (value:F32) => return case $Wrapped (40,value) of
+  $Wrapped payload => @f32.add (@u32.to_f32 (@product.get payload 0)) (@product.get payload 1)
+io const function_field = func (value:U32) => return case $Action (func item=> return @u32.to_f32 item) of
+  $Action action => action value
+io const old_version = func (value:U32) => return do:
+  let original = (value,2.5)
+  let selected = pair original
+  selected.x := 99
+  break @f32.add (@u32.to_f32 (@product.get original 0)) selected.y
+io const folded = total ($Pair (40,2.5))

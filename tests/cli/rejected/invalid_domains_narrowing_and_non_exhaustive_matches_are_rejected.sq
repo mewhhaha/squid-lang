@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+io bad (): U32 =>
+  let x: 0 | 1 = 2
+  return x

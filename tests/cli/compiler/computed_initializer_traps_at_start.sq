@@ -1,0 +1,3 @@
+const build = func (): Array U32 => return @panic "initialization fails"
+const rows: Array U32 = build ()
+io const answer = func () => return rows.at 0

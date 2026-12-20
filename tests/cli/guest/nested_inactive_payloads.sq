@@ -1,0 +1,12 @@
+type Choice is data = $No | $Rows &[U32]
+const choose = func (absent: Bool): Maybe Choice => return do:
+  if absent:
+    return $Nothing
+  return $Just $No
+io const answer = func (absent: Bool): U32 => return do:
+  let marker: Array U32 = #[]
+  let values: Array (Maybe Choice) = #[choose absent]
+  return case values[0] of
+    $Nothing => 7
+    $Just $No => 42
+    $Just ($Rows rows) => rows.at 0

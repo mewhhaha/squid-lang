@@ -1,0 +1,66 @@
+io test_with_cap (n: U32): #[U32] =>
+  let out: #[U32] = Array.with_capacity n
+  for i in 0..n:
+    out := self.push (i * 3 + 1)
+  return out
+
+io test_zero_cap (): #[U32] =>
+  let out: #[U32] = Array.with_capacity 0
+  out := self.push 10
+  out := self.push 20
+  return out
+
+io test_reserve (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  out := self.reserve n
+  for i in 0..n:
+    out := self.push (i + 5)
+  out := self.reserve 0
+  return out
+
+io test_extend (n: U32): #[U32] =>
+  let chunk = @array.generate n (func i => i + 1)
+  let out: #[U32] = Array.with_capacity (n * 3)
+  out := self.extend chunk
+  if n >= 1:
+    out := self.extend_view (&chunk[1..n])
+  out := self.extend #[]
+  return out
+
+io test_extend_bytes (reps: U32): U32 =>
+  let pat: #[U8] = #[65, 66, 67, 68]
+  let out: #[U8] = Array.with_capacity (reps * 4)
+  for _ in 0..reps:
+    out := self.extend pat
+  let sum = 0
+  for b in out:
+    sum := self + b.to_u32
+  return sum
+
+io test_extend_nested (): #[U32] =>
+  let inner1: #[U32] = #[1, 2]
+  let inner2: #[U32] = #[3, 4]
+  let src: #[#[U32]] = #[inner1, inner2]
+  let dst: #[#[U32]] = #[]
+  dst := self.extend src
+  if dst.length < 2 or src.length < 1:
+    return #[]
+  // Mutate dst[0] to prove src[0] was deep-copied and stays independent!
+  dst[0] := do:
+    let row = self
+    if 0 < row.length:
+      row[0] := 99
+    break row
+  return #[src[0].at 0, dst[0].at 0, dst[1].at 1]
+
+io test_fork_rollback (): #[U32] =>
+  let out: #[U32] = Array.with_capacity 4
+  out := self.push 1
+  out := self.push 2
+  let spec = fork out:
+    let more: #[U32] = #[3, 4, 5, 6, 7, 8]
+    out := out.reserve 16
+    out := out.extend more
+    return out.length
+  out := self.push spec
+  return out

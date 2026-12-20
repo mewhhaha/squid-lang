@@ -1,0 +1,28 @@
+type Pipeline is data = $Pipeline {
+  step: *(U32 -> U32)
+}
+
+func add (a: U32) -> (b: U32): U32 => a + b
+
+func make_adder (scale: U32): *(U32 -> U32) =>
+  return @freeze (func x => x + scale)
+
+func make_lookup (): *(U32 -> U32) =>
+  let table: *#[U32] = @freeze #[10, 20, 30, 40]
+  return @freeze (func i => table.at i)
+
+func make_pipeline (offset: U32): Pipeline =>
+  return $Pipeline { step: @freeze (add offset) }
+
+func apply_all (fs: #[*(U32 -> U32)]) -> (x: U32): U32 =>
+  let v = x
+  for f in fs:
+    v := f v
+  return v
+
+io run_closures (x: U32): U32 =>
+  let f1 = make_adder 5
+  let f2 = make_lookup ()
+  let p = make_pipeline 7
+  let fs: #[*(U32 -> U32)] = #[f1, p.step]
+  return apply_all fs x + f2 2

@@ -1,0 +1,2 @@
+// rejects: effect_mismatch
+io const answer: (Unit -> F32 ! {Foreign}) -> (Unit -> F32) = func host=> return host

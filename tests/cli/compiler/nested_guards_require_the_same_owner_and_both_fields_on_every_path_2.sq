@@ -1,0 +1,2 @@
+func read w: U32 => w.a.x[0] + w.a.y[0] + w.b.x[0]
+io run (n: U32): U32 => read { a: { x: #[n], y: #[n] }, b: { x: #[n] } }

@@ -1,0 +1,61 @@
+import * as simd from "std/simd"
+
+func pair_mag (dx: simd.F64x2) -> (dy: simd.F64x2) -> (dz: simd.F64x2) -> (dt_v: simd.F64x2): simd.F64x2 =>
+  let d2 = simd.f64_add (simd.f64_add (simd.f64_mul dx dx) (simd.f64_mul dy dy)) (simd.f64_mul dz dz)
+  return simd.f64_div dt_v (simd.f64_mul d2 (simd.f64_sqrt d2))
+
+func return_nan (x: F64): F64 =>
+  let inf = 1.0f64 / x
+  return inf - inf
+
+io test_nan_boundaries (n: U32): #[U32] =>
+  let z: F64 = n.to_f64
+  // 1. Direct F64.to_bits of NaN-producing expression
+  let b1 = F64.to_bits (z / z)
+  // 2. Non-canonical NaN payload fed through F64 add must canonicalize before to_bits
+  let dirty = F64.from_bits 0x7ff8_0000_0000_1234u64
+  let b2 = F64.to_bits (dirty + 1.0f64)
+  // 3. Returning NaN from helper must produce canonical NaN
+  let b3 = F64.to_bits (return_nan z)
+  // 4. Storing NaN into an array must store canonical NaN
+  let arr = @array.fill 2 0.0f64
+  arr[0] := (dirty * 2.0f64) + 3.0f64
+  let b4 = F64.to_bits arr[0]
+  // 5. F64x2 helper whose result is bit-observed must canonicalize both lanes
+  let zv = simd.f64_splat z
+  let dv = simd.f64_splat dirty
+  let (lo5, hi5) = simd.f64_bits (pair_mag dv zv zv (simd.f64_splat 1.0f64))
+  // 6. F64x2 helper destructured and consumed only by scalar multiply (elision path)
+  let dx0 = 3.0f64 - z
+  let dx1 = 0.0f64 - z
+  let dy0 = 4.0f64 - z
+  let dy1 = 1.0f64 - z
+  let (m0, m1) = pair_mag (dx0, dx1) (dy0, dy1) (0.0f64, 0.0f64) (simd.f64_splat 125.0f64)
+  // m0 = 125 / (25 * 5) = 1.0, m1 = 125 / (1 * 1) = 125.0
+  let prod_ok: U32 = if F64.to_u32 (m0 * 10.0f64 + m1) == 135 then 1 else 0
+  // 7. Counted scalar F64 loop with deferred NaN canonicalization must still
+  // canonicalize dirty NaNs for steps = 1 and steps = 5, and preserve initial value for steps = 0.
+  let a0 = dirty
+  for _ in 0 .. 5:
+    a0 := self + 1.0f64
+  let b7 = F64.to_bits a0
+  let a1 = dirty
+  for _ in 0 .. 1:
+    a1 := self * 2.0f64
+  let b8 = F64.to_bits a1
+  let a_zero = 42.0f64
+  for _ in 0 .. n:
+    a_zero := self + 1.0f64
+  let zero_ok: U32 = if a_zero == 42.0f64 then 1 else 0
+  let canon: U64 = 0x7ff8_0000_0000_0000u64
+  return #[
+    if b1 == canon then 1 else 0,
+    if b2 == canon then 1 else 0,
+    if b3 == canon then 1 else 0,
+    if b4 == canon then 1 else 0,
+    if lo5 == canon and hi5 == canon then 1 else 0,
+    prod_ok,
+    if b7 == canon then 1 else 0,
+    if b8 == canon then 1 else 0,
+    zero_ok,
+  ]

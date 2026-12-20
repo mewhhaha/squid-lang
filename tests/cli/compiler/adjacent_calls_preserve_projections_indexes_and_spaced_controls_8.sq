@@ -1,0 +1,2 @@
+const make = func () : #[1; U32 -> U32] => return #[func value => return @u32.add value 2]
+io const answer = func () => return make()[0](40)

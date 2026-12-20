@@ -1,0 +1,46 @@
+const U8_TBL: #[U8] = #[1u8, 2u8, 3u8, 250u8, 255u8]
+const U32_TBL: #[U32] = #[10u32, 0xDEADBEEF, 42u32, 999999u32]
+const I32_TBL: #[I32] = #[-1i32, -123456i32, 0i32, 777i32]
+const U64_TBL: #[U64] = #[1u64, 0x0123456789ABCDEFu64, 99u64]
+const F64_TBL: #[F64] = #[1.5f64, -2.25f64, 0.125f64]
+const BYTES_1: #[U8] = b"A"
+const BYTES_3: #[U8] = b"XYZ"
+const BYTES_7: #[U8] = b"0123456"
+const BYTES_8: #[U8] = b"ABCDEFGH"
+const BYTES_11: #[U8] = b"hello world"
+const BYTES_16: #[U8] = b"0123456789abcdef"
+const BYTES_25: #[U8] = b"HTTP/1.1 200 OK\r\nServer:!"
+
+io read_tables (i: U32): #[U32] =>
+  if i >= U8_TBL.length:
+    return @panic "oob"
+  let a = U8_TBL[i].to_u32
+  let b = U32_TBL[i & 3]
+  let c = (I32_TBL[i & 3] + 200000i32).to_u32
+  let d = (U64_TBL[i % 3] & 0xFFFFFFFFu64).to_u32
+  let e = ((F64_TBL[i % 3] + 10.0f64) * 8.0f64).to_u32
+  return #[a, b, c, d, e, U8_TBL.length, BYTES_25.length]
+
+io read_oob (i: U32): U32 =>
+  if i >= U8_TBL.length:
+    return @panic "oob"
+  return U8_TBL[i].to_u32
+
+io extend_all (init_cap: U32): #[U8] =>
+  let out: #[U8] = Array.with_capacity init_cap
+  out := Array.extend self BYTES_1
+  out := Array.extend self BYTES_3
+  out := Array.extend self BYTES_7
+  out := Array.extend self BYTES_8
+  out := Array.extend self BYTES_11
+  out := Array.extend self BYTES_16
+  out := Array.extend self BYTES_25
+  return out
+
+func read_escaped (a: #[U8]) -> (i: U32): U32 =>
+  if i >= a.length:
+    return @panic "oob"
+  return a[i].to_u32 + a.length
+
+io read_escaped_const (i: U32): U32 =>
+  return read_escaped U8_TBL i

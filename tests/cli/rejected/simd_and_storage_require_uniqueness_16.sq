@@ -1,0 +1,7 @@
+// rejects: aliased_update
+type Box is data = $Box { s: *#[#[U32]] }
+func touch (b: own Box): U32 =>
+  let updated = @storage.push b.s[0] 9
+  return updated[0]
+io bad (): U32 =>
+  return touch ($Box { s: @freeze #[#[1]] })

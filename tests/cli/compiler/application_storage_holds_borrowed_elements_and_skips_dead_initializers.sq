@@ -1,0 +1,2 @@
+const values: Array {borrow: &U32} = #[]
+io const answer = func () => return @storage.length values

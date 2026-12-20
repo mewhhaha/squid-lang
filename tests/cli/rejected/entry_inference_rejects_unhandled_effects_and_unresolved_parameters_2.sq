@@ -1,0 +1,3 @@
+// rejects: entry_type
+effect Read: Unit -> U32
+io const invalid = func (callback: Unit -> U32 ! {Read}) => return callback ()

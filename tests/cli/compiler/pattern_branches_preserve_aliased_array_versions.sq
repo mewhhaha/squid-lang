@@ -1,0 +1,12 @@
+io const run = func (count: U32) => return do:
+  let values: Array U32 = #[]
+  let prior: Array U32 = #[]
+  for i in 0..count:
+    let before = values
+    let candidate = if i % 2 == 0 then $Just i else $Nothing
+    if let $Just value = candidate:
+      values := #[...self, value]
+    else:
+      values := #[i, ...self]
+    prior := before
+  break prior

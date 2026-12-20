@@ -1,0 +1,46 @@
+import * as simd from "std/simd"
+
+func f32_bits (x: F32): U32 =>
+  let (b, _, _, _) = simd.f32_bits (x, 0.0, 0.0, 0.0)
+  return b
+
+io init_u32_1step (packed: U32): #[U32] =>
+  let start = packed & 255
+  let end = (packed >> 8) & 255
+  let cap = (packed >> 16) & 255
+  let a = @array.fill cap 777
+  let s: U32 = 98765
+  if start < end:
+    if end > a.length:
+      return @panic "oob"
+    for i in start .. end:
+      s := self * 1664525 + 1013904223
+      a[i] := s
+  let out = @array.fill (cap + 1) 0
+  if out.length <= cap or a.length < cap:
+    return out
+  for i in 0 .. cap:
+    out[i] := a[i]
+  out[cap] := s
+  return out
+
+io init_f32_2step (n: U32): #[U32] =>
+  let a = @array.fill n 0.0
+  let b = @array.fill n 0.0
+  if a.length < n or b.length < n:
+    return #[]
+  let s: U32 = 12345
+  for i in 0 .. n:
+    s := self * 1664525 + 1013904223
+    a[i] := U32.to_f32 (s & 1023) * 0.0009765625
+    s := self * 1664525 + 1013904223
+    b[i] := U32.to_f32 (s & 1023) * 0.0009765625
+  let out = @array.fill (n * 2 + 1) 0
+  let n2 = n * 2
+  if out.length <= n2 or n > out.length or n > out.length - n:
+    return out
+  for i in 0 .. n:
+    out[i] := f32_bits a[i]
+    out[n + i] := f32_bits b[i]
+  out[n2] := s
+  return out

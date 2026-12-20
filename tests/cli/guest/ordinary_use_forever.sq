@@ -1,0 +1,12 @@
+const identity = func value => return value
+io const run = func () => return do:
+  let total = 0
+  for 0..5:
+    total := @u32.add self 1
+  for let value in #[2, 3]:
+    use next <- identity (@u32.add total value)
+    total := next
+  for ever:
+    total := @u32.add self 1
+    if @u32.eq total 13:
+      break total

@@ -1,0 +1,17 @@
+const build = func (values: own Array U32): Array U32 => return do:
+  if values.length < 4096:
+    break values
+  for i in 0..4096:
+    values[i] := i + 1
+  break values
+const source = @array.fill 4096 7
+const constructed = build source.copy
+const repeated = do:
+  let values = #[10, 20]
+  for i in 0..4096:
+    values[i % 2] := self + 1
+  break values
+io const answer = func () => return do:
+  if source.length > 0 and constructed.length >= 4096 and repeated.length >= 2:
+    break #[source[0], constructed[0], constructed[4095], repeated[0], repeated[1]]
+  break #[]

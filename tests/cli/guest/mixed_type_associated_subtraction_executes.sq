@@ -1,0 +1,5 @@
+type Meters is data = $Meters F32
+const Meters.sub = func (left: Meters) => return func (right: F32) => return do:
+  let $Meters amount = left
+  break amount - right
+io const distance = func (value: F32) : F32 => return ($Meters value) - 1.0

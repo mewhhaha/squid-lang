@@ -1,0 +1,7 @@
+const identity: U32 -> U32 where { associated "add" U32 U32 a } = func value => return value
+const unused: a -> a where { associated "missing" a a a } = func value => return value
+io const answer = func () => return do:
+  let increment: U32 -> U32 where { associated "add" F32 F32 F32 ! {} } = func value => return value + 1
+  break identity (increment 41)
+io const number: U32 where { type_rep U32 } = 42
+io let runtime: U32 where { effect_rep ! {} } = 7

@@ -1,0 +1,2 @@
+const name = "from"
+io const answer = func () => return name

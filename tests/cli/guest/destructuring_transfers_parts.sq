@@ -1,0 +1,16 @@
+func parts (n: U32) => return { first: #[n, 2], second: #[3] }
+func pair (n: U32) => return (#[n, 2], #[3])
+io record (n: U32) : U32 => return do:
+  let { first, second } = parts n
+  if 1 < first.length:
+    first[1] := self + second.at 0
+  if 0 < second.length:
+    second[0] := n
+  break first.at 0 * 100 + first.at 1 * 10 + second.at 0
+io tuple (n: U32) : U32 => return do:
+  let (left, right) = pair n
+  if 0 < left.length:
+    left[0] := self + 1
+  if 0 < right.length:
+    right[0] := self + left.at 1
+  break left.at 0 * 10 + right.at 0

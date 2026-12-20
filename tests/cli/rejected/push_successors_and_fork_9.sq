@@ -1,0 +1,9 @@
+// rejects: aliased_update
+func push_and_view (out: own #[#[U32]]) -> (xs: #[U32]): &[#[U32]] =>
+  return @storage.view (@storage.push out xs) 0 1
+io bad (): U32 =>
+  let out: #[#[U32]] = #[]
+  let xs = #[1]
+  let v = push_and_view out xs
+  xs[0] := 99
+  return v[0][0]

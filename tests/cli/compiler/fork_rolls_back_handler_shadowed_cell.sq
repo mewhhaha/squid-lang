@@ -1,0 +1,22 @@
+type State s is effect = {
+  get: Unit -> s,
+  put: s -> Unit,
+}
+
+io main (): U32 =>
+  let n = 10
+  let dummy = #[1]
+  handler h_state: State U32 =>
+    get () => n
+    put v => n := v
+  let (preview, after) = (func (own d) =>
+    use p <- fork d:
+      use State.put 99
+      use g <- State.get ()
+      return g
+    use g2 <- State.get ()
+    return (p, g2)
+  ).handle h_state
+    .run dummy
+  // preview == 99, after == 10, n == 10
+  return preview * 1000 + after * 10 + n

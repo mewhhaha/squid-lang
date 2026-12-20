@@ -1,0 +1,4 @@
+// rejects: aliased_update
+func mutate_self (arr: #[U32]): #[U32] =>
+  arr := @storage.push self 11
+  return @copy arr

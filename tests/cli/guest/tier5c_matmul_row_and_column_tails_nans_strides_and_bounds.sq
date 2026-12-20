@@ -1,0 +1,104 @@
+io matmul_rect (packed: U32): #[F32] =>
+  let rows = packed & 255
+  let inner = (packed >> 8) & 255
+  let cols = (packed >> 16) & 255
+  if rows > 64 or inner > 64 or cols > 64:
+    return #[]
+  let a = @array.fill 4096 0.0
+  let b = @array.fill 4096 0.0
+  let c = @array.fill 4096 0.5
+  let s: U32 = 54321
+  for i in 0 .. (rows * inner):
+    s := self * 1664525 + 1013904223
+    a[i] := U32.to_f32 (s & 63) * 0.125
+  for i in 0 .. (inner * cols):
+    s := self * 1664525 + 1013904223
+    b[i] := U32.to_f32 (s & 63) * 0.125
+  for row in 0 .. rows:
+    let row_off_a = row * inner
+    let row_off_c = row * cols
+    for k in 0 .. inner:
+      let aik = a[row_off_a + k]
+      let k_off = k * cols
+      for col in 0 .. cols:
+        let dst = row_off_c + col
+        c[dst] := c[dst] + aik * b[k_off + col]
+  let out = @array.fill (rows * cols) 0.0
+  for i in 0 .. out.length:
+    if i < c.length:
+      out[i] := c[i]
+  return out
+
+// NaN canonicalization in BOTH row 0 and row 1 (SIMD tile col=5 AND scalar tail col=17)
+io matmul_nan_2row (m: U32): #[F32] =>
+  if m > 32:
+    return #[]
+  let a = @array.fill 6 1.0
+  let b = @array.fill 64 1.0
+  let c = @array.fill 96 0.0
+  let zero = U32.to_f32 (m & 0)
+  let inf = 1.0 / zero
+  a[0] := inf
+  a[2] := 0.0 - inf
+  a[4] := inf
+  if m > 5:
+    b[5] := 0.0
+  if m > 17:
+    b[17] := 0.0
+  for row in 0 .. 3:
+    let row_off_a = row * 2
+    let row_off_c = row * m
+    for k in 0 .. 2:
+      let aik = a[row_off_a + k]
+      let k_off = k * m
+      for col in 0 .. m:
+        let dst = row_off_c + col
+        c[dst] := c[dst] + aik * b[k_off + col]
+  let out = @array.fill (3 * m) 0.0
+  for i in 0 .. out.length:
+    if i < c.length:
+      out[i] := c[i]
+  return out
+
+// Overlapping c_stride < cols MUST fall back to sequential row order!
+io matmul_overlap_c (m: U32): #[F32] =>
+  if m > 32:
+    return #[]
+  let a = @array.fill 4 1.0
+  let b = @array.fill 64 1.0
+  let c = @array.fill 40 0.0
+  let c_stride: U32 = 4
+  for row in 0 .. 2:
+    let row_off_a = row * 2
+    let row_off_c = row * c_stride
+    for k in 0 .. 2:
+      let aik = a[row_off_a + k]
+      let k_off = k * m
+      for col in 0 .. m:
+        let dst = row_off_c + col
+        c[dst] := c[dst] + aik * b[k_off + col]
+  let out = @array.fill (m + 8) 0.0
+  for i in 0 .. out.length:
+    if i < c.length:
+      out[i] := c[i]
+  return out
+
+// OOB row access must fall back and trap!
+io matmul_oob (m: U32): F32 =>
+  let a = @array.fill 4 1.0
+  let b = @array.fill (2 * m) 1.0
+  let c = @array.fill (m + 4) 0.0
+  for row in 0 .. 2:
+    let row_off_a = row * 2
+    let row_off_c = row * m
+    if row_off_a > a.length or 2 > a.length - row_off_a or row_off_c > c.length or m > c.length - row_off_c:
+      return @panic "oob"
+    for k in 0 .. 2:
+      let aik = a[row_off_a + k]
+      let k_off = k * m
+      if k_off > b.length or m > b.length - k_off:
+        return @panic "oob"
+      for col in 0 .. m:
+        let dst = row_off_c + col
+        c[dst] := c[dst] + aik * b[k_off + col]
+  return c.at 0

@@ -1,0 +1,1 @@
+io length (bytes: #[U8]): U32 => bytes.length

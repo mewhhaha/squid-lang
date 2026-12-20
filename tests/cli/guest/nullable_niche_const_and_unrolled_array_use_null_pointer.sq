@@ -1,0 +1,19 @@
+type BigEpoch is data = $BigEpoch {
+  a: U32, b: U32, c: U32, d: U32, e: U32, f: U32,
+  tiles: #[U32],
+}
+const no_epoch: Maybe BigEpoch = $Nothing
+const empty_epochs: #[Maybe BigEpoch] = #[$Nothing, $Nothing]
+
+func inspect_epoch (opt: Maybe BigEpoch): U32 =>
+  return case opt of
+    $Nothing => 17
+    $Just ep => ep.a + ep.f + ep.tiles.length
+
+io main (k: U32): U32 =>
+  let sum = inspect_epoch no_epoch
+  for item in empty_epochs:
+    sum := self + inspect_epoch item
+  let live = $Just ($BigEpoch { a: k, b: 1, c: 2, d: 3, e: 4, f: 5, tiles: #[9, 10, 11] })
+  sum := self + inspect_epoch live
+  return sum

@@ -1,0 +1,6 @@
+// rejects: result_not_owned
+io bad (): #[#[U32]] =>
+  let xs = #[1, 2]
+  return fork xs:
+    let out: #[#[U32]] = #[]
+    return @storage.push out xs

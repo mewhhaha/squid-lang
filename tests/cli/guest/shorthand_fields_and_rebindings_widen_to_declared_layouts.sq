@@ -1,0 +1,68 @@
+func pick_amount (flag: Bool) =>
+  if flag then 4 else 1
+
+func pick_method (write: Bool) =>
+  if write then "POST" else "GET"
+
+type BoxedStep is data = $BoxedStep {
+  amount: U32,
+  interval: F32,
+  reach: F32,
+  speed: F32,
+  label: Text,
+  items: &[U32],
+}
+
+type BareStep = {
+  amount: U32,
+  interval: F32,
+  reach: F32,
+  speed: F32,
+  label: Text,
+  items: &[U32],
+}
+
+func read_boxed (step: BoxedStep): U32 =>
+  let $BoxedStep { amount, interval, reach, speed, label, items } = step
+  let sum = 0u32
+  for x in items:
+    sum := sum + x
+  return amount + interval.to_u32 + reach.to_u32 + speed.to_u32 + label.length + sum
+
+func read_bare (step: BareStep): U32 =>
+  let sum = 0u32
+  for x in step.items:
+    sum := sum + x
+  return step.amount + step.interval.to_u32 + step.reach.to_u32 + step.speed.to_u32 + step.label.length + sum
+
+io test_shorthand_and_rebind (flag: Bool): #[U32] =>
+  let backing: #[U32] = #[100, 200]
+  let items = &backing[0..2]
+  let amount = pick_amount flag
+  let label = pick_method flag
+  let interval = 2.0
+  let reach = 3.0
+  let speed = 5.0
+
+  // 1. Boxed nominal constructor with shorthand IntDomain + StrDomain fields
+  let boxed = $BoxedStep { amount, interval, reach, speed, label, items }
+  let r1 = read_boxed boxed
+
+  // 2. Bare typed record literal with shorthand IntDomain + StrDomain fields
+  let bare: BareStep = { amount, interval, reach, speed, label, items }
+  let r2 = read_bare bare
+
+  // 3. Direct nominal field rebinding from IntDomain and StrDomain
+  boxed.amount := pick_amount (not flag)
+  boxed.label := pick_method (not flag)
+  let r3 = read_boxed boxed
+
+  // 4. Indexed array-of-nominal field rebinding from IntDomain and StrDomain
+  let steps: #[BoxedStep] = #[$BoxedStep { amount, interval, reach, speed, label, items }]
+  let r4 = 0u32
+  if steps.length > 0:
+    steps[0].amount := pick_amount (not flag)
+    steps[0].label := pick_method (not flag)
+    r4 := read_boxed steps[0]
+
+  return #[r1, r2, r3, r4]

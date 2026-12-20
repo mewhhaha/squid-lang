@@ -1,0 +1,53 @@
+import * as bytes from "std/bytes"
+
+func next_step (x: U32): Maybe (U32, U32) =>
+  if x == 0:
+    return $Nothing
+  return $Just (x * 3, x - 1)
+
+@[cold]
+func boxed_pair (k: U32): Maybe (U32, U32) =>
+  if k == 0:
+    return $Nothing
+  return $Just (k + 100, k + 200)
+
+func mixed_next (mode: U32) -> (k: U32) -> (existing: Maybe (U32, U32)): Maybe (U32, U32) =>
+  if mode == 0:
+    return $Nothing
+  if mode == 1:
+    return $Just (k, k * 2)
+  if mode == 2:
+    return existing
+  return boxed_pair k
+
+func nested_outer (x: U32): Maybe (U32, U32) =>
+  if let $Just (p, q) = next_step x:
+    return $Just (p + 1, q)
+  return $Nothing
+
+io sum_lines (input: &[U8]): U32 =>
+  let total: U32 = 0
+  for line in bytes.lines input:
+    if let $Just n = bytes.parse_u32_view line:
+      total := self + n
+  return total
+
+io test_control (x: U32): U32 =>
+  let acc: U32 = 0
+  let cur: U32 = x
+  for ever:
+    let $Just (v, rest) = next_step cur else:
+      break
+    acc := self + v
+    cur := rest
+  let n_val: U32 = 999
+  if let $Just (a, b) = nested_outer x:
+    n_val := a + b
+  return acc * 10000 + n_val
+
+io test_mixed (mode: U32): U32 =>
+  let saved: Maybe (U32, U32) = if mode == 9 then $Nothing else $Just (7, 11)
+  let m = if mode == 9 then 2 else mode
+  return case mixed_next m 5 saved of
+    $Nothing => 0
+    $Just (a, b) => a * 1000 + b

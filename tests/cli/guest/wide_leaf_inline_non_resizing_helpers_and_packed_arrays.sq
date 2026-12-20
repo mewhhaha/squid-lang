@@ -1,0 +1,128 @@
+type Mat12 is data = $Mat12 {
+  m0: F32, m1: F32, m2: F32, m3: F32,
+  m4: F32, m5: F32, m6: F32, m7: F32,
+  m8: F32, m9: F32, m10: F32, m11: F32
+}
+
+func compose12 (a: Mat12) -> (b: Mat12): Mat12 =>
+  return $Mat12 {
+    m0: a.m0 * b.m0 + a.m1 * b.m4 + a.m2 * b.m8,
+    m1: a.m0 * b.m1 + a.m1 * b.m5 + a.m2 * b.m9,
+    m2: a.m0 * b.m2 + a.m1 * b.m6 + a.m2 * b.m10,
+    m3: a.m0 * b.m3 + a.m1 * b.m7 + a.m2 * b.m11 + a.m3,
+    m4: a.m4 * b.m0 + a.m5 * b.m4 + a.m6 * b.m8,
+    m5: a.m4 * b.m1 + a.m5 * b.m5 + a.m6 * b.m9,
+    m6: a.m4 * b.m2 + a.m5 * b.m6 + a.m6 * b.m10,
+    m7: a.m4 * b.m3 + a.m5 * b.m7 + a.m6 * b.m11 + a.m7,
+    m8: a.m8 * b.m0 + a.m9 * b.m4 + a.m10 * b.m8,
+    m9: a.m8 * b.m1 + a.m9 * b.m5 + a.m10 * b.m9,
+    m10: a.m8 * b.m2 + a.m9 * b.m6 + a.m10 * b.m10,
+    m11: a.m8 * b.m3 + a.m9 * b.m7 + a.m10 * b.m11 + a.m11
+  }
+
+io run_compose (n: U32): U32 =>
+  let cur = $Mat12 { m0: 1.0f32, m1: 0.0f32, m2: 0.0f32, m3: 0.0f32, m4: 0.0f32, m5: 1.0f32, m6: 0.0f32, m7: 0.0f32, m8: 0.0f32, m9: 0.0f32, m10: 1.0f32, m11: 0.0f32 }
+  let step = $Mat12 { m0: 1.0f32, m1: 0.0f32, m2: 0.0f32, m3: 1.0f32, m4: 0.0f32, m5: 1.0f32, m6: 0.0f32, m7: 2.0f32, m8: 0.0f32, m9: 0.0f32, m10: 1.0f32, m11: 3.0f32 }
+  for _ in 0 .. n:
+    cur := compose12 self step
+  return (cur.m3 + cur.m7 + cur.m11).to_u32
+
+// Non-resizing own helper preserving hoisted array descriptors across loops and if merges.
+func shift_clear (slots: own #[U32]) -> (mask: U32) -> (at: U32): #[U32] =>
+  let i = at
+  let j = i
+  if i >= slots.length:
+    return slots
+  for ever:
+    j := (self + 1) & mask
+    if j >= slots.length:
+      break
+    let v = slots[j]
+    if v == 0:
+      break
+    if (v & 1) == 1:
+      if i < slots.length:
+        slots[i] := v
+      i := j
+  if i < slots.length:
+    slots[i] := 0
+  return slots
+
+io run_shift (): U32 =>
+  let slots = @array.fill 16 0
+  for i in 0 .. 12:
+    slots[i] := (i * 2) + 1
+  for step in 0 .. 8:
+    if (step & 1) == 0:
+      slots := shift_clear self 15 (step & 7)
+    if slots.length >= 16:
+      slots[(step + 4) & 15] := self + 2
+  let sum: U32 = 0
+  for i in 0 .. slots.length:
+    sum := self + slots[i]
+  return sum
+
+// Tiny <= 16-byte scalar-packed DirectArray (U8 & Bool, zero & non-zero fill, literal, RMW, loop carry, OOB trap).
+io run_scalar_packed (v: U32): #[U32] =>
+  // 10-byte U8 buffer (crosses low/high 64-bit lanes: indices 0..7 and 8..9)
+  let digs = @array.fill 10 0u8
+  let n: U32 = 0
+  let x = v
+  for ever:
+    if n >= digs.length:
+      break
+    digs[n] := (48 + (x % 10)).to_u8
+    n := self + 1
+    x := self / 10
+    if x == 0:
+      break
+  // 16-byte non-zero fill + RMW update across both lanes
+  let buf16 = @array.fill 16 0x5au8
+  for i in 0 .. 16:
+    buf16[i] := (self + i.to_u8) & 0xFFu8
+  // Literal small U8 array + Bool packed array
+  let lit: #[U8] = #[3u8, 7u8, 11u8, 13u8, 17u8]
+  let flags = @array.fill 12 true
+  flags[3] := false
+  flags[10] := false
+  let fcount: U32 = 0
+  for i in 0 .. 12:
+    if flags[i]:
+      fcount := self + 1
+  let dsum: U32 = 0
+  if n <= digs.length:
+    for i in 0 .. n:
+      dsum := self + digs[i].to_u32
+  let bsum: U32 = 0
+  for i in 0 .. 16:
+    bsum := self + buf16[i].to_u32
+  return #[n, dsum, bsum, lit[0].to_u32 + lit[4].to_u32, fcount]
+
+io scalar_packed_oob_read (idx: U32): U32 =>
+  let buf = @array.fill 10 0u8
+  if idx >= buf.length:
+    return @panic "oob"
+  return buf[idx].to_u32
+
+io scalar_packed_oob_write (idx: U32): U32 =>
+  let buf = @array.fill 16 1u8
+  if idx >= buf.length:
+    return @panic "oob"
+  buf[idx] := 2u8
+  return buf[0].to_u32
+
+// Selective resize with Array.with_capacity + Array.extend_view + non-resized read array.
+io run_extend_view (reps: U32): #[U32] =>
+  let dict: #[U8] = b"alpha beta gamma delta"
+  let spans: #[U32] = #[5u32, 100u32, 181u32, 277u32]
+  let out: #[U8] = Array.with_capacity 2
+  for i in 0 .. reps:
+    let sp = spans[i & 3]
+    let ds = sp >> 4
+    let dl = sp & 15
+    out := Array.extend_view self (dict.view ds (ds + dl))
+    out := self.push ' '
+  let h: U32 = 0
+  for i in 0 .. out.length:
+    h := self * 31 + out[i].to_u32
+  return #[out.length, h]

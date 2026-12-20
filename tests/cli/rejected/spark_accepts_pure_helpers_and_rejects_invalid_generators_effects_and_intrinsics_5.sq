@@ -1,0 +1,2 @@
+// rejects: unknown_value
+io nope (xs: Array U32) => return spark #[x | x <- xs]

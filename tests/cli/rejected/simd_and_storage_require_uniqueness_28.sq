@@ -1,0 +1,7 @@
+// rejects: aliased_update
+func hide_ref (xs: #[U32]): &(#[U32]) => return &xs
+io bad (): U32 =>
+  let xs = #[1]
+  let r = hide_ref xs
+  xs := @storage.push self 2
+  return (@storage.load r)[0]

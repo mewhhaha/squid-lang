@@ -1,0 +1,5 @@
+io const run = func (limit: U32) : U32 => return do:
+  let total = 0
+  for index in 0..limit:
+    total := @u32.add self index
+  break total

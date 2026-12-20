@@ -1,0 +1,2 @@
+// rejects: unknown_intrinsic
+io const answer = @record.merge { x: 1 } { y: 2 }

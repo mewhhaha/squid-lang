@@ -1,0 +1,6 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let rows: #[U32] = #[1, 2]
+  let saved = rows
+  let _ = @storage.pop rows
+  return @storage.length saved

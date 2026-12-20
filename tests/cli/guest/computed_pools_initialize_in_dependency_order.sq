@@ -1,0 +1,13 @@
+const seed: Array U32 = #[41]
+const build = func (items: Array U32): Array U32 => return do:
+  let result: Array U32 = #[items.at 0 + 1]
+  return result
+const rows: Array U32 = build seed
+const saved: Array U32 = @copy seed
+io const read = func () => return rows.at (@u32.sub (@storage.length rows) 1) + saved.at 0
+io const change_copy = func (value: U32) => return do:
+  let local_seed = @copy seed
+  let local_rows = @copy rows
+  local_seed := @storage.push self value
+  local_rows := @storage.push self (value + 1)
+  return local_rows.at 1 + local_seed.at 1 + saved.at 0

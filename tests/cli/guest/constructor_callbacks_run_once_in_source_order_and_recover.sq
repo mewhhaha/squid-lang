@@ -1,0 +1,18 @@
+type Pair is data = $Pair { x:U32,y:F32 }
+type Callback is data = $Callback { action:Unit -> F32 ! {Foreign} }
+const pair = $Pair
+const callback = $Callback
+const total = func value => return case value of
+  $Pair (x,y) => @f32.add (@u32.to_f32 x) y
+const first = func host => return do:
+  use host 0
+  break 40
+const second = func host => return do:
+  use host 1
+  break 2.5
+io const ordered = func (host:U32 -> U32 ! {Foreign}) => return do:
+  use selected <- pair (first host,second host)
+  break total selected
+io const boxed = func (host:Unit -> F32 ! {Foreign}) => return case callback host of
+  $Callback action => action ()
+io const pure = func () => return 7

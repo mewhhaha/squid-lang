@@ -1,0 +1,5 @@
+// rejects: non_exhaustive_match
+func select (v: U32): U32 =>
+  let value = case v of
+    0 => 1 // Keep this comment
+  return value

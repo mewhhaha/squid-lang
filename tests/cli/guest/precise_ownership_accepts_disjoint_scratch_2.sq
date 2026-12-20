@@ -1,0 +1,87 @@
+const pool: #[U32] = #[10, 20, 30]
+func build_lut (): #[U32] =>
+  let out = @array.fill 4 0
+  for i in 0..4:
+    out[i] := @u32.mul i 10
+  return out
+const computed_lut: #[U32] = build_lut ()
+
+type Row is data = $Row { a: #[U32], b: #[U32] }
+type TupBox is data = $TupBox { p: (#[U32], #[U32]) }
+type Pair is data = $Pair { a: #[U32], b: #[U32] }
+
+func push_grow (dst: own #[U32]) -> (v: U32): #[U32] =>
+  dst := @storage.push self v
+  return dst
+func read_only (rows: #[#[U32]]): U32 =>
+  if rows.length < 2:
+    return 0
+  let r0 = rows[0]
+  let r1 = rows[1]
+  if r0.length < 1 or r1.length < 1:
+    return 0
+  return @u32.add r0[0] r1[0]
+func make_one_box (v: own a): #[a] => return #[v]
+func relay_two (p: a) -> (s: own b): #[b] =>
+  let _ = #[p]
+  let b = make_one_box s
+  return b
+
+#kernel func read_computed_lut (x: U32): U32 => return if computed_lut.length > 2 then @u32.add x computed_lut[2] else x
+
+func precise_body (x: U32): U32 =>
+  let scratch: #[U32] = #[1, 2, 0, 0]
+  let _ = read_only #[scratch, pool]
+  let scratch_own: #[U32] = #[1, 2, 0, 0]
+  let _ = @simd.store scratch_own 0 (99, 0, 0, 0)
+
+  let r = { a: scratch_own, b: pool }
+  let _ = @simd.store r.a 0 (98, 0, 0, 0)
+  r.a := @storage.push self 97
+
+  let a0: #[U32] = #[1]
+  let arr = #[{ a: a0, b: #[0, 0, 0, 0] }]
+  arr[0].a := @storage.push self 97
+  arr[0].b := pool
+
+  let a1: #[U32] = #[1]
+  let rows = #[$Row { a: a1, b: #[0, 0, 0, 0] }]
+  rows[0].a := @storage.push self 96
+  rows[0].b := pool
+
+  let a2: #[U32] = #[1]
+  let tb = $TupBox (a2, #[0])
+  let $TupBox (t0, _) = tb
+  t0 := push_grow self 95
+
+  let a3: #[U32] = #[1]
+  let pr = $Pair (a3, #[0])
+  pr.a := @storage.push self 94
+
+  let a4: #[U32] = #[1]
+  let r4 = { a: a4, b: pool }
+  r4.a := @storage.push self 93
+
+  let grow_s: #[U32] = #[1]
+  grow_s := @storage.push self 42
+
+  let fresh_r = pool
+  fresh_r := #[1]
+  fresh_r[0] := 92
+
+  let copied = @copy pool
+  if copied.length < 1:
+    return 0
+  copied[0] := 91
+
+  let fresh_s: #[U32] = #[1]
+  let disjoint = relay_two pool fresh_s
+  if disjoint.length < 1:
+    return 0
+  disjoint[0] := @storage.push self 89
+
+  if computed_lut.length < 2:
+    return 0
+  return @u32.add x (@u32.add copied[0] computed_lut[1])
+
+io precise_spark (xs: #[U32]): #[U32] => return @spark #[precise_body x | x <- xs]

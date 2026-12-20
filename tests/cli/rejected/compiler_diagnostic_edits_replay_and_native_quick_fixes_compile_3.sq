@@ -1,0 +1,4 @@
+// rejects: missing_member
+io main (): U32 =>
+  let xs = #[1, 2, 3]
+  return xs.len

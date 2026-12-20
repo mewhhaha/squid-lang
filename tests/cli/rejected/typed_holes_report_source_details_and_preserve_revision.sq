@@ -1,0 +1,3 @@
+// rejects: typed_hole
+// 雪
+const next = func (value: U32) : U32 => return @hole

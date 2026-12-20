@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+func lengths (xs: #[?n; U32]) -> (ys: #[?n; U32]): U32 => xs.length + ys.length
+io answer (): U32 =>
+  let xs: #[2; U32] = #[1, 2]
+  let ys: #[1; U32] = #[3]
+  return lengths xs ys

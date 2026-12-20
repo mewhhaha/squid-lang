@@ -1,0 +1,36 @@
+io count_byte (parts: (U8, &[U8])): U32 =>
+  let (needle, hay) = parts
+  let n: U32 = 0
+  for b in hay:
+    if b == needle:
+      n := self + 1
+  return n
+
+io count_needle (parts: (#[U8], &[U8])): U32 =>
+  let (needle, hay) = parts
+  let m = needle.length
+  let n = hay.length
+  if m == 0 or m > n:
+    return 0
+  let hits: U32 = 0
+  let limit = n - m + 1
+  for i in 0..limit:
+    let ok = true
+    for j in 0..needle.length:
+      let pos = i + j
+      if pos >= hay.length:
+        ok := false
+        break
+      if hay[pos] != needle[j]:
+        ok := false
+        break
+    if ok:
+      hits := self + 1
+  return hits
+
+io scale_sum (parts: (F32, &[F32])): F32 =>
+  let (k, xs) = parts
+  let acc: F32 = 0.0f32
+  for x in xs:
+    acc := self + x * k
+  return acc

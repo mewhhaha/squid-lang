@@ -1,0 +1,15 @@
+import * as summary from "std/summary"
+const add = func (left: U32) => return func (right: U32) => return @u32.add left right
+const doubled = func (rounds: U32) => return do:
+  let tree = summary.build add 0 #[1]
+  for index in 0..rounds:
+    tree := summary.concat add self self
+  break tree
+io const huge = func () => return do:
+  let original = doubled 31
+  let changed = summary.set add 2147483647 7 original
+  break #[summary.length original, summary.query add 0 0 2147483648 original, summary.query add 0 0 2147483648 changed, summary.query add 0 2147483646 2 changed, summary.get 2147483647 original, summary.get 2147483647 changed]
+io const overflow = func () => return do:
+  let tree = doubled 31
+  let bad = func (left: U32) => return func (right: U32) => return @u32.div left 0
+  break summary.length (summary.concat bad tree tree)

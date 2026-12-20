@@ -1,0 +1,28 @@
+io lcg_xor (packed: U32): U32 =>
+  let seed = packed & 65535
+  let n = packed >> 16
+  let state = seed | 1
+  let acc: U32 = 0
+  for _ in 0 .. n:
+    state := self * 1664525 + 1013904223
+    acc := self ^ (state >> 16)
+  return acc ^ state
+
+io lcg_add_range (packed: U32): U32 =>
+  let start = packed & 255
+  let end = (packed >> 8) & 255
+  let state: U32 = 77
+  let acc: U32 = 5
+  for _ in start .. end:
+    state := self * 1664525 + 1013904223
+    acc := self + (state & 65535)
+  return acc ^ state
+
+// Non-associative 2-op carry exercises the 8x scalar unroll fallback!
+io lcg_scalar8 (n: U32): U32 =>
+  let state: U32 = 1337
+  let acc: U32 = 0
+  for _ in 0 .. n:
+    state := self * 1664525 + 1013904223
+    acc := (self * 31) ^ (state >> 16)
+  return acc ^ state

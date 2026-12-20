@@ -1,0 +1,72 @@
+type Vec3 is data = $Vec3 { x: F32, y: F32, z: F32 }
+
+// 4B-1: same-tag overwrite skips tag store; different-tag overwrite MUST still write tag
+io tag_skip_and_change (n: U32): #[U32] =>
+  let pool: #[Maybe Vec3] = @array.fill n $Nothing
+  if pool.length < n:
+    return #[]
+  for i in 0 .. n:
+    let f = U32.to_f32 (i + 1)
+    pool[i] := $Just ($Vec3 { x: f, y: f * 2.0, z: f * 3.0 })
+  for i in 0 .. n:
+    if let $Just ($Vec3 { x, y, z }) = pool[i]:
+      if (i % 2) == 0:
+        pool[i] := $Just ($Vec3 { x: x + 10.0, y: y + 20.0, z: z + 30.0 })
+      else:
+        pool[i] := $Nothing
+  let out = @array.fill n 0
+  if out.length < n:
+    return out
+  for i in 0 .. n:
+    case pool[i] of
+      $Just ($Vec3 { x, y, z }) =>
+        out[i] := F32.to_u32 (x + y + z)
+      $Nothing =>
+        out[i] := 999999
+  return out
+
+// 4B-2: range loop CheckedLe (a.length <= b.length fast path + slow-path trap when b is shorter)
+io range_pair_sum (packed: U32): U32 =>
+  let na = packed & 65535
+  let nb = packed >> 16
+  let a = @array.fill na 0
+  let b = @array.fill nb 0
+  if a.length < na or b.length < nb:
+    return 0
+  for i in 0 .. na:
+    a[i] := i + 1
+  for i in 0 .. nb:
+    b[i] := (i + 1) * 10
+  let sum: U32 = 0
+  let lim = a.length
+  if lim > a.length or lim > b.length:
+    return @panic "oob"
+  for i in 0 .. lim:
+    sum := self + a[i] + b[i]
+  return sum
+
+// 4B-2: for-ever early-exit CheckedLe (mid <= src.length && hi <= src.length fast path + trap when hi > src.length)
+io merge_bounds_check (packed: U32): U32 =>
+  let n = packed & 255
+  let mid = (packed >> 8) & 255
+  let hi = (packed >> 16) & 255
+  let src = @array.fill n 0
+  if src.length < n:
+    return 0
+  for idx in 0 .. n:
+    src[idx] := idx * 3 + 1
+  let i: U32 = 0
+  let j = mid
+  let sum: U32 = 0
+  for ever:
+    if i >= mid or j >= hi:
+      break
+    if i >= src.length or j >= src.length:
+      return @panic "oob"
+    if src[i] <= src[j]:
+      sum := self + src[i]
+      i := self + 1
+    else:
+      sum := self + src[j]
+      j := self + 1
+  return sum

@@ -1,0 +1,45 @@
+func classify (ch: U8) -> (x: U32) -> (arr: #[U32]) -> (i: U32): U32 =>
+  let acc: U32 = 0
+  if ch != 32u8 and ch != 40u8 and ch != 41u8:
+    acc := self + 1
+  if ch == 42u8 or ch == 47u8:
+    acc := self + 2
+  // Trapping RHS MUST stay short-circuited:
+  if x != 0 and (100 / x) > 5:
+    acc := self + 4
+  if x == 0 or (100 / x) == 10:
+    acc := self + 8
+  if i < arr.length and arr[i] == 77:
+    acc := self + 16
+  if i >= arr.length or arr[i] != 77:
+    acc := self + 32
+  return acc
+
+func break_loop (arr: #[U32]) -> (target: U32): U32 =>
+  let i: U32 = 0
+  for ever:
+    if i >= arr.length:
+      break
+    let v = arr[i]
+    if v == 0xffffffff or v == target:
+      break
+    i := self + 1
+  return i
+
+func never_lhs (flag: Bool) -> (x: U32): Bool =>
+  if flag:
+    return (@panic "left_boom") and (x == 1)
+  return x == 1
+
+io run_classify (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
+  let arr: #[U32] = #[10, 77, 20]
+  return classify args[0].to_u8 args[1] arr args[2]
+
+io run_break (target: U32): U32 =>
+  let arr: #[U32] = #[3, 5, 9, 0xffffffff, 12]
+  return break_loop arr target
+
+io run_never (flag: U32): U32 =>
+  return if never_lhs (flag != 0) 1 then 1 else 0

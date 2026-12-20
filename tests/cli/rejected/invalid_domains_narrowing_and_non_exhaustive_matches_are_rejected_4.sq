@@ -1,0 +1,3 @@
+// rejects: type_mismatch
+func f (x: -1 | 0): U8 => x
+io main (): U8 => return f 0

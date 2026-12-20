@@ -1,0 +1,6 @@
+// rejects: missing_field
+io bad (): U32 =>
+  let pool: Array { x: U32, y: U32 } = #[{ x: 1, y: 2 }]
+  let lk: ^{ x: U32, y: U32 } = ^pool[0]
+  lk.x := 9
+  return 0

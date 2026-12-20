@@ -1,0 +1,163 @@
+type Tag6 = 0..=6
+type Sign = -1 | 0 | 1
+type Small16 = 0..=1000
+type Method = "GET" | "POST" | "DELETE"
+type Packet = { version: 7, tag: Tag6, sign: Sign, port: Small16, method: Method }
+
+// 1. Scalar-domain niches in 2-variant sums (Maybe Tag6, Maybe Sign, Maybe Method, Maybe Small16, Maybe Bool)
+func sum_maybe_tags (xs: Array (Maybe Tag6)): U32 =>
+  let total = 0u32
+  for x in xs:
+    let delta: U32 = case x of
+      $Nothing => 100
+      $Just v => v
+    total := total + delta
+  return total
+
+func sum_maybe_signs (xs: Array (Maybe Sign)): I32 =>
+  let total = 0i32
+  for x in xs:
+    let delta: I32 = case x of
+      $Nothing => 100
+      $Just s => s
+    total := total + delta
+  return total
+
+func sum_maybe_methods (xs: Array (Maybe Method)): U32 =>
+  let total = 0u32
+  for x in xs:
+    let delta: U32 = case x of
+      $Nothing => 1
+      $Just m =>
+        case m of
+          "GET" => 10
+          "POST" => 20
+          "DELETE" => 30
+    total := total + delta
+  return total
+
+func sum_maybe_16 (xs: Array (Maybe Small16)): U32 =>
+  let total = 0u32
+  for x in xs:
+    let delta: U32 = case x of
+      $Nothing => 1
+      $Just v => v
+    total := total + delta
+  return total
+
+func count_maybe_bool (xs: Array (Maybe Bool)): U32 =>
+  let total = 0u32
+  for x in xs:
+    let delta: U32 = case x of
+      $Nothing => 100
+      $Just true => 10
+      $Just false => 1
+    total := total + delta
+  return total
+
+// 2. Signed & range exhaustive br_table without trap
+func sign_switch (s: Sign): I32 =>
+  case s of
+    -1 => -11
+    0 => 22
+    1 => 33
+
+func range_switch (t: Tag6): U32 =>
+  case t of
+    0..=2 => 10
+    3..=5 => 20
+    6 => 30
+
+// 3. Singleton constant propagation & non-negative signed division
+func div_singleton (d: 1000) -> (x: U32): U32 => x / d
+
+func div_nonneg_signed (x: 0..=1000i32) -> (d: 1..=100i32): I32 => x / d
+
+func div_nonneg_const (x: 0..=1000i32): I32 => x / 10i32
+
+func loop_nonzero_div (n: U32) -> (d: 1..=100): U32 =>
+  let acc = 0u32
+  for i in 0..n:
+    acc := acc + (i / d)
+  return acc
+
+// 4. Fixed-length .length folding & small Array.create unrolling / scalar packing
+const N = 8
+
+func fixed_len (a: #[N; U32]): U32 => a.length
+
+func small_fill_sum (v: U32): U32 =>
+  let a: #[4; U32] = Array.create 4 v
+  return a[0] + a[1] + a[2] + a[3]
+
+func packed_dom_local (): U32 =>
+  let v5: Tag6 = 5
+  let a: #[N; Tag6] = Array.create N v5
+  let v1: Tag6 = 1
+  let v6: Tag6 = 6
+  a[2] := v1
+  a[7] := v6
+  return a[0] + a[2] + a[7]
+
+func some_tag (v: Tag6): Maybe Tag6 => $Just v
+func some_sign (v: Sign): Maybe Sign => $Just v
+func some_method (v: Method): Maybe Method => $Just v
+func some_16 (v: Small16): Maybe Small16 => $Just v
+
+io test_all (x: U32): #[U32] =>
+  let mt: Array (Maybe Tag6) = #[$Nothing, some_tag 0, some_tag 6, $Nothing, some_tag 3]
+  let ms: Array (Maybe Sign) = #[$Nothing, some_sign (-1), some_sign 0, some_sign 1]
+  let mm: Array (Maybe Method) = #[$Nothing, some_method "GET", some_method "POST", some_method "DELETE"]
+  let m16: Array (Maybe Small16) = #[$Nothing, some_16 0, some_16 1000]
+  let mb: Array (Maybe Bool) = #[$Nothing, $Just false, $Just true]
+
+  // Packed array of scalar-niche Maybe Tag6
+  let pmt: %[Maybe Tag6] = %[$Nothing, some_tag 2, some_tag 5]
+  let pmt_sum = 0u32
+  for e in pmt:
+    let delta: U32 = case e of
+      $Nothing => 50
+      $Just v => v
+    pmt_sum := pmt_sum + delta
+
+  // Record with 0-byte singleton field + 1B/2B domain fields inside an Array
+  let pkts: Array Packet = #[
+    { version: 7, tag: 4, sign: -1, port: 808, method: "POST" },
+    { version: 7, tag: 6, sign: 1, port: 443, method: "DELETE" },
+  ]
+  let p0 = pkts[0]
+  let p1 = pkts[1]
+  let pkt_ok = p0.version == 7 and p0.tag == 4 and p0.sign == -1 and p0.port == 808 and p0.method == "POST" and
+    p1.version == 7 and p1.tag == 6 and p1.sign == 1 and p1.port == 443 and p1.method == "DELETE"
+
+  let s_res = sign_switch (-1) + sign_switch 0 + sign_switch 1
+  let r_res = range_switch 1 + range_switch 4 + range_switch 6
+
+  let d1 = div_singleton 1000 x
+  let d2 = div_nonneg_signed 987i32 10i32
+  let d3 = div_nonneg_const 987i32
+  let d4 = loop_nonzero_div 10 3
+
+  let fa: #[N; U32] = Array.create N 1
+  let fl = fixed_len fa
+  let sf = small_fill_sum 7
+  let pd = packed_dom_local ()
+
+  return #[
+    sum_maybe_tags mt,
+    (sum_maybe_signs ms).to_u32,
+    sum_maybe_methods mm,
+    sum_maybe_16 m16,
+    count_maybe_bool mb,
+    pmt_sum,
+    if pkt_ok then 1 else 0,
+    s_res.to_u32,
+    r_res,
+    d1,
+    d2.to_u32,
+    d3.to_u32,
+    d4,
+    fl,
+    sf,
+    pd,
+  ]

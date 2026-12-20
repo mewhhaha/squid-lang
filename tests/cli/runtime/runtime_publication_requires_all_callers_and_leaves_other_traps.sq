@@ -1,0 +1,7 @@
+@[noinline]
+func read (xs: #[U32]): U32 => return xs[1]
+io run (xs: #[U32]): U32 =>
+  let i = xs[0]
+  if xs.length >= 2:
+    return read xs + xs[i]
+  return 0

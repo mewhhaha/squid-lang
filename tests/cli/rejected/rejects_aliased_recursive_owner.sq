@@ -1,0 +1,13 @@
+// rejects: spent_value
+func bad_rec (pool: own #[U32]) -> (d: U32): (#[U32], U32) =>
+  if d == 0:
+    return (pool, 0)
+  let (p1, a) = bad_rec pool (d - 1)
+  // Illegal: reuses consumed 'pool' instead of 'p1'
+  let (p2, b) = bad_rec pool (d - 1)
+  return (p2, a + b + p1.length)
+
+io run (n: U32): U32 =>
+  let p: #[U32] = Array.with_capacity 8
+  let (_, c) = bad_rec p n
+  return c

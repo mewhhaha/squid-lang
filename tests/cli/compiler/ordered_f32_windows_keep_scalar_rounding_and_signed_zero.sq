@@ -1,0 +1,3 @@
+import * as rolling from "std/rolling"
+const add = func (left: F32) => return func (right: F32) => return @f32.add left right
+io const run = func (input: Array F32) => return #[x | x <- rolling.fold add (input.at 1) (@f32.to_u32 (input.at 0)) (@array.slice input 2 (@u32.sub (@array.length input) 2))]

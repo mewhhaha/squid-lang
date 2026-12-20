@@ -1,0 +1,18 @@
+type Running is data = $Running { values: #[U32], steps: U32 }
+
+func advance (state: own Running) -> (byte: U8): Running =>
+  let $Running { values, steps } = state
+  if steps == 63:
+    let next: #[U32] = #[values.at 0 + byte.to_u32]
+    return $Running { values: next, steps: steps + 1 }
+  if 0 < values.length:
+    values[0] := self + byte.to_u32
+  return $Running { values, steps: steps + 1 }
+
+io sum (read: U32 -> #[U8] ! {Foreign}): U32 ! {Foreign} =>
+  let state = $Running { values: #[0], steps: 0 }
+  for i in 0 .. 128:
+    use packet <- read i
+    state := advance self (packet.at (packet.length - 1))
+  let $Running { values, steps } = state
+  return values.at 0 + steps

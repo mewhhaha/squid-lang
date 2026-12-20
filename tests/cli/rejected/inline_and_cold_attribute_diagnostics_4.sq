@@ -1,0 +1,5 @@
+// rejects: unsupported_attribute
+@[inline]
+const not_a_func: U32 = 42
+
+io main (_: Unit): U32 => return not_a_func

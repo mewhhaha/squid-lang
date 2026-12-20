@@ -1,0 +1,15 @@
+io run (n: U32): U32 =>
+  let values = @array.generate n (func (i: U32) => i + 1)
+  let ids = @array.generate n (func (i: U32) => i)
+  let dst = @array.fill n 0u32
+  for k in 0..n:
+    if k == 2:
+      break
+    dst[k] := ids[k]
+    let tmp = ids
+    ids := dst
+    dst := tmp
+  let hash = 0u32
+  for i in 0..n:
+    hash := hash * 10 + values[ids[i]] + values[dst[i]]
+  return hash

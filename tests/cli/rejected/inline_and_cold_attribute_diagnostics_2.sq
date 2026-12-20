@@ -1,0 +1,7 @@
+// rejects: unsupported_attribute
+@[inline]
+func even (n: U32): Bool => if n == 0 then true else odd (n - 1)
+
+func odd (n: U32): Bool => if n == 0 then false else even (n - 1)
+
+io main (n: U32): Bool => return even n

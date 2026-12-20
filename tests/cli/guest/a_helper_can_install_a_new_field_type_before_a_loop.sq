@@ -1,0 +1,13 @@
+type Pool is data = $Pool { state: #[1; U32] }
+func prepare (own world) =>
+  world.salt := $Pool { state: #[10u32] }
+  return world
+func head access: U32 => access.salt.state[0]
+func advance (own access) -> (count: U32): U32 =>
+  access := prepare access
+  let total = 0u32
+  for i in 0 .. count:
+    total := self + head access
+    access.salt.state[0] := i
+  return total
+io run (n: U32): U32 => advance { salt: false } n

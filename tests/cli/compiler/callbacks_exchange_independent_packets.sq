@@ -1,0 +1,6 @@
+const invoke = func host -> packet => return host packet
+io const exchange = func (host: Array F32 -> Array F32 ! {Foreign}): Array F32 => return do:
+  let request: Array F32 = #[1.5, 2.5]
+  use first <- invoke host request
+  use second <- host first
+  return #[first.at 0, second.at 0, request[0]]

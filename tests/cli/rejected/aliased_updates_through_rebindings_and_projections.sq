@@ -1,0 +1,4 @@
+// rejects: aliased_update
+func mutate_idx (p: #[U32]): U32 =>
+  p := @storage.push self 77
+  return 0

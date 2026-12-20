@@ -1,0 +1,11 @@
+// rejects: aliased_update
+func call_with (a: #[U32]) -> (f: U32 -> U32): U32 =>
+  let before = a[0]
+  let _ = f 0
+  let after = a[0]
+  return before * 100 + after
+io bad (): U32 =>
+  let xs = #[1, 2, 3, 4]
+  return call_with xs (func i => return do:
+    let _ = @simd.store xs 0 (9, 0, 0, 0)
+    break 0)

@@ -224,7 +224,7 @@ class GatePlanTests(unittest.TestCase):
             steps = test_compiler.plan(test_compiler.parse_args(["--jobs", "4"]), root)
         expected = ["harness", "release-build", "goose-host-build", "verify-goosehash_constants", "verify-lexer_pow10"]
         references = [name for name, _ in test_compiler.REFERENCE_CHECKS]
-        native = ["cli-build", "cli-test", "host-test", "editor-corpus", "guest-exports",
+        native = ["cli-build", "cli-test", "host-test", "editor-corpus", "cli-integration",
                   "guest-rejections", "guests-std", "guests-lang"]
         self.assertEqual([step.name for step in steps], [*expected, *references, *native])
         self.assertEqual(steps[0].command,

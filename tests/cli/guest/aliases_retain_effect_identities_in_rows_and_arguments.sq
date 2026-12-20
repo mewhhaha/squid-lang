@@ -1,0 +1,9 @@
+type Number = U32
+type Identity a = a
+type Signal a is effect = { get: Unit -> a }
+const read: Unit -> a ! {Signal.get a} = func () => return Signal.get a ()
+const number: Unit -> Number ! {Signal.get Number} = func () => return Signal.get Number ()
+io const answer = func () : U32 => return do (@effect.provider (Signal.get (Identity Number)) (func () => return 21)):
+  break @u32.add (read ()) (number ())
+io const fraction = func () : F32 => return do (@effect.provider (Signal.get (Identity F32)) (func () => return 1.5)):
+  break read ()

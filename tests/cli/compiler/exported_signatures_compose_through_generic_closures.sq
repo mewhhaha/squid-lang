@@ -1,0 +1,9 @@
+io const increment = func (value: U32): U32 => return value + 1
+io const doubled = func (value: U32): U32 => return value * 2
+const compose = func (outer: b -> c) -> (inner: a -> b) -> (value: a): c => return outer (inner value)
+io const composed: U32 -> U32 = compose doubled increment
+io const factorial = func (value: U32): U32 => return do:
+  if value <= 1:
+    break 1
+  break value * factorial (value - 1)
+io const floating = func (value: F32): F32 => return value + 1.5

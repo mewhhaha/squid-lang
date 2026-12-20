@@ -1,0 +1,9 @@
+// rejects: own_argument
+func add_one_owned (xs: own #[U32]): #[U32] =>
+  xs := @storage.push self 9
+  return xs
+io bad (): U32 =>
+  let rows: #[U32] = #[1]
+  let saved = rows
+  rows := add_one_owned self
+  return @storage.length saved + @storage.length rows

@@ -1,0 +1,7 @@
+// rejects: spent_value
+type Row = { xs: #[U32] }
+func fill (xs: own #[U32]): U32 => return xs.length
+io main (): U32 =>
+  let row: Row = { xs: #[1, 2, 3] }
+  let n = fill row.xs
+  return n + row.xs.length

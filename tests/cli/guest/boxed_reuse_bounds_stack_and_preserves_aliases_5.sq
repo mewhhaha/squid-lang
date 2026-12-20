@@ -1,0 +1,39 @@
+const static_extra: #[U32] = #[10, 20, 30]
+type DrawRow = { tag: U32, extra: &[U32] }
+type SubFrame is data = $SubFrame {
+  draws: #[DrawRow],
+  a: #[U32], b: #[U32], c: #[U32], d: #[U32],
+  e: #[U32], f: #[U32], g: #[U32], h: #[U32],
+  count: U32,
+}
+type OuterWorld is data = $OuterWorld {
+  frame: SubFrame,
+  x: #[U32], y: #[U32],
+}
+
+func reset_frame (fr: own SubFrame) -> (k: U32): SubFrame =>
+  fr.draws := @storage.truncate self 0
+  fr.draws := @storage.push self { tag: k, extra: &static_extra[0..2] }
+  fr.count := k
+  return fr
+
+func step_world (w: own OuterWorld) -> (k: U32): OuterWorld =>
+  w.frame := reset_frame self k
+  return w
+
+io main (n: U32): U32 =>
+  let w = $OuterWorld {
+    frame: $SubFrame {
+      draws: #[],
+      a: #[1], b: #[2], c: #[3], d: #[4],
+      e: #[5], f: #[6], g: #[7], h: #[8],
+      count: 0,
+    },
+    x: #[9], y: #[10],
+  }
+  let acc: U32 = 0
+  for i in 0 .. n:
+    let scratch = @array.fill 16384 i
+    w := step_world w i
+    acc := acc + (scratch[0] ^ scratch[16383])
+  return w.frame.count + (w.frame.draws.at 0).tag + (w.frame.draws.at 0).extra.at 1 + acc

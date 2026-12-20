@@ -1,0 +1,6 @@
+import * as math from "./math"
+import * as robots from "./robots"
+import * as hud from "./hud"
+io const score = func (x: F32) => return robots.reach (math.scale x math.unit) + hud.width (math.scale x math.unit)
+io const walked = func (x: F32) => return robots.walk x
+io const carried = func (x: F32) => return robots.carried x

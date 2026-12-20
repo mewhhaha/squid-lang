@@ -1,0 +1,2 @@
+// rejects: index_proof_required
+func get (xs: #[a]) => xs[0]

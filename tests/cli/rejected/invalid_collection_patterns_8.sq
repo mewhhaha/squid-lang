@@ -1,0 +1,9 @@
+// rejects: aliased_update
+func bad (xs: own #[U32]): U32 =>
+  case xs of
+    [a, ...rest] =>
+      xs[0] := a + 1
+      return rest.length + xs[0]
+    [] =>
+      return 0
+io main (): U32 => bad #[1, 2, 3]

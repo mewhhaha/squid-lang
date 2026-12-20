@@ -1,0 +1,12 @@
+type Choice is data = $No | $Rows &[U32]
+const count = func (choice: Choice): U32 => return case choice of
+  $No => 42
+  $Rows rows => do:
+    let total = 0
+    for value in rows:
+      total := self + value
+    break total
+io const answer = func (): U32 => return do:
+  let marker: Array U32 = #[]
+  let rows: Array Choice = #[$No]
+  return count rows[0]

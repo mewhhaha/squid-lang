@@ -1,0 +1,17 @@
+type Clock is effect = { tick: Unit -> U32 }
+type Pack callback is data = $Pack { callback: callback, marker: U32 }
+const prepare = func (amount: U32) => return func (value: U32) => return do:
+  use current <- Clock.tick ()
+  break current + value + amount
+const packed = $Pack { callback: prepare, marker: 42 }
+const read = func pack => return do:
+  let $Pack { marker } = pack
+  break marker
+const invoke = func pack => return do:
+  let $Pack { callback } = pack
+  break callback 1 2
+io const marker = func () => return read packed
+io const answer = func (value: U32) => return do:
+  let clock = @effect.provider Clock.tick (func () => return value)
+  break do clock:
+    break invoke packed

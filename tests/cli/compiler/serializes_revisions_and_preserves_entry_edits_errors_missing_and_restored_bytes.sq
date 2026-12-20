@@ -1,0 +1,1 @@
+io const answer: Unit -> U32 = func () => return 42

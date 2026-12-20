@@ -1,0 +1,85 @@
+type WideRec = {
+  id: U32,
+  hp: U32,
+  x: F64,
+  y: F64,
+  z: F64,
+  flags: U32,
+}
+
+type BagRec = {
+  id: U32,
+  items: #[U32],
+}
+
+const CONST_WIDE: %[WideRec] = %[
+  { id: 1, hp: 10, x: 1.0f64, y: 2.0f64, z: 3.0f64, flags: 7 },
+  { id: 2, hp: 20, x: 4.0f64, y: 5.0f64, z: 6.0f64, flags: 9 },
+]
+
+io test_soa_cached_lifecycle (): #[U32] =>
+  // Start completely empty (%[]), grow across multiple doublings (0 -> 4 -> 8 -> ... -> 512)
+  let xs: %[WideRec] = %[]
+  for i in 0..300:
+    xs := xs.push { id: i, hp: i * 3 + 1, x: i.to_f64, y: 2.0f64, z: 3.0f64, flags: i % 5 }
+
+  // Pop 50 elements, push 20 back, reserve +200, push 30 more (total = 300)
+  let pop_sum: U32 = 0
+  for _ in 0..50:
+    let (next_xs, v) = xs.pop
+    xs := next_xs
+    pop_sum := self + v.id
+  for i in 0..20:
+    xs := xs.push { id: 1000 + i, hp: 5, x: 0.0f64, y: 0.0f64, z: 0.0f64, flags: 1 }
+  xs := xs.reserve 200
+  for i in 0..30:
+    xs := xs.push { id: 2000 + i, hp: 7, x: 0.0f64, y: 0.0f64, z: 0.0f64, flags: 2 }
+
+  // Copy isolation + extend + pop on copy must not disturb original
+  let cp = xs.copy
+  cp := cp.extend CONST_WIDE
+  let (cp2, last_v) = cp.pop
+  let xs_sum: U32 = 0
+  for { id, hp, flags } in xs:
+    xs_sum := self + id + hp + flags
+  let cp2_sum: U32 = 0
+  for { id, hp } in cp2:
+    cp2_sum := self + id + hp
+
+  // Fork rollback across BOTH growth and pop on SoA
+  let pre_len = xs.length
+  let fork_len = fork xs:
+    for i in 0..400:
+      xs := xs.push { id: 9000 + i, hp: 1, x: 0.0f64, y: 0.0f64, z: 0.0f64, flags: 0 }
+    let (xs_p, _) = xs.pop
+    xs := xs_p
+    return xs.length
+  let post_sum: U32 = 0
+  for { id, hp, flags } in xs:
+    post_sum := self + id + hp + flags
+
+  // Nested container field inside SoA record (tests holdsContainer noteStore + deep copy!)
+  let bags: %[BagRec] = %[]
+  for i in 0..40:
+    bags := bags.push { id: i, items: #[i, i + 1] }
+  let bags_cp = bags.copy
+  let bags_sum: U32 = 0
+  for b in bags_cp:
+    let sub: U32 = 0
+    for v in b.items:
+      sub := self + v
+    bags_sum := self + b.id + sub
+
+  return #[
+    pre_len,
+    fork_len,
+    xs.length,
+    pop_sum,
+    last_v.id,
+    last_v.hp,
+    xs_sum,
+    post_sum,
+    cp2.length,
+    cp2_sum,
+    bags_sum,
+  ]

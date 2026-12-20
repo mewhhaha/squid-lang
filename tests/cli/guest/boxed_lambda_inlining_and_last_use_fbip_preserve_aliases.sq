@@ -1,0 +1,40 @@
+type WideState is data = $WideState {
+  f0: U32, f1: U32, f2: U32, f3: U32,
+  f4: U32, f5: U32, f6: U32, f7: U32,
+  f8: U32, f9: U32, f10: U32, f11: U32,
+  f12: U32, f13: U32, f14: U32, f15: U32,
+  f16: U32, f17: U32,
+}
+
+func fold_steps (n: U32) -> (init: WideState) -> (step: WideState -> U32 -> WideState): WideState =>
+  let cur = init
+  for i in 0 .. n:
+    cur := step cur i
+  return cur
+
+func mk_state (v: U32): WideState => $WideState {
+  f0: v, f1: 1, f2: 2, f3: 3,
+  f4: 4, f5: 5, f6: 6, f7: 7,
+  f8: 8, f9: 9, f10: 10, f11: 11,
+  f12: 12, f13: 13, f14: 14, f15: 15,
+  f16: 16, f17: 17,
+}
+
+io test_fbip_fold (n: U32): #[U32] =>
+  let s0 = mk_state 10
+  // Keep s0 aliased to ensure initial block is NOT clobbered.
+  let s1 = fold_steps n s0 (func (acc: WideState) -> (i: U32): WideState =>
+    let next = acc
+    let prev = next.f0
+    let k = next.f17
+    next.f0 := prev + i + k
+    next.f1 := self + 1
+    return next)
+  // Second chain without aliasing s1 after this point.
+  let s2 = s1
+  let s3 = fold_steps n s2 (func (acc: WideState) -> (i: U32): WideState =>
+    let next = acc
+    let prev = next.f2
+    next.f2 := prev + i
+    return next)
+  return #[s0.f0, s1.f0, s1.f1, s2.f2, s3.f2]

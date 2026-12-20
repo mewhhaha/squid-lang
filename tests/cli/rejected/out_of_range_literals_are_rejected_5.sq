@@ -1,0 +1,2 @@
+// rejects: integer_range
+const bad = 4294967296

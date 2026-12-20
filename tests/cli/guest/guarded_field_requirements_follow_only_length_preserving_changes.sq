@@ -1,0 +1,8 @@
+type S = { values: #[U32], tag: U32 }
+func head s: U32 => s.values[0]
+func guarded (s: own S) -> (i: U32): U32 =>
+  if s.values.length == 0:
+    return 0
+  s.tag := i
+  return head s
+io probe (xs: #[U32]): U32 => guarded { values: @copy xs, tag: 0 } 8

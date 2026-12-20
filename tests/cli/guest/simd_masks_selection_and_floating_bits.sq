@@ -1,0 +1,18 @@
+const broadcast = func values -> lane => return @simd.u32x4.broadcast values lane
+io const answer = func () => return do:
+  let owner: Array U32 = #[]
+  let floats = @simd.u32x4.from_bits (0x80000000, 0x7FC00000, 0x3F800000, 0x40800000)
+  let limits = (0.0, 3.0, 2.0, 4.0)
+  let mask = @simd.f32x4.lt floats limits
+  let selected = @simd.f32x4.select mask (floats, limits)
+  let (a, b, c, d) = @simd.f32x4.bits selected
+  let (e, f, g, h) = @simd.f32x4.bits (@simd.f32x4.min floats limits)
+  let (i, j, k, l) = @simd.u32x4.shuffle (7, 0, 5, 2) ((1, 2, 3, 4), (5, 6, 7, 8))
+  let (m, n, o, p) = @simd.u32x4.swizzle (3, 2, 1, 0) (10, 20, 30, 40)
+  let (q, _, _, _) = broadcast (10, 20, 30, 40) 0
+  let (_, _, _, r) = broadcast (10, 20, 30, 40) 3
+  let signed = @simd.u32x4.to_f32_signed (0xFFFFFFFF, 0x80000000, 0, 42)
+  let (s, t, u, v) = @simd.f32x4.to_u32_signed signed
+  let any = @simd.u32x4.any_true mask
+  let all = @simd.u32x4.all_true mask
+  return #[a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,if any then 1 else 0,if all then 1 else 0]

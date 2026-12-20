@@ -1,0 +1,10 @@
+io const storage_probe = func (value: U32) => return #[value]
+io const fold = func (count: U32) => return do:
+  let sum = 0
+  for value in 0..count:
+    let record = { a: value, b: value, c: value, d: value, e: value, f: value,
+      g: value, h: value, i: value, j: value, k: value, l: value,
+      m: value, n: value, o: value, p: value, q: value, r: value + 1 }
+    let alias = record
+    sum := self + alias.a + record.r
+  break sum

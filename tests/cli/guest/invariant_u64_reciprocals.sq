@@ -1,0 +1,57 @@
+func div_rem_loop (vals: #[U64]) -> (d: U64): #[U64] =>
+  let out: #[U64] = #[]
+  for i in 0 .. vals.length:
+    let x = vals[i]
+    out := self.push (x / d)
+    out := self.push (x % d)
+  return out
+
+func div_rem_u32_loop (vals: #[U64]) -> (d32: U32): #[U64] =>
+  let d = d32.to_u64
+  let out: #[U64] = #[]
+  for i in 0 .. vals.length:
+    let x = vals[i]
+    out := self.push (x / d)
+    out := self.push (x % d)
+  return out
+
+io run_u64 (args: #[U32]): #[U32] =>
+  if args.length < 2:
+    return #[]
+  let d = args[0].to_u64 | (args[1].to_u64 << 32u64)
+  let vals: #[U64] = #[
+    0u64,
+    1u64,
+    2u64,
+    3u64,
+    0x7fff_ffff_ffff_ffffu64,
+    0x8000_0000_0000_0000u64,
+    0x8000_0000_0000_0001u64,
+    0xffff_ffff_ffff_fffeu64,
+    0xffff_ffff_ffff_ffffu64,
+    0x1234_5678_9abc_def0u64,
+  ]
+  let res = div_rem_loop vals d
+  let out: #[U32] = #[]
+  for i in 0 .. res.length:
+    let v = res[i]
+    out := self.push v.to_u32
+    out := self.push (v >> 32u64).to_u32
+  return out
+
+io run_u32 (d32: U32): #[U32] =>
+  let vals: #[U64] = #[
+    0u64,
+    1u64,
+    0x7fff_ffff_ffff_ffffu64,
+    0x8000_0000_0000_0000u64,
+    0xffff_ffff_ffff_ffffu64,
+    0xfedc_ba98_7654_3210u64,
+  ]
+  let res = div_rem_u32_loop vals d32
+  let out: #[U32] = #[]
+  for i in 0 .. res.length:
+    let v = res[i]
+    out := self.push v.to_u32
+    out := self.push (v >> 32u64).to_u32
+  return out

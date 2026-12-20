@@ -1,0 +1,4 @@
+// rejects: own_parameter
+io run (n: U32) : U32 => return do:
+  let own = n
+  break own

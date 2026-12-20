@@ -1,0 +1,1 @@
+io result (_: Unit): U32 => return 17

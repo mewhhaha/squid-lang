@@ -1,0 +1,4 @@
+io const conjunction = func (left: Bool) : Bool => return
+  left and @u32.eq (@u32.div 1 0) 0
+io const disjunction = func (left: Bool) : Bool => return
+  left or @u32.eq (@u32.div 1 0) 0

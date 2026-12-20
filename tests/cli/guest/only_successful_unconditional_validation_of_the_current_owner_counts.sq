@@ -1,0 +1,8 @@
+func check (xs: #[U32]) -> (n: U32) =>
+  if xs.length != n:
+    return @panic "invalid length"
+  return ()
+io read (input: #[U32]): U32 =>
+  let xs = @copy input
+  use check xs 2
+  return xs[1]

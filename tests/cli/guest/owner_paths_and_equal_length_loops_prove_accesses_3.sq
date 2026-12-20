@@ -1,0 +1,36 @@
+type World = { rows: #[U32], count: U32 }
+
+func bump_one (state: own World) -> (i: U32): World =>
+  if i < state.rows.length:
+    state.rows[i] := self + 10
+  return state
+
+func bump_all (state: own World): World =>
+  for i in 0 .. state.rows.length:
+    state.rows[i] := self + 1
+  return state
+
+func bump_grid (grid: own #[#[U32]]): #[#[U32]] =>
+  for r in 0 .. grid.length:
+    for c in 0 .. grid[r].length:
+      grid[r][c] := self + r * 10 + c
+  return grid
+
+func dot_sized (a: #[n; U32]) -> (b: #[n; U32]): U32 =>
+  let acc: U32 = 0
+  for i in 0 .. a.length:
+    acc := self + a[i] * b[i]
+  return acc
+
+io run_paths (): U32 =>
+  let w: World = { rows: #[1, 2, 3], count: 0 }
+  w := bump_one self 1
+  w := bump_all self
+  let g: #[#[U32]] = #[#[1, 2], #[3, 4, 5]]
+  g := bump_grid self
+  let a: #[3; U32] = #[2, 3, 4]
+  let b: #[3; U32] = #[5, 6, 7]
+  let d = dot_sized a b
+  let sum_w = if 2 < w.rows.length then w.rows[0] + w.rows[1] + w.rows[2] else 0
+  let sum_g = if 1 < g.length and 2 < g[1].length then g[1][2] else 0
+  return sum_w + sum_g + d

@@ -1,0 +1,17 @@
+io lcg_n (n: U32): U32 =>
+  let state: U32 = 43
+  let acc: U32 = 0
+  for _ in 0 .. n:
+    state := self * 1664525 + 1013904223
+    acc := self ^ (state >> 16)
+  return acc
+
+io lcg_range (packed: U32): U32 =>
+  let start = packed >> 16
+  let end = packed & 65535
+  let state: U32 = 99
+  let acc: U32 = 0
+  for i in start .. end:
+    state := self * 1664525 + 1013904223
+    acc := (self + (state >> 16)) ^ i
+  return acc

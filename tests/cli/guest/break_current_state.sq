@@ -1,0 +1,27 @@
+io const before = func () => return do:
+  let total = 0
+  for index in 0..10:
+    if @u32.eq index 2:
+      break
+    total := @u32.add self index
+  break total
+io const after = func () => return do:
+  let total = 0
+  for ever:
+    total := @u32.add self 1
+    break
+  break total
+io const nested = func () => return do:
+  let total = 0
+  for outer in 0..3:
+    for inner in 0..10:
+      total := @u32.add self 1
+      break
+  break total
+io const crossing_do = func () => return do:
+  let total = 42
+  for ever:
+    let ignored = do:
+      break
+    total := 99
+  break total

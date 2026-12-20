@@ -1,0 +1,8 @@
+// rejects: unsupported_attribute
+@[inline]
+func fact (n: U32): U32 =>
+  if n == 0:
+    return 1
+  return n * fact (n - 1)
+
+io main (n: U32): U32 => return fact n

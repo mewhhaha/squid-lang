@@ -1,0 +1,73 @@
+type Beat is data = $Up | $Down
+type Tri is data = $Rise | $Fall | $Still
+io const fielded = func (n: U32) : U32 => return do:
+  let beat = if n > 0 then $Up else $Down
+  let held = { node: 5, other: 9 }
+  case beat of
+    $Up => do:
+      held.node := 0
+    $Down => do:
+      held.node := self + 1
+  break held.node + held.other
+io const selfish = func (n: U32) : U32 => return do:
+  let beat = if n > 0 then $Up else $Down
+  let count = 10
+  case beat of
+    $Up => do:
+      count := self + 1
+      count := self * 2
+    $Down => do:
+      count := self - 1
+  break count
+io const nested = func (n: U32) : U32 => return do:
+  let beat = if n > 0 then $Up else $Down
+  let count = 0
+  case beat of
+    $Up => do:
+      if n > 5:
+        count := 50
+      else:
+        count := 5
+    $Down => do:
+      count := 1
+  break count
+io const three = func (n: U32) : U32 => return do:
+  let beat = if n == 0 then $Fall else if n == 1 then $Rise else $Still
+  let count = 0
+  let other = 100
+  case beat of
+    $Rise => do:
+      count := 7
+    $Fall => do:
+      count := 3
+      other := 200
+    $Still => do:
+      count := 11
+  break count + other
+io const scalar = func (n: U32) : U32 => return do:
+  let beat = if n > 0 then $Up else $Down
+  let count = 4
+  case beat of
+    $Up => ()
+    $Down => do:
+      count := 9
+  break count
+io const guarded = func (n: U32) : U32 => return do:
+  let count = 0
+  case n of
+    0 => do:
+      count := 100
+    m if m > 5 => do:
+      count := m * 2
+    _ => do:
+      count := 1
+  break count
+io const retyped = func (n: U32) : U32 => return do:
+  let beat = if n > 0 then $Up else $Down
+  let ready = 1
+  case beat of
+    $Up => do:
+      ready := n == 3
+    $Down => do:
+      ready := false
+  break if ready then 1 else 0

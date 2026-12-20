@@ -1,0 +1,42 @@
+import * as simd from "std/simd"
+
+func f32_bits (x: F32): U32 =>
+  let (b, _, _, _) = simd.f32_bits (x, 0.0, 0.0, 0.0)
+  return b
+
+func dispatch_loop (cb: U32 -> U32) -> (n: U32) -> (acc: U32): U32 =>
+  if n == 0:
+    return acc
+  return cb (n - 1)
+
+func step_fn (k: U32): U32 =>
+  if k == 0:
+    return 777
+  return dispatch_loop step_fn k 0
+
+io test_indirect_tco (n: U32): U32 =>
+  return dispatch_loop step_fn n 0
+
+io test_relaxed_ops (n: U32): Array U32 =>
+  let a = @array.fill n 0.0
+  let b = @array.fill n 0.0
+  if a.length < n or b.length < n:
+    return #[]
+  for i in 0 .. n:
+    let fi = @u32.to_f32 i
+    a[i] := fi * 0.5 + 1.0
+    b[i] := 10.0 - fi * 0.25
+  let lo = @spark #[F32.min a[i] b[i] | i <- 0 .. n]
+  let hi = @spark #[F32.max a[i] b[i] | i <- 0 .. n]
+  if lo.length < n or hi.length < n:
+    return #[]
+  let tr = @spark #[@f32.to_u32 (lo[i] + hi[i]) | i <- 0 .. n]
+  let out = @array.fill (n * 3) 0
+  let n2 = n * 2
+  if tr.length < n or n > out.length or n > out.length - n or n2 > out.length or n > out.length - n2:
+    return out
+  for i in 0 .. n:
+    out[i] := f32_bits lo[i]
+    out[n + i] := f32_bits hi[i]
+    out[n2 + i] := tr[i]
+  return out

@@ -1,0 +1,8 @@
+io const run = func (count: U32) => return do:
+  let rows = @array.generate count (func index => return {value: index, extra: @u32.add index 1})
+  let total = 0
+  for row in rows:
+    if @u32.eq (@u32.rem row.value 2) 0:
+      continue
+    total := @u32.add self row.value
+  break total

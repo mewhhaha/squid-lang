@@ -1,0 +1,1 @@
+io const answer = @type.call "div" 42 0

@@ -1,0 +1,9 @@
+func append (xs: own #[U32]) -> (i: U32): #[U32] =>
+  if (i & 1) == 0:
+    return @storage.push xs i
+  return xs
+io run (n: U32): #[U32] =>
+  let xs: #[U32] = Array.with_capacity n
+  for i in 0..n:
+    xs := append self i
+  return xs

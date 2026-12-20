@@ -1,0 +1,2 @@
+// rejects: unknown_value
+func main (): Maybe U32 => return None

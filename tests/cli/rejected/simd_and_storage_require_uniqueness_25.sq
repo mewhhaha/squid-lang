@@ -1,0 +1,10 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let xs = #[0]
+  let keep = #[0]
+  let seen = 0
+  for i in 0..2:
+    xs := @storage.push self i
+    seen := keep[0]
+    keep := xs
+  return seen

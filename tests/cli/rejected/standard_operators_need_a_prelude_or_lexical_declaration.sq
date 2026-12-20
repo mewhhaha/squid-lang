@@ -1,0 +1,2 @@
+// rejects: unknown_operator
+io const answer = 20 >< 22

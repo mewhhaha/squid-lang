@@ -1,0 +1,4 @@
+// rejects: own_argument
+func consume (xs: own #[U32]): #[U32] => return xs
+func forward (xs: #[U32]): #[U32] => return consume xs
+io main (): U32 => return (forward #[1, 2]).length

@@ -1,0 +1,6 @@
+type Borrow is data = $Borrow {target: &U32}
+io const answer = func () => return do:
+  let items: Array U32 = #[40]
+  items[0] := 42
+  let borrowed = $Borrow (&items[0])
+  return @storage.load borrowed.target

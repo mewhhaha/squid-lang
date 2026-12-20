@@ -1,0 +1,53 @@
+import * as simd from "std/simd"
+import { Vec3 } from "std/vector"
+const staged_nmadd = simd.f32_relaxed_nmadd (1.5, 1.0, 2.0, 3.0) (3.0, 0.1, 0.5, 0.25) (1.0, 0.2, -1.0, 0.0)
+const staged_signed = simd.to_u32_signed (simd.f32_from_bits (0xBFF33333, 0xCF000000, 0x7FC00000, 0x4F000000))
+io const staged_signed_words = func () : Array U32 => return do:
+  let (a, b, c, d) = staged_signed
+  break #[a, b, c, d]
+io const staged_negative = func () : Array F32 => return do:
+  let (a, b, c, d) = staged_nmadd
+  break #[a, b, c, d]
+io const signed_words = func () : Array U32 => return do:
+  let left = (0xFFFFFFFF, 0x80000000, 0, 0x7FFFFFFF)
+  let right = (0, 0xFFFFFFFF, 0x80000000, 0)
+  let (a, b, c, d) = simd.u32_lt_signed left right
+  let (e, f, g, h) = simd.u32_min_signed left right
+  let (i, j, k, l) = simd.u32_max_signed left right
+  let (m, n, o, p) = simd.u32_div (9, 10, 11, 12) (2, 3, 4, 5)
+  break #[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p]
+io const divide = func (denominator: U32) : U32 => return do:
+  let (_, quotient, _, _) = simd.u32_div (8, 9, 10, 11) (1, denominator, 2, 3)
+  break quotient
+io const signed_floats = func () : Array F32 => return do:
+  let (a, b, c, d) = simd.to_f32_signed (0xFFFFFFFF, 0x80000000, 0, 0x7FFFFFFF)
+  break #[a, b, c, d]
+io const signed_convert_words = func () : Array U32 => return do:
+  let (a, b, c, d) = simd.to_u32_signed (simd.f32_from_bits (0xBFF33333, 0xCF000000, 0x7FC00000, 0x4F000000))
+  break #[a, b, c, d]
+io const moved = func (seed: F32) : Array F32 => return do:
+  let left = (seed, 1.0, 2.0, 3.0)
+  let right = (4.0, 5.0, 6.0, 7.0)
+  let (a, b, c, d) = simd.f32_shuffle (1, 4, 3, 6) left right
+  let (e, f, g, h) = simd.f32_swizzle (3, 2, 1, 0) left
+  let (i, j, k, l) = simd.f32_broadcast 2 left
+  let (m, n, o, p) = simd.f32_shuffle (7, 7, 0, 0) left right
+  break #[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p]
+io const moved_words = func (seed: U32) : Array U32 => return do:
+  let (a, b, c, d) = simd.u32_shuffle (0, 5, 2, 7) (seed, 1, 2, 3) (4, 5, 6, 7)
+  let (e, f, g, h) = simd.u32_swizzle (1, 1, 3, 0) (seed, 1, 2, 3)
+  let (i, j, k, l) = simd.u32_broadcast 0 (seed, 1, 2, 3)
+  break #[a, b, c, d, e, f, g, h, i, j, k, l]
+io const dots = func (seed: F32) : Array F32 => return do:
+  let left = (seed, 0.1, 1e30, -3.5)
+  let right = (0.3, seed, -1e30, 2.25)
+  let (ax, ay, az, aw) = left
+  let (bx, by, bz, bw) = right
+  let vector = $Vec3 { x: ax, y: ay, z: az }.dot($Vec3 { x: bx, y: by, z: bz })
+  break #[simd.f32_dot3 left right, vector, simd.f32_dot left right, ((ax * bx + ay * by) + az * bz) + aw * bw]
+io const madd = func (seed: F32) : Array F32 => return do:
+  let (a, b, c, d) = simd.f32_relaxed_madd (seed, 1.0, 2.0, 3.0) (3.0, 0.1, 0.5, 0.25) (1.0, 0.2, -1.0, 0.0)
+  break #[a, b, c, d]
+io const nmadd = func (seed: F32) : Array F32 => return do:
+  let (a, b, c, d) = simd.f32_relaxed_nmadd (seed, 1.0, 2.0, 3.0) (3.0, 0.1, 0.5, 0.25) (1.0, 0.2, -1.0, 0.0)
+  break #[a, b, c, d]

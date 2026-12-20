@@ -1,0 +1,150 @@
+type Counter is data = $Counter { rev: U32, count: U32 }
+
+func bump_counter (c: Counter): Counter =>
+  let $Counter { rev, count } = c
+  return $Counter { rev: rev + 1, count: count + 1 }
+
+func small_sum_loop (arr: #[U32]) -> (n: U32): U32 =>
+  if arr.length < n:
+    return 0
+  let acc: U32 = 0
+  for i in 0 .. n:
+    acc := self + arr[i]
+  return acc
+
+// 3B: branchless if-to-select carry updates (U32, F32, Bool) + cross-loop CheckedArray
+io branchless_carries (n: U32): U32 =>
+  let flags = @array.fill n false
+  if flags.length < n:
+    return 0
+  for i in 0 .. n:
+    flags[i] := (i % 3) != 0
+  let count: U32 = 0
+  let sum: U32 = 0
+  let fsum = 0.0
+  let parity = false
+  for i in 0 .. n:
+    if flags[i]:
+      count := self + 1
+      sum := self + i
+      fsum := self + 0.5
+      parity := Bool.not self
+  let pbit: U32 = if parity then 1 else 0
+  return (sum ^ (count * 31) ^ F32.to_u32 (fsum * 10.0)) + pbit
+
+// 3B: if-branch bounds (idx < len, idx >= len else, logical and/or, compound or early exit)
+io branch_bounds_checks (n: U32): U32 =>
+  let xs = @array.fill n 0
+  if xs.length < n:
+    return 0
+  for i in 0 .. n:
+    xs[i] := i * 7 + 3
+  let acc: U32 = 0
+  for i in 0 .. (n + 4):
+    if i < xs.length and xs[i] > 10:
+      acc := self + xs[i]
+    if i >= xs.length:
+      acc := self + 1
+    else:
+      acc := self + xs[i]
+  // Compound 'or' early exit guard
+  let a: U32 = 0
+  let b: U32 = 0
+  for ever:
+    if a >= xs.length or b >= xs.length:
+      break
+    if xs[a] <= xs[b]:
+      acc := self + xs[a]
+      a := self + 1
+    else:
+      acc := self + xs[b]
+      b := self + 1
+  return acc
+
+// 3C: selective invalidation on push/pop/truncate while reading another array,
+// plus OOB trap preservation after pop/truncate!
+io selective_invalidation (n: U32): U32 =>
+  let src = @array.fill n 0
+  if src.length < n:
+    return 0
+  for i in 0 .. n:
+    src[i] := i + 10
+  let dst: #[U32] = #[]
+  let meta = $Counter { rev: 0, count: 0 }
+  for i in 0 .. n:
+    dst := @storage.push self (src[i] * 2)
+    meta := bump_counter self
+  if dst.length > 2:
+    let _ = @storage.pop dst
+    dst := @storage.truncate self (dst.length - 1)
+  let $Counter { rev, count } = meta
+  return small_sum_loop dst dst.length + rev + count
+
+io truncated_oob_trap (n: U32): U32 =>
+  let arr = @array.fill n 5
+  let last = arr.length - 1
+  if last < arr.length:
+    let _ = arr[last]
+  arr := @storage.truncate self (n - 2)
+  // Must NOT reuse stale CheckedArray length or CheckedElem!
+  return arr.at last
+
+// 3C: CheckedElem value cache MUST be invalidated by indexedUpdate and by calls
+func mutate_slot (xs: own #[U32]) -> (idx: U32) -> (v: U32): #[U32] =>
+  if idx < xs.length:
+    xs[idx] := v
+  return xs
+
+io elem_cache_invalidation (n: U32): U32 =>
+  let xs = @array.fill n 10
+  if xs.length < 3:
+    return 0
+  let before = xs[2]
+  xs[2] := 99
+  let after_write = xs[2]
+  // Reuse across both then & else branches of an if condition
+  let pick: U32 = 0
+  if xs[1] <= xs[2]:
+    pick := xs[1] + xs[2]
+  else:
+    pick := xs[2] + xs[1]
+  // Ensure else-branch reuse also works when condition is false
+  let pick2: U32 = 0
+  if xs[2] <= xs[1]:
+    pick2 := xs[2]
+  else:
+    pick2 := xs[1] + 500
+  xs := mutate_slot self 2 777
+  if xs.length < 3:
+    return 0
+  let after_call = xs[2]
+  return before + after_write + pick + pick2 + after_call
+
+// 3C regression (GOAP shape): pre-loop array updated in-place AND pushed inside nested loop/if
+io nested_update_and_push (max_steps: U32): U32 =>
+  let vals: #[U32] = #[10]
+  let closed: #[Bool] = #[false]
+  let stop = false
+  for _ in 0 .. max_steps:
+    if not stop:
+      let pick: U32 = 999999
+      if closed.length >= vals.length:
+        for i in 0 .. vals.length:
+          if not closed[i] and pick == 999999:
+            pick := i
+      if pick == 999999:
+        stop := true
+      else:
+        if pick < closed.length and pick < vals.length:
+          closed[pick] := true
+          let pv = vals[pick]
+          for k in 0 .. 2:
+            if vals.length < max_steps:
+              vals := @storage.push self (pv + k + 1)
+              closed := @storage.push self false
+  let sum: U32 = 0
+  if closed.length >= vals.length:
+    for i in 0 .. vals.length:
+      if closed[i]:
+        sum := self + vals[i]
+  return sum * 100 + vals.length

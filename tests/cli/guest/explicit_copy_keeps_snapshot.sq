@@ -1,0 +1,13 @@
+io snapshot (n: U32) : U32 => return do:
+  let rows = #[1, 2]
+  let before = rows
+  rows := rows.copy
+  rows[0] := n
+  break before[0] + rows[0]
+io grown (n: U32) : U32 => return do:
+  let rows: Array U32 = #[1]
+  let before = rows
+  let fresh = rows.copy
+  fresh := @storage.push self n
+  fresh[0] := n
+  break before.length * 100 + before[0] * 10 + fresh[1]

@@ -1,0 +1,6 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let xs = #[1, 2]
+  let r = &xs
+  xs[0] := 9
+  return (@storage.load r).at 0

@@ -1,0 +1,68 @@
+import * as simd from "std/simd"
+const k = func (x: F32) : F32 => return simd.f32_sum (simd.f32_add (simd.f32_splat x) (2.0, 2.0, 2.0, 2.0))
+io const repro = func (n: U32) : F32 => return do:
+  let total = 0.0
+  for i in 0..n:
+    total := total + k 0.25
+  break total
+// Large enough to stay out of line inside loops as well.
+const step = func (v: simd.F32x4) : simd.F32x4 => return do:
+  let a = simd.f32_add (simd.f32_mul v (0.5, 0.5, 0.5, 0.5)) (1.0, 2.0, 3.0, 4.0)
+  let b = simd.f32_min (simd.f32_max a (simd.f32_splat 0.0)) (simd.f32_splat 100.0)
+  let c = simd.f32_add (simd.f32_mul b (0.75, 0.75, 0.75, 0.75)) b
+  let d = simd.f32_sub c (simd.f32_mul b (0.125, 0.125, 0.125, 0.125))
+  let e = simd.f32_mul (simd.f32_add d (simd.f32_splat 0.5)) (simd.f32_splat 0.5)
+  let f = simd.f32_add e (simd.f32_swizzle (3, 2, 1, 0) d)
+  let g = simd.f32_max (simd.f32_min f (simd.f32_splat 1000.0)) (simd.f32_splat (0.0 - 1000.0))
+  let h = simd.f32_add g (simd.f32_mul g (0.01, 0.02, 0.03, 0.04))
+  break simd.f32_sub h (simd.f32_mul h (0.001, 0.002, 0.003, 0.004))
+io const looped = func (n: U32) : F32 => return do:
+  let acc = simd.f32_splat 1.0
+  for i in 0..n:
+    acc := step acc
+  break simd.f32_sum acc
+io const once = func (x: F32) : F32 => return simd.f32_sum (step (step (simd.f32_splat x)))
+io const piped = func (n: U32) : F32 => return do:
+  let acc = simd.f32_splat 1.0
+  for i in 0..n:
+    acc := acc |> step
+  break simd.f32_sum acc
+const halve = func (v: simd.F32x4) : simd.F32x4 => return if simd.f32_sum v < 1.0 then v else halve (simd.f32_mul v (0.5, 0.5, 0.5, 0.5))
+io const recursive = func (n: U32) : F32 => return simd.f32_sum (halve (simd.f32_splat (@u32.to_f32 n)))
+const ping = func (a: simd.F32x4) => return func (b: simd.F32x4) => return func (n: U32) : simd.F32x4 => return if n == 0 then simd.f32_add a b else pong (step b) a (n - 1)
+const pong = func (a: simd.F32x4) => return func (b: simd.F32x4) => return func (n: U32) : simd.F32x4 => return if n == 0 then simd.f32_sub a b else ping a (step b) (n - 1)
+io const mutual = func (n: U32) : F32 => return simd.f32_sum (ping (simd.f32_splat 1.0) (1.0, 2.0, 3.0, 4.0) n)
+const hash = func (s: simd.U32x4) : simd.U32x4 => return do:
+  let a = simd.u32_xor s (simd.u32_shl 13 s)
+  let b = simd.u32_xor a (simd.u32_shr 17 a)
+  let c = simd.u32_add (simd.u32_xor b (simd.u32_shl 5 b)) (0x9E3779B9, 0x9E3779B9, 0x9E3779B9, 0x9E3779B9)
+  let d = simd.u32_mul (simd.u32_xor c (simd.u32_shr 16 c)) (0x85EBCA6B, 0x85EBCA6B, 0x85EBCA6B, 0x85EBCA6B)
+  break simd.u32_select (simd.u32_lt d (simd.u32_splat 0x80000000)) d (simd.u32_not d)
+io const hashed = func (n: U32) : U32 => return do:
+  let s = (1, 2, 3, 4)
+  for i in 0..n:
+    s := hash s
+  let (a, b, c, d) = s
+  break a ^ b ^ c ^ d
+// Closures keep the boxed ABI and box once per call.
+const blend = func (w: F32) => return func (v: simd.F32x4) : simd.F32x4 => return step (simd.f32_mul v (simd.f32_splat w))
+const apply = func (f: simd.F32x4 -> simd.F32x4) => return func (n: U32) : F32 => return do:
+  let acc = simd.f32_splat 1.0
+  for i in 0..n:
+    acc := f acc
+  break simd.f32_sum acc
+io const direct = func (n: U32) : F32 => return do:
+  let acc = simd.f32_splat 1.0
+  for i in 0..n:
+    acc := blend 0.5 acc
+  break simd.f32_sum acc
+io const partial = func (n: U32) : F32 => return do:
+  let half = blend 0.5
+  let acc = simd.f32_splat 1.0
+  for i in 0..n:
+    acc := half acc
+  break simd.f32_sum acc
+io const passed = func (n: U32) : F32 => return apply (blend 0.5) n
+io const lanes = func (x: F32) : Array F32 => return do:
+  let (a, b, c, d) = step (step (simd.f32_splat x))
+  break #[a, b, c, d]

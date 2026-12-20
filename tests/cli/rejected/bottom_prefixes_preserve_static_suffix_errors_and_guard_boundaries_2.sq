@@ -1,0 +1,2 @@
+// rejects: type_mismatch
+io const answer:Unit->U32=func()=> return @u32.add (@panic "stop") true

@@ -1,0 +1,8 @@
+// rejects: aliased_update
+func id_poly x => return x
+io bad (): U32 =>
+  let xs = #[1]
+  let alias = #[0]
+  alias := id_poly xs
+  xs := @storage.push self 2
+  return alias[0]

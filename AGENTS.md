@@ -43,7 +43,7 @@
 - `python3 scripts/test_compiler.py --dev [FILES...]` builds the debug compiler
   and runs the named `.sq` files, defaulting to `tests/std`. Run the Squid
   suites directly with `squid test tests/std` and `squid test tests/lang`.
-  Run `just test-cli` and `python3 tests/cli/test_guests.py` for CLI checks.
+  Run `just test-cli` and `python3 -m unittest discover -s tests/cli` for CLI checks.
 - `just test` (or `python3 scripts/test_compiler.py`) is the full compiler
   gate. It runs Python tooling tests, the release compiler build, verifiers,
   recorded references, the Goose CLI and host tests and native Squid

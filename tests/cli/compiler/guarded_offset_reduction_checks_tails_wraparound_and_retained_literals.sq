@@ -1,0 +1,6 @@
+io run (xs: #[U32]): U32 =>
+  let sum = 0
+  if xs.length >= 2:
+    for i in 0..(xs.length - 2):
+      sum := self + xs[i + 2]
+  return sum

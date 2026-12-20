@@ -1,0 +1,15 @@
+func scratch_sum (n: U32) -> (seed: U32): U32 =>
+  // 4096 * 4 = 16 KiB per call; 20,000 calls = 320 MiB cumulative (> 64 MiB stack!)
+  let buf: #[U32] = Array.with_capacity 4096
+  for i in 0 .. n:
+    buf := self.push (i ^ seed)
+  let s: U32 = 0
+  for i in 0 .. buf.length:
+    s := self + buf[i]
+  return s
+
+io run_rewind (iters: U32): U32 =>
+  let total: U32 = 0
+  for k in 0 .. iters:
+    total := self + scratch_sum 128 k
+  return total
