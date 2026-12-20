@@ -455,10 +455,14 @@ loops, comprehensions (`~[x * 2 | x <- xs]`), spreads (`~[a, ...xs, b]`), `O(1)`
 [rolling.sq](rolling.sq) provides complete overlapping reductions.
 `fold step initial width values` reduces each window in order, including
 effectful reducers and F32 arithmetic. `monoid combine identity width values`
-uses a balanced persistent buffer; `group combine inverse identity width
-values`
-removes the oldest value on the left before adding the incoming value. The fast
-callbacks must be pure. Callers promise an associative, total combine, a
+keeps balanced runs of consecutive values. It merges equal-sized runs as
+values arrive and splits the oldest run as values leave. Each slide takes
+at most logarithmically many combines. `group combine inverse identity
+width values` removes the oldest value on the left before adding the
+incoming value. It moves at most two buffered items per slide to prepare
+the next half of the queue, so each slide takes constant work outside
+the callbacks and input cursor. Both algorithms wait for a full window
+before calling a reducer. The fast callbacks must be pure. Callers promise an associative, total combine, a
 two-sided identity and, for groups, a two-sided inverse. These are explicit
 algebra contracts; use `fold` when they do not hold. Width zero traps before
 obtaining the input cursor. Copies of a cursor keep independent windows.

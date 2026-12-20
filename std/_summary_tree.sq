@@ -1,4 +1,4 @@
-// Internal persistent AVL storage shared by rolling windows and summaries.
+// Internal persistent AVL storage for summaries.
 type Node s is data =
   | $Empty
   | $Leaf s
@@ -19,10 +19,6 @@ func node_height (node: Node s) : U32 => case node of
   $Empty => 0
   $Leaf _ => 1
   $Branch { height } => height
-func node_total identity -> (node: Node s) => case node of
-  $Empty => identity
-  $Leaf value => value
-  $Branch { total } => total
 func nonempty_total (node: Node s) => case node of
   $Empty => @panic "empty summary branch"
   $Leaf value => value
@@ -83,59 +79,7 @@ func join (combine: s -> s -> s) -> (left: Node s) -> (right: Node s) : Node s =
     return balance combine (join combine left near) far
   return branch combine left right
 
-func drop_first (combine: s -> s -> s) -> (node: Node s) : Node s => case node of
-  $Empty => @panic "summary index out of bounds"
-  $Leaf _ => $Empty
-  $Branch { left, right } => join combine (drop_first combine left) right
-
-// Buffer a complete first window before running any user reducer. Incomplete
-// input never computes a summary and is never polled after its first end.
-func read_nodes (identity: s) -> (count: U32) -> (cursor: i) : Maybe (Node s, i) =>
-  if @u32.eq count 0:
-    return $Just ($Empty, cursor)
-  if @u32.eq count 1:
-    use step <- cursor.next
-    let $Just (value, rest) = step else:
-      return $Nothing
-    return $Just ($Leaf value, rest)
-  let half = @u32.div count 2
-  use first <- read_nodes identity half cursor
-  let $Just (left, middle) = first else:
-    return $Nothing
-  use last <- read_nodes identity (@u32.sub count half) middle
-  let $Just (right, rest) = last else:
-    return $Nothing
-  let height = node_height left
-  if U32.gt (node_height right) height:
-    height := node_height right
-  return $Just ($Branch { length: count, height: @u32.add height 1, total: identity, left, right }, rest)
-
-func reduced (combine: s -> s -> s) -> (node: Node s) : Node s => case node of
-  $Empty => $Empty
-  $Leaf value => $Leaf value
-  $Branch { left, right } => branch combine (reduced combine left) (reduced combine right)
-func folded step -> initial -> (node: Node s) => case node of
-  $Empty => initial
-  $Leaf value => step initial value
-  $Branch { left, right } => do:
-    use accumulated <- folded step initial left
-    return folded step accumulated right
-
 func length ($Tree node) => node_length node
-func total identity -> ($Tree node) => node_total identity node
-func read identity -> count -> cursor =>
-  use result <- read_nodes identity count cursor
-  let $Just (node, rest) = result else:
-    return $Nothing
-  return $Just ($Tree node, rest)
-func reduce (combine: s -> s -> s) -> ($Tree node) => $Tree (reduced combine node)
-func fold step -> initial -> ($Tree node) => folded step initial node
-func first_node (node: Node s) : s => case node of
-  $Empty => @panic "summary index out of bounds"
-  $Leaf value => value
-  $Branch { left } => first_node left
-func first ($Tree node) => first_node node
-func shift (combine: s -> s -> s) -> value -> ($Tree node) => $Tree (join combine (drop_first combine node) ($Leaf value))
 
 // Equal-height runs merge once per internal node. The forest has at most
 // 32 entries for a U32 length, and its final joins preserve source order.

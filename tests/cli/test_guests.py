@@ -36,6 +36,36 @@ class Guests(unittest.TestCase):
                 with self.subTest(name=name):
                     result.result()
 
+    def test_persistent_rolling_windows(self):
+        fixture = HERE / "compiler/cursor_forks_reference_summaries_and_noncommutative_groups.sq"
+        with tempfile.TemporaryDirectory() as tmp:
+            wasm = Path(tmp) / "rolling.wasm"
+            cli("build", fixture, wasm)
+
+            def call(name, arg):
+                return json.loads(cli("run", wasm, name, str(arg)).removeprefix("#"))
+
+            # Permutations compose in order. Exchanging any two operands can
+            # change a window even when a test using addition would pass.
+            permutations = [(0, 1, 2), (1, 0, 2), (2, 1, 0), (0, 2, 1), (1, 2, 0), (2, 0, 1)]
+            for width in (1, 2, 3, 4, 5, 15, 16, 17, 31, 63, 128, 129, 257, 258):
+                expected = []
+                for start in range(258 - width):
+                    p = (0, 1, 2)
+                    for i in range(start, start + width):
+                        p = tuple(p[j] for j in permutations[i % 6])
+                    expected.append(9 * p[0] + 3 * p[1] + p[2])
+                for name in ("monoid", "group"):
+                    with self.subTest(name=name, width=width):
+                        self.assertEqual(call(name, width), expected)
+            for name in ("group", "monoid"):
+                cli("run", wasm, name, "0", status=3)
+            for width in (1, 2, 3, 7, 29):
+                first = width * (width - 1) // 2
+                for name in ("forks", "group_forks"):
+                    self.assertEqual(call(name, width), [first, first + width, first + width, first + 2 * width])
+            self.assertEqual(call("references", 257), list(range(3, 768, 3)))
+
     def test_retained_compilation(self):
         # Replacing the same entry stresses invalidation across unrelated programs.
         # Compare every result with a new process using a different worker count.

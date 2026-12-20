@@ -1,5 +1,3 @@
-import * as tree from "./_summary_tree"
-
 pub type Fold [i, a, s, f] is opaque = {
   width: U32,
   cursor: i,
@@ -38,59 +36,169 @@ pub func Fold.next (state: Fold [i, a, s, f]) => case state.window of
     use total <- fold_window state.step state.initial next_buf
     return $Just (total, $Fold { width: state.width, cursor: rest, step: state.step, initial: state.initial, window: $Just next_buf })
 
+// Cursor copies share immutable stacks. Buffer a full first window in
+// reverse order before running any user reducer.
+type Stack s is data = $Empty | $Push (s, Stack s)
+
+func read_window (width: U32) -> (cursor: i) =>
+  let back = $Empty
+  for _ in 0..width:
+    use step <- cursor.next
+    let $Just (value, rest) = step else:
+      return $Nothing
+    back := $Push (value, self)
+    cursor := rest
+  return $Just (back, cursor)
+
+func reverse (back: Stack s) =>
+  let front: Stack s = $Empty
+  for ever:
+    let $Push (value, rest) = back else:
+      return front
+    front := $Push (value, self)
+    back := rest
+
+// The back is a binary counter of equal-size runs. Merging two runs
+// preserves their order. The front stores the remaining runs in order,
+// together with the total from each run to the end of the front.
+type Run s is data = $Leaf s | $Pair (s, Run s, Run s)
+func run_total (run: Run s) => case run of
+  $Leaf value => value
+  $Pair (total, _, _) => total
+func push combine -> (run: Run s) -> (front: Stack (Run s, s)) =>
+  let $Push ((_, right), _) = front else:
+    return $Push ((run, run_total run), front)
+  return $Push ((run, combine (run_total run) right), front)
+
+func add_run combine -> value -> (count: U32) -> (back: Stack (Run s)) =>
+  let run = $Leaf value
+  for ever:
+    if @u32.eq (@u32.rem count 2) 0:
+      break
+    let $Push (left, rest) = back else:
+      return @panic "missing rolling run"
+    run := $Pair (combine (run_total left) (run_total run), left, self)
+    count := @u32.div self 2
+    back := rest
+  return $Push (run, back)
+
+func transfer combine -> (back: Stack (Run s)) =>
+  let front = $Empty
+  for ever:
+    let $Push (run, rest) = back else:
+      return front
+    front := push combine run self
+    back := rest
+
+func remove_first combine -> (run: Run s) -> (front: Stack (Run s, s)) =>
+  for ever:
+    let $Pair (_, left, right) = run else:
+      return front
+    front := push combine right self
+    run := left
+
 pub type Monoid [i, s, f] is opaque = {
   width: U32,
   cursor: i,
   combine: f,
-  identity: s,
-  window: Maybe (tree.Tree s),
+  front: Stack (Run s, s),
+  back: Stack (Run s),
+  count: U32,
+  added: s,
 }
 pub func monoid (combine: s -> s -> s) -> (identity: s) -> (width: U32) -> values =>
   if @u32.eq width 0:
     return @panic "rolling requires a positive width"
-  return $Monoid { width, cursor: values.iter, combine, identity, window: $Nothing }
+  return $Monoid { width, cursor: values.iter, combine, front: $Empty, back: $Empty, count: 0, added: identity }
 pub func Monoid.iter (state: Monoid [i, s, f]) => state
-pub func Monoid.next (state: Monoid [i, s, f]) => case state.window of
-  $Nothing => do:
-    use result <- tree.read state.identity state.width state.cursor
-    let $Just (buffer, rest) = result else:
-      return $Nothing
-    let summarized = tree.reduce state.combine buffer
-    return $Just (tree.total state.identity summarized, $Monoid { width: state.width, cursor: rest, combine: state.combine, identity: state.identity, window: $Just summarized })
-  $Just previous => do:
-    use step <- state.cursor.next
+pub func Monoid.next (state: Monoid [i, s, f]) =>
+  let $Monoid { width, cursor, combine, front, back, count, added } = state
+  if let $Push ((run, _), tail) = front:
+    use step <- cursor.next
     let $Just (value, rest) = step else:
       return $Nothing
-    let summarized = tree.shift state.combine value previous
-    return $Just (tree.total state.identity summarized, $Monoid { width: state.width, cursor: rest, combine: state.combine, identity: state.identity, window: $Just summarized })
+    cursor := rest
+    front := remove_first combine run tail
+    back := add_run combine value count self
+    if @u32.eq count 0:
+      added := value
+    else:
+      added := combine self value
+    count := @u32.add self 1
+  else:
+    use result <- read_window width cursor
+    let $Just (buffer, rest) = result else:
+      return $Nothing
+    cursor := rest
+    let remaining = reverse buffer
+    for ever:
+      let $Push (value, next) = remaining else:
+        break
+      back := add_run combine value count self
+      count := @u32.add self 1
+      remaining := next
+  if @u32.eq count width:
+    front := transfer combine back
+    back := $Empty
+    count := 0
+  let $Push ((_, prefix), _) = front else:
+    return @panic "empty rolling window"
+  let total = prefix
+  if not (@u32.eq count 0):
+    total := combine self added
+  return $Just (total, $Monoid { width, cursor, combine, front, back, count, added })
 
+func prepend_total combine -> total -> (back: Stack s) =>
+  for ever:
+    let $Push (value, rest) = back else:
+      return total
+    total := combine value self
+    back := rest
+
+// While the front drains, reverse at most two items of the middle per
+// step. The halves differ by at most one, so ready is complete when the
+// front empties. The arriving values then become the next middle.
 pub type Group [i, s, f, g] is opaque = {
   width: U32,
   cursor: i,
   combine: f,
   inverse: g,
-  identity: s,
-  window: Maybe (tree.Tree s),
+  front: Stack s,
+  middle: Stack s,
+  ready: Stack s,
+  back: Stack s,
   total: s,
 }
 pub func group (combine: s -> s -> s) -> (inverse: s -> s) -> (identity: s) -> (width: U32) -> values =>
   if @u32.eq width 0:
     return @panic "rolling requires a positive width"
-  return $Group { width, cursor: values.iter, combine, inverse, identity, window: $Nothing, total: identity }
+  return $Group { width, cursor: values.iter, combine, inverse, front: $Empty, middle: $Empty, ready: $Empty, back: $Empty, total: identity }
 pub func Group.iter (state: Group [i, s, f, g]) => state
-pub func Group.next (state: Group [i, s, f, g]) => case state.window of
-  $Nothing => do:
-    use result <- tree.read state.identity state.width state.cursor
-    let $Just (buffer, rest) = result else:
+pub func Group.next (state: Group [i, s, f, g]) =>
+  let $Group { width, cursor, combine, inverse, front, middle, ready, back, total } = state
+  let $Push (oldest, tail) = front else:
+    let half = @u32.div width 2
+    use first <- read_window (@u32.sub width half) cursor
+    let $Just (left, next) = first else:
       return $Nothing
-    let total = tree.fold state.combine state.identity buffer
-    return $Just (total, $Group { width: state.width, cursor: rest, combine: state.combine, inverse: state.inverse, identity: state.identity, window: $Just buffer, total })
-  $Just previous => do:
-    use step <- state.cursor.next
-    let $Just (value, rest) = step else:
+    use second <- read_window half next
+    let $Just (right, rest) = second else:
       return $Nothing
-    let total = state.combine (state.combine (state.inverse (tree.first previous)) state.total) value
-    let identity = state.identity
-    let unused = func left -> right => identity
-    let buffer = tree.shift unused value previous
-    return $Just (total, $Group { width: state.width, cursor: rest, combine: state.combine, inverse: state.inverse, identity: state.identity, window: $Just buffer, total })
+    total := prepend_total combine self right
+    total := prepend_total combine self left
+    return $Just (total, $Group { width, cursor: rest, combine, inverse, front: reverse left, middle: right, ready, back, total })
+  use step <- cursor.next
+  let $Just (value, rest) = step else:
+    return $Nothing
+  total := combine (combine (inverse oldest) self) value
+  back := $Push (value, self)
+  for _ in 0..2:
+    let $Push (item, next) = middle else:
+      break
+    ready := $Push (item, self)
+    middle := next
+  let $Empty = tail else:
+    return $Just (total, $Group { width, cursor: rest, combine, inverse, front: tail, middle, ready, back, total })
+  if @u32.eq width 1:
+    return $Just (total, $Group { width, cursor: rest, combine, inverse, front: back, middle, ready, back: $Empty, total })
+  return $Just (total, $Group { width, cursor: rest, combine, inverse, front: ready, middle: back, ready: $Empty, back: $Empty, total })

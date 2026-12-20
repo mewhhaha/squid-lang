@@ -5,6 +5,8 @@
 
 Unless otherwise stated, Squid benchmarks ran on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Each suite gives its toolchains, input sizes, and output checks.
 
+**[Goose bulk memory](benchmarks/evidence/measurements/2026-12-20-bulk/README.md)** shows a 10.3× improvement duplicating 1 MiB with the same Wasm. [Rolling windows](benchmarks/evidence/measurements/2026-12-20-rolling/queues.md) benefit from changing the standard library, with a 2.9× improvement for `group` and 1.7× for `monoid`.
+
 **[Rolling windows and summary updates, December 20](benchmarks/evidence/measurements/2026-12-20-rolling/README.md)** compares three Goose interpreter revisions and the default engine on Squid 0.17 using a Ryzen 7 3800X. The optional Linux x64 host ran 11.64× faster than early Goose and 2.50× faster than the default engine on this test file.
 
 **[Generic iterator specialization, December 16](benchmarks/iterators/README.md)** compares array and view pipelines with user-defined generic functions and direct loops on native Wtime and V8.

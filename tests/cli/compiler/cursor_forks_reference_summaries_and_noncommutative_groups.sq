@@ -28,23 +28,27 @@ const permutation = func (index: U32) => return case @u32.rem index 6 of
 const code = func value => return @u32.add (@u32.add (@u32.mul value.a 9) (@u32.mul value.b 3)) value.c
 io const monoid = func (width: U32) => return #[code value | value <- rolling.monoid combine {a: 0, b: 1, c: 2} width (@array.generate 257 permutation)]
 io const group = func (width: U32) => return #[code value | value <- rolling.group combine inverse {a: 0, b: 1, c: 2} width (@array.generate 257 permutation)]
-io const forks = func (width: U32) => return do:
-  let original = rolling.monoid add 0 width (@array.generate 32 (func index => return index))
+func advance_twice original =>
   use first <- original.next
   let $Just (a, rest) = first else:
-    break #[]
+    return #[]
   let saved = rest
   use second <- rest.next
   let $Just (b, next) = second else:
-    break #[]
+    return #[]
   let pressure = @array.fill 8192 99
   use repeated <- saved.next
   let $Just (again, _) = repeated else:
-    break #[]
+    return #[]
   use third <- next.next
   let $Just (c, _) = third else:
-    break #[]
-  break #[a, b, again, c]
+    return #[]
+  return #[a, b, again, c]
+io forks (width: U32) =>
+  return advance_twice (rolling.monoid add 0 width (@array.generate 32 (func index => return index)))
+io group_forks (width: U32) =>
+  let negate = func value => @u32.sub 0 value
+  return advance_twice (rolling.group add negate 0 width (@array.generate 32 (func index => return index)))
 io const references = func (count: U32) => return do:
   let values = @array.generate count (func index => return #[index])
   let windows = rolling.monoid (func (left: Array U32) => return func (right: Array U32) => return @array.concat left right) #[] 3 values
