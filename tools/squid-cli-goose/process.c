@@ -98,7 +98,7 @@ static int launch(Child *child, Bytes args, FILE *in, FILE *out) {
     if (!err) {
         err = posix_spawn_file_actions_adddup2(&actions, fileno(in), STDIN_FILENO);
         if (!err) err = posix_spawn_file_actions_adddup2(&actions, fileno(out), STDOUT_FILENO);
-        if (!err) err = posix_spawn(&child->pid, argv[0], &actions, NULL, argv, environ);
+        if (!err) err = posix_spawnp(&child->pid, argv[0], &actions, NULL, argv, environ);
         posix_spawn_file_actions_destroy(&actions);
     }
     free(argv);
@@ -261,5 +261,17 @@ int64_t squid_available(int64_t id, int64_t timeout) {
 #else
     struct pollfd fd = {fileno(child->output), POLLIN, 0};
     return poll(&fd, 1, timeout) > 0;
+#endif
+}
+
+int64_t squid_cwd(Bytes buffer) {
+#ifdef _WIN32
+    wchar_t cwd[32768];
+    DWORD n = GetCurrentDirectoryW(32768, cwd);
+    if (!n || n >= 32768) return 0;
+    return WideCharToMultiByte(CP_UTF8, 0, cwd, n, buffer.data, buffer.len, NULL, NULL);
+#else
+    if (!getcwd(buffer.data, buffer.len)) return 0;
+    return strlen(buffer.data);
 #endif
 }

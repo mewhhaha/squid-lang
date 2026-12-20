@@ -55,7 +55,7 @@ fn parent(path: Text) -> Text {
 }
 
 fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:]) {
-    var root = str(parent(entry));
+    var root = absolute(parent(entry));
     var manifest: u8[>..] = [];
     for i in 64 {
         if read_file(str(root,"/squid.json"),manifest) { break; }
@@ -72,8 +72,11 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:]) {
         var dep = deps.first;
         while dep {
             let path = string_field(dep,"path");
-            if path.len > 0 {
+            let _,short = json::as_string(dep);
+            let git = short || string_field(dep,"git").len > 0;
+            if package_name(dep.key) && (path.len > 0 || git) {
                 var dir = str(root,"/",path);
+                if git && path.len == 0 { format(dir,".squid/packages/",dep.key); }
                 if starts_with(path,"/") { dir.resize(0); dir.append(path); }
                 if dep.key == "std" {
                     stdroot.resize(0);
@@ -149,5 +152,24 @@ fn project_command(argv: u8[:][:]) -> i32 {
     if machine { write_stdout(out); }
     else if status != 0 { write_stderr(out); }
     else { print(str("ok  ",entry)); }
+    return status as i32;
+}
+
+extern fn cwd(buf: u8[:]) -> i64 = "squid_cwd";
+
+fn absolute(path: Text) -> u8[>..] {
+    if starts_with(path,"/") || (path.len > 2 && path[1] == ':') { return str(path); }
+    var buf: u8[32768] = [0;32768];
+    let len = cwd(buf);
+    if len == 0 { return str(path); }
+    if path == "." { return str(buf[..len]); }
+    return str(buf[..len],"/",path);
+}
+
+fn command(cmd: Text, result: u8[>..]&) -> i32 {
+    let child = spawn_process(cmd,"");
+    if child == 0 { return fail("Could not start external command"); }
+    let status = wait_process(child,1);
+    collect(child,result);
     return status as i32;
 }

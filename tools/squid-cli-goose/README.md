@@ -36,10 +36,10 @@ handling, protocol messages and analysis live in Goose.
 
 The release workflow still packages the Rust CLI. Goose supports ordinary
 project builds, checks, dependency bundles, ABI 8 execution, validation,
-test reports, guide topics and the editor commands above. There is no
+test reports, guide topics, API documentation, package manifests, path
+and Git dependencies, direct `wtime-aot` commands and the editor commands above. There is no
 fallback from the Goose executable to Rust. The Rust CLI still covers
-package management, API documentation, generated project overlays, WASI,
-AOT and optimization policies. Formatting keeps parentheses and long
+generated project overlays, WASI, integrated AOT and optimization policies. Formatting keeps parentheses and long
 expressions intact. Lint coverage is partial, and navigation is limited to the
 open document. Inferred type hovers and project-wide refactorings still
 need migration.

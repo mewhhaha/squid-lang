@@ -1,3 +1,5 @@
+import doc;
+import packages;
 import version;
 import manual;
 import runner;
@@ -131,8 +133,18 @@ fn editor(argv: u8[:][:]) -> i32 {
 
 fn main() {
     let argv = args();
-    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <run|test|exports|validate|check|build|dependencies|fmt|lint|lsp|guide|explain> [options]"); return; }
+    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <run|test|exports|validate|check|build|dependencies|fmt|lint|lsp|guide|explain|doc|pkg|aot> [options]"); return; }
     if one_of(argv[1],"--version -V") { print(str("squid ",cli_version," (Goose wtime)")); return; }
+    if argv[1] == "doc" { exit(doc_command(argv)); }
+    if argv[1] == "aot" {
+        var cmd = str(tool("WTIME_AOT_BIN","wtime-aot"),"\0");
+        for arg in argv[2..] { format(cmd,arg,"\0"); }
+        var result: u8[>..] = [];
+        let status = command(cmd,result);
+        write_stdout(result);
+        exit(status);
+    }
+    if argv[1] == "pkg" { exit(packages(argv)); }
     if one_of(argv[1],"guide explain") { exit(manual(argv)); }
     if argv[1] == "lsp" && argv.len > 2 && one_of(argv[2],"--help -h") { print("Usage: squid lsp [--stdio] [project options]"); return; }
     if one_of(argv[1],"run validate exports") { exit(runtime_command(argv)); }

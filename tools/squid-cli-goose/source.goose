@@ -111,3 +111,12 @@ fn discover(paths: Text[>..]&, names: u8[>..]&) -> bool {
     sort(paths) { a,b => compare(a,b) < 0 }
     return true;
 }
+
+fn package_name(name: Text) -> bool {
+    if name.len == 0 { return false; }
+    for c,i in name {
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { continue; }
+        if i == 0 || !((c >= '0' && c <= '9') || c == '_' || c == '-') { return false; }
+    }
+    return true;
+}

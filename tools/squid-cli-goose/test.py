@@ -16,6 +16,55 @@ def cli(*args, source="", status=0):
     return p.stdout
 
 
+class Projects(unittest.TestCase):
+    def test_documentation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "math.sq"
+            src.write_text("//! Arithmetic\n/// A <simple> example.\npub func twice (x: U32): U32 => x + x\n")
+            self.assertIn("func twice", cli("doc", tmp, "--search", "twice"))
+            self.assertFalse(list(Path(tmp).glob("*.sq-tmp")))
+            out = Path(tmp) / "docs"
+            cli("doc", src, "--out", out, "--html")
+            page = (out / "index.html").read_text()
+            self.assertIn("A &lt;simple&gt; example.", page)
+            self.assertIn("Arithmetic", page)
+
+    def test_guide(self):
+        self.assertIn("produce:", cli("guide", "streams"))
+        self.assertIn("## SPENT_VALUE", cli("explain", "spent-value"))
+
+    def test_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def pkg(*args):
+                return subprocess.check_output([CLI, "pkg", *args], cwd=root, text=True, timeout=15)
+
+            pkg("init", "demo")
+            path = root / "squid.json"
+            data = json.loads(path.read_text())
+            self.assertEqual(data["name"], "demo")
+            data["tests"] = {"files": ["main.sq"]}
+            path.write_text(json.dumps(data))
+            (root / "my lib").mkdir()
+            pkg("add", "helper", "--path", "my lib")
+            self.assertIn("helper", pkg("list"))
+            self.assertIn("my lib", pkg("check"))
+            pkg("remove", "helper")
+            self.assertEqual(json.loads(path.read_text()), data)
+            self.assertTrue((root / "main.sq").is_file())
+            git = root / "local"
+            git.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=git, check=True)
+            subprocess.run(["git", "-c", "user.email=squid@example.org", "-c", "user.name=Squid",
+                            "commit", "-q", "--allow-empty", "-m", "fixture"], cwd=git, check=True)
+            pkg("add", "helper", str(git))
+            pkg("install")
+            pkg("check")
+            lock = json.loads((root / "squid.lock").read_text())
+            self.assertEqual(lock["packages"]["helper"]["source"], str(git))
+
+
 class Editor(unittest.TestCase):
     def test_spacing(self):
         for before, after in [
