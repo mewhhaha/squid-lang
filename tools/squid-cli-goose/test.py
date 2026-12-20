@@ -645,10 +645,13 @@ class LanguageServer(unittest.TestCase):
             helper = root / "math.sq"
             helper.write_text("pub func saved () => 1\n")
             client = root / "other.sq"
-            client.write_text('import * as m from "./math"\nfunc bar () => m.double 2\n')
+            client.write_text('import * as m from "./math"\nfunc bar () => m.double 2\n'
+                              'func shadow (m: Pt) => m.double\n')
             uri = (root / "main.sq").as_uri()
             source = ('import { double } from "./math"\nfunc run () => double 2\n'
-                      'func shadow (double: U32) => double\n')
+                      'func shadow (double: U32) => double\n'
+                      'func local () => { double: 1 }\n'
+                      'func loop (values: #[U32]) =>\n  for double in values:\n    use log double\n')
             r = editor_session({uri: source, helper.as_uri(): "// Multiply\npub func double (x: U32) => x + x\n"}, {
                 "def": ("definition", 1, 16, {}),
                 "hover": ("hover", 1, 16, {}),
@@ -664,6 +667,31 @@ class LanguageServer(unittest.TestCase):
             changes = r["rename"]["changes"]
             self.assertEqual({k: len(v) for k, v in changes.items()}, {uri: 2, helper.as_uri(): 1, client.as_uri(): 1})
             self.assertEqual([e["range"]["start"]["line"] for e in changes[uri]], [0, 1])
+            self.assertEqual(changes[client.as_uri()][0]["range"]["start"]["line"], 1)
+
+    def test_apply_project_rename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            helper = root / "math.sq"
+            helper.write_text("pub func double (x: U32): U32 => x + x\n")
+            main = root / "main.sq"
+            main.write_text('import { double } from "./math"\nio answer (): U32 => double 21\n')
+            before = cli("run", main, "answer")
+            r = editor_session({main.as_uri(): main.read_text()}, {
+                "rename": ("rename", 1, 21, {"newName": "twice"}),
+            }, root.as_uri())
+            for path in (main, helper):
+                edits = r["rename"]["changes"][path.as_uri()]
+                lines = path.read_text().splitlines(keepends=True)
+                for change in sorted(edits, key=lambda e: e["range"]["start"]["line"], reverse=True):
+                    start, end = change["range"]["start"], change["range"]["end"]
+                    line = start["line"]
+                    self.assertEqual(lines[line][start["character"]:end["character"]], "double")
+                    lines[line] = lines[line][:start["character"]] + change["newText"] + lines[line][end["character"]:]
+                path.write_text("".join(lines))
+                self.assertNotIn("double", path.read_text())
+            self.assertEqual(before, "42\n")
+            self.assertEqual(cli("run", main, "answer"), before)
 
     def test_local_rename(self):
         uri = "untitled:rename"

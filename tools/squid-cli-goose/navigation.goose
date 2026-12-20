@@ -166,15 +166,16 @@ fn location(uri: Text, s: Text, t: Word) -> u8[>..] {
 }
 
 // Resolve either an explicitly imported name or a qualified namespace use.
-fn imported(w: const Word[:], i: i64, decl: i64) -> Text {
-    if i < 0 { return ""; }
+fn imported(w: const Word[:], i: i64, ids: const i64[:]) -> Text {
+    if i < 0 || !identifier(w[i]) || field_label(w,i) { return ""; }
+    let decl = ids[i];
     if decl >= 0 && at(w,row_start(w,decl)) != "import" { return ""; }
     let qualified = at(w,i-1) == ".";
     for t,j in w {
         if t.text != "import" { continue; }
         let end = row_end(w,j);
         if at(w,j+1) == "*" {
-            if qualified && at(w,i-2) == at(w,j+3) { return at(w,end-1); }
+            if qualified && i >= 2 && ids[i-2] == j+3 { return at(w,end-1); }
         } else if !qualified {
             for k in j+2..max(j+2,end-2) {
                 if at(w,k) == w[i].text && at(w,k-1) != "as" && (at(w,k+1) != "as" || i == k) { return at(w,end-1); }
@@ -224,7 +225,7 @@ fn references(server: Session, method: Text, params: json::Node?, uri: Text, s: 
     let name = w[chosen].text;
     let resolved = bindings(w);
     let decl = resolved[chosen];
-    let module = imported(w,chosen,decl);
+    let module = imported(w,chosen,resolved);
     var origin = str(uri);
     if module.len > 0 { origin = module_uri(server,uri,module); }
     else if decl < 0 { return str(empty); }
@@ -263,7 +264,7 @@ fn references(server: Session, method: Text, params: json::Node?, uri: Text, s: 
             if here {
                 if ids[i] != target || (i == target && !include && !rename) { continue; }
             } else {
-                let lit = imported(words,i,ids[i]);
+                let lit = imported(words,i,ids);
                 if lit.len == 0 || module_uri(server,path,lit)[..] != origin[..] { continue; }
             }
             if rename {

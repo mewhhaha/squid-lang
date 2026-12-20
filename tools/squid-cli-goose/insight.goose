@@ -101,7 +101,7 @@ fn signature_help(server: Session, uri: Text, s: Text, w: const Word[:], cursor:
                 }
             }
         } else if identifier(t) && idx < 0 {
-            let literal = imported(w,i,idx);
+            let literal = imported(w,i,resolved);
             if literal.len > 0 {
                 var data: u8[>..] = [];
                 if read_source(server,module_uri(server,uri,literal),data) {
@@ -185,7 +185,7 @@ fn binding_type(server: Session, uri: Text, w: const Word[:], s: Text, ids: cons
     var call = idx+2;
     if at(w,call+1) == "." { call += 2; }
     if call >= w.len || !identifier(w[call]) || w[call].line != w[idx].line { return str(""); }
-    let literal = imported(w,call,ids[call]);
+    let literal = imported(w,call,ids);
     if literal.len == 0 { return str(""); }
     var data: u8[>..] = [];
     if !read_source(server,module_uri(server,uri,literal),data) { return str(""); }

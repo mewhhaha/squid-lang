@@ -90,6 +90,7 @@ fn symbol_kind(w: const Word[:], i: i64) -> i64 {
     if one_of(a,"func io") && !one_of(at(w,i),"const func") { return 12; }
     if a == "type" { return 5; }
     if a == "const" && at(w,i+1) != "." { return 14; }
+    if a == "for" && one_of(at(w,i+1),"in :=") { return 13; }
     if a == "let" || a == "as" || (a == "(" && at(w,i+1) == ":") { return 13; }
     return 0;
 }
@@ -118,6 +119,10 @@ fn open_symbols(out: u8[>..]&, uri: Text, s: Text, query: Text) {
     symbols(out,w,s,uri,query,true);
 }
 
+fn field_label(w: const Word[:], i: i64) -> bool {
+    return at(w,i+1) == ":" && one_of(at(w,i-1),"{ ,");
+}
+
 // Resolve names against visible declarations. Top-level functions can be
 // called before their definition. Parameters end with their function body.
 fn bindings(w: const Word[:]) -> i64[>..] {
@@ -133,12 +138,13 @@ fn bindings(w: const Word[:]) -> i64[>..] {
         if i == 0 || w[i-1].line != t.line {
             while locals.len > 0 {
                 let last = locals[locals.len-1];
-                if t.indent > 0 && t.indent >= w[last].indent { break; }
+                if t.indent > w[last].indent ||
+                   (t.indent > 0 && t.indent == w[last].indent && at(w,last-1) != "for") { break; }
                 locals.resize(locals.len-1);
             }
         }
         if t.tag != tok::identifier && t.tag != tok::type_identifier { continue; }
-        if at(w,i-1) == "." || (at(w,i+1) == ":" && one_of(at(w,i-1),"{ ,")) { continue; }
+        if at(w,i-1) == "." || field_label(w,i) { continue; }
         if symbol_kind(w,i) != 0 {
             if t.indent > 0 || at(w,i-1) == "(" { locals.push(i); }
             result[i] = i;
@@ -146,7 +152,18 @@ fn bindings(w: const Word[:]) -> i64[>..] {
         }
         for j in locals.len {
             let idx = locals[locals.len-1-j];
-            if w[idx].text == t.text { result[i] = idx; break; }
+            if w[idx].text != t.text { continue; }
+            // Initializers and loop iterables see the previous binding.
+            if w[idx].line == t.line {
+                if at(w,idx-1) == "let" { continue; }
+                if at(w,idx-1) == "for" {
+                    var colon = idx+1;
+                    while colon < i && w[colon].text != ":" { colon++; }
+                    if colon == i { continue; }
+                }
+            }
+            result[i] = idx;
+            break;
         }
         if result[i] < 0 {
             for idx in globals { if w[idx].text == t.text { result[i] = idx; break; } }
@@ -291,7 +308,7 @@ fn document_feature(server: Session, method: Text, params: json::Node?, uri: Tex
         }
         let resolved = bindings(w);
         let decl = resolved[chosen];
-        let literal = imported(w,chosen,decl);
+        let literal = imported(w,chosen,resolved);
         if literal.len > 0 {
             let path = module_uri(server,uri,literal);
             var data: u8[>..] = [];
