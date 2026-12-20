@@ -223,6 +223,141 @@ test "last" => ()
         for n in (0, 1, 2, 65537):
             self.assertEqual(cli("run", wasm, "scan", str(n)), (f"{max(n-1, 0)}\n", ""))
 
+    def test_signed_remainder_with_variable_divisor(self):
+        # Wasm keeps the dividend's sign. Exercise a register divisor as
+        # well as the metered interpreter, which uses a separate loop.
+        for width, extend, wrap in (("i32", "", ""), ("i64", "i64.extend_i32_s", "i32.wrap_i64")):
+            wat = f"""(module
+              (memory (export "squid:memory") 1)
+              (func $rem (param {width} {width}) (result {width})
+                local.get 0 local.get 1 {width}.rem_s)
+              (func (export "check") (param i32) (result i32)
+                local.get 0 {extend} {width}.const 4 call $rem {wrap}))"""
+            values = [n & 0xffffffff for n in (-7, -1, 7, 0, -8)]
+            expected = b"".join(struct.pack("<IQQ", 0, 8, n & 0xffffffff)
+                                for n in (-3, -1, 3, 0, 0))
+            for fuel in (0, 5000):
+                self.assertEqual(self.check_module(wat.encode(), values, fuel), expected)
+
+    def test_register_memory_grow_and_fill(self):
+        # Cross the 1 MiB flat-to-sparse threshold inside a register-compiled
+        # function, verify prior bytes survive, fill new pages, and catch OOB.
+        wat = b"""(module
+          (memory (export "squid:memory") 1 24)
+          (func (export "check") (param i32) (result i32) (local $prev i32)
+            i32.const 16 i32.const 0x12345678 i32.store
+            local.get 0 memory.grow local.set $prev
+            local.get $prev i32.const -1 i32.eq
+            if i32.const 9999 return end
+            i32.const 1114112 i32.const 7 i32.const 32 memory.fill
+            i32.const 16 i32.load
+            i32.const 1114112 i32.load8_u i32.add
+            memory.size i32.add))"""
+        for fuel in (0, 5000):
+            # Growing by 17 pages reaches 18 pages (> 1 MiB); byte 1114112 is page 17.
+            out = self.check_module(wat, (17,), fuel)
+            self.assertEqual(out, struct.pack("<IQQ", 0, 8, 0x12345678 + 7 + 18))
+            # Growing past max returns -1 without trapping.
+            out_fail = self.check_module(wat, (30,), fuel)
+            self.assertEqual(out_fail, struct.pack("<IQQ", 0, 8, 9999))
+        # Out-of-bounds memory.fill traps cleanly.
+        trap = self.check_module(wat, (1,), 0)
+        self.assertEqual(struct.unpack_from("<I", trap)[0], 3)
+        self.assertIn(b"out of bounds", trap)
+
+    def test_scalar_loop_with_calls_and_traps(self):
+        # A function with a vector local compiles its scalar loop with direct
+        # calls to a guest helper; traps inside the callee still report cleanly.
+        wat = b"""(module
+          (memory (export "squid:memory") 1)
+          (func $step (param i32 i32) (result i32)
+            local.get 1 i32.const 13 i32.eq if unreachable end
+            local.get 0 local.get 1 i32.const 2 i32.shl i32.add i32.load
+            local.get 1 i32.add)
+          (func (export "check") (param i32) (result i32)
+            (local $v v128) (local $i i32) (local $sum i32)
+            v128.const i32x4 10 20 30 40 local.set $v
+            i32.const 0 local.get $v v128.store
+            block $exit
+              loop $again
+                local.get $i local.get 0 i32.ge_u br_if $exit
+                i32.const 0 local.get $i i32.const 3 i32.and call $step
+                local.get $sum i32.add local.set $sum
+                local.get $i i32.const 1 i32.add local.set $i
+                br $again
+              end
+            end
+            local.get 0 i32.const 99 i32.eq
+            if i32.const 0 i32.const 13 call $step drop end
+            local.get $sum local.get $v i32x4.extract_lane 2 i32.add))"""
+        expected = sum((10, 20, 30, 40)[i & 3] + (i & 3) for i in range(8)) + 30
+        for fuel in (0, 5000):
+            self.assertEqual(self.check_module(wat, (8,), fuel), struct.pack("<IQQ", 0, 8, expected))
+        trap = self.check_module(wat, (99,), 0)
+        self.assertEqual(struct.unpack_from("<I", trap)[0], 3)
+        self.assertIn(b"unreachable", trap)
+
+    def test_vector_survives_deep_scalar_calls(self):
+        wat = b"""(module
+          (memory (export "squid:memory") 1)
+          (func $descend (param i32) (result i32)
+            local.get 0 i32.eqz if i32.const 0 return end
+            local.get 0 i32.const 1 i32.sub call $descend i32.const 1 i32.add)
+          (func (export "check") (param i32) (result i32)
+            (local $v v128) (local $i i32)
+            v128.const i32x4 1 2 3 999 local.set $v
+            block $exit
+              loop $again
+                local.get $i i32.const 4 i32.ge_u br_if $exit
+                local.get 0 call $descend drop
+                local.get $i i32.const 1 i32.add local.set $i
+                br $again
+              end
+            end
+            local.get $v i32x4.extract_lane 3))"""
+        for fuel in (0, 50000):
+            self.assertEqual(self.check_module(wat, (160,), fuel), struct.pack("<IQQ", 0, 8, 999))
+
+    def test_word_shuffle_and_sparse_stride_vectors(self):
+        # Exercise word-aligned shuffles, i64x2 extmul/extend/shr_u, and sparse
+        # vectors separated by 16 pages (1 MiB) so direct-mapped slots collide
+        # without XOR folding.
+        wat = b"""(module
+          (memory (export "squid:memory") 34)
+          (func (export "check") (param i32) (result i32)
+            (local $a v128) (local $b v128) (local $acc v128) (local $i i32)
+            v128.const i32x4 1 2 3 4 local.set $a
+            v128.const i32x4 10 20 30 40 local.set $b
+            i32.const 65536 local.get $a v128.store
+            i32.const 1114112 local.get $b v128.store
+            block $exit
+              loop $again
+                local.get $i local.get 0 i32.ge_u br_if $exit
+                i32.const 65536 v128.load
+                i32.const 1114112 v128.load
+                i32x4.mul
+                local.tee $a
+                local.get $b
+                i8x16.shuffle 0 1 2 3 16 17 18 19 20 21 22 23 24 25 26 27
+                local.get $a
+                local.get $a
+                i8x16.shuffle 12 13 14 15 12 13 14 15 12 13 14 15 12 13 14 15
+                i32x4.add
+                local.get $acc i32x4.add local.set $acc
+                local.get $i i32.const 1 i32.add local.set $i
+                br $again
+              end
+            end
+            local.get $acc i32x4.extract_lane 0
+            local.get $acc i32x4.extract_lane 1 i32.add
+            local.get $acc i32x4.extract_lane 2 i32.add
+            local.get $acc i32x4.extract_lane 3 i32.add))"""
+        # a*b = [10, 40, 90, 160]; shuf1 = [10, 10, 20, 30]; shuf2 = [160, 160, 160, 160]
+        # sum per iteration = (170 + 170 + 180 + 190) = 710
+        for fuel in (0, 5000):
+            self.assertEqual(self.check_module(wat, (0, 5), fuel),
+                             struct.pack("<IQQIQQ", 0, 8, 0, 0, 8, 5 * 710))
+
     def test_store_isolation(self):
         # A guest with no reset helper makes residual memory and globals
         # visible even after an invocation that traps.

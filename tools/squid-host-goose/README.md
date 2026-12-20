@@ -28,16 +28,18 @@ Rebuild the host with `just build-goose-host`. The build verifies and caches
 The build uses Git to apply [Squid's Goose changes](../../scripts/wtime-0.18.10.patch)
 to a temporary copy. The interpreter keeps values in registers through
 nested blocks, conditions and loops, including common 128-bit vector
-operations. It stores the two halves of each vector 256 slots apart in
-the existing 512-slot buffer. Call-free loops can use this space because
-they never need to reserve registers for a callee.
+operations. Ordinary runs use a short dispatch loop with a 512-slot
+register window. When a scalar loop calls a guest function, its callee
+gets space beyond every live local, including the upper halves of vectors.
+Loops that combine vector operations and calls still use normal dispatch.
 
 The interpreter checks branches against the outer loop and its exit
 block. Branches beyond those labels, unsupported instructions and loops
 over 512 instructions use normal dispatch. Metered loops with conditional
-or vector operations retain per-instruction accounting.
-[Timing and correctness checks](../../benchmarks/evidence/measurements/2026-12-20-registers/README.md)
-cover warm invocations and fresh CLI processes.
+or vector operations retain per-instruction accounting. The fast loop caches
+sparse memory page offsets and returns to general execution for growth or
+unhandled operations. The [measurements](../../benchmarks/evidence/measurements/2026-12-20-dispatch/README.md)
+cover warm invocations and fresh CLI processes on identical Wasm.
 
 On Linux x64 the downloaded AOT compiler builds a fresh
 compiler that checks for a shared vector register before overwriting it.

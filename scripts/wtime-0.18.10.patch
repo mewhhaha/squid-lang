@@ -1,12 +1,88 @@
+diff --git a/aot/x64_vreg.goose b/aot/x64_vreg.goose
+index 9cb55af..3c703ed 100644
+--- a/aot/x64_vreg.goose
++++ b/aot/x64_vreg.goose
+@@ -7775,7 +7775,7 @@ fn vs_step(
+             if lhs.kind == VK_VLOCAL && ip + 1 < ins_end && m.insns[ip + 1].opcode == 0x21 {
+                 let dst_lid = m.insns[ip + 1].a;
+                 if vs_is_v128_local(offsets, dst_lid) && vs.vlocal_reg[dst_lid] >= 0
+-                    && !(rhs.kind == VK_VLOCAL && rhs.local_idx == dst_lid)
++                    && !vs_vec_aliases_xmm(vs, rhs, vs.vlocal_reg[dst_lid] as! u8)
+                     && !vs_vlocal_below(vs, dst_lid, vs.stack.len) {
+                     let dx = vs.vlocal_reg[dst_lid] as! u8;
+                     let sx = vs.vlocal_reg[lhs.local_idx];
+diff --git a/runtime/engine.goose b/runtime/engine.goose
+index a757d56..1ee7952 100644
+--- a/runtime/engine.goose
++++ b/runtime/engine.goose
+@@ -171,6 +171,7 @@ root struct Engine {
+ struct FastLoop {
+     entry: i64 = -1,
+     uses_memory: bool = false,
++    has_calls: bool = false,
+ }
+
+ struct FastFunction {
+diff --git a/runtime/exec.goose b/runtime/exec.goose
+index d8c2ba9..5ab9132 100644
+--- a/runtime/exec.goose
++++ b/runtime/exec.goose
+@@ -1378,13 +1378,7 @@ fn exec_simd(s: Store&, inst_id: i64, ins: wdec::Instruction) -> wtype::Error {
+         // i8x16.shuffle
+         let b = s.stack.pop();
+         let a = s.stack.pop();
+-        var rlo: u64 = 0;
+-        var rhi: u64 = 0;
+-        for k in 16 {
+-            let sel = v128_get_u8(ins.u64_val, ins.u64_val2, k);
+-            let byte = if sel < 16 { v128_get_u8(a.lo, a.hi, sel) } else { v128_get_u8(b.lo, b.hi, sel - 16) };
+-            v128_set_u8(rlo, rhi, k, byte);
+-        }
++        let rlo,rhi = vec_shuffle(a.lo,a.hi,b.lo,b.hi,ins.u64_val,ins.u64_val2);
+         s.stack.push(wtype::val_v128(rlo, rhi));
+     } else if !is_relaxed && sub >= 15 && sub <= 20 {
+         // splats
+@@ -1437,10 +1431,10 @@ fn exec_simd(s: Store&, inst_id: i64, ins: wdec::Instruction) -> wtype::Error {
+         let a = s.stack.pop();
+         let rlo, rhi = eval_simd_ternary(op, a.lo, a.hi, b.lo, b.hi, c.lo, c.hi);
+         s.stack.push(wtype::val_v128(rlo, rhi));
+-    } else if !is_relaxed && (sub == 83 || sub == 99 || sub == 100 || sub == 131 || sub == 132 || sub == 163 || sub == 164 || sub == 195 || sub == 196) {
++    } else if !is_relaxed && vec_reduction(sub) {
+         let a = s.stack.pop();
+         s.stack.push(wtype::val_u32(eval_simd_to_i32(op, a.lo, a.hi)));
+-    } else if !is_relaxed && ((sub >= 107 && sub <= 109) || (sub >= 139 && sub <= 141) || (sub >= 171 && sub <= 173) || (sub >= 203 && sub <= 205)) {
++    } else if !is_relaxed && vec_shift(sub) {
+         let sh = wtype::val_as_u32(s.stack.pop());
+         let a = s.stack.pop();
+         let rlo, rhi = eval_simd_shift(op, a.lo, a.hi, sh);
+@@ -2465,7 +2459,12 @@ fn finish_fast_loop(eng: const Engine&, s: Store&, fi_idx: i64, ip: i64, end_ip:
+     let step_err = out.err;
+     if copy_locals && out.kind == OutcomeKind.Returned {
+         let frame = s.frames[fi_idx];
+-        for i in frame.locals_count { s.locals[frame.locals_base+i].lo = s.fast_regs[i]; }
++        for i in frame.locals_count {
++            s.locals[frame.locals_base+i].lo = s.fast_regs[i];
++            if s.locals[frame.locals_base+i].kind == wtype::ValKind.V128 {
++                s.locals[frame.locals_base+i].hi = s.fast_regs[i+VHI];
++            }
++        }
+     }
+     if lowered {
+         s.frames[fi_idx].ip = end_ip+1;
+diff --git a/runtime/fast.goose b/runtime/fast.goose
+index c6b6dd0..a57746d 100644
 --- a/runtime/fast.goose
 +++ b/runtime/fast.goose
-@@ -11,4 +11,5 @@
+@@ -10,6 +10,7 @@ import decode.module;
+ import runtime.numeric;
  import runtime.store;
  import runtime.scalar_memory;
 +import runtime.v128;
 
  // ---- Packed 64-bit Register Bytecode Instruction Format ----
-@@ -92,4 +93,12 @@
+ // bits  0..7 : opcode (integer, control or memory operation)
+@@ -91,6 +92,36 @@ let FOP_UNREACHABLE: u8 = 70;
+ let FOP_DEFER_CALL: u8 = 71;
  let FOP_RET_MANY: u8 = 72; // a=first result register, b=count
  let FOP_CALL_INDIRECT: u8 = 73; // a=destination, b=arguments, c=selector, aux=source PC
 +// Call-free loops use at most 256 of 512 slots. Store vector high halves
@@ -17,9 +93,334 @@
 +let FOP_VEC_MOV: u8 = 77;
 +let FOP_VEC_SELECT: u8 = 78;
 +let FOP_SHUFFLE: u8 = 79;
++let FOP_V_I32X4_ADD: u8 = 80;
++let FOP_V_I32X4_MUL: u8 = 81;
++let FOP_V_I32X4_SHR_U_IMM: u8 = 82;
++let FOP_V_AND: u8 = 83;
++let FOP_V_I64X2_ADD: u8 = 84;
++let FOP_V_I64X2_SHR_U_IMM: u8 = 85;
++let FOP_V_EXTMUL_LO: u8 = 86;
++let FOP_V_EXTMUL_HI: u8 = 87;
++let FOP_V_EXTEND_LO: u8 = 88;
++let FOP_V_EXTEND_HI: u8 = 89;
++let FOP_V_SHUFFLE_U32X4: u8 = 90;
++let FOP_V_I32X4_SUB: u8 = 91;
++let FOP_V_I32X4_EQ: u8 = 92;
++let FOP_BR_IF_GE_U_I32: u8 = 93;
++let FOP_BR_IF_GE_U_I64: u8 = 94;
++let FOP_MEM_SIZE: u8 = 95;
++let FOP_MEM_GROW: u8 = 96;
++let FOP_MEM_FILL: u8 = 97;
++let FOP_AND_I32_IMM: u8 = 98;
++let FOP_SHL_I32_IMM: u8 = 99;
++let FOP_SHR_U_I32_IMM: u8 = 100;
++let FOP_LOAD_I32_IDX: u8 = 101;
  let FOP_MEMORY_COPY: u8 = 74; // a=destination, b=source, c=length, memory zero
 
-@@ -1133,4 +1142,49 @@
+ // Cache module indices only. The same code may run against several
+@@ -327,12 +358,16 @@ fn fast_compile_body(
+ // Loop headers are known immediately. Thread unresolved forward edges
+ // through the spare target field until the matching end. Zero ends the list.
+ fn fast_edge(eng: Engine&, target: LowerBlock&, op: u8, a: i64) {
++    fast_edge_ex(eng, target, op, a, 0, 0);
++}
++
++fn fast_edge_ex(eng: Engine&, target: LowerBlock&, op: u8, a: i64, b: i64, c: i64) {
+     var dest = target.start_ip;
+     if target.opcode != 0x03 {
+         dest = target.exit_head+1;
+         target.exit_head = eng.fast_code.len;
+     }
+-    eng.fast_code.push(fpack(op,a,0,0,dest));
++    eng.fast_code.push(fpack(op,a,b,c,dest));
+ }
+
+ fn fast_resolve_edges(eng: Engine&, blk: LowerBlock) {
+@@ -474,6 +509,7 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+     var first_load: i64 = -1;
+     var last_load: i64 = -2;
+     var last_offset: u64 = 0;
++    var bb_start: i64 = code_start;
+     var needs_control = !region && eng.fast_fns[g_bi].control_start < 0;
+
+     let labels_per_frame = control_label_limit(eng.config.limits) / eng.config.limits.max_call_depth;
+@@ -524,6 +560,7 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+                 if next_temp > max_regs { max_regs = next_temp; }
+             }
+             let sip = eng.fast_code.len;
++            bb_start = sip;
+             blocks.push(LowerBlock {
+                 opcode: op,
+                 arity: arity,
+@@ -549,6 +586,7 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+                 blocks[cur_b].else_fixup = -1;
+             }
+             blocks[cur_b].opcode = 0x05;
++            bb_start = eng.fast_code.len;
+             vstack.resize(blk.stack_base, VSlot {});
+             next_temp = blk.temp_base;
+             ip += 1;
+@@ -596,6 +634,7 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+             }
+             vstack.resize(blk.stack_base, VSlot {});
+             next_temp = blk.temp_base;
++            bb_start = eng.fast_code.len;
+             if blk.arity == 1 {
+                 vstack.push(VSlot { kind: VK_TEMP, reg: blk.res_reg, .. });
+             }
+@@ -656,6 +695,23 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+             eng.fast_code.push(fpack(FOP_MEMORY_COPY,dst,src,count,0));
+             if vstack.len == 0 { next_temp = blocks[cur_b].temp_base; }
+             ip += 1;
++        } else if op == 0xfc0b && ins.a == 0 {
++            uses_memory = true;
++            let count = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++            let val = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++            let dst = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++            eng.fast_code.push(fpack(FOP_MEM_FILL,dst,val,count,0));
++            if vstack.len == 0 { next_temp = blocks[cur_b].temp_base; }
++            ip += 1;
++        } else if op == 0x3f && ins.a == 0 {
++            uses_memory = true;
++            let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
++            eng.fast_code.push(fpack(FOP_MEM_SIZE,dst,0,0,0));
++        } else if op == 0x40 && ins.a == 0 {
++            uses_memory = true;
++            let delta = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++            let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
++            eng.fast_code.push(fpack(FOP_MEM_GROW,dst,delta,0,0));
+         } else if op == 0x10 || op == 0x11 {
+             let indirect = op == 0x11;
+             if !indirect && ins.a < me.imported_funcs { ok_all = false; break; }
+@@ -858,6 +914,36 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+             }
+
+             let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
++            if op == 0x28 && has_off == 0 && av.kind == VK_TEMP && eng.fast_code.len > bb_start {
++                let p1 = eng.fast_code.len - 1;
++                let w1 = eng.fast_code[p1];
++                if (w1 as! u8) == FOP_ADD_I32 && (((w1 >> 8) & 4095) as i64) == ar {
++                    let b1 = ((w1 >> 20) & 4095) as i64;
++                    let c1 = ((w1 >> 32) & 4095) as i64;
++                    var fused_idx = false;
++                    if p1 > bb_start {
++                        let w0 = eng.fast_code[p1 - 1];
++                        if (w0 as! u8) == FOP_SHL_I32_IMM {
++                            let d0 = ((w0 >> 8) & 4095) as i64;
++                            let s0 = ((w0 >> 20) & 4095) as i64;
++                            let sh0 = ((w0 >> 44) & 31) as i64;
++                            if d0 >= total_locs && ((d0 == c1 && b1 != d0) || (d0 == b1 && c1 != d0)) {
++                                let base_r = if d0 == c1 { b1 } else { c1 };
++                                let _ = eng.fast_code.pop();
++                                eng.fast_code[p1 - 1] = fpack(FOP_LOAD_I32_IDX, dst, base_r, s0, sh0);
++                                last_load = -2;
++                                fused_idx = true;
++                            }
++                        }
++                    }
++                    if !fused_idx {
++                        eng.fast_code[p1] = fpack(FOP_LOAD_I32_IDX, dst, b1, c1, 0);
++                        last_load = -2;
++                        fused_idx = true;
++                    }
++                    if fused_idx { continue; }
++                }
++            }
+             if op == 0x28 || op == 0x2A {
+                 // Keep every instruction as a valid branch target. The high
+                 // bits of c on the first load count adjacent extra words.
+@@ -908,29 +994,63 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+             if sub == 0 {
+                 let lv = vstack.pop();
+                 let lr = fast_materialize(eng, lv, next_temp, max_regs);
++                if !is64 && ip + 1 < ins_end && eng.pool.insns[ip + 1].opcode == 0x0D {
++                    let tidx_b = cur_b - (eng.pool.insns[ip + 1].a as i64);
++                    if blocks[tidx_b].opcode == 0x03 || blocks[tidx_b].arity == 0 {
++                        fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_Z, lr, 0, 0);
++                        if vstack.len == blocks[cur_b].stack_base { next_temp = blocks[cur_b].temp_base; }
++                        ip += 2;
++                        continue;
++                    }
++                }
++                if !is64 && vstack.len == 0 && ip + 1 < ins_end && eng.pool.insns[ip + 1].opcode == 0x04 && eng.pool.insns[ip + 1].imm_kind != wdec::IMM_BLOCK_TYPE {
++                    let bt = eng.pool.insns[ip + 1].u64_val as! i64;
++                    if bt == -64 || (bt >= -4 && bt <= -1) {
++                        let arity: i64 = if bt == -64 { 0 } else { 1 };
++                        let else_fx = eng.fast_code.len;
++                        eng.fast_code.push(fpack(FOP_BR_IF_NZ, lr, 0, 0, 0));
++                        var res_r: i64 = -1;
++                        if arity == 1 {
++                            res_r = next_temp; next_temp += 1; if next_temp > max_regs { max_regs = next_temp; }
++                        }
++                        blocks.push(LowerBlock {
++                            opcode: 0x04,
++                            arity: arity,
++                            res_reg: res_r,
++                            stack_base: vstack.len,
++                            temp_base: next_temp,
++                            start_ip: eng.fast_code.len,
++                            else_fixup: else_fx,
++                            ..
++                        });
++                        bb_start = eng.fast_code.len;
++                        ip += 2;
++                        continue;
++                    }
++                }
+                 let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
+                 eng.fast_code.push(fpack(if is64 { FOP_CMP_I64 } else { FOP_CMP_I32 }, dst, lr, 0, 0));
+             } else {
+                 let rv = vstack.pop();
+                 let lv = vstack.pop();
+
+-                // Check fused cmp + br_if (0-arity target)
++                // Check fused cmp + br_if (0-arity target, both loops and forward exits)
+                 if ip + 1 < ins_end && eng.pool.insns[ip + 1].opcode == 0x0D {
+                     let br_ins = eng.pool.insns[ip + 1];
+                     let tidx_b = cur_b - (br_ins.a as i64);
+                     let target = blocks[tidx_b];
+                     let is_loop = target.opcode == 0x03;
+-                    if is_loop {
++                    if is_loop || target.arity == 0 {
+                         let lr = fast_materialize(eng, lv, next_temp, max_regs);
+                         let tgt_ip = if is_loop { target.start_ip } else { 0 };
+                         var fused = false;
+                         if !is64 && sub == 3 && rv.kind == VK_CONST && fits_s12((rv.imm as! i32) as i64) {
+-                            eng.fast_code.push(fpack(FOP_BR_IF_LT_S_I32_IMM, lr, 0, (rv.imm as! i32) as i64, tgt_ip));
++                            fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_LT_S_I32_IMM, lr, 0, (rv.imm as! i32) as i64);
+                             fused = true;
+                         } else if !is64 && sub == 9 && rv.kind == VK_CONST && fits_s12((rv.imm as! i32) as i64) {
+-                            eng.fast_code.push(fpack(FOP_BR_IF_GE_S_I32_IMM, lr, 0, (rv.imm as! i32) as i64, tgt_ip));
++                            fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_GE_S_I32_IMM, lr, 0, (rv.imm as! i32) as i64);
+                             fused = true;
+-                        } else if sub == 4 && rv.kind == VK_CONST {
++                        } else if is_loop && sub == 4 && rv.kind == VK_CONST {
+                             let ci = fast_add_const(eng, rv.imm);
+                             // Fold a counter update only within the same basic block.
+                             // The intervening get and const must not emit code.
+@@ -976,22 +1096,33 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+                                 eng.fast_code.push(fpack(if is64 { FOP_BR_IF_LT_U_I64_CONST } else { FOP_BR_IF_LT_U_I32_CONST }, lr, ci, 0, tgt_ip));
+                                 fused = true;
+                             }
++                        } else if sub == 4 && rv.kind == VK_CONST {
++                            let ci = fast_add_const(eng, rv.imm);
++                            fast_edge_ex(eng, blocks[tidx_b], if is64 { FOP_BR_IF_LT_U_I64_CONST } else { FOP_BR_IF_LT_U_I32_CONST }, lr, ci, 0);
++                            fused = true;
+                         } else if is64 && sub == 3 && rv.kind == VK_CONST {
+                             let ci = fast_add_const(eng, rv.imm);
+-                            eng.fast_code.push(fpack(FOP_BR_IF_LT_S_I64_CONST, lr, ci, 0, tgt_ip));
++                            fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_LT_S_I64_CONST, lr, ci, 0);
+                             fused = true;
+-                        } else if !is64 && (sub == 1 || sub == 2 || sub == 3 || sub == 4 || sub == 9) {
++                        } else if !is64 {
+                             let rr = fast_materialize(eng, rv, next_temp, max_regs);
+-                            let fop: u8 = if sub == 1 { FOP_BR_IF_EQ_I32 }
+-                                else if sub == 2 { FOP_BR_IF_NE_I32 }
+-                                else if sub == 3 { FOP_BR_IF_LT_S_I32 }
+-                                else if sub == 4 { FOP_BR_IF_LT_U_I32 }
+-                                else { FOP_BR_IF_GE_S_I32 };
+-                            eng.fast_code.push(fpack(fop, lr, rr, 0, tgt_ip));
++                            if sub == 1 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_EQ_I32, lr, rr, 0); }
++                            else if sub == 2 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_NE_I32, lr, rr, 0); }
++                            else if sub == 3 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_LT_S_I32, lr, rr, 0); }
++                            else if sub == 4 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_LT_U_I32, lr, rr, 0); }
++                            else if sub == 5 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_LT_S_I32, rr, lr, 0); }
++                            else if sub == 6 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_LT_U_I32, rr, lr, 0); }
++                            else if sub == 7 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_GE_S_I32, rr, lr, 0); }
++                            else if sub == 8 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_GE_U_I32, rr, lr, 0); }
++                            else if sub == 9 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_GE_S_I32, lr, rr, 0); }
++                            else { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_GE_U_I32, lr, rr, 0); }
+                             fused = true;
+-                        } else if is64 && sub == 4 {
++                        } else if is64 && (sub == 4 || sub == 6 || sub == 8 || sub == 10) {
+                             let rr = fast_materialize(eng, rv, next_temp, max_regs);
+-                            eng.fast_code.push(fpack(FOP_BR_IF_LT_U_I64, lr, rr, 0, tgt_ip));
++                            if sub == 4 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_LT_U_I64, lr, rr, 0); }
++                            else if sub == 6 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_LT_U_I64, rr, lr, 0); }
++                            else if sub == 8 { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_GE_U_I64, rr, lr, 0); }
++                            else { fast_edge_ex(eng, blocks[tidx_b], FOP_BR_IF_GE_U_I64, lr, rr, 0); }
+                             fused = true;
+                         }
+                         if fused {
+@@ -1018,21 +1149,20 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+                             let lr = fast_materialize(eng, lv, next_temp, max_regs);
+                             else_fx = eng.fast_code.len;
+                             eng.fast_code.push(fpack(FOP_BR_IF_LT_S_I32_IMM, lr, 0, (rv.imm as! i32) as i64, 0));
+-                        } else if !is64 && sub == 1 {
+-                            let lr = fast_materialize(eng, lv, next_temp, max_regs);
+-                            let rr = fast_materialize(eng, rv, next_temp, max_regs);
+-                            else_fx = eng.fast_code.len;
+-                            eng.fast_code.push(fpack(FOP_BR_IF_NE_I32, lr, rr, 0, 0));
+-                        } else if !is64 && sub == 2 {
+-                            let lr = fast_materialize(eng, lv, next_temp, max_regs);
+-                            let rr = fast_materialize(eng, rv, next_temp, max_regs);
+-                            else_fx = eng.fast_code.len;
+-                            eng.fast_code.push(fpack(FOP_BR_IF_EQ_I32, lr, rr, 0, 0));
+-                        } else if !is64 && sub == 3 {
++                        } else if !is64 {
+                             let lr = fast_materialize(eng, lv, next_temp, max_regs);
+                             let rr = fast_materialize(eng, rv, next_temp, max_regs);
+                             else_fx = eng.fast_code.len;
+-                            eng.fast_code.push(fpack(FOP_BR_IF_GE_S_I32, lr, rr, 0, 0));
++                            if sub == 1 { eng.fast_code.push(fpack(FOP_BR_IF_NE_I32, lr, rr, 0, 0)); }
++                            else if sub == 2 { eng.fast_code.push(fpack(FOP_BR_IF_EQ_I32, lr, rr, 0, 0)); }
++                            else if sub == 3 { eng.fast_code.push(fpack(FOP_BR_IF_GE_S_I32, lr, rr, 0, 0)); }
++                            else if sub == 4 { eng.fast_code.push(fpack(FOP_BR_IF_GE_U_I32, lr, rr, 0, 0)); }
++                            else if sub == 5 { eng.fast_code.push(fpack(FOP_BR_IF_GE_S_I32, rr, lr, 0, 0)); }
++                            else if sub == 6 { eng.fast_code.push(fpack(FOP_BR_IF_GE_U_I32, rr, lr, 0, 0)); }
++                            else if sub == 7 { eng.fast_code.push(fpack(FOP_BR_IF_LT_S_I32, rr, lr, 0, 0)); }
++                            else if sub == 8 { eng.fast_code.push(fpack(FOP_BR_IF_LT_U_I32, rr, lr, 0, 0)); }
++                            else if sub == 9 { eng.fast_code.push(fpack(FOP_BR_IF_LT_S_I32, lr, rr, 0, 0)); }
++                            else { eng.fast_code.push(fpack(FOP_BR_IF_LT_U_I32, lr, rr, 0, 0)); }
+                         }
+                         if else_fx >= 0 {
+                             var res_r: i64 = -1;
+@@ -1049,6 +1179,7 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+                                 else_fixup: else_fx,
+                                 ..
+                             });
++                            bb_start = eng.fast_code.len;
+                             ip += 2;
+                             continue;
+                         }
+@@ -1085,17 +1216,29 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+             }
+
+             let sv: i64 = if is64 { rv.imm as! i64 } else { (rv.imm as! i32) as i64 };
+-            let immediate = (k == 0 || k == 1) && rv.kind == VK_CONST && fits_s20(sv);
++            let immediate = rv.kind == VK_CONST && (
++                ((k == 0 || k == 1) && fits_s20(sv)) ||
++                (!is64 && k == 7 && fits_s20(sv)) ||
++                (!is64 && (k == 10 || k == 12))
++            );
+             let lr = fast_materialize(eng, lv, next_temp, max_regs);
+             let rr = if immediate { 0 } else { fast_materialize(eng, rv, next_temp, max_regs) };
+             let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
+             if immediate {
+-                let fop: u8 = if is64 {
+-                    if k == 0 { FOP_ADD_I64_IMM } else { FOP_SUB_I64_IMM }
++                if k == 0 || k == 1 {
++                    let fop: u8 = if is64 {
++                        if k == 0 { FOP_ADD_I64_IMM } else { FOP_SUB_I64_IMM }
++                    } else {
++                        if k == 0 { FOP_ADD_I32_IMM } else { FOP_SUB_I32_IMM }
++                    };
++                    eng.fast_code.push(fpack(fop, dst, lr, 0, sv));
++                } else if k == 7 {
++                    eng.fast_code.push(fpack(FOP_AND_I32_IMM, dst, lr, 0, sv));
++                } else if k == 10 {
++                    eng.fast_code.push(fpack(FOP_SHL_I32_IMM, dst, lr, 0, sv & 31));
+                 } else {
+-                    if k == 0 { FOP_ADD_I32_IMM } else { FOP_SUB_I32_IMM }
+-                };
+-                eng.fast_code.push(fpack(fop, dst, lr, 0, sv));
++                    eng.fast_code.push(fpack(FOP_SHR_U_I32_IMM, dst, lr, 0, sv & 31));
++                }
+             } else {
+                 if k == 0 { eng.fast_code.push(fpack(if is64 { FOP_ADD_I64 } else { FOP_ADD_I32 }, dst, lr, rr, 0)); }
+                 else if k == 1 { eng.fast_code.push(fpack(if is64 { FOP_SUB_I64 } else { FOP_SUB_I32 }, dst, lr, rr, 0)); }
+@@ -1132,6 +1275,85 @@ fn fast_lower(eng: Engine&, me: ModuleEntry, g_bi: i64, total_locs: i64, params:
+             else if op == 0xC3 { sub = 6; } // i64.extend16_s
              else { sub = 7; }               // i64.extend32_s
              eng.fast_code.push(fpack(FOP_CONV, dst, lr, 0, sub));
 +        } else if region && (op >> 8) == 0xfd {
@@ -50,7 +451,23 @@
 +                let rhs = vstack.pop().reg;
 +                let lhs = vstack.pop().reg;
 +                let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
-+                eng.fast_code.push(fpack(FOP_SHUFFLE,dst,lhs,rhs,pc));
++                var packed: i64 = 0;
++                var word_shuf = true;
++                for k in 4 {
++                    let s0 = v128_get_u8(ins.u64_val, ins.u64_val2, k * 4);
++                    if (s0 & 3) != 0 || v128_get_u8(ins.u64_val, ins.u64_val2, k * 4 + 1) != s0 + 1
++                        || v128_get_u8(ins.u64_val, ins.u64_val2, k * 4 + 2) != s0 + 2
++                        || v128_get_u8(ins.u64_val, ins.u64_val2, k * 4 + 3) != s0 + 3 {
++                        word_shuf = false;
++                        break;
++                    }
++                    packed |= ((s0 >> 2) as i64) << (k * 3);
++                }
++                if word_shuf {
++                    eng.fast_code.push(fpack(FOP_V_SHUFFLE_U32X4,dst,lhs,rhs,packed));
++                } else {
++                    eng.fast_code.push(fpack(FOP_SHUFFLE,dst,lhs,rhs,pc));
++                }
 +            } else {
 +                // Leave other loads, lane operations and ternary ops to normal dispatch.
 +                let splat = sub == 17 || sub == 19;
@@ -58,32 +475,101 @@
 +                    ok_all = false;
 +                    break;
 +                }
-+                var rhs: i64 = 0;
-+                if sub == 27 { rhs = ins.a; }
-+                else if !splat && !wdec::simd_unary(op) && !vec_reduction(sub) {
-+                    rhs = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++                if (sub == 173 || sub == 205) && vstack[vstack.len - 1].kind == VK_CONST {
++                    let sh = vstack.pop().imm as i64;
++                    let lhs = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++                    let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
++                    if sub == 173 { eng.fast_code.push(fpack(FOP_V_I32X4_SHR_U_IMM,dst,lhs,sh & 31,0)); }
++                    else { eng.fast_code.push(fpack(FOP_V_I64X2_SHR_U_IMM,dst,lhs,sh & 63,0)); }
++                } else {
++                    var rhs: i64 = 0;
++                    if sub == 27 { rhs = ins.a; }
++                    else if !splat && !wdec::simd_unary(op) && !vec_reduction(sub) {
++                        rhs = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++                    }
++                    let lhs = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++                    let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
++                    if sub == 174 { eng.fast_code.push(fpack(FOP_V_I32X4_ADD,dst,lhs,rhs,0)); }
++                    else if sub == 181 { eng.fast_code.push(fpack(FOP_V_I32X4_MUL,dst,lhs,rhs,0)); }
++                    else if sub == 78 { eng.fast_code.push(fpack(FOP_V_AND,dst,lhs,rhs,0)); }
++                    else if sub == 206 { eng.fast_code.push(fpack(FOP_V_I64X2_ADD,dst,lhs,rhs,0)); }
++                    else if sub == 222 { eng.fast_code.push(fpack(FOP_V_EXTMUL_LO,dst,lhs,rhs,0)); }
++                    else if sub == 223 { eng.fast_code.push(fpack(FOP_V_EXTMUL_HI,dst,lhs,rhs,0)); }
++                    else if sub == 201 { eng.fast_code.push(fpack(FOP_V_EXTEND_LO,dst,lhs,0,0)); }
++                    else if sub == 202 { eng.fast_code.push(fpack(FOP_V_EXTEND_HI,dst,lhs,0,0)); }
++                    else if sub == 177 { eng.fast_code.push(fpack(FOP_V_I32X4_SUB,dst,lhs,rhs,0)); }
++                    else if sub == 55 { eng.fast_code.push(fpack(FOP_V_I32X4_EQ,dst,lhs,rhs,0)); }
++                    else { eng.fast_code.push(fpack(FOP_VEC,dst,lhs,rhs,sub)); }
 +                }
-+                let lhs = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
-+                let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
-+                eng.fast_code.push(fpack(FOP_VEC,dst,lhs,rhs,sub));
 +            }
          } else {
              // Unsupported op (floats, SIMD, GC, exceptions, table mutation, etc.) -> fall back cleanly
-@@ -1430,5 +1484,5 @@
+             ok_all = false;
+@@ -1321,9 +1543,10 @@ fn fast_body_at(eng: const Engine&, pc: i64) -> i64 {
+
+ // The register offset includes temporaries, so it bounds the number of
+ // live source locals. Only walk return PCs near the resource limit.
+-fn fast_locals_fit(eng: const Engine&, s: const Store&, csp: i64, pc: i64, budget: i64) -> bool {
++fn fast_locals_fit(eng: const Engine&, s: const Store&, loop_region: bool, csp: i64, pc: i64, budget: i64) -> bool {
+     var left = budget;
+-    for i in 0..csp+1 {
++    let first: i64 = if loop_region { 1 } else { 0 };
++    for i in first..csp+1 {
+         let f = eng.fast_fns[fast_body_at(eng,if i == csp { pc } else { s.fast_ret_ip[i]-1 })];
+         left -= f.nparams+f.nlocals;
+         if left < 0 { return false; }
+@@ -1331,17 +1554,20 @@ fn fast_locals_fit(eng: const Engine&, s: const Store&, csp: i64, pc: i64, budge
+     return true;
+ }
+
+-fn fast_trap(eng: const Engine&, s: Store&, inst_id: i64, ip: i64, csp: i64, err: wtype::Error) -> RunOutcome, bool, i64 {
++fn fast_trap(eng: const Engine&, s: Store&, inst_id: i64, loop_region: bool, ip: i64, csp: i64, err: wtype::Error) -> RunOutcome, bool, i64 {
+     // Inline loops already have a source frame. Its normal unwind records
+-    // both the faulting function and its callers.
+-    if inst_id >= 0 && err.kind == wtype::ErrorKind.Trap {
+-        let me = eng.modules[s.instances[inst_id].mod_id];
+-        var depth = csp;
+-        while depth >= 0 {
+-            let pc = if depth == csp { ip - 1 } else { s.fast_ret_ip[depth] - 1 };
+-            let idx = fast_body_at(eng,pc) - me.bodies_start + me.imported_funcs;
+-            record_trap_frame(s,s.funcs[store_inst_func(s, inst_id, idx as u32)]);
+-            depth -= 1;
++    // the enclosing frame; record any register callees above it.
++    if err.kind == wtype::ErrorKind.Trap {
++        let stop: i64 = if loop_region { 1 } else { 0 };
++        if csp >= stop {
++            let me = eng.modules[s.instances[inst_id].mod_id];
++            var depth = csp;
++            while depth >= stop {
++                let pc = if depth == csp { ip - 1 } else { s.fast_ret_ip[depth] - 1 };
++                let idx = fast_body_at(eng,pc) - me.bodies_start + me.imported_funcs;
++                record_trap_frame(s,s.funcs[store_inst_func(s, inst_id, idx as u32)]);
++                depth -= 1;
++            }
+         }
+     }
+     return RunOutcome { kind: OutcomeKind.Error, err: err, .. }, true, 0;
+@@ -1429,7 +1655,7 @@ fn fast_prepare_invoke(
+ // A function that crosses the host boundary cannot run as a whole in the
  // register interpreter. Lower a closed, call-free loop between host calls.
  // A surrounding void block, when present, supplies an exit label.
 -fn fast_compile_loop(eng: Engine&, frame: CallFrame, bi: i64, start: i64, end: i64) -> FastLoop {
 +fn fast_compile_loop(eng: Engine&, s: const Store&, frame: CallFrame, bi: i64, start: i64, end: i64) -> FastLoop {
      let outer = eng.pool.insns[start];
      if outer.imm_kind == wdec::IMM_BLOCK_TYPE || outer.u64_val as! i64 != -64 { return FastLoop {}; }
-@@ -1443,17 +1497,33 @@
+     let bare = outer.opcode == 0x03;
+@@ -1442,33 +1668,96 @@ fn fast_compile_loop(eng: Engine&, frame: CallFrame, bi: i64, start: i64, end: i
+         first += 1;
          stop -= 1;
      }
 -    // Only the last instruction may unconditionally branch. That keeps
 -    // the stack concrete at every instruction and rules out outside exits.
 +    // Branch depths include every nested block, loop and conditional.
 +    // The region can jump back to its loop or out of its wrapping block.
++    // Scalar loops can call register-compiled non-deferring guest functions.
++    let me = eng.modules[frame.mod_id];
 +    var vectors = false;
++    var has_calls = false;
      var back = false;
 +    var depth: i64 = 0;
      for ip in first..stop {
@@ -96,6 +582,7 @@
 -            if ins.a > 1 || (bare && ins.a != 0) { return FastLoop {}; }
 -            if ins.a == 0 { back = true; }
 -        } else if op != 0x01 && op != 0x1A && op != 0x1B && !(op >= 0x20 && op <= 0x24)
+-            && !(op >= 0x28 && op <= 0x3E) && !(op >= 0x41 && op <= 0x5A)
 +        if op >= 0x02 && op <= 0x04 {
 +            if ins.imm_kind == wdec::IMM_BLOCK_TYPE || ins.u64_val as! i64 != -64 { return FastLoop {}; }
 +            depth += 1;
@@ -107,6 +594,9 @@
 +        } else if op == 0x0C || op == 0x0D {
 +            if ins.a > depth+1 || (bare && ins.a > depth) { return FastLoop {}; }
 +            if ins.a == depth { back = true; }
++        } else if op == 0x10 {
++            if ins.a < me.imported_funcs { return FastLoop {}; }
++            has_calls = true;
 +        } else if op >= 0x20 && op <= 0x22 {
 +            // Check only locals this loop touches.
 +            let k = s.locals[frame.locals_base+ins.a].kind;
@@ -117,11 +607,53 @@
 +        } else if (op >> 8) == 0xfd {
 +            vectors = true;
 +        } else if op > 0x01 && op != 0x1A && op != 0x1B && op != 0x23 && op != 0x24
-             && !(op >= 0x28 && op <= 0x3E) && !(op >= 0x41 && op <= 0x5A)
++            && !(op >= 0x28 && op <= 0x40) && !(op >= 0x41 && op <= 0x5A)
              && !(op >= 0x67 && op <= 0x8A) && op != 0xA7 && op != 0xAC && op != 0xAD
-@@ -1468,4 +1538,14 @@
+-            && !(op >= 0xC0 && op <= 0xC4) { return FastLoop {}; }
++            && !(op >= 0xC0 && op <= 0xC4) && op != 0xFC0A && op != 0xFC0B { return FastLoop {}; }
++    }
++    if !back || (has_calls && vectors) { return FastLoop {}; }
++    if has_calls {
++        for ip in first..stop {
++            let ins = eng.pool.insns[ip];
++            if ins.opcode != 0x10 { continue; }
++            let cbi = me.bodies_start + (ins.a - me.imported_funcs) as i64;
++            fast_compile_reachable(eng, frame.mod_id, cbi);
++            if eng.fast_fns[cbi].entry < 0 || eng.fast_fns[cbi].may_defer { return FastLoop {}; }
++        }
+     }
+-    if !back { return FastLoop {}; }
+     let entry = eng.fast_code.len;
+     let mark = eng.fast_consts.len;
+     var calls: CallPatch[>..] = [];
+-    let n,uses_memory = fast_lower(eng,eng.modules[frame.mod_id],-1,frame.locals_count,0,0,start+1,end+1,true,calls);
++    var n, uses_memory = fast_lower(eng,me,-1,frame.locals_count,0,0,start+1,end+1,true,calls);
+     if n < 0 {
          eng.fast_consts.resize(mark,0);
          return FastLoop {};
+     }
+-    return FastLoop { entry: entry, uses_memory: uses_memory };
++    // A scalar loop can leave a vector live in the enclosing frame.
++    // Keep its upper half out of the register windows of nested calls.
++    if has_calls {
++        for i in frame.locals_count {
++            if s.locals[frame.locals_base+i].kind == wtype::ValKind.V128 {
++                n = max(n, i + VHI + 1);
++            }
++        }
++    }
++    for cp in calls {
++        let f = eng.fast_fns[cp.callee_body_idx];
++        if f.uses_memory { uses_memory = true; }
++        let caller_nregs = if n < 1 { 1 } else { n };
++        if cp.is_single_arg && f.nregs <= 64 && f.nlocals == 0 && f.entry <= 0xFFFFF {
++            if cp.sub_prev >= 0 && caller_nregs < 64 {
++                eng.fast_code[cp.sub_prev] = fpack(FOP_CALL1_SUB_IMM, cp.dst_reg, cp.sub_src, caller_nregs | (cp.sub_imm << 6), f.entry);
++            }
++            eng.fast_code[cp.code_idx] = fpack(FOP_CALL1_FAST, cp.dst_reg, cp.arg0_reg, caller_nregs, f.entry);
++        } else {
++            eng.fast_code[cp.code_idx] = fpack(FOP_CALL_BODY, cp.dst_reg, cp.arg0_reg, caller_nregs, cp.callee_body_idx);
++        }
 +    }
 +    // Moves include copies made to preserve live aliases, e.g. local.tee.
 +    // Widen them only for vector loops. No calls can share their register bank.
@@ -132,44 +664,71 @@
 +            if op == FOP_MOV { eng.fast_code[i] = code - FOP_MOV + FOP_VEC_MOV; }
 +            if op == FOP_SELECT { eng.fast_code[i] = code - FOP_SELECT + FOP_VEC_SELECT; }
 +        }
-     }
-     return FastLoop { entry: entry, uses_memory: uses_memory };
-@@ -1545,4 +1625,6 @@
++    }
++    return FastLoop { entry: entry, uses_memory: uses_memory, has_calls: has_calls };
+ }
+
+ // A register instruction may represent several source instructions. Prepay
+@@ -1544,6 +1833,8 @@ fn loop_fuel(s: const Store&, frame: CallFrame, code: const wdec::Instruction[:]
+         let op = code[ip].opcode;
          if (op == 0x21 || op == 0x22) &&
             (code[ip].a == cursor || code[ip].a == limit || code[ip].a == pointer) { return 0; }
 +        // Only prepay straight-line iterations.
-+        if op <= 0x0b || (op >> 8) == 0xfd { return 0; }
++        if op <= 0x0b || op == 0x10 || op == 0x11 || op == 0x3f || op == 0x40 || (op >> 8) == 0xfc || (op >> 8) == 0xfd { return 0; }
          if op == 0x0c || op == 0x0d || (op >= 0x6d && op <= 0x70) ||
             (op >= 0x7f && op <= 0x82) { return 0; }
-@@ -1581,5 +1663,5 @@
+         if op < 0x28 || op > 0x3e { continue; }
+@@ -1580,7 +1871,7 @@ fn loop_fuel(s: const Store&, frame: CallFrame, code: const wdec::Instruction[:]
+ fn fast_prepare_loop(eng: Engine&, s: Store&, frame: CallFrame, bi: i64, start: i64, end: i64) -> FastEntry {
      if s.fuel_active && execution_quantum(s) != 0 { return FastEntry {}; }
      if s.budget_active || (s.quantum != 0 && !s.poll_interrupt) || eng.config.limits.max_call_depth <= 0 ||
 -        frame.locals_count > 256 || end-start > 256 || remaining_labels(s) < 2
 +        frame.locals_count > 256 || end-start > 512 || remaining_labels(s) < end-start
          || end-start > s.limits.max_stack_height-s.stack.len {
          return FastEntry {};
-@@ -1589,5 +1671,5 @@
+     }
+@@ -1588,18 +1879,25 @@ fn fast_prepare_loop(eng: Engine&, s: Store&, frame: CallFrame, bi: i64, start:
+     var region = FastLoop {};
      if cached { region = cached; }
      else {
 -        region = fast_compile_loop(eng,frame,bi,start,end);
 +        region = fast_compile_loop(eng,s,frame,bi,start,end);
          let _ = eng.fast_loops.insert(start as u64,region);
      }
-@@ -1595,10 +1677,4 @@
-     let wide,ok = fast_memory(region.uses_memory,s,frame.inst_id);
-     if !ok { return FastEntry {}; }
+     if region.entry < 0 { return FastEntry {}; }
+-    let wide,ok = fast_memory(region.uses_memory,s,frame.inst_id);
+-    if !ok { return FastEntry {}; }
 -    for i in frame.locals_count {
 -        let k = s.locals[frame.locals_base+i].kind;
 -        if k != wtype::ValKind.I32 && k != wtype::ValKind.I64 && k != wtype::ValKind.F32 && k != wtype::ValKind.F64 {
--            return FastEntry {};
--        }
--    }
++    if region.has_calls {
++        if s.fuel_active || execution_quantum(s) != 0 { return FastEntry {}; }
++        let depth = eng.config.limits.max_call_depth;
++        let left = s.limits.max_call_depth - s.frames.len;
++        if left <= 0 || s.limits.max_call_depth > depth
++            || s.limits.max_stack_height < eng.config.limits.max_stack_height
++            || control_label_limit(s.limits) < control_label_limit(eng.config.limits)
++            || local_slot_limit(s.limits) < local_slot_limit(eng.config.limits)
++            || left * (eng.config.limits.max_stack_height/depth) > s.limits.max_stack_height - s.stack.len
++            || left * (control_label_limit(eng.config.limits)/depth) > remaining_labels(s) {
+             return FastEntry {};
+         }
+     }
++    let wide,ok = fast_memory(region.uses_memory,s,frame.inst_id);
++    if !ok { return FastEntry {}; }
      if s.fuel_active {
          let wrapped = eng.pool.insns[start].opcode == 0x02;
-@@ -1609,5 +1685,9 @@
+         let skip: i64 = if wrapped { 1 } else { 0 };
+@@ -1608,7 +1906,16 @@ fn fast_prepare_loop(eng: Engine&, s: Store&, frame: CallFrame, bi: i64, start:
+         s.fuel_remaining -= cost;
      }
      if s.fast_regs.len < 512 { s.fast_regs.resize(512,0); }
 -    for i in frame.locals_count { s.fast_regs[i] = s.locals[frame.locals_base+i].lo; }
++    if region.has_calls && s.fast_ret_ip.len < 64 {
++        s.fast_ret_ip.resize(64, 0);
++        s.fast_ret_fp.resize(64, 0);
++        s.fast_ret_dst.resize(64, 0);
++    }
 +    for i in frame.locals_count {
 +        let v = s.locals[frame.locals_base+i];
 +        s.fast_regs[i] = v.lo;
@@ -177,7 +736,1230 @@
 +    }
      return FastEntry { ip: region.entry, wide: wide, .. };
  }
-@@ -2090,4 +2170,25 @@
+
+@@ -1648,14 +1955,83 @@ fn fast_execute<H>(eng: Engine&, s: Store&, inst_id: i64, entry: FastEntry) -> R
+     }
+ }
+
++// The register loop only binds private memory zero. Cache offsets, not
++// pointers, since appending a sparse page may relocate mem_chunks.
++// A zero tag is empty. Page indices have at most 48 bits.
++// XOR-folding bit 4 avoids collisions between power-of-two array bases.
++struct WordPages {
++    tags: u64[16] = [0; 16],
++    bases: i64[16] = [0; 16],
++}
++
++inline fn fast_page_slot(index: u64) -> u64 { (index ^ (index >> 4)) & 15 }
++
++inline fn fast_vec_lane_u32(al: u64, ah: u64, bl: u64, bh: u64, lane: i64) -> u64 {
++    if lane == 0 { return al & 0xFFFFFFFF; }
++    if lane == 1 { return al >> 32; }
++    if lane == 2 { return ah & 0xFFFFFFFF; }
++    if lane == 3 { return ah >> 32; }
++    if lane == 4 { return bl & 0xFFFFFFFF; }
++    if lane == 5 { return bl >> 32; }
++    if lane == 6 { return bh & 0xFFFFFFFF; }
++    return bh >> 32;
++}
++
+ fn fast_slice(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: FastCursor&,
+     mem0_is64: bool) -> RunOutcome, bool {
+     let quantum = execution_quantum(s);
+     var remaining = if quantum > 0 { quantum } else { -1 };
+     var ret_val: u64 = 0;
++    // Growth, rollback and host re-entry require leaving this loop.
++    // Discard cached page offsets on every exit, including fallback.
++    var pages = WordPages {};
++    let globals_start = s.instances[inst_id].globals_start;
+     loop {
++        if remaining < 0 {
++            if cursor.fp + 512 > s.fast_regs.len {
++                s.fast_regs.resize(max(s.fast_regs.len * 2 + 512, cursor.fp + 512), 0);
++            }
++            let max_depth = s.limits.max_call_depth - s.frames.len - 1;
++            let local_budget = local_slot_limit(s.limits) - s.locals.len;
++            let has_mem0 = s.mems.len > 0;
++            let mem0_len: u64 = if has_mem0 { s.mems[0].byte_len } else { 0 };
++            let mem0_flat = has_mem0 && s.mems[0].is_flat0 && !mem0_is64;
++            let status, grow = fast_exec_core(
++                eng.fast_code, eng.fast_consts, s.fast_regs, s.fast_mem0,
++                s.mem_chunks, mem0_len, mem0_flat, eng.fast_fns,
++                s.globals, s.inst_u32s[globals_start..],
++                s.fast_ret_ip, s.fast_ret_fp, s.fast_ret_dst,
++                pages, max_depth, local_budget, mem0_is64, cursor, ret_val,
++            );
++            if status == 0 {
++                if g_bi < 0 { return RunOutcome { kind: OutcomeKind.Returned, .. }, true; }
++                break;
++            }
++            if status == 2 {
++                if grow > s.fast_regs.len {
++                    s.fast_regs.resize(max(s.fast_regs.len * 2 + 512, grow), 0);
++                }
++                if cursor.csp >= s.fast_ret_ip.len {
++                    let nl = max(s.fast_ret_ip.len * 2, cursor.csp + 16);
++                    s.fast_ret_ip.resize(nl, 0);
++                    s.fast_ret_fp.resize(nl, 0);
++                    s.fast_ret_dst.resize(nl, 0);
++                }
++                continue;
++            }
++            if status == 3 {
++                return RunOutcome { kind: OutcomeKind.Error, err: wtype::err_new(wtype::ErrorKind.ResourceLimit, "call depth exhausted"), .. }, true;
++            }
++            let w0 = eng.fast_code[cursor.ip];
++            if ((w0 & 0xFF) as! u8) == 60 {
++                ensure_controls(eng, ((w0 >> 44) & 0xFFFFF) as i64);
++                eng.fast_code[cursor.ip] = 0;
++                cursor.ip += 1;
++                continue;
++            }
++        }
+         let out, handled, grow_need = fast_exec_loop(
+-            eng, s, inst_id, g_bi, cursor, remaining, ret_val, mem0_is64,
++            eng, s, inst_id, g_bi, cursor, remaining, ret_val, mem0_is64, pages, remaining < 0,
+         );
+         // Release all bytecode slices before compiling a newly selected
+         // target. Retry the lookup, never the caller's prior instructions.
+@@ -1663,6 +2039,7 @@ fn fast_slice(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: FastCurs
+             fast_compile_reachable(eng,s.instances[inst_id].mod_id,-grow_need-1);
+             continue;
+         }
++        if grow_need == 1 { continue; }
+         if grow_need == 0 {
+             if !handled || out.kind != OutcomeKind.Returned || g_bi < 0 {
+                 return out, handled;
+@@ -1670,7 +2047,7 @@ fn fast_slice(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: FastCurs
+             break;
+         }
+         if grow_need > s.fast_regs.len {
+-            s.fast_regs.resize(max(s.fast_regs.len * 2 + 64, grow_need), 0);
++            s.fast_regs.resize(max(s.fast_regs.len * 2 + 512, grow_need), 0);
+         }
+         if cursor.csp >= s.fast_ret_ip.len {
+             let nl = max(s.fast_ret_ip.len * 2, cursor.csp + 16);
+@@ -1729,6 +2106,22 @@ fn fast_cmp32(x: u32, y: u32, aux: i64) -> u64 {
+     return if r { 1 } else { 0 };
+ }
+
++fn fast_cmp64(x: u64, y: u64, aux: i64) -> u64 {
++    var r = false;
++    if aux == 0 { r = x == 0; }
++    else if aux == 1 { r = x == y; }
++    else if aux == 2 { r = x != y; }
++    else if aux == 3 { r = (x as! i64) < (y as! i64); }
++    else if aux == 4 { r = x < y; }
++    else if aux == 5 { r = (x as! i64) > (y as! i64); }
++    else if aux == 6 { r = x > y; }
++    else if aux == 7 { r = (x as! i64) <= (y as! i64); }
++    else if aux == 8 { r = x <= y; }
++    else if aux == 9 { r = (x as! i64) >= (y as! i64); }
++    else { r = x >= y; }
++    return if r { 1 } else { 0 };
++}
++
+ // Unthrottled interpreter loop for hot unthrottled execution.
+ // Returns (status, grow_need):
+ //   0 = normal return at csp == 0 (ret_val written)
+@@ -1740,11 +2133,16 @@ fn fast_exec_core(
+     consts: const u64[:],
+     regs: u64[:],
+     mem0: u32[:],
++    mem_chunks: u8[:],
++    mem0_len: u64,
++    mem0_flat: bool,
++    fast_fns: const FastFunction[:],
+     globals: GlobalInst[:],
+     global_indices: const u32[:],
+     ret_ip: i64[:],
+     ret_fp: i64[:],
+     ret_dst: i64[:],
++    pages: const WordPages&,
+     max_depth: i64,
+     local_budget: i64,
+     mem0_is64: bool,
+@@ -1754,8 +2152,10 @@ fn fast_exec_core(
+     var ip = cursor.ip;
+     var fp = cursor.fp;
+     var csp = cursor.csp;
+-    let reg_lim = regs.len - 64;
++    let reg_lim = regs.len - 512;
+     let ret_lim = if max_depth < ret_ip.len { max_depth } else { ret_ip.len };
++    var fregs = regs[fp..fp+512];
++    assert(fregs.len == 512);
+
+     while true {
+         let w = code[ip];
+@@ -1763,71 +2163,81 @@ fn fast_exec_core(
+         match (w & 0xFF) as! u8 {
+             0 => {},
+             1 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = regs[fp + (((w >> 20) & 0xFFF) as i64)];
++                fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64];
+             },
+             2 => {
+                 let sv = ((w >> 44) & 0xFFFFF) as! i64;
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = (if (sv & 0x80000) != 0 { sv - 0x100000 } else { sv }) as! u64;
++                fregs[((w >> 8) & 511) as i64] = (if (sv & 0x80000) != 0 { sv - 0x100000 } else { sv }) as! u64;
+             },
+             3 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = consts[((w >> 44) & 0xFFFFF) as i64];
++                fregs[((w >> 8) & 511) as i64] = consts[((w >> 44) & 0xFFFFF) as i64];
+             },
+             4 => { ip = ((w >> 44) & 0xFFFFF) as i64; },
+             69 => { ip = fast_table_target(code,regs,fp,ip,w); },
+-            5 => { if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! u32) != 0 { ip = ((w >> 44) & 0xFFFFF) as i64; } },
+-            6 => { if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! u32) == 0 { ip = ((w >> 44) & 0xFFFFF) as i64; } },
++            5 => { if (fregs[((w >> 8) & 511) as i64] as! u32) != 0 { ip = ((w >> 44) & 0xFFFFF) as i64; } },
++            6 => { if (fregs[((w >> 8) & 511) as i64] as! u32) == 0 { ip = ((w >> 44) & 0xFFFFF) as i64; } },
+             7 => {
+                 let s12 = ((w >> 32) & 0xFFF) as! i64;
+                 let imm = (if (s12 & 0x800) != 0 { s12 - 0x1000 } else { s12 }) as! i32;
+-                if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! i32) < imm { ip = ((w >> 44) & 0xFFFFF) as i64; }
++                if (fregs[((w >> 8) & 511) as i64] as! i32) < imm { ip = ((w >> 44) & 0xFFFFF) as i64; }
+             },
+             8 => {
+                 let s12 = ((w >> 32) & 0xFFF) as! i64;
+                 let imm = (if (s12 & 0x800) != 0 { s12 - 0x1000 } else { s12 }) as! i32;
+-                if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! i32) >= imm { ip = ((w >> 44) & 0xFFFFF) as i64; }
++                if (fregs[((w >> 8) & 511) as i64] as! i32) >= imm { ip = ((w >> 44) & 0xFFFFF) as i64; }
+             },
+             9 => {
+-                if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! u32) < (consts[((w >> 20) & 0xFFF) as i64] as! u32) {
++                if (fregs[((w >> 8) & 511) as i64] as! u32) < (consts[((w >> 20) & 0xFFF) as i64] as! u32) {
+                     ip = ((w >> 44) & 0xFFFFF) as i64;
+                 }
+             },
+             10 => {
+-                if regs[fp + (((w >> 8) & 0xFFF) as i64)] < consts[((w >> 20) & 0xFFF) as i64] {
++                if fregs[((w >> 8) & 511) as i64] < consts[((w >> 20) & 0xFFF) as i64] {
+                     ip = ((w >> 44) & 0xFFFFF) as i64;
+                 }
+             },
+             11 => {
+-                if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! i64) < (consts[((w >> 20) & 0xFFF) as i64] as! i64) {
++                if (fregs[((w >> 8) & 511) as i64] as! i64) < (consts[((w >> 20) & 0xFFF) as i64] as! i64) {
+                     ip = ((w >> 44) & 0xFFFFF) as i64;
+                 }
+             },
+             12 => {
+-                if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! i32) < (regs[fp + (((w >> 20) & 0xFFF) as i64)] as! i32) {
++                if (fregs[((w >> 8) & 511) as i64] as! i32) < (fregs[((w >> 20) & 511) as i64] as! i32) {
+                     ip = ((w >> 44) & 0xFFFFF) as i64;
+                 }
+             },
+             13 => {
+-                if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! i32) >= (regs[fp + (((w >> 20) & 0xFFF) as i64)] as! i32) {
++                if (fregs[((w >> 8) & 511) as i64] as! i32) >= (fregs[((w >> 20) & 511) as i64] as! i32) {
+                     ip = ((w >> 44) & 0xFFFFF) as i64;
+                 }
+             },
+             14 => {
+-                if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! u32) < (regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) {
++                if (fregs[((w >> 8) & 511) as i64] as! u32) < (fregs[((w >> 20) & 511) as i64] as! u32) {
+                     ip = ((w >> 44) & 0xFFFFF) as i64;
+                 }
+             },
+             15 => {
+-                if regs[fp + (((w >> 8) & 0xFFF) as i64)] < regs[fp + (((w >> 20) & 0xFFF) as i64)] {
++                if fregs[((w >> 8) & 511) as i64] < fregs[((w >> 20) & 511) as i64] {
+                     ip = ((w >> 44) & 0xFFFFF) as i64;
+                 }
+             },
+             16 => {
+-                if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! u32) == (regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) {
++                if (fregs[((w >> 8) & 511) as i64] as! u32) == (fregs[((w >> 20) & 511) as i64] as! u32) {
+                     ip = ((w >> 44) & 0xFFFFF) as i64;
+                 }
+             },
+             17 => {
+-                if (regs[fp + (((w >> 8) & 0xFFF) as i64)] as! u32) != (regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) {
++                if (fregs[((w >> 8) & 511) as i64] as! u32) != (fregs[((w >> 20) & 511) as i64] as! u32) {
++                    ip = ((w >> 44) & 0xFFFFF) as i64;
++                }
++            },
++            93 => {
++                if (fregs[((w >> 8) & 511) as i64] as! u32) >= (fregs[((w >> 20) & 511) as i64] as! u32) {
++                    ip = ((w >> 44) & 0xFFFFF) as i64;
++                }
++            },
++            94 => {
++                if fregs[((w >> 8) & 511) as i64] >= fregs[((w >> 20) & 511) as i64] {
+                     ip = ((w >> 44) & 0xFFFFF) as i64;
+                 }
+             },
+@@ -1838,10 +2248,12 @@ fn fast_exec_core(
+                 }
+                 csp -= 1;
+                 fp = ret_fp[csp];
++                fregs = regs[fp..fp+512];
++                assert(fregs.len == 512);
+                 ip = ret_ip[csp];
+             },
+             19 => {
+-                let rv = regs[fp + (((w >> 8) & 0xFFF) as i64)];
++                let rv = fregs[((w >> 8) & 511) as i64];
+                 if csp == 0 {
+                     ret_val = rv;
+                     cursor = FastCursor { ip: ip, fp: fp, csp: 0 };
+@@ -1850,6 +2262,23 @@ fn fast_exec_core(
+                 csp -= 1;
+                 regs[ret_dst[csp]] = rv;
+                 fp = ret_fp[csp];
++                fregs = regs[fp..fp+512];
++                assert(fregs.len == 512);
++                ip = ret_ip[csp];
++            },
++            72 => {
++                if csp == 0 {
++                    cursor = FastCursor { ip: ip, fp: fp, csp: 0 };
++                    return 0, 0;
++                }
++                csp -= 1;
++                let a = ((w >> 8) & 511) as i64;
++                let cnt = ((w >> 20) & 511) as i64;
++                let dst = ret_dst[csp];
++                for k in cnt { regs[dst + k] = fregs[a + k]; }
++                fp = ret_fp[csp];
++                fregs = regs[fp..fp+512];
++                assert(fregs.len == 512);
+                 ip = ret_ip[csp];
+             },
+             20 => {
+@@ -1858,101 +2287,503 @@ fn fast_exec_core(
+                     cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                     return 1, 0;
+                 }
+-                if csp >= ret_lim || nfp >= reg_lim {
++                if csp >= ret_lim || nfp > reg_lim {
+                     cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                     if csp >= max_depth { return 3, 0; }
+-                    return 2, nfp + 65;
++                    return 2, nfp + 512;
+                 }
+-                regs[nfp] = regs[fp + (((w >> 20) & 0xFFF) as i64)];
++                regs[nfp] = fregs[((w >> 20) & 511) as i64];
+                 ret_ip[csp] = ip;
+                 ret_fp[csp] = fp;
+-                ret_dst[csp] = fp + (((w >> 8) & 0xFFF) as i64);
++                ret_dst[csp] = fp + (((w >> 8) & 511) as i64);
+                 csp += 1;
+                 fp = nfp;
++                fregs = regs[fp..fp+512];
++                assert(fregs.len == 512);
+                 ip = ((w >> 44) & 0xFFFFF) as i64;
+             },
++            21 => {
++                let callee = ((w >> 44) & 0xFFFFF) as i64;
++                let nfp = fp + (((w >> 32) & 0xFFF) as i64);
++                let f = fast_fns[callee];
++                let cnparams = f.nparams;
++                let cnlocals = f.nlocals;
++                if nfp + cnparams + cnlocals > local_budget {
++                    cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                    return 1, 0;
++                }
++                if csp >= ret_lim || nfp > reg_lim {
++                    cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                    if csp >= max_depth { return 3, 0; }
++                    return 2, nfp + 512;
++                }
++                let b = ((w >> 20) & 511) as i64;
++                for k in 0..cnparams { regs[nfp + k] = fregs[b + k]; }
++                for k in cnparams..cnparams + cnlocals { regs[nfp + k] = 0; }
++                ret_ip[csp] = ip;
++                ret_fp[csp] = fp;
++                ret_dst[csp] = fp + (((w >> 8) & 0xFFF) as i64);
++                csp += 1;
++                fp = nfp;
++                fregs = regs[fp..fp+512];
++                assert(fregs.len == 512);
++                ip = f.entry;
++            },
+             22 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) + (regs[fp + (((w >> 32) & 0xFFF) as i64)] as! u32)) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) + (fregs[((w >> 32) & 511) as i64] as! u32)) as u64;
+             },
+             23 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) - (regs[fp + (((w >> 32) & 0xFFF) as i64)] as! u32)) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) - (fregs[((w >> 32) & 511) as i64] as! u32)) as u64;
+             },
+             24 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) * (regs[fp + (((w >> 32) & 0xFFF) as i64)] as! u32)) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) * (fregs[((w >> 32) & 511) as i64] as! u32)) as u64;
+             },
+             25 => {
+                 let sv = ((w >> 44) & 0xFFFFF) as! i64;
+                 let imm = (if (sv & 0x80000) != 0 { sv - 0x100000 } else { sv }) as! u32;
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) + imm) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) + imm) as u64;
+             },
+             26 => {
+                 let sv = ((w >> 44) & 0xFFFFF) as! i64;
+                 let imm = (if (sv & 0x80000) != 0 { sv - 0x100000 } else { sv }) as! u32;
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) - imm) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) - imm) as u64;
+             },
+             27 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) & (regs[fp + (((w >> 32) & 0xFFF) as i64)] as! u32)) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) & (fregs[((w >> 32) & 511) as i64] as! u32)) as u64;
+             },
+             28 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) | (regs[fp + (((w >> 32) & 0xFFF) as i64)] as! u32)) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) | (fregs[((w >> 32) & 511) as i64] as! u32)) as u64;
+             },
+             29 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) ^ (regs[fp + (((w >> 32) & 0xFFF) as i64)] as! u32)) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) ^ (fregs[((w >> 32) & 511) as i64] as! u32)) as u64;
+             },
+             30 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) << ((regs[fp + (((w >> 32) & 0xFFF) as i64)] as! u32) & 31)) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) << ((fregs[((w >> 32) & 511) as i64] as! u32) & 31)) as u64;
+             },
+             31 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = (((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! i32) >> ((regs[fp + (((w >> 32) & 0xFFF) as i64)] as! u32) & 31)) as! u32) as u64;
++                fregs[((w >> 8) & 511) as i64] = (((fregs[((w >> 20) & 511) as i64] as! i32) >> ((fregs[((w >> 32) & 511) as i64] as! u32) & 31)) as! u32) as u64;
+             },
+             32 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) >> ((regs[fp + (((w >> 32) & 0xFFF) as i64)] as! u32) & 31)) as u64;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) >> ((fregs[((w >> 32) & 511) as i64] as! u32) & 31)) as u64;
++            },
++            33 => {
++                let x = fregs[((w >> 20) & 511) as i64] as! u32;
++                let y = fregs[((w >> 32) & 511) as i64] as! u32;
++                let aux = (w >> 44) as i64;
++                if y == 0 || (aux == 0 && (x as! i32) == -2147483648 && (y as! i32) == -1) {
++                    cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                    return 1, 0;
++                }
++                var r: u32 = 0;
++                if aux == 0 { r = ((x as! i32) / (y as! i32)) as! u32; }
++                else if aux == 1 { r = x / y; }
++                else if aux == 2 { let rem, _ = i32_rem_s(x as! i32, y as! i32); r = rem as! u32; }
++                else { r = x % y; }
++                fregs[((w >> 8) & 511) as i64] = r as u64;
+             },
+             34 => {
+-                let x = regs[fp+(((w >> 20) & 4095) as i64)] as! u32;
+-                let y = regs[fp+(((w >> 32) & 4095) as i64)] as! u32;
+-                regs[fp+(((w >> 8) & 4095) as i64)] = fast_cmp32(x,y,(w >> 44) as i64);
++                let x = fregs[((w >> 20) & 511) as i64] as! u32;
++                let y = fregs[((w >> 32) & 511) as i64] as! u32;
++                fregs[((w >> 8) & 511) as i64] = fast_cmp32(x,y,(w >> 44) as i64);
+             },
+             35 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = regs[fp + (((w >> 20) & 0xFFF) as i64)] + regs[fp + (((w >> 32) & 0xFFF) as i64)];
++                fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] + fregs[((w >> 32) & 511) as i64];
+             },
+             36 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = regs[fp + (((w >> 20) & 0xFFF) as i64)] - regs[fp + (((w >> 32) & 0xFFF) as i64)];
++                fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] - fregs[((w >> 32) & 511) as i64];
+             },
+             37 => {
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = regs[fp + (((w >> 20) & 0xFFF) as i64)] * regs[fp + (((w >> 32) & 0xFFF) as i64)];
++                fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] * fregs[((w >> 32) & 511) as i64];
+             },
+             38 => {
+                 let sv = ((w >> 44) & 0xFFFFF) as! i64;
+                 let imm = (if (sv & 0x80000) != 0 { sv - 0x100000 } else { sv }) as! u64;
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = regs[fp + (((w >> 20) & 0xFFF) as i64)] + imm;
++                fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] + imm;
+             },
+             39 => {
+                 let sv = ((w >> 44) & 0xFFFFF) as! i64;
+                 let imm = (if (sv & 0x80000) != 0 { sv - 0x100000 } else { sv }) as! u64;
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = regs[fp + (((w >> 20) & 0xFFF) as i64)] - imm;
++                fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] - imm;
++            },
++            40 => { fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] & fregs[((w >> 32) & 511) as i64]; },
++            41 => { fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] | fregs[((w >> 32) & 511) as i64]; },
++            42 => { fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] ^ fregs[((w >> 32) & 511) as i64]; },
++            43 => { fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] << ((fregs[((w >> 32) & 511) as i64] as! u32) & 63); },
++            44 => { fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! i64) >> ((fregs[((w >> 32) & 511) as i64] as! u32) & 63)) as! u64; },
++            45 => { fregs[((w >> 8) & 511) as i64] = fregs[((w >> 20) & 511) as i64] >> ((fregs[((w >> 32) & 511) as i64] as! u32) & 63); },
++            46 => {
++                let x = fregs[((w >> 20) & 511) as i64];
++                let y = fregs[((w >> 32) & 511) as i64];
++                let aux = (w >> 44) as i64;
++                if y == 0 || (aux == 0 && (x as! i64) == (-9223372036854775807 - 1) && (y as! i64) == -1) {
++                    cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                    return 1, 0;
++                }
++                var r: u64 = 0;
++                if aux == 0 { r = ((x as! i64) / (y as! i64)) as! u64; }
++                else if aux == 1 { r = x / y; }
++                else if aux == 2 { let rem, _ = i64_rem_s(x as! i64, y as! i64); r = rem as! u64; }
++                else { r = x % y; }
++                fregs[((w >> 8) & 511) as i64] = r;
++            },
++            47 => {
++                fregs[((w >> 8) & 511) as i64] = fast_cmp64(fregs[((w >> 20) & 511) as i64], fregs[((w >> 32) & 511) as i64], (w >> 44) as i64);
++            },
++            48 => {
++                let b = ((w >> 20) & 511) as i64;
++                let c = ((w >> 32) & 0xFFF) as i64;
++                var ea: u64 = if mem0_is64 { fregs[b] } else { fregs[b] & 0xFFFFFFFF };
++                if (c & 1) != 0 {
++                    let sum = ea + consts[(w >> 44) as i64];
++                    if sum < ea { cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp }; return 1, 0; }
++                    ea = sum;
++                }
++                if mem0_flat {
++                    if (ea & 3) == 0 {
++                        let count = if c >= 2 { (c >> 1) + 1 } else { 1 };
++                        let wi = (ea >> 2) as i64;
++                        if ea <= mem0_len && ((count as u64) * 4) <= mem0_len - ea {
++                            if count == 1 {
++                                fregs[((w >> 8) & 511) as i64] = mem0[wi] as u64;
++                            } else {
++                                for j in count {
++                                    fregs[((code[ip - 1 + j] >> 8) & 511) as i64] = mem0[wi + j] as u64;
++                                }
++                                ip += count - 1;
++                            }
++                            continue;
++                        }
++                    }
++                    cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                    return 1, 0;
++                }
++                let count = if c >= 2 { (c >> 1) + 1 } else { 1 };
++                let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                let bytes = (count as u64) * 4;
++                if ea <= mem0_len && bytes <= mem0_len - ea && bytes <= (MEM_CHUNK_SIZE as u64) - off {
++                    let idx = ea >> MEM_CHUNK_SHIFT;
++                    let slot = fast_page_slot(idx);
++                    if pages.tags[slot] == idx + 1 {
++                        let base = pages.bases[slot] + (off as i64);
++                        if count == 1 {
++                            fregs[((w >> 8) & 511) as i64] = binary::u32le(mem_chunks, base) as u64;
++                        } else {
++                            for j in count {
++                                fregs[((code[ip - 1 + j] >> 8) & 511) as i64] = binary::u32le(mem_chunks, base + 4 * j) as u64;
++                            }
++                            ip += count - 1;
++                        }
++                        continue;
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
++            },
++            49 => {
++                let b = ((w >> 20) & 511) as i64;
++                let c = ((w >> 32) & 0xFFF) as i64;
++                var ea: u64 = if mem0_is64 { fregs[b] } else { fregs[b] & 0xFFFFFFFF };
++                if c != 0 {
++                    let sum = ea + consts[(w >> 44) as i64];
++                    if sum < ea { cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp }; return 1, 0; }
++                    ea = sum;
++                }
++                if mem0_flat {
++                    if (ea & 3) == 0 && ea <= mem0_len && 8 <= mem0_len - ea {
++                        let wi = (ea >> 2) as i64;
++                        fregs[((w >> 8) & 511) as i64] = (mem0[wi] as u64) | ((mem0[wi + 1] as u64) << 32);
++                        continue;
++                    }
++                    cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                    return 1, 0;
++                }
++                let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                if ea <= mem0_len && 8 <= mem0_len - ea && off <= (MEM_CHUNK_SIZE as u64) - 8 {
++                    let idx = ea >> MEM_CHUNK_SHIFT;
++                    let slot = fast_page_slot(idx);
++                    if pages.tags[slot] == idx + 1 {
++                        fregs[((w >> 8) & 511) as i64] = binary::u64le(mem_chunks, pages.bases[slot] + (off as i64));
++                        continue;
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
++            },
++            50 => {
++                let b = ((w >> 20) & 511) as i64;
++                let c = ((w >> 32) & 0xFFF) as i64;
++                let sub = c & 0xF;
++                var ea: u64 = if mem0_is64 { fregs[b] } else { fregs[b] & 0xFFFFFFFF };
++                if (c & 0x10) != 0 {
++                    let sum = ea + consts[(w >> 44) as i64];
++                    if sum < ea { cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp }; return 1, 0; }
++                    ea = sum;
++                }
++                if sub == 0 || sub == 1 || sub == 4 || sub == 5 {
++                    if ea < mem0_len {
++                        var byte: u8 = 0;
++                        var hit = false;
++                        if mem0_flat {
++                            byte = ((mem0[(ea >> 2) as i64] >> (((ea & 3) * 8) as u32)) & 0xFF) as! u8;
++                            hit = true;
++                        } else {
++                            let idx = ea >> MEM_CHUNK_SHIFT;
++                            let slot = fast_page_slot(idx);
++                            if pages.tags[slot] == idx + 1 {
++                                byte = mem_chunks[pages.bases[slot] + ((ea & ((MEM_CHUNK_SIZE as u64) - 1)) as i64)];
++                                hit = true;
++                            }
++                        }
++                        if hit {
++                            var rv: u64 = byte as u64;
++                            if sub == 0 { rv = ((byte as! i8) as! i32 as! u32) as u64; }
++                            else if sub == 4 { rv = ((byte as! i8) as! i64) as! u64; }
++                            fregs[((w >> 8) & 511) as i64] = rv;
++                            continue;
++                        }
++                    }
++                } else if sub >= 8 {
++                    if mem0_flat {
++                        if (ea & 3) == 0 && ea <= mem0_len && 4 <= mem0_len - ea {
++                            let v = mem0[(ea >> 2) as i64];
++                            fregs[((w >> 8) & 511) as i64] = if sub == 8 { ((v as! i32) as! i64) as! u64 } else { v as u64 };
++                            continue;
++                        }
++                    } else {
++                        let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                        if ea <= mem0_len && 4 <= mem0_len - ea && off <= (MEM_CHUNK_SIZE as u64) - 4 {
++                            let idx = ea >> MEM_CHUNK_SHIFT;
++                            let slot = fast_page_slot(idx);
++                            if pages.tags[slot] == idx + 1 {
++                                let v = binary::u32le(mem_chunks, pages.bases[slot] + (off as i64));
++                                fregs[((w >> 8) & 511) as i64] = if sub == 8 { ((v as! i32) as! i64) as! u64 } else { v as u64 };
++                                continue;
++                            }
++                        }
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
++            },
++            51 => {
++                let a = ((w >> 8) & 511) as i64;
++                let c = ((w >> 32) & 0xFFF) as i64;
++                var ea: u64 = if mem0_is64 { fregs[a] } else { fregs[a] & 0xFFFFFFFF };
++                if c != 0 {
++                    let sum = ea + consts[(w >> 44) as i64];
++                    if sum < ea { cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp }; return 1, 0; }
++                    ea = sum;
++                }
++                let val = fregs[((w >> 20) & 511) as i64] as! u32;
++                if mem0_flat {
++                    if (ea & 3) == 0 && ea <= mem0_len && 4 <= mem0_len - ea {
++                        mem0[(ea >> 2) as i64] = val;
++                        continue;
++                    }
++                    cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                    return 1, 0;
++                }
++                let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                if ea <= mem0_len && 4 <= mem0_len - ea && off <= (MEM_CHUNK_SIZE as u64) - 4 {
++                    let idx = ea >> MEM_CHUNK_SHIFT;
++                    let slot = fast_page_slot(idx);
++                    if pages.tags[slot] == idx + 1 {
++                        write_slice_u32(mem_chunks, pages.bases[slot] + (off as i64), val);
++                        continue;
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
++            },
++            52 => {
++                let a = ((w >> 8) & 511) as i64;
++                let c = ((w >> 32) & 0xFFF) as i64;
++                var ea: u64 = if mem0_is64 { fregs[a] } else { fregs[a] & 0xFFFFFFFF };
++                if c != 0 {
++                    let sum = ea + consts[(w >> 44) as i64];
++                    if sum < ea { cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp }; return 1, 0; }
++                    ea = sum;
++                }
++                let val = fregs[((w >> 20) & 511) as i64];
++                if mem0_flat {
++                    if (ea & 3) == 0 && ea <= mem0_len && 8 <= mem0_len - ea {
++                        let wi = (ea >> 2) as i64;
++                        mem0[wi] = val as! u32;
++                        mem0[wi + 1] = (val >> 32) as! u32;
++                        continue;
++                    }
++                    cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                    return 1, 0;
++                }
++                let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                if ea <= mem0_len && 8 <= mem0_len - ea && off <= (MEM_CHUNK_SIZE as u64) - 8 {
++                    let idx = ea >> MEM_CHUNK_SHIFT;
++                    let slot = fast_page_slot(idx);
++                    if pages.tags[slot] == idx + 1 {
++                        write_slice_u64(mem_chunks, pages.bases[slot] + (off as i64), val);
++                        continue;
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
++            },
++            53 => {
++                let a = ((w >> 8) & 511) as i64;
++                let c = ((w >> 32) & 0xFFF) as i64;
++                let sub = c & 0xF;
++                var ea: u64 = if mem0_is64 { fregs[a] } else { fregs[a] & 0xFFFFFFFF };
++                if (c & 0x10) != 0 {
++                    let sum = ea + consts[(w >> 44) as i64];
++                    if sum < ea { cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp }; return 1, 0; }
++                    ea = sum;
++                }
++                let v = fregs[((w >> 20) & 511) as i64];
++                if sub == 0 {
++                    if ea < mem0_len {
++                        if mem0_flat {
++                            let wi = (ea >> 2) as i64;
++                            let sh = ((ea & 3) * 8) as u32;
++                            let mask = ~((0xFF as u32) << sh);
++                            mem0[wi] = (mem0[wi] & mask) | (((v as! u32) & 0xFF) << sh);
++                            continue;
++                        } else {
++                            let idx = ea >> MEM_CHUNK_SHIFT;
++                            let slot = fast_page_slot(idx);
++                            if pages.tags[slot] == idx + 1 {
++                                mem_chunks[pages.bases[slot] + ((ea & ((MEM_CHUNK_SIZE as u64) - 1)) as i64)] = v as! u8;
++                                continue;
++                            }
++                        }
++                    }
++                } else if sub >= 2 {
++                    if mem0_flat {
++                        if (ea & 3) == 0 && ea <= mem0_len && 4 <= mem0_len - ea {
++                            mem0[(ea >> 2) as i64] = v as! u32;
++                            continue;
++                        }
++                    } else {
++                        let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                        if ea <= mem0_len && 4 <= mem0_len - ea && off <= (MEM_CHUNK_SIZE as u64) - 4 {
++                            let idx = ea >> MEM_CHUNK_SHIFT;
++                            let slot = fast_page_slot(idx);
++                            if pages.tags[slot] == idx + 1 {
++                                write_slice_u32(mem_chunks, pages.bases[slot] + (off as i64), v as! u32);
++                                continue;
++                            }
++                        }
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
+             },
+             54 => {
+-                let a = ((w >> 8) & 0xFFF) as i64;
++                let a = ((w >> 8) & 511) as i64;
+                 let s12 = ((w >> 32) & 0xFFF) as! i64;
+                 let imm = (if (s12 & 0x800) != 0 { s12 - 0x1000 } else { s12 }) as! u32;
+-                let v = (regs[fp + a] as! u32) + imm;
+-                regs[fp + a] = v as u64;
++                let v = (fregs[a] as! u32) + imm;
++                fregs[a] = v as u64;
+                 if v < (consts[((w >> 20) & 0xFFF) as i64] as! u32) { ip = ((w >> 44) & 0xFFFFF) as i64; }
+             },
+             55 => {
+-                let a = ((w >> 8) & 0xFFF) as i64;
++                let a = ((w >> 8) & 511) as i64;
+                 let s12 = ((w >> 32) & 0xFFF) as! i64;
+                 let imm = (if (s12 & 0x800) != 0 { s12 - 0x1000 } else { s12 }) as! u64;
+-                let v = regs[fp + a] + imm;
+-                regs[fp + a] = v;
++                let v = fregs[a] + imm;
++                fregs[a] = v;
+                 if v < consts[((w >> 20) & 0xFFF) as i64] { ip = ((w >> 44) & 0xFFFFF) as i64; }
+             },
++            56 => {
++                fregs[((w >> 8) & 511) as i64] = if (fregs[((w >> 32) & 511) as i64] as! u32) != 0 {
++                    fregs[((w >> 20) & 511) as i64]
++                } else {
++                    fregs[((w >> 44) & 511) as i64]
++                };
++            },
++            57 => {
++                let x = fregs[((w >> 20) & 511) as i64];
++                let aux = (w >> 44) as i64;
++                var r: u64 = 0;
++                if aux == 0 || aux == 2 { r = x & 0xFFFFFFFF; }
++                else if aux == 1 || aux == 7 { r = ((x as! i32) as i64) as! u64; }
++                else if aux == 3 { r = ((x as! i8) as! i32 as! u32) as u64; }
++                else if aux == 4 { r = ((x as! i16) as! i32 as! u32) as u64; }
++                else if aux == 5 { r = ((x as! i8) as! i64) as! u64; }
++                else { r = ((x as! i16) as! i64) as! u64; }
++                fregs[((w >> 8) & 511) as i64] = r;
++            },
++            58 => {
++                let x = fregs[((w >> 20) & 511) as i64] as! u32;
++                let y = fregs[((w >> 32) & 511) as i64] as! u32;
++                let aux = (w >> 44) as i64;
++                var r: u32 = 0;
++                if aux == 0 { r = clz32(x); }
++                else if aux == 1 { r = ctz32(x); }
++                else if aux == 2 { r = popcnt32(x); }
++                else if aux == 3 { r = rotl32(x, y); }
++                else { r = rotr32(x, y); }
++                fregs[((w >> 8) & 511) as i64] = r as u64;
++            },
++            59 => {
++                let x = fregs[((w >> 20) & 511) as i64];
++                let y = fregs[((w >> 32) & 511) as i64];
++                let aux = (w >> 44) as i64;
++                var r: u64 = 0;
++                if aux == 0 { r = clz64(x); }
++                else if aux == 1 { r = ctz64(x); }
++                else if aux == 2 { r = popcnt64(x); }
++                else if aux == 3 { r = rotl64(x, y); }
++                else { r = rotr64(x, y); }
++                fregs[((w >> 8) & 511) as i64] = r;
++            },
++            61 => {
++                let ea: u64 = if mem0_is64 { fregs[((w >> 8) & 511) as i64] } else { fregs[((w >> 8) & 511) as i64] & 0xFFFFFFFF };
++                let val = (fregs[((w >> 32) & 511) as i64] as! u32) + (fregs[((w >> 20) & 511) as i64] as! u32);
++                if mem0_flat {
++                    if (ea & 3) == 0 && ea <= mem0_len && 4 <= mem0_len - ea {
++                        mem0[(ea >> 2) as i64] = val;
++                        continue;
++                    }
++                } else {
++                    let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                    if ea <= mem0_len && 4 <= mem0_len - ea && off <= (MEM_CHUNK_SIZE as u64) - 4 {
++                        let idx = ea >> MEM_CHUNK_SHIFT;
++                        let slot = fast_page_slot(idx);
++                        if pages.tags[slot] == idx + 1 {
++                            write_slice_u32(mem_chunks, pages.bases[slot] + (off as i64), val);
++                            continue;
++                        }
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
++            },
++            62 => {
++                let ea: u64 = if mem0_is64 { fregs[((w >> 20) & 511) as i64] } else { fregs[((w >> 20) & 511) as i64] & 0xFFFFFFFF };
++                if mem0_flat {
++                    if (ea & 3) == 0 && ea <= mem0_len && 4 <= mem0_len - ea {
++                        fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 32) & 511) as i64] as! u32) + mem0[(ea >> 2) as i64]) as u64;
++                        continue;
++                    }
++                } else {
++                    let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                    if ea <= mem0_len && 4 <= mem0_len - ea && off <= (MEM_CHUNK_SIZE as u64) - 4 {
++                        let idx = ea >> MEM_CHUNK_SHIFT;
++                        let slot = fast_page_slot(idx);
++                        if pages.tags[slot] == idx + 1 {
++                            let v = binary::u32le(mem_chunks, pages.bases[slot] + (off as i64));
++                            fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 32) & 511) as i64] as! u32) + v) as u64;
++                            continue;
++                        }
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
++            },
+             63 => {
+-                let a = ((w >> 8) & 0xFFF) as i64;
+-                let b = ((w >> 20) & 0xFFF) as i64;
+-                var acc = regs[fp + a];
+-                var ctr = regs[fp + b];
++                let a = ((w >> 8) & 511) as i64;
++                let b = ((w >> 20) & 511) as i64;
++                var acc = fregs[a];
++                var ctr = fregs[b];
+                 let sv = ((w >> 44) & 0xFFFFF) as! i64;
+                 let step = (if (sv & 0x80000) != 0 { sv - 0x100000 } else { sv }) as! u64;
+                 let bound = consts[((w >> 32) & 0xFFF) as i64];
+@@ -1961,16 +2792,16 @@ fn fast_exec_core(
+                     ctr += step;
+                     if ctr >= bound { break; }
+                 }
+-                regs[fp + a] = acc;
+-                regs[fp + b] = ctr;
++                fregs[a] = acc;
++                fregs[b] = ctr;
+             },
+             64 => {
+-                let a = ((w >> 8) & 0xFFF) as i64;
+-                var idx = regs[fp + a] as! u32;
+-                let bv = regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32;
++                let a = ((w >> 8) & 511) as i64;
++                var idx = fregs[a] as! u32;
++                let bv = fregs[((w >> 20) & 511) as i64] as! u32;
+                 let bound = consts[((w >> 44) & 0xFFFFF) as i64] as! u32;
+                 let bound_u64 = bound as u64;
+-                if !mem0_is64 && (idx & 3) == 0 && idx < bound
++                if mem0_flat && (idx & 3) == 0 && idx < bound
+                     && bound_u64 <= 0xFFFFFFFC && ((bound_u64 + 3) >> 2) <= (mem0.len as u64) {
+                     var wi = (idx >> 2) as i64;
+                     while idx < bound {
+@@ -1978,20 +2809,20 @@ fn fast_exec_core(
+                         idx += 4;
+                         wi += 1;
+                     }
+-                    regs[fp + a] = idx as u64;
++                    fregs[a] = idx as u64;
+                 } else {
+                     cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                     return 1, 0;
+                 }
+             },
+             65 => {
+-                let a = ((w >> 8) & 0xFFF) as i64;
+-                let b = ((w >> 20) & 0xFFF) as i64;
+-                var sum = regs[fp + a] as! u32;
+-                var idx = regs[fp + b] as! u32;
++                let a = ((w >> 8) & 511) as i64;
++                let b = ((w >> 20) & 511) as i64;
++                var sum = fregs[a] as! u32;
++                var idx = fregs[b] as! u32;
+                 let bound = consts[((w >> 44) & 0xFFFFF) as i64] as! u32;
+                 let bound_u64 = bound as u64;
+-                if !mem0_is64 && (idx & 3) == 0 && idx < bound
++                if mem0_flat && (idx & 3) == 0 && idx < bound
+                     && bound_u64 <= 0xFFFFFFFC && ((bound_u64 + 3) >> 2) <= (mem0.len as u64) {
+                     var wi = (idx >> 2) as i64;
+                     while idx < bound {
+@@ -1999,8 +2830,8 @@ fn fast_exec_core(
+                         idx += 4;
+                         wi += 1;
+                     }
+-                    regs[fp + a] = sum as u64;
+-                    regs[fp + b] = idx as u64;
++                    fregs[a] = sum as u64;
++                    fregs[b] = idx as u64;
+                 } else {
+                     cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                     return 1, 0;
+@@ -2008,11 +2839,11 @@ fn fast_exec_core(
+             },
+             67 => {
+                 let addr = global_indices[(w >> 44) as i64];
+-                regs[fp + (((w >> 8) & 0xFFF) as i64)] = globals[addr].val.lo;
++                fregs[((w >> 8) & 511) as i64] = globals[addr].val.lo;
+             },
+             68 => {
+                 let addr = global_indices[(w >> 44) as i64];
+-                globals[addr].val.lo = regs[fp + (((w >> 8) & 0xFFF) as i64)];
++                globals[addr].val.lo = fregs[((w >> 8) & 511) as i64];
+             },
+             66 => {
+                 let c = ((w >> 32) & 0xFFF) as i64;
+@@ -2021,19 +2852,286 @@ fn fast_exec_core(
+                     cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                     return 1, 0;
+                 }
+-                if csp >= ret_lim || nfp >= reg_lim {
++                if csp >= ret_lim || nfp > reg_lim {
+                     cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                     if csp >= max_depth { return 3, 0; }
+-                    return 2, nfp + 65;
++                    return 2, nfp + 512;
+                 }
+-                regs[nfp] = ((regs[fp + (((w >> 20) & 0xFFF) as i64)] as! u32) - ((c >> 6) as! u32)) as u64;
++                regs[nfp] = ((fregs[((w >> 20) & 511) as i64] as! u32) - ((c >> 6) as! u32)) as u64;
+                 ret_ip[csp] = ip + 1;
+                 ret_fp[csp] = fp;
+-                ret_dst[csp] = fp + (((w >> 8) & 0xFFF) as i64);
++                ret_dst[csp] = fp + (((w >> 8) & 511) as i64);
+                 csp += 1;
+                 fp = nfp;
++                fregs = regs[fp..fp+512];
++                assert(fregs.len == 512);
+                 ip = ((w >> 44) & 0xFFFFF) as i64;
+             },
++            77 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                fregs[a] = fregs[b];
++                fregs[a + 256] = fregs[b + 256];
++            },
++            78 => {
++                let a = ((w >> 8) & 255) as i64;
++                let src = if (fregs[((w >> 32) & 255) as i64] as! u32) != 0 {
++                    ((w >> 20) & 255) as i64
++                } else {
++                    ((w >> 44) & 255) as i64
++                };
++                fregs[a] = fregs[src];
++                fregs[a + 256] = fregs[src + 256];
++            },
++            76 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let sub = ((w >> 32) & 0xFFF) as i64;
++                let base_addr = if mem0_is64 { fregs[b] } else { fregs[b] & 0xFFFFFFFF };
++                let ea = base_addr + consts[(w >> 44) as i64];
++                if ea < base_addr { cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp }; return 1, 0; }
++                let narrow = sub == 9 || sub == 92;
++                let width: u64 = if narrow { 4 } else { 16 };
++                if ea <= mem0_len && width <= mem0_len - ea {
++                    if mem0_flat {
++                        if (ea & 3) == 0 {
++                            let wi = (ea >> 2) as i64;
++                            if narrow {
++                                let x = mem0[wi] as u64;
++                                if sub == 9 {
++                                    let p = x | (x << 32);
++                                    fregs[a] = p;
++                                    fregs[a + 256] = p;
++                                } else {
++                                    fregs[a] = x;
++                                    fregs[a + 256] = 0;
++                                }
++                            } else if sub == 11 {
++                                let lo = fregs[a];
++                                let hi = fregs[a + 256];
++                                mem0[wi] = lo as! u32;
++                                mem0[wi + 1] = (lo >> 32) as! u32;
++                                mem0[wi + 2] = hi as! u32;
++                                mem0[wi + 3] = (hi >> 32) as! u32;
++                            } else {
++                                fregs[a] = (mem0[wi] as u64) | ((mem0[wi + 1] as u64) << 32);
++                                fregs[a + 256] = (mem0[wi + 2] as u64) | ((mem0[wi + 3] as u64) << 32);
++                            }
++                            continue;
++                        }
++                    } else {
++                        let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                        if width <= (MEM_CHUNK_SIZE as u64) - off {
++                            let idx = ea >> MEM_CHUNK_SHIFT;
++                            let slot = fast_page_slot(idx);
++                            if pages.tags[slot] == idx + 1 {
++                                let p = pages.bases[slot] + (off as i64);
++                                if narrow {
++                                    let x = binary::u32le(mem_chunks, p) as u64;
++                                    if sub == 9 {
++                                        let v = x | (x << 32);
++                                        fregs[a] = v;
++                                        fregs[a + 256] = v;
++                                    } else {
++                                        fregs[a] = x;
++                                        fregs[a + 256] = 0;
++                                    }
++                                } else if sub == 11 {
++                                    write_slice_u64(mem_chunks, p, fregs[a]);
++                                    write_slice_u64(mem_chunks, p + 8, fregs[a + 256]);
++                                } else {
++                                    fregs[a] = binary::u64le(mem_chunks, p);
++                                    fregs[a + 256] = binary::u64le(mem_chunks, p + 8);
++                                }
++                                continue;
++                            }
++                        }
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
++            },
++            80 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                let al = fregs[b]; let bl = fregs[c];
++                fregs[a] = (((al as! u32) + (bl as! u32)) as u64) | (((((al >> 32) as! u32) + ((bl >> 32) as! u32)) as u64) << 32);
++                let ah = fregs[b + 256]; let bh = fregs[c + 256];
++                fregs[a + 256] = (((ah as! u32) + (bh as! u32)) as u64) | (((((ah >> 32) as! u32) + ((bh >> 32) as! u32)) as u64) << 32);
++            },
++            81 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                let al = fregs[b]; let bl = fregs[c];
++                fregs[a] = (((al as! u32) * (bl as! u32)) as u64) | (((((al >> 32) as! u32) * ((bl >> 32) as! u32)) as u64) << 32);
++                let ah = fregs[b + 256]; let bh = fregs[c + 256];
++                fregs[a + 256] = (((ah as! u32) * (bh as! u32)) as u64) | (((((ah >> 32) as! u32) * ((bh >> 32) as! u32)) as u64) << 32);
++            },
++            82 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let sh = ((w >> 32) & 31) as! u32;
++                let al = fregs[b];
++                fregs[a] = (((al as! u32) >> sh) as u64) | (((((al >> 32) as! u32) >> sh) as u64) << 32);
++                let ah = fregs[b + 256];
++                fregs[a + 256] = (((ah as! u32) >> sh) as u64) | (((((ah >> 32) as! u32) >> sh) as u64) << 32);
++            },
++            83 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                fregs[a] = fregs[b] & fregs[c];
++                fregs[a + 256] = fregs[b + 256] & fregs[c + 256];
++            },
++            84 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                fregs[a] = fregs[b] + fregs[c];
++                fregs[a + 256] = fregs[b + 256] + fregs[c + 256];
++            },
++            85 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let sh = ((w >> 32) & 63) as! u32;
++                fregs[a] = fregs[b] >> sh;
++                fregs[a + 256] = fregs[b + 256] >> sh;
++            },
++            86 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                let al = fregs[b]; let bl = fregs[c];
++                fregs[a] = (al & 0xFFFFFFFF) * (bl & 0xFFFFFFFF);
++                fregs[a + 256] = (al >> 32) * (bl >> 32);
++            },
++            87 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                let ah = fregs[b + 256]; let bh = fregs[c + 256];
++                fregs[a] = (ah & 0xFFFFFFFF) * (bh & 0xFFFFFFFF);
++                fregs[a + 256] = (ah >> 32) * (bh >> 32);
++            },
++            88 => {
++                let a = ((w >> 8) & 255) as i64;
++                let al = fregs[((w >> 20) & 255) as i64];
++                fregs[a] = al & 0xFFFFFFFF;
++                fregs[a + 256] = al >> 32;
++            },
++            89 => {
++                let a = ((w >> 8) & 255) as i64;
++                let ah = fregs[(((w >> 20) & 255) as i64) + 256];
++                fregs[a] = ah & 0xFFFFFFFF;
++                fregs[a + 256] = ah >> 32;
++            },
++            90 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                let m = (w >> 44) as i64;
++                let al = fregs[b]; let ah = fregs[b + 256];
++                let bl = fregs[c]; let bh = fregs[c + 256];
++                fregs[a] = fast_vec_lane_u32(al, ah, bl, bh, m & 7) | (fast_vec_lane_u32(al, ah, bl, bh, (m >> 3) & 7) << 32);
++                fregs[a + 256] = fast_vec_lane_u32(al, ah, bl, bh, (m >> 6) & 7) | (fast_vec_lane_u32(al, ah, bl, bh, (m >> 9) & 7) << 32);
++            },
++            98 => {
++                let sv = ((w >> 44) & 0xFFFFF) as! i64;
++                let imm = (if (sv & 0x80000) != 0 { sv - 0x100000 } else { sv }) as! u32;
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) & imm) as u64;
++            },
++            99 => {
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) << (((w >> 44) & 31) as! u32)) as u64;
++            },
++            100 => {
++                fregs[((w >> 8) & 511) as i64] = ((fregs[((w >> 20) & 511) as i64] as! u32) >> (((w >> 44) & 31) as! u32)) as u64;
++            },
++            101 => {
++                let ea: u64 = ((fregs[((w >> 20) & 511) as i64] as! u32) + ((fregs[((w >> 32) & 511) as i64] as! u32) << (((w >> 44) & 31) as! u32))) as u64;
++                if mem0_flat {
++                    if (ea & 3) == 0 && ea <= mem0_len && 4 <= mem0_len - ea {
++                        fregs[((w >> 8) & 511) as i64] = mem0[(ea >> 2) as i64] as u64;
++                        continue;
++                    }
++                } else {
++                    let off = ea & ((MEM_CHUNK_SIZE as u64) - 1);
++                    if ea <= mem0_len && 4 <= mem0_len - ea && off <= (MEM_CHUNK_SIZE as u64) - 4 {
++                        let idx = ea >> MEM_CHUNK_SHIFT;
++                        let slot = fast_page_slot(idx);
++                        if pages.tags[slot] == idx + 1 {
++                            fregs[((w >> 8) & 511) as i64] = binary::u32le(mem_chunks, pages.bases[slot] + (off as i64)) as u64;
++                            continue;
++                        }
++                    }
++                }
++                cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                return 1, 0;
++            },
++            91 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                let al = fregs[b]; let bl = fregs[c];
++                fregs[a] = (((al as! u32) - (bl as! u32)) as u64) | (((((al >> 32) as! u32) - ((bl >> 32) as! u32)) as u64) << 32);
++                let ah = fregs[b + 256]; let bh = fregs[c + 256];
++                fregs[a + 256] = (((ah as! u32) - (bh as! u32)) as u64) | (((((ah >> 32) as! u32) - ((bh >> 32) as! u32)) as u64) << 32);
++            },
++            92 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                let al = fregs[b]; let bl = fregs[c];
++                let r0: u64 = if (al as! u32) == (bl as! u32) { 0xFFFFFFFF } else { 0 };
++                let r1: u64 = if ((al >> 32) as! u32) == ((bl >> 32) as! u32) { 0xFFFFFFFF00000000 } else { 0 };
++                fregs[a] = r0 | r1;
++                let ah = fregs[b + 256]; let bh = fregs[c + 256];
++                let r2: u64 = if (ah as! u32) == (bh as! u32) { 0xFFFFFFFF } else { 0 };
++                let r3: u64 = if ((ah >> 32) as! u32) == ((bh >> 32) as! u32) { 0xFFFFFFFF00000000 } else { 0 };
++                fregs[a + 256] = r2 | r3;
++            },
++            75 => {
++                let a = ((w >> 8) & 255) as i64;
++                let b = ((w >> 20) & 255) as i64;
++                let c = ((w >> 32) & 255) as i64;
++                let sub = ((w >> 44) & 255) as! u16;
++                let lo = fregs[b];
++                let hi = fregs[b + 256];
++                if sub == 17 || sub == 19 {
++                    let x = (lo & 0xFFFFFFFF) | (lo << 32);
++                    fregs[a] = x;
++                    fregs[a + 256] = x;
++                } else if sub == 27 {
++                    fregs[a] = v128_get_u32(lo, hi, c);
++                } else if sub == 77 {
++                    fregs[a] = ~lo; fregs[a + 256] = ~hi;
++                } else if sub == 79 {
++                    fregs[a] = lo & ~fregs[c]; fregs[a + 256] = hi & ~fregs[c + 256];
++                } else if sub == 80 {
++                    fregs[a] = lo | fregs[c]; fregs[a + 256] = hi | fregs[c + 256];
++                } else if sub == 81 {
++                    fregs[a] = lo ^ fregs[c]; fregs[a + 256] = hi ^ fregs[c + 256];
++                } else if sub == 137 {
++                    let t = lo >> 32;
++                    fregs[a] = (lo & 0xFF) | ((lo & 0xFF00) << 8) | ((lo & 0xFF0000) << 16) | ((lo & 0xFF000000) << 24);
++                    fregs[a + 256] = (t & 0xFF) | ((t & 0xFF00) << 8) | ((t & 0xFF0000) << 16) | ((t & 0xFF000000) << 24);
++                } else if sub == 169 {
++                    let t = lo >> 32;
++                    fregs[a] = (lo & 0xFFFF) | ((lo & 0xFFFF0000) << 16);
++                    fregs[a + 256] = (t & 0xFFFF) | ((t & 0xFFFF0000) << 16);
++                } else if sub == 161 {
++                    let r0 = ((0 as u32) - (lo as! u32)) as u64;
++                    let r1 = ((0 as u32) - ((lo >> 32) as! u32)) as u64;
++                    let r2 = ((0 as u32) - (hi as! u32)) as u64;
++                    let r3 = ((0 as u32) - ((hi >> 32) as! u32)) as u64;
++                    fregs[a] = r0 | (r1 << 32);
++                    fregs[a + 256] = r2 | (r3 << 32);
++                } else {
++                    cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
++                    return 1, 0;
++                }
++            },
+             _ => {
+                 cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                 return 1, 0;
+@@ -2043,16 +3141,8 @@ fn fast_exec_core(
+     return 0, 0;
+ }
+
+-// The register loop only binds private memory zero. Cache offsets, not
+-// pointers, since appending a sparse page may relocate mem_chunks.
+-// A zero tag is empty. Page indices have at most 48 bits.
+-struct WordPages {
+-    tags: u64[4] = [0; 4],
+-    bases: i64[4] = [0; 4],
+-}
+-
+ fn fast_page(s: const Store&, pages: WordPages&, index: u64) -> i64 {
+-    let slot = index & 3;
++    let slot = fast_page_slot(index);
+     if pages.tags[slot] == index+1 { return pages.bases[slot]; }
+     let base = mem_find_chunk(s,0,index);
+     if base >= 0 {
+@@ -2082,54 +3172,45 @@ fn fast_store_word(s: Store&, pages: WordPages&, ea: u64, v: u32) -> bool {
+     if base < 0 {
+         if v == 0 { return true; }
+         base = mem_ensure_chunk(s,0,index);
+-        pages.tags[index & 3] = index+1;
+-        pages.bases[index & 3] = base;
++        let slot = fast_page_slot(index);
++        pages.tags[slot] = index+1;
++        pages.bases[slot] = base;
+     }
+     write_chunk_u32(s,base+(off as i64),v);
+     return true;
  }
 
 +fn vec_shuffle(al: u64, ah: u64, bl: u64, bh: u64, ml: u64, mh: u64) -> u64,u64 {
@@ -202,11 +1984,55 @@
 +}
 +
  fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: FastCursor&,
-     remaining: i64&, ret_val: u64&, mem0_is64: bool) -> RunOutcome, bool, i64 {
-@@ -2159,4 +2260,65 @@
+-    remaining: i64&, ret_val: u64&, mem0_is64: bool) -> RunOutcome, bool, i64 {
++    remaining: i64&, ret_val: u64&, mem0_is64: bool, pages: WordPages&, single_step: bool) -> RunOutcome, bool, i64 {
+     let max_depth = s.limits.max_call_depth - s.frames.len - 1;
+     let local_budget = local_slot_limit(s.limits)-s.locals.len;
+-    // Inlined loops already have a source frame. A nested register call
+-    // needs its own trace before the ordinary dispatcher unwinds callers.
+-    let trace_inst = if g_bi < 0 { -1 } else { inst_id };
+-
+-    if remaining < 0 {
+-        while true {
+-            let status, grow = fast_exec_core(
+-                eng.fast_code, eng.fast_consts, s.fast_regs, s.fast_mem0,
+-                s.globals, s.inst_u32s[s.instances[inst_id].globals_start..],
+-                s.fast_ret_ip, s.fast_ret_fp, s.fast_ret_dst,
+-                max_depth, local_budget, mem0_is64, cursor, ret_val,
+-            );
+-            if status == 0 { return RunOutcome { kind: OutcomeKind.Returned, .. }, true, 0; }
+-            if status == 2 { return RunOutcome {}, true, grow; }
+-            if status == 3 {
+-                return RunOutcome { kind: OutcomeKind.Error, err: wtype::err_new(wtype::ErrorKind.ResourceLimit, "call depth exhausted"), .. }, true, 0;
+-            }
+-            let w0 = eng.fast_code[cursor.ip];
+-            if ((w0 & 0xFF) as! u8) == 60 {
+-                ensure_controls(eng, ((w0 >> 44) & 0xFFFFF) as i64);
+-                eng.fast_code[cursor.ip] = 0;
+-                cursor.ip += 1;
+-                continue;
+-            }
+-            break;
+-        }
+-    }
+-
+-    // Growth, rollback and host re-entry require leaving this loop.
+-    // Discard cached page offsets on every exit, including fallback.
+-    var pages = WordPages {};
++    let loop_region = g_bi < 0;
+
+     // Bind local slice views so inner dispatch avoids Store/Engine struct reloads.
+     let code: const u64[:] = eng.fast_code;
+     let consts: const u64[:] = eng.fast_consts;
+     let regs: u64[:] = s.fast_regs;
+-    let mem0: u32[:] = s.fast_mem0;
+     let ret_ip: i64[:] = s.fast_ret_ip;
+     let ret_fp: i64[:] = s.fast_ret_fp;
+     let ret_dst: i64[:] = s.fast_ret_dst;
+@@ -2159,6 +3240,205 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
                  // FOP_CONTROL already completed; consumes no guest quantum.
                  if remaining >= 0 { remaining += 1; }
-+            },
+             },
 +            FOP_VEC_MOV => {
 +                regs[a] = regs[b];
 +                regs[a+VHI] = regs[b+VHI];
@@ -219,15 +2045,16 @@
 +            FOP_VEC_MEM => {
 +                let ea,ok = mem_effective_addr(regs[b],consts[aux],mem0_is64);
 +                if !ok {
-+                    return fast_trap(eng,s,trace_inst,ip,csp,wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds,"address overflow"));
++                    return fast_trap(eng,s,inst_id,loop_region,ip,csp,wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds,"address overflow"));
 +                }
 +                // Validate the entire vector before either half of a store.
 +                let narrow = c == 9 || c == 92;
-+                if !mem_check_range(s,0,ea,if narrow { 4 } else { 16 }) {
-+                    return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error());
++                let width: u64 = if narrow { 4 } else { 16 };
++                if !mem_check_range(s,0,ea,width) {
++                    return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error());
 +                }
 +                if narrow {
-+                    let word,_ = mem_load_u32(s,0,ea);
++                    let word,_ = fast_load_word(s,pages,ea);
 +                    let x = word as u64;
 +                    regs[a] = x;
 +                    regs[a+VHI] = 0;
@@ -235,19 +2062,156 @@
 +                        regs[a] = x | (x << 32);
 +                        regs[a+VHI] = regs[a];
 +                    }
-+                } else if c == 11 {
-+                    let _ = mem_store_u64(s,0,ea,regs[a]);
-+                    let _ = mem_store_u64(s,0,ea+8,regs[a+VHI]);
 +                } else {
-+                    let lo,_ = mem_load_u64(s,0,ea);
-+                    let hi,_ = mem_load_u64(s,0,ea+8);
-+                    regs[a] = lo;
-+                    regs[a+VHI] = hi;
++                    let off = ea & ((MEM_CHUNK_SIZE as u64)-1);
++                    if !s.mems[0].is_flat0 && off <= (MEM_CHUNK_SIZE as u64)-16 {
++                        let index = ea >> MEM_CHUNK_SHIFT;
++                        if c == 11 {
++                            let lo = regs[a];
++                            let hi = regs[a+VHI];
++                            var base = fast_page(s,pages,index);
++                            if base < 0 {
++                                if lo != 0 || hi != 0 {
++                                    base = mem_ensure_chunk(s,0,index);
++                                    let slot = fast_page_slot(index);
++                                    pages.tags[slot] = index+1;
++                                    pages.bases[slot] = base;
++                                }
++                            }
++                            if base >= 0 {
++                                write_slice_u64(s.mem_chunks, base+(off as i64), lo);
++                                write_slice_u64(s.mem_chunks, base+(off as i64)+8, hi);
++                            }
++                        } else {
++                            let base = fast_page(s,pages,index);
++                            if base < 0 {
++                                regs[a] = 0;
++                                regs[a+VHI] = 0;
++                            } else {
++                                regs[a] = binary::u64le(s.mem_chunks, base+(off as i64));
++                                regs[a+VHI] = binary::u64le(s.mem_chunks, base+(off as i64)+8);
++                            }
++                        }
++                    } else if c == 11 {
++                        let _ = mem_store_u64(s,0,ea,regs[a]);
++                        let _ = mem_store_u64(s,0,ea+8,regs[a+VHI]);
++                    } else {
++                        let lo,_ = mem_load_u64(s,0,ea);
++                        let hi,_ = mem_load_u64(s,0,ea+8);
++                        regs[a] = lo;
++                        regs[a+VHI] = hi;
++                    }
 +                }
 +            },
 +            FOP_SHUFFLE => {
 +                let mask = eng.pool.insns[aux];
 +                regs[a],regs[a+VHI] = vec_shuffle(regs[b],regs[b+VHI],regs[c],regs[c+VHI],mask.u64_val,mask.u64_val2);
++            },
++            FOP_V_I32X4_ADD => {
++                let al = regs[b]; let bl = regs[c];
++                regs[a] = (((al as! u32) + (bl as! u32)) as u64) | (((((al >> 32) as! u32) + ((bl >> 32) as! u32)) as u64) << 32);
++                let ah = regs[b+VHI]; let bh = regs[c+VHI];
++                regs[a+VHI] = (((ah as! u32) + (bh as! u32)) as u64) | (((((ah >> 32) as! u32) + ((bh >> 32) as! u32)) as u64) << 32);
++            },
++            FOP_V_I32X4_MUL => {
++                let al = regs[b]; let bl = regs[c];
++                regs[a] = (((al as! u32) * (bl as! u32)) as u64) | (((((al >> 32) as! u32) * ((bl >> 32) as! u32)) as u64) << 32);
++                let ah = regs[b+VHI]; let bh = regs[c+VHI];
++                regs[a+VHI] = (((ah as! u32) * (bh as! u32)) as u64) | (((((ah >> 32) as! u32) * ((bh >> 32) as! u32)) as u64) << 32);
++            },
++            FOP_V_I32X4_SHR_U_IMM => {
++                let sh = (c & 31) as! u32;
++                let al = regs[b];
++                regs[a] = (((al as! u32) >> sh) as u64) | (((((al >> 32) as! u32) >> sh) as u64) << 32);
++                let ah = regs[b+VHI];
++                regs[a+VHI] = (((ah as! u32) >> sh) as u64) | (((((ah >> 32) as! u32) >> sh) as u64) << 32);
++            },
++            FOP_V_AND => {
++                regs[a] = regs[b] & regs[c];
++                regs[a+VHI] = regs[b+VHI] & regs[c+VHI];
++            },
++            FOP_V_I64X2_ADD => {
++                regs[a] = regs[b] + regs[c];
++                regs[a+VHI] = regs[b+VHI] + regs[c+VHI];
++            },
++            FOP_V_I64X2_SHR_U_IMM => {
++                let sh = (c & 63) as! u32;
++                regs[a] = regs[b] >> sh;
++                regs[a+VHI] = regs[b+VHI] >> sh;
++            },
++            FOP_V_EXTMUL_LO => {
++                let al = regs[b]; let bl = regs[c];
++                regs[a] = (al & 0xFFFFFFFF) * (bl & 0xFFFFFFFF);
++                regs[a+VHI] = (al >> 32) * (bl >> 32);
++            },
++            FOP_V_EXTMUL_HI => {
++                let ah = regs[b+VHI]; let bh = regs[c+VHI];
++                regs[a] = (ah & 0xFFFFFFFF) * (bh & 0xFFFFFFFF);
++                regs[a+VHI] = (ah >> 32) * (bh >> 32);
++            },
++            FOP_V_EXTEND_LO => {
++                let al = regs[b];
++                regs[a] = al & 0xFFFFFFFF;
++                regs[a+VHI] = al >> 32;
++            },
++            FOP_V_EXTEND_HI => {
++                let ah = regs[b+VHI];
++                regs[a] = ah & 0xFFFFFFFF;
++                regs[a+VHI] = ah >> 32;
++            },
++            FOP_V_SHUFFLE_U32X4 => {
++                let al = regs[b]; let ah = regs[b+VHI];
++                let bl = regs[c]; let bh = regs[c+VHI];
++                regs[a] = fast_vec_lane_u32(al, ah, bl, bh, aux & 7) | (fast_vec_lane_u32(al, ah, bl, bh, (aux >> 3) & 7) << 32);
++                regs[a+VHI] = fast_vec_lane_u32(al, ah, bl, bh, (aux >> 6) & 7) | (fast_vec_lane_u32(al, ah, bl, bh, (aux >> 9) & 7) << 32);
++            },
++            FOP_AND_I32_IMM => {
++                regs[fp + a] = ((regs[fp + b] as! u32) & (s20_of(w >> 44) as! u32)) as u64;
++            },
++            FOP_SHL_I32_IMM => {
++                regs[fp + a] = ((regs[fp + b] as! u32) << ((aux & 31) as! u32)) as u64;
++            },
++            FOP_SHR_U_I32_IMM => {
++                regs[fp + a] = ((regs[fp + b] as! u32) >> ((aux & 31) as! u32)) as u64;
++            },
++            FOP_LOAD_I32_IDX => {
++                let ea: u64 = ((regs[fp + b] as! u32) + ((regs[fp + c] as! u32) << ((aux & 31) as! u32))) as u64;
++                let v,ok = fast_load_word(s,pages,ea);
++                if !ok { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
++                regs[fp + a] = v as u64;
++            },
++            FOP_V_I32X4_SUB => {
++                let al = regs[b]; let bl = regs[c];
++                regs[a] = (((al as! u32) - (bl as! u32)) as u64) | (((((al >> 32) as! u32) - ((bl >> 32) as! u32)) as u64) << 32);
++                let ah = regs[b+VHI]; let bh = regs[c+VHI];
++                regs[a+VHI] = (((ah as! u32) - (bh as! u32)) as u64) | (((((ah >> 32) as! u32) - ((bh >> 32) as! u32)) as u64) << 32);
++            },
++            FOP_V_I32X4_EQ => {
++                let al = regs[b]; let bl = regs[c];
++                let r0: u64 = if (al as! u32) == (bl as! u32) { 0xFFFFFFFF } else { 0 };
++                let r1: u64 = if ((al >> 32) as! u32) == ((bl >> 32) as! u32) { 0xFFFFFFFF00000000 } else { 0 };
++                regs[a] = r0 | r1;
++                let ah = regs[b+VHI]; let bh = regs[c+VHI];
++                let r2: u64 = if (ah as! u32) == (bh as! u32) { 0xFFFFFFFF } else { 0 };
++                let r3: u64 = if ((ah >> 32) as! u32) == ((bh >> 32) as! u32) { 0xFFFFFFFF00000000 } else { 0 };
++                regs[a+VHI] = r2 | r3;
++            },
++            FOP_BR_IF_GE_U_I32 => { if (regs[fp + a] as! u32) >= (regs[fp + b] as! u32) { ip = aux; } },
++            FOP_BR_IF_GE_U_I64 => { if regs[fp + a] >= regs[fp + b] { ip = aux; } },
++            FOP_MEM_SIZE => {
++                let n = mem_byte_length(s,0) >> s.mems[0].ty.page_size_log2;
++                regs[fp + a] = if mem0_is64 { n } else { n & 0xFFFFFFFF };
++            },
++            FOP_MEM_GROW => {
++                let delta: u64 = if mem0_is64 { regs[fp + b] } else { regs[fp + b] & 0xFFFFFFFF };
++                let prev, ok = mem_grow(s, 0, delta);
++                regs[fp + a] = if ok { prev } else if mem0_is64 { 0xFFFFFFFFFFFFFFFF as u64 } else { 0xFFFFFFFF as u64 };
++                pages = WordPages {};
++            },
++            FOP_MEM_FILL => {
++                let mask = if mem0_is64 { ~(0 as u64) } else { 0xFFFFFFFF as u64 };
++                let err = mem_fill(s, 0, regs[fp + a] & mask, regs[fp + b] as! u8, regs[fp + c] & mask);
++                if !wtype::err_is_ok(err) { return fast_trap(eng, s, inst_id, loop_region, ip, csp, err); }
 +            },
 +            FOP_VEC => {
 +                let sub = aux as! u16;
@@ -267,52 +2231,366 @@
 +                } else {
 +                    regs[a],regs[a+VHI] = eval_simd_binary(vec_op,lo,hi,regs[c],regs[c+VHI]);
 +                }
-             },
++            },
              1 => { regs[fp + a] = regs[fp + b]; },
---- a/runtime/exec.goose
-+++ b/runtime/exec.goose
-@@ -1379,11 +1379,5 @@
-         let b = s.stack.pop();
-         let a = s.stack.pop();
--        var rlo: u64 = 0;
--        var rhi: u64 = 0;
--        for k in 16 {
--            let sel = v128_get_u8(ins.u64_val, ins.u64_val2, k);
--            let byte = if sel < 16 { v128_get_u8(a.lo, a.hi, sel) } else { v128_get_u8(b.lo, b.hi, sel - 16) };
--            v128_set_u8(rlo, rhi, k, byte);
--        }
-+        let rlo,rhi = vec_shuffle(a.lo,a.hi,b.lo,b.hi,ins.u64_val,ins.u64_val2);
-         s.stack.push(wtype::val_v128(rlo, rhi));
-     } else if !is_relaxed && sub >= 15 && sub <= 20 {
-@@ -1438,8 +1432,8 @@
-         let rlo, rhi = eval_simd_ternary(op, a.lo, a.hi, b.lo, b.hi, c.lo, c.hi);
-         s.stack.push(wtype::val_v128(rlo, rhi));
--    } else if !is_relaxed && (sub == 83 || sub == 99 || sub == 100 || sub == 131 || sub == 132 || sub == 163 || sub == 164 || sub == 195 || sub == 196) {
-+    } else if !is_relaxed && vec_reduction(sub) {
-         let a = s.stack.pop();
-         s.stack.push(wtype::val_u32(eval_simd_to_i32(op, a.lo, a.hi)));
--    } else if !is_relaxed && ((sub >= 107 && sub <= 109) || (sub >= 139 && sub <= 141) || (sub >= 171 && sub <= 173) || (sub >= 203 && sub <= 205)) {
-+    } else if !is_relaxed && vec_shift(sub) {
-         let sh = wtype::val_as_u32(s.stack.pop());
-         let a = s.stack.pop();
-@@ -2466,5 +2460,10 @@
-     if copy_locals && out.kind == OutcomeKind.Returned {
-         let frame = s.frames[fi_idx];
--        for i in frame.locals_count { s.locals[frame.locals_base+i].lo = s.fast_regs[i]; }
-+        for i in frame.locals_count {
-+            s.locals[frame.locals_base+i].lo = s.fast_regs[i];
-+            if s.locals[frame.locals_base+i].kind == wtype::ValKind.V128 {
-+                s.locals[frame.locals_base+i].hi = s.fast_regs[i+VHI];
-+            }
+             2 => { regs[fp + a] = s20_of(w >> 44) as! u64; },
+             3 => { regs[fp + a] = consts[aux]; },
+@@ -2202,13 +3482,13 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                     return RunOutcome { kind: OutcomeKind.Error, err: wtype::err_new(wtype::ErrorKind.ResourceLimit, "call depth exhausted"), .. }, true, 0;
+                 }
+                 let nfp = fp + c;
+-                if nfp+1 > local_budget && !fast_locals_fit(eng,s,csp,ip-1,local_budget-1) {
++                if nfp+1 > local_budget && !fast_locals_fit(eng,s,loop_region,csp,ip-1,local_budget-1) {
+                     return RunOutcome { kind: OutcomeKind.Error, err: wtype::err_new(wtype::ErrorKind.ResourceLimit,"active local slots limit"), .. },true,0;
+                 }
+-                if nfp + 64 >= regs.len || csp >= ret_ip.len {
++                if nfp + 512 > regs.len || csp >= ret_ip.len {
+                     cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                     if remaining >= 0 { remaining += 1; }
+-                    return RunOutcome {}, true, nfp + 65;
++                    return RunOutcome {}, true, nfp + 512;
+                 }
+                 regs[nfp] = regs[fp + b];
+                 ret_ip[csp] = ip;
+@@ -2221,7 +3501,7 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+             74 => {
+                 let mask = if mem0_is64 { ~(0 as u64) } else { 0xffffffff as u64 };
+                 let err = mem_copy(s,0,regs[fp+a] & mask,0,regs[fp+b] & mask,regs[fp+c] & mask);
+-                if !wtype::err_is_ok(err) { return fast_trap(eng,s,trace_inst,ip,csp,err); }
++                if !wtype::err_is_ok(err) { return fast_trap(eng,s,inst_id,loop_region,ip,csp,err); }
+             },
+             72 => {
+                 if csp == 0 { break; }
+@@ -2240,9 +3520,9 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                     let slot = if s.tables[table].ty.index_type == wtype::IndexType.I64 { raw } else { raw & 0xffffffff };
+                     let rv,err = table_get(s,table,slot);
+                     cursor = FastCursor { ip: ip-1, fp: fp, csp: csp };
+-                    if !wtype::err_is_ok(err) { return fast_trap(eng,s,trace_inst,ip,csp,err); }
++                    if !wtype::err_is_ok(err) { return fast_trap(eng,s,inst_id,loop_region,ip,csp,err); }
+                     if rv.kind == wtype::RefKind.Null {
+-                        return fast_trap(eng,s,trace_inst,ip,csp,wtype::err_trap(wtype::TrapCode.NullReference,"null indirect call"));
++                        return fast_trap(eng,s,inst_id,loop_region,ip,csp,wtype::err_trap(wtype::TrapCode.NullReference,"null indirect call"));
+                     }
+                     let fi = s.funcs[rv.idx];
+                     // The dispatcher handles imports, other instances and
+@@ -2264,13 +3544,13 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 let cnregs = eng.fast_fns[callee].nregs;
+                 let cnparams = eng.fast_fns[callee].nparams;
+                 let cnlocals = eng.fast_fns[callee].nlocals;
+-                if nfp+cnparams+cnlocals > local_budget && !fast_locals_fit(eng,s,csp,ip-1,local_budget-(cnparams+cnlocals)) {
++                if nfp+cnparams+cnlocals > local_budget && !fast_locals_fit(eng,s,loop_region,csp,ip-1,local_budget-(cnparams+cnlocals)) {
+                     return RunOutcome { kind: OutcomeKind.Error, err: wtype::err_new(wtype::ErrorKind.ResourceLimit,"active local slots limit"), .. },true,0;
+                 }
+-                if nfp + cnregs + 16 >= regs.len || csp >= ret_ip.len {
++                if nfp + 512 > regs.len || csp >= ret_ip.len {
+                     cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                     if remaining >= 0 { remaining += 1; }
+-                    return RunOutcome {}, true, nfp + cnregs + 64;
++                    return RunOutcome {}, true, nfp + 512;
+                 }
+                 for k in 0..cnparams {
+                     regs[nfp + k] = regs[fp + b + k];
+@@ -2305,7 +3585,7 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 else if aux == 1 { if y == 0 { te = wtype::err_trap(wtype::TrapCode.IntegerDivisionByZero, "integer divide by zero"); } else { r = x / y; } }
+                 else if aux == 2 { let v, e = i32_rem_s(x as! i32, y as! i32); r = v as! u32; te = e; }
+                 else { if y == 0 { te = wtype::err_trap(wtype::TrapCode.IntegerDivisionByZero, "integer divide by zero"); } else { r = x % y; } }
+-                if !wtype::err_is_ok(te) { return fast_trap(eng, s, trace_inst, ip, csp, te); }
++                if !wtype::err_is_ok(te) { return fast_trap(eng, s, inst_id, loop_region, ip, csp, te); }
+                 regs[fp + a] = r as u64;
+             },
+             34 => { regs[fp+a] = fast_cmp32(regs[fp+b] as! u32,regs[fp+c] as! u32,aux); },
+@@ -2329,7 +3609,7 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 else if aux == 1 { if y == 0 { te = wtype::err_trap(wtype::TrapCode.IntegerDivisionByZero, "integer divide by zero"); } else { r = x / y; } }
+                 else if aux == 2 { let v, e = i64_rem_s(x as! i64, y as! i64); r = v as! u64; te = e; }
+                 else { if y == 0 { te = wtype::err_trap(wtype::TrapCode.IntegerDivisionByZero, "integer divide by zero"); } else { r = x % y; } }
+-                if !wtype::err_is_ok(te) { return fast_trap(eng, s, trace_inst, ip, csp, te); }
++                if !wtype::err_is_ok(te) { return fast_trap(eng, s, inst_id, loop_region, ip, csp, te); }
+                 regs[fp + a] = r;
+             },
+             47 => {
+@@ -2354,7 +3634,7 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 var ea: u64 = if mem0_is64 { regs[fp + b] } else { regs[fp + b] & 0xFFFFFFFF };
+                 if (c & 1) != 0 {
+                     let sum = ea + consts[aux];
+-                    if sum < ea { return fast_trap(eng, s, trace_inst, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
++                    if sum < ea { return fast_trap(eng, s, inst_id, loop_region, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
+                     ea = sum;
+                 }
+                 if c >= 2 && remaining < 0 && !s.mems[0].is_flat0 {
+@@ -2369,23 +3649,27 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                             regs[fp+dst] = if page < 0 { 0 } else { binary::u32le(s.mem_chunks,page+(off as i64)+4*j) as u64 };
+                         }
+                         ip += count-1;
+-                        continue;
++                    } else {
++                        let v,ok = fast_load_word(s,pages,ea);
++                        if !ok { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
++                        regs[fp+a] = v as u64;
+                     }
++                } else {
++                    let v,ok = fast_load_word(s,pages,ea);
++                    if !ok { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
++                    regs[fp+a] = v as u64;
+                 }
+-                let v,ok = fast_load_word(s,pages,ea);
+-                if !ok { return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error()); }
+-                regs[fp+a] = v as u64;
+             },
+             49 => {
+                 // FOP_LOAD_I64_MEM0
+                 var ea: u64 = if mem0_is64 { regs[fp + b] } else { regs[fp + b] & 0xFFFFFFFF };
+                 if c != 0 {
+                     let sum = ea + consts[aux];
+-                    if sum < ea { return fast_trap(eng, s, trace_inst, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
++                    if sum < ea { return fast_trap(eng, s, inst_id, loop_region, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
+                     ea = sum;
+                 }
+                 let v,err = mem_load_u64(s,0,ea);
+-                if !wtype::err_is_ok(err) { return fast_trap(eng,s,trace_inst,ip,csp,err); }
++                if !wtype::err_is_ok(err) { return fast_trap(eng,s,inst_id,loop_region,ip,csp,err); }
+                 regs[fp+a] = v;
+             },
+             50 => {
+@@ -2394,65 +3678,65 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 var ea: u64 = if mem0_is64 { regs[fp + b] } else { regs[fp + b] & 0xFFFFFFFF };
+                 if (c & 0x10) != 0 {
+                     let sum = ea + consts[aux];
+-                    if sum < ea { return fast_trap(eng, s, trace_inst, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
++                    if sum < ea { return fast_trap(eng, s, inst_id, loop_region, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
+                     ea = sum;
+                 }
+                 if sub >= 8 {
+                     let v,ok = fast_load_word(s,pages,ea);
+-                    if !ok { return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error()); }
++                    if !ok { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
+                     regs[fp+a] = if sub == 8 { ((v as! i32) as! i64) as! u64 } else { v as u64 };
+-                    continue;
++                } else {
++                    var te = wtype::err_ok();
++                    var rv: u64 = 0;
++                    if sub == 0 { let v, e = mem_load_u8(s, 0, ea); te = e; rv = ((v as! i8) as! i32 as! u32) as u64; }
++                    else if sub == 1 { let v, e = mem_load_u8(s, 0, ea); te = e; rv = v as u64; }
++                    else if sub == 2 { let v, e = mem_load_u16(s, 0, ea); te = e; rv = ((v as! i16) as! i32 as! u32) as u64; }
++                    else if sub == 3 { let v, e = mem_load_u16(s, 0, ea); te = e; rv = v as u64; }
++                    else if sub == 4 { let v, e = mem_load_u8(s, 0, ea); te = e; rv = ((v as! i8) as! i64) as! u64; }
++                    else if sub == 5 { let v, e = mem_load_u8(s, 0, ea); te = e; rv = v as u64; }
++                    else if sub == 6 { let v, e = mem_load_u16(s, 0, ea); te = e; rv = ((v as! i16) as! i64) as! u64; }
++                    else { let v, e = mem_load_u16(s, 0, ea); te = e; rv = v as u64; }
++                    if !wtype::err_is_ok(te) { return fast_trap(eng, s, inst_id, loop_region, ip, csp, te); }
++                    regs[fp + a] = rv;
+                 }
+-                var te = wtype::err_ok();
+-                var rv: u64 = 0;
+-                if sub == 0 { let v, e = mem_load_u8(s, 0, ea); te = e; rv = ((v as! i8) as! i32 as! u32) as u64; }
+-                else if sub == 1 { let v, e = mem_load_u8(s, 0, ea); te = e; rv = v as u64; }
+-                else if sub == 2 { let v, e = mem_load_u16(s, 0, ea); te = e; rv = ((v as! i16) as! i32 as! u32) as u64; }
+-                else if sub == 3 { let v, e = mem_load_u16(s, 0, ea); te = e; rv = v as u64; }
+-                else if sub == 4 { let v, e = mem_load_u8(s, 0, ea); te = e; rv = ((v as! i8) as! i64) as! u64; }
+-                else if sub == 5 { let v, e = mem_load_u8(s, 0, ea); te = e; rv = v as u64; }
+-                else if sub == 6 { let v, e = mem_load_u16(s, 0, ea); te = e; rv = ((v as! i16) as! i64) as! u64; }
+-                else { let v, e = mem_load_u16(s, 0, ea); te = e; rv = v as u64; }
+-                if !wtype::err_is_ok(te) { return fast_trap(eng, s, trace_inst, ip, csp, te); }
+-                regs[fp + a] = rv;
+             },
+             51 => {
+                 // FOP_STORE_I32_MEM0
+                 var ea: u64 = if mem0_is64 { regs[fp + a] } else { regs[fp + a] & 0xFFFFFFFF };
+                 if c != 0 {
+                     let sum = ea + consts[aux];
+-                    if sum < ea { return fast_trap(eng, s, trace_inst, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
++                    if sum < ea { return fast_trap(eng, s, inst_id, loop_region, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
+                     ea = sum;
+                 }
+                 let ok = fast_store_word(s,pages,ea,regs[fp+b] as! u32);
+-                if !ok { return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error()); }
++                if !ok { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
+             },
+             52 => {
+                 // FOP_STORE_I64_MEM0
+                 var ea: u64 = if mem0_is64 { regs[fp + a] } else { regs[fp + a] & 0xFFFFFFFF };
+                 if c != 0 {
+                     let sum = ea + consts[aux];
+-                    if sum < ea { return fast_trap(eng, s, trace_inst, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
++                    if sum < ea { return fast_trap(eng, s, inst_id, loop_region, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
+                     ea = sum;
+                 }
+                 let err = mem_store_u64(s,0,ea,regs[fp+b]);
+-                if !wtype::err_is_ok(err) { return fast_trap(eng,s,trace_inst,ip,csp,err); }
++                if !wtype::err_is_ok(err) { return fast_trap(eng,s,inst_id,loop_region,ip,csp,err); }
+             },
+             53 => {
+                 let sub = c & 0xF;
+                 var ea: u64 = if mem0_is64 { regs[fp + a] } else { regs[fp + a] & 0xFFFFFFFF };
+                 if (c & 0x10) != 0 {
+                     let sum = ea + consts[aux];
+-                    if sum < ea { return fast_trap(eng, s, trace_inst, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
++                    if sum < ea { return fast_trap(eng, s, inst_id, loop_region, ip, csp, wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds, "address overflow")); }
+                     ea = sum;
+                 }
+                 let v = regs[fp + b];
+                 if sub >= 2 {
+-                    if !fast_store_word(s,pages,ea,v as! u32) { return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error()); }
+-                    continue;
++                    if !fast_store_word(s,pages,ea,v as! u32) { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
++                } else {
++                    let te = if sub == 0 { mem_store_u8(s,0,ea,v as! u8) } else { mem_store_u16(s,0,ea,v as! u16) };
++                    if !wtype::err_is_ok(te) { return fast_trap(eng, s, inst_id, loop_region, ip, csp, te); }
+                 }
+-                let te = if sub == 0 { mem_store_u8(s,0,ea,v as! u8) } else { mem_store_u16(s,0,ea,v as! u16) };
+-                if !wtype::err_is_ok(te) { return fast_trap(eng, s, trace_inst, ip, csp, te); }
+             },
+             54 => {
+                 let v = (regs[fp + a] as! u32) + (s12_of(w >> 32) as! u32);
+@@ -2509,13 +3793,13 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 // FOP_ADD_I32_STORE_MEM0: mem0[a] = (c + b) as u32
+                 let ea: u64 = if mem0_is64 { regs[fp + a] } else { regs[fp + a] & 0xFFFFFFFF };
+                 let ok = fast_store_word(s,pages,ea,(regs[fp+c] as! u32)+(regs[fp+b] as! u32));
+-                if !ok { return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error()); }
++                if !ok { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
+             },
+             62 => {
+                 // FOP_LOAD_I32_ADD_MEM0: regs[a] = regs[c] + mem0[b]
+                 let ea: u64 = if mem0_is64 { regs[fp + b] } else { regs[fp + b] & 0xFFFFFFFF };
+                 let v,ok = fast_load_word(s,pages,ea);
+-                if !ok { return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error()); }
++                if !ok { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
+                 regs[fp+a] = ((regs[fp+c] as! u32)+v) as u64;
+             },
+             63 => {
+@@ -2546,11 +3830,11 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 let bv = regs[fp + b] as! u32;
+                 let bound = consts[aux] as! u32;
+                 let bound_u64 = bound as u64;
+-                if remaining < 0 && !mem0_is64 && (idx & 3) == 0 && idx < bound
+-                    && bound_u64 <= 0xFFFFFFFC && ((bound_u64 + 3) >> 2) <= (mem0.len as u64) {
++                if remaining < 0 && !mem0_is64 && s.mems[0].is_flat0 && (idx & 3) == 0 && idx < bound
++                    && bound_u64 <= 0xFFFFFFFC && ((bound_u64 + 3) >> 2) <= (s.fast_mem0.len as u64) {
+                     var wi = (idx >> 2) as i64;
+                     while idx < bound {
+-                        mem0[wi] = idx + bv;
++                        s.fast_mem0[wi] = idx + bv;
+                         idx += 4;
+                         wi += 1;
+                     }
+@@ -2558,7 +3842,7 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 } else {
+                     let ea: u64 = if mem0_is64 { regs[fp + a] } else { idx as u64 };
+                     let ok = fast_store_word(s,pages,ea,idx+bv);
+-                    if !ok { return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error()); }
++                    if !ok { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
+                     idx += 4;
+                     regs[fp + a] = idx as u64;
+                     if idx < bound { ip -= 1; }
+@@ -2570,11 +3854,11 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 var idx = regs[fp + b] as! u32;
+                 let bound = consts[aux] as! u32;
+                 let bound_u64 = bound as u64;
+-                if remaining < 0 && !mem0_is64 && (idx & 3) == 0 && idx < bound
+-                    && bound_u64 <= 0xFFFFFFFC && ((bound_u64 + 3) >> 2) <= (mem0.len as u64) {
++                if remaining < 0 && !mem0_is64 && s.mems[0].is_flat0 && (idx & 3) == 0 && idx < bound
++                    && bound_u64 <= 0xFFFFFFFC && ((bound_u64 + 3) >> 2) <= (s.fast_mem0.len as u64) {
+                     var wi = (idx >> 2) as i64;
+                     while idx < bound {
+-                        sum += mem0[wi];
++                        sum += s.fast_mem0[wi];
+                         idx += 4;
+                         wi += 1;
+                     }
+@@ -2606,7 +3890,7 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 } else {
+                     let ea: u64 = if mem0_is64 { regs[fp + b] } else { idx as u64 };
+                     let v,ok = fast_load_word(s,pages,ea);
+-                    if !ok { return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error()); }
++                    if !ok { return fast_trap(eng,s,inst_id,loop_region,ip,csp,mem_bounds_error()); }
+                     sum += v;
+                     idx += 4;
+                     regs[fp + a] = sum as u64;
+@@ -2619,7 +3903,7 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 cursor = FastCursor { ip: ip-1, fp: fp, csp: csp };
+                 return RunOutcome {},false,0;
+             },
+-            70 => { return fast_trap(eng,s,trace_inst,ip,csp,wtype::err_trap(wtype::TrapCode.Unreachable,"unreachable")); },
++            70 => { return fast_trap(eng,s,inst_id,loop_region,ip,csp,wtype::err_trap(wtype::TrapCode.Unreachable,"unreachable")); },
+             68 => { s.globals[store_inst_global(s,inst_id,aux as u32)].val.lo = regs[fp+a]; },
+             66 => {
+                 // FOP_CALL1_SUB_IMM: a=dst, b=src, c=caller_nregs|(imm<<6), aux=callee_entry_ip
+@@ -2627,13 +3911,13 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                     return RunOutcome { kind: OutcomeKind.Error, err: wtype::err_new(wtype::ErrorKind.ResourceLimit, "call depth exhausted"), .. }, true, 0;
+                 }
+                 let nfp = fp + (c & 63);
+-                if nfp+1 > local_budget && !fast_locals_fit(eng,s,csp,ip-1,local_budget-1) {
++                if nfp+1 > local_budget && !fast_locals_fit(eng,s,loop_region,csp,ip-1,local_budget-1) {
+                     return RunOutcome { kind: OutcomeKind.Error, err: wtype::err_new(wtype::ErrorKind.ResourceLimit,"active local slots limit"), .. },true,0;
+                 }
+-                if nfp + 64 >= regs.len || csp >= ret_ip.len {
++                if nfp + 512 > regs.len || csp >= ret_ip.len {
+                     cursor = FastCursor { ip: ip - 1, fp: fp, csp: csp };
+                     if remaining >= 0 { remaining += 1; }
+-                    return RunOutcome {}, true, nfp + 65;
++                    return RunOutcome {}, true, nfp + 512;
+                 }
+                 regs[nfp] = ((regs[fp + b] as! u32) - ((c >> 6) as! u32)) as u64;
+                 ret_ip[csp] = ip + 1;
+@@ -2644,9 +3928,13 @@ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: Fast
+                 ip = aux;
+             },
+             _ => {
+-                return fast_trap(eng, s, trace_inst, ip, csp, wtype::err_trap(wtype::TrapCode.Other, "invalid fast op"));
++                return fast_trap(eng, s, inst_id, loop_region, ip, csp, wtype::err_trap(wtype::TrapCode.Other, "invalid fast op"));
+             },
+         }
++        if single_step {
++            cursor = FastCursor { ip: ip, fp: fp, csp: csp };
++            return RunOutcome {}, true, 1;
 +        }
      }
-     if lowered {
---- a/aot/x64_vreg.goose
-+++ b/aot/x64_vreg.goose
-@@ -7776,5 +7776,5 @@
-                 let dst_lid = m.insns[ip + 1].a;
-                 if vs_is_v128_local(offsets, dst_lid) && vs.vlocal_reg[dst_lid] >= 0
--                    && !(rhs.kind == VK_VLOCAL && rhs.local_idx == dst_lid)
-+                    && !vs_vec_aliases_xmm(vs, rhs, vs.vlocal_reg[dst_lid] as! u8)
-                     && !vs_vlocal_below(vs, dst_lid, vs.stack.len) {
-                     let dx = vs.vlocal_reg[dst_lid] as! u8;
+
+     return RunOutcome { kind: OutcomeKind.Returned, .. }, true, 0;
+diff --git a/runtime/store.goose b/runtime/store.goose
+index bcbb219..40c8595 100644
+--- a/runtime/store.goose
++++ b/runtime/store.goose
+@@ -1236,11 +1236,30 @@ fn mem_load_u16(s: const Store&, mem_addr: u32, ea: u64) -> u16, wtype::Error {
+     return b0 | (b1 << 8), wtype::err_ok();
+ }
+
++inline fn write_slice_u32(data: u8[:], at: i64, v: u32) {
++    let b = data[at..];
++    assert(b.len >= 4);
++    b[0] = v as! u8;
++    b[1] = (v >> 8) as! u8;
++    b[2] = (v >> 16) as! u8;
++    b[3] = (v >> 24) as! u8;
++}
++
++inline fn write_slice_u64(data: u8[:], at: i64, v: u64) {
++    let b = data[at..];
++    assert(b.len >= 8);
++    b[0] = v as! u8;
++    b[1] = (v >> 8) as! u8;
++    b[2] = (v >> 16) as! u8;
++    b[3] = (v >> 24) as! u8;
++    b[4] = (v >> 32) as! u8;
++    b[5] = (v >> 40) as! u8;
++    b[6] = (v >> 48) as! u8;
++    b[7] = (v >> 56) as! u8;
++}
++
+ fn write_chunk_u32(s: Store&, p: i64, v: u32) {
+-    s.mem_chunks[p] = v as! u8;
+-    s.mem_chunks[p + 1] = (v >> 8) as! u8;
+-    s.mem_chunks[p + 2] = (v >> 16) as! u8;
+-    s.mem_chunks[p + 3] = (v >> 24) as! u8;
++    write_slice_u32(s.mem_chunks, p, v);
+ }
+
+ fn mem_load_u32(s: const Store&, mem_addr: u32, ea: u64) -> u32, wtype::Error {
+@@ -1375,7 +1394,7 @@ fn mem_store_u64(s: Store&, mem_addr: u32, ea: u64, v: u64) -> wtype::Error {
+         let base = if v == 0 { mem_find_chunk(s,mem_addr,idx) } else { mem_ensure_chunk(s,mem_addr,idx) };
+         if base < 0 { return wtype::err_ok(); }
+         let p = base+((ea & 65535) as i64);
+-        for i in 8 { s.mem_chunks[p+i] = (v >> ((i*8) as u32)) as! u8; }
++        write_slice_u64(s.mem_chunks, p, v);
+         return wtype::err_ok();
+     }
+     let e1 = mem_store_u32(s, mem_addr, ea, v as! u32);

@@ -1,5 +1,9 @@
 # Runtime representation boundaries
 
+[Interpreter dispatch and guest calls](../evidence/measurements/2026-12-20-dispatch/README.md)
+measures the current interpreter against the two preceding hosts, including
+the cost of launching a fresh process.
+
 [Nested loops and vector arithmetic](../evidence/measurements/2026-12-20-registers/README.md)
 measures the same Wasm in two interpreter builds across the idiomatic
 suite and three larger cases.
