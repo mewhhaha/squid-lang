@@ -15,20 +15,22 @@ def run(exe, *args, data=b""):
 
 
 def findings(exe, paths):
-    entries = json.loads(run(exe, "lint", "--json", *paths))
-    return Counter((d["file"], d["line"], d["col"], d["start"], d["end"], d["severity"], d["code"])
-                   for d in entries)
+    return json.loads(run(exe, "lint", "--json", *paths))
 
 
 def main():
     paths = sys.argv[1:] or ["examples", "std", "tests/lang", "tests/std"]
     old = findings(REFERENCE, paths)
     new = findings(GOOSE, paths)
-    print(f"Matching lint locations, severities and rules: {(old & new).total()}/{old.total()}")
-    for group, delta in [("Goose only", new-old), ("Rust only", old-new)]:
-        print(group, delta.total(), Counter(entry[-1] for entry in delta.elements()))
     if old != new:
+        rust = Counter(tuple(sorted(entry.items())) for entry in old)
+        goose = Counter(tuple(sorted(entry.items())) for entry in new)
+        for group, delta in [("Goose only", goose-rust), ("Rust only", rust-goose)]:
+            print(group, delta.total(), Counter(dict(entry)["code"] for entry in delta.elements()))
+        if rust == goose:
+            raise SystemExit("Lint diagnostic order differs")
         raise SystemExit("Lint diagnostics differ")
+    print(f"Matching lint diagnostics including messages and order: {len(new)}/{len(old)}")
     total = 0
     different = []
     unstable = []

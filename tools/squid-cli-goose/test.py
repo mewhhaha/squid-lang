@@ -496,6 +496,21 @@ class Editor(unittest.TestCase):
             issues = json.loads(cli("lint", src, "--json"))
             self.assertEqual([(x["line"], x["code"]) for x in issues], [(16, "LOOP_PUSH_WITHOUT_CAPACITY")])
 
+    def test_use_bindings_and_witnesses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "main.sq"
+            source = ("func work x =>\n"
+                      "  use unused: U32 <~ x\n"
+                      "  use (a, b) <- pair x\n"
+                      "  use { left: value, right } <~ point x\n"
+                      "  use value :U32\n"
+                      "  return a\n")
+            src.write_text(source)
+            issues = json.loads(cli("lint", src, "--json"))
+            self.assertEqual([(d["code"], source[d["start"]:d["end"]]) for d in issues], [
+                ("UNUSED_LOCAL", "unused"), ("UNUSED_LOCAL", "b"), ("UNUSED_LOCAL", "right"),
+            ])
+
     def test_scoped_lints(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"
@@ -641,6 +656,14 @@ class LanguageServer(unittest.TestCase):
         source = "func run (): U32 =>\n  let x = @copy 1\n  return @copy 2\n"
         r = editor_session({uri: source}, {"all": actions(0, 0, 0, "source.fixAll")})
         self.assertEqual(replacements("all"), ["", ""])
+        source = ("func next n => 2 * @u32.add n 1\n"
+                  "func read xs => case lookup xs of\n"
+                  "  $Just v => v\n"
+                  "  $Nothing => fallback ()\n")
+        r = editor_session({uri: source}, {"all": actions(0, 0, 0, "source.fixAll")})
+        self.assertEqual(replacements("all"), [
+            "(n + 1)", "Maybe.unwrap_or_else (func () => fallback ()) (lookup xs)",
+        ])
 
     def test_signature_help(self):
         uri = "untitled:sig"

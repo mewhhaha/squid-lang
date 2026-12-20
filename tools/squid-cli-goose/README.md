@@ -31,9 +31,9 @@ Use `squid build --aot input.sq -o output.so` to save a shared library.
 
 To compare formatting and lint findings across the examples, standard
 library and test suites, build both CLIs with `just build` and run
-`python3 tools/squid-cli-goose/compare.py`. CI checks every diagnostic
-location, severity and rule, compares formatted bytes and runs a second
-formatting pass to check that the result stays the same.
+`python3 tools/squid-cli-goose/compare.py`. CI compares complete JSON
+diagnostics in order, compares formatted bytes and runs a second formatting
+pass to check that the result stays the same.
 
 ## Editor
 

@@ -71,7 +71,7 @@ fn diagnostics(s: Text, reports: Text, target: Text, uri: Text) -> u8[>..] {
     let _ = scan(s,w,layout);
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(w,issues,messages,uri);
+    lint(s,w,issues,messages,uri);
     for d in issues {
         comma(out);
         let severity = if d.hint { 4 } else { 2 };
