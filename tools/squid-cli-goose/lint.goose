@@ -47,11 +47,11 @@ fn view_range(row: const Word[:]) -> i64,i64 {
     return row[open].end,row[tail+2].start;
 }
 
-fn referenced(w: const Word[:], name: Text, indent: i64) -> bool {
+fn referenced(w: const Word[:], name: Text, indent: i64, writes: bool = true) -> bool {
     for t,i in w {
         if t.tag == tok::comment { continue; }
         if t.indent < indent { break; }
-        if t.text == name && at(w,i-1) != "." { return true; }
+        if t.text == name && at(w,i-1) != "." && (writes || at(w,i+1) != ":=") { return true; }
         if t.tag == tok::template_string && find(t.text,name) >= 0 { return true; }
     }
     return false;
@@ -81,22 +81,46 @@ fn alias_for(ns: Text, field: Text) -> bool {
 
 fn simple(t: Word) -> bool { return scalar(t) || t.tag == tok::identifier || t.tag == tok::char_literal; }
 
-fn array_or_float(before: const Word[:], name: Text) -> bool,bool {
+fn collection_type(w: const Word[:], i: i64) -> bool {
+    let ty = at(w,i);
+    return one_of(ty,"Array Seq Packed Text String") ||
+           (one_of(ty,"# ~ %") && at(w,i+1) == "[" && at(w,i+3) != ";");
+}
+
+fn collection_name(w: const Word[:], name: Text) -> bool {
+    for t,i in w {
+        if t.indent != 0 || t.text != name { continue; }
+        if at(w,i-1) == "type" && at(w,i+1) == "=" { return collection_type(w,i+2); }
+        if at(w,i-1) != "func" { continue; }
+        let end = row_end(w,i);
+        for j in i+1..end {
+            if w[j].text == "=>" { break; }
+            if w[j].text == ":" && at(w,j-1) == ")" { return collection_type(w,j+1); }
+        }
+    }
+    return false;
+}
+
+fn array_or_float(w: const Word[:], before: const Word[:], name: Text) -> bool,bool {
     var array = false;
     var floating = false;
     for t,i in before {
         if t.text != name { continue; }
-        if at(before,i+1) == ":" {
+        if at(before,i+1) == ":" && at(before,i-1) != "in" && i+2 < before.len && before[i+2].line == t.line {
             var j = i+2;
             if at(before,j) == "own" { j++; }
             let ty = at(before,j);
-            array = one_of(ty,"Array Seq Packed Text String") ||
-                (one_of(ty,"# ~ %") && at(before,j+1) == "[" && at(before,j+3) != ";");
+            array = collection_type(before,j) || collection_name(w,ty);
             floating = one_of(ty,"F32 F64");
         }
         if at(before,i+1) == "=" && i+2 < before.len {
             let init = at(before,i+2);
-            array = one_of(init,"Array Seq Packed") || (one_of(init,"# % ~") && at(before,i+3) == "[");
+            array = collection_type(before,i+2) || collection_name(w,init);
+            if at(before,i+3) == "." && at(before,i+4) == "copy" {
+                for prev,j in before[..i] {
+                    if prev.text == init && one_of(at(before,j+1),": =") { array = collection_type(before,j+2); }
+                }
+            }
             floating = one_of(init,"F32 F64") || before[i+2].tag == tok::float;
         }
     }
@@ -126,6 +150,7 @@ fn maybe_helper(arms: const Word[:], base: i64) -> Text,i64 {
 
 fn range_push(w: const Word[:], indent: i64, name: Text) -> bool {
     var depth = -1;
+    var assigned = -1;
     var start = 0;
     while start < w.len {
         let end = row_end(w,start);
@@ -133,11 +158,18 @@ fn range_push(w: const Word[:], indent: i64, name: Text) -> bool {
         start = end;
         if row[0].indent < indent { break; }
         if row[0].indent <= depth { depth = -1; }
+        if assigned >= 0 && row[0].indent < assigned { assigned = -1; }
         if row[0].text == "for" {
-            for t in row { if t.text == ".." { depth = t.indent; break; } }
+            var nested = 0;
+            for t in row {
+                if one_of(t.text,"( [ {") { nested++; }
+                if one_of(t.text,") ] }") { nested--; }
+                if nested == 0 && t.text == ".." { depth = t.indent; break; }
+            }
         }
         if row[0].text != name || at(row,1) != ":=" { continue; }
-        return depth >= indent && at(row,2) == "self" && at(row,3) == "." && at(row,4) == "push";
+        if assigned < 0 && depth >= indent && at(row,2) == "self" && at(row,3) == "." && at(row,4) == "push" { return true; }
+        if assigned < 0 { assigned = row[0].indent; }
     }
     return false;
 }
@@ -171,6 +203,24 @@ fn same(a: const Word[:], b: const Word[:]) -> bool {
     return true;
 }
 
+fn nested_if(w: const Word[:], indent: i64) -> bool {
+    if at(w,0) != "if" || at(w,1) == "let" || w[0].indent <= indent { return false; }
+    var i = row_end(w,0);
+    if at(w,i-1) != ":" || i >= w.len || w[i].indent <= w[0].indent { return false; }
+    while i < w.len && w[i].indent > w[0].indent { i = row_end(w,i); }
+    return i == w.len || w[i].indent < indent || (w[i].indent == indent && w[i].text != "else");
+}
+
+fn follows_if(w: const Word[:], indent: i64) -> bool {
+    for back in w.len {
+        let i = w.len-1-back;
+        if w[i].indent > indent || w[i].tag == tok::comment { continue; }
+        if i > 0 && w[i-1].line == w[i].line { continue; }
+        return w[i].indent == indent && w[i].text == "if";
+    }
+    return false;
+}
+
 fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = "") {
     let library = library_path(path);
     let prelude = ends_with(path,"/prelude.sq") && library;
@@ -180,6 +230,8 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
         messages.append(fix);
     }
     var start = 0;
+    // Exported constant expressions can nest lambdas and labelled do
+    // blocks. Their local lifetimes cannot be inferred from indentation.
     var stopped = -1;
     var wildcard = -1;
     var exit_indent = -1;
@@ -192,6 +244,7 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
         start = end;
         if first.tag == tok::comment { continue; }
         if first.indent == 0 { header = false; decl = start-row.len; }
+        let const_export = at(w,decl) == "io" && at(w,decl+1) == "const";
         if first.indent == stopped && stopped > 0 && !one_of(first.text,"else |> . ) ] } ,") {
             emit(first.start,row[row.len-1].end,"UNREACHABLE_CODE","Unreachable code after unconditional exit");
         }
@@ -205,7 +258,11 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
         }
         if first.indent < wildcard { wildcard = -1; }
         if first.text == "_" && at(row,1) == "=>" { wildcard = first.indent; }
-        if first.text == "else" && row.len == 2 && at(row,1) == ":" && stopped == first.indent+2 {
+        if first.text == "if" && at(row,1) != "let" && row[row.len-1].text == ":" && nested_if(w[end..],first.indent) {
+            emit(first.start,w[row_end(w,end)-1].end,"COLLAPSIBLE_IF","Combine nested conditions with `and`",true);
+        }
+        if first.text == "else" && row.len == 2 && at(row,1) == ":" && stopped == first.indent+2 &&
+           follows_if(w[..end-row.len],first.indent) {
             emit(first.start,row[1].end,"UNNECESSARY_ELSE_AFTER_RETURN","The preceding branch exits, so the else block can be flattened",true);
             exit_indent = stopped;
         } else if first.indent < exit_indent {
@@ -234,6 +291,11 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
                     emit(first.start,last,"UNUSED_IMPORT",str("Unused import alias `",name,"` from ",path));
                 }
             } else if at(row,1) == "{" && from >= 3 {
+                if !prelude && from > 3 && (path == "\"std/iter\"" || path == "\"./iter\"") {
+                    var all = true;
+                    for item in row[2..from-1] { if !one_of(item.text,"collect FromIterator ,") { all = false; } }
+                    if all { emit(first.start,last,"PREFER_PRELUDE","The prelude already exports `collect` and `FromIterator`",true); }
+                }
                 if from == 3 { emit(first.start,last,"UNUSED_IMPORT",str("Empty import from ",path)); }
                 for j in 2..from-1 {
                     let token = row[j];
@@ -284,11 +346,20 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
             if !prelude && b == "." && alias_for(a,c) && !one_of(prev,"func const io") {
                 emit(t.start,row[i+2].end,"PREFER_PRELUDE",str("Prefer prelude `",c,"` over `",a,".",c,"`"),true,c);
             }
-            if !prelude && a == "func" && c == "=>" && at(row,i+3) == b && (i+4 == row.len || one_of(at(row,i+4),") ] , }")) && row[i+1].tag == tok::identifier {
-                emit(t.start,row[i+3].end,"PREFER_PRELUDE","Use `identity` for a function that returns its argument",true,"identity");
+            if !prelude && a == "func" && c == "=>" && i+3 < row.len && (i+4 == row.len || one_of(at(row,i+4),") ] , }")) {
+                if row[i+3].text == b && b != "_" && row[i+1].tag == tok::identifier {
+                    emit(t.start,row[i+3].end,"PREFER_PRELUDE","Use `identity` for a function that returns its argument",true,"identity");
+                } else if b == "_" && scalar(row[i+3]) {
+                    emit(t.start,row[i+3].end,"PREFER_PRELUDE","Use `always` for a constant function",true,str("always ",row[i+3].text));
+                }
             }
             if a == "not" && b == "(" && c == "not" && at(row,i+4) == ")" && row[i+3].tag == tok::identifier {
                 emit(t.start,row[i+4].end,"REDUNDANT_BOOL","Double negation leaves the boolean unchanged",false,row[i+3].text);
+            }
+            if a == "if" && i+6 < row.len && simple(row[i+1]) && simple(row[i+2]) && at(row,i+3) == "then" &&
+               one_of(at(row,i+4),"true false") && at(row,i+5) == "else" && one_of(at(row,i+6),"true false") &&
+               at(row,i+4) != at(row,i+6) && boundary(at(row,i+7)) {
+                emit(t.start,row[i+6].end,"REDUNDANT_BOOL","Simplify the boolean branches to the condition or its negation");
             }
             if a == "if" && c == "then" && one_of(at(row,i+3),"true false") && at(row,i+4) == "else" &&
                one_of(at(row,i+5),"true false") && at(row,i+3) != at(row,i+5) {
@@ -299,8 +370,15 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
                 emit(t.start,row[i+5].end,"SUBOPTIMAL_BOXED_INT_MAP",str("Consider `",c,"Map` from `std/map` for hot numeric maps"),true);
             }
             if a == "let" && row.len >= i+6 && at(row,row.len-4) == "=" && row[row.len-3].text == "#" &&
-               row[row.len-2].text == "[" && row[row.len-1].text == "]" && range_push(w[end..],t.indent,b) {
-                emit(t.start,row[row.len-1].end,"LOOP_PUSH_WITHOUT_CAPACITY",str("Consider `Array.with_capacity` or `.reserve` before pushing into `",b,"` in a range loop"),true);
+               row[row.len-2].text == "[" && row[row.len-1].text == "]" {
+                if range_push(w[end..],t.indent,b) {
+                    emit(t.start,row[row.len-1].end,"LOOP_PUSH_WITHOUT_CAPACITY",str("Consider `Array.with_capacity` or `.reserve` before pushing into `",b,"` in a range loop"),true);
+                } else if !prelude && at(w,end) == "for" && at(w,end+2) == "in" && at(w,end+4) == ":" &&
+                          at(w,end+5) == b && at(w,end+6) == ":=" && at(w,end+7) == "self" &&
+                          at(w,end+8) == "." && at(w,end+9) == "push" && at(w,end+10) == at(w,end+1) &&
+                          row_end(w,end+5) == end+11 && (end+11 == w.len || w[end+11].indent <= t.indent) {
+                    emit(t.start,w[end+10].end,"PREFER_PRELUDE","Use `collect` for a loop that only appends each item",true);
+                }
             }
             if a == "case" && row[row.len-1].text == "of" && !prelude {
                 let helper,last = maybe_helper(w[end..],t.indent);
@@ -316,16 +394,15 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
                         emit(t.start,row[stop-1].end,"DUPLICATE_BRANCH","The `if` and `else` branches are identical");
                     }
                 }
-                if one_of(c,"< <= > >=") && at(row,i+4) == "then" && at(row,i+6) == "else" &&
-                   i+7 < row.len && row[i+1].tag == tok::identifier && row[i+3].tag == tok::identifier &&
-                   boundary(at(row,i+8)) && !prelude {
-                    let right = row[i+3].text;
-                    let direct = row[i+5].text == b && row[i+7].text == right;
-                    let reverse = row[i+5].text == right && row[i+7].text == b;
-                    if direct || reverse {
-                        let helper = if direct == starts_with(c,"<") { "min" } else { "max" };
-                        emit(t.start,row[i+7].end,"PREFER_PRELUDE",str("Consider `",helper," ",b," ",right,"` for this comparison"),true);
-                    }
+                // Reversing the operands or relaxing the comparison changes
+                // which floating-point value survives a tie or NaN.
+                if one_of(c,"< >") && at(row,i+4) == "then" && at(row,i+6) == "else" &&
+                   i+7 < row.len && simple(row[i+1]) && simple(row[i+3]) && row[i+5].text == b &&
+                   row[i+7].text == row[i+3].text && boundary(at(row,i+8)) && !prelude {
+                    let helper = if c == "<" { "min" } else { "max" };
+                    var shadowed = false;
+                    for word in w { if word.text == helper { shadowed = true; break; } }
+                    if !shadowed { emit(t.start,row[i+7].end,"PREFER_PRELUDE",str("Consider `",helper," ",b," ",row[i+3].text,"` for this comparison"),true); }
                 }
             }
             if a == "@todo" {
@@ -338,38 +415,62 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
                 let left,right = view_range(row[i..]);
                 if left < right { emit(left,right,"WHOLE_VIEW","Use `[..]` for the whole view",true,".."); }
             } else if t.tag == tok::identifier && !starts_with(a,"_") {
-                let local = t.indent > 0 && i == 1 && prev == "let" && one_of(b,"= :");
-                if prev == "for" && b == "in" && row[row.len-1].text == ":" && !referenced(w[end..],a,t.indent+1) {
+                let local = !const_export && t.indent > 0 && i == 1 && prev == "let" && one_of(b,"= :");
+                if t.indent > 0 && i > 1 && (first.text == "let" || (first.text == "for" && row[row.len-1].text == ":")) &&
+                   !const_export && one_of(at(row,1),"( [") &&
+                   one_of(prev,"( [ ,") && one_of(b,", ) ]") {
+                    var close = 2;
+                    while close < row.len && !one_of(at(row,close),") ] = in") { close++; }
+                    if i < close && one_of(at(row,close+1),"= in :=") &&
+                       !referenced(w[end..],a,t.indent+((first.text == "for") as i64)) {
+                        emit(t.start,t.end,"UNUSED_LOCAL",str("Unused binding `",a,"`"));
+                    }
+                }
+                if first.text == "(" && prev == "let" {
+                    for k in i+1..row.len {
+                        if row[k].text == ":=" { break; }
+                        if at(row,k-1) == "let" && row[k].text == a {
+                            emit(t.start,t.end,"UNUSED_LOCAL",str("A later binding shadows `",a,"` in the same pattern"));
+                            break;
+                        }
+                    }
+                }
+                if !const_export && prev == "for" && b == "in" && row[row.len-1].text == ":" && !referenced(w[end..],a,t.indent+1) {
                     emit(t.start,t.end,"UNUSED_LOCAL",str("Unused loop variable `",a,"`"));
                 }
                 if prev == "for" && b == ":=" && c == "in" {
                     if !updates_element(w[end-row.len+i+3..],a,t.indent,t.line) {
+                        if at(w,end) == "let" && at(w,end+1) == a && at(w,end+2) == "=" &&
+                           !referenced(w[end+3..row_end(w,end)],a,t.indent+1) {
+                            emit(t.start,t.end,"UNUSED_LOCAL",str("Loop variable `",a,"` is shadowed before use"));
+                        }
                         emit(row[i+1].start,row[i+1].end,"UNUSED_IN_PLACE_UPDATE","Use a read-only loop when the element is never rebound");
                     }
                 }
                 if c == a && one_of(b,"== != <= >= < >") && boundary(prev) && boundary(at(row,i+3)) {
-                    let _,floating = array_or_float(w[decl..end-row.len+i],a);
+                    let _,floating = array_or_float(w,w[decl..end-row.len+i],a);
                     if !floating {
                         emit(t.start,row[i+2].end,"SELF_COMPARISON",str("Suspicious self-comparison `",a," ",b," ",a,"`"));
                     }
                 }
                 if b == "." && c == "length" && one_of(at(row,i+3),"== != >") && at(row,i+4) == "0" &&
                    boundary(prev) && boundary(at(row,i+5)) {
-                    let array,_ = array_or_float(w[decl..end-row.len+i],a);
+                    let array,_ = array_or_float(w,w[decl..end-row.len+i],a);
                     if array && !referenced(w[decl..end-row.len+i],"is_empty",0) {
                         let op = row[i+3].text;
                         let repl = if op == "==" { str(a,".is_empty") } else { str("not ",a,".is_empty") };
                         emit(t.start,row[i+4].end,"INEFFICIENT_LENGTH_CHECK",str("Length comparison `",a,".length ",op," 0` can be written as `",repl,"`"),true,repl);
                     }
                 }
-                let param = header && prev == "(" && b == ":";
-                if local && !referenced(w[end..],a,t.indent) {
+                let param = header && ((prev == "(" && b == ":") ||
+                    (prev == "->" && b == "=>" && t.indent == 0 && at(row,i-2) != ")"));
+                if local && !referenced(w[end..],a,t.indent,false) {
                     emit(t.start,t.end,"UNUSED_LOCAL",str("Unused local variable `",a,"` (prefix with `_",a,"` to silence)"));
                 }
                 if param {
                     var limit = end;
                     while limit < w.len && w[limit].indent > 0 { limit++; }
-                    if !referenced(w[end-row.len+i+1..limit],a,0) {
+                    if !referenced(w[end-row.len+i+1..limit],a,0,false) {
                         emit(t.start,t.end,"UNUSED_PARAMETER",str("Unused parameter `",a,"` (prefix with `_",a,"` to silence)"));
                     }
                 }
@@ -380,7 +481,7 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
                    (i+3 == row.len || one_of(at(row,i+3),": ) then and or")) {
                     let neg = (b == "==") != (c == "true");
                     let replacement = if neg { str("not ",a) } else { str(a) };
-                    emit(t.start,row[i+2].end,"REDUNDANT_BOOL",str("Redundant boolean comparison `",a," ",b," ",c,"` — simplify to `",replacement,"`"));
+                    emit(t.start,row[i+2].end,"REDUNDANT_BOOL",str("Redundant boolean comparison `",a," ",b," ",c,"` — simplify to `",replacement,"`"),false,replacement);
                 }
             }
         }

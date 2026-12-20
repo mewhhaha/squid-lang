@@ -448,6 +448,30 @@ class Editor(unittest.TestCase):
             self.assertIn("@copy xs", src.read_text())
 
 
+    def test_scoped_lints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "main.sq"
+            src.write_text(
+                "type Buffer = #[U8]\n"
+                "func measure (buf: Buffer) -> (pair: (U32, U32)): U32 =>\n"
+                "  let (left, right) = pair\n"
+                "  if buf.length > 0:\n    if left > 0:\n      return left\n"
+                "  return 0\n"
+                "func update (pairs: own #[(U32, U32)]): #[(U32, U32)] =>\n"
+                "  for (k, v) := in pairs:\n    v := self + k\n  return pairs\n"
+                "func choose (x: F64) -> (y: F64): F64 => if x <= y then x else y\n"
+                "func limit (n: U32): U32 => if n < 8 then n else 8\n"
+            )
+            issues = json.loads(cli("lint", src, "--json"))
+            self.assertEqual([(x["line"], x["code"]) for x in issues], [
+                (3, "UNUSED_LOCAL"), (4, "COLLAPSIBLE_IF"), (4, "INEFFICIENT_LENGTH_CHECK"),
+                (13, "PREFER_PRELUDE"),
+            ])
+            src.write_text("func read (x: *U32) -> (xs: *#[U32]) => return x\n")
+            formatted = cli("fmt", "--stdout", src)
+            self.assertEqual(formatted, "func read (x: * U32) -> (xs: *#[U32]) => return x\n")
+            self.assertEqual(cli("fmt", "--stdin", source=formatted), formatted)
+
     def test_analysis(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "app.sq"

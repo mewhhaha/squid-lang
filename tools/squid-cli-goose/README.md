@@ -33,17 +33,31 @@ To compare formatting and lint findings across the examples, standard
 library and test suites, build both CLIs with `just build` and run
 `python3 tools/squid-cli-goose/compare.py`.
 
-The CLI imports the compiler's lexer directly. The formatter verifies that
-its output has the same tokens, layout and comments. The linter and language
-server share byte spans, fixes and warning messages. The server uses full
-document sync and translates to UTF-16 for editor positions. Semantic
-highlighting, definitions and references share a local declaration lookup.
-Workspace symbol search includes unsaved text from all open files. The server keeps
-up to four compiler sessions open, sends unsaved sources together for
-checking and completion, and cancels superseded checks. Compilers without
-the editor protocol use a temporary snapshot for diagnostics.
-The small C adapter provides child processes and input polling. Command
-handling, protocol messages and analysis live in Goose.
+## Editor
+
+Both editors embed [the same reference](../editor-docs.json) for keyword,
+operator and intrinsic documentation. The Goose formatter uses the compiler
+lexer to check that its output has the same tokens, layout and comments.
+The CLI and editor share lint diagnostics and fixes.
+
+The language server accepts full-document updates and reports UTF-16
+positions. Set `rootUri` in the initialize request to include closed files
+in workspace symbol search, implementation lookup, references and rename.
+Open buffers take precedence over disk contents. Navigation follows named
+and namespace imports, including dependencies resolved through project
+aliases. Rename returns workspace edits for the client to apply.
+
+The server keeps up to four compiler sessions open, checks unsaved sources
+together and cancels superseded checks. It uses compiler completions for
+type hovers when a session is ready. Compilers without the editor protocol
+use a temporary snapshot for diagnostics. Signature help, ownership and
+type hints, test and implementation code lenses, and refactoring actions
+also work from the source text. Actions include organizing imports, fixing
+lint findings, extracting a local binding and filling missing case arms.
+
+Run `python3 tools/squid-cli-goose/test.py LanguageServer` for JSON-RPC
+tests. With the release Rust CLI present, this also compares initialization,
+rename, signature help, type navigation and test commands on a common file.
 
 ## Optimization checks
 
@@ -155,9 +169,11 @@ The release workflow still packages the Rust CLI. Goose supports ordinary
 project builds, checks, dependency bundles, ABI 8 execution, validation,
 test reports, guide topics, API documentation, package manifests, path
 and Git dependencies, native and WASI builds and the editor commands above.
-There is no fallback from the Goose executable to Rust. The Rust CLI still
-covers optimization policy checks.
-Formatting keeps parentheses and long expressions intact. Lint coverage
-is partial. Definitions and references stay within the current document.
-Inferred type hovers, signature help, inlay hints and project-wide
-refactorings still need migration.
+There is no fallback from the Goose executable to Rust.
+
+Matching editor capabilities does not guarantee identical results. The
+formatter preserves existing parentheses and long expressions. Rename uses
+lexical scope and direct imports. Complex patterns, re-exports, inferred
+types and specialized refactorings such as handler generation have incomplete
+coverage. Organize imports skips commented or split import blocks to keep
+comments and intervening declarations intact.

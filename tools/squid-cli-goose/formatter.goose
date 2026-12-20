@@ -24,7 +24,8 @@ fn spaced(w: const Word[:], i: i64, tick: bool) -> bool {
     if joined {
         if one_of(a, "# @ $") { return false; }
         if b == "[" && one_of(a, "% ~ &") { return false; }
-        if one_of(a, "- ~ & * ^") && prefix(w,i-1) { return false; }
+        if a == "*" && prefix(w,i-1) && one_of(b,"# % ~ & ( [") { return false; }
+        if one_of(a, "- ~ & ^") && prefix(w,i-1) { return false; }
         if one_of(a, "& ^") && i >= 2 && w[i-2].end < w[i-1].start { return false; }
         if a == "!" && b == "{" { return false; }
         if b == "[" && one_of(a,"for while return break continue produce yield") {
