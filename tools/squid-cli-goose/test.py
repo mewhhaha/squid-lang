@@ -269,6 +269,34 @@ io noop (): Unit => ()
             data.write_bytes(bytes(524289))
             reject("524288")
 
+    def test_generator_failures_preserve_last_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            src = root / "main.sq"
+            config = root / "squid.json"
+            generator = root / "gen.sq"
+            wasm = src.with_suffix(".wasm")
+            data.write_text('pub func val (): U32 => 42\n')
+            src.write_text('import { val } from "./nested/output"\nio answer (): U32 => val ()\n')
+            rule = {"generator": "gen.sq", "module": "nested/output", "input": "data"}
+            config.write_text(json.dumps({"generators": [rule]}))
+            identity = "io generate (x: #[U32]): #[U32] => x\n"
+            generator.write_text(identity)
+            cli("build", src)
+            before = wasm.read_bytes()
+            for program in ["io generate (x: #[U32]): #[U32] => #[1114112]",
+                            'io generate (x: #[U32]): #[U32] => @panic "Bad source"',
+                            "io generate (x: #[U32]): U32 => 42"]:
+                generator.write_text(program + "\n")
+                cli("build", src, status=1)
+                self.assertEqual(wasm.read_bytes(), before)
+            generator.write_text(identity)
+            config.write_text(json.dumps({"generators": [rule, rule]}))
+            cli("build", src, status=1)
+            self.assertEqual(wasm.read_bytes(), before)
+            self.assertFalse((root / "nested").exists())
+
     def test_generator_examples(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

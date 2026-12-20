@@ -10,8 +10,11 @@ before changing the release workflow.
 
 `just build` includes the required `squid-host-goose` process. Rebuild it
 with `just build-goose-host` after protocol changes. Run `just test-goose-host`
-with WABT installed. Both CLIs interpret and validate with Goose wtime.
-The Rust CLI also uses it to run source generators. Cargo enables the Rust reference runtime only for the test harness.
+with WABT installed. Both CLIs use Goose wtime for execution, validation
+and Stage 0 generators. Cargo enables the Rust reference runtime only for
+the test harness. The Goose CLI supports Binaryen guest optimization and
+WASI commands. Its project checks and builds pass generated sources to the
+compiler in memory.
 [Host protocol and build instructions](tools/squid-host-goose/README.md).
 
 ## Goose Pen and local sparks

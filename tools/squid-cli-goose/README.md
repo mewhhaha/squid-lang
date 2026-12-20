@@ -45,6 +45,45 @@ the editor protocol use a temporary snapshot for diagnostics.
 The small C adapter provides child processes and input polling. Command
 handling, protocol messages and analysis live in Goose.
 
+## Source generators
+
+Add a `generators` array to the nearest `squid.json`. This example uses the
+CSV generator and its sibling `literals.sq` from `examples/generators`.
+Place both files under the project root and provide a CSV file with the
+header `name,hp,speed`.
+
+```json
+{
+  "generators": [
+    {
+      "module": "units",
+      "input": "units.csv",
+      "generator": "csv_gen.sq",
+      "exportName": "generate",
+      "inputMode": "text"
+    }
+  ]
+}
+```
+
+A sibling Squid file can use `import { specs } from "./units"`. The CLI
+compiles the generator, runs it in a fresh Goose wtime process and sends
+the resulting source to the compiler in memory. `check`, `build`, `run` and
+`test` see the generated files. No `units.sq` is written. Generated source
+diagnostics include the virtual source and the input and generator paths
+in JSON. The editor and documentation commands do not run generators.
+
+The default export is `generate`. It accepts `#[U32]` or `&[U32]` and returns
+`#[U32]`. The default `bytes` mode passes one U32 per byte. Use `text` for
+strict UTF-8 input decoded into Unicode scalar values. Each generator has
+a 50 million instruction fuel budget and must compile to import-free Wasm.
+The compiler resolves all generated modules together after generation.
+
+Rules use project-relative paths with no parent traversal, globs or symbolic
+links. Inputs are limited to 512 KiB per rule. The CLI rejects more than
+4,096 rules, duplicate outputs and collisions with files on disk.
+The compiler protocol limits one frame to 64 MiB.
+
 ## Guest Wasm optimization
 
 ```sh
@@ -102,7 +141,7 @@ project builds, checks, dependency bundles, ABI 8 execution, validation,
 test reports, guide topics, API documentation, package manifests, path
 and Git dependencies, native and WASI builds and the editor commands above.
 There is no fallback from the Goose executable to Rust. The Rust CLI still
-covers generated project overlays and optimization policy checks.
+covers optimization policy checks.
 Formatting keeps parentheses and long expressions intact. Lint coverage
 is partial. Definitions and references stay within the current document.
 Inferred type hovers, signature help, inlay hints and project-wide
