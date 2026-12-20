@@ -25,8 +25,10 @@ against Goose.
 The CLI imports the compiler's lexer directly. The formatter verifies that
 its output has the same tokens, layout and comments. The linter and language
 server share byte spans, fixes and warning messages. The server uses full
-document sync and translates to UTF-16 for editor positions. It checks
-temporary snapshots beside the source to resolve relative imports.
+document sync and translates to UTF-16 for editor positions. It keeps
+up to four compiler sessions open, sends unsaved sources together for
+checking and completion, and cancels superseded checks. Compilers without
+the editor protocol use a temporary snapshot for diagnostics.
 The small C adapter provides child processes and input polling. Command
 handling, protocol messages and analysis live in Goose.
 
@@ -38,6 +40,6 @@ test reports, guide topics and the editor commands above. There is no
 fallback from the Goose executable to Rust. The Rust CLI still covers
 package management, API documentation, generated project overlays, WASI,
 AOT and optimization policies. Formatting keeps parentheses and long
-expressions intact. Lint coverage is partial, and navigation and completions
-are local to each open document. Project-wide compiler queries, inferred
-types and refactorings still need migration.
+expressions intact. Lint coverage is partial, and navigation is limited to the
+open document. Inferred type hovers and project-wide refactorings still
+need migration.

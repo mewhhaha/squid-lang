@@ -4,6 +4,7 @@ import json;
 import source;
 import project;
 import features;
+import live;
 
 extern fn prepare_stdio() = "squid_stdio";
 extern fn input_ready(ms: i64) -> i64 = "squid_ready";
@@ -71,6 +72,11 @@ struct Doc {
     text: Stored = Stored {..},
     version: i64 = 0,
     due: i64 = 0,
+    live: i64 = 0,
+    epoch: Stored = Stored {..},
+    seq: i64 = 0,
+    checking: bool = false,
+    completes: bool = false,
     child: i64 = 0,
     tmp: Stored = Stored {..},
     items: Stored = Stored {..},
@@ -100,6 +106,7 @@ fn compact(server: Session) {
         let d = server.docs[i];
         server.docs[i].uri = save(fresh,get(server,d.uri));
         server.docs[i].text = save(fresh,get(server,d.text));
+        server.docs[i].epoch = save(fresh,get(server,d.epoch));
         server.docs[i].tmp = save(fresh,get(server,d.tmp));
         server.docs[i].items = save(fresh,get(server,d.items));
     }
@@ -131,7 +138,8 @@ fn finish_pulls(server: Session, uri: Text, id: Text, items: Text) {
     server.pulls.resize(keep);
 }
 
-fn cancel(server: Session, d: Doc&) {
+fn cancel(server: Session, d: Doc&, close: bool = true) {
+    if close || d.checking { stop_live(d); }
     if d.child != 0 {
         let _ = wait_process(d.child,2);
         close_process(d.child);
@@ -145,25 +153,53 @@ fn check_buffers(server: Session) {
     for i in server.docs.len {
         var d = server.docs[i];
         if d.due == 0 || d.due > clock_ns() { continue; }
-        if d.child == 0 {
-            let path = file_path(get(server,d.uri));
-            if path.len > 0 {
-                let tmp = str(parent(path),"/.squid-lsp-",random_seed(),".sq-tmp");
-                if write_file_atomic(tmp,get(server,d.text)) {
-                    d.tmp = save(server.data,tmp);
-                    d.child = compile_project("check-project",get(server,d.tmp),"",server.options);
-                    server.docs[i] = d;
+        let path = file_path(get(server,d.uri));
+        var output: u8[>..] = [];
+        var checked = false;
+        if d.child == 0 && path.len > 0 {
+            if d.live == 0 {
+                // Bound the number of resident compiler sessions for large workspaces.
+                var active = 0;
+                var idle = -1;
+                for other,j in server.docs {
+                    if other.live == 0 { continue; }
+                    active++;
+                    if !other.checking { idle = j; }
                 }
+                if active >= 4 {
+                    if idle < 0 { continue; }
+                    stop_live(server.docs[idle]);
+                }
+                if !open_live(server,d,path) { stop_live(d); }
+            }
+            if d.live != 0 && !d.checking {
+                d.checking = query(server,d,path,-1);
+                if !d.checking { stop_live(d); }
+            }
+            if d.checking {
+                if available(d.live,0) == 0 { server.docs[i] = d; continue; }
+                checked = receive_check(server,d,output);
+                d.checking = false;
+                if !checked { stop_live(d); }
             }
         }
-        var output: u8[>..] = [];
+        if !checked && d.child == 0 && path.len > 0 {
+            let tmp = str(parent(path),"/.squid-lsp-",random_seed(),".sq-tmp");
+            if write_file_atomic(tmp,get(server,d.text)) {
+                d.tmp = save(server.data,tmp);
+                d.child = compile_project("check-project",get(server,d.tmp),"",server.options);
+                server.docs[i] = d;
+            }
+            if d.child == 0 { write_stderr("Could not check the open document with squidc. Check SQUIDC_BIN.\n"); }
+        }
         if d.child != 0 {
             if wait_process(d.child,0) < 0 { continue; }
             collect(d.child,output);
             d.child = 0;
         }
-        let items = diagnostics(get(server,d.text),output,get(server,d.tmp));
-        cancel(server,d);
+        let target = if checked { path[..] } else { get(server,d.tmp) };
+        let items = diagnostics(get(server,d.text),output,target);
+        cancel(server,d,false);
         d.items = save(server.data,items);
         server.docs[i] = d;
         publish(server,d);
@@ -171,7 +207,7 @@ fn check_buffers(server: Session) {
     }
 }
 
-let init_result = "{\"capabilities\":{\"textDocumentSync\":1,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"codeActionProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"foldingRangeProvider\":true,\"diagnosticProvider\":{\"interFileDependencies\":false,\"workspaceDiagnostics\":false}}}";
+let init_result = "{\"capabilities\":{\"textDocumentSync\":1,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"codeActionProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"foldingRangeProvider\":true,\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}";
 
 fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
     var nodes: json::Node[>..] = [];
@@ -206,6 +242,16 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
         server.docs.push(Doc {uri:save(server.data,uri),..});
     }
     var d = server.docs[idx];
+    if method == "textDocument/didChange" && int_field(doc,"version") <= d.version { return true; }
+    if one_of(method,"textDocument/didOpen textDocument/didChange textDocument/didClose") {
+        // An imported buffer can change the type of a binding in any other
+        // open module, including through a dependency that is closed.
+        for other,j in server.docs {
+            if j == idx || find(get(server,other.text),"import ") < 0 { continue; }
+            cancel(server,server.docs[j],false);
+            server.docs[j].due = clock_ns()+50000000;
+        }
+    }
     if method == "textDocument/didClose" {
         cancel(server,d);
         d.items = save(server.data,"[]");
@@ -216,7 +262,7 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
     } else if one_of(method,"textDocument/didOpen textDocument/didChange") {
         let version = int_field(doc,"version");
         var text = string_field(doc,"text");
-        cancel(server,d);
+        cancel(server,d,false);
         d.due = clock_ns();
         if method == "textDocument/didChange" {
             let changes = json::member(params,"contentChanges");
@@ -236,6 +282,13 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
         if d.due == 0 { report(id,get(server,d.items)); }
         else { server.pulls.push(Pull {save(server.data,id),d.uri}); }
     } else if id.len > 0 {
+        if method == "textDocument/completion" && d.live != 0 && d.completes && d.due == 0 {
+            var native = str("[");
+            let pos = offset(get(server,d.text),json::member(params,"position"));
+            if !complete(server,d,pos,native) { stop_live(d); }
+            server.docs[idx] = d;
+            if native.len > 1 { native.push(']'); reply(id,native); return true; }
+        }
         let result = document_feature(method,params,uri,get(server,d.text));
         if result.len > 0 { reply(id,result); }
         else { reject(id,-32601,"Method not found"); }
@@ -252,7 +305,9 @@ fn lsp(options: u8[:][:]) -> i32 {
     var shutdown = false;
     var limit = 1048576;
     loop {
-        if input_ready(10) == 1 {
+        var pending = false;
+        for doc in docs { if doc.due != 0 { pending = true; break; } }
+        if !pending || input_ready(10) == 1 {
             var body: u8[>..] = [];
             if !frame(body) || !dispatch(server,body,shutdown) { break; }
         }

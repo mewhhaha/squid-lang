@@ -120,6 +120,66 @@ class LanguageServer(unittest.TestCase):
         self.assertIn("edit", replies["codeAction"][0])
         self.assertEqual(replies["diagnostic"]["items"][0]["code"], "REDUNDANT_COPY")
 
+    def test_native_completion_and_unsaved_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "main.sq"
+            helper = Path(tmp) / "helper.sq"
+            src.write_text("io main (): U32 => 0\n")
+            helper.write_text("pub func saved () => 1\n")
+            text = 'import { addone } from "./helper"\nio main (): U32 => addone 4\n'
+            prefix = "const work = func (value: U32) : U32 => return va"
+            messages = []
+
+            def send(method, params, key=None):
+                obj = {"jsonrpc": "2.0", "method": method, "params": params}
+                if key is not None:
+                    obj["id"] = key
+                data = json.dumps(obj).encode()
+                messages.append(f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
+
+            def opened(path, source):
+                doc = {"uri": path.as_uri(), "version": 1, "text": source}
+                send("textDocument/didOpen", {"textDocument": doc})
+                return doc
+
+            send("initialize", {}, 1)
+            opened(helper, "pub func addone (x: U32): U32 => @u32.add x 1\n")
+            main = opened(src, text)
+            # Pull diagnostics once the compiler has the complete overlay set.
+            send("textDocument/diagnostic", {"textDocument": main}, 2)
+            with subprocess.Popen([CLI, "lsp", "--prelude", "none"], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE) as p:
+                def request(key):
+                    p.stdin.write(b"".join(messages))
+                    p.stdin.flush()
+                    messages.clear()
+                    while True:
+                        n = int(p.stdout.readline().split(b":")[1])
+                        self.assertEqual(p.stdout.readline(), b"\r\n")
+                        reply = json.loads(p.stdout.read(n))
+                        if reply.get("id") == key:
+                            return reply["result"]
+
+                try:
+                    self.assertEqual(request(2)["items"], [])
+                    main["version"] = 2
+                    send("textDocument/didChange", {"textDocument": main,
+                         "contentChanges": [{"text": prefix + "\n"}]})
+                    send("textDocument/diagnostic", {"textDocument": main}, 3)
+                    self.assertEqual(request(3)["items"][0]["code"], "unknown_value")
+                    send("textDocument/completion", {"textDocument": main,
+                         "position": {"line": 0, "character": len(prefix)}}, 4)
+                    item = request(4)[0]
+                    self.assertEqual((item["label"], item["detail"]), ("value", "U32"))
+                    self.assertEqual(item["textEdit"]["range"]["start"]["character"], len(prefix)-2)
+                    send("shutdown", {}, 5)
+                    send("exit", {})
+                    self.assertIsNone(request(5))
+                    self.assertEqual(p.wait(timeout=5), 0)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+
     def test_compiler_overlay(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "saved file.sq"

@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #else
 #include <unistd.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
@@ -21,7 +22,7 @@ extern char **environ;
 
 typedef struct { char *data; int64_t len; } Bytes;
 typedef struct {
-    FILE *output;
+    FILE *output, *input;
 #ifdef _WIN32
     HANDLE pid;
 #else
@@ -62,20 +63,13 @@ static wchar_t *command_line(Bytes args) {
 }
 #endif
 
-int64_t squid_start(Bytes args, Bytes input) {
-    if (!args.len || !args.data[0] || args.data[args.len - 1]) return 0;
-    Child *child = calloc(1, sizeof(*child));
-    if (!child) return 0;
-    FILE *in = tmpfile();
-    child->output = tmpfile();
-    if (!in || !child->output || (input.len && fwrite(input.data, 1, input.len, in) != input.len)) goto fail;
-    rewind(in);
+static int launch(Child *child, Bytes args, FILE *in, FILE *out) {
 #ifdef _WIN32
     STARTUPINFOW si = {0};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = (HANDLE)_get_osfhandle(_fileno(in));
-    si.hStdOutput = (HANDLE)_get_osfhandle(_fileno(child->output));
+    si.hStdOutput = (HANDLE)_get_osfhandle(_fileno(out));
     si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     SetHandleInformation(si.hStdInput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     SetHandleInformation(si.hStdOutput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
@@ -83,14 +77,18 @@ int64_t squid_start(Bytes args, Bytes input) {
     wchar_t *cmd = command_line(args);
     int ok = cmd && CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
     free(cmd);
-    if (!ok) goto fail;
+    SetHandleInformation(si.hStdInput, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(si.hStdOutput, HANDLE_FLAG_INHERIT, 0);
+    if (!ok) return 0;
     CloseHandle(pi.hThread);
     child->pid = pi.hProcess;
 #else
+    fcntl(fileno(in), F_SETFD, FD_CLOEXEC);
+    fcntl(fileno(out), F_SETFD, FD_CLOEXEC);
     size_t count = 0;
     for (int64_t i = 0; i < args.len; i++) count += args.data[i] == 0;
     char **argv = calloc(count + 1, sizeof(*argv));
-    if (!argv) goto fail;
+    if (!argv) return 0;
     size_t j = 0;
     for (int64_t i = 0; i < args.len; i++) {
         if (!i || !args.data[i-1]) argv[j++] = args.data + i;
@@ -99,13 +97,25 @@ int64_t squid_start(Bytes args, Bytes input) {
     int err = posix_spawn_file_actions_init(&actions);
     if (!err) {
         err = posix_spawn_file_actions_adddup2(&actions, fileno(in), STDIN_FILENO);
-        if (!err) err = posix_spawn_file_actions_adddup2(&actions, fileno(child->output), STDOUT_FILENO);
+        if (!err) err = posix_spawn_file_actions_adddup2(&actions, fileno(out), STDOUT_FILENO);
         if (!err) err = posix_spawn(&child->pid, argv[0], &actions, NULL, argv, environ);
         posix_spawn_file_actions_destroy(&actions);
     }
     free(argv);
-    if (err) goto fail;
+    if (err) return 0;
 #endif
+    return 1;
+}
+
+int64_t squid_start(Bytes args, Bytes input) {
+    if (!args.len || !args.data[0] || args.data[args.len - 1]) return 0;
+    Child *child = calloc(1, sizeof(*child));
+    if (!child) return 0;
+    FILE *in = tmpfile();
+    child->output = tmpfile();
+    if (!in || !child->output || (input.len && fwrite(input.data, 1, input.len, in) != (size_t)input.len)) goto fail;
+    rewind(in);
+    if (!launch(child, args, in, child->output)) goto fail;
     fclose(in);
     return (intptr_t)child;
 fail:
@@ -133,7 +143,7 @@ int64_t squid_wait(int64_t id, int64_t mode) {
     if (!result) return -1;
     if (result > 0 && WIFEXITED(status)) code = WEXITSTATUS(status);
 #endif
-    rewind(child->output);
+    if (!child->input) rewind(child->output);
     return code;
 }
 
@@ -145,11 +155,15 @@ int64_t squid_read(int64_t id, Bytes out) {
 void squid_close(int64_t id) {
     Child *child = (Child *)(intptr_t)id;
     fclose(child->output);
+    if (child->input) fclose(child->input);
     free(child);
 }
 
 void squid_stdio(void) {
     setvbuf(stdin, NULL, _IONBF, 0);
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);
+#endif
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -181,5 +195,71 @@ int64_t squid_output_size(int64_t id) {
     struct stat s;
     if (fstat(fileno(child->output), &s)) return -1;
     return s.st_size;
+#endif
+}
+
+// Full-duplex streams for a long-lived compiler session.
+static int channel(FILE **reader, FILE **writer) {
+    int pair[2];
+#ifdef _WIN32
+    if (_pipe(pair, 65536, _O_BINARY | _O_NOINHERIT)) return 0;
+#else
+    if (pipe(pair)) return 0;
+    fcntl(pair[0], F_SETFD, FD_CLOEXEC);
+    fcntl(pair[1], F_SETFD, FD_CLOEXEC);
+#endif
+    *reader = fdopen(pair[0], "rb");
+    *writer = fdopen(pair[1], "wb");
+    if (!*reader || !*writer) {
+#ifdef _WIN32
+        if (!*reader) _close(pair[0]);
+        if (!*writer) _close(pair[1]);
+#else
+        if (!*reader) close(pair[0]);
+        if (!*writer) close(pair[1]);
+#endif
+        return 0;
+    }
+    return 1;
+}
+
+int64_t squid_channel(Bytes args) {
+    if (!args.len || !args.data[0] || args.data[args.len - 1]) return 0;
+    Child *child = calloc(1, sizeof(*child));
+    if (!child) return 0;
+    FILE *in = NULL, *out = NULL;
+    int ok = channel(&in, &child->input) && channel(&child->output, &out)
+        && launch(child, args, in, out);
+    if (in) fclose(in);
+    if (out) fclose(out);
+    if (!ok) {
+        if (child->input) fclose(child->input);
+        if (child->output) fclose(child->output);
+        free(child);
+        return 0;
+    }
+    setvbuf(child->output, NULL, _IONBF, 0);
+    return (intptr_t)child;
+}
+
+int64_t squid_send(int64_t id, Bytes bytes) {
+    Child *child = (Child *)(intptr_t)id;
+    return fwrite(bytes.data, 1, bytes.len, child->input) == (size_t)bytes.len
+        && !fflush(child->input);
+}
+
+int64_t squid_available(int64_t id, int64_t timeout) {
+    Child *child = (Child *)(intptr_t)id;
+#ifdef _WIN32
+    HANDLE h = (HANDLE)_get_osfhandle(_fileno(child->output));
+    DWORD n;
+    do {
+        if (!PeekNamedPipe(h, NULL, 0, NULL, &n, NULL) || n) return 1;
+        if (timeout) Sleep(1);
+    } while (timeout-- > 0);
+    return 0;
+#else
+    struct pollfd fd = {fileno(child->output), POLLIN, 0};
+    return poll(&fd, 1, timeout) > 0;
 #endif
 }
