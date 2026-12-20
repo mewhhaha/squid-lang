@@ -237,6 +237,29 @@ io noop (): Unit => ()
             cli("build", src, "--function", "missing", status=2)
             self.assertEqual(wasm.read_bytes(), original)
 
+    def test_build_cache(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
+            root = Path(tmp)
+            src = root / "main.sq"
+            wasm = root / "guest.wasm"
+            other = root / "other.wasm"
+            src.write_text("io main (): U32 => 42\n")
+            cli("build", src, wasm)
+            record, = (root / "squid-run").iterdir()
+            os.utime(record, (1000000000, 1000000000))
+            cli("build", src, other)
+            self.assertEqual(other.read_bytes(), wasm.read_bytes())
+            self.assertEqual(cli("run", src), "42\n")
+            self.assertEqual(record.stat().st_mtime, 1000000000)
+            self.assertGreater(json.loads(cli("build", src, other, "--json"))["emitted_functions"], 0)
+            src.write_text("io main (): U32 => 43\n")
+            cli("build", src, other, "--no-cache")
+            self.assertEqual(record.stat().st_mtime, 1000000000)
+            self.assertEqual(cli("run", other), "43\n")
+            cli("build", src, wasm)
+            self.assertEqual(wasm.read_bytes(), other.read_bytes())
+            self.assertNotEqual(record.stat().st_mtime, 1000000000)
+
     def test_run_cache(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
             root = Path(tmp)

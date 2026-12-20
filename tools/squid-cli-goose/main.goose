@@ -169,7 +169,8 @@ fn project_command(argv: u8[:][:], aot: Aot, build: WasmBuild) -> i32 {
         return code;
     }
     var out: u8[>..] = [];
-    let status = compile_sync(action,entry,dest,argv[pos..],out,machine);
+    let cache = action == "build-project" && build.cache;
+    let status = compile_sync(action,entry,dest,argv[pos..],out,machine,"","",cache);
     if status == 0 && aot.enabled { return save_native(aot,entry,dest); }
     if machine { write_stdout(out); }
     else if status != 0 { write_stderr(out); }
@@ -198,7 +199,7 @@ fn main() {
     var checks: u8[>..] = [];
     var build = WasmBuild {..};
     if argv[1] == "build" && argv.len == 3 && one_of(argv[2],"--help -h") {
-        print("Usage: squid build ENTRY.sq [OUTPUT.wasm] [--wasi [--export NAME] [--wasi-buffered-stdin]] [--wasm-opt[=O2|O3|O4|Os|Oz|none]] [--aot [--opt=fast|peak] [-o OUT]] [project options]");
+        print("Usage: squid build ENTRY.sq [OUTPUT.wasm] [--no-cache] [--wasi [--export NAME] [--wasi-buffered-stdin]] [--wasm-opt[=O2|O3|O4|Os|Oz|none]] [--aot [--opt=fast|peak] [-o OUT]] [project options]");
         print("Plain guest checks (Python 3 and wasm2wat): --function NAME [--require no-indirect|no-owner|no-growth|no-scratch|no-bounds] [--max-scratch BYTES] [--max-journal BYTES] [--max-payload BYTES] [--json]");
         return;
     }

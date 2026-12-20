@@ -10,6 +10,7 @@ import wasi_io;
 import wasi_link;
 
 struct WasmBuild {
+    cache: bool = true,
     wasi: bool = false, buffered: bool = false, requested: Text = "",
     level: Text = "", policy_args: Text = "", remarks: bool = false,
 }
@@ -42,6 +43,7 @@ fn build_options(argv: u8[:][:], args: u8[:][>..]&, opts: WasmBuild&, checks: Co
             i++;
             continue;
         }
+        if arg == "--no-cache" { opts.cache = false; continue; }
         if arg == "--report-alloc" { opts.remarks = true; }
         if arg == "--dependencies" { deps = true; }
         if arg == "--wasi" { continue; }
@@ -66,6 +68,8 @@ fn build_options(argv: u8[:][:], args: u8[:][>..]&, opts: WasmBuild&, checks: Co
         }
         if !opts.remarks { args.push("--report-alloc"); }
     }
+    // Machine output and allocation reports describe this compilation.
+    if machine || deps || opts.remarks { opts.cache = false; }
     if machine { args.push("--json"); }
     return 0;
 }
@@ -265,7 +269,7 @@ fn staged_build(entry: Text, dest: Text, args: u8[:][:], opts: WasmBuild, machin
     let tmp = temporary_path();
     let extra = if opts.wasi { "--single-shot\0" } else { "" };
     var report: Code = [];
-    let status = compile_sync("build-project",entry,tmp,args,report,machine,extra);
+    let status = compile_sync("build-project",entry,tmp,args,report,machine,extra,"",opts.cache);
     var wasm: Code = [];
     var output: Code = [];
     var read = false;
