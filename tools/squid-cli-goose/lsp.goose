@@ -198,7 +198,7 @@ fn check_buffers(server: Session) {
             d.child = 0;
         }
         let target = if checked { path[..] } else { get(server,d.tmp) };
-        let items = diagnostics(get(server,d.text),output,target);
+        let items = diagnostics(get(server,d.text),output,target,get(server,d.uri));
         cancel(server,d,false);
         d.items = save(server.data,items);
         server.docs[i] = d;

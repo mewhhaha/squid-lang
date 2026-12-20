@@ -45,7 +45,7 @@ fn comma(out: u8[>..]&) {
     if out.len > 0 && out[out.len-1] != '[' { out.push(','); }
 }
 
-fn diagnostics(s: Text, reports: Text, target: Text) -> u8[>..] {
+fn diagnostics(s: Text, reports: Text, target: Text, uri: Text) -> u8[>..] {
     var out = str("[");
     for line in split(reports,'\n') {
         if !starts_with(line,"{") { continue; }
@@ -66,7 +66,7 @@ fn diagnostics(s: Text, reports: Text, target: Text) -> u8[>..] {
     let _ = scan(s,w,layout);
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(w,issues,messages);
+    lint(w,issues,messages,uri);
     for d in issues {
         comma(out);
         let severity = if d.hint { 4 } else { 2 };
@@ -112,13 +112,14 @@ fn document_feature(method: Text, params: json::Node?, uri: Text, s: Text) -> u8
     if method == "textDocument/codeAction" {
         var issues: Issue[>..] = [];
         var messages: u8[>..] = [];
-        lint(w,issues,messages);
+        lint(w,issues,messages,uri);
         let region = json::member(params,"range");
         let start = offset(s,json::member(region,"start"));
         let end = offset(s,json::member(region,"end"));
         for d in issues {
-            if !one_of(d.code,"WHOLE_VIEW REDUNDANT_COPY") || d.end < start || d.start > end { continue; }
-            let replacement = if d.code == "WHOLE_VIEW" { ".." } else { "" };
+            if (d.replacement == 0 && d.code != "REDUNDANT_COPY") || d.end < start || d.start > end { continue; }
+            let pos = d.msg+d.len;
+            let replacement = messages[pos..pos+d.replacement];
             comma(out);
             format(out,"{\"title\":",quote(message(d,messages)),",\"kind\":\"quickfix\",\"edit\":{\"changes\":{",quote(uri),
                 ":[{\"range\":",span(s,d.start,d.end),",\"newText\":",quote(replacement),"}]}}}");

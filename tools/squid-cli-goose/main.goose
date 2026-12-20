@@ -23,7 +23,7 @@ fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -
     let _ = scan(s,w,layout);
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(w,issues,messages);
+    lint(w,issues,messages,path);
     var line = 1;
     var col = 1;
     var pos = 0;
@@ -53,7 +53,7 @@ fn rewrite(path: Text, src: u8[>..]&) -> bool {
     if !scan(src,w,layout) { return true; }
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(w,issues,messages);
+    lint(w,issues,messages,path);
     let next = simplify(src,issues);
     if next[..] == src[..] { return true; }
     if !write_file_atomic(path,next) { return false; }

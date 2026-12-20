@@ -74,6 +74,34 @@ class Editor(unittest.TestCase):
             self.assertIn("@copy xs", src.read_text())
 
 
+    def test_analysis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "app.sq"
+            src.write_text(
+                'import { Eq } from "std/equality"\n'
+                'func f (flag: Bool) -> (xs: #[U32]) =>\n'
+                '  if flag:\n'
+                '    return xs.length == 0\n'
+                '  return false\n'
+                'func update (tokens: own #[Token]) =>\n'
+                '  for t := in tokens:\n'
+                '    t.start := self + 1\n'
+                '  return tokens\n'
+                'func g (a: F32) => a != a\n'
+                'func h (x: U32) => x == x\n'
+                'func next (n: U32) => @u32.add n 1\n'
+                'func mag (x: F64) => F64.abs x\n'
+            )
+            self.assertEqual([x["code"] for x in json.loads(cli("lint", src, "--json"))], [
+                "UNUSED_IMPORT", "INEFFICIENT_LENGTH_CHECK", "SELF_COMPARISON",
+                "RAW_INTRINSIC", "PREFER_PRELUDE",
+            ])
+            std = Path(tmp) / "std"
+            std.mkdir()
+            src.rename(std / "app.sq")
+            self.assertNotIn("RAW_INTRINSIC", cli("lint", std, "--json"))
+
+
 class LanguageServer(unittest.TestCase):
     def test_requests(self):
         uri = "untitled:streams"
