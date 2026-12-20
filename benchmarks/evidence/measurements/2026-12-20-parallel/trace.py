@@ -77,7 +77,8 @@ def collect(out):
                             unit, producer, duration = map(int, line.split()[1:])
                             blocked[unit, producer] += duration
                     counters = record["phase_profile"]["checking"]
-                    assert len(records) == len(names) == record["files"]
+                    assert len(records) == counters["parallel_worker_jobs"]
+                    assert all(row[0] in names for row in records)
                     assert sum(sum(row[-3:]) for row in records) == counters["parallel_worker_cpu_us"]
                     assert sum(blocked.values()) == sum(row[5] for row in records)
                     if i < 0:
