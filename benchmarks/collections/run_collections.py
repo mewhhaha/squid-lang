@@ -5,21 +5,20 @@ Compares Squid's three one-symbol collection families:
   - #[T]  (Array T)  — contiguous flat indexable array
   - %[T]  (Packed T) — non-indexable dense sequential array (SoA / split-stream)
   - ~[T]  (Seq T)    — Design H reversible generative SIMD-RRB sequence
-executed via wtime-aot 0.1.11 (--backend x64 --target-cpu native --guard-pages
---blot-cdylib), against bit-exact C++20 (clang++ -O3 -march=native: std::vector,
-std::deque, manual SoA / split-stream) and Rust (rustc -O: Vec, VecDeque, manual
-SoA / split-stream, and imbl::Vector persistent RRB-tree).
+executed via wtime-aot (C backend by default), against bit-exact C++20 (clang++ -O3 -march=native: std::vector,
+std::deque, manual SoA / split-stream).
 
 Verifies 100% bit-exact u32 checksum parity across every implementation, records
 in-process median latency (CLOCK_MONOTONIC), Wasm linear memory, and exact
 per-process peak RSS via benchmarks/goose-suite/measure_proc.c, writes
-benchmarks/evidence/measurements/2026-11-27-collections/results.json, and renders
+build/bench/collections/results.json, and renders
 editorial SVG charts.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -33,12 +32,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-SQUIDC = ROOT / "compiler-goose/build/squidc-goose"
-PRELUDE = ROOT / "std/prelude.sq"
-STD_ROOT = ROOT / "std"
+SQUID = ROOT / "build/squid"
 MEASURE_SRC = ROOT / "benchmarks/goose-suite/measure_proc.c"
 WORK_DIR = ROOT / "build/collections-work"
-OUT_DIR = ROOT / "benchmarks/evidence/measurements/2026-11-27-collections"
+OUT_DIR = ROOT / "build/bench/collections"
 
 SQUID_RUNNER_C = r"""
 #define _POSIX_C_SOURCE 200809L
@@ -92,11 +89,11 @@ int main(int argc, char **argv) {
     int fresh = atoi(argv[5]);
     void *dl = dlopen(so_path, RTLD_NOW | RTLD_LOCAL);
     if (!dl) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 2; }
-    fn_new f_new = (fn_new)dlsym(dl, "blot_aot_new");
-    fn_drop f_drop = (fn_drop)dlsym(dl, "blot_aot_drop");
-    fn_call_export f_call = (fn_call_export)dlsym(dl, "blot_aot_call_export");
-    fn_call_finish f_fin = (fn_call_finish)dlsym(dl, "blot_aot_call_finish_invocation");
-    fn_mem_data f_mem = (fn_mem_data)dlsym(dl, "blot_aot_mem_data");
+    fn_new f_new = (fn_new)dlsym(dl, "wtime_aot_new");
+    fn_drop f_drop = (fn_drop)dlsym(dl, "wtime_aot_drop");
+    fn_call_export f_call = (fn_call_export)dlsym(dl, "wtime_aot_call_export");
+    fn_call_finish f_fin = (fn_call_finish)dlsym(dl, "wtime_aot_call_finish_invocation");
+    fn_mem_data f_mem = (fn_mem_data)dlsym(dl, "wtime_aot_mem_data");
     if (!f_new || !f_drop || !f_call || !f_mem) return 2;
 
     uint8_t trap = 0;
@@ -200,7 +197,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector", "deque"],
-        "rust": ["vec", "deque", "imbl"],
     },
     {
         "id": "random_index",
@@ -237,7 +233,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector", "deque"],
-        "rust": ["vec", "deque", "imbl"],
     },
     {
         "id": "skewed_sum",
@@ -317,7 +312,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector", "manual_split"],
-        "rust": ["vec", "manual_split", "imbl"],
     },
     {
         "id": "wide_soa",
@@ -367,7 +361,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector", "manual_soa"],
-        "rust": ["vec", "manual_soa", "imbl"],
     },
     {
         "id": "reverse_ops",
@@ -413,7 +406,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector"],
-        "rust": ["vec", "imbl"],
     },
     {
         "id": "generative_1m",
@@ -453,7 +445,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector"],
-        "rust": ["vec", "imbl"],
     },
     {
         "id": "snapshot_cow",
@@ -470,7 +461,7 @@ io run (n: U32): #[U32] =>
   let frz = @freeze base
   let acc: U32 = 0
   for v in 0..2000:
-    let snap = copy frz
+    let snap = @copy frz
     let idx = (v * 97) % n
     snap[idx] := v + 1000
     acc := self + snap[idx] + snap[(idx + 1) % n]
@@ -484,7 +475,7 @@ io run (n: U32): #[U32] =>
   let frz = @freeze base
   let acc: U32 = 0
   for v in 0..2000:
-    let snap = copy frz
+    let snap = @copy frz
     let idx = (v * 97) % n
     snap[idx] := v + 1000
     acc := self + snap[idx] + snap[(idx + 1) % n]
@@ -492,7 +483,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector"],
-        "rust": ["vec", "imbl"],
     },
     {
         "id": "cursor_insert",
@@ -535,7 +525,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector", "deque"],
-        "rust": ["vec", "deque", "imbl"],
     },
     {
         "id": "front_deque",
@@ -590,7 +579,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector", "deque"],
-        "rust": ["vec", "deque", "imbl"],
     },
     {
         "id": "split_concat",
@@ -629,7 +617,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector"],
-        "rust": ["vec", "imbl"],
     },
     {
         "id": "frozen_span",
@@ -677,7 +664,6 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector"],
-        "rust": ["vec", "imbl"],
     },
     {
         "id": "packed_sum_cow",
@@ -702,7 +688,7 @@ io run (n: U32): #[U32] =>
   let frz = @freeze evs
   let acc: U32 = 0
   for v in 0..1000:
-    let snap = copy frz
+    let snap = @copy frz
     let idx = (v * 97) % n
     let vv = v.to_u64
     snap[idx] := $Big { a: vv, b: 0u64, c: 0u64, d: 0u64, e: 0u64, f: 0u64, g: 0u64, h: vv + 1u64 }
@@ -734,7 +720,7 @@ io run (n: U32): #[U32] =>
   let frz = @freeze evs
   let acc: U32 = 0
   for v in 0..1000:
-    let snap = copy frz
+    let snap = @copy frz
     let idx = (v * 97) % n
     let vv = v.to_u64
     snap[idx] := $Big { a: vv, b: 0u64, c: 0u64, d: 0u64, e: 0u64, f: 0u64, g: 0u64, h: vv + 1u64 }
@@ -752,22 +738,8 @@ io run (n: U32): #[U32] =>
 """,
         },
         "cpp": ["vector"],
-        "rust": ["vec", "imbl"],
     },
 ]
-
-
-def resolve_wtime_aot() -> Path:
-    env = os.environ.get("WTIME_AOT_BIN")
-    if env and Path(env).is_file():
-        return Path(env)
-    sib = ROOT.parent / "wtime/tools/wtime-aot/target/release/wtime-aot"
-    if sib.is_file():
-        return sib
-    found = shutil.which("wtime-aot")
-    if found:
-        return Path(found)
-    raise SystemExit("wtime-aot not found")
 
 
 def run_cmd(argv: list[str], cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -824,17 +796,17 @@ def render_charts(data: dict, out_dir: Path) -> None:
     BG_CANVAS, BG_CARD, BORDER = "#fafaf8", "#ffffff", "#e2e8f0"
     TEXT_MAIN, TEXT_SUB, TEXT_MUTED, GRID = "#0f172a", "#475569", "#64748b", "#f1f5f9"
 
-    # Chart 1: Squid 3-way (#[T] vs %[T] vs ~[T]) on wtime-aot 0.1.11 (all 12 workloads, 3x4 grid)
+    # Chart 1: Squid 3-way (#[T] vs %[T] vs ~[T]) on wtime-aot (all 12 workloads, 3x4 grid)
     C_ARR = "#3b607e"
     C_PCK = "#059669"
     C_SEQ = "#0f766e"
     w, h = 1040, 748
     els = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="Squid 3-way Collection Families Benchmark">',
-        "  <title>Squid Collection Families: #[T] vs %[T] vs ~[T] (wtime-aot x64)</title>",
+        "  <title>Squid Collection Families: #[T] vs %[T] vs ~[T] (wtime-aot)</title>",
         f'  <rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="12" fill="{BG_CANVAS}" stroke="{BORDER}"/>',
         f'  <text x="28" y="36" font-family="{FONT}" font-size="20" font-weight="700" fill="{TEXT_MAIN}">Squid Collection Families: #[T] vs %[T] vs ~[T]</text>',
-        f'  <text x="28" y="57" font-family="{FONT}" font-size="11.8" fill="{TEXT_SUB}">Native wtime-aot {html.escape(data["meta"]["wtime_aot"])} (--guard-pages) · median of {data["meta"]["samples"]} runs · bit-exact checksums · lower is better</text>',
+        f'  <text x="28" y="57" font-family="{FONT}" font-size="11.8" fill="{TEXT_SUB}">Native wtime-aot {html.escape(data["meta"]["wtime_aot"])} ({data["meta"]["backend"]}) · median of {data["meta"]["samples"]} runs · bit-exact checksums · lower is better</text>',
     ]
     lx = 28.0
     for col, lbl in [(C_ARR, "#[T] Array (contiguous flat)"), (C_PCK, "%[T] Packed (auto SoA / split-stream)"), (C_SEQ, "~[T] Seq (Design H SIMD-RRB + FocusGap)")]:
@@ -881,74 +853,58 @@ def render_charts(data: dict, out_dir: Path) -> None:
     els.append("</svg>\n")
     (out_dir / "collections_3way.svg").write_text("\n".join(els), encoding="utf-8")
 
-    # Chart 2: Cross-Language Comparison (Squid vs C++20 vs Rust Vec/VecDeque/SoA vs Rust imbl::Vector)
+    # Chart 2: Cross-Language Comparison (Squid vs C++20)
     # 8 flagship cards (2x4 grid)
     cross_specs = [
         ("flat_scan", "Flat U32 build + 10× sum (100k)", [
             ("Squid #[T]", "squid", "array", C_ARR),
             ("Squid ~[T]", "squid", "seq", C_SEQ),
             ("C++ vector", "cpp", "vector", "#334155"),
-            ("Rust Vec", "rust", "vec", "#c2592b"),
-            ("Rust imbl", "rust", "imbl", "#9333ea"),
         ]),
         ("random_index", "200k random lookups (100k)", [
             ("Squid #[T]", "squid", "array", C_ARR),
             ("Squid ~[T]", "squid", "seq", C_SEQ),
             ("C++ vector", "cpp", "vector", "#334155"),
-            ("Rust Vec", "rust", "vec", "#c2592b"),
-            ("Rust imbl", "rust", "imbl", "#9333ea"),
         ]),
         ("skewed_sum", "Skewed 64B sum (20× scan, 100k)", [
             ("Squid %[T]", "squid", "packed", C_PCK),
             ("Squid ~[T]", "squid", "seq", C_SEQ),
             ("C++ vector", "cpp", "vector", "#334155"),
             ("C++ split*", "cpp", "manual_split", "#64748b"),
-            ("Rust Vec", "rust", "vec", "#c2592b"),
-            ("Rust imbl", "rust", "imbl", "#9333ea"),
         ]),
         ("wide_soa", "Wide 72B Record (80× 2-col, 100k)", [
             ("Squid %[T]", "squid", "packed", C_PCK),
             ("Squid ~[T]", "squid", "seq", C_SEQ),
             ("C++ AoS", "cpp", "vector", "#334155"),
             ("C++ SoA*", "cpp", "manual_soa", "#64748b"),
-            ("Rust AoS", "rust", "vec", "#c2592b"),
-            ("Rust SoA*", "rust", "manual_soa", "#ea580c"),
         ]),
         ("snapshot_cow", "2,000× CoW snapshot + 1 edit (50k)", [
             ("Squid ~[T]", "squid", "seq", C_SEQ),
-            ("Rust imbl", "rust", "imbl", "#9333ea"),
             ("C++ vector", "cpp", "vector", "#334155"),
-            ("Rust Vec", "rust", "vec", "#c2592b"),
         ]),
         ("cursor_insert", "2,000 cursor middle inserts (20k)", [
             ("Squid ~[T]", "squid", "seq", C_SEQ),
-            ("Rust imbl", "rust", "imbl", "#9333ea"),
             ("C++ deque", "cpp", "deque", "#64748b"),
-            ("Rust VecDeque", "rust", "deque", "#ea580c"),
             ("C++ vector", "cpp", "vector", "#334155"),
         ]),
         ("front_deque", "Front deque: 5k push + 2.5k pop", [
             ("C++ deque", "cpp", "deque", "#64748b"),
-            ("Rust VecDeque", "rust", "deque", "#ea580c"),
             ("Squid ~[T]", "squid", "seq", C_SEQ),
-            ("Rust imbl", "rust", "imbl", "#9333ea"),
             ("C++ vector", "cpp", "vector", "#334155"),
         ]),
         ("split_concat", "500× split+concat rotations (50k)", [
-            ("Rust imbl", "rust", "imbl", "#9333ea"),
             ("Squid ~[T]", "squid", "seq", C_SEQ),
             ("C++ vector", "cpp", "vector", "#334155"),
-            ("Rust Vec", "rust", "vec", "#c2592b"),
         ]),
     ]
 
     by_id = {b["id"]: b for b in data["benchmarks"]}
     w2, h2 = 1040, 880
     els2 = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w2}" height="{h2}" viewBox="0 0 {w2} {h2}" role="img" aria-label="Collections Cross-Language Benchmark: Squid vs C++20 and Rust">',
-        "  <title>Collections Cross-Language Benchmark: Squid vs C++20 and Rust</title>",
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w2}" height="{h2}" viewBox="0 0 {w2} {h2}" role="img" aria-label="Collections Cross-Language Benchmark: Squid vs C++20">',
+        "  <title>Collections Cross-Language Benchmark: Squid vs C++20</title>",
         f'  <rect x="0.5" y="0.5" width="{w2 - 1}" height="{h2 - 1}" rx="12" fill="{BG_CANVAS}" stroke="{BORDER}"/>',
-        f'  <text x="28" y="36" font-family="{FONT}" font-size="20" font-weight="700" fill="{TEXT_MAIN}">Collections Suite: Squid vs C++20 (-O3 native) &amp; Rust (Vec / VecDeque / imbl)</text>',
+        f'  <text x="28" y="36" font-family="{FONT}" font-size="20" font-weight="700" fill="{TEXT_MAIN}">Collections Suite: Squid vs C++20 (-O3 native)</text>',
         f'  <text x="28" y="57" font-family="{FONT}" font-size="11.6" fill="{TEXT_SUB}">Median in-process latency (lower is better) · 100% bit-exact checksum parity · {html.escape(data["meta"]["cpu"])}</text>',
     ]
     cw2, ch2, gx2, gy2 = 482, 180, 20, 16
@@ -976,24 +932,25 @@ def render_charts(data: dict, out_dir: Path) -> None:
             els2.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="16" rx="3.5" fill="{col}"/>')
             els2.append(f'  <text x="{bx + bw + 7:.1f}" y="{by + 12.5}" font-family="{FONT}" font-size="10.4" font-weight="{"700" if is_sq else "600"}" fill="{TEXT_MAIN}">{html.escape(fmt_ms(ms))}</text>')
 
-    els2.append(f'  <text x="28" y="{h2 - 12}" font-family="{FONT}" font-size="10.2" fill="{TEXT_MUTED}">Sorted fastest → slowest per card. *C++/Rust split &amp; SoA are hand-written multi-vector structures; Squid %[T]/~[T] generate them from a single type symbol.</text>')
+    els2.append(f'  <text x="28" y="{h2 - 12}" font-family="{FONT}" font-size="10.2" fill="{TEXT_MUTED}">Sorted fastest → slowest per card. *C++ split &amp; SoA are hand-written multi-vector structures; Squid %[T]/~[T] generate them from a single type symbol.</text>')
     els2.append("</svg>\n")
     (out_dir / "collections_cross_lang.svg").write_text("\n".join(els2), encoding="utf-8")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--backend", choices=("c", "x64"), default="c")
     ap.add_argument("--samples", type=int, default=11)
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR)
     args = ap.parse_args()
 
     out_dir = args.out_dir
-    wtime = resolve_wtime_aot()
+    wtime = Path(os.environ.get("WTIME_AOT_BIN", ROOT / "build/wtime-aot"))
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Build helpers: measure_proc, squid runner, C++20 binary, Rust (+ imbl) binary
+    # 1. Build helpers: measure_proc, squid runner, C++20 binary
     print("Building runners & reference binaries...", flush=True)
     measure_bin = WORK_DIR / "measure_proc"
     run_cmd(["clang", "-O2", str(MEASURE_SRC), "-o", str(measure_bin)])
@@ -1005,11 +962,6 @@ def main() -> None:
 
     cpp_bin = WORK_DIR / "cpp_collections"
     run_cmd(["clang++", "-std=c++20", "-O3", "-march=native", str(HERE / "cpp_collections.cpp"), "-o", str(cpp_bin)])
-
-    rust_target = WORK_DIR / "rust-target"
-    env = dict(os.environ, CARGO_TARGET_DIR=str(rust_target))
-    run_cmd(["cargo", "build", "--release", "--manifest-path", str(HERE / "Cargo.toml")], env=env)
-    rust_bin = rust_target / "release/rust_collections"
 
     results = []
     for b in BENCHMARKS:
@@ -1024,7 +976,6 @@ def main() -> None:
             "n": n,
             "squid": {},
             "cpp": {},
-            "rust": {},
         }
         expected_chk: int | None = None
 
@@ -1035,10 +986,17 @@ def main() -> None:
             so = WORK_DIR / f"{bid}_{var}.so"
             sq.write_text(src)
             t0 = time.perf_counter()
-            run_cmd([str(SQUIDC), "build", str(sq), str(wa), "--prelude", str(PRELUDE), "--std-root", str(STD_ROOT)])
+            run_cmd([str(SQUID), "build", str(sq), str(wa), "--runtime-index-checks"])
             squidc_ms = (time.perf_counter() - t0) * 1000.0
             t1 = time.perf_counter()
-            run_cmd([str(wtime), str(wa), "-o", str(so), "--backend", "x64", "--target-cpu", "native", "--guard-pages", "--blot-cdylib"])
+            command = [str(wtime), "build", str(wa), "--backend", args.backend, "--cdylib"]
+            if args.backend == "x64":
+                command.extend(["--target-cpu", "native", "--guard-pages"])
+            else:
+                command.extend(["--c-opt", "O2"])
+            with tempfile.TemporaryDirectory(dir=WORK_DIR) as cache:
+                output = run_cmd([*command, "--cache", cache])
+                shutil.copyfile(output.stdout.strip().splitlines()[-1], so)
             aot_ms = (time.perf_counter() - t1) * 1000.0
 
             r = run_cmd([str(squid_runner), str(so), str(n), str(args.warmup), str(args.samples), fresh])
@@ -1070,37 +1028,18 @@ def main() -> None:
             row["cpp"][var] = {"ms": round(ms, 5), "rss_bytes": rss, "checksum": chk}
             print(f"  cpp/{var:12s}: {fmt_ms(ms):>10s}  rss={fmt_mem(rss):>8s}  chk={chk}", flush=True)
 
-        # Rust variants
-        for var in b["rust"]:
-            r = run_cmd([str(rust_bin), bid, var, str(n), str(args.warmup), str(args.samples)])
-            ms_s, chk_s = r.stdout.strip().split()
-            ms, chk = float(ms_s), int(chk_s)
-            rss = measure_peak_rss(measure_bin, [str(rust_bin), bid, var, str(n), "0", "1"])
-            assert chk == expected_chk, f"Checksum mismatch on {bid} rust/{var}: {chk} vs {expected_chk}"
-            row["rust"][var] = {"ms": round(ms, 5), "rss_bytes": rss, "checksum": chk}
-            print(f"  rust/{var:11s}: {fmt_ms(ms):>10s}  rss={fmt_mem(rss):>8s}  chk={chk}", flush=True)
-
         results.append(row)
 
-    wtime_ver = "0.1.11"
-    wt_toml = ROOT.parent / "wtime/tools/wtime-aot/Cargo.toml"
-    if wt_toml.is_file():
-        for ln in wt_toml.read_text().splitlines():
-            if ln.strip().startswith("version = "):
-                wtime_ver = ln.split('"')[1]
-                break
     clang_ver = subprocess.check_output(["clang++", "--version"], text=True).splitlines()[0]
-    rust_ver = subprocess.check_output(["rustc", "--version"], text=True).strip()
     out = {
         "meta": {
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "cpu": cpu_model(),
             "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
             "squid_commit": git_rev(ROOT),
-            "wtime_aot": f"{wtime_ver} ({git_rev(ROOT.parent / 'wtime')})",
+            "backend": args.backend,
+            "wtime_aot": hashlib.sha256(wtime.read_bytes()).hexdigest()[:12],
             "clang": clang_ver,
-            "rust": rust_ver,
-            "imbl": "6",
             "samples": args.samples,
             "warmup": args.warmup,
         },

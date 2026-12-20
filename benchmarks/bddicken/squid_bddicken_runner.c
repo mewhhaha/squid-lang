@@ -1,4 +1,4 @@
-// Standalone native bddicken/languages runner for Squid wtime-aot --blot-cdylib modules.
+// Standalone native bddicken/languages runner for Squid wtime-aot --cdylib modules.
 // Mirrors bddicken/languages lib/c/benchmark.c timing & CSV output format:
 //   mean_ms,std_dev_ms,min_ms,max_ms,runs,result
 //
@@ -244,12 +244,12 @@ int main(int argc, char **argv) {
 
     void *dl = dlopen(so_path, RTLD_NOW | RTLD_LOCAL);
     if (!dl) { fprintf(stderr, "dlopen(%s): %s\n", so_path, dlerror()); return 2; }
-    fn_new squid_new = (fn_new)dlsym(dl, "blot_aot_new");
-    fn_drop squid_drop = (fn_drop)dlsym(dl, "blot_aot_drop");
-    fn_call_export squid_call = (fn_call_export)dlsym(dl, "blot_aot_call_export");
-    fn_call_finish squid_finish = (fn_call_finish)dlsym(dl, "blot_aot_call_finish_invocation");
-    fn_mem_data squid_mem = (fn_mem_data)dlsym(dl, "blot_aot_mem_data");
-    fn_trap_message trap_msg = (fn_trap_message)dlsym(dl, "blot_aot_trap_message");
+    fn_new squid_new = (fn_new)dlsym(dl, "wtime_aot_new");
+    fn_drop squid_drop = (fn_drop)dlsym(dl, "wtime_aot_drop");
+    fn_call_export squid_call = (fn_call_export)dlsym(dl, "wtime_aot_call_export");
+    fn_call_finish squid_finish = (fn_call_finish)dlsym(dl, "wtime_aot_call_finish_invocation");
+    fn_mem_data squid_mem = (fn_mem_data)dlsym(dl, "wtime_aot_mem_data");
+    fn_trap_message trap_msg = (fn_trap_message)dlsym(dl, "wtime_aot_trap_message");
 
     uint8_t trap = 0;
     void *h = squid_new(NULL, NULL, 0, &trap);

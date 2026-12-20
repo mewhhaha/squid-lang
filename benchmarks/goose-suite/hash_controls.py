@@ -145,7 +145,7 @@ def build_variants(work, bench, n, wtime, runner, baseline_aot, words_phases):
                     wasm = variants["squid"][-1].with_suffix(".wasm")
                     so = work / f"{tag}-baseline.so"
                     run([baseline_aot, "--backend", "x64", "--target-cpu", "native",
-                         "--guard-pages", "--blot-cdylib", wasm, "-o", so])
+                         "--guard-pages", "--cdylib", wasm, "-o", so])
                     commands[f"squid-baseline/{hash_name}"] = [runner, so]
         if name == "words" and words_phases:
             for phase in ("build", "split"):

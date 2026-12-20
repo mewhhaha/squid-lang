@@ -1,5 +1,8 @@
 # `bddicken/languages` Suite: Squid vs Goose, C, C++ & Rust
 
+> [!NOTE]
+> The runner now covers Squid, Goose, C and C++. For the recorded Rust comparisons, use the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/bddicken).
+
 The November 30 run uses Squid source `affe8601`, wtime-aot `52f073e`, and native Goose `d5ae5bb`. Squid beat Goose on `levenshtein` and trailed on the other three workloads. It beat C on 3/4 workloads and C++ on 4/4.
 
 | Workload | Squid (ms) | Goose (ms) | C (ms) | C++ (ms) | Rust (ms) |
@@ -22,7 +25,7 @@ The November 30 run uses Squid source `affe8601`, wtime-aot `52f073e`, and nativ
 - **Reproduce**:
 
 ```bash
-WTIME_AOT_BIN="$PWD/../wtime/tools/wtime-aot/target/release/wtime-aot" \
+WTIME_AOT_BIN="$PWD/build/wtime-aot" \
   taskset -c 6 python3 benchmarks/bddicken/run_bddicken.py \
   --run-ms 2000 --warmup-ms 500 --reps 3 --hello-runs 100 --out-dir build/bddicken-rerun
 ```

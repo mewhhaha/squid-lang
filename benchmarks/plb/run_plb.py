@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Run and chart the Programming-Language-Benchmarks (PLB) suite for Squid vs
-official unmodified PLB Go, Rust, C, and C++ reference programs.
+official unmodified PLB Go, C, and C++ reference programs.
 
 Measures single-process CPU time (ru_utime + ru_stime), wall time, and exact
 per-child peak RSS via benchmarks/goose-suite/measure_proc.c, verifying exact
 output against official PLB *_out files and cross-checking full benchmark inputs
-against official Go/Rust outputs.
+against official Go outputs.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ PROBLEMS = [
         "unittests": [(["QwQ"], "QwQ_out"), (["T_T"], "T_T_out")],
         "bench_args": ["QwQ"],
         "bench_label": "arg = QwQ (process launch)",
-        "refs": {"go": "1.go", "rust": "1.rs", "c": "1.c", "cpp": "1.cpp"},
+        "refs": {"go": "1.go", "c": "1.c", "cpp": "1.cpp"},
         "reps": 15,
     },
     {
@@ -54,7 +54,7 @@ PROBLEMS = [
         "unittests": [(["4"], "4_out"), (["5"], "5_out")],
         "bench_args": ["12"],
         "bench_label": "n = 12 (up to 40,960,000)",
-        "refs": {"go": "1.go", "rust": "1.rs", "c": "1.c", "cpp": "1.cpp"},
+        "refs": {"go": "1.go", "c": "1.c", "cpp": "1.cpp"},
         "reps": 3,
     },
     {
@@ -64,7 +64,7 @@ PROBLEMS = [
         "unittests": [(["6"], "6_out"), (["10"], "10_out")],
         "bench_args": ["18"],
         "bench_label": "depth = 18",
-        "refs": {"go": "1.go", "rust": "3.rs"},
+        "refs": {"go": "1.go"},
         "reps": 3,
     },
     {
@@ -74,7 +74,7 @@ PROBLEMS = [
         "unittests": [(["9"], "9_out"), (["10"], "10_out")],
         "bench_args": ["17"],
         "bench_label": "depth = 17",
-        "refs": {"go": "1.go", "rust": "1.rs"},
+        "refs": {"go": "1.go"},
         "reps": 3,
     },
     {
@@ -84,7 +84,7 @@ PROBLEMS = [
         "unittests": [(["7"], "7_out"), (["10"], "10_out")],
         "bench_args": ["11"],
         "bench_label": "n = 11 (39,916,800 perms)",
-        "refs": {"go": "1.go", "rust": "1.rs", "cpp": "1-im.cpp"},
+        "refs": {"go": "1.go", "cpp": "1-im.cpp"},
         "reps": 3,
     },
     {
@@ -94,7 +94,7 @@ PROBLEMS = [
         "unittests": [(["1000"], "1000_out")],
         "bench_args": ["2500000"],
         "bench_label": "n = 2,500,000 (25.4 MB DNA)",
-        "refs": {"go": "3.go", "rust": "1.rs"},
+        "refs": {"go": "3.go"},
         "reps": 3,
     },
     {
@@ -138,7 +138,7 @@ PROBLEMS = [
         "unittests": [(["1000"], "1000_out"), (["10000"], "10000_out")],
         "bench_args": ["5000000"],
         "bench_label": "5,000,000 steps (F64x2 SIMD)",
-        "refs": {"go": "1.go", "rust": "1.rs", "c": "2.c", "cpp": "1.cpp"},
+        "refs": {"go": "1.go", "c": "2.c", "cpp": "1.cpp"},
         "reps": 3,
     },
     {
@@ -148,7 +148,7 @@ PROBLEMS = [
         "unittests": [(["100"], "100_out"), (["101"], "101_out")],
         "bench_args": ["4000"],
         "bench_label": "n = 4,000 (F64x2 SIMD)",
-        "refs": {"go": "1.go", "rust": "2.rs", "c": "3.c"},
+        "refs": {"go": "1.go", "c": "3.c"},
         "reps": 3,
     },
     {
@@ -226,25 +226,14 @@ LANG_META = {
     "squid": ("Squid", "#0d7c66"),
     "c": ("C (-O3)", "#64748b"),
     "cpp": ("C++ (-O3)", "#334155"),
-    "rust": ("Rust", "#c2592c"),
     "go": ("Go", "#2563eb"),
     "node": ("Node.js", "#65a30d"),
 }
 
 
-def resolve_wtime_aot() -> Path:
-    for p in [
-        REPO.parent / "wtime" / "tools" / "wtime-aot" / "target" / "release" / "wtime-aot",
-        Path("/home/mewhhaha/src/wtime/tools/wtime-aot/target/release/wtime-aot"),
-    ]:
-        if p.exists():
-            return p
-    raise FileNotFoundError("wtime-aot binary not found")
-
-
 def run_cmd(argv: list[str], cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
     merged_env = os.environ.copy()
-    merged_env["PATH"] = f"{Path.home()}/.cargo/bin:{Path.home()}/.local/bin:{merged_env.get('PATH', '')}"
+    merged_env["PATH"] = f"{Path.home()}/.local/bin:{merged_env.get('PATH', '')}"
     if env:
         merged_env.update(env)
     p = subprocess.run(argv, cwd=cwd, env=merged_env, capture_output=True, text=True)
@@ -346,7 +335,7 @@ def build_all(wtime: Path, selected: set[str] | None, squidc: Path = SQUIDC) -> 
         run_cmd([str(squidc), "build", str(SQUID_DIR / prob["squid_file"]), str(wasm), "--prelude", str(PRELUDE), "--std-root", str(STD_ROOT), *extra_flags])
         squidc_ms = (time.perf_counter() - t0) * 1000.0
         t1 = time.perf_counter()
-        run_cmd([str(wtime), "--backend", "x64", "--target-cpu", "native", "--guard-pages", "--blot-cdylib", str(wasm), "-o", str(so)])
+        run_cmd([str(wtime), "--backend", "x64", "--target-cpu", "native", "--guard-pages", "--cdylib", str(wasm), "-o", str(so)])
         aot_ms = (time.perf_counter() - t1) * 1000.0
         bins[name]["squid"] = {
             "argv": [str(runner_bin), prob["squid_mode"], str(so)],
@@ -366,9 +355,6 @@ def build_all(wtime: Path, selected: set[str] | None, squidc: Path = SQUIDC) -> 
             t0 = time.perf_counter()
             if lang == "go":
                 run_cmd(["go", "build", "-o", str(exe), str(src)])
-                argv = [str(exe)]
-            elif lang == "rust":
-                run_cmd(["rustc", "-O", "-C", "target-cpu=native", "-C", "lto=fat", "-C", "codegen-units=1", str(src), "-o", str(exe)])
                 argv = [str(exe)]
             elif lang == "c":
                 run_cmd(["clang", "-O3", "-fomit-frame-pointer", "-march=native", "-w", str(src), "-o", str(exe), "-lm"])
@@ -445,7 +431,7 @@ def render_svg(data: dict, out_path: Path, metric: str) -> None:
     title = (
         "Programming-Language-Benchmarks (PLB): Peak Memory (RSS)"
         if is_mem
-        else "Programming-Language-Benchmarks (PLB): Runtime (Squid vs Official Go, Rust, C &amp; C++)"
+        else "Programming-Language-Benchmarks (PLB): Runtime (Squid vs Official Go, C &amp; C++)"
     )
     subtitle = (
         f"Exact per-process peak RSS (wait4 ru_maxrss) · single-threaded · {data['meta']['cpu']} · lower is better"
@@ -481,7 +467,7 @@ def render_svg(data: dict, out_path: Path, metric: str) -> None:
 
     lx = pad_x
     present_langs = {l for res in data["results"].values() for l in res}
-    for key in ["squid", "c", "cpp", "rust", "go", "node"]:
+    for key in ["squid", "c", "cpp", "go", "node"]:
         if key not in present_langs:
             continue
         label, color = LANG_META[key]
@@ -544,7 +530,7 @@ def render_svg(data: dict, out_path: Path, metric: str) -> None:
             lines.append(f'<text class="{"val-squid" if is_squid else "val"}" x="{bar_x + bw + 8:.1f}" y="{y + 14}">{txt}</text>')
 
     foot = (
-        "Sorted fastest → slowest per problem. Official unmodified PLB Go, Rust, C, and C++ sources run single-threaded (GOMAXPROCS=1, OMP_NUM_THREADS=1)."
+        "Sorted fastest → slowest per problem. Official unmodified PLB Go, C, and C++ sources run single-threaded (GOMAXPROCS=1, OMP_NUM_THREADS=1)."
         if not is_mem
         else "Sorted lowest → highest peak RSS per problem. Measured via wait4(ru_maxrss) in a fresh child process."
     )
@@ -559,11 +545,11 @@ def main() -> None:
     ap.add_argument("--reps", type=int, default=None, help="Override repetitions per benchmark")
     ap.add_argument("--verify-only", action="store_true", help="Build and verify unittests only")
     ap.add_argument("--compiler", type=Path, default=SQUIDC, help="Path to squidc compiler binary")
-    ap.add_argument("--out-dir", type=Path, default=REPO / "benchmarks" / "evidence" / "measurements" / "2026-11-27-plb")
+    ap.add_argument("--out-dir", type=Path, default=REPO / "build/bench/plb")
     args = ap.parse_args()
 
     selected = set(args.only) if args.only else None
-    wtime = resolve_wtime_aot()
+    wtime = Path(os.environ.get("WTIME_AOT_BIN", REPO / "build/wtime-aot"))
     print(f"Building PLB binaries ({len(selected) if selected else len(PROBLEMS)} problems)...")
     measure_bin, _, bins = build_all(wtime, selected, squidc=args.compiler)
     print("Verifying official PLB unittests...")

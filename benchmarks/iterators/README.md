@@ -177,7 +177,7 @@ the compiler built at 36fdb2fc and use the release CLI.
 
 ```sh
 export SQUID_HOME="$PWD"
-cli=tools/squid-cli/target/release/squid
+cli=build/squid
 SQUIDC_BIN="$BASELINE" "$cli" build benchmarks/iterators/collect.sq build/before.wasm
 SQUIDC_BIN="$PWD/compiler-goose/build/squidc-goose" "$cli" build benchmarks/iterators/collect.sq build/after.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation benchmarks/iterators/collect.mjs build/before.wasm build/after.wasm
@@ -240,7 +240,7 @@ the invocation finish hook and a checksum check.
 
 ```sh
 export SQUID_HOME="$PWD"
-tools/squid-cli/target/release/squid build benchmarks/iterators/seek.sq build/seek.wasm
+build/squid build benchmarks/iterators/seek.sq build/seek.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation benchmarks/iterators/seek.mjs build/seek.wasm
 ```
 
@@ -333,7 +333,7 @@ Set `BASE` to the baseline checkout with its release compiler built.
 
 ```sh
 export SQUID_HOME="$PWD"
-tools/squid-cli/target/release/squid build benchmarks/iterators/seek.sq build/seek.wasm
+build/squid build benchmarks/iterators/seek.sq build/seek.wasm
 "$BASE/compiler-goose/build/squidc-goose" build-project benchmarks/iterators/seek.sq \
   build/seek-before.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
@@ -385,7 +385,7 @@ To reproduce, set `BASE` to a checkout of f3631dc6 with its release compiler bui
 
 ```sh
 export SQUID_HOME="$PWD"
-tools/squid-cli/target/release/squid build benchmarks/iterators/filters.sq build/filters.wasm
+build/squid build benchmarks/iterators/filters.sq build/filters.wasm
 "$BASE/compiler-goose/build/squidc-goose" build-project benchmarks/iterators/filters.sq \
   build/filters-before.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
@@ -450,7 +450,7 @@ Run these commands from the repository root after building the release CLI and c
 
 ```sh
 export SQUID_HOME="$PWD"
-tools/squid-cli/target/release/squid build benchmarks/iterators/indexed.sq build/indexed.wasm
+build/squid build benchmarks/iterators/indexed.sq build/indexed.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/indexed.mjs build/indexed.wasm
 ```
@@ -529,7 +529,7 @@ Run from the repository root with the release CLI and compiler built.
 
 ```sh
 export SQUID_HOME="$PWD"
-tools/squid-cli/target/release/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
+build/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/bitmap.mjs build/bitmap.wasm
 ```
@@ -637,7 +637,7 @@ git archive 6eee0143 std benchmarks/iterators/bitmap.sq | tar -x -C "$BASE"
 sed -i '/^func query/i@[noinline]' "$BASE/benchmarks/iterators/bitmap.sq"
 compiler-goose/build/squidc-goose build-project "$BASE/benchmarks/iterators/bitmap.sq" \
   build/whole.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
-tools/squid-cli/target/release/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
+build/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/bitmap.mjs build/bitmap.wasm --mixed build/whole.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
@@ -756,7 +756,7 @@ BASE=$(mktemp -d)
 git archive 71062e5c std benchmarks/iterators/bitmap.sq | tar -x -C "$BASE"
 compiler-goose/build/squidc-goose build-project "$BASE/benchmarks/iterators/bitmap.sq" \
   build/before.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
-tools/squid-cli/target/release/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
+build/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/bitmap.mjs build/bitmap.wasm --directory build/before.wasm
 ```

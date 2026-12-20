@@ -1,5 +1,10 @@
 # Goose cross-language benchmark suite
 
+> [!NOTE]
+> The runner now covers Squid, Goose and C++. For the recorded Rust comparisons, use the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/goose-suite).
+
+`plot_charts.py` renders the historical reports with all four languages. New runs write their measurements as JSON.
+
 ## Squid 0.11.1
 
 The [December 12 comparison](../evidence/measurements/2026-12-12-squid-0.11/README.md)
@@ -38,7 +43,7 @@ result under `squid_storage_flags`.
 | `scene` | 160 | 128 |
 
 ```sh
-WTIME_AOT_BIN="$PWD/../wtime/tools/wtime-aot/target/release/wtime-aot" \
+WTIME_AOT_BIN="$PWD/build/wtime-aot" \
   taskset -c 5 python3 benchmarks/goose-suite/run_suite.py \
   --sizes small,medium,large --langs squid,goose --reps 3 --warmups 1 \
   --out build/goose-suite-all-sizes.json

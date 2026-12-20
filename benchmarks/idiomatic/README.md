@@ -1,27 +1,14 @@
 # Idiomatic Squid and Rust workloads
 
-These public source pairs implement the same computation using ordinary language
-features and standard libraries. They compare small programs, not whole language
-ecosystems or application build systems. Both compile to WebAssembly and execute
-in the same Deno/V8 process. Native Rust is a separate comparison and is not
-included here.
+> [!NOTE]
+> This report preserves the historical measurements. The original host, runner and reproduction instructions are in the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/idiomatic).
+
+The recorded comparison ran the same computations in a single Deno/V8
+process. Each Squid program remains directly executable from the repository root.
 
 ```sh
-export RUSTUP_TOOLCHAIN=1.99.0
-rustup target add wasm32-unknown-unknown
-just build-compiler
-benchmarks/idiomatic/run.sh --rounds 3 --samples 31 --out build/bench/idiomatic-release
+build/squid run benchmarks/idiomatic/fibonacci.sq run 7
 ```
-
-The runner requires Deno and a clone containing `b9f434d8`. It extracts the
-V8 benchmark driver and host from that commit into a temporary directory,
-then runs them against the current workloads, standard library and compiler.
-
-Use `--compiler PATH`, `--rounds 5`, `--samples 31`, or
-`--cases fibonacci,tree_reduce` to control a campaign. `--verify-only` compiles
-each program once and validates outputs without publishing runtime samples. The
-output directory must not exist. An interrupted or failed report has
-`complete: false`; it is not a benchmark result.
 
 ## Workloads
 

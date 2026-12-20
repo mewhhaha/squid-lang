@@ -1,6 +1,9 @@
 # Immutable asset lookup in Static Web Server
 
-The first experiment moved URL normalization into Squid and kept the filesystem work on the request path. This experiment builds a Squid catalog for an immutable document root. On a hit, one guest invocation returns the file ID. The host reads and shares each file body on first access, then serves it through the upstream Rust response code. Later hits reuse the cached body and skip file lookup, canonicalization, metadata reads, and opening the file. Misses go through the upstream handler. [Original case study](README.md) · [Snapshot adapter](snapshot.rs)
+> [!NOTE]
+> This report preserves the historical measurements. The original host, runner and reproduction instructions are in the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/http-server).
+
+The first experiment moved URL normalization into Squid and kept the filesystem work on the request path. This experiment builds a Squid catalog for an immutable document root. On a hit, one guest invocation returns the file ID. The host reads and shares each file body on first access, then serves it through the upstream Rust response code. Later hits reuse the cached body and skip file lookup, canonicalization, metadata reads, and opening the file. Misses go through the upstream handler. [Original case study](README.md) · [Snapshot adapter](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/http-server/snapshot.rs)
 
 The guest decodes percent escapes and handles dot segments as it walks an
 immutable byte trie. Each completed segment advances the path to its next
@@ -12,7 +15,7 @@ row offsets exceed 16 bits use a four-lane SIMD hash table with exact byte
 comparisons. Only the path packet and file ID cross the guest boundary.
 Both snapshot builds reuse SWS's header, range, and conditional-response
 code and share each body through Rust's `Bytes`. [Trie lookup](trie.sq) ·
-[Catalog generator](snapshot.py) · [Large-catalog lookup](catalog.sq)
+[Catalog generator](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/http-server/snapshot.py) · [Large-catalog lookup](catalog.sq)
 
 The recorded catalog covers 153 regular files and about 1.63 MiB of content. The warm-cache workloads assume a read-only document root for each run. A deployment regenerates the catalog when paths change and restarts to pick up new file contents.
 

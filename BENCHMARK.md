@@ -1,5 +1,8 @@
 # Squid Benchmarks
 
+> [!NOTE]
+> Historical measurements and charts include Rust comparisons. The [archived benchmark sources and runners](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks) preserve the original setup. New runs omit Rust.
+
 Unless otherwise stated, Squid benchmarks ran on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Each suite gives its toolchains, input sizes, and output checks.
 
 **[Rolling windows and summary updates, December 20](benchmarks/evidence/measurements/2026-12-20-rolling/README.md)** compares three Goose interpreter revisions and the default engine on Squid 0.17 using a Ryzen 7 3800X. The optional Linux x64 host ran 11.64× faster than early Goose and 2.50× faster than the default engine on this test file.

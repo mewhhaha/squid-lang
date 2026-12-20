@@ -4,6 +4,8 @@
 time.** Both remain patches against `3f718510`. The production compiler
 is unchanged.
 
+The [original patch with the CLI test](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/evidence/measurements/2026-12-12-gdev-overlap/edges.patch) is archived. The local patch contains only the compiler changes.
+
 The [call graph candidate](edges.patch) cut the time spent analyzing
 closures in 33 of 40 profiles. Across 40 separate unprofiled pairs, it
 won only 15 times. The 95% intervals include both a small speedup and a

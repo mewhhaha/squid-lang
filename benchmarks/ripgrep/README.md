@@ -1,5 +1,8 @@
 # Recursive literal search with Squid and ripgrep
 
+> [!NOTE]
+> This report preserves the historical measurements. The original host, runner and reproduction instructions are in the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/ripgrep).
+
 This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux x64 release. It covers case-sensitive fixed-string search with matching-line counts or matching filenames as output. The commands include process startup, recursive traversal, opening and reading files, matching, and writing results. Both tools search the same regular files as bytes, with ignore rules and automatic encoding detection disabled. [Pinned ripgrep source](https://github.com/BurntSushi/ripgrep/tree/669cb4c755db20b26c3af3d923c042ae224c7496) · [Release binary](https://github.com/BurntSushi/ripgrep/releases/tag/16.0.0)
 
 ## Results
@@ -66,7 +69,7 @@ independent oracle, plus **80** short bindings. Four scanner builds
 each passed **13,518** packet cases and five failure-and-recovery
 cases. Each native Wtime gate passed **233** tests with two ignored.
 
-[Opt-in patch for the archived Wtime C emitter](borrowed-view-span.patch) ·
+[Opt-in patch for the archived Wtime C emitter](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/ripgrep/borrowed-view-span.patch) ·
 [Raw timings, generated code identities, and trap witnesses](https://github.com/mewhhaha/squid-lang/blob/1c93c4653744fdc881534beeef732dc2e4faeb8c/benchmarks/ripgrep/borrowed-span-results.json)
 
 [Earlier scanner experiments and their raw samples](https://github.com/mewhhaha/squid-lang/blob/1c93c4653744fdc881534beeef732dc2e4faeb8c/benchmarks/ripgrep/README.md#reusing-the-native-address-of-a-checked-view) cover the implementations that led to this result.
@@ -77,7 +80,7 @@ cases. Each native Wtime gate passed **233** tests with two ignored.
 
 Squid selects two low-frequency anchor bytes in the needle using `memchr`'s 256-byte ASCII rank table and compares them at up to 32 candidate starts per iteration using two 16-lane SIMD groups (widened to one 32-byte AVX2 mask on x64). The compiler checks the four affine load ranges together before the leading loop. For needles up to 16 bytes, `scan_block` dispatches once per packet into a call-free SIMD verification loop with preloaded needle and mask vectors, and count mode reuses each confirmed 16-byte load to consume in-window newlines before falling back to `next_line_end`. Long needles and packet tails verify candidates in order via the general path. Filename mode returns after the first confirmed hit. Each count-mode packet owns a bounded set of candidate starts, carries the previous line's hit state, and includes up to `needle length − 1` bytes of lookahead. This preserves matches and line counts across windows. [Squid implementation](scan.sq)
 
-Both Squid modes use the same compiled module with one guest per worker. **Squid mmap** copies file bytes from a mapping into the ABI packet. **Squid direct** reads file bytes straight into that packet and reuses the buffer for successive windows. The Rust controls use the same traversal and output code and the corresponding input methods. Rust checks literals with `memchr::memmem` and locates line endings with `memchr`. [Shared host and Rust controls](src/main.rs)
+Both Squid modes use the same compiled module with one guest per worker. **Squid mmap** copies file bytes from a mapping into the ABI packet. **Squid direct** reads file bytes straight into that packet and reuses the buffer for successive windows. The Rust controls use the same traversal and output code and the corresponding input methods. Rust checks literals with `memchr::memmem` and locates line endings with `memchr`. [Shared host and Rust controls](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/ripgrep/src/main.rs)
 
 ## Workloads and verification
 

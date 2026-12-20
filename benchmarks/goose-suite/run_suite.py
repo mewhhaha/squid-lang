@@ -2,7 +2,7 @@
 """Cross-language benchmark harness mirroring Goose's 16-benchmark suite with Squid added.
 
 Compiles and runs Goose (clang -O2), C++ idiomatic & expert (clang++ -O2),
-Rust (rustc -O -C codegen-units=1), and Squid (squidc-goose + wtime-aot x64-v3
+and Squid (squidc-goose + wtime-aot x64-v3
 via standalone native squid_runner) on the same machine, verifying byte-for-byte
 identical checksum output across every implementation and measuring:
   - median child CPU and wall time over `--reps` rotating rounds
@@ -57,7 +57,6 @@ LARGE_SQUID_STORAGE = {
 }
 
 GOOSE_N_RE = re.compile(r"^(\s*let\s+\w+\s*=\s*)(\d+)(\s*;.*//\s*BENCH_N.*)$")
-RUST_N_RE = re.compile(r"^(\s*const\s+\w+\s*:\s*\w+\s*=\s*)(\d+)(\s*;.*//\s*BENCH_N.*)$")
 SQUID_N_RE = re.compile(r"^(\s*const\s+BENCH_N\s*:\s*U32\s*=\s*)(\d+)(\s*//\s*BENCH_N.*)$")
 
 BENCHMARKS = [
@@ -72,7 +71,6 @@ BENCHMARKS = [
             dict(label="cpp vector", file="sum.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp vector+reserve", file="sum.cpp", variant=1, tier="expert"),
         ],
-        rust=[dict(label="rust Vec, collect", file="sum.rs")],
     ),
     dict(
         name="push",
@@ -85,7 +83,6 @@ BENCHMARKS = [
             dict(label="cpp vector, indices", file="push.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp vector+reserve, indices", file="push.cpp", variant=1, tier="expert"),
         ],
-        rust=[dict(label="rust Vec+reserve, indices", file="push.rs")],
     ),
     dict(
         name="strlist",
@@ -97,10 +94,6 @@ BENCHMARKS = [
         cpp=[
             dict(label="cpp vector<string>", file="strlist.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp flat offsets", file="strlist.cpp", variant=2, tier="expert"),
-        ],
-        rust=[
-            dict(label="rust Vec<String>", file="strlist_owned.rs"),
-            dict(label="rust Vec<&str>", file="strlist_borrowed.rs"),
         ],
     ),
     dict(
@@ -114,7 +107,6 @@ BENCHMARKS = [
             dict(label="cpp variant + string", file="records.cpp", variant=1, tier="idiomatic"),
             dict(label="cpp variant + buffer", file="records.cpp", variant=2, tier="expert"),
         ],
-        rust=[dict(label="rust enum + String", file="records.rs")],
     ),
     dict(
         name="tree",
@@ -126,10 +118,6 @@ BENCHMARKS = [
         cpp=[
             dict(label="cpp unique_ptr", file="tree.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp arena + indices", file="tree.cpp", variant=2, tier="expert"),
-        ],
-        rust=[
-            dict(label="rust Box nodes", file="tree_box.rs"),
-            dict(label="rust arena + indices", file="tree_arena.rs"),
         ],
     ),
     dict(
@@ -143,10 +131,6 @@ BENCHMARKS = [
             dict(label="cpp virtual + unique_ptr", file="interp.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp tagged union + arena", file="interp.cpp", variant=2, tier="expert"),
         ],
-        rust=[
-            dict(label="rust enum + Box", file="interp_box.rs"),
-            dict(label="rust enum + arena indices", file="interp_arena.rs"),
-        ],
     ),
     dict(
         name="graph",
@@ -158,10 +142,6 @@ BENCHMARKS = [
         cpp=[
             dict(label="cpp vector<vector>", file="graph.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp CSR two-pass", file="graph.cpp", variant=1, tier="expert"),
-        ],
-        rust=[
-            dict(label="rust Vec<Vec>", file="graph_nested.rs"),
-            dict(label="rust CSR two-pass", file="graph_csr.rs"),
         ],
     ),
     dict(
@@ -175,10 +155,6 @@ BENCHMARKS = [
             dict(label="cpp unordered_map<string>", file="words.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp open addressing", file="words.cpp", variant=2, tier="expert"),
         ],
-        rust=[
-            dict(label="rust HashMap<&str>", file="words_hashmap.rs"),
-            dict(label="rust open addressing", file="words_open.rs"),
-        ],
     ),
     dict(
         name="particles",
@@ -191,7 +167,6 @@ BENCHMARKS = [
             dict(label="cpp AoS, elementwise", file="particles.cpp", variant=2, tier="idiomatic"),
             dict(label="cpp AoS, per component", file="particles.cpp", variant=0, tier="expert"),
         ],
-        rust=[dict(label="rust AoS, per component", file="particles_scalar.rs")],
     ),
     dict(
         name="sexp",
@@ -203,10 +178,6 @@ BENCHMARKS = [
         cpp=[
             dict(label="cpp unique_ptr + string", file="sexp.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp arena + string_view", file="sexp.cpp", variant=1, tier="expert"),
-        ],
-        rust=[
-            dict(label="rust enum + Box + String", file="sexp_box.rs"),
-            dict(label="rust arena + &str", file="sexp_arena.rs"),
         ],
     ),
     dict(
@@ -220,10 +191,6 @@ BENCHMARKS = [
             dict(label="cpp list + unordered_map", file="lru.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp arena + open addressing", file="lru.cpp", variant=1, tier="expert"),
         ],
-        rust=[
-            dict(label="rust HashMap + arena", file="lru_hashmap.rs"),
-            dict(label="rust open addressing + arena", file="lru_open.rs"),
-        ],
     ),
     dict(
         name="scene",
@@ -235,10 +202,6 @@ BENCHMARKS = [
         cpp=[
             dict(label="cpp unique_ptr children", file="scene.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp arena + child indices", file="scene.cpp", variant=1, tier="expert"),
-        ],
-        rust=[
-            dict(label="rust Box children", file="scene_box.rs"),
-            dict(label="rust arena + child indices", file="scene_arena.rs"),
         ],
     ),
     dict(
@@ -252,10 +215,6 @@ BENCHMARKS = [
             dict(label="cpp unique_ptr + exceptions", file="calc.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp arena + error codes", file="calc.cpp", variant=1, tier="expert"),
         ],
-        rust=[
-            dict(label="rust Box + Result", file="calc_box.rs"),
-            dict(label="rust arena + Result", file="calc_arena.rs"),
-        ],
     ),
     dict(
         name="bintrees",
@@ -267,10 +226,6 @@ BENCHMARKS = [
         cpp=[
             dict(label="cpp new/delete", file="bintrees.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp vector arena", file="bintrees.cpp", variant=1, tier="expert"),
-        ],
-        rust=[
-            dict(label="rust Box", file="bintrees_box.rs"),
-            dict(label="rust Vec arena", file="bintrees_arena.rs"),
         ],
     ),
     dict(
@@ -287,10 +242,6 @@ BENCHMARKS = [
             dict(label="cpp DTO + string", file="respond.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp streaming", file="respond.cpp", variant=1, tier="expert"),
         ],
-        rust=[
-            dict(label="rust DTO + String", file="respond_dto.rs"),
-            dict(label="rust streaming", file="respond_stream.rs"),
-        ],
     ),
     dict(
         name="blur",
@@ -303,38 +254,12 @@ BENCHMARKS = [
             dict(label="cpp flat indexing", file="blur.cpp", variant=0, tier="idiomatic"),
             dict(label="cpp row pointers", file="blur.cpp", variant=1, tier="expert"),
         ],
-        rust=[
-            dict(label="rust flat indexing", file="blur_index.rs"),
-            dict(label="rust row slices", file="blur_windows.rs"),
-        ],
     ),
 ]
 
 
 def resolve_wtime_aot() -> Path:
-    env = os.environ.get("WTIME_AOT_BIN")
-    if env and Path(env).is_file():
-        return Path(env)
-    sibling = ROOT.parent / "wtime/tools/wtime-aot/target/release/wtime-aot"
-    if sibling.is_file():
-        return sibling
-    local = Path.home() / ".local/bin/wtime-aot"
-    if local.is_file():
-        return local
-    found = shutil.which("wtime-aot")
-    if found:
-        return Path(found)
-    raise SystemExit("wtime-aot not found")
-
-
-def resolve_rustc() -> str:
-    found = shutil.which("rustc")
-    if found:
-        return found
-    cargo_bin = Path.home() / ".cargo/bin/rustc"
-    if cargo_bin.is_file():
-        return str(cargo_bin)
-    raise SystemExit("rustc not found")
+    return Path(os.environ.get("WTIME_AOT_BIN", ROOT / "build/wtime-aot"))
 
 
 def write_sized(src: Path, dst: Path, n: int, pattern: re.Pattern[str]) -> None:
@@ -499,7 +424,7 @@ def build_squid(
                 str(wasm),
                 "--cache",
                 str(cache_dir),
-                "--blot-cdylib",
+                "--cdylib",
                 "--backend",
                 "c",
                 "--c-opt",
@@ -525,7 +450,7 @@ def build_squid(
                 "--target-cpu",
                 "native",
                 "--guard-pages",
-                "--blot-cdylib",
+                "--cdylib",
                 str(wasm),
                 "-o",
                 str(so),
@@ -592,20 +517,6 @@ def build_cpp(work_dir: Path, file: str, variant: int, n: int, tag: str) -> dict
     return {"ok": True, "exe": exe, "compile_ms": round(compile_ms, 2), "bin_bytes": exe.stat().st_size}
 
 
-def build_rust(rustc: str, work_dir: Path, file: str, n: int, tag: str) -> dict:
-    rdir = work_dir / "rust"
-    rdir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(GOOSE_BENCH_DIR / "rust/bench.rs", rdir / "bench.rs")
-    src = rdir / f"{tag}.rs"
-    exe = rdir / tag
-    write_sized(GOOSE_BENCH_DIR / "rust" / file, src, n, RUST_N_RE)
-    r = run_measured([rustc, "-O", "-C", "codegen-units=1", "-o", str(exe), str(src)])
-    compile_ms = r["ms"]
-    if r["code"] != 0:
-        return {"ok": False, "error": f"rustc failed:\n{r['err']}"}
-    return {"ok": True, "exe": exe, "compile_ms": round(compile_ms, 2), "bin_bytes": exe.stat().st_size}
-
-
 def geomean(xs: list[float]) -> float | None:
     vals = [x for x in xs if x and x > 0]
     if not vals:
@@ -629,7 +540,7 @@ def main() -> None:
     ap.add_argument("--sizes", default="medium", help="comma-separated: small,medium,large")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--warmups", type=int, default=2)
-    ap.add_argument("--langs", default="squid,goose,cpp,rust", help="comma-separated subset of languages")
+    ap.add_argument("--langs", default="squid,goose,cpp", help="comma-separated subset of languages")
     ap.add_argument("--out", default=str(OUT_JSON_DEFAULT))
     ap.add_argument("--merge", action="store_true", help="merge into existing output JSON")
     ap.add_argument("--wasm3", action="store_true")
@@ -650,7 +561,6 @@ def main() -> None:
 
     global _MEASURE_BIN
     wtime_aot = resolve_wtime_aot()
-    rustc = resolve_rustc()
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     _MEASURE_BIN = build_measure_proc(WORK_DIR)
     squid_runner = build_squid_runner(WORK_DIR) if "squid" in langs else None
@@ -668,13 +578,11 @@ def main() -> None:
         state = {"benchmarks": {}}
 
     clang_ver = subprocess.run(["clang", "--version"], capture_output=True, text=True).stdout.splitlines()[0]
-    rust_ver = subprocess.run([rustc, "--version"], capture_output=True, text=True).stdout.strip()
     state["meta"] = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "cpu": cpu_model(),
         "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
         "clang": clang_ver,
-        "rust": rust_ver,
         "wtime_aot": str(wtime_aot),
         "squidc": str(SQUIDC_DEFAULT),
         "goose": str(GOOSE_EXE_DEFAULT),
@@ -685,7 +593,7 @@ def main() -> None:
         "affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
         "protocol": "Rotate implementations each round and reverse after each cycle. Check every output. Report median child CPU, maximum peak RSS and one build CPU sample.",
         "binary_sha256": {str(path): hashlib.sha256(Path(path).read_bytes()).hexdigest()
-                          for path in (SQUIDC_DEFAULT, wtime_aot, GOOSE_EXE_DEFAULT, rustc)
+                          for path in (SQUIDC_DEFAULT, wtime_aot, GOOSE_EXE_DEFAULT)
                           if Path(path).is_file()},
     }
 
@@ -728,9 +636,6 @@ def main() -> None:
             if "cpp" in langs:
                 for it in b["cpp"]:
                     impls.append(("cpp", it))
-            if "rust" in langs:
-                for it in b["rust"]:
-                    impls.append(("rust", it))
 
             for kind, it in impls:
                 label = it["label"]
@@ -753,9 +658,6 @@ def main() -> None:
                     argv = [str(built["exe"])] if built["ok"] else []
                 elif kind == "cpp":
                     built = build_cpp(WORK_DIR, it["file"], it["variant"], n, slug)
-                    argv = [str(built["exe"])] if built["ok"] else []
-                else:
-                    built = build_rust(rustc, WORK_DIR, it["file"], n, slug)
                     argv = [str(built["exe"])] if built["ok"] else []
 
                 if not built["ok"]:

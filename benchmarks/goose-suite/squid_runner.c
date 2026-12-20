@@ -1,4 +1,4 @@
-// Standalone native launcher for a wtime-aot --blot-cdylib benchmark module.
+// Standalone native launcher for a wtime-aot --cdylib benchmark module.
 // Calls exported `bench () -> #[U32]` and prints checksum lines matching Goose,
 // C++, and Rust byte-for-byte so all languages share identical whole-process
 // timing, peak RSS (`wait4` ru_maxrss), and stdout checksum verification.
@@ -42,14 +42,14 @@ int main(int argc, char **argv) {
         fprintf(stderr, "dlopen(%s): %s\n", argv[1], dlerror());
         return 2;
     }
-    fn_new squid_new = (fn_new)dlsym(dl, "blot_aot_new");
-    fn_drop squid_drop = (fn_drop)dlsym(dl, "blot_aot_drop");
-    fn_call_export squid_call = (fn_call_export)dlsym(dl, "blot_aot_call_export");
-    fn_call_finish squid_finish = (fn_call_finish)dlsym(dl, "blot_aot_call_finish_invocation");
-    fn_mem_data squid_mem = (fn_mem_data)dlsym(dl, "blot_aot_mem_data");
-    fn_trap_message trap_msg = (fn_trap_message)dlsym(dl, "blot_aot_trap_message");
+    fn_new squid_new = (fn_new)dlsym(dl, "wtime_aot_new");
+    fn_drop squid_drop = (fn_drop)dlsym(dl, "wtime_aot_drop");
+    fn_call_export squid_call = (fn_call_export)dlsym(dl, "wtime_aot_call_export");
+    fn_call_finish squid_finish = (fn_call_finish)dlsym(dl, "wtime_aot_call_finish_invocation");
+    fn_mem_data squid_mem = (fn_mem_data)dlsym(dl, "wtime_aot_mem_data");
+    fn_trap_message trap_msg = (fn_trap_message)dlsym(dl, "wtime_aot_trap_message");
     if (!squid_new || !squid_drop || !squid_call || !squid_mem) {
-        fprintf(stderr, "missing blot_aot_* symbol in %s\n", argv[1]);
+        fprintf(stderr, "missing wtime_aot_* symbol in %s\n", argv[1]);
         return 2;
     }
 

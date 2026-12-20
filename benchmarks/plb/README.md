@@ -1,5 +1,8 @@
 # Programming-Language-Benchmarks (PLB): Squid vs Official Go, Rust, C, C++ & Node.js
 
+> [!NOTE]
+> The runner now covers Squid, Go, C, C++ and Node.js. For the recorded Rust comparisons, use the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/plb).
+
 The post-0.4 full run covers 17 of 18 PLB workloads on the Ryzen 7 7800X3D. Squid was faster on 14 of 15 non-startup Go comparisons, with a 3.33× geometric mean speedup. All 35 official fixtures and all 17 full-input output comparisons passed. The table uses best process CPU time in milliseconds. Other CPU-intensive jobs were active on this host. In the separate seven-run check, Squid led Rust on spectral norm and C on n-body. Both rankings reversed in the full run. [Raw measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb-post-04/results.json)
 
 ### Decimal formatter and sieve code generation
@@ -57,7 +60,7 @@ Go remained faster. [Paired source measurements](https://github.com/mewhhaha/squ
   - `nsieve` uses an odd-only packed bitset, starts each stride at the square of its prime, and counts marked bits.
   - `nbody`, `spectral-norm`, `mandelbrot`: use unboxed `F64x2`/`F32x4` Wasm `v128` SIMD (`std/simd`) with compiler `F64`/`F64x2` NaN-canonicalization elision on non-escaping loops and return raw `#[U8]` ABI 8 output packets.
   - `json-serde`: parses and serializes `canada.json` (`2.2 MiB`, compiled with `--transport-mb 8`) using flat typed arenas, exact 128-bit `U64.mul_wide` IEEE-754 decimal-to-`F64` conversion, pure-integer Ryu shortest-decimal `F64` formatting, and RFC 1321 MD5 with direct `.rodata` constant tables (`284.4 ms` vs Go `361.1 ms`, `53.0 MiB` RSS vs Go `136.7 MiB`).
-  - `rust` / `c` / `cpp` / `node` coverage: Only unmodified official PLB reference files that run without third-party Cargo crates or external libraries (`apr_pools`, GMP, OpenMP, `ibig`, cgo, etc.) are included alongside Go (16 problems) and Node.js (`secp256k1`).
+  - `c` / `cpp` / `node` coverage: Only unmodified official PLB reference files that run without third-party Cargo crates or external libraries (`apr_pools`, GMP, OpenMP, `ibig`, cgo, etc.) are included alongside Go (16 problems) and Node.js (`secp256k1`).
 - **Remaining 1 of 18 PLB problems not yet ported**:
   - `http-server`: requires TCP HTTP socket networking.
 

@@ -1,5 +1,8 @@
 # Squid vs Rust & Ink ECS vs Bevy ECS Benchmarks
 
+> [!NOTE]
+> The runner now covers Squid and C++ in the parallel benchmark. For the recorded Rust comparisons, use the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/comparison).
+
 Reproducible cross-language benchmark suite backing the numbers in the root
 [README.md](../../README.md).
 
@@ -7,7 +10,7 @@ Reproducible cross-language benchmark suite backing the numbers in the root
 
 - [squid_kernels.sq](squid_kernels.sq): 6 compute, memory, sorting, and
   `spark` Wasm `v128` SIMD kernels in Squid.
-- [rust_kernels.rs](rust_kernels.rs): Matching Rust implementations compiled
+- [rust_kernels.rs](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/comparison/rust_kernels.rs): Matching Rust implementations compiled
   both to `wasm32-unknown-unknown` (`-C opt-level=3 -C target-feature=+simd128
   -C panic=abort`) and natively (`x86_64`, `-O3`, thin LTO).
 - [ink_ecs_bench.sq](ink_ecs_bench.sq): Real Ink ECS benchmark using
@@ -22,7 +25,7 @@ Reproducible cross-language benchmark suite backing the numbers in the root
 - [bench_multicore_kernel.ts](bench_multicore_kernel.ts): Deno `KernelPool`
   (0, 1, 2, 4, 8 workers) and `Processes` runner for `multicore_aos_bench.sq`
   (default and `--wasm3`).
-- [rust_bench_main.rs](rust_bench_main.rs) + [Cargo.toml](Cargo.toml): Unified
+- [rust_bench_main.rs](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/comparison/rust_bench_main.rs) + [Cargo.toml](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/comparison/Cargo.toml): Unified
   benchmark runner executing Squid Wasm (default and `--wasm3`) and Rust Wasm on
   the same `wtime-aot 0.1.11` (`--backend x64 --target-cpu native --guard-pages
   --blot-cdylib`, `x64-v4` with AVX-512/AVX2/BMI2), native Rust `-O3` kernels,
@@ -31,28 +34,21 @@ Reproducible cross-language benchmark suite backing the numbers in the root
   checksum verification on every matching workload.
 - [plot_benchmarks.py](plot_benchmarks.py): Generates the SVG graphs embedded in
   [BENCHMARK.md](../../BENCHMARK.md) directly from the recorded JSON evidence.
-- [par_macro_bench.sq](par_macro_bench.sq), [par_macro_bench_rust.rs](par_macro_bench_rust.rs),
+- [par_macro_bench.sq](par_macro_bench.sq), [par_macro_bench_rust.rs](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/comparison/par_macro_bench_rust.rs),
   [par_macro_bench_cpp.cpp](par_macro_bench_cpp.cpp), and [run_par_macro.py](run_par_macro.py):
   Head-to-head in-process multi-core harness comparing Squid `par_spark` /
   `par_reduce` (`--opt=fast` `x64` and `--opt=peak` C + Clang `-O3`) against
-  native Rust (`-O3 -C target-cpu=native -C lto=thin`) and C++20 (`-O3
+  C++20 (`-O3
   -march=native -pthread`) across `1, 4, 8` threads with bit-exact U64 checksum
   verification across all four kernels (`mandelbrot_par`, `ecs_tick_par`,
   `thumbnail_par`, and 33 MiB `&[U8]` `ripgrep_par`).
 
 ## Running
 
-Prerequisites: built `compiler-goose/build/squidc-goose`, `wtime-aot` (resolved
-via `WTIME_AOT_BIN`, sibling `../wtime/tools/wtime-aot/target/release/wtime-aot`,
-or `PATH`), sibling `../ink` checkout, and Rust with `wasm32-unknown-unknown`
-target installed.
+Build the compiler and install the pinned wtime tools with `just package`.
 
 ```sh
-CARGO_TARGET_DIR=/tmp/squid_bench_target \
-  cargo run --release --manifest-path benchmarks/comparison/Cargo.toml
-
-# Head-to-head multi-core par_spark / par_reduce vs native Rust & C++20
-python3 benchmarks/comparison/run_par_macro.py --rounds 9 --threads 1,4,8 \
+WTIME_AOT_BIN=$PWD/build/wtime-aot python3 benchmarks/comparison/run_par_macro.py --rounds 9 --threads 1,4,8 \
   --out /tmp/par-macro-results.json
 
 # Deno multi-worker KernelPool & Processes showcase

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Build, verify, and run the bddicken/languages suite across Squid, Goose, C, C++, and Rust.
+"""Build, verify, and run the bddicken/languages suite across Squid, Goose, C and C++.
 
-Reads official C, C++, Rust sources and levenshtein-words.txt from
+Reads official C and C++ sources and levenshtein-words.txt from
 `build/upstream-benches/bddicken-languages` (or $BDDICKEN), Goose sources from
 `build/goose-port/upstream-d5ae5bb/source/bench/bddicken`, and Squid sources
 from `benchmarks/bddicken/squid/`.
 
-Outputs `benchmarks/evidence/measurements/2026-11-27-bddicken/results.json`
+Outputs `build/bench/bddicken/results.json`
 and generates `bddicken_chart.svg`.
 """
 
@@ -17,7 +17,6 @@ import html
 import json
 import os
 import platform
-import shutil
 import statistics
 import subprocess
 import sys
@@ -35,10 +34,10 @@ SQUIDC = ROOT / "compiler-goose/build/squidc-goose"
 STD_ROOT = ROOT / "std"
 PRELUDE = STD_ROOT / "prelude.sq"
 WORK_DIR = ROOT / "build/bddicken-work"
-OUT_DIR = ROOT / "benchmarks/evidence/measurements/2026-11-27-bddicken"
+OUT_DIR = ROOT / "build/bench/bddicken"
 
 BENCHES = ["fibonacci", "loops", "levenshtein", "hello-world"]
-LANGS = ["squid", "goose", "c", "cpp", "rust"]
+LANGS = ["squid", "goose", "c", "cpp"]
 
 
 def resolve_bddicken() -> Path:
@@ -49,19 +48,6 @@ def resolve_bddicken() -> Path:
     if (cand / "languages.sh").exists():
         return cand
     raise SystemExit("bddicken/languages checkout not found at build/upstream-benches/bddicken-languages")
-
-
-def resolve_wtime_aot() -> Path:
-    env = os.environ.get("WTIME_AOT_BIN")
-    if env and Path(env).is_file():
-        return Path(env)
-    sib = ROOT.parent / "wtime/tools/wtime-aot/target/release/wtime-aot"
-    if sib.is_file():
-        return sib
-    found = shutil.which("wtime-aot")
-    if found:
-        return Path(found)
-    raise SystemExit("wtime-aot not found")
 
 
 def run_cmd(argv: list[str], cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -120,7 +106,7 @@ def build_all(bdd: Path, wtime: Path) -> dict[str, dict[str, dict]]:
         run_cmd([str(SQUIDC), "build", str(SQUID_DIR / squid_map[bench]), str(wasm), "--prelude", str(PRELUDE), "--std-root", str(STD_ROOT)])
         squidc_ms = (time.perf_counter() - t0) * 1000.0
         t1 = time.perf_counter()
-        run_cmd([str(wtime), "--backend", "x64", "--target-cpu", "native", "--guard-pages", "--blot-cdylib", str(wasm), "-o", str(so)])
+        run_cmd([str(wtime), "--backend", "x64", "--target-cpu", "native", "--guard-pages", "--cdylib", str(wasm), "-o", str(so)])
         aot_ms = (time.perf_counter() - t1) * 1000.0
         bins[bench]["squid"] = {
             "argv": [str(runner), bench, str(so)],
@@ -158,18 +144,7 @@ def build_all(bdd: Path, wtime: Path) -> dict[str, dict[str, dict]]:
         run_cmd(["clang++", "-std=c++23", "-O3", "-ffast-math", "-march=native", "-w", "-I", str(bdd / "lib/cpp"), str(bdd / bench / "cpp/run.cpp"), "-o", str(cppexe)])
         bins[bench]["cpp"] = {"argv": [str(cppexe)], "compile_ms": round((time.perf_counter() - t0) * 1000.0, 2)}
 
-        # Rust (cargo --release matching languages.sh / compare.py)
-        rdir = WORK_DIR / "rust"
-        rdir.mkdir(parents=True, exist_ok=True)
-        rtarget = WORK_DIR / "rust-target" / bench
-        rexe = rdir / bench
-        env = dict(os.environ, CARGO_TARGET_DIR=str(rtarget))
-        t0 = time.perf_counter()
-        run_cmd(["cargo", "build", "--release", "--bin", "run", "--manifest-path", str(bdd / bench / "rust/Cargo.toml")], env=env)
-        shutil.copy2(rtarget / "release/run", rexe)
-        bins[bench]["rust"] = {"argv": [str(rexe)], "compile_ms": round((time.perf_counter() - t0) * 1000.0, 2)}
-
-        print(f"built {bench:12s}: squid={bins[bench]['squid']['compile_ms']:.0f}ms goose={bins[bench]['goose']['compile_ms']:.0f}ms c={bins[bench]['c']['compile_ms']:.0f}ms cpp={bins[bench]['cpp']['compile_ms']:.0f}ms rust={bins[bench]['rust']['compile_ms']:.0f}ms", flush=True)
+        print(f"built {bench:12s}: squid={bins[bench]['squid']['compile_ms']:.0f}ms goose={bins[bench]['goose']['compile_ms']:.0f}ms c={bins[bench]['c']['compile_ms']:.0f}ms cpp={bins[bench]['cpp']['compile_ms']:.0f}ms", flush=True)
     return bins
 
 
@@ -192,14 +167,12 @@ def render_svg(data: dict, out_path: Path) -> None:
         "goose": "#2563eb",
         "c": "#64748b",
         "cpp": "#334155",
-        "rust": "#c2592b",
     }
     NAMES = {
         "squid": "Squid (wtime-aot)",
         "goose": "Goose (clang -O3)",
         "c": "C (clang -O3)",
         "cpp": "C++ (-O3 native)",
-        "rust": "Rust (release)",
     }
     SUBS = {
         "fibonacci": "Naive recursion fib(37) = 24,157,817 · in-process mean ms",
@@ -210,11 +183,11 @@ def render_svg(data: dict, out_path: Path) -> None:
 
     w, h = 960, 520
     els = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="bddicken/languages benchmarks: Squid vs Goose, C, C++, and Rust">',
-        "  <title>bddicken/languages benchmarks: Squid vs Goose, C, C++, and Rust</title>",
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="bddicken/languages benchmarks: Squid vs Goose, C and C++">',
+        "  <title>bddicken/languages benchmarks: Squid vs Goose, C and C++</title>",
         f'  <rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="12" fill="{BG_CANVAS}" stroke="{BORDER}"/>',
-        f'  <text x="28" y="36" font-family="{FONT}" font-size="20" font-weight="700" fill="{TEXT_MAIN}">bddicken/languages Suite: Squid vs Goose, C, C++ &amp; Rust</text>',
-        f'  <text x="28" y="57" font-family="{FONT}" font-size="11.8" fill="{TEXT_SUB}">Exact official C/C++/Rust sources &amp; inputs · verified outputs · {html.escape(data["meta"]["cpu"])} · lower is better</text>',
+        f'  <text x="28" y="36" font-family="{FONT}" font-size="20" font-weight="700" fill="{TEXT_MAIN}">bddicken/languages Suite: Squid vs Goose, C &amp; C++</text>',
+        f'  <text x="28" y="57" font-family="{FONT}" font-size="11.8" fill="{TEXT_SUB}">Exact official C/C++ sources &amp; inputs · verified outputs · {html.escape(data["meta"]["cpu"])} · lower is better</text>',
     ]
 
     # Legend
@@ -258,7 +231,7 @@ def render_svg(data: dict, out_path: Path) -> None:
             by = cy + 52 + bi * 25
             bw = max(3.5, (val / vmax) * bmax)
             is_b = lang == "squid"
-            short = {"squid": "Squid", "goose": "Goose", "c": "C (-O3)", "cpp": "C++ (-O3)", "rust": "Rust"}[lang]
+            short = {"squid": "Squid", "goose": "Goose", "c": "C (-O3)", "cpp": "C++ (-O3)"}[lang]
             els.append(f'  <text x="{cx + 14}" y="{by + 13.5:.1f}" font-family="{FONT}" font-size="10.6" font-weight="{"700" if is_b else "500"}" fill="{COLORS["squid"] if is_b else TEXT_MAIN}">{html.escape(short)}</text>')
             els.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bmax:.1f}" height="17" rx="3.5" fill="{GRID}"/>')
             els.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="17" rx="3.5" fill="{COLORS[lang]}"/>')
@@ -284,7 +257,7 @@ def main() -> None:
     out_dir: Path = args.out_dir
 
     bdd = resolve_bddicken()
-    wtime = resolve_wtime_aot()
+    wtime = Path(os.environ.get("WTIME_AOT_BIN", ROOT / "build/wtime-aot"))
     bins = build_all(bdd, wtime)
 
     inputs = {
@@ -341,7 +314,6 @@ def main() -> None:
                 print(f"  {bench:12s} {lang:6s} mean={rec['mean_ms']:8.3f} ms  min={rec['min_ms']:8.3f} ms  (runs={rec['runs']})", flush=True)
 
     clang_ver = subprocess.run(["clang", "--version"], capture_output=True, text=True).stdout.splitlines()[0]
-    rust_ver = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip()
     squid_commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() or "unknown"
     summary: dict[str, dict[str, dict]] = {}
     for bench in BENCHES:
@@ -369,7 +341,6 @@ def main() -> None:
             "cpu": cpu_model(),
             "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
             "clang": clang_ver,
-            "rust": rust_ver,
             "squid_commit": squid_commit,
             "wtime_aot": f"{wtime} (--guard-pages)",
             "run_ms": args.run_ms,

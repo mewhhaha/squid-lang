@@ -1,5 +1,8 @@
 # SQLite catalog API
 
+> [!NOTE]
+> This report preserves the historical measurements. The original host, runner and reproduction instructions are in the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/sqlite-api).
+
 A read-only catalog serves `GET /items?category=books&after=100&limit=2`.
 The category is a required ASCII slug. The cursor defaults to zero and the
 page size defaults to 25, with an allowed range of 1–100. Results are ordered
@@ -18,7 +21,7 @@ callback. The [in-memory provider tests](catalog_test.sq) exercise the
 same workflow with success and database failure, and verify that an invalid
 query never invokes the effect.
 
-The [Rust host](src/main.rs) owns the HTTP listener, URL decoding, and
+The [Rust host](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/sqlite-api/src/main.rs) owns the HTTP listener, URL decoding, and
 read-only SQLite connection. It executes a statement prepared at startup
 and packs the page into a reusable buffer from SQLite's row slices. The
 matched Rust handler uses the same server, query decoding, connection

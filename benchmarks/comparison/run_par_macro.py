@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and compare Squid AOT with Rust and C++ on identical parallel workloads.
+"""Build and compare Squid AOT with C++ on identical parallel workloads.
 
 Each case times calls inside one process with a persistent pool. Build, process
 startup, file loading, and pool creation are outside those timings. Speedups
@@ -24,7 +24,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-ARMS = ("squid_fast", "squid_peak", "rust", "cpp")
+ARMS = ("squid_fast", "squid_peak", "cpp")
 WORKLOADS = {
     "mandelbrot_par": 2048,
     "ecs_tick_par": 500_000,
@@ -33,7 +33,7 @@ WORKLOADS = {
 }
 LOG_BYTES = 33 * 1024 * 1024
 
-# Blot callbacks and parallel dispatch follow tools/squid-cli/src/aot_run.rs.
+# Blot callbacks and parallel dispatch follow tools/squid-cli-goose/native/aot_runner.c.
 AOT_DRIVER = r"""
 #define _POSIX_C_SOURCE 200809L
 #include <dlfcn.h>
@@ -207,20 +207,20 @@ int main(int argc, char **argv) {
     if (!lib) {
         die(dlerror());
     }
-    void *(*make)(void *, HostCallback, uint64_t, uint8_t *) = symbol(lib, "blot_aot_new");
-    void (*drop)(void *) = symbol(lib, "blot_aot_drop");
-    uint32_t (*imports)(void) = symbol(lib, "blot_aot_import_count");
+    void *(*make)(void *, HostCallback, uint64_t, uint8_t *) = symbol(lib, "wtime_aot_new");
+    void (*drop)(void *) = symbol(lib, "wtime_aot_drop");
+    uint32_t (*imports)(void) = symbol(lib, "wtime_aot_import_count");
     int32_t (*import_name)(uint32_t, const uint8_t **, size_t *, const uint8_t **, size_t *) =
-        symbol(lib, "blot_aot_import_name");
+        symbol(lib, "wtime_aot_import_name");
     int32_t (*call)(void *, const uint8_t *, size_t, uint64_t, uint64_t *, uint8_t *) =
-        symbol(lib, "blot_aot_call_export");
-    int32_t (*bind)(void *, uint32_t, const uint8_t *, size_t) = symbol(lib, "blot_aot_bind_ro_memory");
-    int32_t (*unbind)(void *, uint32_t) = symbol(lib, "blot_aot_unbind_ro_memory");
+        symbol(lib, "wtime_aot_call_export");
+    int32_t (*bind)(void *, uint32_t, const uint8_t *, size_t) = symbol(lib, "wtime_aot_bind_ro_memory");
+    int32_t (*unbind)(void *, uint32_t) = symbol(lib, "wtime_aot_unbind_ro_memory");
 
     Pool pool = {
         .mu = PTHREAD_MUTEX_INITIALIZER, .work = PTHREAD_COND_INITIALIZER,
         .done = PTHREAD_COND_INITIALIZER, .background = threads - 1,
-        .call = symbol(lib, "blot_aot_call_pure_worker"), .dispatch_import = UINT32_MAX,
+        .call = symbol(lib, "wtime_aot_call_pure_worker"), .dispatch_import = UINT32_MAX,
     };
     for (uint32_t i = 0; i < imports(); ++i) {
         const uint8_t *module, *name;
@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
     uint8_t trap = 0;
     void *instance = make(&pool, dispatch, 0, &trap);
     if (!instance) {
-        fprintf(stderr, "blot_aot_new failed (trap=%u)\n", (unsigned)trap);
+        fprintf(stderr, "wtime_aot_new failed (trap=%u)\n", (unsigned)trap);
         return 1;
     }
     const char *workload = argv[2];
@@ -256,7 +256,7 @@ int main(int argc, char **argv) {
         log_owner = read_log(argv[3], &len);
         const uint8_t *log = log_owner;
         if (bind(instance, 1, log, len) != 0) {
-            die("blot_aot_bind_ro_memory failed");
+            die("wtime_aot_bind_ro_memory failed");
         }
         arg = len;
     } else {
@@ -289,7 +289,7 @@ int main(int argc, char **argv) {
     }
 
     if (log_owner && unbind(instance, 1) != 0) {
-        die("blot_aot_unbind_ro_memory failed");
+        die("wtime_aot_unbind_ro_memory failed");
     }
     pthread_mutex_lock(&pool.mu);
     pool.stop = 1;
@@ -335,7 +335,7 @@ def compile_step(records, name, command, env):
 
 
 def compile_peak(records, aot, wasm, peak, work, env):
-    base = [aot, wasm, "-o", peak, "--backend", "c", "--blot-cdylib"]
+    base = [aot, wasm, "-o", peak, "--backend", "c", "--cdylib"]
     command = [*base, "--c-opt=-O3"]
     progress("Building squid_peak")
     start = time.perf_counter()
@@ -361,7 +361,7 @@ def compile_peak(records, aot, wasm, peak, work, env):
         progress("wtime-aot lacks --c-opt=-O3. Compiling its emitted C with Clang -O3.")
         compile_step(
             records, "squid_peak_emit_c",
-            [aot, wasm, "-o", c_sources, "--backend", "c", "--blot-cdylib", "--c-opt", "O2"], env,
+            [aot, wasm, "-o", c_sources, "--backend", "c", "--cdylib", "--c-opt", "O2"], env,
         )
 
     shards = sorted(c_sources.glob("*.c"))
@@ -446,11 +446,9 @@ def benchmark(args, work):
     binaries = {
         "squid_fast": work / "squid-fast.so",
         "squid_peak": work / "squid-peak.so",
-        "rust": work / "rust-bench",
         "cpp": work / "cpp-bench",
     }
     sources = {"squid": HERE / "par_macro_bench.sq",
-               "rust": HERE / "par_macro_bench_rust.rs",
                "cpp": HERE / "par_macro_bench_cpp.cpp"}
     compile_step(
         build, "squid_wasm",
@@ -461,16 +459,10 @@ def benchmark(args, work):
     compile_step(
         build, "squid_fast_aot",
         [args.wtime_aot, wasm, "-o", binaries["squid_fast"], "--backend", "x64",
-         "--blot-cdylib", "--guard-pages"],
+         "--cdylib", "--guard-pages"],
         env,
     )
     peak_method, peak_ms = compile_peak(build, args.wtime_aot, wasm, binaries["squid_peak"], work, env)
-    compile_step(
-        build, "rust",
-        ["rustc", "+1.99.0", "-C", "opt-level=3", "-C", "target-cpu=native", "-C", "lto=thin",
-         sources["rust"], "-o", binaries["rust"]],
-        env,
-    )
     compile_step(
         build, "cpp",
         ["clang++", "-std=c++20", "-O3", "-march=native", "-pthread",
@@ -498,7 +490,7 @@ def benchmark(args, work):
         by_arm = {arm: {} for arm in ARMS}
         for thread_count in threads:
             for arm in ARMS:
-                command = [binaries[arm]] if arm in ("rust", "cpp") else [driver, binaries[arm]]
+                command = [binaries[arm]] if arm == "cpp" else [driver, binaries[arm]]
                 command.extend([
                     workload, str(log if input_size is None else input_size),
                     str(thread_count), str(warmups), str(rounds),
@@ -534,7 +526,6 @@ def benchmark(args, work):
         "cold_compile_ms": {
             "squid_fast": build["squid_wasm"]["ms"] + build["squid_fast_aot"]["ms"],
             "squid_peak": build["squid_wasm"]["ms"] + peak_ms,
-            "rust": build["rust"]["ms"],
             "cpp": build["cpp"]["ms"],
         },
         "build_steps": build,
@@ -567,7 +558,7 @@ def main():
     )
     parser.add_argument("--squidc", type=Path, default=ROOT / "compiler-goose/build/squidc-goose")
     parser.add_argument("--wtime-aot", type=Path,
-                        default=ROOT.parent / "wtime/tools/wtime-aot/target/release/wtime-aot")
+                        default=os.environ.get("WTIME_AOT_BIN", ROOT / "build/wtime-aot"))
     parser.add_argument("--verify-only", action="store_true",
                         help="force one warmup and one run at 1, 4, and 8 threads")
     parser.add_argument("--rounds", type=int, default=7, help="timed iterations per case (default: 7)")

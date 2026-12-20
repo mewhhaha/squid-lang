@@ -1,5 +1,8 @@
 # Four Squid case studies
 
+> [!NOTE]
+> This report preserves the historical measurements. The original host, runner and reproduction instructions are in the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/case-studies).
+
 Squid leads both matched Rust CSV implementations and stock qsv at
 20,000 and 200,000 rows, Bevy at both replay sizes, and all three native
 SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.

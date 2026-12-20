@@ -32,7 +32,7 @@ def build(folder, compiler, backend):
     folder.mkdir()
     module = folder / "pipelines.wasm"
     env = dict(os.environ, SQUID_HOME=str(ROOT), SQUIDC_BIN=str(compiler.resolve()))
-    cli = ROOT / "tools/squid-cli/target/release/squid"
+    cli = ROOT / "build/squid"
     subprocess.run([cli, "build", HERE / "pipelines.sq", module], env=env, check=True)
     if backend == "v8":
         return [

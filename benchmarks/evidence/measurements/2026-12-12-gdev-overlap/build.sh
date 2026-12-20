@@ -11,7 +11,7 @@ mkdir -p build
 out=$PWD/build/squidc-overlap-$mode
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-git archive "$base" compiler-goose std tools/squid-cli/tests/lambda_set_specialization.rs >"$tmp/source.tar"
+git archive "$base" compiler-goose std >"$tmp/source.tar"
 tar -xf "$tmp/source.tar" -C "$tmp"
 if [ "$mode" != baseline ]; then git -C "$tmp" apply "$here/$mode.patch"; fi
 cd "$tmp"
