@@ -1,3 +1,4 @@
+import aot;
 import doc;
 import packages;
 import version;
@@ -131,6 +132,34 @@ fn editor(argv: u8[:][:]) -> i32 {
     return 0;
 }
 
+fn project_command(argv: u8[:][:], aot: Aot) -> i32 {
+    if argv.len < 3 { return fail("Expected a Squid source file",2); }
+    let entry = argv[2];
+    var dest: u8[>..] = [];
+    var pos = 3;
+    var action: Text = "check-project";
+    if argv[1] != "check" {
+        action = "build-project";
+        if argv[1] == "dependencies" { action = "dependencies"; }
+        if argv.len > 3 && !starts_with(argv[3],"-") { dest.append(argv[3]); pos++; }
+        else if argv[1] == "build" && ends_with(entry,".sq") { format(dest,entry[..entry.len-3],".wasm"); }
+        else { return fail("Expected an output path",2); }
+        if dest[..] == entry { return fail("Output must differ from source",2); }
+    }
+    var machine = false;
+    for arg in argv[pos..] { if arg == "--json" { machine = true; } }
+    let child = compile_project(action,entry,dest,argv[pos..]);
+    if child == 0 { return fail("Could not start squidc. Set SQUIDC_BIN."); }
+    let status = wait_process(child,1);
+    var out: u8[>..] = [];
+    collect(child,out);
+    if status == 0 && aot.enabled { return save_native(aot,entry,dest); }
+    if machine { write_stdout(out); }
+    else if status != 0 { write_stderr(out); }
+    else { print(str("ok  ",entry)); }
+    return status as i32;
+}
+
 fn main() {
     let argv = args();
     if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <run|test|exports|validate|check|build|dependencies|fmt|lint|lsp|guide|explain|doc|pkg|aot> [options]"); return; }
@@ -147,10 +176,18 @@ fn main() {
     if argv[1] == "pkg" { exit(packages(argv)); }
     if one_of(argv[1],"guide explain") { exit(manual(argv)); }
     if argv[1] == "lsp" && argv.len > 2 && one_of(argv[2],"--help -h") { print("Usage: squid lsp [--stdio] [project options]"); return; }
-    if one_of(argv[1],"run validate exports") { exit(runtime_command(argv)); }
+    var native = Aot {..};
+    if one_of(argv[1],"run build") {
+        var filtered: u8[:][>..] = [];
+        let status = aot_options(argv,filtered,native);
+        if status != 0 { exit(status); }
+        if argv[1] == "run" { exit(runtime_command(filtered,native)); }
+        exit(project_command(filtered,native));
+    }
+    if one_of(argv[1],"validate exports") { exit(runtime_command(argv,native)); }
     if argv[1] == "test" { exit(test_command(argv)); }
     if argv[1] == "lsp" { exit(lsp(argv[2..])); }
-    if one_of(argv[1],"check build dependencies") { exit(project_command(argv)); }
+    if one_of(argv[1],"check dependencies") { exit(project_command(argv,native)); }
     if one_of(argv[1],"fmt lint") { exit(editor(argv)); }
     exit(fail(str("Unknown command: ",argv[1]),2));
 }

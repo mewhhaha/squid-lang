@@ -1,5 +1,6 @@
 """Build the native Goose CLI against this checkout's Squid lexer."""
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -33,7 +34,11 @@ def main():
             shutil.copyfile(ROOT / "compiler-goose/src" / path, stage / path)
         cargo = (ROOT / "tools/squid-cli/Cargo.toml").read_text()
         version = re.search(r'^version = "([\w.+-]+)"', cargo, re.M)[1]
-        (stage / "version.goose").write_text(f'let cli_version = "{version}";\n')
+        backend = {"x86_64": "x64", "amd64": "x64", "arm64": "aarch64",
+                   "aarch64": "aarch64"}.get(platform.machine().lower(), "c")
+        (stage / "version.goose").write_text(
+            f'let cli_version = "{version}";\nlet native_backend = "{backend}";\n'
+        )
         generated = stage / "cli.c"
         subprocess.run([Path(tool).resolve(), stage / "main.goose", "--target", "c",
                         "-O2", "-o", generated], check=True)
@@ -43,6 +48,15 @@ def main():
         opt = "-O0" if "--dev" in sys.argv else "-O2"
         subprocess.run([os.environ.get("CC", "clang"), opt, "-Wno-parentheses-equality",
                         generated, *CLI.glob("*.c"), *flags, "-o", stage / name], check=True)
+        if os.name != "nt":
+            runner = "squid-aot-runner"
+            libs = ["-lpthread"]
+            if sys.platform.startswith("linux"):
+                libs.append("-ldl")
+            subprocess.run([os.environ.get("CC", "clang"), "-O2",
+                            ROOT / "tools/squid-cli/native/aot_runner.c",
+                            *libs, "-o", stage / runner], check=True)
+            (stage / runner).replace(OUT / runner)
         print((stage / name).replace(OUT / name))
 
 

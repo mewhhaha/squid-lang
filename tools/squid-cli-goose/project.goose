@@ -128,33 +128,6 @@ fn compile_project(action: Text, entry: Text, dest: Text, options: u8[:][:], ext
     return spawn_process(cmd,"");
 }
 
-fn project_command(argv: u8[:][:]) -> i32 {
-    if argv.len < 3 { return fail("Expected a Squid source file",2); }
-    let entry = argv[2];
-    var dest: u8[>..] = [];
-    var pos = 3;
-    var action: Text = "check-project";
-    if argv[1] != "check" {
-        action = "build-project";
-        if argv[1] == "dependencies" { action = "dependencies"; }
-        if argv.len > 3 && !starts_with(argv[3],"-") { dest.append(argv[3]); pos++; }
-        else if argv[1] == "build" && ends_with(entry,".sq") { format(dest,entry[..entry.len-3],".wasm"); }
-        else { return fail("Expected an output path",2); }
-        if dest[..] == entry { return fail("Output must differ from source",2); }
-    }
-    var machine = false;
-    for arg in argv[pos..] { if arg == "--json" { machine = true; } }
-    let child = compile_project(action,entry,dest,argv[pos..]);
-    if child == 0 { return fail("Could not start squidc. Set SQUIDC_BIN."); }
-    let status = wait_process(child,1);
-    var out: u8[>..] = [];
-    collect(child,out);
-    if machine { write_stdout(out); }
-    else if status != 0 { write_stderr(out); }
-    else { print(str("ok  ",entry)); }
-    return status as i32;
-}
-
 extern fn cwd(buf: u8[:]) -> i64 = "squid_cwd";
 
 fn absolute(path: Text) -> u8[>..] {

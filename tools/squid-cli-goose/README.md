@@ -1,6 +1,6 @@
 # Goose CLI and editor tools
 
-Build with `just dev` or `just build`. To iterate on the CLI alone, run
+Build with `just dev` or `just build-goose`. To iterate on the CLI alone, run
 `just build-goose-cli --dev`. The output is `build/squid`. The development
 compiler is used when the release compiler is absent. Set `SQUIDC_BIN`
 to select a particular compiler.
@@ -22,6 +22,16 @@ installed and the release compiler built for the ABI and execution checks.
 Set `SQUID_BIN="$PWD/build/squid"` to run the Rust LSP integration test
 against Goose.
 
+For native compilation, run `python3 scripts/goose_wtime.py` to build
+`build/wtime-aot` or set `WTIME_AOT_BIN`. On POSIX, `squid run --aot` uses
+the same standalone C library loader as the Rust CLI. The fast mode targets
+the current CPU architecture and `--opt=peak` selects the C backend.
+Use `squid build --aot input.sq -o output.so` to save a shared library.
+
+To compare formatting and lint findings across the examples, standard
+library and test suites, build both CLIs with `just build` and run
+`python3 tools/squid-cli-goose/compare.py`.
+
 The CLI imports the compiler's lexer directly. The formatter verifies that
 its output has the same tokens, layout and comments. The linter and language
 server share byte spans, fixes and warning messages. The server uses full
@@ -37,9 +47,10 @@ handling, protocol messages and analysis live in Goose.
 The release workflow still packages the Rust CLI. Goose supports ordinary
 project builds, checks, dependency bundles, ABI 8 execution, validation,
 test reports, guide topics, API documentation, package manifests, path
-and Git dependencies, direct `wtime-aot` commands and the editor commands above. There is no
-fallback from the Goose executable to Rust. The Rust CLI still covers
-generated project overlays, WASI, integrated AOT and optimization policies. Formatting keeps parentheses and long
+and Git dependencies, native builds and the editor commands above.
+There is no fallback from the Goose executable to Rust. The Rust CLI still
+covers generated project overlays, WASI and Wasm optimization policies.
+Formatting keeps parentheses and long
 expressions intact. Lint coverage is partial, and navigation is limited to the
 open document. Inferred type hovers and project-wide refactorings still
 need migration.

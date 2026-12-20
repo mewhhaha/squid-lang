@@ -1,3 +1,4 @@
+import aot;
 import std;
 import os;
 import binary;
@@ -229,18 +230,18 @@ fn temporary_wasm() -> u8[>..] {
 }
 
 let no_host = "Could not start squid-host-goose. Set SQUID_GOOSE_HOST.";
-fn runtime_command(argv: u8[:][:]) -> i32 {
+fn runtime_command(argv: u8[:][:], aot: Aot) -> i32 {
     if argv.len < 3 { return fail("Expected an input module",2); }
-    let path = argv[2];
     let action = argv[1];
-    if !file_exists(tool("SQUID_GOOSE_HOST","squid-host-goose")) { return fail(no_host,2); }
+    if !aot.enabled && !file_exists(tool("SQUID_GOOSE_HOST","squid-host-goose")) { return fail(no_host,2); }
     var engine = Engine {..};
     var opts: u8[:][>..] = [];
     var values: Text[>..] = [];
-    var i = 3;
+    var i = 2;
     while i < argv.len {
         let a = argv[i];
         i++;
+        if aot.enabled && one_of(a,"--profile --fuel") { return fail(str(a," requires interpreter execution"),2); }
         if a == "--profile" && i < argv.len {
             if !one_of(argv[i],"mvp stable-core untrusted-worker all-phase3-core") { return fail("unknown wtime profile",2); }
             engine.profile = argv[i];
@@ -259,7 +260,11 @@ fn runtime_command(argv: u8[:][:]) -> i32 {
             }
         } else { values.push(a); }
     }
-    if values.len > 2 { return fail("Expected [EXPORT] [ARG]",2); }
+    if values.len == 0 { return fail("Expected an input module",2); }
+    let path = values[0];
+    let positional = values[1..];
+    if positional.len > 2 || (action != "run" && positional.len > 0) { return fail("Unexpected argument",2); }
+    if opts.len > 0 && (action != "run" || !ends_with(path,".sq")) { return fail(str("Unexpected option ",opts[0]),2); }
     var wasm: u8[>..] = [];
     if action == "run" && ends_with(path,".sq") {
         let tmp = temporary_wasm();
@@ -280,14 +285,20 @@ fn runtime_command(argv: u8[:][:]) -> i32 {
         if !valid { return fail("Missing or invalid squid:abi"); }
         var selected = -1;
         for f,j in abi {
-            if values.len > 0 && values[0] == f.name { selected = j; }
-            else if values.len == 0 && (f.name == "main" || abi.len == 1) { selected = j; }
+            if positional.len > 0 && positional[0] == f.name { selected = j; }
+            else if positional.len == 0 && (f.name == "main" || abi.len == 1) { selected = j; }
         }
         if selected < 0 { return fail("Specify a valid export name",2); }
         let f = abi[selected];
-        let value = if values.len == 2 { values[1] } else { "" };
+        let value = if positional.len == 2 { positional[1] } else { "" };
         var data: u8[>..] = [];
         if !argument(data,f.param,value) { return fail(str("Expected ",type_name(f.param)," argument"),2); }
+        if aot.enabled {
+            let param = type_name(f.param);
+            var count = 0;
+            if ends_with(param,"]") { count = data.len/width_of(param[2..param.len-1]); }
+            return run_native(aot,wasm,temporary_wasm(),f.name,param,type_name(f.result),data,count);
+        }
         call(input,f.name,data);
         result = f.result;
     }

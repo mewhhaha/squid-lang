@@ -1,7 +1,10 @@
 set positional-arguments
 
 # Build the optimized compiler and native CLI.
-build: build-compiler build-goose-host build-goose-cli build-cli
+build: build-goose build-cli
+
+# Build the Goose toolchain without Cargo.
+build-goose: build-compiler build-goose-host build-goose-cli
 
 # Build the debug compiler during compiler development.
 dev: build-compiler-dev build-goose-host
@@ -54,13 +57,13 @@ build-cli *args:
   cd tools/squid-cli && cargo build --release --locked "$@"
 
 guide *args:
-  squid guide "$@"
+  build/squid guide "$@"
 
 compile source="examples/prelude.sq" output="build/example.wasm":
-  squid build {{quote(source)}} {{quote(output)}}
+  build/squid build {{quote(source)}} {{quote(output)}}
 
 fmt source:
-  squid fmt {{quote(source)}}
+  build/squid fmt {{quote(source)}}
 
 generate-editor:
   cd editor/tree-sitter-squid && tree-sitter generate --abi 14 --js-runtime native

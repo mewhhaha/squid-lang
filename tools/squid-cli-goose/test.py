@@ -1,5 +1,6 @@
 """Black-box checks for the native Goose executable."""
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -17,6 +18,28 @@ def cli(*args, source="", status=0):
 
 
 class Projects(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix" and
+                         Path(os.getenv("WTIME_AOT_BIN", ROOT / "build/wtime-aot")).is_file(),
+                         "requires POSIX and wtime-aot")
+    def test_native_build_and_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "native.sq"
+            wasm = src.with_suffix(".wasm")
+            lib = Path(tmp) / "my library.so"
+            src.write_text("io answer (x: I32): I32 => return x + 40\n"
+                           "io copy (x: #[U32]): #[U32] => return x\n"
+                           "io size (x: &[U32]): U32 => return x.length\n")
+            for opt in ("fast", "peak"):
+                self.assertEqual(cli("run", "--aot", f"--opt={opt}", src, "answer", "2"), "42\n")
+            cli("build", "--aot", src, "-o", lib)
+            self.assertTrue(lib.stat().st_size)
+            self.assertEqual(cli("run", wasm, "answer", "-4", "--aot"), "36\n")
+            self.assertEqual(cli("run", "--aot", wasm, "copy", "#[42, 2]"), "#[42, 2]\n")
+            self.assertEqual(cli("run", "--aot", wasm, "size", "#[42, 2]"), "2\n")
+            cli("run", "--aot", "--fuel", "10", wasm, "answer", "2", status=2)
+            cli("run", "--opt=peak", "--pgo-gen", "stats", src, status=2)
+            cli("run", wasm, "--unknown", status=2)
+
     def test_documentation(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "math.sq"
