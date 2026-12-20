@@ -235,7 +235,7 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
     var stopped = -1;
     var wildcard = -1;
     var exit_indent = -1;
-    var header = false;
+    var suite_body = false;
     var decl = 0;
     while start < w.len {
         let end = row_end(w,start);
@@ -243,7 +243,15 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
         let first = row[0];
         start = end;
         if first.tag == tok::comment { continue; }
-        if first.indent == 0 { header = false; decl = start-row.len; }
+        // The statement lints need a suite owned directly by the declaration.
+        // A trailing do expression has its own return target.
+        var header = false;
+        if first.indent == 0 {
+            decl = start-row.len;
+            var last = row.len-1;
+            if row[last].tag == tok::comment { last--; }
+            suite_body = at(row,last) == "=>";
+        }
         let const_export = at(w,decl) == "io" && at(w,decl+1) == "const";
         if first.indent == stopped && stopped > 0 && !one_of(first.text,"else |> . ) ] } ,") {
             emit(first.start,row[row.len-1].end,"UNREACHABLE_CODE","Unreachable code after unconditional exit");
@@ -261,7 +269,7 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
         if first.text == "if" && at(row,1) != "let" && row[row.len-1].text == ":" && nested_if(w[end..],first.indent) {
             emit(first.start,w[row_end(w,end)-1].end,"COLLAPSIBLE_IF","Combine nested conditions with `and`",true);
         }
-        if first.text == "else" && row.len == 2 && at(row,1) == ":" && stopped == first.indent+2 &&
+        if suite_body && first.text == "else" && row.len == 2 && at(row,1) == ":" && stopped == first.indent+2 &&
            follows_if(w[..end-row.len],first.indent) {
             emit(first.start,row[1].end,"UNNECESSARY_ELSE_AFTER_RETURN","The preceding branch exits, so the else block can be flattened",true);
             exit_indent = stopped;
@@ -371,7 +379,7 @@ fn lint(w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = 
             }
             if a == "let" && row.len >= i+6 && at(row,row.len-4) == "=" && row[row.len-3].text == "#" &&
                row[row.len-2].text == "[" && row[row.len-1].text == "]" {
-                if range_push(w[end..],t.indent,b) {
+                if suite_body && range_push(w[end..],t.indent,b) {
                     emit(t.start,row[row.len-1].end,"LOOP_PUSH_WITHOUT_CAPACITY",str("Consider `Array.with_capacity` or `.reserve` before pushing into `",b,"` in a range loop"),true);
                 } else if !prelude && at(w,end) == "for" && at(w,end+2) == "in" && at(w,end+4) == ":" &&
                           at(w,end+5) == b && at(w,end+6) == ":=" && at(w,end+7) == "self" &&

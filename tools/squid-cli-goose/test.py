@@ -448,6 +448,18 @@ class Editor(unittest.TestCase):
             self.assertIn("@copy xs", src.read_text())
 
 
+    def test_lint_declaration_boundaries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "main.sq"
+            src.write_text(
+                "func empty\n  (step: U32)\n  -> (init: U32): U32 =>\n    return init\n"
+                "func decide (flag: Bool): U32 => do:\n  if flag:\n    return 1\n  else:\n    return 2\n"
+                'test "collect":\n  let xs = #[]\n  for i in 0..4:\n    xs := self.push i\n  return xs.length == 4\n'
+                "func gather (n: U32): #[U32] =>\n  let xs = #[]\n  for i in 0..n:\n    xs := self.push i\n  return xs\n"
+            )
+            issues = json.loads(cli("lint", src, "--json"))
+            self.assertEqual([(x["line"], x["code"]) for x in issues], [(16, "LOOP_PUSH_WITHOUT_CAPACITY")])
+
     def test_scoped_lints(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"
