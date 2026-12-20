@@ -17,23 +17,22 @@ pnpm build:planets   # compile the planets with `squid build` and record the num
 
 ## The tour's samples
 
-Each section of the tour shows one piece of code in Squid, Rust, Haskell and
+Each section of the tour shows one piece of code in Squid, Haskell and
 TypeScript. The code is in `samples/tour`, one file per section and language:
-`fork.sq`, `fork.rs`, `fork.hs`, `fork.ts`. `src/content/tour.ts` lists the
+`fork.sq`, `fork.hs`, `fork.ts`. `src/content/tour.ts` lists the
 sections and the languages, and `src/routes/tour.tsx` holds the words. The
 build reads the files, and fails if a section lacks one.
 
 After editing a sample, run `pnpm check:samples`. It runs `squid check`,
-`rustc`, `ghc` and `tsc` over the files and reports each one. Rust and Haskell
-are skipped, and reported as skipped, on a machine without their compiler.
-`SQUID`, `RUSTC` and `GHC` name other commands to run. GHC from a container,
+`ghc` and `tsc` over the files and reports each one. Haskell is skipped when GHC is absent.
+`SQUID` and `GHC` name other commands to run. GHC from a container,
 for one:
 
 ```sh
 GHC="podman run --rm -v .:/src:ro -w /src docker.io/library/haskell:9-slim ghc" pnpm check:samples
 ```
 
-The script only compiles. The four versions of a sample are meant to compute
+The script only compiles. The three versions of a sample are meant to compute
 the same thing, so run them when you change what one does. The remarks under
 the other languages say what differs, and should stay true of the code above
 them.
@@ -41,8 +40,7 @@ them.
 ## Highlighting
 
 `src/highlight/squid.ts` is the Squid grammar and `haskell.ts` a fuller one
-than the highlighter ships. `labelled.ts` adjusts the bundled Rust and
-TypeScript grammars to the same theme. The colours are the `--code-*`
+than the highlighter ships. `labelled.ts` adjusts the bundled TypeScript grammar to the same theme. The colours are the `--code-*`
 properties at the top of `src/styles.css`. Orange is kept for what Squid adds:
 `own`, `:=`, `self`, `spark` and the sigil of a collection's layout.
 

@@ -21,7 +21,6 @@ export type TourId = (typeof tourIds)[number];
  */
 export const languages = [
   { id: "squid", name: "Squid", ext: "sq", grammar: "squid" },
-  { id: "rust", name: "Rust", ext: "rs", grammar: "rust" },
   { id: "haskell", name: "Haskell", ext: "hs", grammar: "haskell" },
   { id: "typescript", name: "TypeScript", ext: "ts", grammar: "ts" },
 ] as const;

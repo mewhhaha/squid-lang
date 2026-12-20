@@ -45,12 +45,6 @@ const stops: Array<Stop> = [
       </>
     ),
     notes: {
-      rust: (
-        <>
-          In place here too. Rust is the nearest relative on this page: it spells ownership{" "}
-          <code>mut</code>, <code>&amp;mut</code> and <code>Box</code>.
-        </>
-      ),
       haskell:
         "Shorter, and nothing is updated: each call builds a new tree and a new list, and leaves the old ones to the garbage collector.",
       typescript:
@@ -69,7 +63,6 @@ const stops: Array<Stop> = [
       </p>
     ),
     notes: {
-      rust: "The undo is yours to write, and to keep in step with every edit. The other way is to clone the board first.",
       haskell: (
         <>
           Nothing to undo: <code>adjust'</code> returns a changed board that shares the rest with
@@ -115,12 +108,6 @@ const stops: Array<Stop> = [
       </>
     ),
     notes: {
-      rust: (
-        <>
-          A <code>Vec&lt;Event&gt;</code> spends eight bytes on every event, hit or miss. Splitting
-          it into a stream of tags and a stream of damage means writing a second type by hand.
-        </>
-      ),
       haskell:
         "A linked list of pointers to events on the heap. A flat layout comes from a library, with functions of its own.",
       typescript:
@@ -144,12 +131,6 @@ const stops: Array<Stop> = [
       </>
     ),
     notes: {
-      rust: (
-        <>
-          The iterator advances when <code>next()</code> asks for a hit. It borrows the slice for
-          its lifetime.
-        </>
-      ),
       haskell:
         "The filtered list is lazy. Matching its first element only forces the input through the first hit.",
       typescript: (
@@ -172,13 +153,6 @@ const stops: Array<Stop> = [
       </p>
     ),
     notes: {
-      rust: (
-        <>
-          Const generics tie the two lengths together when they are known at compile time.{" "}
-          <code>NonZeroU32</code> matches <code>1..</code>, and a slice that is never empty is left
-          to a crate.
-        </>
-      ),
       haskell: (
         <>
           <code>NonEmpty</code> is in the standard library. Lengths in types take a library, and
@@ -200,7 +174,6 @@ const stops: Array<Stop> = [
       </p>
     ),
     notes: {
-      rust: "Masks and shifts, kept in step by hand, or a crate that generates them. Nothing here stops a height of 16 from running into the next field.",
       haskell: (
         <>
           The same masks and shifts, with <code>Data.Bits</code>.
@@ -225,7 +198,6 @@ const stops: Array<Stop> = [
       </p>
     ),
     notes: {
-      rust: "Almost line for line. Rust and Squid agree about patterns.",
       haskell:
         "Home ground for Haskell. A list only comes apart from the front, though, so reaching the last element walks all of it.",
       typescript: (
@@ -247,12 +219,6 @@ const stops: Array<Stop> = [
       </p>
     ),
     notes: {
-      rust: (
-        <>
-          No effects, so each capability is a trait, and <code>rng</code> and <code>log</code> are
-          handed to every function that needs them.
-        </>
-      ),
       haskell:
         "The classic answer: a class for each effect, and one monad that carries the state for both.",
       typescript: (
@@ -274,7 +240,6 @@ const stops: Array<Stop> = [
       </p>
     ),
     notes: {
-      rust: "A macro can do it, by matching tokens. The encoder lives inside the macro, so another function over the same fields means another macro, or a procedural one in a crate of its own.",
       haskell: (
         <>
           Written by hand for each type. <code>GHC.Generics</code> can derive it from the names and
@@ -297,7 +262,6 @@ const stops: Array<Stop> = [
       </p>
     ),
     notes: {
-      rust: "Operators are traits: one impl for each pair of types. There are no new operators, so the dot product is a method.",
       haskell: (
         <>
           Haskell defines operators freely too. <code>+</code> belongs to <code>Num</code>, which
@@ -319,7 +283,6 @@ const stops: Array<Stop> = [
       </p>
     ),
     notes: {
-      rust: "LLVM will usually vectorize this loop. Whether it did is something you find out by reading the assembly.",
       haskell:
         "GHC has no vectorizer of its own, and a list is a chain of boxed numbers, read one at a time.",
       typescript: "JavaScript has no SIMD. The engine runs this one number at a time.",
@@ -334,7 +297,7 @@ function Tour() {
         <h1>The tour.</h1>
         <p className="lede">
           Eleven things Squid does its own way. Each comes with the code, and with the same code in
-          Rust, Haskell and TypeScript.
+          Haskell and TypeScript.
         </p>
         <nav className="contents" aria-label="On this page">
           <ul>

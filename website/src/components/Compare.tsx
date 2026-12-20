@@ -15,7 +15,7 @@ const isLanguage = (id: string | undefined): id is LanguageId =>
   languages.some((language) => language.id === id);
 
 /**
- * One piece of code in four languages, on tabs, Squid in front. Each section
+ * One piece of code in three languages, on tabs, Squid in front. Each section
  * keeps its own choice, so the tour reads in Squid unless you ask otherwise.
  */
 export function Compare({ id, what, notes }: CompareProps) {
@@ -73,7 +73,7 @@ export function Compare({ id, what, notes }: CompareProps) {
       <div
         className="tabs"
         role="tablist"
-        aria-label={`Code that ${what}, in four languages`}
+        aria-label={`Code that ${what}, in ${languages.length} languages`}
         // Without `nomemory` the Tab key would return to the tab last focused, not the one chosen.
         {...{ focusgroup: "tablist nomemory" }}
       >

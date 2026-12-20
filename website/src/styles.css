@@ -863,7 +863,7 @@
     color: var(--code-string);
   }
 
-  /* Whatever happens while compiling: `#for`, `@[...]`, a Rust macro's variables. */
+  /* Whatever happens while compiling: `#for`, `@[...]`. */
   .th-meta {
     color: var(--code-meta);
     font-weight: 700;
@@ -934,7 +934,7 @@
     position: relative;
     flex: none;
     min-height: 2.6rem;
-    /* The four names fit side by side on a phone 320px wide. */
+    /* The three names fit side by side on a phone 320px wide. */
     padding: 0.5rem clamp(0.4rem, 2.4vw, 1rem) 0.6rem;
     border: 0;
     border-radius: 0.85rem 0.85rem 0 0;

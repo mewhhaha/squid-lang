@@ -3,10 +3,9 @@
 //
 // Usage: node scripts/check-samples.mjs
 //
-// SQUID, RUSTC and GHC name the commands to run, and may carry arguments: for
+// SQUID and GHC name the commands to run, and may carry arguments: for
 // GHC from a container, GHC="podman run --rm -v .:/src:ro -w /src haskell ghc".
-// Squid and TypeScript are always checked. Rust and Haskell are skipped, and
-// said to be, on a machine without their compiler.
+// Squid and TypeScript are always checked. Haskell is skipped when GHC is absent.
 import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,18 +35,6 @@ async function complaint([program, ...before], args, cwd = samples) {
 const checks = {
   squid: (file) => complaint(command("SQUID", "squid"), ["check", file]),
 
-  rust: (file, source) =>
-    complaint(command("RUSTC", "rustc"), [
-      "--edition=2024",
-      `--crate-type=${/^fn main\b/m.test(source) ? "bin" : "lib"}`,
-      "--emit=metadata",
-      "--out-dir",
-      scratch,
-      "-Adead_code",
-      "-Dwarnings",
-      file,
-    ]),
-
   // A file without `main` is a library, which GHC only accepts under a module name.
   async haskell(file, source) {
     const program = /^main ::/m.test(source);
@@ -76,7 +63,7 @@ async function checkLanguage({ id, ext, name }, present) {
     files.map(async (file) => checks[id](file, await readFile(join(samples, file), "utf8"))),
   );
   if (id === "typescript") return [];
-  const optional = id === "rust" || id === "haskell";
+  const optional = id === "haskell";
   if (optional && problems.includes("missing")) return [[`${name}: no compiler here`, "skip"]];
   return files.map((file, index) => [file, problems[index]]);
 }
