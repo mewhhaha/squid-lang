@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -236,6 +237,44 @@ io noop (): Unit => ()
             cli("build", src, "--function", "missing", status=2)
             self.assertEqual(wasm.read_bytes(), original)
 
+    def test_run_cache(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
+            root = Path(tmp)
+            src = root / "main.sq"
+            dep = root / "dep.sq"
+            src.write_text('import { answer } from "./dep"\nio main (x: U32): U32 => x + answer ()\n')
+            dep.write_text("pub func answer (): U32 => 40\n")
+            self.assertEqual(cli("run", src, "main", "2"), "42\n")
+            record, = (root / "squid-run").iterdir()
+            # A hit still executes the new argument. Pin the timestamp to
+            # verify the compiler did not simply replace the cache entry.
+            os.utime(record, (1000000000, 1000000000))
+            self.assertEqual(cli("run", src, "main", "3"), "43\n")
+            self.assertEqual(record.stat().st_mtime, 1000000000)
+            original = record.read_bytes()
+            self.assertEqual(cli("run", src, "main", "3", "--heap-mb", "8"), "43\n")
+            self.assertNotEqual(record.read_bytes(), original)
+            stamp = dep.stat()
+            dep.write_text("pub func answer (): U32 => 41\n")
+            os.utime(dep, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            record.write_bytes(original)
+            self.assertEqual(cli("run", src, "main", "2"), "43\n")
+            valid = record.read_bytes()
+            record.write_bytes(valid[:-1])
+            self.assertEqual(cli("run", src, "main", "2", "--no-cache"), "43\n")
+            self.assertEqual(record.read_bytes(), valid[:-1])
+            self.assertEqual(cli("run", src, "main", "2"), "43\n")
+            self.assertEqual(record.read_bytes(), valid)
+            dep.unlink()
+            cli("run", src, "main", "2", status=1)
+            self.assertEqual(record.read_bytes(), valid)
+            src.write_text("io main (): U32 => 77\n")
+            self.assertEqual(cli("run", src), "77\n")
+            self.assertEqual(cli("run", src), "77\n")
+            # An unavailable cache must not prevent execution.
+            with patch.dict(os.environ, XDG_CACHE_HOME=str(src)):
+                self.assertEqual(cli("run", src), "77\n")
+
     def test_source_generators(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -257,6 +296,8 @@ io noop (): Unit => ()
             if shutil.which("wasm2wat"):
                 result = json.loads(cli("build", src, "--function", "main", "--require", "no-growth", "--json"))
                 self.assertTrue(result["success"])
+            data.write_text('pub func answer (): U32 => 43\n')
+            self.assertEqual(cli("run", src), "43\n")
             data.write_text('// 🦑\npub func answer (): U32 => 1.5\n')
             report = cli("check", src, "--json", status=1)
             error = next(json.loads(line) for line in report.splitlines() if '"virtual_source"' in line)

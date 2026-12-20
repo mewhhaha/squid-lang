@@ -296,10 +296,17 @@ fn save_log(child: i64, log: Text) -> bool {
 }
 
 fn compile_sync(action: Text, entry: Text, dest: Text, flags: u8[:][:], report: u8[>..]&,
-                machine: bool, extra: Text = "", log: Text = "") -> i64 {
+                machine: bool, extra: Text = "", log: Text = "", cache_run: bool = false) -> i64 {
     let code = generated_project(action,entry,dest,flags,extra,report,machine,log);
     if code >= 0 { return code; }
-    let child = compile_project(action,entry,dest,flags,extra,(log.len > 0) as i64);
+    // Keep one replaceable record per entry. The compiler checks all inputs.
+    var cache: u8[>..] = [];
+    var suffix = str(extra);
+    if cache_run && cache_directory("squid-run",cache) {
+        let path = absolute(entry);
+        format(suffix,"--run-cache\0",cache,"/",hash(path[..]),".bin\0");
+    }
+    let child = compile_project(action,entry,dest,flags,suffix,(log.len > 0) as i64);
     if child == 0 { return fail("Could not start squidc. Set SQUIDC_BIN."); }
     let status = wait_process(child,1);
     let saved = save_log(child,log);

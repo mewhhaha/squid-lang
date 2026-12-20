@@ -35,6 +35,22 @@ It checks a second format pass as well. After reviewing deliberate changes,
 refresh the digests with `--record`. The [CLI fixtures](../../tests/cli/README.md)
 also exercise individual formatter and guest execution cases.
 
+## Running from source
+
+`squid run file.sq` keeps the last successful Wasm build for that entry in
+`squid-run` under `XDG_CACHE_HOME`, `LOCALAPPDATA` or `$HOME/.cache`.
+The compiler resolves imports and parses the project each time. It can
+skip type checking, lowering and Wasm emission when the loaded source
+bytes, resolved graph, prelude and configured compiler identity match.
+Changing an argument or export still executes the guest with the new input.
+
+`squid run file.sq --no-cache` bypasses reads and writes for this cache.
+The separate native library cache for `--aot` stays active. Generated
+projects using the compiler server, explicit dependency artifacts, source
+input mode and allocation reports bypass Wasm reuse. A missing, damaged
+or unwritable cache falls back to ordinary compilation. Modules larger
+than 64 MiB are left uncached. Keep the matching `squidc` with the CLI.
+
 ## Editor
 
 The language server embeds [the editor reference](../editor-docs.json) for keyword,

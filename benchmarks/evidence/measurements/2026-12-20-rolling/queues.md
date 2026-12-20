@@ -33,3 +33,23 @@ All calls returned 258079185 for each rolling window and 496 for the
 persistent summary update. This timing includes startup and excludes
 source compilation. The [bulk-memory workload](../2026-12-20-bulk/README.md)
 measures a separate effect of the interpreter upgrade.
+
+## Running directly from source
+
+The separate [source cache measurements](run-cache.json) hold the CLI,
+compiler, standard library and wtime 0.18.10 constant. Each row uses
+eight alternating pairs after a warmup pair on the same machine and CPU
+under shared load. Times are median wall milliseconds including CLI and
+compiler process startup. This experiment includes a fresh project load
+and parse on both sides. Compare times within a row.
+
+| Command | With `--no-cache` | With Wasm reuse | Speedup |
+| --- | ---: | ---: | ---: |
+| `squid run "$file" group 4096` | 387.63 | 176.57 | 2.20× |
+| `squid run "$file" group 4096 --aot` | 240.80 | 38.38 | 6.27× |
+| `squid run examples/scalar.sq answer` | 23.08 | 12.19 | 1.89× |
+
+Here `file=tests/lang/batch_a/reductions_ownership_execution.sq`.
+The two native commands shared an already populated native code cache.
+Every call returned 258079185 for the rolling workload or 42 for the
+scalar control. The Wasm matched the final column above byte for byte.

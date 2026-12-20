@@ -396,12 +396,12 @@ squid run examples/streams.sq run 7
 squid test tests/std/iter.sq --json
 ```
 
-For repeated compute-heavy calls, build the Wasm once and try
-`squid run module.wasm export_name --aot`. On Linux x64 the
-[rolling-window example](benchmarks/evidence/measurements/2026-12-20-rolling/0.18.1.md)
-went from 375 ms interpreted to 30 ms on the first native call and 15 ms
-with cached native code. Running from source each time reduced the cached
-speedup from 24.9× to 2.9×. Small programs can take longer with `--aot`.
+Repeated `squid run file.sq` calls [reuse compiled Wasm](tools/squid-cli-goose/README.md#running-from-source)
+when the source, imports and compiler configuration still match. Use
+`--no-cache` to skip this step. On Linux x64 the [rolling example](benchmarks/evidence/measurements/2026-12-20-rolling/queues.md)
+took 177 ms with reuse and 388 ms without. Adding `--aot` for native
+execution reduced the repeated call to 38 ms. Small programs can take
+longer with `--aot`. Running a prebuilt `.wasm` file also skips parsing.
 
 For a plain Wasm build, `--runtime-index-checks` permits unresolved array
 indices and keeps their runtime traps. To enforce a specific optimization,

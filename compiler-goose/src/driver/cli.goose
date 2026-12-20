@@ -245,6 +245,7 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
  if !project_command&&command!=Command.build {first_option=args.len;for arg,index in args[3..] {if starts(arg,"--") {first_option=index+3;break;}}}
  if project_command||first_option<args.len {
   if command==Command.lex {return false,Error.none;}
+  var run_cache:const u8[:]=default<const u8[:]>();
   var aliases:project::Alias[>..]=[];var options=Options{..};var dependency_path=opt::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var report_alloc=false;var test_mode=false;var check_only=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var runtime_indices=false;var explicit_proofs=false;var custom_budgets=false;var policy=Policy{..};var at=first_option;
   while at<args.len {
    let arg=args[at];
@@ -271,6 +272,7 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
    else if arg=="--alias" {var split:i64=-1;for byte,index in value {if byte=='=' {split=index;break;}}if split<0 {return false,Error.none;}aliases.push(project::Alias{value[..split],value[split+1..]});}
    else if arg=="--input-mode" {if value=="project" {options.input_mode=project::InputMode.project;}else if value=="source" {options.input_mode=project::InputMode.source;}else {return false,Error.none;}}
    else if arg=="--prelude" {if value=="none" {options.prelude_path=opt::none<const u8[:]>();}else {options.prelude_path=opt::some<const u8[:]>(value);}}
+   else if arg=="--run-cache" {if command!=Command.build_project || run_cache.len!=0 || value==args[3] {return false,Error.none;}run_cache=value;}
    else if arg=="--dependencies" {if !isBuild(command)||dependency_path.present {return false,Error.none;}dependency_path=opt::some<const u8[:]>(value);}
    else {return false,Error.none;}
   }
@@ -287,12 +289,13 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
    squid_config_state::configureRuntimeIndexChecks(true);
   }
   options.aliases=aliases[..];
+  if profile || report_alloc {run_cache=default<const u8[:]>();}
   if command==Command.dependencies||dependency_path.present {if profile||semantic_workers||relaxed_simd||tail_calls||memory64||single_shot||custom_budgets {return false,Error.none;}var out=stdout;return squid_reuse_dependency_cli::process(out,command==Command.dependencies,args[2],args[3],dependency_path,options,squid_config_state::configured_identity);}
   var selected=Command.build_project;if command==Command.parse||command==Command.parse_project {selected=Command.parse_project;}else if command==Command.check||command==Command.check_project {selected=Command.check_project;}else if command==Command.doc_project {selected=Command.doc_project;}
   var end=first_option;if selected==Command.build_project||project_command {end=3;}var success=true;
   for filename in args[2..end] {var output=opt::none<const u8[:]>();if selected==Command.build_project {output=opt::some<const u8[:]>(args[3]);}
    var error_detail:u8[>..]=[];
-   let accepted,error=processProject(stdout,selected,filename,options,profile,output,policy,error_detail,check_only,exiting,prelude,prelude_lengths,prelude_text,prelude_module);
+   let accepted,error=processProject(stdout,selected,filename,options,profile,output,policy,error_detail,check_only,exiting,prelude,prelude_lengths,prelude_text,prelude_module,run_cache);
    if error!=Error.none {var written=Error.none;if error_detail.len!=0 {written=diagnostic(stdout,filename,stageName(selected),err::error_name(error),0,0,error_detail[..]);}else {written=diagnostic(stdout,filename,stageName(selected),err::error_name(error),0,0,"Compiler operation failed");}return false,written;}
    success=success&&accepted;}
   return success,Error.none;

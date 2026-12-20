@@ -237,12 +237,15 @@ fn runtime_command(argv: u8[:][:], aot: Aot) -> i32 {
     let action = argv[1];
     if !aot.enabled && !file_exists(tool("SQUID_GOOSE_HOST","squid-host-goose")) { return fail(no_host,2); }
     var engine = Engine {..};
+    var cache_run = true;
     var opts: u8[:][>..] = [];
     var values: Text[>..] = [];
     var i = 2;
     while i < argv.len {
         let a = argv[i];
         i++;
+        if action == "run" && a == "--no-cache" { cache_run = false; continue; }
+        if a == "--dependencies" { cache_run = false; }
         if aot.enabled && one_of(a,"--profile --fuel") { return fail(str(a," requires interpreter execution"),2); }
         if a == "--profile" && i < argv.len {
             if !one_of(argv[i],"mvp stable-core untrusted-worker all-phase3-core") { return fail("unknown wtime profile",2); }
@@ -271,7 +274,7 @@ fn runtime_command(argv: u8[:][:], aot: Aot) -> i32 {
     if action == "run" && ends_with(path,".sq") {
         let tmp = temporary_path();
         var report: u8[>..] = [];
-        let status = compile_sync("build-project",path,tmp,opts,report,false);
+        let status = compile_sync("build-project",path,tmp,opts,report,false,"","",cache_run);
         let ok = read_file(tmp,wasm);
         let _ = delete_file(tmp);
         if status != 0 || !ok { return fail(report); }

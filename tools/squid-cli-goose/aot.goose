@@ -55,13 +55,7 @@ fn aot_options(argv: u8[:][:], args: u8[:][>..]&, a: Aot&) -> i32 {
 
 fn build_native(a: Aot, wasm: Text, library: u8[>..]&) -> i32 {
     var cache: u8[>..] = [];
-    if !env("XDG_CACHE_HOME",cache) && !env("LOCALAPPDATA",cache) {
-        if !env("HOME",cache) { return fail("Set XDG_CACHE_HOME for the AOT cache"); }
-        cache.append("/.cache");
-    }
-    if !make_dir(cache) { return fail("Cannot create cache directory"); }
-    cache.append("/squid-aot");
-    if !make_dir(cache) { return fail("Cannot create AOT cache"); }
+    if !cache_directory("squid-aot",cache) { return fail("Cannot create AOT cache. Set XDG_CACHE_HOME."); }
     var cmd = str(tool("WTIME_AOT_BIN","wtime-aot"),"\0build\0",wasm,"\0--cache\0",cache,"\0--cdylib\0--backend\0",a.backend,"\0");
     if a.pages || one_of(a.backend,"x64 aarch64") { cmd.append("--guard-pages\0"); }
     if a.c_opt.len > 0 { format(cmd,"--c-opt\0",a.c_opt,"\0"); }

@@ -32,6 +32,16 @@ fn int_field(n: json::Node?, key: Text) -> i64 {
     return v;
 }
 
+fn cache_directory(name: Text, dir: u8[>..]&) -> bool {
+    if !env("XDG_CACHE_HOME",dir) && !env("LOCALAPPDATA",dir) {
+        if !env("HOME",dir) || dir.len == 0 { return false; }
+        dir.append("/.cache");
+    }
+    if dir.len == 0 || !make_dir(dir) { return false; }
+    format(dir,"/",name);
+    return make_dir(dir);
+}
+
 fn home() -> u8[>..] {
     var root: u8[>..] = [];
     if env("SQUID_HOME",root) { return root; }

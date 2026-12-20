@@ -5,6 +5,8 @@ from 152 ms to 15 ms. The interpreter now processes whole spans within a
 Wasm page for bulk memory operations. The cost of the same CLI and host
 startup is more visible at 64 KiB. A scalar sum shows little change.
 
+![Elapsed times for buffer duplication and a scalar control](bulk.svg)
+
 | Workload | wtime 0.18.4 | wtime 0.18.10 | Speedup |
 | --- | ---: | ---: | ---: |
 | Duplicate 65,537 bytes | 11.32 ms | 10.99 ms | 1.03× |
