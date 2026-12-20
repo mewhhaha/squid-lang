@@ -476,7 +476,7 @@ class Editor(unittest.TestCase):
             self.assertNotIn("RAW_INTRINSIC", cli("lint", std, "--json"))
 
 
-def editor_session(docs, requests, root=None):
+def editor_session(docs, requests, root=None, cli_path=CLI):
     frames = []
 
     def send(method, params, key=None):
@@ -497,7 +497,7 @@ def editor_session(docs, requests, root=None):
              "position": {"line": line, "character": col}, **options}, key)
     send("shutdown", {}, "end")
     send("exit", {})
-    out = subprocess.check_output([CLI, "lsp", "--stdio"], input=b"".join(frames), timeout=15)
+    out = subprocess.check_output([cli_path, "lsp"], input=b"".join(frames), timeout=15)
     replies = {}
     while out:
         header, out = out.split(b"\r\n\r\n", 1)
@@ -510,6 +510,66 @@ def editor_session(docs, requests, root=None):
 
 
 class LanguageServer(unittest.TestCase):
+    @unittest.skipUnless((ROOT / "tools/squid-cli/target/release/squid").is_file(), "needs Rust CLI")
+    def test_editor_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "main.sq"
+            uri = src.as_uri()
+            source = ("type Pt = { x: U32, y: U32 }\n"
+                      "func make (x: U32) -> (y: U32): Pt =>\n  return { x, y }\n"
+                      "func call (): Pt => make 1 2\n"
+                      'test "point":\n  let p: Pt = call ()\n  return p.x == 1\n')
+            src.write_text(source)
+            requests = {
+                "rename": ("rename", 1, 11, {"newName": "px"}),
+                "prepare": ("prepareRename", 1, 11, {}),
+                "call": ("signatureHelp", 3, 27, {}),
+                "test": ("codeLens", 0, 0, {}),
+                "type": ("typeDefinition", 5, 6, {}),
+            }
+            def compare(binary):
+                r = editor_session({uri: source}, requests, Path(tmp).as_uri(), binary)
+                return (r["init"]["capabilities"], r["prepare"], r["rename"],
+                        r["call"]["activeParameter"], r["test"][0]["command"],
+                        r["type"]["range"]["start"]["line"])
+
+            self.assertEqual(compare(CLI), compare(ROOT / "tools/squid-cli/target/release/squid"))
+
+    def test_refactors_and_source_actions(self):
+        uri = "file:///tmp/actions.sq"
+        source = ('import * as bytes from "std/bytes"\nimport { lines } from "std/text"\n'
+                  'import { parse_u32 } from "std/text"\n'
+                  'type Dir is data = $North | $South | $East | $West\n'
+                  'func demo (d: Dir) -> (s: Text): U32 =>\n'
+                  '  let ls = lines s\n  let v = parse_u32 s\n'
+                  '  let flag = if ls.length > 0 then 1 else 2\n'
+                  '  case d of\n    $North => return 1\n  return flag\n')
+
+        def actions(line, start, end, *kinds):
+            return ("codeAction", line, start, {"context": {"only": kinds}, "range": {
+                "start": {"line": line, "character": start}, "end": {"line": line, "character": end}}})
+
+        r = editor_session({uri: source}, {
+            "imports": actions(0, 0, 2, "source.organizeImports"),
+            "let": actions(5, 6, 6, "refactor.rewrite"),
+            "invert": actions(7, 14, 14, "refactor.rewrite"),
+            "case": actions(8, 3, 3, "quickfix"),
+            "extract": actions(7, 16, 29, "refactor.extract"),
+        })
+
+        def replacements(key):
+            self.assertEqual(len(r[key]), 1, (key, r[key]))
+            return [x["newText"] for x in r[key][0]["edit"]["changes"][uri]]
+
+        self.assertEqual(replacements("imports"), ['import { lines, parse_u32 } from "std/text"'])
+        self.assertEqual(replacements("let"), [": Lines"])
+        self.assertEqual(replacements("invert"), ["if not (ls.length > 0) then 2 else 1"])
+        self.assertEqual(replacements("case"), ["\n    $South => @hole\n    $East => @hole\n    $West => @hole"])
+        self.assertEqual(replacements("extract"), ["let extracted = ls.length > 0\n  ", "extracted"])
+        source = "func run (): U32 =>\n  let x = @copy 1\n  return @copy 2\n"
+        r = editor_session({uri: source}, {"all": actions(0, 0, 0, "source.fixAll")})
+        self.assertEqual(replacements("all"), ["", ""])
+
     def test_signature_help(self):
         uri = "untitled:sig"
         src = ("func add3 (a: U32) -> (b: U32) -> (c: U32): U32 => a + b + c\n"

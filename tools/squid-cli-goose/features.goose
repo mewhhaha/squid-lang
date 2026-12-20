@@ -1,3 +1,4 @@
+import actions;
 import live;
 import insight;
 import navigation;
@@ -234,7 +235,7 @@ fn document_feature(server: Session, method: Text, params: json::Node?, uri: Tex
     if method == "textDocument/semanticTokens/full" { return semantic_tokens(s,w); }
     let cursor = offset(s,json::member(params,"position"));
     if method == "textDocument/signatureHelp" { return signature_help(server,uri,s,w,cursor); }
-    if method == "textDocument/inlayHint" { return inlay_hints(w,s,params); }
+    if method == "textDocument/inlayHint" { return inlay_hints(server,uri,w,s,params); }
     if method == "textDocument/codeLens" { return code_lenses(server,w,s,uri); }
     var chosen = -1;
     for t,i in w {
@@ -248,22 +249,8 @@ fn document_feature(server: Session, method: Text, params: json::Node?, uri: Tex
     let name = at(w,chosen);
     if method == "textDocument/typeDefinition" { return type_definition(server,uri,w,s,chosen); }
     if method == "textDocument/implementation" { let _ = implementations(server,name,out); }
-    else if method == "textDocument/codeAction" {
-        var issues: Issue[>..] = [];
-        var messages: u8[>..] = [];
-        lint(w,issues,messages,uri);
-        let region = json::member(params,"range");
-        let start = offset(s,json::member(region,"start"));
-        let end = offset(s,json::member(region,"end"));
-        for d in issues {
-            if (d.replacement == 0 && d.code != "REDUNDANT_COPY") || d.end < start || d.start > end { continue; }
-            let pos = d.msg+d.len;
-            let replacement = messages[pos..pos+d.replacement];
-            comma(out);
-            format(out,"{\"title\":",quote(message(d,messages)),",\"kind\":\"quickfix\",\"edit\":{\"changes\":{",quote(uri),
-                ":[{\"range\":",span(s,d.start,d.end),",\"newText\":",quote(replacement),"}]}}}");
-        }
-    } else if method == "textDocument/completion" {
+    else if method == "textDocument/codeAction" { return code_actions(server,params,uri,s,w); }
+    else if method == "textDocument/completion" {
         for word in split(str(keywords," ",builtins),' ') {
             comma(out);
             format(out,"{\"label\":",quote(word),",\"kind\":14}");
@@ -332,7 +319,7 @@ fn document_feature(server: Session, method: Text, params: json::Node?, uri: Tex
             }
             var ty: u8[>..] = [];
             if probe != decl && annotation(w,s,decl).len == 0 { ty = live_type(server,uri,w[probe]); }
-            if ty.len == 0 { ty.append(inferred(w,s,resolved,decl)); }
+            if ty.len == 0 { ty = binding_type(server,uri,w,s,resolved,decl); }
             return hover_info(s,w,decl,span(s,w[chosen].start,w[chosen].end),ty);
         } else { return reference_hover(name,span(s,w[chosen].start,w[chosen].end)); }
         return str("{\"contents\":{\"kind\":\"markdown\",\"value\":",quote(md),"},\"range\":",span(s,w[chosen].start,w[chosen].end),"}");

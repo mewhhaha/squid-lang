@@ -177,7 +177,27 @@ fn inferred(w: const Word[:], s: Text, ids: const i64[:], idx: i64) -> Text {
     return "";
 }
 
-fn inlay_hints(w: const Word[:], s: Text, params: json::Node?) -> u8[>..] {
+// Use a declared return type for an imported call even before a live
+// completion session has finished its initial check.
+fn binding_type(server: Session, uri: Text, w: const Word[:], s: Text, ids: const i64[:], idx: i64) -> u8[>..] {
+    let ty = inferred(w,s,ids,idx);
+    if ty.len > 0 || idx < 0 || at(w,idx+1) != "=" || idx+2 >= w.len { return str(ty); }
+    var call = idx+2;
+    if at(w,call+1) == "." { call += 2; }
+    if call >= w.len || !identifier(w[call]) || w[call].line != w[idx].line { return str(""); }
+    let literal = imported(w,call,ids[call]);
+    if literal.len == 0 { return str(""); }
+    var data: u8[>..] = [];
+    if !read_source(server,module_uri(server,uri,literal),data) { return str(""); }
+    var other: Word[>..] = [];
+    var layout: u32[>..] = [];
+    let _ = scan(data,other,layout);
+    let target = lookup(other,w[call].text);
+    if target < 0 || symbol_kind(other,target) != 12 || call+1 >= row_end(w,call) { return str(""); }
+    return str(annotation(other,data,target));
+}
+
+fn inlay_hints(server: Session, uri: Text, w: const Word[:], s: Text, params: json::Node?) -> u8[>..] {
     let ids = bindings(w);
     let region = json::member(params,"range");
     var start = 0;
@@ -190,7 +210,7 @@ fn inlay_hints(w: const Word[:], s: Text, params: json::Node?) -> u8[>..] {
     for t,i in w {
         if t.start < start || t.end > end { continue; }
         if one_of(at(w,i-1),"let const") && at(w,i+1) == "=" {
-            let ty = inferred(w,s,ids,i);
+            let ty = binding_type(server,uri,w,s,ids,i);
             if ty.len > 0 {
                 comma(out);
                 format(out,"{\"position\":",position(s,t.end),",\"kind\":1,\"label\":",quote(str(": ",ty)),"}");
