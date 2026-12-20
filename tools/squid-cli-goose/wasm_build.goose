@@ -235,7 +235,7 @@ fn optimize(bytes: Code&, opts: WasmBuild, cold: const i64[:], args: u8[:][:], e
 // Check the exact module being delivered. Keep the compiler's diagnostics
 // separate from the checker's JSON receipt, including for virtual sources.
 fn checked_build(entry: Text, dest: Text, args: u8[:][:], opts: WasmBuild, machine: bool) -> i32 {
-    let tmp = temporary_wasm();
+    let tmp = temporary_path();
     let log = str(tmp,".log");
     var report: Code = [];
     let status = compile_sync("build-project",entry,tmp,args,report,machine,"",log);
@@ -262,7 +262,7 @@ fn checked_build(entry: Text, dest: Text, args: u8[:][:], opts: WasmBuild, machi
 }
 
 fn staged_build(entry: Text, dest: Text, args: u8[:][:], opts: WasmBuild, machine: bool) -> i32 {
-    let tmp = temporary_wasm();
+    let tmp = temporary_path();
     let extra = if opts.wasi { "--single-shot\0" } else { "" };
     var report: Code = [];
     let status = compile_sync("build-project",entry,tmp,args,report,machine,extra);

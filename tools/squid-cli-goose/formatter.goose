@@ -1,3 +1,4 @@
+import parentheses;
 import reflow;
 import std;
 import source;
@@ -7,7 +8,7 @@ namespace tok = squid_parse_token;
 fn prefix(w: const Word[:], i: i64) -> bool {
     if i == 0 { return true; }
     let prev = w[i-1];
-    return prev.tag == tok::symbol || one_of(prev.text, "( [ { = => : := -> <- <~ , ; .. return yield if then else of in and or not case");
+    return prev.tag == tok::symbol || one_of(prev.text, "( [ { = => : := -> <- <~ , ; .. * | ^ return yield if then else of in and or not case");
 }
 
 fn use_witness(row: const Word[:], colon: i64) -> bool {
@@ -26,7 +27,9 @@ fn spaced(w: const Word[:], i: i64, tick: bool) -> bool {
     if a == ":" { return !(joined && (prefix(w,i-1) || use_witness(w,i-1))); }
     if a == "{" && b == "}" { return false; }
     if a == "." || b == "." { return !joined; }
-    if a == ".." || b == ".." || (before == ".." && one_of(a, "= <")) { return false; }
+    if a == ".." || b == ".." { return false; }
+    // A tight negative bound would merge into a single =- or <- operator.
+    if before == ".." && one_of(a,"= <") { return b == "-"; }
     if a == "?" && before == "[" && at(w,i+1) == ";" { return false; }
     if joined {
         if one_of(a, "# @ $") { return false; }
@@ -58,7 +61,7 @@ fn top_item(w: const Word[:], var start: i64) -> Block {
         let row = w[start..end];
         if starts_with(row[0].text,"//!") { return Block {"module",false}; }
         if attribute(row) { tagged = true; }
-        if row[0].tag != tok::comment && (!attribute(row) || row[row.len-1].text != "]") {
+        if row[0].tag != tok::comment && (!attribute(row) || row[row.len-1].text != "]" && row[row.len-1].tag != tok::comment) {
             var head = 0;
             while one_of(at(row,head),"pub comptime") { head++; }
             let kind = at(row,head);
@@ -82,7 +85,7 @@ fn blank_before(w: const Word[:], start: i64, previous: i64, depth: i64, last: B
     if linked && !blank {
         if starts_with(prev[0].text,"//!") {
             if starts_with(first.text,"//!") { return false; }
-        } else if prev[0].tag == tok::comment || prev[prev.len-1].text == "]" { return false; }
+        } else if prev[0].tag == tok::comment || prev[prev.len-1].text == "]" || prev[prev.len-1].tag == tok::comment { return false; }
     }
     let old = last;
     last = top_item(w,start);
@@ -127,9 +130,30 @@ fn verified(out: Text, words: const Word[:], layout: const u32[:]) -> bool {
     if !scan(out,check,tags) || check.len != words.len { return false; }
     if layout.len != 0 && tags[..] != layout { return false; }
     for t,i in check {
-        if t.text != words[i].text { return false; }
+        if t.tag != words[i].tag || t.text != words[i].text { return false; }
     }
     return true;
+}
+
+// The lexer reads runs of operator characters as one symbol. Split a
+// constructor attached to a binding arrow or map operator before spacing.
+fn separate_constructors(words: Word[>..]&) {
+    var i = 0;
+    while i+1 < words.len {
+        let t = words[i];
+        i++;
+        if !one_of(t.text,"<-$ <~$ <$>$") || t.end != words[i].start || words[i].tag != tok::type_identifier { continue; }
+        var op = t;
+        op.end--;
+        op.text = t.text[..t.text.len-1];
+        if op.text == "<-" { op.tag = tok::left_arrow; }
+        if op.text == "<~" { op.tag = tok::left_tilde; }
+        words[i-1] = op;
+        words.push(t);
+        var j = words.len-1;
+        while j > i { words[j] = words[j-1]; j--; }
+        words[i] = Word {"$",tok::hash,op.end,t.end,t.line,t.col+op.text.len,t.indent};
+    }
 }
 
 fn format_source(s: Text) -> u8[>..] {
@@ -139,6 +163,8 @@ fn format_source(s: Text) -> u8[>..] {
     normalize_indent(words);
     let spaced = render(words);
     if !verified(spaced,words,layout) { return str(s); }
+    separate_constructors(words);
+    normalize_groups(words);
     reflow(words);
     let out = render(words);
     if !verified(out,words,layout[..0]) { return str(s); }

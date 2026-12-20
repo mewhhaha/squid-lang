@@ -225,10 +225,10 @@ fn display_result(tag: u8, data: Text) -> i32 {
     return 0;
 }
 
-fn temporary_wasm() -> u8[>..] {
+fn temporary_path(suffix: Text = ".wasm") -> u8[>..] {
     var tmp: u8[>..] = [];
     if !env("TMPDIR",tmp) && !env("TEMP",tmp) { tmp.append("/tmp"); }
-    return str(tmp,"/squid-",random_seed(),".wasm");
+    return str(tmp,"/squid-",random_seed(),suffix);
 }
 
 let no_host = "Could not start squid-host-goose. Set SQUID_GOOSE_HOST.";
@@ -269,7 +269,7 @@ fn runtime_command(argv: u8[:][:], aot: Aot) -> i32 {
     if opts.len > 0 && (action != "run" || !ends_with(path,".sq")) { return fail(str("Unexpected option ",opts[0]),2); }
     var wasm: u8[>..] = [];
     if action == "run" && ends_with(path,".sq") {
-        let tmp = temporary_wasm();
+        let tmp = temporary_path();
         var report: u8[>..] = [];
         let status = compile_sync("build-project",path,tmp,opts,report,false);
         let ok = read_file(tmp,wasm);
@@ -296,7 +296,7 @@ fn runtime_command(argv: u8[:][:], aot: Aot) -> i32 {
             let param = type_name(f.param);
             var count = 0;
             if ends_with(param,"]") { count = data.len/width_of(param[2..param.len-1]); }
-            return run_native(aot,wasm,temporary_wasm(),f.name,param,type_name(f.result),data,count);
+            return run_native(aot,wasm,temporary_path(),f.name,param,type_name(f.result),data,count);
         }
         call(input,f.name,data);
         result = f.result;

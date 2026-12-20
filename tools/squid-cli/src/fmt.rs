@@ -1526,8 +1526,11 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
             {
                 // A borrow prefix stays attached to its operand.
                 false
+            } else if matches!(pval, "..=" | "..<") && val == "-" {
+                // Keep the lexer from merging the range suffix into =- or <-.
+                true
             } else if matches!(val, ".." | "..=" | "..<") || matches!(pval, ".." | "..=" | "..<") {
-                // Canonical tight range syntax: `0..n`, `0..=255`, `0..<n`, `'a'..='z'`, `-10..=-1`.
+                // Canonical tight range syntax: `0..n`, `0..=255`, `0..<n`, `'a'..='z'`, `-10..= -1`.
                 false
             } else if matches!(pval, "return" | "for" | "while" | "break" | "continue")
                 && val == "["
@@ -3471,7 +3474,7 @@ type Lower = 'a'..='z' | '0'..='9'
 func slice_demo (source: Text) -> (ch: U32): (&[U32], Bool) =>
   let view = &source[0..source.length]
   let ok = case ch of
-    -10..=-1 => false
+    -10..= -1 => false
     0..=255 => true
     _ => false
   return (view, ok)

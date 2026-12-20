@@ -31,13 +31,18 @@ Use `squid build --aot input.sq -o output.so` to save a shared library.
 
 To compare formatting and lint findings across the examples, standard
 library and test suites, build both CLIs with `just build` and run
-`python3 tools/squid-cli-goose/compare.py`.
+`python3 tools/squid-cli-goose/compare.py`. CI checks every diagnostic
+location, severity and rule, compares formatted bytes and runs a second
+formatting pass to check that the result stays the same.
 
 ## Editor
 
 Both editors embed [the same reference](../editor-docs.json) for keyword,
-operator and intrinsic documentation. The Goose formatter uses the compiler
-lexer to check that its output has the same tokens, layout and comments.
+operator and intrinsic documentation. The Goose formatter checks whitespace
+edits against the compiler lexer, normalizes expression parentheses and
+wraps long declarations, pipelines, conditionals and literals. It checks
+the resulting tokens and comments again and asks the compiler to parse
+changed files before writing them when the compiler is available.
 The CLI and editor share lint diagnostics and fixes.
 
 The language server accepts full-document updates and reports UTF-16
@@ -171,8 +176,7 @@ test reports, guide topics, API documentation, package manifests, path
 and Git dependencies, native and WASI builds and the editor commands above.
 There is no fallback from the Goose executable to Rust.
 
-Matching editor capabilities does not guarantee identical results. The
-formatter preserves existing parentheses and long expressions. Rename uses
+Matching editor capabilities does not guarantee identical results. Rename uses
 lexical scope and direct imports. Complex patterns, re-exports, inferred
 types and specialized refactorings such as handler generation have incomplete
 coverage. Organize imports skips commented or split import blocks to keep

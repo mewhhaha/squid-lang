@@ -92,6 +92,7 @@ jobs:
           python3 scripts/build_goose_cli.py
           export SQUID_BIN="$PWD/build/squid"
           python3 tools/squid-cli-goose/test.py
+          python3 tools/squid-cli-goose/compare.py
           python3 tools/squid-host-goose/test.py
           RUSTFLAGS="-D warnings" cargo test --locked --manifest-path tools/squid-cli/Cargo.toml --test lsp_diagnostics --test wasi_cli
           RUSTFLAGS="-D warnings" cargo test --locked --manifest-path tools/squid-cli/Cargo.toml --test harness_smoke -- build_policy payload_contract

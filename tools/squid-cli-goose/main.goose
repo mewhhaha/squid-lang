@@ -67,6 +67,18 @@ fn rewrite(path: Text, src: u8[>..]&) -> bool {
     return true;
 }
 
+fn parses(formatted: Text) -> bool {
+    let compiler = tool("SQUIDC_BIN","squidc");
+    if !file_exists(compiler) { return true; }
+    let path = temporary_path(".sq");
+    if !write_file_atomic(path,formatted) { return false; }
+    var report: u8[>..] = [];
+    let status = command(str(compiler,"\0parse\0",path,"\0"),report);
+    let _ = delete_file(path);
+    if status != 0 { write_stderr("Formatted output failed to parse. File left unchanged.\n"); }
+    return status == 0;
+}
+
 fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
     var s: u8[>..] = [];
     if opts.stdin { read_stdin(s); }
@@ -80,7 +92,7 @@ fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
         stats.changed++;
         if opts.check {
             if !opts.stdin { write_stderr(str("needs formatting: ",path,"\n")); }
-        } else if !write_file_atomic(path,result) { return false; }
+        } else if !parses(result) || !write_file_atomic(path,result) { return false; }
     }
     return true;
 }

@@ -426,6 +426,22 @@ class Editor(unittest.TestCase):
                 self.assertEqual(result, expected + "\n")
                 cli("fmt", "--stdin", "--check", source=result)
 
+    def test_expression_grouping(self):
+        for before, after in [
+            ("(a*b)+c or b and c", "a * b + c or (b and c)"),
+            ("a | b & c", "a | (b & c)"),
+            ("x << 1+2", "x << (1 + 2)"),
+            ("solve ((a+1) * (b+1))", "solve ((a + 1) * (b + 1))"),
+            ("(x+y).to_u8", "(x + y).to_u8"),
+            ("#[(+ 1),(* 3),(10 -)]", "#[(+ 1), (* 3), (10 -)]"),
+            ("increment<$>$Just value", "increment <$> $Just value"),
+            ("case x of\n  -10 ..= -1 => false", "case x of\n  -10..= -1 => false"),
+        ]:
+            with self.subTest(before=before):
+                result = cli("fmt", "--stdin", source="func f x => " + before)
+                self.assertEqual(result, "func f x => " + after + "\n")
+                cli("fmt", "--stdin", "--check", source=result)
+
     def test_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"
@@ -440,6 +456,9 @@ class Editor(unittest.TestCase):
             self.assertEqual((skip / "bad.sq").read_text(), "let y=3")
             cli("fmt", tmp, "--check")
             cli("fmt", "--unknown", status=2)
+            src.write_text("let x= + ")
+            cli("fmt", src, status=1)
+            self.assertEqual(src.read_text(), "let x= + ")
 
     def test_lints(self):
         with tempfile.TemporaryDirectory() as tmp:

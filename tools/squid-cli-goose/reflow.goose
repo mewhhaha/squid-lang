@@ -1,6 +1,7 @@
 // Reflow whole rows of compiler tokens. Keep source offsets for spacing
 // decisions even when a token moves to another physical line.
 import std;
+import parentheses;
 import source;
 import formatter;
 import parse.token;
@@ -27,7 +28,7 @@ struct Rows { out: Word[>..]&, line: i64, base: i64 }
 fn piece(rows: Rows&, row: const Word[:], indent: i64, prefix: Text = "", suffix: Text = "") {
     if row.len == 0 { return; }
     let col = rows.base+indent;
-    if prefix.len > 0 { rows.out.push(Word {prefix,tok::symbol,0,0,rows.line,col,col}); }
+    if prefix.len > 0 { rows.out.push(Word {prefix,tok::pipe,0,0,rows.line,col,col}); }
     for t in row {
         var item = t;
         item.line = rows.line;
@@ -97,12 +98,12 @@ fn stack_literal(rows: Rows&, row: const Word[:]) -> bool {
             depth++;
         } else if closing(t.text) {
             depth--;
-            if depth == 0 && open >= 0 && comma_seen && i-open > right-left && at(row,i-1) != "," {
+            if depth == 0 && open >= 0 && comma_seen && i-open > right-left {
                 left = open;
                 right = i;
             }
         } else if depth == 1 {
-            if t.text == "," { comma_seen = true; }
+            if t.text == "," && !closing(at(row,i+1)) { comma_seen = true; }
             if one_of(t.text,"| ;") { open = -1; }
         }
     }
@@ -151,7 +152,11 @@ fn split_row(rows: Rows&, row: const Word[:], next: Text) -> bool,i64 {
             opens.resize(opens.len-1);
             if opens.len == 0 && attribute(row[head..]) && i+1 < row.len {
                 piece(rows,row[head..i+1],0);
-                if head > 0 { rows.out.push(Word {"pub",row[0].tag,0,0,rows.line,0,rows.base}); }
+                for part in row[..head] {
+                    var item = part;
+                    item.line = rows.line;
+                    rows.out.push(item);
+                }
                 piece(rows,row[i+1..],0);
                 return true,0;
             }
@@ -213,18 +218,33 @@ fn reflow(w: Word[>..]&) {
         var start = 0;
         var owner = -1;
         var extra = 0;
+        var pending_return = false;
+        var shifted_return = false;
         while start < w.len {
             let end = row_end(w,start);
             let row = w[start..end];
             let indent = row[0].indent;
             if start > 0 && row[0].line > w[start-1].line+1 { rows.line++; }
-            if indent <= owner { extra = 0; }
+            // Same-column lambdas after a split "=> return" still belong
+            // to that return, including successive returned functions.
+            if indent == owner && pending_return {
+                if !shifted_return { extra += 2; shifted_return = true; }
+                pending_return = row[row.len-1].text == "return";
+            } else {
+                if indent <= owner { extra = 0; }
+                pending_return = false;
+            }
             rows.base = indent+extra;
             let split,shift = split_row(rows,row,at(w,end));
             if !split { piece(rows,row,0); }
             else {
                 changed = true;
-                if shift > 0 { extra += shift; owner = indent; }
+                if shift > 0 {
+                    extra += shift;
+                    owner = indent;
+                    pending_return = row[row.len-1].text == "return";
+                    shifted_return = false;
+                }
             }
             start = end;
         }
@@ -232,6 +252,7 @@ fn reflow(w: Word[>..]&) {
         w.resize(0);
         w.append(out);
         normalize_indent(w);
+        normalize_groups(w);
         out.resize(0);
     }
 }

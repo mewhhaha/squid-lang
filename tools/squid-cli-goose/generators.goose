@@ -99,7 +99,7 @@ fn run_generator(path: Text, input: Text, rule: json::Node&, flags: u8[:][:], pa
             options.push(arg); options.push(flags[i+1]);
         }
     }
-    let tmp = temporary_wasm();
+    let tmp = temporary_path();
     let child = compile_project("build-project",path,tmp,options);
     if child == 0 { return "Could not start generator compiler"; }
     let status = wait_process(child,1);

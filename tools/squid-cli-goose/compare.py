@@ -29,7 +29,8 @@ def main():
         print(group, delta.total(), Counter(entry[-1] for entry in delta.elements()))
     if old != new:
         raise SystemExit("Lint diagnostics differ")
-    total = matched = 0
+    total = 0
+    different = []
     unstable = []
     for path in paths:
         base = ROOT / path
@@ -40,9 +41,11 @@ def main():
             total += 1
             if run(GOOSE, "fmt", "--stdin", data=result) != result:
                 unstable.append(file)
-            if result == run(REFERENCE, "fmt", "--stdin", data=before):
-                matched += 1
-    print(f"Identical formatting: {matched}/{total}. Stable second pass: {total-len(unstable)}/{total}.")
+            if result != run(REFERENCE, "fmt", "--stdin", data=before):
+                different.append(file)
+    print(f"Identical formatting: {total-len(different)}/{total}. Stable second pass: {total-len(unstable)}/{total}.")
+    if different:
+        raise SystemExit(f"Formatting differs in {different}")
     if unstable:
         raise SystemExit(f"Unstable formatting in {unstable}")
 

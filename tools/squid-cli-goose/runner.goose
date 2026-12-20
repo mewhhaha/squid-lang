@@ -321,7 +321,7 @@ fn test_command(argv: u8[:][:]) -> i32 {
         if !rejected && find(s,"test \"") < 0 && find(s,"test expect_trap ") < 0 && find(s,"io test_") < 0 && find(s,"io trap_") < 0 { continue; }
         if filter.len > 0 && find(path,filter) < 0 && (rejected || find(s,filter) < 0) { continue; }
         let mark = data.len;
-        data.append(temporary_wasm());
+        data.append(temporary_path());
         let tmp = data[mark..];
         var report: u8[>..] = [];
         let code = generated_project("build-project",path,tmp,options,flags,report,true);
