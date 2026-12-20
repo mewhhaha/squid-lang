@@ -41,6 +41,57 @@ class Projects(unittest.TestCase):
             cli("run", "--opt=peak", "--pgo-gen", "stats", src, status=2)
             cli("run", wasm, "--unknown", status=2)
 
+    @unittest.skipUnless(shutil.which("wasm-opt"), "requires Binaryen")
+    def test_guest_optimizer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "main.sq"
+            wasm = src.with_suffix(".wasm")
+            src.write_text("@[cold]\nfunc triple (x: U32): U32 => x * 3\n"
+                           "io main (x: &[U8]): U32 => triple x.length\n")
+            cli("build", src)
+            original = wasm.read_bytes()
+            for opt in ["--wasm-opt", "--wasm-opt=O2", "--wasm-opt=O3", "--wasm-opt=O4",
+                        "--wasm-opt=Os", "--wasm-opt=Oz", "--wasm-opt=none"]:
+                with self.subTest(opt=opt):
+                    result = json.loads(cli("build", src, opt, "--json"))
+                    self.assertTrue(result["success"])
+                    self.assertTrue(result["compiler"]["success"])
+                    self.assertEqual(result["bytes"], wasm.stat().st_size)
+                    if opt == "--wasm-opt=none":
+                        self.assertEqual(result["wasm_opt"]["status"], "skipped")
+                        self.assertEqual(wasm.read_bytes(), original)
+                    else:
+                        self.assertEqual(result["wasm_opt"], {"status": "applied",
+                                         "before": len(original), "after": result["bytes"]})
+                    self.assertEqual(cli("run", wasm, "main", "#[1,2,3]"), "9\n")
+                    self.assertIn(b"squid:cold", wasm.read_bytes())
+            cli("build", src, "--wasm-opt=invalid", status=2)
+            self.assertEqual(wasm.read_bytes(), original)
+
+    @unittest.skipUnless(os.name == "posix", "uses shell stubs for wasm-opt")
+    def test_guest_optimizer_rejects_lost_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "main.sq"
+            wasm = src.with_suffix(".wasm")
+            src.write_text("io main (): U32 => 42\n")
+            cli("build", src)
+            original = wasm.read_bytes()
+            # A structurally valid module with a renamed ABI section.
+            (Path(tmp) / "lost.wasm").write_bytes(original.replace(b"squid:abi", b"other:abi"))
+            optimizer = Path(tmp) / "wasm-opt"
+            for stub in [None, "exit 5", "printf bad", "/bin/cat lost.wasm"]:
+                if stub:
+                    optimizer.write_text("#!/bin/sh\n" + stub + "\n")
+                    optimizer.chmod(0o755)
+                p = subprocess.run([CLI, "build", src, "--wasm-opt", "--json"], cwd=tmp,
+                                   env={**os.environ, "PATH": tmp}, text=True,
+                                   capture_output=True, timeout=30)
+                self.assertEqual(p.returncode, 1, p)
+                result = json.loads(p.stdout)
+                self.assertEqual(result["wasm_opt"]["status"], "failed")
+                self.assertEqual(wasm.read_bytes(), original)
+            self.assertIn("metadata", result["wasm_opt"]["error"])
+
     def test_wasi_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "app.sq"

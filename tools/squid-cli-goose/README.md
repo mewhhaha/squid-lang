@@ -45,6 +45,21 @@ the editor protocol use a temporary snapshot for diagnostics.
 The small C adapter provides child processes and input polling. Command
 handling, protocol messages and analysis live in Goose.
 
+## Guest Wasm optimization
+
+```sh
+build/squid build examples/scalar.sq build/scalar.wasm --wasm-opt --json
+build/squid run build/scalar.wasm answer
+```
+
+Plain builds skip Binaryen. Pass `--wasm-opt` for `O2` or select
+`--wasm-opt=O2`, `O3`, `O4`, `Os`, `Oz` or `none`. For guest modules the
+requested optimizer must succeed. The CLI validates the output with Goose
+wtime and checks that every Squid metadata record and exported name and
+kind survives before replacing the output. The JSON report includes the
+before and after byte counts. Install `wasm-opt` on PATH for optimization
+and the optimizer execution tests.
+
 ## Standalone WASI commands
 
 ```sh
@@ -87,8 +102,7 @@ project builds, checks, dependency bundles, ABI 8 execution, validation,
 test reports, guide topics, API documentation, package manifests, path
 and Git dependencies, native and WASI builds and the editor commands above.
 There is no fallback from the Goose executable to Rust. The Rust CLI still
-covers generated project overlays, plain guest Wasm optimization and
-optimization policy checks.
+covers generated project overlays and optimization policy checks.
 Formatting keeps parentheses and long expressions intact. Lint coverage
 is partial. Definitions and references stay within the current document.
 Inferred type hovers, signature help, inlay hints and project-wide
