@@ -29,7 +29,8 @@
   rules, `docs/language/guide.md` for executable language behavior, and
   `docs/compiler/VNEXT_ROADMAP.md` for compiler architecture.
 - The native toolchain needs Clang, Python 3.12+ and curl. Install WABT for
-  Wasm tooling and host tests. The compiler build fetches pinned
+  Wasm tooling and Node.js 24 for the live guest integration tests.
+  The compiler build fetches pinned
   `goosew` when needed.
   - `just dev` (or `python3 scripts/build_compiler.py --dev`) builds
     `compiler-goose/build/squidc-goose-dev` for development.

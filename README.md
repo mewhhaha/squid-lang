@@ -442,7 +442,7 @@ The [Goose CLI](tools/squid-cli-goose/README.md) at `build/squid` is the
 same executable used for development, the compiler gate and release archives.
 Add `$PWD/build` to PATH to use it from another directory.
 
-Install WABT and run `just test` or `python3 scripts/test_compiler.py` for the
+Install WABT and Node.js 24, then run `just test` or `python3 scripts/test_compiler.py` for the
 full compiler gate. Run `just package` to fetch the pinned standalone wtime
 tools, build the local archive in `dist/`, unpack it and run the release
 checks. The version comes from [VERSION](VERSION). Packaging does not publish

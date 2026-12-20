@@ -1,0 +1,86 @@
+"""Inspect generated instructions and also execute their source-level witnesses."""
+
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+from support import CLI, HERE, cli
+
+
+class Codegen(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def build(self, fixture, *flags):
+        wasm = self.work / (Path(fixture).stem + "".join(flags) + ".wasm")
+        cli("build", HERE / (fixture + ".sq"), wasm, *flags)
+        text = subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True, timeout=30)
+        return wasm, text
+
+    def test_callback_packets_memory_and_simd(self):
+        subprocess.run(["node", HERE / "abi.mjs", CLI, self.work / "module.wasm"],
+                       check=True, timeout=120)
+
+    def test_lambda_set_specialization(self):
+        for name, calls in [
+            ("lss_eliminates_call_indirect_across_consts_records_joins_arrays_and_frozen_closures",
+             [(2, 65), (5, 108)]),
+            ("lss_type_filters_polymorphic_higher_order_functions_without_indirect_calls", [(5, 32)]),
+        ]:
+            with self.subTest(program=name):
+                module, wat = self.build("compiler/" + name)
+                self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
+                for x, y in calls:
+                    self.assertEqual(cli("run", module, "run", str(x)), str(y))
+
+    def test_packed_scalars_and_switches(self):
+        module, wat = self.build("compiler/scalar_niches_packing_switches_division_and_length_folding")
+        for op in ("i32.load8_u", "i32.load8_s", "i32.load16_u", "i32.store8", "i32.store16", "br_table"):
+            self.assertIn(op, wat)
+        self.assertEqual(cli("run", module, "test_all", "34567"),
+                         "#[209, 100, 61, 1001, 111, 57, 1, 44, 60, 34, 98, 98, 12, 8, 28, 12]")
+
+    def test_relaxed_instructions_and_tail_calls(self):
+        name = "guest/relaxed_min_max_and_indirect_tail_calls"
+        strict, ordinary = self.build(name)
+        relaxed, optimized = self.build(name, "--wasm3")
+        for op in ("f32x4.relaxed_min", "f32x4.relaxed_max", "i32x4.relaxed_trunc_f32x4_u", "return_call"):
+            self.assertNotIn(op, ordinary)
+            self.assertIn(op, optimized)
+        self.assertEqual(cli("run", strict, "test_indirect_tco", "200"), "777")
+        self.assertEqual(cli("run", relaxed, "test_indirect_tco", "100000"), "777")
+        self.assertEqual(cli("run", relaxed, "test_relaxed_ops", "19"),
+                         cli("run", strict, "test_relaxed_ops", "19"))
+
+    def test_single_shot_static_offsets(self):
+        wasm, text = self.build("compiler/single_shot_zero_bss_elides_fill_and_folds_offsets", "--single-shot")
+        body = re.search(r"^  \(func \$named\.test_bss#.*?(?=^  \()", text, re.S | re.M).group()
+        self.assertNotIn("memory.fill", body)
+        self.assertIn("i32.load offset=2048", body)
+        self.assertIn("i32.store offset=2048", body)
+        for index, result in [(17, 449), (64, 444)]:
+            self.assertEqual(cli("run", wasm, "test_bss", str(index)), str(result))
+        recursive, _ = self.build("compiler/single_shot_static_storage_recursion_and_native_divrem_2",
+                                  "--single-shot")
+        for depth in (0, 1, 2, 10, 100):
+            self.assertEqual(cli("run", recursive, "rec_sum", str(depth)), str((depth + 1) * (2 * depth + 11)))
+
+    def test_memory64_matches_memory32(self):
+        name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"
+        narrow, original = self.build(name)
+        wide, extended = self.build(name, "--memory64")
+        self.assertIn("(memory (;0;) 1 4213)", original)
+        self.assertIn("(memory (;0;) i64 1 4213)", extended)
+        for n in ("0", "1", "63", "64", "65", "1025"):
+            self.assertEqual(cli("run", wide, "mem64_workload", n), cli("run", narrow, "mem64_workload", n))
+
+    def test_growing_builder(self):
+        module, _ = self.build("compiler/checked_grow_hoisting")
+        seed = 17
+        total = 5 * (11 + 21 + 31)
+        for i in range(500):
+            seed = (seed * 1103515245 + 12345) & 0xffff
+            total += (seed ^ i) + 1
+        self.assertEqual(cli("run", module, "run_grow", "500"), f"#[515, {total}]")
