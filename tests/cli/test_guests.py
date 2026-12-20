@@ -3,10 +3,11 @@
 import concurrent.futures
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
-from support import COMPILER, HERE, ROOT, ProjectClient, cli
+from support import CLI, COMPILER, HERE, ROOT, ProjectClient, cli
 
 
 class Guests(unittest.TestCase):
@@ -59,6 +60,59 @@ class Guests(unittest.TestCase):
                             wasm.write_bytes(build.wasm)
                             cli("validate", wasm)
                     retained.close()
+
+    def test_retained_simd_edits_match_scalar_results(self):
+        # The four source pairs change the multiplier, scale or reduction step.
+        sources = sorted((HERE / "compiler").glob("retained_simd_literal_edits_match_cold_oracle*.sq"))
+        self.assertEqual(len(sources), 8)
+        def expected(n):
+            endpoints = []
+            checksums = []
+            for multiplier in (1664525, 1664527):
+                state = 1
+                checksum = 0
+                for _ in range(n):
+                    state = (state * multiplier + 1013904223) & 0xffffffff
+                    checksum ^= state & 255
+                first = multiplier + 1013904223
+                endpoints.append(first ^ state)
+                checksums.append(checksum)
+            return endpoints + checksums + [2, 4, n, 5 * n]
+
+        with tempfile.TemporaryDirectory() as work:
+            entry = Path(work) / "main.sq"
+            wasm = Path(work) / "guest.wasm"
+            with ProjectClient(executable=COMPILER, entry=entry, std_root=ROOT / "std",
+                               prelude=ROOT / "std/prelude.sq") as server:
+                for index, path in enumerate(sources):
+                    result = server.build(sources={entry: path.read_text()})
+                    self.assertTrue(result.success, result.diagnostics)
+                    wasm.write_bytes(result.wasm)
+                    for n in (1, 4, 15, 16, 17, 33):
+                        self.assertEqual(cli("run", wasm, "run", str(n)), str(expected(n)[index]), (path, n))
+
+    def test_suites_are_private_and_trace_goes_to_stderr(self):
+        suites = HERE / "guest/normal_builds_strip_tests_and_test_builds_emit_and_run_cases.sq"
+        trace = HERE / "compiler/cli_trace_writes_dynamic_text_to_stderr_without_changing_results.sq"
+
+        def traced(*args):
+            return subprocess.run([CLI, *args], capture_output=True, text=True, check=True, timeout=30)
+
+        with tempfile.TemporaryDirectory() as work:
+            wasm = Path(work) / "normal.wasm"
+            cli("build", suites, wasm)
+            self.assertEqual(cli("exports", wasm).splitlines(), ["squid:abi v8", "  func prod (U32) -> U32"])
+            cli("build", trace, wasm)
+            result = traced("run", wasm, "main", "17")
+            self.assertEqual(result.stdout, "18\n")
+            self.assertEqual(result.stderr, "λ: [17, 18]\n")
+
+        result = traced("test", suites, trace, "--json")
+        self.assertEqual(result.stderr, "λ: [6, 7]\n")
+        report = json.loads(result.stdout)
+        self.assertTrue(report["success"], report["failures"])
+        self.assertEqual(report["testsPassed"], 5)
+        self.assertEqual(report["assertionsPassed"], 5)
 
     def test_runtime_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
