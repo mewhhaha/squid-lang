@@ -19,13 +19,6 @@ HOST = ROOT / "tools/squid-host-goose/main.goose"
 
 def main():
     OUT.mkdir(exist_ok=True)
-    if "WTIME_ROOT" in os.environ:
-        wtime = Path(os.environ["WTIME_ROOT"]).resolve()
-    else:
-        wtime = goose_wtime.sources()
-    src = wtime / "src"
-    if not (src / "runtime/exec.goose").is_file():
-        raise SystemExit("Set WTIME_ROOT to a Goose wtime source checkout")
     sibling = ROOT.parent / "goose-to-wasm/build/bin/goosew"
     version = os.environ.get("GOOSEW_VERSION", "v2026.6-11")
     cached = ROOT / "compiler-goose/build/goosew" / version / "bin/goosew"
@@ -49,6 +42,8 @@ def main():
     clang = Path(shutil.which(cc) or cc).resolve()
     key.update(f"{clang}:{clang.stat().st_mtime_ns}".encode())
     pinned = "WTIME_ROOT" not in os.environ
+    if pinned:
+        key.update(goose_wtime.PATCH.read_bytes())
     if pinned and output.is_file() and stamp.is_file() and stamp.read_text() == key.hexdigest():
         print(output)
         return
@@ -56,12 +51,14 @@ def main():
         stage = Path(tmp)
         # Goose resolves module paths relative to its entry file. Keep the
         # sibling checkout untouched, including when two builds overlap.
-        for folder in src.iterdir():
-            if folder.is_dir():
-                if os.name == "nt":
-                    shutil.copytree(folder, stage / folder.name)
-                else:
-                    (stage / folder.name).symlink_to(folder, target_is_directory=True)
+        if pinned:
+            goose_wtime.stage_sources(stage / "src")
+        else:
+            src = Path(os.environ["WTIME_ROOT"]).resolve() / "src"
+            if not (src / "runtime/exec.goose").is_file():
+                raise SystemExit("Set WTIME_ROOT to a Goose wtime source checkout")
+            shutil.copytree(src, stage / "src")
+        stage = stage / "src"
         entry = stage / "squid_host.goose"
         shutil.copyfile(HOST, entry)
         generated = stage / "host.c"

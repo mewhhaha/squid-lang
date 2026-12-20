@@ -1,0 +1,61 @@
+import * as bytes from "std/bytes"
+import * as text from "std/text"
+
+// Both ends match at most positions. Only one candidate matches inside.
+io scalars (n: U32): U32 =>
+  let source = @array.fill n 97u32
+  let delim = @array.fill 128 97u32
+  if source.length < 128 or delim.length < 128:
+    return 0
+  delim[126] := 98
+  source[source.length - 2] := 98
+  let $Just pos = text.index_of delim source else:
+    return 0
+  return pos
+
+io reverse (n: U32): U32 =>
+  let source = @array.fill n 97u8
+  let delim = @array.fill 128 97u8
+  if source.length < 129 or delim.length < 128:
+    return 0
+  delim[126] := 98u8
+  source[127] := 98u8
+  let $Just pos = bytes.last_index_of_view delim source else:
+    return 0
+  return pos
+
+io ascii (n: U32): U32 =>
+  let source = @array.fill n 97u8
+  let delim = @array.fill 128 97u8
+  if source.length < 128 or delim.length < 128:
+    return 0
+  delim[126] := 98u8
+  source[source.length - 2] := 98u8
+  let $Just s = String.from_ascii_bytes_own source else:
+    return 0
+  let $Just d = String.from_ascii_bytes_own delim else:
+    return 0
+  let $Just (left, _) = String.split_once s d else:
+    return 0
+  return left.length
+
+io trim (n: U32): U32 =>
+  let source = @array.fill n 38634u32
+  if source.length < 4:
+    return 0
+  source[0] := 32
+  source[source.length - 2] := 97
+  source[source.length - 1] := 10
+  let result = text.trim source
+  if result.length < 2 or result[0] != 38634 or result[result.length - 1] != 97:
+    return 0
+  return result.length
+
+io comma (n: U32): U32 =>
+  let source = @array.fill n 97u32
+  if source.length == 0:
+    return 0
+  source[source.length - 1] := 44
+  let $Just pos = text.index_of "," source else:
+    return 0
+  return pos

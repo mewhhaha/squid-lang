@@ -135,6 +135,10 @@ resolve_stdlib() {
 }
 
 goose_bin=$(resolve_goosew)
+if [ "${1:-}" = "--print-goosew" ]; then
+  printf '%s\n' "$goose_bin"
+  exit 0
+fi
 stdlib=$(resolve_stdlib "$goose_bin")
 
 if [ "${1:-}" = "--pgo" ]; then

@@ -129,6 +129,15 @@ func collection_checks (): Unit ! { test.Test } =>
   use test.eq "text strip_suffix" ($Just "hel") (text.strip_suffix "lo" "hello")
   use test.holds "text contains" (text.contains "ell" "hello")
   use test.eq "text index_of" ($Just 1u32) (text.index_of "ell" "hello")
+  let repeated: Text = "雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪雪!雪"
+  let needle: Text = "雪雪雪雪雪雪雪雪雪!雪"
+  use test.eq "scalar offsets after partial matches" ($Just 11u32) (text.index_of needle repeated)
+  use test.eq_text "replace past partial matches" "雪雪雪雪雪雪雪雪雪雪雪?" (text.replace needle "?" repeated)
+  use test.eq "empty text search" ($Just 0u32) (text.index_of "" repeated)
+  use test.is_nothing "suffix is outside template search" (case repeated of
+    $"{a}雪雪雪雪雪雪雪雪雪!雪{b}雪" => $Just (a, b)
+    _ => $Nothing)
+  use test.eq_text "all trimmed" "" (text.trim "　 	")
   use test.eq_text "text trim" "hi" (text.trim "  \t hi \n ")
   use test.eq_text "text replace" "a-b-c" (text.replace "," "-" "a,b,c")
   use test.eq "text parse_i32" ($Just (-42i32)) (text.parse_i32 "-42")

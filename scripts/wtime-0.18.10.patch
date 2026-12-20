@@ -1,0 +1,57 @@
+--- a/runtime/fast.goose
++++ b/runtime/fast.goose
+@@ -1443,16 +1443,23 @@
+         stop -= 1;
+     }
+-    // Only the last instruction may unconditionally branch. That keeps
+-    // the stack concrete at every instruction and rules out outside exits.
++    // A single level of void if/else may contain a loop guard or break.
++    // Count that extra label when checking for branches outside the region.
+     var back = false;
++    var depth: i64 = 0;
+     for ip in first..stop {
+         let ins = eng.pool.insns[ip];
+         let op = ins.opcode;
+-        if op == 0x0C {
+-            if ip != stop-1 || ins.a != 0 { return FastLoop {}; }
+-            back = true;
+-        } else if op == 0x0D {
+-            if ins.a > 1 || (bare && ins.a != 0) { return FastLoop {}; }
+-            if ins.a == 0 { back = true; }
++        if op == 0x04 {
++            if depth != 0 || ins.imm_kind == wdec::IMM_BLOCK_TYPE || ins.u64_val as! i64 != -64 { return FastLoop {}; }
++            depth += 1;
++        } else if op == 0x05 {
++            if depth != 1 { return FastLoop {}; }
++        } else if op == 0x0B {
++            if depth != 1 { return FastLoop {}; }
++            depth -= 1;
++        } else if op == 0x0C || op == 0x0D {
++            if depth == 0 && op == 0x0C && (ip != stop-1 || ins.a != 0) { return FastLoop {}; }
++            if ins.a > depth+1 || (bare && ins.a > depth) { return FastLoop {}; }
++            if ins.a == depth { back = true; }
+         } else if op != 0x01 && op != 0x1A && op != 0x1B && !(op >= 0x20 && op <= 0x24)
+             && !(op >= 0x28 && op <= 0x3E) && !(op >= 0x41 && op <= 0x5A)
+@@ -1545,4 +1552,6 @@
+         if (op == 0x21 || op == 0x22) &&
+            (code[ip].a == cursor || code[ip].a == limit || code[ip].a == pointer) { return 0; }
++        // Conditional arms can cost different amounts. Meter per instruction.
++        if op == 0x04 { return 0; }
+         if op == 0x0c || op == 0x0d || (op >= 0x6d && op <= 0x70) ||
+            (op >= 0x7f && op <= 0x82) { return 0; }
+@@ -1581,5 +1590,5 @@
+     if s.fuel_active && execution_quantum(s) != 0 { return FastEntry {}; }
+     if s.budget_active || (s.quantum != 0 && !s.poll_interrupt) || eng.config.limits.max_call_depth <= 0 ||
+-        frame.locals_count > 256 || end-start > 256 || remaining_labels(s) < 2
++        frame.locals_count > 256 || end-start > 256 || remaining_labels(s) < 3
+         || end-start > s.limits.max_stack_height-s.stack.len {
+         return FastEntry {};
+--- a/aot/x64_vreg.goose
++++ b/aot/x64_vreg.goose
+@@ -7776,5 +7776,5 @@
+                 let dst_lid = m.insns[ip + 1].a;
+                 if vs_is_v128_local(offsets, dst_lid) && vs.vlocal_reg[dst_lid] >= 0
+-                    && !(rhs.kind == VK_VLOCAL && rhs.local_idx == dst_lid)
++                    && !vs_vec_aliases_xmm(vs, rhs, vs.vlocal_reg[dst_lid] as! u8)
+                     && !vs_vlocal_below(vs, dst_lid, vs.stack.len) {
+                     let dx = vs.vlocal_reg[dst_lid] as! u8;

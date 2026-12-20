@@ -1,5 +1,9 @@
 # Runtime representation boundaries
 
+[Loop guards and text search](../evidence/measurements/2026-12-20-runtime/README.md)
+compares the default interpreter on identical Wasm and measures the
+standard library changes separately on text and byte workloads.
+
 [Bulk memory in the default interpreter](../evidence/measurements/2026-12-20-bulk/README.md)
 compares two Goose wtime releases on the same Wasm, with a scalar control.
 

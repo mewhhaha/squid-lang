@@ -1,0 +1,21 @@
+// Scan to the first zero. The compiler emits separate exits for exhaustion
+// and a match, carrying the position across each branch.
+io scan (n: U32): U32 =>
+  let a = @array.fill n 97u32
+  if a.length > 0:
+    a[a.length - 1] := 0
+  let i = 0u32
+  while i < a.length:
+    if a[i] == 0:
+      break
+    i := self + 1
+  return i
+
+io count (n: U32): U32 =>
+  let total = 0u32
+  for i in 0..n:
+    if i % 3 == 0:
+      total := self + i
+    else:
+      total := self + 1
+  return total

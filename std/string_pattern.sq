@@ -51,12 +51,7 @@ func u32_matches_at (source: &[U32]) -> (literal: &[U32]) -> (start: U32): Bool 
 func u32_find_in (source: &[U32]) -> (literal: &[U32]) -> (start: U32) -> (end: U32): Maybe U32 =>
   if literal.length == 0 or start > end or literal.length > end - start:
     return $Nothing
-  let limit = end - literal.length + 1
-  let first = literal[0]
-  for pos in start..limit:
-    if source[pos] == first and u32_matches_at source literal pos:
-      return $Just pos
-  return $Nothing
+  return View.find_scalars (source.slice_clamped 0 end) literal start
 
 func u32_bounds (source: &[U32]) -> (prefix: &[U32]) -> (suffix: &[U32]): Maybe (U32, U32) =>
   if suffix.length > source.length:

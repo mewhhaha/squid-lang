@@ -103,22 +103,7 @@ pub func first_mask_bit (mask: U32): 0..=32 => @u32.trailing_zeros mask
 
 // Search [start, end) with indices relative to the view. Invalid ranges miss.
 pub func index_of_byte_view (needle: U8) -> (start: U32) -> (end: U32) -> (buf: &[U8]): Maybe U32 =>
-  if start >= end or end > buf.length:
-    return $Nothing
-  let i = start
-  let target = simd.u8_splat needle
-  for ever:
-    if end - i < 16:
-      break
-    let chunk = simd.load_u8x16 i buf
-    let mask = simd.u8_bitmask (simd.u8_eq chunk target)
-    if mask != 0:
-      return $Just (i + first_mask_bit mask)
-    i := self + 16
-  for pos in i..end:
-    if buf[pos] == needle:
-      return $Just pos
-  return $Nothing
+  View.find_byte buf needle start end
 
 // SIMD 16-byte scan for `needle` starting at `start`.
 pub func index_of_byte (needle: U8) -> (start: U32) -> (buf: Bytes): Maybe U32 =>
@@ -2672,57 +2657,9 @@ pub func append_f64_be (value: F64) -> (out: own Builder): Builder =>
 // Multi-byte search, split_once, and replace on views
 // ---------------------------------------------------------------------------
 
-// Resume at the first untested position after a run of expensive misses.
-// KMP uses one U32 per needle byte, only on this fallback path.
-func prefix_search (needle: &[U8]) -> (start: U32) -> (buf: &[U8]): Maybe U32 =>
-  let prefix = @array.fill needle.length 0u32
-  let k = 0u32
-  for i in 1..needle.length:
-    while k > 0 and k < needle.length and needle[k] != needle[i]:
-      k := prefix[self - 1]
-    if k < needle.length and needle[k] == needle[i]:
-      k := self + 1
-    prefix[i] := k
-  k := 0
-  for i in start..buf.length:
-    while k > 0 and k < needle.length and needle[k] != buf[i]:
-      k := prefix[self - 1]
-    if k < needle.length and needle[k] == buf[i]:
-      k := self + 1
-      if k == needle.length:
-        return $Just (i + 1 - k)
-  return $Nothing
-
 /// Find the first occurrence of `needle` at or after `start` in `buf`.
 pub func index_of_view (needle: &[U8]) -> (start: U32) -> (buf: &[U8]): Maybe U32 =>
-  if needle.length == 0:
-    return if start <= buf.length then $Just start else $Nothing
-  if start > buf.length or needle.length > buf.length - start:
-    return $Nothing
-  let first = needle[0]
-  let limit = buf.length - needle.length + 1
-  let budget = needle.length
-  let pos = start
-  for ever:
-    if pos >= limit:
-      return $Nothing
-    let $Just hit = index_of_byte_view first pos limit buf else:
-      return $Nothing
-    let matched = true
-    for j in 1..needle.length:
-      let idx = hit + j
-      if idx >= buf.length or buf[idx] != needle[j]:
-        // Charge only failed suffix comparisons. For short delimiters a
-        // fixed bound is cheaper than constructing a prefix table.
-        if needle.length > 8:
-          if j >= budget and hit + 1 < limit:
-            return prefix_search needle (hit + 1) buf
-          budget := self - j
-        matched := false
-        break
-    if matched:
-      return $Just hit
-    pos := hit + 1
+  View.find_bytes buf needle start
 
 /// Find the last occurrence of `needle` byte in `buf`.
 pub func last_index_of_byte_view (needle: U8) -> (buf: &[U8]): Maybe U32 =>
@@ -2736,22 +2673,7 @@ pub func last_index_of_byte_view (needle: U8) -> (buf: &[U8]): Maybe U32 =>
 
 /// Find the last occurrence of `needle` slice in `buf`.
 pub func last_index_of_view (needle: &[U8]) -> (buf: &[U8]): Maybe U32 =>
-  if needle.length == 0:
-    return $Just buf.length
-  if needle.length > buf.length:
-    return $Nothing
-  let i = buf.length - needle.length + 1
-  for ever:
-    if i == 0:
-      return $Nothing
-    i := self - 1
-    let matched = true
-    for j in 0..needle.length:
-      if buf[i + j] != needle[j]:
-        matched := false
-        break
-    if matched:
-      return $Just i
+  View.rfind_bytes buf needle
 
 pub func contains_view (needle: &[U8]) -> (buf: &[U8]): Bool =>
   Maybe.is_some (index_of_view needle 0 buf)

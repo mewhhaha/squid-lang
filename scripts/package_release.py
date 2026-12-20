@@ -71,6 +71,10 @@ def verify(bundle, work):
     run("--help", tool="wtime-aot")
     if os.name == "posix":
         run("run", "--aot", source, "answer", "2", expected="42")
+        # A vector reduction into a third local must retain both partial sums.
+        matrix = work / "matrix.sq"
+        shutil.copyfile(ROOT / "benchmarks/idiomatic/matrix_multiply.sq", matrix)
+        run("run", "--aot", matrix, "run", "7", expected="222989440")
     # Exercise live project lookup without SQUID_HOME or a checkout on PATH.
     project = work / "generated"
     project.mkdir()

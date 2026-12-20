@@ -25,8 +25,16 @@ protocol, uses WABT's `wat2wasm` for isolation tests and runs the Squid suites.
 
 Rebuild the host with `just build-goose-host`. The build verifies and caches
 [wtime 0.18.10](https://github.com/mewhhaha/wtime/commit/94b8172c2fe3829f4b1e5d21e0d21bd38764d765).
-Set `WTIME_ROOT` to test a local Goose wtime checkout. `GOOSEW_BIN` and
-`CC` override the build tools. To fetch standalone Goose wtime tools for
+The build uses Git to apply [two Goose fixes](../../scripts/wtime-0.18.10.patch)
+to a temporary copy. The interpreter can run a loop with one level of
+conditional guards in registers. Branches leaving the loop region still
+use normal dispatch. Instruction limits still charge each conditional path
+as it executes. On Linux x64 the downloaded AOT compiler builds a fresh
+compiler that checks for a shared vector register before overwriting it.
+This changes the native cache key so old libraries cannot mask the fix.
+
+Set `WTIME_ROOT` to test a local Goose wtime checkout without the patch.
+`GOOSEW_BIN` and `CC` override the build tools. To install standalone Goose wtime tools for
 a local AOT test, run `python3 scripts/goose_wtime.py` and set
 `WTIME_AOT_BIN="$PWD/build/wtime-aot"` in the environment.
 

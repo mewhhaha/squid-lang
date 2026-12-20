@@ -183,6 +183,10 @@ func ergonomics_checks (): Unit ! { test.Test } =>
   use test.holds "String.starts_with" ("abcdef".starts_with "abc")
   use test.holds "String.ends_with" ("abcdef".ends_with "def")
   use test.holds "String.contains" ("abcdef".contains "cd")
+  let repeated: String = "abababababababababababababc::abababababababababababababc"
+  use test.eq "repeated prefix with nonzero restart" #["abababababababab", "::abababababababab", ""]
+    (repeated.split "abababababc")
+  use test.holds "repeated prefix without match" (not (repeated.contains "abababababd"))
   use test.eq "String.split" #["a", "b", "c"] ("a,b,c".split ",")
   let $Just (k, v) = "k=v=1".split_once "=" else:
     @panic "expected split_once"

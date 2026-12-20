@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/.local/opt/goose-to-wasm-v2026.6-11-linux-x64/bin/stdlib"
   },
-  "digest": "269b5e2f7c43ffedc8cb872f8dda0a3df02b7fe1baf949294fb289cb8e4f7d8a",
+  "digest": "366b9a67ea2bbe3fde2249f50a15b6c89a042fed8006d3898766d3304b6ab7a7",
   "goose": "/home/jacobt/.local/opt/goose-to-wasm-v2026.6-11-linux-x64/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -1045,9 +1045,9 @@
       "sha256": "f5256b72e5b0d4e0080c908489ee9ec9811d4e64fd3679c96f0f0ade2f2607dd"
     },
     {
-      "bytes": 66437,
+      "bytes": 69816,
       "path": "../std/prelude.sq",
-      "sha256": "ecc4de5246069ac400547d5aef4e0d96f1ec74709ea4d11193bb5105695a5b22"
+      "sha256": "945d42c4b0fae8a55f3f2d0c2b2750f27c9430e4916a98d1f07d7707630cae3d"
     }
   ]
 }

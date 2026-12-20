@@ -1435,29 +1435,123 @@ pub func String.trim (value: String): String =>
     end := self - 1
   return $String (@array.slice s start (end - start))
 
-func string_find_from (s: #[U8]) -> (n: #[U8]) -> (from: U32): Maybe U32 =>
-  if n.length == 0:
-    return if from <= s.length then $Just from else $Nothing
-  if from > s.length or n.length > s.length - from:
+// Search [start, end) with indices relative to the view. Invalid ranges miss.
+pub func View.find_byte (buf: &[U8]) -> (needle: U8) -> (start: U32) -> (end: U32): Maybe U32 =>
+  if start >= end or end > buf.length:
     return $Nothing
-  let limit = s.length - n.length + 1
-  let first = n[0]
-  for pos in from..limit:
-    if pos < s.length and s[pos] == first:
-      let matched = true
-      for j in 1..n.length:
-        let idx = pos + j
-        if idx >= s.length or s[idx] != n[j]:
-          matched := false
-          break
-      if matched:
-        return $Just pos
+  let i = start
+  let target = @simd.u8x16.splat needle
+  for ever:
+    if end - i < 16:
+      break
+    let chunk = @simd.load_u8x16 buf i
+    let mask = @simd.u8x16.bitmask (@simd.u8x16.eq chunk target)
+    if mask != 0:
+      return $Just (i + U32.trailing_zeros mask)
+    i := self + 16
+  for pos in i..end:
+    if buf[pos] == needle:
+      return $Just pos
   return $Nothing
+
+// Resume at the first untested position after a run of expensive misses.
+// KMP uses one U32 per needle element, only on this fallback path.
+func prefix_search (needle: &[a]) -> (start: U32) -> (last: Bool) -> (buf: &[a]): Maybe U32 =>
+  let prefix = @array.fill needle.length 0u32
+  let k = 0u32
+  for i in 1..needle.length:
+    while k > 0 and k < needle.length and needle[k] != needle[i]:
+      k := prefix[self - 1]
+    if k < needle.length and needle[k] == needle[i]:
+      k := self + 1
+    prefix[i] := k
+  let result = $Nothing
+  k := 0
+  for i in start..buf.length:
+    while k > 0 and k < needle.length and needle[k] != buf[i]:
+      k := prefix[self - 1]
+    if k < needle.length and needle[k] == buf[i]:
+      k := self + 1
+      if k == needle.length:
+        result := $Just (i + 1 - k)
+        if not last:
+          return result
+        // Resume at the longest proper border to retain overlapping hits.
+        k := prefix[self - 1]
+  return result
+
+/// Find the first occurrence of `needle` at or after `start` in `buf`.
+func find_slice (next: &[a] -> a -> U32 -> U32 -> Maybe U32) -> (needle: &[a]) -> (start: U32) -> (buf: &[a]): Maybe U32 =>
+  if needle.length == 0:
+    return if start <= buf.length then $Just start else $Nothing
+  if start > buf.length or needle.length > buf.length - start:
+    return $Nothing
+  let first = needle[0]
+  let limit = buf.length - needle.length + 1
+  let budget = needle.length
+  let pos = start
+  for ever:
+    if pos >= limit:
+      return $Nothing
+    let $Just hit = next buf first pos limit else:
+      return $Nothing
+    let matched = true
+    for j in 1..needle.length:
+      let idx = hit + j
+      if idx >= buf.length or buf[idx] != needle[j]:
+        // Charge only failed suffix comparisons. For short delimiters a
+        // fixed bound is cheaper than constructing a prefix table.
+        if needle.length > 8:
+          if j >= budget and hit + 1 < limit:
+            return prefix_search needle (hit + 1) false buf
+          budget := self - j
+        matched := false
+        break
+    if matched:
+      return $Just hit
+    pos := hit + 1
+
+func find_scalar (buf: &[U32]) -> (needle: U32) -> (start: U32) -> (end: U32): Maybe U32 =>
+  for i in start..end:
+    if buf[i] == needle:
+      return $Just i
+  return $Nothing
+
+pub func View.find_scalars (buf: &[U32]) -> (needle: &[U32]) -> (start: U32): Maybe U32 =>
+  find_slice find_scalar needle start buf
+
+pub func View.find_bytes (buf: &[U8]) -> (needle: &[U8]) -> (start: U32): Maybe U32 =>
+  find_slice View.find_byte needle start buf
+
+/// Find the last occurrence of `needle` slice in `buf`.
+pub func View.rfind_bytes (buf: &[U8]) -> (needle: &[U8]): Maybe U32 =>
+  if needle.length == 0:
+    return $Just buf.length
+  if needle.length > buf.length:
+    return $Nothing
+  let budget = needle.length
+  let i = buf.length - needle.length + 1
+  for ever:
+    if i == 0:
+      return $Nothing
+    i := self - 1
+    let matched = true
+    for j in 0..needle.length:
+      if buf[i + j] != needle[j]:
+        if needle.length > 8:
+          if j >= budget and i > 0:
+            // Search only the prefix ending at the last untested window.
+            return prefix_search needle 0 true (&buf[0..(i + needle.length - 1)])
+          budget := self - j
+        matched := false
+        break
+    if matched:
+      return $Just i
 
 pub func String.contains (haystack: String) -> (needle: String): Bool =>
   let $String s = haystack
   let $String n = needle
-  return case string_find_from s n 0 of
+  return case View.find_bytes s n 0 of
     $Just _ => true
     $Nothing => false
 
@@ -1470,7 +1564,7 @@ pub func String.split (value: String) -> (delim: String): #[String] =>
     return out
   let pos: U32 = 0
   for ever:
-    let $Just hit = string_find_from s d pos else:
+    let $Just hit = View.find_bytes s d pos else:
       out := @storage.push self ($String (@array.slice s pos (s.length - pos)))
       return out
     out := @storage.push self ($String (@array.slice s pos (hit - pos)))
@@ -1481,7 +1575,7 @@ pub func String.split_once (value: String) -> (delim: String): Maybe (String, St
   let $String d = delim
   if d.length == 0:
     return $Nothing
-  let $Just hit = string_find_from s d 0 else:
+  let $Just hit = View.find_bytes s d 0 else:
     return $Nothing
   let after = hit + d.length
   return $Just ($String (@array.slice s 0 hit), $String (@array.slice s after (s.length - after)))
@@ -1552,7 +1646,7 @@ pub func String.replace (value: String) -> (needle: String) -> (replacement: Str
   let out: #[U8] = Array.with_capacity s.length
   let pos: U32 = 0
   for ever:
-    let $Just hit = string_find_from s n pos else:
+    let $Just hit = View.find_bytes s n pos else:
       if pos < s.length:
         out := Array.extend_view self (&s[pos..s.length])
       return $String out

@@ -538,6 +538,12 @@ func view_parse_and_split_checks (): Unit ! { test.Test } =>
   let repeated = b"abababababababababababababc"
   use test.eq "late overlapping hit" ($Just 16u32) (bytes.index_of_view b"abababababc" 2 repeated)
   use test.is_nothing "repeated prefix miss" (bytes.index_of_view b"abababababd" 1 repeated)
+  let overlap = b"aaaaaaaaaaaabaaaaaaaaabaaaaaaaaabaaaaaaaaaaaaaaaaaaaaaa"
+  use test.eq "last of overlapping hits before long misses" ($Just 23u32)
+    (bytes.last_index_of_view b"aaaaaaaaabaaaaaaaaa" overlap)
+  use test.is_nothing "repeated reverse miss" (bytes.last_index_of_view b"aaaaaaaaac" overlap)
+  use test.eq "last empty match" ($Just overlap.length) (bytes.last_index_of_view b"" overlap)
+  use test.is_nothing "past the last empty match" (bytes.index_of_view b"" (overlap.length + 1) overlap)
   use test.eq "index_of_view" ($Just 3u32) (bytes.index_of_view b"::" 0 hay)
   use test.eq "last_index_of_byte_view" ($Just 14u32) (bytes.last_index_of_byte_view ':' hay)
   use test.eq "last_index_of_view" ($Just 10u32) (bytes.last_index_of_view b"foo" hay)

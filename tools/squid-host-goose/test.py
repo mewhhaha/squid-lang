@@ -128,6 +128,46 @@ test "last" => ()
         self.assertEqual(json.loads(stdout)["testsPassed"], 4)
         self.assertEqual(starts.read_text().splitlines().count("squid-v2"), 2)
 
+    def check_module(self, wat, args, fuel=0):
+        wasm = subprocess.check_output(["wat2wasm", "-", "-o", "-"], input=wat)
+        abi = b"\x09squid:abi\x08\x01\x05check\x01\x01\x00"
+        wasm += bytes([0, len(abi)]) + abi
+        request = struct.pack("<IIQ", len(wasm), int(fuel > 0), fuel) + wasm
+        for arg in args:
+            request += struct.pack("<II5sQ", 5, 8, b"check", arg)
+        return subprocess.check_output([HOST, "squid-v2", "all-phase3-core"],
+                                       input=request, timeout=5)
+
+    def test_loop_guards(self):
+        # The branch in the guard skips the rest of the block. The second
+        # conditional takes both arms and carries the total across iterations.
+        wat = b"""(module
+          (memory (export "squid:memory") 1)
+          (func (export "check") (param i32) (result i32) (local $sum i32)
+            block $exit
+              loop $again
+                local.get 0 i32.eqz if br $exit end
+                local.get 0 i32.const 1 i32.and
+                if local.get $sum local.get 0 i32.add local.set $sum
+                else local.get $sum i32.const 1 i32.add local.set $sum end
+                local.get 0 i32.const 1 i32.sub local.set 0
+                br $again
+              end
+            end
+            local.get $sum))"""
+        for fuel in (0, 5000):
+            output = self.check_module(wat, (0, 1, 100), fuel)
+            self.assertEqual(output, b"".join(struct.pack("<IQQ", 0, 8, n) for n in (0, 1, 2550)))
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            self.check_module(wat, (100,), 100)
+        self.assertIn(b"fuel", failure.exception.output.lower())
+
+    def test_scan_loop(self):
+        wasm = self.source.with_suffix(".wasm")
+        cli("build", ROOT / "benchmarks/runtime-boundaries/loops.sq", wasm)
+        for n in (0, 1, 2, 65537):
+            self.assertEqual(cli("run", wasm, "scan", str(n)), (f"{max(n-1, 0)}\n", ""))
+
     def test_store_isolation(self):
         # A guest with no reset helper makes residual memory and globals
         # visible even after an invocation that traps.
@@ -139,14 +179,7 @@ test "last" => ()
             i32.const 1 global.set $n
             i32.const 0 i32.const 2 i32.store
             local.get 0 if unreachable end))"""
-        wasm = subprocess.check_output(["wat2wasm", "-", "-o", "-"], input=wat)
-        abi = b"\x09squid:abi\x08\x01\x05check\x01\x01\x00"
-        wasm += bytes([0, len(abi)]) + abi
-        request = struct.pack("<IIQ", len(wasm), 0, 0) + wasm
-        for arg in (0, 1, 0):
-            request += struct.pack("<II5sQ", 5, 8, b"check", arg)
-        output = subprocess.check_output([HOST, "squid-v2", "all-phase3-core"],
-                                         input=request, timeout=5)
+        output = self.check_module(wat, (0, 1, 0))
         for expected in (0, 3, 0):
             status, length = struct.unpack_from("<IQ", output)
             self.assertEqual(status, expected)

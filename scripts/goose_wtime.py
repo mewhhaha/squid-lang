@@ -4,6 +4,7 @@ import hashlib
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -11,6 +12,7 @@ from pathlib import Path
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
 VERSION = "v0.18.10"
+PATCH = Path(__file__).with_name("wtime-0.18.10.patch")
 REVISION = "94b8172c2fe3829f4b1e5d21e0d21bd38764d765"
 SOURCE_SHA = "94bcacae7617d998e9429135f0a6985d7a0f40c8eb6fb1f3bf44594629603768"
 # SHA-256 of the wtime-cli and wtime-aot archives, respectively.
@@ -60,6 +62,29 @@ def sources():
     return root
 
 
+def stage_sources(dest):
+    # Apply Squid's interpreter and x64 fixes only to disposable copies of
+    # the pinned Goose sources. Keep the upstream cache pristine.
+    shutil.copytree(sources() / "src", dest)
+    root = BUILD.parent
+    subprocess.run(["git", "apply", "--directory", dest.relative_to(root).as_posix(), PATCH],
+                   cwd=root, check=True)
+
+
+def rebuild_x64_aot(bootstrap):
+    # The release binary bootstraps the compiler with the vector alias fix.
+    stage = bootstrap.parent / "wtime"
+    stage_sources(stage / "src")
+    shutil.copytree(sources() / "scripts", stage / "scripts")
+    goosew = subprocess.check_output(
+        ["sh", BUILD.parent / "compiler-goose/build.sh", "--print-goosew"], text=True
+    ).strip()
+    subprocess.run([sys.executable, stage / "scripts/build.py", "--target", "wtime-aot",
+                    "--goosew", goosew, "--wtime-aot", bootstrap], check=True)
+    subprocess.run([sys.executable, stage / "scripts/package_aot.py", bootstrap,
+                    "--compiler", stage / "build/wtime-aot.host.elf"], check=True)
+
+
 def install_tools():
     cpu = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine())
     os_name = {"Linux": "unknown-linux-gnu", "Darwin": "apple-darwin", "Windows": "pc-windows-msvc"}
@@ -82,6 +107,8 @@ def install_tools():
                 with tarfile.open(archive) as bundle:
                     bundle.extract(name, tmp, filter="data")
             binary.chmod(0o755)
+            if tool == "wtime-aot" and target == "x86_64-unknown-linux-gnu":
+                rebuild_x64_aot(binary)
             binary.replace(BUILD / name)
     shutil.copyfile(sources() / "LICENSE-MIT", BUILD / "LICENSE-wtime-MIT")
 
