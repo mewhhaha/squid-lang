@@ -36,8 +36,11 @@ def main():
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
         if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:[-+][0-9A-Za-z.-]+)?", version):
             raise SystemExit("Invalid Squid VERSION")
-        backend = {"x86_64": "x64", "amd64": "x64", "arm64": "aarch64",
-                   "aarch64": "aarch64"}.get(platform.machine().lower(), "c")
+        # wtime's direct x64 and aarch64 backends emit Linux ELF libraries.
+        backend = "c"
+        if sys.platform == "linux":
+            backend = {"x86_64": "x64", "aarch64": "aarch64", "arm64": "aarch64"}.get(
+                platform.machine().lower(), "c")
         (stage / "version.goose").write_text(
             f'let cli_version = "{version}";\nlet native_backend = "{backend}";\n'
         )

@@ -439,3 +439,23 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
             self.assertFalse(rejected.wasm)
             self.assertEqual(rejected.revision, good.revision)
             self.assertEqual(server.build().wasm, good.wasm)
+
+    def test_library_aliases_preserve_index_checks_on_generated_modules(self):
+        library = self.tmp / "linked std"
+        library.symlink_to(ROOT / "std", target_is_directory=True)
+        self.entry.write_text('import { answer } from "./nested/shape"\nio main (): U32 => answer 1\n')
+        generated = self.tmp / "nested/shape.sq"
+        source = "pub func answer (i: U32): U32 => i + 41\n"
+        with ProjectClient(executable=COMPILER, entry=self.entry, std_root=library,
+                           prelude=library / "prelude.sq") as server:
+            good = server.build(sources={generated: source})
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            self.assertEqual(cli("run", self.wasm, "main", "()"), "42")
+            unsafe_index = "pub func answer (i: U32): U32 =>\n  let xs = #[41, 42]\n  return xs[i]\n"
+            rejected = server.build(sources={generated: unsafe_index})
+            self.assertFalse(rejected.success)
+            error, = rejected.diagnostics
+            self.assertEqual(error["filename"], str(generated))
+            self.assertEqual(error["code"], "index_proof_required")
+            self.assertEqual(rejected.revision, good.revision)

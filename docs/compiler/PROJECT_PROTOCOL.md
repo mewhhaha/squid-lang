@@ -327,7 +327,9 @@ next build does not inherit it.
 The rules (any break stops the process):
 
 - At most 4,096 entries.
-- Each `path` is absolute, non-empty and NUL-free. `start` and `length` are
+- Each `path` is absolute, non-empty and NUL-free. Windows drive paths accept
+  either slash direction. A generated module and its import resolve to the
+  same path even when the file only exists in memory. `start` and `length` are
   unsigned 32-bit integers; `deleted` is a boolean, default `false`. `sources`
   defaults to `[]` and does not accept `null`.
 - Source ranges cover the payload prefix exactly, in order. The first `start` is

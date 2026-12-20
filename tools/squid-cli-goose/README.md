@@ -24,8 +24,9 @@ tests also simulate short reads and writes in a WebAssembly instance.
 
 For native compilation, run `python3 scripts/goose_wtime.py` to fetch
 `build/wtime-aot` or set `WTIME_AOT_BIN`. On POSIX, `squid run --aot` uses
-the bundled `squid-aot-runner` to load compiled libraries. The fast mode targets
-the current CPU architecture and `--opt=peak` selects the C backend.
+the bundled `squid-aot-runner` to load compiled libraries. Linux uses the direct x64 or
+AArch64 backend by default. macOS and Windows use the C backend, which
+requires Clang or GCC. `--opt=peak` also selects the C backend on Linux.
 Use `squid build --aot input.sq -o output.so` to save a shared library.
 
 Run `python3 tools/squid-cli-goose/compare.py` to compare formatting and

@@ -103,6 +103,22 @@ fn buildSnapshot(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
         allow_reuse=false;
     }
 }
+// Core paths have already been resolved. Compare them with the same spelling
+// of the library and prelude, including drive separators and symlink targets.
+fn indexProofSkips(opened: const OpenProject&, paths: const u8[:][:], skip: bool[>..<]&) {
+    let opts = opened.options_owner.options();
+    var root: u8[>..<] = [];
+    var prelude: u8[>..<] = [];
+    if opts.std_root.present {
+        let _ = squid_reuse_source_overlays::canonicalPath(opts.std_root.value, root);
+    }
+    if opts.prelude_path.present {
+        let _ = squid_reuse_source_overlays::canonicalPath(opts.prelude_path.value, prelude);
+    }
+    for path in paths {
+        skip.push(squid_reuse_project::isStdPath(path, opts, root[..]) || (prelude.len != 0 && path == prelude[..]));
+    }
+}
 fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,preparation:Preparation&,reused:bool,retainable:bool,load:SourceLoad,retry:bool&,snapshot:const squid_reuse_revision_inputs::Snapshot?)->bool,Error {
     match preparation {
         inactive=>{return false,Error.missing_rejection_diagnostic;},
@@ -123,22 +139,16 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             let stable=matched!=image::Match.incompatible;
             let restored=matched==image::Match.identical && squid_config_state::runtime_index_checks;
             var runtime_proofs = false;
+            var skip: bool[>..<] = [];
+            if !restored && (squid_config_state::runtime_index_checks || !all_cached) {
+                indexProofSkips(opened, payload.value.paths, skip);
+            }
             if restored {
                 image::restoreProofSites(payload.value.units,old_sites);
                 runtime_proofs=old_sites.len!=0;
             } else if squid_config_state::runtime_index_checks {
-                let opts = opened.options_owner.options();
-                var skip: bool[>..<] = [];
-                for path in payload.value.paths {
-                    skip.push(squid_reuse_project::isStdPath(path, opts) || (opts.prelude_path.present && path == opts.prelude_path.value));
-                }
                 runtime_proofs = squid_index_proofs::opportunistic(payload.value.units, skip[..]);
             } else if !all_cached {
-                let opts = opened.options_owner.options();
-                var skip: bool[>..<] = [];
-                for path in payload.value.paths {
-                    skip.push(squid_reuse_project::isStdPath(path, opts) || (opts.prelude_path.present && path == opts.prelude_path.value));
-                }
                 let failure, ierr = squid_index_proofs::check(payload.value.units, skip[..]);
                 if ierr != Error.none {
                     timing.exit();

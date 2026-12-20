@@ -12,7 +12,7 @@ import support.option;
 type Error = err::Error;
 struct Source { path: const u8[:], contents: opt::Option<const u8[:]> }
 import support.pooled_map;
-import support.native;
+import support.path;
 struct Files {count:i64=0,slots:dictionary_slot<const u8[:],opt::Option<const u8[:]>>[:]=default<dictionary_slot<const u8[:],opt::Option<const u8[:]>>[:]>()}
 reusable[] var file_slots:dictionary_slot<const u8[:],opt::Option<const u8[:]>>[>..]=[];
 reusable[] var owned_bytes:u8[>..]=[];
@@ -58,29 +58,21 @@ fn utf8_valid(text: const u8[:]) -> bool {
     }
     return true;
 }
-fn normalize(raw: const u8[:], out: u8[>..<]&) {
-    out.clear(); out.push('/');
-    var components: i64[>..<] = [];
-    var at: i64 = 0;
-    while at < raw.len {
-        while at < raw.len && raw[at] == '/' { at++; }
-        let start = at;
-        while at < raw.len && raw[at] != '/' { at++; }
-        let count = at - start;
-        if count == 0 || count == 1 && raw[start] == '.' { continue; }
-        if count == 2 && raw[start] == '.' && raw[start + 1] == '.' {
-            if components.len != 0 { let previous = components.pop(); out.resize(previous, 0); }
-            continue;
-        }
-        let previous = out.len;
-        if out.len > 1 { out.push('/'); }
-        components.push(previous); out.append(raw[start..at]);
-    }
+fn normalizeSource(raw: const u8[:], out: u8[>..<]&) -> Error {
+    out.clear();
+    if !squid_support_path::isAbsolute(raw) || !utf8_valid(raw) { return Error.invalid_source_path; }
+    if squid_support_path::normalize(raw, out) != Error.none { return Error.invalid_source_path; }
+    return Error.none;
 }
 fn canonicalPath(raw: const u8[:], out: u8[>..<]&) -> Error {
-    if raw.len == 0 || raw[0] != '/' || !utf8_valid(raw) { return Error.invalid_source_path; }
-    for byte in raw { if byte == 0 { return Error.invalid_source_path; } }
-    var normalized: u8[>..<] = []; normalize(raw, normalized);
+    var normalized: u8[>..<] = [];
+    let error = normalizeSource(raw, normalized);
+    if error != Error.none { return error; }
+    return canonicalNormalized(normalized, out);
+}
+// Virtual sources need not exist yet. Resolve the longest existing prefix
+// without walking above the filesystem root or dropping a Windows drive.
+fn canonicalNormalized(normalized: const u8[:], out: u8[>..<]&) -> Error {
     var end = normalized.len;
     var prefix: u8[>..<] = [];
     var resolved: u8[>..<] = []; resolved.resize(4096, 0);
@@ -96,15 +88,12 @@ fn canonicalPath(raw: const u8[:], out: u8[>..<]&) -> Error {
                 if joined.len == 0 || joined[joined.len - 1] != '/' { joined.push('/'); }
                 joined.append(normalized[suffix..]);
             }
-            normalize(joined, out); return Error.none;
+            return normalizeSource(joined, out);
         }
         if count != -2 { return Error.io; }
-        if end <= 1 { return Error.io; }
-        var parent = end;
-        while parent > 1 && normalized[parent - 1] != '/' { parent--; }
-        if parent > 1 { parent--; }
-        if parent == end { return Error.io; }
-        end = parent;
+        let parent = squid_support_path::dirnameEnd(normalized[..end]);
+        if !parent.present || parent.value >= end { return Error.io; }
+        end = parent.value;
     }
 }
 struct PathCache { dir_canon: dictionary<const u8[:], const u8[:]> = dictionary<const u8[:], const u8[:]> {} }
@@ -115,9 +104,9 @@ fn deinit(self_: PathCache&) {
     self_.dir_canon.clear();
 }
 fn canonicalPathCached(cache: PathCache&, raw: const u8[:], out: u8[>..<]&) -> Error {
-    if raw.len == 0 || raw[0] != '/' || !utf8_valid(raw) { return Error.invalid_source_path; }
-    for byte in raw { if byte == 0 { return Error.invalid_source_path; } }
-    var normalized: u8[>..<] = []; normalize(raw, normalized);
+    var normalized: u8[>..<] = [];
+    let error = normalizeSource(raw, normalized);
+    if error != Error.none { return error; }
     var slash: i64 = -1;
     var i = normalized.len;
     while i > 0 { i--; if normalized[i] == '/' { slash = i; break; } }
@@ -143,7 +132,7 @@ fn canonicalPathCached(cache: PathCache&, raw: const u8[:], out: u8[>..<]&) -> E
         if have_dir {
             out.clear();
             out.append(canon_dir);
-            if out.len > 1 || out[0] != '/' { out.push('/'); }
+            if out[out.len - 1] != '/' { out.push('/'); }
             out.append(leaf);
             out.push(0);
             let kind = squid_native::lstat_kind(out[0]);
@@ -152,7 +141,7 @@ fn canonicalPathCached(cache: PathCache&, raw: const u8[:], out: u8[>..<]&) -> E
             out.clear();
         }
     }
-    return canonicalPath(raw, out);
+    return canonicalNormalized(normalized, out);
 }
 fn init<O>(sources:const Source[:],options:O)->Set,Error {
  if sets.len>=0xffffffff {return Set{},Error.out_of_memory;}let generation=squid_native::fresh_owner_id();let at=sets.alloc_index(SetState{live:true,generation:generation});var result=Set{(at+1) as u32,generation};var published=false;
