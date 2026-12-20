@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -192,6 +193,61 @@ io answer (n: U32): U32 => return do:
         math = library / "math.sq"
         math.write_bytes(math.read_bytes().replace(b"return x\n", b"return y\n", 1))
         self.assertGreater(build("0"), embedded)
+
+    def test_parallel_build_reuses_only_verified_standard_modules(self):
+        library = self.tmp / "std"
+        library.mkdir()
+        for name in ("math.sq", "ord.sq"):
+            (library / name).write_bytes((ROOT / "std" / name).read_bytes())
+        imports = []
+        for i in range(16):
+            (self.tmp / f"part{i}.sq").write_text(
+                'import * as math from "std/math"\n'
+                'pub func compute (x: U32): U32 => math.gcd_u32 x 8\n')
+            imports.append(f'import * as part{i} from "./part{i}"\n')
+        self.entry.write_text("".join(imports) + "io answer (): U32 => part0.compute 12\n")
+        cmd = [COMPILER, "build-project", self.entry, self.wasm, "--std-root", library,
+               "--prelude", ROOT / "std/prelude.sq", "--profile", "--frontend-workers"]
+
+        def build(workers, answer):
+            output = subprocess.check_output([*cmd, str(workers)], timeout=60)
+            self.assertEqual(cli("run", self.wasm, "answer"), answer)
+            return json.loads(output.splitlines()[-1])
+
+        serial = build(1, "4")
+        expected = self.wasm.read_bytes()
+        parallel = build(4, "4")
+        self.assertEqual(self.wasm.read_bytes(), expected)
+        for key in ("body_elaborations", "body_lowerings"):
+            self.assertEqual(parallel[key], serial[key])
+        if sys.platform == "linux":
+            check = parallel["phase_profile"]["checking"]
+            self.assertEqual(check["parallel_worker_jobs"], 17)
+            self.assertEqual(check["parallel_worker_processes"], 4)
+
+        order = library / "ord.sq"
+        source = order.read_bytes()
+        order.write_bytes(source + b"\n// custom ordering library\n")
+        edited = build(4, "4")
+        self.assertGreater(edited["body_elaborations"], parallel["body_elaborations"])
+        self.assertEqual(self.wasm.read_bytes(), expected)
+        order.write_bytes(source + b"\npub func broken (\n")
+        self.assertNotEqual(subprocess.run([*cmd, "4"], capture_output=True, timeout=60).returncode, 0)
+        order.write_bytes(source)
+        math = library / "math.sq"
+        math.write_bytes(math.read_bytes().replace(b"return x\n", b"return y\n", 1))
+        build(4, "0")
+
+    def test_single_live_entry_skips_checker_workers(self):
+        cmd = [COMPILER, "build-project", ROOT / "tests/std/iter.sq", self.wasm,
+               "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq", "--test", "--profile"]
+        serial = json.loads(subprocess.check_output([*cmd, "--frontend-workers", "1"], timeout=60).splitlines()[-1])
+        expected = self.wasm.read_bytes()
+        for args in ([], ["--frontend-workers", "4"]):
+            result = json.loads(subprocess.check_output([*cmd, *args], timeout=60).splitlines()[-1])
+            self.assertEqual(self.wasm.read_bytes(), expected)
+            self.assertEqual(result["body_elaborations"], serial["body_elaborations"])
+            self.assertEqual(result["phase_profile"]["checking"]["parallel_worker_processes"], 0)
 
     def test_fresh_build_reports_overflow_in_standard_call(self):
         self.entry.write_text('import * as math from "std/math"\n'

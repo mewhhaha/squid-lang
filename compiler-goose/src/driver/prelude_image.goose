@@ -286,10 +286,10 @@ fn verifySeed(raw:const u8[:],lengths:const u32[:],text:const u8[:],m:const Modu
 }
 
 // Only an exact match for the shipped prelude can reuse its checked image.
-fn loadEntry(entry:const u8[:],options:project::Options,probe_serial:bool,
+fn loadEntry(entry:const u8[:],options:project::Options,workers:u8,
              raw:const u8[:],lengths:const u32[:],text:u8[:],template_module:const Module?,
              seed_path:u8[>..]&,seed_symbols:Symbol[>..]&,seed_modules:Module[:],
-             resolution:i64&,associated:i64&,loaded:project::Project&)->bool,Error {
+             loaded:project::Project&)->bool,Error {
     let size=squid_native::prelude_image_size();
     let template .= template_module;
     if size==0 || raw.len!=size || !template || seed_modules.len!=1 {return false,ok;}
@@ -301,8 +301,6 @@ fn loadEntry(entry:const u8[:],options:project::Options,probe_serial:bool,
         return false,ok;
     }
     if !verifySeed(raw,lengths,text,template) {return false,Error.invalid_artifact;}
-    let res=squid_bytes::get_u64(raw,48) as! i64;
-    let assoc=squid_bytes::get_u64(raw,56) as! i64;
     let path_id=squid_bytes::get_u32(raw,64);
     if path_id>=lengths.len {return false,Error.invalid_artifact;}
     seed_path.append(canonical_buf[..]);
@@ -316,6 +314,8 @@ fn loadEntry(entry:const u8[:],options:project::Options,probe_serial:bool,
     if offset!=text.len {return false,Error.invalid_artifact;}
     seed_modules[0]=template;
     let module .= seed_modules[0];
+    module.resolution_used=squid_bytes::get_u64(raw,48);
+    module.associated_used=squid_bytes::get_u64(raw,56);
     module.identity.prelude=true;
     module.identity.source_bytes=source_bytes;
     module.identity.normalized_path=seed_path[..];
@@ -327,13 +327,9 @@ fn loadEntry(entry:const u8[:],options:project::Options,probe_serial:bool,
     module.core.owner_id=squid_native::fresh_owner_id();
     module.core.types.owner_id=squid_native::fresh_owner_id();
     let seed_value=Frozen{symbols:seed_symbols[..],modules:seed_modules};
-    var project,failure=project::loadCompiledReadOnly(entry,options,seed_value,inputs,probe_serial);
+    var project,failure=project::loadCompiledReadOnly(entry,options,seed_value,inputs,workers);
     if failure!=ok {return false,ok;}
-    // A speculative load can hit the serial file limit. Retry with the real
-    // limits so it cannot change the user-visible diagnostics.
     if project.diagnostics.len!=0 {project.deinit();return false,ok;}
-    resolution=res;
-    associated=assoc;
     loaded=project;
     return true,ok;
 }
@@ -420,12 +416,18 @@ fn readStandard(mapping:u64,offset:i64,length:i64,buf:u8[>..<]&) {
 
 // Only use a complete, exact standard dependency graph. Retain the project's
 // source IDs and symbol IDs so the backend sees the same program as before.
-fn useStandard(source:project::Project&,spent:squid_reuse_project_check::ModuleDebit,
+fn useStandard(source:project::Project&,
                owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&) {
     let count=source.units.len;
+    // Keep application modules live. Only a closed set of standard
+    // imports can be removed from the dependency-first checking order.
+    var expected:i64=0;
     for unit,i in source.units.items {
-        if i+1!=source.entry && !unit.is_std {return;}
+        let cached=i+1!=source.entry && unit.is_std;
+        reuse.push(cached);
+        if cached && i!=0 {expected++;}
     }
+    if expected==0 {return;}
     var size:u64=0;
     let mapping=squid_native::standard_image(size);
     if size==0 {return;}
@@ -437,17 +439,16 @@ fn useStandard(source:project::Project&,spent:squid_reuse_project_check::ModuleD
     var ids:u32[>..]=[];
     ids.resize(total,0);
     ids[0]=1;
-    for i in count {modules.push(default<Module>());reuse.push(true);}
+    for i in count {modules.push(default<Module>());owners.push(payload::Owner{});}
     modules[0]=source.compiled_modules[0];
-    reuse[source.entry-1]=false;
     var metadata:u8[>..<]=[];
     var first=size as i64;
-    var resolution=spent.resolution;
-    var associated=spent.associated;
+    var resolution=modules[0].resolution_used;
+    var associated=modules[0].associated_used;
     let budget=squid_inference_limits::configured();
     var digests:u8[32][>..]=[];
     for unit,index in source.units.items {
-        if index==0 || index+1==source.entry {digests.push([0;32]);continue;}
+        if index==0 || !reuse[index] {digests.push([0;32]);continue;}
         digests.push(squid_support_goosehash::hash256(unit.source));
     }
     for i in total {
@@ -457,14 +458,15 @@ fn useStandard(source:project::Project&,spent:squid_reuse_project_check::ModuleD
         first=min(first,start);
         var j:i64=0;
         for digest,k in digests {
-            if k!=0 && k+1!=source.entry && digest[..]==header[offset+12..offset+directory_entry] {j=k;break;}
+            if k!=0 && reuse[k] && digest[..]==header[offset+12..offset+directory_entry] {j=k;break;}
         }
         if j==0 {continue;}
+        if modules[j].core.unit!=0 {return;}
         let flat=squid_bytes::get_u32(header[..],offset+4) as i64;
         let end=squid_bytes::get_u32(header[..],offset+8) as i64;
         var owner,err=payload::init();
         if err!=ok {return;}
-        owners.push(owner);
+        owners[j]=owner;
         let data=wire::encoded_bytes.alloc_slice(flat-start);
         squid_native::copy_library(mapping,start as u64,data[0],data.len as u64);
         let limits=wire::Limits{};
@@ -476,16 +478,17 @@ fn useStandard(source:project::Project&,spent:squid_reuse_project_check::ModuleD
         let path=source.filename((j+1) as u32);
         let at=path.len-name.len;
         if at<1 || (path[at-1]!='/' && path[at-1]!='\\') || path[at..]!=name {return;}
-        if modules[j].core.unit!=0 || source.units.items[j].implicit_prelude!=module.implicit_prelude {return;}
+        if source.units.items[j].implicit_prelude!=module.implicit_prelude {return;}
         ids[i]=(j+1) as u32;
         modules[j]=module;
-        resolution+=module.resolution_used as i64;
-        associated+=module.associated_used as i64;
-        if resolution as u64>budget || associated as u64>budget {return;}
+        expected--;
+        resolution+=module.resolution_used;
+        associated+=module.associated_used;
+        if resolution>1000000 || associated>budget {return;}
     }
-    if owners.len!=count-2 {return;}
+    if expected!=0 {return;}
     for module,j in modules {
-        if j==0 || j+1==source.entry {continue;}
+        if j==0 || !reuse[j] {continue;}
         let edges=source.unitImports((j+1) as u32);
         if module.source_imports.len!=edges.len {return;}
         for edge,k in edges {
@@ -507,18 +510,44 @@ fn useStandard(source:project::Project&,spent:squid_reuse_project_check::ModuleD
         names.push(id);
         at+=len;
     }
-    var next:i64=0;
     for id in ids {
         if id==0 || id==1 {continue;}
         let module .= modules[id-1];
         var slots,error=squid_reuse_dependency_symbol_slots::collect(module);
         if error!=ok {return;}
-        link::relinkModule(owners[next],module,link::Dictionary{names[..],ids[..]},slots);
+        link::relinkModule(owners[id-1],module,link::Dictionary{names[..],ids[..]},slots);
         slots.deinit();
-        next++;
     }
     source.compiled_modules=modules[..];
     source.compiled_reuse=reuse[..];
-    source.order.resize(1);
-    source.order.items[0]=source.entry;
+    var live:i64=0;
+    for unit in source.order.items {
+        if reuse[unit-1] {continue;}
+        source.order.items[live]=unit;
+        live++;
+    }
+    source.order.resize(live);
+}
+
+// Prepared Core can outlive a worker. Transfer the decoded modules into
+// one retained directory and copy only the borrowed prelude.
+fn retainStandard(source:project::Project&,owners:payload::Owner[>..]&,seed:payload::Owner&)->Error {
+    let owner,error=payload::init();
+    if error!=ok {return error;}
+    seed=owner;
+    let headers,failure=payload::alloc<Module>(seed,source.compiled_modules.len);
+    if failure!=ok {return failure;}
+    var prelude,err=closure::copyModule(source.compiled_modules[0]);
+    if err!=ok {return err;}
+    let first=closure::publishOwnedModule(seed,headers,0,prelude);
+    if first!=ok {prelude.deinit();return first;}
+    for module,i in source.compiled_modules {
+        if i==0 || source.compiledModule(i+1)==null {continue;}
+        var owned=closure::OwnedModule{value:module,owner:owners[i]};
+        let result=closure::publishOwnedModule(seed,headers,i,owned);
+        if result!=ok {return result;}
+        owners[i]=payload::Owner{};
+    }
+    source.compiled_modules=headers;
+    return ok;
 }

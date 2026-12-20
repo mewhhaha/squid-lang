@@ -1029,7 +1029,6 @@ fn walk<P>(self_:Loader<P>&,root:UnitId)->Error {
     return Error.none;
 }
 struct LoadContext {
-    probe_serial:bool=false,
     previous:const Project?=null,parse_workers:u8=1,link_names:bool=true,entrypath:const u8[:],result:opt::Option<Project>,dependency:const squid_reuse_frozen_dependency::FrozenDependency?=null,mutable:squid_reuse_frozen_dependency::FrozenDependency?=null,mutable_owner:squid_reuse_dependency_payload::Owner?=null,reuse:opt::Option<const bool[:]>,library:bool=false,provided:bool=false,
 }
 fn publishLoaded(context:LoadContext&,project:const Project&,modules:const squid_reuse_frozen_dependency::Module[:]) {
@@ -1469,8 +1468,8 @@ fn loadCompiled(entrypath:const u8[:],options:Options,dependency:squid_reuse_dep
     var inputs=FileInputs {..};var context=LoadContext {entrypath:entrypath,dependency:dependency.value,mutable:dependency.value,mutable_owner:dependency.owner, ..};
     let error=withLoader(options,inputs,context,loadCompiledMode);if error!=Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,dependency.value.modules,default<const bool[:]>()),Error.none;
 }
-fn loadCompiledReadOnly<P>(entrypath:const u8[:],options:Options,dependency:const squid_reuse_frozen_dependency::FrozenDependency&,inputs:P&,probe_serial:bool=false)->Project,Error {
-    var context=LoadContext {entrypath:entrypath,dependency:dependency,provided:true,probe_serial:probe_serial, ..};let error=withLoader(options,inputs,context,loadCompiledMode);
+fn loadCompiledReadOnly<P>(entrypath:const u8[:],options:Options,dependency:const squid_reuse_frozen_dependency::FrozenDependency&,inputs:P&,workers:u8=1)->Project,Error {
+    var context=LoadContext {entrypath:entrypath,dependency:dependency,provided:true,parse_workers:workers,link_names:false, ..};let error=withLoader(options,inputs,context,loadCompiledMode);
     if error!=Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,dependency.modules,default<const bool[:]>()),Error.none;
 }
 fn loadCompiledReadOnly(entrypath:const u8[:],options:Options,dependency:const squid_reuse_frozen_dependency::FrozenDependency&)->Project,Error {
@@ -1528,12 +1527,7 @@ fn loadCompiledMode<P>(context:LoadContext&,loader:Loader<P>&)->Error {
     }
     if (loader.project.prelude_unit!=0)!=options.prelude_path.present {return Error.stale_artifact;}
     loader.prelude_ready=loader.project.prelude_unit!=0;
-    if context.probe_serial {
-        // Discover imports before parsing. The prelude already occupies one
-        // slot. Hand the graph to the parallel loader if it cannot fit here.
-        probeParseBatch(loader,context.entrypath);
-        if loader.parse_batch.inputs.items.len>=options.max_files {return Error.dependency_set_changed;}
-    } else if context.parse_workers!=1 {prepareParseBatch(loader,context.entrypath,context.parse_workers);}
+    if context.parse_workers!=1 {prepareParseBatch(loader,context.entrypath,context.parse_workers);}
     let entry,failure=loader.read(context.entrypath,Origin {..});if failure!=Error.none {return failure;}if !entry.present {return Error.none;}
     if entry.value<=dependency.modules.len {return Error.dependency_set_changed;}
     loader.project.entry=entry.value;{ let propagated_error = loader.walk(entry.value); if propagated_error != Error.none { return propagated_error; } }

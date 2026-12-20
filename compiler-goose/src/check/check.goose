@@ -11051,8 +11051,65 @@ fn floatLiteral(self_:Engine&,id:u32,node:ast::Node,expected:u32)->u32,Error {
  if node.a==0x7f800000 {return types::f32_type,self_.diagnostic(Code.float_range,id);}
  return types::f32_type,Error.none;
 }
+fn stringLiteral(self_:Engine&,id:u32,node:ast::Node)->u32,Error {
+ if node.b==1 {return self_.types.sequence(types::Tag.array,types::u8_type);}
+ let expected=self_.expectedExpression(id);
+ if expected!=0 {
+  let target=self_.types.head(expected,0);
+  if storage::isStrDomain(self_.types,target) {
+   if storage::strDomainIndex(self_.types,target,node.a)<0 {
+    let err=self_.diagnostic(Code.type_mismatch,id);
+    if err!=Error.none {return 0,err;}
+    var text:u8[>..<]=[];
+    text.append("String literal \"");
+    text.append(self_.pool.get(node.a));
+    text.append("\" is not in expected domain ");
+    let _=squid_reuse_type_display::append(self_,text,target);
+    self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(text));
+   }
+   return target,Error.none;
+  }
+  if self_.isStringLiteralTarget(target) {return target,self_.validateStringLiteralTarget(id,node.a,target);}
+ }
+ if self_.preludeStringNominal().present {
+  let fresh,err=self_.types.fresh();
+  if err!=Error.none {return 0,err;}
+  self_.pending_literals.push(PendingLiteral{ty:fresh,ast_id:id,lit_node:id,owner:self_.current,is_string:true,..});
+  return fresh,Error.none;
+ }
+ return self_.types.sequence(types::Tag.array,types::u32_type);
+}
 recursive fn expressionValue(self_:Engine&,id:u32,node:ast::Node,call_result:u32,trailing:u32)->u32,Error {match node.tag {
- ast::tag_unit=>{return types::unit,Error.none;},ast::tag_boolean=>{return types::boolean,Error.none;},ast::tag_integer=>{return self_.integerLiteral(id,node,self_.expectedExpression(id));},ast::tag_float=>{return self_.floatLiteral(id,node,self_.expectedExpression(id));},ast::tag_string=>{if node.b==1 {return self_.types.sequence(types::Tag.array,types::u8_type);}let exp_s=self_.expectedExpression(id);if exp_s!=0 {let eh=self_.types.head(exp_s,0);if storage::isStrDomain(self_.types,eh) {if storage::strDomainIndex(self_.types,eh,node.a)<0 {let derr=self_.diagnostic(Code.type_mismatch,id);if derr!=Error.none {return 0,derr;}var dbuf:u8[>..<]=[];dbuf.append("String literal \"");dbuf.append(self_.pool.get(node.a));dbuf.append("\" is not in expected domain ");let _=squid_reuse_type_display::append(self_,dbuf,eh);self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(dbuf));}return eh,Error.none;}if self_.isStringLiteralTarget(eh) {return eh,self_.validateStringLiteralTarget(id,node.a,eh);}}if self_.preludeStringNominal().present {let fresh,ferr=self_.types.fresh();if ferr!=Error.none {return 0,ferr;}self_.pending_literals.push(PendingLiteral{ty:fresh,ast_id:id,lit_node:id,owner:self_.current,is_string:true, ..});return fresh,Error.none;}return self_.types.sequence(types::Tag.array,types::u32_type);},ast::tag_group=>{return self_.expression(node.a,call_result,trailing);},ast::tag_name=>{return self_.nameExpression(id);},ast::tag_selector=>{return self_.selectorFunction(id);},ast::tag_field_access=>{return self_.fieldExpression(id);},ast::tag_constructor_ref=>{return self_.constructorExpression(id);},ast::tag_type_witness=>{return self_.witnessExpression(id);},ast::tag_record=>{return self_.recordValue(id);},ast::tag_index_access=>{return self_.indexExpression(id);},ast::tag_array=>{return self_.arrayExpression(id);},ast::tag_intrinsic=>{let value,err=self_.intrinsic(id,node.a);if err!=Error.none {return 0,err;}return self_.types.openCovariant(value);},ast::tag_lambda=>{return self_.lambdaExpression(id);},ast::tag_apply=>{return self_.applicationExpression(id,call_result,trailing);},ast::tag_product=>{return self_.productExpression(id);},ast::tag_unary=>{return self_.unaryExpression(id);},ast::tag_binary=>{return self_.binary(id);},ast::tag_case_expr=>{return self_.caseExpression(id);},ast::tag_if_expr=>{return self_.conditionalExpression(id);},ast::tag_block=>{return self_.blockExpression(id);},ast::tag_region_expr=>{return self_.regionExpression(id);},ast::tag_fork_expr=>{return self_.forkExpression(id);},ast::tag_spark_expr=>{return self_.sparkExpression(id);},ast::tag_comptime_for=>{let _,err=self_.comptimeForStatement(id);return self_.expr_types[id],err;},ast::tag_comptime_project=>{return self_.comptimeProjectExpression(id);},_=>{return self_.diagnosticFresh(Code.unsupported,id);},}}
+ ast::tag_unit=>{return types::unit,Error.none;},
+ ast::tag_boolean=>{return types::boolean,Error.none;},
+ ast::tag_integer=>{return self_.integerLiteral(id,node,self_.expectedExpression(id));},
+ ast::tag_float=>{return self_.floatLiteral(id,node,self_.expectedExpression(id));},
+ ast::tag_string=>{return self_.stringLiteral(id,node);},
+ ast::tag_group=>{return self_.expression(node.a,call_result,trailing);},
+ ast::tag_name=>{return self_.nameExpression(id);},
+ ast::tag_selector=>{return self_.selectorFunction(id);},
+ ast::tag_field_access=>{return self_.fieldExpression(id);},
+ ast::tag_constructor_ref=>{return self_.constructorExpression(id);},
+ ast::tag_type_witness=>{return self_.witnessExpression(id);},
+ ast::tag_record=>{return self_.recordValue(id);},
+ ast::tag_index_access=>{return self_.indexExpression(id);},
+ ast::tag_array=>{return self_.arrayExpression(id);},
+ ast::tag_intrinsic=>{let value,err=self_.intrinsic(id,node.a);if err!=Error.none {return 0,err;}return self_.types.openCovariant(value);},
+ ast::tag_lambda=>{return self_.lambdaExpression(id);},
+ ast::tag_apply=>{return self_.applicationExpression(id,call_result,trailing);},
+ ast::tag_product=>{return self_.productExpression(id);},
+ ast::tag_unary=>{return self_.unaryExpression(id);},
+ ast::tag_binary=>{return self_.binary(id);},
+ ast::tag_case_expr=>{return self_.caseExpression(id);},
+ ast::tag_if_expr=>{return self_.conditionalExpression(id);},
+ ast::tag_block=>{return self_.blockExpression(id);},
+ ast::tag_region_expr=>{return self_.regionExpression(id);},
+ ast::tag_fork_expr=>{return self_.forkExpression(id);},
+ ast::tag_spark_expr=>{return self_.sparkExpression(id);},
+ ast::tag_comptime_for=>{let _,err=self_.comptimeForStatement(id);return self_.expr_types[id],err;},
+ ast::tag_comptime_project=>{return self_.comptimeProjectExpression(id);},
+ _=>{return self_.diagnosticFresh(Code.unsupported,id);},
+}}
 fn finishExpression(self_:Engine&,id:u32,value:u32)->u32 {self_.expr_types[id]=value;return value;}
 recursive fn taggedExpression(self_:Engine&,attributes:ast::List,body:u32,depth:i64)->u32,Error {if depth>=1024 {return 0,Error.type_limit;}if (attributes.len as i64)==0 {if self_.current!=0 && self_.bindings[self_.current].kind==iface::Kind.global && self_.tree.node(self_.bindings[self_.current].declaration).tag==ast::tag_value_decl {let declaration=self_.tree.value_decl(self_.bindings[self_.current].declaration);if declaration.body==body && declaration.annotation!=0 {let written=self_.tree.node(declaration.annotation);if self_.contextualData(self_.expr_types[declaration.annotation]) || self_.effectFamilyNominal(self_.expr_types[declaration.annotation]).present || (self_.types.head(self_.expr_types[declaration.annotation],0)==types::u32_type && self_.isCharLiteralNode(body)) || written.tag==ast::tag_type_usage || (written.tag==ast::tag_type_function && self_.tree.node(written.a).tag==ast::tag_type_binder) {return self_.contextualLambda(body,self_.expr_types[declaration.annotation]);}}}return self_.expression(body);}let attribute=self_.tree.list(attributes)[0];if ast::compilerHintAttr(self_.tree,self_.pool,attribute)!=ast::compiler_hint_none {return self_.taggedExpression(checkedAstSubspan(self_.tree,attributes,1,(attributes.len as i64)),body,depth+1);}let function_ty,err=self_.expression(self_.tree.node(attribute).a);if err!=Error.none {return 0,err;}let argument,err=self_.taggedArgument(attributes,body,depth,function_ty);
  if err!=Error.none {return 0,err;}

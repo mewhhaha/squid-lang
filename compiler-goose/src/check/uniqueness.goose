@@ -2080,6 +2080,223 @@ fn pushSource(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
     let origin = m.name(nominal.diagnostic_origin);
     return m.name(nominal.diagnostic_name) == "Step" && (origin == "prelude" || origin == "std/prelude" || (origin.len == 0 && nominal.identity.unit == m.unit));
 }
+recursive fn visitHandle(self_: Analyzer&, m: const Module&, id: u32) -> Value {
+    let n = m.node(id);
+    let mark = self_.with_cells.len;
+    var outers: u32[16] = [0; 16];
+    var afters: u32[16] = [0; 16];
+    var saved_facts: Fact[16] = [0; 16];
+    var saved_homes: u32[16] = [0; 16];
+    var rejected_unforked: bool[16] = [false; 16];
+    var cell_count: i64 = 0;
+    let kids = m.extra[n.b..n.b + n.c];
+    for child in kids {
+        let cn = m.node(child);
+        if cn.tag == core::Tag.bind && cn.c == 1 && m.node(cn.b).tag == core::Tag.reference {
+            let target = m.reference(cn.b);
+            if (target.unit == 0 || target.unit == m.unit) && local(self_, target.binding) {
+                let ob = target.binding;
+                if self_.facts[ob] == spent || partSpent(self_, self_.facts[ob]) { rejectSubject(self_, m, child, core::Code.spent_value, ob); }
+                let unforked_outer = self_.in_fork != 0 && self_.function_roots.len != 0 && self_.home[ob] != self_.function_roots[self_.function_roots.len - 1];
+                let bad_fork_shadow = unforked_outer && (holds(self_, m, m.binding(ob).ty) || openType(self_, m, m.binding(ob).ty));
+                if bad_fork_shadow && !self_.dry {
+                    rejectSubject(self_, m, child, core::Code.aliased_update, ob);
+                }
+                if cell_count < 16 {
+                    outers[cell_count] = ob;
+                    afters[cell_count] = cn.a;
+                    saved_facts[cell_count] = self_.facts[ob];
+                    saved_homes[cell_count] = self_.home[ob];
+                    rejected_unforked[cell_count] = bad_fork_shadow;
+                    cell_count += 1;
+                }
+                if !bad_fork_shadow {
+                    self_.with_cells.push(ob);
+                    self_.with_cell_facts.push(self_.facts[ob]);
+                    self_.with_cell_latest.push(ob);
+                }
+            }
+        }
+    }
+    for child in kids {
+        let cn = m.node(child);
+        if cn.tag == core::Tag.effect_provider {
+            if m.node(cn.a).tag == core::Tag.operation_value { self_.heads[cn.a] = true; }
+            let alias_mark = self_.with_cell_aliases.len;
+            for wi in mark..self_.with_cells.len { self_.with_cell_latest[wi] = self_.with_cells[wi]; }
+            let outer_with_handler = self_.with_handler_node;
+            self_.with_handler_node = cn.b;
+            let _ = visit(self_, m, child);
+            self_.with_handler_node = outer_with_handler;
+            self_.with_cell_aliases.resize(alias_mark);
+            self_.with_cell_alias_slots.resize(alias_mark);
+            for wi in mark..self_.with_cells.len { self_.with_cell_latest[wi] = self_.with_cells[wi]; }
+            for ci in 0..cell_count {
+                let ob = outers[ci];
+                if !self_.dry && !rejected_unforked[ci] && !factPreserved(self_, m, saved_facts[ci], self_.facts[ob], m.binding(ob).ty, 0) {
+                    rejectSubject(self_, m, child, core::Code.spent_value, ob);
+                }
+                set(self_, ob, saved_facts[ci]);
+                self_.home[ob] = saved_homes[ci];
+            }
+        }
+    }
+    self_.with_cells.resize(mark);
+    self_.with_cell_facts.resize(mark);
+    self_.with_cell_latest.resize(mark);
+    let body_val = visit(self_, m, n.a);
+    for ci in 0..cell_count {
+        if rejected_unforked[ci] {
+            define(self_, afters[ci], none);
+            self_.home[afters[ci]] = saved_homes[ci];
+            if self_.in_fork != 0 { setForkTaint(self_, afters[ci], self_.in_fork); }
+        } else {
+            define(self_, afters[ci], saved_facts[ci]);
+            if self_.in_fork != 0 { setForkTaint(self_, afters[ci], getForkTaint(self_, outers[ci])); }
+        }
+    }
+    return body_val;
+}
+
+recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
+    let n = m.node(id);
+    let leaves = self_.function_roots.len != 0 && n.b == self_.function_roots[self_.function_roots.len - 1];
+    // A local that leaves with the function has no later use, so the
+    // value keeps the local's fact; so does one a tail block breaks with.
+    let tail = leaves && n.a != 0 && m.node(n.a).tag == core::Tag.block_;
+    if tail { self_.tails.push(n.a); }
+    let logged = self_.reads.len;
+    let outer_leaving = self_.leaving_root;
+    let outer_rebind_slot = self_.rebinding_cell_slot;
+    if leaves && !tail { self_.leaving_root = n.b; self_.rebinding_cell_slot = -1; }
+    else if !tail && self_.tails.len != 0 && self_.tails[self_.tails.len - 1] == n.b && self_.function_roots.len != 0 { self_.leaving_root = self_.function_roots[self_.function_roots.len - 1]; }
+    let outer_result = self_.result_node;
+    self_.result_node = 0;
+    if n.a != 0 && !tail && (leaves || (self_.tails.len != 0 && self_.tails[self_.tails.len - 1] == n.b)) { self_.result_node = n.a; }
+    let return_mark = self_.trail.len;
+    let return_loan_mark = self_.loan_trail_binding.len;
+    var saved_bindings: u32[16] = [0; 16];
+    var saved_touch: u32[16] = [0; 16];
+    var saved_kills: u32[16] = [0; 16];
+    var saved_count: i64 = 0;
+    if leaves && !self_.dry {
+        var bi = self_.briefs.len;
+        while bi > 0 {
+            bi -= 1;
+            let entry = self_.briefs[bi];
+            if entry.scalar_loop && self_.touch[entry.binding] == entry.stamp && self_.facts[entry.binding] != spent && self_.home[entry.binding] == n.b {
+                if saved_count < 16 {
+                    saved_bindings[saved_count] = entry.binding;
+                    saved_touch[saved_count] = self_.touch[entry.binding];
+                    saved_kills[saved_count] = self_.kills[entry.binding];
+                    saved_count += 1;
+                }
+                self_.trail.push(Change { binding: entry.binding, old: self_.facts[entry.binding] });
+                self_.facts[entry.binding] = entry.fact;
+            }
+        }
+    }
+    let result = visit(self_, m, n.a);
+    self_.result_node = outer_result;
+    self_.leaving_root = outer_leaving;
+    if tail { self_.tails.resize(self_.tails.len - 1); }
+    // Nothing runs after a return: its reads are the last on its path.
+    if leaves && self_.dry { lastReads(self_, logged); }
+    var fact: Fact = none;
+    let ends = leaves || (self_.tails.len != 0 && self_.tails[self_.tails.len - 1] == n.b);
+    // So does a field of such a local: `return stream.output`.
+    var part = Place { .. };
+    if result.origin != 0 && ends && !self_.dry && !isWithCell(self_, result.origin) && m.node(n.a).tag == core::Tag.project && self_.home[result.origin] == self_.function_roots[self_.function_roots.len - 1] {
+        let target, found = place(self_, m, n.a);
+        if found && target.len != 0 && target.binding == result.origin && local(self_, target.binding) { part = target; }
+    }
+    // Where the function is left nothing runs after, so the local is
+    // not marked as shared: on an early return inside a branch that
+    // mark would outlive the branch and keep what names borrowed from
+    // the local before it from ever being given back.
+    // A `with` handler cell outlives the handler's `return`, so it can
+    // never move out into the return value.
+    if result.origin != 0 && ends && !self_.dry && !isWithCell(self_, result.origin) && m.node(n.a).tag == core::Tag.reference && self_.home[result.origin] == self_.function_roots[self_.function_roots.len - 1] {
+        fact = self_.facts[result.origin];
+        if !leaves { kill(self_, result.origin); }
+    } else if part.len != 0 {
+        fact = partFact(self_, self_.facts[result.origin], part.fields[..part.len]);
+        if fact == spent { fact = none; }
+        if !leaves { kill(self_, result.origin); }
+    } else if result.origin != 0 && ends && !self_.dry && isWithCell(self_, result.origin) {
+        kill(self_, result.origin);
+        fact = none;
+    } else {
+        fact = taken(self_, m, n.a, result);
+    }
+    self_.rebinding_cell_slot = outer_rebind_slot;
+    if leaves && n.a != 0 && !result.exits && resultChecked(self_, m, n.b, m.typeOf(n.a)) && !ownedAs(self_, m, fact, m.typeOf(n.a), 0) { rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin, if fact == shell { result.weakened_site } else { 0 }); }
+    if leaves && n.a != 0 && !result.exits && m.node(n.b).tag == core::Tag.block_ && m.node(n.b).c == 1 && (lends(self_, m, m.typeOf(n.a)) || storage::isShared(m.types, m.typeOf(n.a))) {
+        rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
+    }
+    if leaves && !self_.dry && n.a != 0 && !result.exits && m.node(n.a).tag == core::Tag.comptime_meta && m.node(n.a).c == 0 && openType(self_, m, m.typeOf(n.a)) && fact != deep {
+        if self_.exempt_root == 0 || n.b != self_.exempt_root {
+            rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
+        }
+    }
+    if self_.in_fork != 0 && n.a != 0 && !result.exits {
+        let taint = nodeTaint(self_, m, n.a, 0);
+        if leaves && taint >= self_.in_fork && (holds(self_, m, m.typeOf(n.a)) || storage::isShared(m.types, m.typeOf(n.a))) {
+            rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
+        } else if taint != 0 {
+            markBlockTaint(self_, n.b, taint);
+        }
+    }
+    if leaves {
+        if !self_.dry {
+            for ci in 0..self_.with_cells.len {
+                let wc = self_.with_cells[ci];
+                if self_.home[wc] == n.b && !factPreserved(self_, m, self_.with_cell_facts[ci], self_.facts[wc], m.binding(wc).ty, 0) {
+                    rejectSubject(self_, m, id, core::Code.spent_value, wc);
+                }
+            }
+        }
+        undo(self_, return_mark);
+        undoLoanEnded(self_, return_loan_mark);
+        for si in 0..saved_count {
+            let b = saved_bindings[si];
+            self_.touch[b] = saved_touch[si];
+            self_.kills[b] = saved_kills[si];
+        }
+        return Value { exits: true, .. };
+    }
+    let builder_id = comptimeBreak(self_, m, id);
+    let field_break = builder_id != 0;
+    if field_break && n.a != 0 && !holds(self_, m, m.typeOf(n.a)) && !openType(self_, m, m.typeOf(n.a)) { fact = deep; }
+    if field_break && !self_.dry && n.a != 0 && !result.exits && openType(self_, m, m.typeOf(builder_id)) {
+        let elem_ty = m.typeOf(n.a);
+        let exempt = self_.function_roots.len != 0 && self_.exempt_root != 0 && self_.function_roots[self_.function_roots.len - 1] == self_.exempt_root;
+        if !exempt && ((openType(self_, m, elem_ty) && fact != deep) || (owns(self_, m, elem_ty) && !ownedAs(self_, m, fact, elem_ty, 0))) {
+            rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
+        }
+    }
+    if result.exits {
+        return Value { exits: true, .. };
+    }
+    var at = self_.blocks.len;
+    while at != 0 {
+        at -= 1;
+        if self_.blocks[at].id != n.b { continue; }
+        let met = meet(self_, self_.blocks[at].fact, fact);
+        self_.blocks[at].fact = met;
+        self_.blocks[at].broken = true;
+        if self_.collect_origins && self_.blocks[at].weakened_site == 0 && fact == shell {
+            if result.weakened_site != 0 {
+                self_.blocks[at].weakened_site = result.weakened_site;
+            } else if result.origin != 0 && local(self_, result.origin) && self_.weakened_at[result.origin] != 0 {
+                self_.blocks[at].weakened_site = self_.weakened_at[result.origin];
+            }
+        }
+        break;
+    }
+    return Value { exits: field_break, .. };
+}
+
 recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     if id == 0 || id >= m.nodes.len { return Value { .. }; }
     let n = m.node(id);
@@ -2155,82 +2372,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     },
     block_ => { return block_(self_, m, id); },
     fork_ => { return forkNode(self_, m, id); },
-    with_handle => {
-        let mark = self_.with_cells.len;
-        var outers: u32[16] = [0; 16];
-        var afters: u32[16] = [0; 16];
-        var saved_facts: Fact[16] = [0; 16];
-        var saved_homes: u32[16] = [0; 16];
-        var rejected_unforked: bool[16] = [false; 16];
-        var cell_count: i64 = 0;
-        let kids = m.extra[n.b..n.b + n.c];
-        for child in kids {
-            let cn = m.node(child);
-            if cn.tag == core::Tag.bind && cn.c == 1 && m.node(cn.b).tag == core::Tag.reference {
-                let target = m.reference(cn.b);
-                if (target.unit == 0 || target.unit == m.unit) && local(self_, target.binding) {
-                    let ob = target.binding;
-                    if self_.facts[ob] == spent || partSpent(self_, self_.facts[ob]) { rejectSubject(self_, m, child, core::Code.spent_value, ob); }
-                    let unforked_outer = self_.in_fork != 0 && self_.function_roots.len != 0 && self_.home[ob] != self_.function_roots[self_.function_roots.len - 1];
-                    let bad_fork_shadow = unforked_outer && (holds(self_, m, m.binding(ob).ty) || openType(self_, m, m.binding(ob).ty));
-                    if bad_fork_shadow && !self_.dry {
-                        rejectSubject(self_, m, child, core::Code.aliased_update, ob);
-                    }
-                    if cell_count < 16 {
-                        outers[cell_count] = ob;
-                        afters[cell_count] = cn.a;
-                        saved_facts[cell_count] = self_.facts[ob];
-                        saved_homes[cell_count] = self_.home[ob];
-                        rejected_unforked[cell_count] = bad_fork_shadow;
-                        cell_count += 1;
-                    }
-                    if !bad_fork_shadow {
-                        self_.with_cells.push(ob);
-                        self_.with_cell_facts.push(self_.facts[ob]);
-                        self_.with_cell_latest.push(ob);
-                    }
-                }
-            }
-        }
-        for child in kids {
-            let cn = m.node(child);
-            if cn.tag == core::Tag.effect_provider {
-                if m.node(cn.a).tag == core::Tag.operation_value { self_.heads[cn.a] = true; }
-                let alias_mark = self_.with_cell_aliases.len;
-                for wi in mark..self_.with_cells.len { self_.with_cell_latest[wi] = self_.with_cells[wi]; }
-                let outer_with_handler = self_.with_handler_node;
-                self_.with_handler_node = cn.b;
-                let _ = visit(self_, m, child);
-                self_.with_handler_node = outer_with_handler;
-                self_.with_cell_aliases.resize(alias_mark);
-                self_.with_cell_alias_slots.resize(alias_mark);
-                for wi in mark..self_.with_cells.len { self_.with_cell_latest[wi] = self_.with_cells[wi]; }
-                for ci in 0..cell_count {
-                    let ob = outers[ci];
-                    if !self_.dry && !rejected_unforked[ci] && !factPreserved(self_, m, saved_facts[ci], self_.facts[ob], m.binding(ob).ty, 0) {
-                        rejectSubject(self_, m, child, core::Code.spent_value, ob);
-                    }
-                    set(self_, ob, saved_facts[ci]);
-                    self_.home[ob] = saved_homes[ci];
-                }
-            }
-        }
-        self_.with_cells.resize(mark);
-        self_.with_cell_facts.resize(mark);
-        self_.with_cell_latest.resize(mark);
-        let body_val = visit(self_, m, n.a);
-        for ci in 0..cell_count {
-            if rejected_unforked[ci] {
-                define(self_, afters[ci], none);
-                self_.home[afters[ci]] = saved_homes[ci];
-                if self_.in_fork != 0 { setForkTaint(self_, afters[ci], self_.in_fork); }
-            } else {
-                define(self_, afters[ci], saved_facts[ci]);
-                if self_.in_fork != 0 { setForkTaint(self_, afters[ci], getForkTaint(self_, outers[ci])); }
-            }
-        }
-        return body_val;
-    },
+    with_handle => { return visitHandle(self_, m, id); },
     bind => {
         let value = m.node(n.b);
         if value.tag == core::Tag.update {
@@ -2318,143 +2460,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         return Value { exits: result.exits, .. };
     },
     update => { return update(self_, m, id, 0); },
-    return_ => {
-        let leaves = self_.function_roots.len != 0 && n.b == self_.function_roots[self_.function_roots.len - 1];
-        // A local that leaves with the function has no later use, so the
-        // value keeps the local's fact; so does one a tail block breaks with.
-        let tail = leaves && n.a != 0 && m.node(n.a).tag == core::Tag.block_;
-        if tail { self_.tails.push(n.a); }
-        let logged = self_.reads.len;
-        let outer_leaving = self_.leaving_root;
-        let outer_rebind_slot = self_.rebinding_cell_slot;
-        if leaves && !tail { self_.leaving_root = n.b; self_.rebinding_cell_slot = -1; }
-        else if !tail && self_.tails.len != 0 && self_.tails[self_.tails.len - 1] == n.b && self_.function_roots.len != 0 { self_.leaving_root = self_.function_roots[self_.function_roots.len - 1]; }
-        let outer_result = self_.result_node;
-        self_.result_node = 0;
-        if n.a != 0 && !tail && (leaves || (self_.tails.len != 0 && self_.tails[self_.tails.len - 1] == n.b)) { self_.result_node = n.a; }
-        let return_mark = self_.trail.len;
-        let return_loan_mark = self_.loan_trail_binding.len;
-        var saved_bindings: u32[16] = [0; 16];
-        var saved_touch: u32[16] = [0; 16];
-        var saved_kills: u32[16] = [0; 16];
-        var saved_count: i64 = 0;
-        if leaves && !self_.dry {
-            var bi = self_.briefs.len;
-            while bi > 0 {
-                bi -= 1;
-                let entry = self_.briefs[bi];
-                if entry.scalar_loop && self_.touch[entry.binding] == entry.stamp && self_.facts[entry.binding] != spent && self_.home[entry.binding] == n.b {
-                    if saved_count < 16 {
-                        saved_bindings[saved_count] = entry.binding;
-                        saved_touch[saved_count] = self_.touch[entry.binding];
-                        saved_kills[saved_count] = self_.kills[entry.binding];
-                        saved_count += 1;
-                    }
-                    self_.trail.push(Change { binding: entry.binding, old: self_.facts[entry.binding] });
-                    self_.facts[entry.binding] = entry.fact;
-                }
-            }
-        }
-        let result = visit(self_, m, n.a);
-        self_.result_node = outer_result;
-        self_.leaving_root = outer_leaving;
-        if tail { self_.tails.resize(self_.tails.len - 1); }
-        // Nothing runs after a return: its reads are the last on its path.
-        if leaves && self_.dry { lastReads(self_, logged); }
-        var fact: Fact = none;
-        let ends = leaves || (self_.tails.len != 0 && self_.tails[self_.tails.len - 1] == n.b);
-        // So does a field of such a local: `return stream.output`.
-        var part = Place { .. };
-        if result.origin != 0 && ends && !self_.dry && !isWithCell(self_, result.origin) && m.node(n.a).tag == core::Tag.project && self_.home[result.origin] == self_.function_roots[self_.function_roots.len - 1] {
-            let target, found = place(self_, m, n.a);
-            if found && target.len != 0 && target.binding == result.origin && local(self_, target.binding) { part = target; }
-        }
-        // Where the function is left nothing runs after, so the local is
-        // not marked as shared: on an early return inside a branch that
-        // mark would outlive the branch and keep what names borrowed from
-        // the local before it from ever being given back.
-        // A `with` handler cell outlives the handler's `return`, so it can
-        // never move out into the return value.
-        if result.origin != 0 && ends && !self_.dry && !isWithCell(self_, result.origin) && m.node(n.a).tag == core::Tag.reference && self_.home[result.origin] == self_.function_roots[self_.function_roots.len - 1] {
-            fact = self_.facts[result.origin];
-            if !leaves { kill(self_, result.origin); }
-        } else if part.len != 0 {
-            fact = partFact(self_, self_.facts[result.origin], part.fields[..part.len]);
-            if fact == spent { fact = none; }
-            if !leaves { kill(self_, result.origin); }
-        } else if result.origin != 0 && ends && !self_.dry && isWithCell(self_, result.origin) {
-            kill(self_, result.origin);
-            fact = none;
-        } else {
-            fact = taken(self_, m, n.a, result);
-        }
-        self_.rebinding_cell_slot = outer_rebind_slot;
-        if leaves && n.a != 0 && !result.exits && resultChecked(self_, m, n.b, m.typeOf(n.a)) && !ownedAs(self_, m, fact, m.typeOf(n.a), 0) { rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin, if fact == shell { result.weakened_site } else { 0 }); }
-        if leaves && n.a != 0 && !result.exits && m.node(n.b).tag == core::Tag.block_ && m.node(n.b).c == 1 && (lends(self_, m, m.typeOf(n.a)) || storage::isShared(m.types, m.typeOf(n.a))) {
-            rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
-        }
-        if leaves && !self_.dry && n.a != 0 && !result.exits && m.node(n.a).tag == core::Tag.comptime_meta && m.node(n.a).c == 0 && openType(self_, m, m.typeOf(n.a)) && fact != deep {
-            if self_.exempt_root == 0 || n.b != self_.exempt_root {
-                rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
-            }
-        }
-        if self_.in_fork != 0 && n.a != 0 && !result.exits {
-            let taint = nodeTaint(self_, m, n.a, 0);
-            if leaves && taint >= self_.in_fork && (holds(self_, m, m.typeOf(n.a)) || storage::isShared(m.types, m.typeOf(n.a))) {
-                rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
-            } else if taint != 0 {
-                markBlockTaint(self_, n.b, taint);
-            }
-        }
-        if leaves {
-            if !self_.dry {
-                for ci in 0..self_.with_cells.len {
-                    let wc = self_.with_cells[ci];
-                    if self_.home[wc] == n.b && !factPreserved(self_, m, self_.with_cell_facts[ci], self_.facts[wc], m.binding(wc).ty, 0) {
-                        rejectSubject(self_, m, id, core::Code.spent_value, wc);
-                    }
-                }
-            }
-            undo(self_, return_mark);
-            undoLoanEnded(self_, return_loan_mark);
-            for si in 0..saved_count {
-                let b = saved_bindings[si];
-                self_.touch[b] = saved_touch[si];
-                self_.kills[b] = saved_kills[si];
-            }
-            return Value { exits: true, .. };
-        }
-        let builder_id = comptimeBreak(self_, m, id);
-        let field_break = builder_id != 0;
-        if field_break && n.a != 0 && !holds(self_, m, m.typeOf(n.a)) && !openType(self_, m, m.typeOf(n.a)) { fact = deep; }
-        if field_break && !self_.dry && n.a != 0 && !result.exits && openType(self_, m, m.typeOf(builder_id)) {
-            let elem_ty = m.typeOf(n.a);
-            let exempt = self_.function_roots.len != 0 && self_.exempt_root != 0 && self_.function_roots[self_.function_roots.len - 1] == self_.exempt_root;
-            if !exempt && ((openType(self_, m, elem_ty) && fact != deep) || (owns(self_, m, elem_ty) && !ownedAs(self_, m, fact, elem_ty, 0))) {
-                rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
-            }
-        }
-        if result.exits {
-            return Value { exits: true, .. };
-        }
-        var at = self_.blocks.len;
-        while at != 0 {
-            at -= 1;
-            if self_.blocks[at].id != n.b { continue; }
-            let met = meet(self_, self_.blocks[at].fact, fact);
-            self_.blocks[at].fact = met;
-            self_.blocks[at].broken = true;
-            if self_.collect_origins && self_.blocks[at].weakened_site == 0 && fact == shell {
-                if result.weakened_site != 0 {
-                    self_.blocks[at].weakened_site = result.weakened_site;
-                } else if result.origin != 0 && local(self_, result.origin) && self_.weakened_at[result.origin] != 0 {
-                    self_.blocks[at].weakened_site = self_.weakened_at[result.origin];
-                }
-            }
-            break;
-        }
-        return Value { exits: field_break, .. };
-    },
+    return_ => { return visitReturn(self_, m, id); },
     if_value, if_stmt, comptime_if => { return conditional(self_, m, id); },
     comptime_meta => {
         if n.c == 0 {

@@ -234,16 +234,11 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  var seed_path:u8[>..]=[];
  var seed_symbols:squid_reuse_frozen_dependency::Symbol[>..]=[];
  var seed_modules:squid_reuse_frozen_dependency::Module[1]=[default<squid_reuse_frozen_dependency::Module>()];
- var resolution:i64=0;
- var associated:i64=0;
  var loaded=Project{};
  var reused=false;
  if (command==Command.build_project || command==Command.check_project) && options.input_mode==project::InputMode.project &&
-    options.prelude_path.present && policy.frontend_workers<=1 && squid_inference_limits::configured()>=1000000 {
-  // Let the parallel loader handle projects that reach the worker threshold.
-  var seed_options=options;
-  if policy.frontend_workers==0 {seed_options.max_files=min(options.max_files,parallel_units-1);}
-  let ready,failure=squid_prelude_image::loadEntry(filename,seed_options,policy.frontend_workers==0,prelude,prelude_lengths,prelude_text,prelude_module,seed_path,seed_symbols,seed_modules[..],resolution,associated,loaded);
+    options.prelude_path.present && squid_inference_limits::configured()>=1000000 {
+  let ready,failure=squid_prelude_image::loadEntry(filename,options,policy.frontend_workers,prelude,prelude_lengths,prelude_text,prelude_module,seed_path,seed_symbols,seed_modules[..],loaded);
   if failure!=Error.none {return false,failure;}
   reused=ready;
  }
@@ -254,7 +249,6 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  }
  loaded.checking=project::Lowering{io:true,workers:effectiveWorkers(policy,loaded.units.len,loaded.source_bytes)};
  squid_direct_writer::setEmitWorkers(loaded.checking.workers);
- let spent=ModuleDebit{resolution:resolution,associated:associated,..};
  // In a small one-shot build, returning these owners to their typed pools
  // creates freelists which the process will never allocate from again.
  let reclaim_at_exit=exiting && reused && loaded.units.len==2 && loaded.source_bytes<=524288;
@@ -265,9 +259,22 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  var modules:squid_reuse_frozen_dependency::Module[>..]=[];
  var reuse:bool[>..]=[];
  if reused && loaded.units.len>2 && options.std_root.present && command==Command.build_project {
-  squid_prelude_image::useStandard(loaded,spent,library,modules,reuse);
+  squid_prelude_image::useStandard(loaded,library,modules,reuse);
+  // One live entry has no module-level parallelism. Keep backend workers.
+  if loaded.order.len==1 {loaded.checking.workers=1;}
  }
- let accepted,error=projectLoaded(writer,command,filename,output,policy,started,stats,loaded,error_detail,check_only,spent,reclaim_at_exit);
+ var seed=InputOwner{};
+ if loaded.checking.workers>1 && loaded.units.len>=parallel_units && loaded.compiled_modules.len!=0 {
+  let err=squid_prelude_image::retainStandard(loaded,library,seed);
+  if err!=Error.none {
+   seed.deinit();
+   for &owner in library {owner.deinit();}
+   loaded.deinit();
+   return false,err;
+  }
+ }
+ let accepted,error=projectLoaded(writer,command,filename,output,policy,started,stats,loaded,error_detail,check_only,reclaim_at_exit,seed);
+ seed.deinit();
  for &owner in library {owner.deinit();}
  if record.len!=0 && accepted && error==Error.none {saveRun(run_cache,options,output.value,record);}
  squid_direct_writer::setEmitWorkers(1);
@@ -322,9 +329,9 @@ fn reportSourcePaths(loaded: const Project&) {
     }
 }
 
-fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&)->bool,bool,Error {
+fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&,seed:InputOwner)->bool,bool,Error {
  let prep_start=now();
- var prep,error=squid_reuse_partial_dependency::preparePersistent(loaded,null);
+ var prep,error=squid_reuse_partial_dependency::preparePersistent(loaded,null,seed);
  if error==Error.out_of_memory {prep.deinit();return false,true,error;}
  if error!=Error.none {prep.deinit();return false,false,Error.none;}
  match prep {
@@ -381,12 +388,12 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
   },
  }
 }
-fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,policy:Policy,started:u64,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&,check_only:bool,spent:ModuleDebit,reclaim_at_exit:bool)->bool,Error {
+fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,policy:Policy,started:u64,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&,check_only:bool,reclaim_at_exit:bool,seed:InputOwner)->bool,Error {
  stats.source_bytes=loaded.source_bytes;stats.files=loaded.units.len;stats.symbol_bytes=loaded.symbols.bytes.len;for u_idx in 0..loaded.units.len {let n=loaded.unitNodeCount((u_idx+1) as u32);if n!=0 {stats.syntax_nodes+=n-1;}}
  for item in loaded.diagnostics.items {let path=if item.unit!=0 {loaded.filename(item.unit)}else {filename};var error=Error.none;if item.publication.present {let unit .= loaded.unit(item.unit);if item.parse_code.present {error=frontendDiagnostic(writer,path,"parse-project",unit.source,item.publication.value,unit.tree.diagnostics.items);}else {error=frontendDiagnostic(writer,path,"parse-project",unit.source,item.publication.value,item.lexical_details);}}else {error=diagnostic(writer,path,"parse-project",item.codeName(),item.span.start,item.span.end,item.message());}if error!=Error.none {return false,error;}}
  stats.load_us=elapsed(started);if loaded.diagnostics.len!=0 {return false,Error.none;}if command==Command.parse_project {return true,Error.none;}
- if (command==Command.build_project || (command==Command.check_project && !check_only)) && loaded.checking.workers>1 && loaded.checking.io && loaded.units.len>=16 && loaded.compiled_modules.len==0 && loaded.input_mode==project::InputMode.project {
-  let accepted,handled,perr=projectPersistent(writer,command,filename,output,stats,loaded,error_detail);
+ if (command==Command.build_project || (command==Command.check_project && !check_only)) && loaded.checking.workers>1 && loaded.checking.io && loaded.units.len>=16 && loaded.input_mode==project::InputMode.project {
+  let accepted,handled,perr=projectPersistent(writer,command,filename,output,stats,loaded,error_detail,seed);
   if handled {return accepted,perr;}
  }
  let mat_err=loaded.materializeAllDeferred();
@@ -394,7 +401,7 @@ fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],ou
  // The direct build consumes all modules together. Associated methods can
  // refer back to the defining module for their signatures.
  let compact=command==Command.build_project && loaded.checking.workers<=1;
- let check_start=now();var executor=squid_reuse_project_check::Workers{..};var checked,error=squid_reuse_project_check::checkProject(executor,loaded,spent,compact);if error!=Error.none {return false,error;}var checked_live=true;
+ let check_start=now();var executor=squid_reuse_project_check::Workers{..};var checked,error=squid_reuse_project_check::checkProject(executor,loaded,ModuleDebit{},compact);if error!=Error.none {return false,error;}var checked_live=true;
  let accepted,error=projectChecked(writer,command,filename,output,policy,check_start,stats,loaded,checked,checked_live,error_detail,check_only,reclaim_at_exit);if checked_live && !reclaim_at_exit {let release_start=now();checked.deinit();stats.teardown_us+=elapsed(release_start);}return accepted,error;
 }
 struct DocDisplay {

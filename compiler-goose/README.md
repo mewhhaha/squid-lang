@@ -17,21 +17,24 @@ Core, serves projects, and emits WebAssembly directly.
 
 ## Source builds
 
-The compiler embeds a checked copy of the standard prelude. A serial
-project can reuse it across imports when the installed prelude still
-matches the embedded bytes. Automatic worker selection switches to the
-ordinary loader at 16 modules, including the prelude. A speculative load
-that encounters diagnostics retries with the original project limits.
-The prelude still counts toward the project's inference budget.
+Serial and parallel projects can reuse the embedded prelude when its
+installed source matches exactly. A load that encounters diagnostics
+retries with the ordinary loader. The prelude still counts toward the
+project's inference budget.
 
-Serial `build-project` also carries checked interfaces and lowered bodies
-for the standard library. The compiler reads and parses the installed
-sources and compares each imported file and its resolved imports with
-the embedded copy. It reuses the library only if every dependency matches,
-then links the embedded names and module numbers to the current project.
-It charges the saved checking work against the inference budget. Local
-libraries, customized modules and changed import targets use ordinary
-checking. The entry file still goes through checking and Wasm generation.
+For `build-project`, the compiler also embeds checked interfaces and
+lowered bodies for the standard library. It compares each imported
+standard source and its resolved imports with the embedded graph. If
+the entire set matches, it links the embedded names and module numbers
+to the current project and charges the saved work against the inference
+budget. Editing a standard module or changing its import targets sends
+the set through ordinary checking. Application modules, including the
+entry, always go through checking.
+
+A build with one remaining module skips checker workers. Larger parallel
+builds share verified modules with the workers and prioritize ready
+imports by the longest chain they can unblock, using syntax node counts
+to estimate the work. Wasm emission selects its workers separately.
 
 For unchanged projects, the [CLI build cache](../tools/squid-cli-goose/README.md#running-from-source)
 can skip the frontend entirely. Use `--no-cache` to [measure a fresh build](../benchmarks/evidence/measurements/2026-12-20-fresh/README.md)

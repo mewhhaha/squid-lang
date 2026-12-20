@@ -59,9 +59,9 @@ fn registerGraph(source:const Project&,handle:u64)->bool {
   let item .= source.unit(unit);
   let self_w=source.unitNodeCount(unit);
   let path_w=min(4294967295 as i64,self_w+(weight[unit-1] as i64)) as u32;
-  // Boost large single modules so heavy near-leaf units start early instead of becoming tail stragglers.
-  let priority=min(4294967295 as i64,max(self_w*3,path_w as i64)) as u32;
-  if !squid_native::persist_node(handle,unit,priority) {return false;}
+  // A ready leaf competes on its own cost. An import also gets credit
+  // for the longest chain it can unblock.
+  if !squid_native::persist_node(handle,unit,path_w) {return false;}
   for imported in source.unitImports(unit) {
    weight[imported.target-1]=max(path_w,weight[imported.target-1]);
   }
@@ -86,7 +86,7 @@ fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:Module
  if !registerGraph(source,handle) {return Preparation.inactive,Error.none;}
  let names,error=project_check::preparePersistentNames(source);
  if error!=Error.none || !names {return Preparation.inactive,error;}
- let width=min(16,min(source.units.len,source.checking.workers as i64));
+ let width=min(16,min(source.order.len,source.checking.workers as i64));
  let need_interface=packets.len!=0;
  let owner,error=squid_reuse_dependency_payload::init();
  if error!=Error.none {return Preparation.inactive,error;}
@@ -233,6 +233,7 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
   if module.resolution_used>(resolution as u64) || module.associated_used>(associated as u64) {return Error.invalid_artifact;}
   resolution-=module.resolution_used as i64;
   associated-=module.associated_used as i64;
+  if module.identity.prelude {counts.verified_preludes++;}
   let path,error=ready.catalog_owner.copy(source.filename(id));
   if error!=Error.none {return error;}
   ready.paths[index]=path;

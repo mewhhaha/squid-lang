@@ -2442,12 +2442,17 @@ fn appendFreeChildren(self_:const Store&,pending:Id[>..<]&,id:Id,value:Node) {
     }
     appendChildren(self_,pending,id,true);
 }
-fn freeVariables(self_: Store&, root: Id) -> Id[>..], Error { return freeVariablesMode(self_, root, true); }
-fn freeVariablesMode(self_: Store&, root: Id, bounded: bool) -> Id[>..], Error {
+fn freeVariables(self_: Store&, root: Id) -> Id[>..], Error {
+    let resolved, error = resolve(self_, root, 0);
+    if error != Error.none { return [], error; }
+    if resolved <= never || closedHeight(self_, resolved) != 0 { return [], Error.none; }
+    if node(self_, resolved).tag == Tag.variable { return [resolved], Error.none; }
+    return collectFreeVariables(self_, resolved);
+}
+
+// Allocate traversal scratch only for composite types that might be open.
+fn collectFreeVariables(self_: Store&, resolved: Id) -> Id[>..], Error {
     var values: Id[>..] = [];
-    let resolved, error = resolve(self_, root, 0); if error != Error.none { return [], error; }
-    if bounded && (resolved <= never || closedHeight(self_, resolved) != 0) { return [], Error.none; }
-    if bounded && node(self_, resolved).tag == Tag.variable { values.push(resolved); return values, Error.none; }
     self_.normalization.free_type_queries += 1;
     if self_.occurs_seen.len < self_.nodes.len {
         self_.occurs_seen.resize(self_.nodes.len, 0);
@@ -2463,7 +2468,7 @@ fn freeVariablesMode(self_: Store&, root: Id, bounded: bool) -> Id[>..], Error {
         if pending.len > 0 { id = pending.pop(); } else { fast_len -= 1; id = fast[fast_len]; }
         self_.normalization.free_type_visits += 1;
         if self_.has_projections { let error = chargeProjection(self_); if error != Error.none { return [], error; } }
-        if bounded && closedHeight(self_, id) != 0 { continue; }
+        if closedHeight(self_, id) != 0 { continue; }
         if self_.occurs_seen.items[id] == gen { continue; }
         self_.occurs_seen.items[id] = gen;
         let value = node(self_, id);
