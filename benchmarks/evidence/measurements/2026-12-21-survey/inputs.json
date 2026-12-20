@@ -1,0 +1,67 @@
+{
+  "squid-lang": {
+    "commit": "f75c8cf98178d6171375f42afd243b688fb755bf",
+    "files": 2154,
+    "sources_sha256": "d97b8cf822de8954f6e121067198fd8e56e7b5512083e696a2854952d041feff"
+  },
+  "ink": {
+    "commit": "e7fbfcb3bb31a1286f7f8be5268e4aa99d910707",
+    "files": 480,
+    "sources_sha256": "2ec4151fa41ad97105624b7fd0a1c8010489ff5600c5a6722449506682a7c3b3"
+  },
+  "pen": {
+    "commit": "34ebfe4a359d9873f2809a13443eb37f40a78504",
+    "files": 44,
+    "sources_sha256": "d36ab59738ed4c0ea8ebb2698f34eca47d1a91949f48c90523c40b5d6b8ec33e"
+  },
+  "tools": {
+    "build/squid": "23aa504ff9f1889a7c9860bc1506904be96b72d86b4a4349a9d17b39c7bc7e4e",
+    "build/squid-host-goose": "0f33b6997ff7d07b6a0cb35c58411763bfd379dd1d75a084006e52ffed5c73c9",
+    "compiler-goose/build/squidc-goose": "7595490ddbee02139225dd938f39867a534628c37996a67946b809133d8d03e3",
+    "build/survey/trace": "2313e6920c2b860dbb70555d45831612be58c3e37fd001410ae3160555d84f2c"
+  },
+  "std": {
+    "success": true,
+    "modulesPassed": 53,
+    "modulesFailed": 0,
+    "testsPassed": 140,
+    "testsFailed": 0,
+    "assertionsPassed": 2504,
+    "assertionsFailed": 0,
+    "jobs": 4,
+    "elapsedMs": 3320.0345300065237
+  },
+  "lang": {
+    "success": true,
+    "modulesPassed": 273,
+    "modulesFailed": 0,
+    "testsPassed": 427,
+    "testsFailed": 0,
+    "assertionsPassed": 10871,
+    "assertionsFailed": 0,
+    "jobs": 4,
+    "elapsedMs": 2869.7979229982593
+  },
+  "ink-cwd": {
+    "success": false,
+    "modulesPassed": 4,
+    "modulesFailed": 102,
+    "testsPassed": 4,
+    "testsFailed": 102,
+    "assertionsPassed": 4,
+    "assertionsFailed": 0,
+    "jobs": 4,
+    "elapsedMs": 2269.592532000388
+  },
+  "ink-configured": {
+    "success": true,
+    "modulesPassed": 106,
+    "modulesFailed": 0,
+    "testsPassed": 576,
+    "testsFailed": 0,
+    "assertionsPassed": 8894,
+    "assertionsFailed": 0,
+    "jobs": 4,
+    "elapsedMs": 164113.5293769985
+  }
+}
