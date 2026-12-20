@@ -26,11 +26,13 @@ fn opt_level(option: Text) -> Text {
 
 fn wasi_options(argv: u8[:][:], args: u8[:][>..]&, opts: Wasi&) -> i32 {
     var i = 0;
+    var machine = false;
     for arg in argv { if arg == "--wasi" { opts.enabled = true; } }
     while i < argv.len {
         let arg = argv[i];
         i++;
         if arg == "--wasi" { continue; }
+        if arg == "--json" { machine = true; continue; }
         if arg == "--export" || arg == "--wasi-buffered-stdin" {
             if !opts.enabled { return fail(str(arg," requires --wasi"),2); }
             if arg == "--export" {
@@ -45,6 +47,7 @@ fn wasi_options(argv: u8[:][:], args: u8[:][>..]&, opts: Wasi&) -> i32 {
         } else if opts.enabled && arg == "--memory64" { return fail("WASI requires wasm32 memory",2); }
         else { args.push(arg); }
     }
+    if machine { args.push("--json"); }
     return 0;
 }
 
@@ -65,8 +68,29 @@ fn reports_json(report: Text) -> Code {
     return out;
 }
 
+// An optimizer may produce a valid Wasm module that no longer has the
+// command interface. Require both exports before accepting its output.
 fn valid_module(bytes: Text) -> bool {
     if !starts_with(bytes,"\0asm\x01\0\0\0") { return false; }
+    var rmod = Cursor {data:bytes,pos:8,..};
+    var start = false;
+    var memory = false;
+    while rmod.ok && rmod.pos < bytes.len {
+        let kind = byte(rmod);
+        let payload = string(rmod);
+        if kind != 7 { continue; }
+        var entries = Cursor {data:payload,..};
+        if leb(entries) != 2 { return false; }
+        for i in 2 {
+            let name = string(entries);
+            let tag = byte(entries);
+            let index = leb(entries);
+            if name == "memory" && tag == 2 && index == 0 { memory = true; }
+            if name == "_start" && tag == 0 { start = true; }
+        }
+        if !done(entries) { return false; }
+    }
+    if !memory || !start || !done(rmod) { return false; }
     let engine = Engine {..};
     let child = host(header(bytes,engine),engine,true);
     if child == 0 { return false; }
@@ -78,11 +102,14 @@ fn valid_module(bytes: Text) -> bool {
     return status == 0 && code == 0;
 }
 
-fn optimize_wasi(bytes: Code&, level: Text, cold: const i64[:]) -> Code {
+fn optimize_wasi(bytes: Code&, level: Text, cold: const i64[:], args: u8[:][:]) -> Code {
     if level == "none" { return str("{\"status\":\"skipped\"}"); }
     var cmd = str("wasm-opt\0--enable-bulk-memory\0--enable-reference-types\0--enable-simd\0--enable-multivalue\0",
-                  "--enable-sign-ext\0--enable-nontrapping-float-to-int\0--enable-mutable-globals\0",
-                  "--enable-tail-call\0--enable-relaxed-simd\0");
+                  "--enable-sign-ext\0--enable-nontrapping-float-to-int\0--enable-mutable-globals\0");
+    for flag in args {
+        if one_of(flag,"--tail-calls --wasm3") { cmd.append("--enable-tail-call\0"); }
+        if one_of(flag,"--relaxed-simd --wasm3") { cmd.append("--enable-relaxed-simd\0"); }
+    }
     let before = bytes.len;
     if cold.len > 0 {
         var names: Code = [];
@@ -137,10 +164,11 @@ fn build_wasi(entry: Text, dest: Text, args: u8[:][:], opts: Wasi, machine: bool
     var error: Code = [];
     if !read { error.append("Cannot read compiler output"); }
     else { error.append(link_wasi(wasm,opts.requested,opts.buffered,output,name,cold)); }
+    if error.len > 0 && name.len > 0 { format(error," for export `",name,"`"); }
     if error.len == 0 && !valid_module(output) { error.append("Generated WASI module failed validation in squid-host-goose"); }
     var opt: Code = [];
     if error.len == 0 {
-        opt = optimize_wasi(output,opts.level,cold);
+        opt = optimize_wasi(output,opts.level,cold,args);
         if !write_file_atomic(dest,output) { error.append("Cannot save WASI module"); }
     }
     if error.len > 0 {

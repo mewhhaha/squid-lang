@@ -1,6 +1,7 @@
 """Black-box checks for the native Goose executable."""
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -71,6 +72,97 @@ class Projects(unittest.TestCase):
             self.assertNotIn(b"fd_read", wasm.read_bytes())
             self.assertEqual(result["bytes"], wasm.stat().st_size)
             cli("validate", wasm)
+
+    @unittest.skipUnless(os.name == "posix", "uses a shell stub for wasm-opt")
+    def test_wasi_optimizer_preserves_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "app.sq"
+            wasm = src.with_suffix(".wasm")
+            src.write_text("io main (): U32 => 42\n")
+            cli("build", src, "--wasi", "--wasm-opt=none")
+            unoptimized = wasm.read_bytes()
+            # Syntactically valid Wasm with neither memory nor _start.
+            optimizer = Path(tmp) / "wasm-opt"
+            optimizer.write_text("#!/bin/sh\nprintf '\\000asm\\001\\000\\000\\000'\n")
+            optimizer.chmod(0o755)
+            p = subprocess.run([CLI, "build", src, "--wasi", "--wasm-opt", "--json"],
+                               env={**os.environ, "PATH": tmp}, text=True,
+                               capture_output=True, check=True, timeout=30)
+            self.assertEqual(json.loads(p.stdout)["wasm_opt"]["status"], "failed")
+            self.assertEqual(wasm.read_bytes(), unoptimized)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node for simulated short I/O")
+    def test_wasi_execution(self):
+        harness = Path(__file__).with_name("wasi_test.mjs")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "app.sq"
+            wasm = src.with_suffix(".wasm")
+
+            def build(name, *args):
+                cli("build", src, "--wasi", "--wasm-opt=none", "--export", name, *args)
+
+            def execute(data, expected, read=137, write=31):
+                result = subprocess.run(["node", harness, wasm, str(read), str(write)],
+                                        input=data, capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+                return int(result.stderr)
+
+            src.write_text("""io bytes (x: #[U8]): #[U8] => x
+io echo (x: #[U32]): #[U32] => x
+io chars (x: &[U32]): U32 => x.length
+io size (x: &[U8]): U32 => x.length
+io big (): U64 => 18446744073709551615u64
+io small (): I64 => -9223372036854775808i64
+io neg (): I32 => -2147483648i32
+io truth (): Bool => true
+io byte (): U8 => 255u8
+io noop (): Unit => ()
+""")
+            binary = bytes(range(256)) * 600
+            unicode_text = "a雪🥳è" * 14000
+            build("bytes")
+            execute(b"", b"")
+            execute(binary, binary)
+            build("echo")
+            execute(b"", b"\n")
+            execute(unicode_text.encode(), (unicode_text + "\n").encode())
+            build("chars")
+            execute(unicode_text.encode(), b"56000\n")
+            build("size")
+            self.assertEqual(execute(b"12345", b"5\n", read=2), 4)
+            self.assertEqual(execute(binary, b"153600\n", read=len(binary)), 4)
+            build("size", "--wasi-buffered-stdin")
+            self.assertEqual(execute(b"12345", b"2\n", read=2), 1)
+            self.assertEqual(execute(binary, b"153600\n", read=len(binary)), 3)
+            for name, result in [("big", "18446744073709551615"), ("small", "-9223372036854775808"),
+                                 ("neg", "-2147483648"), ("truth", "true"), ("byte", "255")]:
+                build(name)
+                self.assertEqual(execute(b"", (result + "\n").encode(), write=1), 0)
+            build("noop")
+            self.assertEqual(execute(b"", b""), 0)
+            src.write_text("""io solve (next: U32 -> &[U8]): U32 =>
+  let offset = 0u32
+  let total = 0u32
+  for ever:
+    let chunk = next offset
+    if chunk.length == 0:
+      break
+    for b in chunk:
+      total := self + b.to_u32
+    offset := self + chunk.length
+  return total
+""")
+            build("solve")
+            execute(binary, f"{sum(binary)}\n".encode(), write=1)
+            build("solve", "--wasi-buffered-stdin")
+            self.assertEqual(execute(b"abc", b"294\n"), 1)
+            src.write_text("""io solve (next: U32 -> &[U8]): #[U32] =>
+  let chunk = next 0
+  return #[chunk.length + 65]
+""")
+            build("solve")
+            execute(b"abc", b"D\n")
 
     def test_documentation(self):
         with tempfile.TemporaryDirectory() as tmp:

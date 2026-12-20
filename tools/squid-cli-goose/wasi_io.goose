@@ -45,7 +45,7 @@ let wide: u8 = 10;
 
 struct Entry {
     input: Text, output: Text, target: i64, base: i64, alloc: i64,
-    writer: i64, buffered: bool,
+    writer: i64, buffered: bool, use_wrapper: bool,
 }
 
 fn io_call(c: Code&, fd: i64, index: i64) {
@@ -209,6 +209,7 @@ fn start_body(p: Entry) -> Code {
     var c: Code = [];
     c.append("\x02\x0a\x7f\x01\x7e");
     if p.input == "Unit" { imm(c,0); }
+    else if p.use_wrapper { c.append("\xd0\x6f"); } // ref.null extern, replaced callback ignores its environment
     else if p.input == "Foreign" { imm(c,0); imm(c,0); }
     else {
         let array = starts_with(p.input,"#");

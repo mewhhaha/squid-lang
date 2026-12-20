@@ -19,8 +19,9 @@ The compiler gate uses this executable for the Squid suites.
 `just test-goose-cli` exercises the editor commands, including compiler
 diagnostics on an unsaved file. Run `just test-goose-host` with WABT
 installed and the release compiler built for the ABI and execution checks.
-Set `SQUID_BIN="$PWD/build/squid"` to run the Rust LSP integration test
-against Goose.
+Set `SQUID_BIN="$PWD/build/squid"` to run the Rust `lsp_diagnostics` and
+`wasi_cli` integration tests against Goose. When Node is on PATH the CLI
+tests also simulate short reads and writes in a WebAssembly instance.
 
 For native compilation, run `python3 scripts/goose_wtime.py` to fetch
 `build/wtime-aot` or set `WTIME_AOT_BIN`. On POSIX, `squid run --aot` uses
@@ -44,14 +45,50 @@ the editor protocol use a temporary snapshot for diagnostics.
 The small C adapter provides child processes and input polling. Command
 handling, protocol messages and analysis live in Goose.
 
+## Standalone WASI commands
+
+```sh
+build/squid build examples/scalar.sq build/answer.wasm --wasi --export answer
+wtime-run build/answer.wasm
+```
+
+This prints `42`. The output exposes `memory` and `_start` and only imports
+the Preview 1 file operations it uses. You can run it in a WASI runtime
+without Squid installed. If you omit `--export`, the CLI picks the only
+function, then prefers `main` or `solve` when several exist.
+
+| Squid type | Standard input | Standard output |
+| --- | --- | --- |
+| `Unit` | No read | No write |
+| `#[U8]` | Raw bytes | Raw bytes |
+| `#[U32]` | UTF-8 decoded into code points | UTF-8 followed by a newline |
+| `&[U8]`, `&[U32]` | Borrowed byte or code point view | Unsupported |
+| `U32 -> &[U8]` | Each call reads the next chunk. An empty view signals EOF. | Unsupported |
+| `Bool`, `U8`, `U32`, `I32`, `U64`, `I64` | Unsupported | Boolean or decimal text followed by a newline |
+
+The default reader continues until an empty read. Use `--wasi-buffered-stdin`
+only for a source where a short read guarantees EOF. Ordinary pipes and
+interactive input can return short reads while more data is still coming.
+
+The CLI requests single-shot wasm32 output from the compiler, links the
+selected function and its dependencies, and validates with Goose wtime.
+Other host imports and `--aot` are incompatible with standalone WASI.
+By default the CLI tries Binaryen `wasm-opt -Os` and keeps smaller results.
+Use `--wasm-opt=none` to skip it, `--wasm-opt=Oz` for size, or
+`--wasm-opt=O2`, `O3` or `O4` for speed. Bare `--wasm-opt` selects `O4`.
+Missing or failed optimization keeps the validated module. `--json`
+reports compiler diagnostics, the chosen export, final bytes and optimizer
+status. A failed compilation or link leaves the previous output intact.
+
 ## Release status
 
 The release workflow still packages the Rust CLI. Goose supports ordinary
 project builds, checks, dependency bundles, ABI 8 execution, validation,
 test reports, guide topics, API documentation, package manifests, path
-and Git dependencies, native builds and the editor commands above.
+and Git dependencies, native and WASI builds and the editor commands above.
 There is no fallback from the Goose executable to Rust. The Rust CLI still
-covers generated project overlays, WASI and Wasm optimization policies.
+covers generated project overlays, plain guest Wasm optimization and
+optimization policy checks.
 Formatting keeps parentheses and long expressions intact. Lint coverage
 is partial. Definitions and references stay within the current document.
 Inferred type hovers, signature help, inlay hints and project-wide

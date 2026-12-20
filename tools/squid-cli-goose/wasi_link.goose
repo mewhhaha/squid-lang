@@ -243,22 +243,39 @@ fn link_wasi(wasm: Text, requested: Text, buffered: bool, out: Code&, name: Code
     }
     if !done(fs) || !done(code) { return "Invalid function section"; }
 
-    // Streaming exports normally call a host closure through a table. Bind
-    // the closure to fd_read and bypass the externref wrapper at the entry.
+    // Find the actual callback by its import use. Other closures can occupy
+    // earlier slots in the same table. A sole callback needs no indirect call.
     var adapter = -1;
     var direct = -1;
+    var use_wrapper = false;
     if f.stream {
-        if elems.len == 0 { return "Missing stream callback table"; }
-        adapter = elems[0].index;
-        if adapter < imported || adapter >= funcs.len { return "Invalid stream callback index"; }
-        let sig = bodies[adapter-imported].sig;
-        if types[sig] != "\x60\x02\x7f\x7f\x04\x7f\x7f\x7f\x7f" { return "Unexpected stream callback signature"; }
-        if elems.len == 1 { direct = sig; }
-        var calls: Fix[>..] = [];
-        if !scan_body(bodies[target-imported].data,calls,-1,-1) { return "Invalid stream wrapper"; }
-        target = -1;
-        for ref in calls { if ref.kind == RefKind.Function { target = ref.index; } }
-        if target < imported || target >= funcs.len { return "Missing stream entry point"; }
+        for elem in elems {
+            let idx = elem.index;
+            if idx < imported || idx >= funcs.len { return "Invalid stream callback index"; }
+            let candidate = bodies[idx-imported];
+            if types[candidate.sig] != "\x60\x02\x7f\x7f\x04\x7f\x7f\x7f\x7f" { continue; }
+            var calls: Fix[>..] = [];
+            if !scan_body(candidate.data,calls,-1,-1) { return "Invalid stream callback"; }
+            for ref in calls {
+                if ref.kind != RefKind.Function || ref.index != 0 { continue; }
+                if adapter >= 0 && adapter != idx { return "Multiple stream callback adapters"; }
+                adapter = idx;
+            }
+        }
+        if adapter < 0 { return "Missing stream callback adapter"; }
+        if elems.len == 1 && starts_with(sec[9],"\x01\0\x41\0\x0b\x01") {
+            direct = bodies[adapter-imported].sig;
+        }
+        // Array returns need the public wrapper to convert the internal owner
+        // into a length-prefixed result. It also supplies nonzero table slots.
+        use_wrapper = direct < 0 || starts_with(output,"#");
+        if !use_wrapper {
+            var calls: Fix[>..] = [];
+            if !scan_body(bodies[target-imported].data,calls,-1,-1) { return "Invalid stream wrapper"; }
+            target = -1;
+            for ref in calls { if ref.kind == RefKind.Function { target = ref.index; } }
+            if target < imported || target >= funcs.len { return "Missing stream entry point"; }
+        }
     }
 
     var queue: i64[>..] = [];
@@ -339,7 +356,7 @@ fn link_wasi(wasm: Text, requested: Text, buffered: bool, out: Code&, name: Code
         else { blob(csec,patch_indices(b.data,fixes[b.first..b.last],funcs,type_map)); }
     }
     if alloc >= 0 { alloc = funcs[alloc]; }
-    blob(csec,start_body(Entry {input,output,funcs[target],base,alloc,readers,buffered}));
+    blob(csec,start_body(Entry {input,output,funcs[target],base,alloc,readers,buffered,use_wrapper}));
     out.append(wasm[..8]);
     emit_section(out,1,tsec); emit_section(out,2,imports); emit_section(out,3,fsec);
     if tables { emit_section(out,4,sec[4]); }
