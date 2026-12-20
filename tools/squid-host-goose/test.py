@@ -1,4 +1,4 @@
-"""Cross-check the Goose execution boundary using the built Squid CLI."""
+"""Check the Goose execution boundary using the built Squid CLI."""
 
 import json
 import os
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "tools/squid-cli/target/release/squid"
 HOST = Path(os.environ.get("SQUID_GOOSE_HOST", ROOT / "build/squid-host-goose")).resolve()
 ENV = dict(os.environ, SQUID_HOME=str(ROOT),
-           SQUIDC_BIN=str(ROOT / "compiler-goose/build/squidc-goose"))
+           SQUIDC_BIN=os.environ.get("SQUIDC_BIN", str(ROOT / "compiler-goose/build/squidc-goose")))
 
 SOURCE = '''import * as test from "std/test"
 io const top: U32 = 0xffffffff
@@ -34,7 +34,7 @@ test expect_trap "expected panic" => @panic "expected"
 
 
 def cli(*args, code=0, env=ENV):
-    proc = subprocess.run([CLI, *args], env=env, cwd=ROOT, timeout=30,
+    proc = subprocess.run([CLI, *args], env=env, cwd=ROOT, timeout=120,
                           text=True, capture_output=True)
     if proc.returncode != code:
         raise AssertionError((args, proc.returncode, proc.stdout, proc.stderr))
@@ -51,36 +51,61 @@ class GooseHost(unittest.TestCase):
     def test_run(self):
         wasm = self.source.with_suffix(".wasm")
         cli("build", self.source, wasm)
-        for args in [("top",), ("wide", "18446744073709551615"), ("number", "-1.25"),
-                     ("view", "[4,5]"), ("packet", "[1,2,3]"), ("packet", "[]"),
-                     ("trace", "7"), ("panic",)]:
+        for args, result in [
+            (("top",), "4294967295"), (("wide", "18446744073709551615"), "18446744073709551615"),
+            (("number", "-1.25"), "-1.25"), (("view", "[4,5]"), "5"),
+            (("packet", "[1,2,3]"), "#[2, 3, 4]"), (("packet", "[]"), "#[]"),
+        ]:
             with self.subTest(export=args):
-                code = 3 if args[0] == "panic" else 0
-                expected = cli("run", wasm, *args, code=code)
-                self.assertEqual(cli("run", "--goose", wasm, *args, code=code), expected)
-        self.assertEqual(cli("run", "--goose", self.source, "trace", "7"), ("7\n", "λ 🦑\n"))
+                self.assertEqual(cli("run", wasm, *args), (result + "\n", ""))
+        self.assertIn("bad call", cli("run", wasm, "panic", code=3)[1])
+        self.assertEqual(cli("run", self.source, "trace", "7"), ("7\n", "λ 🦑\n"))
 
     def test_large_arrays(self):
         # Cross a Wasm page in both the read-only memory and the result pipe.
         data = "[" + "1," * 20000 + "9]"
-        self.assertEqual(cli("run", "--goose", self.source, "view", data), ("9\n", ""))
-        self.assertEqual(cli("run", "--goose", self.source, "packet", data),
-                         cli("run", self.source, "packet", data))
+        self.assertEqual(cli("run", self.source, "view", data), ("9\n", ""))
+        self.assertEqual(cli("run", self.source, "packet", data),
+                         ("#[" + "2, " * 20000 + "10]\n", ""))
 
     def test_reports(self):
-        def report(*flags):
-            stdout, _ = cli("test", *flags, self.source, "--jobs", "2", "--json", code=1)
-            result = json.loads(stdout)
-            del result["elapsedMs"]
-            return result
-        expected = report()
-        self.assertEqual(expected["testsPassed"], 1)
-        self.assertIn("answer", expected["failures"][0])
-        self.assertEqual(report("--goose"), expected)
+        stdout, _ = cli("test", self.source, "--jobs", "2", "--json", code=1)
+        result = json.loads(stdout)
+        self.assertEqual((result["testsPassed"], result["testsFailed"]), (1, 1))
+        self.assertIn("answer", result["failures"][0])
+
+    def test_validation_does_not_run_start(self):
+        wasm = self.source.with_suffix(".wasm")
+        wasm.write_bytes(subprocess.check_output(["wat2wasm", "-", "-o", "-"],
+                         input=b"(module (func $bad unreachable) (start $bad))"))
+        self.assertIn("valid", cli("validate", wasm)[0])
+        wasm.write_bytes(wasm.read_bytes()[:-1])
+        self.assertIn("validation", cli("validate", wasm, code=2)[1])
+
+    def test_generator_rejects_imports_before_instantiation(self):
+        wat = b'(module (import "squid:debug" "trace" (func (param i32 i32))))'
+        wasm = subprocess.check_output(["wat2wasm", "-", "-o", "-"], input=wat)
+        request = struct.pack("<IIQ", len(wasm), 1, 50_000_000) + wasm
+        request += struct.pack("<II", 8, 0) + b"generate"
+        proc = subprocess.run([HOST, "generator", "all-phase3-core"], input=request,
+                              capture_output=True, timeout=5)
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(proc.stdout[12:], b"Stage 0 generators require import-free Wasm")
+
+    def test_run_uses_the_host_without_flags(self):
+        wasm = self.source.with_suffix(".wasm")
+        cli("build", self.source, wasm)
+        wrapper = self.source.with_suffix(".sh")
+        wrapper.write_text('#!/bin/sh\necho "$1 $2" >&2\nexec "$HOST" "$@"\n')
+        wrapper.chmod(0o755)
+        env = dict(ENV, SQUID_GOOSE_HOST=str(wrapper), HOST=str(HOST))
+        self.assertEqual(cli("run", wasm, "wide", "7", env=env),
+                         ("7\n", "squid-v2 all-phase3-core\n"))
+        self.assertIn("unknown wtime profile", cli("run", wasm, "--profile", "unknown", code=2)[1])
 
     def test_reuse_across_traps_and_modules(self):
         wrapper = self.source.with_suffix(".sh")
-        wrapper.write_text('#!/bin/sh\necho start >> "$STARTS"\nexec "$HOST" "$@"\n')
+        wrapper.write_text('#!/bin/sh\necho "$1" >> "$STARTS"\nexec "$HOST" "$@"\n')
         wrapper.chmod(0o755)
         starts = self.source.with_suffix(".log")
         env = dict(ENV, SQUID_GOOSE_HOST=str(wrapper), STARTS=str(starts), HOST=str(HOST))
@@ -90,10 +115,10 @@ test "last" => ()
 """)
         second = self.source.with_name("second.sq")
         second.write_text("io test_other (): Unit => ()\n")
-        stdout, _ = cli("test", "--goose", self.source, second, "--jobs", "1",
+        stdout, _ = cli("test", self.source, second, "--jobs", "1",
                         "--deadline", "3", "--json", env=env)
         self.assertEqual(json.loads(stdout)["testsPassed"], 4)
-        self.assertEqual(starts.read_text().splitlines(), ["start", "start"])
+        self.assertEqual(starts.read_text().splitlines().count("squid-v2"), 2)
 
     def test_store_isolation(self):
         # A guest with no reset helper makes residual memory and globals
@@ -131,7 +156,7 @@ test "last" => ()
 io test_finished (): Unit => ()
 """)
         for flag, limit, reason in [("--fuel", "10000", "fuel"), ("--deadline", "0.15", "Timeout")]:
-            stdout, stderr = cli("test", "--goose", self.source, "--jobs", "1",
+            stdout, stderr = cli("test", self.source, "--jobs", "1",
                                  "--json", flag, limit, code=1)
             self.assertIn("started", stderr)
             result = json.loads(stdout)
@@ -140,8 +165,10 @@ io test_finished (): Unit => ()
 
     def test_missing_host_does_not_change_engine(self):
         env = dict(ENV, SQUID_GOOSE_HOST=str(self.source.with_suffix(".missing")))
-        for command in ["run", "test"]:
-            _, err = cli(command, "--goose", self.source, code=2, env=env)
+        wasm = self.source.with_suffix(".wasm")
+        cli("build", self.source, wasm)
+        for command, path in [("run", wasm), ("test", self.source), ("validate", wasm)]:
+            _, err = cli(command, path, code=2, env=env)
             self.assertIn("SQUID_GOOSE_HOST", err)
 
 

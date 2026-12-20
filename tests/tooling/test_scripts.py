@@ -222,7 +222,7 @@ class GatePlanTests(unittest.TestCase):
             (root / "tests/lang").mkdir(parents=True)
             (root / "tests/lang/sample.sq").touch()
             steps = test_compiler.plan(test_compiler.parse_args(["--jobs", "4"]), root)
-        expected = ["harness", "release-build", "verify-goosehash_constants", "verify-lexer_pow10"]
+        expected = ["harness", "release-build", "goose-host-build", "verify-goosehash_constants", "verify-lexer_pow10"]
         references = [name for name, _ in test_compiler.REFERENCE_CHECKS]
         self.assertEqual([step.name for step in steps],
                          [*expected, *references, "cli-test", "cli-build", "guests-std", "guests-lang"])
@@ -267,10 +267,10 @@ class GatePlanTests(unittest.TestCase):
 
     def test_debug_build_supports_default_and_named_tests(self):
         steps = test_compiler.plan(test_compiler.parse_args(["--dev"]))
-        self.assertEqual([step.name for step in steps], ["development-build", "focused-guests"])
+        self.assertEqual([step.name for step in steps], ["development-build", "goose-host-build", "focused-guests"])
         self.assertEqual(steps[0].command[-2:], ["--output", build_compiler.DEVELOPMENT_COMPILER])
-        self.assertEqual(steps[1].guests, ("tests/std",))
-        self.assertEqual(steps[1].compiler, build_compiler.DEVELOPMENT_COMPILER)
+        self.assertEqual(steps[-1].guests, ("tests/std",))
+        self.assertEqual(steps[-1].compiler, build_compiler.DEVELOPMENT_COMPILER)
         steps = test_compiler.plan(test_compiler.parse_args(["--dev", "a.sq", "--skip-build", "b.sq"]))
         self.assertEqual(len(steps), 1)
         self.assertEqual(steps[0].guests, ("a.sq", "b.sq"))

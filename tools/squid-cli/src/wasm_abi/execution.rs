@@ -1,71 +1,128 @@
-//! Execution engines shared by the two CLI commands. Only the embedded
-//! engine constructs a Rust wtime module or store.
+//! Goose wtime process protocol for validation, generators, run and test.
 use super::*;
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
-pub enum Execution {
-    Embedded(Config),
-    Goose {
-        path: PathBuf,
-        profile: String,
-        fuel: Option<u64>,
-    },
-}
-
-pub enum CliGuest<'a> {
-    Embedded(WtimeGuest),
-    Goose(GooseGuest<'a>),
-}
-
-pub struct GooseGuest<'a> {
-    path: &'a Path,
-    profile: &'a str,
+pub struct Execution {
+    path: PathBuf,
+    profile: String,
     fuel: Option<u64>,
+    mode: &'static str,
+}
+
+pub struct CliGuest<'a> {
+    engine: &'a Execution,
     wasm: &'a [u8],
     abi: Option<AbiManifest>,
     traps: Vec<TrapMetadataEntry>,
-    // Scoped to this compiled test module. Concurrent cases check out
-    // separate workers so --jobs never serializes on the pipe.
+    // Workers share a compilation across calls but never share guest state.
     idle: Mutex<Vec<GooseWorker>>,
 }
 
-impl Execution {
-    pub fn load<'a>(&'a self, wasm: &'a [u8]) -> Result<CliGuest<'a>, String> {
-        match self {
-            Self::Embedded(cfg) => WtimeGuest::compile(wasm, cfg.clone()).map(CliGuest::Embedded),
-            Self::Goose {
-                path,
-                profile,
-                fuel,
-            } => Ok(CliGuest::Goose(GooseGuest {
-                path,
-                profile,
-                fuel: *fuel,
-                wasm,
-                abi: parse_abi_manifest(wasm)?,
-                traps: parse_trap_metadata(wasm)?,
-                idle: Mutex::new(Vec::new()),
-            })),
+fn host_path() -> Result<PathBuf, String> {
+    let name = format!("squid-host-goose{}", std::env::consts::EXE_SUFFIX);
+    let path = if let Some(path) = std::env::var_os("SQUID_GOOSE_HOST") {
+        PathBuf::from(path)
+    } else {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let installed = exe.with_file_name(&name);
+        if installed.is_file() {
+            return Ok(installed);
         }
+        // Only a checkout binary may use the development host. Never search the guest project.
+        let root = crate::test_harness::repo_root();
+        if !exe.starts_with(root.join("tools/squid-cli/target")) {
+            return Err(format!(
+                "Missing {}. Set SQUID_GOOSE_HOST",
+                installed.display()
+            ));
+        }
+        root.join("build").join(name)
+    };
+    if !path.is_file() {
+        return Err(format!(
+            "Goose host not found at {}. Run `just build-goose-host` or set SQUID_GOOSE_HOST",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+pub fn validate(wasm: &[u8]) -> Result<(), String> {
+    Execution::new(None, None)?.validate(wasm)
+}
+
+pub fn inspect(wasm: &[u8]) -> Result<Option<AbiManifest>, String> {
+    validate(wasm)?;
+    parse_trap_metadata(wasm)?;
+    has_invocation_finish(wasm)?;
+    parse_abi_manifest(wasm)
+}
+
+impl Execution {
+    pub fn new(profile: Option<&str>, fuel: Option<u64>) -> Result<Self, String> {
+        let profile = profile.unwrap_or("all-phase3-core");
+        if !matches!(
+            profile,
+            "mvp" | "stable-core" | "all-phase3-core" | "untrusted-worker"
+        ) {
+            return Err(format!("unknown wtime profile `{profile}`"));
+        }
+        Ok(Self {
+            path: host_path()?,
+            profile: profile.into(),
+            fuel,
+            mode: "squid-v2",
+        })
+    }
+
+    pub fn validate(&self, wasm: &[u8]) -> Result<(), String> {
+        let mut worker = GooseWorker::start(self, "check", wasm).map_err(|e| e.to_string())?;
+        let (status, data) =
+            read_reply(worker.0.stdout.as_mut().unwrap()).map_err(|e| e.to_string())?;
+        if status != 0 {
+            return Err(format!(
+                "wtime validation/compile error: {}",
+                String::from_utf8_lossy(&data)
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn generator() -> Result<Self, String> {
+        Ok(Self {
+            mode: "generator",
+            ..Self::new(None, Some(50_000_000))?
+        })
+    }
+
+    pub fn load<'a>(&'a self, wasm: &'a [u8]) -> Result<CliGuest<'a>, String> {
+        has_invocation_finish(wasm)?;
+        Ok(CliGuest {
+            engine: self,
+            wasm,
+            abi: parse_abi_manifest(wasm)?,
+            traps: parse_trap_metadata(wasm)?,
+            idle: Mutex::new(Vec::new()),
+        })
     }
 }
 
 impl CliGuest<'_> {
     pub fn abi(&self) -> Option<&AbiManifest> {
-        match self {
-            Self::Embedded(g) => g.abi.as_ref(),
-            Self::Goose(g) => g.abi.as_ref(),
-        }
+        self.abi.as_ref()
     }
 
     pub fn read_constant(&self, name: &str, ty: ScalarType) -> Result<GuestValue, GuestError> {
-        match self {
-            Self::Embedded(g) => g.read_constant(name, ty),
-            Self::Goose(g) => g.call(name, &GuestValue::Unit, ValueType::Scalar(ty), None),
-        }
+        self.invoke(
+            name,
+            &GuestValue::Unit,
+            ResultType::Value(ValueType::Scalar(ty)),
+            None,
+        )
     }
 
     pub fn invoke(
@@ -75,76 +132,16 @@ impl CliGuest<'_> {
         ResultType::Value(result): ResultType,
         deadline: Option<Duration>,
     ) -> Result<GuestValue, GuestError> {
-        match self {
-            Self::Embedded(g) => invoke_embedded(g, name, arg, deadline),
-            Self::Goose(g) => g.call(name, arg, result, deadline),
-        }
-    }
-}
-
-fn invoke_embedded(
-    guest: &WtimeGuest,
-    name: &str,
-    arg: &GuestValue,
-    deadline: Option<Duration>,
-) -> Result<GuestValue, GuestError> {
-    let Some(deadline) = deadline else {
-        return guest.invoke_abi(name, arg);
-    };
-    let (done, wait) = std::sync::mpsc::channel();
-    std::thread::scope(|scope| {
-        let mut timer = None;
-        let result = guest
-            .instantiate_with(&HostImports::default(), |store, _| {
-                let token = store.cancellation_token();
-                timer = Some(scope.spawn(move || {
-                    let elapsed = wait.recv_timeout(deadline)
-                        == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
-                    if elapsed {
-                        token.cancel();
-                    }
-                    elapsed
-                }));
-                Ok(())
-            })
-            .and_then(|mut instance| instance.invoke_abi(guest, name, arg));
-        let _ = done.send(());
-        if timer.is_some_and(|timer| timer.join().expect("deadline timer")) {
-            Err(GuestError::Runtime(format!(
-                "Timeout after {}s",
-                deadline.as_secs_f64()
-            )))
-        } else {
-            result
-        }
-    })
-}
-
-impl GooseGuest<'_> {
-    fn call(
-        &self,
-        name: &str,
-        arg: &GuestValue,
-        result: ValueType,
-        deadline: Option<Duration>,
-    ) -> Result<GuestValue, GuestError> {
-        let payload = match encode_scalar(arg) {
-            Some(val) => {
-                let bits = match val {
-                    Value::I32(n) => n as u32 as u64,
-                    Value::I64(n) => n as u64,
-                    Value::F32(bits) => bits as u64,
-                    Value::F64(bits) => bits,
-                    _ => return Err(runtime("unsupported scalar argument")),
-                };
-                bits.to_le_bytes().to_vec()
-            }
+        let payload = match scalar_bits(arg) {
+            Some(bits) => bits.to_le_bytes().to_vec(),
             None => encode_guest_array_bytes(arg)?.1,
         };
         let idle = self.idle.lock().unwrap().pop();
         let mut worker = match idle {
             Some(worker) => worker,
-            None => GooseWorker::start(self).map_err(runtime)?,
+            None => {
+                GooseWorker::start(self.engine, self.engine.mode, self.wasm).map_err(runtime)?
+            }
         };
         let (status, reply) = worker.call(name, &payload, deadline).map_err(runtime)?;
         match status {
@@ -184,14 +181,7 @@ impl GooseGuest<'_> {
                         .try_into()
                         .map_err(|_| runtime("invalid Goose scalar result"))?,
                 );
-                let value = match machine_type(result) {
-                    ValType::I32 => Value::I32(bits as i32),
-                    ValType::I64 => Value::I64(bits as i64),
-                    ValType::F32 => Value::F32(bits as u32),
-                    ValType::F64 => Value::F64(bits),
-                    _ => return Err(runtime("unsupported scalar result")),
-                };
-                unmarshal_scalar(ty, value)
+                Ok(scalar_value(ty, bits))
             }
             ValueType::Array(ty) | ValueType::View(ty) => decode_array(ty, reply),
         }
@@ -201,11 +191,11 @@ impl GooseGuest<'_> {
 struct GooseWorker(Child);
 
 impl GooseWorker {
-    fn start(guest: &GooseGuest<'_>) -> io::Result<Self> {
-        let len = u32::try_from(guest.wasm.len()).map_err(io::Error::other)?;
+    fn start(guest: &Execution, mode: &str, wasm: &[u8]) -> io::Result<Self> {
+        let len = u32::try_from(wasm.len()).map_err(io::Error::other)?;
         let mut worker = Self(
-            Command::new(guest.path)
-                .args(["squid-v2", guest.profile])
+            Command::new(&guest.path)
+                .args([mode, &guest.profile])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit())
@@ -218,7 +208,7 @@ impl GooseWorker {
         input.write_all(&len.to_le_bytes())?;
         input.write_all(&u32::from(guest.fuel.is_some()).to_le_bytes())?;
         input.write_all(&guest.fuel.unwrap_or_default().to_le_bytes())?;
-        input.write_all(guest.wasm)?;
+        input.write_all(wasm)?;
         Ok(worker)
     }
 
@@ -292,4 +282,41 @@ fn read_reply(output: &mut impl Read) -> io::Result<(u32, Vec<u8>)> {
         ));
     }
     Ok((status, data))
+}
+
+fn scalar_bits(value: &GuestValue) -> Option<u64> {
+    use GuestValue::*;
+    Some(match value {
+        Unit => 0,
+        Bool(v) => u64::from(*v),
+        U8(v) => u64::from(*v),
+        I8(v) => *v as u32 as u64,
+        U16(v) => u64::from(*v),
+        I16(v) => *v as u32 as u64,
+        U32(v) => u64::from(*v),
+        I32(v) => *v as u32 as u64,
+        U64(v) => *v,
+        I64(v) => *v as u64,
+        F32(v) => u64::from(v.to_bits()),
+        F64(v) => v.to_bits(),
+        _ => return None,
+    })
+}
+
+fn scalar_value(ty: ScalarType, bits: u64) -> GuestValue {
+    use GuestValue::*;
+    match ty {
+        ScalarType::Unit => Unit,
+        ScalarType::Bool => Bool(bits as u32 != 0),
+        ScalarType::U8 => U8(bits as u8),
+        ScalarType::I8 => I8(bits as i8),
+        ScalarType::U16 => U16(bits as u16),
+        ScalarType::I16 => I16(bits as i16),
+        ScalarType::U32 => U32(bits as u32),
+        ScalarType::I32 => I32(bits as i32),
+        ScalarType::U64 => U64(bits),
+        ScalarType::I64 => I64(bits as i64),
+        ScalarType::F32 => F32(f32::from_bits(bits as u32)),
+        ScalarType::F64 => F64(f64::from_bits(bits)),
+    }
 }

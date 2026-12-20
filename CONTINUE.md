@@ -1,5 +1,13 @@
 # Working on Squid and Gdev
 
+## Goose wtime
+
+`just build` includes the required `squid-host-goose` process. Rebuild it
+with `just build-goose-host` after protocol changes. Run `just test-goose-host`
+with WABT installed. The CLI interprets, validates and runs generators with
+Goose. Cargo enables the Rust reference runtime only for the test harness.
+[Host protocol and build instructions](tools/squid-host-goose/README.md).
+
 ## Goose Pen and local sparks
 
 `serve-project --no-parallel-dispatch` keeps pure sparks and batches in

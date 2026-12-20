@@ -337,7 +337,7 @@ Four more case studies cover CSV analytics, deterministic ECS replay, batch thum
 
 ## Getting started
 
-Prebuilt Squid bundles include `squid`, `squidc`, `wtime-cli`, `wtime-aot`, the standard library, and built-in guides. [GitHub Releases](https://github.com/mewhhaha/squid-lang/releases)
+Prebuilt Squid bundles include `squid`, `squidc`, `squid-host-goose`, `wtime-cli`, `wtime-aot`, the standard library, and built-in guides. [GitHub Releases](https://github.com/mewhhaha/squid-lang/releases)
 
 | Platform | Archive |
 |---|---|
@@ -357,7 +357,7 @@ squid build path/to/app.sq app.wasm --wasm-opt          # Binaryen -O2 (or --was
 squid build path/to/app.sq app.wasm --wasi --wasm-opt=O4 --report-alloc
 squid build path/to/app.sq app.wasm --aot -o app
 
-# Compile and run directly through the embedded wtime runtime
+# Compile and run directly through Goose wtime
 squid run examples/scalar.sq answer
 squid run app.sq main
 
@@ -387,17 +387,13 @@ WTIME_AOT_BIN="$PWD/../wtime/build/wtime-aot" squid run examples/scalar.sq answe
 This prints `42`. The override applies to ahead-of-time compilation.
 You can also [compile and run a scalar export directly with the Goose tools](compiler-goose/README.md#running-with-goose-wtime).
 
-For interpreted execution, `squid run` and `squid test` default to the embedded
-Rust runtime. The Linux x64 archive also includes the optional Goose wtime
-host. From the extracted directory, run `bin/squid run --goose examples/streams.sq run 7`.
-
-To [build the Goose host from source](https://github.com/mewhhaha/squid-lang/blob/v0.17.0/tools/squid-host-goose/README.md)
-after `just build`, check out the Goose version of wtime at `../wtime` and run
+The CLI uses [Goose wtime](tools/squid-host-goose/README.md) for interpreted
+execution, validation and source generators. Keep `squid-host-goose` beside
+`squid` when copying a release. The interpreter is selected automatically.
 
 ```sh
-just build-goose-host
-./tools/squid-cli/target/release/squid run --goose examples/scalar.sq answer
-./tools/squid-cli/target/release/squid test --goose tests/std/iter.sq --json
+squid run examples/streams.sq run 7
+squid test tests/std/iter.sq --json
 ```
 
 For a plain Wasm build, `--runtime-index-checks` permits unresolved array
@@ -428,12 +424,13 @@ or project settings. [How verified libraries work](docs/compiler/PROJECT_PROTOCO
 
 ### Build from source
 
-Install Clang, Python 3 and Rust 1.99. The build fetches the pinned `goosew`
-toolchain. Run `just build` or use the commands below from the repository root.
+Install Clang, Python 3.12+, curl and Rust 1.99. The build fetches pinned
+Goose and wtime sources as needed. Run `just build` or use the commands below from the repository root.
 
 ```sh
 # Build the Squid compiler (squidc-goose) and the native squid CLI
 python3 scripts/build_compiler.py --release
+python3 scripts/build_goose_host.py
 cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
 
 # Run the Squid test suites via wtime

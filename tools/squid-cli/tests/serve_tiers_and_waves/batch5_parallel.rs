@@ -19,7 +19,7 @@ fn run_cli(source: &str, args: &[&str], threads: Option<u32>) -> CliOutput {
     if let Some(threads) = threads {
         command.env("SQUID_THREADS", threads.to_string());
     }
-    let sibling = repo_root().join("../wtime/tools/wtime-aot/target/release/wtime-aot");
+    let sibling = repo_root().join("build/wtime-aot");
     if std::env::var_os("WTIME_AOT_BIN").is_none() && sibling.is_file() {
         command.env("WTIME_AOT_BIN", sibling);
     }

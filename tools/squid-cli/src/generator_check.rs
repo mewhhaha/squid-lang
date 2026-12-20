@@ -1,12 +1,11 @@
 use crate::{CompileResult, Toolchain};
 use squid_cli::diag::{JsonValue, parse_json};
 use squid_cli::project_client::{BuildOptions, ProjectClient};
-use squid_cli::wasm_abi::{GuestValue, WtimeGuest};
+use squid_cli::wasm_abi::{ArrayType, GuestValue, ParamType, ValueType, execution::Execution};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use wtime_runtime::Config;
 
 struct GeneratedSource {
     source: String,
@@ -136,11 +135,17 @@ pub(crate) fn check_if_configured(
             )
         })?;
 
-        let mut config = Config::default();
-        config.limits.fuel = Some(50_000_000);
-        let guest = WtimeGuest::compile(&bytes, config)?;
-        if !guest.module().function_imports().is_empty() {
-            return Err("Stage 0 generators require import-free Wasm".into());
+        let engine = Execution::generator()?;
+        let guest = engine.load(&bytes)?;
+        let function = guest
+            .abi()
+            .and_then(|abi| abi.functions.iter().find(|f| f.name == export))
+            .ok_or_else(|| format!("generator export {export} missing"))?;
+        if !matches!(
+            function.parameter,
+            ParamType::Value(ValueType::Array(ArrayType::U32) | ValueType::View(ArrayType::U32))
+        ) {
+            return Err("generator must accept Text".into());
         }
         let argument = match rule.get("inputMode") {
             None => input_bytes.into_iter().map(u32::from).collect(),
@@ -155,7 +160,12 @@ pub(crate) fn check_if_configured(
             },
         };
         let result = guest
-            .invoke_abi(export, &GuestValue::ArrayU32(argument))
+            .invoke(
+                export,
+                &GuestValue::ArrayU32(argument),
+                function.result.clone(),
+                None,
+            )
             .map_err(|error| error.to_string())?;
         let GuestValue::ArrayU32(words) = result else {
             return Err("generator must return Text".into());

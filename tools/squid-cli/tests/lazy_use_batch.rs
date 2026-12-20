@@ -86,7 +86,7 @@ fn check_parallel_aot(source: &str, input: &str, expected: &str) {
         .arg(input)
         .arg("--aot")
         .env("SQUID_THREADS", "4");
-    let sibling = repo_root().join("../wtime/tools/wtime-aot/target/release/wtime-aot");
+    let sibling = repo_root().join("build/wtime-aot");
     if std::env::var_os("WTIME_AOT_BIN").is_none() && sibling.is_file() {
         command.env("WTIME_AOT_BIN", sibling);
     }

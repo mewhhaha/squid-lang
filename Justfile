@@ -1,10 +1,10 @@
 set positional-arguments
 
 # Build the optimized compiler and native CLI.
-build: build-compiler build-cli
+build: build-compiler build-goose-host build-cli
 
 # Build the debug compiler during compiler development.
-dev: build-compiler-dev
+dev: build-compiler-dev build-goose-host
 
 check: check-editor test
 
@@ -40,14 +40,14 @@ test-cli *args:
 test-tooling:
   python3 -m unittest discover -s tests/tooling -p 'test_*.py'
 
-# Build the opt-in Goose execution host for squid run and squid test.
+# Build the Goose execution host for squid run and squid test.
 build-goose-host:
   python3 scripts/build_goose_host.py
 
 # After building the release CLI, compiler and Goose host.
 test-goose-host:
   python3 tools/squid-host-goose/test.py
-  SQUID_HOME="$PWD" SQUIDC_BIN="$PWD/compiler-goose/build/squidc-goose" tools/squid-cli/target/release/squid test --goose tests/std tests/lang
+  SQUID_HOME="$PWD" SQUIDC_BIN="$PWD/compiler-goose/build/squidc-goose" tools/squid-cli/target/release/squid test tests/std tests/lang
 
 build-cli *args:
   cd tools/squid-cli && cargo build --release --locked "$@"

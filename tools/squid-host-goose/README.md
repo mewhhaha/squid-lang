@@ -1,6 +1,6 @@
 # Running Squid with Goose wtime
 
-`squid run --goose` and `squid test --goose` execute Squid ABI 8 modules in
+`squid run` and `squid test` execute Squid ABI 8 modules in
 a native Goose process. The Rust CLI still compiles projects with Squid's
 Goose compiler, selects exports, parses arguments, schedules tests and
 formats results. The Goose host links wtime directly from Goose source.
@@ -9,41 +9,32 @@ imports. It does not need `wtime-cli` or `wtime-aot`.
 
 ## Build and verify
 
-The [Squid 0.17.0 Linux x64 archive](https://github.com/mewhhaha/squid-lang/releases/tag/v0.17.0)
-includes `bin/squid-host-goose`. From the extracted directory, run
-`bin/squid run --goose examples/streams.sq run 7`. It prints `7`.
-The other release archives use the embedded engine and omit the extra host.
-
-From the Squid repository root, with [wtime](https://github.com/mewhhaha/wtime)
-checked out in `../wtime`, run
+The CLI requires `squid-host-goose` for interpreted execution, source
+generators and validation. The release workflow installs it next to
+`squid` on all targets. Run these commands from the repository root.
 
 ```sh
 just build
-just build-goose-host
-./tools/squid-cli/target/release/squid run --goose examples/scalar.sq answer
-./tools/squid-cli/target/release/squid test --goose tests/std/iter.sq --json
+./tools/squid-cli/target/release/squid run examples/scalar.sq answer
+./tools/squid-cli/target/release/squid test tests/std/iter.sq --json
 just test-goose-host
 ```
 
-The scalar example prints `42`. The last command checks the CLI boundary
-against the embedded engine, uses WABT's `wat2wasm` to check guest isolation
-and runs the standard library and language suites in Goose. Rebuild the CLI
-and host together when the private protocol changes.
-The host build uses `goosew` to emit C and Clang to produce
-`build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-11 and
-[wtime 19ec5a3f](https://github.com/mewhhaha/wtime/commit/19ec5a3fba22b1ad3e11058503b2efb7a9401a5f).
-Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
-override the build tools.
+The scalar example prints `42`. The last command checks the process
+protocol, uses WABT's `wat2wasm` for isolation tests and runs the Squid suites.
+Rust integration tests enable the separate `rust-reference` feature to
+exercise low-level stores and callbacks. The CLI has no Rust engine switch.
 
-The pinned compiler includes the shared word readers in its standard
-library. If you override the toolchain, use a build with the same readers.
-The host prefers the cached release over sibling and PATH builds unless
-you set `GOOSEW_BIN`.
+Rebuild the host with `just build-goose-host`. The build verifies and caches
+[wtime 0.18.4](https://github.com/mewhhaha/wtime/commit/fcbf0e5e9870585465c47ddda02c0326fea78d5c).
+Set `WTIME_ROOT` to test a local Goose wtime checkout. `GOOSEW_BIN` and
+`CC` override the build tools. To fetch standalone Goose wtime tools for
+a local AOT test, run `python3 scripts/goose_wtime.py` and set
+`WTIME_AOT_BIN="$PWD/build/wtime-aot"` in the environment.
 
-The CLI uses `SQUID_GOOSE_HOST` if set. Otherwise it looks beside the CLI
-executable, then in the Squid checkout's `build/` directory. A missing host
-is an error. Omit `--goose` to use the embedded engine. AOT flags select a
-separate execution path and cannot be combined with `--goose`.
+The CLI honors `SQUID_GOOSE_HOST` first. Otherwise it looks beside its
+executable. Binaries in the checkout's Cargo target directory can also
+use `build/squid-host-goose`. Missing hosts fail explicitly.
 
 ## Execution and isolation
 
@@ -63,6 +54,11 @@ The CLI cannot supply a Foreign callback or a host pair as an argument.
 
 ## Private protocol
 
+The host accepts `MODE PROFILE`. The `check` mode validates the module and
+replies without instantiating it or running a start function. The `generator`
+mode rejects imports before instantiation and the CLI supplies 50 million
+units of fuel. Ordinary execution uses `squid-v2`.
+
 `squid-v2 PROFILE` uses little-endian fields. The CLI opens the session on
 standard input with a 32-bit module length, a 32-bit fuel-present flag,
 a 64-bit fuel budget and the Wasm bytes. Each call starts with two 32-bit
@@ -77,6 +73,12 @@ followed by the diagnostic. Status 1 carries a host error and ends the
 session. Traces stream to standard error independently of the result.
 
 [Rolling benchmark across three wtime revisions](../../benchmarks/evidence/measurements/2026-12-20-rolling/README.md) compares the Linux x64 release host with early Goose and the embedded engine in one experiment.
+
+## Historical comparisons
+
+The experiments below used the Squid 0.17 CLI. In those builds `--goose`
+selected the host and omitting it selected the embedded Rust engine.
+Use the cited revisions to reproduce those comparisons.
 
 ## What module reuse saves
 

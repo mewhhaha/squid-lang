@@ -1055,7 +1055,7 @@ impl ProjectClient {
                 if !bytes.starts_with(b"\0asm\x01\0\0\0") {
                     return Err("invalid Wasm build response".into());
                 }
-                crate::test_harness::validate_wasm(bytes)
+                crate::wasm_abi::execution::validate(bytes)
                     .map_err(|error| format!("invalid Wasm build response: {error}"))?;
                 (Vec::new(), size)
             } else {

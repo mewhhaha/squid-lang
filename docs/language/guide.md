@@ -56,7 +56,7 @@ qualification.
 
 ## Commands
 
-The standalone `squid` CLI uses the embedded `wtime` runtime.
+The standalone `squid` CLI runs Wasm with Goose wtime through `squid-host-goose`.
 
 ```sh
 squid guide                                 # full language guide
@@ -86,6 +86,7 @@ Build the compiler and CLI from source with these commands.
 
 ```sh
 sh compiler-goose/build.sh --release
+python3 scripts/build_goose_host.py
 cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
 ```
 
@@ -3299,7 +3300,7 @@ type-valued computation outside `#for`/`#if`, and exposed multi-shot
 continuation values. Do not infer availability from editor highlighting or
 design examples.
 
-The native CLI uses its Rust wtime adapter. The owned-storage integration
+The native CLI uses the Goose wtime host. The owned-storage integration
 uses guest ABI 8 and session protocol 2. Ordinary programs can still emit earlier profiles while the
 legacy backend is being retired; the host rejects mixed-profile modules. Numeric
 arrays cross as copied typed arrays; host callbacks are explicit scalar or

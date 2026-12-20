@@ -4,7 +4,7 @@ use crate::wasm_abi::{
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::process::{Command, Stdio};
-use wtime_runtime::{Config, Engine};
+use crate::wasm_abi::execution::validate;
 
 const WASM_MAGIC: [u8; 8] = [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
 
@@ -928,10 +928,7 @@ fn wrap_module_as_wasi_inner(
     }
 
     // Validate the emitted WASI module immediately with wtime's Wasm validator.
-    let engine = Engine::new(Config::default())
-        .map_err(|e| format!("wtime engine error while validating WASI output: {e}"))?;
-    engine
-        .compile(&out)
+    validate(&out)
         .map_err(|e| format!("generated WASI module failed Wasm validation: {e}"))?;
 
     let mut cold_funcs: Vec<u32> = orig_cold_funcs
@@ -947,7 +944,6 @@ fn wrap_module_as_wasi_inner(
         optimizer,
         &mut out,
         &features,
-        &engine,
         options.wasm_opt_level,
         &cold_funcs,
     );
@@ -962,7 +958,6 @@ fn try_optimize_with_wasm_opt(
     mut cmd: Command,
     wasm: &mut Vec<u8>,
     features: &WasmFeaturesUsed,
-    engine: &Engine,
     level: WasmOptLevel,
     cold_funcs: &[u32],
 ) -> WasmOptStatus {
@@ -1013,7 +1008,7 @@ fn try_optimize_with_wasm_opt(
     ]);
 
     let input_slice = named_input.as_deref().unwrap_or(wasm.as_slice());
-    let optimized = match run_wasm_opt(cmd, input_slice, engine) {
+    let optimized = match run_wasm_opt(cmd, input_slice) {
         Ok(bytes) => bytes,
         Err(WasmOptError::NotFound) => return WasmOptStatus::NotFound,
         Err(WasmOptError::Failed(reason)) => return WasmOptStatus::Failed(reason),
@@ -1097,9 +1092,8 @@ pub fn optimize_guest_wasm_with_level(
         }
         WasmOptLevel::None => unreachable!(),
     }
-    let engine = Engine::new(Config::default()).map_err(|e| e.to_string())?;
     let input_slice = named_input.as_deref().unwrap_or(wasm);
-    let mut optimized = run_wasm_opt(cmd, input_slice, &engine).map_err(|error| match error {
+    let mut optimized = run_wasm_opt(cmd, input_slice).map_err(|error| match error {
         WasmOptError::NotFound => "wasm-opt not found on PATH".into(),
         WasmOptError::Failed(reason) => reason,
     })?;
@@ -1192,7 +1186,7 @@ enum WasmOptError {
     Failed(String),
 }
 
-fn run_wasm_opt(mut cmd: Command, wasm: &[u8], engine: &Engine) -> Result<Vec<u8>, WasmOptError> {
+fn run_wasm_opt(mut cmd: Command, wasm: &[u8]) -> Result<Vec<u8>, WasmOptError> {
     cmd.args(["-", "-o", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1227,7 +1221,7 @@ fn run_wasm_opt(mut cmd: Command, wasm: &[u8], engine: &Engine) -> Result<Vec<u8
             "writing optimizer input: {e}"
         )));
     }
-    if let Err(e) = engine.compile(&output.stdout) {
+    if let Err(e) = validate(&output.stdout) {
         return Err(WasmOptError::Failed(format!("invalid optimizer output: {e}")));
     }
     Ok(output.stdout)
@@ -3649,7 +3643,7 @@ impl<'a> ByteReader<'a> {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use wtime_runtime::{External, Linker, Memory, RunOutcome, Store, Value};
+    use wtime_runtime::{Config, Engine, External, Linker, Memory, RunOutcome, Store, Value};
 
     fn run_wasi_module(wasm: &[u8], stdin_bytes: &[u8]) -> Vec<u8> {
         let engine = Engine::new(Config::default()).expect("engine");
@@ -4504,7 +4498,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn optimizer_status_distinguishes_process_size_and_validation_results() {
-        let engine = Engine::new(Config::default()).unwrap();
         let mut original = WASM_MAGIC.to_vec();
         write_section(&mut original, SEC_CUSTOM, &[1, b'x']);
         let run = |cmd| {
@@ -4513,7 +4506,6 @@ mod tests {
                 cmd,
                 &mut bytes,
                 &WasmFeaturesUsed::default(),
-                &engine,
                 WasmOptLevel::Default,
                 &[],
             );

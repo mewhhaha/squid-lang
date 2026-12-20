@@ -355,7 +355,7 @@ fn native_aot_bind_ro_memory_and_post_unbind_oob_trap() {
     let wtime_aot = match std::env::var_os("WTIME_AOT_BIN") {
         Some(path) => std::path::PathBuf::from(path),
         None => {
-            let sibling = repo_root().join("../wtime/tools/wtime-aot/target/release/wtime-aot");
+            let sibling = repo_root().join("build/wtime-aot");
             if !sibling.is_file() {
                 eprintln!("AOT parity requires {}", sibling.display());
                 return;

@@ -23,22 +23,20 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use wasm_abi::{
     ArrayType, GuestError, GuestValue, ParamType, ResultType, ScalarType, TestKind,
-    ValueType, WtimeGuest, decode_test_report, parse_cli_value, parse_test_metadata,
+    ValueType, decode_test_report, parse_cli_value, parse_test_metadata,
 };
-use wtime_runtime::{Config, FeatureSet};
 use wasm_abi::execution::{CliGuest, Execution};
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
-const WTIME_VERSION: &str = "0.1.17";
 
 const USAGE: &str = "\
 Squid — zero-GC, ownership-checked language compiling to WebAssembly + wtime
 
 Usage:
-  squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [--goose | --aot [--opt=fast|peak]] [options]
+  squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [--aot [--opt=fast|peak]] [options]
   squid build <ENTRY.sq> [OUTPUT.wasm] [--wasm-opt[=O2|O3|O4|Os|Oz|none]] [--wasi [--export NAME] [--wasi-buffered-stdin]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
   squid check <ENTRY.sq> [project options]
-  squid test [PATHS...] [--goose] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]
+  squid test [PATHS...] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]
   squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>
   squid lint [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>
   squid doc [TARGET.sq|DIR] [--search QUERY] [--out DIR [--html]] [--json]
@@ -79,7 +77,6 @@ Project options:
   --wasm3                   Enable both --relaxed-simd and --tail-calls
   --frontend-workers 1..16  Parallel frontend module checking
   --semantic-workers 1..16  Parallel semantic lowering
-  --goose                   Use the native Goose wtime host (run/test)
   --fuel N                  wtime instruction fuel budget (run/test)
   --profile PROFILE         wtime profile: mvp, stable-core, untrusted-worker, all-phase3-core (default)
   --opt fast|peak           AOT tier: fast (x64/aarch64, default) or peak (C backend + native SIMD)
@@ -167,8 +164,6 @@ fn resolve_toolchain() -> Result<Toolchain, String> {
         env::var("WTIME_AOT_BIN").ok().map(PathBuf::from),
         Some(exe_dir.join(&aot_name)),
         Some(root.join("bin").join(&aot_name)),
-        root.parent()
-            .map(|p| p.join("wtime/tools/wtime-aot/target/release").join(&aot_name)),
     ]
     .into_iter()
     .flatten()
@@ -432,34 +427,6 @@ pub(crate) fn is_compiler_flag_with_value(arg: &str) -> bool {
             | "--frontend-workers"
             | "--semantic-workers"
     )
-}
-
-fn execution(tc: &Toolchain, goose: bool, profile: Option<&str>, fuel: Option<u64>) -> Result<Execution, String> {
-    let mut cfg = Config::default();
-    if let Some(p) = profile {
-        match p {
-            "mvp" => cfg.features = FeatureSet::mvp(),
-            "stable-core" => cfg.features = FeatureSet::stable_core(),
-            "all-phase3-core" => cfg.features = FeatureSet::all_phase3_core(),
-            "untrusted-worker" => cfg = Config::untrusted_worker(),
-            other => return Err(format!("unknown wtime profile `{other}`")),
-        }
-    }
-    if let Some(limit) = fuel {
-        cfg.limits.fuel = Some(limit);
-    }
-    if !goose {
-        return Ok(Execution::Embedded(cfg));
-    }
-    let name = exe_name("squid-host-goose");
-    let path = env::var_os("SQUID_GOOSE_HOST").map(PathBuf::from).unwrap_or_else(|| {
-        env::current_exe().ok().map(|p| p.with_file_name(&name)).filter(|p| p.is_file())
-            .unwrap_or_else(|| tc.root.join("build").join(&name))
-    });
-    if !path.is_file() {
-        return Err(format!("Goose host not found at {}. Run `just build-goose-host` or set SQUID_GOOSE_HOST", path.display()));
-    }
-    Ok(Execution::Goose { path, profile: profile.unwrap_or("all-phase3-core").to_owned(), fuel })
 }
 
 // Stage the compiler output until postprocessing and validation succeed.
@@ -1053,7 +1020,6 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
     }
     let mut positional: Vec<String> = Vec::new();
     let mut compiler_opts: Vec<String> = Vec::new();
-    let mut goose = false;
     let mut profile: Option<String> = None;
     let mut fuel: Option<u64> = None;
     let mut use_aot = false;
@@ -1065,9 +1031,6 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
         if arg == "--" {
             positional.extend(args[i + 1..].iter().cloned());
             break;
-        } else if arg == "--goose" {
-            goose = true;
-            i += 1;
         } else if arg == "--aot" {
             use_aot = true;
             i += 1;
@@ -1173,10 +1136,6 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
         }
     }
 
-    if goose && use_aot {
-        eprintln!("--goose and --aot select different execution engines");
-        return 2;
-    }
     if positional.is_empty() {
         eprintln!("Usage: squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [options]");
         return 2;
@@ -1231,7 +1190,7 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
         let _ = fs::remove_file(t);
     }
 
-    let cfg = match execution(tc, goose, profile.as_deref(), fuel) {
+    let cfg = match Execution::new(profile.as_deref(), fuel) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
@@ -1314,6 +1273,10 @@ fn cmd_run(tc: &Toolchain, args: &[String]) -> i32 {
     };
 
     if use_aot {
+        if let Err(error) = cfg.validate(&bytes) {
+            eprintln!("{error}");
+            return 1;
+        }
         return match aot_run::run_aot_cached(
             tc,
             &bytes,
@@ -2114,7 +2077,6 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
     let mut filter: Option<String> = None;
     let mut bail = false;
     let mut json = false;
-    let mut goose = false;
     let mut profile: Option<String> = None;
     let mut fuel: Option<u64> = None;
     let mut jobs: Option<usize> = None;
@@ -2130,13 +2092,9 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
         match arg {
             "-h" | "--help" => {
                 println!(
-                    "Usage: squid test [PATHS...] [--goose] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]"
+                    "Usage: squid test [PATHS...] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]"
                 );
                 return 0;
-            }
-            "--goose" => {
-                goose = true;
-                i += 1;
             }
             "--bail" => {
                 bail = true;
@@ -2244,7 +2202,7 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
             return 1;
         }
     };
-    let cfg = match execution(tc, goose, profile.as_deref(), fuel) {
+    let cfg = match Execution::new(profile.as_deref(), fuel) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
@@ -2375,9 +2333,8 @@ fn cmd_test(tc: &Toolchain, args: &[String]) -> i32 {
                 eprintln!("{line}");
             }
         }
-        let engine = if goose { "Goose wtime".to_owned() } else { format!("wtime {WTIME_VERSION}") };
         println!(
-            "\n{} | {modules_passed} modules passed, {modules_failed} failed | {} tests passed, {} failed | {} assertions passed, {} failed | {:.1} ms ({jobs} jobs, {engine})",
+            "\n{} | {modules_passed} modules passed, {modules_failed} failed | {} tests passed, {} failed | {} assertions passed, {} failed | {:.1} ms ({jobs} jobs, Goose wtime)",
             if success { "PASS" } else { "FAIL" },
             tests_passed,
             tests_failed,
@@ -2401,14 +2358,14 @@ fn cmd_exports(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let guest = match WtimeGuest::compile(&bytes, Config::default()) {
+    let guest = match wasm_abi::execution::inspect(&bytes) {
         Ok(g) => g,
         Err(e) => {
             eprintln!("{e}");
             return 1;
         }
     };
-    match &guest.abi {
+    match &guest {
         Some(abi) => {
             println!("squid:abi v{}", abi.version);
             for f in &abi.functions {
@@ -2438,10 +2395,9 @@ fn cmd_validate(args: &[String]) -> i32 {
             return 1;
         }
     };
-    match WtimeGuest::compile(&bytes, Config::default()) {
+    match wasm_abi::execution::inspect(&bytes) {
         Ok(guest) => {
             let abi_note = guest
-                .abi
                 .map(|a| format!(" (squid:abi v{}, {} exports)", a.version, a.functions.len() + a.constants.len()))
                 .unwrap_or_default();
             println!("{path}: valid{abi_note}");
@@ -2475,7 +2431,7 @@ fn run_main() -> i32 {
         return 0;
     }
     if matches!(args[0].as_str(), "-V" | "--version" | "version") {
-        println!("squid {VERSION} (wtime {WTIME_VERSION})");
+        println!("squid {VERSION} (Goose wtime)");
         return 0;
     }
 

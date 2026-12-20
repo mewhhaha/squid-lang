@@ -107,8 +107,9 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
         return Step(name, test_command(squid, files, args.jobs, filter_name),
                     guests=tuple(files), compiler=compiler)
 
+    host = Step("goose-host-build", ["python3", "scripts/build_goose_host.py"])
     if args.dev:
-        steps = [] if args.skip_build else [Step("development-build", build_command("dev"))]
+        steps = [] if args.skip_build else [Step("development-build", build_command("dev")), host]
         return [*steps, guests("focused-guests", args.files or ["tests/std"], args.filter)]
 
     cli_test = Step("cli-test", ["cargo", "test"], CLI_DIRECTORY)
@@ -116,7 +117,7 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
     if not args.guest:
         steps.append(Step("harness", TOOLING_COMMAND))
         if not args.skip_build:
-            steps.append(Step("release-build", build_command()))
+            steps.extend([Step("release-build", build_command()), host])
         for name in VERIFIERS:
             script = f"compiler-goose/tools/verify_{name}.py"
             if name != "bytes_pow10" or (root / script).is_file():

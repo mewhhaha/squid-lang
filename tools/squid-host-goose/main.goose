@@ -336,10 +336,32 @@ fn run_case(eng: wrt::Engine&, id: i64, name: const u8[:], payload: const u8[:])
     reply(0,result);
 }
 
+// Inspect ABI declarations without instantiating the guest or running start.
+// Ordinary Wasm has no Squid-specific restrictions on export names.
+fn check_dispatch(eng: const wrt::Engine&, id: i64) {
+    let m = eng.modules[id];
+    var runner = false;
+    for ex in eng.pool.exports[m.exports_start..m.exports_start + m.exports_len] {
+        if wrt::eng_mod_slice(eng,id,ex.name) == "squid:par_run" { runner = true; break; }
+    }
+    if !runner { return; }
+    for imp in eng.pool.imports[m.imports_start..m.imports_start + m.imports_len] {
+        if (imp.kind == wdec::ImportKindTag.Func || imp.kind == wdec::ImportKindTag.ExactFunc)
+            && wrt::eng_mod_slice(eng,id,imp.module_span) == "squid:par"
+            && wrt::eng_mod_slice(eng,id,imp.name_span) == "dispatch" { return; }
+    }
+    for section in eng.pool.customs[m.customs_start..m.customs_start + m.customs_len] {
+        require(wrt::eng_mod_slice(eng,id,section.name) != "squid:abi",
+                "undeclared Wasm export squid:par_run without a parallel dispatch import");
+    }
+}
+
 fn main() {
     if wtype::dispatch_ordered_worker(wval::validation_worker) { return; }
     let argv = args();
-    require(argv.len == 3 && argv[1] == "squid-v2","expected squid-v2 PROFILE");
+    require(argv.len == 3,"expected MODE PROFILE");
+    let mode = argv[1];
+    require(mode == "squid-v2" || mode == "check" || mode == "generator","unknown mode");
     let profile = argv[2];
     var cfg = wtype::config_default();
     if profile == "mvp" { cfg.features = wtype::features_mvp(); }
@@ -359,6 +381,13 @@ fn main() {
     var pool = wdec::Module {};
     var eng = wrt::Engine { pool: pool, .. };
     check(wrt::engine_init(eng,cfg));
+    if mode == "check" {
+        let id,e = wrt::engine_compile_single(eng,input[16..end]);
+        check(e);
+        check_dispatch(eng,id);
+        reply(0,[]);
+        return;
+    }
     var id: i64 = -1;
     while true {
         var request: u8[>..] = [];
@@ -374,6 +403,9 @@ fn main() {
             let compiled,ec = wrt::engine_compile_single(eng,input[16..end]);
             check(ec);
             id = compiled;
+            if mode == "generator" {
+                require(eng.modules[id].imports_len == 0,"Stage 0 generators require import-free Wasm");
+            }
         }
         run_case(eng,id,request[8..split],request[split..]);
     }

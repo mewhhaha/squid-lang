@@ -24,7 +24,6 @@ concurrency:
 
 env:
   GOOSEW_VERSION: v2026.6-11
-  WTIME_VERSION: v0.15.0
 
 jobs:
   build-linux:
@@ -35,14 +34,8 @@ jobs:
         include:
           - arch: x64
             runner: ubuntu-24.04
-            wtime_target: x86_64-unknown-linux-gnu
-            wtime_cli_sha: 9e4d27bb170e9ecd5cbcb49c4efbc7b92ae8c70bd506fd3567d6d675e5b9ab67
-            wtime_aot_sha: 0ec7ba886a77eda9b63fe5234d31266fb504539a07a48f9455d504d1df58d38e
           - arch: arm64
             runner: ubuntu-24.04-arm
-            wtime_target: aarch64-unknown-linux-gnu
-            wtime_cli_sha: 3c9e992e52a3070e75f2276510274af4122b5f9350b0b6b7daacd09ecc0939e9
-            wtime_aot_sha: 80b0601622141cdff93407ef781b5e0873bf115a96f7a3824861bee4072a7341
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -75,56 +68,24 @@ jobs:
           python3 compiler-goose/tools/test_direct.py
           python3 compiler-goose/tools/test_uniqueness.py
           python3 compiler-goose/tools/test_fixtures.py
-      - name: Build native squid CLI with embedded wtime
-        run: |
-          RUSTFLAGS="-D warnings" cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
-      - name: Build the optional Goose host for Linux x64
-        if: matrix.arch == 'x64'
-        env:
-          WTIME_ROOT: ${{ runner.temp }}/goose-wtime
-          WTIME_REV: 19ec5a3fba22b1ad3e11058503b2efb7a9401a5f
-          WTIME_SHA: 3c1f61b767f43d57bfb5a869e617c89c93f0e9ba82b775ecf4d53b3eec20de8c
-        run: |
-          archive="$RUNNER_TEMP/goose-wtime.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://codeload.github.com/mewhhaha/wtime/tar.gz/$WTIME_REV" -o "$archive"
-          printf '%s  %s\n' "$WTIME_SHA" "$archive" | sha256sum -c -
-          mkdir -p "$WTIME_ROOT"
-          tar -xzf "$archive" --strip-components=1 -C "$WTIME_ROOT"
-          python3 scripts/build_goose_host.py
-      - name: Fetch pinned wtime binaries, verify bundle, and package Linux tarball
+      - name: Build Squid and package Linux with Goose wtime
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
           ARCH: ${{ matrix.arch }}
-          WTIME_TARGET: ${{ matrix.wtime_target }}
-          WTIME_CLI_SHA: ${{ matrix.wtime_cli_sha }}
-          WTIME_AOT_SHA: ${{ matrix.wtime_aot_sha }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/wtime dist
-          for tool in wtime-cli wtime-aot; do
-            tarball="${tool}-${WTIME_VERSION}-${WTIME_TARGET}.tar.gz"
-            curl --fail --silent --show-error --location --retry 3 \
-              "https://github.com/mewhhaha/wtime/releases/download/${WTIME_VERSION}/${tarball}" \
-              -o "/tmp/wtime/${tarball}"
-            expected="$WTIME_CLI_SHA"
-            if [ "$tool" = "wtime-aot" ]; then expected="$WTIME_AOT_SHA"; fi
-            printf '%s  %s\n' "$expected" "/tmp/wtime/${tarball}" | sha256sum -c -
-            tar -xzf "/tmp/wtime/${tarball}" -C /tmp/wtime "$tool"
-          done
-
+          RUSTFLAGS="-D warnings" cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
+          python3 scripts/goose_wtime.py
+          python3 scripts/build_goose_host.py
+          mkdir -p dist
           PKG="squid-${TAG#v}-linux-${ARCH}"
           STAGE="/tmp/${PKG}"
           rm -rf "$STAGE"
           mkdir -p "$STAGE/examples" "$STAGE/bin" "$STAGE/docs/language" "$STAGE/skills/squid-diagnostics"
           install -m 755 tools/squid-cli/target/release/squid "$STAGE/bin/squid"
           install -m 755 compiler-goose/build/squidc-goose "$STAGE/bin/squidc"
-          install -m 755 /tmp/wtime/wtime-cli "$STAGE/bin/wtime-cli"
-          install -m 755 /tmp/wtime/wtime-aot "$STAGE/bin/wtime-aot"
-          if [ "$ARCH" = x64 ]; then
-            install -m 755 build/squid-host-goose "$STAGE/bin/squid-host-goose"
-            install -m 644 "$RUNNER_TEMP/goose-wtime/LICENSE-MIT" "$STAGE/LICENSE-wtime-MIT"
-          fi
+          install -m 755 build/squid-host-goose build/wtime-cli build/wtime-aot "$STAGE/bin/"
+          install -m 644 build/LICENSE-wtime-MIT "$STAGE/"
           cp -R std LICENSE README.md CHEATSHEET.md IDIOMS.md "$STAGE/"
           cp examples/streams.sq "$STAGE/examples/"
           cp docs/language/guide.md "$STAGE/docs/language/guide.md"
@@ -135,11 +96,6 @@ jobs:
           "$STAGE/bin/squid" --version
           test "$("$STAGE/bin/squid" run "$STAGE/examples/streams.sq" run 7)" = "7"
           test "$("$STAGE/bin/squid" run "$STAGE/examples/streams.sq" run 0)" = "9"
-          if [ "$ARCH" = x64 ]; then
-            test "$("$STAGE/bin/squid" run --goose "$STAGE/examples/streams.sq" run 7)" = "7"
-            test "$("$STAGE/bin/squid" run --goose "$STAGE/examples/streams.sq" run 0)" = "9"
-            "$STAGE/bin/squid" test --goose tests/std
-          fi
           "$STAGE/bin/squid" guide --list >/dev/null
           "$STAGE/bin/squid" guide --cheatsheet >/dev/null
           "$STAGE/bin/squid" guide --idioms >/dev/null
@@ -199,24 +155,17 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/wtime-src dist
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://codeload.github.com/mewhhaha/wtime/tar.gz/refs/tags/${WTIME_VERSION}" \
-            | tar -xz --strip-components=1 -C /tmp/wtime-src
-          (
-            cd /tmp/wtime-src
-            cargo build --release --locked -p wtime-cli
-            cargo build --release --locked --manifest-path tools/wtime-aot/Cargo.toml
-          )
-
+          python3 scripts/goose_wtime.py
+          python3 scripts/build_goose_host.py
+          mkdir -p dist
           PKG="squid-${TAG#v}-macos-${ARCH}"
           STAGE="/tmp/${PKG}"
           rm -rf "$STAGE"
           mkdir -p "$STAGE/examples" "$STAGE/bin" "$STAGE/docs/language" "$STAGE/skills/squid-diagnostics"
           install -m 755 tools/squid-cli/target/release/squid "$STAGE/bin/squid"
           install -m 755 compiler-goose/build/squidc-goose "$STAGE/bin/squidc"
-          install -m 755 /tmp/wtime-src/target/release/wtime-cli "$STAGE/bin/wtime-cli"
-          install -m 755 /tmp/wtime-src/tools/wtime-aot/target/release/wtime-aot "$STAGE/bin/wtime-aot"
+          install -m 755 build/squid-host-goose build/wtime-cli build/wtime-aot "$STAGE/bin/"
+          install -m 644 build/LICENSE-wtime-MIT "$STAGE/"
           cp -R std LICENSE README.md CHEATSHEET.md IDIOMS.md "$STAGE/"
           cp examples/streams.sq "$STAGE/examples/"
           cp docs/language/guide.md "$STAGE/docs/language/guide.md"
@@ -302,6 +251,9 @@ jobs:
           Expand-Archive -Path $zipPath -DestinationPath $extract -Force
           $gooseRoot = Join-Path $extract "goose-to-wasm-$ver-windows-x64"
           $goosew = Join-Path $gooseRoot "bin\goosew.exe"
+          $env:GOOSEW_BIN = $goosew
+          python scripts/goose_wtime.py
+          python scripts/build_goose_host.py
           $stdlib = Join-Path $gooseRoot "bin\stdlib"
           clang --version
           python compiler-goose/build.py --release --goose $goosew --stdlib $stdlib --cc clang `
@@ -332,21 +284,6 @@ jobs:
             throw "Unexpected DLL dependency list in squid.exe"
           }
 
-          $wtimeVer = $env:WTIME_VERSION
-          $srcZip = Join-Path $env:TEMP "wtime-$wtimeVer.zip"
-          Invoke-WebRequest -Uri "https://codeload.github.com/mewhhaha/wtime/zip/refs/tags/$wtimeVer" -OutFile $srcZip
-          $wtimeDir = Join-Path $env:TEMP "wtime-src"
-          if (Test-Path $wtimeDir) { Remove-Item -Recurse -Force $wtimeDir }
-          Expand-Archive -Path $srcZip -DestinationPath $wtimeDir -Force
-          $wtimeRoot = (Get-ChildItem -Directory $wtimeDir | Select-Object -First 1).FullName
-          Push-Location $wtimeRoot
-          cargo build --release --locked -p wtime-cli
-          cargo build --release --locked --manifest-path tools\wtime-aot\Cargo.toml
-          Pop-Location
-
-          $wtimeCli = Join-Path $wtimeRoot "target\release\wtime-cli.exe"
-          $wtimeAot = Join-Path $wtimeRoot "tools\wtime-aot\target\release\wtime-aot.exe"
-
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $ver = $env:TAG -replace '^v', ''
           $pkg = "squid-$ver-windows-x64"
@@ -360,8 +297,8 @@ jobs:
           Copy-Item examples/streams.sq $streamSample
           Copy-Item $squidExe (Join-Path $stage "bin\squid.exe")
           Copy-Item compiler-goose\build\squidc-goose.exe (Join-Path $stage "bin\squidc.exe")
-          Copy-Item $wtimeCli (Join-Path $stage "bin\wtime-cli.exe")
-          Copy-Item $wtimeAot (Join-Path $stage "bin\wtime-aot.exe")
+          Copy-Item build\squid-host-goose.exe, build\wtime-cli.exe, build\wtime-aot.exe (Join-Path $stage "bin")
+          Copy-Item build\LICENSE-wtime-MIT $stage
           Copy-Item -Recurse std (Join-Path $stage "std")
           Copy-Item docs\language\guide.md (Join-Path $stage "docs\language\guide.md")
           Copy-Item skills\squid-diagnostics\SKILL.md (Join-Path $stage "skills\squid-diagnostics\SKILL.md")
@@ -430,6 +367,7 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
+          WTIME_VERSION=$(python3 -c 'from scripts.goose_wtime import VERSION; print(VERSION)')
           cat <<'EOF' | sed \
             -e "s|__VER__|${TAG#v}|g" \
             -e "s|__GOOSEW__|${GOOSEW_VERSION}|g" \
@@ -440,7 +378,7 @@ jobs:
           Standalone Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
 
           ### What's inside every archive
-          - `bin/squid` — native Squid CLI with embedded `wtime-runtime v0.1.17` for ABI 8 (`squid check`, `squid build [--aot] [--wasi] [--wasm-opt[=LEVEL]] [--report-alloc]`, `squid run [--aot]`, `squid test`, `squid dependencies`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
+          - `bin/squid` — native Squid CLI for ABI 8 (`squid check`, `squid build [--aot] [--wasi] [--wasm-opt[=LEVEL]] [--report-alloc]`, `squid run [--aot]`, `squid test`, `squid dependencies`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
           - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
           - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
           - `std/` — the Squid standard library
@@ -453,7 +391,7 @@ jobs:
           - Write producers with `produce:` and `yield`. Returning from a consumer stops the producer immediately. Scoped builders and labeled destinations support nested traversals.
           - `iter.collect_array` can reserve space once through simple `[T]` helpers, maps, `take`, `skip` and `zip`. Zipped streams use the shorter input length.
           - Skip ahead in pure random-access streams. Custom producers can expose an offset with `iter.seekable`. For repeated queries on filtered data, `iter.adaptive_filter` selects positions, a bitmap or a mix of both.
-          - The Linux x64 archive includes the optional [Goose wtime host](https://github.com/mewhhaha/squid-lang/blob/v__VER__/tools/squid-host-goose/README.md). Try `squid run --goose examples/streams.sq run 7` or `squid test --goose`. Tests in a file can reuse the compiled module.
+          - `bin/squid-host-goose` — [Goose wtime host](https://github.com/mewhhaha/squid-lang/blob/v__VER__/tools/squid-host-goose/README.md). Try `squid run examples/streams.sq run 7` or `squid test`. Tests in a file can reuse the compiled module.
           - Generic loops specialize for borrowed collections and streams. The compiler also reuses validated record fields across repeated array traversals.
           - The editor refreshes importer diagnostics after dependency changes and renames references inside interpolated strings.
 

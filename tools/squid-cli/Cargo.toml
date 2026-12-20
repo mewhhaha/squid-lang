@@ -11,6 +11,14 @@ name = "squid"
 path = "src/main.rs"
 
 [dependencies]
+wtime-runtime = { optional = true, git = "https://github.com/mewhhaha/wtime.git", tag = "v0.1.17" }
+
+[features]
+rust-reference = ["dep:wtime-runtime"]
+
+[dev-dependencies]
+# Enable the store and callback reference APIs for integration tests only.
+squid-cli = { path = ".", features = ["rust-reference"] }
 wtime-runtime = { git = "https://github.com/mewhhaha/wtime.git", tag = "v0.1.17" }
 
 [profile.release]
