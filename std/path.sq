@@ -83,10 +83,23 @@ pub func join (base: String) -> (child: String): String =>
 
 /// Join an array of path segments in order.
 pub func join_all (parts: &[String]): String =>
-  let acc = ""
-  for i in 0..parts.length:
-    acc := join self parts[i]
-  return acc
+  // Only the suffix starting at the last absolute path contributes.
+  let start = parts.length
+  while start > 0:
+    start := self - 1
+    if is_absolute parts[start]:
+      break
+  let out: #[U8] = #[]
+  for i in start..parts.length:
+    let raw = parts[i].as_bytes
+    if raw.length == 0:
+      continue
+    if out.length > 0 and out[out.length - 1] != '/':
+      out := self.push '/'
+    out := Array.extend_view self raw
+  return case String.from_bytes_own out of
+    $Just value => value
+    $Nothing => ""
 
 func trim_trailing_slashes (path: String): String =>
   let raw = path.as_bytes

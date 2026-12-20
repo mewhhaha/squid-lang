@@ -10,6 +10,10 @@ func path_checks (): Unit ! { test.Test } =>
   use test.eq_string "join abs overrides" "/etc/hosts" (path.join "/usr/bin" "/etc/hosts")
   use test.eq_string "join_all" "a/b/c.sq" (path.join_all #["a", "b", "c.sq"])
 
+  use test.eq_string "join_all empty" "" (path.join_all #[])
+  use test.eq_string "join_all skips empty" "a/b" (path.join_all #["", "a", "", "b", ""])
+  use test.eq_string "join_all last absolute" "//tmp//å/b" (path.join_all #["a", "/x", "//tmp//", "", "å", "b"])
+  use test.eq_string "join_all root" "/" (path.join_all #["a", "/", ""])
   use test.eq_string "normalize abs" "/a/d" (path.normalize "/a/b/../c/./../d/")
   use test.eq_string "normalize root clamp" "/" (path.normalize "/../../..")
   use test.eq_string "normalize rel" "../b/c" (path.normalize "a/../../b/./c")
