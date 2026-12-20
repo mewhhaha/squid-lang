@@ -21,6 +21,11 @@ rust-reference = ["dep:wtime-runtime"]
 squid-cli = { path = ".", features = ["rust-reference"] }
 wtime-runtime = { git = "https://github.com/mewhhaha/wtime.git", tag = "v0.1.17" }
 
+# The reference suite interprets allocation loops with millions of iterations.
+# Keep debug assertions and optimize just the test interpreter.
+[profile.test.package.wtime-runtime]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"
