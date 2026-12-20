@@ -207,7 +207,7 @@ fn check_buffers(server: Session) {
     }
 }
 
-let init_result = "{\"capabilities\":{\"textDocumentSync\":1,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"codeActionProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"foldingRangeProvider\":true,\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}}";
+let init_result = "{\"capabilities\":{\"textDocumentSync\":1,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"codeActionProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"foldingRangeProvider\":true,\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false},\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"namespace\",\"type\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"function\",\"method\",\"keyword\",\"modifier\",\"comment\",\"string\",\"number\",\"operator\",\"macro\",\"label\"],\"tokenModifiers\":[\"declaration\",\"readonly\",\"modification\",\"defaultLibrary\"]},\"full\":true}}}";
 
 fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
     var nodes: json::Node[>..] = [];
@@ -230,6 +230,15 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
     if method == "$/cancelRequest" {
         let key = request_id(params);
         if key.len > 0 { finish_pulls(server,"",key,""); }
+        return true;
+    }
+    if method == "workspace/symbol" {
+        var query = str(string_field(params,"query"));
+        to_lower(query);
+        var matches = str("[");
+        for d in server.docs { open_symbols(matches,get(server,d.uri),get(server,d.text),query); }
+        matches.push(']');
+        reply(id,matches);
         return true;
     }
     let doc = json::member(params,"textDocument");

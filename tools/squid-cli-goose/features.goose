@@ -89,6 +89,135 @@ fn symbol_kind(w: const Word[:], i: i64) -> i64 {
     return 0;
 }
 
+fn symbols(out: u8[>..]&, w: const Word[:], s: Text, uri: Text, query: Text, workspace: bool) {
+    for t,i in w {
+        let kind = symbol_kind(w,i);
+        if kind == 0 || t.indent > 0 || at(w,i-1) == "(" { continue; }
+        if query.len > 0 {
+            var name = str(t.text);
+            to_lower(name);
+            if find(name,query) < 0 { continue; }
+        }
+        let range = span(s,t.start,t.end);
+        comma(out);
+        format(out,"{\"name\":",quote(t.text),",\"kind\":",kind);
+        if workspace { format(out,",\"location\":{\"uri\":",quote(uri),",\"range\":",range,"}}"); }
+        else { format(out,",\"range\":",range,",\"selectionRange\":",range,"}"); }
+    }
+}
+
+fn open_symbols(out: u8[>..]&, uri: Text, s: Text, query: Text) {
+    var w: Word[>..] = [];
+    var layout: u32[>..] = [];
+    let _ = scan(s,w,layout);
+    symbols(out,w,s,uri,query,true);
+}
+
+// Resolve names against visible declarations. Top-level functions can be
+// called before their definition. Parameters end with their function body.
+fn bindings(w: const Word[:]) -> i64[>..] {
+    var globals: i64[>..] = [];
+    var locals: i64[>..] = [];
+    var result: i64[>..] = [];
+    for t,i in w {
+        if t.indent == 0 && symbol_kind(w,i) != 0 && at(w,i-1) != "(" { globals.push(i); }
+    }
+    for t,i in w {
+        result.push(-1);
+        if t.tag == tok::comment { continue; }
+        if i == 0 || w[i-1].line != t.line {
+            while locals.len > 0 {
+                let last = locals[locals.len-1];
+                if t.indent > 0 && t.indent >= w[last].indent { break; }
+                locals.resize(locals.len-1);
+            }
+        }
+        if t.tag != tok::identifier && t.tag != tok::type_identifier { continue; }
+        if at(w,i-1) == "." { continue; }
+        if symbol_kind(w,i) != 0 {
+            if t.indent > 0 || at(w,i-1) == "(" { locals.push(i); }
+            result[i] = i;
+            continue;
+        }
+        for j in locals.len {
+            let idx = locals[locals.len-1-j];
+            if w[idx].text == t.text { result[i] = idx; break; }
+        }
+        if result[i] < 0 {
+            for idx in globals { if w[idx].text == t.text { result[i] = idx; break; } }
+        }
+    }
+    return result;
+}
+
+// Token types and modifiers use the indices in the initialize response.
+fn semantic_kind(w: const Word[:], i: i64, decl: i64) -> i64,i64 {
+    let t = w[i];
+    if t.tag == tok::comment { return 11,0; }
+    if t.tag == tok::string || t.tag == tok::template_string || t.tag == tok::char_literal || t.tag == tok::byte_string { return 12,0; }
+    if t.tag == tok::integer || t.tag == tok::float { return 13,0; }
+    if t.tag == tok::intrinsic { return 15,0; }
+    if one_of(t.text,"pub own io comptime") { return 10,0; }
+    if one_of(t.text,keywords) { return 9,0; }
+    if one_of(t.text,builtins) { return 1,8; }
+    var flags = 0;
+    if decl == i { flags = 1; }
+    if at(w,i+1) == ":=" { flags |= 4; }
+    if decl >= 0 {
+        let before = at(w,decl-1);
+        if before == "as" { return 0,flags; }
+        if one_of(before,"func io") { return 7,flags; }
+        if before == "(" {
+            if at(w,decl+2) != "own" { flags |= 2; }
+            return 3,flags;
+        }
+        if before == "const" { flags |= 2; }
+    }
+    if at(w,i-1) == "$" { return 6,flags; }
+    if t.tag == tok::type_identifier { return 1,flags; }
+    if t.tag == tok::selector || at(w,i-1) == "." { return 5,flags; }
+    if t.tag == tok::identifier { return 4,flags; }
+    if one_of(t.text,"( ) [ ] { } , . : ;") { return -1,0; }
+    return 14,0;
+}
+
+fn semantic_tokens(s: Text, w: const Word[:]) -> u8[>..] {
+    let resolved = bindings(w);
+    var out = str("{\"data\":[");
+    var line = 0;
+    var col = 0;
+    var last_line = 0;
+    var last_col = 0;
+    var pos = 0;
+    for t,i in w {
+        let kind,flags = semantic_kind(w,i,resolved[i]);
+        if kind < 0 { continue; }
+        while pos < t.start {
+            if s[pos] == '\n' { line++; col = 0; }
+            else { col += units(s[pos]); }
+            pos++;
+        }
+        // Split multiline tokens for clients without multilineTokenSupport.
+        while pos < t.end {
+            let start = col;
+            while pos < t.end && s[pos] != '\n' {
+                if s[pos] != '\r' { col += units(s[pos]); }
+                pos++;
+            }
+            if col > start {
+                if last_line != line { last_col = 0; }
+                comma(out);
+                format(out,line-last_line,",",start-last_col,",",col-start,",",kind,",",flags);
+                last_col = start;
+                last_line = line;
+            }
+            if pos < t.end { pos++; line++; col = 0; }
+        }
+    }
+    out.append("]}");
+    return out;
+}
+
 fn document_feature(method: Text, params: json::Node?, uri: Text, s: Text) -> u8[>..] {
     if method == "textDocument/formatting" {
         let formatted = format_source(s);
@@ -98,6 +227,7 @@ fn document_feature(method: Text, params: json::Node?, uri: Text, s: Text) -> u8
     var w: Word[>..] = [];
     var layout: u32[>..] = [];
     let _ = scan(s,w,layout);
+    if method == "textDocument/semanticTokens/full" { return semantic_tokens(s,w); }
     let cursor = offset(s,json::member(params,"position"));
     var chosen = -1;
     for t,i in w {
@@ -148,19 +278,11 @@ fn document_feature(method: Text, params: json::Node?, uri: Text, s: Text) -> u8
             i = end;
         }
     } else if method == "textDocument/documentSymbol" {
-        for t,i in w {
-            let kind = symbol_kind(w,i);
-            if kind == 0 || t.indent > 0 || at(w,i-1) == "(" { continue; }
-            let range = span(s,t.start,t.end);
-            comma(out);
-            format(out,"{\"name\":",quote(t.text),",\"kind\":",kind,",\"range\":",range,",\"selectionRange\":",range,"}");
-        }
+        symbols(out,w,s,uri,"",false);
     } else if one_of(method,"textDocument/hover textDocument/definition") {
         if chosen < 0 { return str("null"); }
-        var decl = -1;
-        for t,i in w {
-            if t.text == name && symbol_kind(w,i) != 0 && (i <= chosen || decl < 0) { decl = i; }
-        }
+        let resolved = bindings(w);
+        let decl = resolved[chosen];
         if method == "textDocument/definition" {
             if decl < 0 { return str("null"); }
             return str("{\"uri\":",quote(uri),",\"range\":",span(s,w[decl].start,w[decl].end),"}");
@@ -174,9 +296,11 @@ fn document_feature(method: Text, params: json::Node?, uri: Text, s: Text) -> u8
         } else { return str("null"); }
         return str("{\"contents\":{\"kind\":\"markdown\",\"value\":",quote(md),"},\"range\":",span(s,w[chosen].start,w[chosen].end),"}");
     } else if one_of(method,"textDocument/references textDocument/documentHighlight") {
+        if chosen < 0 { return str("[]"); }
+        let resolved = bindings(w);
         let include,_ = json::as_bool(json::member(json::member(params,"context"),"includeDeclaration"));
         for t,i in w {
-            if t.text != name { continue; }
+            if t.text != name || resolved[i] != resolved[chosen] { continue; }
             let decl = symbol_kind(w,i) != 0;
             if method == "textDocument/references" {
                 if decl && !include { continue; }

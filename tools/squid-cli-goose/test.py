@@ -180,6 +180,7 @@ class LanguageServer(unittest.TestCase):
     def test_requests(self):
         uri = "untitled:streams"
         src = 'func pair (x: U32) => produce:\n  yield x+1\n  yield @copy 2\n'
+        src += 'func other (x: U32) => x // 🦑\n'
         doc = {"uri": uri, "version": 1, "text": src}
         messages = []
 
@@ -193,13 +194,18 @@ class LanguageServer(unittest.TestCase):
         send("initialize", key=1)
         send("textDocument/didOpen", {"textDocument": doc})
         for method in ["definition", "references", "completion", "hover", "formatting", "documentSymbol",
-                       "documentHighlight", "codeAction", "foldingRange", "diagnostic"]:
+                       "documentHighlight", "codeAction", "foldingRange", "diagnostic", "semanticTokens/full"]:
             send(f"textDocument/{method}", {
                 "textDocument": {"uri": uri},
                 "position": {"line": 1, "character": 8},
                 "range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 16}},
             }, method)
+        send("textDocument/definition", {
+            "textDocument": {"uri": uri}, "position": {"line": 3, "character": 23},
+        }, "other")
+        send("workspace/symbol", {"query": "aIR"}, "symbols")
         send("textDocument/didClose", {"textDocument": doc})
+        send("workspace/symbol", {"query": "aIR"}, "closed")
         send("shutdown", key=2)
         send("exit")
         out = subprocess.check_output([CLI, "lsp", "--stdio"], input=b"".join(messages), timeout=10)
@@ -212,12 +218,27 @@ class LanguageServer(unittest.TestCase):
             if "id" in response:
                 replies[response["id"]] = response["result"]
         self.assertEqual(replies["definition"]["range"]["start"]["character"], 11)
+        self.assertEqual(replies["other"]["range"]["start"], {"line": 3, "character": 12})
+        legend = replies[1]["capabilities"]["semanticTokensProvider"]["legend"]
+        data = replies["semanticTokens/full"]["data"]
+        line = col = 0
+        tokens = {}
+        for delta, dx, size, kind, flags in zip(*[iter(data)] * 5, strict=True):
+            line += delta
+            col = dx if delta else col + dx
+            tokens[line, col] = legend["tokenTypes"][kind], size, flags
+        self.assertEqual(tokens[0, 5], ("function", 4, 1))
+        self.assertEqual(tokens[1, 8], ("parameter", 1, 2))
+        self.assertEqual(tokens[3, 25], ("comment", 5, 0))
         self.assertEqual(len(replies["references"]), 1)
         self.assertEqual(len(replies["documentHighlight"]), 2)
         self.assertIn("produce", [c["label"] for c in replies["completion"]])
         self.assertIn("pair", replies["hover"]["contents"]["value"])
         self.assertEqual(replies["formatting"][0]["newText"], cli("fmt","--stdin",source=src))
         self.assertEqual(replies["documentSymbol"][0]["name"], "pair")
+        self.assertEqual([x["name"] for x in replies["symbols"]], ["pair"])
+        self.assertEqual(replies["symbols"][0]["location"]["uri"], uri)
+        self.assertEqual(replies["closed"], [])
         self.assertEqual(replies["foldingRange"], [{"startLine": 0, "endLine": 2}])
         self.assertIn("edit", replies["codeAction"][0])
         self.assertEqual(replies["diagnostic"]["items"][0]["code"], "REDUNDANT_COPY")

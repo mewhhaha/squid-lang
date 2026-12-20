@@ -1,11 +1,17 @@
 # Working on Squid and Gdev
 
-## Goose wtime
+## Goose CLI and wtime
+
+`just build-goose` builds the compiler, execution host and `build/squid`
+without Cargo. The compiler gate runs the Squid suites with this Goose CLI.
+`just build` also builds the Rust CLI used for release packaging and editor
+comparisons. See [Goose CLI coverage and checks](tools/squid-cli-goose/README.md)
+before changing the release workflow.
 
 `just build` includes the required `squid-host-goose` process. Rebuild it
 with `just build-goose-host` after protocol changes. Run `just test-goose-host`
-with WABT installed. The CLI interprets, validates and runs generators with
-Goose. Cargo enables the Rust reference runtime only for the test harness.
+with WABT installed. Both CLIs interpret and validate with Goose wtime.
+The Rust CLI also uses it to run source generators. Cargo enables the Rust reference runtime only for the test harness.
 [Host protocol and build instructions](tools/squid-host-goose/README.md).
 
 ## Goose Pen and local sparks
