@@ -9,8 +9,6 @@ import runtime;
 import source;
 import wire;
 
-extern fn path_kind(path: Text) -> i64 = "squid_path_kind";
-
 struct Generated {
     path: Text, input: Text, generator: Text, module: Text,
     start: i64, end: i64,

@@ -476,7 +476,88 @@ class Editor(unittest.TestCase):
             self.assertNotIn("RAW_INTRINSIC", cli("lint", std, "--json"))
 
 
+def editor_session(docs, requests, root=None):
+    frames = []
+
+    def send(method, params, key=None):
+        data = {"jsonrpc": "2.0", "method": method, "params": params}
+        if key is not None:
+            data["id"] = key
+        body = json.dumps(data).encode()
+        frames.append(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+
+    send("initialize", {"rootUri": root}, "init")
+    for uri, source in docs.items():
+        send("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": source}})
+    for key, (method, line, col, options) in requests.items():
+        if method == "workspace/symbol":
+            send(method, options, key)
+            continue
+        send("textDocument/" + method, {"textDocument": {"uri": next(iter(docs))},
+             "position": {"line": line, "character": col}, **options}, key)
+    send("shutdown", {}, "end")
+    send("exit", {})
+    out = subprocess.check_output([CLI, "lsp", "--stdio"], input=b"".join(frames), timeout=15)
+    replies = {}
+    while out:
+        header, out = out.split(b"\r\n\r\n", 1)
+        length = int(header.split(b":")[1])
+        response = json.loads(out[:length])
+        out = out[length:]
+        if "id" in response:
+            replies[response["id"]] = response.get("result", response.get("error"))
+    return replies
+
+
 class LanguageServer(unittest.TestCase):
+    def test_workspace_rename(self):
+        with tempfile.TemporaryDirectory(prefix="squid editor ") as tmp:
+            root = Path(tmp)
+            helper = root / "math.sq"
+            helper.write_text("pub func saved () => 1\n")
+            client = root / "other.sq"
+            client.write_text('import * as m from "./math"\nfunc bar () => m.double 2\n')
+            uri = (root / "main.sq").as_uri()
+            source = ('import { double } from "./math"\nfunc run () => double 2\n'
+                      'func shadow (double: U32) => double\n')
+            r = editor_session({uri: source, helper.as_uri(): "// Multiply\npub func double (x: U32) => x + x\n"}, {
+                "def": ("definition", 1, 16, {}),
+                "hover": ("hover", 1, 16, {}),
+                "refs": ("references", 1, 16, {}),
+                "rename": ("rename", 1, 16, {"newName": "twice"}),
+                "workspace": ("workspace/symbol", 0, 0, {"query": "bar"}),
+            }, root.as_uri())
+            self.assertEqual(r["def"]["uri"], helper.as_uri())
+            self.assertEqual(r["def"]["range"]["start"]["line"], 1)
+            self.assertIn("Multiply", r["hover"]["contents"]["value"])
+            self.assertEqual(r["workspace"][0]["location"]["uri"], client.as_uri())
+            self.assertEqual(len(r["refs"]), 3)
+            changes = r["rename"]["changes"]
+            self.assertEqual({k: len(v) for k, v in changes.items()}, {uri: 2, helper.as_uri(): 1, client.as_uri(): 1})
+            self.assertEqual([e["range"]["start"]["line"] for e in changes[uri]], [0, 1])
+
+    def test_local_rename(self):
+        uri = "untitled:rename"
+        source = ('type Pt = { x: U32, y: U32 }\n'
+                  'func make (x: U32) -> (y: U32): Pt =>\n'
+                  '  let doubled = x + x\n  return { x, y: doubled }\n'
+                  'func other (x: U32): U32 => x\n'
+                  'func show (count: U32) => $"🐙 {{count}} count {count}, {$"{count + 1}"}"\n')
+        r = editor_session({uri: source}, {
+            "keyword": ("prepareRename", 1, 1, {}),
+            "param": ("prepareRename", 1, 11, {}),
+            "rename": ("rename", 1, 11, {"newName": "px"}),
+            "bad": ("rename", 1, 11, {"newName": "func"}),
+            "conflict": ("rename", 1, 11, {"newName": "y"}),
+            "nested": ("rename", 5, 61, {"newName": "size"}),
+        })
+        self.assertIsNone(r["keyword"])
+        self.assertEqual(r["param"]["placeholder"], "x")
+        self.assertEqual([e["newText"] for e in r["rename"]["changes"][uri]], ["px", "px", "px", "x: px"])
+        self.assertEqual(r["bad"]["code"], -32602)
+        self.assertEqual(r["conflict"]["code"], -32602)
+        self.assertEqual(len(r["nested"]["changes"][uri]), 3)
+
     def test_requests(self):
         uri = "untitled:streams"
         src = 'func pair (x: U32) => produce:\n  yield x+1\n  yield @copy 2\n'

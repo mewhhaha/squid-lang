@@ -1,3 +1,5 @@
+import navigation;
+import lsp;
 import std;
 import json;
 import source;
@@ -84,7 +86,7 @@ fn symbol_kind(w: const Word[:], i: i64) -> i64 {
     let a = at(w,i-1);
     if one_of(a,"func io") && !one_of(at(w,i),"const func") { return 12; }
     if a == "type" { return 5; }
-    if a == "const" { return 14; }
+    if a == "const" && at(w,i+1) != "." { return 14; }
     if a == "let" || a == "as" || (a == "(" && at(w,i+1) == ":") { return 13; }
     return 0;
 }
@@ -133,7 +135,7 @@ fn bindings(w: const Word[:]) -> i64[>..] {
             }
         }
         if t.tag != tok::identifier && t.tag != tok::type_identifier { continue; }
-        if at(w,i-1) == "." { continue; }
+        if at(w,i-1) == "." || (at(w,i+1) == ":" && one_of(at(w,i-1),"{ ,")) { continue; }
         if symbol_kind(w,i) != 0 {
             if t.indent > 0 || at(w,i-1) == "(" { locals.push(i); }
             result[i] = i;
@@ -218,7 +220,7 @@ fn semantic_tokens(s: Text, w: const Word[:]) -> u8[>..] {
     return out;
 }
 
-fn document_feature(method: Text, params: json::Node?, uri: Text, s: Text) -> u8[>..] {
+fn document_feature(server: Session, method: Text, params: json::Node?, uri: Text, s: Text) -> u8[>..] {
     if method == "textDocument/formatting" {
         let formatted = format_source(s);
         if formatted[..] == s { return str("[]"); }
@@ -280,9 +282,30 @@ fn document_feature(method: Text, params: json::Node?, uri: Text, s: Text) -> u8
     } else if method == "textDocument/documentSymbol" {
         symbols(out,w,s,uri,"",false);
     } else if one_of(method,"textDocument/hover textDocument/definition") {
+        for t,i in w {
+            if t.tag != tok::string || cursor < t.start || cursor > t.end || at(w,i-1) != "from" { continue; }
+            let target = module_uri(server,uri,t.text);
+            if target.len > 0 && method == "textDocument/definition" {
+                return str("{\"uri\":",quote(target),",\"range\":",span("",0,0),"}");
+            }
+        }
         if chosen < 0 { return str("null"); }
         let resolved = bindings(w);
         let decl = resolved[chosen];
+        let literal = imported(w,chosen,decl);
+        if literal.len > 0 {
+            let path = module_uri(server,uri,literal);
+            var data: u8[>..] = [];
+            if read_source(server,path,data) {
+                var other: Word[>..] = [];
+                let _ = scan(data,other,layout);
+                let idx = lookup(other,name);
+                if idx >= 0 {
+                    if method == "textDocument/definition" { return location(path,data,other[idx]); }
+                    return hover_info(data,other,idx,span(s,w[chosen].start,w[chosen].end));
+                }
+            }
+        }
         if method == "textDocument/definition" {
             if decl < 0 { return str("null"); }
             return str("{\"uri\":",quote(uri),",\"range\":",span(s,w[decl].start,w[decl].end),"}");
@@ -291,26 +314,18 @@ fn document_feature(method: Text, params: json::Node?, uri: Text, s: Text) -> u8
         if name == "produce" { md.append("Create a single-use stream `[T]`. The body starts when a consumer requests items."); }
         else if name == "yield" { md.append("Emit one item to the current producer's consumer."); }
         else if decl >= 0 {
-            let t = w[decl];
-            format(md,"```squid\n",s[t.start-t.col+t.indent..w[row_end(w,decl)-1].end],"\n```");
+            return hover_info(s,w,decl,span(s,w[chosen].start,w[chosen].end));
         } else { return str("null"); }
         return str("{\"contents\":{\"kind\":\"markdown\",\"value\":",quote(md),"},\"range\":",span(s,w[chosen].start,w[chosen].end),"}");
-    } else if one_of(method,"textDocument/references textDocument/documentHighlight") {
+    } else if method == "textDocument/documentHighlight" {
         if chosen < 0 { return str("[]"); }
         let resolved = bindings(w);
-        let include,_ = json::as_bool(json::member(json::member(params,"context"),"includeDeclaration"));
         for t,i in w {
             if t.text != name || resolved[i] != resolved[chosen] { continue; }
             let decl = symbol_kind(w,i) != 0;
-            if method == "textDocument/references" {
-                if decl && !include { continue; }
-                comma(out);
-                format(out,"{\"uri\":",quote(uri),",\"range\":",span(s,t.start,t.end),"}");
-            } else {
-                comma(out);
-                let kind = if decl || at(w,i+1) == ":=" { 3 } else { 2 };
-                format(out,"{\"kind\":",kind,",\"range\":",span(s,t.start,t.end),"}");
-            }
+            comma(out);
+            let kind = if decl || at(w,i+1) == ":=" { 3 } else { 2 };
+            format(out,"{\"kind\":",kind,",\"range\":",span(s,t.start,t.end),"}");
         }
     } else { return str(""); }
     out.push(']');

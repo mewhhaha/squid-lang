@@ -86,7 +86,9 @@ fn fail(msg: Text, code: i32 = 1) -> i32 {
     return code;
 }
 
-fn discover(paths: Text[>..]&, names: u8[>..]&) -> bool {
+extern fn path_kind(path: Text) -> i64 = "squid_path_kind";
+
+fn discover(paths: Text[>..]&, names: u8[>..]&, workspace_only: bool = false) -> bool {
     var count = 0;
     var index = 0;
     while index < paths.len {
@@ -100,6 +102,7 @@ fn discover(paths: Text[>..]&, names: u8[>..]&) -> bool {
                 let pos = names.len;
                 format(names,path,"/",name);
                 let child = names[pos..];
+                if workspace_only && path_kind(str(child,"\0")) < 1 { continue; }
                 if is_dir(child) || ends_with(name,".sq") { paths.push(child); }
             }
             continue;

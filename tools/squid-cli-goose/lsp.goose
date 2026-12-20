@@ -1,3 +1,5 @@
+import navigation;
+import version;
 import wire;
 import std;
 import os;
@@ -88,6 +90,7 @@ struct Session {
     pulls: Pull[>..<]&,
     data: u8[>..]&,
     options: u8[:][:],
+    root: u8[>..]&,
 }
 
 fn save(buf: u8[>..]&, text: Text) -> Stored {
@@ -208,7 +211,7 @@ fn check_buffers(server: Session) {
     }
 }
 
-let init_result = "{\"capabilities\":{\"textDocumentSync\":1,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"codeActionProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"foldingRangeProvider\":true,\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false},\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"namespace\",\"type\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"function\",\"method\",\"keyword\",\"modifier\",\"comment\",\"string\",\"number\",\"operator\",\"macro\",\"label\"],\"tokenModifiers\":[\"declaration\",\"readonly\",\"modification\",\"defaultLibrary\"]},\"full\":true}}}";
+let init_result = "{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},\"renameProvider\":{\"prepareProvider\":true},\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"hoverProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]},\"codeActionProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"foldingRangeProvider\":true,\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false},\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"namespace\",\"type\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"function\",\"method\",\"keyword\",\"modifier\",\"comment\",\"string\",\"number\",\"operator\",\"macro\",\"label\"],\"tokenModifiers\":[\"declaration\",\"readonly\",\"modification\",\"defaultLibrary\"]},\"full\":true}}}";
 
 fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
     var nodes: json::Node[>..] = [];
@@ -220,7 +223,11 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
     let params = json::member(request,"params");
     if method == "exit" { return false; }
     if shutdown { reject(id,-32600,"Server shut down"); return true; }
-    if method == "initialize" { reply(id,init_result); return true; }
+    if method == "initialize" {
+        server.root.append(file_path(string_field(params,"rootUri")));
+        reply(id,str(init_result[..init_result.len-1],",\"serverInfo\":{\"name\":\"squid\",\"version\":",quote(cli_version),"}}"));
+        return true;
+    }
     if method == "shutdown" {
         for i in server.docs.len { cancel(server,server.docs[i]); }
         finish_pulls(server,"","","");
@@ -237,7 +244,13 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
         var query = str(string_field(params,"query"));
         to_lower(query);
         var matches = str("[");
-        for d in server.docs { open_symbols(matches,get(server,d.uri),get(server,d.text),query); }
+        var uris: Text[>..] = [];
+        var names: u8[>..] = [];
+        workspace(server,names,uris);
+        for path in uris {
+            var data: u8[>..] = [];
+            if read_source(server,path,data) { open_symbols(matches,path,data,query); }
+        }
         matches.push(']');
         reply(id,matches);
         return true;
@@ -253,7 +266,7 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
     }
     var d = server.docs[idx];
     if method == "textDocument/didChange" && int_field(doc,"version") <= d.version { return true; }
-    if one_of(method,"textDocument/didOpen textDocument/didChange textDocument/didClose") {
+    if one_of(method,"textDocument/didOpen textDocument/didChange textDocument/didSave textDocument/didClose") {
         // An imported buffer can change the type of a binding in any other
         // open module, including through a dependency that is closed.
         for other,j in server.docs {
@@ -288,6 +301,10 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
         d.text = save(server.data,text);
         d.version = version;
         server.docs[idx] = d;
+    } else if method == "textDocument/didSave" {
+        cancel(server,d,false);
+        d.due = clock_ns();
+        server.docs[idx] = d;
     } else if method == "textDocument/diagnostic" {
         if d.due == 0 { report(id,get(server,d.items)); }
         else { server.pulls.push(Pull {save(server.data,id),d.uri}); }
@@ -299,7 +316,13 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
             server.docs[idx] = d;
             if native.len > 1 { native.push(']'); reply(id,native); return true; }
         }
-        let result = document_feature(method,params,uri,get(server,d.text));
+        if one_of(method,"textDocument/references textDocument/prepareRename textDocument/rename") {
+            let result = references(server,method,params,uri,get(server,d.text));
+            if method == "textDocument/rename" && result[..] == "null" { reject(id,-32602,"Invalid, conflicting or unresolved rename"); }
+            else { reply(id,result); }
+            return true;
+        }
+        let result = document_feature(server,method,params,uri,get(server,d.text));
         if result.len > 0 { reply(id,result); }
         else { reject(id,-32601,"Method not found"); }
     }
@@ -311,7 +334,8 @@ fn lsp(options: u8[:][:]) -> i32 {
     var docs: Doc[>..<] = [];
     var pulls: Pull[>..<] = [];
     var data: u8[>..] = [];
-    let server = Session {docs,pulls,data,options};
+    var root: u8[>..] = [];
+    let server = Session {docs,pulls,data,options,root};
     var shutdown = false;
     var limit = 1048576;
     loop {
