@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" font-family="DejaVu Sans, sans-serif" role="img" aria-labelledby="title description">
+<title id="title">Time to run group 4096 on Squid 0.18.1</title>
+<desc id="description">Median elapsed milliseconds for the same Wasm export over five runs. Default 432.3, first native run 37.5, cached native run 17.8.</desc>
+<rect width="960" height="330" rx="18" fill="#101d2c"/>
+<text x="34" y="46" font-weight="bold" font-size="27" fill="#f3f8fc">Rolling windows · group 4096</text>
+<text x="925" y="44" text-anchor="end" font-size="18" fill="#aac0d7">Squid 0.18.1   /   Linux x64</text>
+<text x="34" y="79" fill="#b9cddd" font-size="17">Median elapsed time · 5 runs per mode · identical Wasm and result</text>
+<text x="34" y="135" font-size="20" fill="#f4f9ff">Interpreter</text>
+<rect x="227" y="115" width="448" height="26" rx="4" fill="#22364c"/>
+<rect x="227" y="115" width="448.00" height="26" rx="4" fill="#ffb781"/>
+<text x="804" y="135" font-size="20" text-anchor="end" font-weight="bold" fill="#f4f9ff">432.3 ms</text>
+<text x="34" y="190" font-size="20" fill="#f4f9ff">AOT · first run</text>
+<rect x="227" y="170" width="448" height="26" rx="4" fill="#22364c"/>
+<rect x="227" y="170" width="38.88" height="26" rx="4" fill="#54dcc3"/>
+<text x="804" y="190" font-size="20" text-anchor="end" font-weight="bold" fill="#f4f9ff">37.5 ms</text>
+<text x="925" y="190" font-size="21" fill="#54dcc3" font-weight="bold" text-anchor="end">11.5×</text>
+<text x="34" y="245" font-size="20" fill="#f4f9ff">AOT · cached</text>
+<rect x="227" y="225" width="448" height="26" rx="4" fill="#22364c"/>
+<rect x="227" y="225" width="18.41" height="26" rx="4" fill="#54dcc3"/>
+<text x="804" y="245" font-size="20" text-anchor="end" font-weight="bold" fill="#f4f9ff">17.8 ms</text>
+<text x="925" y="245" font-size="21" fill="#54dcc3" font-weight="bold" text-anchor="end">24.3×</text>
+<path d="M34 275H926" stroke="#394d61"/>
+<text x="34" y="308" font-size="16" fill="#b9cddd">First run includes native compilation. All runs include CLI startup and exclude the Squid build.</text>
+</svg>
