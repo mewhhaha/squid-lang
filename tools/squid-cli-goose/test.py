@@ -19,6 +19,8 @@ def cli(*args, source="", status=0):
 class Editor(unittest.TestCase):
     def test_spacing(self):
         for before, after in [
+            ('import { f } from "./a"\nfunc g x =>\n  return f x\nfunc h x => x',
+             'import { f } from "./a"\n\nfunc g x =>\n  return f x\n\nfunc h x => x'),
             ("func f (x:U32):U32=>x+1", "func f (x: U32): U32 => x + 1"),
             ("func demo xs =>\n    let odd = [x&1|x<-xs,if x>0]\n    return odd",
              "func demo xs =>\n  let odd = [x & 1 | x <- xs, if x > 0]\n  return odd"),

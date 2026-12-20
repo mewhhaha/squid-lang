@@ -37,6 +37,52 @@ fn spaced(w: const Word[:], i: i64, tick: bool) -> bool {
     return true;
 }
 
+struct Block { kind: Text, multiline: bool }
+
+fn attribute(row: const Word[:]) -> bool {
+    return at(row,0) == "@" && at(row,1) == "[";
+}
+
+fn top_item(w: const Word[:], var start: i64) -> Block {
+    var tagged = false;
+    while start < w.len {
+        let end = row_end(w,start);
+        let row = w[start..end];
+        if starts_with(row[0].text,"//!") { return Block {"module",false}; }
+        if attribute(row) { tagged = true; }
+        if row[0].tag != tok::comment && (!attribute(row) || row[row.len-1].text != "]") {
+            var head = 0;
+            while one_of(at(row,head),"pub comptime") { head++; }
+            let kind = at(row,head);
+            let more = end < w.len && (w[end].indent > 0 || one_of(w[end].text,") ] } else"));
+            return Block {kind,tagged || more};
+        }
+        if end == w.len || w[end].line > row[0].line+1 { break; }
+        start = end;
+    }
+    return Block {"comment",tagged};
+}
+
+fn blank_before(w: const Word[:], start: i64, previous: i64, depth: i64, last: Block&) -> bool {
+    let first = w[start];
+    let prev = w[previous..start];
+    let linked = start > 0 && (prev[0].tag == tok::comment || attribute(prev)) && prev[0].indent == 0;
+    var blank = start > 0 && first.line > w[start-1].line+1;
+    if start > 0 && (one_of(w[start-1].text,": of => { [ (") || attribute(prev)) { blank = false; }
+    if one_of(first.text,") ] } else") { return false; }
+    if depth > 0 || first.indent > 0 { return blank; }
+    if linked && !blank {
+        if starts_with(prev[0].text,"//!") {
+            if starts_with(first.text,"//!") { return false; }
+        } else if prev[0].tag == tok::comment || prev[prev.len-1].text == "]" { return false; }
+    }
+    let old = last;
+    last = top_item(w,start);
+    if start == 0 { return false; }
+    if one_of(old.kind,"import export") || one_of(last.kind,"import export") { return old.kind != last.kind; }
+    return old.kind == "module" || old.multiline || last.multiline || blank;
+}
+
 fn format_source(s: Text) -> u8[>..] {
     var words: Word[>..] = [];
     var layout: u32[>..] = [];
@@ -45,13 +91,16 @@ fn format_source(s: Text) -> u8[>..] {
     var columns: i64[>..<] = [];
     columns.push(0);
     var start = 0;
+    var previous = 0;
+    var depth = 0;
+    var last = Block {"",false};
     while start < words.len {
         let end = row_end(words,start);
         let row = words[start..end];
         let first = row[0];
         while columns.len > 1 && first.indent < columns[columns.len-1] { columns.resize(columns.len-1); }
         if first.indent > columns[columns.len-1] { columns.push(first.indent); }
-        if start > 0 && first.line > words[start-1].line+1 { out.push('\n'); }
+        if blank_before(words,start,previous,depth,last) { out.push('\n'); }
         for j in (columns.len-1)*2 { out.push(' '); }
         var tick = false;
         for t,i in row {
@@ -60,9 +109,12 @@ fn format_source(s: Text) -> u8[>..] {
                 else if spaced(row,i,tick) { out.push(' '); }
             }
             if t.text == "`" { tick = !tick; }
+            if one_of(t.text,"( [ {") { depth++; }
+            if one_of(t.text,") ] }") { depth = max(0,depth-1); }
             out.append(t.text);
         }
         out.push('\n');
+        previous = start;
         start = end;
     }
     // A space can change a selector, operator, borrow or indentation token.
