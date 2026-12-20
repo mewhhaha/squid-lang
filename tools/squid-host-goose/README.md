@@ -25,11 +25,21 @@ protocol, uses WABT's `wat2wasm` for isolation tests and runs the Squid suites.
 
 Rebuild the host with `just build-goose-host`. The build verifies and caches
 [wtime 0.18.10](https://github.com/mewhhaha/wtime/commit/94b8172c2fe3829f4b1e5d21e0d21bd38764d765).
-The build uses Git to apply [two Goose fixes](../../scripts/wtime-0.18.10.patch)
-to a temporary copy. The interpreter can run a loop with one level of
-conditional guards in registers. Branches leaving the loop region still
-use normal dispatch. Instruction limits still charge each conditional path
-as it executes. On Linux x64 the downloaded AOT compiler builds a fresh
+The build uses Git to apply [Squid's Goose changes](../../scripts/wtime-0.18.10.patch)
+to a temporary copy. The interpreter keeps values in registers through
+nested blocks, conditions and loops, including common 128-bit vector
+operations. It stores the two halves of each vector 256 slots apart in
+the existing 512-slot buffer. Call-free loops can use this space because
+they never need to reserve registers for a callee.
+
+The interpreter checks branches against the outer loop and its exit
+block. Branches beyond those labels, unsupported instructions and loops
+over 512 instructions use normal dispatch. Metered loops with conditional
+or vector operations retain per-instruction accounting.
+[Timing and correctness checks](../../benchmarks/evidence/measurements/2026-12-20-registers/README.md)
+cover warm invocations and fresh CLI processes.
+
+On Linux x64 the downloaded AOT compiler builds a fresh
 compiler that checks for a shared vector register before overwriting it.
 This changes the native cache key so old libraries cannot mask the fix.
 

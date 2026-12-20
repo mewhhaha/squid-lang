@@ -1,12 +1,89 @@
 --- a/runtime/fast.goose
 +++ b/runtime/fast.goose
-@@ -1443,16 +1443,23 @@
+@@ -11,4 +11,5 @@
+ import runtime.store;
+ import runtime.scalar_memory;
++import runtime.v128;
+
+ // ---- Packed 64-bit Register Bytecode Instruction Format ----
+@@ -92,4 +93,12 @@
+ let FOP_RET_MANY: u8 = 72; // a=first result register, b=count
+ let FOP_CALL_INDIRECT: u8 = 73; // a=destination, b=arguments, c=selector, aux=source PC
++// Call-free loops use at most 256 of 512 slots. Store vector high halves
++// in the upper bank, leaving scalar register numbers unchanged.
++let VHI: i64 = 256;
++let FOP_VEC: u8 = 75;
++let FOP_VEC_MEM: u8 = 76;
++let FOP_VEC_MOV: u8 = 77;
++let FOP_VEC_SELECT: u8 = 78;
++let FOP_SHUFFLE: u8 = 79;
+ let FOP_MEMORY_COPY: u8 = 74; // a=destination, b=source, c=length, memory zero
+
+@@ -1133,4 +1142,49 @@
+             else { sub = 7; }               // i64.extend32_s
+             eng.fast_code.push(fpack(FOP_CONV, dst, lr, 0, sub));
++        } else if region && (op >> 8) == 0xfd {
++            let sub = op & 255;
++            if sub == 12 {
++                let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
++                let lo = fast_add_const(eng,ins.u64_val);
++                let hi = fast_add_const(eng,ins.u64_val2);
++                eng.fast_code.push(fpack(FOP_CONST_POOL,dst,0,0,lo));
++                eng.fast_code.push(fpack(FOP_CONST_POOL,dst+VHI,0,0,hi));
++            } else if sub == 0 || sub == 9 || sub == 11 || sub == 92 {
++                if ins.b != 0 { ok_all = false; break; }
++                uses_memory = true;
++                var src: i64 = 0;
++                if sub == 11 { src = vstack.pop().reg; }
++                let base = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++                let offset = fast_add_const(eng,ins.u64_val);
++                if sub == 11 {
++                    ip += 1;
++                    if vstack.len == 0 { next_temp = blocks[cur_b].temp_base; }
++                } else {
++                    src = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
++                }
++                eng.fast_code.push(fpack(FOP_VEC_MEM,src,base,sub,offset));
++            } else if sub == 13 {
++                if ip > 0xfffff { ok_all = false; break; }
++                let pc = ip;
++                let rhs = vstack.pop().reg;
++                let lhs = vstack.pop().reg;
++                let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
++                eng.fast_code.push(fpack(FOP_SHUFFLE,dst,lhs,rhs,pc));
++            } else {
++                // Leave other loads, lane operations and ternary ops to normal dispatch.
++                let splat = sub == 17 || sub == 19;
++                if (sub < 35 && sub != 27 && !splat) || sub == 82 || (sub >= 84 && sub <= 93) {
++                    ok_all = false;
++                    break;
++                }
++                var rhs: i64 = 0;
++                if sub == 27 { rhs = ins.a; }
++                else if !splat && !wdec::simd_unary(op) && !vec_reduction(sub) {
++                    rhs = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++                }
++                let lhs = fast_materialize(eng,vstack.pop(),next_temp,max_regs);
++                let dst = fast_result_slot(eng,slots,vstack,blocks[cur_b],ip,ins_end,next_temp,max_regs);
++                eng.fast_code.push(fpack(FOP_VEC,dst,lhs,rhs,sub));
++            }
+         } else {
+             // Unsupported op (floats, SIMD, GC, exceptions, table mutation, etc.) -> fall back cleanly
+@@ -1430,5 +1484,5 @@
+ // register interpreter. Lower a closed, call-free loop between host calls.
+ // A surrounding void block, when present, supplies an exit label.
+-fn fast_compile_loop(eng: Engine&, frame: CallFrame, bi: i64, start: i64, end: i64) -> FastLoop {
++fn fast_compile_loop(eng: Engine&, s: const Store&, frame: CallFrame, bi: i64, start: i64, end: i64) -> FastLoop {
+     let outer = eng.pool.insns[start];
+     if outer.imm_kind == wdec::IMM_BLOCK_TYPE || outer.u64_val as! i64 != -64 { return FastLoop {}; }
+@@ -1443,17 +1497,33 @@
          stop -= 1;
      }
 -    // Only the last instruction may unconditionally branch. That keeps
 -    // the stack concrete at every instruction and rules out outside exits.
-+    // A single level of void if/else may contain a loop guard or break.
-+    // Count that extra label when checking for branches outside the region.
++    // Branch depths include every nested block, loop and conditional.
++    // The region can jump back to its loop or out of its wrapping block.
++    var vectors = false;
      var back = false;
 +    var depth: i64 = 0;
      for ip in first..stop {
@@ -18,34 +95,218 @@
 -        } else if op == 0x0D {
 -            if ins.a > 1 || (bare && ins.a != 0) { return FastLoop {}; }
 -            if ins.a == 0 { back = true; }
-+        if op == 0x04 {
-+            if depth != 0 || ins.imm_kind == wdec::IMM_BLOCK_TYPE || ins.u64_val as! i64 != -64 { return FastLoop {}; }
+-        } else if op != 0x01 && op != 0x1A && op != 0x1B && !(op >= 0x20 && op <= 0x24)
++        if op >= 0x02 && op <= 0x04 {
++            if ins.imm_kind == wdec::IMM_BLOCK_TYPE || ins.u64_val as! i64 != -64 { return FastLoop {}; }
 +            depth += 1;
 +        } else if op == 0x05 {
-+            if depth != 1 { return FastLoop {}; }
++            if depth == 0 { return FastLoop {}; }
 +        } else if op == 0x0B {
-+            if depth != 1 { return FastLoop {}; }
++            if depth == 0 { return FastLoop {}; }
 +            depth -= 1;
 +        } else if op == 0x0C || op == 0x0D {
-+            if depth == 0 && op == 0x0C && (ip != stop-1 || ins.a != 0) { return FastLoop {}; }
 +            if ins.a > depth+1 || (bare && ins.a > depth) { return FastLoop {}; }
 +            if ins.a == depth { back = true; }
-         } else if op != 0x01 && op != 0x1A && op != 0x1B && !(op >= 0x20 && op <= 0x24)
++        } else if op >= 0x20 && op <= 0x22 {
++            // Check only locals this loop touches.
++            let k = s.locals[frame.locals_base+ins.a].kind;
++            if k == wtype::ValKind.V128 { vectors = true; }
++            else if k != wtype::ValKind.I32 && k != wtype::ValKind.I64 && k != wtype::ValKind.F32 && k != wtype::ValKind.F64 {
++                return FastLoop {};
++            }
++        } else if (op >> 8) == 0xfd {
++            vectors = true;
++        } else if op > 0x01 && op != 0x1A && op != 0x1B && op != 0x23 && op != 0x24
              && !(op >= 0x28 && op <= 0x3E) && !(op >= 0x41 && op <= 0x5A)
-@@ -1545,4 +1552,6 @@
+             && !(op >= 0x67 && op <= 0x8A) && op != 0xA7 && op != 0xAC && op != 0xAD
+@@ -1468,4 +1538,14 @@
+         eng.fast_consts.resize(mark,0);
+         return FastLoop {};
++    }
++    // Moves include copies made to preserve live aliases, e.g. local.tee.
++    // Widen them only for vector loops. No calls can share their register bank.
++    if vectors {
++        for i in entry..eng.fast_code.len {
++            let code = eng.fast_code[i];
++            let op = code as! u8;
++            if op == FOP_MOV { eng.fast_code[i] = code - FOP_MOV + FOP_VEC_MOV; }
++            if op == FOP_SELECT { eng.fast_code[i] = code - FOP_SELECT + FOP_VEC_SELECT; }
++        }
+     }
+     return FastLoop { entry: entry, uses_memory: uses_memory };
+@@ -1545,4 +1625,6 @@
          if (op == 0x21 || op == 0x22) &&
             (code[ip].a == cursor || code[ip].a == limit || code[ip].a == pointer) { return 0; }
-+        // Conditional arms can cost different amounts. Meter per instruction.
-+        if op == 0x04 { return 0; }
++        // Only prepay straight-line iterations.
++        if op <= 0x0b || (op >> 8) == 0xfd { return 0; }
          if op == 0x0c || op == 0x0d || (op >= 0x6d && op <= 0x70) ||
             (op >= 0x7f && op <= 0x82) { return 0; }
-@@ -1581,5 +1590,5 @@
+@@ -1581,5 +1663,5 @@
      if s.fuel_active && execution_quantum(s) != 0 { return FastEntry {}; }
      if s.budget_active || (s.quantum != 0 && !s.poll_interrupt) || eng.config.limits.max_call_depth <= 0 ||
 -        frame.locals_count > 256 || end-start > 256 || remaining_labels(s) < 2
-+        frame.locals_count > 256 || end-start > 256 || remaining_labels(s) < 3
++        frame.locals_count > 256 || end-start > 512 || remaining_labels(s) < end-start
          || end-start > s.limits.max_stack_height-s.stack.len {
          return FastEntry {};
+@@ -1589,5 +1671,5 @@
+     if cached { region = cached; }
+     else {
+-        region = fast_compile_loop(eng,frame,bi,start,end);
++        region = fast_compile_loop(eng,s,frame,bi,start,end);
+         let _ = eng.fast_loops.insert(start as u64,region);
+     }
+@@ -1595,10 +1677,4 @@
+     let wide,ok = fast_memory(region.uses_memory,s,frame.inst_id);
+     if !ok { return FastEntry {}; }
+-    for i in frame.locals_count {
+-        let k = s.locals[frame.locals_base+i].kind;
+-        if k != wtype::ValKind.I32 && k != wtype::ValKind.I64 && k != wtype::ValKind.F32 && k != wtype::ValKind.F64 {
+-            return FastEntry {};
+-        }
+-    }
+     if s.fuel_active {
+         let wrapped = eng.pool.insns[start].opcode == 0x02;
+@@ -1609,5 +1685,9 @@
+     }
+     if s.fast_regs.len < 512 { s.fast_regs.resize(512,0); }
+-    for i in frame.locals_count { s.fast_regs[i] = s.locals[frame.locals_base+i].lo; }
++    for i in frame.locals_count {
++        let v = s.locals[frame.locals_base+i];
++        s.fast_regs[i] = v.lo;
++        if v.kind == wtype::ValKind.V128 { s.fast_regs[i+VHI] = v.hi; }
++    }
+     return FastEntry { ip: region.entry, wide: wide, .. };
+ }
+@@ -2090,4 +2170,25 @@
+ }
+
++fn vec_shuffle(al: u64, ah: u64, bl: u64, bh: u64, ml: u64, mh: u64) -> u64,u64 {
++    var lo: u64 = 0;
++    var hi: u64 = 0;
++    for k in 16 {
++        let sel = v128_get_u8(ml,mh,k);
++        let byte = if sel < 16 { v128_get_u8(al,ah,sel) } else { v128_get_u8(bl,bh,sel-16) };
++        v128_set_u8(lo,hi,k,byte);
++    }
++    return lo,hi;
++}
++
++fn vec_shift(sub: u16) -> bool {
++    (sub >= 107 && sub <= 109) || (sub >= 139 && sub <= 141) ||
++        (sub >= 171 && sub <= 173) || (sub >= 203 && sub <= 205)
++}
++
++fn vec_reduction(sub: u16) -> bool {
++    sub == 83 || sub == 99 || sub == 100 || sub == 131 || sub == 132 ||
++        sub == 163 || sub == 164 || sub == 195 || sub == 196
++}
++
+ fn fast_exec_loop(eng: Engine&, s: Store&, inst_id: i64, g_bi: i64, cursor: FastCursor&,
+     remaining: i64&, ret_val: u64&, mem0_is64: bool) -> RunOutcome, bool, i64 {
+@@ -2159,4 +2260,65 @@
+                 // FOP_CONTROL already completed; consumes no guest quantum.
+                 if remaining >= 0 { remaining += 1; }
++            },
++            FOP_VEC_MOV => {
++                regs[a] = regs[b];
++                regs[a+VHI] = regs[b+VHI];
++            },
++            FOP_VEC_SELECT => {
++                let src = if (regs[c] as! u32) != 0 { b } else { aux };
++                regs[a] = regs[src];
++                regs[a+VHI] = regs[src+VHI];
++            },
++            FOP_VEC_MEM => {
++                let ea,ok = mem_effective_addr(regs[b],consts[aux],mem0_is64);
++                if !ok {
++                    return fast_trap(eng,s,trace_inst,ip,csp,wtype::err_trap(wtype::TrapCode.MemoryOutOfBounds,"address overflow"));
++                }
++                // Validate the entire vector before either half of a store.
++                let narrow = c == 9 || c == 92;
++                if !mem_check_range(s,0,ea,if narrow { 4 } else { 16 }) {
++                    return fast_trap(eng,s,trace_inst,ip,csp,mem_bounds_error());
++                }
++                if narrow {
++                    let word,_ = mem_load_u32(s,0,ea);
++                    let x = word as u64;
++                    regs[a] = x;
++                    regs[a+VHI] = 0;
++                    if c == 9 {
++                        regs[a] = x | (x << 32);
++                        regs[a+VHI] = regs[a];
++                    }
++                } else if c == 11 {
++                    let _ = mem_store_u64(s,0,ea,regs[a]);
++                    let _ = mem_store_u64(s,0,ea+8,regs[a+VHI]);
++                } else {
++                    let lo,_ = mem_load_u64(s,0,ea);
++                    let hi,_ = mem_load_u64(s,0,ea+8);
++                    regs[a] = lo;
++                    regs[a+VHI] = hi;
++                }
++            },
++            FOP_SHUFFLE => {
++                let mask = eng.pool.insns[aux];
++                regs[a],regs[a+VHI] = vec_shuffle(regs[b],regs[b+VHI],regs[c],regs[c+VHI],mask.u64_val,mask.u64_val2);
++            },
++            FOP_VEC => {
++                let sub = aux as! u16;
++                let vec_op: u16 = 0xfd00 | sub;
++                let lo = regs[b];
++                let hi = regs[b+VHI];
++                if sub == 17 || sub == 19 {
++                    let x = (lo & 0xffffffff) | (lo << 32);
++                    regs[a] = x;
++                    regs[a+VHI] = x;
++                } else if sub == 27 { regs[a] = v128_get_u32(lo,hi,c); }
++                else if vec_reduction(sub) { regs[a] = eval_simd_to_i32(vec_op,lo,hi); }
++                else if wdec::simd_unary(vec_op) {
++                    regs[a],regs[a+VHI] = eval_simd_unary(vec_op,lo,hi);
++                } else if vec_shift(sub) {
++                    regs[a],regs[a+VHI] = eval_simd_shift(vec_op,lo,hi,regs[c] as! u32);
++                } else {
++                    regs[a],regs[a+VHI] = eval_simd_binary(vec_op,lo,hi,regs[c],regs[c+VHI]);
++                }
+             },
+             1 => { regs[fp + a] = regs[fp + b]; },
+--- a/runtime/exec.goose
++++ b/runtime/exec.goose
+@@ -1379,11 +1379,5 @@
+         let b = s.stack.pop();
+         let a = s.stack.pop();
+-        var rlo: u64 = 0;
+-        var rhi: u64 = 0;
+-        for k in 16 {
+-            let sel = v128_get_u8(ins.u64_val, ins.u64_val2, k);
+-            let byte = if sel < 16 { v128_get_u8(a.lo, a.hi, sel) } else { v128_get_u8(b.lo, b.hi, sel - 16) };
+-            v128_set_u8(rlo, rhi, k, byte);
+-        }
++        let rlo,rhi = vec_shuffle(a.lo,a.hi,b.lo,b.hi,ins.u64_val,ins.u64_val2);
+         s.stack.push(wtype::val_v128(rlo, rhi));
+     } else if !is_relaxed && sub >= 15 && sub <= 20 {
+@@ -1438,8 +1432,8 @@
+         let rlo, rhi = eval_simd_ternary(op, a.lo, a.hi, b.lo, b.hi, c.lo, c.hi);
+         s.stack.push(wtype::val_v128(rlo, rhi));
+-    } else if !is_relaxed && (sub == 83 || sub == 99 || sub == 100 || sub == 131 || sub == 132 || sub == 163 || sub == 164 || sub == 195 || sub == 196) {
++    } else if !is_relaxed && vec_reduction(sub) {
+         let a = s.stack.pop();
+         s.stack.push(wtype::val_u32(eval_simd_to_i32(op, a.lo, a.hi)));
+-    } else if !is_relaxed && ((sub >= 107 && sub <= 109) || (sub >= 139 && sub <= 141) || (sub >= 171 && sub <= 173) || (sub >= 203 && sub <= 205)) {
++    } else if !is_relaxed && vec_shift(sub) {
+         let sh = wtype::val_as_u32(s.stack.pop());
+         let a = s.stack.pop();
+@@ -2466,5 +2460,10 @@
+     if copy_locals && out.kind == OutcomeKind.Returned {
+         let frame = s.frames[fi_idx];
+-        for i in frame.locals_count { s.locals[frame.locals_base+i].lo = s.fast_regs[i]; }
++        for i in frame.locals_count {
++            s.locals[frame.locals_base+i].lo = s.fast_regs[i];
++            if s.locals[frame.locals_base+i].kind == wtype::ValKind.V128 {
++                s.locals[frame.locals_base+i].hi = s.fast_regs[i+VHI];
++            }
++        }
+     }
+     if lowered {
 --- a/aot/x64_vreg.goose
 +++ b/aot/x64_vreg.goose
 @@ -7776,5 +7776,5 @@

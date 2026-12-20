@@ -1,5 +1,9 @@
 # Runtime representation boundaries
 
+[Nested loops and vector arithmetic](../evidence/measurements/2026-12-20-registers/README.md)
+measures the same Wasm in two interpreter builds across the idiomatic
+suite and three larger cases.
+
 [Loop guards and text search](../evidence/measurements/2026-12-20-runtime/README.md)
 compares the default interpreter on identical Wasm and measures the
 standard library changes separately on text and byte workloads.

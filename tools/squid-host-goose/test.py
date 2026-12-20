@@ -129,7 +129,7 @@ test "last" => ()
         self.assertEqual(starts.read_text().splitlines().count("squid-v2"), 2)
 
     def check_module(self, wat, args, fuel=0):
-        wasm = subprocess.check_output(["wat2wasm", "-", "-o", "-"], input=wat)
+        wasm = subprocess.check_output(["wat2wasm", "--enable-all", "-", "-o", "-"], input=wat)
         abi = b"\x09squid:abi\x08\x01\x05check\x01\x01\x00"
         wasm += bytes([0, len(abi)]) + abi
         request = struct.pack("<IIQ", len(wasm), int(fuel > 0), fuel) + wasm
@@ -143,10 +143,13 @@ test "last" => ()
         # conditional takes both arms and carries the total across iterations.
         wat = b"""(module
           (memory (export "squid:memory") 1)
-          (func (export "check") (param i32) (result i32) (local $sum i32)
+          (func (export "check") (param i32) (result i32) (local $sum i32) (local $vector v128)
+            v128.const i32x4 1 2 3 4 local.set $vector
             block $exit
               loop $again
-                local.get 0 i32.eqz if br $exit end
+                block
+                  local.get 0 i32.eqz if br $exit end
+                end
                 local.get 0 i32.const 1 i32.and
                 if local.get $sum local.get 0 i32.add local.set $sum
                 else local.get $sum i32.const 1 i32.add local.set $sum end
@@ -154,13 +157,65 @@ test "last" => ()
                 br $again
               end
             end
-            local.get $sum))"""
+            local.get $sum local.get $vector i32x4.extract_lane 3 i32.add))"""
         for fuel in (0, 5000):
             output = self.check_module(wat, (0, 1, 100), fuel)
-            self.assertEqual(output, b"".join(struct.pack("<IQQ", 0, 8, n) for n in (0, 1, 2550)))
+            self.assertEqual(output, b"".join(struct.pack("<IQQ", 0, 8, n) for n in (4, 5, 2554)))
         with self.assertRaises(subprocess.CalledProcessError) as failure:
             self.check_module(wat, (100,), 100)
         self.assertIn(b"fuel", failure.exception.output.lower())
+
+    def test_vector_loop(self):
+        # Preserve the old vector across a tee, swap halves, then round-trip
+        # an unaligned vector across a page boundary. Read it after loop exit.
+        wat = b"""(module
+          (memory (export "squid:memory") 2)
+          (func (export "check") (param i32) (result i32) (local $v v128)
+            v128.const i32x4 1 2 3 4 local.set $v
+            block $exit
+              loop $again
+                local.get 0 i32.eqz br_if $exit
+                i32.const 65528
+                local.get $v
+                v128.const i32x4 5 7 11 13 local.tee $v
+                i32x4.add
+                local.get $v
+                i8x16.shuffle 8 9 10 11 12 13 14 15 0 1 2 3 4 5 6 7
+                v128.store offset=3
+                i32.const 65528 v128.load offset=3
+                local.get $v local.get 0 i32.const 2 i32.ne select local.set $v
+                local.get 0 i32.const 1 i32.sub local.set 0
+                br $again
+              end
+            end
+            local.get $v i32x4.extract_lane 0
+            local.get $v i32x4.extract_lane 3 i32.const 1000 i32.mul i32.add))"""
+        expected = []
+        for n in range(10):
+            a, b, c, d = 1, 2, 3, 4
+            for i in range(n, 0, -1):
+                if i == 2:
+                    a, b, c, d = 5, 7, 11, 13
+                else:
+                    a, b, c, d = c + 11, d + 13, a + 5, b + 7
+            expected.append(struct.pack("<IQQ", 0, 8, a + 1000 * d))
+        for fuel in (0, 5000):
+            self.assertEqual(self.check_module(wat, range(10), fuel), b"".join(expected))
+
+    def test_vector_memory_limits(self):
+        for kind, memory in (("i32", "1"), ("i64", "i64 1")):
+            wat = f"""(module
+              (memory (export "squid:memory") {memory})
+              (func (export "check") (param i32) (result i32)
+                loop $again
+                  {kind}.const 65520 v128.const i32x4 1 2 3 4 v128.store
+                  {kind}.const 65520 v128.load offset=1 drop
+                  local.get 0 br_if $again
+                end
+                i32.const 0))""".encode()
+            result = self.check_module(wat, [0])
+            self.assertEqual(struct.unpack_from("<I", result)[0], 3)
+            self.assertIn(b"out of bounds", result)
 
     def test_scan_loop(self):
         wasm = self.source.with_suffix(".wasm")

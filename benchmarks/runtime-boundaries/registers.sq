@@ -1,0 +1,28 @@
+import * as iter from "std/iter"
+import * as array from "std/array"
+
+io lookup (n: U32): U32 =>
+  let values = @spark #[index * 3 | index <- 0..4096]
+  let total = 0
+  for index in 0..n:
+    let needle = (7 + index * 7919) & 16383
+    if let $Just found = array.binary_search_u32 needle values:
+      total := self + found + 1
+  return total
+
+io dot (n: U32): U32 =>
+  let left = @spark #[(7 + index * 17) & 0x3ff | index <- 0 .. n]
+  let right = @spark #[(7 + index * 31) & 0x3ff | index <- 0 .. n]
+  return iter.zip_arrays left right
+    |> iter.map (func pair =>
+      let (a, b) = pair
+      return a * b)
+    |> iter.sum
+
+io recurrence (n: U32): U32 =>
+  let state = 7u32
+  let total = 0u32
+  for ignored in 0..n:
+    state := self * 1664525 + 1013904223
+    total := self + state / 65536
+  return total
