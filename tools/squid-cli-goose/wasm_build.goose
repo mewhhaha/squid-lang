@@ -1,3 +1,4 @@
+import generators;
 import std;
 import os;
 import json;
@@ -216,11 +217,8 @@ fn optimize(bytes: Code&, opts: WasmBuild, cold: const i64[:], args: u8[:][:], e
 fn staged_build(entry: Text, dest: Text, args: u8[:][:], opts: WasmBuild, machine: bool) -> i32 {
     let tmp = temporary_wasm();
     let extra = if opts.wasi { "--single-shot\0" } else { "" };
-    let child = compile_project("build-project",entry,tmp,args,extra);
-    if child == 0 { return fail("Could not start squidc. Set SQUIDC_BIN."); }
-    let status = wait_process(child,1);
     var report: Code = [];
-    collect(child,report);
+    let status = compile_sync("build-project",entry,tmp,args,report,machine,extra);
     var wasm: Code = [];
     var output: Code = [];
     var read = false;

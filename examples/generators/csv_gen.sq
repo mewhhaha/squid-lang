@@ -50,7 +50,7 @@ func quote (value: Text): Text =>
     out := text.append (escaped ch) self
   return text.finish (text.push 34 out)
 
-io generate (source: Text): Result [Text, Text] => do try:
+func parse (source: Text): Result [Text, Text] => do try:
   let out = text.builder ()
   out := text.append "type UnitSpec is data = $UnitSpec { name: #[U32], hp: U32, speed: F32 }\nconst specs: #[UnitSpec] = #[" self
   let header = false
@@ -79,3 +79,8 @@ io generate (source: Text): Result [Text, Text] => do try:
   if not header:
     return $Err "Expected CSV header name,hp,speed"
   return $Ok (text.finish (text.append "]\n" out))
+
+io generate (source: Text): Text =>
+  return case parse source of
+    $Ok output => @copy output
+    $Err _ => @panic "Invalid CSV input"

@@ -1,3 +1,4 @@
+import wire;
 import std;
 import os;
 import json;

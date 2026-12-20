@@ -54,15 +54,20 @@ fn parent(path: Text) -> Text {
     return path[..slash];
 }
 
-fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:]) {
+fn find_manifest(entry: Text, manifest: u8[>..]&) -> u8[>..] {
     var root = absolute(parent(entry));
-    var manifest: u8[>..] = [];
     for i in 64 {
         if read_file(str(root,"/squid.json"),manifest) { break; }
         let dir = parent(root);
         if dir == root[..] { break; }
         root.resize(dir.len);
     }
+    return root;
+}
+
+fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:]) {
+    var manifest: u8[>..] = [];
+    let root = find_manifest(entry,manifest);
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let config,_ = json::parse(manifest,nodes,decoded);

@@ -236,7 +236,12 @@ func generate_declarations (tokens: #[Text]): Result [Text, Text] => do try:
   return $Ok (text.finish out)
 
 
-io generate (source: Text): Result [Text, Text] =>
+func parse (source: Text): Result [Text, Text] =>
   return case tokenize source of
     $Ok tokens => generate_declarations tokens
     $Err message => $Err (@copy message)
+
+io generate (source: Text): Text =>
+  return case parse source of
+    $Ok output => @copy output
+    $Err _ => @panic "Invalid WGSL input"

@@ -1,3 +1,4 @@
+import generators;
 import wasm_build;
 import aot;
 import doc;
@@ -154,14 +155,12 @@ fn project_command(argv: u8[:][:], aot: Aot, build: WasmBuild) -> i32 {
         if code == 0 && aot.enabled { return save_native(aot,entry,dest); }
         return code;
     }
-    let child = compile_project(action,entry,dest,argv[pos..]);
-    if child == 0 { return fail("Could not start squidc. Set SQUIDC_BIN."); }
-    let status = wait_process(child,1);
     var out: u8[>..] = [];
-    collect(child,out);
+    let status = compile_sync(action,entry,dest,argv[pos..],out,machine);
     if status == 0 && aot.enabled { return save_native(aot,entry,dest); }
     if machine { write_stdout(out); }
     else if status != 0 { write_stderr(out); }
+    else if action == "check-project" { print(str("checked  ",entry)); }
     else { print(str("ok  ",entry)); }
     return status as i32;
 }

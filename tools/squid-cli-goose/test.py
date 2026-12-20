@@ -215,6 +215,79 @@ io noop (): Unit => ()
             build("solve")
             execute(b"abc", b"D\n")
 
+    def test_source_generators(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "main.sq"
+            config = root / "squid.json"
+            generator = root / "generator.sq"
+            data = root / "input.txt"
+            rule = {"module": "./shape", "input": data.name, "generator": generator.name,
+                    "inputMode": "text", "exportName": "emit"}
+            config.write_text(json.dumps({"generators": [rule]}))
+            generator.write_text("io emit (x: #[U32]): #[U32] => x\n")
+            src.write_text('import { answer } from "./shape"\n'
+                           'import * as test from "std/test"\n'
+                           'io main (): U32 => answer ()\n'
+                           '@[test.suite]\ntest "generated":\n  use test.eq "value" 42 (answer ())\n')
+            data.write_text('pub func answer (): U32 => 42\n')
+            self.assertEqual(cli("run", src), "42\n")
+            self.assertEqual(json.loads(cli("test", src, "--json"))["testsPassed"], 1)
+            data.write_text('// 🦑\npub func answer (): U32 => 1.5\n')
+            report = cli("check", src, "--json", status=1)
+            error = next(json.loads(line) for line in report.splitlines() if '"virtual_source"' in line)
+            self.assertEqual(error["virtual_source"], data.read_text())
+            self.assertEqual(error["primarySpan"]["line"], 2)
+            self.assertEqual(error["provenance"]["module"], "./shape")
+            self.assertFalse((root / "shape.sq").exists())
+
+    def test_generator_constraints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "main.sq"
+            src.write_text('io main (): U32 => 7\n')
+            (root / "generator.sq").write_text("io generate (x: #[U32]): #[U32] => x\n")
+            data = root / "input.txt"
+            data.write_bytes(b"\xff")
+            rule = {"module": "model", "input": data.name, "generator": "generator.sq"}
+
+            def reject(expected, **changes):
+                (root / "squid.json").write_text(json.dumps({"generators": [{**rule, **changes}]}))
+                p = subprocess.run([CLI, "check", src], capture_output=True, text=True, timeout=15)
+                self.assertEqual(p.returncode, 1, p)
+                self.assertIn(expected, p.stderr)
+                self.assertFalse((root / "model.sq").exists())
+
+            reject("UTF-8", inputMode="text")
+            reject("inputMode", inputMode="lines")
+            reject("existing", module="main")
+            reject("project-relative", input="../input.txt")
+            reject("Unsupported", unknown=True)
+            if os.name == "posix":
+                (root / "linked").symlink_to(data)
+                reject("project-relative", input="linked")
+            data.write_bytes(bytes(524289))
+            reject("524288")
+
+    def test_generator_examples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path in (ROOT / "examples/generators").glob("*.sq"):
+                shutil.copyfile(path, root / path.name)
+            (root / "units.csv").write_text("name,hp,speed\nOwl,17,3.5\n")
+            (root / "unit.wgsl").write_text("const boost = 25u;\n")
+            (root / "squid.json").write_text(json.dumps({"generators": [
+                {"module": "prices", "input": "units.csv", "generator": "csv_gen.sq"},
+                {"module": "shader.sq", "input": "unit.wgsl", "generator": "wgsl_gen.sq"},
+            ]}))
+            src = root / "main.sq"
+            src.write_text('import { specs } from "./prices"\nimport { boost } from "./shader"\n'
+                           'io answer (): U32 => specs.at(0).hp + boost\n')
+            cli("build", src)
+            self.assertEqual(cli("run", src.with_suffix(".wasm"), "answer"), "42\n")
+            self.assertFalse((root / "prices.sq").exists())
+            self.assertFalse((root / "shader.sq").exists())
+
     def test_documentation(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "math.sq"

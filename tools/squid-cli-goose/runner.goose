@@ -1,3 +1,4 @@
+import generators;
 import std;
 import os;
 import json;
@@ -221,10 +222,14 @@ fn finish_build(suite: Suite, build: Build, aborting: bool) {
     let status = wait_process(build.child,if aborting { 2 } else { 1 });
     var report: u8[>..] = [];
     collect(build.child,report);
+    if aborting { let _ = delete_file(build.tmp); return; }
+    check_build(suite,build,status,report);
+}
+
+fn check_build(suite: Suite, build: Build, status: i64, report: Text) {
     var wasm: u8[>..] = [];
-    if status == 0 && !aborting { let _ = read_file(build.tmp,wasm); }
+    if status == 0 { let _ = read_file(build.tmp,wasm); }
     let _ = delete_file(build.tmp);
-    if aborting { return; }
     let path = build.path;
     var codes: Text[>..] = [];
     var messages: Text[>..] = [];
@@ -318,6 +323,13 @@ fn test_command(argv: u8[:][:]) -> i32 {
         let mark = data.len;
         data.append(temporary_wasm());
         let tmp = data[mark..];
+        var report: u8[>..] = [];
+        let code = generated_project("build-project",path,tmp,options,flags,report,true);
+        if code >= 0 {
+            check_build(suite,Build {0,s,path,tmp},code,report);
+            if bail && counts.failed > 0 { break; }
+            continue;
+        }
         let child = compile_project("build-project",path,tmp,options,flags);
         if child == 0 { failed(suite,"Could not start squidc"); break; }
         pending.push(Build {child,s,path,tmp});

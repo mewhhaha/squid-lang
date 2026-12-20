@@ -275,3 +275,30 @@ int64_t squid_cwd(Bytes buffer) {
     return strlen(buffer.data);
 #endif
 }
+
+// Inspect one path component without following links. The generator reader
+// only accepts regular project files. A virtual output may be missing.
+int64_t squid_path_kind(Bytes path) {
+    if (!path.len || path.data[path.len-1]) return -1;
+#ifdef _WIN32
+    wchar_t name[32768];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data, -1, name, 32768)) return -1;
+    DWORD attr = GetFileAttributesW(name);
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        DWORD err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return 0;
+        return -1;
+    }
+    if (attr & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) return -1;
+    if (attr & FILE_ATTRIBUTE_DIRECTORY) return 2;
+#else
+    struct stat s;
+    if (lstat(path.data, &s)) {
+        if (errno == ENOENT) return 0;
+        return -1;
+    }
+    if (S_ISDIR(s.st_mode)) return 2;
+    if (!S_ISREG(s.st_mode)) return -1;
+#endif
+    return 1;
+}

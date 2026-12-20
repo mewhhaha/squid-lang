@@ -1,3 +1,4 @@
+import generators;
 import aot;
 import std;
 import os;
@@ -269,11 +270,8 @@ fn runtime_command(argv: u8[:][:], aot: Aot) -> i32 {
     var wasm: u8[>..] = [];
     if action == "run" && ends_with(path,".sq") {
         let tmp = temporary_wasm();
-        let compiler = compile_project("build-project",path,tmp,opts);
-        if compiler == 0 { return fail("Could not start squidc"); }
-        let status = wait_process(compiler,1);
         var report: u8[>..] = [];
-        collect(compiler,report);
+        let status = compile_sync("build-project",path,tmp,opts,report,false);
         let ok = read_file(tmp,wasm);
         let _ = delete_file(tmp);
         if status != 0 || !ok { return fail(report); }
