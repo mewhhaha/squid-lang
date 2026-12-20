@@ -40,7 +40,7 @@ int64_t __wrap_squid_persist_wait_batch(uint64_t queue, uint32_t id, uint32_t se
     int64_t result = __real_squid_persist_wait_batch(queue, id, seq, binding);
     uint64_t duration = micros(CLOCK_MONOTONIC) - before;
     waited += duration;
-    dprintf(2, "wait %u %u %lu\n", current, id, duration);
+    dprintf(2, "wait %u %u %lu %u\n", current, id, duration, binding);
     return result;
 }
 

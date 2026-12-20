@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1090" height="512" viewBox="0 0 1090 512" font-family="DejaVu Sans,sans-serif">
+<rect width="1090" height="512" fill="#f7f9fc"/>
+<text x="35" y="47" text-anchor="start" font-size="31" fill="#122c43" font-weight="700">Does an explicit type for shapes.far speed up Ink builds?</text>
+<text x="35" y="81" text-anchor="start" font-size="19" fill="#516782" font-weight="400">48 alternating pairs per project   ·   identical Wasm   ·   95% intervals for time saved</text>
+<text x="35" y="134" text-anchor="start" font-size="18" fill="#516782" font-weight="600">Project</text>
+<text x="310" y="134" text-anchor="end" font-size="18" fill="#516782" font-weight="600">Before</text>
+<text x="462" y="134" text-anchor="end" font-size="18" fill="#516782" font-weight="600">With F32</text>
+<text x="1028" y="134" text-anchor="end" font-size="18" fill="#516782" font-weight="600">Saved</text>
+<text x="708" y="134" text-anchor="middle" font-size="18" fill="#516782" font-weight="600">Milliseconds saved per build</text>
+<line x1="515.0" x2="515.0" y1="162" y2="431" stroke="#d9e2ec" stroke-width="1" stroke-linecap="round"/>
+<text x="515.0" y="156" text-anchor="middle" font-size="15" fill="#516782" font-weight="400">-20</text>
+<line x1="708.0" x2="708.0" y1="162" y2="431" stroke="#b4c3d4" stroke-width="2" stroke-linecap="round"/>
+<text x="708.0" y="156" text-anchor="middle" font-size="15" fill="#516782" font-weight="400">0</text>
+<line x1="901.0" x2="901.0" y1="162" y2="431" stroke="#d9e2ec" stroke-width="1" stroke-linecap="round"/>
+<text x="901.0" y="156" text-anchor="middle" font-size="15" fill="#516782" font-weight="400">20</text>
+<text x="35" y="198" text-anchor="start" font-size="20" fill="#122c43" font-weight="600">Game</text>
+<text x="310" y="198" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">95.5 ms</text>
+<text x="462" y="198" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">91.1 ms</text>
+<line x1="731.8934" x2="809.4022" y1="191" y2="191" stroke="#00765b" stroke-width="4" stroke-linecap="round"/>
+<circle cx="750.194625" cy="191" r="8" fill="#00765b" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1028" y="198" text-anchor="end" font-size="20" fill="#00765b" font-weight="700">+4.4 ms</text>
+<line x1="35" x2="1040" y1="218" y2="218" stroke="#dae3ed" stroke-width="1" stroke-linecap="round"/>
+<text x="35" y="251" text-anchor="start" font-size="20" fill="#122c43" font-weight="600">Physics</text>
+<text x="310" y="251" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">222.9 ms</text>
+<text x="462" y="251" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">226.1 ms</text>
+<line x1="573.7299000000002" x2="801.3690574999999" y1="244" y2="244" stroke="#517399" stroke-width="4" stroke-linecap="round"/>
+<circle cx="677.1103499999998" cy="244" r="8" fill="#517399" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1028" y="251" text-anchor="end" font-size="20" fill="#517399" font-weight="700">-3.2 ms</text>
+<line x1="35" x2="1040" y1="271" y2="271" stroke="#dae3ed" stroke-width="1" stroke-linecap="round"/>
+<text x="35" y="304" text-anchor="start" font-size="20" fill="#122c43" font-weight="600">Steps</text>
+<text x="310" y="304" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">228.7 ms</text>
+<text x="462" y="304" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">224.6 ms</text>
+<line x1="660.3035481250001" x2="833.9132" y1="297" y2="297" stroke="#517399" stroke-width="4" stroke-linecap="round"/>
+<circle cx="747.1066250000001" cy="297" r="8" fill="#517399" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1028" y="304" text-anchor="end" font-size="20" fill="#517399" font-weight="700">+4.1 ms</text>
+<line x1="35" x2="1040" y1="324" y2="324" stroke="#dae3ed" stroke-width="1" stroke-linecap="round"/>
+<text x="35" y="357" text-anchor="start" font-size="20" fill="#122c43" font-weight="600">Joints</text>
+<text x="310" y="357" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">228.4 ms</text>
+<text x="462" y="357" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">234.8 ms</text>
+<line x1="560.6155499999998" x2="797.0598499999999" y1="350" y2="350" stroke="#517399" stroke-width="4" stroke-linecap="round"/>
+<circle cx="645.96015" cy="350" r="8" fill="#517399" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1028" y="357" text-anchor="end" font-size="20" fill="#517399" font-weight="700">-6.4 ms</text>
+<line x1="35" x2="1040" y1="377" y2="377" stroke="#dae3ed" stroke-width="1" stroke-linecap="round"/>
+<text x="35" y="410" text-anchor="start" font-size="20" fill="#122c43" font-weight="600">Editor</text>
+<text x="310" y="410" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">98.4 ms</text>
+<text x="462" y="410" text-anchor="end" font-size="19" fill="#122c43" font-weight="400">95.2 ms</text>
+<line x1="676.2708000000001" x2="793.4797000000001" y1="403" y2="403" stroke="#517399" stroke-width="4" stroke-linecap="round"/>
+<circle cx="738.63875" cy="403" r="8" fill="#517399" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1028" y="410" text-anchor="end" font-size="20" fill="#517399" font-weight="700">+3.2 ms</text>
+<line x1="35" x2="1040" y1="430" y2="430" stroke="#dae3ed" stroke-width="1" stroke-linecap="round"/>
+<text x="35" y="464" text-anchor="start" font-size="17" fill="#516782" font-weight="400">The dot marks the difference between medians. A line crossing zero leaves the direction uncertain.</text>
+<text x="35" y="492" text-anchor="start" font-size="17" fill="#516782" font-weight="400">The editor does not import the physics modules and serves as a control.</text>
+</svg>

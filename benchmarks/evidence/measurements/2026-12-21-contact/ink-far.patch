@@ -1,0 +1,11 @@
+--- a/lib/physics/shapes.sq
++++ b/lib/physics/shapes.sq
+@@ -116,7 +116,7 @@
+
+ pub const zero = $Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+ pub const unit_y = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+-pub const far = 1000000000.0
++pub const far: F32 = 1000000000.0
+
+ pub func plane_normal (p: Vec4) => $Vec3 { x: p.x, y: p.y, z: p.z }
+ // The outward normal of a polytope face.

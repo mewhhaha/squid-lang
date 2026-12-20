@@ -74,7 +74,7 @@ def collect(out):
                         if line.startswith("unit "):
                             records.append(list(map(int, line.split()[1:])))
                         if line.startswith("wait "):
-                            unit, producer, duration = map(int, line.split()[1:])
+                            unit, producer, duration = map(int, line.split()[1:4])
                             blocked[unit, producer] += duration
                     counters = record["phase_profile"]["checking"]
                     assert len(records) == counters["parallel_worker_jobs"]
