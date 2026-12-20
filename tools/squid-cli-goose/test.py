@@ -74,5 +74,90 @@ class Editor(unittest.TestCase):
             self.assertIn("@copy xs", src.read_text())
 
 
+class LanguageServer(unittest.TestCase):
+    def test_requests(self):
+        uri = "untitled:streams"
+        src = 'func pair (x: U32) => produce:\n  yield x+1\n  yield @copy 2\n'
+        doc = {"uri": uri, "version": 1, "text": src}
+        messages = []
+
+        def send(method, params=None, key=None):
+            data = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+            if key is not None:
+                data["id"] = key
+            body = json.dumps(data).encode()
+            messages.append(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+
+        send("initialize", key=1)
+        send("textDocument/didOpen", {"textDocument": doc})
+        for method in ["definition", "references", "completion", "hover", "formatting", "documentSymbol",
+                       "documentHighlight", "codeAction", "foldingRange", "diagnostic"]:
+            send(f"textDocument/{method}", {
+                "textDocument": {"uri": uri},
+                "position": {"line": 1, "character": 8},
+                "range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 16}},
+            }, method)
+        send("textDocument/didClose", {"textDocument": doc})
+        send("shutdown", key=2)
+        send("exit")
+        out = subprocess.check_output([CLI, "lsp", "--stdio"], input=b"".join(messages), timeout=10)
+        replies = {}
+        while out:
+            header, out = out.split(b"\r\n\r\n", 1)
+            length = int(header.split(b":")[1])
+            response = json.loads(out[:length])
+            out = out[length:]
+            if "id" in response:
+                replies[response["id"]] = response["result"]
+        self.assertEqual(replies["definition"]["range"]["start"]["character"], 11)
+        self.assertEqual(len(replies["references"]), 1)
+        self.assertEqual(len(replies["documentHighlight"]), 2)
+        self.assertIn("produce", [c["label"] for c in replies["completion"]])
+        self.assertIn("pair", replies["hover"]["contents"]["value"])
+        self.assertEqual(replies["formatting"][0]["newText"], cli("fmt","--stdin",source=src))
+        self.assertEqual(replies["documentSymbol"][0]["name"], "pair")
+        self.assertEqual(replies["foldingRange"], [{"startLine": 0, "endLine": 2}])
+        self.assertIn("edit", replies["codeAction"][0])
+        self.assertEqual(replies["diagnostic"]["items"][0]["code"], "REDUNDANT_COPY")
+
+    def test_compiler_overlay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "saved file.sq"
+            original = "io main (): U32 => 42\n"
+            src.write_text(original)
+            doc = {"uri": src.as_uri(), "version": 1, "text": "io main (): U32 => missing\n"}
+            with subprocess.Popen([CLI, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+                self.addCleanup(p.kill)
+
+                def send(method, key=None):
+                    msg = {"jsonrpc":"2.0","method":method,"params":{"textDocument":doc}}
+                    if key is not None:
+                        msg["id"] = key
+                    body = json.dumps(msg).encode()
+                    p.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+                    p.stdin.flush()
+
+                def receive():
+                    n = int(p.stdout.readline().split(b":")[1])
+                    self.assertEqual(p.stdout.readline(), b"\r\n")
+                    return json.loads(p.stdout.read(n))
+
+                try:
+                    send("initialize",1)
+                    self.assertEqual(receive()["id"],1)
+                    send("textDocument/didOpen")
+                    items = receive()["params"]["diagnostics"]
+                    self.assertEqual(items[0]["code"],"unknown_value")
+                    self.assertEqual(src.read_text(), original)
+                    self.assertEqual(list(Path(tmp).glob("*.sq-tmp")), [])
+                    send("shutdown",2)
+                    self.assertEqual(receive()["id"],2)
+                    send("exit")
+                    self.assertEqual(p.wait(timeout=5),0)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+
+
 if __name__ == "__main__":
     unittest.main()

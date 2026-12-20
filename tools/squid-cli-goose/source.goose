@@ -80,3 +80,8 @@ fn one_of(s: Text, options: Text) -> bool {
     }
     return s == options[start..];
 }
+
+fn fail(msg: Text, code: i32 = 1) -> i32 {
+    write_stderr(str(msg,"\n"));
+    return code;
+}

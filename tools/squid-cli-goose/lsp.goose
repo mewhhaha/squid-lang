@@ -1,0 +1,265 @@
+import std;
+import os;
+import json;
+import source;
+import project;
+import features;
+
+extern fn prepare_stdio() = "squid_stdio";
+extern fn input_ready(ms: i64) -> i64 = "squid_ready";
+
+fn frame(out: u8[>..]&) -> bool {
+    var length = -1;
+    loop {
+        var line: u8[>..] = [];
+        if !read_line(line) { return false; }
+        if line.len == 0 { break; }
+        if starts_with(line,"Content-Length:") {
+            let n,valid = parse_int(trim(line[15..]));
+            if !valid || n < 1 || n > 33554432 { return false; }
+            length = n;
+        }
+    }
+    return length > 0 && read_stdin(out,length) && out.len == length;
+}
+
+fn send(body: Text) {
+    write_stdout(str("Content-Length: ",body.len,"\r\n\r\n"));
+    write_stdout(body);
+    flush_stdout();
+}
+
+fn reply(id: Text, result: Text) {
+    if id.len > 0 { send(str("{\"jsonrpc\":\"2.0\",\"id\":",id,",\"result\":",result,"}")); }
+}
+
+fn reject(id: Text, code: i64, msg: Text) {
+    if id.len > 0 { send(str("{\"jsonrpc\":\"2.0\",\"id\":",id,",\"error\":{\"code\":",code,",\"message\":",quote(msg),"}}")); }
+}
+
+fn request_id(obj: json::Node?) -> u8[>..] {
+    let n = json::member(obj,"id");
+    let num,ok = json::as_i64(n);
+    if ok { return str(num); }
+    let text,is_text = json::as_string(n);
+    if is_text { return quote(text); }
+    return str("");
+}
+
+fn file_path(uri: Text) -> u8[>..] {
+    var path: u8[>..] = [];
+    if !starts_with(uri,"file://") { return path; }
+    var i = 7;
+    if uri.len > 9 && uri[7] == '/' && uri[9] == ':' { i++; }
+    while i < uri.len {
+        if uri[i] == '%' && i+2 < uri.len {
+            let v,ok = parse_uint(uri[i+1..i+3],16);
+            if !ok || v == 0 { return str(""); }
+            path.push(v as u8);
+            i += 3;
+        } else {
+            path.push(uri[i]);
+            i++;
+        }
+    }
+    return path;
+}
+
+struct Stored { start: i64 = 0, end: i64 = 0 }
+struct Doc {
+    uri: Stored = Stored {..},
+    text: Stored = Stored {..},
+    version: i64 = 0,
+    due: i64 = 0,
+    child: i64 = 0,
+    tmp: Stored = Stored {..},
+    items: Stored = Stored {..},
+}
+struct Pull { id: Stored, uri: Stored }
+struct Session {
+    docs: Doc[>..<]&,
+    pulls: Pull[>..<]&,
+    data: u8[>..]&,
+    options: u8[:][:],
+}
+
+fn save(buf: u8[>..]&, text: Text) -> Stored {
+    let pos = buf.len;
+    buf.append(text);
+    return Stored {pos,buf.len};
+}
+
+fn get(server: Session, value: Stored) -> Text {
+    return server.data[value.start..value.end];
+}
+
+// Retain only the current open buffers and outstanding requests.
+fn compact(server: Session) {
+    var fresh: u8[>..] = [];
+    for i in server.docs.len {
+        let d = server.docs[i];
+        server.docs[i].uri = save(fresh,get(server,d.uri));
+        server.docs[i].text = save(fresh,get(server,d.text));
+        server.docs[i].tmp = save(fresh,get(server,d.tmp));
+        server.docs[i].items = save(fresh,get(server,d.items));
+    }
+    for i in server.pulls.len {
+        let p = server.pulls[i];
+        server.pulls[i] = Pull {save(fresh,get(server,p.id)),save(fresh,get(server,p.uri))};
+    }
+    server.data.resize(0);
+    server.data.append(fresh);
+}
+
+fn publish(server: Session, d: Doc) {
+    send(str("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":",
+        quote(get(server,d.uri)),",\"version\":",d.version,",\"diagnostics\":",get(server,d.items),"}}"));
+}
+
+fn report(id: Text, items: Text) {
+    reply(id,str("{\"kind\":\"full\",\"items\":",items,"}"));
+}
+
+fn finish_pulls(server: Session, uri: Text, id: Text, items: Text) {
+    var keep = 0;
+    for p in server.pulls {
+        if (uri.len == 0 || get(server,p.uri) == uri) && (id.len == 0 || get(server,p.id) == id) {
+            if items.len == 0 { reject(get(server,p.id),-32800,"Request cancelled"); }
+            else { report(get(server,p.id),items); }
+        } else { server.pulls[keep] = p; keep++; }
+    }
+    server.pulls.resize(keep);
+}
+
+fn cancel(server: Session, d: Doc&) {
+    if d.child != 0 {
+        let _ = wait_process(d.child,2);
+        close_process(d.child);
+        d.child = 0;
+    }
+    if get(server,d.tmp).len > 0 { let _ = delete_file(get(server,d.tmp)); d.tmp = Stored {..}; }
+    d.due = 0;
+}
+
+fn check_buffers(server: Session) {
+    for i in server.docs.len {
+        var d = server.docs[i];
+        if d.due == 0 || d.due > clock_ns() { continue; }
+        if d.child == 0 {
+            let path = file_path(get(server,d.uri));
+            if path.len > 0 {
+                let tmp = str(parent(path),"/.squid-lsp-",random_seed(),".sq-tmp");
+                if write_file_atomic(tmp,get(server,d.text)) {
+                    d.tmp = save(server.data,tmp);
+                    d.child = compile_project("check-project",get(server,d.tmp),"",server.options);
+                    server.docs[i] = d;
+                }
+            }
+        }
+        var output: u8[>..] = [];
+        if d.child != 0 {
+            if wait_process(d.child,0) < 0 { continue; }
+            collect(d.child,output);
+            d.child = 0;
+        }
+        let items = diagnostics(get(server,d.text),output,get(server,d.tmp));
+        cancel(server,d);
+        d.items = save(server.data,items);
+        server.docs[i] = d;
+        publish(server,d);
+        finish_pulls(server,get(server,d.uri),"",get(server,d.items));
+    }
+}
+
+let init_result = "{\"capabilities\":{\"textDocumentSync\":1,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"codeActionProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"foldingRangeProvider\":true,\"diagnosticProvider\":{\"interFileDependencies\":false,\"workspaceDiagnostics\":false}}}";
+
+fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let request,err = json::parse(body,nodes,decoded);
+    if err.len > 0 { reject("null",-32700,"Parse error"); return true; }
+    let id = request_id(request);
+    let method = string_field(request,"method");
+    let params = json::member(request,"params");
+    if method == "exit" { return false; }
+    if shutdown { reject(id,-32600,"Server shut down"); return true; }
+    if method == "initialize" { reply(id,init_result); return true; }
+    if method == "shutdown" {
+        for i in server.docs.len { cancel(server,server.docs[i]); }
+        finish_pulls(server,"","","");
+        shutdown = true;
+        reply(id,"null");
+        return true;
+    }
+    if method == "$/cancelRequest" {
+        let key = request_id(params);
+        if key.len > 0 { finish_pulls(server,"",key,""); }
+        return true;
+    }
+    let doc = json::member(params,"textDocument");
+    let uri = string_field(doc,"uri");
+    if uri.len == 0 { reject(id,-32601,"Method not found"); return true; }
+    var idx = 0;
+    while idx < server.docs.len && get(server,server.docs[idx].uri) != uri { idx++; }
+    if idx == server.docs.len {
+        if method != "textDocument/didOpen" { reject(id,-32602,"Document is not open"); return true; }
+        server.docs.push(Doc {uri:save(server.data,uri),..});
+    }
+    var d = server.docs[idx];
+    if method == "textDocument/didClose" {
+        cancel(server,d);
+        d.items = save(server.data,"[]");
+        publish(server,d);
+        finish_pulls(server,uri,"","");
+        server.docs[idx] = server.docs[server.docs.len-1];
+        server.docs.resize(server.docs.len-1);
+    } else if one_of(method,"textDocument/didOpen textDocument/didChange") {
+        let version = int_field(doc,"version");
+        var text = string_field(doc,"text");
+        cancel(server,d);
+        d.due = clock_ns();
+        if method == "textDocument/didChange" {
+            let changes = json::member(params,"contentChanges");
+            if changes {
+                var change = changes.first;
+                while change {
+                    text = string_field(change,"text");
+                    change .= change.next;
+                }
+            }
+            d.due += 50000000;
+        }
+        d.text = save(server.data,text);
+        d.version = version;
+        server.docs[idx] = d;
+    } else if method == "textDocument/diagnostic" {
+        if d.due == 0 { report(id,get(server,d.items)); }
+        else { server.pulls.push(Pull {save(server.data,id),d.uri}); }
+    } else if id.len > 0 {
+        let result = document_feature(method,params,uri,get(server,d.text));
+        if result.len > 0 { reply(id,result); }
+        else { reject(id,-32601,"Method not found"); }
+    }
+    return true;
+}
+
+fn lsp(options: u8[:][:]) -> i32 {
+    prepare_stdio();
+    var docs: Doc[>..<] = [];
+    var pulls: Pull[>..<] = [];
+    var data: u8[>..] = [];
+    let server = Session {docs,pulls,data,options};
+    var shutdown = false;
+    var limit = 1048576;
+    loop {
+        if input_ready(10) == 1 {
+            var body: u8[>..] = [];
+            if !frame(body) || !dispatch(server,body,shutdown) { break; }
+        }
+        check_buffers(server);
+        if data.len > limit { compact(server); limit = 1048576+data.len*2; }
+    }
+    for i in docs.len { cancel(server,docs[i]); }
+    if !shutdown { return 1; }
+    return 0;
+}

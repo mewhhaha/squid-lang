@@ -1,13 +1,11 @@
+import lsp;
+import features;
 import std;
 import os;
 import source;
 import formatter;
 import lint;
-
-fn fail(msg: Text, code: i32 = 1) -> i32 {
-    write_stderr(str(msg,"\n"));
-    return code;
-}
+import project;
 
 struct Options {
     fmt: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
@@ -143,7 +141,9 @@ fn editor(argv: u8[:][:]) -> i32 {
 
 fn main() {
     let argv = args();
-    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <fmt|lint> [options]"); return; }
+    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <check|build|dependencies|fmt|lint|lsp> [options]"); return; }
+    if argv[1] == "lsp" { exit(lsp(argv[2..])); }
+    if one_of(argv[1],"check build dependencies") { exit(project_command(argv)); }
     if one_of(argv[1],"fmt lint") { exit(editor(argv)); }
     exit(fail(str("Unknown command: ",argv[1]),2));
 }
