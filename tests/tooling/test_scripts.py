@@ -230,8 +230,8 @@ class GatePlanTests(unittest.TestCase):
                          ["python3", "-m", "unittest", "discover", "-s", "tests/tooling", "-p", "test_*.py"])
         self.assertEqual(steps[1].command[-1], "--release")
         self.assertEqual(steps[-4].command, ["cargo", "test"])
-        self.assertEqual(steps[-3].command, ["cargo", "build", "--release"])
-        self.assertEqual(steps[-3].cwd, Path("tools/squid-cli"))
+        self.assertEqual(steps[-3].command, ["python3", "scripts/build_goose_cli.py"])
+        self.assertEqual(steps[-3].cwd, Path("."))
         self.assertEqual([[step.name for step in group] for group in test_compiler.group_steps(steps)],
                          [[name] for name in expected] + [references]
                          + [["cli-test"], ["cli-build"], ["guests-std"], ["guests-lang"]])
@@ -267,7 +267,7 @@ class GatePlanTests(unittest.TestCase):
 
     def test_debug_build_supports_default_and_named_tests(self):
         steps = test_compiler.plan(test_compiler.parse_args(["--dev"]))
-        self.assertEqual([step.name for step in steps], ["development-build", "goose-host-build", "focused-guests"])
+        self.assertEqual([step.name for step in steps], ["development-build", "goose-host-build", "cli-build", "focused-guests"])
         self.assertEqual(steps[0].command[-2:], ["--output", build_compiler.DEVELOPMENT_COMPILER])
         self.assertEqual(steps[-1].guests, ("tests/std",))
         self.assertEqual(steps[-1].compiler, build_compiler.DEVELOPMENT_COMPILER)

@@ -1,3 +1,7 @@
+import version;
+import manual;
+import runner;
+import runtime;
 import lsp;
 import features;
 import std;
@@ -103,22 +107,8 @@ fn editor(argv: u8[:][:]) -> i32 {
     var stats = Stats {..};
     var out: u8[>..] = [];
     var names: u8[>..] = [];
-    var index = 0;
-    while index < paths.len {
-        let path = paths[index];
-        index++;
-        if !opts.stdin && is_dir(path) {
-            var entries: u8[>..] = [];
-            if path.len > 4096 || !list_dir(path,entries) { return fail(str("Cannot list ",path)); }
-            for name in split(entries,'\n') {
-                if name.len == 0 || starts_with(name,".") || one_of(name,"target build node_modules") { continue; }
-                let pos = names.len;
-                format(names,path,"/",name);
-                let child = names[pos..];
-                if is_dir(child) || ends_with(name,".sq") { paths.push(child); }
-            }
-            continue;
-        }
+    if !opts.stdin && !discover(paths,names) { return fail("Cannot list source directory"); }
+    for path in paths {
         if !visit(opts,stats,path,out) { return fail(str("Failed to process ",path)); }
     }
     if opts.fmt {
@@ -141,7 +131,12 @@ fn editor(argv: u8[:][:]) -> i32 {
 
 fn main() {
     let argv = args();
-    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <check|build|dependencies|fmt|lint|lsp> [options]"); return; }
+    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <run|test|exports|validate|check|build|dependencies|fmt|lint|lsp|guide|explain> [options]"); return; }
+    if one_of(argv[1],"--version -V") { print(str("squid ",cli_version," (Goose wtime)")); return; }
+    if one_of(argv[1],"guide explain") { exit(manual(argv)); }
+    if argv[1] == "lsp" && argv.len > 2 && one_of(argv[2],"--help -h") { print("Usage: squid lsp [--stdio] [project options]"); return; }
+    if one_of(argv[1],"run validate exports") { exit(runtime_command(argv)); }
+    if argv[1] == "test" { exit(test_command(argv)); }
     if argv[1] == "lsp" { exit(lsp(argv[2..])); }
     if one_of(argv[1],"check build dependencies") { exit(project_command(argv)); }
     if one_of(argv[1],"fmt lint") { exit(editor(argv)); }

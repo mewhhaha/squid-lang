@@ -1,5 +1,6 @@
 """Build the native Goose CLI against this checkout's Squid lexer."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,9 @@ def main():
             path = Path(module + ".goose")
             (stage / path.parent).mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "compiler-goose/src" / path, stage / path)
+        cargo = (ROOT / "tools/squid-cli/Cargo.toml").read_text()
+        version = re.search(r'^version = "([\w.+-]+)"', cargo, re.M)[1]
+        (stage / "version.goose").write_text(f'let cli_version = "{version}";\n')
         generated = stage / "cli.c"
         subprocess.run([Path(tool).resolve(), stage / "main.goose", "--target", "c",
                         "-O2", "-o", generated], check=True)

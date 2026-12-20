@@ -126,8 +126,8 @@ describes invalidation and the first edit after a hit.
 ## Tests
 
 - `just test` (or `python3 scripts/test_compiler.py`) runs the Python tooling
-  tests, release build, verifiers, three reference suites, Rust CLI tests and
-  release build, and the native Squid suites. See [the handoff](../CONTINUE.md)
+  tests, release build, verifiers, three reference suites, Rust CLI tests,
+  the Goose CLI build and the native Squid suites. See [the handoff](../CONTINUE.md)
   for current qualification results.
 - `python3 scripts/test_compiler.py --dev [FILES...]` builds the debug compiler
   and runs the specified `.sq` files, defaulting to `tests/std`. Use

@@ -431,12 +431,17 @@ Goose and wtime sources as needed. Run `just build` or use the commands below fr
 # Build the Squid compiler (squidc-goose) and the native squid CLI
 python3 scripts/build_compiler.py --release
 python3 scripts/build_goose_host.py
+python3 scripts/build_goose_cli.py
 cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
 
 # Run the Squid test suites via wtime
-./tools/squid-cli/target/release/squid test tests/std
-./tools/squid-cli/target/release/squid test tests/lang
+./build/squid test tests/std
+./build/squid test tests/lang
 ```
+
+The [Goose CLI](tools/squid-cli-goose/README.md) runs the compiler gate's
+Squid suites and includes a development formatter, linter and language server.
+The packaged CLI still uses Rust while editor and command coverage catches up.
 
 For the full compiler gate, install WABT and run `just test` or
 `python3 scripts/test_compiler.py`. The Rust integration tests use pinned Pen

@@ -40,7 +40,9 @@ fn tool(key: Text, name: Text) -> u8[>..] {
     let dir = resource_dir();
     if file_exists(str(dir,name,".exe")) { return str(dir,name,".exe"); }
     if name == "squidc" && !file_exists(str(dir,name)) {
-        return str(home(),"/compiler-goose/build/squidc-goose");
+        let release = str(home(),"/compiler-goose/build/squidc-goose");
+        if file_exists(release) { return release; }
+        return str(release,"-dev");
     }
     return str(dir,name);
 }
@@ -112,13 +114,14 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:]) {
     }
 }
 
-fn compile_project(action: Text, entry: Text, dest: Text, options: u8[:][:]) -> i64 {
+fn compile_project(action: Text, entry: Text, dest: Text, options: u8[:][:], extra: Text = "") -> i64 {
     var cmd = str(tool("SQUIDC_BIN","squidc"),"\0",action,"\0",entry,"\0");
     if dest.len > 0 { format(cmd,dest,"\0"); }
     for opt in options {
         if opt != "--json" && opt != "--stdio" { format(cmd,opt,"\0"); }
     }
     project_defaults(cmd,entry,options);
+    cmd.append(extra);
     return spawn_process(cmd,"");
 }
 

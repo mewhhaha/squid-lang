@@ -1,10 +1,11 @@
 set positional-arguments
 
 # Build the optimized compiler and native CLI.
-build: build-compiler build-goose-host build-cli
+build: build-compiler build-goose-host build-goose-cli build-cli
 
 # Build the debug compiler during compiler development.
 dev: build-compiler-dev build-goose-host
+  python3 scripts/build_goose_cli.py --dev
 
 check: check-editor test
 
@@ -29,10 +30,10 @@ test-guest *args:
   python3 scripts/test_compiler.py --guest "$@"
 
 test-std *args:
-  squid test tests/std "$@"
+  build/squid test tests/std "$@"
 
 test-lang *args:
-  if [ -d tests/lang ] && [ -n "$(find tests/lang -type f -name '*.sq' -print -quit)" ]; then squid test tests/lang "$@"; fi
+  if [ -d tests/lang ] && [ -n "$(find tests/lang -type f -name '*.sq' -print -quit)" ]; then build/squid test tests/lang "$@"; fi
 
 test-cli *args:
   cd tools/squid-cli && cargo test "$@"
@@ -46,8 +47,8 @@ build-goose-host:
 
 # After building the release CLI, compiler and Goose host.
 test-goose-host:
-  python3 tools/squid-host-goose/test.py
-  SQUID_HOME="$PWD" SQUIDC_BIN="$PWD/compiler-goose/build/squidc-goose" tools/squid-cli/target/release/squid test tests/std tests/lang
+  SQUID_BIN="$PWD/build/squid" python3 tools/squid-host-goose/test.py
+  SQUID_HOME="$PWD" SQUIDC_BIN="$PWD/compiler-goose/build/squidc-goose" build/squid test tests/std tests/lang
 
 build-cli *args:
   cd tools/squid-cli && cargo build --release --locked "$@"

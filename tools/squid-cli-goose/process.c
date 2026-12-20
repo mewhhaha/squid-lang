@@ -169,3 +169,17 @@ int64_t squid_ready(int64_t ms) {
     return poll(&fd, 1, ms) > 0;
 #endif
 }
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+int64_t squid_output_size(int64_t id) {
+    Child *child = (Child *)(intptr_t)id;
+#ifdef _WIN32
+    return _filelengthi64(_fileno(child->output));
+#else
+    struct stat s;
+    if (fstat(fileno(child->output), &s)) return -1;
+    return s.st_size;
+#endif
+}

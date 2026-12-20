@@ -9,7 +9,6 @@ import json
 import math
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 import threading
@@ -108,8 +107,10 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
                     guests=tuple(files), compiler=compiler)
 
     host = Step("goose-host-build", ["python3", "scripts/build_goose_host.py"])
+    cli = Step("cli-build", ["python3", "scripts/build_goose_cli.py"])
     if args.dev:
-        steps = [] if args.skip_build else [Step("development-build", build_command("dev")), host]
+        cli.command.append("--dev")
+        steps = [] if args.skip_build else [Step("development-build", build_command("dev")), host, cli]
         return [*steps, guests("focused-guests", args.files or ["tests/std"], args.filter)]
 
     cli_test = Step("cli-test", ["cargo", "test"], CLI_DIRECTORY)
@@ -129,7 +130,7 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
             steps.append(Step(name, command, parallel_group="references"))
         steps.append(cli_test)
         if not args.skip_build:
-            steps.append(Step("cli-build", ["cargo", "build", "--release"], CLI_DIRECTORY))
+            steps.append(cli)
         if preflight:
             steps.append(guests("preflight-regressions", preflight))
 
@@ -240,15 +241,8 @@ def run_gate(args, root=ROOT):
                 raise GateFailure(f"{step.name} failed; logs: {run_directory}", phase.code)
 
         try:
-            target = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
-            if not target.is_absolute():
-                target = root / CLI_DIRECTORY / target
             exe = "squid.exe" if os.name == "nt" else "squid"
-            local_squid = target / "release" / exe
-            if (not args.guest and not args.dev and not args.skip_build) or local_squid.is_file():
-                squid = str(local_squid)
-            else:
-                squid = shutil.which(exe) or exe
+            squid = str(root / "build" / exe)
             preflight = collect_preflight(root, failure_path, args.preflight) if args.mode == "full" else ()
             for batch in group_steps(plan(args, root, preflight, squid)):
                 if len(batch) == 1 or args.jobs == 1:

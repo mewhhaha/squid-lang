@@ -85,3 +85,29 @@ fn fail(msg: Text, code: i32 = 1) -> i32 {
     write_stderr(str(msg,"\n"));
     return code;
 }
+
+fn discover(paths: Text[>..]&, names: u8[>..]&) -> bool {
+    var count = 0;
+    var index = 0;
+    while index < paths.len {
+        let path = paths[index];
+        index++;
+        if is_dir(path) {
+            var entries: u8[>..] = [];
+            if path.len > 4096 || !list_dir(path,entries) { return false; }
+            for name in split(entries,'\n') {
+                if name.len == 0 || starts_with(name,".") || one_of(name,"target build node_modules") { continue; }
+                let pos = names.len;
+                format(names,path,"/",name);
+                let child = names[pos..];
+                if is_dir(child) || ends_with(name,".sq") { paths.push(child); }
+            }
+            continue;
+        }
+        paths[count] = path;
+        count++;
+    }
+    paths.resize(count);
+    sort(paths) { a,b => compare(a,b) < 0 }
+    return true;
+}
