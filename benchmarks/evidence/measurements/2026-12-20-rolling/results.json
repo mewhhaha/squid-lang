@@ -1,0 +1,375 @@
+{
+  "squid": "1cfd1419",
+  "toolchain": "Goose v2026.6-11, Clang 23.1.7, runtime hosts -O2, compiler bootstrap -O0, release CLI Rust 1.99.1, Linux Ryzen 7 3800X, shared load",
+  "hosts": {
+    "5287bd3c": "a8e900e16b8ad8a9a7c970d2f220dfd194ba9b0bff368232365d3a03630bdce4",
+    "cfbfc1a5": "89ecf9f117c1ad992ceeff381a47cb684da220c3e65bdbb4df5015583cbb9a2a",
+    "19ec5a3f": "f21fb4db45c96d23ee3a760518f49ea7b649795da2b92f3f8422170d0a5981cc"
+  },
+  "cli_sha256": "d74ee1f444413ebfab4fef2ac3402ec00a6d699cd89fe1956ce965bcfa4e3856",
+  "compiler_sha256": "9dfad3903e16eb6f4501dec384dbee76873211ed4322de2401ebc4d1d892727e",
+  "wasm_sha256": "171a4b5928b297011b1d1cf50e849ed0b0fb32bb73995706ce777a5ee23a0e98",
+  "full": "squid test --jobs 1 tests/lang/batch_a/reductions_ownership_execution.sq --json [--goose], rotated on four cores concurrently",
+  "full_samples": [
+    {
+      "cpu_id": 1,
+      "engine": "5287bd3c",
+      "cpu_seconds": 113.1205,
+      "elapsed_seconds": 130.137,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 130135.3,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 1,
+      "engine": "cfbfc1a5",
+      "cpu_seconds": 11.179,
+      "elapsed_seconds": 12.0972,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 12095.9,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 1,
+      "engine": "19ec5a3f",
+      "cpu_seconds": 10.0095,
+      "elapsed_seconds": 10.8085,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 10805.5,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 1,
+      "engine": "embedded",
+      "cpu_seconds": 25.2088,
+      "elapsed_seconds": 31.6285,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 31625.1,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 3,
+      "engine": "cfbfc1a5",
+      "cpu_seconds": 12.4334,
+      "elapsed_seconds": 13.2681,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 13266.3,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 3,
+      "engine": "19ec5a3f",
+      "cpu_seconds": 9.2124,
+      "elapsed_seconds": 9.6953,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 9693.5,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 3,
+      "engine": "embedded",
+      "cpu_seconds": 24.213,
+      "elapsed_seconds": 25.6804,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 25678.0,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 3,
+      "engine": "5287bd3c",
+      "cpu_seconds": 108.7074,
+      "elapsed_seconds": 125.928,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 125926.2,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 5,
+      "engine": "19ec5a3f",
+      "cpu_seconds": 9.5268,
+      "elapsed_seconds": 9.8,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 9797.6,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 5,
+      "engine": "embedded",
+      "cpu_seconds": 24.6726,
+      "elapsed_seconds": 25.4008,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 25398.7,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 5,
+      "engine": "5287bd3c",
+      "cpu_seconds": 114.2833,
+      "elapsed_seconds": 131.6338,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 131632.3,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 5,
+      "engine": "cfbfc1a5",
+      "cpu_seconds": 13.7114,
+      "elapsed_seconds": 18.8819,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 18878.0,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 7,
+      "engine": "embedded",
+      "cpu_seconds": 23.7196,
+      "elapsed_seconds": 24.8863,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 24883.7,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 7,
+      "engine": "5287bd3c",
+      "cpu_seconds": 117.8827,
+      "elapsed_seconds": 137.6193,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 137617.6,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 7,
+      "engine": "cfbfc1a5",
+      "cpu_seconds": 13.2693,
+      "elapsed_seconds": 15.9424,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 15940.6,
+        "failures": []
+      }
+    },
+    {
+      "cpu_id": 7,
+      "engine": "19ec5a3f",
+      "cpu_seconds": 10.0719,
+      "elapsed_seconds": 20.5543,
+      "result": {
+        "success": true,
+        "modulesPassed": 1,
+        "modulesFailed": 0,
+        "testsPassed": 2,
+        "testsFailed": 0,
+        "assertionsPassed": 6,
+        "assertionsFailed": 0,
+        "jobs": 1,
+        "elapsedMs": 20548.9,
+        "failures": []
+      }
+    }
+  ],
+  "precompiled": "CPU seconds including child processes, prebuilt Wasm. group_4096_cpu6 calls group 4096. small_test_cpu0 calls __squid_test_0. AOT uses wtime v0.18.4.",
+  "group_4096_cpu6": {
+    "5287bd3c": [
+      3.44997,
+      3.20777,
+      3.2336,
+      3.28082,
+      3.1895
+    ],
+    "cfbfc1a5": [
+      0.54474,
+      0.54466,
+      0.49679,
+      0.50332,
+      0.49918
+    ],
+    "cached_aot": [
+      0.01757,
+      0.01738,
+      0.01707,
+      0.01753,
+      0.01704
+    ],
+    "19ec5a3f": [
+      0.41827,
+      0.41344,
+      0.42,
+      0.39704,
+      0.39277
+    ],
+    "embedded": [
+      0.56831,
+      0.59667,
+      0.60024,
+      0.56373,
+      0.55199
+    ]
+  },
+  "cold_aot_group_4096_cpu6": [
+    0.20467,
+    0.20717,
+    0.20511,
+    0.20491,
+    0.2108
+  ],
+  "small_test_cpu0": {
+    "5287bd3c": [
+      7.27127,
+      7.01603,
+      7.23987
+    ],
+    "cfbfc1a5": [
+      0.60532,
+      0.59619,
+      0.57761
+    ],
+    "cached_aot": [
+      0.02353,
+      0.02303,
+      0.02531
+    ],
+    "19ec5a3f": [
+      0.36387,
+      0.33583,
+      0.37844
+    ],
+    "embedded": [
+      1.20172,
+      1.21685,
+      1.23383
+    ]
+  }
+}

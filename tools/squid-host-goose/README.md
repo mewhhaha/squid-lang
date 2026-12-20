@@ -76,6 +76,8 @@ Status 3 carries the trap site and arena failure flag as two 32-bit words
 followed by the diagnostic. Status 1 carries a host error and ends the
 session. Traces stream to standard error independently of the result.
 
+[Rolling benchmark across three wtime revisions](../../benchmarks/evidence/measurements/2026-12-20-rolling/README.md) compares the Linux x64 release host with early Goose and the embedded engine in one experiment.
+
 ## What module reuse saves
 
 On Linux x64, alternating release builds against Squid `386750dd` gave
