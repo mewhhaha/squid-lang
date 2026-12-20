@@ -1,3 +1,4 @@
+import insight;
 import navigation;
 import version;
 import wire;
@@ -211,7 +212,7 @@ fn check_buffers(server: Session) {
     }
 }
 
-let init_result = "{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},\"renameProvider\":{\"prepareProvider\":true},\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"hoverProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]},\"codeActionProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"foldingRangeProvider\":true,\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false},\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"namespace\",\"type\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"function\",\"method\",\"keyword\",\"modifier\",\"comment\",\"string\",\"number\",\"operator\",\"macro\",\"label\"],\"tokenModifiers\":[\"declaration\",\"readonly\",\"modification\",\"defaultLibrary\"]},\"full\":true}}}";
+let init_result = "{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},\"renameProvider\":{\"prepareProvider\":true},\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"hoverProvider\":true,\"typeDefinitionProvider\":true,\"implementationProvider\":true,\"inlayHintProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"signatureHelpProvider\":{\"triggerCharacters\":[\" \",\"(\"],\"retriggerCharacters\":[\" \"]},\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\"$\",\"@\",\":\",\"\\\"\",\"/\"]},\"codeActionProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true,\"foldingRangeProvider\":true,\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false},\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"namespace\",\"type\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"function\",\"method\",\"keyword\",\"modifier\",\"comment\",\"string\",\"number\",\"operator\",\"macro\",\"label\"],\"tokenModifiers\":[\"declaration\",\"readonly\",\"modification\",\"defaultLibrary\"]},\"full\":true}}}";
 
 fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
     var nodes: json::Node[>..] = [];
@@ -309,6 +310,11 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
         if d.due == 0 { report(id,get(server,d.items)); }
         else { server.pulls.push(Pull {save(server.data,id),d.uri}); }
     } else if id.len > 0 {
+        if method == "textDocument/completion" {
+            let text = get(server,d.text);
+            let result = intrinsic_completion(text,offset(text,json::member(params,"position")));
+            if result.len > 0 { reply(id,result); return true; }
+        }
         if method == "textDocument/completion" && d.live != 0 && d.completes && d.due == 0 {
             var native = str("[");
             let pos = offset(get(server,d.text),json::member(params,"position"));

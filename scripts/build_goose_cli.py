@@ -42,6 +42,12 @@ def main():
         )
         checker = (ROOT / "scripts/check_optimizations.py").read_text()
         (stage / "policy.goose").write_text(f"let checker = {json.dumps(checker)};\n")
+        docs = json.loads((ROOT / "tools/editor-docs.json").read_text())
+        rows = [f"ReferenceEntry {{{json.dumps(row, ensure_ascii=False)[1:-1]}}}" for row in docs]
+        (stage / "reference.goose").write_text(
+            "import source;\nstruct ReferenceEntry { name: Text, signature: Text, description: Text, section: Text }\n"
+            "let reference_entries = [\n" + ",\n".join(rows) + "];\n"
+        )
         generated = stage / "cli.c"
         subprocess.run([Path(tool).resolve(), stage / "main.goose", "--target", "c",
                         "-O2", "-o", generated], check=True)

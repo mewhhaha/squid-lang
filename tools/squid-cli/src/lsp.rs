@@ -7,7 +7,7 @@ use crate::lint::{
     self, ImportKind, LintDiagnostic, LintSeverity, LintTag, ParsedDecl, ParsedImport, TokKind,
     import_insert_offset, lex_source, lint_source_with_path, parse_declarations, parse_imports,
 };
-use crate::spec_docs::{INTRINSIC_DOCS, format_spec_hover, lookup_intrinsic_doc, lookup_spec_doc};
+use crate::spec_docs::{format_spec_hover, intrinsic_docs, lookup_intrinsic_doc, lookup_spec_doc};
 use crate::{Toolchain, discover_squid_json, fill_project_defaults, run_squidc};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -5110,7 +5110,7 @@ fn build_completion_json(
         let typed = &doc.text[at_start..off];
         let replace_range = format_utf16_range(&doc.text, at_start, off);
         let mut items = Vec::new();
-        for (idx, (name, sig, desc)) in INTRINSIC_DOCS.iter().enumerate() {
+        for (idx, (name, sig, desc)) in intrinsic_docs().enumerate() {
             if !name.starts_with(typed) {
                 continue;
             }

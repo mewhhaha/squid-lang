@@ -510,6 +510,51 @@ def editor_session(docs, requests, root=None):
 
 
 class LanguageServer(unittest.TestCase):
+    def test_signature_help(self):
+        uri = "untitled:sig"
+        src = ("func add3 (a: U32) -> (b: U32) -> (c: U32): U32 => a + b + c\n"
+               "func demo (x: U32): U32 =>\n"
+               "  let r1 = add3 1 2 \n  let r2 = add3 (add3 1 2 ) 3\n"
+               "  let r3 = x |> add3 2 \n  let r4 = @array.fill \n")
+        r = editor_session({uri: src}, {
+            "curried": ("signatureHelp", 2, 20, {}),
+            "nested": ("signatureHelp", 3, 26, {}),
+            "pipe": ("signatureHelp", 4, 23, {}),
+            "intrinsic": ("signatureHelp", 5, 23, {}),
+            "hover": ("hover", 5, 16, {}),
+            "complete": ("completion", 5, 20, {}),
+        })
+        for call in ["curried", "nested", "pipe"]:
+            self.assertEqual(r[call]["activeParameter"], 2, r[call])
+            self.assertEqual(len(r[call]["signatures"][0]["parameters"]), 3)
+        self.assertIn("@array.fill", r["intrinsic"]["signatures"][0]["label"])
+        self.assertIn("Allocates", r["hover"]["contents"]["value"])
+        self.assertIn("@array.fill", [x["label"] for x in r["complete"]])
+
+    def test_type_navigation_and_lenses(self):
+        uri = "file:///tmp/trait.sq"
+        src = ('type Show a is trait = { show: a -> Text }\n'
+               'type Point = { x: U32, y: U32 }\n'
+               'const Point.Show: Show Point = { show: func p => "point" }\n'
+               'func render (pt: Point): Text =>\n  let copy: Point = pt\n  return Point.Show.show copy\n'
+               'test "point":\n  return ()\n'
+               'func consume (xs: own Array U32): U32 => xs.length\n'
+               'func add1 (n: U32): U32 => n + 1\n'
+               'func demo (xs: own Array U32): U32 =>\n  let b = consume xs\n  return b |> add1\n')
+        r = editor_session({uri: src}, {
+            "type": ("typeDefinition", 4, 7, {}),
+            "impl": ("implementation", 0, 6, {}),
+            "lenses": ("codeLens", 0, 0, {}),
+            "hints": ("inlayHint", 0, 0, {}),
+        })
+        self.assertEqual(r["type"]["range"]["start"]["line"], 1)
+        self.assertEqual([x["range"]["start"]["line"] for x in r["impl"]], [2])
+        self.assertEqual([x["command"]["command"] for x in r["lenses"]],
+                         ["squid.showImplementations", "squid.runTest"])
+        self.assertEqual(r["lenses"][0]["command"]["title"], "1 implementation")
+        self.assertEqual(r["lenses"][1]["command"]["arguments"][-1], "point")
+        self.assertEqual([x["label"] for x in r["hints"]], [": U32", "own", "-> U32"])
+
     def test_workspace_rename(self):
         with tempfile.TemporaryDirectory(prefix="squid editor ") as tmp:
             root = Path(tmp)
@@ -666,6 +711,9 @@ class LanguageServer(unittest.TestCase):
 
                 try:
                     self.assertEqual(request(2)["items"], [])
+                    send("textDocument/hover", {"textDocument": main,
+                         "position": {"line": 1, "character": 21}}, 6)
+                    self.assertIn("addone", request(6)["contents"]["value"])
                     main["version"] = 2
                     send("textDocument/didChange", {"textDocument": main,
                          "contentChanges": [{"text": prefix + "\n"}]})
@@ -676,6 +724,14 @@ class LanguageServer(unittest.TestCase):
                     item = request(4)[0]
                     self.assertEqual((item["label"], item["detail"]), ("value", "U32"))
                     self.assertEqual(item["textEdit"]["range"]["start"]["character"], len(prefix)-2)
+                    typed = "func identity (x: U32): U32 =>\n  let value = @u32.add x 1\n  return value\n"
+                    main["version"] = 3
+                    send("textDocument/didChange", {"textDocument": main, "contentChanges": [{"text": typed}]})
+                    send("textDocument/diagnostic", {"textDocument": main}, 7)
+                    self.assertEqual([d["code"] for d in request(7)["items"]], ["RAW_INTRINSIC"])
+                    send("textDocument/hover", {"textDocument": main,
+                         "position": {"line": 1, "character": 7}}, 8)
+                    self.assertIn("U32", request(8)["contents"]["value"])
                     send("shutdown", {}, 5)
                     send("exit", {})
                     self.assertIsNone(request(5))

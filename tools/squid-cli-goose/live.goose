@@ -95,7 +95,7 @@ fn receive_check(server: Session, d: Doc, out: u8[>..]&) -> bool {
     return true;
 }
 
-fn complete(server: Session, d: Doc&, pos: i64, out: u8[>..]&) -> bool {
+fn complete(server: Session, d: Doc&, pos: i64, out: u8[>..]&, probe: Text = "") -> bool {
     let path = file_path(get(server,d.uri));
     let s = get(server,d.text);
     var response: u8[>..] = [];
@@ -112,6 +112,11 @@ fn complete(server: Session, d: Doc&, pos: i64, out: u8[>..]&) -> bool {
         var item = items.first;
         while item {
             let name = string_field(item,"label");
+            if probe.len > 0 {
+                if name == probe { out.append(string_field(item,"detail")); return true; }
+                item .= item.next;
+                continue;
+            }
             let text = string_field(item,"insertText");
             comma(out);
             format(out,"{\"label\":",quote(name),",\"detail\":",quote(string_field(item,"detail")),
@@ -120,4 +125,18 @@ fn complete(server: Session, d: Doc&, pos: i64, out: u8[>..]&) -> bool {
         }
     }
     return true;
+}
+
+// Ask for an expression's type through the same revision-checked completion
+// channel. Never displace a pending diagnostics request or query stale text.
+fn live_type(server: Session, uri: Text, word: Word) -> u8[>..] {
+    var ty: u8[>..] = [];
+    for current,i in server.docs {
+        if get(server,current.uri) != uri || current.live == 0 || !current.completes || current.due != 0 { continue; }
+        var doc = current;
+        if !complete(server,doc,word.end,ty,word.text) { stop_live(doc); }
+        server.docs[i] = doc;
+        break;
+    }
+    return ty;
 }

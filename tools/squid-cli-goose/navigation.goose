@@ -184,13 +184,15 @@ fn imported(w: const Word[:], i: i64, decl: i64) -> Text {
     return "";
 }
 
-fn hover_info(s: Text, w: const Word[:], decl: i64, range: Text) -> u8[>..] {
+fn hover_info(s: Text, w: const Word[:], decl: i64, range: Text, ty: Text = "", module: Text = "") -> u8[>..] {
     let t = w[decl];
     let begin = row_start(w,decl);
     let finish = row_end(w,decl);
     var first = begin;
     while first > 0 && w[first-1].tag == tok::comment && w[first-1].line+1 == w[first].line && w[first-1].col == t.indent { first--; }
     var md = str("```squid\n",s[w[begin].start..w[finish-1].end],"\n```");
+    if ty.len > 0 { format(md,"\n\nType `",ty,"`"); }
+    if module.len > 0 { format(md,"\n\nImported from: `",module,"`"); }
     for i in first..begin { format(md,"\n",trim(w[i].text[2..])); }
     return str("{\"contents\":{\"kind\":\"markdown\",\"value\":",quote(md),"},\"range\":",range,"}");
 }
