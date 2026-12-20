@@ -1,0 +1,9 @@
+// rejects: aliased_update
+io main (cond: Bool): U32 =>
+  let xs = #[10, 20]
+  let alias = xs
+  if cond:
+    let v = alias[0]
+    return v
+  xs[0] := 999
+  return alias[0]

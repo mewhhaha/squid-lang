@@ -1,8 +1,7 @@
 # Typed external assets
 
 A native project session can expose external inputs as typed Squid modules.
-Configure `BuildOptions::native_assets` when opening a Rust `ProjectClient`,
-or send `nativeAssets` in a `serve-project` open request. Each entry maps an
+Send `nativeAssets` in a `serve-project` open request. Each entry maps an
 absolute virtual `.sq` path to an absolute input path and selects a reader.
 The compiler tracks the inputs and produces the module in memory. See the
 [native asset protocol](../compiler/NATIVE_ASSETS.md) and
@@ -22,7 +21,7 @@ Successful builds can carry resource snapshots in addition to Wasm.
 The compiler supplies the resource IDs, byte ranges, content hashes and
 media types in the build metadata. Keep the matching snapshot with the Wasm
 that refers to its IDs. For unsaved external inputs, use
-`ProjectClient::set_asset_sources` to submit byte overlays separately from
+the protocol's asset overlays to submit byte overlays separately from
 Squid source overlays.
 
 The original custom-parser and Stage-0 generator APIs are recorded in
@@ -32,7 +31,7 @@ the [earlier asset guide](https://github.com/mewhhaha/squid-lang/blob/7836b9da28
 
 Grant an input by mapping an absolute virtual module to its input file when
 opening a native asset session. For an entry at `/game/main.sq`, set
-`BuildOptions::native_assets` to the following configuration and import
+`nativeAssets` to the following configuration and import
 `"./icon"` in the Squid source.
 
 ```json

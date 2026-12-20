@@ -1,0 +1,41 @@
+type World is data = $World { counts: Array U32, size: U32 }
+func damage (world: own World) -> (index: U32): World => return do:
+  world.counts := do:
+    let counts = self
+    if index < counts.length:
+      counts[index] := counts[index] + 1
+    break counts
+  break world
+func fill (rows: own Array U32) -> (n: U32): Array U32 => return do:
+  for i in 0..rows.length:
+    rows[i] := n
+  break rows
+const first = func (rows: Array U32) => return rows.at 0
+func World.grow (world: own World) -> (amount: U32): World => return do:
+  world.size := world.size + amount
+  world.counts := self.replace 0 world.size
+  break world
+func stepped (world: own World) -> (kind: U32): World => return do:
+  world := case kind of
+    0 => damage world 0
+    1 => do:
+      let next = damage world 0
+      break damage next 1
+    _ => world
+  break world
+func picked (world: own World) -> (kind: U32): World => return case kind of
+  0 => damage world 1
+  _ => world
+func either (world: own World) -> (flag: Bool): World => return if flag then damage world 1 else world
+io read_first (n: U32) : U32 => return do:
+  let rows = #[n, 2]
+  let after = fill rows (first rows + 1)
+  break after.at 0 * 10 + after.at 1
+io arms (n: U32) : U32 => return do:
+  let world = either (picked (stepped ($World { counts: #[0, 0], size: 2 }) n) n) (n == 2)
+  world.counts := do:
+    let counts = self
+    if 0 < counts.length:
+      counts[0] := counts[0] + 5
+    break counts
+  break world.counts.at 0 * 10 + world.counts.at 1

@@ -1,0 +1,6 @@
+// rejects: aliased_update
+const nested: #[#[U32]] = #[#[1, 2]]
+io bad (): U32 =>
+  let c = @copy { box: nested }
+  c.box[0][0] := 99
+  return nested[0][0]

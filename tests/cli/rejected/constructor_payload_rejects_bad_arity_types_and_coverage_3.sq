@@ -1,0 +1,4 @@
+// rejects: constructor_arity
+type Empty is data= $Empty {}
+io const answer=case $Empty {} of
+  $Empty payload=>42

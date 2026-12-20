@@ -1,0 +1,6 @@
+// rejects: aliased_update
+func p_init (cfg: #[U32]): #[U32] =>
+  let _ = @simd.store cfg 0 (99, 0, 0, 0)
+  return #[0]
+func p_step (s: own #[U32]) -> (cmd: U32): (#[U32], U32) => return (s, cmd)
+#process const bad_cfg: Process [#[U32], U32, U32] = { init: p_init, step: p_step }

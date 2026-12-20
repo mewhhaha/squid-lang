@@ -1,0 +1,8 @@
+const words = #[11,22,33,44,55,66]
+io const write = func (index: U32) => return do:
+  let owner: Array U32 = #[]
+  let changed = @simd.store (@copy words) index (9,8,7,6)
+  return changed[0]
+io const read = func () => return do:
+  let (a,b,c,d) = @simd.load words 1
+  return #[words[0],a,b,c,d,words[5]]

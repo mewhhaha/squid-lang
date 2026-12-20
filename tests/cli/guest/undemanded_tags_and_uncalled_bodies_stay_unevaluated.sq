@@ -1,0 +1,4 @@
+@[func value=> return @panic "unused const"] const unused:U32=1
+@[func value=> return @panic "unused let"] let unused_let:U32=1
+@[func function=> return function] const uncalled=func ()=> return @panic "uncalled"
+io const answer=42

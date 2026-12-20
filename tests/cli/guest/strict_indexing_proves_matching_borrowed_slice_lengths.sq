@@ -1,0 +1,12 @@
+io read (offset: U32): U32 =>
+  let values = #[1u32, 2u32, 3u32, 4u32, 5u32]
+  let end = values.length
+  if offset >= end:
+    return 0
+  let columns = end - offset
+  let left = &values[0..columns]
+  let right = &values[offset..end]
+  let total = 0u32
+  for i in 0..columns:
+    total := self + left[i] + right[i]
+  return total

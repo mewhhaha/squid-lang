@@ -1,0 +1,3 @@
+// rejects: GPU_FRONTEND_SYNTAX_ERROR
+func f (a: U32) -> (b: U32): U32 => a + b
+io const bad = func (): U32 => 1 `f 2

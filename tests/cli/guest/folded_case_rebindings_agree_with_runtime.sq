@@ -1,0 +1,22 @@
+type Tri is data = $Rise | $Fall | $Still
+const pick = func (n: U32) : U32 => return do:
+  let beat = if n == 0 then $Fall else if n == 1 then $Rise else $Still
+  let count = 0
+  let values = #[1, 2]
+  case beat of
+    $Rise => do:
+      count := 7
+      values := #[9, 9, 9]
+    $Fall => do:
+      count := 3
+    $Still => do:
+      if n > 5:
+        count := 50
+      else:
+        count := 5
+  break count + values.length
+const folded_fall = pick 0
+const folded_rise = pick 1
+const folded_still = pick 9
+io const folded = func () : U32 => return folded_fall * 10000 + folded_rise * 100 + folded_still
+io const runtime = func (n: U32) : U32 => return pick n

@@ -1,0 +1,7 @@
+import { Vec3 } from "std/vector"
+io const answer = func (input: F32): F32 => return do:
+  let rows: Array F32 = #[input]
+  let left = $Vec3 {x: rows[0], y: 2.0, z: 4.0}
+  let right = $Vec3 {x: 10.0, y: 6.0, z: 8.0}
+  let value = lerp left right 0.5
+  return value.x + value.y + value.z

@@ -1,0 +1,8 @@
+func (+) left -> right => return @type.call "add" left right
+type Number is data = $Number U32
+const Number.add = func (left: Number) -> (right: U32) => return do:
+  let $Number value = left
+  return @u32.sub value right
+io const answer = func (input: U32) => return do:
+  let rows: Array U32 = #[input]
+  return @u32.add (($Number rows[0]) + 2) 1

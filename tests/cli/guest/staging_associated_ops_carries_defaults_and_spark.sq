@@ -1,0 +1,72 @@
+type Mod10 is data = $Mod10 { v: U32 }
+func Mod10.eq (a: Mod10) -> (b: Mod10): Bool => (a.v % 10) == (b.v % 10)
+func same a -> b => a == b
+
+type Pair = { a: U32, b: U32 }
+type Wrap a is data = $Wrap { items: #[a] = #[], count: U32 = 9 }
+type HasArr is data = $HasArr { xs: #[U32] = #[1, 2, 3], n: U32 = 9 }
+type Holder = { a: #[U32], b: #[U32] }
+
+func maybe_even (x: U32): Maybe U32 => if (x & 1) == 0 then $Just x else $Nothing
+func maybe_at (at: U32): Maybe U32 => if at == 1 then $Just 10 else $Nothing
+
+func make_has_arr (): HasArr =>
+  return #for f in #fields HasArr:
+    break f.default
+
+io test_staging_eq (): U32 =>
+  let c_negz = if #run (eq 0.0 (-0.0)) then 1 else 0
+  let c_nan  = if #run (eq (0.0 / 0.0) (0.0 / 0.0)) then 10 else 0
+  let c_mod  = if #run (eq ($Mod10 { v: 12 }) ($Mod10 { v: 22 })) then 100 else 0
+  let c_gen  = if #run (same ($Mod10 { v: 12 }) ($Mod10 { v: 22 })) then 1000 else 0
+  let if_negz: U32 = 0
+  #if eq 0.0 (-0.0):
+    if_negz := 10000
+  let if_nan: U32 = 0
+  #if eq (0.0 / 0.0) (0.0 / 0.0):
+    if_nan := 100000
+  return c_negz + c_nan + c_mod + c_gen + if_negz + if_nan
+
+io test_carries (): U32 =>
+  let misses: U32 = 0
+  for i in 0..5:
+    let $Just _ = maybe_even i else:
+      misses := misses + 1
+      continue
+  let at1: U32 = 0
+  let p1: Pair = #for f in #fields Pair:
+    let $Just v = maybe_at at1 else:
+      at1 := at1 + 1
+      break 7
+    break v
+  let at2: U32 = 0
+  let p2: Pair = { a: 0, b: 0 }
+  p2 := #for f in #fields Pair:
+    at2 := at2 + 1
+    break at2
+  let at3: U32 = 0
+  let arr: #[Pair] = #[{ a: 0, b: 0 }]
+  arr[0] := #for f in #fields Pair:
+    at3 := at3 + 1
+    break at3
+  let at4: U32 = 0
+  let p4: Pair = case true of
+    true => #for f in #fields Pair:
+      at4 := at4 + 1
+      break at4
+    false => { a: 0, b: 0 }
+  return misses * 1000000 + (p1.a * 1000 + p1.b * 10 + at1) + (p2.a * 100 + p2.b * 10 + at2) * 1 + (arr[0].a * 100 + arr[0].b * 10 + at3) * 1 + (p4.a * 100 + p4.b * 10 + at4) * 1
+
+io test_comptime_misc (): U32 =>
+  let w: Wrap U32 = #for f in #fields (Wrap U32):
+    break f.default
+  let ha = make_has_arr ()
+  let h: Holder = { a: #[10], b: #[20] }
+  #for f in #fields Holder:
+    h.(f) := self
+  let p: Pair = { a: 3, b: 7 }
+  let total: U32 = 0
+  #for f in #fields Pair:
+    let xs = @spark #[p.(f) + i | i <- 0..4]
+    total := total + xs.at 3
+  return (w.items.length + w.count) * 10000 + (ha.xs.length + ha.n) * 1000 + (h.a.at 0 + h.b.at 0) * 100 + total

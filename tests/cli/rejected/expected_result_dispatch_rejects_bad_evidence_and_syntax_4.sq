@@ -1,0 +1,3 @@
+// rejects: literal_required
+const name = 42
+io const answer = @type.result name 42

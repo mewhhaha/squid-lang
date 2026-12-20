@@ -1,0 +1,5 @@
+func pick (a: #[U32]) -> (b: #[U32]) -> (i: U32): U32 =>
+  if i < a.length / 3:
+    return a[i * 3 + 2]
+  return 0
+io run (i: U32): U32 => pick #[1u32, 2, 3] #[] i

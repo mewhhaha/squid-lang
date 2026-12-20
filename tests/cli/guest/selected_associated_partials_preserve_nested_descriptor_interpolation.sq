@@ -1,0 +1,8 @@
+type Grid is data = $Grid {values: &[F32]}
+const sample = func (grid: Grid) -> (x: F32) -> (y: F32): F32 => return do:
+  let gx = clamp 0.0 1.0 x
+  let gy = clamp 0.0 1.0 y
+  return lerp (lerp (grid.values.at 0) (grid.values.at 1) gx) (lerp (grid.values.at 2) (grid.values.at 3) gx) gy
+io const answer = func (input: F32): F32 => return do:
+  let values: Array F32 = #[input, 2.0, 4.0, 8.0]
+  return sample ($Grid {values: &values[0..4]}) 0.25 0.5

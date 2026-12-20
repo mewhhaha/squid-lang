@@ -1,0 +1,3 @@
+// rejects: annotation_kind_mismatch
+const identity: e -> e where { effect_rep ! {| e} } = func value => return value
+io const answer = 42

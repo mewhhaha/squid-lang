@@ -1,0 +1,11 @@
+type S = { values: #[U32], tag: U32 }
+func head s: U32 => s.values[0]
+func change (s: own S) -> (i: U32): S =>
+  if i == 0:
+    return s
+  s.tag := i
+  return s
+func forward (s: own S) -> (i: U32): U32 =>
+  let next = change s i
+  return head next
+io run (i: U32): U32 => forward { values: #[7], tag: 0 } i

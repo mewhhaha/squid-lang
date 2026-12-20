@@ -1,0 +1,9 @@
+type Holder = { rows: #[U32] }
+func append (h: own Holder) -> (v: U32): Holder =>
+  h.rows := @storage.push self v
+  return h
+io main (): U32 =>
+  let base: #[U32] = #[1]
+  let fresh: Holder = { rows: @copy base }
+  fresh := append self 9
+  return @storage.length fresh.rows + @storage.length base

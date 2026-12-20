@@ -1,0 +1,18 @@
+@[inline]
+func big_loop_sum (n: U32): U32 =>
+  let acc: U32 = 0
+  for i in 0 .. n:
+    acc := self + (i * 3 + 1)
+  return acc
+
+@[cold]
+func cold_tiny (x: U32): U32 => return x + 7
+
+@[cold]
+func cold_rec (n: U32): U32 =>
+  if n == 0:
+    return 0
+  return n + cold_rec (n - 1)
+
+io run_inline (n: U32): U32 => return big_loop_sum n
+io run_cold (x: U32): U32 => return cold_tiny x + cold_rec 4

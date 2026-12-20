@@ -1,0 +1,5 @@
+// rejects: array_bounds
+io impossible_view (): U32 =>
+  let xs = #[1u32, 2u32]
+  let v = &xs[0..3]
+  return v.length

@@ -1,0 +1,20 @@
+const folded = func transform -> (rows: &[U32]): U32 => return do:
+  let total = 0
+  for value in rows:
+    total := self + transform value
+  return total
+const folded_with_bias = func (bias: Array U32) -> (rows: &[U32]): U32 => return do:
+  let captured = bias.view 0 1
+  let add = func (value: U32): U32 => return value + captured.at 0
+  return folded add rows
+io const answer = func (input: U32): U32 => return do:
+  let first: Array U32 = #[input, 2]
+  let second: Array U32 = #[3]
+  let bias: Array U32 = #[7]
+  let a = folded_with_bias bias (&first[0..2])
+  let b = folded_with_bias bias (&second[0..1])
+  let subtract = func (value: U32): U32 => return value - 1
+  let c = folded subtract (&first[0..2])
+  bias[0] := 9
+  let d = folded_with_bias bias (&second[0..1])
+  return a + b + c + d

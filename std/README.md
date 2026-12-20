@@ -382,7 +382,7 @@ reciprocal of 2π for larger finite F32 angles. Nonfinite inputs produce NaN.
 `F32.phase seconds radians_per_second` wraps a finite product to [0, 2π). `tan` divides those approximations and is ill-conditioned
 near its poles. Keep accumulated game angles wrapped. The compiled numeric
 regressions in
-[native stdlib execution tests](../tools/squid-cli/tests/guest_types_lowering/stdlib.rs)
+[the archived native stdlib tests](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/guest_types_lowering/stdlib.rs)
 check approximation error over the supported domain and NaN outside it.
 
 Host scalar exports use Wasm `f32` parameters and results. See
@@ -729,7 +729,7 @@ with zero ambient IO and pure in-memory handlers for deterministic tests.
 
 | Module | Highlights |
 | --- | --- |
-| [sys_wire.sq](sys_wire.sq) | Versioned `SSYS1` (`0x5353_5953` v1) packet framing, `Sys` effect, `provider`, `with_host`, and LE binary payload helpers (matched by Rust's default-deny `squid_cli::sys_host::SysHost`) |
+| [sys_wire.sq](sys_wire.sq) | Versioned `SSYS1` (`0x5353_5953` v1) packet framing, `Sys` effect, `provider`, `with_host`, and LE binary payload helpers |
 | [io.sq](io.sq) | `IoError`, `Reader`/`Writer` traits, seekable in-memory `Cursor`, `Stdio` effect (`read_stdin`, `write_stdout`, `write_stderr`, `flush_stdout`), `print`/`println`/`eprint`/`eprintln`/`read_all_stdin`, `with_memory_stdio`, `with_sys`/`with_host` |
 | [fs.sq](fs.sq) | `FsError`, `FileKind`, `Metadata`, `DirEntry`, `Fs` effect (`read_file`, `write_file`, `append_file`, `path_exists`, `is_file`, `is_dir`, `list_dir`, `mkdir`, `remove_file`, `remove_dir`, `metadata`, `rename`), pure `MemoryFs` + `with_memory_fs`, `with_sys`/`with_host` |
 | [time.sq](time.sq) | `Clock` effect (`now_unix_nanos`, `monotonic_nanos`, `sleep_nanos`), `now_utc`, `sleep`, `measure`, `with_fixed_clock`, `with_stepping_clock`, `datetime` helpers, `with_sys`/`with_host` |

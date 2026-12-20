@@ -1,0 +1,23 @@
+import * as ring from "std/ring"
+
+io ring_stress (n: U32): U64 =>
+  let r: ring.Ring U32 = ring.new 64 0
+  let sum: U64 = 0u64
+  for i in 0..n:
+    r := ring.set_wrapped self i (i * 3 + 1)
+    sum := self + (ring.at_wrapped r (i - 7)).to_u64
+  return sum
+
+io ring_fifo (n: U32): U64 =>
+  let q: ring.Ring U32 = ring.new 8 0
+  let out: U64 = 0u64
+  for i in 0..n:
+    q := ring.push_back self (i + 1)
+    if (i & 1) == 1:
+      let (item, q2) = ring.pop_front q
+      q := q2
+      let v = case item of
+        $Just x => x
+        $Nothing => 0
+      out := self + v.to_u64
+  return ring.fold q out (func acc -> x => acc + x.to_u64)

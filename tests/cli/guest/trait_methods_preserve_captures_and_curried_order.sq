@@ -1,0 +1,4 @@
+const seed = 40
+type Source s { item } is trait = { at: s -> U32 -> item }
+const Array.Source: Source #[a] { item: a } = { at: func values => return func index => return if @u32.lt index (@array.length values) then @array.get values index else @panic "oob" }
+io const answer = func (value: U32) => return Source.at #[seed, value] 1

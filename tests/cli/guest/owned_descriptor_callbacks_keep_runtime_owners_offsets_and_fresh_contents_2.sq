@@ -1,0 +1,6 @@
+const reading = func (rows: &[U32]) -> (index: U32) => return do:
+  let callback = func (at: U32) => return rows.at at
+  return callback index
+io const answer = func (input: U32) => return do:
+  let rows: Array U32 = #[7]
+  return reading (&rows[0..1]) input

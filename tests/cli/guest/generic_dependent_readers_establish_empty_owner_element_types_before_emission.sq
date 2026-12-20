@@ -1,0 +1,12 @@
+import * as array from "std/array"
+type Reader is data = $Reader { value: F32 }
+const Reader.length = func (reader: Reader): U32 => return 3
+const Reader.at = func (reader: Reader) -> (index: U32): F32 => return reader.value + U32.to_f32 index
+io const answer = func (input: U32): F32 => return do:
+  let values: Array U32 = #[input, 2, 9]
+  let selected = array.filter (func value => return value > 3) (&values[0..values.length])
+  let floats = array.filter (func value => return value > 1.5) ($Reader { value: 1.0 })
+  let empty = array.filter (func value => return value > 10) selected
+  let positions = array.generate 3 identity
+  let copied = array.map identity floats
+  return U32.to_f32 (selected.length + empty.length + positions.at 2 - 2) + copied.at 0 + copied.at 1

@@ -1,0 +1,7 @@
+// rejects: type_mismatch
+type Conv a { out } is trait = { conv: a -> out }
+const Array.Conv: Conv #[F32] { out: #[F32] } = { conv: func xs => xs.copy }
+func transmute (x: a): b where { Conv a { out: b } } => Conv.conv x
+io main (): U32 =>
+  let arr: #[U32] = transmute #[1.0, 2.0, -0.0]
+  return arr[0]

@@ -467,8 +467,8 @@ completion_limit diagnostic and marks truncated; an oversized context is removed
 before proved items. Filename admission is bounded at 4,096 UTF-8 bytes so
 required echoes fit too.
 
-The [native project client](../../tools/squid-cli/src/project_client.rs)
-checks the completion envelope and exposes the reply metadata. The
-[native LSP server](../../tools/squid-cli/src/lsp.rs) tracks open documents and
+The [Goose project client](../../tools/squid-cli-goose/live.goose) reads the
+completion replies. The [LSP server](../../tools/squid-cli-goose/lsp.goose)
+tracks open documents and
 converts between editor UTF-16 positions and compiler UTF-8 byte offsets.
 See [CONTINUE.md](../../CONTINUE.md) for recent compiler qualification.

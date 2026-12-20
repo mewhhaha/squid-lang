@@ -1,0 +1,8 @@
+// rejects: index_proof_required
+io bad_replace (a: own #[U8]) -> (to: U32) -> (count: U32): #[U8] =>
+  if to <= a.length and count <= a.length - to:
+    for tail in 0..count:
+      if tail == 0:
+        a := #[1u8]
+      a[to + tail] := 2u8
+  return a

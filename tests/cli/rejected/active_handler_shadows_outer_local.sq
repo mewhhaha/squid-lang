@@ -1,0 +1,13 @@
+// rejects: borrow_conflict
+type Log is effect = { write: U32 -> Unit }
+io main (): U32 =>
+  let count = 0
+  handler h: Log =>
+    write x => count := count + x
+  (func () =>
+    use Log.write 1
+    let bad = count
+    return ()
+  ).handle h
+    .run ()
+  return count

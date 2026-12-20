@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+type Method = "GET" | "POST"
+type Req is data = $Req { method: Method }
+func only_post (m: "POST"): U32 => 1
+io main (_: Unit): U32 => only_post ($Req { method: "GET" }).method

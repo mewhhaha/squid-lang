@@ -1,0 +1,6 @@
+// rejects: index_proof_required
+io read (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length:
+    total := self + xs[400]
+  return total

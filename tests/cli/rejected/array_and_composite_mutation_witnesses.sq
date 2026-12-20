@@ -1,0 +1,10 @@
+// rejects: aliased_update
+import * as array from "std/array"
+const pool: #[U32] = #[1, 2, 3]
+func write_first (rows: #[#[U32]]): U32 =>
+  rows[0] := @storage.push self 99
+  return rows[0][0]
+func body (_: U32): U32 =>
+  let rows = array.slice 0 1 #[pool]
+  return write_first rows
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]

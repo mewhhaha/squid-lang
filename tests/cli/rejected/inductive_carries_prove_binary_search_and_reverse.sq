@@ -1,0 +1,12 @@
+// rejects: index_proof_required
+io bad_dec (xs: #[U32]): U32 =>
+  if xs.length == 0:
+    return 0
+  let hi = xs.length - 1
+  let total: U32 = 0
+  for ever:
+    total := self + xs[hi]
+    hi := self - 1
+    if total > 100:
+      break
+  return total

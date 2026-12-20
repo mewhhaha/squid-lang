@@ -1,0 +1,3 @@
+// rejects: call_arity
+const from = @type.result "from"
+io const answer = 42

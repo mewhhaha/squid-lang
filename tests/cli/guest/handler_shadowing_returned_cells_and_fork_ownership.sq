@@ -1,0 +1,12 @@
+type Bump is effect = { step: Unit -> Unit }
+io main (): U32 =>
+  let arr = #[10, 20]
+  handler h_bump: Bump =>
+    step () =>
+      if 1 < arr.length:
+        arr[0] := 11
+        arr[1] := 22
+      return ()
+  (func () => use Bump.step ()).handle h_bump
+    .run ()
+  return arr.at 0 * 100 + arr.at 1

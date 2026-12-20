@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+type Target is data = $Target U32
+const Target.from = func value => return 42
+io const answer:Target = @type.result "from" 1

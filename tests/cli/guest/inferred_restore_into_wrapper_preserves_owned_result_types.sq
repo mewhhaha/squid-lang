@@ -1,0 +1,43 @@
+type State is data = $State { epoch: U32 }
+type Access is data = $Access { a: #[U32], b: #[U32], surface_epoch: State }
+
+func reset_surface (s: State) -> (v: U32): State => $State { epoch: s.epoch + v }
+
+func dec_a (vals: #[U32]) -> (own access) =>
+  access.a := Array.replace self 0 (vals.at 0)
+  access.surface_epoch := reset_surface self 1
+  return access
+
+func rst_a (own access) =>
+  access.a := Array.replace self 0 10
+  access.surface_epoch := reset_surface self 2
+  return access
+
+func dec_b (vals: #[U32]) -> (own access) =>
+  access.b := Array.replace self 0 (vals.at 0)
+  access.surface_epoch := reset_surface self 10
+  return access
+
+func rst_b (own access) =>
+  access.b := Array.replace self 0 20
+  access.surface_epoch := reset_surface self 20
+  return access
+
+func restore_into (flag: Bool) -> decode -> reset -> (own access) -> (vals: #[U32]) =>
+  if flag:
+    access := decode vals (own access)
+  else:
+    access := reset (own access)
+  return access
+
+func decode_schema (own access) -> (f1: Bool) -> (f2: Bool) -> (v1: #[U32]) -> (v2: #[U32]) =>
+  access := restore_into f1 dec_a rst_a access v1
+  access := restore_into f2 dec_b rst_b access v2
+  return access
+
+io main (): #[U32] =>
+  let access = $Access { a: #[0], b: #[0], surface_epoch: $State { epoch: 200 } }
+  access := decode_schema access true false #[3] #[4]
+  let access2 = $Access { a: #[0], b: #[0], surface_epoch: $State { epoch: 200 } }
+  access2 := decode_schema access2 false true #[3] #[4]
+  return #[access.surface_epoch.epoch, access.a.at 0, access2.surface_epoch.epoch, access2.b.at 0]

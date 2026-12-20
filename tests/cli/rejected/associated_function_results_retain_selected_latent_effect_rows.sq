@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io const answer = func (input: F32): U32 => return do:
+  let rows: Array F32 = #[input, 10.0]
+  let wrong: F32 -> U32 = lerp rows[0] rows[1]
+  return wrong 0.5

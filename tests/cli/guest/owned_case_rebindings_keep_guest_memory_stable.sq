@@ -1,0 +1,29 @@
+type Bag is data = $Many (Array U32) | $One U32 | $Empty
+io const owned = func (n: U32) : U32 => return do:
+  let bag = if n % 3 == 0 then $Many (@array.generate (n % 40 + 8) (func index => return index + 1)) else if n % 3 == 1 then $One n else $Empty
+  let values = @array.generate 12 (func index => return index)
+  let total = 0
+  case bag of
+    $Empty => do:
+      total := 5
+    $One m => do:
+      values := @array.generate (m % 9 + 3) (func index => return index * m)
+      total := m
+    $Many items => do:
+      values := items.copy
+      if values.length > 20:
+        total := values[1]
+      else:
+        if values.length > 0:
+          values[0] := self + 77
+  break values.length + values.at 0 + total
+io const escaping = func (n: U32) : Array U32 => return do:
+  let beat = if n % 2 == 0 then $Up else $Down
+  let values = @array.generate 4 (func index => return index)
+  case beat of
+    $Up => do:
+      values[1] := 99
+    $Down => do:
+      values := #[n, n]
+  break values
+type Beat is data = $Up | $Down

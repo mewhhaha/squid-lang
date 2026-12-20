@@ -1,55 +1,56 @@
-"""Measure formatter and diagnostic differences without rewriting a checkout."""
-from collections import Counter
+"""Check the editor corpus against reviewed outputs without modifying sources."""
+import argparse
+from collections import defaultdict
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
-import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-GOOSE = ROOT / "build/squid"
-REFERENCE = ROOT / "tools/squid-cli/target/release/squid"
+CLI = ROOT / "build/squid"
+REFERENCE = ROOT / "tests/cli/editor.json"
+CORPUS = ["examples", "std", "tests/lang", "tests/std"]
 
 
-def run(exe, *args, data=b""):
-    return subprocess.check_output([exe, *args], input=data, cwd=ROOT, timeout=60)
-
-
-def findings(exe, paths):
-    return json.loads(run(exe, "lint", "--json", *paths))
+def run(*args, data=b""):
+    return subprocess.check_output([CLI, *args], input=data, cwd=ROOT, timeout=60)
 
 
 def main():
-    paths = sys.argv[1:] or ["examples", "std", "tests/lang", "tests/std"]
-    old = findings(REFERENCE, paths)
-    new = findings(GOOSE, paths)
-    if old != new:
-        rust = Counter(tuple(sorted(entry.items())) for entry in old)
-        goose = Counter(tuple(sorted(entry.items())) for entry in new)
-        for group, delta in [("Goose only", goose-rust), ("Rust only", rust-goose)]:
-            print(group, delta.total(), Counter(dict(entry)["code"] for entry in delta.elements()))
-        if rust == goose:
-            raise SystemExit("Lint diagnostic order differs")
-        raise SystemExit("Lint diagnostics differ")
-    print(f"Matching lint diagnostics including messages and order: {len(new)}/{len(old)}")
-    total = 0
-    different = []
-    unstable = []
-    for path in paths:
-        base = ROOT / path
-        files = [base] if base.is_file() else sorted(base.rglob("*.sq"))
-        for file in files:
-            before = file.read_bytes()
-            result = run(GOOSE, "fmt", "--stdin", data=before)
-            total += 1
-            if run(GOOSE, "fmt", "--stdin", data=result) != result:
-                unstable.append(file)
-            if result != run(REFERENCE, "fmt", "--stdin", data=before):
-                different.append(file)
-    print(f"Identical formatting: {total-len(different)}/{total}. Stable second pass: {total-len(unstable)}/{total}.")
-    if different:
-        raise SystemExit(f"Formatting differs in {different}")
-    if unstable:
-        raise SystemExit(f"Unstable formatting in {unstable}")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--record", action="store_true", help="replace reviewed format and lint digests")
+    args = parser.parse_args()
+    expected = {}
+    if not args.record:
+        expected = json.loads(REFERENCE.read_text())
+    findings = json.loads(run("lint", "--json", *CORPUS))
+    by_file = defaultdict(list)
+    for entry in findings:
+        by_file[entry["file"]].append(entry)
+    results = {}
+    failures = []
+    for directory in CORPUS:
+        for path in sorted((ROOT / directory).rglob("*.sq")):
+            name = path.relative_to(ROOT).as_posix()
+            source = path.read_bytes()
+            formatted = run("fmt", "--stdin", data=source)
+            if run("fmt", "--stdin", data=formatted) != formatted:
+                failures.append(f"{name} changes on a second pass")
+            diagnostics = json.dumps(by_file.pop(name, []), sort_keys=True).encode()
+            results[name] = {key: sha256(value).hexdigest() for key, value in
+                             (("fmt", formatted), ("lint", diagnostics))}
+            if not args.record:
+                for key, digest in results[name].items():
+                    if digest != expected.get(name, {}).get(key):
+                        failures.append(f"{name} {key} output changed")
+    if by_file:
+        failures.append(f"Diagnostics outside the corpus: {list(by_file)}")
+    failures.extend(f"Removed {name}" for name in sorted(expected.keys() - results.keys()))
+    if failures:
+        raise SystemExit("\n".join(failures))
+    if args.record:
+        REFERENCE.write_text(json.dumps(results, indent=2, sort_keys=True) + "\n")
+    print(f"Checked {len(findings)} lint diagnostics and {len(results)} files, including a second format pass")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,9 @@
+// rejects: index_proof_required
+type Clear is effect = { clear: Unit -> Unit }
+io handler_clear (): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  handler h: Clear =>
+    clear () => xs := #[]
+  (func () => use Clear.clear ()).handle h
+    .run ()
+  return xs[0]

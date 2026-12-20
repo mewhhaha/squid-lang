@@ -1,0 +1,2 @@
+// rejects: entry_type
+io read (_proof: Index n): U32 => 0

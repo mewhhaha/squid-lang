@@ -1,0 +1,6 @@
+const count64 = @u64.trailing_zeros
+const staged = #run #[@u32.trailing_zeros 0, count64 0u64, count64 0x8000000000000000u64]
+
+io narrow (word: U32): U32 => @u32.trailing_zeros word
+io wide (word: U64): U32 => count64 word
+io constants (): #[U32] => staged

@@ -1,0 +1,5 @@
+// rejects: kernel_callable
+func make_fn (): U32 -> U32 => return func x => return x
+const not_a_func: U32 -> U32 = make_fn ()
+func r (c: U32) -> (x: U32): U32 => return x
+#kernel const k: Kernel [U32, U32, U32] = { prepare: not_a_func, run: r }

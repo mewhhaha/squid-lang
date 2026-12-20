@@ -1,0 +1,12 @@
+type R is data = $R { a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32 }
+
+@[inline]
+func wrap_boxed (xs: own #[U32]) -> (r: R): (R, R, R, R, R, #[U32]) =>
+  return (r, r, r, r, r, xs)
+
+io main (): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  let r = $R { a: 7, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 }
+  let (r1, _, _, _, _, ys) = wrap_boxed xs r
+  ys := @storage.push self 40
+  return ys.length * 100 + ys.at 3 + r1.a

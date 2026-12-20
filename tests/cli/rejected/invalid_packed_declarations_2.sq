@@ -1,0 +1,4 @@
+// rejects: unsupported_attribute
+@[packed]
+type MultiCtor is data = $A Bool | $B Bool
+io main (_: Unit): U32 => 0

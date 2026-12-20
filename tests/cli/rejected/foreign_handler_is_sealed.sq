@@ -1,0 +1,5 @@
+// rejects: sealed_effect
+io main (): U32 =>
+  handler h: Foreign =>
+    x () => ()
+  return 0

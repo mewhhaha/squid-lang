@@ -1,0 +1,7 @@
+const world: Array U32 = #[7]
+io const main = func (host: U32 -> U32 ! {Foreign}) => return do:
+  let scratch: Array U32 = #[40]
+  use next <- host (@storage.load (&scratch[0]))
+  scratch[0] := next
+  return @storage.load (&scratch[0])
+io const read = func () => return world[0]

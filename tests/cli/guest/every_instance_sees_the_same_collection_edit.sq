@@ -1,0 +1,7 @@
+io const main = func (x: U32) => return do:
+  let values = @array.fill 4 x
+  let edited = @array.set values 0 (values[0] + 1)
+  let k = func b => return (edited.copy, b)
+  let (first, _) = k x
+  let (second, _) = k 1.5
+  break first.at 0 * 100 + second.at 0

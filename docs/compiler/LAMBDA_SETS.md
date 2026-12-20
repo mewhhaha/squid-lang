@@ -175,7 +175,7 @@ reconstructing an environment from a function type unchanged.
   closures, type-filtered polymorphic HOFs, multi-arg curried joins, `with`
   handler cells, and loop-carried function rebindings.
 - **Executed-Wasm & disassembly laws
-  (`tools/squid-cli/tests/lambda_set_specialization.rs`):** 3/3 passing,
+  ([archived test suite](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/lambda_set_specialization.rs)):** 3/3 passing,
   verifying exact results, **zero `call_indirect`** in `wasm2wat` output,
   and sound Track 5 incremental session replay after editing closure bodies.
 - **Full `just test` release gate (`squidc-goose` release SHA-256 `d8abc5251daa227e38606855b4b8f173d10f026c11467366633bc1df04466db9`):**

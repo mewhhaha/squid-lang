@@ -1,0 +1,47 @@
+type Frame is data = $Frame { rows: Array U32, out: Array U32, count: U32 }
+type Sides is data = $Sides { left: Array U32, right: Array U32 }
+func doubled (rows: &[U32]) -> (out: own Array U32): Array U32 => return do:
+  out := @storage.truncate self 0
+  for value in rows:
+    out := @storage.push self (value * 2)
+  break out
+func encode (frame: own Frame): Frame => return do:
+  frame.out := doubled (&frame.rows[0..frame.rows.length]) frame.out
+  frame.rows := self.replace 0 (frame.out.at 1)
+  break frame
+func made (n: U32): Frame => return do:
+  let rows: Array U32 = #[n, 3]
+  let out: Array U32 = #[]
+  break encode ($Frame { rows, out, count: 2 })
+func out_of (frame: own Frame): Array U32 => return frame.out
+func parts (frame: own Frame) => return (frame.rows, frame.out)
+func swapped (sides: own Sides): Sides => return $Sides { left: sides.right, right: sides.left }
+io beside (n: U32) : U32 => return do:
+  let frame = made n
+  break frame.rows.at 0 * 100 + frame.out.at 0
+io leaving (n: U32) : U32 => return do:
+  let out = out_of (made n)
+  if 0 < out.length:
+    out[0] := out[0] + 1
+  break out.at 0 * 10 + out.at 1
+io apart (n: U32) : U32 => return do:
+  let (rows, out) = parts (made n)
+  if 1 < rows.length:
+    rows[1] := rows[1] + out.at 0
+  break rows.at 0 * 100 + rows.at 1
+io swap (n: U32) : U32 => return do:
+  let left: Array U32 = #[n]
+  let right: Array U32 = #[9]
+  let sides = swapped ($Sides { left, right })
+  sides.left := do:
+    let xs = self
+    if 0 < xs.length:
+      xs[0] := xs[0] + 1
+    break xs
+  break sides.left.at 0 * 10 + sides.right.at 0
+io after_view (n: U32) : U32 => return do:
+  let rows: Array U32 = #[n, 3]
+  let out: Array U32 = #[]
+  let twice = doubled (&rows[0..2]) out
+  rows[0] := twice.at 1
+  break rows[0] * 10 + rows[1]

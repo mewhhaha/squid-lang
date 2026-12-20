@@ -1,0 +1,13 @@
+// rejects: index_proof_required
+io bad_grow (values: #[U32]): U32 =>
+  let low: U32 = 0
+  let high = values.length
+  for ever:
+    if Bool.not (low < high):
+      break
+    let mid = low + (high - low) / 2
+    if values[mid] == 0:
+      high := mid + 2
+    else:
+      break
+  return high

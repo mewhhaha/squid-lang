@@ -1,0 +1,9 @@
+// rejects: result_not_owned
+func leak (candidate: Result [U32, #[U32]]): Result [U32, #[U32]] =>
+  return Result.map (func value => return value + 1) candidate
+io main (x: U32): U32 =>
+  let child = #[x, x + 1]
+  let mapped = leak ($Err child)
+  return case mapped of
+    $Ok v => v
+    $Err a => a[0]

@@ -1,0 +1,5 @@
+// rejects: storage_unsupported
+io main (): U32 =>
+  let row = #for field in #fields { x: U32 }:
+    let _ = field.index
+  return row.x

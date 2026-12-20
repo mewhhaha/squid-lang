@@ -1,0 +1,8 @@
+const round_down = floor
+const again = round_down
+const cell = func (value: F32): U32 => return do:
+  let rounded = again value
+  return if rounded >= 0.0 then F32.to_u32 rounded else 0 - F32.to_u32 (0.0 - rounded)
+io const answer = func (input: F32): U32 => return do:
+  let rows: Array F32 = #[input, 1.25]
+  return cell rows[0] + cell rows[1]

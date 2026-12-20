@@ -1,0 +1,13 @@
+type Pair is data = $Pair { left: U32, right: F32 }
+const calculate = func (input: Pair) => return do:
+  if @u32.eq input.left 0:
+    return $Pair { left: 7, right: input.right }
+  return $Pair { left: @u32.add input.left 1, right: @f32.add input.right 0.5 }
+const adjust = func (input: Pair) => return calculate input
+io const answer = func (input: U32) => return do:
+  let rows: Array U32 = #[0]
+  for index in 0 .. input:
+    let result = adjust ($Pair { left: index, right: 1.5 })
+    rows[0] := @u32.add rows[0] result.left
+  let last = adjust ($Pair { left: 1, right: 1.5 })
+  return @u32.add rows[0] (F32.to_u32 last.right)

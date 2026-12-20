@@ -1,0 +1,3 @@
+const value: U32 = do:
+  return 7
+io answer (): U32 => value

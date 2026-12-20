@@ -1,0 +1,14 @@
+import * as summary from "std/summary"
+import * as rolling from "std/rolling"
+const combine = func (left: Array U32) => return func (right: Array U32) => return @array.concat left right
+const original = summary.build combine #[] (@array.generate 32 (func index => return #[index]))
+const add = func (left: U32) => return func (right: U32) => return @u32.add left right
+const cursor = rolling.monoid add 0 3 (@array.generate 32 (func index => return index))
+io const old = func () => return summary.query combine #[] 0 32 original
+io const updated = func (index: U32) => return summary.query combine #[] 0 32 (summary.set combine index #[99] original)
+io const first = func () => return do:
+  use step <- cursor.next
+  let $Just (value, _) = step else:
+    break 999
+  break value
+io const pressure = func (count: U32) => return @array.fill count 88

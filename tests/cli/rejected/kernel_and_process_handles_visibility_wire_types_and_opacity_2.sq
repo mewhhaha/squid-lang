@@ -1,0 +1,4 @@
+// rejects: GPU_FRONTEND_SYNTAX_ERROR
+func i (x: U32): U32 => return x
+func s (st: own U32) -> (c: U32): (U32, U32) => return (st, c)
+private #process const bad: Process [U32, U32, U32] = { init: i, step: s }

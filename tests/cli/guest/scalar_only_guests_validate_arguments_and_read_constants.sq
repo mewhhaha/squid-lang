@@ -1,0 +1,8 @@
+io const integer = func (value: U32) => return value
+io const boolean = func (value: Bool) => return value
+io const float = func (value: F32) => return value
+io const unit = func () => return ()
+io const flag = true
+io const maximum = 4_294_967_295
+io const fraction = 1.25
+io const nothing = ()

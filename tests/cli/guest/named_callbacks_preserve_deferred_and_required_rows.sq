@@ -1,0 +1,30 @@
+effect Read: Unit -> U32
+effect Touch: U32 -> Unit
+const choose = func (left: Bool) => return func right => return if left then right () else false
+const combine = func (left: U32) => return func (right: U32) => return do:
+  use Touch left
+  break @u32.add left right
+const receive = func (flag: Bool) => return do:
+  let go = choose flag (func () => return false)
+  if go:
+    break ()
+  use Touch 7
+  break ()
+const selected = func (flag: Bool) => return choose flag (func () => return do:
+  use value <- Read ()
+  break @u32.eq value 42)
+const merge = func () => return combine 20 22
+const reader = @effect.provider Read (func () => return 42)
+const touch = @effect.provider Touch (func value => return ())
+io const answer = do touch:
+  use receive true
+  break combine 20 22
+io const loaded = do reader:
+  break selected true
+io const unforced = choose false (func () => return @panic "unused callback")
+type Holder a is data = $Holder a
+const callbacks = $Holder receive
+io const run = func (flag: Bool) : U32 => return do touch:
+  let $Holder action = callbacks
+  use action flag
+  break combine 20 22

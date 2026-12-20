@@ -1,0 +1,9 @@
+type S = { at: U32, values: #[U32] }
+func get (s: own S) -> (xs: #[U32]): U32 =>
+  if s.at < s.values.length and s.at + 1 < xs.length:
+    s.values[s.at] := self + xs[s.at + 1]
+    return s.values[s.at]
+  return 0
+io run (i: U32): U32 =>
+  let s: S = { at: i, values: #[1, 2] }
+  return get s #[10, 20, 30]

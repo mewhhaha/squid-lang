@@ -1,0 +1,16 @@
+type Pair is data = $Pair { x: F32, y: F32 }
+const Pair.add = func (left: Pair) -> (right: Pair): Pair => return
+  $Pair { x: left.x + right.x, y: left.y + right.y }
+const combine = func left -> right => return left + right
+const convert = func value => return from value
+io const run = func (input: U32): F32 => return do:
+  let calls: Array U32 = #[0]
+  let point = combine (do:
+    calls[0] := calls[0] + 1
+    break $Pair { x: convert input, y: 2.0 }
+  ) (do:
+    calls[0] := calls[0] + 10
+    break $Pair { x: 1.0, y: 3.0 }
+  )
+  let count: F32 = convert calls[0]
+  return point.x + point.y + count

@@ -1,0 +1,6 @@
+// rejects: unsupported
+type Pair = { a: U32, b: U32 }
+io main (): U32 =>
+  #for f in #fields Pair:
+    let _g = func () => f.index
+  return 0

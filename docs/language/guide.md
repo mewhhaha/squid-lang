@@ -87,7 +87,7 @@ Build the compiler and CLI from source with these commands.
 ```sh
 sh compiler-goose/build.sh --release
 python3 scripts/build_goose_host.py
-cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
+python3 scripts/build_goose_cli.py
 ```
 
 The host loads the Wasm module and calls the `io`, `io const` and
@@ -2460,9 +2460,8 @@ io label (count: U32) => return
 `text.from_scalars` validates an external `Array U32`, returning `Maybe Text`;
 it rejects surrogate values and values above U+10FFFF. Since `Text` is a type
 alias, code can also construct an array without validation. Validate values at
-the host boundary. Rust hosts can encode a string as U32 lanes with
-`str::chars`; when decoding guest lanes, `char::from_u32` rejects invalid
-Unicode scalar values.
+the host boundary. Encode each Unicode scalar value as one U32 lane.
+Reject invalid scalar values when decoding guest lanes.
 Use `@trace` to inspect a value during `squid run` or `squid test`.
 
 ```squid

@@ -1,0 +1,9 @@
+// rejects: index_proof_required
+io read (xs: #[U32]): U32 =>
+  let ys = xs.copy
+  for i in 0..ys.length:
+    if i == 0:
+      ys := #[9]
+      continue
+    ys[i] := 2
+  return ys.length

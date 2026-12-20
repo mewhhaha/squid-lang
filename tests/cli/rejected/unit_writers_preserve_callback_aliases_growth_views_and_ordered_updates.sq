@@ -1,0 +1,14 @@
+// rejects: aliased_update
+const execute = func callback -> (rows: Array U32) -> (amount: U32): Unit => return do:
+  callback amount
+  rows := @storage.push self 1
+io const answer = func (input: U32): U32 => return do:
+  let rows: Array U32 = #[input]
+  let other: Array U32 = #[10]
+  let view = &rows[0..1]
+  let grow = func (amount: U32): Unit => return do:
+    rows := @storage.push self amount
+  execute grow rows 2
+  execute grow other 3
+  execute grow rows 1
+  return rows[0] + other[0] + rows.length + view[0]

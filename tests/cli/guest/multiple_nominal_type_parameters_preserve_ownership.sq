@@ -1,0 +1,26 @@
+type Entry [k, v] is data = $Entry { key: k, val: v }
+type Map [k, v] is data = $Map { rows: #[Entry [k, v]], count: #[U32] }
+type Set k = Map [k, Unit]
+
+func push_key (key: k) -> (table: own Set k): Set k =>
+  table.rows := @storage.push self ($Entry { key, val: () })
+  table.count := self.replace 0 table.rows.length
+  return table
+
+func build_set (values: #[k]) -> (table: own Set k): Set k =>
+  if values.length == 0:
+    return table
+  table := push_key values[0] table
+  for i in 1..values.length:
+    table := push_key values[i] table
+  return table
+
+io main (): U32 =>
+  let init: Set U32 = $Map { rows: #[], count: #[0] }
+  let out = build_set #[10, 20, 30] init
+  out.count := do:
+    let counts = self
+    if 0 < counts.length:
+      counts[0] := counts[0] + 100
+    break counts
+  return out.count.at 0 * 10 + out.rows.length

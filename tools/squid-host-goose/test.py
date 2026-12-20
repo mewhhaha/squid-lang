@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CLI = Path(os.environ.get("SQUID_BIN", ROOT / "tools/squid-cli/target/release/squid")).resolve()
+CLI = Path(os.environ.get("SQUID_BIN", ROOT / "build/squid")).resolve()
 HOST = Path(os.environ.get("SQUID_GOOSE_HOST", ROOT / "build/squid-host-goose")).resolve()
 ENV = dict(os.environ, SQUID_HOME=str(ROOT),
            SQUIDC_BIN=os.environ.get("SQUIDC_BIN", str(ROOT / "compiler-goose/build/squidc-goose")))

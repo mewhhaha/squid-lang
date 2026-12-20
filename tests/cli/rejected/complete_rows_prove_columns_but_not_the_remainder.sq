@@ -1,0 +1,8 @@
+// rejects: index_proof_required
+io stale (a: own #[U32]): U32 =>
+  let rows = a.length / 8
+  a := self.truncate 0
+  let total = 0u32
+  for i in 0 .. rows:
+    total := total + a[i * 8 + 7]
+  return total

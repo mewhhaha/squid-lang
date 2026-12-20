@@ -1,0 +1,10 @@
+// rejects: storage_unsupported
+type Maybe a is data = $Just a | $Nothing
+const identity = func value => return value
+const empty = $Nothing
+const nested = $Just ($Just 42)
+const reference = identity
+const constructor = $Just
+io const probe = func () => return do:
+  let kept = (empty, nested, reference, constructor)
+  break 0

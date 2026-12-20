@@ -1,0 +1,2 @@
+// rejects: operator_associativity
+io const bad = func () => 1 == 1 == true

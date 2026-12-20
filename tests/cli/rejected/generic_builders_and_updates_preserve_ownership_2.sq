@@ -1,0 +1,11 @@
+// rejects: aliased_update
+type Pair = { left: #[U32], right: #[U32] }
+func set_all (val: own t) -> (x: a): t =>
+  #for f in #fields t:
+    val.(f) := x
+  return val
+io main (): U32 =>
+  let xs = #[10, 20]
+  let p: Pair = set_all (own { left: #[0], right: #[0] }) xs
+  p.left[0] := 77
+  return xs[0]

@@ -1,0 +1,17 @@
+io read_at (i: U32): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  return xs.at i
+
+io read_view_at (i: U32): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  let v = &xs[0..xs.length]
+  return v.at i
+
+io read_view_get (i: U32): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  let v = &xs[0..xs.length]
+  return Maybe.unwrap_or 999 (v.get i)
+
+io write_replace (i: U32): #[U32] =>
+  let xs: #[U32] = #[10, 20, 30]
+  return xs.replace i 77

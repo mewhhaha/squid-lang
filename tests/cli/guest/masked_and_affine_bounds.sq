@@ -1,0 +1,32 @@
+io sum_masked (n: U32): U32 =>
+  let arr = @array.generate 256 (func i => i)
+  let total = 0
+  let mask: U32 = 255
+  if arr.length < 256:
+    return 0
+  for i in 0..n:
+    total := self + arr[i & mask]
+  return total
+
+io sum_affine (n: U32): U32 =>
+  let arr = @array.generate (n + 2) (func i => i)
+  let total = 0
+  if n > arr.length or arr.length < 2 or n > arr.length - 2:
+    return 0
+  for i in 0..n:
+    total := self + arr[i] + arr[i + 1] + arr[i + 2]
+  return total
+
+io sum_affine_oob (n: U32): U32 =>
+  let arr = @array.generate n (func i => i)
+  let total = 0
+  for i in 0..n:
+    total := self + arr.at (i + 1)
+  return total
+
+io sum_masked_oob (mask: U32): U32 =>
+  let arr = @array.generate 16 (func i => i)
+  let total = 0
+  for i in 0..32:
+    total := self + arr.at (i & mask)
+  return total

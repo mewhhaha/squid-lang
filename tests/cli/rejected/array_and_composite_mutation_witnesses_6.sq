@@ -1,0 +1,6 @@
+// rejects: aliased_update
+const table: #[U32] = #[1, 2, 3]
+io mutate_outside (v: U32): U32 =>
+  let _ = @storage.push table v
+  return table[0]
+#kernel func read_table (x: U32): U32 => return @u32.add x table[0]

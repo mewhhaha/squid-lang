@@ -1,0 +1,7 @@
+// rejects: index_proof_required
+io trunc_branch (cond: Bool) -> (xs: own #[U32]): U32 =>
+  if xs.length == 0:
+    return 0
+  if cond:
+    let _ = @storage.truncate xs 0
+  return xs[0]

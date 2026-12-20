@@ -1,0 +1,8 @@
+// rejects: type_mismatch
+type First is data = $First U32
+type Second is data = $Second U32
+io const answer = func (input: U32): U32 => return do:
+  let rows: Array U32 = #[input]
+  let callback: U32 -> First = func value => return $Second (value + rows[0])
+  let $First value = callback 2
+  return value

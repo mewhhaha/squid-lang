@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+import * as iter from "std/iter"
+io page (n: U32): U32 =>
+  return iter.seekable (func offset => offset + 1) |> iter.skip n |> iter.sum

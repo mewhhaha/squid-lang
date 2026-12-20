@@ -1,0 +1,7 @@
+// rejects: aliased_update
+io main (): U32 =>
+  let xs = #[1, 2]
+  let ys = #[3, 4]
+  return fork xs:
+    ys[0] := 99
+    return xs[0] + ys[0]

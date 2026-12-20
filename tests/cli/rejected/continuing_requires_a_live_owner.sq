@@ -1,0 +1,10 @@
+// rejects: own_argument
+func step (xs: own #[U32]): #[U32] => xs.push 1
+io main (): U32 =>
+  let xs: #[U32] = #[]
+  for i in 0..8:
+    if i < 4:
+      let discarded = step xs
+      continue
+    xs := self.push 2
+  return xs.length

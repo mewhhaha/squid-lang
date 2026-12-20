@@ -1,0 +1,12 @@
+// rejects: aliased_update
+io build (count: U32): U32 => return do:
+  let rows: Array U32 = #[11]
+  let snapshot = rows
+  for i in 0..count:
+    case i % 3 of
+      0 => do:
+        rows := @array.append self i
+      1 => do:
+        rows := @array.append self (i + 1)
+      _ => ()
+  return snapshot.length + rows.length

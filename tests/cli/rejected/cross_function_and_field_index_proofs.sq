@@ -1,0 +1,3 @@
+// rejects: type_mismatch
+func bad (xs: #[4; U32]) -> (i: Index 3): U32 => xs[i]
+io main (_: Unit): U32 => 0

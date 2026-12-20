@@ -1,0 +1,8 @@
+const base_table: #[U32] = #[1, 2, 3]
+const view_table: #[&[U32]] = #[&base_table[0..1]]
+const pure_table: #[U32] = #[10, 20, 30]
+#kernel func read_view (x: U32): U32 =>
+  let v = view_table[0]
+  return if v.length > 0 then @u32.add x v[0] else x
+#kernel func read_pure (x: U32): U32 => return @u32.add x pure_table[1]
+io ok (): U32 => return @u32.add base_table[0] pure_table[1]

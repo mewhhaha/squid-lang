@@ -224,17 +224,17 @@ class GatePlanTests(unittest.TestCase):
             steps = test_compiler.plan(test_compiler.parse_args(["--jobs", "4"]), root)
         expected = ["harness", "release-build", "goose-host-build", "verify-goosehash_constants", "verify-lexer_pow10"]
         references = [name for name, _ in test_compiler.REFERENCE_CHECKS]
-        self.assertEqual([step.name for step in steps],
-                         [*expected, *references, "cli-test", "cli-build", "guests-std", "guests-lang"])
+        native = ["cli-build", "cli-test", "host-test", "editor-corpus", "guest-exports",
+                  "guest-rejections", "guests-std", "guests-lang"]
+        self.assertEqual([step.name for step in steps], [*expected, *references, *native])
         self.assertEqual(steps[0].command,
                          ["python3", "-m", "unittest", "discover", "-s", "tests/tooling", "-p", "test_*.py"])
         self.assertEqual(steps[1].command[-1], "--release")
-        self.assertEqual(steps[-4].command, ["cargo", "test"])
-        self.assertEqual(steps[-3].command, ["python3", "scripts/build_goose_cli.py"])
-        self.assertEqual(steps[-3].cwd, Path("."))
+        by_name = {step.name: step.command for step in steps}
+        self.assertEqual(by_name["cli-build"], ["python3", "scripts/build_goose_cli.py"])
+        self.assertEqual(by_name["cli-test"], ["python3", "tools/squid-cli-goose/test.py"])
         self.assertEqual([[step.name for step in group] for group in test_compiler.group_steps(steps)],
-                         [[name] for name in expected] + [references]
-                         + [["cli-test"], ["cli-build"], ["guests-std"], ["guests-lang"]])
+                         [[name] for name in expected] + [references] + [[name] for name in native])
         self.assertEqual([step.command[-1] for step in steps if step.parallel_group], ["2", "1", "1"])
         self.assertEqual(steps[-1].guests, ("tests/lang",))
         self.assertEqual(steps[-1].compiler, build_compiler.RELEASE_COMPILER)
@@ -258,12 +258,12 @@ class GatePlanTests(unittest.TestCase):
 
     def test_guest_mode_uses_release_and_tests_cli(self):
         args = test_compiler.parse_args(["--guest", "--jobs", "1", "--filter", "name", "a.sq"])
-        guests, cargo = test_compiler.plan(args)
+        guests, cli = test_compiler.plan(args)
         self.assertEqual(guests.guests, ("a.sq",))
         self.assertEqual(guests.compiler, build_compiler.RELEASE_COMPILER)
         self.assertEqual(guests.command[-4:], ["--filter", "name", "--", "a.sq"])
         self.assertIn("1", guests.command)
-        self.assertEqual(cargo.command, ["cargo", "test"])
+        self.assertEqual(cli.command, ["python3", "tools/squid-cli-goose/test.py"])
 
     def test_debug_build_supports_default_and_named_tests(self):
         steps = test_compiler.plan(test_compiler.parse_args(["--dev"]))

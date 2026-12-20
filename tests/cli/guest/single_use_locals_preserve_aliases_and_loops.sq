@@ -1,0 +1,16 @@
+io const branch = func (input: U32) => return do:
+  let computed = @u32.add input 40
+  if @u32.eq input 0:
+    return 0
+  return computed
+io const alias = func (input: U32) => return do:
+  let before = input
+  let computed = @u32.add before 1
+  before := @u32.add self 10
+  return @u32.add computed before
+io const repeated = func (input: U32) => return do:
+  let computed = @u32.add input 1
+  let total = 0
+  for 0..3:
+    total := @u32.add self computed
+  return total

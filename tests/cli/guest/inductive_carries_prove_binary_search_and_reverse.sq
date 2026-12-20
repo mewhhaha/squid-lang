@@ -1,0 +1,32 @@
+func bsearch (needle: U32) -> (values: #[U32]): U32 =>
+  let low: U32 = 0
+  let high = values.length
+  for ever:
+    if Bool.not (low < high):
+      break
+    let mid = low + (high - low) / 2
+    if values[mid] < needle:
+      low := mid + 1
+    else:
+      high := mid
+  if low < values.length and values[low] == needle:
+    return low + 1
+  return 0
+
+io find (needle: U32): U32 => bsearch needle #[2, 4, 6, 8, 10]
+io find_empty (needle: U32): U32 => bsearch needle #[]
+
+io reverse_copy (xs: own #[U32]): #[U32] =>
+  let n = xs.length
+  if n > 1:
+    let lo: U32 = 0
+    let hi = n - 1
+    for ever:
+      if lo >= hi:
+        break
+      let tmp = xs[lo]
+      xs[lo] := xs[hi]
+      xs[hi] := tmp
+      lo := self + 1
+      hi := self - 1
+  return xs

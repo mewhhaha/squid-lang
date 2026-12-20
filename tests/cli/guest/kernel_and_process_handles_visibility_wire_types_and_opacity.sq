@@ -1,0 +1,29 @@
+type Query is data = $Query { x: U32, y: F32 }
+type Ctx is data = $Ctx { scale: U32, weights: #[U32] }
+type PState is data = $PState { total: U32, log: #[U32] }
+
+func prep_ctx (w: #[U32]): Ctx => return $Ctx { scale: 2, weights: @copy w }
+func run_item (c: Ctx) -> (q: Query): U32 => return @u32.mul c.scale q.x
+func run_item_alt (c: Ctx) -> (q: Query): U32 => return @u32.add c.scale q.x
+
+func proc_init (seed: U32): PState =>
+  let log: #[U32] = #[seed]
+  return $PState { total: seed, log: log }
+
+func proc_step (st: own PState) -> (cmd: U32): (PState, U32) =>
+  let $PState { total, log } = st
+  let next = @u32.add total cmd
+  return ($PState { total: next, log: log }, next)
+
+pub io api_entry (x: U32): U32 => return @u32.add x 1
+#kernel func double_u32 (x: U32): U32 => return @u32.mul x 2
+#kernel const plan_a: Kernel [#[U32], Query, U32] = { prepare: prep_ctx, run: run_item }
+#kernel const plan_b: Kernel [#[U32], Query, U32] = { prepare: prep_ctx, run: run_item_alt }
+#process const counter: Process [U32, U32, U32] = { init: proc_init, step: proc_step }
+
+func select_kernel (flag: Bool): Kernel [#[U32], Query, U32] => return if flag then plan_a else plan_b
+io ok (x: U32): U32 =>
+  let _ = select_kernel true
+  let _ = counter
+  let _ = double_u32
+  return x

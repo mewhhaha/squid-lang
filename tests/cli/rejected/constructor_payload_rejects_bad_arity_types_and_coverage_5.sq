@@ -1,0 +1,5 @@
+// rejects: non_exhaustive_match
+type Pair is data= $Pair {left:Bool,right:Bool}
+io const answer=case $Pair {right:true,left:false} of
+  $Pair (true,_)=>0
+  $Pair {left:false,right:false}=>42

@@ -1,0 +1,11 @@
+// rejects: aliased_update
+type Holder a is data = $Holder { items: #[a] }
+func Holder.add (h: Holder a) -> (i: U32): a => h.items[i]
+func bad (own h) -> (v: #[U32]) =>
+  let elem = h + 0
+  h.items := @storage.push self v
+  return elem
+io const answer = func (): U32 =>
+  let h = $Holder { items: #[#[1]] }
+  let e = bad h #[2]
+  return e[0]

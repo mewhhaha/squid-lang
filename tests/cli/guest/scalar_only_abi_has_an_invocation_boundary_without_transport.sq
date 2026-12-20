@@ -1,0 +1,2 @@
+const state: Array U32 = #[41]
+io const next = func (delta: U32) => return @u32.add state[0] delta

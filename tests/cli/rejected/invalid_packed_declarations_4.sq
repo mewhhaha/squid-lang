@@ -1,0 +1,4 @@
+// rejects: unsupported_attribute
+@[packed(F32)]
+type BadCarrier is data = $BadCarrier { a: Bool }
+io main (_: Unit): U32 => 0

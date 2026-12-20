@@ -1,0 +1,62 @@
+type Node is data = $Leaf U32 | $Pair { left: U32, right: U32 }
+
+func walk (nodes: #[Node]) -> (idx: U32): U32 =>
+  if idx >= nodes.length:
+    return 0
+  return case nodes[idx] of
+    $Leaf n if n == 7 => 100
+    $Leaf n => n
+    $Pair { left, right } => walk nodes left + walk nodes right
+
+io walk_tree (): U32 =>
+  let nodes: #[Node] = #[$Leaf 7, $Leaf 2, $Pair { left: 0, right: 1 }]
+  return walk nodes 2
+
+func equal_span (bytes: #[U8]) -> (a: U32) -> (b: U32) -> (n: U32): Bool =>
+  if a <= bytes.length and n <= bytes.length - a and b <= bytes.length and n <= bytes.length - b:
+    for i in 0 .. n:
+      if bytes[a + i] != bytes[b + i]:
+        return false
+    return true
+  for i in 0 .. n:
+    if bytes.at (a + i) != bytes.at (b + i):
+      return false
+  return true
+
+io compare (args: #[U32]): U32 =>
+  if args.length < 3:
+    return 0
+  let a = args[0]
+  let b = args[1]
+  let n = args[2]
+  let bytes: #[U8] = #[1u8,2u8,1u8,2u8,1u8,2u8,1u8,2u8,1u8,2u8,1u8,2u8]
+  return if equal_span bytes a b n then 1 else 0
+
+io append_until (args: #[U32]): #[U32] =>
+  if args.length < 3:
+    return #[]
+  let rows: #[U32] = Array.with_capacity args[0]
+  rows := self.push 123
+  for i in 0 .. args[1]:
+    rows := self.push (i + 9)
+    if i == args[2]:
+      break
+  return rows
+
+io switch_owner (n: U32): #[U32] =>
+  let rows: #[U32] = Array.with_capacity n
+  for i in 0 .. n:
+    if i == 3:
+      rows := #[88]
+    rows := self.push i
+  return rows
+
+io residues (args: #[U32]): U32 =>
+  if args.length < 2:
+    return 0
+  let start = args[0]
+  let end = args[1]
+  let acc: U32 = 0
+  for i in start .. end:
+    acc := self * 3 + i % 7
+  return acc

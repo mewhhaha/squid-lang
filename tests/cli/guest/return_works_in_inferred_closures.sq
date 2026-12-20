@@ -1,0 +1,3 @@
+const identity = func value => do:
+  return value
+io const generic = func () => identity 9

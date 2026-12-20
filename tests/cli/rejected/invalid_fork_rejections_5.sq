@@ -1,0 +1,5 @@
+// rejects: sealed_effect
+io main (host: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
+  let xs = #[1, 2]
+  return fork xs:
+    return use host xs[0]

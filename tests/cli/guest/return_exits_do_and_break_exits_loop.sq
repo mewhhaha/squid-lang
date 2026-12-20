@@ -1,0 +1,8 @@
+io const choose = func (stop: Bool) : U32 => do:
+  let inner = do:
+    for index in 0..4:
+      if stop:
+        return 20
+      break
+    return 5
+  return inner + 1

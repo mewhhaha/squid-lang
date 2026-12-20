@@ -1,0 +1,4 @@
+// rejects: index_proof_required
+io read (i: U32): U32 =>
+  let a = #[15, 23, 42]
+  return @storage.read a i

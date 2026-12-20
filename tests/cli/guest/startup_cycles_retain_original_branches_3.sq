@@ -1,0 +1,3 @@
+let first: U32 = @u32.add second 1
+let second = 41
+io const answer = if true then 42 else first

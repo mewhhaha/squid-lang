@@ -1,0 +1,4 @@
+const maker = func captured => return func (value: U32) => return @u32.add captured value
+io const selected = maker 21
+io const answer = if true then 42 else @panic "unreachable"
+io const typed: Unit -> U32 = func () => return #[].at 0

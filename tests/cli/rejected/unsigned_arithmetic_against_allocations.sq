@@ -1,0 +1,4 @@
+// rejects: index_proof_required
+io lookup (i: U32): U32 =>
+  let xs = @array.fill 8 7
+  return xs[(i % 8) - 1]

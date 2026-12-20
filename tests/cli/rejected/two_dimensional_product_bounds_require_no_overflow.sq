@@ -1,0 +1,9 @@
+// rejects: index_proof_required
+io bad_mul (a: #[U32]) -> (rows: U32) -> (cols: U32): U32 =>
+  if a.length < rows * cols:
+    return 0
+  let total: U32 = 0
+  for r in 0 .. rows:
+    for c in 0 .. cols:
+      total := self + a[r * cols + c]
+  return total

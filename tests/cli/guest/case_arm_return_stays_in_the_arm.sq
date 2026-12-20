@@ -1,0 +1,19 @@
+io const choose = func (flag: Bool) : U32 => do:
+  let count = 9
+  case flag of
+    true => do:
+      return ()
+    false => do:
+      count := self + 1
+  return count
+io const nested = func (value: U32) : U32 => do:
+  let inner = func (input: U32) : U32 => do:
+    return input + 1
+  return inner value + 10
+io const expression_case = func (flag: Bool) : U32 => do:
+  let choice = case flag of
+    true => do:
+      return 42
+    false => do:
+      return 7
+  return choice + 1

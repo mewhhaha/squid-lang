@@ -1,0 +1,8 @@
+type State a is effect = { get: Unit -> a, set: a -> Unit }
+const provider = @effect.state (State.get F32) (State.set F32) 1.75
+io const answer = func (value: F32) => return do:
+  let (state, old) = do provider:
+    use old <- State.get F32 ()
+    use State.set F32 (@f32.add old value)
+    break old
+  break @f32.add state old

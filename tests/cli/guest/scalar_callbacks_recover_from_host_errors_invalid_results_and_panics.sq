@@ -1,0 +1,6 @@
+io const main = func (host: U32 -> U32 ! {Foreign}) => return do:
+  use next <- host 41
+  if @u32.eq next 0:
+    break @panic "host requested panic"
+  break next
+io const pure = func () => return 7

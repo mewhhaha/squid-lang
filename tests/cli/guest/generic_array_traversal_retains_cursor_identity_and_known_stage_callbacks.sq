@@ -1,0 +1,19 @@
+const run = func (stages: {update: own {rows: Array U32} -> U32 -> {rows: Array U32}}) -> (access: own {rows: Array U32}) -> events => return do:
+  for event in events:
+    access := stages.update access event
+  return access
+const update = func (access: own {rows: Array U32}) -> event => return do:
+  access.rows := do:
+    let rows = self
+    if 0 < rows.length:
+      rows[0] := rows[0] + event
+    break rows
+  return access
+const policy = {update}
+io const answer = func (input: U32) => return do:
+  let rows: Array U32 = #[input]
+  let access = {rows}
+  access := run policy access #[1, 2, 3]
+  let empty: Array U32 = #[]
+  access := run policy access empty
+  return access.rows.at 0

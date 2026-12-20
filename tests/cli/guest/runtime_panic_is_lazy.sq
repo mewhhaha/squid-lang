@@ -1,0 +1,2 @@
+const unused = @panic "unused trap"
+io const run = func (flag: Bool) : U32 => return if flag then 42 else @panic "runtime trap"

@@ -1,0 +1,2 @@
+// rejects: entry_type
+io main (xs: #[3; U32]): U32 => xs[0]

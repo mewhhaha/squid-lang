@@ -1,0 +1,9 @@
+// rejects: own_argument
+func generic_freeze (x: a): *a =>
+  return @freeze x
+io main (): U32 =>
+  let xs = #[10, 20, 30]
+  let f: *(U32 -> U32) = generic_freeze (func i => xs[i])
+  let v1 = f 0
+  xs[0] := 999
+  return v1 + f 0

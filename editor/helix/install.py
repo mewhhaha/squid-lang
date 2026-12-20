@@ -41,12 +41,12 @@ def install(highlight_only):
     library = f"squid.{extension}"
     built_library = GRAMMAR / library
     suffix = ".exe" if os.name == "nt" else ""
-    executable = REPOSITORY / f"tools/squid-cli/target/release/squid{suffix}"
+    executable = REPOSITORY / f"build/squid{suffix}"
 
     original = read_optional(languages_path) if not highlight_only else None
     if not highlight_only:
         if not executable.is_file():
-            raise RuntimeError("Build the native CLI from tools/squid-cli with cargo build --release --locked.")
+            raise RuntimeError("Build the native Goose CLI with just build.")
         compiler = REPOSITORY / "compiler-goose/build"
         if not any((compiler / f"{name}{suffix}").is_file()
                    for name in ("squidc-goose", "squidc-goose-dev")):

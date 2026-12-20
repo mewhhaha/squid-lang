@@ -1,0 +1,7 @@
+// rejects: index_proof_required
+io bad_truncate (a: own #[U8]) -> (to: U32) -> (count: U32): #[U8] =>
+  if to <= a.length and count <= a.length - to:
+    a := self.truncate 0
+    for tail in 0..count:
+      a[to + tail] := 1u8
+  return a

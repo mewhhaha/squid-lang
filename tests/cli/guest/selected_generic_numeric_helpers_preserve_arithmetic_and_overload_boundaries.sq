@@ -1,0 +1,15 @@
+const difference = func left -> right => return if left > right then left - right else right - left
+const choose = func (hash: U32) -> (x: F32) -> (y: F32): F32 => return do:
+  let value = if (hash & 1) == 0 then x else 0.0 - x
+  return value + (if (hash & 2) == 0 then y else 0.0 - y)
+type Number is data = $Number U32
+const Number.add = func (left: Number) -> (right: U32) => return do:
+  let $Number value = left
+  return value - right
+io const answer = func (input: U32): F32 => return do:
+  let rows: Array U32 = #[input, 2]
+  let count = difference rows[0] rows[1]
+  let first = choose rows[0] 2.0 4.0
+  let second = choose rows[1] 3.0 5.0
+  let custom = ($Number 10) + 3
+  return U32.to_f32 (count + custom) + first + second

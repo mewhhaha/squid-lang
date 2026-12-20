@@ -2,23 +2,14 @@
 
 ## Goose CLI and wtime
 
-`just build-goose` builds the compiler, execution host and `build/squid`
-without Cargo. The compiler gate runs the Squid suites with this Goose CLI.
-`just build` also builds the Rust CLI used for release packaging and editor
-comparisons. See [Goose CLI coverage and checks](tools/squid-cli-goose/README.md)
-before changing the release workflow.
-
-`just build` includes the required `squid-host-goose` process. Rebuild it
-with `just build-goose-host` after protocol changes. Run `just test-goose-host`
-with WABT installed. Both CLIs use Goose wtime for execution, validation
-and Stage 0 generators. Cargo enables the Rust reference runtime only for
-the test harness. The Goose CLI supports Binaryen guest optimization,
-plain Wasm policy checks through the shared Python and WABT checker, and
-WASI commands. Its project checks and builds pass generated sources to
-the compiler in memory. The two language servers advertise the same
-capabilities. Use the editor tests and corpus comparison above to check
-behavior before switching release packaging.
-[Host protocol and build instructions](tools/squid-host-goose/README.md).
+`just build` builds the compiler, Goose execution host and the only CLI,
+`build/squid`. Use `just dev` for the development build and `just package`
+for a verified local release archive. The release tag must match `VERSION`.
+The [CLI checks](tools/squid-cli-goose/README.md) and
+[host protocol](tools/squid-host-goose/README.md) cover execution, editor
+tools and source generators. See [the fixture inventory](tests/cli/README.md)
+for the scope of migrated integration coverage. ABI 8 and session protocol 2
+are unchanged.
 
 ## Goose Pen and local sparks
 

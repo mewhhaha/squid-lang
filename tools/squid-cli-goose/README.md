@@ -1,7 +1,7 @@
 # Goose CLI and editor tools
 
-Build with `just dev` or `just build-goose`. To iterate on the CLI alone, run
-`just build-goose-cli --dev`. The output is `build/squid`. The development
+Build with `just dev` or `just build`. To iterate on the CLI alone, run
+`just build-cli --dev`. The output is `build/squid`. The development
 compiler is used when the release compiler is absent. Set `SQUIDC_BIN`
 to select a particular compiler.
 
@@ -16,28 +16,27 @@ build/squid lsp --stdio
 ```
 
 The compiler gate uses this executable for the Squid suites.
-`just test-goose-cli` exercises the editor commands, including compiler
+`just test-cli` exercises the editor commands, including compiler
 diagnostics on an unsaved file. Run `just test-goose-host` with WABT
 installed and the release compiler built for the ABI and execution checks.
-Set `SQUID_BIN="$PWD/build/squid"` to run the Rust `lsp_diagnostics` and
-`wasi_cli` integration tests against Goose. When Node is on PATH the CLI
+When Node is on PATH the CLI
 tests also simulate short reads and writes in a WebAssembly instance.
 
 For native compilation, run `python3 scripts/goose_wtime.py` to fetch
 `build/wtime-aot` or set `WTIME_AOT_BIN`. On POSIX, `squid run --aot` uses
-the same standalone C library loader as the Rust CLI. The fast mode targets
+the bundled `squid-aot-runner` to load compiled libraries. The fast mode targets
 the current CPU architecture and `--opt=peak` selects the C backend.
 Use `squid build --aot input.sq -o output.so` to save a shared library.
 
-To compare formatting and lint findings across the examples, standard
-library and test suites, build both CLIs with `just build` and run
-`python3 tools/squid-cli-goose/compare.py`. CI compares complete JSON
-diagnostics in order, compares formatted bytes and runs a second formatting
-pass to check that the result stays the same.
+Run `python3 tools/squid-cli-goose/compare.py` to compare formatting and
+ordered lint reports to the reviewed [editor corpus](../../tests/cli/editor.json).
+It checks a second format pass as well. After reviewing deliberate changes,
+refresh the digests with `--record`. The [CLI fixtures](../../tests/cli/README.md)
+also exercise individual formatter and guest execution cases.
 
 ## Editor
 
-Both editors embed [the same reference](../editor-docs.json) for keyword,
+The language server embeds [the editor reference](../editor-docs.json) for keyword,
 operator and intrinsic documentation. The Goose formatter checks whitespace
 edits against the compiler lexer, normalizes expression parentheses and
 wraps long declarations, pipelines, conditionals and literals. It checks
@@ -61,7 +60,7 @@ also work from the source text. Actions include organizing imports, fixing
 lint findings, extracting a local binding and filling missing case arms.
 
 Run `python3 tools/squid-cli-goose/test.py LanguageServer` for JSON-RPC
-tests. With the release Rust CLI present, this also compares initialization,
+tests covering initialization,
 rename, signature help, type navigation and test commands on a common file.
 
 ## Optimization checks
@@ -170,13 +169,12 @@ status. A failed compilation or link leaves the previous output intact.
 
 ## Release status
 
-The release workflow still packages the Rust CLI. Goose supports ordinary
+The release workflow packages this Goose CLI. It supports ordinary
 project builds, checks, dependency bundles, ABI 8 execution, validation,
 test reports, guide topics, API documentation, package manifests, path
 and Git dependencies, native and WASI builds and the editor commands above.
-There is no fallback from the Goose executable to Rust.
 
-Matching editor capabilities does not guarantee identical results. Rename uses
+Rename uses
 lexical scope and direct imports. Complex patterns, re-exports, inferred
 types and specialized refactorings such as handler generation have incomplete
 coverage. Organize imports skips commented or split import blocks to keep

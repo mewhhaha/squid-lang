@@ -1,0 +1,5 @@
+// rejects: missing_record_field
+type Boxed is data = $Boxed { a: U32 = 1, b: U32 }
+io main (): U32 =>
+  let x = $Boxed { a: 2 }
+  return x.a

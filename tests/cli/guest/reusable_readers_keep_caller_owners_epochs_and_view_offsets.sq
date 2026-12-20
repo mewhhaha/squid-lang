@@ -1,0 +1,13 @@
+const read = func (rows: &[U32]) -> (index: U32) => return if index < rows.length then @storage.read rows index else 0
+const linked = func (value: ^U32) => return @storage.load value
+const owned = func (rows: Array U32) => return if 0 < rows.length then @storage.read rows 0 else 0
+io const answer = func (input: U32) => return do:
+  let rows: Array U32 = #[input, 9]
+  let other: Array U32 = #[7, 11]
+  let first = read (&rows[1..2]) 0
+  let second = read (&other[0..1]) 0
+  rows[1] := 12
+  let last = read (&rows[1..2]) 0
+  let links: Array U32 = #[12]
+  let link = @storage.link links 0
+  return @u32.add (owned rows) (@u32.add first (@u32.add second (@u32.add last (linked link))))

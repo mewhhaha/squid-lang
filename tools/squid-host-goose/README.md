@@ -1,7 +1,7 @@
 # Running Squid with Goose wtime
 
 `squid run` and `squid test` execute Squid ABI 8 modules in
-a native Goose process. The Rust CLI still compiles projects with Squid's
+a native Goose process. The Goose CLI compiles projects with Squid's
 Goose compiler, selects exports, parses arguments, schedules tests and
 formats results. The Goose host links wtime directly from Goose source.
 It validates and interprets Wasm, manages guest memory and handles guest
@@ -15,15 +15,13 @@ generators and validation. The release workflow installs it next to
 
 ```sh
 just build
-./tools/squid-cli/target/release/squid run examples/scalar.sq answer
-./tools/squid-cli/target/release/squid test tests/std/iter.sq --json
+./build/squid run examples/scalar.sq answer
+./build/squid test tests/std/iter.sq --json
 just test-goose-host
 ```
 
 The scalar example prints `42`. The last command checks the process
 protocol, uses WABT's `wat2wasm` for isolation tests and runs the Squid suites.
-Rust integration tests enable the separate `rust-reference` feature to
-exercise low-level stores and callbacks. The CLI has no Rust engine switch.
 
 Rebuild the host with `just build-goose-host`. The build verifies and caches
 [wtime 0.18.4](https://github.com/mewhhaha/wtime/commit/fcbf0e5e9870585465c47ddda02c0326fea78d5c).
@@ -33,8 +31,7 @@ a local AOT test, run `python3 scripts/goose_wtime.py` and set
 `WTIME_AOT_BIN="$PWD/build/wtime-aot"` in the environment.
 
 The CLI honors `SQUID_GOOSE_HOST` first. Otherwise it looks beside its
-executable. Binaries in the checkout's Cargo target directory can also
-use `build/squid-host-goose`. Missing hosts fail explicitly.
+executable. Missing hosts fail explicitly.
 
 ## Execution and isolation
 

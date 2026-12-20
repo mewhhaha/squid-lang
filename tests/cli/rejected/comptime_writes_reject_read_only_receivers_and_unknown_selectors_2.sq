@@ -1,0 +1,5 @@
+// rejects: unknown_value
+io main (): U32 =>
+  let value = { x: 1 }
+  value.(field) := 2
+  return value.x

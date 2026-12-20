@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io main (_: Unit): U32 =>
+  let empty: #[0; U32] = #[]
+  let (_, x) = empty.pop_last
+  return x

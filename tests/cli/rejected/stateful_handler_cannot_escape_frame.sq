@@ -1,0 +1,8 @@
+// rejects: borrow_conflict
+type Log is effect = { write: U32 -> Unit }
+func leak (): Log =>
+  let count = 0
+  handler h: Log =>
+    write x => count := count + x
+  return h
+io main (): U32 => return 0

@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io run (): U32 =>
+  let items = #[()]
+  @storage.pop items
+  return items.length

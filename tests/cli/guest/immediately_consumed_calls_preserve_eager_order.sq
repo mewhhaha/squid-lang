@@ -1,0 +1,10 @@
+const divide = func (input: U32) => return @u32.div 7 input
+const predicate = func (input: U32) => return @u32.eq input 0
+io const direct = func (input: U32) => return do:
+  let value = divide input
+  return value
+io const choice = func (input: U32) => return do:
+  let condition = predicate input
+  if condition:
+    return 5
+  return 6

@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+const scaled = func (value: U32) => return from value / 65536.0
+io const wrong = func (index: U32) : U32 => return do:
+  let x = scaled index + 0.5
+  break @u32.add x 1

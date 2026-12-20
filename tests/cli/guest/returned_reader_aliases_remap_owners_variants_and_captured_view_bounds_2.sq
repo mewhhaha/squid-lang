@@ -1,0 +1,7 @@
+const copied = func (rows: Array U32) => return @copy rows
+io const answer = func (input: U32): U32 => return do:
+  let original: Array U32 = #[input]
+  let independent = copied original
+  if 0 < independent.length:
+    independent[0] := 9
+  return original[0] + independent.at 0

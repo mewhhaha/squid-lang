@@ -1,0 +1,3 @@
+// rejects: aliased_update
+const table: #[U32] = #[10, 20, 30, 40]
+io write (_: Unit): #[U32] => @simd.store table 0 (9, 8, 7, 6)

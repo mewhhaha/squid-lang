@@ -1,0 +1,7 @@
+const add = func left => return func right => return @u32.add left right
+const plus_one = add 1
+const apply = func callable => return func value => return callable value
+io const run = func (value: U32) : U32 => return add (apply plus_one value) 1
+io const convert = func (value: U32) : F32 => return do:
+  let conversion = func (input: U32) : F32 => return @u32.to_f32 input
+  break conversion value

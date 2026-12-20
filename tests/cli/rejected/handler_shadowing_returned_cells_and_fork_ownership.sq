@@ -1,0 +1,13 @@
+// rejects: spent_value
+type Ping is effect = { ping: Unit -> *#[U32] }
+io main (): U32 =>
+  let r = { a: #[10, 20], b: #[30, 40] }
+  handler h_ping: Ping =>
+    ping () =>
+      let f = @freeze r.a
+      r.b[0] := 31
+      return f
+  let leaked = (func () => return use Ping.ping ()).handle h_ping
+    .run ()
+  r.a[0] := 999
+  return leaked[0] * 1000 + r.a[0]

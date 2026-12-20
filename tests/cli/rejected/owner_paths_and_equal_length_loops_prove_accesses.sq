@@ -1,0 +1,7 @@
+// rejects: array_bounds
+type World = { rows: #[U32] }
+io stale_field (state: own World): U32 =>
+  if 0 < state.rows.length:
+    state.rows := #[]
+    return state.rows[0]
+  return 0

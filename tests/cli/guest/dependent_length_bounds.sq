@@ -1,0 +1,25 @@
+import * as index from "std/index"
+
+func sum_three (a: #[n; U32]) -> (b: #[n; U32]) -> (c: #[n; U32]) -> (idx: U32): U32 =>
+  if let $Just proof = index.checked a idx:
+    return a[proof] + b[proof] + c[proof]
+  return 0
+
+func sum_post_trap (a: #[n; U32]) -> (b: #[n; U32]) -> (c: #[n; U32]) -> (idx: U32): U32 =>
+  let proof = @storage.index a idx
+  let x = a[proof]
+  let y = b[proof]
+  let z = c[proof]
+  return x + y + z
+
+io test_guarded (idx: U32): U32 =>
+  let a: #[4; U32] = #[10, 20, 30, 40]
+  let b: #[4; U32] = #[1, 2, 3, 4]
+  let c: #[4; U32] = #[100, 200, 300, 400]
+  return sum_three a b c idx
+
+io test_post_trap (idx: U32): U32 =>
+  let a: #[4; U32] = #[10, 20, 30, 40]
+  let b: #[4; U32] = #[1, 2, 3, 4]
+  let c: #[4; U32] = #[100, 200, 300, 400]
+  return sum_post_trap a b c idx

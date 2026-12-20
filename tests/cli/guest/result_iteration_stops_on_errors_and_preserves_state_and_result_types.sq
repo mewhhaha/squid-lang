@@ -1,0 +1,21 @@
+io const run = func (count: U32) => return Result.unwrap_or 0 (Result.iterate 0 (func i => return
+  $Ok (if i < count then $Continue (i + 1) else $Done i)))
+io const stop = func (host: U32 -> Bool ! {Foreign}) => return do:
+  use outcome <- Result.iterate 0 (func i => return do:
+    use failed <- host i
+    if failed:
+      break $Err i
+    if i == 10:
+      break $Ok ($Done #[42.0])
+    break $Ok ($Continue (i + 1)))
+  break case outcome of
+    $Ok value => if value.length > 0 then value[0] else 0.0
+    $Err error => F32.from error
+const keep = func host => return func candidate => return case candidate of
+  $Ok value => do:
+    use observed <- host value
+    break $Ok value
+  $Err error => $Err error
+io const prefix = func (host: U32 -> Bool ! {Foreign}) => return do:
+  use candidate <- keep host ($Ok 7)
+  break Result.unwrap_or 0 candidate

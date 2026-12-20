@@ -89,7 +89,7 @@ The adapter generators also read two hand-maintained models.
 ## Running with Goose wtime
 
 For a scalar export, the Goose compiler and Goose wtime can run the
-entire example without building the Rust CLI. From the repository root,
+entire example without building the CLI. From the repository root,
 with the release compiler and sibling wtime tools built, run
 
 ```sh
@@ -126,14 +126,12 @@ describes invalidation and the first edit after a hit.
 ## Tests
 
 - `just test` (or `python3 scripts/test_compiler.py`) runs the Python tooling
-  tests, release build, verifiers, three reference suites, Rust CLI tests,
-  the Goose CLI build and the native Squid suites. See [the handoff](../CONTINUE.md)
+  tests, release build, verifiers, three reference suites, Goose CLI and host tests and the native Squid suites. See [the handoff](../CONTINUE.md)
   for current qualification results.
 - `python3 scripts/test_compiler.py --dev [FILES...]` builds the debug compiler
   and runs the specified `.sq` files, defaulting to `tests/std`. Use
   `squid test tests/std` and `squid test tests/lang` to run the native suites
-  against the current toolchain, and `cargo test --locked --manifest-path
-  tools/squid-cli/Cargo.toml` for the Rust suites.
+  against the current toolchain, and `just test-cli` for CLI tests.
 - The reference suites check recorded baselines and reviewed output changes:
   - `python3 compiler-goose/tools/test_fixtures.py` builds each program in
     `tests/fixtures/` and checks its exit code, Wasm and result records.

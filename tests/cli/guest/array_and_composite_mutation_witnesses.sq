@@ -1,0 +1,12 @@
+type Holder is data = $Holder { arr: #[U32] }
+func body (sw: *Holder) -> (x: U32): U32 =>
+  let r: Holder = @copy sw
+  let _ = @simd.store r.arr 0 (@u32.add x 10, 0, 0, 0)
+  let ra = r.arr
+  let sa = sw.arr
+  if ra.length > 0 and sa.length > 0:
+    return @u32.add ra[0] sa[0]
+  return 0
+io good (xs: #[U32]): #[U32] =>
+  let sw: *Holder = @freeze ($Holder { arr: #[1, 2, 3, 4] })
+  return @spark #[body sw x | x <- xs]

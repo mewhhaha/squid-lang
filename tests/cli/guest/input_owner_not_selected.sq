@@ -1,0 +1,9 @@
+type Source is data = $Source U32
+type Target is data = $Target U32
+const Source.from = func value => return @panic "input owner was selected"
+const Target.from = func (source:Source) => return do:
+  let $Source value=source
+  break $Target (@u32.add value 1)
+io const answer = func () => return do:
+  let $Target value:Target = @type.result "from" ($Source 41)
+  break value

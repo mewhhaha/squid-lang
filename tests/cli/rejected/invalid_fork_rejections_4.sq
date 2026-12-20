@@ -1,0 +1,7 @@
+// rejects: result_not_owned
+io main (): U32 =>
+  let xs = #[1, 2, 3]
+  let leaked: *#[U32] = fork xs:
+    xs[0] := 9
+    return @freeze xs
+  return leaked[0]

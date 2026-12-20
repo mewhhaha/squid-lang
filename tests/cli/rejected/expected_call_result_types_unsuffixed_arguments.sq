@@ -1,0 +1,2 @@
+// rejects: type_mismatch
+io answer (): #[U64] => return Array.create 2 0u32

@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+type Mul left { right, out } is trait = { mul: left -> right -> out }
+const U32.Mul: Mul U32 { right: U32, out: U32 } = { mul: U32.mul }
+func bad (x: a): F32 where { Mul a { right: a, out: F32 } } => x * x
+io main (): F32 => bad 5

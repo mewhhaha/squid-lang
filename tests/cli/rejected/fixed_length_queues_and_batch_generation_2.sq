@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+io read (i: U32): U32 =>
+  let a: #[3; U32] = #[15, 23, 42]
+  let b: #[1; U32] = #[7]
+  let proof = @storage.index a i
+  return b[proof]

@@ -1,0 +1,8 @@
+// rejects: type_mismatch
+const twice: a -> a where { associated "add" a a a } = func value => return value + value
+const alias = twice
+io const answer = func () => return do:
+  let local = alias
+  let integer = local 20
+  let choose: a -> a where { type_rep a } = func value => return value
+  break @u32.add (choose integer) (@f32.to_u32 (local (choose 1.0)))

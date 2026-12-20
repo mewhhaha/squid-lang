@@ -1,0 +1,9 @@
+type Token is opaque = U32
+type Pair is opaque = (U32, U32)
+io const guarded = func (value: U32) => return do:
+  let $Token 7 = $Token value else:
+    break 99
+  break 42
+io const pair = func (value: U32) => return do:
+  let $Pair (left, right) = $Pair (value, 2)
+  break @u32.add left right

@@ -1,0 +1,18 @@
+type Count is opaque = U32
+type Floating is opaque = F32
+type Box a is opaque = a
+const make_count: U32 -> Count = func value => return $Count value
+const read_count: Count -> U32 = func ($Count value) => return value
+const make_floating: F32 -> Floating = func value => return $Floating value
+const read_floating: Floating -> F32 = func ($Floating value) => return value
+const box = $Box
+const unbox = func ($Box value) => return value
+const captured = func () => return do:
+  let constructor = $Floating
+  break func value => return read_floating (constructor value)
+io const unsigned = func (value: U32) => return read_count (make_count value)
+io const floating = func (value: F32) => return read_floating (make_floating value)
+io const generic_unsigned = func (value: U32) => return unbox (box value)
+io const generic_floating = func (value: F32) => return unbox (box value)
+io const captured_floating = func (value: F32) => return (captured ()) value
+io const folded = read_floating ($Floating 42.5)

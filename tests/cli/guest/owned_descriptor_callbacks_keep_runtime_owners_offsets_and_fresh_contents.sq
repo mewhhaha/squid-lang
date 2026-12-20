@@ -1,0 +1,11 @@
+const reading = func (rows: &[U32]) -> (index: U32) => return do:
+  let callback = func (at: U32) => return rows.at at
+  return callback index
+io const answer = func (input: U32) => return do:
+  let first: Array U32 = #[input, 9]
+  let second: Array U32 = #[7, 11]
+  let before = reading (&first[1..2]) 0
+  let other = reading (&second[0..1]) 0
+  first[1] := 12
+  let after = reading (&first[1..2]) 0
+  return @u32.add input (@u32.add before (@u32.add other after))

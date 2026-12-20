@@ -1,0 +1,8 @@
+@[noinline]
+func size (xs: &[U32]): U32 => return xs.length
+@[noinline]
+func again (xs: &[U32]): U32 => return size (&xs[..])
+io whole (xs: #[U32]): U32 => return again (&xs[..])
+io suffix (start: U32): U32 =>
+  let xs = #[3, 5]
+  return size (&xs[start..])

@@ -1,0 +1,4 @@
+// rejects: kernel_type
+func i (_: U32): { f: Unit -> Unit } => return { f: func () => return () }
+func s (st: own { f: Unit -> Unit }) -> (_: U32): ({ f: Unit -> Unit }, U32) => return (st, 0)
+#process const bad_state: Process [U32, U32, U32] = { init: i, step: s }

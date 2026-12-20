@@ -1,0 +1,20 @@
+import * as index from "std/index"
+
+func take_first (queue: #[Index n]): Maybe (Index n) => queue.get 0
+
+io queued (i: U32): U32 =>
+  let values: #[3; U32] = #[15, 23, 42]
+  let $Just proof = index.checked values i else:
+    return 0
+  let queue = #[proof]
+  let $Just front = take_first queue else:
+    return 0
+  values[front] := values[front] + 1
+  return values[front]
+
+io batch (): U32 =>
+  let values: #[3; U32] = #[15, 23, 42]
+  let total = 0
+  for proof in index.all values:
+    total := self + values[proof]
+  return total

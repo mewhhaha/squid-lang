@@ -1,0 +1,4 @@
+type Source s is trait = { first: s -> U32 }
+const U32.Source: Source U32 = { first: func value => return value }
+const Array.Source: Source #[a] where { Source a } = { first: func values => return if @u32.lt 0 (@array.length values) then Source.first (@array.get values 0) else 0 }
+io const answer = func (value: U32) => return Source.first #[#[value]]

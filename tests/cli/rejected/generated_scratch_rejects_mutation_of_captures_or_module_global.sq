@@ -1,0 +1,7 @@
+// rejects: aliased_update
+const write = func (destination: own Array F32) -> (input: F32): Array F32 => return do:
+  let _ = @array.generate 3 (func (index: U32) => return do:
+    destination := @storage.push self (input + U32.to_f32 index)
+    return input)
+  return destination
+io const answer = func (input: F32) => return write #[] input

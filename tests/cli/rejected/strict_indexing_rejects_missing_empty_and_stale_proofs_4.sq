@@ -1,0 +1,7 @@
+// rejects: index_proof_required
+io read (i: U32): U32 =>
+  let xs = #[3, 4]
+  let ys = #[5]
+  if i < xs.length:
+    return ys[i]
+  return 0

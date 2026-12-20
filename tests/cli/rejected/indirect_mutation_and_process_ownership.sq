@@ -1,0 +1,7 @@
+// rejects: aliased_update
+func touch (row: #[U32]): U32 =>
+  row := @storage.push self 1
+  return row[0]
+io bad (): #[U32] =>
+  let seed: #[U32] = #[0]
+  return @spark #[touch row | row <- #[seed]]

@@ -389,6 +389,14 @@ io noop (): Unit => ()
 
 
 class Editor(unittest.TestCase):
+    def test_formatter_examples(self):
+        cases = json.loads((ROOT / "tests/cli/formatter.json").read_text())
+        for name, (source, expected) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(cli("fmt", "--stdin", source=source), expected)
+                cli("fmt", "--stdin", "--check", source=expected)
+
+
     def test_spacing(self):
         for before, after in [
             ('import { f } from "./a"\nfunc g x =>\n  return f x\nfunc h x => x',
@@ -563,7 +571,7 @@ class Editor(unittest.TestCase):
             self.assertNotIn("RAW_INTRINSIC", cli("lint", std, "--json"))
 
 
-def editor_session(docs, requests, root=None, cli_path=CLI):
+def editor_session(docs, requests, root=None):
     frames = []
 
     def send(method, params, key=None):
@@ -584,7 +592,7 @@ def editor_session(docs, requests, root=None, cli_path=CLI):
              "position": {"line": line, "character": col}, **options}, key)
     send("shutdown", {}, "end")
     send("exit", {})
-    out = subprocess.check_output([cli_path, "lsp"], input=b"".join(frames), timeout=15)
+    out = subprocess.check_output([CLI, "lsp"], input=b"".join(frames), timeout=15)
     replies = {}
     while out:
         header, out = out.split(b"\r\n\r\n", 1)
@@ -597,7 +605,6 @@ def editor_session(docs, requests, root=None, cli_path=CLI):
 
 
 class LanguageServer(unittest.TestCase):
-    @unittest.skipUnless((ROOT / "tools/squid-cli/target/release/squid").is_file(), "needs Rust CLI")
     def test_editor_reference(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"
@@ -614,13 +621,17 @@ class LanguageServer(unittest.TestCase):
                 "test": ("codeLens", 0, 0, {}),
                 "type": ("typeDefinition", 5, 6, {}),
             }
-            def compare(binary):
-                r = editor_session({uri: source}, requests, Path(tmp).as_uri(), binary)
-                return (r["init"]["capabilities"], r["prepare"], r["rename"],
-                        r["call"]["activeParameter"], r["test"][0]["command"],
-                        r["type"]["range"]["start"]["line"])
-
-            self.assertEqual(compare(CLI), compare(ROOT / "tools/squid-cli/target/release/squid"))
+            r = editor_session({uri: source}, requests, Path(tmp).as_uri())
+            self.assertEqual(r["init"]["capabilities"]["positionEncoding"], "utf-16")
+            self.assertEqual(r["prepare"]["placeholder"], "x")
+            edits = r["rename"]["changes"][uri]
+            self.assertEqual([e["newText"] for e in edits], ["px", "x: px"])
+            self.assertEqual(edits[0]["range"], r["prepare"]["range"])
+            self.assertEqual(r["call"]["activeParameter"], 1)
+            command = r["test"][0]["command"]
+            self.assertEqual(command["command"], "squid.runTest")
+            self.assertEqual(command["arguments"], [str(src), "point"])
+            self.assertEqual(r["type"]["range"]["start"]["line"], 0)
 
     def test_refactors_and_source_actions(self):
         uri = "file:///tmp/actions.sq"

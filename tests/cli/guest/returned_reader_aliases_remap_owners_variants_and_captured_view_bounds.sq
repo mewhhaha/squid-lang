@@ -1,0 +1,5 @@
+const window = func (rows: &[U32]) -> (end: U32) => return rows.view 1 end
+io const answer = func (input: U32): U32 => return do:
+  let rows: Array U32 = #[7, 11]
+  let returned = window (&rows[0..2]) input
+  return returned.at 0

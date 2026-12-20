@@ -1,0 +1,12 @@
+type Identity a { item } is trait = { id: a -> item }
+const U32.Identity: Identity U32 { item: U32 } = { id: func value => return value }
+type RecordBox a = { value: Identity.item a, items: #[Identity.item a] }
+const keep: a -> a.item where { Identity a } = func value => return Identity.id value
+const relay: (Unit -> a ! {Foreign}) -> (Unit -> a ! {Foreign}) = func value => return value
+io const count: U32 -> U32 = func (value: U32) => return do:
+  let record: RecordBox U32 = { value: keep value, items: #[value] }
+  break @u32.add record.value (@array.length record.items)
+io const run = func (callback: Unit -> U32 ! {Foreign}) => return do:
+  let selected = relay callback
+  use value <- selected ()
+  break keep value

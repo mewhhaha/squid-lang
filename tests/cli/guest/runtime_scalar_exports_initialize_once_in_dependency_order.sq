@@ -1,0 +1,8 @@
+io let integer: U32 = @u32.add base 2
+let base: U32 = 40
+io let floating: F32 = @f32.add 1.25 2.5
+io let enabled: Bool = true
+io let empty: Unit = ()
+io const use_values = func () => return @u32.add integer base
+const unused = @panic "unused const"
+let unused_runtime = @panic "unused initializer"

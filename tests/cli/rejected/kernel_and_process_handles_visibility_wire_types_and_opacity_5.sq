@@ -1,0 +1,5 @@
+// rejects: kernel_effectful
+effect Ping: Unit -> U32
+func p (w: U32): U32 ! { Ping } => return Ping ()
+func r (c: U32) -> (x: U32): U32 => return x
+#kernel const k: Kernel [U32, U32, U32] = { prepare: p, run: r }

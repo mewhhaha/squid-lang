@@ -1,0 +1,7 @@
+// rejects: aliased_update
+const shared_arr: #[U32] = #[1, 2, 3]
+func p_init (_: U32): #[U32] => return #[0]
+func p_step (s: own #[U32]) -> (cmd: U32): (#[U32], U32) =>
+  let _ = @storage.push shared_arr cmd
+  return (s, shared_arr[0])
+#process const bad2: Process [U32, U32, U32] = { init: p_init, step: p_step }

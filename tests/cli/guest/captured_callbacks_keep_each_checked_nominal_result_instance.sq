@@ -1,0 +1,11 @@
+type Box is data = $Box U32
+const mapped = func transform -> candidate => return Maybe.map transform candidate
+io const answer = func (input: U32): U32 => return do:
+  let rows: Array U32 = #[input]
+  let first = mapped (func value => return $Just (value + rows[0])) ($Just 2)
+  let second = mapped (func value => return $Box (value + rows[0])) ($Just 3)
+  let $Just ($Just a) = first else:
+    return 0
+  let $Just ($Box b) = second else:
+    return 0
+  return a + b

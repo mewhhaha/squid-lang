@@ -1,0 +1,4 @@
+// rejects: array_bounds
+io read (i: U32): U32 =>
+  let xs: #[U32] = #[]
+  return xs[i]

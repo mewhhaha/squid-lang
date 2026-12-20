@@ -10,7 +10,7 @@ from editor.helix.languages import install_squid_language
 ROOT = Path(__file__).resolve().parents[2]
 OPTIONS = {
     "repository": "/projects/squid-lang",
-    "executable": "/projects/squid-lang/tools/squid-cli/target/release/squid",
+    "executable": "/projects/squid-lang/build/squid",
     "definition": (ROOT / "editor/helix/languages.toml").read_text(encoding="utf-8"),
 }
 LEGACY = '''# >>> squid (managed by /projects/squid) >>>

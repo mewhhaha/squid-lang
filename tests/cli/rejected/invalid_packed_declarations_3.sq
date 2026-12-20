@@ -1,0 +1,4 @@
+// rejects: unsupported_attribute
+@[packed]
+type BadField is data = $BadField { xs: #[U32] }
+io main (_: Unit): U32 => 0

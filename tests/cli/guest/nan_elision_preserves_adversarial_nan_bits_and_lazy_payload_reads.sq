@@ -1,0 +1,41 @@
+type Vec3 is data = $Vec3 { x: F32, y: F32, z: F32 }
+
+io finite_f32_math (n: U32): #[F32] =>
+  let f = U32.to_f32 (n & 1023)
+  let a = f * 0.25
+  let b = f * 0.5 + 1.0
+  let c = b - a
+  // Adversarial values that CAN produce NaN MUST STILL canonicalize to 0x7fc00000!
+  let zero = U32.to_f32 (n & 0)
+  let inf = 1.0 / zero
+  let nan_sub = inf - inf
+  let nan_mul = zero * inf
+  let big = 1.0e25 * 1.0e25
+  let nan_big = big - big
+  let nan_div = zero / zero
+  return #[a, b, c, nan_sub, nan_mul, nan_big, nan_div]
+
+// Lazy variant payload load: tag checked before loading payload words; wildcard skips payload; OOB still traps
+io lazy_variant_scan (n: U32): U32 =>
+  let pool: #[Maybe Vec3] = @array.fill n $Nothing
+  if pool.length < n:
+    return 0
+  for i in 0 .. n:
+    if (i % 4) == 0:
+      let f = U32.to_f32 (i + 1)
+      pool[i] := $Just ($Vec3 { x: f, y: f * 2.0, z: f * 3.0 })
+  let sum = 0.0
+  let present: U32 = 0
+  for i in 0 .. n:
+    if let $Just ($Vec3 { x, y, z }) = pool[i]:
+      sum := self + x + y + z
+    present := self + (case pool[i] of
+      $Just _ => 1
+      $Nothing => 0)
+  return F32.to_u32 sum * 100 + present
+
+io lazy_variant_oob (n: U32): U32 =>
+  let pool: #[Maybe Vec3] = @array.fill n $Nothing
+  if let $Just ($Vec3 { x, y, z }) = pool.at n:
+    return F32.to_u32 (x + y + z)
+  return 0

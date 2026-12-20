@@ -7,9 +7,8 @@ Source-only sessions retain their existing request/reply behavior.
 
 Implementation: [native_assets.goose](../../compiler-goose/src/backend/native_assets.goose),
 [native_asset_readers.goose](../../compiler-goose/src/backend/native_asset_readers.goose),
-[native_asset_wgsl.goose](../../compiler-goose/src/backend/native_asset_wgsl.goose). Independent framing
-and conformance tests live in
-[native_asset_protocol.rs](../../tools/squid-cli/tests/serve_scoped_and_types/native_asset_protocol.rs).
+[native_asset_wgsl.goose](../../compiler-goose/src/backend/native_asset_wgsl.goose). The earlier framing and conformance tests are archived in
+[native_asset_protocol.rs](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/serve_scoped_and_types/native_asset_protocol.rs).
 
 ## Open and acquire inputs
 
@@ -315,12 +314,3 @@ reaps the process. There is no wire cancel message. Already copied successful
 Wasm and resources remain valid. Checkpoints capture the compiler's successful
 semantic candidate, not a permission to skip reacquiring external inputs in a
 new process; native asset configuration must be supplied again on reopen.
-
-## Verification
-
-Run the independent wire/conformance suite with:
-
-```sh
-SQUIDC_BIN=/absolute/path/to/squidc cargo test --locked \
-  --manifest-path tools/squid-cli/Cargo.toml --test serve_scoped_and_types native_asset_protocol::
-```

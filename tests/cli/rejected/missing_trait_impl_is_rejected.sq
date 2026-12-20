@@ -1,0 +1,6 @@
+// rejects: missing_implementation
+type Eq a is trait = { eq: a -> a -> Bool }
+type Foo is data = $Foo U32
+func same (x: a) -> (y: a): Bool where { Eq a } => x.eq y
+io main (): U32 =>
+  return if same ($Foo 1) ($Foo 1) then 1 else 0

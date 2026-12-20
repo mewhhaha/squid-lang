@@ -1,0 +1,6 @@
+io const answer = func (flag: Bool) : U32 => do:
+  let inner = do:
+    if flag:
+      return 7
+    return 3
+  return inner + 1

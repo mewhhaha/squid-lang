@@ -1,0 +1,2 @@
+// rejects: unknown_value
+io forge () => return $Process 0

@@ -1,0 +1,6 @@
+// rejects: index_proof_required
+io bad_order (xs: #[U32]) -> (s: U32): U32 =>
+  if s <= xs.length:
+    let v = &xs[s..0]
+    return v.length
+  return 0

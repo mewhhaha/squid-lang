@@ -1,0 +1,3 @@
+// rejects: operator_associativity
+func id x => x
+io const bad = func () => 1 |> id <| 2

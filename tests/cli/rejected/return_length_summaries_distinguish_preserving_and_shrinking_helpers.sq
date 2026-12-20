@@ -1,0 +1,10 @@
+// rejects: index_proof_required
+func maybe_empty (xs: #[U32]) -> (flag: Bool): #[U32] =>
+  if flag:
+    return #[]
+  return xs.copy
+
+io run_bad (flag: Bool): U32 =>
+  let xs: #[U32] = #[1, 2, 3]
+  let ys = maybe_empty xs flag
+  return ys[0]

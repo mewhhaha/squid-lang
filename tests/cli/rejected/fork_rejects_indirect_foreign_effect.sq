@@ -1,0 +1,15 @@
+// rejects: sealed_effect
+type Boom is effect = { fire: U32 -> U32 }
+io main (cb: U32 -> U32 ! {Foreign}): U32 =>
+  let xs = #[1, 2]
+  handler h_boom: Boom =>
+    fire x => return use cb x
+  use v <- (func () =>
+    use r <- fork xs:
+      xs[0] := 99
+      use res <- Boom.fire 42
+      return res + xs[0]
+    return r
+  ).handle h_boom
+    .run ()
+  return v * 100 + xs[0]

@@ -1,0 +1,7 @@
+// rejects: type_mismatch
+import * as iter from "std/iter"
+type Catalog is data = $Catalog U32
+func Catalog.stream_from (source: Catalog) -> (offset: Bool): [U32] =>
+  return iter.range 0 10
+io page (n: U32): U32 =>
+  return $Catalog n |> iter.skip n |> iter.sum

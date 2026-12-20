@@ -1,0 +1,2 @@
+// rejects: type_mismatch
+io bad (_: Unit): U32 => return false

@@ -424,7 +424,7 @@ or project settings. [How verified libraries work](docs/compiler/PROJECT_PROTOCO
 
 ### Build from source
 
-Install Clang, Python 3.12+, curl and Rust 1.99. The build fetches pinned
+Install Clang, Python 3.12+ and curl. The build fetches pinned
 Goose and wtime sources as needed. Run `just build` or use the commands below from the repository root.
 
 ```sh
@@ -432,20 +432,21 @@ Goose and wtime sources as needed. Run `just build` or use the commands below fr
 python3 scripts/build_compiler.py --release
 python3 scripts/build_goose_host.py
 python3 scripts/build_goose_cli.py
-cargo build --release --locked --manifest-path tools/squid-cli/Cargo.toml
 
 # Run the Squid test suites via wtime
 ./build/squid test tests/std
 ./build/squid test tests/lang
 ```
 
-The [Goose CLI](tools/squid-cli-goose/README.md) runs the compiler gate's
-Squid suites and includes a development formatter, linter and language server.
-The packaged CLI still uses Rust while editor and command coverage catches up.
+The [Goose CLI](tools/squid-cli-goose/README.md) at `build/squid` is the
+same executable used for development, the compiler gate and release archives.
+Add `$PWD/build` to PATH to use it from another directory.
 
-For the full compiler gate, install WABT and run `just test` or
-`python3 scripts/test_compiler.py`. The Rust integration tests use pinned Pen
-and Ink sibling sources and a matching `wtime-aot`. [CI setup](.github/workflows/compiler.yml)
+Install WABT and run `just test` or `python3 scripts/test_compiler.py` for the
+full compiler gate. Run `just package` to fetch the pinned standalone wtime
+tools, build the local archive in `dist/`, unpack it and run the release
+checks. The version comes from [VERSION](VERSION). Packaging does not publish
+a release.
 
 ## Documentation
 

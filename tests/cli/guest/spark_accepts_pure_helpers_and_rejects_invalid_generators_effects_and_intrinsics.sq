@@ -1,0 +1,4 @@
+func hidden (x: U32): U32 => return @u32.add x 1
+const captured: U32 = 5
+io pure_spark (xs: Array U32): Array U32 => return @spark #[@u32.add (hidden x) captured | x <- xs]
+io range_spark (n: U32): Array U32 => return @spark #[@u32.add x 10 | x <- 0..n]

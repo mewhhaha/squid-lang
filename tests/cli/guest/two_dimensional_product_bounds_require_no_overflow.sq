@@ -1,0 +1,26 @@
+func mat_sum_bounded (a: #[U32]) -> (rows: U32) -> (cols: U32): U32 =>
+  if rows > 4096 or cols > 4096:
+    return 0
+  if a.length < rows * cols:
+    return 0
+  let out: #[U32] = @array.fill (rows * cols) 0
+  let total: U32 = 0
+  for r in 0 .. rows:
+    for c in 0 .. cols:
+      let v = a[r * cols + c]
+      out[r * cols + c] := v + 1
+      total := self + out[r * cols + c]
+  return total
+
+func mat_sum_div_guard (a: #[U32]) -> (rows: U32) -> (cols: U32): U32 =>
+  if cols == 0 or rows > a.length / cols:
+    return 0
+  let total: U32 = 0
+  for r in 0 .. rows:
+    for c in 0 .. cols:
+      total := self + a[r * cols + c]
+  return total
+
+io run_2d (): U32 =>
+  let a: #[U32] = #[1, 2, 3, 4, 5, 6]
+  return mat_sum_bounded a 2 3 + mat_sum_div_guard a 2 3

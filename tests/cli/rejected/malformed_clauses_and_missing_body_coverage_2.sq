@@ -1,0 +1,2 @@
+// rejects: invalid_constraint
+io const answer: U32 where { associated "add" U32 U32 } = 42

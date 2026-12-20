@@ -1,0 +1,4 @@
+io const empty = @array.length (@array.generate 0 (func (index: U32) : U32 => return @panic "unvisited"))
+io const generated = @array.get (@array.generate 3 (func (index: U32) : U32 => return @u32.add index 40)) 2
+io const filled = @array.get (@array.fill 3 42) 2
+io const small = func () => return @array.get (@array.generate 3 (func (index: U32) : U32 => return @u32.add index 40)) 2

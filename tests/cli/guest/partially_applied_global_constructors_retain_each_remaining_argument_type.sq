@@ -1,0 +1,9 @@
+type Rect is data = $Rect {x: U32}
+type Node is data = $Node {role: U32, id: U32, parent: U32, name: &[U32], rect: Rect}
+const node = func (role: U32) -> (id: U32) -> (parent: U32) -> (name: &[U32]) -> (rect: Rect) => return
+  $Node {role, id, parent, name, rect}
+const group = node 7
+io const answer = func (input: U32) => return do:
+  let names: Array U32 = #[input]
+  let made = group 2 3 (&names[0..1]) ($Rect {x: 5})
+  return made.role + made.id + made.parent + made.name.at 0 + made.rect.x

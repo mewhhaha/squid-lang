@@ -1,0 +1,2 @@
+// rejects: integer_range
+io bad (_: Unit): U16 => 65536u16

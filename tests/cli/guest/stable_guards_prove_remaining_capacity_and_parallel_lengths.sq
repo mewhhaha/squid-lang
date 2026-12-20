@@ -1,0 +1,14 @@
+type Packet = { items: #[U32], ids: #[U32], start: U32, count: U32 }
+func read (p: Packet): U32 =>
+  if p.ids.length == 0 or p.items.length != p.ids.length:
+    return 0
+  if p.start > p.items.length or p.count > p.items.length - p.start:
+    return 0
+  let view = &p.items[p.start..p.start + p.count]
+  return p.items[0] + view.length
+io run (i: U32): U32 =>
+  let p: Packet = { items: #[8, 9], ids: #[0, 1], start: i, count: 1 }
+  return read p
+io probe (items: #[U32]): U32 =>
+  let p: Packet = { items, ids: #[0], start: 0, count: 0 }
+  return read p

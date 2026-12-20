@@ -9,10 +9,10 @@ and stdout in length-prefixed frames. The `serve-project` wire version is 1.
   [project_server.goose](../../compiler-goose/src/reuse/project_server.goose) and
   [project_frames.goose](../../compiler-goose/src/reuse/project_frames.goose);
 - the reference client:
-  [Rust ProjectClient](../../tools/squid-cli/src/project_client.rs)
+  [Goose project client](../../tools/squid-cli-goose/live.goose)
   ([PROJECT_CLIENT.md](PROJECT_CLIENT.md));
 - protocol conformance laws:
-  [protocol conformance laws](../../tools/squid-cli/tests/serve_tiers_and_waves/project_protocol.rs);
+  [protocol conformance laws](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/serve_tiers_and_waves/project_protocol.rs);
 - native typed imports and resource snapshots:
   [NATIVE_ASSETS.md](NATIVE_ASSETS.md);
 - editor completion: [EDITOR_COMPLETION.md](EDITOR_COMPLETION.md).
@@ -696,13 +696,7 @@ under Session; their numeric value must be exactly 1. Other uncoercible values
 are JSON parser errors. The native client rejects a wrong hello version
 and reaps the child.
 
-Run the [Rust protocol suite](../../tools/squid-cli/tests/serve_tiers_and_waves/project_protocol.rs)
-against a built compiler.
-
-```sh
-SQUIDC_BIN=/absolute/path/to/squidc cargo test --locked \
-  --manifest-path tools/squid-cli/Cargo.toml --test serve_tiers_and_waves project_protocol::
-```
+The protocol suite at the [last pre-migration checkpoint](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/serve_tiers_and_waves/project_protocol.rs) records earlier coverage.
 
 The suite covers version
 admission, canonical request/reply fields, malformed and oversized frames,

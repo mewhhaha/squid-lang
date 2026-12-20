@@ -1,0 +1,2 @@
+// rejects: higher_rank_constraint
+io const answer = func (callback: U32 -> U32 where {}) => return 42

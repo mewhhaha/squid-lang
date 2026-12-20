@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+const make = func value => return func other => return @u32.add value other
+const add_forty = make 40
+io const answer = func () => return add_forty 2.5

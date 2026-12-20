@@ -1,0 +1,10 @@
+const shared_arr: #[U32] = #[1, 2, 3]
+func p_init (_: U32): #[U32] => return @copy shared_arr
+func p_step (s: own #[U32]) -> (cmd: U32): (#[U32], U32) =>
+  if s.length < 1:
+    return (s, 0)
+  s[0] := cmd
+  let v = s[0]
+  return (s, v)
+#process const good: Process [U32, U32, U32] = { init: p_init, step: p_step }
+io ok (): U32 => return 1

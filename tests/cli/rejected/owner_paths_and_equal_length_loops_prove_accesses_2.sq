@@ -1,0 +1,8 @@
+// rejects: index_proof_required
+type World = { rows: #[U32] }
+func replaced (state: own World) -> (other: own #[U32]): U32 =>
+  if 0 < state.rows.length:
+    state.rows := other
+    return state.rows[0]
+  return 0
+io run (): U32 => 0

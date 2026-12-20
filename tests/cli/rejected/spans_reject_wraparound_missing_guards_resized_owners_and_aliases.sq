@@ -1,0 +1,6 @@
+// rejects: index_proof_required
+io bad_sub_wrap (a: own #[U8]) -> (to: U32) -> (count: U32): #[U8] =>
+  if count <= a.length - to:
+    for tail in 0..count:
+      a[to + tail] := 1u8
+  return a

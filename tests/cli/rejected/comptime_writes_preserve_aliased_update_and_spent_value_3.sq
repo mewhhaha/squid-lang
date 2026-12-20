@@ -1,0 +1,10 @@
+// rejects: spent_value
+type Row = { items: #[U32] }
+func consume (row: own Row): U32 => row.items.length
+io main (): U32 =>
+  let items: #[U32] = #[1, 2]
+  let row: Row = { items }
+  let size = consume (own row)
+  #for field in #fields Row:
+    row.(field) := self
+  return row.items.length + size

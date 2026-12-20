@@ -1,0 +1,11 @@
+type Point is data = $Point {x: F32, y: F32}
+const adjust = func (point: Point) -> (amount: F32): Point => return
+  $Point {x: point.x + amount, y: point.y - amount}
+const finish = func (point: Point) -> (amount: F32): Point => return do:
+  let next = adjust point amount
+  return $Point {x: next.x * 2.0, y: next.y + 1.0}
+io const answer = func (input: F32): F32 => return do:
+  let rows: Array F32 = #[input]
+  let first = finish ($Point {x: rows[0], y: 10.0}) 2.0
+  let second = finish ($Point {x: 3.0, y: 8.0}) 1.0
+  return first.x + first.y + second.x + second.y

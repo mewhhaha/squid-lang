@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io main (_: Unit): U32 =>
+  let xs: #[1..; U32] = #[1, 2]
+  let _ = @storage.truncate xs 0
+  return xs.first

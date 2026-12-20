@@ -1,0 +1,7 @@
+// rejects: type_mismatch
+const identity = func value => return value
+io const main = func (x: U32) => return do:
+  let g = identity
+  let a = g x
+  let b = g 1.5
+  break a

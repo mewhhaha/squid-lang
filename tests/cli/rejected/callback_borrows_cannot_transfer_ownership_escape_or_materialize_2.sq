@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+func read (xs: &[U32]): &[U32] => xs
+func apply (f: #[U32] -> &[U32]) -> (xs: #[U32]): U32 => (f xs).length
+io main (): U32 => apply read #[1,2,3]

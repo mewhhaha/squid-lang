@@ -1,0 +1,7 @@
+type Other is data = $Other U32
+func Other.from (value: U32): Other => return $Other value
+func Other.add ($Other value) -> (right: U32): U32 => return U32.add value (U32.mul right 2)
+io answer (value: U32): U32 => return do:
+  let converted: Other = from value
+  return converted + 2
+io floating (value: U32) => return 2.0 + from value

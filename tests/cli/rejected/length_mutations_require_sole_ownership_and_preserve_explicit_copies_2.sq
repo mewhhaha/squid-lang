@@ -1,0 +1,9 @@
+// rejects: aliased_update
+type Holder = { rows: #[U32] }
+func append (h: Holder) -> (v: U32): U32 =>
+  h.rows := @storage.push self v
+  return @storage.length h.rows
+io main (): U32 =>
+  let base: #[U32] = #[1]
+  let fresh: Holder = { rows: @copy base }
+  return append fresh 9 + @storage.length base

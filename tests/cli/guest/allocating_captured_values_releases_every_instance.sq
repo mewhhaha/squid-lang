@@ -1,0 +1,7 @@
+io const main = func (x: U32) => return do:
+  let arr = @array.fill 64 x
+  let k = func b => return (arr.copy, b)
+  let (first, _) = k x
+  let (second, _) = k 1.5
+  break first.at 3 + second.length - 64
+io const memory = func () : Array U32 => return #[]

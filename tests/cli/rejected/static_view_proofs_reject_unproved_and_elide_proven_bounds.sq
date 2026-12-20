@@ -1,0 +1,4 @@
+// rejects: index_proof_required
+io bad_view (xs: #[U32]) -> (s: U32) -> (e: U32): U32 =>
+  let v = &xs[s..e]
+  return v.length

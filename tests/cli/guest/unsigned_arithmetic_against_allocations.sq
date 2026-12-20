@@ -1,0 +1,41 @@
+const width: U32 = 8
+
+func mod_index (value: U64) -> (limit: U32): U32 =>
+  (value % limit.to_u64).to_u32
+
+io count_edges (capacity: U32): U32 =>
+  if capacity < width:
+    return 0
+  if capacity == 0xffffffff:
+    return 0
+  let table = @array.fill (capacity + 1) 0
+  for i in 0..width:
+    let vertex = mod_index i.to_u64 width
+    table[vertex + 1] := self + 1
+  let total = 0
+  for i in 0..width:
+    total := self + table[i + 1]
+  return total
+
+io read_mask (value: U32): U32 =>
+  let table = @array.fill width 42
+  return table[value & (width - 1)]
+
+func masked (values: #[U32]) -> (i: U32) -> (limit: U32): U32 =>
+  if limit == 0:
+    return 0
+  if values.length < limit:
+    return 0
+  return values[i & (limit - 1)]
+
+func adjacent (row: &[U32]): U32 =>
+  let total = 0
+  for i in 1..row.length:
+    total := self + row[i - 1] + row[i]
+  return total
+
+io read_masked (values: #[U32]): U32 =>
+  return masked values 7 values.length
+
+io sum_row (values: #[U32]): U32 =>
+  return adjacent (&values[0..values.length])

@@ -1,0 +1,29 @@
+import * as array from "std/array"
+type Storage is data = $Storage { values: #[F32] }
+type PreparedCtx = { storage: Storage, count: U32 }
+
+func with_curried (xs: #[F32]) -> (storage: own Storage) -> (consume: U32 -> #[F32] -> own Storage -> (Storage, U32)): (Storage, U32) =>
+  return consume xs.length xs storage
+
+func append_into (storage: own Storage) -> (xs: #[F32]): Storage =>
+  for x in xs:
+    storage.values := @storage.push self x
+  return storage
+
+func prep (wire: #[F32]): PreparedCtx =>
+  let values: #[F32] = #[]
+  let storage = $Storage { values }
+  let scaled = array.map (func v => v * 2.0) wire
+  let (storage, count) = with_curried scaled storage (func n -> ys -> (s: own Storage) =>
+    let s = append_into s ys
+    return (s, n))
+  return { storage, count }
+
+func solve (ctx: PreparedCtx) -> (idx: U32): F32 =>
+  let vals = ctx.storage.values
+  if idx < ctx.count and idx < vals.length:
+    return vals[idx]
+  return 0.0
+
+#kernel const k: Kernel [#[F32], U32, F32] = { prepare: prep, run: solve }
+io smoke (): U32 => return 1

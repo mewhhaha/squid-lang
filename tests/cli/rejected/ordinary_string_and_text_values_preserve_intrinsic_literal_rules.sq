@@ -1,0 +1,3 @@
+// rejects: unsupported_type
+const name: Str = "from"
+io const answer = 42

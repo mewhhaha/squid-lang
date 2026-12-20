@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+type Robots n is data = $Robots { pos: #[n; U32], vel: #[n; U32] }
+func bad_spawn (r: own Robots n) -> (p: U32): Robots (n + 1) =>
+  let $Robots { pos, vel } = r
+  return $Robots { pos: pos.append p, vel }
+io main (_: Unit): U32 => 0

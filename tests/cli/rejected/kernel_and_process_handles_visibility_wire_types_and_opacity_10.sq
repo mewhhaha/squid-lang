@@ -1,0 +1,6 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let s: *#[#[U32]] = @freeze #[#[1, 2]]
+  let c: #[#[U32]] = @copy s
+  c[0][0] := 99
+  return s[0][0]

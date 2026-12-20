@@ -1,0 +1,3 @@
+io read (i: U32): U32 =>
+  let xs = #[7, 9]
+  return xs[i]

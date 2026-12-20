@@ -34,7 +34,6 @@ REFERENCE_CHECKS = (
 VERIFIERS = ("goosehash_constants", "lexer_pow10", "bytes_pow10")
 TOOLING_COMMAND = ["python3", "-m", "unittest", "discover", "-s", "tests/tooling",
                    "-p", "test_*.py"]
-CLI_DIRECTORY = Path("tools/squid-cli")
 
 
 @dataclass
@@ -113,7 +112,7 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
         steps = [] if args.skip_build else [Step("development-build", build_command("dev")), host, cli]
         return [*steps, guests("focused-guests", args.files or ["tests/std"], args.filter)]
 
-    cli_test = Step("cli-test", ["cargo", "test"], CLI_DIRECTORY)
+    cli_test = Step("cli-test", ["python3", "tools/squid-cli-goose/test.py"], compiler=compiler)
     steps = []
     if not args.guest:
         steps.append(Step("harness", TOOLING_COMMAND))
@@ -128,9 +127,15 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
         for index, (name, script) in enumerate(REFERENCE_CHECKS):
             command = ["python3", script, "--jobs", str(workers + (index < extra_workers))]
             steps.append(Step(name, command, parallel_group="references"))
-        steps.append(cli_test)
         if not args.skip_build:
             steps.append(cli)
+        steps.extend([
+            cli_test,
+            Step("host-test", ["python3", "tools/squid-host-goose/test.py"], compiler=compiler),
+            Step("editor-corpus", ["python3", "tools/squid-cli-goose/compare.py"]),
+            Step("guest-exports", ["python3", "tests/cli/test_guests.py"], compiler=compiler),
+            guests("guest-rejections", ["tests/cli/rejected"]),
+        ])
         if preflight:
             steps.append(guests("preflight-regressions", preflight))
 
@@ -214,7 +219,7 @@ def run_gate(args, root=ROOT):
                 report["active"].append(step.name)
                 flush()
             try:
-                env = {"CARGO_BUILD_JOBS": str(args.jobs)}
+                env = {"SQUID_BIN": squid}
                 if step.compiler:
                     if not (root / step.compiler).is_file():
                         raise GateFailure(f"Compiler executable missing: {root / step.compiler}", 1)

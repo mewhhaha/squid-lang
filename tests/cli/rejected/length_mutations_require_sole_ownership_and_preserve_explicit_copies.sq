@@ -1,0 +1,15 @@
+// rejects: spent_value
+type Pools = { draws: #[U32], sounds: #[U32] }
+func fill (a: own #[U32]) -> (b: own #[U32]): (#[U32], #[U32]) =>
+  a := @storage.push self 7
+  b := @storage.push self 9
+  return (a, b)
+func run (pools: own Pools): Pools =>
+  let (a, b) = fill pools.draws pools.draws
+  return { draws: a, sounds: b }
+io main (): U32 =>
+  let draws: #[U32] = #[1]
+  let sounds: #[U32] = #[3]
+  let pools: Pools = { draws, sounds }
+  pools := run self
+  return @storage.length pools.draws

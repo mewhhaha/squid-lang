@@ -1,0 +1,17 @@
+func step_a (n: U32) -> (acc: U32): U32 =>
+  if n == 0:
+    return acc
+  return step_b (n - 1) (acc + 1)
+
+func step_b (n: U32) -> (acc: U32): U32 =>
+  if n == 0:
+    return acc + 100
+  return step_c (n - 1) (acc + 2)
+
+func step_c (n: U32) -> (acc: U32): U32 =>
+  if n == 0:
+    return acc + 1000
+  return step_a (n - 1) (acc + 3)
+
+io mutual_run (n: U32): U32 =>
+  return step_a n 0

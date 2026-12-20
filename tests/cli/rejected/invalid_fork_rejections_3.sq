@@ -1,0 +1,9 @@
+// rejects: result_not_owned
+func bump (xs: own #[U32]): #[U32] =>
+  xs[0] := 9
+  return xs
+io main (): #[U32] =>
+  let xs = #[1, 2, 3]
+  return fork xs:
+    let ys = bump xs
+    return ys

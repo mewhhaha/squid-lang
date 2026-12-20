@@ -1,0 +1,4 @@
+// rejects: unsupported
+io bad (_: Unit): U32 =>
+  @panic b"not text"
+  return 0

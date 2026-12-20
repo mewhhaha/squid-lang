@@ -1,0 +1,4 @@
+// rejects: constructor_arity
+type Pair is data= $Pair {x:U32,y:U32}
+io const answer=case $Pair {x:40,y:2} of
+  $Pair=>42

@@ -1,0 +1,18 @@
+const absent = func (rows: &[U32]): Maybe (&[U32]) => return $Nothing
+const maybe = func (rows: &[U32]) -> (present: Bool): Maybe (&[U32]) => return
+  if present then $Just rows else $Nothing
+io const answer = func (input: U32): U32 => return do:
+  let rows: Array U32 = #[input, 7]
+  let empty = absent (&rows[0..2])
+  let first = maybe (&rows[1..2]) (input > 0)
+  let second = maybe (&rows[0..1]) (input == 0)
+  let a = case empty of
+    $Nothing => 1
+    $Just view => view.at 0
+  let b = case first of
+    $Nothing => 2
+    $Just view => view.at 0
+  let c = case second of
+    $Nothing => 3
+    $Just view => view.at 0
+  return a + b + c

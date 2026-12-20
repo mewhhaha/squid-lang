@@ -1,0 +1,6 @@
+// rejects: storage_unsupported
+type Row is data = $Row { x: U32 }
+io main (): U32 =>
+  let row = #for field in #fields Row:
+    break field.default
+  return row.x

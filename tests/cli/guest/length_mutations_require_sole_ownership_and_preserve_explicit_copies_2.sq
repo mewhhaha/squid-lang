@@ -1,0 +1,16 @@
+type Pools = { draws: #[U32], sounds: #[U32] }
+func fill (draws: own #[U32]) -> (sounds: own #[U32]): (#[U32], #[U32]) =>
+  draws := @storage.truncate self 0
+  sounds := @storage.truncate self 0
+  draws := @storage.push self 7
+  sounds := @storage.push self 9
+  return (draws, sounds)
+func run (pools: own Pools): Pools =>
+  let (draws, sounds) = fill pools.draws pools.sounds
+  return { draws, sounds }
+io main (): #[U32] =>
+  let draws: #[U32] = #[1, 2]
+  let sounds: #[U32] = #[3]
+  let pools: Pools = { draws, sounds }
+  pools := run self
+  return #[pools.draws.at 0, pools.sounds.at 0]

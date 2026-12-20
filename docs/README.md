@@ -10,9 +10,9 @@ for active task tracks.
 - [compiler-goose/](../compiler-goose/README.md) is the compiler, written in
   Goose: it parses, checks, lowers to Core, serves projects and emits
   WebAssembly directly.
-- [tools/squid-cli/](../tools/squid-cli) contains the native CLI and its embedded
-  wtime guest ABI runtime. [Rust integration tests](../tools/squid-cli/tests)
-  cover the CLI, host ABI and project client.
+- [tools/squid-cli-goose/](../tools/squid-cli-goose) contains the native CLI
+  and editor tools. [tools/squid-host-goose/](../tools/squid-host-goose) runs
+  ABI 8 guests. [CLI fixtures](../tests/cli) exercise both executables.
 - [tests/std](../tests/std) and [tests/lang](../tests/lang) contain native Squid
   suites. [tests/tooling](../tests/tooling) covers the Python build, editor and
   qualification tools.

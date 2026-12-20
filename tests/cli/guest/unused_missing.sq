@@ -1,0 +1,3 @@
+type Missing is data = $Missing U32
+const unused = func (value:U32) : Missing => return @type.result "from" value
+io const answer = 42

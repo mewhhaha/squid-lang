@@ -1,0 +1,5 @@
+// rejects: index_proof_required
+io read (xs: #[U32]) -> (i: U32): U32 =>
+  if i + 1 < xs.length:
+    return xs[i]
+  return 0

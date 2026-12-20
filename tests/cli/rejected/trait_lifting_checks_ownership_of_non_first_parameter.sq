@@ -1,0 +1,12 @@
+// rejects: missing_implementation
+type Mut2 a is trait = { set0: U32 -> own a -> a }
+func arr_set0 (v: U32) -> (xs: own #[U32]): #[U32] =>
+  xs[0] := v
+  return xs
+const Array.Mut2: Mut2 #[U32] = { set0: arr_set0 }
+io main (): U32 =>
+  let xs: #[U32] = #[10, 20]
+  let f: *#[U32] = @freeze xs
+  let alias: *#[U32] = f
+  let updated = Mut2.set0 99 (own f)
+  return alias[0] * 100 + updated[0]

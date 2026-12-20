@@ -1,0 +1,6 @@
+// rejects: aliased_update
+io const invalid = func (count: U32): U32 => return do:
+  let rows: Array U32 = #[1, 2, 3]
+  let alias = rows
+  let next = @storage.reserve rows count
+  return alias.length + next.length

@@ -1,0 +1,2 @@
+// rejects: entry_type
+io let values: Array U32 = #[42]

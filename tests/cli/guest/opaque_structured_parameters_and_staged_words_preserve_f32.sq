@@ -1,0 +1,12 @@
+type First [left, right] is opaque = left
+type Second {left, right} is opaque = right
+const first: F32 -> First [F32,U32] = $First
+const read_first = func ($First value) => return value
+const second: F32 -> Second {left:U32,right:F32} = $Second
+const read_second = func ($Second value) => return value
+type Float is opaque = F32
+const floats = #[$Float 40.0, $Float 2.5]
+const read = func ($Float value) => return value
+io const tuple = func (value: F32) => return read_first (first value)
+io const record = func (value: F32) => return read_second (second value)
+io const folded = @f32.add (read (@array.get floats 0)) (read (@array.get floats 1))

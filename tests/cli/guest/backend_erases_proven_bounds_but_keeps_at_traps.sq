@@ -1,0 +1,21 @@
+func span_and_search (xs: #[U32]) -> (off: U32) -> (cnt: U32): U32 =>
+  let acc: U32 = 0
+  if off <= xs.length and cnt <= xs.length - off:
+    for i in 0 .. cnt:
+      acc := self + xs[off + i]
+  let lo: U32 = 0
+  let hi = xs.length
+  for ever:
+    if Bool.not (lo < hi):
+      break
+    let mid = lo + (hi - lo) / 2
+    acc := self + xs[mid]
+    hi := mid
+  return acc
+
+io run_proven (xs: #[U32]): U32 =>
+  return span_and_search xs 1 2
+
+io trapping_at (i: U32): U32 =>
+  let xs: #[U32] = #[10, 20]
+  return xs.at i

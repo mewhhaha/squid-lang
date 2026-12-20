@@ -1,0 +1,7 @@
+type Box is data = $Box { value: U32 }
+const Box.plus = func box => return func delta => return @u32.add box.value delta
+const invoke: a -> U32 where { receiver "plus" a Unit (U32 -> U32) } = func box => return do:
+  let bound = box.plus
+  break bound 1
+io const answer = func (value: U32) => return invoke ($Box { value: value })
+io const memory = func () : Array U32 => return #[]

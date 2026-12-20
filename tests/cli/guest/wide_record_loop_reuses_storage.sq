@@ -1,0 +1,34 @@
+type Wide = {f0: Array U32, f1: Array U32, f2: Array U32, f3: Array U32, f4: Array U32, f5: Array U32, f6: Array U32, f7: Array U32, f8: Array U32, f9: Array U32, f10: Array U32, f11: Array U32, f12: Array U32, f13: Array U32, f14: Array U32, f15: Array U32, f16: Array U32, f17: Array U32, f18: Array U32, f19: Array U32, f20: Array U32, f21: Array U32, f22: Array U32, f23: Array U32}
+func wide (): Wide => return {f0: #[0], f1: #[0], f2: #[0], f3: #[0], f4: #[0], f5: #[0], f6: #[0], f7: #[0], f8: #[0], f9: #[0], f10: #[0], f11: #[0], f12: #[0], f13: #[0], f14: #[0], f15: #[0], f16: #[0], f17: #[0], f18: #[0], f19: #[0], f20: #[0], f21: #[0], f22: #[0], f23: #[0]}
+func step (world: own Wide): Wide => return do:
+  world.f0 := do:
+    let xs = self
+    if 0 < xs.length:
+      xs[0] := xs[0] + 1
+    break xs
+  break world
+func counted (world: own Wide) => return do:
+  world := step world
+  break (world.f0.at 0, world)
+io updated (n: U32) : U32 => return do:
+  let world = wide ()
+  for 0 .. n:
+    world.f1 := do:
+      let xs = self
+      if 0 < xs.length:
+        xs[0] := xs[0] + 2
+      break xs
+  break world.f1.at 0
+io handed (n: U32) : U32 => return do:
+  let world = wide ()
+  for 0 .. n:
+    world := step world
+  break world.f0.at 0
+io paired (n: U32) : U32 => return do:
+  let world = wide ()
+  let seen = 0
+  for 0 .. n:
+    let (count, next) = counted world
+    world := next
+    seen := count
+  break seen + world.f0.at 0

@@ -1,0 +1,19 @@
+func require condition =>
+  if not condition:
+    return @panic "invalid slice"
+  return ()
+func bounds (xs: #[U32]) -> (at: U32) -> (n: U32) =>
+  return require (xs.has_slice at n)
+func window (xs: #[U32]) -> (at: U32) -> (n: U32): U32 =>
+  use bounds xs at n
+  let sum = 0u32
+  for i in at..at + n:
+    sum := self + xs[i]
+  return sum
+func pair (xs: #[U32]) -> (at: U32): U32 =>
+  use bounds xs at 2
+  return xs[at] + xs[at + 1]
+io run (at: U32): U32 =>
+  let xs = #[3u32, 5u32, 7u32]
+  return window xs at 2 + pair xs at
+io empty (at: U32): U32 => window #[3u32] at 0

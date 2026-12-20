@@ -1,0 +1,30 @@
+const helper = func (value: U32) => return @u32.div 7 value
+io const branch = func (input: U32) => return do:
+  let work = @u32.mul (@u32.add input 2) 17
+  if @u32.eq input 0:
+    return 0
+  return work
+io const snapshot = func (input: U32) => return do:
+  let before = input
+  let work = @u32.add before 1
+  before := @u32.add self 10
+  return @u32.add work before
+io const repeated = func (input: U32) => return do:
+  let work = @u32.add input 1
+  let total = 0
+  for 0..3:
+    total := @u32.add self work
+  return total
+io const trap = func (input: U32) => return do:
+  let quotient = @u32.div 7 input
+  if @u32.eq input 0:
+    return 0
+  return quotient
+io const opaque = func (input: U32) => return do:
+  let quotient = helper input
+  if @u32.eq input 0:
+    return 0
+  return quotient
+io const direct = func (input: U32) => return do:
+  let quotient = helper input
+  return quotient

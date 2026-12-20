@@ -1,0 +1,18 @@
+import * as array from "std/array"
+io const order = func (host: U32 -> U32 ! {Foreign}) => return
+  array.replace (host 0) (host 1) (do:
+    use value <- host 2
+    break #[value])
+io const bounds = func (host: U32 -> U32 ! {Foreign}) => return do:
+  let values = #[1]
+  use changed <- array.replace 1 (host 42) values
+  break changed
+io const borrowed = func () => return do:
+  let values = #[1, 2, 3]
+  let sum = 0
+  for item in values:
+    sum := sum + item
+    values := array.replace 2 99 values
+  if values.length > 2:
+    break #[sum, values[2]]
+  break #[]

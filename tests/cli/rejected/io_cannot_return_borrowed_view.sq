@@ -1,0 +1,3 @@
+// rejects: entry_type
+io escape_view (buf: &[U8]): &[U8] =>
+  return buf

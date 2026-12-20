@@ -1,0 +1,14 @@
+type S = { values: #[U32], tag: U32 }
+func update (own s) -> (i: U32) =>
+  if i == 0:
+    return (s, i)
+  s.tag := i
+  return (s, i)
+func first (s: own S) -> (i: U32): U32 =>
+  if i >= s.values.length:
+    return 0
+  let (r, tag) = update s i
+  return r.values[i] + tag
+io run (i: U32): U32 =>
+  let s: S = { values: #[7, 9], tag: 0 }
+  return first s i

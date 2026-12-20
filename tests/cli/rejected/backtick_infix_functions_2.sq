@@ -1,0 +1,2 @@
+// rejects: GPU_FRONTEND_SYNTAX_ERROR
+io const bad = func (): U32 => 1 `` 2

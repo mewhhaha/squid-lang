@@ -1,0 +1,7 @@
+// rejects: aliased_update
+const shrink = func (rows: Array U32): Array U32 => return @storage.truncate rows 0
+io const answer = func (input: U32): U32 => return do:
+  let rows: Array U32 = #[input]
+  let view = &rows[0..1]
+  let _ = shrink rows
+  return view[0]

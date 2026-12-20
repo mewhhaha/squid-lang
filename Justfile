@@ -1,10 +1,11 @@
 set positional-arguments
 
 # Build the optimized compiler and native CLI.
-build: build-goose build-cli
+build: build-compiler build-goose-host build-cli
 
-# Build the Goose toolchain without Cargo.
-build-goose: build-compiler build-goose-host build-goose-cli
+package: build
+  python3 scripts/goose_wtime.py
+  python3 scripts/package_release.py
 
 # Build the debug compiler during compiler development.
 dev: build-compiler-dev build-goose-host
@@ -39,7 +40,7 @@ test-lang *args:
   if [ -d tests/lang ] && [ -n "$(find tests/lang -type f -name '*.sq' -print -quit)" ]; then build/squid test tests/lang "$@"; fi
 
 test-cli *args:
-  cd tools/squid-cli && cargo test "$@"
+  python3 tools/squid-cli-goose/test.py "$@"
 
 test-tooling:
   python3 -m unittest discover -s tests/tooling -p 'test_*.py'
@@ -54,7 +55,7 @@ test-goose-host:
   SQUID_HOME="$PWD" SQUIDC_BIN="$PWD/compiler-goose/build/squidc-goose" build/squid test tests/std tests/lang
 
 build-cli *args:
-  cd tools/squid-cli && cargo build --release --locked "$@"
+  python3 scripts/build_goose_cli.py "$@"
 
 guide *args:
   build/squid guide "$@"
@@ -91,10 +92,3 @@ time-gdev-parse *args:
 
 time-gdev-staging *args:
   python3 scripts/integration/time_gdev_staging.py "$@"
-
-# Build the Goose CLI candidate without Cargo.
-build-goose-cli *args:
-  python3 scripts/build_goose_cli.py "$@"
-
-test-goose-cli: build-goose-cli
-  python3 tools/squid-cli-goose/test.py

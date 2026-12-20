@@ -1,0 +1,10 @@
+// rejects: aliased_update
+const pool: #[U32] = #[1, 2, 3, 4]
+func push_grow (dst: #[U32]) -> (v: U32): Unit =>
+  dst := @storage.push self v
+  return ()
+func body (x: U32): U32 =>
+  let ys = #[...#[pool]]
+  push_grow ys[0] 99
+  return x
+io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]

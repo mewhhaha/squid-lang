@@ -1,0 +1,7 @@
+// rejects: index_proof_required
+io read (i: U32): U32 =>
+  let xs = #[3, 4]
+  if i < xs.length:
+    xs := self.truncate 1
+    return xs[i]
+  return 0

@@ -1,0 +1,5 @@
+func scale_helper (x: F32) : F32 => return x * 2.0 + 3.0
+func unrelated (n: U32) : U32 => return n + 10
+io simd_map (xs: #[F32]) : #[F32] => return @spark #[scale_helper x + 1.0 | x <- xs]
+io fallback_map (xs: #[U32]) : #[U32] => return @spark #[100 / x | x <- xs]
+io call_unrelated (n: U32) : U32 => return unrelated n

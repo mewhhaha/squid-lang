@@ -1,0 +1,4 @@
+let base = 1
+const saved = 41
+const delay = func value => return func () => return value
+io const answer = func () => return @u32.add base ((delay saved) ())

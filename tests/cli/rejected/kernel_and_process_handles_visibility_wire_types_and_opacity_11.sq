@@ -1,0 +1,7 @@
+// rejects: aliased_update
+type Boxed is data = $Boxed { rows: #[#[U32]] }
+const nested: #[#[U32]] = #[#[1, 2]]
+io bad (): U32 =>
+  let c = @copy ($Boxed { rows: nested })
+  c.rows[0][0] := 99
+  return nested[0][0]

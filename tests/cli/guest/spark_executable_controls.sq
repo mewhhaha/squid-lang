@@ -1,0 +1,29 @@
+type Box is data = $Box { p: (U32, U32) }
+
+func unwrap_pos (b: Box): U32 => return case b of
+  $Box (a, c) => @u32.add a c
+
+io test_k1_box (x: U32): U32 =>
+  let mk = $Box
+  let b1 = $Box (x, 10)
+  let b2 = mk (x, 4)
+  return @u32.add (unwrap_pos b1) (unwrap_pos b2)
+
+io test_nested_spark (): Array U32 =>
+  let rows = @spark #[#[x, @u32.add x 1] | x <- 0..2]
+  if rows.length < 2:
+    return #[]
+  let r0 = rows[0]
+  let r1 = rows[1]
+  if r0.length < 2 or r1.length < 2:
+    return #[]
+  return #[r0[0], r0[1], r1[0], r1[1]]
+
+func scratch_iter (x: U32): U32 =>
+  let tmp = @array.fill 256 x
+  let acc = 0
+  for i in 0..tmp.length:
+    acc := @u32.add self tmp[i]
+  return acc
+
+io test_scratch_spark (n: U32): Array U32 => return @spark #[scratch_iter x | x <- 0..n]

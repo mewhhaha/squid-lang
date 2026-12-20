@@ -1,0 +1,28 @@
+io sum_all (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length:
+    total := self + xs[i]
+  return total
+
+io sum_first (end: U32): U32 =>
+  let xs = #[2, 4, 6, 8]
+  let total = 0
+  if end <= xs.length:
+    for i in 0..end:
+      total := self + xs[i]
+  return total
+
+io increment_all (xs: #[U32]): U32 =>
+  let ys = xs.copy
+  let sum = 0
+  for i in 0..ys.length:
+    ys[i] := ys[i] + 1
+    sum := self + ys[i]
+  return sum
+
+io increment (index: U32): U32 =>
+  let xs = #[2, 4, 6, 8]
+  if index < xs.length:
+    xs[index] := xs[index] + 1
+    return xs[index]
+  return 0

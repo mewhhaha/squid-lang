@@ -1,0 +1,4 @@
+io const answer = func (input: F32): F32 => return do:
+  let rows: Array F32 = #[input, 10.0]
+  let partial = lerp rows[0] rows[1]
+  return partial 0.5

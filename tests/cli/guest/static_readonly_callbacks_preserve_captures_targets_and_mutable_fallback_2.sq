@@ -1,0 +1,11 @@
+const apply_callback = func (callback: own Array U32 -> U32 -> (Array U32, U32)) -> (rows: own Array U32) -> (value: U32): (Array U32, U32) => return callback rows value
+io const answer = func (input: U32): U32 => return do:
+  let rows: Array U32 = #[1]
+  let change = func (rows: own Array U32) -> (value: U32): (Array U32, U32) => return do:
+    if 0 < rows.length:
+      rows[0] := rows[0] + value
+    let v = rows.at 0
+    return (rows, v)
+  let (rows, first) = apply_callback change rows input
+  let (rows, second) = apply_callback change rows 2
+  return first + second + rows.at 0

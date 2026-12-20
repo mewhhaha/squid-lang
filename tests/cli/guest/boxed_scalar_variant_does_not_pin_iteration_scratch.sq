@@ -1,0 +1,19 @@
+type Pad = (U32, U32, U32, U32)
+type Slot is data = $Count U32 | $Rows #[U32]
+type State is data = $State { slot: Slot, xs: #[U32], pad: (Pad, Pad, Pad, Pad) }
+@[noinline]
+func tick (s: own State) -> (i: U32): State =>
+  return $State { slot: $Count i, xs: s.xs, pad: s.pad }
+@[noinline]
+func fetch (xs: #[U32]) -> (i: U32): U32 => xs.at i
+io main (n: U32): U32 =>
+  let z = (0, 0, 0, 0)
+  let s = $State { slot: $Count 0, xs: #[3], pad: (z, z, z, z) }
+  let total = 0
+  for i in 0..n:
+    let tmp = @array.fill 1024 i
+    total := self + fetch tmp (i % 1024)
+    s := tick self i
+  return case s.slot of
+    $Count value => total + value
+    $Rows rows => rows.length

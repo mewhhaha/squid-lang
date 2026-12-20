@@ -1,0 +1,4 @@
+const first=func(value:(a,b))=> return @product.get value 0
+const capture=func(value:(U32,Bool))=> return func()=> return @product.get value 0
+io const answer=func()=> return @u32.add (first (20,true)) ((capture (22,false)) ())
+io const folded=answer ()

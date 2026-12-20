@@ -33,20 +33,21 @@ def main():
             path = Path(module + ".goose")
             (stage / path.parent).mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "compiler-goose/src" / path, stage / path)
-        cargo = (ROOT / "tools/squid-cli/Cargo.toml").read_text()
-        version = re.search(r'^version = "([\w.+-]+)"', cargo, re.M)[1]
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:[-+][0-9A-Za-z.-]+)?", version):
+            raise SystemExit("Invalid Squid VERSION")
         backend = {"x86_64": "x64", "amd64": "x64", "arm64": "aarch64",
                    "aarch64": "aarch64"}.get(platform.machine().lower(), "c")
         (stage / "version.goose").write_text(
             f'let cli_version = "{version}";\nlet native_backend = "{backend}";\n'
         )
-        checker = (ROOT / "scripts/check_optimizations.py").read_text()
+        checker = (ROOT / "scripts/check_optimizations.py").read_text(encoding="utf-8")
         (stage / "policy.goose").write_text(f"let checker = {json.dumps(checker)};\n")
-        docs = json.loads((ROOT / "tools/editor-docs.json").read_text())
+        docs = json.loads((ROOT / "tools/editor-docs.json").read_text(encoding="utf-8"))
         rows = [f"ReferenceEntry {{{json.dumps(row, ensure_ascii=False)[1:-1]}}}" for row in docs]
         (stage / "reference.goose").write_text(
             "import source;\nstruct ReferenceEntry { name: Text, signature: Text, description: Text, section: Text }\n"
-            "let reference_entries = [\n" + ",\n".join(rows) + "];\n"
+            "let reference_entries = [\n" + ",\n".join(rows) + "];\n", encoding="utf-8"
         )
         generated = stage / "cli.c"
         subprocess.run([Path(tool).resolve(), stage / "main.goose", "--target", "c",
@@ -63,7 +64,7 @@ def main():
             if sys.platform.startswith("linux"):
                 libs.append("-ldl")
             subprocess.run([os.environ.get("CC", "clang"), "-O2",
-                            ROOT / "tools/squid-cli/native/aot_runner.c",
+                            CLI / "native/aot_runner.c",
                             *libs, "-o", stage / runner], check=True)
             (stage / runner).replace(OUT / runner)
         print((stage / name).replace(OUT / name))

@@ -1,0 +1,6 @@
+// rejects: storage_unsupported
+func hold (xs: own #[a]): *#[a] => @freeze xs
+io main (): U32 =>
+  let ys = #[1, 2, 3]
+  let xs = hold #[{ v: &ys[..] }]
+  return xs.length

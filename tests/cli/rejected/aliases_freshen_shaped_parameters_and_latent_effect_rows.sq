@@ -1,0 +1,4 @@
+// rejects: unbound_alias_row
+type Action a = Unit -> a ! {| e}
+type Box is data = $Box (Action U32)
+io const answer = 42

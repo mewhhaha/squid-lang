@@ -1,0 +1,2 @@
+// rejects: integer_range
+io bad (_: Unit): U8 => return 256u8

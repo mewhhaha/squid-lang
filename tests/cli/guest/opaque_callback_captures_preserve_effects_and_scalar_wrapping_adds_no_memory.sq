@@ -1,0 +1,4 @@
+type Token is opaque = U32
+const make: U32 -> Token = func value => return $Token value
+const read: Token -> U32 = func ($Token value) => return value
+io const run = func (value: U32) => return read (make value)

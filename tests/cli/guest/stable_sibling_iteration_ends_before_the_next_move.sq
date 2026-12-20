@@ -1,0 +1,10 @@
+type S = { events: #[U32], total: U32 }
+func take (s: own S): S => s
+func sum (s: own S): S =>
+  for ev in s.events:
+    s.total := self + ev
+  return take s
+io run (i: U32): U32 =>
+  let s: S = { events: #[1, 2, i], total: 0 }
+  let result = sum s
+  return result.total

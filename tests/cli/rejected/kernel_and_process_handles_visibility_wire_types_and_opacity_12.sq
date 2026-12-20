@@ -1,0 +1,3 @@
+// rejects: std_only_intrinsic
+#kernel func k (x: U32): U32 => return x
+io bad (): U32 => return @flat.kernel_id k

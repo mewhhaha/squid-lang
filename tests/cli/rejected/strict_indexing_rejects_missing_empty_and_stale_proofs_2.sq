@@ -1,0 +1,5 @@
+// rejects: index_proof_required
+io read (i: U32): U32 =>
+  let xs = #[3, 4]
+  xs[i] := 2
+  return 42

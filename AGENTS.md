@@ -23,13 +23,13 @@
   copied-packet host workers remain.
 - The compiler is written in Goose and lives in `compiler-goose/`; its README
   has the layout, the build, the generators and the tests. The native `squid`
-  CLI lives in `tools/squid-cli/` with the project client, formatter, language
-  server and embedded wtime guest runtime.
+  CLI lives in `tools/squid-cli-goose/` with the project client, formatter,
+  linter and language server. The execution host lives in `tools/squid-host-goose/`.
 - Read `docs/language/spec.md` for the authoritative language and ownership
   rules, `docs/language/guide.md` for executable language behavior, and
   `docs/compiler/VNEXT_ROADMAP.md` for compiler architecture.
-- The native toolchain needs Clang, Python 3 and Rust 1.99. Install WABT for
-  Rust tests that disassemble Wasm. The compiler build fetches pinned
+- The native toolchain needs Clang, Python 3.12+ and curl. Install WABT for
+  Wasm tooling and host tests. The compiler build fetches pinned
   `goosew` when needed.
   - `just dev` (or `python3 scripts/build_compiler.py --dev`) builds
     `compiler-goose/build/squidc-goose-dev` for development.
@@ -43,11 +43,10 @@
 - `python3 scripts/test_compiler.py --dev [FILES...]` builds the debug compiler
   and runs the named `.sq` files, defaulting to `tests/std`. Run the Squid
   suites directly with `squid test tests/std` and `squid test tests/lang`.
-  Run the Rust CLI and integration suites with `cargo test --locked` in
-  `tools/squid-cli/`.
+  Run `just test-cli` and `python3 tests/cli/test_guests.py` for CLI checks.
 - `just test` (or `python3 scripts/test_compiler.py`) is the full compiler
   gate. It runs Python tooling tests, the release compiler build, verifiers,
-  recorded references, Rust tests, the release CLI build and native Squid
+  recorded references, the Goose CLI and host tests and native Squid
   suites. Run it before committing compiler changes.
 - The recorded references preserve reviewed baselines from the compiler. Run
   `python3 compiler-goose/tools/test_fixtures.py` for Wasm and result records,

@@ -1,0 +1,5 @@
+// rejects: missing_implementation
+import { Eq, eq } from "std/equality"
+@[derive(Eq)]
+type Holder is data = $Holder { callback: U32 -> U32 }
+io same (): Bool => eq ($Holder { callback: func x => x }) ($Holder { callback: func x => x })

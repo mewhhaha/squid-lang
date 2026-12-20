@@ -1,0 +1,13 @@
+// rejects: spent_value
+type FreezeEff is effect = { go: Unit -> Unit }
+io main (): U32 =>
+  let arr = #[10, 20]
+  handler h_freeze: FreezeEff =>
+    go () =>
+      arr[1] := 21
+      let _ = @freeze arr
+      return ()
+  (func () => use FreezeEff.go ()).handle h_freeze
+    .run ()
+  arr[0] := 99
+  return arr[0]

@@ -1,0 +1,9 @@
+type Box value is data = $Box value
+const Box.from = func value => return $Box value
+const from = func value => return @type.result "from" value
+io const integer = func () => return do:
+  let $Box value:Box U32 = from 42
+  break value
+io const floating = func () => return do:
+  let $Box value:Box F32 = from 1.25
+  break value

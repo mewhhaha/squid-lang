@@ -1,0 +1,15 @@
+func with_search (f: U32 -> U32 -> U32) -> (a: U32) -> (b: U32): U32 =>
+  let step = f a
+  return step b
+func prep (w: #[U32]): #[U32] =>
+  let out: #[U32] = #[if w.length > 0 then w[0] else 0]
+  return out
+func good_run (ctx: #[U32]) -> (x: U32): U32 =>
+  return with_search (func a -> b => do:
+    let out: #[U32] = #[0]
+    let c0 = if ctx.length > 0 then ctx[0] else 0
+    out := @storage.push self (@u32.add c0 (@u32.add a b))
+    let last = @u32.sub out.length 1
+    return if last < out.length then out[last] else 0) x 1
+#kernel const k: Kernel [#[U32], U32, U32] = { prepare: prep, run: good_run }
+io ok (): U32 => return 1

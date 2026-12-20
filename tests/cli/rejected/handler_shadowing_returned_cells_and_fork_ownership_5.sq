@@ -1,0 +1,13 @@
+// rejects: aliased_update
+type Mod is effect = { touch: Unit -> Unit }
+io main (): U32 =>
+  let x = #[1, 2]
+  let y = #[10, 20]
+  let z: #[U32] = fork x:
+    handler h_mod: Mod =>
+      touch () => y := y
+    (func () => use Mod.touch ()).handle h_mod
+      .run ()
+    return y
+  z[0] := 777
+  return y[0] * 1000 + z[0]

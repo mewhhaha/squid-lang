@@ -1,0 +1,14 @@
+func add_one_owned (xs: own #[U32]): #[U32] =>
+  xs := @storage.push self 9
+  return xs
+func shrink_owned (xs: own #[U32]): #[U32] =>
+  xs := @storage.truncate self 0
+  return xs
+io main (): #[U32] =>
+  let rows: #[U32] = #[42]
+  let saved = @copy rows
+  rows := add_one_owned self
+  let grown_len = @storage.length rows
+  let saved_after_grow = @storage.length saved
+  rows := shrink_owned self
+  return #[saved_after_grow, grown_len, @storage.length rows, @storage.length saved, saved.at 0]

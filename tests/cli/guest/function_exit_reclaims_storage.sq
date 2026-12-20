@@ -1,0 +1,25 @@
+func step_with_scratch (out: own #[U32]) -> (k: U32): #[U32] =>
+  // 1 MiB scratch array per call; 200 calls = 200 MiB > 128 MiB stack budget unless reclaimed on exit.
+  let scratch = @array.fill 262144 k
+  if out.length == 0 or scratch.length < 262144:
+    return out
+  out[0] := self + scratch[0] + scratch[262143]
+  return out
+
+io run_reclaim (iters: U32): U32 =>
+  let out = #[0]
+  for i in 0..iters:
+    out := step_with_scratch self 1
+  return out.at 0
+
+func alloc_big (n: U32): U32 =>
+  let one: U8 = 1
+  let buf = @array.fill n one
+  return (buf.at 0).to_u32 + (buf.at (n - 1)).to_u32
+
+io run_large_reuse (base_mb: U32): U32 =>
+  // Allocate decreasing sizes (e.g. 24M -> 12M -> 6M) in separate scopes; best-fit reuse avoids 3 separate chunks.
+  let s = alloc_big (base_mb * 1048576)
+  let s2 = alloc_big ((base_mb / 2) * 1048576)
+  let s3 = alloc_big ((base_mb / 4) * 1048576)
+  return s + s2 + s3

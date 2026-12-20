@@ -1,0 +1,5 @@
+// rejects: array_bounds
+func pair (xs: own #[U32]) -> (ys: own #[U32]) => (ys, xs)
+io run (i: U32): U32 =>
+  let (short, long) = pair #[i] #[]
+  return short[0]

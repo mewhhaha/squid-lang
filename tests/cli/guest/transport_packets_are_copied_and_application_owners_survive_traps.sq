@@ -1,0 +1,10 @@
+const world: Array U32 = #[40]
+io const exchange = func (input: Array U32): Array U32 => return do:
+  let next = input.at 0
+  let out = @copy world
+  out := @storage.push self next
+  return out
+io const read = func () => return world[0]
+io const floats = func (input: Array F32): Array F32 => return do:
+  let scratch: Array F32 = #[input.at 1, input.at 0]
+  return scratch

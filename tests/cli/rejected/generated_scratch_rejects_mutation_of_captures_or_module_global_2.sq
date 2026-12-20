@@ -1,0 +1,5 @@
+// rejects: aliased_update
+const pool: Array U32 = #[0]
+io const answer = func (input: U32) => return do:
+  let _ = @storage.push pool input
+  return pool[0]

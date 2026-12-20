@@ -45,12 +45,9 @@ io const main = func (advance: U32 -> U32 ! {Foreign}) => return do:
   return next
 ```
 
-The native Rust adapter exposes `WtimeGuest` and `WtimeInstance`. A host
-calling an export with a callback argument can use
-`WtimeInstance::call_with_callback`. The native harness exercises scalar
-callbacks and copied packets across this boundary.
-[wtime adapter](../../tools/squid-cli/src/wasm_abi.rs) ·
-[Callback execution tests](../../tools/squid-cli/tests/harness_smoke.rs)
+The [execution host](../../tools/squid-host-goose/README.md) loads the Wasm
+and marshals copied packets for CLI calls. See the [host tests](../../tools/squid-host-goose/test.py)
+and [guest export fixtures](../../tests/cli/guest) for executable examples.
 
 `main` and `advance` are ordinary names. `io` makes `main` a host entrypoint.
 The entry module's `io`, `io const` and `io let` declarations are exactly the

@@ -1,0 +1,3 @@
+// rejects: effect_arity
+type Signal a is effect = {get: Unit -> a}
+io const answer: U32 where {operation Signal.get} = 42

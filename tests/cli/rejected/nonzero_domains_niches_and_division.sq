@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+io main (_: Unit): U32 =>
+  let d: 1.. = 0
+  return d

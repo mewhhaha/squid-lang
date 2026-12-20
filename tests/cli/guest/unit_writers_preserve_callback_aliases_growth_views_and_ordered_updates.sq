@@ -1,0 +1,15 @@
+type Stage is data = $Cold | $Hot U32
+const publish = func (rows: own Array Stage) -> (value: U32): Array Stage => return do:
+  if 0 < rows.length:
+    rows[0] := $Hot value
+  return rows
+io const answer = func (input: U32): U32 => return do:
+  let rows: Array Stage = #[$Cold]
+  let total = 0
+  for index in 0..3:
+    rows := publish rows (input + index)
+    let value = case rows.at 0 of
+      $Cold => 0
+      $Hot value => value
+    total := self + value
+  return total

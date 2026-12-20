@@ -1,0 +1,12 @@
+type Integer is data = $Integer U32
+type Float is data = $Float F32
+const Integer.convert = func value => return $Integer (@u32.add value 1)
+const Float.convert = func value => return $Float (@u32.to_f32 value)
+const convert = func value => return @type.result "convert" value
+const alias = convert
+io const integer = func () => return do:
+  let $Integer value:Integer = alias 41
+  break value
+io const floating = func () => return do:
+  let $Float value:Float = alias 42
+  break value

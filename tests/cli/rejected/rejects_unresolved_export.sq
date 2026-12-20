@@ -1,0 +1,4 @@
+// rejects: entry_type
+const make = func value => return func other => return value
+const ignored = make (func value => return value)
+io const answer = func () => return ignored 1

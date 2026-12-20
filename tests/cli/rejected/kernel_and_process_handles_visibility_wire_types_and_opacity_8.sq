@@ -1,0 +1,4 @@
+// rejects: kernel_callable
+io prep (w: U32): U32 => return w
+func r (c: U32) -> (x: U32): U32 => return @u32.add c x
+#kernel const k: Kernel [U32, U32, U32] = { prepare: prep, run: r }

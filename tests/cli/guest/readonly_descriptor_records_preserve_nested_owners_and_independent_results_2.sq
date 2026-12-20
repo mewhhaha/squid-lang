@@ -1,0 +1,7 @@
+const read = func (rows: &[Maybe U32]): U32 => return case rows.at 0 of
+  $Just value => value
+  $Nothing => 3
+io const answer = func (input: U32): U32 => return do:
+  let first: Array (Maybe U32) = #[$Just input]
+  let second: Array (Maybe U32) = #[$Nothing]
+  return read (&first[0..1]) + read (&second[0..1])

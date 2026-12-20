@@ -46,6 +46,8 @@ fn tool(key: Text, name: Text) -> u8[>..] {
     if name == "squidc" && !file_exists(str(dir,name)) {
         let release = str(home(),"/compiler-goose/build/squidc-goose");
         if file_exists(release) { return release; }
+        if file_exists(str(release,".exe")) { return str(release,".exe"); }
+        if file_exists(str(release,"-dev.exe")) { return str(release,"-dev.exe"); }
         return str(release,"-dev");
     }
     return str(dir,name);

@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+type One is data= $One {value:U32}
+io const answer=case $One {value:42} of
+  $One payload=>@product.get payload 0

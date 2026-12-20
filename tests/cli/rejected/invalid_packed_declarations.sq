@@ -1,0 +1,4 @@
+// rejects: unsupported_attribute
+@[packed(U8)]
+type TooWide is data = $TooWide { a: U8, b: Bool }
+io main (_: Unit): U32 => 0

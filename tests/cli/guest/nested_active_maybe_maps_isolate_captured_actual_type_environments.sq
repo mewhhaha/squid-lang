@@ -1,0 +1,12 @@
+type Box is data = $Box U32
+io const answer = func (input: U32): U32 => return do:
+  let rows: Array U32 = #[input]
+  let result = Maybe.map (func (outer: U32) => return do:
+    let previous = Maybe.map (func value => return $Just (value + rows[0])) ($Just outer)
+    return Maybe.map (func candidate => return do:
+      let $Just value = candidate else:
+        return $Box 0
+      return $Box (value + 3)) previous) ($Just 2)
+  let $Just ($Just ($Box value)) = result else:
+    return 0
+  return value

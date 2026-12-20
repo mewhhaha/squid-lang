@@ -1,0 +1,20 @@
+type Branch is data = $Branch { scenes: ~[*#[U32]], cursor: U32 }
+@[noinline]
+func fork (base: Branch): Branch =>
+  return @copy base
+io main (n: U32): U32 =>
+  let scenes: ~[*#[U32]] = ~[]
+  for i in 0..16:
+    scenes := self.push (@freeze (@array.fill n i))
+  let base = $Branch { scenes, cursor: 15 }
+  let forks: #[*Branch] = #[]
+  for i in 0..16:
+    if i % 2 == 0:
+      forks := self.push (@freeze (fork base))
+    else:
+      forks := self.push (@freeze ($Branch { scenes: base.scenes.copy, cursor: 15 }))
+  let sum = 0
+  for f in forks:
+    if f.cursor < f.scenes.length:
+      sum := self + (f.scenes[f.cursor].at 0)
+  return sum

@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+import * as sort from "std/sort"
+io run (xs: #[U32]): U32 =>
+  return @storage.with_indices xs (func a =>
+    @storage.with_indices xs (func b =>
+      @storage.index_value ((sort.order_u32 a)[@storage.index b 0])))

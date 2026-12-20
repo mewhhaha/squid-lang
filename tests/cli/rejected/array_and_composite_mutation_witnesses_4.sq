@@ -1,0 +1,9 @@
+// rejects: aliased_update
+type Holder is data = $Holder { arr: #[#[U32]] }
+func body (sw: *Holder) -> (x: U32): U32 =>
+  let r: Holder = @copy sw
+  let _ = @simd.store r.arr[0] 0 (99, 0, 0, 0)
+  return x
+io bad (xs: #[U32]): #[U32] =>
+  let sw: *Holder = @freeze ($Holder { arr: #[#[1, 2, 3, 4]] })
+  return @spark #[body sw x | x <- xs]

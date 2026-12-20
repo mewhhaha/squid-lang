@@ -1,0 +1,2 @@
+const convert: a -> b where { result "from" a b } = func value => return @type.result "from" value
+io const answer = func () => return @u32.add (convert (floor 40.5)) (convert (ceil 1.5))

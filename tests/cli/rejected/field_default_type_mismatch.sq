@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+type Bad is data = $Bad { hp: U32 = true }
+io main (): U32 =>
+  let x = $Bad { hp: 1 }
+  return x.hp
