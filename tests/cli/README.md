@@ -11,6 +11,7 @@ specific check from the repository root after building, use the commands below.
 | `python3 -m unittest discover -s tests/cli -p test_assets.py` | Check native asset readers, overlays, manifest contents, diagnostics and rollback. |
 | `python3 -m unittest discover -s tests/cli -p test_projects.py` | Compare edits with fresh builds, check cache recovery and enforce compiler work budgets. |
 | `python3 -m unittest discover -s tests/cli -p test_protocol.py` | Exercise the compiler server with framed requests, snapshots and invalid messages. |
+| `python3 -m unittest discover -s tests/cli -p test_transport.py` | Check client framing, rejected replies, asset payloads and process cleanup using a scripted peer. |
 | `python3 tools/squid-cli-goose/test.py` | CLI and language server behavior, including the 40 input and output pairs in `formatter.json`. |
 | `python3 tools/squid-cli-goose/compare.py` | Formatted bytes and ordered lint diagnostics for each file in `examples`, `std`, `tests/lang` and `tests/std`. A second format pass must leave the output unchanged. |
 

@@ -163,6 +163,15 @@ def _wire_path(path):
     return isinstance(path, str) and os.path.isabs(path) and "\0" not in path
 
 
+def _valid_media_type(value):
+    if not isinstance(value, str) or not 0 < len(value) <= 256:
+        return False
+    try:
+        return len(value.encode("utf-16-le")) <= 512 and not any(c in value for c in "\r\n\0")
+    except UnicodeEncodeError:
+        return False
+
+
 def _read_assets(metadata, payload):
     offset = metadata.get("wasmBytes")
     _require(_natural(offset, len(payload)) and offset > 0, "Invalid native asset Wasm length")
@@ -183,8 +192,8 @@ def _read_assets(metadata, payload):
         _require(_natural(length, min(MAX_METADATA_BYTES, len(payload) - offset)),
                  "Invalid native asset payload partition")
         path, media_type, digest = item.get("path"), item.get("mediaType"), item.get("sha256")
-        _require(_wire_path(path) and isinstance(media_type, str) and 0 < len(media_type) <= 256
-                 and not any(char in media_type for char in "\r\n\0"), "Invalid native asset metadata")
+        _require(_wire_path(path) and _valid_media_type(media_type),
+                 "Invalid native asset metadata")
         contents = payload[offset:offset + length]
         _require(hashlib.sha256(contents).hexdigest() == digest,
                  "Native asset SHA256 does not match its bytes")
@@ -410,7 +419,8 @@ class ProjectClient:
             self._child.stdin.write(part)
         self._child.stdin.flush()
         reply, payload = read_frame(self._child.stdout)
-        _require(reply.get("kind") == metadata["kind"] and reply.get("id") == metadata["id"],
+        _require(reply.get("kind") == metadata["kind"] and type(reply.get("id")) is int
+                 and reply["id"] == metadata["id"],
                  "Response operation or request ID mismatch")
         return reply, payload
 
@@ -528,7 +538,8 @@ class ProjectClient:
     def _close(self):
         reply, payload = self._exchange(self._request("close"))
         _require(not payload and reply.get("epoch") == self._epoch
-                 and reply.get("revision") == self.revision, "Invalid close acknowledgement")
+                 and _natural(reply.get("revision")) and reply["revision"] == self.revision,
+                 "Invalid close acknowledgement")
         self._child.stdin.close()
         _require(self._child.wait(timeout=1) == 0, "Project compiler failed during close")
 

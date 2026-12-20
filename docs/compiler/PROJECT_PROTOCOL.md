@@ -11,8 +11,8 @@ and stdout in length-prefixed frames. The `serve-project` wire version is 1.
 - the reference client:
   [Goose project client](../../tools/squid-cli-goose/live.goose)
   ([PROJECT_CLIENT.md](PROJECT_CLIENT.md));
-- protocol conformance laws:
-  [protocol conformance laws](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/serve_tiers_and_waves/project_protocol.rs);
+- [server conformance tests](../../tests/cli/test_protocol.py) and
+  [client transport tests](../../tests/cli/test_transport.py)
 - native typed imports and resource snapshots:
   [NATIVE_ASSETS.md](NATIVE_ASSETS.md);
 - editor completion: [EDITOR_COMPLETION.md](EDITOR_COMPLETION.md).
@@ -59,13 +59,10 @@ error name.
   progress records. When the process stops on an error, its last line is
   `squidc: <ErrorName>`. The reference client keeps the last 64 KiB of it to put
   in its error messages.
-- **Environment.** The reference client clears the environment and passes
-  only an absolute `SQUID_CACHE_DIR` when configured. The Rust client and
-  Gdev build runner default to `XDG_CACHE_HOME` or `~/.cache`. Set
-  `SQUID_CACHE_DIR` to an empty string to disable disk reuse.
-- **Compiler executable.** The Rust client can open a specific executable with
-  `ProjectClient::open_with_compiler`. The hello's `compilerIdentity` identifies
-  the binary's compiler configuration.
+- **Integration client.** The [Python runner](../../scripts/integration/project_client.py)
+  launches the requested `executable` with a clean environment. It passes
+  an absolute `SQUID_CACHE_DIR` only when configured via `cache_dir`.
+  The hello's `compilerIdentity` identifies the compiler configuration.
 
 ## Frames
 
@@ -274,8 +271,8 @@ reply with the current request ID, revision and assets. Source or asset
 overlays, staged native inputs, test builds and tracing bypass this cache.
 No intermediate compiler state is restored on a hit. The first changed
 revision must compile from source. For retained-edit measurements, leave
-`SQUID_CACHE_DIR` unset in the compiler process or set the Rust client's
-`BuildOptions.cache_dir` to `None`.
+`SQUID_CACHE_DIR` unset in the compiler process or set the integration client's
+`cache_dir` to `None`.
 
 After compiling from source, a session without a bundle retains the checked
 interfaces, inference budget used per module and Core. This also
@@ -293,8 +290,8 @@ workers see only the dependency names. An entry-only edit can therefore add,
 remove or shadow names and reuse those workers’ results. The session checks
 the current entry against the dependencies before committing it.
 
-The Rust client's default `BuildOptions` use the checkout's standard library
-and prelude. Set `BuildOptions::prelude` to `None` to omit the prelude.
+Pass the checkout's standard library and prelude as `std_root` and `prelude`
+to the Python integration client. Both default to `None`.
 
 ## build
 
@@ -696,12 +693,8 @@ under Session; their numeric value must be exactly 1. Other uncoercible values
 are JSON parser errors. The native client rejects a wrong hello version
 and reaps the child.
 
-The protocol suite at the [last pre-migration checkpoint](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/serve_tiers_and_waves/project_protocol.rs) records earlier coverage.
-
-The suite covers version
-admission, canonical request/reply fields, malformed and oversized frames,
-ordering, epochs/revisions, source ranges, positioned Unicode diagnostics, owned
-hole/dispatch details, rejection recovery, cancellation, and close. Integer/enum
-parser allowances are pinned so conforming hosts emit canonical JSON types while
-native admission preserves numeric-string and enum-tag coercions. Unknown and
-duplicate fields are explicitly rejected.
+The [server tests](../../tests/cli/test_protocol.py) exercise version admission,
+request ordering, source ranges, snapshots, diagnostics and recovery.
+The [client tests](../../tests/cli/test_transport.py) check framing, asset
+partitions and process cleanup on invalid replies. The integration client
+also accepts version 2 greetings from external compilers.

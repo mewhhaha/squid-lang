@@ -7,8 +7,9 @@ Source-only sessions retain their existing request/reply behavior.
 
 Implementation: [native_assets.goose](../../compiler-goose/src/backend/native_assets.goose),
 [native_asset_readers.goose](../../compiler-goose/src/backend/native_asset_readers.goose),
-[native_asset_wgsl.goose](../../compiler-goose/src/backend/native_asset_wgsl.goose). The earlier framing and conformance tests are archived in
-[native_asset_protocol.rs](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/serve_scoped_and_types/native_asset_protocol.rs).
+[native_asset_wgsl.goose](../../compiler-goose/src/backend/native_asset_wgsl.goose). The [asset tests](../../tests/cli/test_assets.py)
+exercise the readers and retained builds. The [transport tests](../../tests/cli/test_transport.py)
+check reply framing, media types and payload digests.
 
 ## Open and acquire inputs
 
