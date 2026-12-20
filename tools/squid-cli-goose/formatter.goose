@@ -1,3 +1,4 @@
+import reflow;
 import std;
 import source;
 import parse.token;
@@ -9,14 +10,20 @@ fn prefix(w: const Word[:], i: i64) -> bool {
     return prev.tag == tok::symbol || one_of(prev.text, "( [ { = => : := -> <- <~ , ; .. return yield if then else of in and or not case");
 }
 
+fn use_witness(row: const Word[:], colon: i64) -> bool {
+    if at(row,colon-2) != "use" { return false; }
+    for t in row[colon+1..] { if one_of(t.text,"<- <~") { return false; } }
+    return true;
+}
+
 fn spaced(w: const Word[:], i: i64, tick: bool) -> bool {
     let a = w[i-1].text;
     let b = w[i].text;
     let before = at(w, i-2);
     let joined = w[i-1].end == w[i].start;
     if tick || one_of(b, ") ] , ;") || one_of(a, "( [ ...") { return false; }
-    if b == ":" { return !joined && i+1 < w.len && w[i].end == w[i+1].start; }
-    if a == ":" { return !(joined && prefix(w, i-1)); }
+    if b == ":" { return i+1 < w.len && w[i].end == w[i+1].start && (!joined || use_witness(w,i)); }
+    if a == ":" { return !(joined && (prefix(w,i-1) || use_witness(w,i-1))); }
     if a == "{" && b == "}" { return false; }
     if a == "." || b == "." { return !joined; }
     if a == ".." || b == ".." || (before == ".." && one_of(a, "= <")) { return false; }
@@ -84,13 +91,8 @@ fn blank_before(w: const Word[:], start: i64, previous: i64, depth: i64, last: B
     return old.kind == "module" || old.multiline || last.multiline || blank;
 }
 
-fn format_source(s: Text) -> u8[>..] {
-    var words: Word[>..] = [];
-    var layout: u32[>..] = [];
-    if !scan(s,words,layout) { return str(s); }
+fn render(words: const Word[:]) -> u8[>..] {
     var out: u8[>..] = [];
-    var columns: i64[>..<] = [];
-    columns.push(0);
     var start = 0;
     var previous = 0;
     var depth = 0;
@@ -99,10 +101,8 @@ fn format_source(s: Text) -> u8[>..] {
         let end = row_end(words,start);
         let row = words[start..end];
         let first = row[0];
-        while columns.len > 1 && first.indent < columns[columns.len-1] { columns.resize(columns.len-1); }
-        if first.indent > columns[columns.len-1] { columns.push(first.indent); }
         if blank_before(words,start,previous,depth,last) { out.push('\n'); }
-        for j in (columns.len-1)*2 { out.push(' '); }
+        for j in first.indent { out.push(' '); }
         var tick = false;
         for t,i in row {
             if i > 0 {
@@ -118,13 +118,29 @@ fn format_source(s: Text) -> u8[>..] {
         previous = start;
         start = end;
     }
-    // A space can change a selector, operator, borrow or indentation token.
-    // Reject the entire edit if it changes the input token stream.
+    return out;
+}
+
+fn verified(out: Text, words: const Word[:], layout: const u32[:]) -> bool {
     var check: Word[>..] = [];
     var tags: u32[>..] = [];
-    if !scan(out,check,tags) || tags[..] != layout[..] || check.len != words.len { return str(s); }
+    if !scan(out,check,tags) || check.len != words.len { return false; }
+    if layout.len != 0 && tags[..] != layout { return false; }
     for t,i in check {
-        if t.text != words[i].text { return str(s); }
+        if t.text != words[i].text { return false; }
     }
+    return true;
+}
+
+fn format_source(s: Text) -> u8[>..] {
+    var words: Word[>..] = [];
+    var layout: u32[>..] = [];
+    if !scan(s,words,layout) { return str(s); }
+    normalize_indent(words);
+    let spaced = render(words);
+    if !verified(spaced,words,layout) { return str(s); }
+    reflow(words);
+    let out = render(words);
+    if !verified(out,words,layout[..0]) { return str(s); }
     return out;
 }

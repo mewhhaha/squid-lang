@@ -1438,6 +1438,13 @@ fn is_attached_control_flow_label(tokens: &[Token], open_idx: usize, kw: &str) -
     true
 }
 
+// A bare use applies its callee to a type witness. Only a binding arrow
+// makes the colon after the name a parameter annotation.
+fn use_witness(tokens: &[Token], colon: usize) -> bool {
+    colon >= 2 && tokens[colon - 2].text == "use"
+        && !tokens[colon + 1..].iter().any(|t| matches!(t.text.as_str(), "<-" | "<~"))
+}
+
 fn format_tokens_spacing(tokens: &[Token]) -> String {
     let recv_bars = find_receive_bar_indices(tokens);
     let mut line_out = String::new();
@@ -1469,11 +1476,9 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
                 false
             } else if val == ":" {
                 // Type witness `:value` when adjacent to following token after operator/space
-                !adjacent && next.is_some_and(|n| n.start == tok.end)
-            } else if pval == ":" && adjacent && !is_unary_context(prev_prev) {
-                true
-            } else if pval == ":" && adjacent && is_unary_context(prev_prev) {
-                false
+                next.is_some_and(|n| n.start == tok.end) && (!adjacent || use_witness(tokens, idx))
+            } else if pval == ":" && adjacent {
+                !is_unary_context(prev_prev) && !use_witness(tokens, idx - 1)
             } else if matches!(pval, "(" | "[") {
                 false
             } else if val == "}" && pval == "{" {
@@ -3045,6 +3050,14 @@ pub fn cmd_fmt(tc: &Toolchain, args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::format_source;
+
+    #[test]
+    fn distinguishes_use_witnesses_from_binding_annotations() {
+        let input = "func f () =>\n  use value:U32\n  use next:U32<-42\n";
+        let expected = "func f () =>\n  use value :U32\n  use next: U32 <- 42\n";
+        assert_eq!(format_source(input), expected);
+        assert_eq!(format_source(expected), expected);
+    }
 
     #[test]
     fn custom_operator_declaration_and_sections_round_trip() {

@@ -409,6 +409,23 @@ class Editor(unittest.TestCase):
         bad = 'func f x => "unclosed'
         self.assertEqual(cli("fmt", "--stdin", source=bad), bad)
 
+    def test_wrapping_and_type_witnesses(self):
+        params = ["(very_long_parameter_name_" + str(i) + ": U32)" for i in range(3)]
+        fields = ["very_long_field_name_" + str(i) + ": 100" for i in range(4)]
+        cases = [
+            ("func f () =>\n  use value:U32\n  use next:U32<-42",
+             "func f () =>\n  use value :U32\n  use next: U32 <- 42"),
+            ("func f " + " -> ".join(params) + ": U32 =>\n  return 42",
+             "func f " + "\n  -> ".join(params) + ": U32 =>\n    return 42"),
+            ("let r = { " + ", ".join(fields) + " }", "let r = {\n  " + ",\n  ".join(fields) + ",\n}"),
+            ("@[inline] func f x => x |> g |> h", "@[inline]\nfunc f x => x\n  |> g\n  |> h"),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                result = cli("fmt", "--stdin", source=source)
+                self.assertEqual(result, expected + "\n")
+                cli("fmt", "--stdin", "--check", source=result)
+
     def test_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"
