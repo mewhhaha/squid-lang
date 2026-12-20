@@ -230,7 +230,7 @@ fn project_exchange(id: i64, entry: Text, args: u8[:][:], build: bool, files: co
 
 // -1 leaves unconfigured projects on the ordinary CLI compiler path.
 fn generated_project(action: Text, entry: Text, dest: Text, args: u8[:][:], extra: Text,
-                     report: u8[>..]&, machine: bool) -> i64 {
+                     report: u8[>..]&, machine: bool, log: Text = "") -> i64 {
     if !one_of(action,"check-project build-project") { return -1; }
     var manifest: u8[>..] = [];
     let root = find_manifest(entry,manifest);
@@ -258,13 +258,15 @@ fn generated_project(action: Text, entry: Text, dest: Text, args: u8[:][:], extr
         } else { format(cmd,arg,"\0"); }
     }
     cmd.append(extra);
-    let id = open_channel(cmd);
+    let id = open_channel(cmd,(log.len > 0) as i64);
     if id == 0 { return fail("Cannot open compiler session for generated source"); }
     var response_meta: u8[>..] = [];
     var wasm: u8[>..] = [];
     let ok = project_exchange(id,absolute(entry),args,build,files,payload,response_meta,wasm);
     let _ = wait_process(id,2);
+    let saved = save_log(id,log);
     close_process(id);
+    if !saved { return fail("Cannot save compiler remarks"); }
     if !ok { return fail("Compiler rejected generated source request"); }
     var tree: json::Node[>..] = [];
     var strings: u8[>..] = [];
@@ -288,13 +290,22 @@ fn generated_project(action: Text, entry: Text, dest: Text, args: u8[:][:], extr
     return 0;
 }
 
+fn save_log(child: i64, log: Text) -> bool {
+    if log.len == 0 { return true; }
+    var remarks: u8[>..] = [];
+    drain(child,remarks,1);
+    return write_file_atomic(log,remarks);
+}
+
 fn compile_sync(action: Text, entry: Text, dest: Text, flags: u8[:][:], report: u8[>..]&,
-                machine: bool, extra: Text = "") -> i64 {
-    let code = generated_project(action,entry,dest,flags,extra,report,machine);
+                machine: bool, extra: Text = "", log: Text = "") -> i64 {
+    let code = generated_project(action,entry,dest,flags,extra,report,machine,log);
     if code >= 0 { return code; }
-    let child = compile_project(action,entry,dest,flags,extra);
+    let child = compile_project(action,entry,dest,flags,extra,(log.len > 0) as i64);
     if child == 0 { return fail("Could not start squidc. Set SQUIDC_BIN."); }
     let status = wait_process(child,1);
+    let saved = save_log(child,log);
     collect(child,report);
+    if !saved { return fail("Cannot save compiler remarks"); }
     return status;
 }

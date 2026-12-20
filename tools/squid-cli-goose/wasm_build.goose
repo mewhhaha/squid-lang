@@ -1,3 +1,4 @@
+import policy;
 import generators;
 import std;
 import os;
@@ -10,7 +11,7 @@ import wasi_link;
 
 struct WasmBuild {
     wasi: bool = false, buffered: bool = false, requested: Text = "",
-    level: Text = "",
+    level: Text = "", policy_args: Text = "", remarks: bool = false,
 }
 
 fn opt_level(option: Text) -> Text {
@@ -25,13 +26,24 @@ fn opt_level(option: Text) -> Text {
     return "";
 }
 
-fn build_options(argv: u8[:][:], args: u8[:][>..]&, opts: WasmBuild&) -> i32 {
+fn build_options(argv: u8[:][:], args: u8[:][>..]&, opts: WasmBuild&, checks: Code&, native: bool) -> i32 {
+    var roots = 0;
+    var deps = false;
     var i = 0;
     var machine = false;
     for arg in argv { if arg == "--wasi" { opts.wasi = true; opts.level = "Os"; } }
     while i < argv.len {
         let arg = argv[i];
         i++;
+        if one_of(arg,"--function --require --max-scratch --max-journal --max-payload") {
+            if i == argv.len || argv[i].len == 0 || starts_with(argv[i],"--") { return fail(str("Expected value for ",arg),2); }
+            if arg == "--function" { roots++; }
+            format(checks,arg,"=",argv[i],"\0");
+            i++;
+            continue;
+        }
+        if arg == "--report-alloc" { opts.remarks = true; }
+        if arg == "--dependencies" { deps = true; }
         if arg == "--wasi" { continue; }
         if arg == "--json" { machine = true; continue; }
         if arg == "--export" || arg == "--wasi-buffered-stdin" {
@@ -47,6 +59,12 @@ fn build_options(argv: u8[:][:], args: u8[:][>..]&, opts: WasmBuild&) -> i32 {
             if opts.level.len == 0 { return fail("Expected --wasm-opt=O2, O3, O4, Os, Oz or none",2); }
         } else if opts.wasi && arg == "--memory64" { return fail("WASI requires wasm32 memory",2); }
         else { args.push(arg); }
+    }
+    if checks.len > 0 {
+        if roots != 1 || opts.level.len > 0 || native || deps {
+            return fail("Optimization checks require one --function and a plain Wasm project build",2);
+        }
+        if !opts.remarks { args.push("--report-alloc"); }
     }
     if machine { args.push("--json"); }
     return 0;
@@ -212,6 +230,35 @@ fn optimize(bytes: Code&, opts: WasmBuild, cold: const i64[:], args: u8[:][:], e
     if opts.wasi && smaller && optimized.len >= before { return str("{\"status\":\"not_smaller\"}"); }
     bytes.resize(0); bytes.append(optimized);
     return str("{\"status\":\"applied\",\"before\":",before,",\"after\":",bytes.len,"}");
+}
+
+// Check the exact module being delivered. Keep the compiler's diagnostics
+// separate from the checker's JSON receipt, including for virtual sources.
+fn checked_build(entry: Text, dest: Text, args: u8[:][:], opts: WasmBuild, machine: bool) -> i32 {
+    let tmp = temporary_wasm();
+    let log = str(tmp,".log");
+    var report: Code = [];
+    let status = compile_sync("build-project",entry,tmp,args,report,machine,"",log);
+    if opts.remarks || status != 0 {
+        var remarks: Code = [];
+        if read_file(log,remarks) { write_stderr(remarks); }
+    }
+    var result = status as i32;
+    var module: Code = [];
+    var receipt: Code = [];
+    if status != 0 {
+        if machine { write_stdout(report); } else { write_stderr(report); }
+    } else if !read_file(tmp,module) { result = fail("Cannot read staged module"); }
+    else {
+        let cmd = str("python3\0-I\0-c\0",checker,"\0",tmp,"\0--report\0",log,"\0--entry\0",entry,"\0",opts.policy_args);
+        result = command(cmd,receipt);
+        if result == 0 && !write_file_atomic(dest,module) { result = fail("Cannot save checked Wasm module"); }
+        else if machine { write_stdout(receipt); }
+        else if result == 0 { print(str(dest,": ",module.len," bytes, optimization checks passed")); }
+    }
+    let _ = delete_file(log);
+    let _ = delete_file(tmp);
+    return result;
 }
 
 fn staged_build(entry: Text, dest: Text, args: u8[:][:], opts: WasmBuild, machine: bool) -> i32 {

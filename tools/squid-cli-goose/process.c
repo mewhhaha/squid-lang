@@ -22,7 +22,7 @@ extern char **environ;
 
 typedef struct { char *data; int64_t len; } Bytes;
 typedef struct {
-    FILE *output, *input;
+    FILE *output, *input, *errors;
 #ifdef _WIN32
     HANDLE pid;
 #else
@@ -63,7 +63,8 @@ static wchar_t *command_line(Bytes args) {
 }
 #endif
 
-static int launch(Child *child, Bytes args, FILE *in, FILE *out) {
+static int launch(Child *child, Bytes args, FILE *in, FILE *out, int64_t capture) {
+    if (capture && !(child->errors = tmpfile())) return 0;
 #ifdef _WIN32
     STARTUPINFOW si = {0};
     si.cb = sizeof(si);
@@ -71,6 +72,10 @@ static int launch(Child *child, Bytes args, FILE *in, FILE *out) {
     si.hStdInput = (HANDLE)_get_osfhandle(_fileno(in));
     si.hStdOutput = (HANDLE)_get_osfhandle(_fileno(out));
     si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    if (capture) {
+        si.hStdError = (HANDLE)_get_osfhandle(_fileno(child->errors));
+        SetHandleInformation(si.hStdError, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
     SetHandleInformation(si.hStdInput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     SetHandleInformation(si.hStdOutput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     PROCESS_INFORMATION pi;
@@ -79,6 +84,7 @@ static int launch(Child *child, Bytes args, FILE *in, FILE *out) {
     free(cmd);
     SetHandleInformation(si.hStdInput, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(si.hStdOutput, HANDLE_FLAG_INHERIT, 0);
+    if (capture) SetHandleInformation(si.hStdError, HANDLE_FLAG_INHERIT, 0);
     if (!ok) return 0;
     CloseHandle(pi.hThread);
     child->pid = pi.hProcess;
@@ -98,6 +104,10 @@ static int launch(Child *child, Bytes args, FILE *in, FILE *out) {
     if (!err) {
         err = posix_spawn_file_actions_adddup2(&actions, fileno(in), STDIN_FILENO);
         if (!err) err = posix_spawn_file_actions_adddup2(&actions, fileno(out), STDOUT_FILENO);
+        if (!err && capture) {
+            fcntl(fileno(child->errors), F_SETFD, FD_CLOEXEC);
+            err = posix_spawn_file_actions_adddup2(&actions, fileno(child->errors), STDERR_FILENO);
+        }
         if (!err) err = posix_spawnp(&child->pid, argv[0], &actions, NULL, argv, environ);
         posix_spawn_file_actions_destroy(&actions);
     }
@@ -107,7 +117,7 @@ static int launch(Child *child, Bytes args, FILE *in, FILE *out) {
     return 1;
 }
 
-int64_t squid_start(Bytes args, Bytes input) {
+int64_t squid_start(Bytes args, Bytes input, int64_t capture) {
     if (!args.len || !args.data[0] || args.data[args.len - 1]) return 0;
     Child *child = calloc(1, sizeof(*child));
     if (!child) return 0;
@@ -115,12 +125,13 @@ int64_t squid_start(Bytes args, Bytes input) {
     child->output = tmpfile();
     if (!in || !child->output || (input.len && fwrite(input.data, 1, input.len, in) != (size_t)input.len)) goto fail;
     rewind(in);
-    if (!launch(child, args, in, child->output)) goto fail;
+    if (!launch(child, args, in, child->output, capture)) goto fail;
     fclose(in);
     return (intptr_t)child;
 fail:
     if (in) fclose(in);
     if (child->output) fclose(child->output);
+    if (child->errors) fclose(child->errors);
     free(child);
     return 0;
 }
@@ -144,18 +155,22 @@ int64_t squid_wait(int64_t id, int64_t mode) {
     if (result > 0 && WIFEXITED(status)) code = WEXITSTATUS(status);
 #endif
     if (!child->input) rewind(child->output);
+    if (child->errors) rewind(child->errors);
     return code;
 }
 
-int64_t squid_read(int64_t id, Bytes out) {
+int64_t squid_read(int64_t id, Bytes out, int64_t errors) {
     Child *child = (Child *)(intptr_t)id;
-    return fread(out.data, 1, out.len, child->output);
+    FILE *stream = child->output;
+    if (errors) stream = child->errors;
+    return fread(out.data, 1, out.len, stream);
 }
 
 void squid_close(int64_t id) {
     Child *child = (Child *)(intptr_t)id;
     fclose(child->output);
     if (child->input) fclose(child->input);
+    if (child->errors) fclose(child->errors);
     free(child);
 }
 
@@ -223,18 +238,19 @@ static int channel(FILE **reader, FILE **writer) {
     return 1;
 }
 
-int64_t squid_channel(Bytes args) {
+int64_t squid_channel(Bytes args, int64_t capture) {
     if (!args.len || !args.data[0] || args.data[args.len - 1]) return 0;
     Child *child = calloc(1, sizeof(*child));
     if (!child) return 0;
     FILE *in = NULL, *out = NULL;
     int ok = channel(&in, &child->input) && channel(&child->output, &out)
-        && launch(child, args, in, out);
+        && launch(child, args, in, out, capture);
     if (in) fclose(in);
     if (out) fclose(out);
     if (!ok) {
         if (child->input) fclose(child->input);
         if (child->output) fclose(child->output);
+        if (child->errors) fclose(child->errors);
         free(child);
         return 0;
     }

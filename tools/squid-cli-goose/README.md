@@ -45,6 +45,21 @@ the editor protocol use a temporary snapshot for diagnostics.
 The small C adapter provides child processes and input polling. Command
 handling, protocol messages and analysis live in Goose.
 
+## Optimization checks
+
+```sh
+build/squid build examples/scalar.sq --function answer --require no-indirect --max-scratch 0 --json
+```
+
+A plain guest build can require `no-indirect`, `no-owner`, `no-scratch`,
+`no-growth` and `no-bounds` and limit scratch, journal and payload bytes.
+The CLI stages the Wasm and embeds the [shared checker](../../scripts/check_optimizations.py),
+which requires Python 3 and WABT's `wasm2wat`. The JSON receipt describes
+the exact guest bytes. A failed or inconclusive requirement leaves the
+previous file intact. Use `--report-alloc` to also print compiler remarks.
+These checks run on the original guest, so WASI, Binaryen, AOT and dependency
+output are incompatible with them.
+
 ## Source generators
 
 Add a `generators` array to the nearest `squid.json`. This example uses the

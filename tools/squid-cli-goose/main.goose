@@ -150,6 +150,7 @@ fn project_command(argv: u8[:][:], aot: Aot, build: WasmBuild) -> i32 {
     }
     var machine = false;
     for arg in argv[pos..] { if arg == "--json" { machine = true; } }
+    if build.policy_args.len > 0 { return checked_build(entry,dest,argv[pos..],build,machine); }
     if build.level.len > 0 {
         let code = staged_build(entry,dest,argv[pos..],build,machine);
         if code == 0 && aot.enabled { return save_native(aot,entry,dest); }
@@ -182,9 +183,11 @@ fn main() {
     if one_of(argv[1],"guide explain") { exit(manual(argv)); }
     if argv[1] == "lsp" && argv.len > 2 && one_of(argv[2],"--help -h") { print("Usage: squid lsp [--stdio] [project options]"); return; }
     var native = Aot {..};
+    var checks: u8[>..] = [];
     var build = WasmBuild {..};
     if argv[1] == "build" && argv.len == 3 && one_of(argv[2],"--help -h") {
         print("Usage: squid build ENTRY.sq [OUTPUT.wasm] [--wasi [--export NAME] [--wasi-buffered-stdin]] [--wasm-opt[=O2|O3|O4|Os|Oz|none]] [--aot [--opt=fast|peak] [-o OUT]] [project options]");
+        print("Plain guest checks (Python 3 and wasm2wat): --function NAME [--require no-indirect|no-owner|no-growth|no-scratch|no-bounds] [--max-scratch BYTES] [--max-journal BYTES] [--max-payload BYTES] [--json]");
         return;
     }
     if one_of(argv[1],"run build") {
@@ -193,7 +196,8 @@ fn main() {
         if status != 0 { exit(status); }
         if argv[1] == "run" { exit(runtime_command(filtered,native)); }
         var project_args: u8[:][>..] = [];
-        let code = build_options(filtered,project_args,build);
+        let code = build_options(filtered,project_args,build,checks,native.enabled);
+        build.policy_args = checks;
         if code != 0 { exit(code); }
         if native.enabled && build.wasi { exit(fail("--wasi and --aot cannot be combined",2)); }
         exit(project_command(project_args,native,build));

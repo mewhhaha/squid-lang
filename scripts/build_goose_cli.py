@@ -1,4 +1,5 @@
 """Build the native Goose CLI against this checkout's Squid lexer."""
+import json
 import os
 import platform
 import re
@@ -39,6 +40,8 @@ def main():
         (stage / "version.goose").write_text(
             f'let cli_version = "{version}";\nlet native_backend = "{backend}";\n'
         )
+        checker = (ROOT / "scripts/check_optimizations.py").read_text()
+        (stage / "policy.goose").write_text(f"let checker = {json.dumps(checker)};\n")
         generated = stage / "cli.c"
         subprocess.run([Path(tool).resolve(), stage / "main.goose", "--target", "c",
                         "-O2", "-o", generated], check=True)

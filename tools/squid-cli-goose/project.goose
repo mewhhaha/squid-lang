@@ -3,18 +3,22 @@ import os;
 import json;
 import source;
 
-extern fn spawn_process(argv: Text, input: Text) -> i64 = "squid_start";
+extern fn spawn_process(argv: Text, input: Text, capture: i64 = 0) -> i64 = "squid_start";
 extern fn wait_process(child: i64, mode: i64) -> i64 = "squid_wait";
-extern fn read_process(child: i64, buf: u8[:]) -> i64 = "squid_read";
+extern fn read_process(child: i64, buf: u8[:], errors: i64 = 0) -> i64 = "squid_read";
 extern fn close_process(child: i64) = "squid_close";
 
-fn collect(child: i64, out: u8[>..]&) {
+fn drain(child: i64, out: u8[>..]&, errors: i64) {
     var buf: u8[8192] = [0;8192];
     loop {
-        let n = read_process(child,buf);
+        let n = read_process(child,buf,errors);
         if n == 0 { break; }
         out.append(buf[..n]);
     }
+}
+
+fn collect(child: i64, out: u8[>..]&) {
+    drain(child,out,0);
     close_process(child);
 }
 
@@ -122,7 +126,7 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:]) {
     }
 }
 
-fn compile_project(action: Text, entry: Text, dest: Text, options: u8[:][:], extra: Text = "") -> i64 {
+fn compile_project(action: Text, entry: Text, dest: Text, options: u8[:][:], extra: Text = "", capture: i64 = 0) -> i64 {
     var cmd = str(tool("SQUIDC_BIN","squidc"),"\0",action,"\0",entry,"\0");
     if dest.len > 0 { format(cmd,dest,"\0"); }
     for opt in options {
@@ -130,7 +134,7 @@ fn compile_project(action: Text, entry: Text, dest: Text, options: u8[:][:], ext
     }
     project_defaults(cmd,entry,options);
     cmd.append(extra);
-    return spawn_process(cmd,"");
+    return spawn_process(cmd,"",capture);
 }
 
 extern fn cwd(buf: u8[:]) -> i64 = "squid_cwd";

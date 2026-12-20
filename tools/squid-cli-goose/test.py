@@ -215,6 +215,27 @@ io noop (): Unit => ()
             build("solve")
             execute(b"abc", b"D\n")
 
+    @unittest.skipUnless(shutil.which("wasm2wat"), "requires WABT")
+    def test_optimization_receipt(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "space in name.sq"
+            src.write_text("io answer (): U32 => 42\n")
+            wasm = src.with_suffix(".wasm")
+            args = ["build", src, "--function", "answer"]
+            result = json.loads(cli(*args, "--require", "no-owner", "--max-scratch", "0", "--json"))
+            self.assertTrue(result["success"])
+            self.assertEqual(result["properties"]["no-owner"]["status"], "proved")
+            original = wasm.read_bytes()
+            self.assertEqual(result["wasm"], hashlib.sha256(original).hexdigest())
+            for options in [["--function", "other"], ["--wasi"], ["--aot"],
+                            ["--wasm-opt=none"], ["--dependencies", "deps"], ["--max-scratch"],
+                            ["--require", "unknown"]]:
+                cli(*args, *options, status=2)
+            cli("build", src, "--require", "no-owner", status=2)
+            cli("build", src, "--function", "missing", status=2)
+            self.assertEqual(wasm.read_bytes(), original)
+
     def test_source_generators(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -233,6 +254,9 @@ io noop (): Unit => ()
             data.write_text('pub func answer (): U32 => 42\n')
             self.assertEqual(cli("run", src), "42\n")
             self.assertEqual(json.loads(cli("test", src, "--json"))["testsPassed"], 1)
+            if shutil.which("wasm2wat"):
+                result = json.loads(cli("build", src, "--function", "main", "--require", "no-growth", "--json"))
+                self.assertTrue(result["success"])
             data.write_text('// 🦑\npub func answer (): U32 => 1.5\n')
             report = cli("check", src, "--json", status=1)
             error = next(json.loads(line) for line in report.splitlines() if '"virtual_source"' in line)

@@ -94,6 +94,7 @@ jobs:
           python3 tools/squid-cli-goose/test.py
           python3 tools/squid-host-goose/test.py
           RUSTFLAGS="-D warnings" cargo test --locked --manifest-path tools/squid-cli/Cargo.toml --test lsp_diagnostics --test wasi_cli
+          RUSTFLAGS="-D warnings" cargo test --locked --manifest-path tools/squid-cli/Cargo.toml --test harness_smoke -- build_policy payload_contract
           RUSTFLAGS="-D warnings" cargo test --locked --manifest-path tools/squid-cli/Cargo.toml --test guest_host_abi check_handles_generated_library_sources
           "$SQUID_BIN" test tests/std tests/lang --jobs 4 --json
       - name: Run native Squid suites and CLI smoke checks

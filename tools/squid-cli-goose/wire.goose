@@ -5,7 +5,7 @@ import binary;
 import source;
 import project;
 
-extern fn open_channel(args: Text) -> i64 = "squid_channel";
+extern fn open_channel(args: Text, capture: i64 = 0) -> i64 = "squid_channel";
 extern fn transmit(id: i64, data: Text) -> i64 = "squid_send";
 extern fn available(id: i64, timeout: i64) -> i64 = "squid_available";
 
