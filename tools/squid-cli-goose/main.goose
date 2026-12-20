@@ -1,0 +1,149 @@
+import std;
+import os;
+import source;
+import formatter;
+import lint;
+
+fn fail(msg: Text, code: i32 = 1) -> i32 {
+    write_stderr(str(msg,"\n"));
+    return code;
+}
+
+struct Options {
+    fmt: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
+    json: bool = false, deny: bool = false, simplify: bool = false,
+}
+struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
+
+fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -> bool {
+    var w: Word[>..] = [];
+    var layout: u32[>..] = [];
+    let _ = scan(s,w,layout);
+    var issues: Issue[>..] = [];
+    var messages: u8[>..] = [];
+    lint(w,issues,messages);
+    var line = 1;
+    var col = 1;
+    var pos = 0;
+    for d in issues {
+        while pos < d.start {
+            if s[pos] == '\n' { line++; col = 1; }
+            else if (s[pos] & 192) != 128 { col++; }
+            pos++;
+        }
+        let sev = if d.hint { "hint" } else { "warning" };
+        let msg = message(d,messages);
+        if opts.json {
+            if stats.warnings+stats.hints > 0 { out.push(','); }
+            format(out,"{\"file\":",quote(path),",\"line\":",line,",\"col\":",col,",\"start\":",d.start,",\"end\":",d.end);
+            format(out,",\"severity\":",quote(sev),",\"code\":",quote(d.code),",\"message\":",quote(msg),"}");
+        } else {
+            format(out,path,":",line,":",col,": ",sev," [",d.code,"] ",msg,"\n");
+        }
+        if d.hint { stats.hints++; } else { stats.warnings++; }
+    }
+    return true;
+}
+
+fn rewrite(path: Text, src: u8[>..]&) -> bool {
+    var w: Word[>..] = [];
+    var layout: u32[>..] = [];
+    if !scan(src,w,layout) { return true; }
+    var issues: Issue[>..] = [];
+    var messages: u8[>..] = [];
+    lint(w,issues,messages);
+    let next = simplify(src,issues);
+    if next[..] == src[..] { return true; }
+    if !write_file_atomic(path,next) { return false; }
+    src.resize(0);
+    src.append(next);
+    return true;
+}
+
+fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
+    var s: u8[>..] = [];
+    if opts.stdin { read_stdin(s); }
+    else if !read_file(path,s) { return false; }
+    stats.files++;
+    if opts.simplify && !rewrite(path,s) { return false; }
+    if !opts.fmt { return lint_file(opts,stats,path,s,out); }
+    let result = format_source(s);
+    if opts.stdout || (opts.stdin && !opts.check) { write_stdout(result); }
+    else if s[..] != result[..] {
+        stats.changed++;
+        if opts.check {
+            if !opts.stdin { write_stderr(str("needs formatting: ",path,"\n")); }
+        } else if !write_file_atomic(path,result) { return false; }
+    }
+    return true;
+}
+
+fn editor(argv: u8[:][:]) -> i32 {
+    var opts = Options {..};
+    opts.fmt = argv[1] == "fmt";
+    var paths: Text[>..] = [];
+    for a in argv[2..] {
+        if one_of(a,"--help -h") {
+            if opts.fmt { print("Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
+            else { print("Usage: squid lint [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
+            return 0;
+        }
+        if opts.fmt && one_of(a,"--stdin -") { opts.stdin = true; }
+        else if opts.fmt && a == "--check" { opts.check = true; }
+        else if opts.fmt && a == "--stdout" { opts.stdout = true; }
+        else if !opts.fmt && a == "--json" { opts.json = true; }
+        else if !opts.fmt && a == "--deny-warnings" { opts.deny = true; }
+        else if !opts.fmt && a == "--simplify" { opts.simplify = true; }
+        else if starts_with(a,"-") { return fail(str("Unknown option for squid ",argv[1],": ",a),2); }
+        else { paths.push(a); }
+    }
+    if opts.stdin && paths.len > 0 { return fail("Cannot combine --stdin with paths",2); }
+    if paths.len == 0 {
+        if opts.fmt && !opts.stdin { return fail("Expected a file, directory or --stdin",2); }
+        paths.push(".");
+    }
+    var stats = Stats {..};
+    var out: u8[>..] = [];
+    var names: u8[>..] = [];
+    var index = 0;
+    while index < paths.len {
+        let path = paths[index];
+        index++;
+        if !opts.stdin && is_dir(path) {
+            var entries: u8[>..] = [];
+            if path.len > 4096 || !list_dir(path,entries) { return fail(str("Cannot list ",path)); }
+            for name in split(entries,'\n') {
+                if name.len == 0 || starts_with(name,".") || one_of(name,"target build node_modules") { continue; }
+                let pos = names.len;
+                format(names,path,"/",name);
+                let child = names[pos..];
+                if is_dir(child) || ends_with(name,".sq") { paths.push(child); }
+            }
+            continue;
+        }
+        if !visit(opts,stats,path,out) { return fail(str("Failed to process ",path)); }
+    }
+    if opts.fmt {
+        if opts.check && stats.changed > 0 { return 1; }
+        if !opts.stdin && !opts.stdout {
+            if opts.check { print(str(stats.files," file(s) formatted cleanly")); }
+            else { print(str("Formatted ",stats.changed," of ",stats.files," file(s)")); }
+        }
+    } else {
+        if opts.json { print(str("[",out,"]")); }
+        else if stats.warnings+stats.hints == 0 { print(str("lint: ",stats.files," file(s) clean")); }
+        else {
+            write_stdout(out);
+            print(str("lint: ",stats.warnings," warning(s), ",stats.hints," hint(s) across ",stats.files," file(s)"));
+        }
+        if opts.deny && stats.warnings > 0 { return 1; }
+    }
+    return 0;
+}
+
+fn main() {
+    let argv = args();
+    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <fmt|lint> [options]"); return; }
+    if one_of(argv[1],"fmt lint") { exit(editor(argv)); }
+    exit(fail(str("Unknown command: ",argv[1]),2));
+}

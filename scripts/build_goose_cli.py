@@ -1,0 +1,46 @@
+"""Build the native Goose CLI against this checkout's Squid lexer."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / "tools/squid-cli-goose"
+OUT = ROOT / "build"
+
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    version = os.environ.get("GOOSEW_VERSION", "v2026.6-11")
+    cached = ROOT / "compiler-goose/build/goosew" / version / "bin/goosew"
+    goosew = os.environ.get("GOOSEW_BIN")
+    if not goosew:
+        goosew = str(cached) if cached.is_file() else "goosew"
+    tool = shutil.which(goosew)
+    if not tool:
+        raise SystemExit("Build the compiler first or set GOOSEW_BIN")
+    name = "squid.exe" if os.name == "nt" else "squid"
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        stage = Path(tmp)
+        for path in CLI.glob("*.goose"):
+            shutil.copyfile(path, stage / path.name)
+        for module in ("parse/lexer", "parse/token", "support/bytes", "support/error"):
+            path = Path(module + ".goose")
+            (stage / path.parent).mkdir(exist_ok=True)
+            shutil.copyfile(ROOT / "compiler-goose/src" / path, stage / path)
+        generated = stage / "cli.c"
+        subprocess.run([Path(tool).resolve(), stage / "main.goose", "--target", "c",
+                        "-O2", "-o", generated], check=True)
+        flags = ["-lm", "-pthread"]
+        if os.name == "nt":
+            flags = ["-lpsapi", "-lbcrypt", "-static", "-Wl,--stack,8388608"]
+        opt = "-O0" if "--dev" in sys.argv else "-O2"
+        subprocess.run([os.environ.get("CC", "clang"), opt, "-Wno-parentheses-equality",
+                        generated, *CLI.glob("*.c"), *flags, "-o", stage / name], check=True)
+        print((stage / name).replace(OUT / name))
+
+
+if __name__ == "__main__":
+    main()

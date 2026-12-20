@@ -87,3 +87,10 @@ time-gdev-parse *args:
 
 time-gdev-staging *args:
   python3 scripts/integration/time_gdev_staging.py "$@"
+
+# Build the Goose CLI candidate without Cargo.
+build-goose-cli *args:
+  python3 scripts/build_goose_cli.py "$@"
+
+test-goose-cli: build-goose-cli
+  python3 tools/squid-cli-goose/test.py

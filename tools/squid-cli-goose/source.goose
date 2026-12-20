@@ -1,0 +1,82 @@
+import std;
+import json;
+import os;
+import parse.lexer;
+import parse.token;
+import support.error;
+namespace lex = squid_parse_lexer;
+namespace tok = squid_parse_token;
+
+type Text = const u8[:];
+struct Word {
+    text: Text,
+    tag: u32,
+    start: i64,
+    end: i64,
+    line: i64,
+    col: i64,
+    indent: i64,
+}
+
+fn quote(s: Text) -> u8[>..] {
+    var out: u8[>..] = [];
+    json::format_string(out, s);
+    return out;
+}
+
+// Merge comments back into the compiler stream. Keep layout separately so
+// the formatter can reject any edit that changes the compiler's grouping.
+fn scan(s: Text, words: Word[>..]&, layout: u32[>..]&) -> bool {
+    var tokens: tok::Token[>..<] = [];
+    var comments: tok::Token[>..<] = [];
+    var errors: lex::Diagnostic[>..<] = [];
+    var result = lex::init(tokens, comments, errors);
+    let status = lex::lex(s, result);
+    var i = 0;
+    var c = 0;
+    var pos = 0;
+    var line = 0;
+    var base = 0;
+    var indent = 0;
+    while i < tokens.len || c < comments.len {
+        var t = tok::Token {0, 0, 0};
+        if c < comments.len && (i == tokens.len || comments[c].start < tokens[i].start) {
+            t = comments[c];
+            c++;
+        } else {
+            t = tokens[i];
+            i++;
+            layout.push(t.tag);
+        }
+        if t.start == t.end || t.tag == tok::newline || t.tag == tok::dedent || t.tag == tok::indent { continue; }
+        while pos < t.start {
+            if s[pos] == '\n' { line++; base = pos + 1; }
+            pos++;
+        }
+        if words.len == 0 || words[words.len-1].line != line { indent = pos - base; }
+        words.push(Word {s[t.start..t.end], t.tag, t.start as i64, t.end as i64, line, pos-base, indent});
+    }
+    return status == squid_error::Error.none && errors.len == 0;
+}
+
+fn at(w: const Word[:], i: i64) -> Text {
+    if i < 0 || i >= w.len { return ""; }
+    return w[i].text;
+}
+
+fn row_end(w: const Word[:], i: i64) -> i64 {
+    var end = i+1;
+    while end < w.len && w[end].line == w[i].line { end++; }
+    return end;
+}
+
+fn one_of(s: Text, options: Text) -> bool {
+    if s.len == 0 { return false; }
+    var start = 0;
+    for c, i in options {
+        if c != ' ' { continue; }
+        if s == options[start..i] { return true; }
+        start = i+1;
+    }
+    return s == options[start..];
+}
