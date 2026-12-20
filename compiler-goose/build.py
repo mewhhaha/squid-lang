@@ -341,8 +341,9 @@ def cached_object(stage: str, source: Path, build: Path, compiler: list[str],
 
 def write_embedded_bytes(header, name: str, data: bytes) -> None:
     header.write(f"_Alignas(8) static const unsigned char {name}[] =\n")
-    for start in range(0, len(data), 64):
-        header.write('"' + ''.join(f'\\{byte:03o}' for byte in data[start:start + 64]) + '"\n')
+    octal = [f"\\{byte:03o}" for byte in range(256)]
+    for start in range(0, len(data), 256):
+        header.write('"' + ''.join(map(octal.__getitem__, data[start:start + 256])) + '"\n')
     header.write(";\n")
 
 
@@ -375,11 +376,25 @@ def link_with_prelude(compiler, flags, obj, runtime, native_objects, link_flags,
         # The source guard and the image must describe the very same bytes
         # even if the checkout changes during the build.
         source = (ROOT.parent / "std/prelude.sq").read_bytes()
-        prelude = tmp / "prelude.sq"
+        # Keep relative imports such as std/iter's ./prelude on that copy.
+        library = tmp / "std"
+        library.mkdir()
+        prelude = library / "prelude.sq"
         prelude.write_bytes(source)
         packet = tmp / "prelude.bin"
         worker = tmp / "worker.bin"
         call("prepare prelude", [str(bootstrap), "prepare-prelude", str(prelude), str(packet), str(worker)], timeout)
+        entry = tmp / "standard.sq"
+        imports = []
+        for module in sorted((ROOT.parent / "std").glob("*.sq")):
+            if module.stem == "prelude":
+                continue
+            shutil.copyfile(module, library / module.name)
+            imports.append(f'import * as lib{len(imports)} from "std/{module.stem}"')
+        entry.write_text("\n".join(imports) + "\n")
+        standard = tmp / "standard.bin"
+        call("prepare standard library", [str(bootstrap), "prepare-standard", str(entry),
+             str(library), str(prelude), str(standard)], timeout)
         data = worker.read_bytes()
         names, end_names, end_interface = struct.unpack_from("<QQQ", data)
         if names < 2 or not 24 < end_names < end_interface < len(data):
@@ -389,6 +404,7 @@ def link_with_prelude(compiler, flags, obj, runtime, native_objects, link_flags,
             write_prelude_call(header, image)
         with (tmp / "prelude_data.h").open("w") as header:
             write_embedded_bytes(header, "source", source)
+            write_embedded_bytes(header, "standard", standard.read_bytes())
             write_embedded_bytes(header, "image", image)
             header.write(f"static const uint64_t worker_names = {names};\n")
             write_embedded_bytes(header, "worker_symbols", data[24:end_names])

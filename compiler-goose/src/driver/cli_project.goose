@@ -261,7 +261,14 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  if reclaim_at_exit {stats.memory_scope="Process exit reclaims the final project owners. Allocation accounting is inactive.";}
  var record:u8[>..<]=[];
  if cacheable && loaded.diagnostics.len==0 {runManifest(loaded,record);}
+ var library:InputOwner[>..]=[];
+ var modules:squid_reuse_frozen_dependency::Module[>..]=[];
+ var reuse:bool[>..]=[];
+ if reused && loaded.units.len>2 && options.std_root.present && command==Command.build_project {
+  squid_prelude_image::useStandard(loaded,spent,library,modules,reuse);
+ }
  let accepted,error=projectLoaded(writer,command,filename,output,policy,started,stats,loaded,error_detail,check_only,spent,reclaim_at_exit);
+ for &owner in library {owner.deinit();}
  if record.len!=0 && accepted && error==Error.none {saveRun(run_cache,options,output.value,record);}
  squid_direct_writer::setEmitWorkers(1);
  let release_start=now();if !reclaim_at_exit {loaded.deinit();}stats.teardown_us+=elapsed(release_start);

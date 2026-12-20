@@ -13,11 +13,17 @@ extern int32_t squid_close(int32_t);
 #else
 static const unsigned char source[] = "";
 static const unsigned char image[] = "";
+static const unsigned char standard[] = "";
 static const uint64_t worker_names = 0;
 static const unsigned char worker_symbols[] = "";
 static const unsigned char worker_interface[] = "";
 static const unsigned char worker_core[] = "";
 #endif
+
+uint64_t squid_standard_image(uint64_t *size) {
+    *size = sizeof(standard) - 1;
+    return (uintptr_t)standard;
+}
 
 bool squid_standard_prelude_source(const uint8_t *bytes, uint64_t len) {
     return len && len == sizeof(source) - 1 && !memcmp(bytes, source, len);

@@ -2513,94 +2513,101 @@ fn containsProjection(self_: Store&, root: Id) -> bool, Error {
 fn has(values: const u32[:], value: u32) -> bool { for item in values { if item == value { return true; } } return false; }
 fn unionInto(self_: Store&, values: u32[>..]&, added: const u32[:]) -> Error { for item in added { if !has(values, item) { values.push(item); } } return Error.none; }
 struct RowWork { id: Id, at: Cursor, depth: u32 = 0 }
-fn freeRowVariables(self_: Store&, root: Id) -> u32[>..], Error { return freeRowVariablesMode(self_, root, true); }
-fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Error {
-    if bounded && (root <= never || closedHeight(self_, root) != 0) { return [], Error.none; }
+// Keep the empty case scalar. Computing the surrounding environment can
+// examine every active binding at each level of a long call chain.
+fn mayHaveFreeRows(self_: const Store&, root: Id) -> bool {
+    if root <= never || closedHeight(self_, root) != 0 { return false; }
     let nodes = self_.nodes.items;
-    if bounded {
-        var selected = root;
-        if isVar(nodes[root].tag) || self_.associated_equations.count != 0 { selected = head(self_, root, 0); }
-        if selected <= never { return [], Error.none; }
-        let sn = nodes[selected];
-        match sn.tag {
-            variable, type_constructor => { return [], Error.none; },
-            function => {
-                if !self_.has_projections {
-                    if closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
-                    if sn.c == 0 &&
-                        (sn.a <= never || closedHeightForNode(self_, sn.a, nodes[sn.a]) != 0) &&
-                        (sn.b <= never || closedHeightForNode(self_, sn.b, nodes[sn.b]) != 0) {
-                        return [], Error.none;
+    var selected = root;
+    if isVar(nodes[root].tag) || self_.associated_equations.count != 0 { selected = head(self_, root, 0); }
+    if selected <= never { return false; }
+    let sn = nodes[selected];
+    match sn.tag {
+        variable, type_constructor => { return false; },
+        function => {
+            if !self_.has_projections {
+                if closedHeightForNode(self_, selected, sn) != 0 { return false; }
+                if sn.c == 0 &&
+                    (sn.a <= never || closedHeightForNode(self_, sn.a, nodes[sn.a]) != 0) &&
+                    (sn.b <= never || closedHeightForNode(self_, sn.b, nodes[sn.b]) != 0) {
+                    return false;
+                }
+            }
+        },
+        array, list, cursor => {
+            if !self_.has_projections &&
+                (closedHeightForNode(self_, selected, sn) != 0 || sn.a <= never || closedHeightForNode(self_, sn.a, nodes[sn.a]) != 0) {
+                return false;
+            }
+        },
+        usage => {
+            if !self_.has_projections &&
+                (closedHeightForNode(self_, selected, sn) != 0 || (sn.c == 0 && (sn.a <= never || closedHeightForNode(self_, sn.a, nodes[sn.a]) != 0))) {
+                return false;
+            }
+        },
+        nominal => {
+            if !self_.has_projections {
+                if closedHeightForNode(self_, selected, sn) != 0 { return false; }
+                let n_args = nominalArguments(self_, sn);
+                if n_args.len <= 4 {
+                    var all_row_free = true;
+                    for arg in n_args {
+                        if arg <= never { continue; }
+                        let an = nodes[arg];
+                        if closedHeightForNode(self_, arg, an) != 0 { continue; }
+                        if isVar(an.tag) && an.b == 0 && self_.variables.items[an.a].first == none { continue; }
+                        all_row_free = false; break;
                     }
+                    if all_row_free { return false; }
                 }
-            },
-            array, list, cursor => {
-                if !self_.has_projections &&
-                    (closedHeightForNode(self_, selected, sn) != 0 || sn.a <= never || closedHeightForNode(self_, sn.a, nodes[sn.a]) != 0) {
-                    return [], Error.none;
-                }
-            },
-            usage => {
-                if !self_.has_projections &&
-                    (closedHeightForNode(self_, selected, sn) != 0 || (sn.c == 0 && (sn.a <= never || closedHeightForNode(self_, sn.a, nodes[sn.a]) != 0))) {
-                    return [], Error.none;
-                }
-            },
-            nominal => {
-                if !self_.has_projections {
-                    if closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
-                    let n_args = nominalArguments(self_, sn);
-                    if n_args.len <= 4 {
-                        var all_row_free = true;
-                        for arg in n_args {
-                            if arg <= never { continue; }
-                            let an = nodes[arg];
-                            if closedHeightForNode(self_, arg, an) != 0 { continue; }
-                            if isVar(an.tag) && an.b == 0 && self_.variables.items[an.a].first == none { continue; }
-                            all_row_free = false; break;
-                        }
-                        if all_row_free { return [], Error.none; }
+            }
+        },
+        product => {
+            if !self_.has_projections {
+                if closedHeightForNode(self_, selected, sn) != 0 { return false; }
+                if sn.b <= 4 {
+                    var all_row_free = true;
+                    for arg in self_.extra.items[sn.a..sn.a + sn.b] {
+                        if arg <= never { continue; }
+                        let an = nodes[arg];
+                        if closedHeightForNode(self_, arg, an) != 0 { continue; }
+                        if isVar(an.tag) && an.b == 0 && self_.variables.items[an.a].first == none { continue; }
+                        all_row_free = false; break;
                     }
+                    if all_row_free { return false; }
                 }
-            },
-            product => {
-                if !self_.has_projections {
-                    if closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
-                    if sn.b <= 4 {
-                        var all_row_free = true;
-                        for arg in self_.extra.items[sn.a..sn.a + sn.b] {
-                            if arg <= never { continue; }
-                            let an = nodes[arg];
-                            if closedHeightForNode(self_, arg, an) != 0 { continue; }
-                            if isVar(an.tag) && an.b == 0 && self_.variables.items[an.a].first == none { continue; }
-                            all_row_free = false; break;
-                        }
-                        if all_row_free { return [], Error.none; }
+            }
+        },
+        record => {
+            if !self_.has_projections {
+                if closedHeightForNode(self_, selected, sn) != 0 { return false; }
+                if sn.b <= 4 {
+                    var all_row_free = true;
+                    for fi in 0..(sn.b as i64) {
+                        let arg = recordField(self_, sn, fi).ty;
+                        if arg <= never { continue; }
+                        let an = nodes[arg];
+                        if closedHeightForNode(self_, arg, an) != 0 { continue; }
+                        if isVar(an.tag) && an.b == 0 && self_.variables.items[an.a].first == none { continue; }
+                        all_row_free = false; break;
                     }
+                    if all_row_free { return false; }
                 }
-            },
-            record => {
-                if !self_.has_projections {
-                    if closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
-                    if sn.b <= 4 {
-                        var all_row_free = true;
-                        for fi in 0..(sn.b as i64) {
-                            let arg = recordField(self_, sn, fi).ty;
-                            if arg <= never { continue; }
-                            let an = nodes[arg];
-                            if closedHeightForNode(self_, arg, an) != 0 { continue; }
-                            if isVar(an.tag) && an.b == 0 && self_.variables.items[an.a].first == none { continue; }
-                            all_row_free = false; break;
-                        }
-                        if all_row_free { return [], Error.none; }
-                    }
-                }
-            },
-            _ => {
-                if !self_.has_projections && closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
-            },
-        }
+            }
+        },
+        _ => {
+            if !self_.has_projections && closedHeightForNode(self_, selected, sn) != 0 { return false; }
+        },
     }
+    return true;
+}
+fn freeRowVariables(self_: Store&, root: Id) -> u32[>..], Error {
+    if !mayHaveFreeRows(self_, root) { return [], Error.none; }
+    return collectFreeRows(self_, root);
+}
+fn collectFreeRows(self_: Store&, root: Id) -> u32[>..], Error {
+    let nodes = self_.nodes.items;
     self_.normalization.free_row_queries += 1; var result: u32[>..] = [];
     if self_.occurs_seen.len < self_.nodes.len {
         self_.occurs_seen.resize(self_.nodes.len, 0);
@@ -2621,13 +2628,13 @@ fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Err
         self_.normalization.free_row_visits += 1;
         if self_.has_projections { let error = chargeProjection(self_); if error != Error.none { return [], error; } }
         if work.depth >= 1024 { return [], Error.type_limit; } var id = work.id; var at = work.at;
-        if bounded && id <= never { continue; }
+        if id <= never { continue; }
         var value = nodes[id];
         while isVar(value.tag) {
             at = max(at, value.b); let write = replacement(self_, value.a, at); if !write.present { break; }
             id = write.value.replacement; at = write.value.position + 1; value = nodes[id];
         }
-        if bounded {
+        block {
             if id <= never { continue; }
             match value.tag { variable, type_constructor => { continue; }, _ => {}, }
             let height = closedHeightForNode(self_, id, value); if height != 0 { if work.depth + height > 1024 { return [], Error.type_limit; } continue; }

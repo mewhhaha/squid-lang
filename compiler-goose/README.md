@@ -24,8 +24,18 @@ ordinary loader at 16 modules, including the prelude. A speculative load
 that encounters diagnostics retries with the original project limits.
 The prelude still counts toward the project's inference budget.
 
+Serial `build-project` also carries checked interfaces and lowered bodies
+for the standard library. The compiler reads and parses the installed
+sources and compares each imported file and its resolved imports with
+the embedded copy. It reuses the library only if every dependency matches,
+then links the embedded names and module numbers to the current project.
+It charges the saved checking work against the inference budget. Local
+libraries, customized modules and changed import targets use ordinary
+checking. The entry file still goes through checking and Wasm generation.
+
 For unchanged projects, the [CLI build cache](../tools/squid-cli-goose/README.md#running-from-source)
-can skip the frontend entirely. Use `--no-cache` to measure a fresh build.
+can skip the frontend entirely. Use `--no-cache` to [measure a fresh build](../benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
+with the shipped standard library and no previously compiled application.
 
 ## Build
 

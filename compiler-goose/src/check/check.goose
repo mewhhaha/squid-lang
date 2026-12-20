@@ -6898,7 +6898,31 @@ recursive fn schemeInto<O>(self_:Engine&,root:u32,excluded:const u32[:],group:co
     if err!=Error.none {return types::Scheme{..},err;}
 }let resolved,err=self_.types.resolve(root,0);if err!=Error.none {return types::Scheme{..},err;}let free,err=freeVariableRun(self_.types,resolved);if err!=Error.none {return types::Scheme{..},err;}var work=SchemeWork{..};work.outer_index.enabled=true;work.outer_rows_index.enabled=true;work.variables_index.enabled=true;work.row_variables_index.enabled=true;work.protected_rows_index.enabled=true;let result,error=schemeIntoWork(self_,resolved,free,excluded,group,capture,certificate_owner,scope,output,suspensions,work);work.deinit();equation_type_ids.free_slice(free);return result,error;}
 fn environmentRows(self_:Engine&)->u32[:],Error {var free=IdBuffer{..};let error=environmentRowValues(self_,free);if error!=Error.none {free.deinit(equation_type_ids);return default<u32[:]>(),error;}let result=equation_type_ids.alloc_slice(free.items.len);for value,index in free.items {result[index]=value;}free.deinit(equation_type_ids);return result,Error.none;}
-fn environmentRowValues(self_:Engine&,free:IdBuffer&)->Error {for entry in self_.env {let binding=self_.bindings[entry.binding];var root=binding.ty;if binding.scheme.root!=0 {root=binding.scheme.root;}let variables,err=self_.types.freeRowVariables(root);if err!=Error.none {return err;}for variable in variables {if !inList(self_.types.list(binding.scheme.row_variables),variable) && !inList(free.items,variable) {let err=free.append(variable);if err!=Error.none {return err;}}}}for binding in self_.active {let variables,err=self_.types.freeRowVariables(self_.bindings[binding].ty);if err!=Error.none {return err;}for variable in variables {if !inList(free.items,variable) {let err=free.append(variable);if err!=Error.none {return err;}}}}return Error.none;}
+fn appendEnvironmentRows(self_: Engine&, free: IdBuffer&, root: u32, bound: types::List) -> Error {
+    if !self_.types.mayHaveFreeRows(root) {return Error.none;}
+    let variables, error = self_.types.collectFreeRows(root);
+    if error != Error.none {return error;}
+    for variable in variables {
+        if inList(self_.types.list(bound), variable) || inList(free.items, variable) {continue;}
+        let err = free.append(variable);
+        if err != Error.none {return err;}
+    }
+    return Error.none;
+}
+fn environmentRowValues(self_: Engine&, free: IdBuffer&) -> Error {
+    for entry in self_.env {
+        let binding .= self_.bindings[entry.binding];
+        var root = binding.ty;
+        if binding.scheme.root != 0 {root = binding.scheme.root;}
+        let err = self_.appendEnvironmentRows(free, root, binding.scheme.row_variables);
+        if err != Error.none {return err;}
+    }
+    for binding in self_.active {
+        let err = self_.appendEnvironmentRows(free, self_.bindings[binding].ty, types::List{..});
+        if err != Error.none {return err;}
+    }
+    return Error.none;
+}
 fn environmentFree(self_:Engine&)->u32[:],Error {var free=IdBuffer{..};let error=environmentTypeValues(self_,free);if error!=Error.none {free.deinit(equation_type_ids);return default<u32[:]>(),error;}let result=equation_type_ids.alloc_slice(free.items.len);for value,index in free.items {result[index]=value;}free.deinit(equation_type_ids);return result,Error.none;}
 fn environmentTypeValues(self_:Engine&,free:IdBuffer&)->Error {for entry in self_.env {let binding=self_.bindings[entry.binding];var root=binding.ty;if binding.scheme.root!=0 {root=binding.scheme.root;}let variables,err=self_.types.freeVariables(root);if err!=Error.none {return err;}for variable in variables {if !inList(self_.types.list(binding.scheme.variables),variable) && !inList(free.items,variable) {let err=free.append(variable);if err!=Error.none {return err;}}}}for binding in self_.active {let variables,err=self_.types.freeVariables(self_.bindings[binding].ty);if err!=Error.none {return err;}for variable in variables {if !inList(free.items,variable) {let err=free.append(variable);if err!=Error.none {return err;}}}}return Error.none;}
 // A pending literal cannot be polymorphic. With no candidate constraints
@@ -7398,7 +7422,10 @@ fn refineFunctionReturn(self_:Engine&,binding:u32)->Error {
 }
 recursive fn finishComponent(self_:Engine&,binding:u32)->Error {var group=IdBuffer{..};let saved=self_.finishing_group;let err=finishComponentWork(self_,binding,group);self_.finishing_group=equation_type_ids.realloc_slice(saved,saved.len);group.deinit(equation_type_ids);return err;}
 recursive fn finishComponentWork(self_:Engine&,binding:u32,group:IdBuffer&)->Error {
- var start:i64=0;while start<self_.active.len && self_.active[start]!=binding {start+=1;}assert(start<self_.active.len);
+ // Single-member components finish at the top of the active stack.
+ var start=self_.active.len-1;
+ while start>=0 && self_.active[start]!=binding {start-=1;}
+ assert(start>=0);
  loop {let err=self_.inferenceTransition();if err!=Error.none {return err;}let state .= self_.global_states.get(binding);assert(state);let state_index=state.index;if self_.componentLow(start,binding)!=state_index {return Error.none;}group.clear();var cursor=self_.active.len;while cursor>start {cursor-=1;let err=group.append(self_.active[cursor]);if err!=Error.none {return err;}}self_.finishing_group=equation_type_ids.realloc_slice(group.items,group.items.len);var recursive_=group.items.len>1;for use in self_.qualification_uses {if inList(group.items,use.owner) && inList(group.items,use.target) {recursive_=true;break;}}
  if recursive_ {let err=self_.expandInformedUses(group.items,true);if err!=Error.none {return err;}}let err=self_.expandQualificationUses(group.items);if err!=Error.none {return err;}let err=self_.prepareQualifications(group.items);if err!=Error.none {return err;}let err=self_.solveFields();if err!=Error.none {return err;}if self_.selected_globals.len!=0 || self_.componentLow(start,binding)!=state_index {return Error.none;}if self_.active.len!=start+group.items.len {continue;}
  if self_.pending_literals.len!=0 {

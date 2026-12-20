@@ -119,6 +119,7 @@ extern fn worker_prelude_interface_size()->i64="squid_worker_prelude_interface_s
 extern fn worker_prelude_interface_copy(dst:u8&,length:u64)->bool="squid_worker_prelude_interface_copy";
 extern fn worker_prelude_core_size()->i64="squid_worker_prelude_core_size";
 extern fn worker_prelude_core_copy(dst:u8&,length:u64)->bool="squid_worker_prelude_core_copy";
+extern fn standard_image(size:u64&)->u64="squid_standard_image";
 extern fn prelude_image_size() -> i64 = "squid_prelude_image_size";
 extern fn map_library(fd:i32,size:u64)->u64="squid_map_library";
 extern fn copy_library(handle:u64,offset:u64,dst:const u8&,count:u64)="squid_copy_library";

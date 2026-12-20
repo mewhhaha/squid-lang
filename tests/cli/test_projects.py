@@ -165,6 +165,46 @@ io answer (n: U32): U32 => return do:
                 build = server.build(sources={self.entry: source})
                 self.assertTrue(build.success, build.diagnostics)
 
+    def test_fresh_build_checks_standard_imports(self):
+        library = self.tmp / "std"
+        library.mkdir()
+        for name in ("math.sq", "ord.sq"):
+            (library / name).write_bytes((ROOT / "std" / name).read_bytes())
+        self.entry.write_text('import * as math from "std/math"\nio answer (): U32 => math.gcd_u32 12 8\n')
+        cmd = [COMPILER, "build-project", self.entry, self.wasm, "--std-root", library,
+               "--prelude", ROOT / "std/prelude.sq"]
+
+        def build(answer):
+            output = subprocess.check_output(cmd, timeout=30)
+            self.assertEqual(cli("run", self.wasm, "answer"), answer)
+            return json.loads(output.splitlines()[-1])["body_elaborations"]
+
+        embedded = build("4")
+        original = self.wasm.read_bytes()
+        order = library / "ord.sq"
+        source = order.read_bytes()
+        order.write_bytes(source + b"\n// custom ordering library\n")
+        self.assertGreater(build("4"), embedded)
+        self.assertEqual(self.wasm.read_bytes(), original)
+        order.write_bytes(source + b"\npub func broken (\n")
+        self.assertNotEqual(subprocess.run(cmd, capture_output=True, timeout=30).returncode, 0)
+        order.write_bytes(source)
+        math = library / "math.sq"
+        math.write_bytes(math.read_bytes().replace(b"return x\n", b"return y\n", 1))
+        self.assertGreater(build("0"), embedded)
+
+    def test_fresh_build_reports_overflow_in_standard_call(self):
+        self.entry.write_text('import * as math from "std/math"\n'
+                              'io answer (): U32 => math.gcd_u32 123456789012345678901234567890 8\n')
+        result = subprocess.run([COMPILER, "build-project", self.entry, self.wasm,
+                                 "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq"],
+                                capture_output=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        diagnostic = json.loads(result.stdout.splitlines()[0])
+        self.assertEqual(diagnostic["code"], "integer_range")
+        self.assertEqual(Path(diagnostic["filename"]), self.entry.resolve())
+        self.assertFalse(self.wasm.exists())
+
     def test_cached_build_rechecks_prelude_before_skipping_parse(self):
         self.entry.write_text("io main (): U32 => 42\n")
         prelude = self.tmp / "prelude.sq"

@@ -5,6 +5,19 @@ namespace squid_prelude_image;
 namespace effects = squid_check_effects;
 namespace project = squid_reuse_project;
 import source_identity;
+import inference_limits;
+import support.goosehash;
+import support.path;
+import parse.symbols;
+import reuse.dependency_closure;
+import reuse.dependency_format;
+import reuse.dependency_payload;
+import reuse.dependency_relink;
+import reuse.dependency_symbol_slots;
+namespace wire = squid_reuse_dependency_format;
+namespace link = squid_reuse_dependency_relink;
+namespace payload = squid_reuse_dependency_payload;
+namespace closure = squid_reuse_dependency_closure;
 import reuse.project;
 import reuse.project_check;
 import reuse.persistent_names;
@@ -323,4 +336,189 @@ fn loadEntry(entry:const u8[:],options:project::Options,probe_serial:bool,
     associated=assoc;
     loaded=project;
     return true,ok;
+}
+
+// The bootstrap checks one project importing the entire standard library.
+// The directory indexes each module separately so a fresh process only
+// decodes the dependencies it actually loaded. All offsets are image-relative.
+let directory_entry:i64=44; // Three u32 offsets and a 32-byte source digest.
+fn prepareStandard(entry:const u8[:],root:const u8[:],prelude:const u8[:],output:const u8[:])->bool,Error {
+    let options=project::Options{prelude_path:squid_support::some(prelude),std_root:squid_support::some(root),..};
+    let limit=squid_inference_limits::configure(100000000);
+    if limit!=ok {return false,limit;}
+    var source,error=project::load(entry,options);
+    if error!=ok {return false,error;}
+    if source.diagnostics.len!=0 || source.prelude_unit!=1 {return false,Error.invalid_artifact;}
+    var debits:squid_reuse_project_check::ModuleDebit[>..]=[];
+    debits.resize(source.units.len,squid_reuse_project_check::ModuleDebit{});
+    var checked,failure=squid_reuse_project_check::checkProjectToFirstDiagnosticTracked(source,debits[..]);
+    if failure!=ok {return false,failure;}
+    if checked.diagnostics.len!=0 {return false,Error.invalid_artifact;}
+    var packet:u8[>..<]=[];
+    let writer=squid_bytes::Writer{packet};
+    let count=source.units.len;
+    writer.write_u32(count as u32);
+    writer.write_u32(source.symbols.entries.len as u32);
+    // Three offsets per unit, for the metadata, flat tables and end.
+    packet.resize(8+directory_entry*count,0);
+    var ids:u32[>..]=[];
+    var paths:bool[>..]=[];
+    paths.resize(source.symbols.entries.len+1,false);
+    for unit,index in source.units.items {
+        ids.push((index+1) as u32);
+        paths[unit.filename]=true;
+    }
+    for i in source.symbols.entries.len {
+        let id=(i+1) as u32;
+        if paths[id] {writer.write_u32(0);continue;}
+        let text=source.symbols.get(id);
+        writer.write_u32(text.len as u32);
+        writer.write(text);
+    }
+    for id,index in ids {
+        if id==source.entry || id==source.prelude_unit {continue;}
+        var issue=default<closure::Rejection>();
+        var frozen,err=closure::freezeOne(source,checked,id,ids[..],issue);
+        if err!=ok {return false,err;}
+        if issue.present {return false,Error.invalid_artifact;}
+        let module .= frozen.value;
+        let dir=squid_support_path::dirnameEnd(module.identity.normalized_path);
+        if !dir.present {return false,Error.invalid_path;}
+        module.identity.normalized_path=module.identity.normalized_path[dir.value+1..];
+        module.resolution_used=debits[index].resolution as u64;
+        module.associated_used=debits[index].associated as u64;
+        let limits=wire::Limits{};
+        var counter=wire::Encoder{image:true,remaining:limits.elements,..};
+        let measured=wire::writeValue(counter,module,0);
+        if measured!=ok {return false,measured;}
+        let start=packet.len;
+        let flat=start+counter.len;
+        let end=flat+counter.flat;
+        let at=8+directory_entry*index;
+        squid_bytes::put_u32(packet[..],at,start as u32);
+        squid_bytes::put_u32(packet[..],at+4,flat as u32);
+        squid_bytes::put_u32(packet[..],at+8,end as u32);
+        packet[at+12..at+44].move_from(module.identity.source_digest[..]);
+        let data=wire::encoded_bytes.alloc_slice(end-start);
+        var encoder=wire::Encoder{image:true,flat:counter.len,out:data,writing:true,remaining:limits.elements,..};
+        let encoded=wire::writeValue(encoder,module,0);
+        if encoded!=ok {return false,encoded;}
+        packet.append(data);
+        wire::release(data);
+        frozen.deinit();
+    }
+    let written=squid_io::write_file(output,packet[..]);
+    checked.deinit();
+    source.deinit();
+    return written==ok,written;
+}
+
+fn readStandard(mapping:u64,offset:i64,length:i64,buf:u8[>..<]&) {
+    buf.resize(length,0);
+    squid_native::copy_library(mapping,offset as u64,buf[0],length as u64);
+}
+
+// Only use a complete, exact standard dependency graph. Retain the project's
+// source IDs and symbol IDs so the backend sees the same program as before.
+fn useStandard(source:project::Project&,spent:squid_reuse_project_check::ModuleDebit,
+               owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&) {
+    let count=source.units.len;
+    for unit,i in source.units.items {
+        if i+1!=source.entry && !unit.is_std {return;}
+    }
+    var size:u64=0;
+    let mapping=squid_native::standard_image(size);
+    if size==0 {return;}
+    var header:u8[>..<]=[];
+    readStandard(mapping,0,8,header);
+    let total=squid_bytes::get_u32(header[..],0) as i64;
+    let symbols=squid_bytes::get_u32(header[..],4) as i64;
+    readStandard(mapping,0,8+directory_entry*total,header);
+    var ids:u32[>..]=[];
+    ids.resize(total,0);
+    ids[0]=1;
+    for i in count {modules.push(default<Module>());reuse.push(true);}
+    modules[0]=source.compiled_modules[0];
+    reuse[source.entry-1]=false;
+    var metadata:u8[>..<]=[];
+    var first=size as i64;
+    var resolution=spent.resolution;
+    var associated=spent.associated;
+    let budget=squid_inference_limits::configured();
+    var digests:u8[32][>..]=[];
+    for unit,index in source.units.items {
+        if index==0 || index+1==source.entry {digests.push([0;32]);continue;}
+        digests.push(squid_support_goosehash::hash256(unit.source));
+    }
+    for i in total {
+        let offset=8+directory_entry*i;
+        let start=squid_bytes::get_u32(header[..],offset) as i64;
+        if start==0 {continue;}
+        first=min(first,start);
+        var j:i64=0;
+        for digest,k in digests {
+            if k!=0 && k+1!=source.entry && digest[..]==header[offset+12..offset+directory_entry] {j=k;break;}
+        }
+        if j==0 {continue;}
+        let flat=squid_bytes::get_u32(header[..],offset+4) as i64;
+        let end=squid_bytes::get_u32(header[..],offset+8) as i64;
+        var owner,err=payload::init();
+        if err!=ok {return;}
+        owners.push(owner);
+        let data=wire::encoded_bytes.alloc_slice(flat-start);
+        squid_native::copy_library(mapping,start as u64,data[0],data.len as u64);
+        let limits=wire::Limits{};
+        var reader=wire::Decoder<payload::Owner>{owner:owner,bytes:data,limits:limits,remaining:limits.elements,mapping:mapping,flat:flat,end:end,..};
+        let module,error=wire::readValue(reader,default<Module>(),0);
+        wire::release(data);
+        if error!=ok || reader.at!=flat-start || reader.flat!=end {return;}
+        let name=module.identity.normalized_path;
+        let path=source.filename((j+1) as u32);
+        let at=path.len-name.len;
+        if at<1 || (path[at-1]!='/' && path[at-1]!='\\') || path[at..]!=name {return;}
+        if modules[j].core.unit!=0 || source.units.items[j].implicit_prelude!=module.implicit_prelude {return;}
+        ids[i]=(j+1) as u32;
+        modules[j]=module;
+        resolution+=module.resolution_used as i64;
+        associated+=module.associated_used as i64;
+        if resolution as u64>budget || associated as u64>budget {return;}
+    }
+    if owners.len!=count-2 {return;}
+    for module,j in modules {
+        if j==0 || j+1==source.entry {continue;}
+        let edges=source.unitImports((j+1) as u32);
+        if module.source_imports.len!=edges.len {return;}
+        for edge,k in edges {
+            if ids[module.source_imports[k].target-1]!=edge.target {return;}
+        }
+    }
+    // Parsed names retain their IDs. The image may also refer to generated
+    // names introduced by the checker, so intern missing spellings here.
+    var names:u32[>..]=[];
+    names.push(0);
+    readStandard(mapping,header.len,first-header.len,metadata);
+    var at:i64=0;
+    for i in symbols {
+        let len=squid_bytes::get_u32(metadata[..],at);
+        at+=4;
+        if len==0 {names.push(0);continue;}
+        let id,error=source.symbols.intern(metadata[at..at+len]);
+        if error!=ok {return;}
+        names.push(id);
+        at+=len;
+    }
+    var next:i64=0;
+    for id in ids {
+        if id==0 || id==1 {continue;}
+        let module .= modules[id-1];
+        var slots,error=squid_reuse_dependency_symbol_slots::collect(module);
+        if error!=ok {return;}
+        link::relinkModule(owners[next],module,link::Dictionary{names[..],ids[..]},slots);
+        slots.deinit();
+        next++;
+    }
+    source.compiled_modules=modules[..];
+    source.compiled_reuse=reuse[..];
+    source.order.resize(1);
+    source.order.items[0]=source.entry;
 }

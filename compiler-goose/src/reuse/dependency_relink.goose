@@ -96,10 +96,17 @@ fn relink(storage:Owner&,value:squid_reuse_frozen_dependency::FrozenDependency&,
  if admitted!=Error.none {for &entry in roles {entry.deinit();}candidate.deinit();return admitted;}
  let previous=copy(pool);pool=candidate;candidate=previous;let map=Dictionary {names,units, ..};
  for &owner,index in value.modules {
-  let entry=roles[index];squid_reuse_dependency_symbol_slots::rewrite(storage.mutable(owner.interface.graph.extra),entry.interface_types,names);squid_reuse_dependency_symbol_slots::rewrite(storage.mutable(owner.interface.patterns.extra),entry.patterns,names);squid_reuse_dependency_symbol_slots::rewrite(storage.mutable(owner.core.types.extra),entry.core_types,names);
-  interfaceWith(storage,owner.interface,map);module(storage,owner.core,names,units);
-  for &dependency in owner.imports {dependency=map.unit(dependency);}for &request in owner.source_imports {request.target=map.unit(request.target);}
-  for &exported in owner.exports {exported.name=map.symbol(exported.name);target(map,exported.target);}
+  relinkModule(storage,owner,map,roles[index]);
  }
  for &entry in roles {entry.deinit();}candidate.deinit();return Error.none;
+}
+
+fn relinkModule(storage:Owner&,owner:squid_reuse_frozen_dependency::Module&,map:Dictionary,entry:Slots) {
+  squid_reuse_dependency_symbol_slots::rewrite(storage.mutable(owner.interface.graph.extra),entry.interface_types,map.names);
+  squid_reuse_dependency_symbol_slots::rewrite(storage.mutable(owner.interface.patterns.extra),entry.patterns,map.names);
+  squid_reuse_dependency_symbol_slots::rewrite(storage.mutable(owner.core.types.extra),entry.core_types,map.names);
+  interfaceWith(storage,owner.interface,map);
+  module(storage,owner.core,map.names,map.units);
+  for &dependency in owner.imports {dependency=map.unit(dependency);}for &request in owner.source_imports {request.target=map.unit(request.target);}
+  for &exported in owner.exports {exported.name=map.symbol(exported.name);target(map,exported.target);}
 }
