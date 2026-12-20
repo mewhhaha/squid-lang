@@ -57,7 +57,7 @@ fn section(wasm: Text, key: Text) -> Text {
     return wasm[start..end];
 }
 
-struct Export { name: Text, param: u8, result: u8, constant: bool }
+struct Export { name: Text, param: u8, result: u8, constant: bool, stream: bool }
 fn type_name(tag: u8) -> Text {
     let types: Text[41] = ["Unit","U32","Bool","F32","Foreign","#[U32]","#[F32]",
         "","","","","","","","U8","I32","U64","I64","F64","#[U8]","#[I32]","#[U64]","#[I64]","#[F64]",
@@ -76,13 +76,14 @@ fn exports(wasm: Text, out: Export[>..]&) -> bool {
         for i in n {
             let name = string(r);
             var param: u8 = 0;
+            var stream = false;
             if group == 0 {
                 param = byte(r);
-                if param == 4 || param == 31 { let _ = take(r,2); }
+                if param == 4 || param == 31 { stream = take(r,2) == "\x01\x1a" && param == 4; }
             }
             let result = byte(r);
             if !r.ok || name.len == 0 || type_name(param).len == 0 || type_name(result).len == 0 { return false; }
-            out.push(Export {name,param,result,group == 1});
+            out.push(Export {name,param,result,group == 1,stream});
         }
     }
     return r.ok && r.pos == r.data.len;

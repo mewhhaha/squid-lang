@@ -40,6 +40,38 @@ class Projects(unittest.TestCase):
             cli("run", "--opt=peak", "--pgo-gen", "stats", src, status=2)
             cli("run", wasm, "--unknown", status=2)
 
+    def test_wasi_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "app.sq"
+            wasm = src.with_suffix(".wasm")
+            src.write_text("io solve (): Bool => true\n"
+                           "io main (x: &[U8]): U32 => x.length\n"
+                           "io unsupported (x: F64): F64 => x\n")
+            result = json.loads(cli("build", src, "--wasi", "--wasm-opt=none", "--json"))
+            self.assertEqual(result["export"], "main")
+            self.assertTrue(result["compiler"]["success"])
+            self.assertEqual(result["wasm_opt"]["status"], "skipped")
+            self.assertEqual(result["bytes"], wasm.stat().st_size)
+            data = wasm.read_bytes()
+            for item in (b"wasi_snapshot_preview1", b"fd_read", b"fd_write", b"_start"):
+                self.assertIn(item, data)
+            self.assertNotIn(b"squid:abi", data)
+            for name in ("missing", "unsupported"):
+                failure = json.loads(cli("build", src, "--wasi", "--json", "--export", name, status=1))
+                self.assertFalse(failure["success"])
+                self.assertTrue(failure["wasi"])
+                self.assertEqual(wasm.read_bytes(), data)
+            for flags in [("--export", "main"), ("--wasi-buffered-stdin",),
+                          ("--wasi", "--aot"), ("--wasi", "--wasm-opt=bad"),
+                          ("--wasi", "--export"), ("--wasi", "--memory64")]:
+                cli("build", src, *flags, status=2)
+                self.assertEqual(wasm.read_bytes(), data)
+            result = json.loads(cli("build", "--wasi", src, "--export", "solve", "--json"))
+            self.assertEqual(result["export"], "solve")
+            self.assertNotIn(b"fd_read", wasm.read_bytes())
+            self.assertEqual(result["bytes"], wasm.stat().st_size)
+            cli("validate", wasm)
+
     def test_documentation(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "math.sq"

@@ -1,3 +1,4 @@
+import wasi;
 import aot;
 import doc;
 import packages;
@@ -132,7 +133,7 @@ fn editor(argv: u8[:][:]) -> i32 {
     return 0;
 }
 
-fn project_command(argv: u8[:][:], aot: Aot) -> i32 {
+fn project_command(argv: u8[:][:], aot: Aot, wasi: Wasi) -> i32 {
     if argv.len < 3 { return fail("Expected a Squid source file",2); }
     let entry = argv[2];
     var dest: u8[>..] = [];
@@ -148,6 +149,7 @@ fn project_command(argv: u8[:][:], aot: Aot) -> i32 {
     }
     var machine = false;
     for arg in argv[pos..] { if arg == "--json" { machine = true; } }
+    if wasi.enabled { return build_wasi(entry,dest,argv[pos..],wasi,machine); }
     let child = compile_project(action,entry,dest,argv[pos..]);
     if child == 0 { return fail("Could not start squidc. Set SQUIDC_BIN."); }
     let status = wait_process(child,1);
@@ -177,17 +179,26 @@ fn main() {
     if one_of(argv[1],"guide explain") { exit(manual(argv)); }
     if argv[1] == "lsp" && argv.len > 2 && one_of(argv[2],"--help -h") { print("Usage: squid lsp [--stdio] [project options]"); return; }
     var native = Aot {..};
+    var wasi = Wasi {..};
+    if argv[1] == "build" && argv.len == 3 && one_of(argv[2],"--help -h") {
+        print("Usage: squid build ENTRY.sq [OUTPUT.wasm] [--wasi [--export NAME] [--wasi-buffered-stdin] [--wasm-opt[=O2|O3|O4|Os|Oz|none]]] [--aot [--opt=fast|peak] [-o OUT]] [project options]");
+        return;
+    }
     if one_of(argv[1],"run build") {
         var filtered: u8[:][>..] = [];
         let status = aot_options(argv,filtered,native);
         if status != 0 { exit(status); }
         if argv[1] == "run" { exit(runtime_command(filtered,native)); }
-        exit(project_command(filtered,native));
+        var project_args: u8[:][>..] = [];
+        let code = wasi_options(filtered,project_args,wasi);
+        if code != 0 { exit(code); }
+        if native.enabled && wasi.enabled { exit(fail("--wasi and --aot cannot be combined",2)); }
+        exit(project_command(project_args,native,wasi));
     }
     if one_of(argv[1],"validate exports") { exit(runtime_command(argv,native)); }
     if argv[1] == "test" { exit(test_command(argv)); }
     if argv[1] == "lsp" { exit(lsp(argv[2..])); }
-    if one_of(argv[1],"check dependencies") { exit(project_command(argv,native)); }
+    if one_of(argv[1],"check dependencies") { exit(project_command(argv,native,wasi)); }
     if one_of(argv[1],"fmt lint") { exit(editor(argv)); }
     exit(fail(str("Unknown command: ",argv[1]),2));
 }

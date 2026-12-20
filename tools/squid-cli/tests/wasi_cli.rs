@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
+use squid_cli::test_harness::squid_command;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
 
 #[test]
 fn json_build_wraps_the_actual_artifact_and_preserves_compiler_reports() {
@@ -31,7 +31,7 @@ echo '{"kind":"compilation","success":true}'
     .unwrap();
     fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
     let run = |entry: &str, flags: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_squid"))
+        squid_command()
             .current_dir(&tmp)
             .env("SQUID_HOME", &tmp)
             .env("SQUIDC_BIN", &compiler)
