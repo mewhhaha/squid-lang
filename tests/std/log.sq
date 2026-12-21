@@ -46,6 +46,13 @@ test "structured logging levels, filtering and suppression":
 
 type Progress is effect = { mark: U32 -> Unit }
 
+const record: Progress = handler run:
+  let order = 0u32
+  func mark n => order := self * 10 + n
+  try:
+    use value <- run ()
+    return (value, order)
+
 func job (): U32 ! { log.Log, Progress } =>
   use Progress.mark 1
   use log.debug "app" "disabled"
@@ -61,10 +68,7 @@ func job (): U32 ! { log.Log, Progress } =>
 
 @[test.suite]
 test "stopping log consumption preserves the body, level policy and other effects":
-  let order = 0u32
-  handler record: Progress =>
-    mark n => order := self * 10 + n
-  let (value, first) = (func () =>
+  let ((value, first), order) = (func () =>
     return use log.with_consumer $log.Info (consume.first ()) job
   ).handle record
     .run ()
@@ -92,10 +96,7 @@ test "one log handler can answer independent queries":
 
 @[test.suite]
 test "nested level filters preserve other effects":
-  let order = 0u32
-  handler record: Progress =>
-    mark n => order := self * 10 + n
-  let (_, n) = (func () =>
+  let ((_, n), order) = (func () =>
     return use log.with_consumer $log.Info (consume.count ()) (func () =>
       return use log.with_min_level $log.Warn job)
   ).handle record

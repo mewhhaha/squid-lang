@@ -141,12 +141,13 @@ func effectful_while_let (xs: &[U32]): U32 !{ Counter } =>
   return i
 
 io run_effectful (xs: &[U32]): U32 =>
-  let acc = 0u32
-  handler counter: Counter =>
-    bump v => acc := self + v
-  let steps = effectful_while_let.handle counter
-    .run xs
-  return acc * 10 + steps
+  let counter: Counter = handler run:
+    let acc = 0u32
+    func bump v => acc := self + v
+    try:
+      use steps <- run ()
+      return acc * 10 + steps
+  return (effectful_while_let.handle counter).run xs
 
 @[test.suite]
 test "while let pattern matching loops":

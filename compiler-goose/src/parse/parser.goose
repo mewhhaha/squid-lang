@@ -2564,6 +2564,51 @@ recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:
  let payload=if forwarding {1 as u32} else {target};
  return 0,add(p,tokens,tag,value,payload,0,start);
 }
+// A local handler immediately installed by `return use @handle h body`
+// has one use and cannot escape. Bind the thunk before entering its block
+// so the installation can move an owned seed without capturing it in a
+// reusable closure. Leave aliases, layers and nontrivial arguments alone.
+fn immediate_handler(p:Parser&,items:const Id[:]) {
+ if items.len<3 {return;}
+ let i=items.len-3;
+ let decl=p.tree.node(items[i]);
+ if decl.tag!=a_let_stmt {return;}
+ let pattern=p.tree.node(decl.a);
+ let record_=p.tree.node(decl.b);
+ if pattern.tag!=a_pattern_name||record_.tag!=a_record||record_.c!=1 {return;}
+ let field=p.tree.node(p.tree.extra.items[record_.b]);
+ if field.tag!=a_field||p.pool.get(field.a)!="$handler.install" {return;}
+ let extra_=p.tree.extra.items;
+ if extra_[decl.c+2]!=0||extra_[decl.c+3]!=0 {return;}
+ let call=p.tree.node(items[i+1]);
+ let ret=p.tree.node(items[i+2]);
+ if call.tag!=a_use_stmt||call.a==0||ret.tag!=a_function_return_stmt||ret.b!=0 {return;}
+ let tmp=p.pool.get(call.a);
+ if tmp.len==0||tmp[0]!='$'||p.pool.get(pattern.a)=="_" {return;}
+ let result=p.tree.node(ret.a);
+ if result.tag!=a_name||result.a!=call.a {return;}
+ let outer=p.tree.node(call.b);
+ if outer.tag!=a_apply {return;}
+ let inner=p.tree.node(outer.a);
+ if inner.tag!=a_apply {return;}
+ let op=p.tree.node(inner.a);
+ let arg=p.tree.node(inner.b);
+ let body=p.tree.node(outer.b);
+ if op.tag!=a_intrinsic||p.pool.get(op.a)!="@handle"||arg.tag!=a_name||arg.a!=pattern.a {return;}
+ if body.tag!=a_name||body.a==pattern.a {return;}
+ for ch in p.pool.get(body.a) {if ch=='.' {return;}}
+
+ // Only the synthetic return belongs to the installation. Nested
+ // operation functions and try/catch suites retain their return targets.
+ let install=p.tree.node(field.b);
+ let block_=p.tree.children(install.b);
+ let exit=block_[block_.len-1];
+ let thunk=p.tree.node(install.a).a;
+ p.tree.nodes.items[decl.a].a=thunk;
+ p.tree.nodes.items[items[i]].b=outer.b;
+ p.tree.nodes.items[items[i+1]].b=install.b;
+ p.tree.nodes.items[exit].tag=a_return_stmt;
+}
 recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],unwrap_expr: bool,keep_block: bool,adapter_binding: Id=0) -> Id,bool {
  if !enter(p,tokens) { return 0,false; }
  let start=expect(p,tokens,t_newline).start; expect(p,tokens,t_indent); var statements=ScratchIdBuffer {};  newlines(p,tokens);
@@ -2589,6 +2634,7 @@ recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],un
   let only=statements.items[0]; let only_tag=p.tree.node(only).tag;
   if !is_statement_tag(only_tag)&&(!keep_block||only_tag!=a_block) { { p.depth--; } statements.deinit(); return only,false; }
  }
+ if p.failure==Error.none {immediate_handler(p,statements.items);}
  let block_id: Id = list_node(p,tokens,a_block,statements.items,start); { p.depth--; } statements.deinit(); return block_id,true;
 }
 recursive fn suite(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id { let node,ignored=suite_body(p,source,tokens,false,false); return node; }

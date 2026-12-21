@@ -15,9 +15,13 @@ type World is data = $World {
   velocities: Column Velocity,
   ghosts: Column Ghost,
 }
-type State a is effect = {
-  get: Unit -> a
-  set: a -> Unit
+type Scene is effect = {
+  time: Unit -> Time,
+  positions: Unit -> Column Position,
+  velocities: Unit -> Column Velocity,
+  ghosts: Unit -> Column Ghost,
+  set_positions: Column Position -> Unit,
+  set_ghosts: Column Ghost -> Unit,
 }
 
 func Column.copy (value: Column component): Column component =>
@@ -33,34 +37,21 @@ func World.copy (world: World): World =>
     ghosts: ghosts.copy,
   }
 
-func run_scoped (world: own World) -> action =>
-  let $World { time, positions, velocities, ghosts } = world
-  let t = time
-  let pos = positions
-  let vel = velocities
-  let gh = ghosts
-  handler h_time: State Time =>
-    get () => t
-    set v => t := v
-  handler h_pos: State (Column Position) =>
-    get () => pos.copy
-    set v => pos := v.copy
-  handler h_vel: State (Column Velocity) =>
-    get () => vel.copy
-    set v => vel := v.copy
-  handler h_gh: State (Column Ghost) =>
-    get () => gh.copy
-    set v => gh := v.copy
-  let final_result = action.handle h_time
-    .handle h_pos
-    .handle h_vel
-    .handle h_gh
-    .run ()
-  return ($World { time: t, positions: pos, velocities: vel, ghosts: gh }, final_result)
+func run_scoped (world: own World) -> (action: Unit -> a ! { Scene }): (World, a) =>
+  let scene: Scene = handler run:
+    let current = world
 
-func get (witness: p -> a): a => State.get ()
-func set value => State.set value
-func get_column exemplar => get (func () => $Column #[$Just exemplar])
+    func time () => current.time
+    func positions () => current.positions.copy
+    func velocities () => current.velocities.copy
+    func ghosts () => current.ghosts.copy
+    func set_positions value => current.positions := value.copy
+    func set_ghosts value => current.ghosts := value.copy
+
+    try:
+      use result <- run ()
+      return (current, result)
+  return use @handle scene action
 
 func create (): World => $World {
   time: $Time { seconds: 0.5 },
@@ -85,9 +76,9 @@ func move_position position -> velocity -> seconds => case position, velocity of
   _, _ => position
 
 func move () =>
-  use stored_positions <- get_column ($Position { x: 0.0, y: 0.0 })
-  use stored_velocities <- get_column ($Velocity { x: 0.0, y: 0.0 })
-  use time <- get $Time
+  use stored_positions <- Scene.positions ()
+  use stored_velocities <- Scene.velocities ()
+  use time <- Scene.time ()
   let $Column positions = stored_positions
   let $Column velocities = stored_velocities
   let $Time { seconds } = time
@@ -95,15 +86,15 @@ func move () =>
   if next.length >= positions.length and velocities.length >= positions.length:
     for index in 0..positions.length:
       next[index] := move_position positions[index] velocities[index] seconds
-  return use set ($Column next)
+  return use Scene.set_positions ($Column next)
 
 func add_ghost () =>
-  use stored <- get_column ($Ghost { remaining: 1.0 })
+  use stored <- Scene.ghosts ()
   let $Column ghosts = stored
   let next = ghosts.copy
   for index in 0..next.length:
     next[index] := $Just ($Ghost { remaining: 1.0 })
-  return use set ($Column next)
+  return use Scene.set_ghosts ($Column next)
 
 func update () =>
   use move ()
@@ -118,7 +109,7 @@ func simulate (ticks: U32) -> (world: own World): World =>
   return next
 
 func checksum_scoped () =>
-  use stored <- get_column ($Position { x: 0.0, y: 0.0 })
+  use stored <- Scene.positions ()
   let $Column positions = stored
   let total = 0.0
   for position in positions:
@@ -132,7 +123,7 @@ func checksum (world: World): F32 =>
 
 func count_ghosts (world: World): U32 =>
   let (_, count) = run_scoped world.copy (func () =>
-    use stored <- get_column ($Ghost { remaining: 1.0 })
+    use stored <- Scene.ghosts ()
     let $Column ghosts = stored
     let count = 0
     for ghost in ghosts:

@@ -5,9 +5,9 @@ const Box.Combine: Combine Box = { combine: func ($Box a) -> ($Box b) => $Box (a
 func (<+>) left -> right => @type.call "combine" left right
 func combine3 (x: a): a where { Combine a } => x <+> x <+> x
 func (<<+) (xs: own #[U32]) -> (x: U32): #[U32] => xs.push x
-type Tick is effect = U32 -> Unit
+type Tick is effect = { tick: U32 -> Unit }
 func check_eq (x: a) -> (y: a): Unit ! { Tick } where { Combine a } =>
-  use Tick 1
+  use Tick.tick 1
   return ()
 
 io const arr_cat = func (): U32 =>
@@ -21,13 +21,14 @@ io const own_op = func (): U32 =>
   buf := self <<+ 10 <<+ 32
   return buf.at 0 + buf.at 1
 io const effectful_arg_op = func (): U32 =>
-  let count = 0
-  handler on_tick: Tick => func (n: U32) =>
-    count := self + n
-    return ()
-  let _ = (func (): Unit ! { Tick } =>
+  let on_tick: Tick = handler run:
+    let count = 0u32
+    func tick n => count := self + n
+    try:
+      use _ <- run ()
+      return count
+  return (func (): Unit ! { Tick } =>
     use check_eq ($Box (40 + 2)) (($Box 20) <+> ($Box 22))
     return ()
   ).handle on_tick
     .run ()
-  return count

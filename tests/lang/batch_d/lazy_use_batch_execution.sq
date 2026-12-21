@@ -93,9 +93,9 @@ func do_adapt_lazy (x: U32): U32 => do custom_adapter:
   return a + b
 
 func stateful_handler_order (): (U32, U32, U32) =>
-  let n: U32 = 0
-  handler h_cnt: Counter =>
-    next delta =>
+  let h_cnt: Counter = handler:
+    let n: U32 = 0
+    func next delta =>
       n := self + delta
       return n
   return ((func () =>
@@ -158,9 +158,9 @@ func mock_handle_batch (payload: &[U8]): #[U32] =>
 // Runs a heterogeneous `<~` batch across `fs.read_string`, `Clock.now_unix_nanos`,
 // and `sys_wire.call`, counting how many `Sys.call` invocations occurred.
 func run_mock_sys_batch (support_batch: Bool): (U32, String, I64, Bool) =>
-  let sys_calls: U32 = 0
-  handler h_sys: sys_wire.Sys =>
-    call pkt =>
+  let h_sys: sys_wire.Sys = handler run:
+    let sys_calls: U32 = 0
+    func call pkt =>
       sys_calls := self + 1u32
       let op = if pkt.length >= 3 then pkt[2] else 0u32
       let blen = if pkt.length >= 4 then pkt[3] else 0u32
@@ -171,7 +171,10 @@ func run_mock_sys_batch (support_batch: Bool): (U32, String, I64, Bool) =>
           return mock_handle_batch (&raw[..])
         return sys_wire.pack_response_raw sys_wire.err_unsupported b"no batch"
       return mock_handle_single op (&raw[..])
-  let (r_txt, r_now, r_ok) = ((func () =>
+    try:
+      use (r_txt, r_now, r_ok) <- run ()
+      return (sys_calls, r_txt, r_now, r_ok)
+  return ((func () =>
     return use fs.with_sys (func () =>
       return use time.with_sys (func () =>
         let req_b = sys_wire.put_string "/b.txt" #[]
@@ -189,12 +192,11 @@ func run_mock_sys_batch (support_batch: Bool): (U32, String, I64, Bool) =>
       )
     )
   ).handle h_sys).run ()
-  return (sys_calls, r_txt, r_now, r_ok)
 
 func run_mock_sys_do_try (path_a: String) -> (path_b: String): (U32, Result [String, fs.FsError]) =>
-  let sys_calls: U32 = 0
-  handler h_sys: sys_wire.Sys =>
-    call pkt =>
+  let h_sys: sys_wire.Sys = handler run:
+    let sys_calls: U32 = 0
+    func call pkt =>
       sys_calls := self + 1u32
       let op = if pkt.length >= 3 then pkt[2] else 0u32
       let blen = if pkt.length >= 4 then pkt[3] else 0u32
@@ -203,14 +205,16 @@ func run_mock_sys_do_try (path_a: String) -> (path_b: String): (U32, Result [Str
       if op == sys_wire.op_batch:
         return mock_handle_batch (&raw[..])
       return mock_handle_single op (&raw[..])
-  let res = ((func () =>
+    try:
+      use res <- run ()
+      return (sys_calls, res)
+  return ((func () =>
     return use fs.with_sys (func () => do try:
       use a <~ fs.read_string path_a.copy
       use b <~ fs.read_string path_b.copy
       return $Ok $"{a}+{b}"
     )
   ).handle h_sys).run ()
-  return (sys_calls, res)
 
 @[test.suite]
 test "pure lazy use batches and demand barriers":

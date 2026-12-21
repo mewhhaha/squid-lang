@@ -392,8 +392,8 @@ io main (): U32 =>
 // After
 type Clock is effect = { now: Unit -> U32 }
 io main (): U32 =>
-  handler clock: Clock =>
-    now () => 42
+  let clock: Clock = handler:
+    func now () => 42
   return (func () =>
     use t <- Clock.now ()
     return t
@@ -408,7 +408,8 @@ io main (): U32 =>
 **Cause:** An effectful call appears in a pure position (`let`, `const`, top-level initializer, or pure function signature) or two branches have mismatched effect rows.
 
 - Use `use x <- Effect.op arg` instead of `let x = Effect.op arg`.
-- Handle local effects with `handler h: Effect => ...` and `.handle h .run ...` (or `@handle` / `do provider:`) before crossing a pure boundary.
+- Define `let h: Effect = handler:` with indented `func` operations and install it with `(body.handle h).run ()` before crossing a pure boundary.
+- If cleanup exposes `Abort`, recover it inside cleanup. A `finally` block must return Unit.
 
 ```squid
 // Before
@@ -431,22 +432,23 @@ func read_time (): U32 =>
 **Cause:** An effect declaration, row annotation, handler operation signature, provider, or scoped capability failed effect validation.
 
 - Match effect family names and operation signatures against `type Name is effect = { ... }`.
-- Keep stateful `handler` bindings and scoped effect capabilities inside the frame that installs them.
+- Keep handlers that update a caller’s bindings in the frame that installs them. Reusable handler values can declare fresh state inside the handler.
+- For `handler_run`, put exactly one direct `use value <- run ()` first in `try`, or omit both the run binder and `try` to forward the result.
 
 ```squid
 // Before
 type Clock is effect = { now: Unit -> U32 }
 io main (): U32 =>
-  handler clock: Clock =>
-    wrong () => 0
+  let clock: Clock = handler:
+    func wrong () => 0
   return (func () => return 0).handle clock
     .run ()
 
 // After
 type Clock is effect = { now: Unit -> U32 }
 io main (): U32 =>
-  handler clock: Clock =>
-    now () => 42
+  let clock: Clock = handler:
+    func now () => 42
   return (func () =>
     use t <- Clock.now ()
     return t

@@ -100,9 +100,9 @@ pub func provider (host: #[U32] -> #[U32] ! {Foreign}) =>
 
 /// Run `body` handling [`Sys`] directly via an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host callback.
 pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Sys, Foreign | e }): a ! { Foreign | e } =>
-  handler h_sys: Sys =>
-    call packet => return use host packet
-  return use @handle h_sys body
+  let channel: Sys = handler:
+    func call packet => return use host packet
+  return use @handle channel body
 
 /// Pack raw payload bytes into an `SSYS1` request packet `[magic, version, op, byte_len, words...]`.
 pub func pack_request (op: U32) -> (payload: &[U8]): #[U32] =>

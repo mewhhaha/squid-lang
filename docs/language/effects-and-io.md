@@ -85,6 +85,39 @@ loops and constant call stack, preserving early returns, error propagation, and
 callback effects. Custom monads supply `iterate` when they support loops; `pure`
 and `bind` remain sufficient for blocks without loops.
 
+## Returning a result from a handler
+
+A handler can collect information while a computation runs. The following
+handler starts a new counter for every installation. Its caller receives
+both the answer and the number of messages.
+
+```squid
+type Log is effect = { write: U32 -> Unit }
+
+const count: Log = handler run:
+  let messages = 0u32
+  func write _ => messages := self + 1
+  try:
+    use value <- run ()
+    return (value, messages)
+
+func work (): U32 ! { Log } =>
+  use Log.write 5
+  return 42
+
+func report () => (work.handle count).run () // (42, 1)
+```
+
+With `handler:` and no `try`, the result passes through unchanged. Add
+`catch error:` to recover an `abort error`, or `finally:` for cleanup on
+either path. Cleanup must return Unit and handle its own aborts.
+See [the wallet example](guide.md#a-handler-that-returns-a-result).
+
+When a handler needs to consume an existing owned buffer, declare it with
+`let` and install it immediately using `return use @handle name body`.
+The compiler can then prove the buffer moves just once. See
+[`log.with_consumer`](../../std/log.sq) for a consumer that owns its seed.
+
 ## Request handlers
 
 Capture a Unit thunk with `@computation`, then handle its operations with a

@@ -258,12 +258,13 @@ pub func read_all_stdin (): Result [#[U8], IoError] ! { Stdio } =>
 /// Pure in-memory `Stdio` handler for deterministic testing.
 /// Returns `(result, stdout_bytes, stderr_bytes)`.
 pub func with_memory_stdio (stdin_bytes: own #[U8]) -> (body: Unit -> a ! { Stdio | e }): (a, #[U8], #[U8]) ! { | e } =>
-  let in_buf: #[U8] = stdin_bytes
-  let in_pos: U32 = 0
-  let out_buf: #[U8] = #[]
-  let err_buf: #[U8] = #[]
-  handler h_stdio: Stdio =>
-    read_stdin max_n =>
+  let memory: Stdio = handler run:
+    let in_buf: #[U8] = stdin_bytes
+    let in_pos: U32 = 0
+    let out_buf: #[U8] = #[]
+    let err_buf: #[U8] = #[]
+
+    func read_stdin max_n =>
       let avail = if in_pos >= in_buf.length then 0 else in_buf.length - in_pos
       let take = min max_n avail
       let chunk: #[U8] = Array.with_capacity take
@@ -271,23 +272,26 @@ pub func with_memory_stdio (stdin_bytes: own #[U8]) -> (body: Unit -> a ! { Stdi
         chunk := @storage.push self in_buf[in_pos + i]
       in_pos := self + take
       return $Ok chunk
-    write_stdout chunk =>
+    func write_stdout chunk =>
       let n = chunk.length
       out_buf := bytes.extend_view (&chunk[..]) self
       return $Ok n
-    write_stderr chunk =>
+    func write_stderr chunk =>
       let n = chunk.length
       err_buf := bytes.extend_view (&chunk[..]) self
       return $Ok n
-    flush_stdout () =>
+    func flush_stdout () =>
       return $Ok ()
-  let result = (body.handle h_stdio).run ()
-  return (result, out_buf, err_buf)
+
+    try:
+      use result <- run ()
+      return (result, out_buf, err_buf)
+  return use @handle memory body
 
 /// Handle `Stdio` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
 pub func with_sys (body: Unit -> a ! { Stdio, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
-  handler h_stdio_sys: Stdio =>
-    read_stdin max_n =>
+  let system: Stdio = handler:
+    func read_stdin max_n =>
       let req = sys_wire.put_u32 max_n #[]
       use resp <- sys_wire.call sys_wire.op_stdio_read_stdin (&req[..])
       return case resp of
@@ -296,7 +300,7 @@ pub func with_sys (body: Unit -> a ! { Stdio, sys_wire.Sys | e }): a ! { sys_wir
           case sys_wire.get_bytes (&raw[..]) 0 of
             $Just (buf, _) => $Ok (@copy buf)
             $Nothing => $Err ($Other "malformed stdio read response")
-    write_stdout chunk =>
+    func write_stdout chunk =>
       let req = sys_wire.put_bytes (&chunk[..]) #[]
       use resp <- sys_wire.call sys_wire.op_stdio_write_stdout (&req[..])
       return case resp of
@@ -305,7 +309,7 @@ pub func with_sys (body: Unit -> a ! { Stdio, sys_wire.Sys | e }): a ! { sys_wir
           case sys_wire.get_u32 (&raw[..]) 0 of
             $Just (n, _) => $Ok n
             $Nothing => $Err ($Other "malformed stdio write response")
-    write_stderr chunk =>
+    func write_stderr chunk =>
       let req = sys_wire.put_bytes (&chunk[..]) #[]
       use resp <- sys_wire.call sys_wire.op_stdio_write_stderr (&req[..])
       return case resp of
@@ -314,12 +318,12 @@ pub func with_sys (body: Unit -> a ! { Stdio, sys_wire.Sys | e }): a ! { sys_wir
           case sys_wire.get_u32 (&raw[..]) 0 of
             $Just (n, _) => $Ok n
             $Nothing => $Err ($Other "malformed stdio write response")
-    flush_stdout () =>
+    func flush_stdout () =>
       use resp <- sys_wire.call sys_wire.op_stdio_flush_stdout b""
       return case resp of
         $Err (code, msg) => $Err (decode_io_error code msg)
         $Ok _ => $Ok ()
-  return use @handle h_stdio_sys body
+  return use @handle system body
 
 /// Handle `Stdio` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
 pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Stdio, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>

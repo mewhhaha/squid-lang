@@ -2,6 +2,14 @@ import * as test from "std/test"
 
 type Wallet is effect = { spend: U32 -> Bool }
 type Events is effect = { mark: U32 -> Unit }
+
+const record: Events = handler run:
+  let order = 0u32
+  func mark n => order := self * 10 + n
+  try:
+    use value <- run ()
+    return (value, order)
+
 type Failure is data = $Broke U32
 
 const budget: Wallet = handler run:
@@ -30,10 +38,7 @@ func shop (): U32 ! { Wallet, Events } =>
 
 @[test.suite]
 test "an abort crosses the call and recovers after writing back state":
-  let order = 0u32
-  handler record: Events =>
-    mark n => order := self * 10 + n
-  let result = (shop.handle budget).handle record
+  let (result, order) = (shop.handle budget).handle record
     .run ()
   let $Err ($Broke cost, balance) = result else: return use test.holds "err" false
   use test.eq "cost" 4u32 cost

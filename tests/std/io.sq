@@ -48,8 +48,8 @@ func io_checks (): Unit ! { test.Test } =>
   use test.eq_bytes "ssys unpack_bytes" b"abcde" (&unpacked[..])
 
   // Mock Sys handler driving io.with_sys
-  handler mock_sys: sys_wire.Sys =>
-    call packet =>
+  let mock_sys: sys_wire.Sys = handler:
+    func call packet =>
       let op = if packet.length >= 3 then packet[2] else 0u32
       if op == sys_wire.op_stdio_write_stdout:
         let body = sys_wire.put_u32 4u32 #[]

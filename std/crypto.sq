@@ -618,23 +618,24 @@ pub type Crypto is effect = {
 /// Pure deterministic `Crypto` handler backed by hardened pure-Squid crypto
 /// and a seeded `std/rand` generator for zero-host unit tests.
 pub func with_pure (seed: U64) -> (body: Unit -> a ! { Crypto | e }): a ! { | e } =>
-  let rng_state = rand.from_seed seed
-  handler h_crypto_pure: Crypto =>
-    sha256 input => return sha256 (&input[..])
-    hmac_sha256 (key, msg) => return hmac_sha256 (&key[..]) (&msg[..])
-    blake3 input => return blake3 (&input[..])
-    hkdf_sha256 (salt, ikm, info, len) => return hkdf_sha256 (&salt[..]) (&ikm[..]) (&info[..]) len
-    ct_eq (a, b) => return constant_time_eq (&a[..]) (&b[..])
-    random_bytes count =>
+  let seeded: Crypto = handler:
+    let rng_state = rand.from_seed seed
+
+    func sha256 input => return sha256 (&input[..])
+    func hmac_sha256 (key, msg) => return hmac_sha256 (&key[..]) (&msg[..])
+    func blake3 input => return blake3 (&input[..])
+    func hkdf_sha256 (salt, ikm, info, len) => return hkdf_sha256 (&salt[..]) (&ikm[..]) (&info[..]) len
+    func ct_eq (a, b) => return constant_time_eq (&a[..]) (&b[..])
+    func random_bytes count =>
       let (next, buf) = rand.fill_bytes count rng_state
       rng_state := next
       return buf
-  return (body.handle h_crypto_pure).run ()
+  return use @handle seeded body
 
 /// Handle `Crypto` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
 pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
-  handler h_crypto_sys: Crypto =>
-    sha256 input =>
+  let system: Crypto = handler:
+    func sha256 input =>
       let req = sys_wire.put_bytes (&input[..]) #[]
       use resp <- sys_wire.call sys_wire.op_crypto_sha256 (&req[..])
       return case resp of
@@ -643,7 +644,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
             $Just (buf, _) => @copy buf
             $Nothing => #[]
         $Err _ => #[]
-    hmac_sha256 (key, msg) =>
+    func hmac_sha256 (key, msg) =>
       let req = sys_wire.put_bytes (&key[..]) #[]
       req := sys_wire.put_bytes (&msg[..]) self
       use resp <- sys_wire.call sys_wire.op_crypto_hmac_sha256 (&req[..])
@@ -653,7 +654,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
             $Just (buf, _) => @copy buf
             $Nothing => #[]
         $Err _ => #[]
-    blake3 input =>
+    func blake3 input =>
       let req = sys_wire.put_bytes (&input[..]) #[]
       use resp <- sys_wire.call sys_wire.op_crypto_blake3 (&req[..])
       return case resp of
@@ -662,7 +663,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
             $Just (buf, _) => @copy buf
             $Nothing => #[]
         $Err _ => #[]
-    hkdf_sha256 (salt, ikm, info, len) =>
+    func hkdf_sha256 (salt, ikm, info, len) =>
       let req = sys_wire.put_bytes (&salt[..]) #[]
       req := sys_wire.put_bytes (&ikm[..]) self
       req := sys_wire.put_bytes (&info[..]) self
@@ -674,7 +675,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
             $Just (buf, _) => $Just (@copy buf)
             $Nothing => $Nothing
         $Err _ => $Nothing
-    ct_eq (a, b) =>
+    func ct_eq (a, b) =>
       let req = sys_wire.put_bytes (&a[..]) #[]
       req := sys_wire.put_bytes (&b[..]) self
       use resp <- sys_wire.call sys_wire.op_crypto_ct_eq (&req[..])
@@ -684,7 +685,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
             $Just (v, _) => v != 0u32
             $Nothing => false
         $Err _ => false
-    random_bytes count =>
+    func random_bytes count =>
       let req = sys_wire.put_u32 count #[]
       use resp <- sys_wire.call sys_wire.op_crypto_random_bytes (&req[..])
       return case resp of
@@ -693,7 +694,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
             $Just (buf, _) => @copy buf
             $Nothing => #[]
         $Err _ => #[]
-  return use @handle h_crypto_sys body
+  return use @handle system body
 
 /// Handle `Crypto` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
 pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Crypto, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>

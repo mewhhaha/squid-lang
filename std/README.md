@@ -930,7 +930,8 @@ Where the consumer runs determines what a stop means.
 | `log.with_consumer` | Stops feeding entries. The application keeps running and returns its own result alongside the consumer's answer. |
 
 `report ()` returns 42, the first enabled entry and a warning count of one,
-grouped as `(value, (first, count))`. The ordinary `Log` handler still answers
+grouped as `(value, (first, count))`. The `Log` handler owns the consumer
+state and returns the pair from its `try` block. It still answers
 `Log.enabled` according to the minimum level, even after the consumer stops.
 Use `log.with_noop` to disable logging entirely. Other effects pass through
 to the enclosing handlers.

@@ -102,12 +102,13 @@ pub func error (target: String) -> (message: String): Unit ! { Log } =>
 pub func with_consumer (min_level: Level)
   -> (sink: own (Consumer [LogEntry, s, b]))
   -> (body: Unit -> a ! { Log | e }): (a, b) ! { | e } =>
-    let (seed, step, finish) = sink
-    let cursor = continue_with seed
-    let min_rank = level_rank min_level
-    handler collect: Log =>
-      enabled level => level_rank level >= min_rank
-      log entry =>
+    let collect: Log = handler run:
+      let (seed, step, finish) = sink
+      let cursor = continue_with seed
+      let min_rank = level_rank min_level
+
+      func enabled level => level_rank level >= min_rank
+      func log entry =>
         if cursor.more and level_rank entry.level >= min_rank:
           cursor := step self.value ($LogEntry {
             level: entry.level,
@@ -115,15 +116,18 @@ pub func with_consumer (min_level: Level)
             message: entry.message.copy,
           })
         return ()
-    use value <- (body.handle collect).run ()
-    return (value, finish cursor.value)
+
+      try:
+        use value <- run ()
+        return (value, finish cursor.value)
+    return use @handle collect body
 
 /// Drop all log entries without performing any work.
 pub func with_noop (body: Unit -> a ! { Log | e }): a ! { | e } =>
-  handler h_noop: Log =>
-    log _ => return ()
-    enabled _ => return false
-  return use (body.handle h_noop).run ()
+  let quiet: Log = handler:
+    func log _ => return ()
+    func enabled _ => return false
+  return use @handle quiet body
 
 /// Filter log entries below `min_level` and forward qualifying entries to an outer `Log` handler.
 pub func with_min_level (min_level: Level) -> (body: Unit -> a ! { Log | e }) =>
@@ -137,13 +141,14 @@ pub func with_min_level (min_level: Level) -> (body: Unit -> a ! { Log | e }) =>
 
 /// Bridge `Log` to Squid's built-in `@trace` diagnostic channel for entries at or above `min_level`.
 pub func with_trace (min_level: Level) -> (body: Unit -> a ! { Log | e }): a ! { | e } =>
-  let min_rank = level_rank min_level
-  handler h_trace: Log =>
-    log entry =>
+  let trace_log: Log = handler:
+    let min_rank = level_rank min_level
+
+    func log entry =>
       if level_rank entry.level >= min_rank:
         let line = format_entry entry
         @trace (string.to_text line)
       return ()
-    enabled level =>
+    func enabled level =>
       return level_rank level >= min_rank
-  return use (body.handle h_trace).run ()
+  return use @handle trace_log body

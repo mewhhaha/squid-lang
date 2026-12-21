@@ -38,8 +38,8 @@ func apply (log: own #[U32]) -> (act: Action): #[U32] !{ Clock } =>
   return log
 
 io main (): #[U32] =>
-  handler clock: Clock =>
-    tick () => 10
+  let clock: Clock = handler:
+    func tick () => 10
   return (apply #[1, 2]).handle clock
     .run ($Add 5) // #[1, 2, 15]
 ```
@@ -140,24 +140,27 @@ type Rng is effect = { next: Unit -> U32 }
 type Log is effect = { write: U32 -> Unit }
 
 func roll_loot (n: U32): Unit !{ Rng, Log } =>
-  for _ in 0 .. n:
+  for _ in 0..n:
     use r <- Rng.next ()
     use Log.write (r % 100)
   return ()
 
+const rng: Rng = handler:
+  let seed = 42u32
+  func next () =>
+    seed := self * 1664525 + 1013904223
+    return seed >> 16
+
+const log: Log = handler run:
+  let total = 0u32
+  func write loot => total := self + loot
+  try:
+    use _ <- run ()
+    return total
+
 io main (): U32 =>
-  let seed: U32 = 42
-  let total: U32 = 0
-  handler rng: Rng =>
-    next () =>
-      seed := self * 1664525 + 1013904223
-      return seed >> 16
-  handler log: Log =>
-    write loot => total := self + loot
   let env = layer rng log
-  roll_loot.handle env
-    .run 5
-  return total
+  return (roll_loot.handle env).run 5
 ```
 
 → [Effects & I/O](docs/language/effects-and-io.md)

@@ -226,22 +226,23 @@ pub type Entropy is effect = {
 
 /// Handle `Entropy` deterministically using an internal `Rng` initialized from `seed`.
 pub func with_seed (seed: U64) -> (body: Unit -> a ! { Entropy | e }): a ! { | e } =>
-  let state = from_seed seed
-  handler h_entropy: Entropy =>
-    next_u64 () =>
+  let seeded: Entropy = handler:
+    let state = from_seed seed
+
+    func next_u64 () =>
       let (next, v) = next_u64 state
       state := next
       return v
-    fill_bytes count =>
+    func fill_bytes count =>
       let (next, buf) = fill_bytes count state
       state := next
       return buf
-  return (body.handle h_entropy).run ()
+  return use @handle seeded body
 
 /// Handle `Entropy` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
 pub func with_sys (body: Unit -> a ! { Entropy, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
-  handler h_entropy_sys: Entropy =>
-    next_u64 () =>
+  let system: Entropy = handler:
+    func next_u64 () =>
       use resp <- sys_wire.call sys_wire.op_entropy_u64 b""
       return case resp of
         $Ok raw =>
@@ -249,7 +250,7 @@ pub func with_sys (body: Unit -> a ! { Entropy, sys_wire.Sys | e }): a ! { sys_w
             $Just (v, _) => v
             $Nothing => 0u64
         $Err _ => 0u64
-    fill_bytes count =>
+    func fill_bytes count =>
       let req = sys_wire.put_u32 count #[]
       use resp <- sys_wire.call sys_wire.op_entropy_bytes (&req[..])
       return case resp of
@@ -258,7 +259,7 @@ pub func with_sys (body: Unit -> a ! { Entropy, sys_wire.Sys | e }): a ! { sys_w
             $Just (buf, _) => @copy buf
             $Nothing => #[]
         $Err _ => #[]
-  return use @handle h_entropy_sys body
+  return use @handle system body
 
 /// Handle `Entropy` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
 pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Entropy, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>

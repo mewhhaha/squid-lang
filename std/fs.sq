@@ -221,11 +221,12 @@ func mem_lookup_file (np: String) -> (files: map.Map [String, #[U8]]): Maybe #[U
 
 /// Pure in-memory `Fs` handler backed by `initial`. Returns `(result, final_fs)`.
 pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }): (a, MemoryFs) ! { | e } =>
-  let $MemoryFs { files: init_files, dirs: init_dirs } = initial
-  let files = init_files
-  let dirs = init_dirs
-  handler h_fs: Fs =>
-    read_file p =>
+  let memory: Fs = handler run:
+    let $MemoryFs { files: init_files, dirs: init_dirs } = initial
+    let files = init_files
+    let dirs = init_dirs
+
+    func read_file p =>
       let np = norm_mem_path p
       if np.is_empty:
         return $Err $InvalidPath
@@ -234,7 +235,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
       let $Just buf = mem_lookup_file np files else:
         return $Err $NotFound
       return $Ok buf
-    write_file (p, content) =>
+    func write_file (p, content) =>
       let np = norm_mem_path p
       if np.is_empty:
         return $Err $InvalidPath
@@ -245,7 +246,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
           return $Err $NotFound
       files := map.insert np (@copy content) self
       return $Ok ()
-    append_file (p, content) =>
+    func append_file (p, content) =>
       let np = norm_mem_path p
       if np.is_empty:
         return $Err $InvalidPath
@@ -259,16 +260,16 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
         $Nothing => @copy content
       files := map.insert np merged self
       return $Ok ()
-    path_exists p =>
+    func path_exists p =>
       let np = norm_mem_path p
       return files.contains np or dirs.contains np
-    is_file p =>
+    func is_file p =>
       let np = norm_mem_path p
       return files.contains np
-    is_dir p =>
+    func is_dir p =>
       let np = norm_mem_path p
       return dirs.contains np
-    list_dir p =>
+    func list_dir p =>
       let np = norm_mem_path p
       if np.is_empty:
         return $Err $InvalidPath
@@ -277,7 +278,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
       if not (dirs.contains np):
         return $Err $NotFound
       return $Ok (mem_list_entries np files dirs)
-    mkdir p =>
+    func mkdir p =>
       let np = norm_mem_path p
       if np.is_empty:
         return $Err $InvalidPath
@@ -288,7 +289,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
           return $Err $NotFound
       dirs := set.insert np self
       return $Ok ()
-    remove_file p =>
+    func remove_file p =>
       let np = norm_mem_path p
       if np.is_empty:
         return $Err $InvalidPath
@@ -298,7 +299,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
         return $Err $NotFound
       files := map.remove np self
       return $Ok ()
-    remove_dir p =>
+    func remove_dir p =>
       let np = norm_mem_path p
       if np.is_empty or np == "/":
         return $Err $InvalidPath
@@ -310,7 +311,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
         return $Err ($Other "directory not empty")
       dirs := set.remove np self
       return $Ok ()
-    metadata p =>
+    func metadata p =>
       let np = norm_mem_path p
       if np.is_empty:
         return $Err $InvalidPath
@@ -319,7 +320,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
       let $Just buf = mem_lookup_file np files else:
         return $Err $NotFound
       return $Ok ($Metadata { kind: $File, size: buf.length.to_u64, modified_unix_secs: 0i64 })
-    rename (src, dst) =>
+    func rename (src, dst) =>
       let nsrc = norm_mem_path src
       let ndst = norm_mem_path dst
       if nsrc.is_empty or ndst.is_empty:
@@ -343,8 +344,11 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
         dirs := set.insert ndst self
         return $Ok ()
       return $Err $NotFound
-  let res = (body.handle h_fs).run ()
-  return (res, $MemoryFs { files, dirs })
+
+    try:
+      use res <- run ()
+      return (res, $MemoryFs { files, dirs })
+  return use @handle memory body
 
 // ---------------------------------------------------------------------------
 // SSYS1 host capability handler
@@ -384,8 +388,8 @@ func decode_metadata (raw: &[U8]): Result [Metadata, FsError] =>
 
 /// Handle `Fs` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
 pub func with_sys (body: Unit -> a ! { Fs, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
-  handler h_fs_sys: Fs =>
-    read_file p =>
+  let system: Fs = handler:
+    func read_file p =>
       let req = sys_wire.put_string p #[]
       use resp <- sys_wire.call sys_wire.op_fs_read_file (&req[..])
       return case resp of
@@ -394,76 +398,76 @@ pub func with_sys (body: Unit -> a ! { Fs, sys_wire.Sys | e }): a ! { sys_wire.S
           case sys_wire.get_bytes (&raw[..]) 0 of
             $Just (buf, _) => $Ok (@copy buf)
             $Nothing => $Err ($Other "malformed read_file response")
-    write_file (p, content) =>
+    func write_file (p, content) =>
       let req = sys_wire.put_string p #[]
       req := sys_wire.put_bytes (&content[..]) self
       use resp <- sys_wire.call sys_wire.op_fs_write_file (&req[..])
       return case resp of
         $Err (code, msg) => $Err (decode_fs_error code msg)
         $Ok _ => $Ok ()
-    append_file (p, content) =>
+    func append_file (p, content) =>
       let req = sys_wire.put_string p #[]
       req := sys_wire.put_bytes (&content[..]) self
       use resp <- sys_wire.call sys_wire.op_fs_append_file (&req[..])
       return case resp of
         $Err (code, msg) => $Err (decode_fs_error code msg)
         $Ok _ => $Ok ()
-    path_exists p =>
+    func path_exists p =>
       let req = sys_wire.put_string p #[]
       use resp <- sys_wire.call sys_wire.op_fs_exists (&req[..])
       return case resp of
         $Ok raw => decode_bool_u32 (&raw[..])
         $Err _ => false
-    is_file p =>
+    func is_file p =>
       let req = sys_wire.put_string p #[]
       use resp <- sys_wire.call sys_wire.op_fs_is_file (&req[..])
       return case resp of
         $Ok raw => decode_bool_u32 (&raw[..])
         $Err _ => false
-    is_dir p =>
+    func is_dir p =>
       let req = sys_wire.put_string p #[]
       use resp <- sys_wire.call sys_wire.op_fs_is_dir (&req[..])
       return case resp of
         $Ok raw => decode_bool_u32 (&raw[..])
         $Err _ => false
-    list_dir p =>
+    func list_dir p =>
       let req = sys_wire.put_string p #[]
       use resp <- sys_wire.call sys_wire.op_fs_list_dir (&req[..])
       return case resp of
         $Err (code, msg) => $Err (decode_fs_error code msg)
         $Ok raw => decode_dir_entries (&raw[..])
-    mkdir p =>
+    func mkdir p =>
       let req = sys_wire.put_string p #[]
       use resp <- sys_wire.call sys_wire.op_fs_mkdir (&req[..])
       return case resp of
         $Err (code, msg) => $Err (decode_fs_error code msg)
         $Ok _ => $Ok ()
-    remove_file p =>
+    func remove_file p =>
       let req = sys_wire.put_string p #[]
       use resp <- sys_wire.call sys_wire.op_fs_remove_file (&req[..])
       return case resp of
         $Err (code, msg) => $Err (decode_fs_error code msg)
         $Ok _ => $Ok ()
-    remove_dir p =>
+    func remove_dir p =>
       let req = sys_wire.put_string p #[]
       use resp <- sys_wire.call sys_wire.op_fs_remove_dir (&req[..])
       return case resp of
         $Err (code, msg) => $Err (decode_fs_error code msg)
         $Ok _ => $Ok ()
-    metadata p =>
+    func metadata p =>
       let req = sys_wire.put_string p #[]
       use resp <- sys_wire.call sys_wire.op_fs_metadata (&req[..])
       return case resp of
         $Err (code, msg) => $Err (decode_fs_error code msg)
         $Ok raw => decode_metadata (&raw[..])
-    rename (src, dst) =>
+    func rename (src, dst) =>
       let req = sys_wire.put_string src #[]
       req := sys_wire.put_string dst self
       use resp <- sys_wire.call sys_wire.op_fs_rename (&req[..])
       return case resp of
         $Err (code, msg) => $Err (decode_fs_error code msg)
         $Ok _ => $Ok ()
-  return use @handle h_fs_sys body
+  return use @handle system body
 
 /// Handle `Fs` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
 pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Fs, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>

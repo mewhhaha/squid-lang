@@ -1,0 +1,23 @@
+import * as test from "std/test"
+
+type Log is effect = { write: U32 -> Unit }
+
+func collect (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  return use @handle log body
+
+func work (): U32 ! { Log } =>
+  use Log.write 2
+  use Log.write 3
+  return 42
+
+@[test.suite]
+test "an immediately installed local handler can consume its seed":
+  let (answer, entries) = collect #[1u32] work
+  use test.eq "answer" 42u32 answer
+  use test.eq "entries" #[1u32, 2u32, 3u32] entries

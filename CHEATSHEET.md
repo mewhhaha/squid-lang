@@ -148,8 +148,8 @@ func step (pos: F32) -> (vel: F32): F32 =>
   return pos + vel * dt
 
 io run (): F32 =>
-  handler clock: Clock =>
-    delta () => 0.01666667
+  let clock: Clock = handler:
+    func delta () => 0.01666667
   return (step 10.0).handle clock
     .run 6.0
 ```

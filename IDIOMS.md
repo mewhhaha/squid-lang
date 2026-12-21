@@ -218,18 +218,22 @@ func sample_twice (bias: U32): U32 !{ Clock, Log } =>
   use Log.record diff
   return diff
 
+const clock: Clock = handler:
+  let tick = 100u32
+  func now () =>
+    tick := self + 16
+    return tick
+
+const log: Log = handler run:
+  let logged = 0u32
+  func record v => logged := self + v
+  try:
+    use result <- run ()
+    return (result, logged)
+
 io main (): U32 =>
-  let tick: U32 = 100
-  let logged: U32 = 0
-  handler clock: Clock =>
-    now () =>
-      tick := self + 16
-      return tick
-  handler log: Log =>
-    record v => logged := self + v
   let env = layer clock log
-  let result = sample_twice.handle env
-    .run 4
+  let (result, logged) = (sample_twice.handle env).run 4
   return result + logged
 ```
 

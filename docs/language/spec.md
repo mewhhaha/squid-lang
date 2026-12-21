@@ -1354,18 +1354,22 @@ HandlerBody = IndentedArms | RecordLiteral | Lambda | CallableArm
 ```
 
 ```squid
-let lines: #[Text] = #[]
-handler log: Log =>
-  write msg => lines := self.push msg
+const log: Log = handler run:
+  let lines: #[Text] = #[]
+  func write msg => lines := self.push msg.copy
+  try:
+    use value <- run ()
+    return (value, lines)
 
-let value = run_game.handle log
+let (value, lines) = run_game.handle log
   .handle clock
   .run initial_state
 ```
 
 - `@handle handler thunk` is the core compiler intrinsic: it installs `handler`
-  (an effect record, local `handler` binding, or `Layer`), runs `thunk ()`,
-  subtracts the handled effects, and returns `thunk`'s result.
+  (an effect record, handler value, scoped binding or `Layer`), runs `thunk ()`,
+  subtracts the handled effects and returns the installation's result.
+  Without an explicit transformation this is the result of `thunk ()`.
 - The standard prelude (`std/prelude.sq`) provides pure value wrappers and
   fluent chaining on top of `@handle`:
   - `type Layer [inner, outer] is data = $Layer { inner: inner, outer: outer }`
@@ -1375,7 +1379,7 @@ let value = run_game.handle log
     `Function.handle`, `Handled.handle`, `Function.run`, and `.run value` to
     peel effects one layer at a time (`eff.handle h1 .handle h2 .run value`) or
     install a handler/layer directly (`env.run thunk`).
-- A local `handler` binding may:
+- A scoped `handler name: Effect =>` statement may:
   - capture outer locals (including `Foreign` host callbacks);
   - perform outer effects (resolved against outer handlers at installation);
   - **linearly shadow outer locals** (`lines := self.push msg`). From the
@@ -1399,7 +1403,12 @@ AbortStmt      = "abort" Expression
 - The annotation names the handled effect. A handler value packages an
   installation function. Each installation evaluates its initializers afresh.
   Operation definitions use `func` and the effect's parameter and result types.
-  Existing local handlers remain useful for updating a caller's bindings.
+  Scoped handler statements can still update a caller's bindings.
+- A local handler value immediately followed by `return use @handle h body`
+  at the end of a function can consume an owned initializer. Here `h` names
+  that binding and `body` is a separate, unqualified thunk name. This
+  installation is single-use and executes in the enclosing frame. A handler
+  that escapes, is aliased or can run again cannot move a captured owner.
 - With no run binder, the body runs once and its value passes through.
   A run binder and `try` occur together. The first statement of `try` invokes
   the binder directly with Unit, as in `use value <- run ()` or

@@ -30,18 +30,21 @@ func append_failure (group: Text) -> (failure: Failure) -> (out: own Report): Re
   return append_field failure.actual packet
 
 func run_with_effects (body: Unit -> Unit ! { Test | e }): Report ! {| e} =>
-  let passed = 0
-  let groups: #[Text] = #[]
-  let packet: Report = #[report_magic, report_version, 0, 0]
-  handler h_test: Test =>
-    pass () => passed := self + 1
-    fail failure => packet := append_failure (text.join " / " groups) failure self
-    push_group name => groups := Array.push self name.to_array
-    pop_group () => groups := if self.length > 0 then Array.truncate self (self.length - 1) else self
-  body.handle h_test
-    .run ()
-  packet[2] := passed
-  return packet
+  let reporter: Test = handler run:
+    let passed = 0
+    let groups: #[Text] = #[]
+    let packet: Report = #[report_magic, report_version, 0, 0]
+
+    func pass () => passed := self + 1
+    func fail failure => packet := append_failure (text.join " / " groups) failure self
+    func push_group name => groups := Array.push self name.to_array
+    func pop_group () => groups := if self.length > 0 then Array.truncate self (self.length - 1) else self
+
+    try:
+      use _ <- run ()
+      packet[2] := passed
+      return packet
+  return use @handle reporter body
 
 pub func run (body: Unit -> Unit ! { Test }): Report =>
   run_with_effects body

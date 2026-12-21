@@ -1,0 +1,9 @@
+// rejects: own_argument
+type Log is effect = { write: U32 -> Unit }
+
+func twice (seed: own #[U32]) -> (body: Unit -> Unit ! { Log }): Unit =>
+  let log: Log = handler:
+    let entries = seed
+    func write value => entries := self.push value
+  use @handle log body
+  return use @handle log body

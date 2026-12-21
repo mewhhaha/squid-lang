@@ -46,38 +46,39 @@ pub func measure (body: Unit -> a ! { Clock | e }): (a, dt.Duration) ! { Clock |
 
 /// Pure fixed-clock handler: wall and monotonic clocks remain constant (sleeps are no-ops).
 pub func with_fixed_clock (unix_nanos: I64) -> (mono_nanos: U64) -> (body: Unit -> a ! { Clock | e }): a ! { | e } =>
-  handler h_clock: Clock =>
-    now_unix_nanos () => return unix_nanos
-    monotonic_nanos () => return mono_nanos
-    sleep_nanos _ => return ()
-  return (body.handle h_clock).run ()
+  let fixed: Clock = handler:
+    func now_unix_nanos () => return unix_nanos
+    func monotonic_nanos () => return mono_nanos
+    func sleep_nanos _ => return ()
+  return use @handle fixed body
 
 /// Pure virtual stepping clock: every `sleep_nanos n` advances both wall and monotonic
 /// clocks by `n`, and every clock read advances monotonic/wall time by `tick_nanos`.
 pub func with_stepping_clock (start_unix_nanos: I64) -> (start_mono_nanos: U64) -> (tick_nanos: U64) -> (body: Unit -> a ! { Clock | e }): a ! { | e } =>
-  let wall = start_unix_nanos
-  let mono = start_mono_nanos
-  handler h_clock_step: Clock =>
-    now_unix_nanos () =>
+  let stepping: Clock = handler:
+    let wall = start_unix_nanos
+    let mono = start_mono_nanos
+
+    func now_unix_nanos () =>
       let out = wall
       wall := self + tick_nanos.to_i64
       mono := self + tick_nanos
       return out
-    monotonic_nanos () =>
+    func monotonic_nanos () =>
       let out = mono
       wall := self + tick_nanos.to_i64
       mono := self + tick_nanos
       return out
-    sleep_nanos ns =>
+    func sleep_nanos ns =>
       wall := self + ns.to_i64
       mono := self + ns
       return ()
-  return (body.handle h_clock_step).run ()
+  return use @handle stepping body
 
 /// Handle `Clock` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
 pub func with_sys (body: Unit -> a ! { Clock, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
-  handler h_clock_sys: Clock =>
-    now_unix_nanos () =>
+  let system: Clock = handler:
+    func now_unix_nanos () =>
       use resp <- sys_wire.call sys_wire.op_clock_now_unix_nanos b""
       return case resp of
         $Ok raw =>
@@ -85,7 +86,7 @@ pub func with_sys (body: Unit -> a ! { Clock, sys_wire.Sys | e }): a ! { sys_wir
             $Just (v, _) => v
             $Nothing => 0i64
         $Err _ => 0i64
-    monotonic_nanos () =>
+    func monotonic_nanos () =>
       use resp <- sys_wire.call sys_wire.op_clock_monotonic_nanos b""
       return case resp of
         $Ok raw =>
@@ -93,11 +94,11 @@ pub func with_sys (body: Unit -> a ! { Clock, sys_wire.Sys | e }): a ! { sys_wir
             $Just (v, _) => v
             $Nothing => 0u64
         $Err _ => 0u64
-    sleep_nanos ns =>
+    func sleep_nanos ns =>
       let req = sys_wire.put_u64 ns #[]
       use _ <- sys_wire.call sys_wire.op_clock_sleep_nanos (&req[..])
       return ()
-  return use @handle h_clock_sys body
+  return use @handle system body
 
 /// Handle `Clock` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
 pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Clock, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>

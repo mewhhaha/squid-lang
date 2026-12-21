@@ -38,7 +38,9 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 - Declare with `type Eff is effect = { op: In -> Out }`.
 - Invoke sequential operations with `use res <- Eff.op arg` (never `let res = Eff.op arg`).
 - Batch independent operations or pure work with `use res <~ expr` (`use <~ expr`): sibling `<~` items cannot depend on each other (`DEPENDENT_LAZY_USE`) and resolve together at the first demand barrier (multi-core via `squid:par` for pure non-allocating batches, concurrent `SSYS1` `OP_BATCH` for host `Sys` effects including `do try:`, or deterministic source-order fallback for local/stateful handlers).
-- Handle locally with `handler h: Eff => op arg => ...` and `eff.handle h .run value` (or `@handle h thunk` / `layer h1 h2`) before returning from any `io`, `#kernel`, or `spark` comprehension.
+- Declare `const h: Eff = handler:` with indented `func op arg => ...` operations. Install it with `(eff.handle h).run value` or compose handlers with `layer h1 h2`.
+- For a transformed result, use `handler run:` and start `try:` with `use value <- run ()`. Optional `catch error:` recovers typed aborts. Optional `finally:` returns Unit and must handle its own aborts.
+- To consume an owned seed once, declare a local handler with `let` and immediately end the function with `return use @handle h body`.
 
 ## Callables & Specialization
 

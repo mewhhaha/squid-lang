@@ -39,10 +39,10 @@ qualification.
   - Fixed-length arrays `#[N; T]` and local `@array.fill N val` scratch buffers stay allocation-free (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) alongside zero-copy `&CONST_ARRAY[..]` `.rodata` views (regardless of declaration order), local `&work[..]` views, streaming `read_at` entries, `@[inline]` helpers returning `#[N; T]` or tuples `(#[N; T], ...)`, and flat structural records or single-constructor data structs, with stack-clean scalar RMW (`arr[i] := self + 1`) and elided narrow masks. Pass `--report-alloc` to inspect storage placement. `@[cold]` and `@[noinline]` keep cold paths out-of-line through both `squidc` and Binaryen `--wasm-opt[=LEVEL]`.
   - Domain-typed element arrays (`#[256; 0..4096]`), checker interval refinement through `&`/`%`/`>>`/`|`/`^`/`if`/narrowed `.to_u*` and unannotated `let` flow narrowings, unified inductive carry bounds across `for`/`while`/nested loops (`while pos + K <= bound:` for both owner-length and constant-bounded `bound`, plus runtime `if p <= CONST:` SIMD guards), bilinear grid bounds, `u8_any_gt`/`u8_max` SIMD lane-bound propagation, and caller-fact propagation across `@[inline]` helpers eliminate redundant bounds checks.
   - `std/simd` provides `U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`, and `I8x16`, compile-time `v128.const` literal constructors (`simd.u8x16 #[...]`, `simd.u16x8 #[...]`, `simd.i16x8 #[...]`, and constant `*_splat`) preserved zero-spill across `@[inline]` returns, full `u8_*`/`i8_*`/`u16_*` bitwise/comparison/predicate (`i8_lt`/`gt`/`le`/`ge`, `i8_any_*`)/extract/multi-byte slides (`u8_slide_right_{1,2,4,8}`, `u8_slide_left_{1,2,4,8}`)/`(u8_shr k x) & mask` -> `i16x8.shr_u` fusion/`i32_dot_i16`/`u32_extadd_pairwise_u16` ops, `u8_bitmask`/`u16_bitmask`/`u32_bitmask`, byte-offset slices (`simd.u8x16_slice_u64`, `simd.u8x16_slice_u32`), unaligned `bytes.write_u32_le`/`write_u64_le` & `simd.store_u32_le`/`store_u64_le`, and method-style `buf.load_u8x16` / `buf := self.store_u8x16` / `load_u32_le` / `store_u32_le` / `load_u64_le` / `store_u64_le` on `Array`, `View`, and `SizedArray`.
-- **Composable effect handlers:** `handler name: Effect => ...` declares a local
-  handler (which may capture or linearly shadow outer locals) and installs it
-  with `.handle ... .run`, `@handle`, or `layer` without separate
-  `@effect.provider` wiring.
+- **Composable effect handlers** give each installation its own state.
+  Write `const name: Effect = handler:` and define the operations with `func`.
+  [A handler can also return a result](#a-handler-that-returns-a-result),
+  recover a typed abort, or perform cleanup.
 - **Speculative undo scopes:** `fork x:` shadows linear `x` inside an indented
   suite, logs in-place updates, and restores `x` on exit (rejecting `Foreign`
   effects inside `fork`).
