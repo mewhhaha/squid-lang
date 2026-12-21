@@ -1,0 +1,13 @@
+type Span is data = $Span { start: U32, count: U32 }
+
+func sum (xs: #[U32]) -> (spans: #[Span]): U32 =>
+  for s in spans:
+    if s.start > xs.length or s.count > xs.length - s.start:
+      return 0
+  let total = 0
+  for s in spans:
+    for k in 0..s.count:
+      total := self + xs[s.start + k]
+  return total
+
+io main (x: U32): U32 => sum #[11, 22, 33] #[$Span { start: x, count: 2 }]
