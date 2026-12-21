@@ -489,6 +489,13 @@ unique ownership (`own`) rather than separate grow/resize types:
   unchecked use, an unproved argument or an unresolved callback prevents
   this inference. Host inputs and implicit dispatch require an independent
   proof inside the function. Runtime index mode retains its usual checks.
+- **Local bounds** can justify selecting between two indices when both are
+  strictly below the same length. If `i < xs.length`, the reverse index
+  `xs.length - 1 - i` is also in range. For `xs[start + offset]`, the
+  guards `start <= xs.length` and `offset < xs.length - start` exclude
+  both unsigned wrap and an access at the end. A bound shared by both
+  sides of a disjunction or both continuing arms of a guarded branch
+  can be used after the paths meet.
 - **Successful validation** can establish a strict bounds proof for later
   statements in a sequential suite. A direct validator can establish a
   Boolean condition, an exact collection length or a valid slice when
@@ -518,6 +525,13 @@ unique ownership (`own`) rather than separate grow/resize types:
   or forward it using its own parameters. Parameter order may change.
   A function used as a callback, an exported host entry or a function
   with no callers cannot rely on this inferred relationship.
+- **Validated spans** can be reused after a complete traversal of a
+  record array. For each row `s`, reject
+  `s.start > xs.length or s.count > xs.length - s.start` by returning
+  or trapping. A later loop over `0..s.count` can read `xs[s.start + k]`
+  with that loop's index `k`. Both fields must come from the same row of
+  the validated array. Skipping rows, replacing either array or changing
+  the validated fields requires fresh evidence.
 - **Position arrays** from `@storage.indices` have type `#[n; Index n]`
   for an array or view of exact length `n`. The initial values are
   the positions in ascending order. The type guarantees the count
@@ -728,6 +742,19 @@ checker narrows integer domains, string domains, and sum-type constructors along
 local bindings and record field paths (`p.x`, `state.mode`). Boolean functions
 whose bodies establish a refinement or variant fact act as cross-function and
 composed type guards in caller branches.
+
+An integer comparison can use a local `U32` literal limit and can be
+saved in a Boolean binding. Refinements refer to the binding versions
+used by the comparison. When two branches continue, the checker can
+combine domains for the same binding and field path by taking their
+union. Inside `for k in 0..256`, the loop variable retains its `U32`
+arithmetic type and also satisfies the domain `0..256`. This fact is
+local to the body, even when the range is empty.
+
+Integer arithmetic and comparison proofs use the resolved primitive.
+For example, the standard binary `-` dispatches to `sub`, which for
+`U32` is an alias of `@u32.sub`. A user function with the same operator
+or member name acquires no subtraction rule from that name.
 
 ### 8.2 Application & Primary Expressions
 

@@ -68,6 +68,10 @@ struct Fact {
     element_source: u32 = 0,
     // A U32 bound, or a collection argument whose length is the bound.
     element_limit: u32 = 0,
+    // A validated row ties two field symbols to the same target version.
+    row_target: u32 = 0,
+    row_start: u32 = 0,
+    row_count: u32 = 0,
     element_binding: u32 = 0,
     // The guard is known false only inside this specific else arm.
     else_branch: u32 = 0,
@@ -878,10 +882,23 @@ fn maskWithinLength(units: const Module[:], m: const Module&, definitions: const
 fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, facts: const Fact[:]) -> bool {
     let source = origin(m, definitions, index);
     let node = m.node(source);
-    if node.ty != types::u32_type || (node.tag != core::Tag.scalar && node.tag != core::Tag.associated) { return false; }
-    let operator = scalarOperator(units, m, node);
+    if node.ty != types::u32_type { return false; }
     let binding = local(m, owner);
     if binding == 0 { return false; }
+    if node.tag == core::Tag.if_value {
+        return proven(m, definitions, binding, local(m, node.b), facts) &&
+            proven(m, definitions, binding, local(m, node.c), facts);
+    }
+    let operator = scalarOperator(units, m, node);
+    if operator == core::Op.sub {
+        // i < length excludes both underflows in (length - 1) - i.
+        let last = m.node(origin(m, definitions, node.a));
+        if last.ty == types::u32_type && scalarOperator(units, m, last) == core::Op.sub {
+            let one, known = sameConstU32(m, definitions, last.b);
+            if known && one == 1 && lengthOwner(units, m, origin(m, definitions, last.a)) == binding &&
+                proven(m, definitions, binding, local(m, node.b), facts) { return true; }
+        }
+    }
     if operator == core::Op.rem {
         let divisor = origin(m, definitions, node.b);
         return keepsLength(m, definitions, binding, lengthOwner(units, m, divisor));
@@ -1315,6 +1332,38 @@ fn emptyReceiver(units: const Module[:], m: const Module&, id: u32) -> u32 {
     return 0;
 }
 
+// Only retain bounds shared by both paths. A weak upper bound on
+// either path cannot justify an access after the join.
+recursive fn commonBounds(units: const Module[:], m: const Module&, definitions: const u32[:],
+    a: u32, yes_a: bool, b: u32, yes_b: bool, out: Fact[:], count: i64&, depth: i64) {
+    var left: Fact[4] = [Fact {0, 0, ..}; 4];
+    var right: Fact[4] = [Fact {0, 0, ..}; 4];
+    var nl: i64 = 0;
+    var nr: i64 = 0;
+    collectGuardFacts(units, m, definitions, a, yes_a, left[..], nl, depth);
+    if nl == 0 { return; }
+    collectGuardFacts(units, m, definitions, b, yes_b, right[..], nr, depth);
+    for &l in left[..nl] {
+        if l.owner == 0 || l.index == 0 || count == out.len { continue; }
+        for &r in right[..nr] {
+            if l.owner != r.owner || l.index != r.index { continue; }
+            out[count] = Fact {owner: l.owner, index: l.index, upper_only: l.upper_only || r.upper_only, ..};
+            count++;
+            break;
+        }
+    }
+}
+
+fn survivingGuard(m: const Module&, arm: u32) -> u32, bool {
+    let stmt = singleStatement(m, arm);
+    if stmt == 0 { return 0, false; }
+    let n = m.node(stmt);
+    if n.tag != core::Tag.if_stmt { return 0, false; }
+    let yes = leavesSuite(m, n.c);
+    if yes == leavesSuite(m, n.b) { return 0, false; }
+    return n.a, yes;
+}
+
 recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, yes: bool, out: Fact[:], count: i64&, depth: i64 = 0) {
     if id == 0 || depth > 12 || count >= out.len { return; }
     let inner, is_not = isBoolNotCall(units, m, id);
@@ -1333,6 +1382,8 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
         if (yes && n.op == core::Op.and_) || (!yes && n.op == core::Op.or_) {
             collectGuardFacts(units, m, definitions, n.a, yes, out, count, depth + 1);
             collectGuardFacts(units, m, definitions, n.b, yes, out, count, depth + 1);
+        } else if depth < 4 {
+            commonBounds(units, m, definitions, n.a, yes, n.b, yes, out, count, depth + 1);
         }
         return;
     }
@@ -2271,6 +2322,8 @@ fn hasSpanForOffset(
     while fi > 0 {
         fi--;
         let current = facts[fi];
+        if current.row_target == owner_binding && extra_c == 0 &&
+            validatedRowOffset(m, definitions, current, base_node, offset_node, facts) { return true; }
         if current.span_owner != 0 && keepsLength(m, definitions, owner_binding, current.span_owner) &&
             sameTerm(units, m, definitions, current.span_start, base_node) &&
             offsetWithinLimit(units, m, definitions, offset_node, extra_c, current.span_len, facts) {
@@ -2298,6 +2351,9 @@ fn hasSpanForOffset(
                         let sub_owner = lengthOwner(units, m, origin(m, definitions, hn.a));
                         if sub_owner != 0 && keepsLength(m, definitions, owner_binding, sub_owner) &&
                             sameTerm(units, m, definitions, hn.b, base_node) {
+                            // A strict comparison can bound the offset itself.
+                            if extra_c == 0 && (op == core::Op.less || op == core::Op.greater) &&
+                                sameTerm(units, m, definitions, offset_node, lo_side) { return true; }
                             if offsetWithinLimit(units, m, definitions, offset_node, extra_c, lo_side, facts) {
                                 return true;
                             }
@@ -7092,6 +7148,10 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
                 if body {
                     let scan, failed = checkedElements(units, m, id, body.root);
                     if failed != 0 { facts.push(scan); }
+                    else {
+                        let rows = checkedRowSpans(units, m, id, body.root);
+                        if rows.row_target != 0 { facts.push(rows); }
+                    }
                 }
             }
             var out_added: Fact[32] = [Fact {0, 0, ..}; 32];
@@ -7137,10 +7197,16 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
         if n.tag != core::Tag.if_stmt { continue; }
         let then_leaves = leavesSuite(m, n.b);
         let else_leaves = leavesSuite(m, n.c);
-        if then_leaves == else_leaves { continue; }
         var added: Fact[16] = [Fact {0, 0, ..}; 16];
         var count: i64 = 0;
-        collectGuardFacts(units, m, definitions, n.a, else_leaves, added[..], count);
+        if then_leaves != else_leaves {
+            collectGuardFacts(units, m, definitions, n.a, else_leaves, added[..], count);
+        } else if !then_leaves && n.c != 0 {
+            let a, yes_a = survivingGuard(m, n.b);
+            let b, yes_b = survivingGuard(m, n.c);
+            if a == 0 || b == 0 { continue; }
+            commonBounds(units, m, definitions, a, yes_a, b, yes_b, added[..], count, 0);
+        }
         if count == 0 { continue; }
         for ai in 0..count { facts.push(added[ai]); }
         let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1, ordered);

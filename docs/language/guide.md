@@ -1137,6 +1137,32 @@ the strict checker can reuse a caller's bounds guard when every return path
 preserves the same length for that result. A branch that replaces the array
 with a shorter one needs a fresh proof.
 
+For a reverse traversal, the loop already proves that `i` is below
+the length. The body never runs on an empty array, so neither subtraction
+can wrap. For a read relative to a starting position, check the start
+before subtracting it from the length.
+
+```squid
+func reverse_digits (xs: #[U32]): U32 =>
+  let result = 0
+  for i in 0..xs.length:
+    result := self * 10 + xs[xs.length - 1 - i]
+  return result
+
+func read_at (xs: #[U32]) -> (start: U32) -> (offset: U32): U32 =>
+  if start > xs.length or offset >= xs.length - start: return 0
+  return xs[start + offset]
+
+io run (i: U32): U32 =>
+  let xs = #[1, 2, 3]
+  return reverse_digits xs + read_at xs i 1
+```
+
+You can name a guard and still use the range it proves. After
+`let small = i < 256` and `if not small: return 0`, the assignment
+`let byte: 0..256 = i` is valid. Reassigning `i` or `small` before the
+test breaks that connection.
+
 A helper that always needs a particular element can leave the length
 check to its callers. In strict mode, `second` below requires at least two
 elements. A literal supplies the proof in `pair`. The guard supplies it in

@@ -75,7 +75,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 194,
-     "type_nodes": 430,
+     "type_nodes": 442,
      "type_versions": 56,
      "wasm_bytes": 6321
     }
@@ -841,7 +841,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 541,
-     "type_nodes": 444,
+     "type_nodes": 524,
      "type_versions": 78,
      "wasm_bytes": 8868
     }
@@ -3013,7 +3013,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 174,
-     "type_nodes": 422,
+     "type_nodes": 434,
      "type_versions": 54,
      "wasm_bytes": 6153
     }
@@ -3054,13 +3054,54 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 803,
-     "type_nodes": 737,
+     "type_nodes": 837,
      "type_versions": 135,
      "wasm_bytes": 10583
     }
    ],
    "wasm_bytes": 10583,
    "wasm_sha256": "66d8c5a647e32567d2271ba8489757cc199e69dbc3c2dedb44be7c45884e4556"
+  },
+  "flow_proofs.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 8,
+     "body_lowerings": 8,
+     "check_occurs_steps": 158,
+     "checker": {
+      "associated_steps": 79,
+      "inference_steps": 599,
+      "instantiations": 68,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 1,
+      "pending_peak": 1,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5435,
+     "effect_rows": 227,
+     "emitted_functions": 34,
+     "filename": "flow_proofs.sq",
+     "files": 2,
+     "imported_schemes": 15,
+     "kind": "compilation",
+     "row_versions": 94,
+     "shared_modules": 0,
+     "source_bytes": 71328,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 493,
+     "type_nodes": 804,
+     "type_versions": 109,
+     "wasm_bytes": 5866
+    }
+   ],
+   "wasm_bytes": 5866,
+   "wasm_sha256": "4c80765d10faa3783ff2923f16d6ae5908be66da93c64c9a5a32955b7d2be307"
   },
   "fresh_owner_borrow_escape.sq": {
    "exit": 0,
@@ -3136,7 +3177,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 209,
-     "type_nodes": 274,
+     "type_nodes": 280,
      "type_versions": 43,
      "wasm_bytes": 6152
     }
@@ -3485,7 +3526,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 227,
-     "type_nodes": 248,
+     "type_nodes": 260,
      "type_versions": 35,
      "wasm_bytes": 7694
     }
@@ -3526,7 +3567,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 290,
-     "type_nodes": 354,
+     "type_nodes": 366,
      "type_versions": 46,
      "wasm_bytes": 7428
     }
@@ -3617,7 +3658,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 544,
-     "type_nodes": 526,
+     "type_nodes": 556,
      "type_versions": 82,
      "wasm_bytes": 0
     }
@@ -3656,7 +3697,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 173,
-     "type_nodes": 251,
+     "type_nodes": 257,
      "type_versions": 26,
      "wasm_bytes": 5715
     }
@@ -3697,7 +3738,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 207,
-     "type_nodes": 280,
+     "type_nodes": 296,
      "type_versions": 29,
      "wasm_bytes": 5940
     }
@@ -3820,7 +3861,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 486,
-     "type_nodes": 370,
+     "type_nodes": 392,
      "type_versions": 67,
      "wasm_bytes": 6897
     }
@@ -4066,7 +4107,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 141,
-     "type_nodes": 233,
+     "type_nodes": 241,
      "type_versions": 29,
      "wasm_bytes": 5627
     }
@@ -4925,7 +4966,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 146,
-     "type_nodes": 423,
+     "type_nodes": 435,
      "type_versions": 59,
      "wasm_bytes": 5741
     }
@@ -5691,7 +5732,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 650,
-     "type_nodes": 501,
+     "type_nodes": 546,
      "type_versions": 111,
      "wasm_bytes": 9965
     }
@@ -5821,7 +5862,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 433,
-     "type_nodes": 1227,
+     "type_nodes": 1243,
      "type_versions": 128,
      "wasm_bytes": 6944
     }
@@ -5951,7 +5992,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 61,
-     "type_nodes": 201,
+     "type_nodes": 203,
      "type_versions": 13,
      "wasm_bytes": 4714
     }

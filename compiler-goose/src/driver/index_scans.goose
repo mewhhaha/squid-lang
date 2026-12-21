@@ -268,3 +268,44 @@ fn searchResult(units: const Module[:], m: const Module&, definitions: const u32
     if !found { return none; }
     return Fact {owner: 0, index: 0, search_index: carry.outgoing, search_owner: owner, sentinel: sentinel, ..};
 }
+
+// On fallthrough every row satisfies start <= length and count <= length - start.
+// Require the exact field reads here so a skipped row or wrapping sum cannot qualify.
+fn checkedRowSpans(units: const Module[:], m: const Module&, id: u32, root: u32) -> Fact {
+    let empty = Fact {0, 0, ..};
+    let test, failed = scanRejection(m, id, root);
+    if failed == 0 { return empty; }
+    let reject = m.node(test);
+    if reject.tag != core::Tag.logical || reject.op != core::Op.or_ { return empty; }
+    let first = guardFact(units, m, [], reject.a, false);
+    let second = guardFact(units, m, [], reject.b, false);
+    if first.comparison != core::Op.less_equal || first.owner == 0 ||
+        second.comparison != core::Op.less_equal { return empty; }
+    let row = loopItemBinding(m, id);
+    let start = rowField(m, first.left, row);
+    let count = rowField(m, second.left, row);
+    if start == 0 || count == 0 { return empty; }
+    let diff = m.node(second.right);
+    if diff.ty != types::u32_type || scalarOperator(units, m, diff) != core::Op.sub ||
+        lengthOwner(units, m, diff.a) != first.owner ||
+        !sameFieldSymbol(m, rowField(m, diff.b, row), start) { return empty; }
+    return Fact {owner: 0, index: 0, element_source: local(m, m.loopInfo(id).first),
+        row_target: first.owner, row_start: start, row_count: count, ..};
+}
+
+fn validatedRowOffset(m: const Module&, definitions: const u32[:], scan: const Fact&,
+    base: u32, offset: u32, facts: const Fact[:]) -> bool {
+    let index = local(m, offset);
+    let field = origin(m, definitions, base);
+    let n = m.node(field);
+    if index == 0 || n.tag != core::Tag.project { return false; }
+    let row = local(m, n.a);
+    if row == 0 || !sameFieldSymbol(m, rowField(m, field, row), scan.row_start) ||
+        elementSource(m, definitions, n.a, facts) != scan.element_source ||
+        lastOwnerInvalidation(m, definitions, scan.element_source, facts) >= 0 { return false; }
+    for &fact in facts {
+        if fact.index == index && fact.loop_end != 0 && !fact.upper_only &&
+            sameFieldSymbol(m, rowField(m, origin(m, definitions, fact.loop_end), row), scan.row_count) { return true; }
+    }
+    return false;
+}

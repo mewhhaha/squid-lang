@@ -2324,6 +2324,11 @@
           "direct_op"
         ],
         [
+          "scalar_op",
+          "check.types.Operator",
+          "scalar_op"
+        ],
+        [
           "inline_hint",
           "u8",
           "inline_hint"

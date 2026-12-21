@@ -547,6 +547,7 @@ struct PendingLiteral {
     validated: bool = false,
 }
 struct FlowNarrow {
+    condition: u32 = 0,
     binding: u32 = 0,
     field1: u32 = 0,
     field2: u32 = 0,
@@ -3814,6 +3815,10 @@ fn ownParameterHeaders(self_:Engine&)->Error {
   }
   binding.capability_parameters.owned_results=!decl_for_hints.runtime && !decl_for_hints.exported;
   binding.capability_parameters.direct_op=directOperatorKind(self_.tree,self_.pool,binding.declaration);
+  let primitive=unwrapGroupNode(self_.tree,self_.tree.value_decl(binding.declaration).body);
+  if primitive!=0 && self_.tree.node(primitive).tag==ast::tag_intrinsic {
+   binding.capability_parameters.scalar_op=integerPrimitive(self_.pool.get(self_.tree.node(primitive).a));
+  }
   if !binding.named_function {continue;}
   let body=self_.tree.value_decl(binding.declaration).body;
   binding.capability_parameters.own=ownParameters(self_.tree,body);
@@ -8840,6 +8845,47 @@ fn composeNarrowPath(b: u32, f1: u32, f2: u32, sub1: u32, sub2: u32) -> bool, u3
     if f2 == 0 && sub2 == 0 { return true, f1, sub1; }
     return false, 0, 0;
 }
+// Record the primitive at its declaration so imported operators carry the
+// same semantics. A method name or an infix spelling alone proves nothing.
+fn integerPrimitive(name: const u8[:]) -> types::Operator {
+    let dot = firstDot(name);
+    if !dot.present { return types::Operator.none; }
+    let ty = name[..dot.value];
+    if ty != "@u32" && ty != "@u8" && ty != "@u16" && ty != "@u64" &&
+        ty != "@i32" && ty != "@i8" && ty != "@i16" && ty != "@i64" { return types::Operator.none; }
+    return memberOperator(name[dot.value + 1..]);
+}
+
+fn flowOperation(self_: const Engine&, id: u32) -> types::Operator, u32, u32 {
+    let n = self_.tree.node(id);
+    if n.tag == ast::tag_binary {
+        let binding = self_.resolved[id];
+        if binding != 0 { return self_.bindings[binding].capability_parameters.scalar_op, n.b, n.c; }
+    }
+    if n.tag == ast::tag_apply {
+        let part = self_.tree.node(n.a);
+        if part.tag == ast::tag_apply {
+            let head = self_.tree.node(part.a);
+            if head.tag == ast::tag_intrinsic { return integerPrimitive(self_.pool.get(head.a)), part.b, n.b; }
+        }
+    }
+    return types::Operator.none, 0, 0;
+}
+
+fn binarySyntax(self_: const Engine&, n: ast::Node) -> const u8[:] {
+    if n.tag == ast::tag_binary { return self_.pool.get(n.a); }
+    return "";
+}
+
+fn comparisonText(op: types::Operator, syntax: const u8[:]) -> const u8[:] {
+    match op {
+        less => { return "<"; }, less_equal => { return "<="; },
+        greater => { return ">"; }, greater_equal => { return ">="; },
+        equal => { return "=="; }, not_equal => { return "!="; },
+        _ => { return syntax; },
+    }
+}
+
 fn constExprSignedInt(self_: const Engine&, raw_id: u32) -> bool, u64, bool {
     let cid = unwrapGroupNode(self_.tree, raw_id);
     if cid == 0 { return false, 0, false; }
@@ -8864,6 +8910,10 @@ fn constExprSignedInt(self_: const Engine&, raw_id: u32) -> bool, u64, bool {
     }
     if cn.tag == ast::tag_name && (cid as i64) < self_.resolved.len {
         let gb = self_.resolved[cid];
+        if isNarrowableBinding(self_, gb) && !firstDot(self_.pool.get(cn.a)).present {
+            let known, lo, hi = lookupFlowInterval(self_, gb);
+            if known && lo == hi { return true, lo, false; }
+        }
         if gb != 0 && self_.bindings[gb].kind == iface::Kind.global &&
             self_.bindings[gb].declaration != 0 &&
             self_.tree.node(self_.bindings[gb].declaration).tag == ast::tag_value_decl {
@@ -9009,11 +9059,43 @@ fn flipCondOp(op_text: const u8[:], negate: bool, swap: bool) -> const u8[:] {
     if code == 6 { return "!="; }
     return "";
 }
+fn joinNarrowings(self_: Engine&, left: const FlowNarrow[:], right: const FlowNarrow[:], out: FlowNarrow[:], out_len: i64&) {
+    for le in left {
+        if le.ty == 0 || out_len >= out.len { continue; }
+        for re in right {
+            if re.binding != le.binding || re.field1 != le.field1 || re.field2 != le.field2 || re.ty == 0 || re.is_str != le.is_str { continue; }
+            if le.is_str {
+                let u, uerr = storage::unionStrDomains(self_.types, self_.pool, le.ty, re.ty);
+                if uerr == Error.none && u != 0 {
+                    out[out_len] = FlowNarrow { binding: le.binding, field1: le.field1, field2: le.field2, ty: u, is_str: true, .. };
+                    out_len += 1;
+                }
+            } else if storage::isIntDomain(self_.types, le.ty) && storage::isIntDomain(self_.types, re.ty) {
+                let u, uerr = storage::unionIntDomains(self_.types, le.ty, re.ty);
+                if uerr == Error.none && u != 0 {
+                    out[out_len] = FlowNarrow { binding: le.binding, field1: le.field1, field2: le.field2, ty: u, is_str: false, .. };
+                    out_len += 1;
+                }
+            }
+            break;
+        }
+    }
+}
+
 recursive fn collectCondNarrowings(self_: Engine&, raw_id: u32, negate: bool, out: FlowNarrow[:], out_len: i64&, depth: i64 = 0) -> Error {
     if raw_id == 0 || depth >= 16 || out_len >= out.len { return Error.none; }
     let cid = unwrapGroupNode(self_.tree, raw_id);
     if cid == 0 { return Error.none; }
     let cn = self_.tree.node(cid);
+    // Bound alias expansion independently of the depth of written conditions.
+    if depth < 4 && cn.tag == ast::tag_name && !firstDot(self_.pool.get(cn.a)).present {
+        let binding = self_.resolved[cid];
+        for entry in self_.flow_narrowings[..self_.flow_narrowing_len] {
+            if entry.condition != 0 && entry.binding == binding {
+                return collectCondNarrowings(self_, entry.condition, negate, out, out_len, depth + 1);
+            }
+        }
+    }
     if cn.tag == ast::tag_unary && self_.pool.get(cn.a) == "not" {
         return collectCondNarrowings(self_, cn.b, !negate, out, out_len, depth + 1);
     }
@@ -9107,14 +9189,14 @@ recursive fn collectCondNarrowings(self_: Engine&, raw_id: u32, negate: bool, ou
             }
         }
     }
-    if cn.tag != ast::tag_binary { return Error.none; }
-    let op_text = self_.pool.get(cn.a);
-    if (op_text == "and" && !negate) || (op_text == "or" && negate) {
+    if cn.tag != ast::tag_binary && cn.tag != ast::tag_apply { return Error.none; }
+    let syntax = binarySyntax(self_, cn);
+    if (syntax == "and" && !negate) || (syntax == "or" && negate) {
         let e1 = collectCondNarrowings(self_, cn.b, negate, out, out_len, depth + 1);
         if e1 != Error.none { return e1; }
         return collectCondNarrowings(self_, cn.c, negate, out, out_len, depth + 1);
     }
-    if (op_text == "or" && !negate) || (op_text == "and" && negate) {
+    if (syntax == "or" && !negate) || (syntax == "and" && negate) {
         var l_out: FlowNarrow[8] = [FlowNarrow {}; 8];
         var l_len: i64 = 0;
         var r_out: FlowNarrow[8] = [FlowNarrow {}; 8];
@@ -9123,35 +9205,21 @@ recursive fn collectCondNarrowings(self_: Engine&, raw_id: u32, negate: bool, ou
         if e1 != Error.none { return e1; }
         let e2 = collectCondNarrowings(self_, cn.c, negate, r_out[..], r_len, depth + 1);
         if e2 != Error.none { return e2; }
-        for li in 0..l_len {
-            let le = l_out[li];
-            if le.ty == 0 || out_len >= out.len { continue; }
-            for ri in 0..r_len {
-                let re = r_out[ri];
-                if re.binding != le.binding || re.field1 != le.field1 || re.field2 != le.field2 || re.ty == 0 || re.is_str != le.is_str { continue; }
-                if le.is_str {
-                    let u, uerr = storage::unionStrDomains(self_.types, self_.pool, le.ty, re.ty);
-                    if uerr == Error.none && u != 0 {
-                        out[out_len] = FlowNarrow { binding: le.binding, field1: le.field1, field2: le.field2, ty: u, is_str: true, .. };
-                        out_len += 1;
-                    }
-                } else if storage::isIntDomain(self_.types, le.ty) && storage::isIntDomain(self_.types, re.ty) {
-                    let u, uerr = storage::unionIntDomains(self_.types, le.ty, re.ty);
-                    if uerr == Error.none && u != 0 {
-                        out[out_len] = FlowNarrow { binding: le.binding, field1: le.field1, field2: le.field2, ty: u, is_str: false, .. };
-                        out_len += 1;
-                    }
-                }
-                break;
-            }
-        }
+        joinNarrowings(self_, l_out[..l_len], r_out[..r_len], out, out_len);
         return Error.none;
     }
-    if op_text != "<" && op_text != "<=" && op_text != ">" && op_text != ">=" && op_text != "==" && op_text != "!=" {
-        return Error.none;
+    let op, left, right = flowOperation(self_, cid);
+    let op_text = comparisonText(op, syntax);
+    var lhs = left;
+    var rhs = right;
+    // Text and variant equality have separate dispatch paths.
+    if op == types::Operator.none {
+        if syntax != "==" && syntax != "!=" { return Error.none; }
+        lhs = cn.b;
+        rhs = cn.c;
     }
-    let lhs = unwrapGroupNode(self_.tree, cn.b);
-    let rhs = unwrapGroupNode(self_.tree, cn.c);
+    lhs = unwrapGroupNode(self_.tree, lhs);
+    rhs = unwrapGroupNode(self_.tree, rhs);
     if lhs == 0 || rhs == 0 { return Error.none; }
     let lb_l, lf1_l, lf2_l, lty_l = extractSuffixPath(self_, lhs, "length");
     var lb_r: u32 = 0; var lf1_r: u32 = 0; var lf2_r: u32 = 0; var lty_r: u32 = 0;
@@ -9159,7 +9227,7 @@ recursive fn collectCondNarrowings(self_: Engine&, raw_id: u32, negate: bool, ou
         let rb, rf1, rf2, rty = extractSuffixPath(self_, rhs, "length");
         lb_r = rb; lf1_r = rf1; lf2_r = rf2; lty_r = rty;
     }
-    if lb_l != 0 || lb_r != 0 {
+    if op != types::Operator.none && (lb_l != 0 || lb_r != 0) {
         let lb = if lb_l != 0 { lb_l } else { lb_r };
         let lf1 = if lb_l != 0 { lf1_l } else { lf1_r };
         let lf2 = if lb_l != 0 { lf2_l } else { lf2_r };
@@ -9236,6 +9304,7 @@ recursive fn collectCondNarrowings(self_: Engine&, raw_id: u32, negate: bool, ou
         }
         return Error.none;
     }
+    if op == types::Operator.none { return Error.none; }
     let ok_v, val_u, val_neg = constExprSignedInt(self_, val_node);
     if !ok_v { return Error.none; }
     var cur_i = lookupFlowNarrowingPath(self_, binding, f1, f2, false);
@@ -9361,17 +9430,17 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
         }
         return false, 0, 0;
     }
-    if cn.tag == ast::tag_binary && !signed {
-        let op_text = self_.pool.get(cn.a);
-        let ok_l, llo, lhi = evalExprInterval(self_, cn.b, carrier, depth + 1);
-        let ok_r, rlo, rhi = evalExprInterval(self_, cn.c, carrier, depth + 1);
-        if op_text == "&" {
+    let op, left, right = flowOperation(self_, cid);
+    if op != types::Operator.none && !signed {
+        let ok_l, llo, lhi = evalExprInterval(self_, left, carrier, depth + 1);
+        let ok_r, rlo, rhi = evalExprInterval(self_, right, carrier, depth + 1);
+        if op == types::Operator.bit_and {
             if ok_l && ok_r { return true, 0, if lhi < rhi { lhi } else { rhi }; }
             if ok_r { return true, 0, rhi; }
             if ok_l { return true, 0, lhi; }
             return false, 0, 0;
         }
-        if op_text == "%" {
+        if op == types::Operator.rem {
             if ok_r && rhi > 0 {
                 let hi = if ok_l && lhi < rhi - 1 { lhi } else { rhi - 1 };
                 return true, 0, hi;
@@ -9379,16 +9448,16 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
             return false, 0, 0;
         }
         if !ok_l || !ok_r { return false, 0, 0; }
-        if op_text == "+" {
+        if op == types::Operator.add {
             if lhi <= t_hi - rhi { return true, llo + rlo, lhi + rhi; }
-        } else if op_text == "-" {
+        } else if op == types::Operator.sub {
             if llo >= rhi { return true, llo - rhi, lhi - rlo; }
-        } else if op_text == "*" {
+        } else if op == types::Operator.mul {
             if rhi == 0 { return true, 0, 0; }
             if lhi <= t_hi / rhi { return true, llo * rlo, lhi * rhi; }
-        } else if op_text == "/" {
+        } else if op == types::Operator.div {
             if rlo > 0 { return true, llo / rhi, lhi / rlo; }
-        } else if op_text == "|" || op_text == "^" {
+        } else if op == types::Operator.bit_or || op == types::Operator.bit_xor {
             let m = lhi | rhi;
             if m == 0 { return true, 0, 0; }
             var mask: u64 = m;
@@ -9400,13 +9469,13 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
             mask |= mask >> 32;
             let hi = if mask < t_hi { mask } else { t_hi };
             return true, 0, hi;
-        } else if op_text == ">>" {
+        } else if op == types::Operator.shift_right {
             if rlo == rhi {
                 let wmask: u64 = if carrier == types::u64_type { 63 } else if carrier == types::u8_type { 7 } else if carrier == types::u16_type { 15 } else { 31 };
                 let sh = (rlo & wmask) as u32;
                 return true, llo >> sh, lhi >> sh;
             }
-        } else if op_text == "<<" {
+        } else if op == types::Operator.shift_left {
             if rlo == rhi {
                 let wmask: u64 = if carrier == types::u64_type { 63 } else if carrier == types::u8_type { 7 } else if carrier == types::u16_type { 15 } else { 31 };
                 let sh = (rlo & wmask) as u32;
@@ -11722,7 +11791,22 @@ if err!=Error.none {return Flow{..},err;}if required!=0 {let err=self_.constrain
   }
  }
  if written.fallback!=0 {let success=global_entry_runs.alloc_slice(self_.env.len);for entry,index in self_.env {success[index]=entry;}self_.env.resize(scope);let flow,error=self_.suite(written.fallback);if error!=Error.none {if success.len!=0 {global_entry_runs.free_slice(success);}return Flow{..},error;}if !flow.exits {let err=self_.diagnostic(Code.guard_fallthrough,id);if err!=Error.none {if success.len!=0 {global_entry_runs.free_slice(success);}return Flow{..},err;}self_.diagnostics[self_.diagnostics.len-1].span.end=self_.diagnostics[self_.diagnostics.len-1].span.start;}self_.env.clear();self_.env.append(success);if success.len!=0 {global_entry_runs.free_slice(success);}}
- if !total && written.fallback==0 {let err=self_.diagnostic(Code.non_exhaustive_match,id);if err!=Error.none {return Flow{..},err;}self_.diagnostics[self_.diagnostics.len-1].span.end=self_.diagnostics[self_.diagnostics.len-1].span.start;}self_.resolved[id]=self_.resolved[written.pattern];if self_.resolved[id]!=0 && self_.tree.node(written.pattern).tag==ast::tag_pattern_name {var source=written.value;while self_.tree.node(source).tag==ast::tag_group {source=self_.tree.node(source).a;}self_.bindings[self_.resolved[id]].operation_ref=self_.operation_refs[source];if is_nonpure_comp && local_composites_len<1024 {local_composites[local_composites_len]=LocalComposite{binding:self_.resolved[id],kind:comp_kind,left_expr:comp_left,right_expr:comp_right,left_dotted_name:comp_dotted,consumed:false};local_composites_len+=1;self_.projections[id]=handle_composite_let_tag;}if written.annotation==0 {let lb=self_.resolved[id];let lbt=self_.types.head(self_.bindings[lb].ty,0);if self_.types.node(lbt).tag==types::Tag.array {
+ if !total && written.fallback==0 {let err=self_.diagnostic(Code.non_exhaustive_match,id);if err!=Error.none {return Flow{..},err;}self_.diagnostics[self_.diagnostics.len-1].span.end=self_.diagnostics[self_.diagnostics.len-1].span.start;}self_.resolved[id]=self_.resolved[written.pattern];if self_.resolved[id]!=0 && self_.tree.node(written.pattern).tag==ast::tag_pattern_name {var source=written.value;while self_.tree.node(source).tag==ast::tag_group {source=self_.tree.node(source).a;}self_.bindings[self_.resolved[id]].operation_ref=self_.operation_refs[source];if is_nonpure_comp && local_composites_len<1024 {local_composites[local_composites_len]=LocalComposite{binding:self_.resolved[id],kind:comp_kind,left_expr:comp_left,right_expr:comp_right,left_dotted_name:comp_dotted,consumed:false};local_composites_len+=1;self_.projections[id]=handle_composite_let_tag;}
+  let local_binding = self_.resolved[id];
+  let value_node = self_.tree.node(source);
+  if value_node.tag == ast::tag_binary || value_node.tag == ast::tag_apply {
+   if self_.types.head(self_.bindings[local_binding].ty, 0) == types::boolean {
+    let op, _, _ = flowOperation(self_, source);
+    let syntax = binarySyntax(self_, value_node);
+    if isComparisonScalarOp(op) || syntax == "and" || syntax == "or" {
+     pushFlowNarrowings(self_, [FlowNarrow {binding: local_binding, condition: source, ..}]);
+    }
+   }
+  } else if value_node.tag == ast::tag_integer && self_.types.head(self_.bindings[local_binding].ty, 0) == types::u32_type {
+   let v = ast::integerMagnitude(value_node);
+   pushFlowNarrowings(self_, [FlowNarrow {binding: local_binding, has_iv: true, iv_lo: v, iv_hi: v, ..}]);
+  }
+  if written.annotation==0 {let lb=self_.resolved[id];let lbt=self_.types.head(self_.bindings[lb].ty,0);if self_.types.node(lbt).tag==types::Tag.array {
  self_.bindings[lb].array_literal=self_.arrayLiteralSource(source);
 }
 let stag=self_.tree.node(source).tag;if stag!=ast::tag_integer && stag!=ast::tag_unary && (lbt==types::u8_type || lbt==types::u16_type || lbt==types::u32_type || lbt==types::u64_type) {let ok_iv,ilo,ihi=evalExprInterval(self_,written.value,lbt);let ok_sr,rlo,rhi,_=storage::scalarRange(lbt);if ok_iv && ok_sr && ilo<ihi && (ilo>rlo || ihi<rhi) {pushFlowNarrowings(self_,[FlowNarrow{binding:lb,ty:0,has_iv:true,iv_lo:ilo,iv_hi:ihi, ..}]);}}}}self_.expr_types[id]=types::unit;if exits {self_.expr_types[id]=types::never;}return Flow{exits:exits,breaks:exits, ..},Error.none;}
@@ -12344,7 +12428,7 @@ fn expressionStatementResult(self_:Engine&,id:u32,ty:u32)->Flow,Error {
     return Flow{..},err;
 }
 
-recursive fn suite(self_:Engine&,id:u32)->Flow,Error {
+recursive fn suite(self_:Engine&,id:u32,retain_facts:bool=false)->Flow,Error {
  let saved_narrow=self_.flow_narrowing_len;
  let saved_lazy_len=self_.lazy_pending_len;
  var pending_names:u32[64]=[0;64];
@@ -12409,7 +12493,7 @@ recursive fn suite(self_:Engine&,id:u32)->Flow,Error {
   direct_exit=direct_exit || tag==ast::tag_return_stmt || tag==ast::tag_function_return_stmt || tag==ast::tag_break_stmt || tag==ast::tag_continue_stmt;
  }
  self_.lazy_pending_len=saved_lazy_len;
- self_.flow_narrowing_len=saved_narrow;
+ if !retain_facts {self_.flow_narrowing_len=saved_narrow;}
  self_.expr_types[id]=types::unit;
  if result.exits {self_.expr_types[id]=types::never;}
  return result,Error.none;
@@ -12810,7 +12894,21 @@ recursive fn inPlaceLoopBody(self_:Engine&,id:u32,node:ast::Node,rwork:Rebinding
 recursive fn loopStatement(self_:Engine&,id:u32)->Flow,Error {if self_.depth>=1024 {return Flow{..},Error.type_limit;}self_.depth+=1;let node=self_.tree.node(id);let result,error=if node.tag==ast::tag_for_stmt && ast::for_is_in_place(self_.tree,id) {self_.inPlaceLoopStatement(id,node)} else {loopStatementDispatch(self_,id,node)};self_.depth-=1;return result,error;}
 recursive fn loopStatementDispatch(self_:Engine&,id:u32,node:ast::Node)->Flow,Error {var pattern:u32=0;var body=node.a;var element=types::u32_type;if node.tag==ast::tag_while_stmt {body=node.b;}else if node.tag==ast::tag_while_let_stmt {pattern=node.a;body=self_.tree.extra.items[node.c];}else if node.tag==ast::tag_range_stmt {let first,err=self_.expression(node.a);if err!=Error.none {return Flow{..},err;}let err=self_.constrain(first,types::u32_type,node.a);if err!=Error.none {return Flow{..},err;}let last,err=self_.expression(node.b);if err!=Error.none {return Flow{..},err;}let err=self_.constrain(last,types::u32_type,node.b);if err!=Error.none {return Flow{..},err;}body=node.c;}else if node.tag==ast::tag_for_stmt {let parts=checkedAstRange(self_.tree,node.c,node.c+3);pattern=node.a;body=self_.tree.list(parts)[1];var domain_loop=false;if self_.tree.list(parts)[0]==0 {let src_u=unwrapGroupNode(self_.tree,node.b);if src_u!=0 && self_.tree.node(src_u).tag==ast::tag_name {let sym=self_.tree.node(src_u).a;if !self_.lookup(sym).present {let found_nom .= self_.catalogs.nominal_names.get(self_.catalogKey(sym));if found_nom {let nom_idx:u32=found_nom;let nom=self_.nominals[nom_idx];if nom.alias!=0 && nom.parameters.len==0 {let dom=self_.types.head(nom.alias,0);if storage::strDomainRecord(self_.types,dom)!=0 {element=dom;self_.expr_types[node.b]=dom;self_.expr_types[src_u]=dom;domain_loop=true;}else {let ic=storage::intDomainCarrier(self_.types,dom);if ic!=0 && (ic==types::u32_type || ic==types::u8_type) {var dsegs:storage::IntSeg[16]=[storage::IntSeg{0,0};16];let dok,_,dn,_=storage::readIntDomain(self_.types,dom,dsegs[..]);if dok && dn==1 && dsegs[0].lo<=dsegs[0].hi && dsegs[0].hi<0xffffffff {element=dom;self_.expr_types[node.b]=dom;self_.expr_types[src_u]=dom;domain_loop=true;}}}}}}}}if !domain_loop {let value,err=self_.expression(node.b);if err!=Error.none {return Flow{..},err;}if self_.tree.list(parts)[0]!=0 {let err=self_.constrainValue(node.b,value,types::u32_type,node.b);if err!=Error.none {return Flow{..},err;}let end_node_id=self_.tree.list(parts)[0];let last,err=self_.expression(end_node_id);if err!=Error.none {return Flow{..},err;}let err=self_.constrainValue(end_node_id,last,types::u32_type,end_node_id);if err!=Error.none {return Flow{..},err;}}else {let source,err=self_.types.resolve(value,0);if err!=Error.none {return Flow{..},err;}let item=storage::loopElement(self_.types,source);if item.present {element=item.value;}else {return self_.iteratorStatement(id,self_.types.node(source).tag);}}}}
  var work=LoopWork{..};let stack=self_.loop_stack.len;var published=false;let flow,error=loopStatementBody(self_,id,node,pattern,body,element,work,published);self_.loop_stack.resize(stack);if !published && work.base.len!=0 {self_.env.clear();self_.env.append(work.base);}work.deinit();return flow,error;}
-recursive fn loopStatementBody(self_:Engine&,id:u32,node:ast::Node,pattern:u32,body:u32,element:u32,work:LoopWork&,published:bool&)->Flow,Error {let err=collectLoopCarries(self_,pattern,body,work);if err!=Error.none {return Flow{..},err;}saveLoopBase(self_,work);for incoming in work.carries.items {var ty=self_.bindings[incoming.binding].ty;let inc_decl=self_.bindings[incoming.binding].declaration;let is_unannot_let=inc_decl!=0 && self_.tree.node(inc_decl).tag==ast::tag_let_stmt && self_.tree.binding(inc_decl).annotation==0;if is_unannot_let {let th=self_.types.head(ty,0);if storage::isIntDomain(self_.types,th) {ty=storage::intDomainCarrier(self_.types,th);}else if storage::isStrDomain(self_.types,th) {let txt,terr=self_.types.sequence(types::Tag.array,types::u32_type);if terr!=Error.none {return Flow{..},terr;}ty=txt;}}let iteration,err=self_.addBinding(Binding{name:incoming.name,declaration:id,owner:self_.owner,kind:iface::Kind.local,ty:ty,scheme:types::Scheme{root:ty, ..},predecessor:incoming.binding, ..});if err!=Error.none {return Flow{..},err;}let err=work.iterations.append(iteration);if err!=Error.none {return Flow{..},err;}self_.env.push(Entry{incoming.name,iteration, ..});}let stack_mark=self_.loop_stack.len;var loop_label:u32=0;if node.tag==ast::tag_forever_stmt {loop_label=node.b;}else if node.tag==ast::tag_while_stmt {loop_label=node.c;}else if node.tag==ast::tag_while_let_stmt {loop_label=self_.tree.extra.items[(node.c as i64)+1];}else if node.tag==ast::tag_for_stmt && ((node.c as i64)+4)<self_.tree.extra.items.len {loop_label=self_.tree.extra.items[(node.c as i64)+4];}self_.loop_stack.push(canonicalLoop(LoopFrame{node:id,carries:work.carries.items,iterations:work.iterations.items,label:loop_label, ..}));if node.tag==ast::tag_while_stmt {let cond_ty,cerr=self_.expression(node.a);if cerr!=Error.none {return Flow{..},cerr;}let cerr2=self_.constrainValue(node.a,cond_ty,types::boolean,node.a);if cerr2!=Error.none {return Flow{..},cerr2;}}else if node.tag==ast::tag_while_let_stmt {let subj_ty,serr=self_.expression(node.b);if serr!=Error.none {return Flow{..},serr;}let _,perr=self_.pattern(pattern,subj_ty,self_.env.len,[],false);if perr!=Error.none {return Flow{..},perr;}}if pattern!=0 && node.tag!=ast::tag_while_let_stmt {let total,err=self_.pattern(pattern,element,self_.env.len,[],false);if err!=Error.none {return Flow{..},err;}if !total {let err=self_.diagnostic(Code.non_exhaustive_match,pattern);if err!=Error.none {return Flow{..},err;}}}let flow,err=self_.suite(body);if err!=Error.none {return Flow{..},err;}let breaks=self_.loop_stack[stack_mark].exits;
+recursive fn loopStatementBody(self_:Engine&,id:u32,node:ast::Node,pattern:u32,body:u32,element:u32,work:LoopWork&,published:bool&)->Flow,Error {let err=collectLoopCarries(self_,pattern,body,work);if err!=Error.none {return Flow{..},err;}saveLoopBase(self_,work);for incoming in work.carries.items {var ty=self_.bindings[incoming.binding].ty;let inc_decl=self_.bindings[incoming.binding].declaration;let is_unannot_let=inc_decl!=0 && self_.tree.node(inc_decl).tag==ast::tag_let_stmt && self_.tree.binding(inc_decl).annotation==0;if is_unannot_let {let th=self_.types.head(ty,0);if storage::isIntDomain(self_.types,th) {ty=storage::intDomainCarrier(self_.types,th);}else if storage::isStrDomain(self_.types,th) {let txt,terr=self_.types.sequence(types::Tag.array,types::u32_type);if terr!=Error.none {return Flow{..},terr;}ty=txt;}}let iteration,err=self_.addBinding(Binding{name:incoming.name,declaration:id,owner:self_.owner,kind:iface::Kind.local,ty:ty,scheme:types::Scheme{root:ty, ..},predecessor:incoming.binding, ..});if err!=Error.none {return Flow{..},err;}let err=work.iterations.append(iteration);if err!=Error.none {return Flow{..},err;}self_.env.push(Entry{incoming.name,iteration, ..});}let stack_mark=self_.loop_stack.len;var loop_label:u32=0;if node.tag==ast::tag_forever_stmt {loop_label=node.b;}else if node.tag==ast::tag_while_stmt {loop_label=node.c;}else if node.tag==ast::tag_while_let_stmt {loop_label=self_.tree.extra.items[(node.c as i64)+1];}else if node.tag==ast::tag_for_stmt && ((node.c as i64)+4)<self_.tree.extra.items.len {loop_label=self_.tree.extra.items[(node.c as i64)+4];}self_.loop_stack.push(canonicalLoop(LoopFrame{node:id,carries:work.carries.items,iterations:work.iterations.items,label:loop_label, ..}));if node.tag==ast::tag_while_stmt {let cond_ty,cerr=self_.expression(node.a);if cerr!=Error.none {return Flow{..},cerr;}let cerr2=self_.constrainValue(node.a,cond_ty,types::boolean,node.a);if cerr2!=Error.none {return Flow{..},cerr2;}}else if node.tag==ast::tag_while_let_stmt {let subj_ty,serr=self_.expression(node.b);if serr!=Error.none {return Flow{..},serr;}let _,perr=self_.pattern(pattern,subj_ty,self_.env.len,[],false);if perr!=Error.none {return Flow{..},perr;}}if pattern!=0 && node.tag!=ast::tag_while_let_stmt {let total,err=self_.pattern(pattern,element,self_.env.len,[],false);if err!=Error.none {return Flow{..},err;}if !total {let err=self_.diagnostic(Code.non_exhaustive_match,pattern);if err!=Error.none {return Flow{..},err;}}}
+ let range_mark = self_.flow_narrowing_len;
+ if node.tag == ast::tag_for_stmt && self_.tree.node(pattern).tag == ast::tag_pattern_name {
+  let end = self_.tree.extra.items[node.c];
+  if end != 0 {
+   let known_lo, lo = constExprUnsignedInt(self_, node.b);
+   let known_hi, hi = constExprUnsignedInt(self_, end);
+   if known_lo && known_hi && lo < hi && hi <= 0xffffffff {
+    pushFlowNarrowings(self_, [FlowNarrow {binding: self_.resolved[pattern], has_iv: true, iv_lo: lo, iv_hi: hi - 1, ..}]);
+   }
+  }
+ }
+ let flow,err=self_.suite(body);
+ self_.flow_narrowing_len = range_mark;
+ if err!=Error.none {return Flow{..},err;}let breaks=self_.loop_stack[stack_mark].exits;
  let backedge_error=self_.checkBackedges(id,work);
  if backedge_error!=Error.none {return Flow{..},backedge_error;}
  self_.env.clear();
@@ -12931,7 +13029,20 @@ recursive fn conditionalBody(self_:Engine&,id:u32,node:ast::Node,patterned:bool,
  }
  if patterned {let total,err=self_.pattern(node.a,subject,base.len,[],false);if err!=Error.none {return Flow{..},err;}}
  let mark_t=self_.flow_narrowing_len;pushFlowNarrowings(self_,then_n[..then_n_len]);
- let then_flow,err=self_.suite(bodies[0]);
+ // The two arms share a stack. Keep up to eight refinements from the
+ // first while checking the second, keyed by binding version and field path.
+ let join = !patterned && bodies[1] != 0;
+ let then_start = self_.flow_narrowing_len;
+ let then_flow,err=self_.suite(bodies[0], join);
+ var left_len = then_n_len;
+ if join && !then_flow.exits {
+  for entry in self_.flow_narrowings[then_start..self_.flow_narrowing_len] {
+   if left_len == then_n.len { break; }
+   if entry.ty == 0 { continue; }
+   then_n[left_len] = entry;
+   left_len++;
+  }
+ }
  self_.flow_narrowing_len=mark_t;
  if err!=Error.none {return Flow{..},err;}
  for entry,index in base {left[index]=self_.latestSuccessor(entry.binding);}
@@ -12939,7 +13050,16 @@ recursive fn conditionalBody(self_:Engine&,id:u32,node:ast::Node,patterned:bool,
  var else_flow=Flow{..};
  if bodies[1]!=0 {
   let mark_e=self_.flow_narrowing_len;pushFlowNarrowings(self_,else_n[..else_n_len]);
-  let flow,err=self_.suite(bodies[1]);
+  let else_start = self_.flow_narrowing_len;
+  let flow,err=self_.suite(bodies[1], join && !then_flow.exits && left_len != 0);
+  if !then_flow.exits && !flow.exits {
+   else_n_len = 0;
+   // Joining the guard with its complement alone adds no information.
+   if left_len > then_n_len || self_.flow_narrowing_len > else_start {
+    let end = min(self_.flow_narrowing_len, mark_e + else_n.len);
+    joinNarrowings(self_, then_n[..left_len], self_.flow_narrowings[mark_e..end], else_n[..], else_n_len);
+   }
+  }
   self_.flow_narrowing_len=mark_e;
   if err!=Error.none {return Flow{..},err;}
   else_flow=flow;
@@ -12948,7 +13068,7 @@ recursive fn conditionalBody(self_:Engine&,id:u32,node:ast::Node,patterned:bool,
  self_.env.clear();self_.env.append(base);
  for entry,index in base {let a=left[index];let b=right[index];var shadowed=false;for later in base[index+1..] {if later.name==entry.name {shadowed=true;break;}}if shadowed || (a==entry.binding && b==entry.binding) || (then_flow.exits && else_flow.exits) {continue;}if then_flow.exits {self_.env.push(Entry{entry.name,b, ..});continue;}if else_flow.exits {self_.env.push(Entry{entry.name,a, ..});continue;}let err=self_.constrain(self_.bindings[a].ty,self_.bindings[b].ty,id);if err!=Error.none {return Flow{..},err;}let ty=self_.bindings[a].ty;let merged,err=self_.addBinding(Binding{name:entry.name,declaration:id,owner:self_.owner,kind:iface::Kind.local,ty:ty,predecessor:entry.binding, ..});if err!=Error.none {return Flow{..},err;}self_.env.push(Entry{entry.name,merged, ..});self_.merges.push(Merge{node:id,result:merged,then_binding:a,else_binding:b, ..});}
  // Early-return narrowing: `if cond: return ...` keeps the negated narrowing for the rest of the suite!
- if !patterned && then_flow.exits && !else_flow.exits {
+ if !patterned && (then_flow.exits || join) && !else_flow.exits {
   pushFlowNarrowings(self_,else_n[..else_n_len]);
  } else if !patterned && else_flow.exits && !then_flow.exits {
   pushFlowNarrowings(self_,then_n[..then_n_len]);

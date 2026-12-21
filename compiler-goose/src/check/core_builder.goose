@@ -134,24 +134,38 @@ fn binaryOp(text:const u8[:])->opt::Option<core::Op> {
 if text=="and" {return opt::some(core::Op.and_);}
 if text=="or" {return opt::some(core::Op.or_);}
 return opt::none<core::Op>();}
-fn memberOp(text:const u8[:])->core::Op {
-if text=="add" {return core::Op.add;}
-if text=="sub" {return core::Op.sub;}
-if text=="mul" {return core::Op.mul;}
-if text=="div" {return core::Op.div;}
-if text=="rem" {return core::Op.rem;}
-if text=="eq" {return core::Op.equal;}
-if text=="ne" {return core::Op.not_equal;}
-if text=="lt" {return core::Op.less;}
-if text=="le" {return core::Op.less_equal;}
-if text=="gt" {return core::Op.greater;}
-if text=="ge" {return core::Op.greater_equal;}
-if text=="bit_and" {return core::Op.bit_and;}
-if text=="bit_or" {return core::Op.bit_or;}
-if text=="bit_xor" {return core::Op.bit_xor;}
-if text=="shl" {return core::Op.shift_left;}
-if text=="shr" {return core::Op.shift_right;}
-return core::Op.none;}
+fn scalarOp(operator: types::Operator) -> core::Op {
+    match operator {
+        add => { return core::Op.add; },
+        sub => { return core::Op.sub; },
+        mul => { return core::Op.mul; },
+        div => { return core::Op.div; },
+        rem => { return core::Op.rem; },
+        equal => { return core::Op.equal; },
+        not_equal => { return core::Op.not_equal; },
+        less => { return core::Op.less; },
+        less_equal => { return core::Op.less_equal; },
+        greater => { return core::Op.greater; },
+        greater_equal => { return core::Op.greater_equal; },
+        bit_and => { return core::Op.bit_and; },
+        bit_or => { return core::Op.bit_or; },
+        bit_xor => { return core::Op.bit_xor; },
+        shift_left => { return core::Op.shift_left; },
+        shift_right => { return core::Op.shift_right; },
+        none => { return core::Op.none; },
+    }
+}
+
+// Integer methods can be ordinary functions or aliases of a different
+// primitive. Only lower a resolved method directly when its body permits it.
+fn resolvedScalarOp(self_: const Builder&, binding: u32, member: core::Op, left: u32, right: u32) -> core::Op {
+    if !isScalarPair(self_, left, right) || isMemberTemplate(self_, binding) { return core::Op.none; }
+    if types::isInteger(scalarTag(self_, self_.tables.nodes[left].ty)) {
+        return scalarOp(self_.source.checked.bindings[binding].capability_parameters.scalar_op);
+    }
+    return member;
+}
+
 struct Intrinsic {op:core::Op,arity:u8}
 struct ArrayIntrinsic {op:core::ArrayOp,arity:u8}
 fn arrayIntrinsic(text:const u8[:])->opt::Option<ArrayIntrinsic> {let value=collections::lookup(text);if !value.present {return opt::none<ArrayIntrinsic>();}return opt::some(ArrayIntrinsic{value.value.op,value.value.arity, ..});}
@@ -1104,10 +1118,11 @@ recursive fn expressionSyntax(self_:Builder&,source:u32,syntax:ast::Node,ty:u32,
   if proj!=0xffffffff && (proj & 0xc0000000)==check::binary_dispatch_tag_base {
    let member_sym=proj & 0x3fffffff;
    let sferr=self_.saveFieldName(member_sym);if sferr!=Error.none {return 0,sferr;}
-   let mop=memberOp(self_.source.names.get(member_sym));
+   let mop=scalarOp(check::memberOperator(self_.source.names.get(member_sym)));
    if binding!=0 {
-    if mop!=core::Op.none && isScalarPair(self_,left,right) && !isMemberTemplate(self_,binding) {
-     return self_.make(source,core::Node{tag:core::Tag.scalar,op:mop,ty:ty,a:left,b:right,c:1, ..});
+    let actual=resolvedScalarOp(self_,binding,mop,left,right);
+    if actual!=core::Op.none {
+     return self_.make(source,core::Node{tag:core::Tag.scalar,op:actual,ty:ty,a:left,b:right,c:1, ..});
     }
     let tmpl_name=memberTemplateName(self_,binding);
     if mop==core::Op.not_equal && tmpl_name=="eq" {
@@ -1526,7 +1541,7 @@ recursive fn applicationSpecial(self_:Builder&,source:u32,callee:u32,syntax:ast:
  var arity:i64=0;if name=="@effect.provider" || name=="@type.same" || name=="@type.result" || name=="@pipe" {arity=2;}else if name=="@effect.state" || name=="@type.call" {arity=3;}else if name=="@panic" {arity=1;}else {return opt::none<u32>(),Error.none;}if backwards.len!=arity {let error=self_.diagnostic(core::Code.invalid_call,source);return opt::some(0 as u32),error;}
  if name=="@pipe" {let val_node,verr=self_.expression(backwards[1].value,depth+1);if verr!=Error.none {return opt::none<u32>(),verr;}let fn_node,ferr=self_.expression(backwards[0].value,depth+1);if ferr!=Error.none {return opt::none<u32>(),ferr;}let app_node,aerr=self_.make(source,core::Node{tag:core::Tag.apply,ty:result,a:fn_node,b:val_node, ..});return opt::some(app_node),aerr;}
  if name=="@panic" {let literal=self_.source.tree.node(self_.unwrap(backwards[0].value));if literal.tag!=ast::tag_string || literal.b!=0 {let error=self_.diagnostic(core::Code.unsupported,source);return opt::some(0 as u32),error;}let message=self_.source.names.get(literal.a);if message.len>0xffffffff-self_.tables.name_bytes.len {return opt::none<u32>(),Error.core_limit;}let start=self_.tables.name_bytes.len as u32;self_.tables.name_bytes.append(message);let value,error=self_.make(source,core::Node{tag:core::Tag.panic,ty:result,a:start,b:message.len as u32, ..});return opt::some(value),error;}
- if name=="@type.result" || name=="@type.call" {let member=self_.source.tree.node(self_.unwrap(backwards[arity-1].value));if member.tag!=ast::tag_string || member.b!=0 {let error=self_.diagnostic(core::Code.unsupported,source);return opt::some(0 as u32),error;}let sferr=self_.saveFieldName(member.a);if sferr!=Error.none {return opt::none<u32>(),sferr;}let left,error=self_.expression(backwards[arity-2].value,depth+1);if error!=Error.none {return opt::none<u32>(),error;}let binding=self_.source.checked.resolved[source];if name=="@type.result" {var value:u32=0;var error=Error.none;if binding!=0 {value,error=self_.namedCall(source,binding,[left],result);}else {value,error=self_.make(source,core::Node{tag:core::Tag.result_associated,ty:result,a:left,b:member.a, ..});}return opt::some(value),error;}let right,error=self_.expression(backwards[0].value,depth+1);if error!=Error.none {return opt::none<u32>(),error;}let mop=memberOp(self_.source.names.get(member.a));var value:u32=0;var error=Error.none;if binding!=0 && !(mop!=core::Op.none && isScalarPair(self_,left,right) && !isMemberTemplate(self_,binding)) {value,error=self_.namedCall(source,binding,[left,right],result);}else {value,error=self_.make(source,core::Node{tag:core::Tag.associated,op:mop,ty:result,a:left,b:right,c:member.a, ..});}return opt::some(value),error;}
+ if name=="@type.result" || name=="@type.call" {let member=self_.source.tree.node(self_.unwrap(backwards[arity-1].value));if member.tag!=ast::tag_string || member.b!=0 {let error=self_.diagnostic(core::Code.unsupported,source);return opt::some(0 as u32),error;}let sferr=self_.saveFieldName(member.a);if sferr!=Error.none {return opt::none<u32>(),sferr;}let left,error=self_.expression(backwards[arity-2].value,depth+1);if error!=Error.none {return opt::none<u32>(),error;}let binding=self_.source.checked.resolved[source];if name=="@type.result" {var value:u32=0;var error=Error.none;if binding!=0 {value,error=self_.namedCall(source,binding,[left],result);}else {value,error=self_.make(source,core::Node{tag:core::Tag.result_associated,ty:result,a:left,b:member.a, ..});}return opt::some(value),error;}let right,error=self_.expression(backwards[0].value,depth+1);if error!=Error.none {return opt::none<u32>(),error;}let mop=scalarOp(check::memberOperator(self_.source.names.get(member.a)));var value:u32=0;var error=Error.none;if binding!=0 && (mop==core::Op.none || resolvedScalarOp(self_,binding,mop,left,right)!=mop) {value,error=self_.namedCall(source,binding,[left,right],result);}else {value,error=self_.make(source,core::Node{tag:core::Tag.associated,op:mop,ty:result,a:left,b:right,c:member.a, ..});}return opt::some(value),error;}
  let left,error=self_.expression(backwards[arity-1].value,depth+1);if error!=Error.none {return opt::none<u32>(),error;}let right,error=self_.expression(backwards[arity-2].value,depth+1);if error!=Error.none {return opt::none<u32>(),error;}var third:u32=0;var tag=core::Tag.effect_provider;if name=="@effect.state" {tag=core::Tag.state_provider;let value,error=self_.expression(backwards[0].value,depth+1);if error!=Error.none {return opt::none<u32>(),error;}third=value;}else if name=="@type.same" {tag=core::Tag.type_same;}let value,error=self_.make(source,core::Node{tag:tag,ty:result,a:left,b:right,c:third, ..});return opt::some(value),error;
 }
 

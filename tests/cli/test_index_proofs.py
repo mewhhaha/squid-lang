@@ -9,6 +9,8 @@ import unittest
 from support import COMPILER, HERE, ROOT, cli
 
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
+PRELUDE = ROOT / "std/prelude.sq"
+FLOW = (FIXTURES / "flow_proofs.sq").read_text()
 PATHS = (FIXTURES / "index_proof_paths.sq").read_text()
 
 
@@ -17,7 +19,7 @@ class IndexProofs(unittest.TestCase):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.module = self.work / "out.wasm"
 
-    def compile(self, source, runtime=False, rejection=None):
+    def compile(self, source, runtime=False, rejection=None, prelude=PRELUDE):
         entry = self.work / "entry.sq"
         entry.write_text(source)
         policy = "--require-index-proofs"
@@ -25,7 +27,7 @@ class IndexProofs(unittest.TestCase):
             policy = "--runtime-index-checks"
         result = subprocess.run(
             [COMPILER, "build-project", entry, self.module, "--std-root", ROOT / "std",
-             "--prelude", ROOT / "std/prelude.sq", policy, "--report-alloc"],
+             "--prelude", prelude, policy, "--report-alloc"],
             capture_output=True, text=True, timeout=30)
         if rejection:
             self.assertNotEqual(result.returncode, 0)
@@ -33,6 +35,133 @@ class IndexProofs(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stderr
+
+    def test_local_flow(self):
+        for traversal in ["for s in spans:", "for t in 0..spans.length:\n    let s = spans[t]"]:
+            source = FLOW.replace("for s in spans:\n    for k", traversal + "\n    for k")
+            self.compile(source)
+            for x, expected in [
+                (0, [1, 321, 2, 1, 3, 0, 32640]),
+                (1, [2, 321, 3, 2, 5, 2, 32640]),
+                (2, [2, 321, 0, 3, 0, 4, 32640]),
+                (199, [0, 321, 0, 1, 0, 398, 32640]),
+                (200, [0, 321, 0, 1, 0, 1, 32640]),
+                (4294967295, [0, 321, 0, 1, 0, 0, 32640]),
+            ]:
+                self.assertEqual(cli("run", self.module, "run", str(x)), "#" + str(expected))
+
+    def test_flow_requires_every_path_and_current_values(self):
+        for old, new in [
+            (" or j >= xs.length: return 0", ": return 0"),
+            ("return xs[k]", "k := xs.length\n  return xs[k]"),
+            ("xs.length - 1 - i", "xs.length - 2 - i"),
+            ("i > xs.length or j", "j"),
+            ("j >= xs.length - i", "j > xs.length - i"),
+            ("return xs[i + j]", "return xs[i + i]"),
+            ("if i >= xs.length: return 1", "if i > xs.length: return 1"),
+            ("s.start > xs.length or s.count > xs.length - s.start", "s.start + s.count > xs.length"),
+            ("if s.start >", "if s.count == 1: continue\n    if s.start >"),
+            ("if s.start >", "if s.count == 1: break\n    if s.start >"),
+            ("0..s.count", "0..s.start"),
+            ("xs[s.start + k]", "xs[s.count + k]"),
+        ]:
+            with self.subTest(change=new):
+                self.assertEqual(FLOW.count(old), 1)
+                source = FLOW.replace(old, new)
+                self.compile(source, runtime=True)
+                self.compile(source, rejection="index_proof_required")
+        for old, new in [
+            ("256u32", "257u32"),
+            ("if not small", "small := true\n  if not small"),
+            ("i >= 200", "i >= 201"),
+            ("for k in 0..256", "for k in 0..257"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(FLOW.replace(old, new), rejection="type_mismatch")
+        self.compile("""io run (x: U32): U32 =>
+  let i = x
+  let small = i < 256
+  i := 256
+  if not small: return 0
+  let n: 0..256 = i
+  return n
+""", rejection="type_mismatch")
+
+    def test_domain_arguments(self):
+        source = """func extend (byte: 0..256): U32 => byte
+io run (x: U32): U32 =>
+  let low = x < 256 and x != 1
+  if not low: return 0
+  let total = extend x
+  for k in 0..256:
+    total := self + extend k
+  return total
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "255"), "32895")
+        self.assertEqual(cli("run", self.module, "run", "256"), "0")
+        self.compile(source.replace("and x != 1", "or x != 1"), rejection="type_mismatch")
+        self.compile(source.replace("0..256:", "0..257:"), rejection="type_mismatch")
+
+    def test_validated_spans_are_versioned(self):
+        for replacement in ["rows := other", "values := ys"]:
+            source = """type Span is data = $Span { start: U32, count: U32 }
+func read (xs: #[U32]) -> (ys: #[U32]) -> (spans: #[Span]) -> (other: #[Span]): U32 =>
+  let rows = spans
+  let values = xs
+  for s in rows:
+    if s.start > values.length or s.count > values.length - s.start: return 0
+  REPLACE
+  let total = 0
+  for s in rows:
+    for k in 0..s.count:
+      total := self + values[s.start + k]
+  return total
+io run (x: U32): U32 =>
+  return read #[1, 2] #[1] #[$Span { start: x, count: 2 }] #[$Span { start: x, count: 3 }]
+""".replace("REPLACE", replacement)
+            self.compile(source, runtime=True)
+            self.compile(source, rejection="index_proof_required")
+
+    def test_common_bounds(self):
+        source = """func read (xs: #[U32]) -> (ys: #[U32]) -> (i: U32) -> (flag: Bool): U32 =>
+  if (i < xs.length and flag) or (i < xs.length and i > 0): return xs[i]
+  return 0
+io run (i: U32): U32 => read #[1] #[2, 3] i (i == 0)
+"""
+        self.compile(source)
+        self.compile(source.replace("i < xs.length and i", "i < ys.length and i"),
+                     rejection="index_proof_required")
+
+    def test_subtraction_follows_the_primitive(self):
+        reverse = """func read (xs: #[U32]) -> (i: U32): U32 =>
+  if i >= xs.length: return 0
+  return xs[xs.length - 1 - i]
+io run (x: U32): U32 => read #[11, 22, 33] x
+"""
+        narrow = """io run (i: U32): U32 =>
+  if i == 0 or i > 256: return 0
+  let byte: 0..256 = i - 1
+  return byte
+"""
+        self.compile(reverse)
+        self.compile(narrow)
+        custom = "func (-) (x: U32) -> (y: U32): U32 => @u32.add x y\n"
+        self.compile(custom + reverse, rejection="index_proof_required")
+        self.compile(custom + narrow, rejection="type_mismatch")
+        self.compile(custom + narrow.replace("i - 1", "@u32.sub i 1"))
+        self.assertEqual(cli("run", self.module, "run", "256"), "255")
+
+        # Keep the operator and member names, change only the primitive.
+        prelude = self.work / "prelude.sq"
+        prelude.write_text(PRELUDE.read_text().replace("U32.sub = @u32.sub", "U32.sub = @u32.add"))
+        self.compile("io run (i: U32): U32 => i - 1\n", prelude=prelude)
+        self.assertEqual(cli("run", self.module, "run", "5"), "6")
+        self.compile(reverse, prelude=prelude, rejection="index_proof_required")
+        self.compile(narrow, prelude=prelude, rejection="type_mismatch")
+        self.compile(reverse.replace("xs.length - 1 - i", "@u32.sub (@u32.sub xs.length 1) i"),
+                     prelude=prelude)
+        self.assertEqual(cli("run", self.module, "run", "1"), "22")
 
     def test_paths(self):
         self.compile(PATHS)
