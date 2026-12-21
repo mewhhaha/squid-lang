@@ -1,4 +1,4 @@
-// rejects: GPU_FRONTEND_SYNTAX_ERROR
+// rejects: handler_run
 type Scope is effect = { enter: Unit -> Unit }
 
 const scope: Scope = handler run:

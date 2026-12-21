@@ -7,11 +7,11 @@ an upper bound and a fact about the index expression have different lifetimes.
 
 - The checker matches a projected index by the local binding and field path.
   An update to a sibling leaves that value intact. Changing the index field
-  invalidates the match. The existing path representation covers up to two
-  named fields.
+  invalidates the match. Local proofs follow the whole sequence of direct
+  fields using the original projections or update selectors.
 - A write to an element preserves the array's length. Replacing the whole
   array requires evidence about the new value. When a function returns a
-  record, the checker can follow up to two fields back to a literal, a
+  record, the checker can follow up to 32 fields back to a literal, a
   collection parameter or the same path on a parameter. Return paths have
   to agree. The analysis is bounded and gives up on unknown sources.
 - A test of `i + 1` proves a bound on the same computed value, including
@@ -403,9 +403,9 @@ a call points to the argument, with the required length, field and origin
 in the message. A known short argument gets `array_bounds`. An unknown
 length gets `index_proof_required`.
 
-The first pass tries the local proof first. When that fails, it can record
-a requirement on a parameter or a path of up to two fields. Later
-passes match direct uses across the project. Each call must supply a
+When a local proof fails, the checker can record a requirement on
+a parameter or a path of up to 32 fields. Later passes match direct
+uses across the project. Each call must supply a
 sufficient lower bound or pass the requirement to a parameter of its
 own. This can follow an element write, an update to a different field
 or a helper that returns the same field length on every path. A record
@@ -420,7 +420,8 @@ a guarantee from its instantiated signature. Host entries cannot assume a minimu
 from other Squid calls. Failed checks discard all conditional
 marks before emission. An edited strict project rechecks the requirements
 even for cached dependencies. An unchanged build can reuse a validated
-result. Runtime index mode skips the analysis.
+result. Runtime index mode can still use proved bounds and retains
+dynamic checks when a proof fails.
 
 When the inventory is empty, the checker can keep a minimum on a
 generic function's signature. It follows the parameter type and the
@@ -676,8 +677,31 @@ requirements. It follows local aliases and checks the declared field
 types in order. A record literal or a field replacement moves the
 remaining requirement to the value supplied for that field. A helper
 returning a record can forward the requirement when all paths return
-the same outer field unchanged. A third projection or an indexed parent
-stops inference.
+the same length at the selected path of the same input. A sibling
+update or element write can preserve the length. Replacing a prefix
+requires evidence about the new value. When a helper changes a sibling,
+a computed member could observe that change, so the checker excludes
+computed projections from this rule.
+
+Cross-function summaries store up to 32 names. Forwarding a projected
+argument prepends its fields to the remaining requirement. An indexed
+parent or a path that exceeds the budget stops inference. See the
+[returned record example](../../compiler-goose/tests/fixtures/index_call_paths.sq)
+and [paired measurements](../../benchmarks/evidence/measurements/2026-12-21-call-bounds/).
+
+At 33 fields the checker discards the entire cross-function path.
+Using only its first 32 fields could incorrectly apply a sibling's
+bound. Local guards still follow the original projection nodes.
+In strict mode a missing proof gives `index_proof_required`. In runtime
+mode a separate optimization can still prove an access. In the
+[32/33-field benchmark](../../benchmarks/evidence/measurements/2026-12-21-call-boundary/),
+the forwarded array compiled to identical Wasm at both depths.
+The returned slice needed an extra comparison and trap branch in the
+loop. Reading the length after the call removed that check. In that
+benchmark V8 TurboFan—and Squid's updated `wtime-aot` x64 backend, via
+immutable single-def copy roots and scoped dominated-comparison
+facts—eliminated the redundant check after Squid inlined the helper,
+whereas Liftoff and non-inlined helpers keep the runtime check.
 
 With the same 29-line Gdev patch, 99 remaining first failures contained
 a constant index after two fields. Of those, 66 indexed a field named

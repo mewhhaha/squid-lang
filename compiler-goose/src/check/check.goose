@@ -5509,11 +5509,13 @@ recursive fn handleIntrinsicApplication(self_:Engine&,id:u32)->opt::Option<u32>,
  if inner.tag!=ast::tag_apply { return opt::none<u32>(),Error.none; }
  let head_id=unwrapGroup(self_.tree,inner.a);
  let head=self_.tree.node(head_id);
- if head.tag!=ast::tag_intrinsic || self_.pool.get(head.a)!="@handle" { return opt::none<u32>(),Error.none; }
+ if head.tag!=ast::tag_intrinsic {return opt::none<u32>(),Error.none;}
+ let name=self_.pool.get(head.a);
+ if name!="@handle" && name!="$handleBlock" {return opt::none<u32>(),Error.none;}
  let hs:u32[1]=[inner.b];
  // A generated catch protects a scoped block in the same frame.
  var kind:u32=0;
- if self_.tree.node(outer.b).tag==ast::tag_block {kind=3;}
+ if name=="$handleBlock" {kind=3;}
  let res,err=self_.checkHandleRun(id,hs[..],0,kind,outer.b,0,0,0,0,0);
  return opt::some(res),err;
 }
@@ -7839,7 +7841,7 @@ fn intrinsicArity(name:const u8[:])->opt::Option<i64> {
  let storage=ops::lookup(name);if storage.present {return opt::some(ops::arity(storage.value) as i64);}let staging,present=squid_check_typed_staging::lookup(name);if present {return opt::some(squid_check_typed_staging::arity(staging) as i64);}let simd_=squid_backend_simd_intrinsics::lookup(name);if simd_.present {return opt::some(simd_.value.arity as i64);}let collection=squid_backend_collection_ops::lookup(name);if collection.present {return opt::some(collection.value.arity as i64);}
  if name=="@hole" {return opt::some(0 as i64);}
  for candidate in ["@state.get","@state.set","@effect.of","@effect.descriptor","@effect.count","@array.length","$abort","$capture","$ensure","@panic","@trace","@domain.check","@flat.encode","@flat.decode","@flat.schema_hash","@flat.kernel_id","@flat.kernel_binding_hash","@flat.kernel_ctx_hash","@flat.kernel_io_hash","@flat.process_id","@flat.process_binding_hash","@flat.encode_wire","@flat.decode_wire","@flat.encode_batch","@flat.decode_batch","@flat.scalar"] {if name==candidate {return opt::some(1 as i64);}}
- for candidate in ["@handle","@pipe","@effect.has","@effect.same","@state.run","@effect.provider","@type.same","@type.result","@array.get","@array.fill","@array.generate","@product.get"] {if name==candidate {return opt::some(2 as i64);}}
+ for candidate in ["@handle","$handleBlock","@pipe","@effect.has","@effect.same","@state.run","@effect.provider","@type.same","@type.result","@array.get","@array.fill","@array.generate","@product.get"] {if name==candidate {return opt::some(2 as i64);}}
  for candidate in ["@state.reader","@state.writer","@effect.state","@array.set","@type.call"] {if name==candidate {return opt::some(3 as i64);}}
  for candidate in ["@effect.run","@effect.reader","@effect.writer"] {if name==candidate {return opt::some(4 as i64);}}return opt::none<i64>();
 }

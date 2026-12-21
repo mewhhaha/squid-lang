@@ -1551,7 +1551,7 @@ recursive fn applicationSpecial(self_:Builder&,source:u32,callee:u32,syntax:ast:
   return opt::some(value),err;
  }
  if name=="$abort" {
-  let value,error=self_.make(source,core::Node{tag:core::Tag.panic,ty:result,c:1,..});
+  let value,error=self_.make(source,core::Node{tag:core::Tag.panic,ty:result,c:core::abort_transfer,..});
   return opt::some(value),error;
  }
  if name=="@trace" {

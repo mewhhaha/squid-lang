@@ -2567,7 +2567,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         handle => { return handleNode(g, f, id); },
         break_ => { return breakNode(g, f, id); },
         panic => {
-            if n.c==1 {
+            if n.c==core::abort_transfer {
                 i32Const(g,1);gset(g,g.runtime_().abort_pending);
                 abortExit(g,f,false);
                 return neverVal(),Error.none;

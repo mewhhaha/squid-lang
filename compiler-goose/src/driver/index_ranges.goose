@@ -1339,7 +1339,7 @@ recursive fn selectedLengthRange(units: const Module[:], m: const Module&, defin
     if summary.kind == 3 { return Interval {summary.const_len as u64, summary.const_len as u64}; }
     // A preserved path inherits both the argument's declared length and
     // guards on that version of the argument. Share the traversal budget.
-    if summary.kind == 4 { return memberMinimum(units, m, definitions, arg, selection.member, selection.inner, facts, budget); }
+    if summary.kind == 4 { return memberMinimum(units, m, definitions, arg, selection.fields, facts, budget); }
     if summary.kind == 1 {
         let base = lengthRange(units, m, definitions, arg, facts, budget);
         let add = summary.add_const as u64;
@@ -1349,7 +1349,7 @@ recursive fn selectedLengthRange(units: const Module[:], m: const Module&, defin
     return Interval {0, 0xffffffff};
 }
 
-recursive fn fieldLengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], record: u32, member: const u8[:], facts: const Fact[:], budget: i64&, inner: const u8[:] = []) -> Interval {
+recursive fn fieldLengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], record: u32, fields: const FieldRef[:], facts: const Fact[:], budget: i64&) -> Interval {
     let unknown = Interval {0, 0xffffffff};
     if record == 0 || budget <= 0 { return unknown; }
     budget--;
@@ -1357,25 +1357,35 @@ recursive fn fieldLengthRange(units: const Module[:], m: const Module&, definiti
     let src = origin(m, definitions, record);
     let n = m.node(src);
     if n.tag == core::Tag.reference && src != record {
-        return fieldLengthRange(units, m, definitions, src, member, facts, budget, inner);
+        return fieldLengthRange(units, m, definitions, src, fields, facts, budget);
     }
     if n.tag == core::Tag.call || n.tag == core::Tag.apply {
-        return selectedLengthRange(units, m, definitions, src, LengthSelection {member: member, inner: inner, ..}, facts, budget);
+        return selectedLengthRange(units, m, definitions, src, LengthSelection {fields: fields, ..}, facts, budget);
     }
     if n.tag == core::Tag.reference {
         for f, fi in facts {
             if f.result_binding != 0 && f.result_binding == local(m, src) {
-                return selectedLengthRange(units, m, definitions, f.result_call, LengthSelection {member: member, inner: inner, slot: f.result_slot as i64}, facts[..fi], budget);
+                return selectedLengthRange(units, m, definitions, f.result_call, LengthSelection {fields: fields, slot: f.result_slot as i64}, facts[..fi], budget);
             }
         }
     }
-    if n.tag == core::Tag.project && inner.len == 0 && m.projectionVariants(n.b).len != 0 {
-        let outer = m.fieldSpelling(projectionFieldSymbol(m, n.b));
-        if outer.present { return fieldLengthRange(units, m, definitions, n.a, outer.value, facts, budget, member); }
+    if n.tag == core::Tag.project && m.projectionVariants(n.b).len != 0 {
+        let symbol = projectionFieldSymbol(m, n.b);
+        if !m.fieldSpelling(symbol).present { return unknown; }
+        var joined = FieldPath {..};
+        if fields.len >= joined.items.len { return unknown; }
+        joined.items[0] = FieldRef {m.unit, symbol};
+        for field, i in fields { joined.items[i + 1] = field; }
+        // A caller can guard the full path and pass only its parent.
+        // Match guards once the projection chain reaches its binding.
+        let path = joined.items[..fields.len + 1];
+        if local(m, n.a) != 0 { return memberMinimum(units, m, definitions, n.a, path, facts, budget); }
+        return fieldLengthRange(units, m, definitions, n.a, path, facts, budget);
     }
-    let base, value = fieldSource(m, src, member, inner);
-    if base != 0 { return fieldLengthRange(units, m, definitions, base, member, facts, budget, inner); }
-    if inner.len != 0 { return fieldLengthRange(units, m, definitions, value, inner, facts, budget); }
+    let base, value, used = fieldSource(units, m, src, fields);
+    if base != 0 { return fieldLengthRange(units, m, definitions, base, fields, facts, budget); }
+    if value == 0 { return unknown; }
+    if used < fields.len { return fieldLengthRange(units, m, definitions, value, fields[used..], facts, budget); }
     return lengthRange(units, m, definitions, value, facts, budget);
 }
 
@@ -1474,7 +1484,8 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
 
         let path = extractOwnerPath(m, definitions, owner);
         if !sp.present || m.projectionVariants(n.b).len == 0 || lastOwnerInvalidation(m, definitions, path.binding, facts) >= 0 { return unknown; }
-        var result = fieldLengthRange(units, m, definitions, n.a, sp.value, facts, budget);
+        let selected = [FieldRef {m.unit, projection.field}];
+        var result = fieldLengthRange(units, m, definitions, n.a, selected[..], facts, budget);
         if path.binding == 0 { return result; }
         // Only earlier facts may constrain a bound. This also terminates
         // chains of equalities between the lengths of parallel fields.

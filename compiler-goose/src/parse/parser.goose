@@ -3052,6 +3052,18 @@ recursive fn binding_value(p: Parser&,source: const u8[:],tokens: const Token[:]
  p.use_adapter=adapter;
  return result;
 }
+fn handler_run_error(p:Parser&,id:Id)->Id {
+ let span=p.tree.span(id);
+ p.tree.diagnostics.push(ast::Diagnostic{code:ast::code_handler_run,start:span.start,end:span.end,has_declaration_origin:true,declaration_origin:p.declaration_origin});
+ p.failure=Error.syntax;
+ return 0;
+}
+fn invokes_run(p:Parser&,id:Id,run:Symbol)->bool {
+ let stmt=p.tree.node(id);
+ if stmt.tag!=a_use_stmt {return false;}
+ let call=p.tree.node(stmt.b);
+ return call.tag==a_apply&&p.tree.node(call.a).tag==a_name&&p.tree.node(call.a).a==run&&p.tree.node(call.b).tag==a_unit;
+}
 recursive fn installation(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32,effect_type: Id,run: Symbol,statements: ScratchIdBuffer&,fields: ScratchIdBuffer&) -> Id {
  let thunk=collection_name(p,tokens,start);
  let local=collection_name(p,tokens,start);
@@ -3111,12 +3123,10 @@ recursive fn installation(p: Parser&,source: const u8[:],tokens: const Token[:],
   statements.push(add(p,tokens,a_return_stmt,add(p,tokens,a_name,result,0,0,start),0,0,start));
  } else {
   let children=p.tree.children(body);
-  if children.len==0 {return fail(p,tokens,c_expected_expression);}
-  let first=p.tree.node(children[0]);
-  if first.tag!=a_use_stmt {return fail(p,tokens,c_expected_expression);}
-  let call=p.tree.node(first.b);
-  if call.tag!=a_apply||p.tree.node(call.a).tag!=a_name||p.tree.node(call.a).a!=run||p.tree.node(call.b).tag!=a_unit {
-   return fail(p,tokens,c_expected_expression);
+  if children.len==0 {return handler_run_error(p,body);}
+  if !invokes_run(p,children[0],run) {return handler_run_error(p,children[0]);}
+  for child in children[1..] {
+   if invokes_run(p,child,run) {return handler_run_error(p,child);}
   }
   p.tree.nodes.items[children[0]].b=handle;
   statements.append(children);
@@ -3130,7 +3140,7 @@ recursive fn installation(p: Parser&,source: const u8[:],tokens: const Token[:],
   let catcher=intern(p,tokens,str("$abort.receiver.",p.collection_names));
   statements.push(abort_receiver(p,tokens,catcher,failure,start));
   let receiver=add(p,tokens,a_name,catcher,0,0,start);
-  let protected=collection_intrinsic(p,tokens,"@handle",[receiver,outcome],start);
+  let protected=collection_intrinsic(p,tokens,"$handleBlock",[receiver,outcome],start);
   let attempt=collection_intrinsic(p,tokens,"$capture",[protected],start);
   let answer=collection_name(p,tokens,start);
   let invoke=add(p,tokens,a_use_stmt,answer,attempt,0,start);

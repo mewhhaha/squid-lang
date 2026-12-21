@@ -472,12 +472,13 @@ unique ownership (`own`) rather than separate grow/resize types:
   access must preserve the bound. A computed member can depend on
   other fields and does not establish an independent record path.
 - **Caller-proved bounds** apply in strict index mode. A constant index
-  `k` into a parameter or a collection reached through up to two named
-  fields can require at least `k + 1` elements at each direct call. A
-  forwarding function may pass the requirement to its callers if it
-  preserves that length. A returned record can retain a bound on a
-  two-field path when every return preserves the length at that path
-  on the same input. Element writes and updates to sibling fields
+  `k` into a parameter or a collection reached through named fields
+  can require at least `k + 1` elements at each direct call. Forwarding
+  a nested argument prefixes its field path to the required path.
+  Cross-function summaries support up to 32 fields and discard a path
+  that exceeds this budget. A returned record retains a bound when
+  every return preserves the length at the same path on the same
+  input. Element writes and updates to sibling fields
   preserve the length. Replacing the collection or an enclosing record
   requires a proof for the replacement. A fixed or minimum field length
   guaranteed by the instantiated record type applies to every value of

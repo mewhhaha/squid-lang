@@ -1374,7 +1374,7 @@ fn unitsHaveFork(units: const Module[:]) -> bool {
 fn unitsHaveAborts(units: const Module[:]) -> bool {
     for m in units {
         for node in m.nodes {
-            if node.tag==core::Tag.panic && node.c==1 {return true;}
+            if node.tag==core::Tag.panic && node.c==core::abort_transfer {return true;}
         }
     }
     return false;
