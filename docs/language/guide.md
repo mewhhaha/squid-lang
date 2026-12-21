@@ -1218,6 +1218,24 @@ A call to `reserve` alone leaves that index out of bounds. For a view
 such as `&xs[start..end]`, checking `end - start >= 2` after validating
 the endpoints lets you read the second element directly.
 
+Within a function, a length guard follows the full path to a nested
+array. Here the guard covers both writes and the final read. Updating
+the sibling field `serial` leaves the length of `xs` unchanged.
+
+```squid
+io run (i: U32): U32 =>
+  let state = { table: { left: { xs: #[10u32, 11], serial: 0u32 } } }
+  if i >= state.table.left.xs.length: return 0
+  state.table.left.xs[i] := 6
+  state.table.left.serial := 7
+  state.table.left.xs[i] := self + state.table.left.serial
+  return state.table.left.xs[i]
+```
+
+Replacing `state.table.left` or its `xs` field calls for a new check.
+The replacement could have a shorter array. Likewise, a guard on
+`state.table.right.xs` says nothing about the length on the left.
+
 A helper that always needs a particular element can leave the length
 check to its callers. In strict mode, `second` below requires at least two
 elements. A literal supplies the proof in `pair`. The guard supplies it in
@@ -1237,8 +1255,8 @@ io probe (xs: #[U32]): U32 =>
 Changing the guard to `xs.length < 1` leaves the call unproved. The
 diagnostic points to the argument and names the access in `second`.
 
-The same rule applies through two fields. Here the caller supplies the
-length, so `first` can stay generic.
+The compiler can pass this requirement to callers through up to two
+fields. Here the caller supplies the length, so `first` can stay generic.
 
 ```squid
 func first world: U32 => world.pool.values[0]

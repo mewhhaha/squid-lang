@@ -1,0 +1,19 @@
+type Column is data = $Column { xs: #[U32], serial: U32 }
+type Table is data = $Table { left: Column, right: Column }
+
+io run (n: U32): U32 =>
+  let state = { table: $Table {
+    left: $Column { xs: #[10, 11, 12, 13], serial: 0 },
+    right: $Column { xs: #[21], serial: 1 }
+  } }
+  if n >= state.table.left.xs.length or n < 2: return 0
+  let head = &state.table.left.xs[..2]
+  state.table.left.xs[n] := 6
+  state.table.left.serial := 7
+  state.table.right.xs := #[]
+  state.table.left.xs[n] := self + state.table.left.serial
+  if head.length == 0: return 0
+  let saved = head[0]
+  for i in 0..state.table.left.xs.length:
+    state.table.left.xs[i] := self + 1
+  return saved + state.table.left.xs[n]

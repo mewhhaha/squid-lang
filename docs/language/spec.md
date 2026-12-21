@@ -462,6 +462,15 @@ unique ownership (`own`) rather than separate grow/resize types:
   The product and sum cannot wrap. The same rule covers `a[i * w]`.
   Reusing a row count requires the measured length and width to remain
   valid. This rule makes no claim that `a.length` is divisible by `w`.
+- **Local bounds through records** follow the complete sequence of
+  direct fields from the guarded binding. A comparison against
+  `state.table.left.xs.length` can justify reads, indexed writes and
+  slices of that array. The same rule applies to a loop whose range
+  ends at that length. Updating a sibling field or writing an element
+  preserves the length. Replacing the array or any enclosing record
+  requires new evidence. Every branch and loop path reaching the
+  access must preserve the bound. A computed member can depend on
+  other fields and does not establish an independent record path.
 - **Caller-proved bounds** apply in strict index mode. A constant index
   `k` into a parameter or a collection reached through up to two named
   fields can require at least `k + 1` elements at each direct call. A
