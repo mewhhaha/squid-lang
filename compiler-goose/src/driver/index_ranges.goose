@@ -89,7 +89,11 @@ fn scalarOperator(units: const Module[:], m: const Module&, n: core::Node) -> Op
     let ok_dom, dom_carrier, dom_lo, _, dom_signed = storage::intDomainBounds(m.types, ty);
     let carrier = if ok_dom && (!dom_signed || (dom_lo as! i64) >= 0) { dom_carrier } else { ty };
     if unsignedLimit(carrier) == 0 { return core::Op.none; }
-    let target = methodTarget(units, m, carrier, n.c, types::Operator.none);
+    return scalarMethod(units, m, carrier, n.c);
+}
+
+fn scalarMethod(units: const Module[:], m: const Module&, carrier: u32, member: u32) -> Op {
+    let target = methodTarget(units, m, carrier, member, types::Operator.none);
     if target.binding == 0 { return core::Op.none; }
     let defining .= units[target.unit - 1];
     let alias, found = squid_direct_function::primitiveAlias(defining, target.binding);
@@ -1419,6 +1423,10 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         while fi > min_fi && budget > 0 {
             fi--;
             let current = facts[fi];
+            if current.minimum_owner != 0 && keepsLength(m, definitions, binding, current.minimum_owner) &&
+                current.minimum > length.lo && current.minimum <= length.hi {
+                length.lo = current.minimum;
+            }
             if current.result_binding != 0 && binding == current.result_binding {
                 let bound = selectedLengthRange(units, m, definitions, current.result_call, LengthSelection {slot: current.result_slot as i64, ..}, facts[..fi], budget);
                 length = constrainInterval(length, bound, core::Op.equal);

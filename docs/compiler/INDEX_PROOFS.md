@@ -1081,6 +1081,36 @@ The search follows each edge at most once, with up to 17 visits
 and 16 edge inspections per visit. There is no separate cache of transitive conclusions
 to survive a join, owner invalidation or a change to the guard.
 
+### Collection guards and complete rows
+
+A false empty test establishes a minimum length of one when the resolved
+predicate returns the comparison of the receiver's actual length with
+zero. This covers `xs.is_empty`, `array.is_empty xs`, and the right side
+of `xs.is_empty or xs[0] == 0`. Replacing the receiver loses the fact.
+A handler can replace captured storage, so its initializer cannot by
+itself establish an exact returned length.
+
+A slice end allows equality. For example, `a <= b and b <= xs.length`
+proves `&xs[..a]`. An element read needs strict inequality. A binary
+search can use the midpoint of a nonempty interval whose upper bound
+comes from the same field of a record, including a borrowed view.
+
+For `i < (xs.length - 2) / 3`, a check that the header fits proves all
+three columns at `2 + i * 3 + c` for constant `c < 3`. A minimum can
+only reduce the number of rows. A conditional count with a zero fallback
+can contribute rows only through its true branch. For an output allocated
+with `2 + n * 3`, the allocation arithmetic must also fit U32. When a
+helper reads several adjacent columns from a scalar position, every
+caller must establish room for the full span.
+
+A traversal that pushes once per item establishes a minimum output length
+even when a direct helper performs the traversal. Conditional pushes give
+no such minimum. A cursor initialized at zero and advanced at most once
+per iteration stays in bounds at the start of each iteration. A search
+with a sentinel initializer can use the result after excluding the
+sentinel if every exit either preserves the sentinel or supplies the
+current range index.
+
 ## Publishing facts in runtime-index builds
 
 Use `squid build entry.sq out.wasm --runtime-index-checks` for a project
@@ -1098,11 +1128,14 @@ precondition discards the provisional table. The compiler retries with
 inference disabled so independent proofs can survive. An unsuccessful
 retry leaves only the emitter's local optimizations.
 
-Caller inference records at most 64 distinct requirements. Projects above
-64 modules, 65,536 total Core nodes or 8,192 non-library nodes use only
-independent local proofs. In unit order, the walk takes whole application
-modules with candidate accesses that fit the remaining budget of 512 Core
-nodes. Other modules retain their runtime checks and emitter optimizations.
+Caller inference records at most 64 distinct requirements. Each module
+costs 16 units in addition to its Core nodes. Above 65,536 units in total
+or 8,192 non-library nodes the compiler uses only independent local proofs.
+In module order it selects whole application modules with candidate
+accesses within 512 Core nodes. A further 4,096 nodes are reserved for
+modules containing counting passes, so an unrelated import cannot use up
+the sorting allowance. Other modules retain runtime checks and emitter
+optimizations.
 
 Strict builds scan the current application Core on every revision. When
 all nodes are simple scalar operations, control flow, bindings, references

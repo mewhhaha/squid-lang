@@ -52,23 +52,78 @@ fn appendedRows(units: const Module[:], m: const Module&, definitions: const u32
     if loop_.kind != core::LoopKind.array || loop_.can_exit || loopItemBinding(m, id) == 0 ||
         local(m, loop_.first) != source || m.loopCarries(id).len != 1 { return 0; }
     let carry = m.loopCarries(id)[0];
-    let value = directDefinition(m, definitions, carry.backedge);
-    if value == 0 || !storage::arrayElement(m.types, m.binding(carry.iteration).ty).present { return 0; }
+    if !pushStep(units, m, carry, directDefinition(m, definitions, carry.backedge)) { return 0; }
+    return if skipsIteration(m, id, budget) { 0 } else { carry.outgoing };
+}
+
+fn pushStep(units: const Module[:], m: const Module&, carry: core::LoopCarry, value: u32) -> bool {
+    if value == 0 || !storage::arrayElement(m.types, m.binding(carry.iteration).ty).present { return false; }
     let n = m.node(value);
     if n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.push) {
-        if local(m, m.children(value)[0]) != carry.iteration { return 0; }
+        if local(m, m.children(value)[0]) != carry.iteration { return false; }
     } else {
         var args: u32[3] = [0; 3];
         var argc: i64 = 0;
         var target, field = unwrapCallTarget(units, m, value, args[..], argc);
-        if argc != 2 || local(m, args[0]) != carry.iteration { return 0; }
+        if argc != 2 || local(m, args[0]) != carry.iteration { return false; }
         if field != 0 { target = methodTarget(units, m, 0xffffffff, field, types::Operator.none); }
-        if target.unit == 0 || target.unit > units.len || target.binding == 0 { return 0; }
+        if target.unit == 0 || target.unit > units.len || target.binding == 0 { return false; }
         let defining .= units[target.unit - 1];
         let body .= defining.body(target.binding);
-        if !body || !squid_direct_function::isTwoParamPushForwarder(defining, body) { return 0; }
+        if !body || !squid_direct_function::isTwoParamPushForwarder(defining, body) { return false; }
     }
-    return if skipsIteration(m, id, budget) { 0 } else { carry.outgoing };
+    return true;
+}
+
+// The entire body must append once. This excludes skipped iterations,
+// early exits hidden in arguments and a conditional push at a merge.
+fn appendCount(units: const Module[:], m: const Module&, id: u32) -> u32 {
+    let loop_ = m.loopInfo(id);
+    if loop_.can_exit || m.loopCarries(id).len != 1 { return 0; }
+    let carry = m.loopCarries(id)[0];
+    let stmt = singleStatement(m, loop_.body);
+    if stmt == 0 { return 0; }
+    let bind = m.node(stmt);
+    var budget: i64 = 64;
+    if bind.tag != core::Tag.bind || bind.a != carry.backedge ||
+        !simpleOperand(m, bind.b, budget) || !pushStep(units, m, carry, bind.b) { return 0; }
+    if loop_.kind == core::LoopKind.array { return loop_.first; }
+    if loop_.kind != core::LoopKind.range { return 0; }
+    let start, known = sameConstU32(m, [], loop_.first);
+    if !known || start != 0 { return 0; }
+    return lengthTargetNode(units, m, loop_.end);
+}
+
+// A direct helper consisting only of a traversal and a return can forward
+// the same minimum. No assumptions about the destination's initial size.
+fn appendArgument(units: const Module[:], m: const Module&, id: u32) -> u32 {
+    let call = m.call(id);
+    let ref = referenceTarget(units, m, call.target);
+    if ref.binding == 0 { return 0; }
+    let def .= units[ref.unit-1];
+    let body .= def.body(ref.binding);
+    if !body || !body.is_function || body.runtime { return 0; }
+    let returned = squid_direct_function::scratchReturned(def, body.root);
+    let root = def.node(returned);
+    if root.tag != core::Tag.block_ && root.tag != core::Tag.suite { return 0; }
+    let stmts = def.children(returned);
+    if stmts.len != 2 || def.node(stmts[0]).tag != core::Tag.loop_ { return 0; }
+    let source = appendCount(units, def, stmts[0]);
+    if source == 0 { return 0; }
+    let ret = def.node(stmts[1]);
+    if ret.tag != core::Tag.return_ || local(def, ret.a) != def.loopCarries(stmts[0])[0].outgoing { return 0; }
+    let ordinal = findParamOrdinal(def.bodyParameters(body), local(def, source));
+    if ordinal < 0 || ordinal >= call.arguments.len { return 0; }
+    return call.arguments[ordinal];
+}
+
+fn recordAppend(units: const Module[:], m: const Module&, definitions: const u32[:],
+                source: u32, dest: u32, facts: Fact[>..<]&) {
+    var budget: i64 = 96;
+    let size = lengthRange(units, m, definitions, source, facts[..], budget);
+    if size.lo > 0 {
+        facts.push(Fact {owner: 0, index: 0, minimum_owner: dest, minimum: size.lo as u32, ..});
+    }
 }
 
 // Every use of the iteration binding is dominated by the scan. Until
@@ -152,4 +207,53 @@ fn proveFieldScans(units: const Module[:], m: const Module&, definitions: const 
             scanDisjuncts(units, m, definitions, test, local(m, first), loopItemBinding(m, id), statements[at + 1..], 0, budget);
         }
     }
+}
+
+// On entry to iteration t of an array traversal, a cursor starting at
+// zero and advanced at most once per backedge is at most t.
+fn cursorStep(units: const Module[:], m: const Module&, definitions: const u32[:],
+              binding: u32, cursor: u32) -> bool {
+    if binding == cursor { return true; }
+    let base, amount, added = matchAddConst(units, m, definitions, directDefinition(m, definitions, binding));
+    return added && amount == 1 && local(m, base) == cursor;
+}
+
+fn boundedCursor(units: const Module[:], m: const Module&, definitions: const u32[:],
+                 id: u32, carry: core::LoopCarry) -> bool {
+    let zero, known = sameConstU32(m, definitions, directDefinition(m, definitions, carry.incoming));
+    if !known || zero != 0 { return false; }
+    var budget: i64 = 8192;
+    if skipsIteration(m, id, budget) { return false; }
+    if cursorStep(units, m, definitions, carry.backedge, carry.iteration) { return true; }
+    for merge in m.merges {
+        if merge.result == carry.backedge {
+            return cursorStep(units, m, definitions, merge.then_binding, carry.iteration) &&
+                cursorStep(units, m, definitions, merge.else_binding, carry.iteration);
+        }
+    }
+    return false;
+}
+
+// A search can leave the sentinel unchanged or exit with the current
+// range index. Inspect every exit, including continue, before recording it.
+fn searchResult(units: const Module[:], m: const Module&, definitions: const u32[:],
+                id: u32, carry: core::LoopCarry, ordinal: i64) -> Fact {
+    let none = Fact {0, 0, ..};
+    let sentinel, known = sameConstU32(m, definitions, directDefinition(m, definitions, carry.incoming));
+    if !known || carry.backedge != carry.iteration || m.nodes.len > 8192 { return none; }
+    let owner = lengthOwner(units, m, origin(m, definitions, m.loopInfo(id).end));
+    let index = loopItemBinding(m, id);
+    if owner == 0 || index == 0 { return none; }
+    var found = false;
+    for node, i in m.nodes {
+        if node.tag != core::Tag.break_ || node.a != id { continue; }
+        let args = m.breakValues(i as u32);
+        if ordinal >= args.len { return none; }
+        let value = local(m, args[ordinal]);
+        if value == carry.iteration { continue; }
+        if node.op == core::Op.continue_ || (value != index && local(m, directDefinition(m, definitions, value)) != index) { return none; }
+        found = true;
+    }
+    if !found { return none; }
+    return Fact {owner: 0, index: 0, search_index: carry.outgoing, search_owner: owner, sentinel: sentinel, ..};
 }

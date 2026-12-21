@@ -271,7 +271,7 @@ io noop (): Unit => ()
             src = root / "test.sq"
             src.write_text('import * as lib from "wire/number"\n'
                            'func at (xs: #[U32]) -> (i: U32) => xs[i]\n'
-                           'test "answer" => at #[lib.number ()] 0 == 42\n')
+                           'test "answer" => at #[lib.number ()] (lib.number () % 42) == 42\n')
             manifest = {"dependencies": {"wire": {"path": "fixtures"}}}
             (root / "squid.json").write_text(json.dumps(manifest))
             settings = {"runtimeIndexChecks": True, "inferenceBudget": 4000000,

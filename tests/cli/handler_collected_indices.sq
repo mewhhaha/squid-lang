@@ -1,0 +1,15 @@
+type Log is effect = { emit: U32 -> U32 }
+
+func collect (log: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let recorded = log
+  handler save: Log =>
+    emit x =>
+      recorded := self.push x
+      return x
+  let value = @handle save body
+  return (value, recorded)
+
+io run (n: U32): U32 =>
+  let empty: #[U32] = #[]
+  let (_, values) = collect empty (func () => return use Log.emit n)
+  return values[0]

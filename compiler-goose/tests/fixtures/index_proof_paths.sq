@@ -1,0 +1,82 @@
+import * as array from "std/array"
+
+type Face is data = $Face { glyphs: &[U32] }
+
+func lower_bound (xs: #[U32]): U32 =>
+  let face = $Face { glyphs: &xs[..] }
+  let low = 0
+  let high = face.glyphs.length
+  for 0..32:
+    if low >= high: break
+    let mid = low + (high - low) / 2
+    if face.glyphs[mid] < 4:
+      low := mid + 1
+    else:
+      high := mid
+  return low
+
+func find (xs: #[U32]): U32 =>
+  let found: U32 = 4294967295
+  for k in 0..xs.length:
+    if xs[k] > 4:
+      found := k
+      break
+  if found != 4294967295: return xs[found]
+  return 0
+
+func append (xs: #[U32]) -> (ys: own #[U32]): #[U32] =>
+  for i in 0..xs.length:
+    ys := self.push xs[i]
+  return ys
+
+func pair (xs: #[U32]): U32 =>
+  if xs.length < 2: return 0
+  let ys: #[U32] = #[]
+  let out = append xs ys
+  return out[1]
+
+func first (xs: #[U32]): U32 =>
+  if xs.is_empty or xs[0] == 0: return 0
+  return xs[0]
+
+func prefix (xs: #[U32]) -> (a: U32) -> (b: U32): U32 =>
+  if a > b or b > xs.length: return 0
+  return (&xs[..a]).length
+
+func triple (xs: #[U32]) -> (i: U32): U32 =>
+  xs[i] + xs[i + 1] + xs[i + 2]
+
+func packets (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length / 3:
+    total := self + triple xs (i * 3)
+  let rows = if xs.length >= 2 then (xs.length - 2) / 3 else 0
+  let count = if xs.length >= 2 then min rows xs[1] else 0
+  for i in 0..count:
+    total := self + xs[2 + i * 3 + 2]
+  return total
+
+func encode (xs: #[U32]): U32 =>
+  if xs.length > 10000: return 0
+  let result = Array.create (2 + xs.length * 2) 0
+  for i in 0..xs.length:
+    result[3 + i * 2] := xs[i]
+  return result.length
+
+func cursor (xs: #[U32]): U32 =>
+  let sum = 0
+  let i: U32 = 0
+  for x in xs:
+    if x > 1:
+      sum := self + xs[i]
+      i := self + 1
+  return sum
+
+func head (xs: #[U32]): U32 =>
+  if array.is_empty xs: return 0
+  return xs[0]
+
+io run (n: U32): #[U32] =>
+  let xs = @array.generate n (func (i: U32) => i + 1)
+  return #[lower_bound xs, find xs, pair xs, first xs, prefix xs 2 3,
+    packets xs, encode xs, cursor xs, head xs]
