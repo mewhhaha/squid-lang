@@ -162,6 +162,21 @@ jobs:
           $ErrorActionPreference = "Stop"
           $clangBin = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "clang64\bin"
           $clangBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-aot
+          path: windows-aot
+      - name: Check Windows native compilation before the full compiler build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          # A Wasm function exporting answer() = 42.
+          $module = "0061736D010000000105016000017F03020100070A0106616E7377657200000A06010400412A0B"
+          [IO.File]::WriteAllBytes("$PWD/answer.wasm", [Convert]::FromHexString($module))
+          $cache = Join-Path $env:RUNNER_TEMP "native test"
+          New-Item -ItemType Directory -Path $cache -Force | Out-Null
+          ./windows-aot/wtime-aot.exe build answer.wasm --cache $cache --cdylib --backend c --c-opt O2
       - name: Fetch pinned goosew and build squidc.exe
         shell: pwsh
         run: |
@@ -185,6 +200,7 @@ jobs:
           $goosew = Join-Path $gooseRoot "bin\goosew.exe"
           $env:GOOSEW_BIN = $goosew
           python scripts/goose_wtime.py
+          Copy-Item windows-aot/wtime-aot.exe build/wtime-aot.exe -Force
           python scripts/build_goose_host.py
           python scripts/build_goose_cli.py
           $stdlib = Join-Path $gooseRoot "bin\stdlib"
@@ -198,10 +214,6 @@ jobs:
           if (-not $dlls -or ($dlls | Where-Object { $_ -match "msys-|libwinpthread|libgcc|libstdc\+\+" })) {
             throw "Unexpected DLL dependency list in squidc-goose.exe"
           }
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-aot
-          path: build
       - name: Package and verify the Goose toolchain for Windows
         shell: pwsh
         env:
@@ -278,7 +290,7 @@ jobs:
           - Borrow one row and write to another when the compiler can prove the indices differ. Bounds proofs also cover clamped indices, neighboring elements and nonempty slices.
           - `squid build` and `squid run` reuse Wasm for unchanged projects. Pass `--no-cache` to force fresh compilation. Fresh builds reuse checked standard modules and parallelize more Wasm emission.
           - The Goose interpreter keeps more loop, floating-point and SIMD operations in registers. Native x64 compilation also fixes vector sums that use a separate result variable.
-          - The bundled Windows AOT compiler now looks up C compilers by their `.exe` names and uses Windows paths for generated C files.
+          - The bundled Windows AOT compiler now finds C compilers by their `.exe` names and builds in a private Windows cache directory.
 
           ### Upgrading from 0.18.1
 
@@ -298,7 +310,7 @@ jobs:
           else
             EXTRA=""
             if [ "$PRERELEASE" = "true" ]; then EXTRA="--prerelease"; fi
-            gh release create "$TAG" dist/* \
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
               --title "Squid ${TAG#v}" \
               --notes-file /tmp/release-notes.md \
               $EXTRA
