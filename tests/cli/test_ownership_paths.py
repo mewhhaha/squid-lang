@@ -12,6 +12,7 @@ from support import COMPILER, ROOT, cli
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 SOURCE = (FIXTURES / "ownership_paths.sq").read_text()
 GUARDS = (FIXTURES / "ownership_guards.sq").read_text()
+FIELD_RANGES = (FIXTURES / "ownership_field_ranges.sq").read_text()
 MULTIPLE = (FIXTURES / "ownership_multiple.sq").read_text()
 RANGES = (FIXTURES / "ownership_ranges.sq").read_text()
 
@@ -121,6 +122,63 @@ class OwnershipPaths(unittest.TestCase):
                 if "push" in new:
                     rejection = "own_argument"
                 self.compile(SOURCE.replace(old, new), rejection)
+
+    def test_reads_of_a_record_field(self):
+        self.compile(FIELD_RANGES)
+        self.assertEqual(cli("run", self.module, "run", "7"), "128")
+        for old, new, holder in [
+            ("state.xs[2] := n", "state.xs[1] := n", "first"),
+            ("state.xs[2] := self + 1", "state.xs[3] := 6", "last"),
+            ("state.xs[0] := 42", "state.xs[4] := 42", "last"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(FIELD_RANGES.replace(old, new), "aliased_update")
+                result = cli("check", self.work / "entry.sq", "--explain-proofs", "--json", status=1)
+                self.assertIn(f"borrow held by `{holder}`", json.loads(result.splitlines()[0])["message"])
+        self.compile(FIELD_RANGES.replace("state.n := 42", "state.xs := self.push 1"), "own_argument")
+
+    def test_escaped_field_reader_does_not_restore_storage(self):
+        prefix = FIELD_RANGES.split("  state.xs[2] := n")[0]
+        source = prefix + """  let pair = (last, 1)
+  if first.length < 2: return 0
+  let a = first[1]
+  state.xs[3] := n
+  let (view, k) = pair
+  if view.length == 0: return 0
+  return a + view[0] + k
+"""
+        self.compile(source, "aliased_update")
+        self.compile(source.replace("state.xs[3] := n",
+                                    "if state.ys.length < 1: return 0\n  state.ys[0] := n"))
+
+    def test_record_alias_across_sibling_update(self):
+        prefix = FIELD_RANGES.split("  let last")[0]
+        self.compile(prefix + """  let alias = state
+  state.n := 42
+  if first.length < 2: return 0
+  let a = first[1]
+  state.xs[3] := n
+  if alias.xs.length < 5: return 0
+  return a + alias.xs[3]
+""", "aliased_update")
+
+    def test_whole_field_blocks_an_indexed_write(self):
+        for alias in ("state.xs", "&state.xs[..]"):
+            with self.subTest(alias=alias):
+                source = FIELD_RANGES.replace("&state.xs[3..]", alias)
+                self.compile(source, "aliased_update")
+
+    def test_loop_keeps_other_field_readers(self):
+        prefix = FIELD_RANGES.split("  state.xs[2] := n")[0]
+        source = prefix + """  for x in first:
+    state.n := self + x
+  if state.xs.length < 5 or last.length < 2: return 0
+  state.xs[2] := n
+  return state.n + last[0] + state.xs[2]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "48")
+        self.compile(source.replace("state.xs[2] := n", "state.xs[3] := n"), "aliased_update")
 
     def test_multiple_readers(self):
         for source in [MULTIPLE, MULTIPLE.replace(

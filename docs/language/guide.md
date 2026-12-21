@@ -2215,6 +2215,22 @@ xs[0] := 42
 return saved + right[0] + xs[2]
 ```
 
+This also works for an array stored directly in a record field.
+Here the two slices leave a gap at index 2. Updating `serial` preserves
+both borrows, so the second write must still fall in the gap.
+
+```squid
+let state = { xs: #[10, 11, 12, 13, 14], serial: 0 }
+if state.xs.length < 5: return 0
+let left = &state.xs[..2]
+let right = &state.xs[3..]
+state.xs[2] := 6
+state.serial := 7
+state.xs[2] := self + state.serial
+if left.length == 0 or right.length == 0: return 0
+return left[0] + right[0] + state.xs[2]
+```
+
 When the endpoints vary, guard the write with `if i < lo or i >= hi:`.
 You can also return early on overlap. In this example, `i == lo` returns
 early and `i == hi` can proceed if the index is in bounds.

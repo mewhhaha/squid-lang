@@ -197,3 +197,27 @@ test "a write between two live slices must miss both":
   use test.eq "inside left" 1 (update_gap 2 4 1)
   use test.eq "between" 46 (update_gap 1 4 2)
   use test.eq "overlapping reads leave no gap" 1 (update_gap 3 2 2)
+
+type Columns is data = $Columns { xs: #[5; U32], ys: #[2; U32], serial: U32 }
+
+func write_columns (i: U32): U32 =>
+  let state = $Columns { xs: #[10, 11, 12, 13, 14], ys: #[20, 21], serial: 0 }
+  if i >= state.xs.length or i < 2 or i >= 3: return 0
+  let first = &state.xs[..2]
+  let last = &state.xs[3..]
+  let other = &state.ys[..1]
+  state.xs[i] := 6
+  state.serial := 7
+  state.ys[1] := 8
+  state.xs[i] := self + state.serial
+  if first.length < 2 or other.length == 0 or last.length == 0: return 0
+  let saved = first[1] + other[0]
+  state.xs[1] := 9
+  state.ys[0] := 10
+  return saved + last[0] + state.xs[i] + state.xs[1] + state.ys[0] + state.ys[1]
+
+@[test.suite]
+test "disjoint writes preserve independent readers of array fields":
+  use test.eq "before gap" 0 (write_columns 1)
+  use test.eq "inside gap" 84 (write_columns 2)
+  use test.eq "after gap" 0 (write_columns 3)

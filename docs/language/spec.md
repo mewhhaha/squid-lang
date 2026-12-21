@@ -1123,6 +1123,11 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      live read. Read ranges may overlap each other. Each read stays live
      across writes until its own last use. If a reader escapes, ending
      the other reads cannot restore exclusive ownership.
+     The same rules apply to an array stored directly in a record
+     field, such as `state.xs`. A write to `state.xs[i]` must exclude
+     every live read of `state.xs`. A read of the whole record or
+     the whole field blocks the write. Updating a sibling field
+     preserves live reads of `state.xs`.
      Different constant indices qualify. For a single
      element, primitive U32 comparisons on the same bindings establish
      distinct indices when `!=`, `<` or `>` is true, or when `==`, `<=`

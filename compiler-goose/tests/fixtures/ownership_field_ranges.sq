@@ -1,0 +1,17 @@
+type State is data = $State { xs: #[U32], ys: #[U32], n: U32 }
+io run (n: U32): U32 =>
+  let state = $State { xs: #[10, 11, 12, 13, 14], ys: #[17, 18], n: n }
+  if state.xs.length < 5: return 0
+  let first = &state.xs[0..2]
+  let last = &state.xs[3..]
+  state.xs[2] := n
+  state.n := 42
+  state.xs[2] := self + 1
+  if first.length < 2 or last.length < 2: return 0
+  let a = first[1]
+  state.xs[0] := 42
+  let b = last[0]
+  state.xs[3] := 53
+  state.xs := self.push 1
+  if state.xs.length < 6: return 0
+  return a + b + state.xs[0] + state.xs[2] + state.xs[3] + state.xs[5]
