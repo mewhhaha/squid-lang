@@ -5015,6 +5015,47 @@
    "wasm_bytes": 6936,
    "wasm_sha256": "2107ce27594616c1b00973a90682dc771dc6ea38bd7a6b692e593bdbe9e7492d"
   },
+  "ownership_guards.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 2,
+     "body_lowerings": 2,
+     "check_occurs_steps": 31,
+     "checker": {
+      "associated_steps": 38,
+      "inference_steps": 130,
+      "instantiations": 16,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5245,
+     "effect_rows": 59,
+     "emitted_functions": 35,
+     "filename": "ownership_guards.sq",
+     "files": 2,
+     "imported_schemes": 11,
+     "kind": "compilation",
+     "row_versions": 24,
+     "shared_modules": 0,
+     "source_bytes": 70125,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 85,
+     "type_nodes": 307,
+     "type_versions": 27,
+     "wasm_bytes": 5345
+    }
+   ],
+   "wasm_bytes": 5345,
+   "wasm_sha256": "b795cbde152304a3537992da74d0cafa37b8f5f437602ce8d8d6fd673b4e7aa9"
+  },
   "ownership_paths.sq": {
    "exit": 0,
    "records": [

@@ -142,3 +142,19 @@ func edit_edges (n: U32): U32 =>
 @[test.suite]
 test "one borrowed range survives writes on both sides until its last read":
   use test.eq "inner values and updated edges" 70 (edit_edges 7)
+
+func guarded_rows (i: U32) -> (j: U32): U32 =>
+  let grid: #[#[1; U32]] = #[#[11], #[12]]
+  if i >= grid.length or j >= grid.length: return 0
+  if i == j: return 1
+  let row = grid[i]
+  grid[j][0] := 6
+  grid[j][0] := self + 3
+  return row[0] + grid[j][0]
+
+@[test.suite]
+test "an early return separates two rows for subsequent writes":
+  use test.eq "equal" 1 (guarded_rows 0 0)
+  use test.eq "out of range" 0 (guarded_rows 0 2)
+  use test.eq "left to right" 20 (guarded_rows 0 1)
+  use test.eq "right to left" 21 (guarded_rows 1 0)

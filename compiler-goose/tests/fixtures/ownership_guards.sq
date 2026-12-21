@@ -1,0 +1,9 @@
+func read_after_write (i: U32) -> (j: U32): U32 =>
+  let grid: #[#[1; U32]] = #[#[11], #[12]]
+  if i >= grid.length or j >= grid.length or i == j: return 0
+  let left = grid[i]
+  grid[j][0] := 6
+  grid[j][0] := self + 3
+  return left[0] + grid[j][0]
+
+io run (n: U32): U32 => read_after_write (n >> 2) (n & 3)

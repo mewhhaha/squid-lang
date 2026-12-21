@@ -1123,9 +1123,13 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      Such a write preserves the borrow on the updated owner. Every
      subsequent write must independently establish disjointness from the
      original read. Different constant indices qualify. For a single
-     element, the true arm of an `if` can establish distinct indices using
-     primitive `!=`, `<` or `>` on the same bindings, including in an
-     `and` condition. For a view,
+     element, primitive U32 comparisons on the same bindings establish
+     distinct indices when `!=`, `<` or `>` is true, or when `==`, `<=`
+     or `>=` is false. A true `and` or false `or` establishes both operands,
+     and primitive `not` reverses the outcome. These facts apply in the
+     corresponding arm. If one arm ends directly in `return`, `break`,
+     `continue` or a panic, the surviving outcome also applies to the
+     following statements in the same scope. For a view,
      the exclusive end itself or a constant provably outside the interval
      qualifies. Bounds checks apply independently. Resizing or transferring
      the whole array still requires the borrow to have ended.

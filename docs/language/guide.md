@@ -2199,11 +2199,22 @@ if first.length == 0: return 0
 return first[0]
 ```
 
-For a deeply owned grid, `let row = grid[i]` can coexist with
-`grid[j][0] := 9` inside `if i != j:`. The comparison must resolve to a
-primitive that proves the indices differ. Both indices still need bounds
-checks or bounds proofs. Each write must still use indices known to be
-distinct. Finish reading the view before resizing, handing off the owner
+For a deeply owned grid, you can read one row while updating another
+inside `if i != j:`. You can also return early when the indices match.
+Here the guard checks both bounds and rules out overlap for both writes.
+
+```squid
+let grid: #[#[1; U32]] = #[#[11], #[12]]
+if i >= grid.length or j >= grid.length or i == j: return 0
+let row = grid[i]
+grid[j][0] := 6
+grid[j][0] := self + 3
+return row[0] + grid[j][0]
+```
+
+The comparison must resolve to a primitive that proves the indices
+differ. Reassigning an index requires fresh evidence for that index.
+Finish reading the row before resizing the grid, handing off the owner
 or writing to a possibly overlapping element.
 
 Use `squid check entry.sq --explain-proofs` to see which bound is missing.

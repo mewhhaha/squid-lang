@@ -165,7 +165,7 @@ root struct Analyzer {
     // last read has been seen, and how often each local came to be held
     // by something for good.
     loans: Loan[>..<] = [],
-    conditions: u32[>..<] = [],
+    distinct_indices: u32[>..<] = [],
     loan_holds: u32[>..<] = [],
     loan_ended: bool[>..<] = [],
     kills: u32[>..<] = [],
@@ -345,7 +345,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.trail.clear();
     a.touch.clear();
     a.loans.clear();
-    a.conditions.clear();
+    a.distinct_indices.clear();
     a.loan_holds.clear();
     a.loan_ended.clear();
     a.kills.clear();
@@ -4805,7 +4805,8 @@ fn memberCopy(self_: Analyzer&, m: const Module&, id: u32) -> Fact, bool {
 // The statements of a block or a suite, one after another. Each is the
 // place where the loans of names it read for the last time end, and the
 // result of a call that stands as a statement is gone with it.
-recursive fn statements(self_: Analyzer&, m: const Module&, id: u32) -> bool {
+recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exit: bool = false) -> bool {
+    let guards = self_.distinct_indices.len;
     var exits = false;
     let mark = self_.loans.len;
     let outer_mark = self_.statement_mark;
@@ -4825,7 +4826,14 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32) -> bool {
         if discarded { endBriefs(self_, ends); }
         exits = value.exits || exits;
         giveBackLoans(self_, mark, false);
+        if stop_on_exit && exits { break; }
+        if !self_.dry && m.node(child).tag == core::Tag.if_stmt {
+            let branch = m.node(child);
+            let yes = exitsArm(m, branch.c);
+            if yes != exitsArm(m, branch.b) { rememberDistinct(self_, m, branch.a, yes); }
+        }
     }
+    self_.distinct_indices.resize(guards);
     giveBackLoans(self_, mark, true);
     self_.statement_mark = outer_mark;
     self_.statement_loops = outer_loops;
@@ -4836,44 +4844,20 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32) -> bool {
 recursive fn block_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let bn = m.node(id);
     if bn.c == 1 {
-        let loan_mark = self_.loans.len;
         let outer_owned = self_.owned_result;
         let outer_exempt = self_.exempt_root;
         let outer_keeps = self_.keeps_root;
-        let outer_mark = self_.statement_mark;
-        let outer_loops = self_.statement_loops;
-        let outer_roots = self_.statement_roots;
-        let outer_tentative = self_.statement_tentative;
         self_.owned_result = id;
         self_.exempt_root = 0;
         self_.keeps_root = 0;
         self_.function_roots.push(id);
         self_.blocks.push(BlockFrame { id: id, .. });
-        let children = m.children(id);
-        for child in children {
-            self_.statement_mark = loan_mark;
-            self_.statement_loops = self_.loops.len;
-            self_.statement_roots = self_.function_roots.len;
-            self_.statement_tentative = self_.tentative;
-            let discarded = m.node(child).tag == core::Tag.call || m.node(child).tag == core::Tag.apply;
-            let ends = self_.briefs.len;
-            if discarded { self_.brief_node = child; }
-            let step = visit(self_, m, child);
-            self_.brief_node = 0;
-            if discarded { endBriefs(self_, ends); }
-            giveBackLoans(self_, loan_mark, false);
-            if step.exits { break; }
-        }
-        giveBackLoans(self_, loan_mark, true);
+        statements(self_, m, id, true);
         self_.blocks.resize(self_.blocks.len - 1);
         self_.function_roots.resize(self_.function_roots.len - 1);
         self_.owned_result = outer_owned;
         self_.exempt_root = outer_exempt;
         self_.keeps_root = outer_keeps;
-        self_.statement_mark = outer_mark;
-        self_.statement_loops = outer_loops;
-        self_.statement_roots = outer_roots;
-        self_.statement_tentative = outer_tentative;
         var fact: Fact = none;
         if holds(self_, m, bn.ty) && !isNonUniqueStorage(m, bn.ty) { fact = deep; }
         return Value { fact: fact, exits: bn.ty == types::never, .. };
@@ -4918,24 +4902,47 @@ recursive fn recordLiteral(self_: Analyzer&, m: const Module&, id: u32) -> Value
     return Value { fact: fact, exits: exits, .. };
 }
 
-// A `:=` path update bound to `successor`, or a store when the update is
-// flagged as one (then `successor` is zero).
-// Compare SSA bindings or constants only. The Core scalar op is the
-// resolved primitive, including for infix notation.
+// A guard survives only when an arm ends in a definite transfer of
+// control. Do not look through expressions with their own return target.
+fn exitsArm(m: const Module&, arm: u32) -> bool {
+    if arm == 0 || m.node(arm).tag != core::Tag.suite { return false; }
+    let body = m.children(arm);
+    if body.len == 0 { return false; }
+    let tag = m.node(body[body.len - 1]).tag;
+    return tag == core::Tag.return_ || tag == core::Tag.break_ || tag == core::Tag.panic;
+}
+
+// Keep resolved comparisons, never operator spellings. A true conjunction
+// and a false disjunction establish the outcome of both operands.
+recursive fn rememberDistinct(self_: Analyzer&, m: const Module&, id: u32, yes: bool, depth: i64 = 0) {
+    let n = m.node(id);
+    if n.tag == core::Tag.logical && depth < 16 {
+        if (yes && n.op == core::Op.and_) || (!yes && n.op == core::Op.or_) {
+            rememberDistinct(self_, m, n.a, yes, depth + 1);
+            rememberDistinct(self_, m, n.b, yes, depth + 1);
+        }
+        return;
+    }
+    if n.tag != core::Tag.scalar { return; }
+    if n.op == core::Op.not_ && depth < 16 {
+        rememberDistinct(self_, m, n.a, !yes, depth + 1);
+        return;
+    }
+    if yes {
+        if n.op != core::Op.not_equal && n.op != core::Op.less && n.op != core::Op.greater { return; }
+    } else {
+        if n.op != core::Op.equal && n.op != core::Op.less_equal && n.op != core::Op.greater_equal { return; }
+    }
+    if m.typeOf(n.a) != types::u32_type || m.typeOf(n.b) != types::u32_type { return; }
+    if isWithCell(self_, m.localBinding(n.a)) || isWithCell(self_, m.localBinding(n.b)) { return; }
+    self_.distinct_indices.push(id);
+}
+
 fn sameIndex(m: const Module&, left: u32, right: u32) -> bool {
     let a = m.localBinding(left);
     if a != 0 { return a == m.localBinding(right); }
     return m.node(left).tag == core::Tag.constant && m.node(right).tag == core::Tag.constant &&
         m.typeOf(left) == types::u32_type && m.typeOf(right) == types::u32_type && m.node(left).a == m.node(right).a;
-}
-
-recursive fn separates(m: const Module&, condition: u32, x: u32, y: u32, depth: i64) -> bool {
-    let n = m.node(condition);
-    if n.tag == core::Tag.logical && n.op == core::Op.and_ && depth < 16 {
-        return separates(m, n.a, x, y, depth + 1) || separates(m, n.b, x, y, depth + 1);
-    }
-    if n.tag != core::Tag.scalar || (n.op != core::Op.not_equal && n.op != core::Op.less && n.op != core::Op.greater) { return false; }
-    return (sameIndex(m, n.a, x) && sameIndex(m, n.b, y)) || (sameIndex(m, n.a, y) && sameIndex(m, n.b, x));
 }
 
 fn disjointRead(self_: const Analyzer&, m: const Module&, owner: u32, selectors: const UpdateStep[:]) -> i64 {
@@ -4963,12 +4970,18 @@ fn disjointRead(self_: const Analyzer&, m: const Module&, owner: u32, selectors:
             if view && m.node(args[2]).tag == core::Tag.constant && m.typeOf(args[2]) == types::u32_type && k >= m.node(args[2]).a { return at; }
         }
         if !view {
-            for condition in self_.conditions { if separates(m, condition, index, write, 0) { return at; } }
+            for condition in self_.distinct_indices {
+                let n = m.node(condition);
+                if (sameIndex(m, n.a, index) && sameIndex(m, n.b, write)) ||
+                   (sameIndex(m, n.a, write) && sameIndex(m, n.b, index)) { return at; }
+            }
         }
     }
     return -1;
 }
 
+// A `:=` path update bound to `successor`, or a store when the update is
+// flagged as one (then `successor` is zero).
 recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32) -> Value {
     let info = m.updateInfo(id);
     let selectors = m.updateSelectors(id);
@@ -5775,14 +5788,19 @@ recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     var join = joinInit(self_, m.branchMerges(id));
     self_.tentative += 1;
     let begin = join.log;
-    self_.conditions.push(n.a);
+    let guards = self_.distinct_indices.len;
+    if !self_.dry { rememberDistinct(self_, m, n.a, true); }
     var first = visit(self_, m, n.b);
-    self_.conditions.resize(self_.conditions.len - 1);
+    self_.distinct_indices.resize(guards);
     if n.tag == core::Tag.if_value { first = armValue(self_, m, n.b, first); }
     arm(self_, join, 0, first);
     let mid = join.log;
     var second = Value { .. };
-    if n.c != 0 { second = visit(self_, m, n.c); }
+    if n.c != 0 {
+        if !self_.dry { rememberDistinct(self_, m, n.a, false); }
+        second = visit(self_, m, n.c);
+        self_.distinct_indices.resize(guards);
+    }
     if n.tag == core::Tag.if_value { second = armValue(self_, m, n.c, second); }
     arm(self_, join, 1, second);
     if self_.dry && begin < mid && mid < join.log {

@@ -4,11 +4,14 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 from support import COMPILER, ROOT, cli
 
-SOURCE = (ROOT / "compiler-goose/tests/fixtures/ownership_paths.sq").read_text()
+FIXTURES = ROOT / "compiler-goose/tests/fixtures"
+SOURCE = (FIXTURES / "ownership_paths.sq").read_text()
+GUARDS = (FIXTURES / "ownership_guards.sq").read_text()
 
 
 class OwnershipPaths(unittest.TestCase):
@@ -39,6 +42,55 @@ class OwnershipPaths(unittest.TestCase):
                     self.compile(SOURCE.replace("&frame.events[..]", borrow).replace("i != j", order))
                     self.assertEqual(cli("run", self.module, "run", "0"), f"#[12, 2, 2, 6, 20, {tail}]")
                     self.assertEqual(cli("run", self.module, "run", "1"), "#[12, 3, 1, 6, 0, 0]")
+
+    def test_return_guards(self):
+        for condition, left, right in [
+            ("i == j", 20, 21), ("j == i", 20, 21),
+            ("i >= j", 20, 0), ("i <= j", 0, 21),
+            ("not (i != j)", 20, 21),
+            ("@u32.eq i j", 20, 21),
+        ]:
+            with self.subTest(condition=condition):
+                self.compile(GUARDS.replace("i == j", condition))
+                for n, result in [(0, 0), (1, left), (4, right), (5, 0), (2, 0), (8, 0)]:
+                    self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
+
+    def test_only_the_surviving_path_supplies_evidence(self):
+        check = "if i >= grid.length or j >= grid.length or i == j: return 0"
+        bounds = "if i >= grid.length or j >= grid.length: return 0\n  "
+        for branch in [
+            "if i != j:\n    let x = 1\n  else:\n    return 0",
+            "if i == j: return 0",
+            'if i == j: @panic "same row"',
+        ]:
+            self.compile(GUARDS.replace(check, bounds + branch))
+        function, entry = GUARDS.split("\nio run", 1)
+        before, body = function.split(check + "\n", 1)
+        other = before + bounds + "if i == j:\n    return 0\n  else:\n"
+        self.compile(other + textwrap.indent(body, "  ") + "\nio run" + entry)
+        for transfer in ("continue", "break"):
+            loop = before + bounds + f"for k in 0..1:\n    if i == j: {transfer}\n"
+            self.compile(loop + textwrap.indent(body, "  ") + "  return 0\n\nio run" + entry)
+            self.compile(loop + body + "\nio run" + entry, "aliased_update")
+        for branch in [
+            "if i == j and i == 0: return 0",
+            "if i != j: return 0",
+            "if i < j: return 0",
+            "if i == j:\n    let x = 1",
+            "if i == 0:\n    if i == j: return 0",
+            "if i == j:\n    if i == 0: return 0",
+            "if i == j: return 0\n  let j = i",
+            "if i == j: return 0\n  j := i",
+        ]:
+            with self.subTest(branch=branch):
+                self.compile(GUARDS.replace(check, bounds + branch), "aliased_update")
+
+    def test_return_guard_resolves_the_operator(self):
+        prelude = self.work / "prelude.sq"
+        prelude.write_text((ROOT / "std/prelude.sq").read_text().replace(
+            "pub const U32.eq = @u32.eq", "pub const U32.eq = @u32.ne"))
+        self.compile(GUARDS, "aliased_update", prelude)
+        self.compile(GUARDS.replace("i == j", "@u32.eq i j"), prelude=prelude)
 
     def test_disjoint_requires_evidence(self):
         for old, new in [

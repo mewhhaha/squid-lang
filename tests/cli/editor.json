@@ -996,7 +996,7 @@
     "lint": "723155427c01a6a8d9b85f92647fcce7f5523e2cbdf3245c7b1e7f685c41eb11"
   },
   "tests/lang/batch_d/disjoint_fields.sq": {
-    "fmt": "569b7142551e9ae502de4e4536ad35358c98481994140e607ec750da34110a5d",
+    "fmt": "9ebe2cbdfd0dad1175aa1823f402f27ffc1024b404d7a1e9586a6613a1d3e0ef",
     "lint": "a2f9b4eb215bf06f708158c532de1b42c3f31c99271c4f0f24f9ae1c834fe864"
   },
   "tests/lang/batch_d/do_try_execution.sq": {
