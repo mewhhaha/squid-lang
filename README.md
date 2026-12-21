@@ -18,7 +18,7 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-**[Download Squid 0.19.2](https://github.com/mewhhaha/squid-lang/releases/tag/v0.19.2)** · [Single-use streams](#streams-in-0170) · [See the stream example](https://mewhhaha.github.io/squid-lang/tour#streams)
+**[Download Squid 0.19.3](https://github.com/mewhhaha/squid-lang/releases/tag/v0.19.3)** · [Single-use streams](#streams-in-0170) · [See the stream example](https://mewhhaha.github.io/squid-lang/tour#streams)
 
 ![Squid 0.16.0 builds Gdev in 393 ms to Wasm and 588 ms to native x64. The lighting edit takes 17 ms.](benchmarks/evidence/measurements/2026-12-16-squid-0.16/overview.svg)
 
