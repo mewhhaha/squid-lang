@@ -2185,24 +2185,53 @@ access := step access
 A slice (`&rows[a..b]`) borrows its owner's elements for reading.
 Assigning through its index is a type error, including through a slice
 stored in a record or passed to a generic writer. After the last read, the
-owner can be updated with `rows[i] := next`.
+owner can be updated with `rows[i] := next`. You can also write outside a
+single borrowed range when the compiler can prove the write is disjoint.
+For example, the end of a slice is exclusive, so this returns 11.
 
-It is kept, as before, where it is put into a record, a tuple or an
-array, given to a function value, or where a loop carries an element that
-holds storage out of the loop.
+```squid
+let values = #[11, 12]
+let first = &values[0..1]
+values[1] := 9
+if first.length == 0: return 0
+return first[0]
+```
+
+For a deeply owned grid, `let row = grid[i]` can coexist with
+`grid[j][0] := 9` inside `if i != j:`. The comparison must resolve to a
+primitive that proves the indices differ. Both indices still need bounds
+checks or bounds proofs. This proof covers one write while the borrow is
+live. Finish reading the view before a second write or a resize.
+
+The compiler treats the borrow as retained if you store it in a record,
+tuple or array, pass it to a function value, or carry an element that
+holds storage out of a loop.
 
 **Taking a value apart.** `let {first, second} = parts ()`, `let (a, b) =
 pair ()` and `let ($Box inside) = box` give each name a value of its own
 when the value taken apart was nothing else's: a fresh value, or a local
-at its last read.
+at its last read. You can also take a single field with `let events =
+frame.events` or `let front = (slice_mesh mesh plane).front`. If you want
+to keep the frame, use a temporary view instead.
+
+```squid
+let pending = &frame.events[..]
+for event in pending:
+  if event != 0:
+    frame.history := self.push event
+frame.events := self.push 7
+```
+
+A guard like `$Just rows if rows.length > 0` can inspect the array before
+the chosen arm takes it. A guard that consumes `rows` would leave the next
+arm without its input and blocks the transfer.
 
 **Generic functions that return what they were lent.** `Array.at`,
 `identity` and `Maybe.unwrap_or` return a value of a variable type that came
 in through a parameter. Called where that type is an array, the result
-shares with the argument, as `grid[0]` shares with `grid`: reading is fine,
-and an in-place `:=` on either side is `aliased_update` until one is
-copied. The same holds for a generic function that puts its argument into
-growable storage it was given (`bag.push rows`).
+shares with the argument. Overlapping writes produce `aliased_update`
+while the alias is live. The same holds for a generic function that puts
+its argument into growable storage it was given (`bag.push rows`).
 
 ```squid
 let grid = #[#[1, 2], #[3, 4]]
@@ -2216,8 +2245,18 @@ variable is an array (`lent_result_value`): pass a function that copies.
 **Dynamic arrays and kept values.** Values pushed into an array the function
 does not own, written via `@simd.store`, or passed to an effect operation
 (whose handler may keep them) must hold no borrowed arrays: passing a borrowed
-parameter or part of one is `kept_value`; pass `values.copy` instead. An owned
-`#[T]` supports in-place `@storage.push` (which returns the updated `#[T]`,
+parameter or part of one is `kept_value`. Take an `own` parameter if the
+caller can give it up, or pass `values.copy` to keep a snapshot. The string
+helpers `fs.read_string`, `fs.write_string` and `fs.append_string` take
+ownership of the path. `env.get_var_or` takes both the key and the fallback
+and returns the fallback directly when the key is missing.
+
+An effect handler can also read a view immediately. For example, the
+standard test handler writes the four views in `test.Failure` into its
+report before resuming the test. It copies a group name once because the
+name must stay available for later failures.
+
+An owned `#[T]` supports in-place `@storage.push` (which returns the updated `#[T]`,
 wrapped in the prelude as `items := self.push value`), `@storage.pop`, and
 `@storage.truncate` directly. To preserve a snapshot before handing a value to
 a helper with an `own` parameter, copy it with `.copy`.

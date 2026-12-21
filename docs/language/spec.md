@@ -1104,27 +1104,38 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
    - Binding a read alias or iterating with `for` temporarily borrows the owner;
      linearity returns automatically after the borrow's last read.
    - Moving a local at its last read transfers linearity (`let r = $Box xs`).
+     Binding a direct field of such a local (`let xs = r.items`) can transfer
+     that field. A projection of a fresh record such as `(split data).left`
+     also preserves the selected field's ownership.
      The arms of an `if` are mutually exclusive. A read after the join keeps
      the old binding live in both arms. Distinct owners can trade places on a
      loop backedge if each incoming path keeps them distinct.
    - When `case` or `if let` matches a single deeply owned value, a
      constructor pattern such as `$Ok bytes` can transfer the payload to
      its direct binding. The input must be fresh or a local that can move
-     at its last read. Each arm must have a single pattern row and no guard.
-     Borrowed and shared inputs do not transfer ownership this way.
-   - Iterating over an array field of scalar or storage-free elements
-     temporarily borrows that field. Reading the owner during the loop
-     does not prevent returning it afterwards if the borrow has ended.
-     An escaping alias still prevents ownership transfer.
+     at its last read. Each arm must have a single pattern row. A guard may
+     inspect names, constants, fields and lengths, combine them with primitive
+     scalar and logical operations, or use a verified pure, read-only scalar
+     accessor. A consuming guard prevents transfer, as do shared or borrowed
+     inputs.
+   - With one direct read of a deeply owned array, a write to a storage-free
+     leaf can proceed during that borrow if its outer index is disjoint.
+     Different constant indices qualify. For a single element, the true arm
+     of an `if` can establish distinct indices using primitive `!=`, `<` or
+     `>` on the same bindings, including in an `and` condition. For a view,
+     the exclusive end itself or a constant provably outside the interval
+     qualifies. Bounds checks apply independently. Resizing or transferring
+     the whole array still requires the borrow to have ended.
    - After a direct field update (`box.serial := n`) with a numeric or Boolean
      replacement, reading that field on the resulting version of `box` does
      not extend the lifetime of its sibling storage. This also applies when
      the enclosing record type is open. An explicit `own` transfer still
      spends the name.
-   - Iterating over an array field of plain values keeps that field borrowed
-     through the loop. Conditional writes to siblings preserve the borrow.
-     When all paths keep the field intact and unaliased, the outgoing record
-     regains ownership of it.
+   - Iterating over an array field of plain values, directly or via a named
+     borrow such as `let pending = &frame.events[..]`, keeps that field
+     borrowed through the loop. Conditional writes to siblings preserve the
+     borrow. When all paths keep the field intact and no alias escapes, the
+     outgoing record regains ownership after the last read.
 3. **Across calls (no cross-call inference; signatures decide):**
    - Default parameter = **borrowed** (read-only; cannot be shadowed in place or
      returned in an owning position). Lending an argument does not end the

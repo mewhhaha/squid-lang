@@ -106,23 +106,23 @@ pub type Fs is effect = {
 }
 
 /// Read an entire file as UTF-8 `String`.
-pub func read_string (p: String): Result [String, FsError] ! { Fs } =>
-  use res <- Fs.read_file p.copy
+pub func read_string (p: own String): Result [String, FsError] ! { Fs } =>
+  use res <- Fs.read_file p
   return case res of
     $Err e => $Err (@copy e)
     $Ok raw =>
       case String.from_bytes raw of
-        $Just s => $Ok s.copy
+        $Just s => $Ok s
         $Nothing => $Err ($Other "file is not valid UTF-8")
 
 /// Write a UTF-8 `String` to `p`, creating or truncating the file.
-pub func write_string (p: String) -> (content: String): Result [Unit, FsError] ! { Fs } =>
-  use res <- Fs.write_file (p.copy, content.to_bytes)
+pub func write_string (p: own String) -> (content: String): Result [Unit, FsError] ! { Fs } =>
+  use res <- Fs.write_file (p, content.to_bytes)
   return @copy res
 
 /// Append a UTF-8 `String` to `p`, creating the file if it does not exist.
-pub func append_string (p: String) -> (content: String): Result [Unit, FsError] ! { Fs } =>
-  use res <- Fs.append_file (p.copy, content.to_bytes)
+pub func append_string (p: own String) -> (content: String): Result [Unit, FsError] ! { Fs } =>
+  use res <- Fs.append_file (p, content.to_bytes)
   return @copy res
 
 // ---------------------------------------------------------------------------

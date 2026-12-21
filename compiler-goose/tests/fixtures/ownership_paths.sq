@@ -1,0 +1,40 @@
+type Frame is data = $Frame { events: #[U32], history: #[U32] }
+
+func advance (frame: own Frame): Frame =>
+  let pending = &frame.events[..]
+  for event in pending:
+    if event != 0:
+      frame.history := self.push event
+  frame.events := self.push 7
+  return frame
+
+func make (n: U32): Frame => $Frame { events: #[n, 2], history: #[] }
+
+func append (value: own Maybe #[U32]): #[U32] =>
+  return case value of
+    $Just rows if rows.length > 0 => rows.push 5
+    $Just rest => rest.push 6
+    _ => #[]
+
+func distinct (i: U32) -> (j: U32): U32 =>
+  let grid: #[#[1; U32]] = #[#[11], #[12]]
+  if i < grid.length and j < grid.length and i != j:
+    let left = grid[i]
+    grid[j][0] := 9
+    return left[0] + grid[j][0]
+  return 0
+
+io run (n: U32): #[U32] =>
+  let history = (advance (make n)).history
+  let frame = make n
+  let events = frame.events
+  if events.length < 2: return #[]
+  events[0] := 8
+  let first = &events[0..1]
+  events[1] := 4
+  if first.length == 0: return #[]
+  let total = first[0] + events[1]
+  let pushed = append ($Just history)
+  let empty = append ($Just #[])
+  if pushed.length == 0 or empty.length == 0: return #[]
+  return #[total, pushed.length, pushed[0], empty[0], distinct n 1, distinct 1 n]

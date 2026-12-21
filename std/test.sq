@@ -4,11 +4,11 @@ import { Format } from "./text"
 import * as text from "./text"
 import * as simd from "./simd"
 
-pub type Failure is data = $Failure { label: Text, message: Text, expected: Text, actual: Text }
+pub type Failure is data = $Failure { label: &[U32], message: &[U32], expected: &[U32], actual: &[U32] }
 pub type Test is effect = {
   pass: Unit -> Unit,
   fail: Failure -> Unit,
-  push_group: Text -> Unit,
+  push_group: &[U32] -> Unit,
   pop_group: Unit -> Unit,
 }
 pub type Report = #[U32]
@@ -17,11 +17,12 @@ pub const report_version: U32 = 1
 
 // BTST v1 stores a four-word header followed by five length-prefixed fields per failure.
 
-func append_field (value: Text) -> (out: own Report): Report =>
-  return text.append value (text.push value.length out)
+func append_field (value: &[U32]) -> (out: own Report): Report =>
+  out := self.push value.length
+  return out.extend_view value
 
 func append_failure (group: Text) -> (failure: Failure) -> (out: own Report): Report =>
-  let packet = append_field group out
+  let packet = append_field (&group[..]) out
   packet[3] := packet[3] + 1
   packet := append_field failure.label self
   packet := append_field failure.message self
@@ -35,7 +36,7 @@ func run_with_effects (body: Unit -> Unit ! { Test | e }): Report ! {| e} =>
   handler h_test: Test =>
     pass () => passed := self + 1
     fail failure => packet := append_failure (text.join " / " groups) failure self
-    push_group name => groups := Array.push self (@copy name)
+    push_group name => groups := Array.push self name.to_array
     pop_group () => groups := if self.length > 0 then Array.truncate self (self.length - 1) else self
   body.handle h_test
     .run ()
@@ -49,18 +50,18 @@ pub func suite (body: Unit -> Unit ! { Test | e }): (Unit -> Report ! {| e}) =>
   func () => run_with_effects body
 
 pub func group (name: Text) -> (body: Unit -> Unit ! { Test }): Unit ! { Test } =>
-  use Test.push_group name.copy
+  use Test.push_group (&name[..])
   use body ()
   use Test.pop_group ()
   return ()
 
 func mismatch (label: Text) -> (message: Text) -> (expected: Text) -> (actual: Text): Unit ! { Test } =>
-  // Effect operations keep their arguments, so give the handler independent owners.
+  // The handler serializes the four views before resuming the test.
   use Test.fail ($Failure {
-    label: label.copy,
-    message: message.copy,
-    expected: expected.copy,
-    actual: actual.copy,
+    label: &label[..],
+    message: &message[..],
+    expected: &expected[..],
+    actual: &actual[..],
   })
   return ()
 
