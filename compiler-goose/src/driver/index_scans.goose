@@ -77,7 +77,7 @@ fn pushStep(units: const Module[:], m: const Module&, carry: core::LoopCarry, va
 
 // The entire body must append once. This excludes skipped iterations,
 // early exits hidden in arguments and a conditional push at a merge.
-fn appendCount(units: const Module[:], m: const Module&, id: u32) -> u32 {
+fn appendCount(units: const Module[:], m: const Module&, id: u32, array_argument: bool = false, count: u32 = 0) -> u32 {
     let loop_ = m.loopInfo(id);
     if loop_.can_exit || m.loopCarries(id).len != 1 { return 0; }
     let carry = m.loopCarries(id)[0];
@@ -91,7 +91,9 @@ fn appendCount(units: const Module[:], m: const Module&, id: u32) -> u32 {
     if loop_.kind != core::LoopKind.range { return 0; }
     let start, known = sameConstU32(m, [], loop_.first);
     if !known || start != 0 { return 0; }
-    return lengthTargetNode(units, m, loop_.end);
+    let end = if count == 0 { loop_.end } else { count };
+    if !simpleOperand(m, end, budget) { return 0; }
+    return lengthTargetNode(units, m, end, array_argument);
 }
 
 // A direct helper consisting only of a traversal and a return can forward
@@ -107,13 +109,22 @@ fn appendArgument(units: const Module[:], m: const Module&, id: u32) -> u32 {
     let root = def.node(returned);
     if root.tag != core::Tag.block_ && root.tag != core::Tag.suite { return 0; }
     let stmts = def.children(returned);
-    if stmts.len != 2 || def.node(stmts[0]).tag != core::Tag.loop_ { return 0; }
-    let source = appendCount(units, def, stmts[0]);
+    if stmts.len < 2 || stmts.len > 3 { return 0; }
+    let loop_id = stmts[stmts.len - 2];
+    if def.node(loop_id).tag != core::Tag.loop_ { return 0; }
+    var saved_count: u32 = 0;
+    if stmts.len == 3 {
+        let count = def.node(stmts[0]);
+        if count.tag != core::Tag.bind || count.a == 0 || count.a != local(def, def.loopInfo(loop_id).end) { return 0; }
+        saved_count = count.b;
+    }
+    let source = appendCount(units, def, loop_id, true, saved_count);
     if source == 0 { return 0; }
-    let ret = def.node(stmts[1]);
-    if ret.tag != core::Tag.return_ || local(def, ret.a) != def.loopCarries(stmts[0])[0].outgoing { return 0; }
+    let ret = def.node(stmts[stmts.len - 1]);
+    if ret.tag != core::Tag.return_ || local(def, ret.a) != def.loopCarries(loop_id)[0].outgoing { return 0; }
     let ordinal = findParamOrdinal(def.bodyParameters(body), local(def, source));
-    if ordinal < 0 || ordinal >= call.arguments.len { return 0; }
+    if ordinal < 0 || ordinal >= call.arguments.len ||
+        !storage::arrayElement(m.types, withoutUsage(m, m.typeOf(call.arguments[ordinal]))).present { return 0; }
     return call.arguments[ordinal];
 }
 

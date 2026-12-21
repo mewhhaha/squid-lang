@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/.local/opt/goose-to-wasm-v2026.6-11-linux-x64/bin/stdlib"
   },
-  "digest": "3ccec722b303fc9cbc3eac28c57430760a7d49594c45c25a6b115ad2e2e3eae5",
+  "digest": "3bd4d6b83659273820f61f3b5e142f9eeef19670246824b53880506115224b48",
   "goose": "/home/jacobt/.local/opt/goose-to-wasm-v2026.6-11-linux-x64/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -555,9 +555,9 @@
       "sha256": "4ad9e1999d88897ad9c56ef1230cacf062bae7bb885ce8c670faa5260b4423aa"
     },
     {
-      "bytes": 380141,
+      "bytes": 380164,
       "path": "src/driver/index_proofs.goose",
-      "sha256": "51debad3616d6139c7d35eca3ec0b34bee8fa3b8d5278aeb45f6a48f8b4f1233"
+      "sha256": "4e4721d619549f923fe6f5b5fcc605b25a4a040efa74d66cfade9b401698858f"
     },
     {
       "bytes": 77826,
@@ -565,9 +565,9 @@
       "sha256": "38b9081e1a66019aa7c0e80fbb6bfb3040fb9585af1590163e62748afd909879"
     },
     {
-      "bytes": 12807,
+      "bytes": 13430,
       "path": "src/driver/index_scans.goose",
-      "sha256": "d2f762cc9eca016ba9e40d82755ffd1f211e69fb9d152f1b00e0f47134b2b5c7"
+      "sha256": "85ddb5ea6422594072f6343a7e916f05d2d3b071ca5d443f91d53daefe6a28d6"
     },
     {
       "bytes": 29296,

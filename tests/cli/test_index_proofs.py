@@ -79,6 +79,44 @@ io run (xs: #[U32]): U32 =>
   return values[0]
 """, rejection="index_proof_required")
 
+    def test_saved_copy_count(self):
+        source = """func append values -> (destination: own #[F32]): #[F32] =>
+  let count = values.length
+  for i in 0..count:
+    destination := @storage.push self (values.at i)
+  return destination
+
+io run (xs: #[F32]): F32 =>
+  if xs.length < 2: return 0.0
+  let ys: #[F32] = #[]
+  let out = append xs ys
+  return out[1]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "#[10.0, 20.0]"), "20.0")
+        self.compile(source.replace("values.length", "values.length / 2"),
+                     rejection="index_proof_required")
+
+    def test_guarded_packet_count(self):
+        source = """io run (xs: #[U32]): U32 =>
+  let plen = xs.length
+  if plen < 2: return 0
+  let count = xs[0]
+  let rows = (plen - 2) / 2
+  if count > rows: return 0
+  let total = 0
+  for i in count / 4 * 4..count:
+    let at = 2 + i * 2
+    total := self + xs[at] + xs[at + 1]
+  return total
+"""
+        self.compile(source)
+        for count, expected in [(0, "0"), (1, "7"), (2, "18"), (3, "0")]:
+            result = cli("run", self.module, "run", f"#[{count}, 0, 3, 4, 5, 6]")
+            self.assertEqual(result, expected)
+        self.compile(source.replace("count > rows", "count > rows + 1"),
+                     rejection="index_proof_required")
+
     def test_handler_can_grow_empty_capture(self):
         source = (HERE / "handler_collected_indices.sq").read_text()
         self.compile(source, rejection="index_proof_required")

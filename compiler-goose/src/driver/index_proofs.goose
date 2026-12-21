@@ -132,7 +132,9 @@ fn sameFieldSymbol(m: const Module&, a: u32, b: u32) -> bool {
     return sa.present && sb.present && sa.value == sb.value;
 }
 
-fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32) -> u32 {
+// Set array_argument only when checking a direct helper at a call with a
+// concrete array. The returned receiver must then be that formal parameter.
+fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32, array_argument: bool = false) -> u32 {
     if id == 0 { return 0; }
     let n = m.node(id);
     if n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.length {
@@ -176,7 +178,7 @@ fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32) -> u32 {
     if storage.present && (storage.value.kind == storage::view || storage.value.kind == storage::seq) {
         receiver = storage.value.kind;
         receiver_unit = 0xffffffff;
-    } else if m.types.node(ty).tag == types::Tag.variable {
+    } else if m.types.node(ty).tag == types::Tag.variable && !array_argument {
         // A field named length on an arbitrary record proves nothing.
         // The same type variable must also require built-in indexing.
         let spelling = m.fieldSpelling(m.projection(n.b).field);
@@ -186,7 +188,7 @@ fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32) -> u32 {
                 (ob.signature == storage::indexed_write || ob.signature == storage::indexed_read) { return n.a; }
         }
         return 0;
-    } else if !storage::arrayElement(m.types, ty).present {
+    } else if m.types.node(ty).tag != types::Tag.variable && !storage::arrayElement(m.types, ty).present {
         return 0;
     }
     let projection = m.projection(n.b);
@@ -1304,22 +1306,11 @@ fn emptyReceiver(units: const Module[:], m: const Module&, id: u32) -> u32 {
     let param = def.bodyParameters(body)[0].binding;
     if param == 0 { return 0; }
     if lengthOwner(units, def, test.a) == param && scalarOperator(units, def, test) == core::Op.equal { return local(m, arg); }
-    // A polymorphic wrapper may select .length without indexing its input.
-    // Resolve the projection at the actual built-in array type.
-    let get = def.node(test.a);
-    if test.tag == core::Tag.associated && test.c != 0 && scalarMethod(units, def, types::u32_type, test.c) == core::Op.equal &&
-        get.tag == core::Tag.project && def.projection(get.b).variants.len == 0 &&
-        local(def, get.a) == param && def.types.node(def.typeOf(get.a)).tag == types::Tag.variable &&
-        storage::arrayElement(m.types, withoutUsage(m, m.typeOf(arg))).present {
-        let target = methodTarget(units, def, 0xffffffff, def.projection(get.b).field, types::Operator.none);
-        if target.binding != 0 {
-            let lib .= units[target.unit-1];
-            let method .= lib.body(target.binding);
-            if method && lib.bodyParameters(method).len == 1 &&
-                squid_direct_function::lengthReceiver(lib, squid_direct_function::scratchReturned(lib, method.root)) == lib.bodyParameters(method)[0].binding {
-                return local(m, arg);
-            }
-        }
+    if test.tag == core::Tag.associated && test.c != 0 &&
+        storage::arrayElement(m.types, withoutUsage(m, m.typeOf(arg))).present &&
+        local(def, lengthTargetNode(units, def, test.a, true)) == param &&
+        scalarMethod(units, def, types::u32_type, test.c) == core::Op.equal {
+        return local(m, arg);
     }
     return 0;
 }
@@ -3365,6 +3356,16 @@ recursive fn packetRows(units: const Module[:], m: const Module&, definitions: c
         if known && zero == 0 {
             let condition = guardFact(units, m, definitions, bound.a, true);
             return packetRows(units, m, definitions, binding, bound.b, stride, column, [condition], depth + 1);
+        }
+    }
+    // A checked count can be smaller than the available rows. Follow
+    // one comparison, just as for an explicit minimum.
+    if depth == 0 && local(m, rows) != 0 {
+        for f in facts {
+            if f.comparison == core::Op.none { continue; }
+            let limit = if local(m, f.left) == local(m, rows) { f.right } else { f.left };
+            if factProvesLe(units, m, definitions, f, rows, limit) &&
+                packetRows(units, m, definitions, binding, limit, stride, column, facts, depth + 1) { return true; }
         }
     }
     let a, b, capped = matchMinExpr(units, m, definitions, rows);

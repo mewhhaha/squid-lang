@@ -410,6 +410,24 @@ io answer (n: U32): U32 => return do:
                 self.assertEqual((error["filename"], error["stage"], error["code"]), (str(entry), stage, code))
                 self.assertEqual(entry.read_bytes()[error["start"]:error["end"]], span.encode())
 
+    def test_empty_guard_invalidated_by_helper_edit(self):
+        helper = self.tmp / "guard.sq"
+        source = "pub func empty (xs: #[U32]): Bool => xs.length == 0\n"
+        helper.write_text(source)
+        self.entry.write_text('import * as guard from "./guard"\n'
+                              'io run (xs: #[U32]): U32 => if guard.empty xs then 0 else xs[0]\n')
+        changed = {helper: source.replace("== 0", "== 1")}
+        with self.session(runtime_index_checks=True) as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "#[]"), "0")
+            edited = server.build(sources=changed)
+            self.assertTrue(edited.success, edited.diagnostics)
+            self.wasm.write_bytes(edited.wasm)
+            cli("run", self.wasm, "run", "#[]", status=3)
+            self.assertEqual(server.build().wasm, good.wasm)
+
     def test_borrowed_slice_proof_invalidated(self):
         source = (HERE / "guest/strict_indexing_proves_matching_borrowed_slice_lengths.sq").read_text()
         self.entry.write_text(source)
