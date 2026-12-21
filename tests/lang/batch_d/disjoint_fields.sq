@@ -158,3 +158,23 @@ test "an early return separates two rows for subsequent writes":
   use test.eq "out of range" 0 (guarded_rows 0 2)
   use test.eq "left to right" 20 (guarded_rows 0 1)
   use test.eq "right to left" 21 (guarded_rows 1 0)
+
+func update_outside (lo: U32) -> (hi: U32) -> (i: U32): U32 =>
+  let xs = #[10, 11, 12, 13]
+  if lo >= hi or hi > xs.length or i >= xs.length: return 0
+  if i < lo or i >= hi:
+    let window = &xs[lo..hi]
+    xs[i] := 20
+    xs[i] := self + 2
+    if window.length == 0: return 0
+    return window[0] + xs[i]
+  return 1
+
+@[test.suite]
+test "a guard separates writes from a variable slice":
+  use test.eq "before" 33 (update_outside 1 3 0)
+  use test.eq "inclusive start" 1 (update_outside 1 3 1)
+  use test.eq "last inside" 1 (update_outside 1 3 2)
+  use test.eq "exclusive end" 33 (update_outside 1 3 3)
+  use test.eq "beyond end" 32 (update_outside 0 1 3)
+  use test.eq "out of bounds" 0 (update_outside 0 4 4)

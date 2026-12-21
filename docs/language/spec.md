@@ -1125,14 +1125,17 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      original read. Different constant indices qualify. For a single
      element, primitive U32 comparisons on the same bindings establish
      distinct indices when `!=`, `<` or `>` is true, or when `==`, `<=`
-     or `>=` is false. A true `and` or false `or` establishes both operands,
-     and primitive `not` reverses the outcome. These facts apply in the
+     or `>=` is false. For a slice `&xs[lo..hi]`, a write at `i` qualifies
+     if constants or primitive U32 comparisons on the same bindings prove
+     `i < lo` or `i >= hi`. The exclusive end itself qualifies.
+     A true `and` or false `or` establishes both operands. For a true `or`
+     or false `and`, each alternative must independently exclude overlap.
+     Primitive `not` reverses the outcome. These facts apply in the
      corresponding arm. If one arm ends directly in `return`, `break`,
      `continue` or a panic, the surviving outcome also applies to the
-     following statements in the same scope. For a view,
-     the exclusive end itself or a constant provably outside the interval
-     qualifies. Bounds checks apply independently. Resizing or transferring
-     the whole array still requires the borrow to have ended.
+     following statements in the same scope. Bounds checks apply
+     independently. Resizing or transferring the whole array still
+     requires the borrow to have ended.
    - After a direct field update (`box.serial := n`) with a numeric or Boolean
      replacement, reading that field on the resulting version of `box` does
      not extend the lifetime of its sibling storage. This also applies when

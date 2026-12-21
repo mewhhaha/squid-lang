@@ -12,6 +12,7 @@ from support import COMPILER, ROOT, cli
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 SOURCE = (FIXTURES / "ownership_paths.sq").read_text()
 GUARDS = (FIXTURES / "ownership_guards.sq").read_text()
+RANGES = (FIXTURES / "ownership_ranges.sq").read_text()
 
 
 class OwnershipPaths(unittest.TestCase):
@@ -48,6 +49,7 @@ class OwnershipPaths(unittest.TestCase):
             ("i == j", 20, 21), ("j == i", 20, 21),
             ("i >= j", 20, 0), ("i <= j", 0, 21),
             ("not (i != j)", 20, 21),
+            ("(i <= j and j <= i)", 20, 21),
             ("@u32.eq i j", 20, 21),
         ]:
             with self.subTest(condition=condition):
@@ -127,6 +129,50 @@ class OwnershipPaths(unittest.TestCase):
         self.assertEqual(diag["code"], "aliased_update")
         self.assertEqual(diag["origin_kind"], "borrowed")
         self.assertIn("borrow held by `first`", diag["message"])
+
+    def test_variable_slice_guards(self):
+        overlap = "i >= lo and i < hi"
+        for condition, expected in [
+            (overlap, [33, 1, 1, 33]),
+            ("hi > i and lo <= i", [33, 1, 1, 33]),
+            ("not (i < lo or i >= hi)", [33, 1, 1, 33]),
+            ("i >= lo", [33, 1, 1, 1]),
+            ("i < hi", [1, 1, 1, 33]),
+            ("hi != i", [1, 1, 1, 33]),
+        ]:
+            with self.subTest(condition=condition):
+                self.compile(RANGES.replace(overlap, condition))
+                for i, result in enumerate(expected):
+                    self.assertEqual(cli("run", self.module, "run", str(i)), str(result))
+        before, body = RANGES.split("if " + overlap + ": return 1\n", 1)
+        writes, entry = body.split("\nio run", 1)
+        self.compile(before + "if i < lo or hi <= i:\n" + textwrap.indent(writes, "  ")
+                     + "  return 1\n\nio run" + entry)
+
+    def test_variable_slice_rejects_possible_overlap(self):
+        for old, new in [
+            ("i >= lo", "i > lo"),
+            ("i < hi", "i < lo"),
+            ("i >= lo and i < hi", "i == lo"),
+            ("i >= lo and i < hi", "i != lo"),
+            ("i >= lo and i < hi", "i == hi"),
+            ("i >= lo and i < hi", "not (i < lo or i == lo)"),
+            ("i >= lo and i < hi", "i >= lo and i < hi and i == 0"),
+            ("let view", "i := lo\n  let view"),
+            ("let view", "let hi = xs.length\n  let view"),
+            ("xs[i] := self + 2", "xs[lo] := 2"),
+            ("xs[i] := self + 2", "let i = lo\n  xs[i] := 2"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(RANGES.replace(old, new), "aliased_update")
+
+    def test_slice_guard_uses_resolved_comparison(self):
+        prelude = self.work / "prelude.sq"
+        prelude.write_text((ROOT / "std/prelude.sq").read_text().replace(
+            "pub const U32.ge = @u32.ge", "pub const U32.ge = @u32.gt"))
+        self.compile(RANGES, "aliased_update", prelude)
+        self.compile(RANGES.replace("i >= lo", "@u32.ge i lo").replace(
+            "i >= xs.length", "@u32.ge i xs.length"), prelude=prelude)
 
     def test_exclusive_end_and_last_read(self):
         source = SOURCE.replace(

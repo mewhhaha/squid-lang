@@ -2199,6 +2199,20 @@ if first.length == 0: return 0
 return first[0]
 ```
 
+When the endpoints vary, guard the write with `if i < lo or i >= hi:`.
+You can also return early on overlap. In this example, `i == lo` returns
+early and `i == hi` can proceed if the index is in bounds.
+
+```squid
+let xs = #[10, 11, 12, 13]
+if lo >= hi or hi > xs.length or i >= xs.length: return 0
+if i >= lo and i < hi: return 1
+let window = &xs[lo..hi]
+xs[i] := 20
+if window.length == 0: return 0
+return window[0] + xs[i]
+```
+
 For a deeply owned grid, you can read one row while updating another
 inside `if i != j:`. You can also return early when the indices match.
 Here the guard checks both bounds and rules out overlap for both writes.
