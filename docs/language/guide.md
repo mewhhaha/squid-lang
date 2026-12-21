@@ -1163,6 +1163,30 @@ You can name a guard and still use the range it proves. After
 `let byte: 0..256 = i` is valid. Reassigning `i` or `small` before the
 test breaks that connection.
 
+Guards also combine across variables. If you reject `i >= limit` and
+`limit > 256`, the checker knows that `i` fits in `0..256`. It can
+follow the comparisons in either order.
+
+For a clamped read, check for an empty array before computing its last
+index. For a slice, check the endpoints before borrowing, then exclude
+the empty case before reading.
+
+```squid
+func clamped (xs: #[U32]) -> (i: U32): U32 =>
+  if xs.length == 0: return 0
+  return xs[min i (xs.length - 1)]
+
+func first (xs: #[U32]) -> (start: U32) -> (end: U32): U32 =>
+  if start > end or end > xs.length: return 0
+  let view = &xs[start..end]
+  if start == end: return 0
+  return view[0]
+
+io run (i: U32): U32 =>
+  let xs = #[11, 22, 33]
+  return clamped xs i + first xs i 2
+```
+
 A helper that always needs a particular element can leave the length
 check to its callers. In strict mode, `second` below requires at least two
 elements. A literal supplies the proof in `pair`. The guard supplies it in

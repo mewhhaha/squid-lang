@@ -1,0 +1,25 @@
+func byte_below (i: U32) -> (limit: U32): U32 =>
+  if i >= limit or limit > 256: return 0
+  let byte: 0..256 = i
+  return byte
+
+func between (lo: U32) -> (i: U32) -> (mid: U32) -> (hi: U32): U32 =>
+  if i <= lo or mid < i: return 0
+  if lo < 9 or mid >= hi or hi > 256: return 0
+  let n: 10..256 = i
+  return n
+
+func clamp (xs: #[U32]) -> (i: U32): U32 =>
+  if xs.length == 0: return 0
+  return xs[min i (xs.length - 1)]
+
+func first (xs: #[U32]) -> (i: U32) -> (j: U32): U32 =>
+  if i > j or j > xs.length: return 0
+  let v = &xs[i..j]
+  if i == j: return 0
+  return v[0]
+
+io run (x: U32): #[U32] =>
+  let xs = #[11, 22, 33]
+  return #[byte_below x 256, between 9 x x 256, clamp xs x, clamp #[] x,
+    first xs x 2, first xs 1 x]

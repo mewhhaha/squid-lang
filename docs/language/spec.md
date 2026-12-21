@@ -496,6 +496,17 @@ unique ownership (`own`) rather than separate grow/resize types:
   both unsigned wrap and an access at the end. A bound shared by both
   sides of a disjunction or both continuing arms of a guarded branch
   can be used after the paths meet.
+- **Clamped indices** can use a minimum if either operand is already
+  strictly below the current length. For example, after excluding an
+  empty array, `min i (xs.length - 1)` is safe for any `U32` index `i`.
+  Subtracting a larger constant requires proof that the length is at
+  least that constant. The selector and its resolved comparison must
+  implement a minimum.
+- **Nonempty views** can be established by ordering the endpoints.
+  A valid `&xs[start..end]` already guarantees `start <= end`. On paths
+  where `start != end`, its length is at least one. This justifies
+  reading element zero. Constructing the view still requires valid
+  bounds on the source.
 - **Successful validation** can establish a strict bounds proof for later
   statements in a sequential suite. A direct validator can establish a
   Boolean condition, an exact collection length or a valid slice when
@@ -750,6 +761,12 @@ combine domains for the same binding and field path by taking their
 union. Inside `for k in 0..256`, the loop variable retains its `U32`
 arithmetic type and also satisfies the domain `0..256`. This fact is
 local to the body, even when the range is empty.
+
+The checker can follow chains of `<`, `<=`, `>` and `>=` between local
+values of the same signed or unsigned integer type. For example, `i < limit`
+and `limit <= 256` imply `i < 256` in either guard order. Replacing
+the first comparison with `i <= limit` admits 256. The search is
+bounded and can conservatively leave a long chain unproved.
 
 Integer arithmetic and comparison proofs use the resolved primitive.
 For example, the standard binary `-` dispatches to `sub`, which for

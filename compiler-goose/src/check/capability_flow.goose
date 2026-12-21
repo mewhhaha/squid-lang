@@ -5,5 +5,8 @@ namespace squid_check_capability_flow;
 import check.types;
 let direct_generate: u8 = 4;
 let direct_fill: u8 = 5;
+// if a.op(b) then a else b, with the primitive resolved at use.
+let select_lt: u8 = 6;
+let select_gt: u8 = 7;
 struct Parameters { own: u32 = 0, own_count: u8 = 0, owned_results: bool = false, direct_op: u8 = 0, scalar_op: squid_check_types::Operator = squid_check_types::Operator.none, inline_hint: u8 = 0 }
 fn withOwnership(self_: Parameters, previous: Parameters) -> Parameters { return previous; }

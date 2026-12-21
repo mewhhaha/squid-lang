@@ -879,15 +879,27 @@ fn maskWithinLength(units: const Module[:], m: const Module&, definitions: const
     return offset.lo != 0 && upper.lo >= offset.hi;
 }
 
+// A minimum needs just one strict upper bound. Only use length - c
+// when c is positive and the current length rules out underflow.
+fn boundedClampArm(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, arm: u32, facts: const Fact[:]) -> bool {
+    if proven(m, definitions, owner, local(m, arm), facts) { return true; }
+    let base, _, safe = matchSubConst(units, m, definitions, arm, facts);
+    return safe && lengthOwner(units, m, origin(m, definitions, base)) == owner;
+}
+
 fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, facts: const Fact[:]) -> bool {
     let source = origin(m, definitions, index);
     let node = m.node(source);
     if node.ty != types::u32_type { return false; }
     let binding = local(m, owner);
     if binding == 0 { return false; }
-    if node.tag == core::Tag.if_value {
-        return proven(m, definitions, binding, local(m, node.b), facts) &&
-            proven(m, definitions, binding, local(m, node.c), facts);
+    if node.tag == core::Tag.if_value && proven(m, definitions, binding, local(m, node.b), facts) &&
+        proven(m, definitions, binding, local(m, node.c), facts) { return true; }
+    if node.tag == core::Tag.call || node.tag == core::Tag.apply || node.tag == core::Tag.if_value {
+        let a, b, capped = matchMinExpr(units, m, definitions, source);
+        return capped && (boundedClampArm(units, m, definitions, binding, a, facts) ||
+            boundedClampArm(units, m, definitions, binding, b, facts));
     }
     let operator = scalarOperator(units, m, node);
     if operator == core::Op.sub {
@@ -1458,22 +1470,14 @@ fn factProvesLt(units: const Module[:], m: const Module&, definitions: const u32
     return false;
 }
 
-fn genericCmpOp(units: const Module[:], m: const Module&, id: u32) -> Op, u32, u32 {
+fn genericCmpOp(units: const Module[:], m: const Module&, id: u32, carrier: u32) -> Op, u32, u32 {
     if id == 0 { return core::Op.none, 0, 0; }
     let n = m.node(id);
     if n.tag == core::Tag.scalar {
         return n.op, n.a, n.b;
     }
     if n.tag == core::Tag.associated {
-        if n.op != core::Op.none { return n.op, n.a, n.b; }
-        let sp = m.fieldSpelling(n.c);
-        if sp.present {
-            if sp.value == "lt" { return core::Op.less, n.a, n.b; }
-            if sp.value == "le" { return core::Op.less_equal, n.a, n.b; }
-            if sp.value == "gt" { return core::Op.greater, n.a, n.b; }
-            if sp.value == "ge" { return core::Op.greater_equal, n.a, n.b; }
-        }
-        return core::Op.none, 0, 0;
+        return scalarMethod(units, m, carrier, n.c), n.a, n.b;
     }
     if n.tag == core::Tag.call || n.tag == core::Tag.apply {
         var cargs: u32[4] = [0; 4];
@@ -1489,13 +1493,7 @@ fn genericCmpOp(units: const Module[:], m: const Module&, id: u32) -> Op, u32, u
                     if ret != 0 {
                         let rn = def.node(ret);
                         if rn.tag == core::Tag.associated && local(def, rn.a) == params[0].binding && local(def, rn.b) == params[1].binding {
-                            let sp = def.fieldSpelling(rn.c);
-                            if sp.present {
-                                if sp.value == "lt" { return core::Op.less, cargs[0], cargs[1]; }
-                                if sp.value == "le" { return core::Op.less_equal, cargs[0], cargs[1]; }
-                                if sp.value == "gt" { return core::Op.greater, cargs[0], cargs[1]; }
-                                if sp.value == "ge" { return core::Op.greater_equal, cargs[0], cargs[1]; }
-                            }
+                            return scalarMethod(units, def, carrier, rn.c), cargs[0], cargs[1];
                         }
                     }
                 }
@@ -1534,7 +1532,8 @@ fn matchMinExpr(units: const Module[:], m: const Module&, definitions: const u32
                     let ret = squid_direct_function::scratchReturned(defining, body.root);
                     if ret != 0 && defining.node(ret).tag == core::Tag.if_value {
                         let rn = defining.node(ret);
-                        let cop, ca, cb = genericCmpOp(units, defining, rn.a);
+                        let carrier = m.typeOf(cargs[0]);
+                        let cop, ca, cb = genericCmpOp(units, defining, rn.a, carrier);
                         if cop != core::Op.none {
                             let p0 = params[0].binding;
                             let p1 = params[1].binding;
@@ -1590,7 +1589,8 @@ fn matchMaxExpr(units: const Module[:], m: const Module&, definitions: const u32
                     let ret = squid_direct_function::scratchReturned(defining, body.root);
                     if ret != 0 && defining.node(ret).tag == core::Tag.if_value {
                         let rn = defining.node(ret);
-                        let cop, ca, cb = genericCmpOp(units, defining, rn.a);
+                        let carrier = m.typeOf(cargs[0]);
+                        let cop, ca, cb = genericCmpOp(units, defining, rn.a, carrier);
                         if cop != core::Op.none {
                             let p0 = params[0].binding;
                             let p1 = params[1].binding;

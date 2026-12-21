@@ -10,6 +10,7 @@ from support import COMPILER, HERE, ROOT, cli
 
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 PRELUDE = ROOT / "std/prelude.sq"
+LIMITS = (FIXTURES / "flow_limits.sq").read_text()
 FLOW = (FIXTURES / "flow_proofs.sq").read_text()
 PATHS = (FIXTURES / "index_proof_paths.sq").read_text()
 
@@ -162,6 +163,110 @@ io run (x: U32): U32 => read #[11, 22, 33] x
         self.compile(reverse.replace("xs.length - 1 - i", "@u32.sub (@u32.sub xs.length 1) i"),
                      prelude=prelude)
         self.assertEqual(cli("run", self.module, "run", "1"), "22")
+
+    def test_numeric_limits(self):
+        for clamp in ["min i (xs.length - 1)", "min (xs.length - 1) i"]:
+            self.compile(LIMITS.replace("min i (xs.length - 1)", clamp))
+            for x, expected in [
+                (0, [0, 0, 11, 0, 11, 0]),
+                (1, [1, 0, 22, 0, 22, 0]),
+                (2, [2, 0, 33, 0, 0, 22]),
+                (3, [3, 0, 33, 0, 0, 22]),
+                (10, [10, 10, 33, 0, 0, 0]),
+                (255, [255, 255, 33, 0, 0, 0]),
+                (256, [0, 0, 33, 0, 0, 0]),
+                (4294967295, [0, 0, 33, 0, 0, 0]),
+            ]:
+                self.assertEqual(cli("run", self.module, "run", str(x)), "#" + str(expected))
+
+    def test_ordered_guards(self):
+        guard = "if i >= limit or limit > 256: return 0"
+        for replacement in [
+            "if limit > 256 or i >= limit: return 0",
+            "if i >= limit: return 0\n  if limit > 256: return 0",
+            "if @u32.ge i limit or @u32.gt limit 256: return 0",
+            "let below = i < limit\n  if not below or limit > 256: return 0",
+        ]:
+            with self.subTest(replacement=replacement):
+                self.compile(LIMITS.replace(guard, replacement))
+        for old, new in [
+            ("i >= limit", "i > limit"),
+            ("limit > 256", "limit > 257"),
+            ("i <= lo", "i < lo"),
+            ("mid >= hi", "mid > hi"),
+            (guard, "let m = limit\n  if i >= m: return 0\n  m := 1\n  if m > 256: return 0"),
+            (guard, "if i >= limit and limit > 256: return 0"),
+            (guard, "if i >= limit + 1 or limit > 256: return 0"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(LIMITS.replace(old, new), rejection="type_mismatch")
+
+    def test_direct_and_transitive_bounds_intersect(self):
+        source = """func read (x: I32) -> (limit: I32): I32 =>
+  if x < -10 or x >= limit or limit > 10: return 100
+  let value: -10..10 = x
+  return value
+
+io run (x: I32): I32 => read x 10
+"""
+        self.compile(source)
+        for x, expected in [(-11, 100), (-10, -10), (0, 0), (9, 9), (10, 100)]:
+            self.assertEqual(cli("run", self.module, "run", str(x)), str(expected))
+        self.compile(source.replace("x >= limit", "x > limit"), rejection="type_mismatch")
+        self.compile(source.replace("x < -10 or x >= limit or limit > 10",
+                                    "x < limit or limit < -10 or x >= 10"))
+
+    def test_slice_and_clamp_guards(self):
+        self.compile(LIMITS.replace("i > j", "i >= j").replace("  if i == j: return 0\n", ""))
+        self.compile(LIMITS.replace("i == j", "j == i"))
+        self.compile(LIMITS.replace("v[0]", "v[v.length - 1]"))
+        for old, new in [
+            ("  if xs.length == 0: return 0\n", ""),
+            ("xs.length - 1", "xs.length - 2"),
+            ("xs.length - 1", "xs.length"),
+            ("min i", "max i"),
+            ("  if i == j: return 0\n", ""),
+            ("if i == j", "if i == 0"),
+            ("v[0]", "v[1]"),
+            ("if i == j", "let stop = j\n  stop := xs.length\n  if i == stop"),
+        ]:
+            with self.subTest(change=new):
+                source = LIMITS.replace(old, new)
+                self.compile(source, runtime=True)
+                self.compile(source, rejection="index_proof_required")
+
+    def test_minimum_requires_one_bounded_operand(self):
+        source = """func read (xs: #[U32]) -> (ys: #[U32]) -> (i: U32) -> (cap: U32): U32 =>
+  if cap >= xs.length: return 0
+  let k = min cap i
+  return xs[k]
+io run (x: U32): U32 => read #[11, 22] #[33, 44, 55] x 1
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "4294967295"), "22")
+        for change in ["cap > xs.length", "cap >= ys.length"]:
+            self.compile(source.replace("cap >= xs.length", change), rejection="index_proof_required")
+        self.compile(source.replace("return xs[k]", "k := xs.length\n  return xs[k]"),
+                     rejection="index_proof_required")
+
+    def test_minimum_uses_resolved_comparison(self):
+        byte = """io run (x: U32): U32 =>
+  let b: 0..256 = min x 255
+  return b
+"""
+        self.compile(byte)
+        self.assertEqual(cli("run", self.module, "run", "4294967295"), "255")
+        self.compile("func pick x -> y => if x < y then x else y\n" + byte.replace("min x", "pick x"))
+        self.compile(byte.replace("min x", "max x"), rejection="type_mismatch")
+        fake = "func min (x: U32) -> (y: U32): U32 => x\n"
+        self.compile(fake + LIMITS, rejection="index_proof_required")
+        self.compile(fake + byte, rejection="type_mismatch")
+        prelude = self.work / "prelude.sq"
+        prelude.write_text(PRELUDE.read_text().replace("U32.lt = @u32.lt", "U32.lt = @u32.gt"))
+        clamp = LIMITS[LIMITS.index("func clamp"):LIMITS.index("func first")]
+        clamp += "io run (x: U32): U32 => clamp #[11, 22] x\n"
+        self.compile(clamp, prelude=prelude, rejection="index_proof_required")
+        self.compile(byte, prelude=prelude, rejection="type_mismatch")
 
     def test_paths(self):
         self.compile(PATHS)

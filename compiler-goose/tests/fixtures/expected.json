@@ -3062,6 +3062,47 @@
    "wasm_bytes": 10583,
    "wasm_sha256": "66d8c5a647e32567d2271ba8489757cc199e69dbc3c2dedb44be7c45884e4556"
   },
+  "flow_limits.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 5,
+     "body_lowerings": 5,
+     "check_occurs_steps": 98,
+     "checker": {
+      "associated_steps": 85,
+      "inference_steps": 324,
+      "instantiations": 29,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 1,
+      "obligations_appended": 2,
+      "pending_peak": 2,
+      "projection_memo_hits": 0,
+      "shared_uses": 1,
+      "use_expansions": 1
+     },
+     "core_nodes": 5322,
+     "effect_rows": 186,
+     "emitted_functions": 34,
+     "filename": "flow_limits.sq",
+     "files": 2,
+     "imported_schemes": 14,
+     "kind": "compilation",
+     "row_versions": 56,
+     "shared_modules": 0,
+     "source_bytes": 70546,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 205,
+     "type_nodes": 622,
+     "type_versions": 67,
+     "wasm_bytes": 5601
+    }
+   ],
+   "wasm_bytes": 5601,
+   "wasm_sha256": "1db49da2ee9f964098494163a6eb503b2536cda8abde4391d000dce741fcadf5"
+  },
   "flow_proofs.sq": {
    "exit": 0,
    "records": [

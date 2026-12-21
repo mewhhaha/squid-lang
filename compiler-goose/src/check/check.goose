@@ -547,6 +547,9 @@ struct PendingLiteral {
     validated: bool = false,
 }
 struct FlowNarrow {
+    // When nonzero this fact is binding <= upper, or binding < upper.
+    upper: u32 = 0,
+    strict: bool = false,
     condition: u32 = 0,
     binding: u32 = 0,
     field1: u32 = 0,
@@ -6511,32 +6514,45 @@ fn tryDomainWiden(self_:Engine&,expr_id:u32,actual_ty:u32,expected_ty:u32)->bool
  let a=self_.types.head(actual_ty,0);
  let e=self_.types.head(expected_ty,0);
  if a==e || a==0 || e==0 {return false;}
- if storage::isIntDomain(self_.types,a) {
-  if storage::isIntDomain(self_.types,e) {
-   if storage::intDomainSubset(self_.types,a,e) {
-    self_.recordCoercion(expr_id,e);
-    return true;
-   }
-  } else if storage::intDomainFitsScalar(self_.types,a,e) {
+ if storage::isIntDomain(self_.types,e) {
+  if storage::isIntDomain(self_.types,a) && storage::intDomainSubset(self_.types,a,e) {
    self_.recordCoercion(expr_id,e);
    return true;
   }
- } else if storage::isIntDomain(self_.types,e) {
-  let e_car=storage::intDomainCarrier(self_.types,e);
-  if a==e_car && (a==types::u8_type || a==types::u16_type || a==types::u32_type || a==types::u64_type) {
-   let ok_iv,ilo,ihi=evalExprInterval(self_,expr_id,a);
-   if ok_iv {
-    var esegs:storage::IntSeg[16]=[storage::IntSeg{0,0};16];
-    let ok_e,_,en,esgn=storage::readIntDomain(self_.types,e,esegs[..]);
-    if ok_e && !esgn {
-     for si in 0..en {
-      if esegs[si].lo<=ilo && ihi<=esegs[si].hi {
-       self_.recordCoercion(expr_id,e);
-       return true;
-      }
-     }
-    }
+  // A direct guard may already have converted the expression to a domain.
+  // Compute additional bounds in the original binding's integer type.
+  var carrier = a;
+  let id = unwrapGroupNode(self_.tree, expr_id);
+  if id != 0 && self_.tree.node(id).tag == ast::tag_name && isNarrowableBinding(self_, self_.resolved[id]) &&
+      !firstDot(self_.pool.get(self_.tree.node(id).a)).present {
+   carrier = self_.types.head(self_.bindings[self_.resolved[id]].ty, 0);
+  }
+  let scalar, _, _, signed = storage::scalarRange(carrier);
+  if !scalar { return false; }
+  if signed || a != storage::intDomainCarrier(self_.types,e) {
+   if id == 0 || self_.tree.node(id).tag != ast::tag_name { return false; }
+   let binding = self_.resolved[id];
+   var linked = false;
+   for &edge in self_.flow_narrowings[..self_.flow_narrowing_len] {
+    if edge.upper != 0 && (edge.binding == binding || edge.upper == binding) { linked = true; break; }
    }
+   if !linked { return false; }
+  }
+  let ok_iv,ilo,ihi=evalExprInterval(self_,expr_id,carrier);
+  if !ok_iv || !storage::valLeMixed(ilo,signed,ihi,signed) { return false; }
+  var esegs:storage::IntSeg[16]=[storage::IntSeg{0,0};16];
+  let ok_e,_,en,esgn=storage::readIntDomain(self_.types,e,esegs[..]);
+  if !ok_e { return false; }
+  for si in 0..en {
+   if storage::valLeMixed(esegs[si].lo,esgn,ilo,signed) && storage::valLeMixed(ihi,signed,esegs[si].hi,esgn) {
+    self_.recordCoercion(expr_id,e);
+    return true;
+   }
+  }
+ } else if storage::isIntDomain(self_.types,a) {
+  if storage::intDomainFitsScalar(self_.types,a,e) {
+   self_.recordCoercion(expr_id,e);
+   return true;
   }
  } else if storage::isStrDomain(self_.types,a) {
   if storage::isStrDomain(self_.types,e) {
@@ -7175,8 +7191,40 @@ recursive fn beginGlobalBody(self_:Engine&,binding:u32,context:GlobalContext&)->
  if declaration.annotation!=0 {let value,err=self_.annotation(declaration.annotation);if err!=Error.none {return default<GlobalFrame>(),err;}required=value;let written=self_.tree.node(declaration.annotation);if self_.contextualData(required) || self_.effectFamilyNominal(required).present || written.tag==ast::tag_type_usage || (written.tag==ast::tag_type_function && self_.tree.node(written.a).tag==ast::tag_type_binder) {self_.expr_types[declaration.annotation]=required;}}
  self_.body_elaborations+=1;return GlobalFrame{binding:binding,id:id,required:required,initializer_diagnostics:initial,operations_before:self_.operation_uses.len,context:canonicalGlobalContext(context), ..},Error.none;
 }
+// Remember a generic selector only after its binary operator has resolved
+// to direct dispatch. Its comparison still depends on the caller's carrier.
+fn selectorKind(self_: const Engine&, body: u32) -> u8 {
+ let a = self_.tree.node(body);
+ if a.tag != ast::tag_lambda { return 0; }
+ let b = self_.tree.node(a.b);
+ if b.tag != ast::tag_lambda { return 0; }
+ let choice = self_.tree.node(b.b);
+ if choice.tag != ast::tag_if_expr { return 0; }
+ let test = self_.tree.node(choice.a);
+ if test.tag != ast::tag_binary { return 0; }
+ let proj = self_.projections[choice.a];
+ if proj == 0xffffffff || (proj & 0xc0000000) != binary_dispatch_tag_base { return 0; }
+ let left = self_.resolved[a.a];
+ let right = self_.resolved[b.a];
+ if left == 0 || right == 0 || left == right { return 0; }
+ for id in [test.b, test.c, choice.b, choice.c] {
+  let n = self_.tree.node(id);
+  if n.tag != ast::tag_name || firstDot(self_.pool.get(n.a)).present { return 0; }
+ }
+ if self_.resolved[test.b] != left || self_.resolved[test.c] != right ||
+    self_.resolved[choice.b] != left || self_.resolved[choice.c] != right { return 0; }
+ let member = self_.pool.get(proj & 0x3fffffff);
+ if member == "lt" { return squid_check_capability_flow::select_lt; }
+ if member == "gt" { return squid_check_capability_flow::select_gt; }
+ return 0;
+}
+
 recursive fn finishGlobal(self_:Engine&,frame:const GlobalFrame&,value:u32)->Error {
  let binding=frame.binding;let id=frame.id;let required=frame.required;let dtag=self_.tree.node(id).tag;var has_attrs=false;var decl_annotation:u32=0;if dtag==ast::tag_value_decl {let declaration=self_.tree.value_decl(id);has_attrs=ast::hasNonHintAttributes(self_.tree,self_.pool,declaration.attributes);decl_annotation=declaration.annotation;}else if dtag==ast::tag_entry_kernel_decl {let declaration=self_.tree.entry_kernel_decl(id);has_attrs=ast::hasNonHintAttributes(self_.tree,self_.pool,declaration.attributes);decl_annotation=declaration.annotation;}else if dtag==ast::tag_entry_process_decl {let declaration=self_.tree.entry_process_decl(id);has_attrs=ast::hasNonHintAttributes(self_.tree,self_.pool,declaration.attributes);decl_annotation=declaration.annotation;}if required!=0 {var origin=id;if has_attrs {origin=decl_annotation;}let err=self_.constrainRaw(self_.bindings[binding].ty,required,origin);if err!=Error.none {return err;}}var value_ty=value;if required!=0 && dtag==ast::tag_value_decl && self_.tryDomainWiden(self_.tree.value_decl(id).body,value_ty,required) {value_ty=required;}var origin=id;if has_attrs && required!=0 {origin=decl_annotation;}let err=self_.constrain(self_.bindings[binding].ty,value_ty,origin);if err!=Error.none {return err;}
+ if dtag == ast::tag_value_decl && self_.bindings[binding].capability_parameters.direct_op == 0 {
+  let selector = selectorKind(self_, self_.tree.value_decl(id).body);
+  if selector != 0 { self_.bindings[binding].capability_parameters.direct_op = selector; }
+ }
  if self_.diagnostics.len==frame.initializer_diagnostics {
   let err=self_.validateArrayLengthBinders(id);if err!=Error.none {return err;}
  }
@@ -8680,6 +8728,45 @@ fn lookupFlowInterval(self_: const Engine&, binding: u32) -> bool, u64, u64 {
     }
     return false, 0, 0;
 }
+// Follow comparisons in one direction, spending at most eight edges per
+// query even on cycles. Flipping the sign bit orders signed bounds as u64.
+recursive fn orderedBound(self_: const Engine&, binding: u32, upper: bool,
+    initial: u64, sign_bit: u64, budget: i64&) -> u64 {
+    var bound = initial;
+    let domain = lookupFlowNarrowing(self_, binding, false);
+    if domain != 0 {
+        let known, _, lo, hi, signed = storage::intDomainBounds(self_.types, domain);
+        if known && signed == (sign_bit != 0) {
+            if upper { bound = hi ^ sign_bit; } else { bound = lo ^ sign_bit; }
+        }
+    }
+    if sign_bit == 0 {
+        let known, lo, hi = lookupFlowInterval(self_, binding);
+        if known {
+            if upper { bound = min(bound, hi); } else { bound = max(bound, lo); }
+        }
+    }
+    for &edge in self_.flow_narrowings[..self_.flow_narrowing_len] {
+        if budget == 0 { break; }
+        if edge.upper == 0 { continue; }
+        var other = edge.binding;
+        if upper {
+            if binding != edge.binding { continue; }
+            other = edge.upper;
+        } else if binding != edge.upper { continue; }
+        budget--;
+        var next = orderedBound(self_, other, upper, initial, sign_bit, budget);
+        if upper {
+            if edge.strict && next > 0 { next--; }
+            bound = min(bound, next);
+        } else {
+            if edge.strict && next < 0xffffffffffffffff { next++; }
+            bound = max(bound, next);
+        }
+    }
+    return bound;
+}
+
 fn lookupFlowMinArrayPath(self_: const Engine&, binding: u32, field1: u32, field2: u32) -> u32 {
     if binding == 0 { return 0; }
     var i = self_.flow_narrowing_len;
@@ -9306,7 +9393,22 @@ recursive fn collectCondNarrowings(self_: Engine&, raw_id: u32, negate: bool, ou
     }
     if op == types::Operator.none { return Error.none; }
     let ok_v, val_u, val_neg = constExprSignedInt(self_, val_node);
-    if !ok_v { return Error.none; }
+    if !ok_v {
+        // Keep variable comparisons until a domain is requested. This works
+        // in either guard order and across successive early returns.
+        if f1 != 0 || f2 != 0 || eff_op == "!=" || eff_op == "==" { return Error.none; }
+        let other, of1, of2, _ = extractNarrowPath(self_, val_node);
+        if other == 0 || other == binding || of1 != 0 || of2 != 0 { return Error.none; }
+        let carrier = self_.types.head(self_.bindings[binding].ty, 0);
+        let scalar, _, _, _ = storage::scalarRange(carrier);
+        if !scalar || carrier != self_.types.head(self_.bindings[other].ty, 0) { return Error.none; }
+        var lower = binding;
+        var upper = other;
+        if eff_op == ">" || eff_op == ">=" { lower = other; upper = binding; }
+        out[out_len] = FlowNarrow {binding: lower, upper: upper, strict: eff_op == "<" || eff_op == ">", ..};
+        out_len++;
+        return Error.none;
+    }
     var cur_i = lookupFlowNarrowingPath(self_, binding, f1, f2, false);
     if cur_i == 0 {
         for oi in 0..out_len {
@@ -9330,6 +9432,30 @@ fn pushFlowNarrowings(self_: Engine&, items: const FlowNarrow[:]) {
         }
     }
 }
+fn selectorComparison(self_: const Engine&, leaf: u32, carrier: u32) -> types::Operator {
+    let binding = self_.resolved[leaf];
+    if binding == 0 { return types::Operator.none; }
+    let kind = self_.bindings[binding].capability_parameters.direct_op;
+    var member: u32 = 0;
+    if kind == squid_check_capability_flow::select_lt {
+        let lt, found = self_.pool.lookup("lt");
+        if found { member = lt; }
+    } else if kind == squid_check_capability_flow::select_gt {
+        let gt, found = self_.pool.lookup("gt");
+        if found { member = gt; }
+    }
+    if member == 0 { return types::Operator.none; }
+    let index .= self_.lookupMember(AssociatedMember {Identity {0, carrier}, member});
+    if !index { return types::Operator.none; }
+    let method = self_.associated[index];
+    if (method.binding & pending_associated) != 0 {
+        let producer = self_.producerInterface(method.target);
+        if producer.present { return producer.value.capability_parameters.scalar_op; }
+        return types::Operator.none;
+    }
+    return self_.bindings[method.binding].capability_parameters.scalar_op;
+}
+
 // Evaluates conservative unsigned/signed interval bounds for an expression using
 // literals, flow narrowings, IntDomains, arithmetic ops, and min/max.
 recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, depth: i64 = 0) -> bool, u64, u64 {
@@ -9352,40 +9478,23 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
             let sp = self_.pool.get(cn.a);
             let d1 = firstDot(sp);
             if !d1.present {
-                var has_b = false;
-                var blo: u64 = t_lo;
-                var bhi: u64 = t_hi;
-                if !signed {
-                    let ok_iv, ilo, ihi = lookupFlowInterval(self_, b);
-                    if ok_iv && ihi <= t_hi {
-                        has_b = true;
-                        blo = ilo;
-                        bhi = ihi;
-                    }
+                if self_.types.head(self_.bindings[b].ty, 0) == carrier {
+                    var sign_bit: u64 = 0;
+                    if signed { sign_bit = 0x8000000000000000; }
+                    var budget: i64 = 8;
+                    let lo = orderedBound(self_, b, false, t_lo ^ sign_bit, sign_bit, budget) ^ sign_bit;
+                    budget = 8;
+                    let hi = orderedBound(self_, b, true, t_hi ^ sign_bit, sign_bit, budget) ^ sign_bit;
+                    if storage::valLeMixed(lo, signed, hi, signed) { return true, lo, hi; }
+                    return false, 0, 0;
                 }
-                var bty = lookupFlowNarrowing(self_, b, false);
-                if bty == 0 && (cid as i64) < self_.expr_types.len { bty = self_.types.head(self_.expr_types[cid], 0); }
-                if bty != 0 {
-                    let ok_d, _, dlo, dhi, dsgn = storage::intDomainBounds(self_.types, bty);
-                    if ok_d && dsgn == signed {
-                        if !signed && dhi <= t_hi {
-                            if has_b {
-                                if dlo > blo { blo = dlo; }
-                                if dhi < bhi { bhi = dhi; }
-                            } else { has_b = true; blo = dlo; bhi = dhi; }
-                        } else if signed && (dlo as! i64) >= (t_lo as! i64) && (dhi as! i64) <= (t_hi as! i64) {
-                            return true, dlo, dhi;
-                        }
-                    }
-                    let ok_sr, slo, shi, ssgn = storage::scalarRange(bty);
-                    if ok_sr && ssgn == signed && !signed && shi <= t_hi {
-                        if has_b {
-                            if slo > blo { blo = slo; }
-                            if shi < bhi { bhi = shi; }
-                        } else { has_b = true; blo = slo; bhi = shi; }
-                    }
-                }
-                if has_b && blo <= bhi { return true, blo, bhi; }
+                let ty = self_.types.head(self_.expr_types[cid], 0);
+                let known, _, lo, hi, sgn = storage::intDomainBounds(self_.types, ty);
+                if known && sgn == signed && storage::valLeMixed(t_lo, signed, lo, sgn) &&
+                    storage::valLeMixed(hi, sgn, t_hi, signed) { return true, lo, hi; }
+                let scalar, slo, shi, ss = storage::scalarRange(ty);
+                if scalar && ss == signed && storage::valLeMixed(t_lo, signed, slo, ss) &&
+                    storage::valLeMixed(shi, ss, t_hi, signed) { return true, slo, shi; }
                 return true, t_lo, t_hi;
             }
             let rest1 = sp[d1.value + 1..];
@@ -9511,12 +9620,12 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
             let pn = self_.tree.node(p);
             let leaf = unwrapGroupNode(self_.tree, pn.a);
             if leaf != 0 && self_.tree.node(leaf).tag == ast::tag_name {
-                let fname = self_.pool.get(self_.tree.node(leaf).a);
-                if fname == "min" || fname == "max" {
+                let comparison = selectorComparison(self_, leaf, carrier);
+                if comparison == types::Operator.less || comparison == types::Operator.greater {
                     let ok_l, llo, lhi = evalExprInterval(self_, pn.b, carrier, depth + 1);
                     let ok_r, rlo, rhi = evalExprInterval(self_, cn.b, carrier, depth + 1);
                     if ok_l && ok_r {
-                        if fname == "min" {
+                        if comparison == types::Operator.less {
                             return true, if llo < rlo { llo } else { rlo }, if lhi < rhi { lhi } else { rhi };
                         }
                         return true, if llo > rlo { llo } else { rlo }, if lhi > rhi { lhi } else { rhi };

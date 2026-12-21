@@ -1538,7 +1538,21 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         if n.c == ops::opCode(ops::Op.view) {
             let start = numberRangeImpl(units, m, definitions, args[1], facts, ArgumentRanges {}, budget);
             let end = numberRangeImpl(units, m, definitions, args[2], facts, ArgumentRanges {}, budget);
-            return arithmetic(core::Op.sub, end, start, 0xffffffff);
+            var length = arithmetic(core::Op.sub, end, start, 0xffffffff);
+            // Creating a view already establishes start <= end. A strict
+            // order or unequal endpoints therefore excludes an empty view.
+            if length.lo == 0 && length.hi != 0 {
+                for &fact in facts {
+                    if factProvesLt(units, m, definitions, fact, args[1], args[2]) ||
+                        (fact.comparison == core::Op.not_equal &&
+                         ((sameTerm(units, m, definitions, fact.left, args[1]) && sameTerm(units, m, definitions, fact.right, args[2])) ||
+                          (sameTerm(units, m, definitions, fact.left, args[2]) && sameTerm(units, m, definitions, fact.right, args[1])))) {
+                        length.lo = 1;
+                        break;
+                    }
+                }
+            }
+            return length;
         }
         if n.c == ops::opCode(ops::Op.full_view) ||
             n.c == ops::opCode(ops::Op.copy) ||
