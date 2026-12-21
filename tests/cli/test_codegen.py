@@ -43,6 +43,32 @@ class Codegen(unittest.TestCase):
                 for x, y in calls:
                     self.assertEqual(cli("run", module, "run", str(x)), str(y))
 
+    def test_returned_consumer_callbacks(self):
+        fixtures = "../../compiler-goose/tests/fixtures/"
+        # The four-way consumer still has generic min/max calls. Neither
+        # consumer should dispatch its combined step or finalizer indirectly.
+        for name, limit, cases in [
+            ("consumer_pair", 0, [("0", "0"), ("6", "6")]),
+            ("consumer_four", 4, [("#[]", "0"), ("#[7, 2, 4]", "25")]),
+        ]:
+            with self.subTest(program=name):
+                module, wat = self.build(fixtures + name)
+                indirect = re.findall(r"\b(?:return_)?call_indirect\b", wat)
+                self.assertLessEqual(len(indirect), limit)
+                for arg, expected in cases:
+                    self.assertEqual(cli("run", module, "stats", arg), expected)
+
+    def test_tuple_callbacks_preserve_early_returns_and_captures(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/tuple_callbacks")
+        for n, chosen, captured, twice in [
+            ("0", "41", "22", "0"),
+            ("1", "55", "32", "2112"),
+            ("2", "16", "42", "4224"),
+        ]:
+            self.assertEqual(cli("run", module, "choose", n), chosen)
+            self.assertEqual(cli("run", module, "captured", n), captured)
+            self.assertEqual(cli("run", module, "twice", n), twice)
+
     def test_packed_scalars_and_switches(self):
         module, wat = self.build("compiler/scalar_niches_packing_switches_division_and_length_folding")
         for op in ("i32.load8_u", "i32.load8_s", "i32.load16_u", "i32.store8", "i32.store16", "br_table"):

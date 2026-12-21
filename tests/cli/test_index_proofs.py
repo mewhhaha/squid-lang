@@ -13,6 +13,7 @@ PRELUDE = ROOT / "std/prelude.sq"
 NEIGHBORS = (FIXTURES / "flow_neighbors.sq").read_text()
 LIMITS = (FIXTURES / "flow_limits.sq").read_text()
 FLOW = (FIXTURES / "flow_proofs.sq").read_text()
+NESTED = (FIXTURES / "index_nested.sq").read_text()
 PATHS = (FIXTURES / "index_proof_paths.sq").read_text()
 
 
@@ -426,6 +427,108 @@ io run (x: U32): U32 => read #[11, 22] #[33, 44, 55] x 1
         clamp += "io run (x: U32): U32 => clamp #[11, 22] x\n"
         self.compile(clamp, prelude=prelude, rejection="index_proof_required")
         self.compile(byte, prelude=prelude, rejection="type_mismatch")
+
+    def test_nested_computed_members_cannot_preserve_length(self):
+        accessor = """type Inner is data = $Inner { xs: #[U32], y: U32 }
+func Inner.chosen (self: Inner): &[U32] => &self.xs[..]
+io run (n: U32): U32 =>
+  let state = { outer: { inner: $Inner { xs: #[10, 11], y: 1 } } }
+  if n >= state.outer.inner.chosen.length: return 0
+  state.outer.inner.xs := #[]
+  return state.outer.inner.chosen[n]
+"""
+        copy = """type State is data = $State { outer: { inner: { xs: #[U32] } } }
+func State.copy (self: State): State => $State { outer: { inner: { xs: #[] } } }
+io run (n: U32): U32 =>
+  let state = $State { outer: { inner: { xs: #[10, 11] } } }
+  if n >= state.outer.inner.xs.length: return 0
+  let next = state.copy
+  return next.outer.inner.xs[n]
+"""
+        for source in [accessor, copy]:
+            self.compile(source, rejection="index_proof_required")
+            self.compile(source, runtime=True)
+            self.assertEqual(cli("run", self.module, "run", "2"), "0")
+            cli("run", self.module, "run", "0", status=3)
+
+    def test_nested_arrays(self):
+        for runtime in [False, True]:
+            report = self.compile(NESTED, runtime=runtime)
+            self.assertIn("index_dynamic=0 ", report)
+            for i, result in [(0, 0), (1, 0), (2, 24), (3, 24), (4, 0), (4294967295, 0)]:
+                self.assertEqual(cli("run", self.module, "run", str(i)), str(result))
+        for old, new in [
+            ("n >= state.table.left.xs.length", "n > state.table.left.xs.length"),
+            ("n >= state.table.left.xs.length", "n >= state.table.right.xs.length"),
+            ("left.xs[..2]", "right.xs[..2]"),
+            ("state.table.left.serial := 7", "state.table.left.xs := #[]"),
+            ("state.table.right.xs := #[]", "state.table.left := $Column { xs: #[], serial: 1 }"),
+        ]:
+            with self.subTest(change=new):
+                source = NESTED.replace(old, new)
+                self.compile(source, runtime=True)
+                self.compile(source, rejection="index_proof_required")
+
+    def test_nested_length_survives_only_preserving_paths(self):
+        prefix = NESTED.split("  if n >=")[0]
+        check = "  if n >= state.table.left.xs.length: return 0\n"
+        read = "  return state.table.left.xs[n]\n"
+        for change in [
+            "state.table.left.xs[n] := 10",
+            "state.table.left.serial := n",
+            "state.table.right.xs := #[]",
+            "state.table.right := $Column { xs: #[], serial: n }",
+        ]:
+            for control in ["  {}\n", "  if n == 0:\n    {}\n", "  for i in 0..2:\n    {}\n"]:
+                with self.subTest(change=change, control=control):
+                    self.compile(prefix + check + control.format(change) + read)
+                    self.assertEqual(cli("run", self.module, "run", "0"), "10")
+        for change in [
+            "state.table.left.xs := #[]",
+            "state.table.left := $Column { xs: #[], serial: n }",
+            "state.table := $Table { left: $Column { xs: #[], serial: n }, right: $Column { xs: #[1], serial: n } }",
+            "n := state.table.left.xs.length",
+        ]:
+            for control in ["  {}\n", "  if n == 0:\n    {}\n", "  for i in 0..2:\n    {}\n    break\n"]:
+                with self.subTest(change=change, control=control):
+                    source = prefix + check + control.format(change)
+                    self.compile(source + read, rejection="index_proof_required")
+                    self.compile(source + check + read)
+                    self.assertEqual(cli("run", self.module, "run", "0"), "0")
+
+    def test_nested_views_require_the_same_length(self):
+        source = NESTED.split("  if n >=")[0] + """  if n > state.table.left.xs.length: return 0
+  state.table.left.serial := 1
+  let view = &state.table.left.xs[..n]
+  return view.length
+"""
+        self.compile(source)
+        for n, result in [(0, 0), (4, 4), (5, 0)]:
+            self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
+        for change in ["state.table.left.xs := #[]", "n := 99"]:
+            self.compile(source.replace("state.table.left.serial := 1", change),
+                         rejection="index_proof_required")
+
+    def test_deep_bounds_use_every_field(self):
+        for depth in (3, 4, 8, 9, 12, 24):
+            value = "{ xs: #[10u32, 11], flag: 4u32 }"
+            for _ in range(depth - 1):
+                value = "{ inner: " + value + " }"
+            parent = "state" + ".inner" * (depth - 1)
+            source = f"""io run (n: U32): U32 =>
+  let state = {value}
+  if {parent}.xs.length < 2: return 0
+  let first = &{parent}.xs[..1]
+  {parent}.xs[1] := n
+  {parent}.flag := 3
+  if first.length == 0: return 0
+  return first[0] + {parent}.xs[1]
+"""
+            with self.subTest(depth=depth):
+                self.compile(source)
+                self.assertEqual(cli("run", self.module, "run", "7"), "17")
+                self.compile(source.replace(".flag := 3", ".xs := #[]"),
+                             rejection="index_proof_required")
 
     def test_paths(self):
         self.compile(PATHS)

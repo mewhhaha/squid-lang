@@ -1,0 +1,41 @@
+// The same callback type can carry a different environment on each path.
+@[inline]
+func select (args: (U32 -> U32, U32 -> U32, Maybe U32)): (U32 -> U32, U32 -> U32) =>
+  let (f, g, $Just _) = args else: return ((func x => x + 4), (func x => x + 1))
+  let a = func x => f x
+  let b = func x => g x
+  return (a, b)
+
+@[inline]
+func offset (args: (U32 -> U32, U32)): (U32 -> U32, U32 -> U32) =>
+  let (f, n) = args
+  let a = func x => f x + n
+  let b = func x => f x
+  return (a, b)
+
+io choose (n: U32): U32 =>
+  let inc = func (x: U32) => x + 1
+  let shift = func (x: U32) => x + n + 4
+  let choice = if n == 0 then $Nothing else $Just n
+  let first = if n == 1 then shift else inc
+  let (f, g) = select (first, shift, choice)
+  return f 0 * 10 + g 0
+
+io captured (n: U32): U32 =>
+  let (a, b) = offset ((func (x: U32) => x + 2), n)
+  return a 0 * 10 + b 0
+
+// Both returned tuples stay live. Each must keep its own input callbacks.
+@[inline]
+func compose (args: (U32 -> U32, U32 -> U32)): (U32 -> U32, U32 -> U32) =>
+  let (f, g) = args
+  let forward = func x => g (f x)
+  let reverse = func x => f (g x)
+  return (forward, reverse)
+
+io twice (n: U32): U32 =>
+  let plus = func (x: U32) => x + n
+  let scale = func (x: U32) => x * 2
+  let (a, b) = compose (plus, scale)
+  let (c, d) = compose (scale, plus)
+  return a 0 * 1000 + b 0 * 100 + c 0 * 10 + d 0

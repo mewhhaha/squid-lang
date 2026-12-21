@@ -1,0 +1,37 @@
+before 5042 opt-totals: index_proven=0 index_dynamic=1 specialization_known=0 specialization_declined=0 budget_exhausted=0
+after 5033 opt-totals: index_proven=1 index_dynamic=0 specialization_known=0 specialization_declined=0 budget_exhausted=0
+control 5033 opt-totals: index_proven=1 index_dynamic=0 specialization_known=0 specialization_declined=0 budget_exhausted=0
+tiered before
+[function 0: inlining direct call #1 to function 9]
+[function 0: inlining direct call #4 to function 12]
+[function 0: emitted 253 nodes]
+tiered after
+[function 0: inlining direct call #1 to function 9]
+[function 0: inlining direct call #4 to function 12]
+[function 0: emitted 247 nodes]
+optimizing before
+[function 0: inlining direct call #0 to function 6]
+[function 0: inlining direct call #1 to function 9]
+[function 0: emitted 512 nodes]
+optimizing after
+[function 0: inlining direct call #0 to function 6]
+[function 0: inlining direct call #4 to function 12]
+[function 0: emitted 479 nodes]
+factor6 before
+[function 0: inlining direct call #0 to function 6]
+[function 0: inlining direct call #1 to function 9]
+[function 0: inlining direct call #2 to function 9]
+[function 0: inlining direct call #3 to function 8]
+[function 0: inlining direct call #4 to function 12]
+[function 0: emitted 1003 nodes]
+factor6 after
+[function 0: inlining direct call #0 to function 6]
+[function 0: inlining direct call #1 to function 9]
+[function 0: inlining direct call #2 to function 9]
+[function 0: inlining direct call #3 to function 8]
+[function 0: inlining direct call #4 to function 12]
+[function 0: emitted 997 nodes]
+disabled before
+[function 0: emitted 178 nodes]
+disabled after
+[function 0: emitted 172 nodes]
