@@ -13,6 +13,7 @@ FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 SOURCE = (FIXTURES / "ownership_paths.sq").read_text()
 GUARDS = (FIXTURES / "ownership_guards.sq").read_text()
 FIELD_RANGES = (FIXTURES / "ownership_field_ranges.sq").read_text()
+NESTED = (FIXTURES / "ownership_nested.sq").read_text()
 MULTIPLE = (FIXTURES / "ownership_multiple.sq").read_text()
 RANGES = (FIXTURES / "ownership_ranges.sq").read_text()
 
@@ -179,6 +180,184 @@ class OwnershipPaths(unittest.TestCase):
         self.compile(source)
         self.assertEqual(cli("run", self.module, "run", "7"), "48")
         self.compile(source.replace("state.xs[2] := n", "state.xs[3] := n"), "aliased_update")
+
+    def test_open_record_siblings(self):
+        # Like Ink's frame builder, borrow one generic field through an
+        # intermediate name, then write another after its own last read.
+        source = """func edit (own state) =>
+  let ys: #[1; U32] = state.ys
+  let xs: #[1; U32] = state.xs
+  let view = &ys[..]
+  let a = xs.length + view.length
+  state.xs[0] := a + 4
+  return state
+
+io run (n: U32): U32 =>
+  let input: { xs: #[1; U32], ys: #[1; U32] } = { xs: #[n], ys: #[4u32] }
+  let result = edit input
+  return result.xs[0]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "6")
+        self.compile(source.replace("return state", "let b = xs[0]\n  return state"), "aliased_update")
+
+    def test_nested_paths_require_owned_storage(self):
+        source = """io run (n: U32): U32 =>
+  let xs: #[5; U32] = #[1, 2, 3, 4, 5]
+  let state = { left: { xs: xs }, right: { xs: xs } }
+  let first = &state.left.xs[..1]
+  state.left.xs[1] := n
+  if first.length == 0: return 0
+  return first[0] + state.right.xs[1]
+"""
+        self.compile(source, "aliased_update")
+        self.compile(source.replace("let state =", "let ys: #[5; U32] = #[2, 3, 4, 5, 6]\n  let state =")
+                     .replace("right: { xs: xs }", "right: { xs: ys }"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "4")
+
+    def test_nested_variable_guard(self):
+        source = NESTED.split("  let first")[0] + """  if n >= 5 or n < 2: return 0
+  let view = &state.left.xs[..2]
+  state.left.xs[n] := 6
+  if view.length < 2: return 0
+  return view[1] + state.left.xs[n]
+"""
+        self.compile(source)
+        for n, result in [(1, 0), (2, 17), (4, 17), (5, 0)]:
+            self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
+        self.compile(source.replace("n < 2", "n < 1"), "aliased_update")
+        self.compile(source.replace("let view", "let n = 1u32\n  let view"), "aliased_update")
+
+    def test_nested_accessor_borrows_its_receiver(self):
+        accessor = "func Column.chosen (self: Column): &[U32] => &self.xs[..]\n\n"
+        source = NESTED.split("  let first")[0].replace("io run", accessor + "io run") + """  let head = state.right.chosen
+  state.right.xs[0] := n
+  if head.length == 0: return 0
+  return head[0]
+"""
+        self.compile(source, "aliased_update")
+        self.compile(source.replace("right.xs[0] := n", "left.xs[0] := n"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "20")
+
+    def test_nested_dynamic_array_returns_to_its_owner(self):
+        source = NESTED.split("  let first")[0].replace("#[5; U32]", "#[U32]") + """  if state.left.xs.length < 5: return 0
+  let first = &state.left.xs[..2]
+  let last = &state.left.xs[3..]
+  state.left.xs[2] := n
+  state.left.serial := 42
+  state.left.xs[2] := self + 1
+  if first.length == 0 or last.length == 0: return 0
+  let saved = first[0] + last[0]
+  state.left.xs := self.push n
+  if state.left.xs.length < 6: return 0
+  return saved + state.left.xs[2] + state.left.xs[5]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "38")
+        self.compile(source.replace("state.left.serial := 42", "state.left.xs := self.push n"), "own_argument")
+
+    def test_nested_paths(self):
+        self.compile(NESTED)
+        self.assertEqual(cli("run", self.module, "run", "7"), "160")
+        for old, new, holder in [
+            ("left.xs[2] := n", "left.xs[1] := n", "first"),
+            ("left.xs[2] := self + 1", "left.xs[3] := n", "last"),
+            ("right.xs[3] := 6", "right.xs[0] := 6", "other"),
+            ("left.xs[0] := 42", "left.xs[4] := 42", "last"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(NESTED.replace(old, new), "aliased_update")
+                result = cli("check", self.work / "entry.sq", "--explain-proofs", "--json", status=1)
+                self.assertIn(f"borrow held by `{holder}`", json.loads(result.splitlines()[0])["message"])
+
+    def test_nested_ancestors_and_escape(self):
+        start = NESTED.split("  let last")[0]
+        for alias, read in [("state", "alias.left.xs[1]"), ("state.left", "alias.xs[1]"),
+                            ("state.left.xs", "alias[1]")]:
+            for update in ("", "  state.left.serial := n\n"):
+                with self.subTest(alias=alias, update=update):
+                    source = start + f"  let alias = {alias}\n" + update + f"""  if first.length == 0: return 0
+  let a = first[0]
+  state.left.xs[2] := n
+  return a + {read}
+"""
+                    self.compile(source, "aliased_update")
+                    if alias != "state":
+                        self.compile(source.replace("left.xs[2] := n", "right.xs[2] := n"))
+        for escaped, read in [("let alias = state.left\n  let pair = (alias, n)", "held.xs[0]"),
+                              ("let pair = (first, n)", "held.length")]:
+            source = start + f"""  let second = &state.left.xs[3..]
+  {escaped}
+  if first.length == 0 or second.length == 0: return 0
+  let a = first[0] + second[0]
+  state.left.xs[0] := n
+  let (held, k) = pair
+  return a + k + {read}
+"""
+            self.compile(source, "aliased_update")
+            self.compile(source.replace("left.xs[0] := n", "right.xs[0] := n"))
+
+    def test_nested_replacement(self):
+        source = NESTED.split("  let last")[0] + """  let alias = state.left
+  state.left := $Column { xs: #[30, 31, 32, 33, 34], serial: 2 }
+  state.left.xs[0] := n
+  if first.length == 0: return 0
+  return alias.xs[0] + first[0] + state.left.xs[0]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "27")
+        # A previous reader must never restore the fact of a newly shared array.
+        shared = source.replace("#[30, 31, 32, 33, 34]", "state.right.xs").replace(
+            "  state.left.xs[0] := n\n", "").replace("  return alias.xs[0] + first[0] +", """  let old = alias.xs[0] + first[0]
+  state.left.xs[0] := n
+  return old + state.right.xs[0] +""")
+        self.compile(shared, "aliased_update")
+
+    def test_nested_loop(self):
+        source = NESTED.split("  let other")[0] + """  for x in first:
+    state.left.serial := self + x
+  if last.length == 0: return 0
+  state.left.xs[2] := n
+  return state.left.serial + last[0] + state.left.xs[2]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "41")
+        self.compile(source.replace("left.xs[2] := n", "left.xs[3] := n"), "aliased_update")
+
+    def test_nested_index_is_relative_to_its_own_array(self):
+        source = """io run (n: U32): U32 =>
+  let state: { table: { rows: #[2; #[2; U32]] } } = { table: { rows: #[#[10u32, 11], #[20, 21]] } }
+  if state.table.rows.length < 2: return 0
+  let row = state.table.rows[0]
+  if row.length < 2 or state.table.rows[1].length < 2: return 0
+  state.table.rows[1][0] := n
+  return row[1] + state.table.rows[1][0]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "18")
+        self.compile(source.replace("let row = state.table.rows[0]", "let row = &state.table.rows[1][..1]")
+                     .replace("row.length < 2", "row.length == 0").replace("row[1]", "row[0]"),
+                     "aliased_update")
+
+    def test_deep_projection_chains(self):
+        for depth in (3, 8, 9, 12):
+            ty = "#[2; U32]"
+            value = "#[10u32, 11]"
+            for _ in range(depth):
+                ty = "{ inner: " + ty + " }"
+                value = "{ inner: " + value + " }"
+            path = "state" + ".inner" * depth
+            source = f"""io run (n: U32): U32 =>
+  let state: {ty} = {value}
+  let first = &{path}[..1]
+  {path}[1] := n
+  if first.length == 0: return 0
+  return first[0] + {path}[1]
+"""
+            with self.subTest(depth=depth):
+                self.compile(source)
+                self.assertEqual(cli("run", self.module, "run", "7"), "17")
+                self.compile(source.replace("[1] := n", "[0] := n"), "aliased_update")
 
     def test_multiple_readers(self):
         for source in [MULTIPLE, MULTIPLE.replace(

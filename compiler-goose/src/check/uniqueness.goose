@@ -82,10 +82,9 @@ struct Record { default_: Fact, start: u32, len: u32 }
 struct Change { binding: u32, old: Fact, defined: bool = false }
 struct IndexGuard { condition: u32, yes: bool }
 struct LoopOuter { binding: u32, fact: Fact }
-// `holder` borrows from `source`: all of it, or the field `field`. `fact`
-// is what the local, or that field, was before; `kills` how often the
-// local had been taken for good by then.
-struct Loan { holder: u32, source: u32, field: u32, fact: Fact, kills: u32, live: bool, access: u32 = 0 }
+// A live reader saves the ownership fact for its path in loan_fields.
+// An empty path denotes the whole binding.
+struct Loan { holder: u32, source: u32, start: u32, len: u32, fact: Fact, kills: u32, live: bool, access: u32 = 0 }
 // A local a closure captured for the length of one call: its fact before,
 // and how often it had changed once the closure was made.
 struct Captured { binding: u32, fact: Fact, stamp: u32, scalar_loop: bool = false }
@@ -166,6 +165,7 @@ root struct Analyzer {
     // last read has been seen, and how often each local came to be held
     // by something for good.
     loans: Loan[>..<] = [],
+    loan_fields: u32[>..<] = [],
     index_guards: IndexGuard[>..<] = [],
     loan_holds: u32[>..<] = [],
     loan_ended: bool[>..<] = [],
@@ -346,6 +346,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.trail.clear();
     a.touch.clear();
     a.loans.clear();
+    a.loan_fields.clear();
     a.index_guards.clear();
     a.loan_holds.clear();
     a.loan_ended.clear();
@@ -882,11 +883,11 @@ fn kill(self_: Analyzer&, binding: u32) {
             if loan.kills != self_.kills[loan.source] { continue; }
             // An escaped reader prevents any other reader from giving
             // this storage back. Preserve independently owned siblings.
-            if loan.field == 0 {
+            if loan.len == 0 {
                 self_.kills[loan.source] += 1;
             } else {
                 for &other in self_.loans {
-                    if other.live && other.source == loan.source && other.field == loan.field && other.kills == loan.kills {
+                    if other.live && other.source == loan.source && other.kills == loan.kills && pathPrefix(loanPath(self_, loan), loanPath(self_, other)) {
                         other.fact = none;
                     }
                 }
@@ -899,47 +900,85 @@ fn kill(self_: Analyzer&, binding: u32) {
     if partSpent(self_, self_.facts[binding]) { set(self_, binding, spent); return; }
     set(self_, binding, none);
 }
-// `holder` is bound to what `source` still holds: the whole of it, or its
-// field `symbol`. The local, or that field, is shared while the name is in
-// use and gets its fact back afterwards.
-fn borrow(self_: Analyzer&, holder: u32, source: u32, symbol: u32, access: u32 = 0) {
-    if !local(self_, holder) || !local(self_, source) || self_.facts[source] == spent || self_.loan_holds[source] != 0 { kill(self_, source); return; }
-    var saved = self_.facts[source];
-    let whole = wholeLoan(self_, source);
-    if symbol == 0 {
-        set(self_, source, none);
-    } else {
-        let mark = self_.fields.len;
-        self_.fields.push(symbol);
-        if whole >= 0 {
-            // A name borrows the whole local: the field comes out of the
-            // fact that name gives back.
-            saved = field(self_, self_.loans[whole].fact, symbol);
-            let weakened = replace(self_, self_.loans[whole].fact, self_.fields[mark..], none);
-            self_.loans[whole].fact = weakened;
-        } else {
-            saved = field(self_, saved, symbol);
-            let weakened = replace(self_, self_.facts[source], self_.fields[mark..], none);
-            set(self_, source, weakened);
-        }
-        self_.fields.resize(mark);
+fn loanPath(self_: const Analyzer&, loan: Loan) -> const u32[:] {
+    return self_.loan_fields[loan.start..loan.start + loan.len];
+}
+fn pathPrefix(prefix: const u32[:], path: const u32[:]) -> bool {
+    if prefix.len > path.len { return false; }
+    for symbol, at in prefix { if symbol != path[at] { return false; } }
+    return true;
+}
+// The closest enclosing reader holds the fact to split or restore.
+// For equal paths only the earliest live reader carries that fact.
+fn coveringLoan(self_: const Analyzer&, source: u32, path: const u32[:]) -> i64 {
+    var best: i64 = -1;
+    for loan, at in self_.loans {
+        if !loan.live || loan.source != source || loan.kills != self_.kills[source] { continue; }
+        if best >= 0 && self_.loans[best].len >= loan.len { continue; }
+        if pathPrefix(loanPath(self_, loan), path) { best = at; }
     }
-    self_.loans.push(Loan { holder: holder, source: source, field: symbol, fact: saved, kills: self_.kills[source], live: true, access: access });
+    return best;
+}
+fn borrow(self_: Analyzer&, m: const Module&, holder: u32, source: u32, node: u32, direct: bool = false) {
+    if !local(self_, holder) || !local(self_, source) || self_.facts[source] == spent || self_.loan_holds[source] != 0 { kill(self_, source); return; }
+    // Only the first access after a chain of plain projections can
+    // separate indices. A nested index belongs to a different array.
+    let mark = self_.loan_fields.len;
+    var access: u32 = 0;
+    var cursor = node;
+    while cursor != 0 {
+        let n = m.node(cursor);
+        if n.tag == core::Tag.project {
+            // An open row can give a physical field a dispatch signature.
+            // Keep the field separate, but require a static receiver for
+            // an index proof. A member call can observe its entire receiver.
+            if m.dispatchSignature(cursor) != 0 {
+                if calleeBinding(self_, m, cursor) != 0 { break; }
+                access = 0;
+            }
+            let symbol = m.projection(n.b).field;
+            if symbol == 0 { break; }
+            self_.loan_fields.push(symbol);
+            cursor = n.a;
+            continue;
+        }
+        let base = readBase(m, cursor);
+        if base == 0 { break; }
+        self_.loan_fields.resize(mark);
+        access = 0;
+        if direct && cursor == node { access = node; }
+        cursor = base;
+    }
+    if m.localBinding(cursor) != source {
+        self_.loan_fields.resize(mark);
+        access = 0;
+    }
+    let count = self_.loan_fields.len - mark;
+    for i in 0..(count / 2) {
+        let end = mark + count - 1 - i;
+        let symbol = self_.loan_fields[end];
+        self_.loan_fields[end] = self_.loan_fields[mark + i];
+        self_.loan_fields[mark + i] = symbol;
+    }
+    let path = self_.loan_fields[mark..];
+    let parent = coveringLoan(self_, source, path);
+    var saved = none;
+    if parent < 0 {
+        saved = partFact(self_, self_.facts[source], path);
+        set(self_, source, replace(self_, self_.facts[source], path, none));
+    } else if self_.loans[parent].len < count {
+        let suffix = path[self_.loans[parent].len..];
+        let fact = self_.loans[parent].fact;
+        saved = partFact(self_, fact, suffix);
+        self_.loans[parent].fact = replace(self_, fact, suffix, none);
+    }
+    self_.loans.push(Loan { holder: holder, source: source, start: mark as! u32, len: count as! u32, fact: saved, kills: self_.kills[source], live: true, access: access });
     if self_.collect_origins {
         self_.borrow_site[source] = self_.at;
         self_.borrow_holder[source] = holder;
     }
     self_.loan_holds[holder] += 1;
     setLoanEnded(self_, holder, false);
-}
-// The first name that borrows the whole of `source`, as an index into the
-// loans, or -1. It holds the fact the local gets back.
-fn wholeLoan(self_: const Analyzer&, source: u32) -> i64 {
-    for at in 0..self_.loans.len {
-        let loan = self_.loans[at];
-        if loan.live && loan.source == source && loan.field == 0 && loan.kills == self_.kills[source] { return at; }
-    }
-    return -1;
 }
 // Ends the loans made since `mark` whose name has been read for the last
 // time, or all of them when their block ends.
@@ -955,50 +994,37 @@ fn giveBackLoans(self_: Analyzer&, mark: i64, all: bool) {
         self_.loans[at].live = false;
         if self_.loan_holds[loan.holder] != 0 { self_.loan_holds[loan.holder] -= 1; }
         if !local(self_, loan.source) || self_.kills[loan.source] != loan.kills || self_.facts[loan.source] == spent { continue; }
-        // Another name still borrows the same thing: it gives back
-        // instead. The earliest of them holds the fact to give back.
-        var passed = false;
-        for other in 0..self_.loans.len {
-            let still = self_.loans[other];
-            if !still.live || still.source != loan.source || still.field != loan.field || still.kills != loan.kills { continue; }
-            if other > at { self_.loans[other].fact = loan.fact; }
-            passed = true;
-            break;
-        }
-        if passed { continue; }
-        if loan.field == 0 {
-            set(self_, loan.source, loan.fact);
-        } else {
-            let scratch = self_.fields.len;
-            self_.fields.push(loan.field);
-            let whole = wholeLoan(self_, loan.source);
-            if whole >= 0 {
-                // The field goes back into what the name that borrows
-                // the whole local gives back.
-                let restored = replace(self_, self_.loans[whole].fact, self_.fields[scratch..], loan.fact);
-                self_.loans[whole].fact = restored;
-            } else {
-                let restored = replace(self_, self_.facts[loan.source], self_.fields[scratch..], loan.fact);
-                set(self_, loan.source, restored);
-            }
-            self_.fields.resize(scratch);
+        let path = loanPath(self_, loan);
+        let parent = coveringLoan(self_, loan.source, path);
+        if parent < 0 {
+            set(self_, loan.source, replace(self_, self_.facts[loan.source], path, loan.fact));
+        } else if self_.loans[parent].len < loan.len {
+            let enclosing = self_.loans[parent];
+            self_.loans[parent].fact = replace(self_, enclosing.fact, path[enclosing.len..], loan.fact);
+        } else if parent > at {
+            self_.loans[parent].fact = loan.fact;
         }
     }
-    if all { self_.loans.resize(mark); }
+    if all && mark < self_.loans.len {
+        self_.loan_fields.resize(self_.loans[mark].start);
+        self_.loans.resize(mark);
+    }
 }
-// `successor` is the next version of `source` after an update whose path
-// starts at the field `symbol` (0: none). The names that borrow from the
-// old version borrow from the new one, unless the update replaced what
-// they borrowed.
-fn moveLoans(self_: Analyzer&, source: u32, successor: u32, symbol: u32, disjoint: bool = false) {
-    if !local(self_, source) || !local(self_, successor) { return; }
-    // Rebuilding a record drops whole-record loans. A reader of the
-    // old record still sees unchanged fields, so no field loan can
-    // restore them on the new record.
-    let shared = !disjoint && wholeLoan(self_, source) >= 0;
+// Replacing a record detaches readers of that subtree. If a reader
+// sees an enclosing record, it also sees the unchanged siblings in it:
+// none of its descendants may restore ownership on the new version.
+fn moveLoans(self_: Analyzer&, source: u32, successor: u32, path: const u32[:], disjoint: bool = false) {
+    if self_.loans.len == 0 || !local(self_, source) || !local(self_, successor) { return; }
+    var cut = path.len;
+    if !disjoint {
+        for loan in self_.loans {
+            if loan.live && loan.source == source && loan.kills == self_.kills[source] &&
+                loan.len < cut && pathPrefix(loanPath(self_, loan), path) { cut = loan.len; }
+        }
+    }
     for &loan in self_.loans {
         if !loan.live || loan.source != source { continue; }
-        if shared || self_.kills[source] != loan.kills || (!disjoint && loan.field == symbol) {
+        if self_.kills[source] != loan.kills || (!disjoint && pathPrefix(path[..cut], loanPath(self_, loan))) {
             loan.live = false;
             if self_.loan_holds[loan.holder] != 0 { self_.loan_holds[loan.holder] -= 1; }
             continue;
@@ -1997,19 +2023,24 @@ fn source(self_: const Analyzer&, m: const Module&, id: u32) -> Place, bool {
         if found { return target, true; }
         let n = m.node(cursor);
         if n.tag == core::Tag.project { cursor = n.a; continue; }
-        if n.tag == core::Tag.array_op {
-            let operation = m.arrayOperation(cursor);
-            if operation != collections::Op.get && operation != collections::Op.identity { return Place { .. }, false; }
-        } else if n.tag == core::Tag.storage {
-            let operation, unknown = ops::opFromCode(n.c);
-            if unknown != err::Error.none || (operation != ops::Op.view && operation != ops::Op.full_view && operation != ops::Op.suffix_view && operation != ops::Op.read && operation != ops::Op.ref && operation != ops::Op.at && operation != ops::Op.link) { return Place { .. }, false; }
-        } else {
-            return Place { .. }, false;
-        }
-        let children = m.children(cursor);
-        if children.len == 0 { return Place { .. }, false; }
-        cursor = children[0];
+        cursor = readBase(m, cursor);
+        if cursor == 0 { return Place { .. }, false; }
     }
+}
+fn readBase(m: const Module&, cursor: u32) -> u32 {
+    let n = m.node(cursor);
+    if n.tag == core::Tag.array_op {
+        let operation = m.arrayOperation(cursor);
+        if operation != collections::Op.get && operation != collections::Op.identity { return 0; }
+    } else if n.tag == core::Tag.storage {
+        let operation, unknown = ops::opFromCode(n.c);
+        if unknown != err::Error.none || (operation != ops::Op.view && operation != ops::Op.full_view && operation != ops::Op.suffix_view && operation != ops::Op.read && operation != ops::Op.ref && operation != ops::Op.at && operation != ops::Op.link) { return 0; }
+    } else {
+        return 0;
+    }
+    let children = m.children(cursor);
+    if children.len == 0 { return 0; }
+    return children[0];
 }
 // `fact` with the storage at `fields` no longer known to own its elements:
 // a store or push put a value there that may be shared.
@@ -2444,22 +2475,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if borrows && result.origin != 0 && !moves(self_, m, n.b, result.origin) {
             self_.rebinding_cell_slot = outer_rebind_slot;
             define(self_, n.a, none);
-            var symbol: u32 = 0;
-            let target, found = source(self_, m, n.b);
-            if found && target.binding == result.origin && target.len != 0 { symbol = target.fields[0]; }
-            // Validate the receiver once. A disjoint store advances the loan's
-            // source to the next binding, but its original indices stay fixed.
-            var access: u32 = 0;
-            if value.tag == core::Tag.storage || value.tag == core::Tag.array_op {
-                let args = m.children(n.b);
-                if args.len != 0 {
-                    let receiver = m.node(args[0]);
-                    if symbol == 0 && m.localBinding(args[0]) == result.origin { access = n.b; }
-                    if symbol != 0 && receiver.tag == core::Tag.project && m.dispatchSignature(args[0]) == 0 &&
-                        m.localBinding(receiver.a) == result.origin && m.projection(receiver.b).field == symbol { access = n.b; }
-                }
-            }
-            borrow(self_, n.a, result.origin, symbol, access);
+            borrow(self_, m, n.a, result.origin, n.b, true);
             if !self_.ever_read[n.a] && self_.loan_holds[n.a] != 0 { setLoanEnded(self_, n.a, true); }
             if self_.in_fork != 0 { setForkTaint(self_, n.a, nodeTaint(self_, m, n.b, 0)); }
             if closureNonFreezable(self_, m, n.b) { setNonFreezable(self_, n.a, true); }
@@ -2610,9 +2626,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             } else if closure_holder != 0 && local(self_, captured) && self_.facts[captured] != spent && !isWithCell(self_, captured) {
                 var already_held = false;
                 for loan in self_.loans {
-                    if loan.live && loan.holder == closure_holder && loan.source == captured && loan.field == 0 { already_held = true; break; }
+                    if loan.live && loan.holder == closure_holder && loan.source == captured && loan.len == 0 { already_held = true; break; }
                 }
-                if !already_held { borrow(self_, closure_holder, captured, 0); }
+                if !already_held { borrow(self_, m, closure_holder, captured, 0); }
             } else {
                 kill(self_, captured);
             }
@@ -3977,10 +3993,7 @@ recursive fn lend(self_: Analyzer&, m: const Module&, child: u32, holder: bool, 
 fn held(self_: Analyzer&, m: const Module&, child: u32, value: Value, lends_to: u32, brief: bool) {
     if value.origin == 0 { return; }
     if lends_to != 0 {
-        var symbol: u32 = 0;
-        let target, found = source(self_, m, child);
-        if found && target.binding == value.origin && target.len != 0 { symbol = target.fields[0]; }
-        borrow(self_, lends_to, value.origin, symbol);
+        borrow(self_, m, lends_to, value.origin, child);
         if local(self_, lends_to) && !self_.ever_read[lends_to] && self_.loan_holds[lends_to] != 0 { setLoanEnded(self_, lends_to, true); }
         return;
     }
@@ -5005,28 +5018,21 @@ fn outsideRead(self_: const Analyzer&, m: const Module&, read: u32, write: u32) 
 
 // Only the earliest reader holds the owner's fact. Every live reader
 // must exclude the write, even if their own ranges overlap each other.
-fn disjointReads(self_: const Analyzer&, m: const Module&, owner: u32, selectors: const UpdateStep[:]) -> bool, u32 {
-    if selectors.len == 0 || !local(self_, owner) || isWithCell(self_, owner) { return false, 0; }
-    var symbol: u32 = 0;
-    var at: i64 = 0;
-    var current = self_.facts[owner];
-    if selectors[0].kind == core::UpdateKind.field {
-        symbol = m.projection(selectors[0].projection).field;
-        if symbol == 0 { return false, 0; }
-        current = field(self_, current, symbol);
-        at = 1;
-    }
-    if current != none || at >= selectors.len || selectors[at].kind != core::UpdateKind.index { return false, 0; }
+fn disjointReads(self_: const Analyzer&, m: const Module&, owner: u32, path: const u32[:], selectors: const UpdateStep[:]) -> bool, u32 {
+    if !local(self_, owner) || isWithCell(self_, owner) || path.len >= selectors.len ||
+        selectors[path.len].kind != core::UpdateKind.index || partFact(self_, self_.facts[owner], path) != none { return false, 0; }
     for held in self_.argument_places { if held.binding == owner { return false, 0; } }
     var found = false;
     for entry in self_.loans {
         if !entry.live || entry.source != owner { continue; }
-        if entry.field != symbol {
-            if entry.field == 0 { return false, entry.holder; }
+        let borrowed = loanPath(self_, entry);
+        if !pathPrefix(path, borrowed) {
+            if pathPrefix(borrowed, path) { return false, entry.holder; }
             continue;
         }
+        if borrowed.len != path.len { return false, entry.holder; }
         if entry.kills != self_.kills[owner] || (!found && entry.fact != deep) { return false, 0; }
-        if !outsideRead(self_, m, entry.access, selectors[at].index) { return false, entry.holder; }
+        if !outsideRead(self_, m, entry.access, selectors[path.len].index) { return false, entry.holder; }
         found = true;
     }
     return found, 0;
@@ -5109,26 +5115,24 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
         let frozen = storage::sharedInner(m.types, leaf);
         let plain = frozen.present || (val_ty != 0 && !holds(self_, m, val_ty) && !openType(self_, m, val_ty));
         let replaced = replace(self_, old, self_.fields[mark..], if plain { deep } else { replacement });
-        var first: u32 = 0;
-        if self_.fields.len > mark { first = self_.fields[mark]; }
-        self_.fields.resize(mark);
         define(self_, successor, replaced);
         if self_.in_fork != 0 && local(self_, successor) { setForkTaint(self_, successor, maxU32(nodeTaint(self_, m, info.root, 0), nodeTaint(self_, m, info.value, 0))); }
-        moveLoans(self_, root.origin, successor, first);
+        moveLoans(self_, root.origin, successor, self_.fields[mark..]);
+        self_.fields.resize(mark);
         return Value { exits: value.exits, .. };
     }
-    var separate = false;
-    var conflict: u32 = 0;
-    if !self_.dry && self_.loans.len != 0 && old != deep && !reflective && !holds(self_, m, leaf) && !openType(self_, m, leaf) {
-        separate, conflict = disjointReads(self_, m, root.origin, selectors);
-    }
-    var available = old;
-    if separate { available = deep; }
-    if !accepts(self_, m, available, selectors) || (self_.in_fork != 0 && local(self_, root.origin) && self_.function_roots.len != 0 && self_.home[root.origin] != self_.function_roots[self_.function_roots.len - 1]) { rejectSubject(self_, m, id, core::Code.aliased_update, root.origin, 0, conflict); }
     for step in selectors {
         if step.kind != core::UpdateKind.field { break; }
         self_.fields.push(m.projection(step.projection).field);
     }
+    var separate = false;
+    var conflict: u32 = 0;
+    if !self_.dry && self_.loans.len != 0 && old != deep && !reflective && !holds(self_, m, leaf) && !openType(self_, m, leaf) {
+        separate, conflict = disjointReads(self_, m, root.origin, self_.fields[mark..], selectors);
+    }
+    var available = old;
+    if separate { available = deep; }
+    if !accepts(self_, m, available, selectors) || (self_.in_fork != 0 && local(self_, root.origin) && self_.function_roots.len != 0 && self_.home[root.origin] != self_.function_roots[self_.function_roots.len - 1]) { rejectSubject(self_, m, id, core::Code.aliased_update, root.origin, 0, conflict); }
     var next = old;
     if (!reflective && shared) || reflective_shared {
         if first_non_field_comptime {
@@ -5145,9 +5149,6 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
             }
         }
     }
-    var through: u32 = 0;
-    if self_.fields.len > mark { through = self_.fields[mark]; }
-    self_.fields.resize(mark);
     define(self_, successor, next);
     if self_.collect_origins && local(self_, successor) && next == shell {
         if shared || reflective_shared {
@@ -5157,7 +5158,8 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
         }
     }
     if self_.in_fork != 0 && local(self_, successor) { setForkTaint(self_, successor, maxU32(nodeTaint(self_, m, info.root, 0), nodeTaint(self_, m, info.value, 0))); }
-    moveLoans(self_, root.origin, successor, through, separate);
+    moveLoans(self_, root.origin, successor, self_.fields[mark..], separate);
+    self_.fields.resize(mark);
     return Value { exits: value.exits, .. };
 }
 recursive fn replace(self_: Analyzer&, fact: Fact, fields: const u32[:], replacement: Fact) -> Fact {
@@ -6333,17 +6335,16 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             // a direct iteration. Never restore through a replaced path.
             if !aliasing && source_place.binding == 0 && loan != none && self_.loan_holds[source.origin] == 1 {
                 for entry, at in self_.loans {
-                    if !entry.live || entry.holder != source.origin || entry.field == 0 || !unique(entry.fact) ||
+                    if !entry.live || entry.holder != source.origin || entry.len == 0 || !unique(entry.fact) ||
                         self_.kills[entry.source] != entry.kills || self_.facts[entry.source] == spent { continue; }
                     for carry in carries {
                         if carry.incoming != entry.source { continue; }
                         let old = self_.facts[entry.source];
-                        if field(self_, old, entry.field) != none || wholeLoan(self_, entry.source) >= 0 { break; }
+                        let path = loanPath(self_, entry);
+                        if partFact(self_, old, path) != none || coveringLoan(self_, entry.source, path[..path.len - 1]) >= 0 { break; }
                         source_place.binding = entry.source;
-                        source_place.fields[0] = entry.field;
-                        source_place.len = 1;
                         named_loan = at;
-                        set(self_, entry.source, withField(self_, old, entry.field, loan));
+                        set(self_, entry.source, replace(self_, old, path, loan));
                         break;
                     }
                     break;
@@ -6481,7 +6482,7 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         // Keep the field shared throughout the loop. Restore only that
         // field on the outgoing version, leaving all sibling facts intact.
         if source_place.binding != 0 && carry.incoming == source_place.binding {
-            let path = source_place.fields[..source_place.len];
+            let path = if named_loan >= 0 { loanPath(self_, self_.loans[named_loan]) } else { source_place.fields[..source_place.len] };
             if partFact(self_, met, path) == loan {
                 met = replace(self_, met, path, source_fact);
                 if named_loan >= 0 && self_.loans[named_loan].live &&
@@ -6489,7 +6490,7 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                     // Other readers of the iterated field share its
                     // lifetime across this carry, even after iteration ends.
                     for &reader in self_.loans {
-                        if !reader.live || reader.source != carry.incoming || reader.field != path[0] ||
+                        if !reader.live || reader.source != carry.incoming || reader.len != path.len || !pathPrefix(path, loanPath(self_, reader)) ||
                             reader.kills != self_.kills[carry.incoming] { continue; }
                         reader.source = carry.outgoing;
                         reader.kills = self_.kills[carry.outgoing];

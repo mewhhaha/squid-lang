@@ -221,3 +221,29 @@ test "disjoint writes preserve independent readers of array fields":
   use test.eq "before gap" 0 (write_columns 1)
   use test.eq "inside gap" 84 (write_columns 2)
   use test.eq "after gap" 0 (write_columns 3)
+
+type Table is data = $Table { left: Columns, right: Columns }
+
+func write_nested (i: U32) -> (end: U32): U32 =>
+  let state = { table: $Table {
+    left: $Columns { xs: #[10, 11, 12, 13, 14], ys: #[1, 2], serial: 0 },
+    right: $Columns { xs: #[20, 21, 22, 23, 24], ys: #[3, 4], serial: 0 }
+  } }
+  if i >= 5 or end > 5 or i < end: return 0
+  let head = &state.table.left.xs[..end]
+  let other = &state.table.right.xs[..1]
+  state.table.left.xs[i] := 6
+  state.table.left.serial := 7
+  state.table.left.xs[i] := self + state.table.left.serial
+  if head.length == 0 or other.length == 0: return 1
+  let saved = head[0] + other[0]
+  state.table.left.xs[0] := 42
+  return saved + state.table.left.xs[0] + state.table.left.xs[i]
+
+@[test.suite]
+test "a guarded write uses the complete path to a nested array":
+  use test.eq "inside the slice" 0 (write_nested 1 2)
+  use test.eq "exclusive end" 85 (write_nested 2 2)
+  use test.eq "beyond the end" 85 (write_nested 4 2)
+  use test.eq "empty slice" 1 (write_nested 0 0)
+  use test.eq "out of bounds" 0 (write_nested 5 2)
