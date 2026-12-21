@@ -3103,6 +3103,47 @@
    "wasm_bytes": 5601,
    "wasm_sha256": "1db49da2ee9f964098494163a6eb503b2536cda8abde4391d000dce741fcadf5"
   },
+  "flow_neighbors.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 9,
+     "body_lowerings": 9,
+     "check_occurs_steps": 168,
+     "checker": {
+      "associated_steps": 98,
+      "inference_steps": 501,
+      "instantiations": 73,
+      "memo_declined": 0,
+      "memo_hits": 2,
+      "memo_misses": 1,
+      "obligations_appended": 4,
+      "pending_peak": 4,
+      "projection_memo_hits": 0,
+      "shared_uses": 3,
+      "use_expansions": 3
+     },
+     "core_nodes": 5422,
+     "effect_rows": 249,
+     "emitted_functions": 34,
+     "filename": "flow_neighbors.sq",
+     "files": 2,
+     "imported_schemes": 17,
+     "kind": "compilation",
+     "row_versions": 107,
+     "shared_modules": 0,
+     "source_bytes": 71179,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 344,
+     "type_nodes": 856,
+     "type_versions": 125,
+     "wasm_bytes": 6609
+    }
+   ],
+   "wasm_bytes": 6609,
+   "wasm_sha256": "3a7f488b2de3bf391e05e6a69d504058719ce6a68b8886a4a028ef2552782b71"
+  },
   "flow_proofs.sq": {
    "exit": 0,
    "records": [

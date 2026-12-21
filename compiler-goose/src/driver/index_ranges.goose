@@ -1539,17 +1539,27 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             let start = numberRangeImpl(units, m, definitions, args[1], facts, ArgumentRanges {}, budget);
             let end = numberRangeImpl(units, m, definitions, args[2], facts, ArgumentRanges {}, budget);
             var length = arithmetic(core::Op.sub, end, start, 0xffffffff);
-            // Creating a view already establishes start <= end. A strict
-            // order or unequal endpoints therefore excludes an empty view.
-            if length.lo == 0 && length.hi != 0 {
-                for &fact in facts {
-                    if factProvesLt(units, m, definitions, fact, args[1], args[2]) ||
-                        (fact.comparison == core::Op.not_equal &&
-                         ((sameTerm(units, m, definitions, fact.left, args[1]) && sameTerm(units, m, definitions, fact.right, args[2])) ||
-                          (sameTerm(units, m, definitions, fact.left, args[2]) && sameTerm(units, m, definitions, fact.right, args[1])))) {
-                        length.lo = 1;
-                        break;
-                    }
+            // On a successful view, end - start is its exact width. Guards
+            // on that difference work before or after creating the view.
+            for &fact in facts {
+                if length.lo == 0 && length.hi != 0 &&
+                    (factProvesLt(units, m, definitions, fact, args[1], args[2]) ||
+                    (fact.comparison == core::Op.not_equal &&
+                     ((sameTerm(units, m, definitions, fact.left, args[1]) && sameTerm(units, m, definitions, fact.right, args[2])) ||
+                      (sameTerm(units, m, definitions, fact.left, args[2]) && sameTerm(units, m, definitions, fact.right, args[1]))))) {
+                    length.lo = 1;
+                }
+                if fact.comparison == core::Op.none { continue; }
+                var op = fact.comparison;
+                var width = fact.left;
+                var k, known = sameConstU32(m, definitions, fact.right);
+                if !known {
+                    k, known = sameConstU32(m, definitions, fact.left);
+                    width = fact.right;
+                    op = reversedComparison(op);
+                }
+                if known && viewLengthMatches(units, m, definitions, args[1], args[2], width) {
+                    length = constrainInterval(length, Interval {k as u64, k as u64}, op);
                 }
             }
             return length;

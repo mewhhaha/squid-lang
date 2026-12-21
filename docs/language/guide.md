@@ -1165,7 +1165,10 @@ test breaks that connection.
 
 Guards also combine across variables. If you reject `i >= limit` and
 `limit > 256`, the checker knows that `i` fits in `0..256`. It can
-follow the comparisons in either order.
+follow the comparisons in either order. Equality works in both
+directions, so `i == j` and `j < 256` give the same bound on `i`.
+You can also name the endpoint of `for k in 0..256` with
+`let limit = 256` and use `k` as a byte inside the loop.
 
 For a clamped read, check for an empty array before computing its last
 index. For a slice, check the endpoints before borrowing, then exclude
@@ -1186,6 +1189,34 @@ io run (i: U32): U32 =>
   let xs = #[11, 22, 33]
   return clamped xs i + first xs i 2
 ```
+
+To walk two arrays together, use `min (min xs.length limit) ys.length`
+as the loop endpoint. To read a neighbor, skip the last iteration.
+Since `i < n`, the expression `i + 1` can reach `n` but cannot wrap.
+The same reasoning allows `xs[n - (i + 1)]` and `xs[n - i - 1]`.
+
+```squid
+func sum_neighbors (xs: #[U32]): U32 =>
+  let n = xs.length
+  let total = 0
+  for i in 0..n:
+    if i + 1 == n: continue
+    total := self + xs[i] + xs[i + 1]
+  return total
+
+func append (xs: own #[U32]) -> (x: U32): U32 =>
+  let next = xs.length
+  xs := self.push x
+  return xs[next]
+
+io run (x: U32): U32 =>
+  return sum_neighbors #[1, 2, 3] + append #[] x
+```
+
+Saving the length before a push gives you the new element’s index.
+A call to `reserve` alone leaves that index out of bounds. For a view
+such as `&xs[start..end]`, checking `end - start >= 2` after validating
+the endpoints lets you read the second element directly.
 
 A helper that always needs a particular element can leave the length
 check to its callers. In strict mode, `second` below requires at least two

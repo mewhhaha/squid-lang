@@ -64,9 +64,8 @@ fn pushStep(units: const Module[:], m: const Module&, carry: core::LoopCarry, va
     } else {
         var args: u32[3] = [0; 3];
         var argc: i64 = 0;
-        var target, field = unwrapCallTarget(units, m, value, args[..], argc);
+        let target = collectionCallTarget(units, m, value, args[..], argc);
         if argc != 2 || local(m, args[0]) != carry.iteration { return false; }
-        if field != 0 { target = methodTarget(units, m, 0xffffffff, field, types::Operator.none); }
         if target.unit == 0 || target.unit > units.len || target.binding == 0 { return false; }
         let defining .= units[target.unit - 1];
         let body .= defining.body(target.binding);

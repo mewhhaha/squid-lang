@@ -10,6 +10,7 @@ from support import COMPILER, HERE, ROOT, cli
 
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 PRELUDE = ROOT / "std/prelude.sq"
+NEIGHBORS = (FIXTURES / "flow_neighbors.sq").read_text()
 LIMITS = (FIXTURES / "flow_limits.sq").read_text()
 FLOW = (FIXTURES / "flow_proofs.sq").read_text()
 PATHS = (FIXTURES / "index_proof_paths.sq").read_text()
@@ -164,6 +165,130 @@ io run (x: U32): U32 => read #[11, 22, 33] x
                      prelude=prelude)
         self.assertEqual(cli("run", self.module, "run", "1"), "22")
 
+    def test_neighbor_and_growth_results(self):
+        for runtime in [False, True]:
+            self.compile(NEIGHBORS, runtime=runtime)
+            for x, expected in [
+                (0, [0, 32640, 55, 0, 22, 0, 66, 66, 99]),
+                (1, [1, 32640, 55, 0, 33, 12, 44, 77, 99]),
+                (2, [2, 32640, 55, 0, 0, 36, 22, 88, 99]),
+                (3, [3, 32640, 55, 0, 0, 36, 0, 99, 99]),
+                (255, [255, 32640, 55, 0, 0, 36, 0, 99, 99]),
+                (256, [0, 32640, 55, 0, 0, 36, 0, 99, 99]),
+                (4294967295, [0, 32640, 55, 0, 0, 36, 0, 99, 99]),
+            ]:
+                self.assertEqual(cli("run", self.module, "run", str(x)), "#" + str(expected))
+
+    def test_equality_and_named_endpoints(self):
+        for old, new in [
+            ("i != j or j >= 256", "j >= 256 or j != i"),
+            ("i != j or j >= 256", "i != j: return 0\n  if j >= 256"),
+            ("let limit = 256u32", "let limit = 256"),
+            ("let limit = 256u32", "let limit: U32 = 256"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(NEIGHBORS.replace(old, new))
+        self.compile(NEIGHBORS.replace("for k in 0..limit:", "let first = 5u32\n  for k in first..limit:")
+                     .replace("byte: 0..256 = k", "byte: 5..256 = k"))
+        custom = "func (!=) (x: U32) -> (y: U32): Bool => @u32.eq x y\n"
+        self.compile(custom + NEIGHBORS, rejection="type_mismatch")
+        for old, new in [
+            ("i != j", "i == j"),
+            ("i != j", "i != j + 1"),
+            ("i != j or j >= 256", "i != j: return 0\n  i := 256\n  if j >= 256"),
+            ("let limit = 256u32", "let limit = 256u32\n  limit := 257"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(NEIGHBORS.replace(old, new), rejection="type_mismatch")
+
+    def test_index_variants(self):
+        for old, new in [
+            ("k + 1 == n", "n - 1 == k"),
+            ("k + 1 == n", "n == k + 1"),
+            ("j - i < 2", "2 > j - i"),
+            ("j - i < 2", "j - i <= 1"),
+            ("min (min xs.length limit) ys.length", "min limit (min ys.length xs.length)"),
+            ("xs.length - i - 1", "@u32.sub xs.length (@u32.add 1 i)"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(NEIGHBORS.replace(old, new))
+
+    def test_index_variants_need_exact_evidence(self):
+        for old, new in [
+            ("k + 1 == n", "k + 2 == n"),
+            ("k + 1 == n", "k == n"),
+            ("k + 1 == n", "k + 1 != n"),
+            ("j - i < 2", "j - i < 1"),
+            ("j - i < 2", "i - j < 2"),
+            ("let view = &xs", "i := j\n  let view = &xs"),
+            ("min xs.length limit", "max xs.length limit"),
+            ("xs.length - (i + 1)", "xs.length - (i + 2)"),
+            ("xs.length - i - 1", "xs.length - i - 2"),
+            ("xs[base + 1]", "xs[base + 2]"),
+            ("xs := self.push 44", "xs := self.reserve 1"),
+            ("xs := self.push 44", "if xs.length == 0: return xs\n  xs := self.push 44"),
+            ("let at = min i xs.length", "let at = i"),
+        ]:
+            with self.subTest(change=new):
+                source = NEIGHBORS.replace(old, new)
+                self.compile(source, runtime=True)
+                self.compile(source, rejection="index_proof_required")
+
+    def test_append_proofs_follow_storage_operations(self):
+        source = """func read (xs: own #[U32]) -> (i: U32): U32 =>
+  let base = xs.length
+  xs := self.push i
+  return xs[base]
+
+io run (x: U32): U32 => read #[11, 22] x
+"""
+        step = "xs := self.push i"
+        for replacement in [
+            step, "xs := @storage.push self i",
+            "xs := self.reserve 1\n  xs := self.push i",
+            "xs := self.extend #[i, 55]",
+            "xs := self.push i\n  xs := self.push 55",
+        ]:
+            with self.subTest(change=replacement):
+                self.compile(source.replace(step, replacement))
+                self.assertEqual(cli("run", self.module, "run", "123"), "123")
+        for replacement in [
+            "xs := self.reserve 1",
+            "xs := self.push i\n  xs := self.truncate base",
+            "let item = @storage.pop xs\n  xs := self.push item",
+            "let ys: #[U32] = #[]\n  xs := ys.push i",
+        ]:
+            with self.subTest(change=replacement):
+                self.compile(source.replace(step, replacement), rejection="index_proof_required")
+        helper = """func replace (values: own #[U32]): #[U32] =>
+  let item = @storage.pop values
+  return values.push item
+
+"""
+        self.compile(helper + source.replace(step, "xs := replace self"), rejection="index_proof_required")
+        prelude = self.work / "prelude.sq"
+        prelude.write_text(PRELUDE.read_text().replace(
+            "return @storage.push values value", "return @storage.reserve values 1", 1))
+        self.compile(source, prelude=prelude, rejection="index_proof_required")
+
+    def test_map_helper_needs_one_append_per_input(self):
+        source = """func mapped (xs: #[U32]): #[U32] =>
+  let out: #[U32] = #[]
+  for x in xs:
+    out := self.push x
+  return out
+
+io run (xs: #[U32]): U32 =>
+  let i = 1u32
+  if i >= xs.length: return 0
+  let ys = mapped xs
+  return ys[i]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "#[10, 20]"), "20")
+        self.compile(source.replace("    out :=", "    if x == 0: continue\n    out :="),
+                     rejection="index_proof_required")
+
     def test_numeric_limits(self):
         for clamp in ["min i (xs.length - 1)", "min (xs.length - 1) i"]:
             self.compile(LIMITS.replace("min i (xs.length - 1)", clamp))
@@ -214,11 +339,14 @@ io run (x: I32): I32 => read x 10
             self.assertEqual(cli("run", self.module, "run", str(x)), str(expected))
         self.compile(source.replace("x >= limit", "x > limit"), rejection="type_mismatch")
         self.compile(source.replace("x < -10 or x >= limit or limit > 10",
+                                    "x != limit or limit < -10 or limit >= 10"))
+        self.compile(source.replace("x < -10 or x >= limit or limit > 10",
                                     "x < limit or limit < -10 or x >= 10"))
 
     def test_slice_and_clamp_guards(self):
         self.compile(LIMITS.replace("i > j", "i >= j").replace("  if i == j: return 0\n", ""))
         self.compile(LIMITS.replace("i == j", "j == i"))
+        self.compile(LIMITS.replace("min i (xs.length - 1)", "min i (min 7 (xs.length - 1))"))
         self.compile(LIMITS.replace("v[0]", "v[v.length - 1]"))
         for old, new in [
             ("  if xs.length == 0: return 0\n", ""),

@@ -1,0 +1,51 @@
+func equal_byte (i: U32) -> (j: U32): U32 =>
+  if i != j or j >= 256: return 0
+  let byte: 0..256 = i
+  return byte
+
+func sum_bytes (): U32 =>
+  let limit = 256u32
+  let total = 0
+  for k in 0..limit:
+    let byte: 0..256 = k
+    total := self + byte
+  return total
+
+func adjacent (xs: #[U32]): U32 =>
+  let n = xs.length
+  let total = 0
+  for k in 0..n:
+    if k + 1 == n: continue
+    total := self + xs[k + 1]
+  return total
+
+func second (xs: #[U32]) -> (i: U32) -> (j: U32): U32 =>
+  if i > j or j > xs.length or j - i < 2: return 0
+  let view = &xs[i..j]
+  return view[1]
+
+func paired (xs: #[U32]) -> (ys: #[U32]) -> (limit: U32): U32 =>
+  let n = min (min xs.length limit) ys.length
+  let total = 0
+  for i in 0..n:
+    total := self + xs[i] + ys[i]
+  return total
+
+func reverse_sum (xs: #[U32]) -> (i: U32): U32 =>
+  if i >= xs.length: return 0
+  return xs[xs.length - (i + 1)] + xs[xs.length - i - 1]
+
+func append_pair (xs: own #[U32]): #[U32] =>
+  xs := self.push 44
+  return xs.push 55
+
+func grow (xs: own #[U32]) -> (i: U32): U32 =>
+  let base = xs.length
+  let at = min i xs.length
+  xs := append_pair self
+  return xs[base + 1] + xs[at]
+
+io run (x: U32): #[U32] =>
+  let xs = #[11, 22, 33]
+  return #[equal_byte x x, sum_bytes (), adjacent xs, adjacent #[], second xs x 3,
+    paired xs #[1, 2] x, reverse_sum xs x, grow #[11, 22, 33] x, grow #[] x]

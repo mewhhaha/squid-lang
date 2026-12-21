@@ -8723,6 +8723,9 @@ fn lookupFlowInterval(self_: const Engine&, binding: u32) -> bool, u64, u64 {
         i -= 1;
         let entry = self_.flow_narrowings[i];
         if entry.binding == binding && entry.field1 == 0 && entry.field2 == 0 && entry.has_iv {
+            if entry.iv_lo == entry.iv_hi && self_.types.head(self_.bindings[binding].ty, 0) != types::u32_type {
+                return false, 0, 0;
+            }
             return true, entry.iv_lo, entry.iv_hi;
         }
     }
@@ -8731,7 +8734,7 @@ fn lookupFlowInterval(self_: const Engine&, binding: u32) -> bool, u64, u64 {
 // Follow comparisons in one direction, spending at most eight edges per
 // query even on cycles. Flipping the sign bit orders signed bounds as u64.
 recursive fn orderedBound(self_: const Engine&, binding: u32, upper: bool,
-    initial: u64, sign_bit: u64, budget: i64&) -> u64 {
+    initial: u64, sign_bit: u64, budget: i64&, previous: u32 = 0) -> u64 {
     var bound = initial;
     let domain = lookupFlowNarrowing(self_, binding, false);
     if domain != 0 {
@@ -8754,8 +8757,9 @@ recursive fn orderedBound(self_: const Engine&, binding: u32, upper: bool,
             if binding != edge.binding { continue; }
             other = edge.upper;
         } else if binding != edge.upper { continue; }
+        if other == previous { continue; }
         budget--;
-        var next = orderedBound(self_, other, upper, initial, sign_bit, budget);
+        var next = orderedBound(self_, other, upper, initial, sign_bit, budget, binding);
         if upper {
             if edge.strict && next > 0 { next--; }
             bound = min(bound, next);
@@ -9396,7 +9400,7 @@ recursive fn collectCondNarrowings(self_: Engine&, raw_id: u32, negate: bool, ou
     if !ok_v {
         // Keep variable comparisons until a domain is requested. This works
         // in either guard order and across successive early returns.
-        if f1 != 0 || f2 != 0 || eff_op == "!=" || eff_op == "==" { return Error.none; }
+        if f1 != 0 || f2 != 0 || eff_op == "!=" || !isComparisonScalarOp(op) { return Error.none; }
         let other, of1, of2, _ = extractNarrowPath(self_, val_node);
         if other == 0 || other == binding || of1 != 0 || of2 != 0 { return Error.none; }
         let carrier = self_.types.head(self_.bindings[binding].ty, 0);
@@ -9407,6 +9411,12 @@ recursive fn collectCondNarrowings(self_: Engine&, raw_id: u32, negate: bool, ou
         if eff_op == ">" || eff_op == ">=" { lower = other; upper = binding; }
         out[out_len] = FlowNarrow {binding: lower, upper: upper, strict: eff_op == "<" || eff_op == ">", ..};
         out_len++;
+        // Equality gives both weak orders. The query skips the immediate
+        // return edge so a chain of equalities uses one step per binding.
+        if eff_op == "==" && out_len < out.len {
+            out[out_len] = FlowNarrow {binding: upper, upper: lower, ..};
+            out_len++;
+        }
         return Error.none;
     }
     var cur_i = lookupFlowNarrowingPath(self_, binding, f1, f2, false);
@@ -11911,9 +11921,13 @@ if err!=Error.none {return Flow{..},err;}if required!=0 {let err=self_.constrain
      pushFlowNarrowings(self_, [FlowNarrow {binding: local_binding, condition: source, ..}]);
     }
    }
-  } else if value_node.tag == ast::tag_integer && self_.types.head(self_.bindings[local_binding].ty, 0) == types::u32_type {
+  } else if value_node.tag == ast::tag_integer {
+   // An unsuffixed literal can acquire its U32 type later, at the range.
+   let ty = self_.types.head(self_.bindings[local_binding].ty, 0);
    let v = ast::integerMagnitude(value_node);
-   pushFlowNarrowings(self_, [FlowNarrow {binding: local_binding, has_iv: true, iv_lo: v, iv_hi: v, ..}]);
+   if ty == types::u32_type || (self_.types.node(ty).tag == types::Tag.variable && v <= 0xffffffff) {
+    pushFlowNarrowings(self_, [FlowNarrow {binding: local_binding, has_iv: true, iv_lo: v, iv_hi: v, ..}]);
+   }
   }
   if written.annotation==0 {let lb=self_.resolved[id];let lbt=self_.types.head(self_.bindings[lb].ty,0);if self_.types.node(lbt).tag==types::Tag.array {
  self_.bindings[lb].array_literal=self_.arrayLiteralSource(source);
@@ -13008,9 +13022,9 @@ recursive fn loopStatementBody(self_:Engine&,id:u32,node:ast::Node,pattern:u32,b
  if node.tag == ast::tag_for_stmt && self_.tree.node(pattern).tag == ast::tag_pattern_name {
   let end = self_.tree.extra.items[node.c];
   if end != 0 {
-   let known_lo, lo = constExprUnsignedInt(self_, node.b);
-   let known_hi, hi = constExprUnsignedInt(self_, end);
-   if known_lo && known_hi && lo < hi && hi <= 0xffffffff {
+   let known_lo, lo, neg_lo = constExprSignedInt(self_, node.b);
+   let known_hi, hi, neg_hi = constExprSignedInt(self_, end);
+   if known_lo && known_hi && !neg_lo && !neg_hi && lo < hi && hi <= 0xffffffff {
     pushFlowNarrowings(self_, [FlowNarrow {binding: self_.resolved[pattern], has_iv: true, iv_lo: lo, iv_hi: hi - 1, ..}]);
    }
   }

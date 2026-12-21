@@ -491,7 +491,10 @@ unique ownership (`own`) rather than separate grow/resize types:
   proof inside the function. Runtime index mode retains its usual checks.
 - **Local bounds** can justify selecting between two indices when both are
   strictly below the same length. If `i < xs.length`, the reverse index
-  `xs.length - 1 - i` is also in range. For `xs[start + offset]`, the
+  `xs.length - 1 - i` is also in range, as are `xs.length - i - 1` and
+  `xs.length - (i + 1)`. The same bound prevents `i + 1` from wrapping.
+  Excluding `i + 1 == xs.length` or `i == xs.length - 1` then permits
+  reading the next element. For `xs[start + offset]`, the
   guards `start <= xs.length` and `offset < xs.length - start` exclude
   both unsigned wrap and an access at the end. A bound shared by both
   sides of a disjunction or both continuing arms of a guarded branch
@@ -501,11 +504,19 @@ unique ownership (`own`) rather than separate grow/resize types:
   empty array, `min i (xs.length - 1)` is safe for any `U32` index `i`.
   Subtracting a larger constant requires proof that the length is at
   least that constant. The selector and its resolved comparison must
-  implement a minimum.
+  implement a minimum. A range ending at a nested minimum is bounded
+  by each of its operands.
+- **Array growth** lets a saved length serve as an index after a
+  successful push. If a sequence of operations adds `k` elements,
+  a saved length plus a constant offset below `k` is valid. The base
+  can also be capped by the saved length. Reserving capacity contributes
+  no elements. A helper can supply a length guarantee when the compiler
+  proves the same change on every returning path.
 - **Nonempty views** can be established by ordering the endpoints.
   A valid `&xs[start..end]` already guarantees `start <= end`. On paths
   where `start != end`, its length is at least one. This justifies
-  reading element zero. Constructing the view still requires valid
+  reading element zero. A guard such as `end - start >= 2` also permits
+  reading element one of the corresponding view. Constructing the view still requires valid
   bounds on the source.
 - **Successful validation** can establish a strict bounds proof for later
   statements in a sequential suite. A direct validator can establish a
@@ -760,9 +771,10 @@ used by the comparison. When two branches continue, the checker can
 combine domains for the same binding and field path by taking their
 union. Inside `for k in 0..256`, the loop variable retains its `U32`
 arithmetic type and also satisfies the domain `0..256`. This fact is
-local to the body, even when the range is empty.
+local to the body, even when the range is empty. The endpoints can
+also be named locals with known constant values.
 
-The checker can follow chains of `<`, `<=`, `>` and `>=` between local
+The checker can follow chains of `==`, `<`, `<=`, `>` and `>=` between local
 values of the same signed or unsigned integer type. For example, `i < limit`
 and `limit <= 256` imply `i < 256` in either guard order. Replacing
 the first comparison with `i <= limit` admits 256. The search is
