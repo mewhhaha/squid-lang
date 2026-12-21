@@ -1,0 +1,26 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -4990,2 +4990,4 @@
+ fn emitAll(g: Generator&) -> Error {
++    let gate_name = "SQUID_PREVIOUS_GATE\0";
++    let use_previous_gate = squid_native::environment_size(gate_name[0]) >= 0;
+     var next: i64 = 0;
+@@ -5080,6 +5082,15 @@
+             }
+-            // A wide first call can expose a whole small program at once.
+-            // For medium inputs require both breadth and a live backlog.
+             let large = total_core_nodes >= 200000;
+-            if pool.handle == 0 && g.s.queue.len - next >= 24 && (large || g.s.queue.len >= 64) {
++            var open_now = large || g.s.queue.len >= 64;
++            if pool.handle == 0 && g.s.queue.len - next >= 24 && use_previous_gate {
++                open_now = total_core_nodes >= 200000 || (g.s.queue.len - next) >= 48;
++                if !open_now {
++                    var pending_weight: u64 = 0;
++                    for qi in next..g.s.queue.len {
++                        pending_weight += bodyWeight(g, g.s.queue[qi]) as u64;
++                        if pending_weight >= 12000 { open_now = true; break; }
++                    }
++                }
++            }
++            if pool.handle == 0 && g.s.queue.len - next >= 24 && open_now {
+                 if !parallel_reserved {
