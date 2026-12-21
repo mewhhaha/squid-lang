@@ -1,4 +1,4 @@
-import * as builder from "std/builder"
+import * as consume from "std/consume"
 import * as iter from "std/iter"
 
 @[inline]
@@ -13,7 +13,7 @@ io trace (limit: U32): U32 =>
   let source = iter.stream (func (step: own acc -> (U32 -> Step acc ! { | e })) -> (init: own acc) =>
     let state = continue_with init
     for g in 0u32..3:
-      let (seed, accept, finish) = builder.first ()
+      let (seed, accept, finish) = consume.first ()
       use next <- pair (3 * g + 1) step state.value
       if not next.more: return next
       use inner <- pair (3 * g + 3) accept seed

@@ -1,8 +1,8 @@
 // rejects: GPU_FRONTEND_SYNTAX_ERROR
-import * as builder from "std/builder"
+import * as consume from "std/consume"
 
 io trace (): U32 =>
-  let xs = produce scoped builder.array ():
+  let xs = produce scoped consume.array ():
     yield 1u32
     continue
   return xs.length

@@ -42,7 +42,7 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 
 ## Callables & Specialization
 
-- Whole-program lambda-set specialization (LSS) devirtualizes module-`const` partial applications, function-bearing records/tuples (`Codec`, `Reducer`, policy structs), `@freeze` closures, small `if`/`case` joins, function arrays (`2..=8`), and polymorphic HOFs into direct calls/inlines or compact branch chains with zero `call_indirect`.
+- Whole-program lambda-set specialization (LSS) devirtualizes module-`const` partial applications, function-bearing records/tuples (`Codec`, `Consumer`, policy structs), `@freeze` closures, small `if`/`case` joins, function arrays (`2..=8`), and polymorphic HOFs into direct calls/inlines or compact branch chains with zero `call_indirect`.
 - Prefer flat curried `func a -> b -> c =>` over deeply nested `func a => func b =>` closures so captures stay within LSS's 4-capture specialization cap.
 
 ## Fast Verification Loop

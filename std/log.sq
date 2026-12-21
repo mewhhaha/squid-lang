@@ -1,6 +1,8 @@
 //! Structured logging effect (`Log`) with severity filtering, in-memory capture,
 //! no-op suppression, and `@trace` bridge handlers.
 
+import { Consumer } from "./consume"
+import * as consume from "./consume"
 import { Eq } from "./equality"
 import { Ord, Ordering } from "./ord"
 import * as ord from "./ord"
@@ -95,35 +97,37 @@ pub func warn (target: String) -> (message: String): Unit ! { Log } =>
 pub func error (target: String) -> (message: String): Unit ! { Log } =>
   return use emit $Error target message
 
-/// Capture all emitted log entries into an array, returning `(result, entries)`.
-pub func with_collector (min_level: Level) -> (body: Unit -> a ! { Log | e }): (a, #[LogEntry]) ! { | e } =>
-  let entries: #[LogEntry] = #[]
-  let min_rank = level_rank min_level
-  handler h_collect: Log =>
-    log entry =>
-      if level_rank entry.level >= min_rank:
-        let owned_entry = $LogEntry {
-          level: entry.level,
-          target: entry.target.copy,
-          message: entry.message.copy,
-        }
-        entries := @storage.push self owned_entry
-      return ()
-    enabled level =>
-      return level_rank level >= min_rank
-  let res = (body.handle h_collect).run ()
-  return (res, entries)
+/// Consume matching entries as the body runs and return (body result, consumer result).
+/// Stopping the consumer leaves the body running with the same level policy.
+pub func with_consumer (min_level: Level)
+  -> (sink: own (Consumer [LogEntry, s, b]))
+  -> (body: Unit -> a ! { Log | e }): (a, b) ! { | e } =>
+    let (seed, step, finish) = sink
+    let cursor = continue_with seed
+    let min_rank = level_rank min_level
+    handler collect: Log =>
+      enabled level => level_rank level >= min_rank
+      log entry =>
+        if cursor.more and level_rank entry.level >= min_rank:
+          cursor := step self.value ($LogEntry {
+            level: entry.level,
+            target: entry.target.copy,
+            message: entry.message.copy,
+          })
+        return ()
+    use value <- (body.handle collect).run ()
+    return (value, finish cursor.value)
 
 /// Drop all log entries without performing any work.
 pub func with_noop (body: Unit -> a ! { Log | e }): a ! { | e } =>
   handler h_noop: Log =>
     log _ => return ()
     enabled _ => return false
-  return (body.handle h_noop).run ()
+  return use (body.handle h_noop).run ()
 
 /// Filter log entries below `min_level` and forward qualifying entries to an outer `Log` handler.
-pub func with_min_level (min_level: Level) -> (body: Unit -> a ! { Log | e }): a ! { Log | e } =>
-  let (res, captured) = with_collector min_level body
+pub func with_min_level (min_level: Level) -> (body: Unit -> a ! { Log | e }) =>
+  use (res, captured) <- with_consumer min_level (consume.array ()) body
   for i in 0..captured.length:
     let entry = captured[i]
     use ok <- Log.enabled entry.level
@@ -142,4 +146,4 @@ pub func with_trace (min_level: Level) -> (body: Unit -> a ! { Log | e }): a ! {
       return ()
     enabled level =>
       return level_rank level >= min_rank
-  return (body.handle h_trace).run ()
+  return use (body.handle h_trace).run ()

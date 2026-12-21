@@ -216,7 +216,7 @@ lambda-set specialization ([LAMBDA_SETS.md](../compiler/LAMBDA_SETS.md)) tracks
 which named functions, partial applications, and closure literals can reach
 every function-typed value—including module `const` partial applications
 (`const plus_two = add 2`), function-bearing records and tuples (such as
-`Codec` or `Reducer`), arrays of functions, `if`/`case` joins, `@freeze`
+`Codec` or `Consumer`), arrays of functions, `if`/`case` joins, `@freeze`
 closures, and polymorphic higher-order functions. Singleton sets (including
 polymorphic sets narrowed to one type-compatible member per monomorphization)
 compile to direct Wasm calls or inlined code; small sets of `2..=8` members
@@ -741,15 +741,19 @@ the payload tuple. A tuple of `Result` values with a common error type works
 similarly. Arguments evaluate normally, then `sequence` returns the first
 failure from left to right, or all the payloads in order.
 
-Use `folds reducers source` to run a tuple of reducers over one array or view.
-Each reducer has its own initial state, pure step, and pure finalizer. Every
-step sees the inputs in order. Finalizers also run on empty inputs.
+Use `consume.both` to compute two results in one traversal. Nest pairs
+to group related results. Each branch processes items in order until it
+stops, and both finish even if the input is empty.
 
 ```squid
-import * as fold from "std/fold"
+import * as consume from "std/consume"
+import * as iter from "std/iter"
 
 func stats (scores: &[U32]) =>
-  return folds (fold.sum (), fold.count (), fold.min (), fold.max ()) scores
+  let totals = consume.both (consume.sum (), consume.count ())
+  let bounds = consume.both (consume.min (), consume.max ())
+  let ((sum, count), (low, high)) = iter.reduce (consume.both (totals, bounds)) scores
+  return (sum, count, low, high)
 ```
 
 Declare nominal algebraic types with `type ... is data`, including generic
@@ -1906,7 +1910,7 @@ Use a scoped builder to send some items to an outer consumer while
 producing a local result. A helper can send items to either destination.
 
 ```squid
-import * as builder from "std/builder"
+import * as consume from "std/consume"
 import * as iter from "std/iter"
 
 func pair (x: U32) => produce:
@@ -1915,7 +1919,7 @@ func pair (x: U32) => produce:
 
 func numbers (limit: U32): #[U32] =>
   let source = produce[outer]:
-    let picked = produce[inner] scoped builder.first ():
+    let picked = produce[inner] scoped consume.first ():
       yield[outer] 7u32
       pair yield[inner] 8u32
       yield[outer] 99u32
@@ -1941,7 +1945,7 @@ label in the caller. The same `pair` works in a pipeline, in a loop and
 as a helper. The [nested benchmark](../../benchmarks/stream-control-flow/README.md)
 checks that forwarding it needs no indirect calls.
 
-`produce scoped` runs immediately in a `let` binding. Use `builder.array ()`
+`produce scoped` runs immediately in a `let` binding. Use `consume.array ()`
 to collect an owned array, or supply your own `(initial, step, finish)` tuple.
 The step returns `continue_with` or `stop_with` and the finalizer consumes
 the resulting state. An outer stop skips the inner finalizer. A regular

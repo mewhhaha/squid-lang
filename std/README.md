@@ -665,7 +665,7 @@ still apply.
 | --- | --- |
 | [array.sq](array.sq) | Full array & view suite: `map`, `filter`, `filter_map`, `fold_left`, `fold_right`, `scan`, `first`, `last`, `contains`, `index_of`, `last_index_of`, `rfind`, `rposition`, `starts_with`, `ends_with`, `split_at`, `split_by`, `insert`, `remove`, `swap_remove`, `retain`, `rotate_left`, `rotate_right`, `intersperse`, `zip_with`, `min_by`/`max_by`, `transpose`, `binary_search` |
 | [iter.sq](iter.sq) | Push streams & cursor adapters: `empty`, `once`, `unfold`, `successors`, `from_iterable`, `from_view`, `range`, `chain`, `cycle`, `rev`, `dedup`, `flatten`, `flat_map`, `intersperse`, `inspect`, `step_by`, `take`, `skip`, `windows`, `chunks`, `zip_with`, `partition`, `position`, `nth`, `last`, `min_by`/`max_by`, `fold_until`, `try_fold`, `group_by`, `reduce`, and `collect` |
-| [fold.sq](fold.sq) | Composable reducers (`count`, `sum`, `product`, `min`, `max`, `both`) for single-pass stream reductions |
+| [consume.sq](consume.sq) | Consumers for streams, scoped producers and logs (`array`, `first`, `last`, `ignore`, `count`, `sum`, `min`, `max`, `fold`, `both`, `filter`, `map`) |
 | [map.sq](map.sq) | Open-addressed `Map [k, v]` (with flat `U32`/`U64` fast paths), `iter`, `clear`, `retain`, `filter`, `extend`, `merge`, `upsert`, `remove_entry`, `get_or_else`, `Eq`/`Default`/`FromIterator`, plus unboxed `U32Map` and `U64Map` |
 | [set.sq](set.sq) | Hash `Set a` with set algebra (`union`, `intersection`, `difference`, `symmetric_difference`, subset/disjoint), `clear`, `retain`, `filter`, `from_view`, `Eq`/`Default`, plus unboxed `U32Set` and `U64Set` |
 | [btree.sq](btree.sq) | Arena-backed balanced AVL `BTreeMap [k, v]` and `BTreeSet a` with O(log n) lookup/insert/remove, `min`/`max`, `floor`/`ceiling`, pruned `range`, sorted iterators, `Eq`/`Default`/`FromIterator` |
@@ -739,7 +739,7 @@ with zero ambient IO and pure in-memory handlers for deterministic tests.
 | [time.sq](time.sq) | `Clock` effect (`now_unix_nanos`, `monotonic_nanos`, `sleep_nanos`), `now_utc`, `sleep`, `measure`, `with_fixed_clock`, `with_stepping_clock`, `datetime` helpers, `with_sys`/`with_host` |
 | [env.sq](env.sq) | `Env` effect (`args`, `get_var`, `set_var`, `remove_var`, `vars`, `current_dir`, `set_exit_code`), `get_var_or`, `with_env`, `with_sys`/`with_host` |
 | [net.sq](net.sq) | `NetError`, `SocketAddr`, `TcpHandle`, `HttpMethod`/`HttpRequest`/`HttpResponse`, `Net` effect (`tcp_connect`/`read`/`write`/`close`, `http_request`), `http_get`/`http_post`, `with_mock_net`, `with_sys`/`with_host` |
-| [log.sq](log.sq) | `Level` (`$Trace`..`$Error`), `LogEntry`, `Log` effect, `trace`/`debug`/`info`/`warn`/`error`, `with_collector`, `with_min_level`, `with_noop`, and `with_trace` (`@trace` bridge) |
+| [log.sq](log.sq) | `Level` (`$Trace`..`$Error`), `LogEntry`, `Log` effect, `trace`/`debug`/`info`/`warn`/`error`, `with_consumer`, `with_min_level`, `with_noop`, and `with_trace` (`@trace` bridge) |
 | [runtime.sq](runtime.sq) | `SRT1` (`0x5352_5431` v1) packet framing and `Runtime` effect for `#kernel` and `#process` orchestration |
 | [kernel.sq](kernel.sq) | Typed `#kernel` batch compute (`run`, `prepare`, `run_prepared`, `submit`, `poll`, `await_job`) over `Runtime` |
 | [process.sq](process.sq) | Typed `#process` isolated actor orchestration over `Runtime` |
@@ -882,18 +882,55 @@ Use `iter.from_iterable` to feed any iterable accepted by `for` into a push
 pipeline. Seeded `iter.adjacent_pairs_from` emits `(previous, current)` for each
 item, with the seed as the first predecessor.
 
-`iter.reduce` runs a reducer from `std/fold` on a stream. `fold.both` combines
-two reducers into another reducer, keeping both states and finalizing both
-results. It can be nested to combine more than two.
+### Consumers
+
+A `Consumer [item, state, result]` is a tuple of initial state, a pure step
+and a pure finalizer. The step owns the current state and returns a
+`Step state`. The finalizer takes the last state and produces the answer.
+Use `consume.fold seed advance finish` when every item should be processed.
 
 ```squid
-import * as fold from "std/fold"
+import * as consume from "std/consume"
 import * as iter from "std/iter"
+import * as log from "std/log"
 
-func route_stats (positions: #[U32]) =>
-  return iter.from_iterable positions
-    |> iter.reduce (fold.both (fold.count (), fold.min ()))
+func stats values =>
+  return iter.reduce (consume.both (consume.first (), consume.count ())) values
+
+func two_items () =>
+  let first = produce scoped consume.first ():
+    yield 7u32
+    yield 8u32
+  return first
+
+func work (): U32 ! { log.Log } =>
+  use log.info "app" "starting"
+  use log.warn "net" "retry"
+  return 42
+
+func report () =>
+  let warnings = consume.filter (func (e: log.LogEntry) => e.level == $log.Warn) (consume.count ())
+  return log.with_consumer $log.Info (consume.both (consume.first (), warnings)) work
 ```
+
+`stats` counts every item while retaining only the first. A pair stops when
+both sides stop. Each side finishes once on normal completion, even with no
+items. `consume.map f sink` transforms incoming items before feeding them to
+`sink`. `consume.filter pred sink` skips items that fail the predicate.
+
+Where the consumer runs determines what a stop means.
+
+| Caller | When the consumer stops |
+| --- | --- |
+| `iter.reduce` | Ends stream traversal and returns the finalized result. |
+| `produce scoped` | Leaves the producer immediately. In `two_items` the second yield never runs. |
+| `log.with_consumer` | Stops feeding entries. The application keeps running and returns its own result alongside the consumer's answer. |
+
+`report ()` returns 42, the first enabled entry and a warning count of one,
+grouped as `(value, (first, count))`. The ordinary `Log` handler still answers
+`Log.enabled` according to the minimum level, even after the consumer stops.
+Use `log.with_noop` to disable logging entirely. Other effects pass through
+to the enclosing handlers.
 
 ### Early stopping in push streams
 

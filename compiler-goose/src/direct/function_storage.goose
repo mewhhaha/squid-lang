@@ -5031,68 +5031,6 @@ fn emitUnzip(g: Generator&, f: Fn&, source: Val, ty: Ty, id: u32) -> Val, Error 
     return packProduct(g, f, id, ty, columns);
 }
 
-fn emitFolds(g: Generator&, f: Fn&, reducers: Val, source: Val, ty: Ty, id: u32) -> Val, Error {
-    let length, error = lengthOf(g, f, source, id);
-    if error != Error.none { return neverVal(), error; }
-    let count = g.types.tupleItems(ty).len;
-    let states = g.reserveVals(count);
-    let steps = g.reserveVals(count);
-    let finishes = g.reserveVals(count);
-    for index in 0..count {
-        let reducer, error = tupleItem(g, f, reducers, index, id);
-        if error != Error.none { return neverVal(), error; }
-        let initial, error = tupleItem(g, f, reducer, 0, id);
-        if error != Error.none { return neverVal(), error; }
-        let step, error = tupleItem(g, f, reducer, 1, id);
-        if error != Error.none { return neverVal(), error; }
-        let finish, error = tupleItem(g, f, reducer, 2, id);
-        if error != Error.none { return neverVal(), error; }
-        let state, error = fresh(g, f, initial.ty, id);
-        if error != Error.none { return neverVal(), error; }
-        let error = copy(g, f, initial, state, id);
-        if error != Error.none { return neverVal(), error; }
-        g.s.vals[states.start + index] = state;
-        g.s.vals[steps.start + index] = step;
-        g.s.vals[finishes.start + index] = finish;
-    }
-
-    let index = constLocal(g, f, 0);
-    let done = open(g, f, OP_block);
-    let next = open(g, f, OP_loop);
-    lget(g, index);
-    lget(g, length);
-    op(g, OP_i32_ge_u);
-    br(g, f, OP_br_if, done);
-    let item, error = readElement(g, f, source, index, id, 0, false);
-    if error != Error.none { return item, error; }
-    for at in 0..count {
-        let state = g.s.vals[states.start + at];
-        let step = g.s.vals[steps.start + at];
-        let inputs = g.saveVals([state, item]);
-        let argument, error = packProduct(g, f, id, g.types.node(step.ty).a, inputs);
-        if error != Error.none { return argument, error; }
-        let updated, error = applyClosure(g, f, step, argument, id);
-        if error != Error.none { return updated, error; }
-        let error = copy(g, f, updated, state, id);
-        if error != Error.none { return neverVal(), error; }
-    }
-    lget(g, index);
-    i32Const(g, 1);
-    op(g, OP_i32_add);
-    lset(g, index);
-    br(g, f, OP_br, next);
-    close(g, f);
-    close(g, f);
-
-    let results = g.reserveVals(count);
-    for at in 0..count {
-        let result, error = applyClosure(g, f, g.s.vals[finishes.start + at], g.s.vals[states.start + at], id);
-        if error != Error.none { return result, error; }
-        g.s.vals[results.start + at] = result;
-    }
-    return packProduct(g, f, id, ty, results);
-}
-
 fn emitTupleSequence(g: Generator&, f: Fn&, source: Val, ty: Ty, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let variants, error = g.types.variants(ty);
@@ -5164,15 +5102,14 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if error != Error.none { return sources, error; }
             return Val { ty, sources.start, sources.len }, Error.none;
         },
-        unzip, map_tuple, folds, sequence => {
+        unzip, map_tuple, sequence => {
             let first, error = expr(g, f, children[0]);
             if error != Error.none { return first, error; }
             if operation == ops::Op.unzip { return emitUnzip(g, f, first, ty, id); }
             if operation == ops::Op.sequence { return emitTupleSequence(g, f, first, ty, id); }
             let second, error = expr(g, f, children[1]);
             if error != Error.none { return second, error; }
-            if operation == ops::Op.map_tuple { return emitTupleMap(g, f, first, second, ty, id); }
-            return emitFolds(g, f, first, second, ty, id);
+            return emitTupleMap(g, f, first, second, ty, id);
         },
         zip_length, zip_at => {
             let source, error = expr(g, f, children[0]);

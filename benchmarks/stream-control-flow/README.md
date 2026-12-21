@@ -24,7 +24,7 @@ Limits 0 through 10 cover zero demand, stops inside the helper, stops on
 the group tail, and normal completion. Each local stop skips a trap.
 The manual version uses 28 lines (987 bytes) and an explicit `@[inline]`
 hint. The producer version uses 19 lines (542 bytes) and needs no hint.
-Both versions import the same `std/builder` module.
+Both versions import the same `std/consume` module.
 
 From the repository root, build the release compiler and run the following
 with a Node version that provides `process.threadCpuUsage`.

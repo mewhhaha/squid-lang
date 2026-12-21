@@ -3474,22 +3474,15 @@ recursive fn tupleStorageOperation(self_: Engine&, op: ops::Op, first: u32, inpu
     let members = storage::productMembers(self_.types, self_.types.head(product, 0));
     if members.len == 0 { return storageTypeDiagnostic(self_, first, "expected a nonempty tuple"); }
 
-    var other: u32 = 0;
     var other_members = types::List {};
     if second != 0 {
         let second_ty, err = self_.expression(second);
         if err != Error.none { return 0, err; }
         let root, err = self_.types.resolve(second_ty, 0);
         if err != Error.none { return 0, err; }
-        if op == ops::Op.folds {
-            let item = storage::readableElement(self_.types, root);
-            if !item.present { return storageTypeDiagnostic(self_, second, "folds expects an array or view"); }
-            other = item.value;
-        } else {
-            other_members = storage::productMembers(self_.types, root);
-            if other_members.len != members.len {
-                return storageTypeDiagnostic(self_, second, "map_tuple expects one function for each input field");
-            }
+        other_members = storage::productMembers(self_.types, root);
+        if other_members.len != members.len {
+            return storageTypeDiagnostic(self_, second, "map_tuple expects one function for each input field");
         }
     }
 
@@ -3522,7 +3515,7 @@ recursive fn tupleStorageOperation(self_: Engine&, op: ops::Op, first: u32, inpu
     var output: u32[>..<] = [];
     for index in 0..members.len {
         let field = self_.types.head(self_.types.list(members)[index], 0);
-        let argument = if other_members.len != 0 { self_.types.list(other_members)[index] } else { other };
+        let argument = if other_members.len != 0 { self_.types.list(other_members)[index] } else { 0 };
         let result, err = transformTupleStorageField(self_, op, field, argument, wrapper, error_ty, first);
         if err != Error.none { return 0, err; }
         output.push(result);
@@ -3563,22 +3556,6 @@ fn transformTupleStorageField(self_: Engine&, op: ops::Op, field: u32, argument:
             if err != Error.none { return 0, err; }
             return result, tupleCallback(self_, field, argument, result, source);
         },
-        folds => {
-            let description = storage::productMembers(self_.types, field);
-            if description.len != 3 {
-                return storageTypeDiagnostic(self_, source, "each fold needs (initial, step, finish)");
-            }
-            let state = self_.types.list(description)[0];
-            let step = self_.types.list(description)[1];
-            let finish = self_.types.list(description)[2];
-            let result, err = self_.types.fresh();
-            if err != Error.none { return 0, err; }
-            let input, err = self_.types.product([state, argument]);
-            if err != Error.none { return 0, err; }
-            let err = tupleCallback(self_, step, input, state, source);
-            if err != Error.none { return 0, err; }
-            return result, tupleCallback(self_, finish, state, result, source);
-        },
         sequence => {
             let node = self_.types.node(field);
             if node.tag != types::Tag.nominal || node.a != wrapper.unit || node.b != wrapper.decl {
@@ -3611,7 +3588,7 @@ recursive fn storageOperation(self_:Engine&,id:u32,op:ops::Op,first:u32,input:u3
     var target_kind=storage::view;if op==ops::Op.at {target_kind=storage::ref;}else if op==ops::Op.link {target_kind=storage::link;}let root,err=storage::make(self_.types,target_kind,target);if err!=Error.none {return 0,err;}result=root;for argument in backwards[..backwards.len-1] {let value,err=self_.expression(argument);if err!=Error.none {return 0,err;}let err=self_.constrain(value,types::u32_type,argument);if err!=Error.none {return 0,err;}}},
  load=>{valid=kind.present && (kind.value.kind==storage::ref || kind.value.kind==storage::link);if valid {result=kind.value.element;}else {let value,err=self_.types.fresh();if err!=Error.none {return 0,err;}result=value;}},
  zip,unzip,sequence=>{return tupleStorageOperation(self_,op,first,resolved,0);},
- map_tuple,folds=>{return tupleStorageOperation(self_,op,first,resolved,backwards[0]);},
+ map_tuple=>{return tupleStorageOperation(self_,op,first,resolved,backwards[0]);},
  zip_length,zip_at=>{
     if !kind.present || kind.value.kind!=storage::zipped {
         return storageTypeDiagnostic(self_,first,"expected a zipped view");

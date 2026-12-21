@@ -107,17 +107,12 @@ fn tupleOperationValid(m: const core::Module&, op: ops::Op, args: const u32[:], 
     let source = m.typeOf(args[0]);
     var input = source;
     var output = result;
-    var collection_item: u32 = 0;
     var sequence_result = false;
     var second = types::List {};
     if op == ops::Op.unzip {
         let item = storage::readableElement(m.types, source);
         if !item.present { return false; }
         input = item.value;
-    } else if op == ops::Op.folds {
-        let item = storage::readableElement(m.types, m.typeOf(args[1]));
-        if !item.present { return false; }
-        collection_item = item.value;
     } else if op == ops::Op.map_tuple {
         second = storage::productMembers(m.types, m.typeOf(args[1]));
     } else if op == ops::Op.sequence {
@@ -152,18 +147,6 @@ fn tupleOperationValid(m: const core::Module&, op: ops::Op, args: const u32[:], 
                 let callback = m.types.node(field);
                 if callback.tag != types::Tag.function || callback.c != 0 ||
                     !tupleTypeEqual(m, callback.a, m.types.list(second)[index]) || !tupleTypeEqual(m, callback.b, target) { return false; }
-            },
-            folds => {
-                let parts = m.types.list(storage::productMembers(m.types, field));
-                if parts.len != 3 { return false; }
-                let step = m.types.node(parts[1]);
-                let finish = m.types.node(parts[2]);
-                if step.tag != types::Tag.function || finish.tag != types::Tag.function ||
-                    step.c != 0 || finish.c != 0 { return false; }
-                let pair = m.types.list(storage::productMembers(m.types, step.a));
-                if pair.len != 2 || !tupleTypeEqual(m, pair[0], parts[0]) || !tupleTypeEqual(m, pair[1], collection_item) ||
-                    !tupleTypeEqual(m, step.b, parts[0]) || !tupleTypeEqual(m, finish.a, parts[0]) ||
-                    !tupleTypeEqual(m, finish.b, target) { return false; }
             },
             sequence => {
                 let wrapper = m.types.node(result);
@@ -227,7 +210,7 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
                 if !equal { return Contract {..}, err::Error.invalid_artifact; }
             }
         },
-        unzip, map_tuple, folds, sequence => {
+        unzip, map_tuple, sequence => {
             if !tupleOperationValid(m, op, args, n.ty) { return Contract {..}, err::Error.invalid_artifact; }
         },
         zip_length, zip_at => {

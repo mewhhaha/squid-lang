@@ -1,4 +1,3 @@
-import * as fold from "std/fold"
 import * as test from "std/test"
 
 @[test.suite]
@@ -22,26 +21,6 @@ test "tuple map transforms each field independently":
   use test.eq "number" 10u32 n
   use test.eq "flag" b"yes" answer
   use test.eq "text" 3u32 length
-
-@[test.suite]
-test "folds share a traversal with independent state":
-  let values = #[7u32, 2u32, 4u32]
-  let (sum, count, minimum, maximum) = folds (fold.sum (), fold.count (), fold.min (), fold.max ()) values
-  use test.eq "sum" 13u32 sum
-  use test.eq "count" 3u32 count
-  use test.eq "minimum" ($Just 2u32) minimum
-  use test.eq "maximum" ($Just 7u32) maximum
-
-@[test.suite]
-test "folds preserve order and finish empty states":
-  let order = fold.reducer 0u32 (func state -> digit => state * 10 + digit) (func state => state == 139)
-  let values = #[1u32, 3u32, 9u32]
-  let (valid, sum) = folds (order, fold.sum ()) (&values[0..3])
-  use test.eq "left to right" true valid
-  use test.eq "total" 13u32 sum
-  let (valid, smallest) = folds (order, fold.min ()) (&values[0..0])
-  use test.eq "empty finish" false valid
-  use test.eq "empty minimum" true (Maybe.is_none smallest)
 
 @[test.suite]
 test "sequence preserves fields and the first failure":
