@@ -247,6 +247,7 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
  if project_command||first_option<args.len {
   if command==Command.lex {return false,Error.none;}
   var run_cache:const u8[:]=default<const u8[:]>();
+  var shared:const u8[:]=default<const u8[:]>();
   var aliases:project::Alias[>..]=[];var options=Options{..};var dependency_path=opt::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var report_alloc=false;var test_mode=false;var check_only=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var runtime_indices=false;var explicit_proofs=false;var custom_budgets=false;var policy=Policy{..};var at=first_option;
   while at<args.len {
    let arg=args[at];
@@ -255,7 +256,7 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
    if arg=="--require-index-proofs" {if !isBuild(command)&&command!=Command.check&&command!=Command.check_project {return false,Error.none;}explicit_proofs=true;at+=1;continue;}
    if arg=="--check-only" {if command!=Command.check&&command!=Command.check_project {return false,Error.none;}check_only=true;at+=1;continue;}
    if arg=="--profile" {if !isBuild(command) {return false,Error.none;}profile=true;at+=1;continue;}
-   if arg=="--test" {if !isBuild(command) {return false,Error.none;}test_mode=true;at+=1;continue;}
+   if arg=="--test" {if !isBuild(command) && command!=Command.dependencies {return false,Error.none;}test_mode=true;at+=1;continue;}
    if arg=="--single-shot" {if !isBuild(command) {return false,Error.none;}single_shot=true;at+=1;continue;}
    if arg=="--report-alloc" {if !isBuild(command) {return false,Error.none;}report_alloc=true;at+=1;continue;}
    if arg=="--relaxed-simd" {if !isBuild(command) {return false,Error.none;}relaxed_simd=true;at+=1;continue;}
@@ -274,7 +275,11 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
    else if arg=="--input-mode" {if value=="project" {options.input_mode=project::InputMode.project;}else if value=="source" {options.input_mode=project::InputMode.source;}else {return false,Error.none;}}
    else if arg=="--prelude" {if value=="none" {options.prelude_path=opt::none<const u8[:]>();}else {options.prelude_path=opt::some<const u8[:]>(value);}}
    else if arg=="--run-cache" {if command!=Command.build_project || run_cache.len!=0 || value==args[3] {return false,Error.none;}run_cache=value;}
-   else if arg=="--dependencies" {if !isBuild(command)||dependency_path.present {return false,Error.none;}dependency_path=opt::some<const u8[:]>(value);}
+   else if arg=="--shared-dependencies" {
+    if command!=Command.build_project || dependency_path.present || shared.len!=0 || value.len==0 || value==args[3] {return false,Error.none;}
+    shared=value;
+   }
+   else if arg=="--dependencies" {if !isBuild(command)||shared.len!=0||dependency_path.present {return false,Error.none;}dependency_path=opt::some<const u8[:]>(value);}
    else {return false,Error.none;}
   }
   if stack_mb+heap_mb+transport_mb>3584 {return false,Error.none;}
@@ -296,7 +301,7 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
   var end=first_option;if selected==Command.build_project||project_command {end=3;}var success=true;
   for filename in args[2..end] {var output=opt::none<const u8[:]>();if selected==Command.build_project {output=opt::some<const u8[:]>(args[3]);}
    var error_detail:u8[>..]=[];
-   let accepted,error=processProject(stdout,selected,filename,options,profile,output,policy,error_detail,check_only,exiting,prelude,prelude_lengths,prelude_text,prelude_module,run_cache);
+   let accepted,error=processProject(stdout,selected,filename,options,profile,output,policy,error_detail,check_only,exiting,prelude,prelude_lengths,prelude_text,prelude_module,run_cache,shared);
    if error!=Error.none {var written=Error.none;if error_detail.len!=0 {written=diagnostic(stdout,filename,stageName(selected),err::error_name(error),0,0,error_detail[..]);}else {written=diagnostic(stdout,filename,stageName(selected),err::error_name(error),0,0,"Compiler operation failed");}return false,written;}
    success=success&&accepted;}
   return success,Error.none;

@@ -98,7 +98,7 @@ fn save_native(a: Aot, entry: Text, wasm: Text) -> i32 {
 
 fn run_native(a: Aot, wasm: Text, tmp: Text, name: Text, param: Text, result: Text, data: Text, count: i64) -> i32 {
     let runner = tool("SQUID_AOT_RUNNER","squid-aot-runner");
-    if !file_exists(runner) { return fail("squid run --aot requires the POSIX squid-aot-runner",2); }
+    if !file_exists(runner) { return fail("squid run --aot requires squid-aot-runner",2); }
     var kind = str(result);
     if result == "#[U8]" { kind = str("u8_arr"); }
     else if result == "#[U32]" { kind = str("u32_arr"); }

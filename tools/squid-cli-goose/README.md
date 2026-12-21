@@ -23,7 +23,7 @@ When Node is on PATH the CLI
 tests also simulate short reads and writes in a WebAssembly instance.
 
 For native compilation, run `python3 scripts/goose_wtime.py` to fetch
-`build/wtime-aot` or set `WTIME_AOT_BIN`. On POSIX, `squid run --aot` uses
+`build/wtime-aot` or set `WTIME_AOT_BIN`. `squid run --aot` uses
 the bundled `squid-aot-runner` to load compiled libraries. Linux uses the direct x64 or
 AArch64 backend by default. macOS and Windows use the C backend, which
 requires Clang or GCC. `--opt=peak` also selects the C backend on Linux.
@@ -63,8 +63,10 @@ test builds use a separate `squid-test` cache with the same input checks
 as `squid run`. Every selected test executes again. Rejections still go
 through the compiler for diagnostics. Use `--no-cache` to bypass Wasm reuse.
 
-On Linux x64 and AArch64, modules containing only selected assertion
-reports can use the native wtime compiler and runner when installed.
+Modules containing only selected assertion reports can use the native
+wtime compiler and runner. Linux x64 and AArch64 use direct code generation.
+macOS and Windows compile through C at `-O0` to limit startup cost. Install
+Clang or GCC for this path. Short tests can take longer on a cold C build.
 Each case runs in a fresh process. The CLI decodes the same binary report
 for both engines. `--json` includes the number of `nativeModules`.
 Missing tools or a declined native build fall back to the interpreter.
@@ -73,6 +75,40 @@ A native test failure is reported directly.
 Use `--interpreter` to force the Goose host. Setting `--profile`, `--fuel`
 or `--deadline` also forces it. The host handles scalar tests and
 expected traps. Run `squid test --help` for the option list.
+
+## Sharing checked dependencies
+
+When several entries use the same libraries, make a small source file that
+imports those libraries. For example, with the project's `ink/` alias set,
+`libraries.sq` can contain the following imports.
+
+```sq
+import * as math from "ink/math"
+import * as codec from "ink/codec"
+```
+
+From that project, prepare the bundle once and give it to the test command.
+Use an absolute, private cache directory for faster local decoding on POSIX.
+
+```sh
+export SQUID_CACHE_DIR="$PWD/.squid-cache"
+squid dependencies libraries.sq checked.sqdep --test
+squid test --shared-dependencies checked.sqdep --jobs 4
+```
+
+For `squid build` and `squid run`, omit `--test` when creating the bundle.
+Keep compiler options and aliases consistent. A fresh entry can reuse any
+matching subset. The compiler checks the bundle and its inputs, matches
+imports against the new project and checks any remaining source normally.
+A missing, damaged or stale bundle falls back to compilation. Recreate it
+after changing a bundled source. The strict `--dependencies` option still
+rejects mismatches. Shared reuse requires the shipped prelude and project
+mode. It is separate from the per-entry Wasm cache.
+
+Use `squid build --json` with `--no-cache --shared-dependencies checked.sqdep`
+to see `shared_modules` on a fresh compile. Compare elapsed time before
+enabling sharing for a workload. Loading the bundle costs time and short
+parallel builds can already overlap much of the work.
 
 ## Running from source
 

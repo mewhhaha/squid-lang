@@ -10,6 +10,8 @@ import support.goosehash;
 import support.path;
 import parse.symbols;
 import reuse.dependency_closure;
+import reuse.dependency_cli;
+import reuse.dependency_project_loader;
 import reuse.dependency_format;
 import reuse.dependency_payload;
 import reuse.dependency_relink;
@@ -518,6 +520,10 @@ fn useStandard(source:project::Project&,
         link::relinkModule(owners[id-1],module,link::Dictionary{names[..],ids[..]},slots);
         slots.deinit();
     }
+    installModules(source,modules,reuse);
+}
+
+fn installModules(source:project::Project&,modules:Module[>..]&,reuse:bool[>..]&) {
     source.compiled_modules=modules[..];
     source.compiled_reuse=reuse[..];
     var live:i64=0;
@@ -527,6 +533,99 @@ fn useStandard(source:project::Project&,
         live++;
     }
     source.order.resize(live);
+}
+
+// A shared bundle is a hint. Keep the current graph and all of its IDs.
+// The strict --dependencies path separately enforces a complete match.
+fn useShared(source:project::Project&,options:project::Options,path:const u8[:],compiler:u8[32],
+             owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&)->i64 {
+    var inputs=project::FileInputs{};
+    var bytes:u8[>..<]=[];
+    if inputs.read(path,67108864+212,bytes)!=ok {return 0;}
+    var canonical,error=squid_reuse_dependency_cli::initCanonical(options);
+    if error!=ok {return 0;}
+    let current=canonical.view(options);
+    var stats=squid_reuse_dependency_project_loader::Stats{};
+    var bundle,failure=squid_reuse_dependency_project_loader::load(inputs,bytes,compiler,
+        squid_reuse_dependency_cli::settings(current),current,stats);
+    canonical.deinit();
+    if failure!=ok {return 0;}
+    let count=matchShared(source,bundle.value,owners,modules,reuse);
+    bundle.deinit();
+    return count;
+}
+
+fn matchShared(source:project::Project&,bundle:const Frozen&,
+               owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&)->i64 {
+    // A failed standard image match leaves only the embedded prelude.
+    if source.compiled_modules.len==1 {
+        if modules.len==0 {
+            for i in source.units.len {owners.push(payload::Owner{});modules.push(default<Module>());}
+        }
+        for &owner,i in owners {
+            owner.deinit();
+            modules[i]=default<Module>();
+            reuse[i]=i==0;
+        }
+        modules[0]=source.compiled_modules[0];
+    }
+    var ids:u32[>..]=[];
+    var candidates:u32[>..]=[];
+    candidates.resize(source.units.len,0);
+    for module,i in bundle.modules {
+        var id:u32=0;
+        for unit,j in source.units.items {
+            if j+1==source.entry || source.filename((j+1) as u32)!=module.identity.normalized_path {continue;}
+            if j!=0 && closure::validateProducer(module,module.identity.normalized_path,unit.source)!=ok {continue;}
+            if unit.implicit_prelude!=module.implicit_prelude {continue;}
+            id=(j+1) as u32;
+            candidates[j]=(i+1) as u32;
+            break;
+        }
+        ids.push(id);
+    }
+    var names:u32[>..]=[];
+    for symbol,i in bundle.symbols {
+        if i==0 {names.push(0);continue;}
+        let id,error=source.symbols.intern(symbol.text);
+        if error!=ok {return 0;}
+        names.push(id);
+    }
+    var resolution:u64=0;
+    var associated:u64=0;
+    for module,i in modules {
+        if !reuse[i] {continue;}
+        resolution+=module.resolution_used;
+        associated+=module.associated_used;
+    }
+    var count:i64=0;
+    for id in source.order.items {
+        let index=candidates[id-1];
+        if index==0 {continue;}
+        let module .= bundle.modules[index-1];
+        let edges=source.unitImports(id);
+        if edges.len!=module.source_imports.len {continue;}
+        var closed=true;
+        for edge,k in edges {
+            if ids[module.source_imports[k].target-1]!=edge.target || !reuse[edge.target-1] {closed=false;break;}
+        }
+        if !closed {continue;}
+        resolution+=module.resolution_used;
+        associated+=module.associated_used;
+        if resolution>1000000 || associated>squid_inference_limits::configured() {break;}
+        var owned,error=closure::copyModule(module);
+        if error!=ok {break;}
+        var slots,failure=squid_reuse_dependency_symbol_slots::collect(owned.value);
+        if failure!=ok {owned.deinit();break;}
+        link::relinkModule(owned.owner,owned.value,link::Dictionary{names[..],ids[..]},slots);
+        slots.deinit();
+        modules[id-1]=owned.value;
+        owners[id-1]=owned.owner;
+        reuse[id-1]=true;
+        count++;
+    }
+    if count!=0 {installModules(source,modules,reuse);}
+    return count;
 }
 
 // Prepared Core can outlive a worker. Transfer the decoded modules into

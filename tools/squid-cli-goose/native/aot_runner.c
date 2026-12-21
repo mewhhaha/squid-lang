@@ -1,11 +1,20 @@
-#include <dlfcn.h>
 #include <inttypes.h>
-#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#define dlsym GetProcAddress
+#define dlclose FreeLibrary
+#else
+#include <dlfcn.h>
+#include <pthread.h>
 #include <unistd.h>
+#endif
 
 typedef struct {
     void *ctx;
@@ -37,6 +46,7 @@ typedef struct {
     uint32_t failed;
 } ParJob;
 
+#ifndef _WIN32
 typedef struct {
     pthread_mutex_t mu;
     pthread_cond_t cv_work;
@@ -48,13 +58,16 @@ typedef struct {
     int shutdown;
     ParJob *job;
 } ParPool;
+#endif
 
 typedef struct {
     int32_t par_imp_idx;
     fn_pure_worker call_worker;
     uint32_t num_threads;
+#ifndef _WIN32
     int pool_init;
     ParPool pool;
+#endif
 } ParHostState;
 
 static void run_par_chunks(ParJob *j) {
@@ -75,6 +88,14 @@ static void run_par_chunks(ParJob *j) {
     }
 }
 
+#ifdef _WIN32
+static void CALLBACK par_worker(PTP_CALLBACK_INSTANCE instance, void *job, PTP_WORK work) {
+    (void)instance;
+    (void)work;
+    run_par_chunks(job);
+}
+static void par_pool_destroy(ParHostState *st) { (void)st; }
+#else
 static void *par_pool_worker(void *arg) {
     ParPool *pool = (ParPool *)arg;
     uint64_t seen = 0;
@@ -133,6 +154,8 @@ static void par_pool_destroy(ParHostState *st) {
     st->pool_init = 0;
 }
 
+#endif
+
 static int32_t par_host_cb(void *user_ctx, ActiveCall *ac, uint32_t imp_idx,
                            uint64_t tok, uint64_t arg_bits, uint64_t *ret_out) {
     (void)tok;
@@ -155,6 +178,17 @@ static int32_t par_host_cb(void *user_ctx, ActiveCall *ac, uint32_t imp_idx,
     if (threads <= 1u) {
         run_par_chunks(&job);
     } else {
+#ifdef _WIN32
+        PTP_WORK work = CreateThreadpoolWork(par_worker, &job, NULL);
+        if (work) {
+            for (uint32_t i = 1; i < threads; i++) SubmitThreadpoolWork(work);
+        }
+        run_par_chunks(&job);
+        if (work) {
+            WaitForThreadpoolWorkCallbacks(work, FALSE);
+            CloseThreadpoolWork(work);
+        }
+#else
         par_pool_ensure(st, st->num_threads > 1u ? st->num_threads - 1u : 0u);
         if (st->pool_init && st->pool.worker_count > 0u) {
             pthread_mutex_lock(&st->pool.mu);
@@ -174,6 +208,7 @@ static int32_t par_host_cb(void *user_ctx, ActiveCall *ac, uint32_t imp_idx,
         } else {
             run_par_chunks(&job);
         }
+#endif
     }
     if (job.failed != 0u) {
         return 1;
@@ -190,7 +225,11 @@ static uint32_t resolve_par_threads(void) {
         if (v > 64ul) v = 64ul;
         return (uint32_t)v;
     }
+#ifdef _WIN32
+    long n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+#else
     long n = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
     if (n < 1) return 1u;
     if (n > 8) return 8u;
     return (uint32_t)n;
@@ -264,11 +303,19 @@ int main(int argc, char **argv) {
     const char *res_kind = argv[4];
     const char *arg_val = argv[5];
 
+#ifdef _WIN32
+    HMODULE dl = LoadLibraryA(lib_path);
+    if (!dl) {
+        fprintf(stderr, "LoadLibrary(%s) failed (%lu)\n", lib_path, GetLastError());
+        return 1;
+    }
+#else
     void *dl = dlopen(lib_path, RTLD_NOW | RTLD_LOCAL);
     if (!dl) {
         fprintf(stderr, "dlopen(%s): %s\n", lib_path, dlerror());
         return 1;
     }
+#endif
     fn_new inst_new = (fn_new)dlsym(dl, "wtime_aot_new");
     fn_drop inst_drop = (fn_drop)dlsym(dl, "wtime_aot_drop");
     fn_imp_count imp_count = (fn_imp_count)dlsym(dl, "wtime_aot_import_count");
@@ -436,6 +483,9 @@ int main(int argc, char **argv) {
         if (!mem || !ptr || ptr % 4 || ptr > mlen || mlen - ptr < 4) return 1;
         memcpy(&words, mem + ptr, 4);
         if (words > (mlen - ptr - 4) / 4) return 1;
+#ifdef _WIN32
+        if (_setmode(_fileno(stdout), _O_BINARY) < 0) return 1;
+#endif
         if (fwrite(mem + ptr + 4, 4, words, stdout) != words) return 1;
     } else if (strcmp(res_kind, "unit") == 0) {
         printf("()\n");

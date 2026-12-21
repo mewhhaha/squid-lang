@@ -55,6 +55,7 @@ struct ProjectStats {
  total_us:i64=0,
  source_bytes:i64=0,
  files:i64=0,
+ shared_modules:i64=0,
  syntax_nodes:i64=0,
  symbol_bytes:i64=0,
  type_nodes:i64=0,
@@ -79,10 +80,10 @@ struct ProjectStats {
  memory:squid_runtime_memory::Counts=squid_runtime_memory::Counts{..},
  memory_scope:const u8[:]="Requested bytes of the compiler's pooled owners; excludes arrays owned by a scope, pool capacity and process RSS. All owners released before this record.",
 }
-fn processProject(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,profile_requested:bool,output:Text,policy:Policy,error_detail:u8[>..]&,check_only:bool=false,exiting:bool=false,prelude:const u8[:]=default<const u8[:]>(),prelude_lengths:const u32[:]=default<const u32[:]>(),prelude_text:u8[:]=default<u8[:]>(),prelude_module:const squid_reuse_frozen_dependency::Module?=null,run_cache:const u8[:]=default<const u8[:]>())->bool,Error {
+fn processProject(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,profile_requested:bool,output:Text,policy:Policy,error_detail:u8[>..]&,check_only:bool=false,exiting:bool=false,prelude:const u8[:]=default<const u8[:]>(),prelude_lengths:const u32[:]=default<const u32[:]>(),prelude_text:u8[:]=default<u8[:]>(),prelude_module:const squid_reuse_frozen_dependency::Module?=null,run_cache:const u8[:]=default<const u8[:]>(),shared:const u8[:]=default<const u8[:]>())->bool,Error {
  // --profile clocks every phase of this compilation until its record.
  var profile=squid_support::none<squid_phase_profile::Profile>();var installation=squid_support::none<squid_phase_profile::Installation>();if profile_requested {profile=squid_support::some(squid_phase_profile::initProfile());installation=squid_support::some(squid_phase_profile::install(profile.value));}
- let meter=squid_runtime_memory::start();let started=now();var stats=ProjectStats{filename:filename,stage:stageName(command),..};let accepted,error=projectLoad(writer,command,filename,options,output,policy,started,stats,error_detail,check_only,exiting && !profile_requested && !meter.observed,prelude,prelude_lengths,prelude_text,prelude_module,run_cache);
+ let meter=squid_runtime_memory::start();let started=now();var stats=ProjectStats{filename:filename,stage:stageName(command),..};let accepted,error=projectLoad(writer,command,filename,options,output,policy,started,stats,error_detail,check_only,exiting && !profile_requested && !meter.observed,prelude,prelude_lengths,prelude_text,prelude_module,run_cache,shared);
  var written=error;if error==Error.none {stats.success=accepted;stats.total_us=elapsed(started);if profile.present {stats.phase_profile=profile.value.record();}stats.memory=meter.counts();written=emit(writer,stats);}
  if installation.present {installation.value.restore();}if profile.present {profile.value.deinit();}return accepted&&written==Error.none,written;
 }
@@ -225,7 +226,7 @@ fn saveRun(path:const u8[:],options:Options,output:const u8[:],record:u8[>..<]&)
  let _=dep::publish(path,record[..]);
 }
 
-fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,output:Text,policy:Policy,started:u64,stats:ProjectStats&,error_detail:u8[>..]&,check_only:bool,exiting:bool,prelude:const u8[:],prelude_lengths:const u32[:],prelude_text:u8[:],prelude_module:const squid_reuse_frozen_dependency::Module?,run_cache:const u8[:])->bool,Error {
+fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,output:Text,policy:Policy,started:u64,stats:ProjectStats&,error_detail:u8[>..]&,check_only:bool,exiting:bool,prelude:const u8[:],prelude_lengths:const u32[:],prelude_text:u8[:],prelude_module:const squid_reuse_frozen_dependency::Module?,run_cache:const u8[:],shared:const u8[:])->bool,Error {
  let cacheable=run_cache.len!=0 && options.input_mode==project::InputMode.project && !runTracing();
  if cacheable && restoreRun(run_cache,filename,options,output.value,stats) {
   stats.load_us=elapsed(started);
@@ -260,6 +261,9 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  var reuse:bool[>..]=[];
  if reused && loaded.units.len>2 && options.std_root.present && command==Command.build_project {
   squid_prelude_image::useStandard(loaded,library,modules,reuse);
+  if shared.len!=0 {
+   stats.shared_modules=squid_prelude_image::useShared(loaded,options,shared,squid_config_state::configured_identity,library,modules,reuse);
+  }
   // One live entry has no module-level parallelism. Keep backend workers.
   if loaded.order.len==1 {loaded.checking.workers=1;}
  }

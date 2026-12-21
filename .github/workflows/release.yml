@@ -244,7 +244,7 @@ jobs:
           ### Included tools and files
           - `bin/squid` — Goose CLI for ABI 8 (`squid check`, `squid build [--aot] [--wasi] [--wasm-opt[=LEVEL]] [--report-alloc]`, `squid run [--aot]`, `squid test`, `squid dependencies`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
           - `bin/squid-host-goose` — Goose wtime execution host
-          - `bin/squid-aot-runner` — native execution helper for Linux and macOS
+          - `bin/squid-aot-runner` — native execution helper for Linux, macOS and Windows
           - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
           - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
           - `std/` — the Squid standard library

@@ -138,6 +138,36 @@ test "last" => ()
         return subprocess.check_output([HOST, "squid-v2", "all-phase3-core"],
                                        input=request, timeout=5)
 
+    def test_float_field_transfers_in_stack_dispatch(self):
+        # Keep the function outside the register window. Include an unaligned
+        # pair, a page boundary, mixed integer fields and a conversion trap.
+        wat = b"""(module
+          (memory (export "squid:memory") 2)
+          (func (export "check") (param $ptr i32) (result i32)
+            (local $a f32) (local $b f32) (local $n i32)
+            (local """ + b"i32 " * 513 + b""")
+            f32.const 2.5 local.set $a
+            f32.const 3.5 local.set $b
+            i32.const 8 local.set $n
+            local.get $ptr local.get $a f32.store
+            local.get $ptr local.get $b f32.store offset=4
+            local.get $ptr local.get $n i32.store offset=8
+            local.get $ptr f32.load local.set $b
+            local.get $ptr f32.load offset=4 local.set $a
+            local.get $ptr i32.load offset=8 local.set $n
+            local.get $ptr i32.const 42 i32.eq
+            if f64.const nan i32.trunc_f64_s return end
+            local.get $a local.get $b f32.sub f32.const 0 f32.gt
+            if (result i32)
+              local.get $a local.get $b f32.add i32.trunc_f32_s local.get $n i32.add
+            else i32.const 0 end))"""
+        for fuel in (0, 10000):
+            self.assertEqual(self.check_module(wat, (1, 65534, 131060), fuel),
+                             struct.pack("<IQQ", 0, 8, 14) * 3)
+            for ptr in (42, 131065):
+                trap = self.check_module(wat, (ptr,), fuel)
+                self.assertEqual(struct.unpack_from("<I", trap)[0], 3)
+
     def test_loop_guards(self):
         # The branch in the guard skips the rest of the block. The second
         # conditional takes both arms and carries the total across iterations.

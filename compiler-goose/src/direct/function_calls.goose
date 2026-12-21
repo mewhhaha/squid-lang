@@ -4349,6 +4349,12 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     let caller_bytes = g.s.code.len - f.code_base;
     let caller_cap: i64 = if f.loop_depth > 0 { 8192 } else { 3072 };
+    if !force_inline && g.s.parallel_readonly {
+        if f.worker_spec < 0 && f.loop_depth == 0 { emit::checkInlineLimit(g, caller_bytes, 8192); }
+        if f.worker_spec < 0 || (f.inline_depth == 0 && !cold_caller) {
+            emit::checkInlineLimit(g, caller_bytes, caller_cap);
+        }
+    }
     if !force_inline && f.worker_spec < 0 && f.loop_depth == 0 && caller_bytes > 8192 {
         return neverVal(), false, Error.none;
     }

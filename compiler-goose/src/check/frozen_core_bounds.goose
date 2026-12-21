@@ -318,7 +318,8 @@ fn scalarArity(op: core::Op) -> u8,Error {
         neg,abs,ceil,floor,trunc,sqrt,
         convert_u32_f32,convert_f32_u32,convert_i32_f32,convert_f32_i32,numeric_convert,
         bit_not,not_,any_true,all_true,bits,from_bits,v128_bitcast,trailing_zeros,leading_zeros,popcnt,crypto_barrier,
-        i8x16_splat,i8x16_bitmask,i8x16_popcnt,i8x16_all_true,i16x8_splat,i16x8_extend_low_u,i16x8_extend_high_u,i16x8_extadd_pairwise_u,i16x8_bitmask,i16x8_all_true,i32x4_extadd_pairwise_i16x8_u,i32x4_bitmask => { return 1,Error.none; },
+        i8x16_splat,i8x16_bitmask,i8x16_popcnt,i8x16_all_true,i16x8_splat,i16x8_extend_low_u,i16x8_extend_high_u,i16x8_extadd_pairwise_u,i16x8_bitmask,i16x8_all_true,i32x4_extadd_pairwise_i16x8_u,i32x4_bitmask,
+        i64x2_bitmask,i64x2_extend_low_u,i64x2_extend_high_u => { return 1,Error.none; },
         _ => { return 2,Error.none; },
     }
 }

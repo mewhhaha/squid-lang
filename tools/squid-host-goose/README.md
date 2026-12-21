@@ -41,6 +41,11 @@ sparse memory page offsets and returns to general execution for growth or
 unhandled operations. The [measurements](../../benchmarks/evidence/measurements/2026-12-20-dispatch/README.md)
 cover warm invocations and fresh CLI processes on identical Wasm.
 
+In larger functions the stack interpreter keeps floating-point constants,
+arithmetic and conversions in the same dispatch loop as integer operations.
+Consecutive F32 field copies preserve their bits and use the same memory
+checks as single accesses. Metered execution retains instruction accounting.
+
 On Linux x64 the downloaded AOT compiler builds a fresh
 compiler that checks for a shared vector register before overwriting it.
 This changes the native cache key so old libraries cannot mask the fix.

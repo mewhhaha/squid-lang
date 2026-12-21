@@ -389,7 +389,7 @@ You can also [compile and run a scalar export directly with the Goose tools](com
 
 The CLI uses [Goose wtime](tools/squid-host-goose/README.md) for interpreted
 execution, validation and source generators. Keep `squid-host-goose` beside
-`squid` when copying a release. On supported Linux machines,
+`squid` when copying a release. On Linux, macOS and Windows,
 [`squid test` can run assertion suites natively](tools/squid-cli-goose/README.md#project-settings-and-tests).
 Pass `--interpreter` to test with the Goose host.
 

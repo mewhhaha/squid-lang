@@ -24,11 +24,9 @@ index a757d56..1ee7952 100644
 
  struct FastFunction {
 diff --git a/runtime/exec.goose b/runtime/exec.goose
-index d8c2ba9..5ab9132 100644
 --- a/runtime/exec.goose
 +++ b/runtime/exec.goose
-@@ -1378,13 +1378,7 @@ fn exec_simd(s: Store&, inst_id: i64, ins: wdec::Instruction) -> wtype::Error {
-         // i8x16.shuffle
+@@ -1379,11 +1379,5 @@
          let b = s.stack.pop();
          let a = s.stack.pop();
 -        var rlo: u64 = 0;
@@ -41,9 +39,7 @@ index d8c2ba9..5ab9132 100644
 +        let rlo,rhi = vec_shuffle(a.lo,a.hi,b.lo,b.hi,ins.u64_val,ins.u64_val2);
          s.stack.push(wtype::val_v128(rlo, rhi));
      } else if !is_relaxed && sub >= 15 && sub <= 20 {
-         // splats
-@@ -1437,10 +1431,10 @@ fn exec_simd(s: Store&, inst_id: i64, ins: wdec::Instruction) -> wtype::Error {
-         let a = s.stack.pop();
+@@ -1438,8 +1432,8 @@
          let rlo, rhi = eval_simd_ternary(op, a.lo, a.hi, b.lo, b.hi, c.lo, c.hi);
          s.stack.push(wtype::val_v128(rlo, rhi));
 -    } else if !is_relaxed && (sub == 83 || sub == 99 || sub == 100 || sub == 131 || sub == 132 || sub == 163 || sub == 164 || sub == 195 || sub == 196) {
@@ -54,9 +50,63 @@ index d8c2ba9..5ab9132 100644
 +    } else if !is_relaxed && vec_shift(sub) {
          let sh = wtype::val_as_u32(s.stack.pop());
          let a = s.stack.pop();
-         let rlo, rhi = eval_simd_shift(op, a.lo, a.hi, sh);
-@@ -2465,7 +2459,12 @@ fn finish_fast_loop(eng: const Engine&, s: Store&, fi_idx: i64, ip: i64, end_ip:
-     let step_err = out.err;
+@@ -1697,6 +1691,6 @@
+         if (load && eng.pool.insns[at-1].a == local) ||
+             eng.pool.insns[at].opcode != 0x20 || eng.pool.insns[at].a != local ||
+-            eng.pool.insns[at+1].opcode != (if load { 0x28 } else { 0x20 }) ||
+-            eng.pool.insns[at+2].opcode != (if load { 0x21 } else { 0x36 }) ||
++            eng.pool.insns[at+1].opcode != eng.pool.insns[pc+1].opcode ||
++            eng.pool.insns[at+2].opcode != eng.pool.insns[pc+2].opcode ||
+             eng.pool.insns[at+mem_op].b != memory ||
+             eng.pool.insns[at+mem_op].u64_val != next { break; }
+@@ -1706,3 +1700,8 @@
+     eng.field_runs[slot] = count as u8;
+     return count;
++}
++
++inline fn field_value(op: u16, word: u32) -> wtype::Value {
++    if op == 0x2a { return wtype::val_f32_bits(word); }
++    return wtype::val_u32(word);
+ }
+@@ -1726,5 +1725,5 @@
+         for i in count {
+             let word = if page < 0 { 0 as u32 } else { binary::u32le(s.mem_chunks,start+4*i) };
+-            s.locals[locals+eng.pool.insns[pc+3*i+2].a] = wtype::val_u32(word);
++            s.locals[locals+eng.pool.insns[pc+3*i+2].a] = field_value(eng.pool.insns[pc+1].opcode,word);
+         }
+     } else {
+@@ -1766,8 +1765,8 @@
+                 continue;
+             }
+-            if (next == 0x28 || next == 0x20) && s.limits.max_stack_height-s.stack.len >= 2 {
++            if (next == 0x28 || next == 0x2a || next == 0x20) && s.limits.max_stack_height-s.stack.len >= 2 {
+                 let last = eng.pool.insns[pc+2].opcode;
+-                let load = next == 0x28 && (last == 0x21 || last == 0x0e);
+-                if load || (next == 0x20 && last == 0x36) {
++                let load = (next == 0x28 && (last == 0x21 || last == 0x0e)) || (next == 0x2a && last == 0x21);
++                if load || (next == 0x20 && (last == 0x36 || last == 0x38)) {
+                     let access = pc + (if load { 1 } else { 2 });
+                     let addr = store_inst_mem(s,inst,eng.pool.insns[access].b);
+@@ -1800,5 +1799,5 @@
+                                 continue;
+                             }
+-                            s.locals[locals+eng.pool.insns[pc+2].a] = wtype::val_u32(word);
++                            s.locals[locals+eng.pool.insns[pc+2].a] = field_value(next,word);
+                         } else {
+                             let err = mem_store_u32(s,addr,ea,s.locals[locals+eng.pool.insns[pc+1].a].lo as! u32);
+@@ -1827,4 +1826,11 @@
+         } else if op == 0x42 {
+             s.stack.push(wtype::val_u64(eng.pool.insns[pc].u64_val));
++        } else if op == 0x43 {
++            s.stack.push(wtype::val_f32_bits(eng.pool.insns[pc].a));
++        } else if op == 0x44 {
++            s.stack.push(wtype::val_f64_bits(eng.pool.insns[pc].u64_val));
++        } else if (op >= 0x5b && op <= 0x66) || (op >= 0x8b && op <= 0xc4) {
++            let e = exec_float_conv(s,op);
++            if !wtype::err_is_ok(e) { failure = e; break; }
+         } else if op >= 0x6a && op <= 0x6c {
+             let b = s.stack.pop().lo as! u32;
+@@ -2466,5 +2472,10 @@
      if copy_locals && out.kind == OutcomeKind.Returned {
          let frame = s.frames[fi_idx];
 -        for i in frame.locals_count { s.locals[frame.locals_base+i].lo = s.fast_regs[i]; }
@@ -68,7 +118,6 @@ index d8c2ba9..5ab9132 100644
 +        }
      }
      if lowered {
-         s.frames[fi_idx].ip = end_ip+1;
 diff --git a/runtime/fast.goose b/runtime/fast.goose
 index c6b6dd0..a57746d 100644
 --- a/runtime/fast.goose

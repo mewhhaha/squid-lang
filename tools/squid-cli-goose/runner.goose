@@ -118,7 +118,9 @@ fn native_cases(suite: Suite, path: Text, wasm: Text, tmp: Text, selected: const
         if t.trap || results[i] != 5 { return false; }
     }
     var lib: u8[>..] = [];
-    let status = build_native(Aot {backend:native_backend,..},tmp,lib,true);
+    var target = Aot {backend:native_backend,..};
+    if native_backend == "c" { target.c_opt = "O0"; }
+    let status = build_native(target,tmp,lib,true);
     if status != 0 { return false; }
     suite.counts.native++;
     let runner = tool("SQUID_AOT_RUNNER","squid-aot-runner");
@@ -357,7 +359,7 @@ fn test_command(argv: u8[:][:]) -> i32 {
     if !discover(paths,names) { return fail("Cannot list test files",2); }
     var counts = Totals {..};
     var failures: u8[>..] = [];
-    let native = !interpreter && !engine.limited && deadline == 0.0 && native_backend != "c"
+    let native = !interpreter && !engine.limited && deadline == 0.0
         && file_exists(tool("WTIME_AOT_BIN","wtime-aot")) && file_exists(tool("SQUID_AOT_RUNNER","squid-aot-runner"));
     let suite = Suite {counts,failures,engine,machine,filter,deadline,native};
     var pending: Build[>..] = [];

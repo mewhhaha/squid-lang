@@ -61,15 +61,17 @@ def main():
         opt = "-O0" if "--dev" in sys.argv else "-O2"
         subprocess.run([os.environ.get("CC", "clang"), opt, "-Wno-parentheses-equality",
                         generated, *CLI.glob("*.c"), *flags, "-o", stage / name], check=True)
-        if os.name != "nt":
-            runner = "squid-aot-runner"
-            libs = ["-lpthread"]
-            if sys.platform.startswith("linux"):
-                libs.append("-ldl")
-            subprocess.run([os.environ.get("CC", "clang"), "-O2",
-                            CLI / "native/aot_runner.c",
-                            *libs, "-o", stage / runner], check=True)
-            (stage / runner).replace(OUT / runner)
+        runner = "squid-aot-runner"
+        libs = ["-lpthread"]
+        if os.name == "nt":
+            runner += ".exe"
+            libs = ["-static"]
+        elif sys.platform.startswith("linux"):
+            libs.append("-ldl")
+        subprocess.run([os.environ.get("CC", "clang"), "-O2",
+                        CLI / "native/aot_runner.c",
+                        *libs, "-o", stage / runner], check=True)
+        (stage / runner).replace(OUT / runner)
         print((stage / name).replace(OUT / name))
 
 

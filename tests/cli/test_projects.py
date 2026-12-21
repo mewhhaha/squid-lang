@@ -194,6 +194,40 @@ io answer (n: U32): U32 => return do:
         math.write_bytes(math.read_bytes().replace(b"return x\n", b"return y\n", 1))
         self.assertGreater(build("0"), embedded)
 
+    def test_shared_library_matches_only_closed_current_imports(self):
+        # The second entry uses a subset of the original dependencies, in a
+        # different order. SIMD includes the unary 64-bit lane operations.
+        src = self.tmp / "number.sq"
+        src.write_text('import * as simd from "std/simd"\npub func value (): U32 => 42\n')
+        (self.tmp / "unused.sq").write_text("pub func other (): U32 => 10\n")
+        roots = self.tmp / "roots.sq"
+        roots.write_text('import * as unused from "./unused"\nimport * as n from "./number"\n')
+        self.entry.write_text('import * as n from "./number"\nio answer (): U32 => n.value ()\n')
+        bundle = self.tmp / "shared.sqdep"
+        flags = ["--prelude", ROOT / "std/prelude.sq", "--std-root", ROOT / "std"]
+        env = dict(os.environ, SQUID_CACHE_DIR=str(self.tmp))
+
+        def compile(*args):
+            result = subprocess.check_output([COMPILER, *args, *flags], env=env, timeout=60)
+            return json.loads(result.splitlines()[-1])
+
+        compile("dependencies", roots, bundle, "--test")
+        command = ["build-project", self.entry, self.wasm, "--test"]
+        baseline = compile(*command)
+        expected = self.wasm.read_bytes()
+        shared = ["--shared-dependencies", bundle]
+        for workers in ("1", "4"):
+            stats = compile(*command, *shared, "--frontend-workers", workers)
+            self.assertEqual(stats["shared_modules"], 1)
+            self.assertLess(stats["body_elaborations"], baseline["body_elaborations"])
+            self.assertEqual(self.wasm.read_bytes(), expected)
+        self.assertEqual(compile(*command[:-1], *shared)["shared_modules"], 0)
+        src.write_text(src.read_text().replace("42", "43"))
+        self.assertEqual(compile(*command, *shared)["shared_modules"], 0)
+        self.assertEqual(cli("run", self.wasm, "answer"), "43")
+        bundle.write_bytes(b"truncated")
+        self.assertEqual(compile(*command, *shared)["shared_modules"], 0)
+
     def test_parallel_build_reuses_only_verified_standard_modules(self):
         library = self.tmp / "std"
         library.mkdir()

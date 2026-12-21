@@ -2985,6 +2985,14 @@ fn recordParallelTrapPatch(code_off: u32, ev_idx: u32) {
     par_patches.push(ParPatch { kind: PAR_PATCH_TRAP, code_off: code_off, ev_idx: ev_idx });
 }
 
+// Workers reserve one byte per unresolved LEB. Replay in the parent when
+// the final widths (at most five bytes each) could change an inline choice.
+fn checkInlineLimit(g: Generator&, size: i64, limit: i64) {
+    if !g.s.parallel_readonly || size > limit { return; }
+    let pending = par_patches.len - par_job_patch_base;
+    if size + 4 * pending > limit { abortParallel(g, 15); }
+}
+
 fn tryPatchCall(g: Generator&, fn_id: u32) -> bool {
     if (fn_id & PAR_PROV_BIT) == 0 { return false; }
     let idx = par_job_fn_base + ((fn_id & PAR_PROV_MASK) as i64);

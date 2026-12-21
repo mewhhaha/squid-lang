@@ -17,9 +17,7 @@ SUFFIX = ".exe" if os.name == "nt" else ""
 def stage(bundle):
     binary = bundle / "bin"
     binary.mkdir(parents=True)
-    tools = ["squid", "squid-host-goose", "wtime-cli", "wtime-aot"]
-    if os.name == "posix":
-        tools.append("squid-aot-runner")
+    tools = ["squid", "squid-host-goose", "wtime-cli", "wtime-aot", "squid-aot-runner"]
     for tool in tools:
         shutil.copy2(ROOT / "build" / (tool + SUFFIX), binary)
     shutil.copy2(ROOT / ("compiler-goose/build/squidc-goose" + SUFFIX), binary / ("squidc" + SUFFIX))
@@ -69,8 +67,8 @@ def verify(bundle, work):
     run("check", wasm, tool="wtime-cli")
     run("run", wasm, "answer", "i32:2", tool="wtime-cli", expected="I32(42)")
     run("--help", tool="wtime-aot")
+    run("run", "--aot", source, "answer", "2", expected="42")
     if os.name == "posix":
-        run("run", "--aot", source, "answer", "2", expected="42")
         # A vector reduction into a third local must retain both partial sums.
         matrix = work / "matrix.sq"
         shutil.copyfile(ROOT / "benchmarks/idiomatic/matrix_multiply.sq", matrix)
@@ -89,7 +87,7 @@ def verify(bundle, work):
     run("run", main, expected="42")
     shutil.copytree(ROOT / "tests/std", work / "tests/std")
     report = json.loads(run("test", "tests/std", "--json"))
-    if not report["success"] or not report["testsPassed"]:
+    if not report["success"] or not report["testsPassed"] or not report["nativeModules"]:
         raise SystemExit(report)
     print(f'Unpacked release passed {report["testsPassed"]} standard library tests')
 

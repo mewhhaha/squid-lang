@@ -85,7 +85,7 @@ fn find_manifest(entry: Text, manifest: u8[>..]&) -> u8[>..] {
 }
 
 fn project_value(flag: Text) -> bool {
-    return one_of(flag,"--prelude --std-root --alias --dependencies --input-mode --stack-mb --heap-mb --transport-mb --frontend-workers --semantic-workers --inference-budget");
+    return one_of(flag,"--prelude --std-root --alias --dependencies --shared-dependencies --input-mode --stack-mb --heap-mb --transport-mb --frontend-workers --semantic-workers --inference-budget");
 }
 
 fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:], action: Text = "", extra: Text = "") {
