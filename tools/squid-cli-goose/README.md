@@ -83,8 +83,10 @@ imports those libraries. For example, with the project's `ink/` alias set,
 `libraries.sq` can contain the following imports.
 
 ```sq
-import * as math from "ink/math"
-import * as codec from "ink/codec"
+import * as physics from "ink/physics"
+import * as scene from "ink/physics/scene"
+import * as shapes from "ink/physics/shapes"
+import * as rigid from "ink/physics/rigid"
 ```
 
 From that project, prepare the bundle once and give it to the test command.
@@ -93,7 +95,7 @@ Use an absolute, private cache directory for faster local decoding on POSIX.
 ```sh
 export SQUID_CACHE_DIR="$PWD/.squid-cache"
 squid dependencies libraries.sq checked.sqdep --test
-squid test --shared-dependencies checked.sqdep --jobs 4
+squid test tests/prepared-physics.sq --shared-dependencies checked.sqdep
 ```
 
 For `squid build` and `squid run`, omit `--test` when creating the bundle.
@@ -112,6 +114,11 @@ parallel builds can already overlap much of the work. On POSIX, the private
 cache can keep two images alongside the portable bundle. The strict image
 contains the whole library. The smaller image for sharing skips standard
 library tables that the compiler already loads.
+
+In the [Ink measurements](../../benchmarks/evidence/measurements/2026-12-21-shared/README.md),
+the physics bundle saved 51 ms on a fresh physics build. A smaller bundle
+of math and codec cost more to load than it saved across four parallel
+builds. Choose imports shared by the entries that take the longest to check.
 
 ## Running from source
 
