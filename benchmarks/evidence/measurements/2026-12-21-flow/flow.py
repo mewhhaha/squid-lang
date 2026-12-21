@@ -1,4 +1,4 @@
-"""Run strict flow probes and paired fresh builds with a disposable compiler."""
+"""Compare an experimental switch or two release compilers on the same inputs."""
 import csv
 import json
 import os
@@ -86,10 +86,13 @@ def cmd_for(cc, path, work, mode="build"):
     return cmd
 
 
-def compile_one(cmd, on):
+def compile_one(cmd, on, baseline=None):
     env = os.environ.copy()
     env.pop(SWITCH, None)
-    if on:
+    if baseline is not None:
+        if not on:
+            cmd = [baseline, *cmd[1:]]
+    elif on:
         env[SWITCH] = "1"
     else:
         env["SQUID_FLOW_BLANK"] = "1"
@@ -150,7 +153,7 @@ def stress(work, missing=False):
     return path
 
 
-def execute(cc, work):
+def execute(cc, work, baseline=None):
     expected = {
         "choice": [11, 22, 22, 0],
         "reverse": [33, 22, 11, 0],
@@ -170,7 +173,7 @@ def execute(cc, work):
             cmd = cmd_for(cc, path, work)
             if not on or name in ("stress", "misses"):
                 cmd[-1] = RUNTIME
-            status, _, log = compile_one(cmd + ["--report-alloc"], on)
+            status, _, log = compile_one(cmd + ["--report-alloc"], on, baseline)
             assert status == "ok", (name, status)
             wasm = cmd[3]
             subprocess.run(["wasm-validate", wasm], check=True)
@@ -181,7 +184,7 @@ def execute(cc, work):
             print(name, cmd[-1], int(on), wasm.stat().st_size, actual, *totals.split()[1:3])
 
 
-def timed(cc, work, blocks, misses=False):
+def timed(cc, work, blocks, misses=False, baseline=None):
     paths = [
         ("stress", stress(work, misses), "build"),
         ("paths", ROOT / "compiler-goose/tests/fixtures/index_proof_paths.sq", "build"),
@@ -206,7 +209,7 @@ def timed(cc, work, blocks, misses=False):
                 if name in ("stress", "misses"):
                     cmd[-1] = RUNTIME
                 for pos, on in enumerate((first, not first)):
-                    result, wall, log = compile_one(cmd, on)
+                    result, wall, log = compile_one(cmd, on, baseline)
                     if result != "ok":
                         raise RuntimeError((name, result))
                     wasm = digest(cmd[3])
@@ -226,9 +229,12 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory() as work:
             args = Path(sys.argv[2]).resolve(), Path(work)
+            baseline = None
+            if "--baseline" in sys.argv:
+                baseline = Path(sys.argv[sys.argv.index("--baseline") + 1]).resolve()
             if sys.argv[1] == "cases":
                 cases(*args)
             elif sys.argv[1] == "execute":
-                execute(*args)
+                execute(*args, baseline)
             elif sys.argv[1] in ("time", "misses"):
-                timed(*args, int(sys.argv[3]), sys.argv[1] == "misses")
+                timed(*args, int(sys.argv[3]), sys.argv[1] == "misses", baseline)

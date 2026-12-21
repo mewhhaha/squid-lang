@@ -1,5 +1,9 @@
 # Local flow proofs and compile time
 
+The [production follow-up](release/README.md) implements all seven rules
+and compares two release compilers. The experiment below records the earlier
+three-rule prototype.
+
 A [temporary compiler patch](probe.patch) reused the existing bounds
 facts for three common patterns. All five new strict examples compiled.
 Thirteen unsafe controls still failed. Neither Ink build showed a clear

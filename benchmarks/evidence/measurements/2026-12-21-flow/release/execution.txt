@@ -1,0 +1,14 @@
+choice --runtime-index-checks 0 4959 [11, 22, 22, 0] index_proven=0 index_dynamic=1
+choice --require-index-proofs 1 4950 [11, 22, 22, 0] index_proven=1 index_dynamic=0
+reverse --runtime-index-checks 0 4954 [33, 22, 11, 0] index_proven=0 index_dynamic=1
+reverse --require-index-proofs 1 4945 [33, 22, 11, 0] index_proven=1 index_dynamic=0
+remaining --runtime-index-checks 0 4964 [22, 33, 0, 0] index_proven=0 index_dynamic=1
+remaining --require-index-proofs 1 4955 [22, 33, 0, 0] index_proven=1 index_dynamic=0
+remaining_split --runtime-index-checks 0 4973 [22, 33, 0, 0] index_proven=0 index_dynamic=1
+remaining_split --require-index-proofs 1 4964 [22, 33, 0, 0] index_proven=1 index_dynamic=0
+reverse_loop --runtime-index-checks 0 4987 [66, 66, 66, 66] index_proven=0 index_dynamic=1
+reverse_loop --require-index-proofs 1 4978 [66, 66, 66, 66] index_proven=1 index_dynamic=0
+stress --runtime-index-checks 0 9004 [2112, 2464, 0, 0] index_proven=0 index_dynamic=96
+stress --runtime-index-checks 1 8140 [2112, 2464, 0, 0] index_proven=96 index_dynamic=0
+misses --runtime-index-checks 0 9004 [0, 0, 0, 0] index_proven=0 index_dynamic=96
+misses --runtime-index-checks 1 9004 [0, 0, 0, 0] index_proven=0 index_dynamic=96
