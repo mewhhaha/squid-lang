@@ -4,8 +4,9 @@ The [production follow-up](release/README.md) implements all seven rules
 and compares two release compilers. A [second comparison](limits/README.md)
 covers transitive narrowing, clamping and nonempty slices. The
 [neighbor and growth comparison](neighbors/README.md) includes the effects
-on 222 Ink entry points. The experiment below records the earlier
-three-rule prototype.
+on 222 Ink entry points. The [ownership comparison](ownership/README.md)
+measures caret memory, game module sizes and compile time on unchanged
+inputs. The experiment below records the earlier three-rule prototype.
 
 A [temporary compiler patch](probe.patch) reused the existing bounds
 facts for three common patterns. All five new strict examples compiled.
