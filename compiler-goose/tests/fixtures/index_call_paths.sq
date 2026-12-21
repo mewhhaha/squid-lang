@@ -1,0 +1,23 @@
+type Column = { xs: #[U32], serial: U32 }
+type World = { table: { left: Column, right: Column } }
+
+func second world: U32 => world.table.left.xs[1]
+
+func mark (world: own World) -> (n: U32) =>
+  if n == 1:
+    world.table.left.serial := n
+  else:
+    world.table.right.xs := #[]
+  return world
+
+func inspect (world: own World) -> (i: U32): U32 =>
+  if world.table.left.xs.length < 2 or i >= world.table.left.xs.length: return 0
+  let next = mark world i
+  return second next + next.table.left.xs[i]
+
+io run (n: U32): U32 =>
+  let world = { table: {
+    left: { xs: #[11u32, 13, 17], serial: 0u32 },
+    right: { xs: #[1u32], serial: 1u32 }
+  } }
+  return inspect world n

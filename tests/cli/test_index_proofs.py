@@ -34,7 +34,9 @@ class IndexProofs(unittest.TestCase):
             capture_output=True, text=True, timeout=30)
         if rejection:
             self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(json.loads(result.stdout.splitlines()[0])["code"], rejection)
+            diagnostic = json.loads(result.stdout.splitlines()[0])
+            self.assertEqual(diagnostic["code"], rejection, diagnostic)
+            return diagnostic["message"]
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stderr
@@ -467,7 +469,10 @@ io run (n: U32): U32 =>
             with self.subTest(change=new):
                 source = NESTED.replace(old, new)
                 self.compile(source, runtime=True)
-                self.compile(source, rejection="index_proof_required")
+                rejection = "index_proof_required"
+                if new == "right.xs[..2]":
+                    rejection = "array_bounds"
+                self.compile(source, rejection=rejection)
 
     def test_nested_length_survives_only_preserving_paths(self):
         prefix = NESTED.split("  if n >=")[0]
@@ -492,7 +497,10 @@ io run (n: U32): U32 =>
             for control in ["  {}\n", "  if n == 0:\n    {}\n", "  for i in 0..2:\n    {}\n    break\n"]:
                 with self.subTest(change=change, control=control):
                     source = prefix + check + control.format(change)
-                    self.compile(source + read, rejection="index_proof_required")
+                    rejection = "index_proof_required"
+                    if control == "  {}\n" and change.startswith("state."):
+                        rejection = "array_bounds"
+                    self.compile(source + read, rejection=rejection)
                     self.compile(source + check + read)
                     self.assertEqual(cli("run", self.module, "run", "0"), "0")
 
@@ -505,9 +513,9 @@ io run (n: U32): U32 =>
         self.compile(source)
         for n, result in [(0, 0), (4, 4), (5, 0)]:
             self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
-        for change in ["state.table.left.xs := #[]", "n := 99"]:
-            self.compile(source.replace("state.table.left.serial := 1", change),
-                         rejection="index_proof_required")
+        for change, code in [("state.table.left.xs := #[]", "index_proof_required"),
+                             ("n := 99", "array_bounds")]:
+            self.compile(source.replace("state.table.left.serial := 1", change), rejection=code)
 
     def test_deep_bounds_use_every_field(self):
         for depth in (3, 4, 8, 9, 12, 24):
@@ -527,8 +535,142 @@ io run (n: U32): U32 =>
             with self.subTest(depth=depth):
                 self.compile(source)
                 self.assertEqual(cli("run", self.module, "run", "7"), "17")
-                self.compile(source.replace(".flag := 3", ".xs := #[]"),
-                             rejection="index_proof_required")
+                self.compile(source.replace(".flag := 3", ".xs := #[]"), rejection="array_bounds")
+
+    def test_returned_paths_require_agreement(self):
+        source = (FIXTURES / "index_call_paths.sq").read_text()
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        for n, result in enumerate([24, 26, 30, 0]):
+            self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
+        for update in ("world.table.left.xs := #[]",
+                       "world.table.left := { xs: #[], serial: n }",
+                       "world.table.left.xs := #[]\n    return world"):
+            self.compile(source.replace("world.table.left.serial := n", update),
+                         rejection="index_proof_required")
+
+    def test_cross_module_field_requirements(self):
+        (self.work / "column.sq").write_text("pub func second col: U32 => col.xs[1]\n")
+        source = """import { second } from "./column"
+func forward world: U32 =>
+  let table = world.table
+  return second table.left
+io run (n: U32): U32 => forward { table: { left: { xs: #[n, 9] } } }
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "9")
+        diagnostic = self.compile(source.replace("#[n, 9]", "#[n]"), rejection="array_bounds")
+        self.assertIn("`table.left.xs` needs at least 2 elements", diagnostic)
+        self.assertIn("column.sq", diagnostic)
+
+    def test_projected_call_guard(self):
+        source = """func first table: U32 => table.left.xs[0]
+type World = { table: { left: { xs: #[U32], ys: #[U32] } } }
+func inspect (world: World): U32 =>
+  if world.table.left.xs.length == 0: return 0
+  return first world.table
+io run (xs: #[U32]): U32 => inspect { table: { left: { xs: @copy xs, ys: #[1] } } }
+"""
+        self.compile(source)
+        self.compile(source.replace(".xs.length", ".ys.length"), rejection="index_proof_required")
+
+    def test_deep_callback_requires_declared_length(self):
+        source = """type World = { table: { left: { xs: #[1; U32] } } }
+func head world: U32 => world.table.left.xs[0]
+func read (get: World -> U32) -> (world: World): U32 => get world
+io run (n: U32): U32 => read head { table: { left: { xs: #[n] } } }
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        diagnostic = self.compile(source.replace("1; ", ""), rejection="index_proof_required")
+        self.assertIn("Callback parameter 1's field `table.left.xs`", diagnostic)
+
+    def test_computed_member_after_call(self):
+        source = """type Inner is data = $Inner { xs: #[U32], y: U32 }
+type World = { outer: { inner: Inner } }
+func Inner.chosen (self: Inner): &[U32] => &self.xs[..]
+func first (state: World): U32 => state.outer.inner.chosen[0]
+func empty (state: own World) =>
+  state.outer.inner.xs := #[]
+  return state
+io run (n: U32): U32 =>
+  let state = { outer: { inner: $Inner { xs: #[n], y: 1 } } }
+  if state.outer.inner.chosen.length == 0: return 0
+  let next = empty state
+  return first next
+"""
+        self.compile(source, rejection="index_proof_required")
+        self.compile(source, runtime=True)
+        cli("run", self.module, "run", "7", status=3)
+
+    def test_call_path_budget(self):
+        value = "#[n]"
+        for depth in range(1, 34):
+            value = "{ part: " + value + " }"
+            if depth not in (3, 12, 32, 33):
+                continue
+            path = "world" + ".part" * depth
+            source = f"""func first world: U32 => {path}[0]
+io run (n: U32): U32 => first {value}
+"""
+            with self.subTest(depth=depth):
+                if depth == 33:
+                    self.compile(source, rejection="index_proof_required")
+                    continue
+                self.compile(source)
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
+    def test_returned_tuple_keeps_the_selected_record(self):
+        source = """type World = { a: { b: { xs: #[U32], y: U32 } } }
+func edit (w: own World) -> (n: U32) =>
+  w.a.b.y := n
+  return (n, w)
+func inspect (w: own World) -> (n: U32): U32 =>
+  if n >= w.a.b.xs.length: return 0
+  let (_, next) = edit w n
+  return next.a.b.xs[n]
+io run (n: U32): U32 => inspect { a: { b: { xs: #[7], y: 1 } } } n
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "7")
+        self.compile(source.replace(".y := n", ".xs := #[]"), rejection="array_bounds")
+        write = "if w.a.b.xs.length != 0: w.a.b.xs[0] := 9"
+        self.compile(source.replace("w.a.b.y := n", write))
+        self.assertEqual(cli("run", self.module, "run", "0"), "9")
+
+    def test_requirements_distinguish_siblings_and_replacements(self):
+        source = """func add world: U32 => world.table.row.xs[0] + world.table.row.ys[0]
+io run (n: U32): U32 =>
+  let w = { table: { row: { xs: #[n], ys: #[1u32] } } }
+  w.table.row := { xs: #[n], ys: #[2u32] }
+  return add w
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "9")
+        for field in ("xs", "ys"):
+            replacement = "{ xs: #[n], ys: #[2u32] }"
+            if field == "xs":
+                bad = replacement.replace("#[n]", "#[]")
+            else:
+                bad = replacement.replace("#[2u32]", "#[]")
+            diagnostic = self.compile(source.replace(replacement, bad), rejection="array_bounds")
+            self.assertIn(f"`table.row.{field}`", diagnostic)
+
+    def test_wrapped_write_uses_the_last_selector(self):
+        source = """type World = { b: { c: { c: #[U32], d: #[U32] } } }
+func inspect (w: own World) -> (n: U32): U32 =>
+  if n >= w.b.c.d.length: return 0
+  let state = { a: w }
+  state.a.b.c.d[n] := 8
+  return 7
+io run (n: U32): U32 => inspect { b: { c: { c: #[11, 12], d: #[9] } } } n
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "7")
+        self.assertEqual(cli("run", self.module, "run", "1"), "0")
+        unsafe = source.replace("w.b.c.d.length", "w.b.c.c.length")
+        self.compile(unsafe, rejection="index_proof_required")
+        self.compile(unsafe, runtime=True)
+        cli("run", self.module, "run", "1", status=3)
 
     def test_paths(self):
         self.compile(PATHS)

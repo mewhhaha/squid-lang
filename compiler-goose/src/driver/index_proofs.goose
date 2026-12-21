@@ -100,6 +100,36 @@ fn fieldName(units: const Module[:], field: FieldRef) -> const u8[:] {
     return units[field.unit - 1].fieldSpelling(field.symbol).value;
 }
 
+// Build requirements from the leaf back to the caller. Never publish a
+// partial path when an alias or a forwarding call exceeds the proof budget.
+struct FieldPath {
+    items: FieldRef[32] = [FieldRef {..}; 32],
+    start: i64 = 32,
+}
+
+fn prependFields(m: const Module&, owner: OwnerPath, fields: FieldPath&) -> bool {
+    var path = owner;
+    while path.field1 != 0 {
+        let symbol = popField(m, path);
+        if fields.start == 0 || !m.fieldSpelling(symbol).present { return false; }
+        fields.start--;
+        fields.items[fields.start] = FieldRef {m.unit, symbol};
+    }
+    return true;
+}
+
+fn matchesFields(units: const Module[:], m: const Module&, owner: OwnerPath, fields: const FieldRef[:]) -> bool {
+    var path = owner;
+    var i = fields.len;
+    while path.field1 != 0 {
+        if i == 0 { return false; }
+        i--;
+        let name = m.fieldSpelling(popField(m, path));
+        if !name.present || name.value != fieldName(units, fields[i]) { return false; }
+    }
+    return i == 0;
+}
+
 var explain_proofs = false;
 
 struct Failure {
@@ -109,8 +139,7 @@ struct Failure {
     minimum: u32 = 0,
     source: u32 = 0,
     source_unit: u32 = 0,
-    field: FieldRef = FieldRef {..},
-    nested: FieldRef = FieldRef {..},
+    fields: FieldPath = FieldPath {..},
     declared_only: bool = false,
     callback_parameter: u32 = 0,
     table_argument: u32 = 0,
@@ -126,9 +155,12 @@ struct OwnerPath {
     field1: u32 = 0,
     field2: u32 = 0,
     // Longer paths reference the existing projection chain or update
-    // selectors. Call summaries can represent only the two inline fields.
+    // selectors. Only cross-function proofs need to materialize their names.
     tail: u32 = 0,
     extra: u32 = 0,
+    // Updates store selectors root first. Keep the end position when
+    // unwrapping a record consumes fields at the start of the path.
+    selector_end: u32 = 0,
     open_fields: bool = false,
     idx_binding: u32 = 0,
     idx_const: u32 = 0,
@@ -296,7 +328,7 @@ fn updatePrefixOwnerPath(m: const Module&, definitions: const u32[:], id: u32, o
         if field == 0 { return OwnerPath {..}; }
         if i == 0 { path.field1 = field; }
         else if i == 1 { path.field2 = field; }
-        else { path.tail = id; path.extra++; }
+        else { path.tail = id; path.extra++; path.selector_end = ordinal as u32; }
     }
     return path;
 }
@@ -307,7 +339,8 @@ fn popField(m: const Module&, path: OwnerPath&) -> u32 {
         path.extra--;
         let step = m.node(path.tail);
         if step.tag == core::Tag.update {
-            return projectionFieldSymbol(m, m.updateSelectors(path.tail)[2 + path.extra].projection);
+            path.selector_end--;
+            return projectionFieldSymbol(m, m.updateSelectors(path.tail)[path.selector_end].projection);
         }
         path.tail = step.a;
         return projectionFieldSymbol(m, step.b);
@@ -459,18 +492,10 @@ fn literalLengthFromType(m: const Module&, raw_ty: u32) -> u32, bool {
 // different arguments, and a record update may replace just one field.
 fn priorLengthPath(units: const Module[:], m: const Module&, definitions: const u32[:], path: OwnerPath, facts: const Fact[:]) -> OwnerPath {
     let unknown = OwnerPath {..};
-    if path.extra != 0 || path.has_idx_const || path.idx_binding != 0 { return unknown; }
-    if path.field1 == 0 { return priorMemberPath(units, m, definitions, path, facts, []); }
-    let spelling = m.fieldSpelling(path.field1);
-    if !spelling.present { return unknown; }
-    if path.field2 == 0 { return priorMemberPath(units, m, definitions, path, facts, spelling.value); }
-    let second = m.fieldSpelling(path.field2);
-    if !second.present { return unknown; }
-    return priorMemberPath(units, m, definitions, path, facts, spelling.value, second.value);
-}
-
-fn priorMemberPath(units: const Module[:], m: const Module&, definitions: const u32[:], path: OwnerPath, facts: const Fact[:], member: const u8[:], inner: const u8[:] = []) -> OwnerPath {
-    let unknown = OwnerPath {..};
+    if path.has_idx_const || path.idx_binding != 0 || path.open_fields { return unknown; }
+    var selected = FieldPath {..};
+    if !prependFields(m, path, selected) { return unknown; }
+    let fields = selected.items[selected.start..];
     var call: u32 = 0;
     var slot: i64 = -1;
     let src = if path.binding < definitions.len { definitions[path.binding] } else { 0 };
@@ -478,13 +503,24 @@ fn priorMemberPath(units: const Module[:], m: const Module&, definitions: const 
         let tag = m.node(src).tag;
         if tag == core::Tag.call || tag == core::Tag.apply {
             call = src;
-        } else if member.len != 0 {
-            let base, value = fieldSource(m, src, member, inner);
-            if base != 0 { return OwnerPath {binding: local(m, base), field1: path.field1, field2: path.field2, ..}; }
+        } else if fields.len != 0 {
+            let base, value, used = fieldSource(units, m, src, fields);
+            if base != 0 {
+                var prior = path;
+                prior.binding = local(m, base);
+                return prior;
+            }
             var prior = extractOwnerPath(m, definitions, value);
-            if inner.len != 0 {
+            let rest = fields[used..];
+            if rest.len != 0 {
                 if prior.field1 != 0 || prior.has_idx_const || prior.idx_binding != 0 { return unknown; }
-                prior.field1 = path.field2;
+                prior.field1 = rest[0].symbol;
+                if rest.len > 1 { prior.field2 = rest[1].symbol; }
+                if rest.len > 2 {
+                    prior.tail = path.tail;
+                    prior.selector_end = path.selector_end;
+                    prior.extra = (rest.len - 2) as u32;
+                }
             }
             return prior;
         } else {
@@ -499,8 +535,12 @@ fn priorMemberPath(units: const Module[:], m: const Module&, definitions: const 
         }
     }
     if call == 0 { return unknown; }
-    let summary, arg = selectedCallLength(units, m, call, LengthSelection {member: member, inner: inner, slot: slot});
-    if summary.kind == 4 { return OwnerPath {binding: local(m, arg), field1: path.field1, field2: path.field2, ..}; }
+    let summary, arg = selectedCallLength(units, m, call, LengthSelection {fields: fields, slot: slot});
+    if summary.kind == 4 {
+        var prior = path;
+        prior.binding = local(m, arg);
+        return prior;
+    }
     if summary.kind == 1 && summary.add_const == 0 { return extractOwnerPath(m, definitions, arg); }
     return unknown;
 }
@@ -2675,8 +2715,7 @@ fn provenSpan(units: const Module[:], m: const Module&, definitions: const u32[:
 // Field names belong to the caller's module. Compare spellings when
 // following the same selection through a callee in another module.
 struct LengthSelection {
-    member: const u8[:] = [],
-    inner: const u8[:] = [],
+    fields: const FieldRef[:] = [],
     slot: i64 = -1,
 }
 
@@ -2828,34 +2867,29 @@ fn recordMember(m: const Module&, id: u32, name: const u8[:]) -> u32 {
     return 0;
 }
 
-// Returns the next record to inspect, or the value assigned to the field.
-// Indexed writes keep the field's length. A replacement starts a new proof.
-fn fieldSource(m: const Module&, id: u32, name: const u8[:], inner: const u8[:] = []) -> u32, u32 {
-    if m.node(id).tag != core::Tag.update { return 0, recordMember(m, id, name); }
-    let path = m.updateSelectors(id);
-    let field = m.updateRootField(id);
-    if field == 0 { return 0, 0; }
-    let spelling = m.fieldSpelling(field);
-    if !spelling.present { return 0, 0; }
-    let root = m.updateInfo(id).root;
-    if spelling.value != name { return root, 0; }
+// A sibling write preserves the path. A replacement starts a fresh
+// proof at its value, consuming exactly the prefix that was assigned.
+fn fieldSource(units: const Module[:], m: const Module&, id: u32, fields: const FieldRef[:]) -> u32, u32, i64 {
+    if m.node(id).tag != core::Tag.update {
+        return 0, recordMember(m, id, fieldName(units, fields[0])), 1;
+    }
+    let steps = m.updateSelectors(id);
     let plain = m.updatePath(id);
-    if path.len == 1 || (path.len == 0 && plain.len == 1) { return 0, m.updateInfo(id).value; }
-    if path.len > 1 && path[1].kind == core::UpdateKind.index {
-        if inner.len == 0 { return root, 0; }
-        return 0, 0;
-    }
-    // A write below the outer field may still preserve the selected
-    // collection. Never forward a replacement of either field.
-    if inner.len != 0 && (path.len > 1 || plain.len > 1) {
-        if path.len > 1 && path[1].kind != core::UpdateKind.field { return 0, 0; }
-        let proj = if path.len > 1 { path[1].projection } else { plain[1] };
-        let second = m.fieldSpelling(projectionFieldSymbol(m, proj));
-        if second.present && (second.value != inner || (path.len > 2 && path[2].kind == core::UpdateKind.index)) {
-            return root, 0;
+    let count = if steps.len == 0 { plain.len } else { steps.len };
+    if count == 0 { return 0, 0, 0; }
+    let info = m.updateInfo(id);
+    for i in 0..count {
+        if steps.len != 0 && steps[i].kind != core::UpdateKind.field {
+            if i == fields.len && steps[i].kind == core::UpdateKind.index { return info.root, 0, 0; }
+            return 0, 0, 0;
         }
+        if i >= fields.len { return 0, 0, 0; }
+        let projection = if steps.len == 0 { plain[i] } else { steps[i].projection };
+        let name = m.fieldSpelling(projectionFieldSymbol(m, projection));
+        if !name.present { return 0, 0, 0; }
+        if name.value != fieldName(units, fields[i]) { return info.root, 0, 0; }
     }
-    return 0, 0;
+    return 0, info.value, count;
 }
 
 // A merge may carry a parameter through different element updates on
@@ -2865,7 +2899,7 @@ recursive fn bindingLengthSummary(units: const Module[:], m: const Module&, para
     let pi = findParamIndex(params, binding);
     if pi >= 0 {
         if selection.slot >= 0 { return ReturnLenSummary {..}; }
-        if selection.member.len != 0 { return ReturnLenSummary {kind: 4, param_idx: pi, ..}; }
+        if selection.fields.len != 0 { return ReturnLenSummary {kind: 4, param_idx: pi, ..}; }
         return ReturnLenSummary {kind: 1, param_idx: pi, ..};
     }
     let init = m.binding(binding).initializer;
@@ -2908,20 +2942,20 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
         if sameSummary(left, right) { return left; }
         return ReturnLenSummary {..};
     }
-    if n.tag == core::Tag.reference && (selection.slot >= 0 || selection.member.len != 0) {
+    if n.tag == core::Tag.reference && (selection.slot >= 0 || selection.fields.len != 0) {
         return bindingLengthSummary(units, m, params, suite_id, local(m, cur), depth, selection);
     }
     if n.tag != core::Tag.call && n.tag != core::Tag.apply {
         if selection.slot >= 0 {
             if n.tag == core::Tag.product && selection.slot < m.children(cur).len {
-                return summarizeExprLen(units, m, params, suite_id, m.children(cur)[selection.slot], depth + 1, LengthSelection {member: selection.member, inner: selection.inner, ..});
+                return summarizeExprLen(units, m, params, suite_id, m.children(cur)[selection.slot], depth + 1, LengthSelection {fields: selection.fields, ..});
             }
             return ReturnLenSummary {..};
         }
-        if selection.member.len != 0 {
-            let base, value = fieldSource(m, cur, selection.member, selection.inner);
+        if selection.fields.len != 0 {
+            let base, value, used = fieldSource(units, m, cur, selection.fields);
             if base != 0 { return summarizeExprLen(units, m, params, suite_id, base, depth + 1, selection); }
-            let sub = summarizeExprLen(units, m, params, suite_id, value, depth + 1, LengthSelection {member: selection.inner, ..});
+            let sub = summarizeExprLen(units, m, params, suite_id, value, depth + 1, LengthSelection {fields: selection.fields[used..], ..});
             // After consuming a field, the remaining suffix alone cannot
             // identify the same full path on a parameter.
             if sub.kind == 4 { return ReturnLenSummary {..}; }
@@ -3041,14 +3075,14 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
         var cargs: u32[8] = [0; 8];
         var cargc: i64 = 0;
         let target = collectionCallTarget(units, m, cur, cargs[..], cargc);
-        if selection.slot < 0 && selection.member.len == 0 {
+        if selection.slot < 0 && selection.fields.len == 0 {
             let count = fixedAppend(units, m, target, cargs[..cargc]);
             if count > 0 { return growSummary(summarizeExprLen(units, m, params, body_root, cargs[0], depth + 1), count); }
         }
         if target.binding != 0 && depth < 3 {
             let csum = summarizeCalleeReturnLength(units, target, depth + 1, selection);
             if csum.kind == 4 && csum.param_idx < cargc {
-                return summarizeExprLen(units, m, params, body_root, cargs[csum.param_idx], depth + 1, LengthSelection {member: selection.member, inner: selection.inner, ..});
+                return summarizeExprLen(units, m, params, body_root, cargs[csum.param_idx], depth + 1, LengthSelection {fields: selection.fields, ..});
             }
             if csum.kind == 3 { return csum; }
             if csum.kind == 1 && csum.param_idx < cargc {
@@ -5981,8 +6015,7 @@ recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&,
 struct Requirement {
     function: BindingRef,
     parameter: u32,
-    field: FieldRef = FieldRef {..},
-    nested: FieldRef = FieldRef {..},
+    fields: FieldPath = FieldPath {..},
     declared_only: bool = false,
     // A nonzero stride requires every element of the indices parameter
     // to select a complete row of the destination parameter. Otherwise
@@ -6037,7 +6070,13 @@ fn recordRequirement(pass: ProofPass&, m: const Module&, ordinal: i64, item: Req
         // guarantee alone cannot cover a later replacement.
         if old.parameter == next.parameter && (old.declared_only || !next.declared_only) &&
             old.indices == next.indices && old.stride == next.stride && old.scalar_position == next.scalar_position &&
-            old.field == next.field && old.nested == next.nested && old.count >= next.count { return true; }
+            old.fields.start == next.fields.start && old.count >= next.count {
+            var same = true;
+            for i in next.fields.start..next.fields.items.len {
+                if fieldName(pass.units, old.fields.items[i]) != fieldName(pass.units, next.fields.items[i]) { same = false; break; }
+            }
+            if same { return true; }
+        }
     }
     if !pass.caller_facts || (pass.opportunistic && pass.needs.len >= 64) { return false; }
     pass.heads.insert(next.function, pass.needs.len);
@@ -6053,7 +6092,7 @@ fn withoutUsage(m: const Module&, ty: u32) -> u32 {
 // Return a record type with the same field, or a proof established
 // by the replacement type itself. Both are type equations, so this also
 // covers loop carries where the same type can hold a fresh value each trip.
-recursive fn traceFieldType(m: const Module&, span: types::List, root: u32, name: const u8[:], inner: const u8[:], count: u32, depth: u32, budget: i64&) -> u32, bool {
+recursive fn traceFieldType(units: const Module[:], m: const Module&, span: types::List, root: u32, fields: const FieldRef[:], count: u32, depth: u32, budget: i64&) -> u32, bool {
     if depth >= 16 || budget <= 0 { return 0, false; }
     budget--;
     let goals = m.obligations[span.start..span.start + span.len];
@@ -6062,8 +6101,8 @@ recursive fn traceFieldType(m: const Module&, span: types::List, root: u32, name
         if goal.kind != types::ObligationKind.update || goal.result != root { continue; }
         let changed = m.fieldSpelling(goal.name);
         if !changed.present { continue; }
-        if changed.value == name {
-            let bound = declaredMemberRange(m, goal.other, inner, "");
+        if changed.value == fieldName(units, fields[0]) {
+            let bound = declaredMemberRange(units, m, goal.other, fields[1..]);
             if bound.lo >= count { return 0, true; }
         } else if previous == 0 && goal.ty != root {
             previous = withoutUsage(m, goal.ty);
@@ -6086,7 +6125,7 @@ recursive fn traceFieldType(m: const Module&, span: types::List, root: u32, name
             if arg != root || i >= vars.len { continue; }
             var current = vars[i];
             while current != 0 && budget > 0 {
-                let prior, proven = traceFieldType(m, binding.scheme.obligations, current, name, inner, count, depth + 1, budget);
+                let prior, proven = traceFieldType(units, m, binding.scheme.obligations, current, fields, count, depth + 1, budget);
                 if proven { return 0, true; }
                 current = prior;
                 let param = findParamIndex(vars, current);
@@ -6103,11 +6142,10 @@ recursive fn traceFieldType(m: const Module&, span: types::List, root: u32, name
 // A callback may replace any field. Only a guarantee on every value of
 // the instantiated record type survives, never a guard on the old value.
 fn requireDeclaredMinimum(pass: ProofPass&, m: const Module&, ty: u32, need: Requirement) -> bool {
-    if need.field.symbol == 0 { return false; }
+    if need.fields.start == need.fields.items.len { return false; }
     let body .= m.body(pass.caller);
     if !body || !acceptsRequirements(body) { return false; }
-    let name = fieldName(pass.units, need.field);
-    let inner = fieldName(pass.units, need.nested);
+    let fields = need.fields.items[need.fields.start..];
     var root = withoutUsage(m, ty);
     var budget: i64 = 128;
     while budget > 0 {
@@ -6118,7 +6156,7 @@ fn requireDeclaredMinimum(pass: ProofPass&, m: const Module&, ty: u32, need: Req
             next.declared_only = true;
             return recordRequirement(pass, m, pi, next);
         }
-        let prior, proven = traceFieldType(m, body.scheme.obligations, root, name, inner, need.count, 0, budget);
+        let prior, proven = traceFieldType(pass.units, m, body.scheme.obligations, root, fields, need.count, 0, budget);
         if proven { return true; }
         root = prior;
     }
@@ -6139,7 +6177,7 @@ fn instantiatedParameter(m: const Module&, signature: u32, ordinal: u32) -> u32 
 }
 
 fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:], target: OwnerPath, facts: const Fact[:], need: Requirement) -> bool {
-    if target.extra != 0 { return false; }
+    var next = need;
     var path = target;
     // A local alias can name the collection or an enclosing record.
     // Compose only complete paths, never a truncated prefix.
@@ -6147,40 +6185,22 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
         if path.binding == 0 || path.idx_binding != 0 || path.has_idx_const ||
             path.binding >= definitions.len || definitions[path.binding] == 0 { break; }
         if lastOwnerInvalidation(m, definitions, path.binding, facts) >= 0 { return false; }
-        var original = extractOwnerPath(m, definitions, definitions[path.binding]);
+        let original = extractOwnerPath(m, definitions, definitions[path.binding]);
         if original.binding == 0 { break; }
-        if original.extra != 0 { return false; }
-        if original.field1 == 0 {
-            original.field1 = path.field1;
-            original.field2 = path.field2;
-        } else if path.field1 != 0 {
-            if original.field2 != 0 || path.field2 != 0 { return false; }
-            original.field2 = path.field1;
-        }
+        if !prependFields(m, path, next.fields) { return false; }
         path = original;
     }
     if path.binding == 0 || path.idx_binding != 0 || path.has_idx_const { return false; }
     if lastOwnerInvalidation(m, definitions, path.binding, facts) >= 0 { return false; }
     let body .= m.body(pass.caller);
     if !body || !acceptsRequirements(body) { return false; }
-    var next = need;
-    if path.field1 != 0 {
-        let first = m.fieldSpelling(path.field1);
-        if !first.present || need.nested.symbol != 0 { return false; }
-        next.field = FieldRef {m.unit, path.field1};
-        next.nested = need.field;
-        if path.field2 != 0 {
-            let second = m.fieldSpelling(path.field2);
-            if !second.present || need.field.symbol != 0 { return false; }
-            next.nested = FieldRef {m.unit, path.field2};
-        }
-    }
+    if !prependFields(m, path, next.fields) { return false; }
     for p, pi in m.bodyParameters(body) {
         if p.binding == 0 { continue; }
         var budget: i64 = 48;
         if path.field1 != 0 {
             if !keepsPathLengthWithin(m, definitions, path.binding, p.binding, path, budget) { continue; }
-        } else if need.field.symbol != 0 {
+        } else if next.fields.start != next.fields.items.len {
             if path.binding != p.binding { continue; }
         } else if !keepsLength(m, definitions, path.binding, p.binding) { continue; }
         if lastOwnerInvalidation(m, definitions, p.binding, facts) >= 0 { return false; }
@@ -6254,9 +6274,12 @@ fn declaredMemberType(m: const Module&, ty: u32, member: const u8[:]) -> u32 {
     return 0;
 }
 
-fn declaredMemberRange(m: const Module&, record: u32, member: const u8[:], inner: const u8[:]) -> Interval {
-    var ty = if member.len == 0 { record } else { declaredMemberType(m, record, member) };
-    if inner.len != 0 && ty != 0 { ty = declaredMemberType(m, ty, inner); }
+fn declaredMemberRange(units: const Module[:], m: const Module&, record: u32, fields: const FieldRef[:]) -> Interval {
+    var ty = record;
+    for field in fields {
+        if ty == 0 { break; }
+        ty = declaredMemberType(m, ty, fieldName(units, field));
+    }
     if ty != 0 {
         let fixed, known = literalLengthFromType(m, ty);
         if known { return Interval {fixed, fixed}; }
@@ -6266,11 +6289,11 @@ fn declaredMemberRange(m: const Module&, record: u32, member: const u8[:], inner
     return Interval {0, 0xffffffff};
 }
 
-recursive fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u32[:], arg: u32, member: const u8[:], inner: const u8[:], facts: const Fact[:], budget: i64&) -> Interval {
-    var bound = declaredMemberRange(m, m.typeOf(arg), member, inner);
+recursive fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u32[:], arg: u32, fields: const FieldRef[:], facts: const Fact[:], budget: i64&) -> Interval {
+    var bound = declaredMemberRange(units, m, m.typeOf(arg), fields);
     if bound.lo == bound.hi { return bound; }
     let minimum = bound.lo;
-    bound = fieldLengthRange(units, m, definitions, arg, member, facts, budget, inner);
+    bound = fieldLengthRange(units, m, definitions, arg, fields, facts, budget);
     if minimum > bound.lo && minimum <= bound.hi { bound.lo = minimum; }
     let b = local(m, arg);
     if b == 0 || lastOwnerInvalidation(m, definitions, b, facts) >= 0 { return bound; }
@@ -6283,14 +6306,12 @@ recursive fn memberMinimum(units: const Module[:], m: const Module&, definitions
             let term = if left { f.left } else { f.right };
             let target = lengthTargetNode(units, m, origin(m, definitions, term));
             let path = extractOwnerPath(m, definitions, target);
-            if path.field1 == 0 || (path.field2 == 0) != (inner.len == 0) { continue; }
-            let spelling = m.fieldSpelling(path.field1);
-            if !spelling.present || spelling.value != member { continue; }
-            if path.field2 != 0 {
-                let nested = m.fieldSpelling(path.field2);
-                if !nested.present || nested.value != inner { continue; }
-            }
-            if !sameOwnerPath(m, definitions, OwnerPath {binding: b, field1: path.field1, field2: path.field2, ..}, path) { continue; }
+            // The caller may have reached this binding through a helper
+            // that changed a sibling. A computed member can depend on it.
+            if path.open_fields || !matchesFields(units, m, path, fields) { continue; }
+            var selected = path;
+            selected.binding = b;
+            if !sameOwnerPath(m, definitions, selected, path) { continue; }
             let other = if left { f.right } else { f.left };
             let value = numberRangeImpl(units, m, definitions, other, facts[..i], ArgumentRanges {}, budget);
             bound = constrainInterval(bound, value, if left { f.comparison } else { reversedComparison(f.comparison) });
@@ -6356,33 +6377,31 @@ fn checkRequirements(pass: ProofPass&, units: const Module[:], m: const Module&,
         if reference || need.declared_only {
             let signature = if reference { m.typeOf(id) } else { m.call(id).callee_type };
             let ty = instantiatedParameter(m, signature, need.parameter);
-            range = declaredMemberRange(m, ty, fieldName(units, need.field), fieldName(units, need.nested));
+            range = declaredMemberRange(units, m, ty, need.fields.items[need.fields.start..]);
             if range.lo >= need.count || requireDeclaredMinimum(pass, m, ty, need) { continue; }
         } else {
             var current = arg;
             var path = OwnerPath {..};
-            while need.field.symbol != 0 {
-                let name = fieldName(units, need.field);
-                let inner = fieldName(units, need.nested);
-                range = memberMinimum(units, m, definitions, current, name, inner, facts, budget);
+            while need.fields.start < need.fields.items.len {
+                let fields = need.fields.items[need.fields.start..];
+                range = memberMinimum(units, m, definitions, current, fields, facts, budget);
                 if range.lo >= need.count || range.hi < need.count { break; }
                 // A literal or replacement starts a new proof at the assigned
-                // value. Consume exactly one component before checking it.
+                // value. Continue with the remaining suffix.
                 if lastOwnerInvalidation(m, definitions, local(m, current), facts) >= 0 { break; }
-                let _, value = fieldSource(m, origin(m, definitions, current), name);
+                let _, value, used = fieldSource(units, m, origin(m, definitions, current), fields);
                 if value == 0 {
                     path = extractOwnerPath(m, definitions, current);
                     if path.field1 == 0 {
-                        let owner = forwardedRecord(units, m, definitions, facts, pass.caller, current, LengthSelection {member: name, inner: inner, ..});
+                        let owner = forwardedRecord(units, m, definitions, facts, pass.caller, current, LengthSelection {fields: fields, ..});
                         if owner != 0 { path.binding = owner; }
                     }
                     break;
                 }
                 current = value;
-                need.field = need.nested;
-                need.nested = FieldRef {..};
+                need.fields.start += used;
             }
-            if need.field.symbol == 0 {
+            if need.fields.start == need.fields.items.len {
                 range = lengthRange(units, m, definitions, current, facts, budget);
                 path = extractOwnerPath(m, definitions, current);
             }
@@ -6393,7 +6412,7 @@ fn checkRequirements(pass: ProofPass&, units: const Module[:], m: const Module&,
         return Failure {
             node: arg, impossible: range.hi < need.count, minimum: need.count,
             source: need.source, source_unit: need.source_unit,
-            field: pass.needs[ni].field, nested: pass.needs[ni].nested, declared_only: need.declared_only,
+            fields: pass.needs[ni].fields, declared_only: need.declared_only,
             callback_parameter: if reference { need.parameter + 1 } else { 0 }, ..};
     }
     return Failure {..};
@@ -6415,9 +6434,8 @@ fn generalizesMinimum(units: const Module[:], need: Requirement) -> bool {
     if !body || body.scheme.variables.len == 0 { return false; }
     let variables = m.types.list(body.scheme.variables);
     var ty = withoutUsage(m, m.bodyParameters(body)[need.parameter].ty);
-    for field in [need.field, need.nested] {
+    for field in need.fields.items[need.fields.start..] {
         if findParamIndex(variables, ty) >= 0 { return true; }
-        if field.symbol == 0 { return false; }
         let member = declaredMemberType(m, ty, fieldName(units, field));
         if member == 0 { return false; }
         ty = withoutUsage(m, member);
@@ -6583,10 +6601,12 @@ fn describeRequirement(units: const Module[:], failure: Failure, origin_path: co
         message.append("Callback parameter ");
         squid_direct_function::appendU32Dec(message, failure.callback_parameter);
     } else { message.append("This argument"); }
-    if failure.field.symbol != 0 {
+    if failure.fields.start != failure.fields.items.len {
         message.append("'s field `");
-        message.append(fieldName(units, failure.field));
-        if failure.nested.symbol != 0 { message.append("."); message.append(fieldName(units, failure.nested)); }
+        for field, i in failure.fields.items[failure.fields.start..] {
+            if i != 0 { message.append("."); }
+            message.append(fieldName(units, field));
+        }
         message.append("`");
     }
     message.append(" needs at least ");
