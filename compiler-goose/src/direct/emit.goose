@@ -1819,6 +1819,24 @@ fn internCallSpec(g: Generator&, spec: CallSpec) -> u32 {
     g.s.call_spec_heads.put(h, id);
     return id;
 }
+// Only the coordinator consumes the per-function budget, in emission order.
+// Workers send the limit selected at the call site alongside the proposed spec.
+fn allocateCallSpec(g: Generator&, target: BindingRef, spec: CallSpec, limit: u8) -> u32, bool {
+    let key = key64(target.unit, target.binding);
+    let count, _ = g.s.call_spec_counts.get(key);
+    if count < limit {
+        let id = internCallSpec(g, spec);
+        g.s.call_spec_counts.put(key, count + 1);
+        return id, true;
+    }
+    if spec.effect_vars_len == 0 { return 0, false; }
+    let effects = CallSpec {
+        effect_vars_len: spec.effect_vars_len,
+        effect_var_ids: spec.effect_var_ids,
+        effect_var_tys: spec.effect_var_tys,
+    };
+    return internCallSpec(g, effects), false;
+}
 fn appendSyncedCallSpec(g: Generator&, spec: CallSpec) {
     let h = hashCallSpec(g.types, spec);
     let cur, found = g.s.call_spec_heads.get(h);
@@ -1828,7 +1846,7 @@ fn appendSyncedCallSpec(g: Generator&, spec: CallSpec) {
     let id = g.s.call_specs.len as u32;
     g.s.call_spec_heads.put(h, id);
 }
-recursive fn namedWithParallelSpec(g: Generator&, target: BindingRef, ty: Ty, call_spec: CallSpec, any_comptime_u32: bool, unused_holes: bool, site: const Module&, site_id: u32, evidence_context: u32) -> u32, Error {
+recursive fn namedWithParallelSpec(g: Generator&, target: BindingRef, ty: Ty, call_spec: CallSpec, limit: u8, unused_holes: bool, site: const Module&, site_id: u32, evidence_context: u32) -> u32, Error {
     let m .= unitModule(g, target.unit);
     let body .= m.body(target.binding);
     if !body { return 0, fail(g, site, site_id, "call target has no body"); }
@@ -1859,7 +1877,7 @@ recursive fn namedWithParallelSpec(g: Generator&, target: BindingRef, ty: Ty, ca
     }
     if result == wasmty::never && has_peeled { result = peeled; }
     let base_key = InstanceKey { InstanceKind.named, target.unit, target.binding, ty, 0, evidence_context };
-    return addParallelNamedSpec(g, base_key, call_spec, any_comptime_u32, env, lowered, result, unused_holes, site.unit), Error.none;
+    return addParallelNamedSpec(g, base_key, call_spec, limit, env, lowered, result, unused_holes, site.unit), Error.none;
 }
 recursive fn namedWithSpec(g: Generator&, target: BindingRef, ty: Ty, spec_id: u32, unused_holes: bool, site: const Module&, site_id: u32, evidence_context: u32) -> u32, Error {
     let key = InstanceKey { InstanceKind.named, target.unit, target.binding, ty, spec_id, evidence_context };
@@ -2401,6 +2419,8 @@ let PAR_EV_STAGE_DEP: u8 = 9;
 let PAR_EV_STAGE_DIGEST: u8 = 10;
 let PAR_EV_STAGE_READ: u8 = 11;
 let PAR_EV_TABLE: u8 = 12;
+let PAR_BODY: u8 = 1;
+let PAR_WORKER_BODY: u8 = 2;
 let PAR_HEADER_BYTES: i64 = 49;
 let PAR_TABLE_BYTES: i64 = 16;
 
@@ -3260,7 +3280,7 @@ fn addParallelNamed(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, 
     return pushProvisionalInstance(g, key, env, parameters, result, false, Tys {}, unused_holes, site_unit, ev_idx);
 }
 
-fn addParallelNamedSpec(g: Generator&, base_key: InstanceKey, call_spec: CallSpec, any_comptime_u32: bool, env: Env, parameters: Tys, result: Ty, unused_holes: bool, site_unit: u32) -> u32 {
+fn addParallelNamedSpec(g: Generator&, base_key: InstanceKey, call_spec: CallSpec, limit: u8, env: Env, parameters: Tys, result: Ty, unused_holes: bool, site_unit: u32) -> u32 {
     let ev_idx = par_job_ev_count;
     par_job_ev_count += 1;
     par_ev_bytes.push(PAR_EV_NAMED_SPEC);
@@ -3268,7 +3288,7 @@ fn addParallelNamedSpec(g: Generator&, base_key: InstanceKey, call_spec: CallSpe
     packU32Grow(par_ev_bytes, base_key.id);
     packTyGrow(g.types, base_key.ty, par_ev_bytes);
     par_ev_bytes.push(if unused_holes { 1 } else { 0 });
-    par_ev_bytes.push(if any_comptime_u32 { 1 } else { 0 });
+    par_ev_bytes.push(limit);
     packU32Grow(par_ev_bytes, site_unit);
     packU32Grow(par_ev_bytes, base_key.evidence_context);
     packCallSpecGrow(g.types, call_spec, par_ev_bytes);
@@ -4343,7 +4363,8 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             let ev_count = par_job_ev_count;
             let ev_bytes_len = (par_ev_bytes.len - before_ev_bytes) as u32;
             let patches_len = (par_patches.len - par_job_patch_base) as u32;
-            pkt.push(1);
+            // The coordinator may have specialized this instance since dispatch.
+            pkt.push(if g.s.worker_map.contains(w_id as u64) { PAR_WORKER_BODY } else { PAR_BODY });
             packU64(pkt, sv);
             packU64(pkt, sf);
             packU32(pkt, body_len);
@@ -4654,7 +4675,7 @@ fn replayParallelEvents(
             let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 10 > ev_slice.len { return false, Error.none; }
             let unused_holes = ev_slice[pos] != 0;
-            let any_comptime_u32 = ev_slice[pos + 1] != 0;
+            let limit = ev_slice[pos + 1];
             let site_unit = squid_bytes::get_u32(ev_slice, pos + 2);
             let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 6);
             pos += 10;
@@ -4672,20 +4693,8 @@ fn replayParallelEvents(
                 }
             }
             if !reused_inst {
-                let fn_key = (((unit as u64) << 32) | (binding as u64));
-                let cnt, _ = g.s.call_spec_counts.get(fn_key);
-                let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else { 16 };
-                if cnt < limit {
-                    spec_id = internCallSpec(g, call_spec);
-                    g.s.call_spec_counts.put(fn_key, cnt + 1);
-                } else if call_spec.effect_vars_len > 0 {
-                    var min_spec = CallSpec {
-                        effect_vars_len: call_spec.effect_vars_len,
-                        effect_var_ids: call_spec.effect_var_ids,
-                        effect_var_tys: call_spec.effect_var_tys,
-                    };
-                    spec_id = internCallSpec(g, min_spec);
-                }
+                let chosen, _ = allocateCallSpec(g, BindingRef { unit, binding }, call_spec, limit);
+                spec_id = chosen;
             }
             let real_id, err = namedWithSpec(g, BindingRef { unit, binding }, ty, spec_id, unused_holes, g.units[site_unit - 1], 0, ev_ctx);
             if err != Error.none { return false, err; }
@@ -4856,7 +4865,9 @@ fn applyStreamJob(
     patch_offs: i64[>..<]&,
     patch_deltas: i64[>..<]&,
 ) -> bool, Error {
-    if pkt.len < PAR_HEADER_BYTES || pkt[0] != 1 { return false, Error.none; }
+    // Reject stale jobs before replay changes the parent's tables.
+    let specialized = g.s.worker_map.contains(id as u64);
+    if pkt[0] != (if specialized { PAR_WORKER_BODY } else { PAR_BODY }) { return false, Error.none; }
     let sv = squid_bytes::get_u64(pkt, 1) as! i64;
     let sf = squid_bytes::get_u64(pkt, 9) as! i64;
     let body_len = squid_bytes::get_u32(pkt, 17) as i64;
@@ -4883,6 +4894,16 @@ fn applyStreamJob(
     } else {
         ev_vals.clear();
         ev_insts.clear();
+    }
+    // A synchronized specialization has two bodies. The parent owns the
+    // public wrapper and the worker returns only the internal function.
+    var target_fn = g.s.instances[id].function;
+    if specialized {
+        let spec_idx, si = squid_direct_function::resolveWorkerSpec(g, id, false);
+        assert(spec_idx >= 0 && si >= 0);
+        let err = squid_direct_function::emitWorkerWrapper(g, id, spec_idx, si);
+        if err != Error.none { return false, err; }
+        target_fn = g.s.worker_specs[spec_idx].scc_fns[si];
     }
     g.s.sparks_vectorized += sv;
     g.s.sparks_scalar_fallback += sf;
@@ -4922,14 +4943,6 @@ fn applyStreamJob(
         if cursor < body_len { g.module.text.append(pkt[body_pos + cursor..body_pos + body_len]); }
     }
     let final_body_len = g.module.text.len - body_start;
-    var target_fn = g.s.instances[id].function;
-    let existing_w, has_w = g.s.worker_map.get(id as u64);
-    if has_w && existing_w != 0 {
-        let sp = g.s.worker_specs[(existing_w - 1) as i64];
-        for si in 0..(sp.scc_len as i64) {
-            if sp.scc_insts[si] == id { target_fn = sp.scc_fns[si]; break; }
-        }
-    }
     let fn_idx = target_fn - (g.module.imports.len as u32);
     g.module.functions[fn_idx].body = wasm::Range { start: body_start, len: final_body_len };
     if g.s.track_deps {
@@ -5065,40 +5078,32 @@ fn emitAll(g: Generator&) -> Error {
                 dispatched = next;
                 pool_draining = false;
             }
-            if pool.handle == 0 && (g.s.queue.len - next) >= 24 {
-                var open_now = total_core_nodes >= 200000 || (g.s.queue.len - next) >= 48;
-                if !open_now {
-                    var pending_weight: u64 = 0;
-                    for qi in next..g.s.queue.len {
-                        pending_weight += bodyWeight(g, g.s.queue[qi]) as u64;
-                        if pending_weight >= 12000 { open_now = true; break; }
+            // A wide first call can expose a whole small program at once.
+            // For medium inputs require both breadth and a live backlog.
+            let large = total_core_nodes >= 200000;
+            if pool.handle == 0 && g.s.queue.len - next >= 24 && (large || g.s.queue.len >= 64) {
+                if !parallel_reserved {
+                    parallel_reserved = true;
+                    g.s.instance_index.reserve(if large { 8192 } else { 2048 });
+                    if g.s.track_deps {
+                        g.s.inlined_callees.reserve(if large { 2048 } else { 512 });
+                        g.s.inline_edge_pairs.reserve(if large { 16384 } else { 4096 });
+                        g.s.inline_edge_head.reserve(if large { 2048 } else { 512 });
                     }
+                    g.s.polymorphic.reserve(if large { 1024 } else { 256 });
+                    sync_buf.resize(if large { 262144 } else { 65536 }, 0);
+                    sync_buf.clear();
+                    packet.resize(if large { 65536 } else { 32768 }, 0);
+                    packet.clear();
                 }
-                if open_now {
-                    if !parallel_reserved {
-                        parallel_reserved = true;
-                        let large = total_core_nodes >= 200000;
-                        g.s.instance_index.reserve(if large { 8192 } else { 2048 });
-                        if g.s.track_deps {
-                            g.s.inlined_callees.reserve(if large { 2048 } else { 512 });
-                            g.s.inline_edge_pairs.reserve(if large { 16384 } else { 4096 });
-                            g.s.inline_edge_head.reserve(if large { 2048 } else { 512 });
-                        }
-                        g.s.polymorphic.reserve(if large { 1024 } else { 256 });
-                        sync_buf.resize(if large { 262144 } else { 65536 }, 0);
-                        sync_buf.clear();
-                        packet.resize(if large { 65536 } else { 32768 }, 0);
-                        packet.clear();
-                    }
-                    ensureAssociatedIndex(g);
-                    if !openEmitPool(g, pool, pool_width) {
-                        allow_parallel = false;
-                    } else {
-                        pool.stream_base = next;
-                        dispatched = next;
-                        pool_draining = false;
-                        tr_pool_opens += 1;
-                    }
+                ensureAssociatedIndex(g);
+                if !openEmitPool(g, pool, pool_width) {
+                    allow_parallel = false;
+                } else {
+                    pool.stream_base = next;
+                    dispatched = next;
+                    pool_draining = false;
+                    tr_pool_opens += 1;
                 }
             }
             if pool.handle != 0 {
@@ -5150,7 +5155,7 @@ fn emitAll(g: Generator&) -> Error {
                             dispatched = next;
                             pool_draining = false;
                             tr_reasons[19] += 1;
-                        } else if size >= PAR_HEADER_BYTES && packet[0] == 1 {
+                        } else if size >= PAR_HEADER_BYTES {
                             let ok, aerr = applyStreamJob(
                                 g, id, packet[..size], recording,
                                 ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp,
@@ -5164,7 +5169,7 @@ fn emitAll(g: Generator&) -> Error {
                                 tr_reasons[packet[1] as i64] += 1;
                             } else if g.s.worker_map.contains(id as u64) {
                                 tr_reasons[1] += 1;
-                            } else if size >= PAR_HEADER_BYTES && packet[0] == 1 {
+                            } else if size >= PAR_HEADER_BYTES {
                                 tr_reasons[18] += 1;
                             } else {
                                 tr_reasons[0] += 1;

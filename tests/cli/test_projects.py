@@ -729,6 +729,58 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
             self.assertEqual(error["code"], "index_proof_required")
             self.assertEqual(rejected.revision, good.revision)
 
+    def compare_medium_emission(self, lines):
+        # Unreachable data makes the project large enough to consider parallel
+        # emission without contributing functions to the queue.
+        padding = "func pad (): #[U32] => return #[" + "1u32, " * 72000 + "0u32]"
+        cmd = [COMPILER, "build-project", self.entry, self.wasm, "--std-root", ROOT / "std",
+               "--prelude", ROOT / "std/prelude.sq", "--frontend-workers"]
+        self.entry.write_text("\n".join([padding, *lines]) + "\n")
+        subprocess.run([*cmd, "1"], check=True, stdout=subprocess.DEVNULL, timeout=60)
+        serial = self.wasm.read_bytes()
+        result = subprocess.run([*cmd, "4"], env=dict(os.environ, SQUID_EMIT_TRACE="1"),
+                                check=True, capture_output=True, text=True, timeout=60)
+        self.assertEqual(self.wasm.read_bytes(), serial)
+        return result.stderr
+
+    def test_parallel_emit_specialized_array_functions(self):
+        for count in (55, 80):
+            lines = []
+            calls = []
+            for i in range(count):
+                lines.extend([
+                    f"func sum{i} (xs: #[U32]) -> (n: U32): U32 =>",
+                    f"  if n == 0u32: return {i}u32",
+                    f"  return (sum{i} xs (n - 1u32)) + xs.length",
+                ])
+                calls.append(f"(sum{i} xs seed)")
+            lines.extend(["io main (seed: U32): U32 =>", "  let xs = #[seed, 2u32]",
+                          "  return " + " + ".join(calls)])
+            trace = self.compare_medium_emission(lines)
+            self.assertEqual(cli("run", self.wasm, "main", "3"), str(sum(range(count)) + 6 * count))
+            if sys.platform == "linux":
+                if count == 55:
+                    self.assertIn("opens=0 ", trace)
+                else:
+                    self.assertIn(f"applied={count} fallback=0 ", trace)
+
+    def test_parallel_callback_specialization_budget(self):
+        # Distinct callbacks compete for a single target's specialization
+        # budget. Keep its body large enough to prevent inlining.
+        lines = ["func transform (seed: U32) -> callback: U32 =>", "  let n = seed"]
+        expected = 3
+        for i in range(64):
+            lines.append(f"  n := self * 3u32 + {i}u32")
+            expected = (3 * expected + i) & 0xffffffff
+        lines.append("  return callback n")
+        for i in range(68):
+            lines.append(f"io entry{i} (seed: U32): U32 => transform seed (func (x: U32) => return x + {i}u32)")
+        trace = self.compare_medium_emission(lines)
+        if sys.platform == "linux":
+            self.assertIn("opens=1 ", trace)
+        for i in (0, 7, 8, 67):
+            self.assertEqual(cli("run", self.wasm, f"entry{i}", "3"), str((expected + i) & 0xffffffff))
+
     def test_medium_parallel_emit_and_local_compaction_determinism(self):
         cmd = [COMPILER, "build-project", ROOT / "tests/std/iter.sq", self.wasm,
                "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq", "--test"]

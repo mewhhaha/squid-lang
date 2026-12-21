@@ -3632,31 +3632,25 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         reused_inst = true;
                     }
                 }
+                var limit: u8 = 8;
+                if !any_comptime_u32 {
+                    let view_only = call_spec.len == 0 && call_spec.constants_len == 0 &&
+                        (call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0);
+                    if call_spec.constants_len > 0 { limit = 4; }
+                    else if !view_only && body_nodes > 1024 { limit = 2; }
+                }
                 if !reused_inst && g.s.parallel_readonly {
                     for ci in 0..(call_spec.constants_len as i64) { useConstU32(constants[ci]); }
-                    let pinst, perr = g.namedWithParallelSpec(target, callee, call_spec, any_comptime_u32, false, m, id, evidence_context);
+                    let pinst, perr = g.namedWithParallelSpec(target, callee, call_spec, limit, false, m, id, evidence_context);
                     if perr != Error.none { return neverVal(), perr; }
                     instance = pinst;
                     resolved_parallel_spec = true;
                 } else {
                     if !reused_inst {
-                        let fn_key = (((target.unit as u64) << 32) | (target.binding as u64));
-                        let cnt, _ = g.s.call_spec_counts.get(fn_key);
-                        let view_only_spec = call_spec.len == 0 && call_spec.constants_len == 0 && (call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0);
-                        let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else if !view_only_spec && body_nodes > 1024 && !any_comptime_u32 { 2 } else { 8 };
-                        if cnt >= limit && call_spec.len > 0 {
+                        let chosen, accepted = g.allocateCallSpec(target, call_spec, limit);
+                        spec_id = chosen;
+                        if !accepted && call_spec.len > 0 {
                             reportDecision(g, f, id, "callback-context", "declined", "budget");
-                        }
-                        if cnt < limit {
-                            spec_id = g.internCallSpec(call_spec);
-                            g.s.call_spec_counts.put(fn_key, cnt + 1);
-                        } else if call_spec.effect_vars_len > 0 {
-                            var min_spec = emit::CallSpec {
-                                effect_vars_len: call_spec.effect_vars_len,
-                                effect_var_ids: call_spec.effect_var_ids,
-                                effect_var_tys: call_spec.effect_var_tys,
-                            };
-                            spec_id = g.internCallSpec(min_spec);
                         }
                     }
                     if spec_id != 0 {

@@ -3938,10 +3938,6 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     }
     let existing_w, has_w = g.s.worker_map.get(id as u64);
     if has_w && existing_w != 0 {
-        if !from_external && g.s.parallel_readonly {
-            emit::abortParallel(g, 1);
-            return -1, -1;
-        }
         let spec_idx = (existing_w - 1) as i64;
         let sp = g.s.worker_specs[spec_idx];
         for si in 0..(sp.scc_len as i64) {
