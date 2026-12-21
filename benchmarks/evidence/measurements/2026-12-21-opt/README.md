@@ -251,7 +251,30 @@ Compare strictly separately with the interpreter-only fresh run in Section 1
    `75k` trades modest extra multi-core CPU (`~10%` on `physics`) for `14–41%`
    wall-clock speedups. Single-worker (`--workers 1`) builds do not fork emit
    workers and preserve serial CPU usage.
-5. **Hardware Gdev Vulkan frame not re-rendered here:** `project_entries.py`
-   validated Gdev's archived `gdev-seeds` (118 saved positions) and
-   `spark_routes` (587 route values), while live Vulkan frame inspection
-   remains governed by `scripts/integration/run_pen.py`.
+
+## 6. Independent verification of the optimized release binaries
+
+The compiler, host and CLI at `da9dccdd` matched the three optimized
+SHA-256 values above. Three uncached interpreter runs of Ink's
+`tests/hardening.sq` passed all 101 assertions each, including the NaN
+foot-placement check that failed on an experimental host. Full Ink runs
+with four jobs and `--no-cache` passed all 576 tests and 8,894 assertions
+in 12.35 s with `--interpreter` and 5.50 s with default execution
+(93 native modules). These are single verification runs.
+
+The bounds survey replay accepted all 36 positive probes and rejected
+all 36 negative controls. The sorter produced identical 10,109-byte
+modules in strict and runtime-check modes with zero and 64 extra imports.
+All four modules matched the stable reference order at 13 input sizes.
+
+The hardware check used the Gdev and Ink revisions pinned in
+`benchmarks/project_entries.py`. A fresh eight-worker build of Gdev's
+`src/main.sq` passed Wasm validation. The installed player used the
+older Blot ABI, so the checksum-verified Goose Pen 0.2.4 player ran
+the compiled bundle with the archived scene and assets. The inspected
+640×480 opening frame on an NVIDIA GeForce RTX 2070 SUPER with Vulkan
+had 101 sprites, seven draws and zero rejections. Its PNG matched the
+`b3316f8b` and `297f066d` runs byte for byte. This check covers one frame.
+
+- Wasm SHA-256 `30dae71b7496e8be06334c4b38612707b74afc9367833535e36b5a5a0f65d1e2`
+- PNG SHA-256 `c9f623021ce3eab4c49e7699b503dfcafc73c09e00672cfc76db168de0040c89`
