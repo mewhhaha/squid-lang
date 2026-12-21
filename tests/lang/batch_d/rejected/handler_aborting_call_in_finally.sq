@@ -1,0 +1,9 @@
+// rejects: effect_mismatch
+type Sink is effect = { put: U32 -> Unit }
+func fail (): Unit ! { Abort U32 } =>
+  abort 3u32
+const bad: Sink = handler:
+  func put _ => ()
+  finally:
+    use fail ()
+io main (): U32 => 0

@@ -1,4 +1,4 @@
-import * as builder from "std/builder"
+import * as consume from "std/consume"
 import * as iter from "std/iter"
 
 func pair (x: U32) => produce iter.stream:
@@ -6,7 +6,7 @@ func pair (x: U32) => produce iter.stream:
   yield x + 1
 
 io trace (limit: U32): U32 =>
-  let xs = produce scoped builder.array ():
+  let xs = produce scoped consume.array ():
     for i in 0u32..limit:
       pair yield (i * 2 + 1)
   let result = 0u32

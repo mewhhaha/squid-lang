@@ -1,13 +1,15 @@
+import * as consume from "std/consume"
 import * as log from "std/log"
 import * as test from "std/test"
 
-func log_checks (): Unit ! { test.Test } =>
+@[test.suite]
+test "structured logging levels, filtering and suppression":
   // Level ordering & formatting
   use test.holds "Trace < Error" (log.Level.cmp $log.Trace $log.Error).is_less
   use test.eq_string "Level.name" "WARN" (log.Level.name $log.Warn)
 
   // Collector with min_level filtering
-  let (val, entries) = log.with_collector $log.Info (func () =>
+  let (val, entries) = log.with_consumer $log.Info (consume.array ()) (func () =>
     use log.trace "db" "skipped trace"
     use log.debug "db" "skipped debug"
     use log.info "app" "started"
@@ -22,7 +24,7 @@ func log_checks (): Unit ! { test.Test } =>
     use test.eq_string "entry 2 formatted" "[ERROR net] timeout" (log.format_entry entries[2])
 
   // Nested with_min_level tightening
-  let (_, filtered) = log.with_collector $log.Trace (func () =>
+  let (_, filtered) = log.with_consumer $log.Trace (consume.array ()) (func () =>
     use log.info "outer" "kept"
     use log.with_min_level $log.Error (func () =>
       use log.warn "inner" "dropped"
@@ -42,4 +44,61 @@ func log_checks (): Unit ! { test.Test } =>
   use test.holds_not "with_noop disabled" enabled_in_noop
   return ()
 
-io test_log (): test.Report => test.run log_checks
+type Progress is effect = { mark: U32 -> Unit }
+
+func job (): U32 ! { log.Log, Progress } =>
+  use Progress.mark 1
+  use log.debug "app" "disabled"
+  use log.info "app" "started"
+  use Progress.mark 2
+  use log.warn "net" "retry"
+  use log.info "app" "finished"
+  use Progress.mark 3
+  use enabled <- log.Log.enabled $log.Info
+  if enabled:
+    return 42
+  return 0
+
+@[test.suite]
+test "stopping log consumption preserves the body, level policy and other effects":
+  let order = 0u32
+  handler record: Progress =>
+    mark n => order := self * 10 + n
+  let (value, first) = (func () =>
+    return use log.with_consumer $log.Info (consume.first ()) job
+  ).handle record
+    .run ()
+  use test.eq "all marks in order" 123u32 order
+  use test.eq "job result" 42u32 value
+  let $Just entry = first else: return use test.holds "missing" false
+  use test.eq_string "first enabled" "started" entry.message
+
+@[test.suite]
+test "one log handler can answer independent queries":
+  let warnings = consume.filter (func (entry: log.LogEntry) => entry.level == $log.Warn) (consume.count ())
+  let stats = consume.four (consume.first (), warnings, consume.last (), consume.count ())
+  let (value, (head, count, tail, total)) = log.with_consumer $log.Info stats (func () =>
+    use log.info "app" "started"
+    use log.warn "net" "retry"
+    use log.info "app" "finished"
+    return 42u32)
+  use test.eq "job" 42u32 value
+  use test.eq "warnings" 1u32 count
+  use test.eq "all entries" 3u32 total
+  let $Just last = tail else: return use test.holds "missing last" false
+  use test.eq_string "last" "finished" last.message
+  let $Just first = head else: return use test.holds "missing" false
+  use test.eq_string "first" "started" first.message
+
+@[test.suite]
+test "nested level filters preserve other effects":
+  let order = 0u32
+  handler record: Progress =>
+    mark n => order := self * 10 + n
+  let (_, n) = (func () =>
+    return use log.with_consumer $log.Info (consume.count ()) (func () =>
+      return use log.with_min_level $log.Warn job)
+  ).handle record
+    .run ()
+  use test.eq "marks" 123u32 order
+  use test.eq "warning" 1u32 n

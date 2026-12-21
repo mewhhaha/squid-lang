@@ -1,0 +1,17 @@
+const quiet: Log = handler:
+//                 ^ keyword.storage.type
+  func write _ => ()
+
+const budget: Wallet = handler run:
+//                     ^ keyword.storage.type
+  func spend cost => abort cost
+//                   ^ keyword.control.return
+  try:
+//^ keyword.control
+    return use run ()
+  catch error:
+//^ keyword.control
+    return error
+  finally:
+//^ keyword.control
+    return ()

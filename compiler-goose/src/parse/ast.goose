@@ -148,6 +148,7 @@ let code_spark_generator: Code = 18;
 let code_string_pattern: Code = 19;
 let code_string_pattern_arm: Code = 20;
 let code_string_pattern_fallback: Code = 21;
+let code_handler_run: Code = 22;
 
 struct Node { tag: Tag = 0, a: u32 = 0, b: u32 = 0, c: u32 = 0 }
 // Integer literal and integer pattern payloads contain a split u64 magnitude.
@@ -170,6 +171,7 @@ fn message(value: Diagnostic) -> const u8[:] {
  if value.code == code_string_pattern_arm { return "A capturing template pattern must be the sole pattern of a single-input case arm, if let, else let, or let ... else"; }
  if value.code == code_string_pattern_fallback { return "A template pattern case needs an ordinary fallback arm"; }
  if value.code == code_spark_generator { return "A spark requires one unguarded generator: @spark #[result | pattern <- source]"; }
+ if value.code == code_handler_run { return "Start try with one direct call to the handler binder, such as `use value <- run ()`"; }
  if value.code == code_expected_expression { return "Expected an expression"; }
  if value.code == code_function_return_required { return "A function body requires return or a do block with explicit returns"; }
  if value.code == code_expected_type { return "Expected a type"; }
@@ -601,6 +603,7 @@ fn import_decl(tree: const Tree&, id: Id) -> ImportDecl {
 fn import_binding(tree: const Tree&, id: Id) -> ImportBinding { let n=node(tree,id); return ImportBinding {n.a,n.b, ..}; }
 
 fn code_name(code: Code) -> const u8[:] {
+ if code==code_handler_run { return "handler_run"; }
  if code==code_expected_token { return "expected_token"; }
  if code==code_spark_generator { return "spark_generator"; }
  if code==code_string_pattern || code==code_string_pattern_arm || code==code_string_pattern_fallback { return "syntax_error"; }

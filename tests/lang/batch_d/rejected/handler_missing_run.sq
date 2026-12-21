@@ -1,0 +1,7 @@
+// rejects: handler_run
+type Scope is effect = { enter: Unit -> Unit }
+
+const scope: Scope = handler run:
+  func enter () => ()
+  try:
+    return 42u32

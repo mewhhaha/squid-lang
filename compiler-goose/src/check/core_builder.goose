@@ -1410,7 +1410,7 @@ recursive fn application(self_:Builder&,source:u32,depth:i64)->u32,Error {
     if name.len>=5 && (name[1]=='u' || name[1]=='f') && name[2]=='3' && name[3]=='2' && name[4]=='.' {
      is_u32_f32=true;
      fast_prim=intrinsic(name);
-    } else if self_.source.tree.has_typed_staging || (name.len>=2 && (name[1]=='f' || name[1]=='e' || name[1]=='t' || name[1]=='p')) {
+    } else if self_.source.tree.has_typed_staging || (name.len>=2 && (name[0]=='$' || name[1]=='f' || name[1]=='e' || name[1]=='t' || name[1]=='p')) {
      maybe_pre=true;
     }
    }
@@ -1455,7 +1455,7 @@ recursive fn applicationIntrinsicPre(self_:Builder&,source:u32,callee:u32,syntax
    let op,present=squid_check_typed_staging::lookup(name);
    if present {staged_op=op;has_staged=true;}
   }
-  if !has_staged && name.len>=2 && (name[1]=='f' || name[1]=='e' || name[1]=='t' || name[1]=='p') {
+  if !has_staged && name.len>=2 && (name[0]=='$' || name[1]=='f' || name[1]=='e' || name[1]=='t' || name[1]=='p') {
    maybe_special=true;
   }
  }
@@ -1529,6 +1529,29 @@ recursive fn applicationSpecial(self_:Builder&,source:u32,callee:u32,syntax:ast:
   else if name=="@flat.process_id" {op_code=core::flat_op_process_id;}
   else if name=="@flat.process_binding_hash" {op_code=core::flat_op_process_binding_hash;}
   let value,error=self_.make(source,core::Node{tag:core::Tag.flat_op,ty:result,a:arg,b:self_.tables.nodes[arg].ty,c:op_code, ..});
+  return opt::some(value),error;
+ }
+ if name=="$capture" || name=="$ensure" {
+  var body=backwards[0].value;
+  var cleanup:u32=0;
+  if name=="$ensure" {
+   let pair=self_.source.tree.children(body);
+   body=pair[0];cleanup=pair[1];
+  }
+  let inner,err=self_.expression(body,depth+1);if err!=Error.none {return opt::none<u32>(),err;}
+  var kind=core::capture_block;
+  var nodes:u32[2]=[inner,0];
+  var count:i64=1;
+  if cleanup!=0 {
+   let final,err=self_.expression(cleanup,depth+1);if err!=Error.none {return opt::none<u32>(),err;}
+   nodes[1]=final;count=2;kind=core::ensure_block;
+  }
+  let range,err=self_.save(nodes[..count]);if err!=Error.none {return opt::none<u32>(),err;}
+  let value,err=self_.make(source,core::Node{tag:core::Tag.block_,ty:result,a:range.start,b:range.len,c:kind,..});
+  return opt::some(value),err;
+ }
+ if name=="$abort" {
+  let value,error=self_.make(source,core::Node{tag:core::Tag.panic,ty:result,c:core::abort_transfer,..});
   return opt::some(value),error;
  }
  if name=="@trace" {
@@ -2106,24 +2129,52 @@ recursive fn lowerHandleSiteBody(self_:Builder&,source:u32,ty:u32,depth:i64,pref
   if eerr!=Error.none { return 0,eerr; }
   body_fn_node=ev;
  }
- var cur_body,cerr=self_.make(source,core::Node{tag:core::Tag.apply,ty:ty,a:body_fn_node,b:arg_node, ..});
- if cerr!=Error.none { return 0,cerr; }
+ var body_ty=ty;
+ for offset in layer_offsets.items {
+  if words[offset+1]!=2 {continue;}
+  let sig,err=self_.projectType(stypes[words[offset+4]],0);if err!=Error.none {return 0,err;}
+  body_ty=self_.tables.type_nodes[self_.tables.type_nodes[sig].a].b;
+ }
+ var cur_body=body_fn_node;
+ if body_kind!=3 {
+  let call,cerr=self_.make(source,core::Node{tag:core::Tag.apply,ty:body_ty,a:body_fn_node,b:arg_node, ..});
+  if cerr!=Error.none { return 0,cerr; }
+  cur_body=call;
+ }
  // Wrap cur_body with nested Tag.with_handle from innermost (num_layers-1) to outermost (0)!
  var li=num_layers;
  while li>0 {
   li-=1;
   let lpos=layer_offsets.items[li] as i64;
-  let wrapped,werr=self_.lowerHandleLayer(source,ty,words,stypes,lpos,base_bindings.items,base_tys.items,cur_body,depth);
+  let wrapped,werr=self_.lowerHandleLayer(source,self_.tables.nodes[cur_body].ty,words,stypes,lpos,base_bindings.items,base_tys.items,cur_body,depth);
   if werr!=Error.none { return 0,werr; }
   cur_body=wrapped;
  }
  return self_.sequenceValue(source,prefix.items,cur_body);
+}
+fn installationLayer(self_:Builder&,site:u32,words:const u32[:],stypes:const u32[:],base_bindings:const u32[:],base_tys:const u32[:],body:u32)->u32,Error {
+ let base=words[6];
+ var cur,err=self_.referenceNode(site,base_bindings[base],base_tys[base]);if err!=Error.none {return 0,err;}
+ for i in 0..words[7] {
+  let p=8+i*3;
+  let ty,err=self_.projectType(stypes[words[p+2]],0);if err!=Error.none {return 0,err;}
+  let next,err=self_.projectNamedField(site,cur,words[p],words[p+1],ty);if err!=Error.none {return 0,err;}
+  cur=next;
+ }
+ let signature,err=self_.projectType(stypes[words[4]],0);if err!=Error.none {return 0,err;}
+ let fn_type=self_.tables.type_nodes[signature];
+ let install,err=self_.projectNamedField(site,cur,words[0],0,signature);if err!=Error.none {return 0,err;}
+ let param=core::Parameter{binding:0,ty:types::unit,span:self_.source.tree.span(site), ..};
+ let index,err=self_.captureClosure(body,param,fn_type.a,site);if err!=Error.none {return 0,err;}
+ let thunk,err=self_.make(site,core::Node{tag:core::Tag.closure,ty:fn_type.a,a:index, ..});if err!=Error.none {return 0,err;}
+ return self_.make(site,core::Node{tag:core::Tag.apply,ty:fn_type.b,a:install,b:thunk, ..});
 }
 recursive fn lowerHandleLayer(self_:Builder&,source:u32,ty:u32,words:const u32[:],stypes:const u32[:],lpos:i64,base_bindings:const u32[:],base_tys:const u32[:],inner_body:u32,depth:i64)->u32,Error {
  let checked .= self_.source.checked;
  let family_idx=words[lpos];
  let lkind=words[lpos+1];
  let site_ast=words[lpos+2];
+ if lkind==2 {return self_.installationLayer(site_ast,words[lpos..],stypes,base_bindings,base_tys,inner_body);}
  let arg_n=words[lpos+3] as i64;
  let args_ty_start=words[lpos+4] as i64;
  let num_cells=words[lpos+5] as i64;

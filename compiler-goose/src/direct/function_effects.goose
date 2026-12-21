@@ -89,6 +89,57 @@ recursive fn stateProvider(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if merr != Error.none { return neverVal(), merr; }
     return Val { ty, initial.start, initial.len }, Error.none;
 }
+// The receiver already owns the typed error. Only a pending bit travels
+// across calls. Leave through the current scope so cells are written back
+// and the old effect context is restored before cleanup or recovery.
+fn abortExit(g:Generator&,f:Fn&,conditional:bool) {
+ var depth=f.abort_depth;
+ if depth==0 {
+  var i=g.s.labels.len;
+  while i>f.physical_labels_base {
+   i-=1;
+   let label=g.s.labels[i];
+   if label.kind==emit::LabelKind.function {depth=label.depth;break;}
+  }
+ }
+ if depth==0 {
+  if !conditional {op(g,OP_unreachable_);}
+  return;
+ }
+ if conditional {gget(g,g.s.rt.abort_pending);br(g,f,OP_br_if,depth);}
+ else {br(g,f,OP_br,depth);}
+}
+recursive fn protectedBlock(g:Generator&,f:Fn&,id:u32) -> Val,Error {
+ let m .= g.units[f.unit-1];
+ let children=m.children(id);
+ let cleanup=m.node(id).c==squid_check_core::ensure_block;
+ let saved=f.abort_depth;
+ f.abort_depth=open(g,f,OP_block);
+ f.tco_inhibit+=1;
+ let value,err=stmt(g,f,children[0]);
+ f.tco_inhibit-=1;
+ f.abort_depth=saved;
+ close(g,f);
+ if err!=Error.none {return value,err;}
+ let pending=g.s.rt.abort_pending;
+ var signal:u32=0;
+ if pending!=0 {
+  if cleanup {
+   signal=local32(g,f);
+   gget(g,pending);lset(g,signal);
+  }
+  i32Const(g,0);gset(g,pending);
+ }
+ if cleanup {
+  let ignored,cerr=stmt(g,f,children[1]);
+  if cerr!=Error.none {return ignored,cerr;}
+  if pending!=0 {
+   lget(g,signal);gset(g,pending);
+   abortExit(g,f,true);
+  }
+ }
+ return value,Error.none;
+}
 fn pushHandleCells(g: Generator&, f: Fn&, saved: u32, depth: u32, cells_start: u32, cells_len: u32) {
     let at = f.handles_base + f.handles_len;
     if at < g.s.handles.len { g.s.handles[at] = emit::Handle { saved, depth, cells_start, cells_len }; }
@@ -221,7 +272,24 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         g.s.handle_cells_len += 1;
     }
     pushHandleCells(g, f, saved, f.depth, cells_mark as u32, cell_count as u32);
-    let inner, error = expr(g, f, n.a);
+    let saved_depth=f.abort_depth;
+    if g.s.rt.abort_pending!=0 {f.abort_depth=open(g,f,OP_block);}
+    var inner, error = stmt(g, f, n.a);
+    if g.s.rt.abort_pending!=0 {
+        close(g,f);
+        f.abort_depth=saved_depth;
+        // A body that always aborts has no success value. The receiver
+        // still needs its writeback. Its failure path skips these locals.
+        if error==Error.none && inner.ty==wasmty::never {
+            let ty,terr=typeOf(g,f,id);
+            if terr!=Error.none {return inner,terr;}
+            let unused,uerr=fresh(g,f,ty,id);
+            if uerr!=Error.none {return inner,uerr;}
+            inner=unused;
+        }
+    } else if inner.ty==wasmty::never && error==Error.none {
+        error=Error.diverged;
+    }
     if error != Error.none {
         f.handles_len -= 1;
         g.s.handle_cells_len = cells_mark;

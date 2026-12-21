@@ -3305,6 +3305,66 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
     return outer;
 }
 
+// An inline factory can unpack callbacks, build a seed and return the new
+// closures alongside it. Keep their original locals only when every result
+// is defined unconditionally and the captures come from the input tuple.
+fn returnedTupleRoot(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals) -> u32 {
+    if direct.len != 1 { return 0; }
+    let root = forwardingRoot(m, body.root);
+    let suite = m.node(root);
+    if suite.tag != core::Tag.block_ && suite.tag != core::Tag.suite { return 0; }
+    let stmts = m.children(root);
+    if stmts.len < 3 || stmts.len > 8 { return 0; }
+    let unpack = m.node(stmts[0]);
+    if unpack.tag != core::Tag.pattern_bind || unpack.c != 0 ||
+        localRef(m, unpack.b) != m.bodyParameters(body)[0].binding ||
+        m.pattern(unpack.a).tag != core::PatternTag.product || !isIrrefutableSubpat(m, unpack.a) { return 0; }
+    let result = forwardingRoot(m, stmts[stmts.len - 1]);
+    if m.node(result).tag != core::Tag.product { return 0; }
+    let fields = m.children(result);
+    if fields.len != stmts.len - 2 { return 0; }
+    let input = g.s.vals[direct.start].ty;
+    var has_closure = false;
+    for field, at in fields {
+        let local = m.node(stmts[at + 1]);
+        if local.tag != core::Tag.bind || local.c != 0 || localRef(m, field) != local.a { return 0; }
+        let init = m.node(local.b);
+        if init.tag == core::Tag.closure {
+            let captures = m.closureCaptures(local.b);
+            if captures.len > 4 { return 0; }
+            for binding in captures {
+                if !tupleCallback(g, m, unpack.a, input, binding) { return 0; }
+            }
+            has_closure = true;
+        } else if at == 0 && init.tag == core::Tag.product {
+            // A seed may wrap each input in a direct call. No nested
+            // control flow or callback construction in its arguments.
+            for item in m.children(local.b) {
+                if localRef(m, item) != 0 { continue; }
+                if m.node(item).tag != core::Tag.call { return 0; }
+                let args = m.call(item).arguments;
+                if args.len != 1 || localRef(m, args[0]) == 0 { return 0; }
+            }
+        } else { return 0; }
+    }
+    return if has_closure { root } else { 0 };
+}
+
+// Follow the irrefutable pattern and the concrete argument in lockstep.
+// A matching function field is a caller value, never a local cell or view.
+recursive fn tupleCallback(g: const Generator&, m: const Module&, pat: u32, ty: Ty, binding: u32) -> bool {
+    let p = m.pattern(pat);
+    if p.tag == core::PatternTag.bind { return p.a == binding && g.types.node(ty).tag == wasmty::Tag.function; }
+    if p.tag != core::PatternTag.product || g.types.node(ty).tag != wasmty::Tag.tuple { return false; }
+    let parts = m.patternChildren(pat);
+    let items = g.types.tupleItems(ty);
+    if parts.len != items.len { return false; }
+    for child, at in parts {
+        if tupleCallback(g, m, child, items[at], binding) { return true; }
+    }
+    return false;
+}
+
 // A helper returning a push stream can hide a partial map/take/skip behind
 // a call boundary. Keep the actual result and captures of a straight-line
 // construction in the caller. This is not a purity proof: all calls still
@@ -3442,10 +3502,14 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         let cold_needs_inline = (can_flat_sum && !sum_is_flat) || has_own_param;
         let effective_cold = caller_is_cold && !cold_needs_inline;
         var factory: u32 = 0;
-        if !has_value && !dest_here && !flat_sum_here && tagOf(g, after) == wasmty::Tag.function &&
-            !effective_cold && !is_cold && !g.s.replaying && evidence_context == 0 && !body.exported {
-            factory = returnedClosureRoot(g, tm, body, direct);
-            if factory == 0 { factory = returnedStreamRoot(g, tm, body, direct, after); }
+        if !has_value && !dest_here && !flat_sum_here && !effective_cold && !is_cold &&
+            !g.s.replaying && evidence_context == 0 && !body.exported {
+            if tagOf(g, after) == wasmty::Tag.function {
+                factory = returnedClosureRoot(g, tm, body, direct);
+                if factory == 0 { factory = returnedStreamRoot(g, tm, body, direct, after); }
+            } else if is_force_inline && tagOf(g, after) == wasmty::Tag.tuple {
+                factory = returnedTupleRoot(g, tm, body, direct);
+            }
         }
         // A generic consumer can construct a callback closing over the
         // supplied function. Keep that environment with the caller when

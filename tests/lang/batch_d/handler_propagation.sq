@@ -1,0 +1,58 @@
+import * as test from "std/test"
+
+type Events is effect = { mark: U32 -> Unit }
+type Source is effect = { read: Unit -> U32 }
+type Scope is effect = { enter: Unit -> Unit }
+
+const source: Source = handler:
+  func read () =>
+    abort 42u32
+  finally:
+    use Events.mark 2u32
+
+const scope: Scope = handler:
+  func enter () => ()
+  catch error:
+    use Events.mark 3u32
+    return error
+  finally:
+    use Events.mark 4u32
+
+func work (): U32 ! { Events, Source, Scope } =>
+  use Scope.enter ()
+  use Events.mark 1
+  use value <- Source.read ()
+  use Events.mark 9
+  return value
+
+@[test.suite]
+test "omitting catch propagates an abort after cleanup":
+  let order = 0u32
+  handler record: Events =>
+    mark n => order := self * 10 + n
+  let result = (work.handle source).handle scope
+    .handle record
+    .run ()
+  use test.eq "result" 42u32 result
+  use test.eq "cleanup" 1234u32 order
+
+const rethrowing_source: Source = handler run:
+  func read () => abort 41u32
+  try:
+    return use run ()
+  catch error:
+    use Events.mark 5u32
+    abort error + 1u32
+  finally:
+    use Events.mark 2u32
+
+@[test.suite]
+test "an abort from catch continues outward through finally":
+  let order = 0u32
+  handler record: Events =>
+    mark n => order := self * 10 + n
+  let result = (work.handle rethrowing_source).handle scope
+    .handle record
+    .run ()
+  use test.eq "new payload" 42u32 result
+  use test.eq "cleanup" 15234u32 order

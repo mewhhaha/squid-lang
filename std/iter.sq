@@ -10,7 +10,7 @@ import { Eq, eq } from "./equality"
 import { Hash } from "./hash"
 import { Ord } from "./ord"
 import * as order from "./ord"
-import { Reducer } from "./fold"
+import { Consumer } from "./consume"
 import * as maps from "./map"
 import * as sets from "./set"
 
@@ -1079,13 +1079,12 @@ pub func fold_own (step: own acc -> (a -> acc ! { | e }))
       return continue_with next) init
     return out.value
 
-/// Run a reducer on a stream and finalize its state, even on empty input.
+/// Run a consumer until it stops or the stream ends, then finish once.
 @[inline]
-pub func reduce (description: own (Reducer [a, state, b]))
-  -> (source: (own state -> (a -> Step state ! { | e })) -> (own state -> Step state ! { | e })): b ! { | e } =>
-    let (initial, step, finish) = description
-    use state <- fold (func acc -> item => step (acc, item)) initial source
-    return finish state
+pub func reduce (sink: own (Consumer [a, state, b])) -> (source: [a]) =>
+  let (seed, step, finish) = sink
+  use state <- fold_until step seed source
+  return finish state
 
 /// Fold over the pairs of positions `i < j` in an array, ordered by `i` and
 /// then `j`. Repeated values are visited at each distinct pair of positions.

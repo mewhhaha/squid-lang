@@ -1371,6 +1371,14 @@ fn unitsHaveFork(units: const Module[:]) -> bool {
     }
     return false;
 }
+fn unitsHaveAborts(units: const Module[:]) -> bool {
+    for m in units {
+        for node in m.nodes {
+            if node.tag==core::Tag.panic && node.c==core::abort_transfer {return true;}
+        }
+    }
+    return false;
+}
 fn unitsHavePersistentState(units: const Module[:]) -> bool {
     for m in units {
         if m.kernels.len != 0 || m.processes.len != 0 { return true; }
@@ -1393,6 +1401,9 @@ fn runtime_(g: Generator&) -> const Runtime& {
             ..
         };
         g.s.rt = rt::emitWithOptions(g.module, budgets, hf, hp);
+        if unitsHaveAborts(g.units) {
+            g.s.rt.abort_pending=wasm::addGlobal(g.module,wasm::VT_i32,true,0);
+        }
         g.s.has_rt = true;
     }
     return g.s.rt;

@@ -1,0 +1,18 @@
+// rejects: type_mismatch
+type Scope is effect = { enter: Unit -> Unit }
+
+const scope: Scope = handler run:
+  func enter () => ()
+  try:
+    use v <- run ()
+    return v + 1
+  catch error:
+    return true
+  finally:
+    return ()
+
+func work (): U32 ! { Scope, Abort U32 } =>
+  use Scope.enter ()
+  abort 42u32
+
+io main (): U32 => (work.handle scope).run ()

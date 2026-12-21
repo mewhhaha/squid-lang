@@ -1,0 +1,114 @@
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+@[test.suite]
+test "folds share a traversal with independent state":
+  let values = #[7u32, 2u32, 4u32]
+  let stats = consume.four (consume.sum (), consume.count (), consume.min (), consume.max ())
+  let (sum, count, minimum, maximum) = iter.reduce stats values
+  use test.eq "sum" 13u32 sum
+  use test.eq "count" 3u32 count
+  use test.eq "minimum" ($Just 2u32) minimum
+  use test.eq "maximum" ($Just 7u32) maximum
+
+@[test.suite]
+test "folds preserve order and finish empty states":
+  let order = consume.fold 0u32 (func state -> digit => state * 10 + digit) (func state => state == 139)
+  let values = #[1u32, 3u32, 9u32]
+  let (valid, sum) = iter.reduce (consume.both (order, consume.sum ())) (&values[0..3])
+  use test.eq "left to right" true valid
+  use test.eq "total" 13u32 sum
+  let (valid, smallest) = iter.reduce (consume.both (order, consume.min ())) (&values[0..0])
+  use test.eq "empty finish" false valid
+  use test.eq "empty minimum" true (Maybe.is_none smallest)
+
+@[test.suite]
+test "a stopped branch leaves the other owner live":
+  let (items, head) = iter.reduce (consume.both (consume.array (), consume.first ())) [x | x <- 7..10]
+  use test.eq "right stopped" ($Just 7u32) head
+  use test.eq "left grew" #[7u32, 8, 9] items
+  let (first, count) = produce scoped consume.both (consume.first (), consume.count ()):
+    yield 7u32
+    yield 8u32
+    yield 9u32
+  use test.eq "left stopped" ($Just 7u32) first
+  use test.eq "right counted" 3u32 count
+
+func limited () => produce:
+  yield 1u32
+  yield 2u32
+  @panic "ran after all branches stopped"
+
+@[test.suite]
+test "stop the source only when both branches are done":
+  let even = consume.filter (func n => n % 2 == 0) (consume.first ())
+  let (a, b) = limited () |> iter.reduce (consume.both (consume.first (), even))
+  use test.eq "first" ($Just 1u32) a
+  use test.eq "first even" ($Just 2u32) b
+  let pair = produce scoped consume.both (consume.first (), consume.first ()):
+    yield 11u32
+    @panic "did not stop scoped body"
+  let (l, r) = pair
+  use test.eq "left" ($Just 11u32) l
+  use test.eq "right" ($Just 11u32) r
+
+@[test.suite]
+test "four branches stop independently and keep owned results":
+  let even = consume.filter (func x => x % 2 == 0) (consume.first ())
+  let stats = consume.four (consume.first (), even, consume.count (), consume.array ())
+  let (first, second, n, items) = iter.reduce stats #[1u32, 2, 3, 4]
+  use test.eq "first" ($Just 1u32) first
+  use test.eq "first even" ($Just 2u32) second
+  use test.eq "count" 4u32 n
+  use test.eq "all items" #[1u32, 2, 3, 4] items
+
+@[test.suite]
+test "the fourth branch can stop the producer":
+  let even = consume.filter (func n => n % 2 == 0) (consume.first ())
+  let stats = consume.four (consume.first (), consume.first (), consume.first (), even)
+  let (a, b, c, d) = limited () |> iter.reduce stats
+  use test.eq "first" ($Just 1u32) a
+  use test.eq "second" ($Just 1u32) b
+  use test.eq "third" ($Just 1u32) c
+  use test.eq "last" ($Just 2u32) d
+
+@[test.suite]
+test "a scoped producer stops once all four branches have answers":
+  let positive = consume.filter (func n => n > 0) (consume.first ())
+  let (a, b, c, d) = produce scoped consume.four (positive, consume.first (), consume.first (), consume.first ()):
+    yield 0u32
+    yield 1u32
+    @panic "ran after the last answer"
+  use test.eq "positive" ($Just 1u32) a
+  use test.eq "second" ($Just 0u32) b
+  use test.eq "third" ($Just 0u32) c
+  use test.eq "fourth" ($Just 0u32) d
+
+@[test.suite]
+test "four branches finish their seeds on empty input":
+  let offset = consume.fold 7u32 (func n -> x => n + x) (func n => n + 1)
+  let stats = consume.four (consume.first (), offset, consume.count (), consume.array ())
+  let (head, result, n, items) = iter.range 0 0 |> iter.reduce stats
+  use test.is_nothing "first" head
+  use test.eq "custom finalizer" 8u32 result
+  use test.eq "count" 0u32 n
+  use test.eq "empty" 0u32 items.length
+
+@[test.suite]
+test "map and filter adapt consumers in input order":
+  let doubles = consume.map (func x => x * 2u32) (consume.last ())
+  let small = consume.filter (func x => x < 3u32) doubles
+  let tail = iter.range 1 5 |> iter.reduce small
+  use test.eq "last doubled" ($Just 4u32) tail
+  use test.is_nothing "empty last" (iter.range 0 0 |> iter.reduce (consume.last ()))
+  let nothing = iter.range 0 3 |> iter.reduce (consume.ignore ())
+  use test.eq "ignore" () nothing
+
+@[test.suite]
+test "an effectful stream only visits demanded inputs":
+  let source = iter.range 1 4 |> iter.map (func x =>
+    use test.eq "only first visited" 1u32 x
+    return x)
+  use result <- iter.reduce (consume.first ()) source
+  use test.eq "first" ($Just 1u32) result

@@ -1,4 +1,4 @@
-import * as builder from "std/builder"
+import * as consume from "std/consume"
 import * as iter from "std/iter"
 
 func pair (x: U32) => produce:
@@ -8,7 +8,7 @@ func pair (x: U32) => produce:
 io trace (limit: U32): U32 =>
   let source = produce[numbers]:
     for g in 0u32..3:
-      let picked = produce[inner] scoped builder.first ():
+      let picked = produce[inner] scoped consume.first ():
         pair yield[numbers] (3 * g + 1)
         pair yield[inner] (3 * g + 3)
         @panic "ran after local stop"

@@ -1,0 +1,50 @@
+import * as test from "std/test"
+
+type Wallet is effect = { spend: U32 -> Bool }
+
+const budget: Wallet = handler run:
+  let balance = 10u32
+
+  func spend cost =>
+    if cost > balance:
+      return false
+    balance := self - cost
+    return true
+
+  try:
+    use value <- run ()
+    return (value, balance)
+
+const unlimited: Wallet = handler:
+  func spend _ => true
+
+func shop (): (Bool, Bool) ! { Wallet } =>
+  use lunch <- Wallet.spend 7
+  use coffee <- Wallet.spend 4
+  return (lunch, coffee)
+
+@[test.suite]
+test "a handler can transform a result or forward it unchanged":
+  let ((lunch, coffee), balance) = (shop.handle budget).run ()
+  use test.eq "lunch" true lunch
+  use test.eq "coffee" false coffee
+  use test.eq "balance" 3u32 balance
+  let (a, b) = (shop.handle unlimited).run ()
+  use test.eq "a" true a
+  use test.eq "b" true b
+  let (_, again) = (shop.handle budget).run ()
+  use test.eq "fresh balance" 3u32 again
+
+@[test.suite]
+test "a local handler can use the enclosing budget":
+  let initial = 12u32
+  let wallet: Wallet = handler run:
+    let left = initial
+    func spend cost =>
+      left := self - cost
+      return true
+    try:
+      use _ <- run ()
+      return left
+  let remaining = (shop.handle wallet).run ()
+  use test.eq "remaining" 1u32 remaining

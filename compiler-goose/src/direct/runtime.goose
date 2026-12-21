@@ -142,6 +142,7 @@ struct Runtime {
     // The installed providers: the newest frame of
     // {operation id, closure slot, closure environment, previous frame}.
     effect_context: u32 = 0,
+    abort_pending: u32 = 0,
     // Inter-procedural escape tracker: minimum normalized owner slot written to
     // inside the active scope (0 for persistent/untracked stores, 0xffffffff = none).
     escape_min_slot: u32 = 0,

@@ -317,7 +317,7 @@ recursive fn declaration_body(p: Parser&,source: const u8[:],tokens: const Token
  if at(p,tokens,t_kw_func) {let declaration_id=function_declaration(p,source,tokens,attrs,start,modifier,flags);attributes.deinit();return declaration_id;}
  var runtime: u32=0; if eat(p,tokens,t_kw_const) {} else if eat(p,tokens,t_kw_let) { runtime=1; } else { let __cleanup_result_11_0: Id = fail(p,tokens,c_expected_token); attributes.deinit(); return __cleanup_result_11_0; }
  let name_point=current(p,tokens).start; var name: Symbol=0; if operator_name_ahead(p,tokens) { name=operator_name(p,source,tokens); } else { name=qualified(p,source,tokens); } var annotation: Id=0; if eat(p,tokens,t_colon) { annotation=type_expression(p,source,tokens); }
- let constraints=where_clause(p,source,tokens); expect(p,tokens,t_equal); let body=expression(p,source,tokens);
+ let constraints=where_clause(p,source,tokens); expect(p,tokens,t_equal); let body=binding_value(p,source,tokens,annotation);
  let value=add(p,tokens,a_value_decl,name,body,extra(p,tokens,[annotation,modifier,runtime,constraints.predicates.start,constraints.predicates.len,attrs.start,attrs.len,flags,constraints.node]),start);
  if p.failure!=Error.none { let __cleanup_result_12_0: Id = 0; attributes.deinit(); return __cleanup_result_12_0; }
  if runtime!=0 { p.tree.runtime_names.push(ast::RuntimeName {value,name_point}); } else { p.tree.constant_names.push(ast::RuntimeName {value,name_point}); } let __cleanup_result_13_0: Id = value; attributes.deinit(); return __cleanup_result_13_0;
@@ -1205,6 +1205,8 @@ recursive fn parse_lambda_body(p: Parser&,source: const u8[:],tokens: const Toke
    if binding!=0 {body=list_node(p,tokens,a_block,[binding,ret],start);}
    else {body=list_node(p,tokens,a_block,[ret],start);}
    is_suite_body=true;
+  } else if !returned&&word(p,source,tokens,"abort") {
+   body=single_statement(p,source,tokens,current(p,tokens).start);
   } else if !returned&&at(p,tokens,t_kw_use) {
    let stmt_start=current(p,tokens).start;
    let first,second=use_parts(p,source,tokens);
@@ -2802,6 +2804,16 @@ recursive fn scoped_builder(p: Parser&,source: const u8[:],tokens: const Token[:
 
 recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],prior:ScratchIdBuffer&) -> Id {
  if p.failure!=Error.none { return 0; } let start=current(p,tokens).start;
+ if word(p,source,tokens,"abort")&&peek(p,tokens,1)!=t_colon_equal {
+  advance(p,tokens);
+  let payload=expression(p,source,tokens);
+  let op=add(p,tokens,a_name,intern(p,tokens,"Abort.signal"),0,0,start);
+  let call=add(p,tokens,a_apply,op,payload,0,start);
+  prior.push(add(p,tokens,a_use_stmt,0,call,0,start));
+  let stop=collection_intrinsic(p,tokens,"$abort",[add(p,tokens,a_unit,0,0,0,start)],start);
+  let ret=if p.block_returns {a_return_stmt} else {a_function_return_stmt};
+  return add(p,tokens,ret,stop,0,0,start);
+ }
  if named_function_ahead(p,tokens) {return local_function_declaration(p,source,tokens);}
  if p.producer.step!=0 && at(p,tokens,t_identifier) {
   let direct=word(p,source,tokens,"yield");
@@ -2838,7 +2850,7 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],pri
   var value: Id=0;
   if scoped_builder_ahead(p,source,tokens) {
    value=scoped_builder(p,source,tokens,prior);
-  } else {value=expression(p,source,tokens);}
+  } else {value=binding_value(p,source,tokens,annotation);}
   var fallback: Id=0;
   if eat(p,tokens,t_kw_else) { expect(p,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); } return add(p,tokens,a_let_stmt,pat,value,extra(p,tokens,[annotation,constraints.predicates.start,constraints.predicates.len,fallback,constraints.node]),start);
  }
@@ -3004,6 +3016,175 @@ fn assignment_operator(p: Parser&,tokens: const Token[:]) -> token::Tag {
   if tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace { nesting++; } else if (tag==t_r_paren||tag==t_r_bracket||tag==t_r_brace)&&nesting!=0 { nesting--; } i++;
  }
  return t_eof;
+}
+// A handler value owns an installation function. Its argument is the handled
+// thunk. Keep the operation record local so each call gets fresh state and
+// the ordinary scoped-handler checks protect the captured bindings.
+fn handler_value_ahead(p: Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
+ return at(p,tokens,t_identifier)&&word(p,source,tokens,"handler")&&
+  (peek(p,tokens,1)==t_colon||(peek(p,tokens,1)==t_identifier&&peek(p,tokens,2)==t_colon));
+}
+recursive fn binding_value(p: Parser&,source: const u8[:],tokens: const Token[:],annotation: Id&) -> Id {
+ if !handler_value_ahead(p,source,tokens) {return expression(p,source,tokens);}
+ if annotation==0 {return fail(p,tokens,c_expected_type);}
+ let effect_type=annotation;
+ annotation=0;
+ let start=advance(p,tokens).start;
+ var run: Symbol=0;
+ if at(p,tokens,t_identifier) {run=lower_identifier(p,source,tokens);}
+ expect(p,tokens,t_colon);
+ expect(p,tokens,t_newline);
+ expect(p,tokens,t_indent);
+ newlines(p,tokens);
+ let saved=p.block_returns;
+ let producer=p.producer;
+ let adapter=p.use_adapter;
+ p.block_returns=false;
+ p.producer=ProducerScope {};
+ p.use_adapter=0;
+ var statements=ScratchIdBuffer {};
+ var fields=ScratchIdBuffer {};
+ let result=installation(p,source,tokens,start,effect_type,run,statements,fields);
+ fields.deinit();
+ statements.deinit();
+ p.block_returns=saved;
+ p.producer=producer;
+ p.use_adapter=adapter;
+ return result;
+}
+fn handler_run_error(p:Parser&,id:Id)->Id {
+ let span=p.tree.span(id);
+ p.tree.diagnostics.push(ast::Diagnostic{code:ast::code_handler_run,start:span.start,end:span.end,has_declaration_origin:true,declaration_origin:p.declaration_origin});
+ p.failure=Error.syntax;
+ return 0;
+}
+fn invokes_run(p:Parser&,id:Id,run:Symbol)->bool {
+ let stmt=p.tree.node(id);
+ if stmt.tag!=a_use_stmt {return false;}
+ let call=p.tree.node(stmt.b);
+ return call.tag==a_apply&&p.tree.node(call.a).tag==a_name&&p.tree.node(call.a).a==run&&p.tree.node(call.b).tag==a_unit;
+}
+recursive fn installation(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32,effect_type: Id,run: Symbol,statements: ScratchIdBuffer&,fields: ScratchIdBuffer&) -> Id {
+ let thunk=collection_name(p,tokens,start);
+ let local=collection_name(p,tokens,start);
+ let param=add(p,tokens,a_parameter,thunk,0,extra(p,tokens,[0 as u32,0,0,0]),start);
+ while p.failure==Error.none&&at(p,tokens,t_kw_let) {
+  let binding=statement(p,source,tokens,statements);
+  statements.push(binding);
+  newlines(p,tokens);
+ }
+ while p.failure==Error.none&&at(p,tokens,t_kw_func) {
+  let point=advance(p,tokens).start;
+  let name=lower_identifier(p,source,tokens);
+  var constraints=Where {};
+  let arm=lambda_tail(p,source,tokens,point,false,constraints);
+  fields.push(add(p,tokens,a_field,name,arm,0,point));
+  newlines(p,tokens);
+ }
+ let ops=list(p,tokens,fields.items);
+ let record_=add(p,tokens,a_record,0,ops.start,ops.len,start);
+ let handler=add(p,tokens,a_handler_stmt,local,effect_type,record_,start);
+ var body:Id=0;
+ var recovery:Id=0;
+ var problem:Symbol=0;
+ var cleanup:Id=0;
+ p.block_returns=true;
+ if run!=0 {
+  if !word(p,source,tokens,"try") {return fail(p,tokens,c_expected_token);}
+  advance(p,tokens);
+  expect(p,tokens,t_colon);
+  body=suite(p,source,tokens);
+  newlines(p,tokens);
+ }
+ if word(p,source,tokens,"catch") {
+  advance(p,tokens);
+  problem=lower_identifier(p,source,tokens);
+  expect(p,tokens,t_colon);
+  recovery=suite(p,source,tokens);
+  newlines(p,tokens);
+ }
+ if word(p,source,tokens,"finally") {
+  advance(p,tokens);
+  expect(p,tokens,t_colon);
+  cleanup=suite(p,source,tokens);
+  newlines(p,tokens);
+ }
+ expect(p,tokens,t_dedent);
+ if p.failure!=Error.none {return 0;}
+ let original=add(p,tokens,a_name,local,0,0,start);
+ let handle=collection_intrinsic(p,tokens,"@handle",[original,add(p,tokens,a_name,thunk,0,0,start)],start);
+ // Install once, before the result is in scope. The run binder is
+ // syntactic so it cannot be stored, returned or invoked a second time.
+ let begin=statements.len;
+ statements.push(handler);
+ if body==0 {
+  let result=collection_name(p,tokens,start);
+  statements.push(add(p,tokens,a_use_stmt,result,handle,0,start));
+  statements.push(add(p,tokens,a_return_stmt,add(p,tokens,a_name,result,0,0,start),0,0,start));
+ } else {
+  let children=p.tree.children(body);
+  if children.len==0 {return handler_run_error(p,body);}
+  if !invokes_run(p,children[0],run) {return handler_run_error(p,children[0]);}
+  for child in children[1..] {
+   if invokes_run(p,child,run) {return handler_run_error(p,child);}
+  }
+  p.tree.nodes.items[children[0]].b=handle;
+  statements.append(children);
+ }
+ var outcome=list_node(p,tokens,a_block,statements.items[begin..],start);
+ statements.resize(begin);
+ if recovery!=0 {
+  let failure=collection_name(p,tokens,start);
+  let none=add(p,tokens,a_constructor_ref,intern(p,tokens,"Nothing"),0,0,start);
+  statements.push(collection_binding(p,tokens,failure,none,start));
+  let catcher=intern(p,tokens,str("$abort.receiver.",p.collection_names));
+  statements.push(abort_receiver(p,tokens,catcher,failure,start));
+  let receiver=add(p,tokens,a_name,catcher,0,0,start);
+  let protected=collection_intrinsic(p,tokens,"$handleBlock",[receiver,outcome],start);
+  let attempt=collection_intrinsic(p,tokens,"$capture",[protected],start);
+  let answer=collection_name(p,tokens,start);
+  let invoke=add(p,tokens,a_use_stmt,answer,attempt,0,start);
+  let bind=add(p,tokens,a_pattern_name,problem,0,0,start);
+  let just=add(p,tokens,a_pattern_constructor,intern(p,tokens,"Just"),bind,0,start);
+  let slot=add(p,tokens,a_name,failure,0,0,start);
+  let recovered=collection_name(p,tokens,start);
+  let recover=add(p,tokens,a_use_stmt,recovered,recovery,0,start);
+  let exit=add(p,tokens,a_return_stmt,add(p,tokens,a_name,recovered,0,0,start),0,0,start);
+  let on_error=list_node(p,tokens,a_block,[recover,exit],start);
+  let check=add(p,tokens,a_if_let_stmt,just,slot,extra(p,tokens,[on_error,0 as u32]),start);
+  let success=add(p,tokens,a_return_stmt,add(p,tokens,a_name,answer,0,0,start),0,0,start);
+  outcome=list_node(p,tokens,a_block,[invoke,check,success],start);
+ }
+ let result=collection_name(p,tokens,start);
+ var completed=outcome;
+ if cleanup!=0 {
+  let pair=list_node(p,tokens,a_product,[outcome,cleanup],start);
+  completed=collection_intrinsic(p,tokens,"$ensure",[pair],start);
+ }
+ statements.push(add(p,tokens,a_use_stmt,result,completed,0,start));
+ statements.push(add(p,tokens,a_function_return_stmt,add(p,tokens,a_name,result,0,0,start),0,0,start));
+ let block_=list_node(p,tokens,a_block,statements.items,start);
+ let install=add(p,tokens,a_lambda,param,block_,0,start);
+ let field=add(p,tokens,a_field,intern(p,tokens,"$handler.install"),install,0,start);
+ let range=list(p,tokens,[field]);
+ return add(p,tokens,a_record,0,range.start,range.len,start);
+}
+// The ordinary effect checker relates the abort payload, the recovery
+// binding and any enclosing effect row. Only control transfer is special.
+fn abort_receiver(p:Parser&,tokens:const Token[:],name:Symbol,slot:Symbol,start:u32)->Id {
+ let payload=collection_name(p,tokens,start);
+ let variable=intern(p,tokens,str("error$",p.collection_names));
+ let family=add(p,tokens,a_type_name,intern(p,tokens,"Abort"),0,0,start);
+ let ty=add(p,tokens,a_type_apply,family,add(p,tokens,a_type_name,variable,0,0,start),0,start);
+ let param=add(p,tokens,a_parameter,payload,0,extra(p,tokens,[0 as u32,0,0,0]),start);
+ let just=add(p,tokens,a_constructor_ref,intern(p,tokens,"Just"),0,0,start);
+ let value=add(p,tokens,a_apply,just,add(p,tokens,a_name,payload,0,0,start),0,start);
+ let save=add(p,tokens,a_rebind_stmt,add(p,tokens,a_name,slot,0,0,start),value,0,start);
+ let arm=add(p,tokens,a_lambda,param,list_node(p,tokens,a_block,[save],start),0,start);
+ let field=add(p,tokens,a_field,intern(p,tokens,"raise"),arm,0,start);
+ let range=list(p,tokens,[field]);
+ let record_=add(p,tokens,a_record,0,range.start,range.len,start);
+ return add(p,tokens,a_handler_stmt,name,ty,record_,start);
 }
 fn handler_statement_ahead(p: Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
  if !at(p,tokens,t_identifier)||text(source,current(p,tokens))!="handler" { return false; }

@@ -1,0 +1,33 @@
+import * as test from "std/test"
+import * as consume from "std/consume"
+
+type Log is effect = { write: U32 -> Unit }
+type Clock is effect = { now: Unit -> U32 }
+
+const count: Log = handler run:
+  let (seed, step, finish) = consume.count ()
+  let cursor = continue_with seed
+  func write entry =>
+    cursor := step self.value entry
+    return ()
+  try:
+    use value <- run ()
+    return (value, finish cursor.value)
+
+const clock: Clock = handler run:
+  func now () => 42u32
+  try:
+    use value <- run ()
+    return $Just value
+
+func sample (): U32 ! { Log, Clock } =>
+  use Log.write 1u32
+  use value <- Clock.now ()
+  use Log.write 2u32
+  return value
+
+@[test.suite]
+test "a layer composes result transformations from inside out":
+  let env = layer count clock
+  let result = (sample.handle env).run ()
+  use test.eq "wrapped" ($Just (42u32, 2u32)) result

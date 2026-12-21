@@ -1,0 +1,32 @@
+type Wallet is effect = { spend: U32 -> Unit }
+type Audit is effect = { mark: U32 -> Unit }
+
+const budget: Wallet = handler run:
+  let balance = 10u32
+
+  func spend cost =>
+    if cost > balance: abort cost
+    balance := self - cost
+    return ()
+
+  try:
+    use value <- run ()
+    return value + balance
+  catch cost:
+    return cost * 10 + balance
+  finally:
+    use Audit.mark balance
+
+@[noinline]
+func shop (cost: U32): U32 ! { Wallet } =>
+  use Wallet.spend 3
+  use Wallet.spend cost
+  return 42
+
+io run (cost: U32): U32 =>
+  let trace = 0u32
+  handler record: Audit =>
+    mark n => trace := self * 10 + n
+  let value = (shop.handle budget).handle record
+    .run cost
+  return value * 100 + trace

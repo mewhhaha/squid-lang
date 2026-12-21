@@ -82,7 +82,7 @@ fn diagnostics(s: Text, reports: Text, target: Text, uri: Text) -> u8[>..] {
     return out;
 }
 
-let keywords = "func const let io type is data effect contract opaque import from as pub own return if then else case of for while in ever break continue use handler true false and or not self where implement do produce yield fork region layer test";
+let keywords = "func const let io type is data effect contract opaque import from as pub own return if then else case of for while in ever break continue use handler try catch finally abort true false and or not self where implement do produce yield fork region layer test";
 let builtins = "Unit Bool U8 I8 U16 I16 U32 I32 U64 I64 F32 F64 Text String";
 
 fn symbol_kind(w: const Word[:], i: i64) -> i64 {

@@ -1,4 +1,4 @@
-import * as fold from "std/fold"
+import * as consume from "std/consume"
 import * as iter from "std/iter"
 import * as test from "std/test"
 
@@ -105,13 +105,13 @@ test "cursor traversal, pair transformation, and reducer products compose":
     |> iter.adjacent_pairs_from 1u32
     |> iter.map (func (previous, current) => previous * 10 + current)
     |> iter.take 2
-    |> iter.reduce (fold.both (fold.count (), fold.both (fold.min (), fold.sum ())))
+    |> iter.reduce (consume.both (consume.count (), consume.both (consume.min (), consume.sum ())))
   let (count, (minimum, sum)) = stats
   use test.eq "count" 2u32 count
   use test.eq "minimum includes the seed pair" ($Just 13u32) minimum
   use test.eq "both pairs contribute" 47u32 sum
 
-  let (size, smallest) = iter.range 0 0 |> iter.reduce (fold.both (fold.count (), fold.min ()))
+  let (size, smallest) = iter.range 0 0 |> iter.reduce (consume.both (consume.count (), consume.min ()))
   use test.eq "empty count" 0u32 size
   use test.is_nothing "empty minimum" smallest
 

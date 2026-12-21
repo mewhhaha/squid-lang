@@ -216,7 +216,7 @@ lambda-set specialization ([LAMBDA_SETS.md](../compiler/LAMBDA_SETS.md)) tracks
 which named functions, partial applications, and closure literals can reach
 every function-typed value—including module `const` partial applications
 (`const plus_two = add 2`), function-bearing records and tuples (such as
-`Codec` or `Reducer`), arrays of functions, `if`/`case` joins, `@freeze`
+`Codec` or `Consumer`), arrays of functions, `if`/`case` joins, `@freeze`
 closures, and polymorphic higher-order functions. Singleton sets (including
 polymorphic sets narrowed to one type-compatible member per monomorphization)
 compile to direct Wasm calls or inlined code; small sets of `2..=8` members
@@ -741,15 +741,19 @@ the payload tuple. A tuple of `Result` values with a common error type works
 similarly. Arguments evaluate normally, then `sequence` returns the first
 failure from left to right, or all the payloads in order.
 
-Use `folds reducers source` to run a tuple of reducers over one array or view.
-Each reducer has its own initial state, pure step, and pure finalizer. Every
-step sees the inputs in order. Finalizers also run on empty inputs.
+Use `consume.both` for two results or `consume.four` for four in one
+traversal. The latter runs one combined step per item and returns a flat
+tuple in the same order as the consumers. Each branch can stop on its
+own. The producer stops when all branches are done. Every branch finishes
+even when the input is empty.
 
 ```squid
-import * as fold from "std/fold"
+import * as consume from "std/consume"
+import * as iter from "std/iter"
 
 func stats (scores: &[U32]) =>
-  return folds (fold.sum (), fold.count (), fold.min (), fold.max ()) scores
+  let summary = consume.four (consume.sum (), consume.count (), consume.min (), consume.max ())
+  return iter.reduce summary scores
 ```
 
 Declare nominal algebraic types with `type ... is data`, including generic
@@ -1941,7 +1945,7 @@ Use a scoped builder to send some items to an outer consumer while
 producing a local result. A helper can send items to either destination.
 
 ```squid
-import * as builder from "std/builder"
+import * as consume from "std/consume"
 import * as iter from "std/iter"
 
 func pair (x: U32) => produce:
@@ -1950,7 +1954,7 @@ func pair (x: U32) => produce:
 
 func numbers (limit: U32): #[U32] =>
   let source = produce[outer]:
-    let picked = produce[inner] scoped builder.first ():
+    let picked = produce[inner] scoped consume.first ():
       yield[outer] 7u32
       pair yield[inner] 8u32
       yield[outer] 99u32
@@ -1976,7 +1980,7 @@ label in the caller. The same `pair` works in a pipeline, in a loop and
 as a helper. The [nested benchmark](../../benchmarks/stream-control-flow/README.md)
 checks that forwarding it needs no indirect calls.
 
-`produce scoped` runs immediately in a `let` binding. Use `builder.array ()`
+`produce scoped` runs immediately in a `let` binding. Use `consume.array ()`
 to collect an owned array, or supply your own `(initial, step, finish)` tuple.
 The step returns `continue_with` or `stop_with` and the finalizer consumes
 the resulting state. An outer stop skips the inner finalizer. A regular
@@ -2902,6 +2906,66 @@ Const reflection: `@effect.of named_function`, `@effect.descriptor Operation`,
 `@effect.has effects Operation`, `@effect.count effects`, and
 `@effect.same descriptor descriptor`. These describe closed checked effects;
 they cannot be runtime-reachable or create authority.
+
+### A handler that returns a result
+
+A handler can answer requests and report what happened. For example, give
+each shopping trip a fresh budget and return the remaining balance alongside
+either the receipt or the rejected cost.
+
+```squid
+type Wallet is effect = { spend: U32 -> Unit }
+
+const budget: Wallet = handler run:
+  let balance = 10u32
+
+  func spend cost =>
+    if cost > balance: abort cost
+    balance := self - cost
+    return ()
+
+  try:
+    use receipt <- run ()
+    return $Ok (receipt, balance)
+  catch cost:
+    return $Err (cost, balance)
+
+func shop (cost: U32): U32 ! { Wallet } =>
+  use Wallet.spend 3
+  use Wallet.spend cost
+  return 42
+
+func example () =>
+  return (shop.handle budget).run 8
+```
+
+The first purchase leaves seven units. The second costs eight, so the handler
+returns `$Err (8, 7)` and `shop` skips its last line. Running with two instead
+returns `$Ok (42, 5)`. The argument to `.run` goes to `shop`. Inside the
+handler, `run ()` starts that already prepared call.
+
+For a handler that keeps the original result, omit the run binder and the
+whole `try` block. You can still add `catch` or `finally` independently.
+
+```squid
+type Audit is effect = { mark: U32 -> Unit }
+
+const audited: Wallet = handler:
+  let balance = 10u32
+  func spend cost =>
+    if cost > balance: abort cost
+    balance := self - cost
+    return ()
+
+  finally:
+    use Audit.mark balance
+```
+
+Here the outer handler receives the audit event on success and on abort.
+An abort then continues to the next enclosing `catch`. Cleanup returns
+`Unit`. Handle a recoverable failure from cleanup inside the cleanup itself,
+or return a `Result` from the normal result transformation. An ordinary
+`$Err` is a value and does not trigger `catch`.
 
 ### Request handlers
 

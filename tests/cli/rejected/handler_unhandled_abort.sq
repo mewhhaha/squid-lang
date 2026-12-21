@@ -1,0 +1,11 @@
+// rejects: entry_type
+type Wallet is effect = { spend: U32 -> Unit }
+const budget: Wallet = handler:
+  func spend cost => abort cost
+  finally:
+    return ()
+
+func shop (): Unit ! { Wallet } =>
+  return use Wallet.spend 3u32
+
+io main () => (shop.handle budget).run ()

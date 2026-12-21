@@ -1,0 +1,5 @@
+// rejects: sealed_effect
+func bad (): U32 =>
+  handler forged: Abort U32 =>
+    raise _ => ()
+  return 1

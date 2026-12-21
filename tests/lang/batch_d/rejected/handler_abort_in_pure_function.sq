@@ -1,0 +1,4 @@
+// rejects: effect_mismatch
+func fail (): U32 ! {} =>
+  abort 42u32
+io main (): U32 => fail ()
