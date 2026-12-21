@@ -18,7 +18,7 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-**[Download Squid 0.19.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.19.0)** · [Single-use streams](#streams-in-0170) · [See the stream example](https://mewhhaha.github.io/squid-lang/tour#streams)
+**[Download Squid 0.19.1](https://github.com/mewhhaha/squid-lang/releases/tag/v0.19.1)** · [Single-use streams](#streams-in-0170) · [See the stream example](https://mewhhaha.github.io/squid-lang/tour#streams)
 
 ![Squid 0.16.0 builds Gdev in 393 ms to Wasm and 588 ms to native x64. The lighting edit takes 17 ms.](benchmarks/evidence/measurements/2026-12-16-squid-0.16/overview.svg)
 
@@ -462,6 +462,13 @@ full compiler gate. Run `just package` to fetch the pinned standalone wtime
 tools, build the local archive in `dist/`, unpack it and run the release
 checks. The version comes from [VERSION](VERSION). Packaging does not publish
 a release.
+
+Windows packages use a patched `wtime-aot.exe` that finds Clang and GCC by
+their Windows executable names. For a local Windows package, run
+`python3 scripts/goose_wtime.py --windows-aot` on Linux x64 and copy
+`build/wtime-aot.exe` into the Windows `build` directory after installing
+the pinned tools and before running `python scripts/package_release.py`.
+The release workflow does this automatically.
 
 ## Documentation
 

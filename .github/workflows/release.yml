@@ -118,7 +118,23 @@ jobs:
           name: release-macos-${{ matrix.arch }}
           path: dist/*
 
+  windows-aot:
+    name: Cross-compile Windows wtime-aot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/goose_wtime.py --windows-aot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-aot
+          path: build/wtime-aot.exe
+          if-no-files-found: error
+
   build-windows-x64:
+    needs: windows-aot
     name: Windows x64
     runs-on: windows-latest
     timeout-minutes: 45
@@ -182,6 +198,10 @@ jobs:
           if (-not $dlls -or ($dlls | Where-Object { $_ -match "msys-|libwinpthread|libgcc|libstdc\+\+" })) {
             throw "Unexpected DLL dependency list in squidc-goose.exe"
           }
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-aot
+          path: build
       - name: Package and verify the Goose toolchain for Windows
         shell: pwsh
         env:
@@ -213,6 +233,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: artifacts
       - name: Assemble checksums and publish GitHub Release
         env:
@@ -257,6 +278,7 @@ jobs:
           - Borrow one row and write to another when the compiler can prove the indices differ. Bounds proofs also cover clamped indices, neighboring elements and nonempty slices.
           - `squid build` and `squid run` reuse Wasm for unchanged projects. Pass `--no-cache` to force fresh compilation. Fresh builds reuse checked standard modules and parallelize more Wasm emission.
           - The Goose interpreter keeps more loop, floating-point and SIMD operations in registers. Native x64 compilation also fixes vector sums that use a separate result variable.
+          - The bundled Windows AOT compiler now looks up C compilers by their `.exe` names and uses Windows paths for generated C files.
 
           ### Upgrading from 0.18.1
 
