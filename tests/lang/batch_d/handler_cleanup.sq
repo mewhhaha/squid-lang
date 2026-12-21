@@ -1,0 +1,29 @@
+import * as test from "std/test"
+
+type Counter is effect = { increment: Unit -> Unit }
+type Events is effect = { mark: U32 -> Unit }
+
+const counter: Counter = handler run:
+  let total = 0u32
+  func increment () => total := self + 1
+  try:
+    use value <- run ()
+    return (value, total)
+  finally:
+    use Events.mark total
+
+func body (): U32 ! { Counter } =>
+  use Counter.increment ()
+  use Counter.increment ()
+  return 42
+
+@[test.suite]
+test "cleanup sees updates":
+  let last = 0u32
+  handler record: Events =>
+    mark n => last := n
+  let (value, count) = (body.handle counter).handle record
+    .run ()
+  use test.eq "value" 42u32 value
+  use test.eq "count" 2u32 count
+  use test.eq "cleanup" 2u32 last

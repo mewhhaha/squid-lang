@@ -1,0 +1,9 @@
+// rejects: unknown_value
+type Scope is effect = { enter: Unit -> Unit }
+
+const scope: Scope = handler run:
+  func enter () => ()
+  try:
+    use v <- run ()
+    use w <- run ()
+    return v + 1

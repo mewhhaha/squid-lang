@@ -1383,6 +1383,40 @@ let value = run_game.handle log
     handler cannot escape its defining frame or be installed twice. When `.run`
     / `@handle` finishes, the outer local unlocks with its updated final value.
 
+#### Handler values and typed aborts
+
+```
+HandlerBinding = ("const" | "let") LowerName ":" TypeApp "="
+                 "handler" [LowerName] ":" NEWLINE INDENT
+                 LetStmt* OperationFunc+ [Try] [Catch] [Finally] DEDENT
+Try            = "try" ":" Suite
+Catch          = "catch" LowerName ":" Suite
+Finally        = "finally" ":" Suite
+AbortStmt      = "abort" Expression
+```
+
+- The annotation names the handled effect. A handler value packages an
+  installation function. Each installation evaluates its initializers afresh.
+  Operation definitions use `func` and the effect's parameter and result types.
+  Existing local handlers remain useful for updating a caller's bindings.
+- With no run binder, the body runs once and its value passes through.
+  A run binder and `try` occur together. The first statement of `try` invokes
+  the binder directly with Unit, as in `use value <- run ()` or
+  `return use run ()`. The binder cannot escape or be called twice.
+  The result of the block becomes the result of the installation. Nested
+  installations transform results from the innermost outward.
+- `abort e` evaluates its payload once and transfers control using the
+  `Abort E` effect, where `E` is the payload type. A matching `catch`
+  covers the computation, its operation clauses and the rest of `try`.
+  It sees the state written back by the operations and must produce the
+  same result type as normal completion. An abort from `catch` propagates
+  outward. Omitting `catch` leaves the effect in the enclosing row.
+- `finally` runs once after success, recovery or a propagating abort, before
+  the next outer handler resumes. It must return Unit and may not expose
+  an `Abort` effect. It may perform other effects. Omitting it does nothing.
+  Neither `catch` nor `finally` intercepts a Wasm trap or guarantees
+  recovery from a panic. Returning `$Err` counts as normal completion.
+
 ### 9.7 Effects: `use` and Deferred Independent Batches (`<~`)
 
 ```

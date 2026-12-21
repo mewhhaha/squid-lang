@@ -353,7 +353,13 @@ fn nodes(self_: Bounds) -> Error {
                     if value.b != 2 || m.nodes[value.c].tag != core::Tag.suite { return Error.invalid_artifact; }
                 }
             },
-            block_,use_batch,product => { { let propagated_error = self_.listNodes(core::List{value.a,value.b, ..}); if propagated_error != Error.none { return propagated_error; } } },
+            block_,use_batch,product => {
+                if value.tag==core::Tag.block_ {
+                    if value.c==core::capture_block && value.b!=1 {return Error.invalid_artifact;}
+                    if value.c==core::ensure_block && value.b!=2 {return Error.invalid_artifact;}
+                }
+                let err=self_.listNodes(core::List{value.a,value.b, ..});if err!=Error.none {return err;}
+            },
             array => {
                 let error = self_.listNodes(core::List{value.a,value.b, ..});
                 if error != Error.none { return error; }

@@ -296,7 +296,7 @@ export default grammar({
     handler_header: ($) =>
       prec.dynamic(
         2,
-        seq("handler", field("name", $.identifier), alias(":", $.separator)),
+        seq("handler", optional(field("name", $.identifier)), alias(":", $.separator)),
       ),
 
     // Keep request clauses shallow, like function and type headers. `complete`
@@ -636,6 +636,9 @@ export default grammar({
     separator: (_) => choice(":", ",", ";"),
     keyword: (_) =>
       choice(
+        "catch",
+        "finally",
+        "abort",
         "import",
         "as",
         "data",

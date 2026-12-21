@@ -2890,6 +2890,66 @@ Const reflection: `@effect.of named_function`, `@effect.descriptor Operation`,
 `@effect.same descriptor descriptor`. These describe closed checked effects;
 they cannot be runtime-reachable or create authority.
 
+### A handler that returns a result
+
+A handler can answer requests and report what happened. For example, give
+each shopping trip a fresh budget and return the remaining balance alongside
+either the receipt or the rejected cost.
+
+```squid
+type Wallet is effect = { spend: U32 -> Unit }
+
+const budget: Wallet = handler run:
+  let balance = 10u32
+
+  func spend cost =>
+    if cost > balance: abort cost
+    balance := self - cost
+    return ()
+
+  try:
+    use receipt <- run ()
+    return $Ok (receipt, balance)
+  catch cost:
+    return $Err (cost, balance)
+
+func shop (cost: U32): U32 ! { Wallet } =>
+  use Wallet.spend 3
+  use Wallet.spend cost
+  return 42
+
+func example () =>
+  return (shop.handle budget).run 8
+```
+
+The first purchase leaves seven units. The second costs eight, so the handler
+returns `$Err (8, 7)` and `shop` skips its last line. Running with two instead
+returns `$Ok (42, 5)`. The argument to `.run` goes to `shop`. Inside the
+handler, `run ()` starts that already prepared call.
+
+For a handler that keeps the original result, omit the run binder and the
+whole `try` block. You can still add `catch` or `finally` independently.
+
+```squid
+type Audit is effect = { mark: U32 -> Unit }
+
+const audited: Wallet = handler:
+  let balance = 10u32
+  func spend cost =>
+    if cost > balance: abort cost
+    balance := self - cost
+    return ()
+
+  finally:
+    use Audit.mark balance
+```
+
+Here the outer handler receives the audit event on success and on abort.
+An abort then continues to the next enclosing `catch`. Cleanup returns
+`Unit`. Handle a recoverable failure from cleanup inside the cleanup itself,
+or return a `Result` from the normal result transformation. An ordinary
+`$Err` is a value and does not trigger `catch`.
+
 ### Request handlers
 
 `@computation thunk` captures a function taking Unit without running it.

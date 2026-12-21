@@ -1732,3 +1732,9 @@ pub func Iterable.drive_steps values -> (step: own acc -> (a -> Step acc ! { | e
     if not next.more: return next
     state := next
     cursor := rest
+
+/// Recoverable failure. The enclosing catch receives the typed payload.
+pub type Abort error is effect = { raise: error -> Unit }
+
+pub func Abort.signal (error: e): Unit ! { Abort e } =>
+  return use Abort.raise error

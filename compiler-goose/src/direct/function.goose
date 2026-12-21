@@ -319,6 +319,7 @@ struct FlatSumDest {
 // supplied it. Beyond the depth limit use the existing dynamic lookup.
 struct LexicalFrame { operation: Ty = 0, address: u32 = 0, instance: u32 = 0 }
 struct Fn {
+    abort_depth: u32 = 0,
     lexical: LexicalFrame[16] = [LexicalFrame {}; 16],
     lexical_len: i64 = 0,
     response_allocation: u32 = 0,
@@ -2419,6 +2420,12 @@ recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = f
         return neverVal(), Error.none;
     }
     if value.ty != wasmty::never && id != 0 {
+        if g.s.rt.abort_pending!=0 {
+            let tag=m.node(id).tag;
+            if tag==core::Tag.call || tag==core::Tag.apply || tag==core::Tag.with_handle || tag==core::Tag.associated {
+                abortExit(g,f,true);
+            }
+        }
         let rty = m.typeOf(id);
         if rty > types::never { refine(g, f, rty, value.ty); }
         if value.len >= 2 && value.len <= 16 && squid_direct_lambda_sets::active(g) { noteLambdaSet(g, f, id, value); }
@@ -2474,6 +2481,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         },
         if_value, if_stmt => { return ifNode(g, f, id); },
         block_ => {
+            if n.c==core::capture_block || n.c==core::ensure_block {return protectedBlock(g,f,id);}
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
             return block_(g, f, id);
@@ -2559,6 +2567,11 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         handle => { return handleNode(g, f, id); },
         break_ => { return breakNode(g, f, id); },
         panic => {
+            if n.c==1 {
+                i32Const(g,1);gset(g,g.runtime_().abort_pending);
+                abortExit(g,f,false);
+                return neverVal(),Error.none;
+            }
             emitPanicTrap(g, f, id);
             op(g, OP_unreachable_);
             return neverVal(), Error.none;

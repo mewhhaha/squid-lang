@@ -1,0 +1,7 @@
+// rejects: GPU_FRONTEND_SYNTAX_ERROR
+type Scope is effect = { enter: Unit -> Unit }
+
+const scope: Scope = handler run:
+  func enter () => ()
+  try:
+    return 42u32

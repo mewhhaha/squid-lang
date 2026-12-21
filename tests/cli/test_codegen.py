@@ -31,6 +31,13 @@ class Codegen(unittest.TestCase):
         for n, expected in [("1", "2099"), ("6", "799")]:
             self.assertEqual(cli("run", module, "returned", n), expected)
 
+    def test_handler_result_recovery_and_cleanup(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/handler_lifecycle")
+        # A purchase leaves five or zero units. Overspending aborts before
+        # subtracting. The last two digits record the balance in finally.
+        for cost, expected in [("2", "4705"), ("7", "4200"), ("8", "8707")]:
+            self.assertEqual(cli("run", module, "run", cost), expected)
+
     def test_lambda_set_specialization(self):
         for name, calls in [
             ("lss_eliminates_call_indirect_across_consts_records_joins_arrays_and_frozen_closures",

@@ -163,6 +163,9 @@ fn numericIntrinsic(name: const u8[:]) -> NumericIntrinsic {
 }
 
 // bind: a = the name's binding, b = its value, c = 1 when `:=` rebinds it.
+// Block variants after ordinary function, region and do blocks.
+let capture_block:u32=3;
+let ensure_block:u32=4;
 struct Node {
     tag: Tag,
     op: Op = Op.none,

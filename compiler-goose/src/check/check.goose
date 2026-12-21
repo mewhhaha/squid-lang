@@ -892,7 +892,7 @@ fn message(self_:Diagnostic)->const u8[:] {
         const_effect => {return "A constant initializer must be pure";},
         initializer_effect => {return "A runtime initializer must be pure";},
         let_effect => {return "A let or rebinding initializer must be pure";},
-        sealed_effect => {return "Foreign is a compiler effect label, not a callable or providable operation";},
+        sealed_effect => {return "This effect is reserved by the compiler. Use catch to recover an Abort";},
         effect_arity => {return "An effect operation has the wrong number of type arguments";},
         effect_family => {return "Read and write operations must belong to the same declared effect family";},
         unknown_effect => {return "Effect rows require Foreign or a declared effect operation or family";},
@@ -4555,11 +4555,44 @@ fn matchPreludePairNominal(self_:Engine&,ty:u32,name:const u8[:])->bool,u32,u32,
  if node.a!=ident.unit || node.b!=ident.decl { return false,0,0,Error.none; }
  return self_.extractNominalPair(node);
 }
+// The private installation field is generated only for a handler literal.
+// Its type is (Unit -> input ! inner) -> output ! outer. Peel one layer
+// before checking the body, so transformed results compose inside out.
+fn installationField(self_:Engine&,ty:u32)->types::Field {
+ let node=self_.types.node(self_.types.head(ty,0));
+ if node.tag==types::Tag.record && node.b==1 {
+  let field=self_.types.recordField(node,0);
+  if self_.pool.get(field.name)=="$handler.install" {return field;}
+ }
+ return types::Field{0,0};
+}
+fn addInstallation(self_:Engine&,b:HandleBuild&,base_idx:u32,field:types::Field,path:IdBuffer&,site:u32)->Error {
+ let inner,err=self_.types.freshEffects();if err!=Error.none {return err;}
+ let input,err=self_.types.fresh();if err!=Error.none {return err;}
+ let output,err=self_.types.fresh();if err!=Error.none {return err;}
+ let thunk,err=self_.types.functionWithEffects(types::unit,input,inner);if err!=Error.none {return err;}
+ let signature,err=self_.types.functionWithEffects(thunk,output,b.cur_ambient);if err!=Error.none {return err;}
+ let opened,err=self_.types.openCovariant(field.ty);if err!=Error.none {return err;}
+ let err=self_.constrain(opened,signature,site);if err!=Error.none {return err;}
+ if b.result==0 {b.result=output;}
+ if b.expected!=0 {
+  let err=self_.constrain(output,b.expected,site);if err!=Error.none {return err;}
+ }
+ b.expected=input;
+ b.cur_ambient=inner;
+ let offset,err=appendSiteType(b,signature);if err!=Error.none {return err;}
+ for w in [field.name,2 as u32,site,0 as u32,offset,0 as u32,base_idx,(path.items.len/3) as u32] {
+  let err=b.layers_words.append(w);if err!=Error.none {return err;}
+ }
+ for w in path.items {let err=b.layers_words.append(w);if err!=Error.none {return err;}}
+ b.num_layers+=1;
+ return b.layers_words.append(0);
+}
 fn isHandleableType(self_:Engine&,ty:u32)->bool,Error {
  if ty==0 { return false,Error.none; }
  let resolved,rerr=self_.types.resolve(ty,0);
  if rerr!=Error.none { return false,rerr; }
- if self_.effectFamilyNominal(resolved).present { return true,Error.none; }
+ if self_.effectFamilyNominal(resolved).present || self_.installationField(resolved).ty!=0 { return true,Error.none; }
  let is_l,_,_,lerr=self_.matchPreludePairNominal(resolved,"Layer");
  if lerr!=Error.none { return false,lerr; }
  if is_l { return true,Error.none; }
@@ -4645,7 +4678,8 @@ recursive fn handlerStatement(self_:Engine&,id:u32)->Flow,Error {
  }
  reverseIds(rev_args.items);
  let head_node=self_.tree.node(head);
- if head_node.tag==ast::tag_type_name && self_.pool.get(head_node.a)=="Foreign" {
+ if head_node.tag==ast::tag_type_name && (self_.pool.get(head_node.a)=="Foreign" ||
+    (self_.pool.get(head_node.a)=="Abort" && !startsBytes(self_.pool.get(node.a),"$abort.receiver."))) {
   rev_args.deinit(equation_type_ids);
   let derr=self_.diagnostic(Code.sealed_effect,node.b);
   if derr!=Error.none { return Flow{..},derr; }
@@ -4820,6 +4854,8 @@ recursive fn resolveDottedPrefix(self_:Engine&,id:u32,dot_pos:i64)->u32,Error {
  return ty,uerr;
 }
 struct HandleBuild {
+ result:u32=0,
+ expected:u32=0,
  site_id:u32=0,
  outer_ambient:u32=0,
  cur_ambient:u32=0,
@@ -4950,6 +4986,8 @@ recursive fn addRuntimeHandlerType(self_:Engine&,b:HandleBuild&,base_idx:u32,ty:
  if depth>=128 { return Error.type_limit; }
  let resolved,rerr=self_.types.resolve(ty,0);
  if rerr!=Error.none { return rerr; }
+ let field=self_.installationField(resolved);
+ if field.ty!=0 {return self_.addInstallation(b,base_idx,field,path,site_ast);}
  let is_layer,inner_ty,outer_ty,lerr=self_.matchPreludePairNominal(resolved,"Layer");
  if lerr!=Error.none { return lerr; }
  if is_layer {
@@ -4980,6 +5018,7 @@ recursive fn addRuntimeHandlerType(self_:Engine&,b:HandleBuild&,base_idx:u32,ty:
  }
  let family_idx=ef_opt.value;
  let family=self_.effect_families[family_idx];
+ if self_.pool.get(family.name)=="Abort" {return self_.diagnostic(Code.sealed_effect,site_ast);}
  let nom_node=self_.types.node(resolved);
  let arg_n=self_.types.nominalArguments(nom_node).len;
  let na=equation_type_ids.alloc_slice(arg_n);
@@ -5253,7 +5292,7 @@ recursive fn checkHandleRun(self_:Engine&,site_id:u32,handler_asts:const u32[:],
     self_.expected_lambda_source=saved_els;
     self_.expected_lambda_type=saved_elt;
    }
-   if failure==Error.none {
+   if failure==Error.none && body_kind!=3 {
     // Check if body itself evaluated to a runtime Handled value (e.g. `wrapped.handle h2 .run arg`).
     let is_h,_,_,herr=self_.matchPreludePairNominal(body_raw_ty,"Handled");
     if herr!=Error.none { failure=herr; }
@@ -5275,7 +5314,9 @@ recursive fn checkHandleRun(self_:Engine&,site_id:u32,handler_asts:const u32[:],
   }
  }
  var result_ty:u32=0;
- if failure==Error.none {
+ if body_kind==3 {
+  result_ty=body_raw_ty;
+ } else if failure==Error.none {
   let resolved,rerr=self_.types.resolve(body_raw_ty,0);
   if rerr!=Error.none { failure=rerr; }
   else {
@@ -5410,6 +5451,10 @@ recursive fn checkHandleRun(self_:Engine&,site_id:u32,handler_asts:const u32[:],
    }
   }
  }
+ if failure==Error.none && b.result!=0 {
+  failure=self_.constrain(result_ty,b.expected,site_id);
+  result_ty=b.result;
+ }
  self_.ambient=outer_ambient;
  with_active_len=active_mark;
  if failure==Error.none {
@@ -5466,7 +5511,10 @@ recursive fn handleIntrinsicApplication(self_:Engine&,id:u32)->opt::Option<u32>,
  let head=self_.tree.node(head_id);
  if head.tag!=ast::tag_intrinsic || self_.pool.get(head.a)!="@handle" { return opt::none<u32>(),Error.none; }
  let hs:u32[1]=[inner.b];
- let res,err=self_.checkHandleRun(id,hs[..],0,0,outer.b,0,0,0,0,0);
+ // A generated catch protects a scoped block in the same frame.
+ var kind:u32=0;
+ if self_.tree.node(outer.b).tag==ast::tag_block {kind=3;}
+ let res,err=self_.checkHandleRun(id,hs[..],0,kind,outer.b,0,0,0,0,0);
  return opt::some(res),err;
 }
 recursive fn finishOrdinaryCalleeApplication(self_:Engine&,id:u32,leaf:u32,callee_ty:u32)->u32,Error {
@@ -7790,7 +7838,7 @@ fn intrinsicArity(name:const u8[:])->opt::Option<i64> {
  if startsBytes(name,"@u32.") || startsBytes(name,"@f32.") {return opt::none<i64>();}
  let storage=ops::lookup(name);if storage.present {return opt::some(ops::arity(storage.value) as i64);}let staging,present=squid_check_typed_staging::lookup(name);if present {return opt::some(squid_check_typed_staging::arity(staging) as i64);}let simd_=squid_backend_simd_intrinsics::lookup(name);if simd_.present {return opt::some(simd_.value.arity as i64);}let collection=squid_backend_collection_ops::lookup(name);if collection.present {return opt::some(collection.value.arity as i64);}
  if name=="@hole" {return opt::some(0 as i64);}
- for candidate in ["@state.get","@state.set","@effect.of","@effect.descriptor","@effect.count","@array.length","@panic","@trace","@domain.check","@flat.encode","@flat.decode","@flat.schema_hash","@flat.kernel_id","@flat.kernel_binding_hash","@flat.kernel_ctx_hash","@flat.kernel_io_hash","@flat.process_id","@flat.process_binding_hash","@flat.encode_wire","@flat.decode_wire","@flat.encode_batch","@flat.decode_batch","@flat.scalar"] {if name==candidate {return opt::some(1 as i64);}}
+ for candidate in ["@state.get","@state.set","@effect.of","@effect.descriptor","@effect.count","@array.length","$abort","$capture","$ensure","@panic","@trace","@domain.check","@flat.encode","@flat.decode","@flat.schema_hash","@flat.kernel_id","@flat.kernel_binding_hash","@flat.kernel_ctx_hash","@flat.kernel_io_hash","@flat.process_id","@flat.process_binding_hash","@flat.encode_wire","@flat.decode_wire","@flat.encode_batch","@flat.decode_batch","@flat.scalar"] {if name==candidate {return opt::some(1 as i64);}}
  for candidate in ["@handle","@pipe","@effect.has","@effect.same","@state.run","@effect.provider","@type.same","@type.result","@array.get","@array.fill","@array.generate","@product.get"] {if name==candidate {return opt::some(2 as i64);}}
  for candidate in ["@state.reader","@state.writer","@effect.state","@array.set","@type.call"] {if name==candidate {return opt::some(3 as i64);}}
  for candidate in ["@effect.run","@effect.reader","@effect.writer"] {if name==candidate {return opt::some(4 as i64);}}return opt::none<i64>();
@@ -8564,6 +8612,19 @@ recursive fn applicationExpression(self_:Engine&,id:u32,call_result:u32,trailing
  if self_.tree.has_typed_staging {let staging,err=self_.stagingApplication(id);if err!=Error.none {return 0,err;}if staging.present {return staging.value,Error.none;}}let operation,err=self_.operationApplication(id);if err!=Error.none {return 0,err;}if operation.present {return operation.value,Error.none;}
  var leaf=node.a;var arity:i64=1;while self_.tree.node(leaf).tag==ast::tag_apply {arity+=1;leaf=self_.tree.node(leaf).a;}let saved=self_.permitted_intrinsic;let result,error=applicationAfterArity(self_,id,node,leaf,arity,call_result,trailing);self_.permitted_intrinsic=saved;return result,error;
 }
+// A handled block writes its cells back before catch and finally. Do
+// not export ordinary let bindings or assignments local to either block.
+fn exposeHandlerCells(self_:Engine&,first:i64,owner:u32) {
+ for i in first..self_.bindings.len {
+  let binding=self_.bindings[i];
+  if binding.owner!=owner || binding.predecessor==0 || self_.projections[binding.declaration]!=handle_site_tag_base {continue;}
+  let prior=self_.lookup(binding.name);
+  if prior.present && prior.value==binding.predecessor {
+   self_.bindings[i].owner=self_.owner;
+   self_.env.push(Entry{name:binding.name,binding:i as u32,..});
+  }
+ }
+}
 recursive fn applicationAfterArity(self_:Engine&,id:u32,node:ast::Node,leaf:u32,arity:i64,call_result:u32,trailing:u32)->u32,Error {if self_.tree.node(leaf).tag==ast::tag_intrinsic {let expected=exactIntrinsicArity(self_.pool.get(self_.tree.node(leaf).a));if expected.present {if self_.permitted_intrinsic!=leaf && arity!=expected.value {return self_.diagnosticFresh(Code.call_arity,id);}self_.permitted_intrinsic=leaf;}}
  let reflection,err=self_.reflectionApplication(id);if err!=Error.none {return 0,err;}if reflection.present {return reflection.value,Error.none;}let handle_i,err=self_.handleIntrinsicApplication(id);if err!=Error.none {return 0,err;}if handle_i.present {return handle_i.value,Error.none;}let handle_r,err=self_.handleRunApplication(id,leaf);if err!=Error.none {return 0,err;}if handle_r.present {return handle_r.value,Error.none;}let state,err=self_.builtinStateApplication(id);if err!=Error.none {return 0,err;}if state.present {return state.value,Error.none;}let runner,err=self_.effectRunnerApplication(id);if err!=Error.none {return 0,err;}if runner.present {return runner.value,Error.none;}let provider,err=self_.providerApplication(id);if err!=Error.none {return 0,err;}if provider.present {return provider.value,Error.none;}
  let head=self_.tree.node(node.a);
@@ -8609,6 +8670,45 @@ recursive fn applicationAfterArity(self_:Engine&,id:u32,node:ast::Node,leaf:u32,
   }
   return self_.diagnosticFresh(Code.unsupported_type,id);
  }
+ if head.tag==ast::tag_intrinsic && self_.pool.get(head.a)=="$capture" {
+  let first=self_.bindings.len;
+  let result,err=self_.expression(node.b);if err!=Error.none {return 0,err;}
+  self_.exposeHandlerCells(first,self_.tree.node(node.b).b);
+  return result,Error.none;
+ }
+ if head.tag==ast::tag_intrinsic && self_.pool.get(head.a)=="$ensure" {
+  let pair=self_.tree.children(node.b);
+  let first=self_.bindings.len;
+  let result,err=self_.expression(pair[0]);if err!=Error.none {return 0,err;}
+  let mark=self_.env.len;
+  self_.exposeHandlerCells(first,pair[0]);
+  // Infer the cleanup independently. It can perform other effects but
+  // must not replace an outcome that's already on its way out.
+  let ambient=self_.ambient;
+  let row,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}
+  self_.ambient=row;
+  let ty,cerr=self_.expression(pair[1]);
+  self_.env.resize(mark);
+  self_.ambient=ambient;
+  if cerr!=Error.none {return 0,cerr;}
+  if ty==types::never {return self_.diagnosticFresh(Code.effect_mismatch,pair[1]);}
+  let err=self_.constrain(ty,types::unit,pair[1]);if err!=Error.none {return 0,err;}
+  let resolved,err=self_.types.resolveEffects(row,0);if err!=Error.none {return 0,err;}
+  for label in self_.types.rowLabels(resolved) {
+   if label==types::foreign_operation {continue;}
+   let operation=self_.types.operation(label);
+   for template in self_.effect_templates {
+    if template.identity==operation.identity && self_.pool.get(self_.effect_families[template.family].name)=="Abort" {
+     let err=self_.diagnostic(Code.effect_mismatch,pair[1]);if err!=Error.none {return 0,err;}
+     self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText("A finally block must handle recoverable failures before leaving cleanup"));
+     return result,Error.none;
+    }
+   }
+  }
+  let err=self_.constrainEffects(row,ambient,pair[1]);if err!=Error.none {return 0,err;}
+  return result,Error.none;
+ }
+ if head.tag==ast::tag_intrinsic && self_.pool.get(head.a)=="$abort" {return types::never,Error.none;}
  if head.tag==ast::tag_intrinsic && self_.pool.get(head.a)=="@panic" {var argument=node.b;while self_.tree.node(argument).tag==ast::tag_group {argument=self_.tree.node(argument).a;}if self_.tree.node(argument).tag!=ast::tag_string {let err=self_.diagnostic(Code.call_arity,argument);if err!=Error.none {return 0,err;}}return types::never,Error.none;}
  let projection,err=self_.productProjection(id);if err!=Error.none {return 0,err;}if projection.present {return projection.value,Error.none;}let piped,err=self_.pipeApplication(id);if err!=Error.none {return 0,err;}if piped.present {return piped.value,Error.none;}let associated,err=self_.associatedApplication(id);if err!=Error.none {return 0,err;}if associated.present {return associated.value,Error.none;}let result,err=self_.resultApplication(id);if err!=Error.none {return 0,err;}if result.present {return result.value,Error.none;}return self_.ordinaryApplication(id,leaf,call_result,trailing);
 }

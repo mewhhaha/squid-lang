@@ -1,0 +1,58 @@
+import * as test from "std/test"
+
+type Wallet is effect = { spend: U32 -> Bool }
+type Events is effect = { mark: U32 -> Unit }
+type Failure is data = $Broke U32
+
+const budget: Wallet = handler run:
+  let balance = 10u32
+
+  func spend cost =>
+    if cost > balance:
+      abort $Broke cost
+    balance := self - cost
+    return true
+
+  try:
+    use value <- run ()
+    return $Ok (value, balance)
+  catch error:
+    return $Err (error, balance)
+  finally:
+    use Events.mark 5u32
+
+func shop (): U32 ! { Wallet, Events } =>
+  use Wallet.spend 7
+  use Events.mark 1
+  use Wallet.spend 4
+  use Events.mark 2
+  return 42
+
+@[test.suite]
+test "an abort crosses the call and recovers after writing back state":
+  let order = 0u32
+  handler record: Events =>
+    mark n => order := self * 10 + n
+  let result = (shop.handle budget).handle record
+    .run ()
+  let $Err ($Broke cost, balance) = result else: return use test.holds "err" false
+  use test.eq "cost" 4u32 cost
+  use test.eq "balance" 3u32 balance
+  use test.eq "cleanup" 15u32 order
+
+const checked: Wallet = handler run:
+  func spend _ => true
+  try:
+    use value <- run ()
+    abort value + 1u32
+  catch error:
+    return error
+
+func buy (): U32 ! { Wallet } =>
+  use Wallet.spend 3
+  return 42
+
+@[test.suite]
+test "catch covers failure while transforming the result":
+  let answer = (buy.handle checked).run ()
+  use test.eq "recovered" 43u32 answer

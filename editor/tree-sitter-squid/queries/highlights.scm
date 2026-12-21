@@ -39,6 +39,8 @@
 ["return" "break" "yield"] @keyword.control.return
 (request_complete_header "complete" @keyword.control)
 (handler_header "handler" @keyword.storage.type)
+["catch" "finally"] @keyword.control
+"abort" @keyword.control.return
 ["do" "produce" "fork" "region" "test"] @keyword.control
 
 (self) @variable.builtin
@@ -69,13 +71,16 @@
 (function_binding name: (identifier) @function)
 (entry_kernel_function_header name: (identifier) @function)
 (entry_kernel_function_header parameter: (identifier) @variable.parameter)
-(entry_kernel_function_header parameter: (parenthesized . (keyword "own")? . (identifier) @variable.parameter))
+(entry_kernel_function_header parameter: (parenthesized . (identifier) @variable.parameter))
+(entry_kernel_function_header parameter: (parenthesized . (keyword "own") . (identifier) @variable.parameter))
 (io_function_header name: (identifier) @function)
 (io_function_header parameter: (identifier) @variable.parameter)
-(io_function_header parameter: (parenthesized . (keyword "own")? . (identifier) @variable.parameter))
+(io_function_header parameter: (parenthesized . (identifier) @variable.parameter))
+(io_function_header parameter: (parenthesized . (keyword "own") . (identifier) @variable.parameter))
 (named_function_header name: (identifier) @function)
 (named_function_header parameter: (identifier) @variable.parameter)
-(named_function_header parameter: (parenthesized . (keyword "own")? . (identifier) @variable.parameter))
+(named_function_header parameter: (parenthesized . (identifier) @variable.parameter))
+(named_function_header parameter: (parenthesized . (keyword "own") . (identifier) @variable.parameter))
 (qualified_function_name name: (identifier) @function)
 (qualified_function_name owner: (identifier) @namespace)
 (operator_name symbol: (operator) @operator)
@@ -84,7 +89,8 @@
 (lambda_header parameter: (identifier) @variable.parameter)
 (request_complete_header parameter: (identifier) @variable.parameter)
 (completion_constructor_pattern (identifier) @variable.parameter)
-(lambda_header parameter: (parenthesized . (keyword "own")? . (identifier) @variable.parameter))
+(lambda_header parameter: (parenthesized . (identifier) @variable.parameter))
+(lambda_header parameter: (parenthesized . (keyword "own") . (identifier) @variable.parameter))
 (record_field name: (identifier) @variable.other.member)
 (type_parameter_field name: (identifier) @variable.other.member)
 (member name: (_) @variable.other.member)
@@ -117,3 +123,9 @@
 (staging_marker) @keyword.directive
 (constructor_reference qualifier: (_) @namespace)
 (constructor_reference name: (type_identifier) @constructor)
+
+; The name in `do try:` may still refer to a monad.
+((identifier) @keyword.control . (separator) @_colon
+  (#eq? @keyword.control "try")
+  (#eq? @_colon ":"))
+((keyword "do") . (identifier) @variable (#eq? @variable "try"))
