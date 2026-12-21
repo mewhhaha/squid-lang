@@ -697,7 +697,10 @@ mode a separate optimization can still prove an access. In the
 [32/33-field benchmark](../../benchmarks/evidence/measurements/2026-12-21-call-boundary/),
 the forwarded array compiled to identical Wasm at both depths.
 The returned slice needed an extra comparison and trap branch in the
-loop. Reading the length after the call removed that check.
+loop. Reading the length after the call removed that check. In that
+benchmark V8 TurboFan eliminated the redundant check after Squid
+inlined the helper, whereas `wtime-aot`, Liftoff, and non-inlined
+helpers keep the runtime check.
 
 With the same 29-line Gdev patch, 99 remaining first failures contained
 a constant index after two fields. Of those, 66 indexed a field named

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -618,6 +619,158 @@ io run (n: U32): U32 => first {value}
                     continue
                 self.compile(source)
                 self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
+    def test_call_path_budget_fallback(self):
+        def nested(depth, ty, value):
+            for _ in range(depth - 1):
+                ty = "{ part: " + ty + " }"
+                value = "{ part: " + value + " }"
+            return f"type World = {{ part: {ty}, tag: U32 }}\n", f"let state = {{ part: {value}, tag: 0u32 }}"
+
+        def returned_slice(depth, mode):
+            path = ".part" * depth
+            header, state = nested(depth, "&[U32]", "&xs[..]")
+            setup = f"let size = state{path}.length\n  let next = edit state 3"
+            if mode == "local":
+                setup = f"let next = edit state 3\n  let size = next{path}.length"
+            elif mode == "invalid":
+                setup = f"let size = state{path}.length + 1\n  let next = edit state 3"
+            return header + f"""func edit (world: World) -> (n: U32) =>
+  world.tag := n
+  return world
+io run (n: U32): U32 =>
+  let xs = Array.create n n
+  {state}
+  {setup}
+  let sum = 0u32
+  for i in 0..size:
+    sum := self + next{path}[i] + 3 * i + next.tag
+  return sum
+"""
+
+        def forwarded_array(depth, mode):
+            path = ".part" * depth
+            header, state = nested(depth, "#[U32]", "Array.create n n")
+            guard = f"  if state{path}.length == 0: return 0\n"
+            first = f"  return world{path}[0]"
+            if mode == "alias":
+                inner = state.removeprefix("let state = ")
+                state = f"let outer = {{ top: {inner} }}\n  let state = outer.top"
+            elif mode == "local":
+                first = guard.replace("state", "world") + first
+                guard = ""
+            elif mode == "invalid":
+                guard = "  if n == 0: return forward state\n"
+            return header + f"""func first (world: World): U32 =>
+{first}
+func forward (world: World): U32 => first world
+io run (n: U32): U32 =>
+  {state}
+{guard}  let sum = 0u32
+  for i in 0..n:
+    sum := self + forward state + 3 * i + 3
+  return sum
+"""
+
+        wasm2wat = shutil.which("wasm2wat")
+
+        def wat_counts(wasm_bytes):
+            if not wasm2wat:
+                return None
+            out = self.work / "inspect.wasm"
+            out.write_bytes(wasm_bytes)
+            wat = subprocess.check_output([wasm2wat, out], text=True, timeout=30)
+            return wat.count("i32.ge_u"), wat.count("unreachable")
+
+        # Returned slice: 32 fits the proof budget, 33 falls back to a runtime loop check,
+        # and reading the length after the call restores strict checking and removes the check.
+        src32 = returned_slice(32, "cross")
+        self.compile(src32)
+        strict32 = self.module.read_bytes()
+        self.compile(src32, runtime=True)
+        run32 = self.module.read_bytes()
+        self.assertEqual(run32, strict32)
+        self.assertEqual(cli("run", self.module, "run", "4"), "46")
+
+        src33 = returned_slice(33, "cross")
+        self.compile(src33, rejection="index_proof_required")
+        self.compile(src33, runtime=True)
+        run33 = self.module.read_bytes()
+        self.assertGreater(len(run33), len(run32))
+        self.assertEqual(cli("run", self.module, "run", "0"), "0")
+        self.assertEqual(cli("run", self.module, "run", "4"), "46")
+
+        invalid_slice = returned_slice(33, "invalid")
+        self.compile(invalid_slice, rejection="index_proof_required")
+        self.compile(invalid_slice, runtime=True)
+        cli("run", self.module, "run", "0", status=3)
+
+        local_slice = returned_slice(33, "local")
+        self.compile(local_slice)
+        strict_local = self.module.read_bytes()
+        self.compile(local_slice, runtime=True)
+        run_local = self.module.read_bytes()
+        self.assertEqual(run_local, strict_local)
+        self.assertEqual(len(run_local), len(run32))
+        self.assertEqual(cli("run", self.module, "run", "4"), "46")
+
+        if wasm2wat:
+            ge32, un32 = wat_counts(run32)
+            ge33, un33 = wat_counts(run33)
+            ge_loc, un_loc = wat_counts(run_local)
+            self.assertEqual((ge33, un33), (ge32 + 1, un32 + 1))
+            self.assertEqual((ge_loc, un_loc), (ge32, un32))
+
+        # Forwarded array: 33 fails strict mode, runtime mode preserves identical Wasm,
+        # unsafe empty input still traps, and local or shorter-path workarounds pass strict mode.
+        arg32 = forwarded_array(32, "cross")
+        self.compile(arg32)
+        arg_strict32 = self.module.read_bytes()
+        self.compile(arg32, runtime=True)
+        arg_run32 = self.module.read_bytes()
+        self.assertEqual(arg_run32, arg_strict32)
+        self.assertEqual(cli("run", self.module, "run", "4"), "46")
+
+        arg33 = forwarded_array(33, "cross")
+        self.compile(arg33, rejection="index_proof_required")
+        self.compile(arg33, runtime=True)
+        self.assertEqual(self.module.read_bytes(), arg_run32)
+        self.assertEqual(cli("run", self.module, "run", "4"), "46")
+
+        arg_invalid = forwarded_array(33, "invalid")
+        self.compile(arg_invalid, rejection="index_proof_required")
+        self.compile(arg_invalid, runtime=True)
+        cli("run", self.module, "run", "0", status=3)
+
+        arg_alias = forwarded_array(32, "alias")
+        self.compile(arg_alias)
+        self.assertEqual(self.module.read_bytes(), arg_run32)
+        self.assertEqual(cli("run", self.module, "run", "4"), "46")
+
+        arg_local = forwarded_array(33, "local")
+        self.compile(arg_local)
+        arg_local_strict = self.module.read_bytes()
+        self.compile(arg_local, runtime=True)
+        self.assertEqual(self.module.read_bytes(), arg_local_strict)
+        self.assertEqual(cli("run", self.module, "run", "4"), "46")
+
+        # Sibling mismatch at field 33: discarding the path prevents matching the 32-field prefix.
+        sib_ty, sib_val = "{ xs: #[U32], ys: #[U32] }", "{ xs: Array.create (n + 1) 7, ys: Array.create n 9 }"
+        for _ in range(32):
+            sib_ty = "{ part: " + sib_ty + " }"
+            sib_val = "{ part: " + sib_val + " }"
+        prefix = ".part" * 32
+        sibling = f"""type World = {sib_ty}
+func first (world: World): U32 => world{prefix}.ys[0]
+io run (n: U32): U32 =>
+  let state: World = {sib_val}
+  if state{prefix}.xs.length == 0: return 0
+  return first state
+"""
+        self.compile(sibling, rejection="index_proof_required")
+        self.compile(sibling, runtime=True)
+        self.assertEqual(cli("run", self.module, "run", "1"), "9")
+        cli("run", self.module, "run", "0", status=3)
 
     def test_returned_tuple_keeps_the_selected_record(self):
         source = """type World = { a: { b: { xs: #[U32], y: U32 } } }

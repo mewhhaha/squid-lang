@@ -23,6 +23,21 @@ generated loop still needs a check.**
   wtime x64 took 13.28% and 7.57% longer in the two runs. Node 24 was
   effectively flat. Reading the length from the returned record instead
   removes the check and restores the 5,097-byte module.
+- **Why Node 24 stayed flat.** Squid inlines `edit` into `run`, so the
+  returned slice length (`local 29`) is a direct copy of the saved
+  length (`local 17`). V8's baseline Liftoff compiler emits the extra
+  check (+28 x64 instruction bytes, +2.76% under `--liftoff-only`),
+  but `run` tiers up to TurboFan during round 0. In Turboshaft, SSA
+  maps both locals to parameter `n`, reuses the same unsigned
+  comparison for the loop exit and the fallback check, and removes the
+  dominated trap branch in `V8.TFTurboshaftWasmOptimize`. TurboFan
+  therefore emits byte-identical x64 code for all three variants (1,040
+  instruction bytes tiered up; 2,180 bytes with `--no-liftoff`).
+  `wtime-aot` does not fold the copied local or remove the dominated
+  branch, so it keeps `cmp`/`jae` inside the loop. When `edit` is not
+  inlined across the call boundary (tested with a recursive helper
+  under `--no-liftoff`), TurboFan cannot prove the two lengths equal
+  and keeps the extra check too (+64 instruction bytes on Node 24).
 - **Forwarded array.** The caller guards the length once and calls a
   helper through a forwarding function on each iteration. Runtime mode
   emits identical 4,999-byte Wasm at 32 and 33 fields. Moving the guard
