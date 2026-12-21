@@ -36,6 +36,21 @@ class Guests(unittest.TestCase):
                 with self.subTest(name=name):
                     result.result()
 
+    def test_effect_examples(self):
+        results = {
+            "generic_effects": {"answer": "42", "deferred": "7", "const_answer": "42",
+                                "effect_count": "1", "reads_reader": "true", "reads_other": "false"},
+            "host_io": {"mocked": "42", "uses_host": "true"},
+            "host_capabilities": {"uses_host": "true"},
+        }
+        with tempfile.TemporaryDirectory() as work:
+            wasm = Path(work) / "effects.wasm"
+            for name, calls in results.items():
+                with self.subTest(example=name):
+                    cli("build", ROOT / "examples" / (name + ".sq"), wasm, "--no-cache")
+                    for export, expected in calls.items():
+                        self.assertEqual(cli("run", wasm, export), expected, export)
+
     def test_persistent_rolling_windows(self):
         fixture = HERE / "compiler/cursor_forks_reference_summaries_and_noncommutative_groups.sq"
         with tempfile.TemporaryDirectory() as tmp:

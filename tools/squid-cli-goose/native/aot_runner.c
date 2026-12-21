@@ -427,7 +427,17 @@ int main(int argc, char **argv) {
         return 3;
     }
 
-    if (strcmp(res_kind, "unit") == 0) {
+    if (strcmp(res_kind, "test_report") == 0) {
+        uint8_t *mem = NULL;
+        size_t mlen = 0;
+        mem_data(inst, &mem, &mlen);
+        size_t ptr = (uint32_t)res;
+        uint32_t words = 0;
+        if (!mem || !ptr || ptr % 4 || ptr > mlen || mlen - ptr < 4) return 1;
+        memcpy(&words, mem + ptr, 4);
+        if (words > (mlen - ptr - 4) / 4) return 1;
+        if (fwrite(mem + ptr + 4, 4, words, stdout) != words) return 1;
+    } else if (strcmp(res_kind, "unit") == 0) {
         printf("()\n");
     } else if (strcmp(res_kind, "bool") == 0) {
         printf("%s\n", (res & 1) ? "true" : "false");

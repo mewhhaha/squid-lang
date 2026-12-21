@@ -1,3 +1,5 @@
+import aot;
+import version;
 import generators;
 import std;
 import os;
@@ -10,13 +12,13 @@ extern fn output_size(id: i64) -> i64 = "squid_output_size";
 
 struct TestCase { name: Text, label: Text, line: i64, trap: bool }
 struct Totals {
-    modules: i64 = 0, broken: i64 = 0,
+    modules: i64 = 0, broken: i64 = 0, native: i64 = 0,
     passed: i64 = 0, failed: i64 = 0,
     assertions: i64 = 0, errors: i64 = 0,
 }
 struct Suite {
     counts: Totals&, failures: u8[>..]&, engine: Engine,
-    machine: bool, filter: Text, deadline: f64,
+    machine: bool, filter: Text, deadline: f64, native: bool,
 }
 
 fn failed(suite: Suite, msg: Text) {
@@ -108,9 +110,40 @@ fn case_result(suite: Suite, path: Text, wasm: Text, test: TestCase, result: u8,
     }
 }
 
+// Native execution consumes the same binary assertion report. Keep scalar and
+// trap tests on the host, along with any explicit interpreter constraints.
+fn native_cases(suite: Suite, path: Text, wasm: Text, tmp: Text, selected: const TestCase[:], results: Text) -> bool {
+    if !suite.native || selected.len == 0 { return false; }
+    for t,i in selected {
+        if t.trap || results[i] != 5 { return false; }
+    }
+    var lib: u8[>..] = [];
+    let status = build_native(Aot {backend:native_backend,..},tmp,lib,true);
+    if status != 0 { return false; }
+    suite.counts.native++;
+    let runner = tool("SQUID_AOT_RUNNER","squid-aot-runner");
+    for t in selected {
+        let cmd = str(runner,"\0",lib,"\0",t.name,"\0u64\0test_report\0","0\0");
+        var data: u8[>..] = [];
+        let child = spawn_process(cmd,"",1);
+        if child == 0 { failed(suite,"Could not start squid-aot-runner"); return true; }
+        let code = wait_process(child,1);
+        if code != 0 {
+            drain(child,data,1);
+            if data.len == 0 { data.append("Native test process exited"); }
+            case_result(suite,path,wasm,t,5,1,data);
+        } else {
+            drain(child,data,0);
+            case_result(suite,path,wasm,t,5,0,data);
+        }
+        close_process(child);
+    }
+    return true;
+}
+
 // Send a batch of calls to one host. Each response advances the deadline.
 // After a timeout, resume the unstarted suffix in a fresh process.
-fn run_cases(suite: Suite, path: Text, wasm: Text) {
+fn run_cases(suite: Suite, path: Text, wasm: Text, tmp: Text) {
     var abi: Export[>..] = [];
     var list: TestCase[>..] = [];
     if !exports(wasm,abi) || !cases(wasm,abi,list,find(path,"/traps/") >= 0) {
@@ -132,6 +165,7 @@ fn run_cases(suite: Suite, path: Text, wasm: Text) {
         }
         if !found { failed(suite,str("Invalid test export ",t.name)); }
     }
+    if native_cases(suite,path,wasm,tmp,selected,results) { return; }
     var next = 0;
     while next < selected.len {
         var input = header(wasm,suite.engine);
@@ -229,7 +263,6 @@ fn finish_build(suite: Suite, build: Build, aborting: bool) {
 fn check_build(suite: Suite, build: Build, status: i64, report: Text) {
     var wasm: u8[>..] = [];
     if status == 0 { let _ = read_file(build.tmp,wasm); }
-    let _ = delete_file(build.tmp);
     let path = build.path;
     var codes: Text[>..] = [];
     var messages: Text[>..] = [];
@@ -244,7 +277,8 @@ fn check_build(suite: Suite, build: Build, status: i64, report: Text) {
             if !suite.machine { print(str("ok   ",path," (rejected as expected)")); }
         } else { failed(suite,str(path,": expected rejection ",report)); }
     } else if status != 0 { failed(suite,str(path,": compile failed ",report)); }
-    else { run_cases(suite,path,wasm); }
+    else { run_cases(suite,path,wasm,build.tmp); }
+    let _ = delete_file(build.tmp);
     if suite.counts.failed > before { suite.counts.broken++; }
     else if suite.counts.passed > passed { suite.counts.modules++; }
 }
@@ -256,6 +290,8 @@ fn test_command(argv: u8[:][:]) -> i32 {
     var jobs = 1;
     var deadline = 0.0;
     var bail = false;
+    var cache = true;
+    var interpreter = false;
     var filter: u8[>..] = [];
     var paths: Text[>..] = [];
     var options: u8[:][>..] = [];
@@ -267,7 +303,13 @@ fn test_command(argv: u8[:][:]) -> i32 {
             for path in argv[i..] { paths.push(path); }
             break;
         }
-        if a == "--json" { machine = true; }
+        if one_of(a,"--help -h") {
+            print("Usage: squid test [PATH ...] [--jobs N] [--filter TEXT] [--deadline SECONDS] [--bail] [--json] [--no-cache] [--interpreter] [--profile NAME] [--fuel N] [--inference-budget N] [project options]");
+            return 0;
+        }
+        if a == "--no-cache" { cache = false; }
+        else if a == "--interpreter" { interpreter = true; }
+        else if a == "--json" { machine = true; }
         else if a == "--bail" { bail = true; }
         else if one_of(a,"--jobs --deadline --filter --profile --fuel") {
             if i == argv.len { return fail(str("Expected value for ",a),2); }
@@ -284,6 +326,7 @@ fn test_command(argv: u8[:][:]) -> i32 {
             } else if a == "--filter" { filter.append(value); }
             else if a == "--profile" {
                 if !one_of(value,"mvp stable-core untrusted-worker all-phase3-core") { return fail("unknown wtime profile",2); }
+                interpreter = true;
                 engine.profile = value;
             } else {
                 let v,ok = parse_uint(value);
@@ -292,8 +335,17 @@ fn test_command(argv: u8[:][:]) -> i32 {
                 engine.limited = true;
             }
         } else if starts_with(a,"-") {
+            if a == "--dependencies" { cache = false; }
+            if !project_value(a) && !one_of(a,"--runtime-index-checks --require-index-proofs --single-shot --report-alloc --relaxed-simd --tail-calls --memory64 --wasm3 --test") {
+                return fail(str("Unknown option for squid test: ",a),2);
+            }
             options.push(a);
-            if one_of(a,"--prelude --std-root --alias --dependencies --input-mode --stack-mb --heap-mb --transport-mb --frontend-workers --semantic-workers") && i < argv.len {
+            if project_value(a) {
+                if i == argv.len || starts_with(argv[i],"--") { return fail(str("Expected value for ",a),2); }
+                if a == "--inference-budget" {
+                    let budget,ok = parse_uint(argv[i]);
+                    if !ok || budget == 0 { return fail("Invalid --inference-budget",2); }
+                }
                 options.push(argv[i]);
                 i++;
             }
@@ -305,7 +357,9 @@ fn test_command(argv: u8[:][:]) -> i32 {
     if !discover(paths,names) { return fail("Cannot list test files",2); }
     var counts = Totals {..};
     var failures: u8[>..] = [];
-    let suite = Suite {counts,failures,engine,machine,filter,deadline};
+    let native = !interpreter && !engine.limited && deadline == 0.0 && native_backend != "c"
+        && file_exists(tool("WTIME_AOT_BIN","wtime-aot")) && file_exists(tool("SQUID_AOT_RUNNER","squid-aot-runner"));
+    let suite = Suite {counts,failures,engine,machine,filter,deadline,native};
     var pending: Build[>..] = [];
     var data: u8[>..] = [];
     var front = 0;
@@ -330,6 +384,7 @@ fn test_command(argv: u8[:][:]) -> i32 {
             if bail && counts.failed > 0 { break; }
             continue;
         }
+        if cache && !rejected { add_run_cache(flags,path,"squid-test"); }
         let child = compile_project("build-project",path,tmp,options,flags);
         if child == 0 { failed(suite,"Could not start squidc"); break; }
         pending.push(Build {child,s,path,tmp});
@@ -345,7 +400,7 @@ fn test_command(argv: u8[:][:]) -> i32 {
     if machine {
         var out = str("{\"success\":",counts.failed == 0,",\"modulesPassed\":",counts.modules,",\"modulesFailed\":",counts.broken);
         format(out,",\"testsPassed\":",counts.passed,",\"testsFailed\":",counts.failed,",\"assertionsPassed\":",counts.assertions,",\"assertionsFailed\":",counts.errors);
-        format(out,",\"jobs\":",jobs,",\"elapsedMs\":",ms,",\"failures\":[",failures,"]}");
+        format(out,",\"nativeModules\":",counts.native,",\"jobs\":",jobs,",\"elapsedMs\":",ms,",\"failures\":[",failures,"]}");
         print(out);
     } else {
         let result = if counts.failed == 0 { "PASS" } else { "FAIL" };

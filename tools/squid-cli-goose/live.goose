@@ -17,7 +17,9 @@ fn stop_live(d: Doc&) {
 }
 
 fn open_live(server: Session, d: Doc&, path: Text) -> bool {
-    d.live = open_channel(str(tool("SQUIDC_BIN","squidc"),"\0serve-project\0"));
+    var cmd = str(tool("SQUIDC_BIN","squidc"),"\0serve-project\0");
+    project_defaults(cmd,path,server.options,"serve-project");
+    d.live = open_channel(cmd);
     if d.live == 0 { return false; }
     var frame: u8[>..] = [];
     if !read_frame(d.live,frame,2000) { return false; }

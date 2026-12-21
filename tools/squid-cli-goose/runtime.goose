@@ -259,7 +259,8 @@ fn runtime_command(argv: u8[:][:], aot: Aot) -> i32 {
             i++;
         } else if starts_with(a,"--") {
             opts.push(a);
-            if one_of(a,"--prelude --std-root --alias --dependencies --input-mode --stack-mb --heap-mb --transport-mb --frontend-workers --semantic-workers") && i < argv.len {
+            if project_value(a) {
+                if i == argv.len || starts_with(argv[i],"--") { return fail(str("Expected value for ",a),2); }
                 opts.push(argv[i]);
                 i++;
             }

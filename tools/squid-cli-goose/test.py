@@ -1,6 +1,7 @@
 """Black-box checks for the native Goose executable."""
 import json
 import os
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -236,6 +237,83 @@ io noop (): Unit => ()
             cli("build", src, "--require", "no-owner", status=2)
             cli("build", src, "--function", "missing", status=2)
             self.assertEqual(wasm.read_bytes(), original)
+
+    def test_suite_options_and_reuse(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
+            root = Path(tmp)
+            dep = root / "lib.sq"
+            dep.write_text("pub func answer () => 42\n")
+            src = root / "test.sq"
+            src.write_text('import * as lib from "./lib"\ntest "answer" => lib.answer () == 42\n')
+            with patch.dict(os.environ, SQUID_GOOSE_HOST="missing"):
+                for option in ("--help", "-h"):
+                    self.assertIn("Usage: squid test", cli("test", option))
+                cli("test", "--bad-option", status=2)
+                cli("test", "--inference-budget", status=2)
+                cli("test", "--inference-budget", "0", status=2)
+            args = ["test", "--inference-budget", "4000000", src, "--json"]
+            self.assertEqual(json.loads(cli(*args))["testsPassed"], 1)
+            record, = (root / "squid-test").iterdir()
+            os.utime(record, (1000000000, 1000000000))
+            self.assertEqual(json.loads(cli(*args))["testsPassed"], 1)
+            self.assertEqual(record.stat().st_mtime, 1000000000)
+            dep.write_text("pub func answer () => 43\n")
+            self.assertEqual(json.loads(cli(*args, "--no-cache", status=1))["testsFailed"], 1)
+            self.assertEqual(record.stat().st_mtime, 1000000000)
+            self.assertEqual(json.loads(cli(*args, status=1))["testsFailed"], 1)
+            self.assertNotEqual(record.stat().st_mtime, 1000000000)
+
+    def test_project_compiler_settings(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
+            root = Path(tmp)
+            (root / "fixtures" / "wire").mkdir(parents=True)
+            (root / "fixtures/wire/number.sq").write_text("pub func number () => 42\n")
+            src = root / "test.sq"
+            src.write_text('import * as lib from "wire/number"\n'
+                           'func at (xs: #[U32]) -> (i: U32) => xs[i]\n'
+                           'test "answer" => at #[lib.number ()] 0 == 42\n')
+            manifest = {"dependencies": {"wire": {"path": "fixtures"}}}
+            (root / "squid.json").write_text(json.dumps(manifest))
+            settings = {"runtimeIndexChecks": True, "inferenceBudget": 4000000,
+                        "imports": {"wire/": "fixtures/wire/"}}
+            pen = {"compiler": {"plugin": "squid", "settings": settings}}
+            (root / "pen.json").write_text(json.dumps(pen))
+            args = ["test", src, "--json"]
+            self.assertEqual(json.loads(cli(*args))["testsPassed"], 1)
+            cli("check", src)
+            self.assertIn("index_proof_required", cli(*args, "--require-index-proofs", status=1))
+            self.assertIn("missing_file", cli(*args, "--alias", f"wire/={root}", status=1))
+            manifest["settings"] = {**settings, "runtimeIndexChecks": False}
+            (root / "squid.json").write_text(json.dumps(manifest))
+            self.assertIn("index_proof_required", cli(*args, status=1))
+            self.assertEqual(json.loads(cli(*args, "--runtime-index-checks"))["testsPassed"], 1)
+
+    def test_native_test_reports(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):
+            src = Path(tmp) / "suite.sq"
+            src.write_text('import * as test from "std/test"\n'
+                           '@[test.suite]\ntest "check":\n  use test.eq "numbers" 42 42\n'
+                           '@[test.suite]\ntest "bad":\n  use test.eq "mismatch" 42 43\n')
+            args = ["test", src, "--json"]
+            report = json.loads(cli(*args, status=1))
+            self.assertEqual((report["assertionsPassed"], report["assertionsFailed"]), (1, 1))
+            self.assertIn("mismatch", report["failures"][0])
+            if (platform.system() == "Linux" and platform.machine() in ("x86_64", "aarch64")
+                    and Path(os.getenv("WTIME_AOT_BIN", ROOT / "build/wtime-aot")).is_file()):
+                self.assertEqual(report["nativeModules"], 1)
+            for opts in (["--interpreter"], ["--deadline", "5"], ["--profile", "all-phase3-core"],
+                         ["--fuel", "10000000"]):
+                interpreted = json.loads(cli(*args, *opts, status=1))
+                self.assertEqual(interpreted["nativeModules"], 0)
+                self.assertEqual(interpreted["failures"], report["failures"])
+            with patch.dict(os.environ, WTIME_AOT_BIN=str(src)):
+                fallback = json.loads(cli(*args, status=1))
+                self.assertEqual(fallback["nativeModules"], 0)
+                self.assertEqual(fallback["failures"], report["failures"])
+            with patch.dict(os.environ, WTIME_AOT_BIN="missing"):
+                self.assertEqual(json.loads(cli(*args, status=1))["nativeModules"], 0)
+            with patch.dict(os.environ, SQUID_AOT_RUNNER="missing"):
+                self.assertEqual(json.loads(cli(*args, status=1))["nativeModules"], 0)
 
     def test_build_cache(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CACHE_HOME=tmp):

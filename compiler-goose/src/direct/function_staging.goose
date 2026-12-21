@@ -28,6 +28,14 @@ struct StageValue { bits: u32 = 0, ty: u32 = types::unit, returning_to: u32 = 0,
 struct StageFunction { unit: u32, target: u32, captures: u32, count: u32, named: bool }
 reusable[] var stage_function_runs:StageFunction[>..]=[];
 let stage_function: u32 = 0xfffffffe;
+// Effect row and operation IDs belong to one Core module (high).
+let stage_effect_set: u32 = 0xfffffffd;
+let stage_descriptor: u32 = 0xfffffffc;
+
+fn reflected(value: StageValue) -> bool {
+    return value.ty == stage_effect_set || value.ty == stage_descriptor;
+}
+
 struct StageBinding { binding: u32, value: StageValue }
 // Scalar values keep their original bits. Aggregates refer to immutable member
 // ranges so that bindings and calls can share values during evaluation.
@@ -131,7 +139,7 @@ fn recordStageValue(g: Generator&, s: const Stage&, unit: u32, id: u32, value: S
 
 fn stagedConstant(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
-    if m.node(id).c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.read_input) { return neverVal(), g.fail(m, id, "@build.read needs a surrounding #run"); }
+    if m.node(id).tag == core::Tag.staging && m.node(id).c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.read_input) { return neverVal(), g.fail(m, id, "@build.read needs a surrounding #run"); }
     g.recordStagedDepUnit(m.unit);
     var s = Stage {..};
     let value = evaluateStage(g, f, s, m, id, 0, 0);
@@ -139,6 +147,7 @@ fn stagedConstant(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var error = Error.none;
     let failed = stageFailureText(s);
     if failed.len != 0 { error = g.fail(m, id, failed); }
+    else if reflected(value) { error = g.fail(m, id, "effect descriptors are compile-time values"); }
     else {
         recordStageValue(g, s, m.unit, id, value);
         if value.ty != stage_aggregate && value.ty != stage_function { result, error = constant(g, f, id, value.bits, false, value.high); }
@@ -1159,6 +1168,28 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
     s.remaining--;
     let n = m.node(id);
     match n.tag {
+        effect_reflection => {
+            // Core stores ReflectionKind as of, descriptor, count, has, same.
+            g.recordStagedDepUnit(m.unit);
+            if n.a == 0 { return StageValue {n.b, stage_effect_set, 0, m.unit}; }
+            if n.a == 1 { return StageValue {n.b, stage_descriptor, 0, m.unit}; }
+            let left = evaluateStage(g, f, s, m, n.b, frame, depth + 1);
+            if s.failure.len != 0 || left.returning_to != 0 { return left; }
+            if !reflected(left) || (n.a == 4) != (left.ty == stage_descriptor) {
+                return stopStage(s, "expected a closed effect value");
+            }
+            let a .= g.units[left.high - 1];
+            if n.a == 2 { return StageValue {a.types.rowLabels(left.bits).len as u32, types::u32_type, 0}; }
+            let right = evaluateStage(g, f, s, m, n.c, frame, depth + 1);
+            if s.failure.len != 0 || right.returning_to != 0 { return right; }
+            if right.ty != stage_descriptor { return stopStage(s, "expected an effect descriptor"); }
+            let b .= g.units[right.high - 1];
+            if n.a == 4 { return stageBool(core::sameEffectOperation(a, left.bits, b, right.bits, 0)); }
+            for label in a.types.rowLabels(left.bits) {
+                if core::sameEffectOperation(a, label, b, right.bits, 0) { return stageBool(true); }
+            }
+            return stageBool(false);
+        },
         type_same => {
             let equal, error = compareTypes(g, f, m, id);
             if error != Error.none { return stopStage(s, "type comparison requires concrete types"); }
@@ -1929,6 +1960,7 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
 // Reconstruct an ordinary Squid value using the layout selected by the caller.
 // Evaluation can share subtrees. Bound expansion independently when embedding.
 recursive fn emitStageValue(g: Generator&, f: Fn&, s: const Stage&, v: StageValue, ty: Ty, id: u32, remaining: i64&, depth: i64) -> Val, Error {
+    if reflected(v) { return neverVal(), g.fail(g.units[f.unit - 1], id, "effect descriptors are compile-time values"); }
     let m .= g.units[f.unit - 1];
     if remaining == 0 || depth >= 256 { return neverVal(), g.fail(m, id, "#run result exceeded its materialization budget"); }
     remaining--;

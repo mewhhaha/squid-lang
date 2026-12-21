@@ -1327,14 +1327,19 @@ recursive fn sameEffectRow(a:const Module&,ra:u32,b:const Module&,rb:u32,depth:i
     let la=a.types.rowLabels(ra);
     let lb=b.types.rowLabels(rb);
     for i in 0..la.len {
-        let oa=a.types.operation(la[i]);
-        let ob=b.types.operation(lb[i]);
-        if oa.identity!=ob.identity || oa.instance!=ob.instance || oa.arguments.len!=ob.arguments.len { return false; }
-        let aa=a.types.operationArguments(la[i]);
-        let bb=b.types.operationArguments(lb[i]);
-        for j in 0..aa.len {
-            if !sameCoreType(a,aa[j],b,bb[j],depth+1) { return false; }
-        }
+        if !sameEffectOperation(a,la[i],b,lb[i],depth) {return false;}
+    }
+    return true;
+}
+
+recursive fn sameEffectOperation(a:const Module&,left:u32,b:const Module&,right:u32,depth:i64)->bool {
+    let oa=a.types.operation(left);
+    let ob=b.types.operation(right);
+    if oa.identity!=ob.identity || oa.instance!=ob.instance || oa.arguments.len!=ob.arguments.len {return false;}
+    let aa=a.types.operationArguments(left);
+    let bb=b.types.operationArguments(right);
+    for j in 0..aa.len {
+        if !sameCoreType(a,aa[j],b,bb[j],depth+1) {return false;}
     }
     return true;
 }

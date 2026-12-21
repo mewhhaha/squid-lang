@@ -389,14 +389,16 @@ You can also [compile and run a scalar export directly with the Goose tools](com
 
 The CLI uses [Goose wtime](tools/squid-host-goose/README.md) for interpreted
 execution, validation and source generators. Keep `squid-host-goose` beside
-`squid` when copying a release. The interpreter is selected automatically.
+`squid` when copying a release. On supported Linux machines,
+[`squid test` can run assertion suites natively](tools/squid-cli-goose/README.md#project-settings-and-tests).
+Pass `--interpreter` to test with the Goose host.
 
 ```sh
 squid run examples/streams.sq run 7
 squid test tests/std/iter.sq --json
 ```
 
-Repeated `squid build file.sq` and `squid run file.sq` calls [reuse compiled Wasm](tools/squid-cli-goose/README.md#running-from-source)
+Repeated `squid build`, `squid run` and `squid test` calls [reuse compiled Wasm](tools/squid-cli-goose/README.md#running-from-source)
 when the source, imports and compiler configuration still match. The
 [latest seven-program comparison](benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
 measured a median speedup of 2.12× for fresh builds and 17.87× for
@@ -409,7 +411,7 @@ took 177 ms with reuse and 388 ms without. Adding `--aot` for native
 execution reduced the repeated call to 38 ms. Small programs can take
 longer with `--aot`. Running a prebuilt `.wasm` file also skips parsing.
 
-For a plain Wasm build, `--runtime-index-checks` permits unresolved array
+For project checks and plain Wasm builds, `--runtime-index-checks` permits unresolved array
 indices and keeps their runtime traps. To enforce a specific optimization,
 name an emitted function and request a property. A failed or inconclusive
 check leaves the previous module in place.

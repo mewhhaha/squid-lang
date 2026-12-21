@@ -84,12 +84,41 @@ fn find_manifest(entry: Text, manifest: u8[>..]&) -> u8[>..] {
     return root;
 }
 
-fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:]) {
+fn project_value(flag: Text) -> bool {
+    return one_of(flag,"--prelude --std-root --alias --dependencies --input-mode --stack-mb --heap-mb --transport-mb --frontend-workers --semantic-workers --inference-budget");
+}
+
+fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:], action: Text = "", extra: Text = "") {
     var manifest: u8[>..] = [];
     let root = find_manifest(entry,manifest);
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let config,_ = json::parse(manifest,nodes,decoded);
+    // A Squid project can share its existing Pen compiler settings. Only
+    // read data for the Squid plugin, never the configured executable.
+    var pen: u8[>..] = [];
+    var tree: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    var settings = json::member(config,"settings");
+    if !settings && manifest.len > 0 && read_file(str(root,"/pen.json"),pen) {
+        let doc,_ = json::parse(pen,tree,strings);
+        let compiler = json::member(doc,"compiler");
+        if string_field(compiler,"plugin") == "squid" { settings .= json::member(compiler,"settings"); }
+    }
+    if one_of(action,"build-project check-project dependencies serve-project") {
+        let runtime,_ = json::as_bool(json::member(settings,"runtimeIndexChecks"));
+        let budget = int_field(settings,"inferenceBudget");
+        var explicit_index = find(extra,"--require-index-proofs\0") >= 0 || find(extra,"--runtime-index-checks\0") >= 0;
+        var explicit_budget = false;
+        for opt in options {
+            if one_of(opt,"--runtime-index-checks --require-index-proofs") { explicit_index = true; }
+            if opt == "--inference-budget" { explicit_budget = true; }
+        }
+        if runtime && !explicit_index { cmd.append("--runtime-index-checks\0"); }
+        if budget > 0 && !explicit_budget { format(cmd,"--inference-budget\0",budget,"\0"); }
+    }
+    // Sessions receive roots and aliases in the open request.
+    if action == "serve-project" { return; }
     var stdroot = str(home(),"/std");
     let deps = json::member(config,"dependencies");
     if deps {
@@ -107,7 +136,12 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:]) {
                     stdroot.append(dir);
                     if file_exists(str(dir,"/std/prelude.sq")) { stdroot.append("/std"); }
                 } else {
-                    if is_dir(str(dir,"/lib")) { dir.append("/lib"); }
+                    let mapping = string_field(json::member(settings,"imports"),str(dep.key,"/"));
+                    if mapping.len > 0 && find(mapping,"\0") < 0 {
+                        dir.resize(0);
+                        if !starts_with(mapping,"/") { format(dir,root,"/"); }
+                        dir.append(mapping);
+                    } else if is_dir(str(dir,"/lib")) { dir.append("/lib"); }
                     let prefix = str(dep.key,"/=");
                     var overridden = false;
                     for val,i in options {
@@ -147,7 +181,7 @@ fn compile_project(action: Text, entry: Text, dest: Text, options: u8[:][:], ext
     for opt in options {
         if opt != "--json" && opt != "--stdio" { format(cmd,opt,"\0"); }
     }
-    project_defaults(cmd,entry,options);
+    project_defaults(cmd,entry,options,action,extra);
     cmd.append(extra);
     return spawn_process(cmd,"",capture);
 }
@@ -163,9 +197,12 @@ fn absolute(path: Text) -> u8[>..] {
     return str(buf[..len],"/",path);
 }
 
-fn command(cmd: Text, result: u8[>..]&) -> i32 {
-    let child = spawn_process(cmd,"");
-    if child == 0 { return fail("Could not start external command"); }
+fn command(cmd: Text, result: u8[>..]&, optional: bool = false) -> i32 {
+    let child = spawn_process(cmd,"",optional as i64);
+    if child == 0 {
+        if optional { return 1; }
+        return fail("Could not start external command");
+    }
     let status = wait_process(child,1);
     collect(child,result);
     return status as i32;

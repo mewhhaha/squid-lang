@@ -1,0 +1,15 @@
+type Reader a is effect = { ask: Unit -> a }
+type Other a is effect = { ask: Unit -> a }
+func read () => Reader.ask U32 ()
+func pure () => 1
+const reads = @effect.of read
+const descriptor = @effect.descriptor (Reader.ask U32)
+io const equivalent = @effect.same descriptor (@effect.descriptor (Reader.ask U32))
+io const distinct = @effect.same descriptor (@effect.descriptor (Reader.ask Bool))
+io const other = @effect.has reads (Other.ask U32)
+io const zero = @effect.count (@effect.of pure)
+io const contains = @effect.has reads descriptor
+io const count = @effect.count reads
+io const typed = @effect.has reads (Reader.ask Bool)
+func check d => @effect.has reads d
+io const computed = #run (check descriptor)

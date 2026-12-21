@@ -255,6 +255,7 @@ fn generated_project(action: Text, entry: Text, dest: Text, args: u8[:][:], extr
             i++;
         } else { format(cmd,arg,"\0"); }
     }
+    project_defaults(cmd,entry,args,"serve-project",extra);
     cmd.append(extra);
     let id = open_channel(cmd,(log.len > 0) as i64);
     if id == 0 { return fail("Cannot open compiler session for generated source"); }
@@ -295,17 +296,21 @@ fn save_log(child: i64, log: Text) -> bool {
     return write_file_atomic(log,remarks);
 }
 
+// Keep one replaceable record per entry. The compiler checks all inputs.
+fn add_run_cache(flags: u8[>..]&, entry: Text, name: Text) {
+    var cache: u8[>..] = [];
+    if cache_directory(name,cache) {
+        let path = absolute(entry);
+        format(flags,"--run-cache\0",cache,"/",hash(path[..]),".bin\0");
+    }
+}
+
 fn compile_sync(action: Text, entry: Text, dest: Text, flags: u8[:][:], report: u8[>..]&,
                 machine: bool, extra: Text = "", log: Text = "", cache_run: bool = false) -> i64 {
     let code = generated_project(action,entry,dest,flags,extra,report,machine,log);
     if code >= 0 { return code; }
-    // Keep one replaceable record per entry. The compiler checks all inputs.
-    var cache: u8[>..] = [];
     var suffix = str(extra);
-    if cache_run && cache_directory("squid-run",cache) {
-        let path = absolute(entry);
-        format(suffix,"--run-cache\0",cache,"/",hash(path[..]),".bin\0");
-    }
+    if cache_run { add_run_cache(suffix,entry,"squid-run"); }
     let child = compile_project(action,entry,dest,flags,suffix,(log.len > 0) as i64);
     if child == 0 { return fail("Could not start squidc. Set SQUIDC_BIN."); }
     let status = wait_process(child,1);

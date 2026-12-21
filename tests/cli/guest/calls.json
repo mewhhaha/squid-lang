@@ -86,6 +86,7 @@
   "direct_returns_and_loops_carry_case_rebindings": [["direct", "1", "7"], ["direct", "0", "3"], ["looped", "5", "32"], ["looped", "0", "0"], ["breaking", "3", "106"], ["breaking", "20", "20"]],
   "distinct_destinations": [["integer", "42"], ["floating", "42.0"]],
   "dynamic_rows_track_the_stride_and_the_measured_array": [["run", "0", "3"], ["run", "1", "0"]],
+  "effect_reflection": [["equivalent", "true"], ["distinct", "false"], ["other", "false"], ["zero", "0"], ["contains", "true"], ["count", "1"], ["typed", "false"], ["computed", "true"]],
   "empty_borrowed_row_traversal_and_bounds_traps": [["copied", "0"], ["seeded", "1", "65"], ["empty", "0", "0"]],
   "empty_owner_alternatives": [["answer", "true", "42"], ["answer", "false", "0"]],
   "escape_helpers_box_aware_simd_and_trap_safe_fork": [["test_escape_helpers", "5", "#[5, 7, 15, 16, 17, 18]"], ["test_box_simd_and_fork", "1", "#[5, 15, 25, 35, 1, 35, 2, 2]"]],

@@ -35,6 +35,45 @@ It checks a second format pass as well. After reviewing deliberate changes,
 refresh the digests with `--record`. The [CLI fixtures](../../tests/cli/README.md)
 also exercise individual formatter and guest execution cases.
 
+## Project settings and tests
+
+The nearest `squid.json` can set compiler defaults. Import mappings select
+a source directory for a declared dependency and are relative to the project.
+
+```json
+{
+  "dependencies": {"wire": {"path": "fixtures"}},
+  "settings": {
+    "imports": {"wire/": "fixtures/wire/"},
+    "runtimeIndexChecks": true,
+    "inferenceBudget": 4000000
+  }
+}
+```
+
+If `settings` is absent, Squid reads the same fields from
+`compiler.settings` in the adjacent `pen.json` when `compiler.plugin` is
+`squid`. This lets Ink run `squid test` from its checkout. Explicit
+`--alias`, `--inference-budget` and bounds flags override the defaults.
+Projects default to strict index proofs. Use `--require-index-proofs` to
+check a project that normally allows runtime bounds traps.
+
+`squid test --jobs 4` compiles up to four files concurrently. Successful
+test builds use a separate `squid-test` cache with the same input checks
+as `squid run`. Every selected test executes again. Rejections still go
+through the compiler for diagnostics. Use `--no-cache` to bypass Wasm reuse.
+
+On Linux x64 and AArch64, modules containing only selected assertion
+reports can use the native wtime compiler and runner when installed.
+Each case runs in a fresh process. The CLI decodes the same binary report
+for both engines. `--json` includes the number of `nativeModules`.
+Missing tools or a declined native build fall back to the interpreter.
+A native test failure is reported directly.
+
+Use `--interpreter` to force the Goose host. Setting `--profile`, `--fuel`
+or `--deadline` also forces it. The host handles scalar tests and
+expected traps. Run `squid test --help` for the option list.
+
 ## Running from source
 
 `squid build file.sq` and `squid run file.sq` share the last successful Wasm

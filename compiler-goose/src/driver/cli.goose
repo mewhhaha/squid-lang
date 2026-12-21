@@ -286,7 +286,7 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
   if runtime_indices {
    if explicit_proofs {return false,Error.none;}
-   if command!=Command.dependencies && command!=Command.build_project && !dependency_path.present {return false,Error.none;}
+   if command!=Command.dependencies && command!=Command.build_project && command!=Command.check_project && !dependency_path.present {return false,Error.none;}
    squid_config_state::configureRuntimeIndexChecks(true);
   }
   options.aliases=aliases[..];

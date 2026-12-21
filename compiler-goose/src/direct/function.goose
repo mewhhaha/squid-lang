@@ -2447,7 +2447,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
     let n = m.node(id);
     match n.tag {
         constant => { return constant(g, f, id, n.a, true, n.b); },
-        staging => { return stagedConstant(g, f, id); },
+        staging, effect_reflection => { return stagedConstant(g, f, id); },
         type_same => {
             let _, left_error = expr(g, f, n.a);
             if left_error != Error.none { return Val {}, left_error; }
