@@ -689,6 +689,16 @@ parent or a path that exceeds the budget stops inference. See the
 [returned record example](../../compiler-goose/tests/fixtures/index_call_paths.sq)
 and [paired measurements](../../benchmarks/evidence/measurements/2026-12-21-call-bounds/).
 
+At 33 fields the checker discards the entire cross-function path.
+Using only its first 32 fields could incorrectly apply a sibling's
+bound. Local guards still follow the original projection nodes.
+In strict mode a missing proof gives `index_proof_required`. In runtime
+mode a separate optimization can still prove an access. In the
+[32/33-field benchmark](../../benchmarks/evidence/measurements/2026-12-21-call-boundary/),
+the forwarded array compiled to identical Wasm at both depths.
+The returned slice needed an extra comparison and trap branch in the
+loop. Reading the length after the call removed that check.
+
 With the same 29-line Gdev patch, 99 remaining first failures contained
 a constant index after two fields. Of those, 66 indexed a field named
 `state`. The first experiment proved 23 of those 66. Following aliases,

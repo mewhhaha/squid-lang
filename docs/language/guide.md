@@ -1270,8 +1270,21 @@ io sample (n: U32): U32 => read_left { table: { left: { values: #[n] } } }
 Passing an empty array makes the diagnostic name `table.left.values`.
 A helper can return the record with a new sibling field or an updated
 array element and preserve a guard on the array's length. Replacing
-`table`, `left` or `values` needs a fresh proof. For paths longer than
-32 fields, guard the access inside the helper.
+`table`, `left` or `values` needs a fresh proof.
+
+A proof that crosses a function call can track **32 named fields**.
+Count the full path, including any fields added by forwarding. At 33
+fields the compiler drops that proof. Strict mode reports
+`index_proof_required` if no other proof succeeds. Runtime mode keeps
+a bounds check wherever it still needs one.
+
+For a deep argument, bind a smaller record before the loop, check
+its array length there and pass that binding to the helper. For example,
+`let column = world.table.left` lets you guard `column.values.length`
+once before repeated calls to `first column`. A guard inside `first`
+also works, but may repeat on every call. For a returned record, use
+the length on the **returned value** as the loop limit. Local guards
+can follow more than 32 fields.
 
 The replacement's type can supply the proof. In this example, `sum`
 wraps a number in a `Pool` before the loop. Each iteration has a
