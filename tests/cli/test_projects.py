@@ -258,6 +258,66 @@ io answer (n: U32): U32 => return do:
         bundle.write_bytes(b"truncated")
         self.assertEqual(compile(*command, *shared)["shared_modules"], 0)
 
+    def test_shared_indexed_image_selective_reuse_and_fallback(self):
+        dep = self.tmp / "dep.sq"
+        mid = self.tmp / "mid.sq"
+        unused = self.tmp / "unused.sq"
+        dep.write_text("pub func base (): U32 => 40\n")
+        mid.write_text('import * as d from "./dep"\npub func compute (): U32 => d.base () + 2\n')
+        unused.write_text("pub func extra (): U32 => 99\n")
+        roots = self.tmp / "roots.sq"
+        roots.write_text('import * as u from "./unused"\nimport * as m from "./mid"\n')
+        self.entry.write_text('import * as m from "./mid"\nio answer (): U32 => m.compute ()\n')
+        bundle = self.tmp / "shared.sqdep"
+        flags = ["--prelude", ROOT / "std/prelude.sq", "--std-root", ROOT / "std"]
+        env = dict(os.environ, SQUID_CACHE_DIR=str(self.tmp))
+
+        def compile(*args):
+            result = subprocess.check_output([COMPILER, *args, *flags], env=env, timeout=60)
+            return json.loads(result.splitlines()[-1])
+
+        compile("dependencies", roots, bundle, "--test")
+        command = ["build-project", self.entry, self.wasm, "--test"]
+        compile(*command)
+        expected = self.wasm.read_bytes()
+        shared = ["--shared-dependencies", bundle]
+
+        # Selective indexed reuse hits both dep and mid with zero leaked memory.
+        hit = compile(*command, *shared)
+        self.assertEqual(hit["shared_modules"], 2)
+        self.assertIn(hit["memory"]["live_bytes"], (None, 0))
+        self.assertEqual(self.wasm.read_bytes(), expected)
+        self.assertEqual(cli("run", self.wasm, "answer"), "42")
+
+        # Editing an unimported module in the bundle leaves the imported closed subgraph reusable.
+        unused_orig = unused.read_text()
+        unused.write_text("pub func extra (): U32 => 100\n")
+        selective = compile(*command, *shared)
+        self.assertEqual(selective["shared_modules"], 2)
+        self.assertIn(selective["memory"]["live_bytes"], (None, 0))
+        self.assertEqual(self.wasm.read_bytes(), expected)
+        unused.write_text(unused_orig)
+
+        # Corrupting the middle of the indexed shared image falls back cleanly to the portable bundle.
+        if os.name == "posix":
+            cache = self.tmp / "squid-project"
+            image, = cache.glob("shared-*")
+            raw = bytearray(image.read_bytes())
+            self.assertEqual(raw[:8], b"SQSHD1\0\0")
+            raw[len(raw) // 2] ^= 0xff
+            image.write_bytes(bytes(raw))
+            fb = compile(*command, *shared)
+            self.assertEqual(fb["shared_modules"], 2)
+            self.assertIn(fb["memory"]["live_bytes"], (None, 0))
+            self.assertEqual(self.wasm.read_bytes(), expected)
+
+        # Editing a transitive dependency invalidates both dep and mid.
+        dep.write_text("pub func base (): U32 => 41\n")
+        stale = compile(*command, *shared)
+        self.assertEqual(stale["shared_modules"], 0)
+        self.assertIn(stale["memory"]["live_bytes"], (None, 0))
+        self.assertEqual(cli("run", self.wasm, "answer"), "43")
+
     def test_parallel_build_reuses_only_verified_standard_modules(self):
         library = self.tmp / "std"
         library.mkdir()

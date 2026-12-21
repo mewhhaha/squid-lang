@@ -120,3 +120,7 @@ fn rewrite(extra: u32[:], slots: const u8[:], symbols: const u32[:]) {
     assert(extra.len == slots.len);
     for &word, index in extra { if slots[index] == 1 { word = symbols[word]; } }
 }
+fn rewriteWith<M>(extra: u32[:], slots: const u8[:], map: M&) {
+    assert(extra.len == slots.len);
+    for &word, index in extra { if slots[index] == 1 { word = map.symbol(word); } }
+}

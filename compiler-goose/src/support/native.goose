@@ -125,3 +125,5 @@ extern fn map_library(fd:i32,size:u64)->u64="squid_map_library";
 extern fn copy_library(handle:u64,offset:u64,dst:const u8&,count:u64)="squid_copy_library";
 extern fn unmap_library(handle:u64,size:u64)="squid_unmap_library";
 extern fn equal_library(handle:u64,offset:u64,first:const u8&,count:u64)->bool="squid_equal_library";
+extern fn map_readonly(fd:i32,size:u64)->u64="squid_map_readonly";
+extern fn equal_mapped(a:u64,off_a:u64,b:u64,off_b:u64,count:u64)->bool="squid_equal_mapped";

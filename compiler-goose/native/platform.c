@@ -734,3 +734,17 @@ void squid_unmap_library(uint64_t handle, uint64_t size) {
 _Bool squid_equal_library(uint64_t handle, uint64_t offset, const uint8_t *first, uint64_t count) {
     return memcmp((const uint8_t *)(uintptr_t)handle + offset, first, (size_t)count) == 0;
 }
+uint64_t squid_map_readonly(int32_t fd, uint64_t size) {
+#if defined(_WIN32)
+    (void)fd;
+    (void)size;
+    return 0;
+#else
+    if (size == 0) return 0;
+    void *base = mmap(NULL, (size_t)size, PROT_READ, MAP_PRIVATE, fd, 0);
+    return base == MAP_FAILED ? 0 : (uintptr_t)base;
+#endif
+}
+_Bool squid_equal_mapped(uint64_t a, uint64_t off_a, uint64_t b, uint64_t off_b, uint64_t count) {
+    return memcmp((const uint8_t *)(uintptr_t)a + off_a, (const uint8_t *)(uintptr_t)b + off_b, (size_t)count) == 0;
+}

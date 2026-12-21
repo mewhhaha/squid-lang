@@ -137,7 +137,7 @@ fn saveSharedImage(bytes:const u8[:],library:Frozen&,options:Options) {
     }
     if !application {return;}
     var path:u8[>..<]=[];
-    let image=squid_reuse_dependency_format::encodeImage(bytes,library,path,true);
+    let image=squid_reuse_dependency_format::encodeSharedImage(bytes,library,path);
     if image.len!=0 {
         publish(path,image);
         squid_reuse_dependency_format::release(image);

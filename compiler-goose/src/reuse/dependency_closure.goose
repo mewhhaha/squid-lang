@@ -176,8 +176,9 @@ fn checkChecked(source: const Project&,checked: const CheckedProject&) -> Error 
 // The result exclusively owns its storage and uses artifact unit IDs.
 type Rejection=squid_support::Option<squid_reuse_dependency_consumer::Diagnostic>;
 fn publishOwnedModule(owner:Owner&,modules:Module[:],index:i64,module:OwnedModule&)->Error {
+ let canonical_module=squid_reuse_dependency_owned_headers::canonical(module.owner,module.value);
  let error=owner.adopt(module.owner);if error!=Error.none {return error;}
- modules[index]=squid_reuse_dependency_owned_headers::canonical(owner,module.value);
+ modules[index]=canonical_module;
  return Error.none;
 }
 fn freeze(source: const Project&,checked: const CheckedProject&,debits:const squid_reuse_project_check::ModuleDebit[:],rejection:Rejection&) -> OwnedFrozen,Error {

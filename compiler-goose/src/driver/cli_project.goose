@@ -19,6 +19,7 @@ import check.wire_schema;
 import compile;
 import direct.writer;
 import direct.function;
+import direct.lambda_sets;
 import config_state;
 import parse.ast;
 import parse.symbols;
@@ -292,11 +293,13 @@ fn emitPrepared(writer:squid_io::Writer,output:Text,stats:ProjectStats&,loaded:P
  squid_check_wire_schema::analyzeWithForkFlags(prepared.units,prepared.entry,prepared.unit_has_fork,pinfo);
  var compiled=squid_reuse_dependency_consumer::Compiled{};
  var cerr=Error.none;
+ squid_direct_lambda_sets::setActivePreLss(prepared.pre_lss_token);
  if !pinfo.issue.failed {
   compiled,cerr=squid_reuse_dependency_consumer::compileUnitsWithAnalysis(prepared.units,prepared.entry,pinfo);
  } else {
   compiled,cerr=squid_reuse_dependency_consumer::compileUnits(prepared.units,prepared.entry);
  }
+ squid_direct_lambda_sets::setActivePreLss(0);
  backend.exit();
  if cerr!=Error.none {return false,cerr;}
  stats.emitted_functions=compiled.emitted_functions;
