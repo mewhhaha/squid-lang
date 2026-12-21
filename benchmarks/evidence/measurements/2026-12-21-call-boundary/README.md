@@ -38,6 +38,18 @@ generated loop still needs a check.**
   inlined across the call boundary (tested with a recursive helper
   under `--no-liftoff`), TurboFan cannot prove the two lengths equal
   and keeps the extra check too (+64 instruction bytes on Node 24).
+- **Updated `wtime-aot` x64 backend.** Patching Squid's pinned
+  `wtime-0.18.10` x64 backend (`scripts/wtime-0.18.10.patch`, rebuilt
+  `wtime-aot` SHA-256
+  `031d71cf336f07bef8269f4dd0b8d3e08ed598c6ce0139246f081f4fa3f64cdb`)
+  with immutable single-def local copy roots and scoped
+  dominated-comparison facts eliminates the redundant loop check
+  (`cmp` count `134 -> 133`, matching `cross32` and `local33`). In 20
+  paired verification batches on CPU 6, updated `wtime-aot` sped up
+  the 33-field returned-slice fallback by `-9.33%` (`[-9.71, -5.98]`)
+  relative to the `b331beff` baseline (`+10.16%` -> `+0.44%` vs
+  `old32`; `+0.56%` `[-0.04, +1.30]` vs `new32`). The historical tables
+  and chart below preserve the original `b331beff` baseline.
 - **Forwarded array.** The caller guards the length once and calls a
   helper through a forwarding function on each iteration. Runtime mode
   emits identical 4,999-byte Wasm at 32 and 33 fields. Moving the guard

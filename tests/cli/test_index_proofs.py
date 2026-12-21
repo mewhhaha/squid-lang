@@ -1,7 +1,9 @@
 """Check both sides of index proofs, including the emitted guest code."""
 
+import ctypes
 import json
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -720,6 +722,48 @@ io run (n: U32): U32 =>
             ge_loc, un_loc = wat_counts(run_local)
             self.assertEqual((ge33, un33), (ge32 + 1, un32 + 1))
             self.assertEqual((ge_loc, un_loc), (ge32, un32))
+
+        wtime_aot = ROOT / "build/wtime-aot"
+        objdump = shutil.which("objdump")
+        if wtime_aot.is_file() and objdump and platform.system() == "Linux" and platform.machine() == "x86_64":
+            def aot_compile(name, wasm_bytes):
+                wasm_path = self.work / f"{name}.wasm"
+                so_path = self.work / f"{name}.so"
+                wasm_path.write_bytes(wasm_bytes)
+                subprocess.run([wtime_aot, wasm_path, "--cdylib", "--backend", "x64", "-o", so_path],
+                               check=True, stdout=subprocess.DEVNULL, timeout=30)
+                asm = subprocess.check_output([objdump, "-d", "--no-show-raw-insn", so_path], text=True, timeout=30)
+                return so_path, sum(1 for line in asm.splitlines() if "\tcmp " in line)
+
+            def aot_call(so_path, arg):
+                lib = ctypes.CDLL(str(so_path))
+                lib.wtime_aot_new.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint8)]
+                lib.wtime_aot_new.restype = ctypes.c_void_p
+                lib.wtime_aot_drop.argtypes = [ctypes.c_void_p]
+                lib.wtime_aot_call_export.argtypes = [
+                    ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint64,
+                    ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint8),
+                ]
+                lib.wtime_aot_call_export.restype = ctypes.c_int32
+                trap = ctypes.c_uint8(0)
+                inst = lib.wtime_aot_new(None, None, 0, ctypes.byref(trap))
+                self.assertTrue(inst and trap.value == 0)
+                try:
+                    res = ctypes.c_uint64(0)
+                    rc = lib.wtime_aot_call_export(inst, b"run", 3, arg, ctypes.byref(res), ctypes.byref(trap))
+                    return (rc != 0 or trap.value != 0), res.value & 0xFFFFFFFF
+                finally:
+                    lib.wtime_aot_drop(inst)
+
+            _, cmps32 = aot_compile("aot32", run32)
+            so33, cmps33 = aot_compile("aot33", run33)
+            self.assertEqual(cmps33, cmps32)
+            self.assertEqual(aot_call(so33, 0), (False, 0))
+            self.assertEqual(aot_call(so33, 4), (False, 46))
+            self.compile(invalid_slice, runtime=True)
+            so_bad, _ = aot_compile("aot_bad", self.module.read_bytes())
+            trapped, _ = aot_call(so_bad, 0)
+            self.assertTrue(trapped)
 
         # Forwarded array: 33 fails strict mode, runtime mode preserves identical Wasm,
         # unsafe empty input still traps, and local or shorter-path workarounds pass strict mode.
