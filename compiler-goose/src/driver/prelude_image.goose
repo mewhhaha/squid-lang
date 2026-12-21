@@ -11,6 +11,7 @@ import support.path;
 import parse.symbols;
 import reuse.dependency_closure;
 import reuse.dependency_cli;
+import reuse.dependency_owned_headers;
 import reuse.dependency_project_loader;
 import reuse.dependency_format;
 import reuse.dependency_payload;
@@ -538,7 +539,7 @@ fn installModules(source:project::Project&,modules:Module[>..]&,reuse:bool[>..]&
 // A shared bundle is a hint. Keep the current graph and all of its IDs.
 // The strict --dependencies path separately enforces a complete match.
 fn useShared(source:project::Project&,options:project::Options,path:const u8[:],compiler:u8[32],
-             owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&)->i64 {
+             owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&,seed:payload::Owner&)->i64 {
     var inputs=project::FileInputs{};
     var bytes:u8[>..<]=[];
     if inputs.read(path,67108864+212,bytes)!=ok {return 0;}
@@ -547,16 +548,17 @@ fn useShared(source:project::Project&,options:project::Options,path:const u8[:],
     let current=canonical.view(options);
     var stats=squid_reuse_dependency_project_loader::Stats{};
     var bundle,failure=squid_reuse_dependency_project_loader::load(inputs,bytes,compiler,
-        squid_reuse_dependency_cli::settings(current),current,stats);
+        squid_reuse_dependency_cli::settings(current),current,stats,true);
     canonical.deinit();
     if failure!=ok {return 0;}
-    let count=matchShared(source,bundle.value,owners,modules,reuse);
-    bundle.deinit();
-    return count;
+    // Transfer the entire decoded owner once. Relink only used modules in
+    // place and let the existing prepared seed keep their tables alive.
+    seed=bundle.owner;
+    return matchShared(source,bundle.value,owners,modules,reuse,seed);
 }
 
-fn matchShared(source:project::Project&,bundle:const Frozen&,
-               owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&)->i64 {
+fn matchShared(source:project::Project&,bundle:Frozen&,
+               owners:payload::Owner[>..]&,modules:Module[>..]&,reuse:bool[>..]&,seed:payload::Owner&)->i64 {
     // A failed standard image match leaves only the embedded prelude.
     if source.compiled_modules.len==1 {
         if modules.len==0 {
@@ -603,6 +605,7 @@ fn matchShared(source:project::Project&,bundle:const Frozen&,
         let index=candidates[id-1];
         if index==0 {continue;}
         let module .= bundle.modules[index-1];
+        if module.core.unit==0 {continue;}
         let edges=source.unitImports(id);
         if edges.len!=module.source_imports.len {continue;}
         var closed=true;
@@ -613,14 +616,11 @@ fn matchShared(source:project::Project&,bundle:const Frozen&,
         resolution+=module.resolution_used;
         associated+=module.associated_used;
         if resolution>1000000 || associated>squid_inference_limits::configured() {break;}
-        var owned,error=closure::copyModule(module);
-        if error!=ok {break;}
-        var slots,failure=squid_reuse_dependency_symbol_slots::collect(owned.value);
-        if failure!=ok {owned.deinit();break;}
-        link::relinkModule(owned.owner,owned.value,link::Dictionary{names[..],ids[..]},slots);
+        var slots,failure=squid_reuse_dependency_symbol_slots::collect(module);
+        if failure!=ok {break;}
+        link::relinkModule(seed,module,link::Dictionary{names[..],ids[..]},slots);
         slots.deinit();
-        modules[id-1]=owned.value;
-        owners[id-1]=owned.owner;
+        modules[id-1]=squid_reuse_dependency_owned_headers::canonical(seed,module);
         reuse[id-1]=true;
         count++;
     }
@@ -631,9 +631,11 @@ fn matchShared(source:project::Project&,bundle:const Frozen&,
 // Prepared Core can outlive a worker. Transfer the decoded modules into
 // one retained directory and copy only the borrowed prelude.
 fn retainStandard(source:project::Project&,owners:payload::Owner[>..]&,seed:payload::Owner&)->Error {
-    let owner,error=payload::init();
-    if error!=ok {return error;}
-    seed=owner;
+    if !seed.valid() {
+        let owner,error=payload::init();
+        if error!=ok {return error;}
+        seed=owner;
+    }
     let headers,failure=payload::alloc<Module>(seed,source.compiled_modules.len);
     if failure!=ok {return failure;}
     var prelude,err=closure::copyModule(source.compiled_modules[0]);
@@ -642,6 +644,10 @@ fn retainStandard(source:project::Project&,owners:payload::Owner[>..]&,seed:payl
     if first!=ok {prelude.deinit();return first;}
     for module,i in source.compiled_modules {
         if i==0 || source.compiledModule(i+1)==null {continue;}
+        if !owners[i].valid() {
+            headers[i]=squid_reuse_dependency_owned_headers::canonical(seed,module);
+            continue;
+        }
         var owned=closure::OwnedModule{value:module,owner:owners[i]};
         let result=closure::publishOwnedModule(seed,headers,i,owned);
         if result!=ok {return result;}

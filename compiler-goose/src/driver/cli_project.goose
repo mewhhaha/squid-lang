@@ -256,18 +256,18 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  if reclaim_at_exit {stats.memory_scope="Process exit reclaims the final project owners. Allocation accounting is inactive.";}
  var record:u8[>..<]=[];
  if cacheable && loaded.diagnostics.len==0 {runManifest(loaded,record);}
+ var seed=InputOwner{};
  var library:InputOwner[>..]=[];
  var modules:squid_reuse_frozen_dependency::Module[>..]=[];
  var reuse:bool[>..]=[];
  if reused && loaded.units.len>2 && options.std_root.present && command==Command.build_project {
   squid_prelude_image::useStandard(loaded,library,modules,reuse);
   if shared.len!=0 {
-   stats.shared_modules=squid_prelude_image::useShared(loaded,options,shared,squid_config_state::configured_identity,library,modules,reuse);
+   stats.shared_modules=squid_prelude_image::useShared(loaded,options,shared,squid_config_state::configured_identity,library,modules,reuse,seed);
   }
   // One live entry has no module-level parallelism. Keep backend workers.
   if loaded.order.len==1 {loaded.checking.workers=1;}
  }
- var seed=InputOwner{};
  if loaded.checking.workers>1 && loaded.units.len>=parallel_units && loaded.compiled_modules.len!=0 {
   let err=squid_prelude_image::retainStandard(loaded,library,seed);
   if err!=Error.none {

@@ -15,14 +15,14 @@ type Digest=u8[32];
 struct Stats {image_hit:bool=false,decode_us:i64=0,validation_us:i64=0,source_us:i64=0,source_bytes:i64=0}
 fn elapsed(at:u64)->i64 {let now=squid_native::clock_ns();if now<at {return 0;}return ((now-at)/1000) as i64;}
 fn sameKey(left:squid_reuse_dependency_format::Key,right:squid_reuse_dependency_format::Key)->bool {return left.compiler==right.compiler && left.settings==right.settings && left.source==right.source && left.dependencies==right.dependencies;}
-fn load<P>(provider:P&,bytes:const u8[:],compiler:Digest,settings:Digest,options:squid_reuse_project::Options,stats:Stats&)->OwnedFrozen,Error {
-    var owner,opened=squid_reuse_dependency_payload::init();if opened!=Error.none {return OwnedFrozen{value:default<Frozen>(),..},opened;}let value,error=loadCandidate(provider,owner,bytes,compiler,settings,options,stats);if error!=Error.none {owner.deinit();return OwnedFrozen{value:default<Frozen>(),..},error;}return OwnedFrozen{value,owner},Error.none;
+fn load<P>(provider:P&,bytes:const u8[:],compiler:Digest,settings:Digest,options:squid_reuse_project::Options,stats:Stats&,shared:bool=false)->OwnedFrozen,Error {
+    var owner,opened=squid_reuse_dependency_payload::init();if opened!=Error.none {return OwnedFrozen{value:default<Frozen>(),..},opened;}let value,error=loadCandidate(provider,owner,bytes,compiler,settings,options,stats,shared);if error!=Error.none {owner.deinit();return OwnedFrozen{value:default<Frozen>(),..},error;}return OwnedFrozen{value,owner},Error.none;
 }
-fn loadCandidate<P>(provider:P&,owner:squid_reuse_dependency_payload::Owner&,bytes:const u8[:],compiler:Digest,settings:Digest,options:squid_reuse_project::Options,stats:Stats&)->Frozen,Error {
+fn loadCandidate<P>(provider:P&,owner:squid_reuse_dependency_payload::Owner&,bytes:const u8[:],compiler:Digest,settings:Digest,options:squid_reuse_project::Options,stats:Stats&,shared:bool)->Frozen,Error {
     let expected,header_error=squid_reuse_dependency_format::inspectKey(bytes);if header_error!=Error.none {return default<Frozen>(),header_error;}
     if expected.compiler!=compiler || expected.settings!=settings {return default<Frozen>(),Error.stale_artifact;}
     var at=squid_native::clock_ns();
-    var candidate,hit=squid_reuse_dependency_format::loadImage(owner,bytes);
+    var candidate,hit=squid_reuse_dependency_format::loadImage(owner,bytes,shared);
     if !hit {
         let decoded,error=squid_reuse_dependency_format::decodeWithOwner<Frozen>(owner,bytes,expected);
         if error!=Error.none {return default<Frozen>(),error;}

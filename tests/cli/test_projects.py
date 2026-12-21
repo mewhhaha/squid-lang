@@ -198,11 +198,15 @@ io answer (n: U32): U32 => return do:
         # The second entry uses a subset of the original dependencies, in a
         # different order. SIMD includes the unary 64-bit lane operations.
         src = self.tmp / "number.sq"
-        src.write_text('import * as simd from "std/simd"\npub func value (): U32 => 42\n')
+        # A named return carries a symbol that changes between the two layouts.
+        src.write_text('import * as simd from "std/simd"\n'
+                       'pub func shared_choice (early: Bool): U32 => do:\n'
+                       '  if early: return[shared_choice] 42\n'
+                       '  return 0\n')
         (self.tmp / "unused.sq").write_text("pub func other (): U32 => 10\n")
         roots = self.tmp / "roots.sq"
         roots.write_text('import * as unused from "./unused"\nimport * as n from "./number"\n')
-        self.entry.write_text('import * as n from "./number"\nio answer (): U32 => n.value ()\n')
+        self.entry.write_text('import * as n from "./number"\nio answer (): U32 => n.shared_choice true\n')
         bundle = self.tmp / "shared.sqdep"
         flags = ["--prelude", ROOT / "std/prelude.sq", "--std-root", ROOT / "std"]
         env = dict(os.environ, SQUID_CACHE_DIR=str(self.tmp))
@@ -220,6 +224,32 @@ io answer (n: U32): U32 => return do:
             stats = compile(*command, *shared, "--frontend-workers", workers)
             self.assertEqual(stats["shared_modules"], 1)
             self.assertLess(stats["body_elaborations"], baseline["body_elaborations"])
+            self.assertEqual(self.wasm.read_bytes(), expected)
+        # A second project has enough fresh imports to activate the worker
+        # pool. The shared tables must outlive the mixed parallel check.
+        other = self.tmp / "second"
+        other.mkdir()
+        imports = []
+        for i in range(16):
+            (other / f"part{i}.sq").write_text(
+                'import * as n from "../number"\npub func get (): U32 => n.shared_choice true\n')
+            imports.append(f'import * as part{i} from "./part{i}"\n')
+        second = other / "main.sq"
+        second.write_text("".join(imports) + "io answer (): U32 => part15.get ()\n")
+        parallel = ["build-project", second, self.wasm, "--test", "--frontend-workers", "4"]
+        compile(*parallel)
+        clean = self.wasm.read_bytes()
+        self.assertEqual(compile(*parallel, *shared)["shared_modules"], 1)
+        self.assertEqual(self.wasm.read_bytes(), clean)
+        self.assertEqual(cli("run", self.wasm, "answer"), "42")
+        # A corrupt private image must use the validated portable bundle.
+        if os.name == "posix":
+            cache = self.tmp / "squid-project"
+            image, = cache.glob("shared-*")
+            strict, = cache.glob("library-*")
+            self.assertLess(image.stat().st_size, strict.stat().st_size)
+            image.write_bytes(b"truncated")
+            self.assertEqual(compile(*command, *shared)["shared_modules"], 1)
             self.assertEqual(self.wasm.read_bytes(), expected)
         self.assertEqual(compile(*command[:-1], *shared)["shared_modules"], 0)
         src.write_text(src.read_text().replace("42", "43"))

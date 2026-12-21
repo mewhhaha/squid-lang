@@ -65,7 +65,15 @@ fn moduleUnits(storage:Owner&,owner:Module&,units:const u32[:])->Error {var reje
 fn moduleWith<M>(storage:Owner&,owner:Module&,map:M) {
  implementations(storage,owner,map);owner.unit=map.unit(owner.unit);typeUnits(storage.mutable(owner.types.nodes),map);
  for &operation in storage.mutable(owner.types.operations) {identity(map,operation.identity);operation.instance.unit=map.unit(operation.instance.unit);}
- for &node in storage.mutable(owner.nodes) {if node.tag==squid_check_core::Tag.associated {node.c=map.symbol(node.c);}else if node.tag==squid_check_core::Tag.result_associated {node.b=map.symbol(node.b);}}
+ for &node in storage.mutable(owner.nodes) {
+  match node.tag {
+   associated=>{node.c=map.symbol(node.c);},
+   result_associated=>{node.b=map.symbol(node.b);},
+   // An ordinary return holds a local block ID. A named return holds a symbol.
+   return_=>{if node.c==1 {node.b=map.symbol(node.b);}},
+   _=>{},
+  }
+ }
  for &value in storage.mutable(owner.bindings) {target(map,value.target);}for &value in storage.mutable(owner.references) {target(map,value);}for &value in storage.mutable(owner.dependency_references) {target(map,value);}for &value in storage.mutable(owner.erased_declaration_references) {target(map,value.target);}
  for &value in storage.mutable(owner.dependency_members) {value.name=map.symbol(value.name);}for &value in storage.mutable(owner.calls) {target(map,value.target);}
  for &value in storage.mutable(owner.obligations) {predicate(map,value);}

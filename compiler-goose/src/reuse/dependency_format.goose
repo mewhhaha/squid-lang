@@ -106,20 +106,20 @@ fn readFlat<T,O>(reader:Decoder<O>&,count:i64)->T[:],Error {
 }
 // Choose a slot with two bits from the portable payload checksum.
 // A hit requires byte equality with the entire portable file.
-fn imagePath(bundle:const u8[:],create:bool,path:u8[>..<]&)->bool {
+fn imagePath(bundle:const u8[:],create:bool,path:u8[>..<]&,shared:bool)->bool {
     let cache="SQUID_CACHE_DIR\0";
     if squid_native::environment_size(cache[0])<=0 {return false;}
     path.resize(4096,0);
     let len=squid_native::project_cache_dir(path[0],4096,create);
     if len<=0 {return false;}
     path.resize(len);
-    path.append("/library-");
+    if shared {path.append("/shared-");} else {path.append("/library-");}
     let digits="0123456789abcdef";
     path.push(digits[bundle[header_size-1]&3]);
     return true;
 }
-fn encodeImage(bundle:const u8[:],value:Library,path:u8[>..<]&)->u8[:] {
-    if !imagePath(bundle,true,path) {return default<u8[:]>();}
+fn encodeImage(bundle:const u8[:],value:Library,path:u8[>..<]&,shared:bool=false)->u8[:] {
+    if !imagePath(bundle,true,path,shared) {return default<u8[:]>();}
     let limits=Limits{payload_bytes:image_limit-image_header-bundle.len,..};
     var counter=Encoder{image:true,limits:limits,remaining:limits.elements,..};
     if writeValue(counter,value,0)!=Error.none {return default<u8[:]>();}
@@ -168,9 +168,9 @@ fn decodeImage(owner:squid_reuse_dependency_payload::Owner&,bundle:const u8[:],m
     }
     return value,Error.none;
 }
-fn loadImage(owner:squid_reuse_dependency_payload::Owner&,bundle:const u8[:])->Library,bool {
+fn loadImage(owner:squid_reuse_dependency_payload::Owner&,bundle:const u8[:],shared:bool=false)->Library,bool {
     var path:u8[>..<]=[];
-    if !imagePath(bundle,false,path) {return default<Library>(),false;}
+    if !imagePath(bundle,false,path,shared) {return default<Library>(),false;}
     path.push(0);
     var size:i64=0;
     let fd=squid_native::open_regular_nofollow_sized(path[0],image_limit as u64,size);

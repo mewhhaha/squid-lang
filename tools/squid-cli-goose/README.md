@@ -108,7 +108,10 @@ mode. It is separate from the per-entry Wasm cache.
 Use `squid build --json` with `--no-cache --shared-dependencies checked.sqdep`
 to see `shared_modules` on a fresh compile. Compare elapsed time before
 enabling sharing for a workload. Loading the bundle costs time and short
-parallel builds can already overlap much of the work.
+parallel builds can already overlap much of the work. On POSIX, the private
+cache can keep two images alongside the portable bundle. The strict image
+contains the whole library. The smaller image for sharing skips standard
+library tables that the compiler already loads.
 
 ## Running from source
 

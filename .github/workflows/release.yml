@@ -257,7 +257,7 @@ jobs:
           - The CLI builds standalone WASI commands, runs source generators and checks optimization policies against the emitted Wasm.
           - The integration suite now checks live callbacks, trap recovery, incremental edits and native asset handling.
           - The compiler accepts Windows drive paths for generated modules. All five packages test source generation after unpacking.
-          - Linux and macOS also check native execution with `squid run --aot`. On macOS and Windows, native library builds use the C backend and require Clang or GCC.
+          - All five packages check native execution with `squid run --aot` and `squid test`. On macOS and Windows, native library builds use the C backend and require Clang or GCC.
           - Guest optimization policy checks require Python 3 and WABT. Install Binaryen for `--wasm-opt`.
 
           The guest ABI stays at 8 and the session protocol stays at 2.

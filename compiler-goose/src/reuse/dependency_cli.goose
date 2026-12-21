@@ -18,6 +18,8 @@ import compile;
 import reuse.payload_bytes;
 import reuse.purity_diagnostics;
 import check.check;
+import check.core;
+import reuse.principal_interface;
 import parse.syntax_diagnostics;
 import support.error;
 import support.option;
@@ -103,6 +105,7 @@ fn workCanonical<S>(writer:S&,create:bool,entry:const u8[:],output:const u8[:],a
                 metrics.artifact_bytes=bytes.len;
                 var path:u8[>..<]=[];
                 let image=squid_reuse_dependency_format::encodeImage(bytes,payload.frozen.value,path);
+                if image.len!=0 {saveSharedImage(bytes,payload.frozen.value,options);}
                 payload.frozen.deinit();
                 metrics.encode_us=elapsed(at);
                 // Publishing the optional image can fail independently of
@@ -118,6 +121,27 @@ fn workCanonical<S>(writer:S&,create:bool,entry:const u8[:],output:const u8[:],a
         }
     }
     if !artifact.present {return false,Error.invalid_path;}var inputs=project::FileInputs{..};var bytes:u8[>..<]=[];let error=inputs.read(artifact.value,67108864+212,bytes);if error!=Error.none {return false,error;}metrics.artifact_bytes=bytes.len;var stats=squid_reuse_dependency_project_loader::Stats{..};var frozen,error=squid_reuse_dependency_project_loader::load(inputs,bytes[..],compiler,settings(options),options,stats);bytes.clear();if error!=Error.none {return false,error;}let result,failure=buildLoaded(writer,entry,output,artifact.value,options,frozen,stats,metrics);frozen.deinit();return result,failure;
+}
+// Keep source identities and edges for every dependency. A mixed build
+// already has standard Core, so its private image needs application tables
+// only. The portable artifact and the strict image remain complete.
+fn saveSharedImage(bytes:const u8[:],library:Frozen&,options:Options) {
+    if !options.std_root.present || !options.prelude_path.present {return;}
+    var application=false;
+    for &module in library.modules {
+        if module.identity.prelude || project::isStdPath(module.identity.normalized_path,options) {
+            module.core=default<squid_check_core::Module>();
+            module.interface=default<squid_reuse_principal_interface::Interface>();
+            module.exports=default<squid_reuse_frozen_dependency::Export[:]>();
+        } else {application=true;}
+    }
+    if !application {return;}
+    var path:u8[>..<]=[];
+    let image=squid_reuse_dependency_format::encodeImage(bytes,library,path,true);
+    if image.len!=0 {
+        publish(path,image);
+        squid_reuse_dependency_format::release(image);
+    }
 }
 fn buildLoaded<S>(writer:S&,entry:const u8[:],output:const u8[:],artifact:const u8[:],options:Options,frozen:OwnedFrozen&,stats:squid_reuse_dependency_project_loader::Stats,metrics:Metrics&)->bool,Error {
     metrics.image_hit=stats.image_hit;metrics.decode_us=stats.decode_us;metrics.validation_us=stats.validation_us;metrics.source_us=stats.source_us;metrics.source_bytes=stats.source_bytes;payloadMetrics(frozen.value,metrics);var inputs=project::FileInputs{..};var entry_identity:u8[>..<]=[];let error=inputs.canonical(entry,entry_identity);if error!=Error.none {return false,error;}var destination:u8[>..<]=[];let exists,error=existingOutput(output,destination);if error!=Error.none {return false,error;}if exists {if destination==entry_identity {return false,Error.output_is_source;}for module in frozen.value.modules {if destination==module.identity.normalized_path {return false,Error.output_is_source;}}var artifact_identity:u8[>..<]=[];let error=inputs.canonical(artifact,artifact_identity);if error!=Error.none {return false,error;}if destination==artifact_identity {return false,Error.output_is_artifact;}}
