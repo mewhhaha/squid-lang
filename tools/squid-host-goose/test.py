@@ -432,6 +432,198 @@ io test_finished (): Unit => ()
             _, err = cli(command, path, code=2, env=env)
             self.assertIn("SQUID_GOOSE_HOST", err)
 
+    def test_register_float_and_conversions(self):
+        # Exercise f32/f64 arithmetic, NaN fused branches, saturating/trapping
+        # truncations, indexed f32 loads, and grouped consecutive f32 stores.
+        wat = b"""(module
+          (memory (export "squid:memory") 2)
+          (func (export "check") (param $mode i32) (result i32)
+            (local $a f32) (local $b f32) (local $c f64) (local $sum i32)
+            local.get $mode i32.const 1 i32.eq
+            if f32.const nan i32.trunc_f32_s return end
+            local.get $mode i32.const 2 i32.eq
+            if f64.const 1e30 i32.trunc_f64_s return end
+            f32.const 9.0 f32.sqrt local.set $a
+            f32.const -2.5 f32.abs local.set $b
+            i32.const 65532 local.get $a f32.store
+            i32.const 65532 local.get $b f32.store offset=4
+            i32.const 65532 local.get $a local.get $b f32.add f32.store offset=8
+            i32.const 65532 i32.const 2 i32.const 2 i32.shl i32.add f32.load
+            f32.const 5.5 f32.eq
+            if
+              local.get $sum i32.const 100 i32.add local.set $sum
+            end
+            ;; NaN ordered comparisons must be false; ne must be true.
+            f32.const nan f32.const 1.0 f32.lt
+            if local.get $sum i32.const 1000 i32.add local.set $sum end
+            f32.const nan f32.const 1.0 f32.ne
+            if local.get $sum i32.const 20 i32.add local.set $sum end
+            f64.const 3.75 f64.const 1.25 f64.sub f64.const 2.0 f64.mul local.set $c
+            local.get $c f64.const 5.0 f64.eq
+            if local.get $sum i32.const 3 i32.add local.set $sum end
+            f32.const 1e30 i32.trunc_sat_f32_s i32.const 2147483647 i32.eq
+            if local.get $sum i32.const 4 i32.add local.set $sum end
+            f64.const -5.0 i64.trunc_sat_f64_u i64.eqz
+            if local.get $sum i32.const 5 i32.add local.set $sum end
+            local.get $sum))"""
+        for fuel in (0, 5000):
+            self.assertEqual(self.check_module(wat, (0,), fuel),
+                             struct.pack("<IQQ", 0, 8, 132))
+            for mode in (1, 2):
+                trap = self.check_module(wat, (mode,), fuel)
+                self.assertEqual(struct.unpack_from("<I", trap)[0], 3)
+
+    def test_register_large_frames_many_args_and_live_in_zeroing(self):
+        # Exercise >256 locals (inside the 4096-register window), 14-arg calls,
+        # non-empty operand stacks across control blocks, and live-in zeroing
+        # for both <=16 and >16 uninitialized locals read across branches/loops.
+        extra_locals = b" ".join(b"i32" for _ in range(520))
+        many_zero_reads = b"".join(
+            f"local.get {i} i32.add ".encode() for i in range(1, 22)
+        )
+        wat = (
+            b"""(module
+          (func $sum14 (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+            (local """ + extra_locals + b""")
+            (local $u i32) (local $i i32)
+            local.get 0 i32.const 1 i32.and
+            if
+              local.get $u i32.const 7 i32.add local.set $u
+            else
+              local.get $u i32.const 3 i32.add local.set $u
+            end
+            ;; Non-empty operand stack carried across block/if/loop.
+            i32.const 100
+            block (result i32)
+              local.get 0 local.get 1 i32.add
+              local.get 2 i32.add local.get 3 i32.add
+              local.get 4 i32.add local.get 5 i32.add
+              local.get 6 i32.add local.get 7 i32.add
+              local.get 8 i32.add local.get 9 i32.add
+              local.get 10 i32.add local.get 11 i32.add
+              local.get 12 i32.add local.get 13 i32.add
+            end
+            i32.add local.get $u i32.add)
+          (func $many_live_in (param $flag i32) (result i32)
+            (local """ + b"i32 " * 24 + b""")
+            local.get $flag
+            if
+              i32.const 1 local.set 1
+              i32.const 2 local.set 20
+            end
+            i32.const 0 """ + many_zero_reads + b""")
+          (func (export "check") (param $n i32) (result i32)
+            local.get $n i32.const 2 i32.const 3 i32.const 4 i32.const 5
+            i32.const 6 i32.const 7 i32.const 8 i32.const 9 i32.const 10
+            i32.const 11 i32.const 12 i32.const 13 i32.const 14
+            call $sum14
+            local.get $n call $many_live_in
+            i32.add))"""
+        )
+        # sum(2..14) = 104.
+        # n=0: sum14=100+104+3=207, many_live_in=0 => 207
+        # n=1: sum14=100+105+7=212, many_live_in=3 => 215
+        for fuel in (0, 20000):
+            self.assertEqual(
+                self.check_module(wat, (0, 1, 0), fuel),
+                struct.pack("<IQQIQQIQQ", 0, 8, 207, 0, 8, 215, 0, 8, 207),
+            )
+
+    def test_register_full_v128_calls_and_slow_resume(self):
+        # Full-function v128 bodies with nested v128 calls (protecting caller
+        # +VHI high halves), f32x4/bitselect/replace_lane, and FOP_CALL_SLOW
+        # resuming a register caller after invoking a ref.null callee.
+        wat = b"""(module
+          (func $slow_callee (param $x i32) (result i32)
+            (local $r externref)
+            ref.null extern local.set $r
+            local.get $r ref.is_null
+            if (result i32) local.get $x i32.const 11 i32.add else i32.const 0 end)
+          (func $vec_child (param $x i32) (result i32)
+            (local $vc v128)
+            v128.const f32x4 1.0 2.0 3.0 4.0
+            v128.const f32x4 10.0 20.0 30.0 40.0
+            f32x4.add
+            local.get $x f32.convert_i32_s f32x4.replace_lane 2
+            local.set $vc
+            local.get $vc f32x4.extract_lane 2 i32.trunc_f32_s
+            local.get $vc f32x4.extract_lane 3 i32.trunc_f32_s i32.add)
+          (func (export "check") (param $n i32) (result i32)
+            (local $v v128) (local $m v128) (local $res i32)
+            v128.const i32x4 100 200 300 400
+            local.get $n i32x4.replace_lane 3
+            local.set $v
+            v128.const i32x4 0 -1 0 -1 local.set $m
+            local.get $n call $vec_child local.set $res
+            local.get $res call $slow_callee local.set $res
+            local.get $v
+            v128.const i32x4 1 2 3 4
+            local.get $m
+            v128.bitselect
+            local.set $v
+            local.get $res
+            local.get $v i32x4.extract_lane 0 i32.add
+            local.get $v i32x4.extract_lane 3 i32.add))"""
+        # n=5: vec_child -> 5 + 44 = 49; slow_callee -> 60;
+        # v after bitselect with m=[0,-1,0,-1]: lane0=1, lane1=200, lane2=3, lane3=5
+        # total = 60 + 1 + 5 = 66
+        for fuel in (0, 20000):
+            self.assertEqual(self.check_module(wat, (5, 7), fuel),
+                             struct.pack("<IQQIQQ", 0, 8, 66, 0, 8, 70))
+
+    def test_register_memory_grow_past_16mib_and_rollback(self):
+        # Cross the 16 MiB (256 pages) flat-to-sparse threshold, test u16 loads
+        # and stores, memory.copy/fill, zero pages, and rollback on trap.
+        wat = b"""(module
+          (memory (export "squid:memory") 1 300)
+          (func (export "check") (param $trap_after i32) (result i32)
+            (local $sum i32)
+            i32.const 10 i32.const 0xBEEF i32.store16
+            i32.const 260 memory.grow drop
+            i32.const 16777216 i32.const 0x42 i32.const 16 memory.fill
+            i32.const 16777232 i32.const 16777216 i32.const 16 memory.copy
+            i32.const 10 i32.load16_u
+            i32.const 16777232 i32.load8_u i32.add
+            i32.const 16842752 i32.load i32.add
+            local.set $sum
+            local.get $trap_after if unreachable end
+            local.get $sum))"""
+        expected_val = 0xBEEF + 0x42
+        for fuel in (0, 20000):
+            out = self.check_module(wat, (1, 0), fuel)
+            status0, len0 = struct.unpack_from("<IQ", out, 0)
+            self.assertEqual(status0, 3)
+            rest = out[12 + len0:]
+            self.assertEqual(rest, struct.pack("<IQQ", 0, 8, expected_val))
+
+
+    def test_register_v128_param_and_result_slow_call(self):
+        # Register caller passing v128 arguments (including non-zero upper lanes
+        # and NaN) to an uncompiled callee with v128 parameters and v128 result.
+        wat = b"""(module
+          (func $vworker (param $a v128) (param $b v128) (param $bias i32) (result v128 i32)
+            local.get $a local.get $b i32x4.add
+            local.get $a i32x4.extract_lane 2
+            local.get $b i32x4.extract_lane 3 i32.add
+            local.get $bias i32.add)
+          (func (export "check") (param $n i32) (result i32)
+            (local $v v128) (local $s i32)
+            v128.const i32x4 10 20 300 400
+            v128.const i32x4 1 2 3 40
+            local.get $n i32x4.replace_lane 3
+            local.get $n
+            call $vworker
+            local.set $s
+            local.set $v
+            local.get $s
+            local.get $v i32x4.extract_lane 2 i32.add
+            local.get $v i32x4.extract_lane 3 i32.add))"""
+        # n=5: a=[10,20,300,400], b=[1,2,3,5], sum=[11,22,303,405]
+        # s = 300 + 5 + 5 = 310; total = 310 + 303 + 405 = 1018
+        for fuel in (0, 20000):
+            self.assertEqual(self.check_module(wat, (5, 9), fuel),
+                             struct.pack("<IQQIQQ", 0, 8, 1018, 0, 8, 1030))
+
 
 if __name__ == "__main__":
     unittest.main()
