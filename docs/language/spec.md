@@ -1118,16 +1118,18 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      scalar and logical operations, or use a verified pure, read-only scalar
      accessor. A consuming guard prevents transfer, as do shared or borrowed
      inputs.
-   - With one direct read of a deeply owned array, a write to a storage-free
-     leaf can proceed during that borrow if its outer index is disjoint.
-     Such a write preserves the borrow on the updated owner. Every
-     subsequent write must independently establish disjointness from the
-     original read. Different constant indices qualify. For a single
+   - With direct reads of a deeply owned array, each write to a
+     storage-free leaf must prove that its outer index is outside every
+     live read. Read ranges may overlap each other. Each read stays live
+     across writes until its own last use. If a reader escapes, ending
+     the other reads cannot restore exclusive ownership.
+     Different constant indices qualify. For a single
      element, primitive U32 comparisons on the same bindings establish
      distinct indices when `!=`, `<` or `>` is true, or when `==`, `<=`
      or `>=` is false. For a slice `&xs[lo..hi]`, a write at `i` qualifies
      if constants or primitive U32 comparisons on the same bindings prove
-     `i < lo` or `i >= hi`. The exclusive end itself qualifies.
+     `i < lo` or `i >= hi`. The exclusive end itself qualifies. For a
+     suffix `&xs[lo..]`, the write must be strictly before `lo`.
      A true `and` or false `or` establishes both operands. For a true `or`
      or false `and`, each alternative must independently exclude overlap.
      Primitive `not` reverses the outcome. These facts apply in the

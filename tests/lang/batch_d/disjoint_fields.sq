@@ -178,3 +178,22 @@ test "a guard separates writes from a variable slice":
   use test.eq "exclusive end" 33 (update_outside 1 3 3)
   use test.eq "beyond end" 32 (update_outside 0 1 3)
   use test.eq "out of bounds" 0 (update_outside 0 4 4)
+
+func update_gap (a: U32) -> (b: U32) -> (i: U32): U32 =>
+  let xs = #[10, 11, 12, 13, 14]
+  if a > xs.length or b > xs.length or i >= xs.length: return 0
+  if i < a or i >= b: return 1
+  let left = &xs[..a]
+  let right = &xs[b..]
+  xs[i] := 20
+  xs[i] := self + 2
+  if left.length == 0 or right.length == 0: return 0
+  return left[0] + right[0] + xs[i]
+
+@[test.suite]
+test "a write between two live slices must miss both":
+  use test.eq "left boundary" 45 (update_gap 1 3 1)
+  use test.eq "right boundary" 1 (update_gap 1 3 3)
+  use test.eq "inside left" 1 (update_gap 2 4 1)
+  use test.eq "between" 46 (update_gap 1 4 2)
+  use test.eq "overlapping reads leave no gap" 1 (update_gap 3 2 2)

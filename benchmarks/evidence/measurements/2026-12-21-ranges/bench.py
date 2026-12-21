@@ -35,9 +35,9 @@ def source(size, variant):
 """
 
 
-def build(work, size, variant):
+def build(work, size, variant, make_source):
     src = work / f"{size}-{variant}.sq"
-    src.write_text(source(size, variant))
+    src.write_text(make_source(size, variant))
     wasm = src.with_suffix(".wasm")
     args = ["build-project", src, wasm, "--std-root", ROOT / "std", "--prelude",
             ROOT / "std/prelude.sq", "--require-index-proofs"]
@@ -54,12 +54,12 @@ def build(work, size, variant):
     return wasm
 
 
-def benchmark(work):
+def benchmark(work, make_source=source):
     runner = work / "run"
     subprocess.run(["clang", "-O2", RUNNERS / "run.c", "-ldl", "-o", runner], check=True)
     print("engine,elements,round,copy_us,reordered_us,guard_us")
     for size in (8, 256, 4096):
-        paths = [build(work, size, v) for v in ("copy", "reordered", "guard")]
+        paths = [build(work, size, v, make_source) for v in ("copy", "reordered", "guard")]
         libs = []
         for wasm in paths:
             lib = wasm.with_suffix(".so")

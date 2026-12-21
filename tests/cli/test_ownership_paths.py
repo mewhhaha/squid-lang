@@ -12,6 +12,7 @@ from support import COMPILER, ROOT, cli
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 SOURCE = (FIXTURES / "ownership_paths.sq").read_text()
 GUARDS = (FIXTURES / "ownership_guards.sq").read_text()
+MULTIPLE = (FIXTURES / "ownership_multiple.sq").read_text()
 RANGES = (FIXTURES / "ownership_ranges.sq").read_text()
 
 
@@ -120,6 +121,79 @@ class OwnershipPaths(unittest.TestCase):
                 if "push" in new:
                     rejection = "own_argument"
                 self.compile(SOURCE.replace(old, new), rejection)
+
+    def test_multiple_readers(self):
+        for source in [MULTIPLE, MULTIPLE.replace(
+            "let first = &xs[0..2]\n  let last = &xs[3..5]",
+            "let last = &xs[3..5]\n  let first = &xs[0..2]")]:
+            self.compile(source)
+            self.assertEqual(cli("run", self.module, "run", "7"), "128")
+
+    def test_overlapping_reader_outlives_two_others(self):
+        source = MULTIPLE.replace("let last =", "let middle = &xs[1..2]\n  let last =")
+        source = source.replace("xs := self.push 1", "if middle.length == 0: return 0\n  xs := self.push middle[0]")
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "138")
+        self.compile(source.replace("xs[3] := 53", "xs[1] := 53"), "aliased_update")
+
+    def test_multiple_rows(self):
+        source = """func edit (i: U32) -> (j: U32) -> (k: U32): U32 =>
+  let grid: #[#[1; U32]] = #[#[11], #[12], #[13]]
+  if i >= grid.length or j >= grid.length or k >= grid.length: return 0
+  if i == k or j == k: return 1
+  let left = grid[i]
+  let right = grid[j]
+  grid[k][0] := 6
+  grid[k][0] := self + 3
+  return left[0] + right[0] + grid[k][0]
+
+io run (n: U32): U32 => edit 0 n 2
+"""
+        self.compile(source)
+        for n, result in enumerate([31, 32, 1, 0]):
+            self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
+        for condition in ["i == k", "j == k"]:
+            self.compile(source.replace("i == k or j == k", condition), "aliased_update")
+
+    def test_suffix_needs_a_strict_lower_write(self):
+        source = RANGES.replace("&xs[lo..hi]", "&xs[lo..]")
+        check = "i >= lo and i < hi"
+        self.compile(source.replace(check, "i >= lo"))
+        for condition in ["i > lo", "i == lo", "i < lo", "i < hi", check]:
+            self.compile(source.replace(check, condition), "aliased_update")
+
+    def test_each_live_reader_must_exclude_each_write(self):
+        for old, new, holder in [
+            ("xs[2] := n", "xs[1] := n", "first"),
+            ("xs[2] := n", "xs[3] := n", "last"),
+            ("xs[2] := self + 1", "xs[0] := 2", "first"),
+            ("xs[2] := self + 1", "xs[4] := 2", "last"),
+            ("xs[0] := 42", "xs[3] := 42", "last"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(MULTIPLE.replace(old, new), "aliased_update")
+                result = cli("check", self.work / "entry.sq", "--explain-proofs", "--json", status=1)
+                diag = json.loads(result.splitlines()[0])
+                self.assertIn(f"borrow held by `{holder}`", diag["message"])
+        self.compile(MULTIPLE.replace("xs[0] := 42", "xs := self.push 1"), "own_argument")
+
+    def test_escaped_reader_prevents_restoration(self):
+        source = """io run (n: U32): U32 =>
+  let xs = #[10, 11, 12, 13, 14]
+  let first = &xs[0..2]
+  let last = &xs[3..5]
+  let pair = (last, 1)
+  if first.length < 2: return 0
+  let a = first[1]
+  xs[3] := n
+  let (view, k) = pair
+  if view.length == 0: return 0
+  return a + view[0] + k
+"""
+        for write in ["", "  xs[2] := 7\n"]:
+            self.compile(source.replace("  let pair", write + "  let pair"), "aliased_update")
+            self.compile(source.replace("  let pair", write + "  let pair").replace(
+                "xs[3] := n", "xs[2] := n"), "aliased_update")
 
     def test_explain_live_borrow_after_a_write(self):
         path = self.work / "overlap.sq"

@@ -2185,8 +2185,8 @@ access := step access
 A slice (`&rows[a..b]`) borrows its owner's elements for reading.
 Assigning through its index is a type error, including through a slice
 stored in a record or passed to a generic writer. After the last read, the
-owner can be updated with `rows[i] := next`. You can also write outside a
-single borrowed range as long as each write is provably disjoint.
+owner can be updated with `rows[i] := next`. You can also write while
+slices are live if each write is provably outside all of them.
 The end of a slice is exclusive, so both writes here leave the first
 element untouched. This returns 11.
 
@@ -2197,6 +2197,22 @@ values[1] := 9
 values[2] := 10
 if first.length == 0: return 0
 return first[0]
+```
+
+Two slices can overlap each other. The write must miss both until you
+finish reading one of them. Here index 2 lies in the gap. After reading
+`left` for the last time you can also update index 0 while `right` is
+still live.
+
+```squid
+let xs = #[10, 11, 12, 13, 14]
+let left = &xs[..2]
+let right = &xs[3..]
+xs[2] := 20
+if left.length == 0 or right.length == 0: return 0
+let saved = left[0]
+xs[0] := 42
+return saved + right[0] + xs[2]
 ```
 
 When the endpoints vary, guard the write with `if i < lo or i >= hi:`.
