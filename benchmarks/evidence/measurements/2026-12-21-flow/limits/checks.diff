@@ -1,0 +1,30 @@
+--- before-clamp.wat
++++ after-clamp.wat
+@@ -109,12 +109,6 @@
+               local.get 21
+               select
+               local.set 22
+-            end
+-            local.get 22
+-            local.get 8
+-            i32.ge_u
+-            if  ;; label = @5
+-              unreachable
+             end
+             local.get 9
+             local.get 22
+--- before-slice.wat
++++ after-slice.wat
+@@ -125,12 +125,6 @@
+             end
+             i32.const 0
+             local.set 25
+-            local.get 25
+-            local.get 23
+-            i32.ge_u
+-            if  ;; label = @5
+-              unreachable
+-            end
+             local.get 24
+             local.get 25
+             i32.const 2
