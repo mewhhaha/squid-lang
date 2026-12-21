@@ -764,6 +764,44 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
                 else:
                     self.assertIn(f"applied={count} fallback=0 ", trace)
 
+    def test_handler_targets_across_separate_calls_and_edits(self):
+        source = (ROOT / "compiler-goose/tests/fixtures/handler_calls.sq").read_text()
+        self.entry.write_text(source)
+        with self.session() as server:
+            for text, expected in [(source, 50), (source.replace("self - x", "self + x"), 70),
+                                   (source, 50)]:
+                result = server.build(sources={self.entry: text})
+                self.assertTrue(result.success, result.diagnostics)
+                self.wasm.write_bytes(result.wasm)
+                wat = subprocess.check_output(["wasm2wat", self.wasm], text=True, timeout=30)
+                self.assertIn("call $named.through#", wat)
+                self.assertIn("call $named.repeat#", wat)
+                self.assertNotIn("call_indirect", wat)
+                self.assertEqual(cli("run", self.wasm, "run", "5"), str(expected))
+                self.assertEqual(cli("run", self.wasm, "run", "0"), "0")
+                # The younger Reader Bool must not shadow Reader U32.
+                self.assertEqual(cli("run", self.wasm, "mixed", "42"), "42")
+
+    def test_parallel_handler_specialization_budget(self):
+        lines = ["type Sum is effect = { add: U32 -> Unit }", "@[noinline]",
+                 "func send (n: U32): Unit ! { Sum } =>",
+                 "  use Sum.add n", "  return ()"]
+        for i in range(68):
+            lines.extend(["@[noinline]", f"func entry{i} (n: U32): U32 =>", "  let total = n",
+                          "  handler sum: Sum =>", f"    add x => total := self + x + {i}u32",
+                          "  send.handle sum", "    .run n", "  return total"])
+        # Register Sum before the parallel batch. Otherwise every worker
+        # would defer to the coordinator to allocate the operation ID.
+        lines.extend(["io main (n: U32): U32 =>", "  let total = n", "  handler first: Sum =>",
+                      "    add x => total := self + x", "  send.handle first", "    .run n",
+                      "  return total + " + " + ".join(f"(entry{i} n) * {i + 1}u32" for i in range(68))])
+        trace = self.compare_medium_emission(lines)
+        if sys.platform == "linux":
+            self.assertIn("opens=1 ", trace)
+            self.assertRegex(trace, r"\bfallback=[01] ")
+        expected = 6 + sum((6 + i) * (i + 1) for i in range(68))
+        self.assertEqual(cli("run", self.wasm, "main", "3"), str(expected))
+
     def test_parallel_callback_specialization_budget(self):
         # Distinct callbacks compete for a single target's specialization
         # budget. Keep its body large enough to prevent inlining.

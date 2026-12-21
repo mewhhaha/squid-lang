@@ -563,7 +563,7 @@
      },
      "core_nodes": 5227,
      "effect_rows": 97,
-     "emitted_functions": 43,
+     "emitted_functions": 44,
      "filename": "captured-callable-fixtures/captured-effect.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -576,11 +576,11 @@
      "syntax_nodes": 87,
      "type_nodes": 290,
      "type_versions": 23,
-     "wasm_bytes": 5334
+     "wasm_bytes": 5425
     }
    ],
-   "wasm_bytes": 5334,
-   "wasm_sha256": "c3d489e146e471794bd58067866d4978b5db82098e1032d50970847809a2aa62"
+   "wasm_bytes": 5425,
+   "wasm_sha256": "2f83672145ca02f3b29d6d1d6cc45d7f405517859206fb92a135caac9a2ed287"
   },
   "closure-fixtures/left.sq": {
    "exit": 1,
@@ -1951,7 +1951,7 @@
      },
      "core_nodes": 5300,
      "effect_rows": 179,
-     "emitted_functions": 54,
+     "emitted_functions": 51,
      "filename": "direct/providers.sq",
      "files": 2,
      "imported_schemes": 6,
@@ -1964,11 +1964,11 @@
      "syntax_nodes": 223,
      "type_nodes": 430,
      "type_versions": 54,
-     "wasm_bytes": 6574
+     "wasm_bytes": 6419
     }
    ],
-   "wasm_bytes": 6574,
-   "wasm_sha256": "8a4e8b184517c79f1af24df02edcd277bbb26355c9e997b3ddb7479e932d8aff"
+   "wasm_bytes": 6419,
+   "wasm_sha256": "ab93684ce88850a34d4dccbb16f5e8618bb5873dc525c52b40832215cffb6bea"
   },
   "direct/recursive_data.sq": {
    "exit": 0,
@@ -3698,6 +3698,47 @@
    "wasm_bytes": 6006,
    "wasm_sha256": "9455e1f42d1abbd4af4213cf2f0ef2f9334b4ea3efbfd8bacdb089f3213b3bf1"
   },
+  "handler_calls.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 5,
+     "body_lowerings": 5,
+     "check_occurs_steps": 37,
+     "checker": {
+      "associated_steps": 39,
+      "inference_steps": 252,
+      "instantiations": 18,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5306,
+     "effect_rows": 117,
+     "emitted_functions": 47,
+     "filename": "handler_calls.sq",
+     "files": 2,
+     "imported_schemes": 6,
+     "kind": "compilation",
+     "row_versions": 38,
+     "shared_modules": 0,
+     "source_bytes": 70949,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 210,
+     "type_nodes": 325,
+     "type_versions": 35,
+     "wasm_bytes": 6225
+    }
+   ],
+   "wasm_bytes": 6225,
+   "wasm_sha256": "694cfa0262f9d17d438dc932c42518514bce08e58a4ca75f92942e3957c815f4"
+  },
   "identity_join.sq": {
    "exit": 1,
    "records": [
@@ -4520,7 +4561,7 @@
      },
      "core_nodes": 5200,
      "effect_rows": 37,
-     "emitted_functions": 39,
+     "emitted_functions": 40,
      "filename": "named-closure-parameter-fixtures/unit-applied-effect-row.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -4533,11 +4574,11 @@
      "syntax_nodes": 35,
      "type_nodes": 196,
      "type_versions": 8,
-     "wasm_bytes": 5107
+     "wasm_bytes": 5165
     }
    ],
-   "wasm_bytes": 5107,
-   "wasm_sha256": "37f32b0610d46c817b81964d7eb29d58eaa148c8891f76353770b4bf137f8d8b"
+   "wasm_bytes": 5165,
+   "wasm_sha256": "7a59d3f1b1e049683b213fffd70618aafb371d23c7ddbc56ee1ef8834c39cc0f"
   },
   "named-closure-parameter-fixtures/unit-applied-export.sq": {
    "exit": 0,
@@ -5468,7 +5509,7 @@
      },
      "core_nodes": 5221,
      "effect_rows": 50,
-     "emitted_functions": 40,
+     "emitted_functions": 39,
      "filename": "qualified-row-fixtures/associated-direct.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -5481,11 +5522,11 @@
      "syntax_nodes": 105,
      "type_nodes": 242,
      "type_versions": 18,
-     "wasm_bytes": 5133
+     "wasm_bytes": 5070
     }
    ],
-   "wasm_bytes": 5133,
-   "wasm_sha256": "78520e085269616147103150124ebeb832fada785cf2014f934746a07c0a8943"
+   "wasm_bytes": 5070,
+   "wasm_sha256": "7f96cd9a7e0acc32bdc11e142275c9148502c63f5120e7139c05ed34af99d731"
   },
   "qualified-row-fixtures/associated.sq": {
    "exit": 0,
@@ -5509,7 +5550,7 @@
      },
      "core_nodes": 5221,
      "effect_rows": 52,
-     "emitted_functions": 40,
+     "emitted_functions": 39,
      "filename": "qualified-row-fixtures/associated.sq",
      "files": 2,
      "imported_schemes": 1,
@@ -5522,11 +5563,11 @@
      "syntax_nodes": 101,
      "type_nodes": 249,
      "type_versions": 18,
-     "wasm_bytes": 5133
+     "wasm_bytes": 5070
     }
    ],
-   "wasm_bytes": 5133,
-   "wasm_sha256": "78520e085269616147103150124ebeb832fada785cf2014f934746a07c0a8943"
+   "wasm_bytes": 5070,
+   "wasm_sha256": "7f96cd9a7e0acc32bdc11e142275c9148502c63f5120e7139c05ed34af99d731"
   },
   "qualified-row-fixtures/reject-effectful.sq": {
    "exit": 0,
@@ -5550,7 +5591,7 @@
      },
      "core_nodes": 5224,
      "effect_rows": 59,
-     "emitted_functions": 41,
+     "emitted_functions": 40,
      "filename": "qualified-row-fixtures/reject-effectful.sq",
      "files": 2,
      "imported_schemes": 1,
@@ -5563,11 +5604,11 @@
      "syntax_nodes": 105,
      "type_nodes": 252,
      "type_versions": 19,
-     "wasm_bytes": 5174
+     "wasm_bytes": 5126
     }
    ],
-   "wasm_bytes": 5174,
-   "wasm_sha256": "04270f5903cef08ae6a6db2619a0d3f7cb9526674f3053a78b0f7ccb34f66f28"
+   "wasm_bytes": 5126,
+   "wasm_sha256": "b3733bbdc303d00eaa2c9120e05592fd269741c2b5e577013ccedc7ddc97792a"
   },
   "qualified-row-fixtures/reject-pure.sq": {
    "exit": 0,
@@ -5591,7 +5632,7 @@
      },
      "core_nodes": 5221,
      "effect_rows": 53,
-     "emitted_functions": 40,
+     "emitted_functions": 39,
      "filename": "qualified-row-fixtures/reject-pure.sq",
      "files": 2,
      "imported_schemes": 1,
@@ -5604,11 +5645,11 @@
      "syntax_nodes": 102,
      "type_nodes": 249,
      "type_versions": 18,
-     "wasm_bytes": 5133
+     "wasm_bytes": 5070
     }
    ],
-   "wasm_bytes": 5133,
-   "wasm_sha256": "78520e085269616147103150124ebeb832fada785cf2014f934746a07c0a8943"
+   "wasm_bytes": 5070,
+   "wasm_sha256": "7f96cd9a7e0acc32bdc11e142275c9148502c63f5120e7139c05ed34af99d731"
   },
   "radix_indices.sq": {
    "exit": 0,

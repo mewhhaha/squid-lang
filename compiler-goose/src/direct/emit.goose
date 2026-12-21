@@ -279,7 +279,12 @@ struct ConstantArgument {
     param_idx: u8 = 0,
     value: u32 = 0,
 }
+// The contiguous suffix of the runtime handler chain visible at a call.
+// Instance zero means the frame is known but its callback is dynamic.
+struct HandlerTarget { operation: Ty = 0, instance: u32 = 0 }
 struct CallSpec {
+    handlers_len: u8 = 0,
+    handlers: HandlerTarget[16] = [HandlerTarget {}; 16],
     len: u8 = 0,
     depth: u8 = 0,
     // A flat argument can carry 16 words, i.e. eight callable pairs.
@@ -1728,8 +1733,11 @@ fn sameEnv(types: const wasmty::Types&, a: u32, b: u32) -> bool {
 fn sameCallSpec(types: const wasmty::Types&, a: CallSpec, b: CallSpec) -> bool {
     if a.len != b.len || a.constants_len != b.constants_len ||
         a.host_ro_mask != b.host_ro_mask || a.guest_view_mask != b.guest_view_mask ||
-        a.effect_vars_len != b.effect_vars_len {
+        a.effect_vars_len != b.effect_vars_len || a.handlers_len != b.handlers_len {
         return false;
+    }
+    for i in 0..a.handlers_len {
+        if a.handlers[i] != b.handlers[i] { return false; }
     }
     for i in 0..(a.effect_vars_len as i64) {
         if a.effect_var_ids[i] != b.effect_var_ids[i] || a.effect_var_tys[i] != b.effect_var_tys[i] {
@@ -1765,6 +1773,10 @@ fn hashCallSpec(types: const wasmty::Types&, a: CallSpec) -> u64 {
     h = (h ^ (a.host_ro_mask as u64)) * 0x100000001b3;
     h = (h ^ (a.guest_view_mask as u64)) * 0x100000001b3;
     h = (h ^ (a.effect_vars_len as u64)) * 0x100000001b3;
+    for i in 0..a.handlers_len {
+        let target = a.handlers[i];
+        h = (h ^ key64(target.operation, target.instance)) * 0x100000001b3;
+    }
     for i in 0..(a.effect_vars_len as i64) {
         h = (h ^ (a.effect_var_ids[i] as u64)) * 0x100000001b3;
         h = (h ^ (a.effect_var_tys[i] as u64)) * 0x100000001b3;
@@ -2631,6 +2643,15 @@ fn recordParentRodataMap(key: u64, val: u32) {
     }
 }
 
+// A closure emitted earlier in this job has an event number until the
+// coordinator creates its instance. Previously synced instances have IDs.
+fn workerInstanceRef(id: u32) -> u32 {
+    if (id as i64) < par_base_insts { return id; }
+    let rel = (id as i64) - par_base_insts;
+    if par_inst_epoch[rel] == 0xffffffff { return par_w2p[rel]; }
+    return 0x80000000 | par_inst_ev[rel];
+}
+
 fn workerToParentInst(w_id: u32) -> u32 {
     if (w_id as i64) < par_base_insts { return w_id; }
     return par_w2p[(w_id as i64) - par_base_insts];
@@ -3100,6 +3121,11 @@ fn packCallSpec(types: const wasmty::Types&, cs: CallSpec, out: u8[>..<]&) {
     out.push(cs.effect_vars_len);
     packU32(out, cs.host_ro_mask);
     packU32(out, cs.guest_view_mask);
+    out.push(cs.handlers_len);
+    for i in 0..cs.handlers_len {
+        packU32(out, cs.handlers[i].operation);
+        packU32(out, cs.handlers[i].instance);
+    }
     for si in 0..(cs.len as i64) {
         let sl = cs.slots[si];
         out.push(sl.param_idx);
@@ -3133,6 +3159,11 @@ fn packCallSpecGrow(types: const wasmty::Types&, cs: CallSpec, out: u8[>..]&) {
     out.push(cs.effect_vars_len);
     packU32Grow(out, cs.host_ro_mask);
     packU32Grow(out, cs.guest_view_mask);
+    out.push(cs.handlers_len);
+    for i in 0..cs.handlers_len {
+        packTyGrow(types, cs.handlers[i].operation, out);
+        packU32Grow(out, workerInstanceRef(cs.handlers[i].instance));
+    }
     for si in 0..(cs.len as i64) {
         let sl = cs.slots[si];
         out.push(sl.param_idx);
@@ -3182,7 +3213,18 @@ fn unpackCallSpec(
     cs.host_ro_mask = squid_bytes::get_u32(pkt, pos + 4);
     cs.guest_view_mask = squid_bytes::get_u32(pkt, pos + 8);
     pos += 12;
-    if cs.len > 8 || cs.constants_len > 4 || cs.effect_vars_len > 8 { ok = false; return cs; }
+    if pos >= pkt.len { ok = false; return cs; }
+    cs.handlers_len = pkt[pos];
+    pos += 1;
+    if cs.len > 8 || cs.constants_len > 4 || cs.effect_vars_len > 8 || cs.handlers_len > 16 { ok = false; return cs; }
+    for i in 0..cs.handlers_len {
+        let operation = if synced_ids { readSyncTy(pkt, pos, ok) } else { unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len) };
+        if !ok || pos + 4 > pkt.len { ok = false; return cs; }
+        var instance = squid_bytes::get_u32(pkt, pos);
+        if synced_ids { instance = parentToWorkerInst(instance); }
+        cs.handlers[i] = HandlerTarget { operation, instance };
+        pos += 4;
+    }
     for si in 0..(cs.len as i64) {
         if pos + 12 > pkt.len { ok = false; return cs; }
         var sl = ClosureSpecSlot {
@@ -4383,16 +4425,7 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             if par_body_len != 0 { pkt.append(par_body_buf[par_body_start..par_body_start + par_body_len]); }
             if deps_len != 0 {
                 for di in 0..(deps_len as i64) {
-                    var dep_id = g.s.dep_list[before_deps + di];
-                    if (dep_id as i64) >= par_base_insts {
-                        let rel = (dep_id as i64) - par_base_insts;
-                        if par_inst_epoch[rel] == 0xffffffff {
-                            dep_id = par_w2p[rel];
-                        } else {
-                            dep_id = 0x80000000 | par_inst_ev[rel];
-                        }
-                    }
-                    packU32(pkt, dep_id);
+                    packU32(pkt, workerInstanceRef(g.s.dep_list[before_deps + di]));
                 }
             }
             if inl_len != 0 {
@@ -4679,8 +4712,15 @@ fn replayParallelEvents(
             let site_unit = squid_bytes::get_u32(ev_slice, pos + 2);
             let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 6);
             pos += 10;
-            let call_spec = unpackCallSpec(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev, false);
+            var call_spec = unpackCallSpec(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev, false);
             if !ok { return false, Error.none; }
+            for i in 0..call_spec.handlers_len {
+                let target_ref = call_spec.handlers[i].instance;
+                if (target_ref & 0x80000000) == 0 { continue; }
+                let index = (target_ref & 0x7fffffff) as i64;
+                if index >= ev_insts.len { return false, Error.none; }
+                call_spec.handlers[i].instance = ev_insts[index];
+            }
             var spec_id: u32 = 0;
             let existing_spec = findCallSpec(g, call_spec);
             var reused_inst = false;

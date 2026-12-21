@@ -317,7 +317,7 @@ struct FlatSumDest {
 }
 // An entry names the actual frame local, never the source binding that
 // supplied it. Beyond the depth limit use the existing dynamic lookup.
-struct LexicalFrame { operation: u32 = 0, address: u32 = 0, instance: u32 = 0 }
+struct LexicalFrame { operation: Ty = 0, address: u32 = 0, instance: u32 = 0 }
 struct Fn {
     lexical: LexicalFrame[16] = [LexicalFrame {}; 16],
     lexical_len: i64 = 0,
@@ -2537,7 +2537,10 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         match_ => { return match_(g, f, id); },
         pattern_bind => { return patternBind(g, f, id); },
         loop_ => { return emitLoop(g, f, id, m.loopInfo(id)); },
-        closure => { return closureNode(g, f, id); },
+        closure => {
+            var unused: u32 = 0;
+            return closureNode(g, f, id, unused);
+        },
         apply => { return apply(g, f, id); },
         constructor_function => { return constructorFunction(g, f, id); },
         primitive_function => { return primitiveFunction(g, f, id); },
@@ -2548,7 +2551,10 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         result_associated => { return resultAssociated(g, f, id); },
         contract_method => { return staticContractMethod(g, f, id); },
         operation_value => { return operationValue(g, f, id); },
-        effect_provider => { return effectProvider(g, f, id); },
+        effect_provider => {
+            var unused: u32 = 0;
+            return effectProvider(g, f, id, unused);
+        },
         state_provider => { return stateProvider(g, f, id); },
         handle => { return handleNode(g, f, id); },
         break_ => { return breakNode(g, f, id); },
@@ -4402,7 +4408,7 @@ fn tryReplayLambda(g: Generator&, f: const Fn&, m: const Module&, key: InstanceK
     return cand, true;
 }
 
-recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn closureNode(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let ty, error = g.types.lower(m, m.typeOf(id), f.env);
     if error != Error.none { return inferredClosure(g, f, id); }
@@ -4498,6 +4504,7 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     let res, merr = makeClosure(g, f, instance, ty, captures, id);
     if merr != Error.none { return res, merr; }
+    target = instance;
     if capture_ids.len <= 4 {
         var ok = true;
         var kc = KnownClosure {

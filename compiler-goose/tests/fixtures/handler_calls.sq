@@ -1,0 +1,45 @@
+type Counter is effect = { add: U32 -> Unit }
+type Scale is effect = { factor: Unit -> U32 }
+
+@[noinline]
+func repeat (n: U32): Unit ! { Counter, Scale } =>
+  for i in 0..n:
+    use k <- Scale.factor ()
+    use Counter.add (i * k)
+  return ()
+
+@[noinline]
+func through (n: U32): Unit ! { Counter, Scale } =>
+  return use repeat n
+
+io run (n: U32): U32 =>
+  let total = 0u32
+  for k in 1..4:
+    handler scale: Scale =>
+      factor () => return k
+    handler plus: Counter =>
+      add x => total := self + x
+    through.handle plus
+      .handle scale
+      .run n
+  handler scale_again: Scale =>
+    factor () => return 1
+  handler minus: Counter =>
+    add x => total := self - x
+  through.handle minus
+    .handle scale_again
+    .run n
+  return total
+
+type Reader a is effect = { ask: Unit -> a }
+
+@[noinline]
+func read (): U32 ! { Reader U32 } => return use Reader.ask U32 ()
+
+io mixed (n: U32): U32 =>
+  let numbers = @effect.provider (Reader.ask U32) (func () => return n)
+  let flags = @effect.provider (Reader.ask Bool) (func () => return true)
+  return do numbers:
+    break do flags:
+      use x <- read ()
+      break x

@@ -23,6 +23,14 @@ class Codegen(unittest.TestCase):
         subprocess.run(["node", HERE / "abi.mjs", CLI, self.work / "module.wasm"],
                        check=True, timeout=120)
 
+    def test_handler_forwarding_state_and_restoration(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/direct/providers")
+        # The second operation forwards to the older first handler (20).
+        self.assertEqual(cli("run", module, "nested", "1"), "120")
+        self.assertEqual(cli("run", module, "counted", "1"), "42082")
+        for n, expected in [("1", "2099"), ("6", "799")]:
+            self.assertEqual(cli("run", module, "returned", n), expected)
+
     def test_lambda_set_specialization(self):
         for name, calls in [
             ("lss_eliminates_call_indirect_across_consts_records_joins_arrays_and_frozen_closures",
