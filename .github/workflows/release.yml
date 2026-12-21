@@ -253,12 +253,17 @@ jobs:
 
           ### What's new
 
-          - Goose now powers the only Squid CLI, including the formatter, linter, language server and test runner. The compiler and execution host use Goose too. Building Squid from source no longer requires Rust or Cargo.
-          - The CLI builds standalone WASI commands, runs source generators and checks optimization policies against the emitted Wasm.
-          - The integration suite now checks live callbacks, trap recovery, incremental edits and native asset handling.
-          - The compiler accepts Windows drive paths for generated modules. All five packages test source generation after unpacking.
-          - All five packages check native execution with `squid run --aot` and `squid test`. On macOS and Windows, native library builds use the C backend and require Clang or GCC.
-          - Guest optimization policy checks require Python 3 and WABT. Install Binaryen for `--wasm-opt`.
+          - Keep a named view of one record field while updating siblings in a loop. Move fields out of fresh records and take a payload after a read-only pattern guard.
+          - Borrow one row and write to another when the compiler can prove the indices differ. Bounds proofs also cover clamped indices, neighboring elements and nonempty slices.
+          - `squid build` and `squid run` reuse Wasm for unchanged projects. Pass `--no-cache` to force fresh compilation. Fresh builds reuse checked standard modules and parallelize more Wasm emission.
+          - The Goose interpreter keeps more loop, floating-point and SIMD operations in registers. Native x64 compilation also fixes vector sums that use a separate result variable.
+
+          ### Upgrading from 0.18.1
+
+          - `fs.read_string`, `fs.write_string` and `fs.append_string` now take ownership of the path. `env.get_var_or` takes ownership of both the key and fallback. Pass `path.copy` or the corresponding copy when you still need the original.
+          - Custom test handlers now receive `&[U32]` views for the fields of `test.Failure` and for `Test.push_group`. Use `.to_array` to keep a group name. The test report format is unchanged.
+
+          On macOS and Windows, native library builds require Clang or GCC. Guest optimization policy checks require Python 3 and WABT. Install Binaryen for `--wasm-opt`.
 
           The guest ABI stays at 8 and the session protocol stays at 2.
 
