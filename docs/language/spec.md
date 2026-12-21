@@ -1120,9 +1120,12 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      inputs.
    - With one direct read of a deeply owned array, a write to a storage-free
      leaf can proceed during that borrow if its outer index is disjoint.
-     Different constant indices qualify. For a single element, the true arm
-     of an `if` can establish distinct indices using primitive `!=`, `<` or
-     `>` on the same bindings, including in an `and` condition. For a view,
+     Such a write preserves the borrow on the updated owner. Every
+     subsequent write must independently establish disjointness from the
+     original read. Different constant indices qualify. For a single
+     element, the true arm of an `if` can establish distinct indices using
+     primitive `!=`, `<` or `>` on the same bindings, including in an
+     `and` condition. For a view,
      the exclusive end itself or a constant provably outside the interval
      qualifies. Bounds checks apply independently. Resizing or transferring
      the whole array still requires the borrow to have ended.

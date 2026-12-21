@@ -38,6 +38,37 @@ class IndexProofs(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stderr
 
+    def test_explain_proofs(self):
+        path = self.work / "proof.sq"
+        for body, bound in [
+            ("return xs[i]", "i < xs.length"),
+            ("xs[i] := 3\n  return xs[0]", "i < xs.length"),
+            ("let grid = #[xs]\n  grid[0][i] := 7\n  return 3", "i < grid[0].length"),
+            ("let view = &xs[i..2]\n  return view.length", "i <= 2"),
+            ("let view = &xs[0..i]\n  return view.length", "i <= xs.length"),
+            ("return xs[4]", "4 < xs.length"),
+        ]:
+            with self.subTest(body=body):
+                path.write_text("io run (i: U32): U32 =>\n  let xs = #[i, 1, 2]\n  " + body + "\n")
+                ordinary = json.loads(cli("check", path, "--json", status=1).splitlines()[0])
+                self.assertNotIn("Required ", ordinary["message"])
+                for command in [("check", path), ("build", path, self.module)]:
+                    result = cli(*command, "--explain-proofs", "--json", status=1)
+                    diag = json.loads(result.splitlines()[0])
+                    self.assertIn(f"`{bound}`", diag.pop("message"))
+                    self.assertEqual(diag, {k: v for k, v in ordinary.items() if k != "message"})
+
+    def test_explain_overrides_project_runtime_default(self):
+        (self.work / "squid.json").write_text('{"settings":{"runtimeIndexChecks":true}}')
+        path = self.work / "entry.sq"
+        path.write_text("io run (i: U32): U32 =>\n  let xs = #[i, 2]\n  return xs[i]\n")
+        cli("build", path, self.module)
+        report = cli("build", path, self.module, "--explain-proofs", "--json", status=1)
+        self.assertIn("i < xs.length", report)
+        path.write_text(path.read_text().replace("  return xs[i]", "  if i >= xs.length: return 0\n  return xs[i]"))
+        cli("build", path, self.module, "--explain-proofs")
+        self.assertEqual(cli("run", self.module, "run", "1"), "2")
+
     def test_local_flow(self):
         for traversal in ["for s in spans:", "for t in 0..spans.length:\n    let s = spans[t]"]:
             source = FLOW.replace("for s in spans:\n    for k", traversal + "\n    for k")

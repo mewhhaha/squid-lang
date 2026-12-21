@@ -5021,11 +5021,11 @@
     {
      "body_elaborations": 5,
      "body_lowerings": 5,
-     "check_occurs_steps": 117,
+     "check_occurs_steps": 121,
      "checker": {
       "associated_steps": 63,
-      "inference_steps": 429,
-      "instantiations": 57,
+      "inference_steps": 449,
+      "instantiations": 61,
       "memo_declined": 0,
       "memo_hits": 0,
       "memo_misses": 0,
@@ -5035,26 +5035,26 @@
       "shared_uses": 0,
       "use_expansions": 0
      },
-     "core_nodes": 5377,
-     "effect_rows": 135,
+     "core_nodes": 5392,
+     "effect_rows": 141,
      "emitted_functions": 37,
      "filename": "ownership_paths.sq",
      "files": 2,
      "imported_schemes": 13,
      "kind": "compilation",
-     "row_versions": 69,
+     "row_versions": 75,
      "shared_modules": 0,
-     "source_bytes": 71043,
+     "source_bytes": 71094,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 337,
-     "type_nodes": 639,
-     "type_versions": 94,
-     "wasm_bytes": 7236
+     "syntax_nodes": 353,
+     "type_nodes": 655,
+     "type_versions": 98,
+     "wasm_bytes": 7404
     }
    ],
-   "wasm_bytes": 7236,
-   "wasm_sha256": "508c4ff94e63c0a4f8c544f172f9a46b8515ee7952b66f78fadbcdebbfb5d323"
+   "wasm_bytes": 7404,
+   "wasm_sha256": "4480d1634287910c6ac489ad403c0aaa253850f1844da624bd0d67b12736a09d"
   },
   "packed_input_oom.sq": {
    "exit": 0,

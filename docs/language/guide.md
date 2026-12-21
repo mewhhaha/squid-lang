@@ -2186,13 +2186,15 @@ A slice (`&rows[a..b]`) borrows its owner's elements for reading.
 Assigning through its index is a type error, including through a slice
 stored in a record or passed to a generic writer. After the last read, the
 owner can be updated with `rows[i] := next`. You can also write outside a
-single borrowed range when the compiler can prove the write is disjoint.
-For example, the end of a slice is exclusive, so this returns 11.
+single borrowed range as long as each write is provably disjoint.
+The end of a slice is exclusive, so both writes here leave the first
+element untouched. This returns 11.
 
 ```squid
-let values = #[11, 12]
+let values = #[11, 12, 13]
 let first = &values[0..1]
 values[1] := 9
+values[2] := 10
 if first.length == 0: return 0
 return first[0]
 ```
@@ -2200,8 +2202,14 @@ return first[0]
 For a deeply owned grid, `let row = grid[i]` can coexist with
 `grid[j][0] := 9` inside `if i != j:`. The comparison must resolve to a
 primitive that proves the indices differ. Both indices still need bounds
-checks or bounds proofs. This proof covers one write while the borrow is
-live. Finish reading the view before a second write or a resize.
+checks or bounds proofs. Each write must still use indices known to be
+distinct. Finish reading the view before resizing, handing off the owner
+or writing to a possibly overlapping element.
+
+Use `squid check entry.sq --explain-proofs` to see which bound is missing.
+For example, when reading `values[i]`, the compiler can ask for
+`i < values.length`. If an update conflicts with a named borrow, the
+diagnostic can identify the binding that still holds it.
 
 The compiler treats the borrow as retained if you store it in a record,
 tuple or array, pass it to a function value, or carry an element that

@@ -49,23 +49,37 @@ class OwnershipPaths(unittest.TestCase):
             ("let left = grid[i]", "let j = i\n    let left = grid[i]"),
             ("let grid: #[#[1; U32]] = #[#[11], #[12]]",
              "let row: #[1; U32] = #[11]\n  let grid = #[row, row]"),
-            ("grid[j][0] := 9", "grid[i][0] := 9"),
-            ("events[1] := 4", "events[0] := 4"),
-            ("events[1] := 4", "events[1] := 4\n  events[0] := 9"),
+            ("grid[j][0] := self + 3", "grid[i][0] := self + 3"),
+            ("events[1] := 3", "events[0] := 3"),
+            ("events[1] := self + 1", "events[0] := 9"),
+            ("events[1] := self + 1", "events[n] := 9"),
+            ("events[1] := self + 1", "events := self.push 4"),
+            ("events[1] := self + 1", "let pair = (first, 3)\n  events[1] := 4"),
+            ("events[1] := self + 1", "let all = events\n  events[1] := 4\n  let other = all[1]"),
+            ("grid[j][0] := self + 3", "let j = i\n    grid[j][0] := 9"),
             ("&events[0..1]", "&events[0..2]"),
-            ("events[1] := 4", "events := self.push 4"),
-            ("events[1] := 4", "let rest = &events[1..]\n  events[1] := 4\n  let other = rest[0]"),
+            ("events[1] := self + 1", "let rest = &events[1..]\n  events[1] := 4\n  let other = rest[0]"),
         ]:
             with self.subTest(change=new):
+                self.assertIn(old, SOURCE)
                 rejection = "aliased_update"
                 if "push" in new:
                     rejection = "own_argument"
                 self.compile(SOURCE.replace(old, new), rejection)
 
+    def test_explain_live_borrow_after_a_write(self):
+        path = self.work / "overlap.sq"
+        path.write_text(SOURCE.replace("events[1] := self + 1", "events[0] := 4"))
+        result = cli("check", path, "--explain-proofs", "--json", status=1)
+        diag = json.loads(result.splitlines()[0])
+        self.assertEqual(diag["code"], "aliased_update")
+        self.assertEqual(diag["origin_kind"], "borrowed")
+        self.assertIn("borrow held by `first`", diag["message"])
+
     def test_exclusive_end_and_last_read(self):
         source = SOURCE.replace(
-            "let first = &events[0..1]\n  events[1] := 4",
-            "if n >= events.length: return #[]\n  let first = &events[0..n]\n  events[n] := 4",
+            "let first = &events[0..1]\n  events[1] := 3\n  events[1] := self + 1",
+            "if n >= events.length: return #[]\n  let first = &events[0..n]\n  events[n] := 3\n  events[n] := self + 1",
         ).replace("let pushed = append", "events := self.push 1\n  let pushed = append")
         self.compile(source)
         self.assertEqual(cli("run", self.module, "run", "1"), "#[12, 3, 1, 6, 0, 0]")

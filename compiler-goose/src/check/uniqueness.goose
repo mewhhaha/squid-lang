@@ -2433,7 +2433,14 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             var symbol: u32 = 0;
             let target, found = source(self_, m, n.b);
             if found && target.binding == result.origin && target.len != 0 { symbol = target.fields[0]; }
-            borrow(self_, n.a, result.origin, symbol, n.b);
+            // Validate the receiver once. A disjoint store advances the loan's
+            // source to the next binding, but its original indices stay fixed.
+            var access: u32 = 0;
+            if symbol == 0 && (value.tag == core::Tag.storage || value.tag == core::Tag.array_op) {
+                let args = m.children(n.b);
+                if args.len != 0 && m.localBinding(args[0]) == result.origin { access = n.b; }
+            }
+            borrow(self_, n.a, result.origin, symbol, access);
             if !self_.ever_read[n.a] && self_.loan_holds[n.a] != 0 { setLoanEnded(self_, n.a, true); }
             if self_.in_fork != 0 { setForkTaint(self_, n.a, nodeTaint(self_, m, n.b, 0)); }
             if closureNonFreezable(self_, m, n.b) { setNonFreezable(self_, n.a, true); }
@@ -4946,7 +4953,6 @@ fn disjointRead(self_: const Analyzer&, m: const Module&, owner: u32, selectors:
             view = op == ops::Op.view;
         } else if access.tag != core::Tag.array_op || m.arrayOperation(entry.access) != collections::Op.get { continue; }
         let args = m.children(entry.access);
-        if m.localBinding(args[0]) != owner { continue; }
         let index = args[1];
         if view && sameIndex(m, write, args[2]) { return at; }
         if m.node(write).tag == core::Tag.constant && m.typeOf(write) == types::u32_type {

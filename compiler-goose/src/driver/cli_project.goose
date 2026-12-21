@@ -403,7 +403,7 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
      let source = prepared.units[failure.unit-1].span(failure.node);
      let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
      var message: u8[>..] = [];
-     squid_index_proofs::describeFailure(prepared.units, failure, if failure.source_unit != 0 { loaded.filename(failure.source_unit) } else { "" }, message);
+     squid_index_proofs::describeFailure(prepared.units, failure, if failure.source_unit != 0 { loaded.filename(failure.source_unit) } else { "" }, message, loaded.unit(failure.unit).source);
      let derr = diagnostic(writer, loaded.filename(failure.unit), "check-project", code, source.start, source.end, message[..]);
      let release_start=now();prepared.deinit();stats.teardown_us+=elapsed(release_start);
      return false,true,derr;
@@ -846,7 +846,7 @@ fn projectLowered(writer:squid_io::Writer,command:Command,filename:const u8[:],o
   if cached {units[index]=cached.core;stats.core_nodes+=cached.core.nodes.len-1;continue;}
   let lowering=squid_phase_profile::enter(squid_phase_profile::Phase.lower);let owned,error=squid_check_core_builder::lowerWithOrigins(unit.tree,loaded.symbols,checked.module(id).checked,squid_reuse_project_check::moduleOrigins(loaded));lowering.exit();if error!=Error.none {return false,error;}
   var lowered=owned;lowered.value.unit=id;units[index]=lowered.value;unit_owners.push(lowered.owner);stats.core_nodes+=units[index].nodes.len-1;stats.body_lowerings+=units[index].body_lowerings;
-  if units[index].diagnostics.len!=0 {let error=lowerDiagnostics(writer,loaded.filename(id),units[index]);stats.lower_us=elapsed(lower_start);return false,error;}
+  if units[index].diagnostics.len!=0 {let error=lowerDiagnostics(writer,loaded.filename(id),units[index],unit.source);stats.lower_us=elapsed(lower_start);return false,error;}
   stats.lower_us=elapsed(lower_start);}
  reportSourcePaths(loaded);
  if squid_config_state::runtime_index_checks {
@@ -866,7 +866,7 @@ fn projectLowered(writer:squid_io::Writer,command:Command,filename:const u8[:],o
    let source = units[failure.unit-1].span(failure.node);
    let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
    var message: u8[>..] = [];
-   squid_index_proofs::describeFailure(units, failure, if failure.source_unit != 0 { loaded.filename(failure.source_unit) } else { "" }, message);
+   squid_index_proofs::describeFailure(units, failure, if failure.source_unit != 0 { loaded.filename(failure.source_unit) } else { "" }, message, loaded.unit(failure.unit).source);
    let error = diagnostic(writer, loaded.filename(failure.unit), "check-project", code, source.start, source.end, message[..]);
    return false, error;
   }

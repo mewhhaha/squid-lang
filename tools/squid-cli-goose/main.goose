@@ -198,8 +198,13 @@ fn main() {
     var native = Aot {..};
     var checks: u8[>..] = [];
     var build = WasmBuild {..};
+    if argv[1] == "check" && argv.len == 3 && one_of(argv[2],"--help -h") {
+        print("Usage: squid check ENTRY.sq [--explain-proofs] [project options]");
+        print("--explain-proofs runs strict bounds checking and explains the first missing proof.");
+        return;
+    }
     if argv[1] == "build" && argv.len == 3 && one_of(argv[2],"--help -h") {
-        print("Usage: squid build ENTRY.sq [OUTPUT.wasm] [--no-cache] [--wasi [--export NAME] [--wasi-buffered-stdin]] [--wasm-opt[=O2|O3|O4|Os|Oz|none]] [--aot [--opt=fast|peak] [-o OUT]] [project options]");
+        print("Usage: squid build ENTRY.sq [OUTPUT.wasm] [--explain-proofs] [--no-cache] [--wasi [--export NAME] [--wasi-buffered-stdin]] [--wasm-opt[=O2|O3|O4|Os|Oz|none]] [--aot [--opt=fast|peak] [-o OUT]] [project options]");
         print("Plain guest checks (Python 3 and wasm2wat): --function NAME [--require no-indirect|no-owner|no-growth|no-scratch|no-bounds] [--max-scratch BYTES] [--max-journal BYTES] [--max-payload BYTES] [--json]");
         return;
     }
