@@ -464,6 +464,13 @@ io noop (): Unit => ()
             self.assertEqual(error["virtual_source"], data.read_text())
             self.assertEqual(error["primarySpan"]["line"], 2)
             self.assertEqual(error["provenance"]["module"], "./shape")
+            src.write_text('import { answer } from "./shape"\nio main (i: U32): U32 => answer i\n')
+            data.write_text("pub func answer (i: U32): U32 =>\n  let xs = #[1u32, 2]\n  return xs[i]\n")
+            for action in ("check", "build"):
+                report = cli(action, src, "--explain-proofs", "--json", status=1)
+                error = json.loads(report.splitlines()[0])
+                self.assertIn("i < xs.length", error["message"])
+                self.assertEqual(error["virtual_source"], data.read_text())
             self.assertFalse((root / "shape.sq").exists())
 
     def test_generator_constraints(self):

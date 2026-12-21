@@ -5177,3 +5177,49 @@ index bcbb219e..4daed444 100644
              s.fast_mem0.resize((new_bytes >> 2) as i64, 0);
          } else {
              // Migrate non-zero flat words to sparse chunk table before exceeding 1 MiB
+diff --git a/aot/desktop_driver.goose b/aot/desktop_driver.goose
+--- a/aot/desktop_driver.goose
++++ b/aot/desktop_driver.goose
+@@ -116,4 +116,5 @@
+         if i > at {
+             join(out,paths[at..i],name);
++            if wproc::WINDOWS { out.append(".exe"); }
+             if wproc::executable(out) { return true; }
+             out.clear();
+@@ -132,6 +133,11 @@
+     s.leaf.append(".work-");
+     for b in nonce { wtype::append_hex_padded(s.leaf,b,2); }
+-    let root = wwasi::native_cache_dir(cache,0);
+-    if root < 0 { fail(s,"failed to open private build cache"); }
++    // The caller already created the outer directory with inherited permissions.
++    // Let Windows create the actual cache with the current user's private ACL.
++    var private_dir: u8[>..] = [];
++    if wproc::WINDOWS { join(private_dir,cache,"native"); }
++    else { private_dir.append(cache); }
++    let root = wwasi::native_cache_dir(private_dir,0);
++    if root < 0 { fail(s,str("failed to open private build cache (",root,")")); }
+     if wwasi::platform_mutate(root,s.leaf,0,"",0) < 0 {
+         let _ = wwasi::native_ctl(root,0,0);
+@@ -199,5 +205,9 @@
+     if !stamp(s.compiler,s.saved) { fail(s,"failed to identify compiler"); }
+     format(s.vars,"PATH=",s.paths,"\x00");
+-    if wproc::WINDOWS { preserved(s.vars,"SystemRoot"); }
++    if wproc::WINDOWS {
++        preserved(s.vars,"SystemRoot");
++        preserved(s.vars,"TEMP");
++        preserved(s.vars,"TMP");
++    }
+     s.identity.append(s.saved);
+     s.identity.append(s.vars);
+diff --git a/aot/c_codegen.goose b/aot/c_codegen.goose
+--- a/aot/c_codegen.goose
++++ b/aot/c_codegen.goose
+@@ -42,5 +42,7 @@
+ fn c_file(dir: const u8[:], name: const u8[:], data: const u8[:]) -> bool {
+     var path: u8[>..]=[];
+-    format(path,dir,"/",name);
++    path.append(dir);
++    path.push(wpath::SEPARATOR);
++    path.append(name);
+     return wpath::replace_file(path,data);
+ }

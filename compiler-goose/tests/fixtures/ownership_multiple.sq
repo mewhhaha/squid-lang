@@ -1,0 +1,14 @@
+io run (n: U32): U32 =>
+  let xs = #[10, 11, 12, 13, 14]
+  let first = &xs[0..2]
+  let last = &xs[3..5]
+  xs[2] := n
+  xs[2] := self + 1
+  if first.length < 2 or last.length < 2: return 0
+  let a = first[1]
+  xs[0] := 42
+  let b = last[0]
+  xs[3] := 53
+  xs := self.push 1
+  if xs.length < 6: return 0
+  return a + b + xs[0] + xs[2] + xs[3] + xs[5]

@@ -37,7 +37,7 @@ type Policy=squid_execution_policy::Policy;
 type Options=project::Options;
 var require_index_proofs = true;
 enum Command {lex,parse,check_exports,check,build,dependencies,parse_project,check_project,build_project,doc_project}
-let usage:const u8[:]="Usage: squidc lex|parse|check SOURCE [SOURCE...]\n       squidc check-exports [--all] SOURCE [SOURCE...]\n       squidc build ENTRY OUTPUT.wasm [--dependencies FILE] [--profile] [project options]\n       squidc dependencies ENTRY OUTPUT.sqdep [project options]\n       squidc parse-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc check-project ENTRY [--check-only] [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc doc-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc build-project ENTRY OUTPUT.wasm [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none] [--profile]\n       squidc serve-project (owned project-build byte protocol)\n       --runtime-index-checks selects runtime index checks for serve-project or dependency bundles.\n       squidc check|build also accepts explicit --prelude PATH|none (default: none).\n       Project options accept --input-mode project|source (default: project).\n       --check-only (check, check-project) stops after semantic checking and skips ownership/uniqueness lowering.\n       --all (check-exports) checks signatures on all module declarations.\n       --profile (build, build-project) adds phase clocks to the stats record.\n       --test (build, build-project, serve-project) exports test declarations and their metadata.\n       --relaxed-simd (build, build-project, serve-project) enables Wasm 3.0 relaxed SIMD (FMA, min/max, trunc).\n       --tail-calls (build, build-project, serve-project) enables Wasm 3.0 return_call for non-self tail calls.\n       --wasm3 (build, build-project, serve-project) enables both --relaxed-simd and --tail-calls.\n       --stack-mb 1..1024 (build, build-project, serve-project) sets stack memory budget in MiB (default: 128).\n       --heap-mb 1..1024 (build, build-project, serve-project) sets heap memory budget in MiB (default: 128).\n       --no-parallel-dispatch (serve-project) emits local batches and sparks for hosts without squid:par.dispatch.\n       --transport-mb 1..1024 (build, build-project, serve-project) sets host transport budget in MiB (default: 2).\n       --inference-budget STEPS sets a process-local inference limit (default: 1000000).\n       --frontend-workers 1..16 (build, build-project, serve-project) opts into independent module checks.\n       --semantic-workers 1..16 (build, build-project, serve-project) lowers modules on workers.\n\nSquid compiler written in Goose. JSON-lines diagnostics and stage metrics\nare written to stdout. Parse coverage and executable coverage are distinct.\n\n";
+let usage:const u8[:]="Usage: squidc lex|parse|check SOURCE [SOURCE...]\n       squidc check-exports [--all] SOURCE [SOURCE...]\n       squidc build ENTRY OUTPUT.wasm [--dependencies FILE] [--profile] [project options]\n       squidc dependencies ENTRY OUTPUT.sqdep [project options]\n       squidc parse-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc check-project ENTRY [--check-only] [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc doc-project ENTRY [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none]\n       squidc build-project ENTRY OUTPUT.wasm [--std-root DIR] [--alias PREFIX=DIR] [--prelude PATH|none] [--profile]\n       squidc serve-project (owned project-build byte protocol)\n       --explain-proofs (check, build) explains the first missing strict bounds proof.\n       --runtime-index-checks selects runtime index checks for serve-project or dependency bundles.\n       squidc check|build also accepts explicit --prelude PATH|none (default: none).\n       Project options accept --input-mode project|source (default: project).\n       --check-only (check, check-project) stops after semantic checking and skips ownership/uniqueness lowering.\n       --all (check-exports) checks signatures on all module declarations.\n       --profile (build, build-project) adds phase clocks to the stats record.\n       --test (build, build-project, serve-project) exports test declarations and their metadata.\n       --relaxed-simd (build, build-project, serve-project) enables Wasm 3.0 relaxed SIMD (FMA, min/max, trunc).\n       --tail-calls (build, build-project, serve-project) enables Wasm 3.0 return_call for non-self tail calls.\n       --wasm3 (build, build-project, serve-project) enables both --relaxed-simd and --tail-calls.\n       --stack-mb 1..1024 (build, build-project, serve-project) sets stack memory budget in MiB (default: 128).\n       --heap-mb 1..1024 (build, build-project, serve-project) sets heap memory budget in MiB (default: 128).\n       --no-parallel-dispatch (serve-project) emits local batches and sparks for hosts without squid:par.dispatch.\n       --transport-mb 1..1024 (build, build-project, serve-project) sets host transport budget in MiB (default: 2).\n       --inference-budget STEPS sets a process-local inference limit (default: 1000000).\n       --frontend-workers 1..16 (build, build-project, serve-project) opts into independent module checks.\n       --semantic-workers 1..16 (build, build-project, serve-project) lowers modules on workers.\n\nSquid compiler written in Goose. JSON-lines diagnostics and stage metrics\nare written to stdout. Parse coverage and executable coverage are distinct.\n\n";
 type Argument=const u8[:];
 struct Arguments {items:Argument[:]=default<Argument[:]>(),bytes:u8[:]=default<u8[:]>()}
 reusable[] var argument_bytes:u8[>..]=[];
@@ -211,6 +211,7 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
   while at<args.len {
    if args[at]=="--test" {test_mode=true;at+=1;continue;}
    if args[at]=="--no-parallel-dispatch" {parallel_dispatch=false;at+=1;continue;}
+   if args[at]=="--explain-proofs" {squid_index_proofs::explain_proofs=true;at+=1;continue;}
    if args[at]=="--runtime-index-checks" {runtime_index_checks=true;at+=1;continue;}
    if args[at]=="--single-shot" {single_shot=true;at+=1;continue;}
    if args[at]=="--report-alloc" {report_alloc=true;at+=1;continue;}
@@ -235,6 +236,7 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
   squid_config_state::configureReportAlloc(report_alloc);
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
+  if runtime_index_checks && squid_index_proofs::explain_proofs {return false,Error.invalid_serve_arguments;}
   squid_config_state::configureRuntimeIndexChecks(runtime_index_checks);
   squid_config_state::configureParallelDispatch(parallel_dispatch);
   let error=squid_reuse_project_server::run(squid_io::Reader{0},stdout,squid_config_state::configured_identity,policy);return error==Error.none,error;
@@ -253,7 +255,11 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
    let arg=args[at];
    // Boolean flags taking no value.
    if arg=="--runtime-index-checks" {runtime_indices=true;at+=1;continue;}
-   if arg=="--require-index-proofs" {if !isBuild(command)&&command!=Command.check&&command!=Command.check_project {return false,Error.none;}explicit_proofs=true;at+=1;continue;}
+   if arg=="--require-index-proofs" || arg=="--explain-proofs" {
+    if !isBuild(command)&&command!=Command.check&&command!=Command.check_project {return false,Error.none;}
+    if arg=="--explain-proofs" {squid_index_proofs::explain_proofs=true;}
+    explicit_proofs=true;at+=1;continue;
+   }
    if arg=="--check-only" {if command!=Command.check&&command!=Command.check_project {return false,Error.none;}check_only=true;at+=1;continue;}
    if arg=="--profile" {if !isBuild(command) {return false,Error.none;}profile=true;at+=1;continue;}
    if arg=="--test" {if !isBuild(command) && command!=Command.dependencies {return false,Error.none;}test_mode=true;at+=1;continue;}
@@ -289,6 +295,10 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
   squid_config_state::configureReportAlloc(report_alloc);
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
+  if squid_index_proofs::explain_proofs && (runtime_indices || check_only || dependency_path.present) {
+   let error=squid_io::write_all(stderr,"--explain-proofs requires a strict check or build without --runtime-index-checks, --check-only or --dependencies.\n");
+   return false,error;
+  }
   if runtime_indices {
    if explicit_proofs {return false,Error.none;}
    if command!=Command.dependencies && command!=Command.build_project && command!=Command.check_project && !dependency_path.present {return false,Error.none;}

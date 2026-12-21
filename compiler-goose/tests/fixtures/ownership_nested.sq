@@ -1,0 +1,22 @@
+type Column is data = $Column { xs: #[5; U32], serial: U32 }
+type State is data = $State { left: Column, right: Column }
+
+io run (n: U32): U32 =>
+  let state = $State {
+    left: $Column { xs: #[10, 11, 12, 13, 14], serial: 0 },
+    right: $Column { xs: #[20, 21, 22, 23, 24], serial: 1 }
+  }
+  let first = &state.left.xs[..2]
+  let last = &state.left.xs[3..]
+  let other = &state.right.xs[..1]
+  state.left.xs[2] := n
+  state.left.serial := 42
+  state.right.xs[3] := 6
+  state.left.xs[2] := self + 1
+  if first.length < 2 or last.length == 0 or other.length == 0: return 0
+  let a = first[1] + other[0]
+  state.left.xs[0] := 42
+  state.right.xs[0] := 7
+  let b = last[0]
+  state.left.xs[3] := 53
+  return a + b + state.left.xs[0] + state.left.xs[2] + state.left.xs[3] + state.right.xs[0] + state.right.xs[3]

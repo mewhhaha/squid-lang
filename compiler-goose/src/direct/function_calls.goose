@@ -3619,7 +3619,12 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             var instance: u32 = 0;
             var error = Error.none;
             var resolved_parallel_spec = false;
-            if call_spec.len > 0 || call_spec.constants_len > 0 || call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 || call_spec.effect_vars_len > 0 {
+            if f.lexical_len > 0 && f.lexical_len <= 16 && f.call_spec_depth < 4 &&
+                !body.exported && !caller_inferring && !has_worker_arr_arg && evidence_context == 0 {
+                specializeHandlers(g, f, tm, body, call_spec);
+            }
+            if call_spec.len > 0 || call_spec.constants_len > 0 || call_spec.host_ro_mask != 0 ||
+                call_spec.guest_view_mask != 0 || call_spec.effect_vars_len > 0 || call_spec.handlers_len > 0 {
                 let existing_spec = g.findCallSpec(call_spec);
                 var reused_inst = false;
                 if existing_spec != 0 {
@@ -3634,7 +3639,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 }
                 var limit: u8 = 8;
                 if !any_comptime_u32 {
-                    let view_only = call_spec.len == 0 && call_spec.constants_len == 0 &&
+                    let view_only = call_spec.len == 0 && call_spec.constants_len == 0 && call_spec.handlers_len == 0 &&
                         (call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0);
                     if call_spec.constants_len > 0 { limit = 4; }
                     else if !view_only && body_nodes > 1024 { limit = 2; }
@@ -3795,7 +3800,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 }
             }
             let par_spec_blocked = resolved_parallel_spec &&
-                (call_spec.len != 0 || call_spec.constants_len != 0 || call_spec.effect_vars_len != 0 ||
+                (call_spec.len != 0 || call_spec.constants_len != 0 || call_spec.effect_vars_len != 0 || call_spec.handlers_len != 0 ||
                  (call_spec.host_ro_mask == 0 && call_spec.guest_view_mask == 0));
             if call_peer_idx < 0 && instance != f.instance_id && !par_spec_blocked && !(g.s.has_rt && g.s.rt.has_fork) && !g.s.instances[f.instance_id].inferring {
                 let ext_spec, ext_peer = resolveWorkerSpec(g, instance, true);

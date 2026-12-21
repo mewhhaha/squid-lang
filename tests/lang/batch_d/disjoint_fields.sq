@@ -125,3 +125,125 @@ test "branches preserve separate buffers and end an iteration borrow":
   use test.eq "swap back" #[3, 4] (passes 3)
   let result = collect ($Frame { labels: #[1, 2, 4], nodes: #[] })
   use test.eq "handoff after foreach" #[2, 0, 1, 2, 4] result.nodes
+
+func edit_edges (n: U32): U32 =>
+  let xs = #[0u32, n, 2, 0]
+  let middle = &xs[1..3]
+  xs[0] := 4
+  xs[3] := 8
+  xs[0] := self + 1
+  if middle.length < 2: return 0
+  let sum = middle[0] + middle[1]
+  xs[1] := 16
+  xs := self.push 32
+  if xs.length < 5: return 0
+  return sum + xs[0] + xs[1] + xs[3] + xs[4]
+
+@[test.suite]
+test "one borrowed range survives writes on both sides until its last read":
+  use test.eq "inner values and updated edges" 70 (edit_edges 7)
+
+func guarded_rows (i: U32) -> (j: U32): U32 =>
+  let grid: #[#[1; U32]] = #[#[11], #[12]]
+  if i >= grid.length or j >= grid.length: return 0
+  if i == j: return 1
+  let row = grid[i]
+  grid[j][0] := 6
+  grid[j][0] := self + 3
+  return row[0] + grid[j][0]
+
+@[test.suite]
+test "an early return separates two rows for subsequent writes":
+  use test.eq "equal" 1 (guarded_rows 0 0)
+  use test.eq "out of range" 0 (guarded_rows 0 2)
+  use test.eq "left to right" 20 (guarded_rows 0 1)
+  use test.eq "right to left" 21 (guarded_rows 1 0)
+
+func update_outside (lo: U32) -> (hi: U32) -> (i: U32): U32 =>
+  let xs = #[10, 11, 12, 13]
+  if lo >= hi or hi > xs.length or i >= xs.length: return 0
+  if i < lo or i >= hi:
+    let window = &xs[lo..hi]
+    xs[i] := 20
+    xs[i] := self + 2
+    if window.length == 0: return 0
+    return window[0] + xs[i]
+  return 1
+
+@[test.suite]
+test "a guard separates writes from a variable slice":
+  use test.eq "before" 33 (update_outside 1 3 0)
+  use test.eq "inclusive start" 1 (update_outside 1 3 1)
+  use test.eq "last inside" 1 (update_outside 1 3 2)
+  use test.eq "exclusive end" 33 (update_outside 1 3 3)
+  use test.eq "beyond end" 32 (update_outside 0 1 3)
+  use test.eq "out of bounds" 0 (update_outside 0 4 4)
+
+func update_gap (a: U32) -> (b: U32) -> (i: U32): U32 =>
+  let xs = #[10, 11, 12, 13, 14]
+  if a > xs.length or b > xs.length or i >= xs.length: return 0
+  if i < a or i >= b: return 1
+  let left = &xs[..a]
+  let right = &xs[b..]
+  xs[i] := 20
+  xs[i] := self + 2
+  if left.length == 0 or right.length == 0: return 0
+  return left[0] + right[0] + xs[i]
+
+@[test.suite]
+test "a write between two live slices must miss both":
+  use test.eq "left boundary" 45 (update_gap 1 3 1)
+  use test.eq "right boundary" 1 (update_gap 1 3 3)
+  use test.eq "inside left" 1 (update_gap 2 4 1)
+  use test.eq "between" 46 (update_gap 1 4 2)
+  use test.eq "overlapping reads leave no gap" 1 (update_gap 3 2 2)
+
+type Columns is data = $Columns { xs: #[5; U32], ys: #[2; U32], serial: U32 }
+
+func write_columns (i: U32): U32 =>
+  let state = $Columns { xs: #[10, 11, 12, 13, 14], ys: #[20, 21], serial: 0 }
+  if i >= state.xs.length or i < 2 or i >= 3: return 0
+  let first = &state.xs[..2]
+  let last = &state.xs[3..]
+  let other = &state.ys[..1]
+  state.xs[i] := 6
+  state.serial := 7
+  state.ys[1] := 8
+  state.xs[i] := self + state.serial
+  if first.length < 2 or other.length == 0 or last.length == 0: return 0
+  let saved = first[1] + other[0]
+  state.xs[1] := 9
+  state.ys[0] := 10
+  return saved + last[0] + state.xs[i] + state.xs[1] + state.ys[0] + state.ys[1]
+
+@[test.suite]
+test "disjoint writes preserve independent readers of array fields":
+  use test.eq "before gap" 0 (write_columns 1)
+  use test.eq "inside gap" 84 (write_columns 2)
+  use test.eq "after gap" 0 (write_columns 3)
+
+type Table is data = $Table { left: Columns, right: Columns }
+
+func write_nested (i: U32) -> (end: U32): U32 =>
+  let state = { table: $Table {
+    left: $Columns { xs: #[10, 11, 12, 13, 14], ys: #[1, 2], serial: 0 },
+    right: $Columns { xs: #[20, 21, 22, 23, 24], ys: #[3, 4], serial: 0 }
+  } }
+  if i >= 5 or end > 5 or i < end: return 0
+  let head = &state.table.left.xs[..end]
+  let other = &state.table.right.xs[..1]
+  state.table.left.xs[i] := 6
+  state.table.left.serial := 7
+  state.table.left.xs[i] := self + state.table.left.serial
+  if head.length == 0 or other.length == 0: return 1
+  let saved = head[0] + other[0]
+  state.table.left.xs[0] := 42
+  return saved + state.table.left.xs[0] + state.table.left.xs[i]
+
+@[test.suite]
+test "a guarded write uses the complete path to a nested array":
+  use test.eq "inside the slice" 0 (write_nested 1 2)
+  use test.eq "exclusive end" 85 (write_nested 2 2)
+  use test.eq "beyond the end" 85 (write_nested 4 2)
+  use test.eq "empty slice" 1 (write_nested 0 0)
+  use test.eq "out of bounds" 0 (write_nested 5 2)

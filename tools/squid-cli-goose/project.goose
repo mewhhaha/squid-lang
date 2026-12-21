@@ -111,7 +111,7 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:], action: Text 
         var explicit_index = find(extra,"--require-index-proofs\0") >= 0 || find(extra,"--runtime-index-checks\0") >= 0;
         var explicit_budget = false;
         for opt in options {
-            if one_of(opt,"--runtime-index-checks --require-index-proofs") { explicit_index = true; }
+            if one_of(opt,"--runtime-index-checks --require-index-proofs --explain-proofs") { explicit_index = true; }
             if opt == "--inference-budget" { explicit_budget = true; }
         }
         if runtime && !explicit_index { cmd.append("--runtime-index-checks\0"); }

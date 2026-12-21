@@ -55,12 +55,22 @@ recursive fn operationBody(g: Generator&, f: Fn&, instance_id: u32, argument: Va
     opIndex(g, OP_global_set, effect_context);
     return result, Error.none;
 }
+// A literal arm may capture a mutable cell. Its adapter is still fixed
+// even when general closure specialization cannot propagate its captures.
+recursive fn providerImplementation(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    if m.node(id).tag != squid_check_core::Tag.closure { return expr(g, f, id); }
+    let value, error = closureNode(g, f, id, target);
+    if error == Error.none { refine(g, f, m.typeOf(id), value.ty); }
+    return value, error;
+}
+
 // `@effect.provider Operation implementation`: the implementation closure.
-recursive fn effectProvider(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn effectProvider(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, Error {
     let n = g.units[f.unit - 1].node(id);
     let ty, error = typeOf(g, f, id);
     if error != Error.none { return neverVal(), error; }
-    let implementation, error = expr(g, f, n.b);
+    let implementation, error = providerImplementation(g, f, n.b, target);
     if error != Error.none { return implementation, error; }
     if implementation.ty == wasmty::never { return implementation, Error.none; }
     let merr = materializeVal(g, f, implementation);
@@ -152,7 +162,8 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let child = g.units[f.unit - 1].extra[ei];
         let cn = g.units[f.unit - 1].node(child);
         if cn.tag == squid_check_core::Tag.effect_provider {
-            let prov, perr = expr(g, f, child);
+            var target: u32 = 0;
+            let prov, perr = effectProvider(g, f, child, target);
             if perr != Error.none {
                 for ci in 0..cell_count {
                     bindPut(g, f, outer_bs[ci], prev_vals[ci]);
@@ -191,7 +202,7 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 enc_slot = es;
                 dec_slot = ds;
             }
-            pushFrameWithBatch(g, f, g.operationId(shape.a), w(g, prov, 0), w(g, prov, 1), prev_frame, enc_slot, dec_slot);
+            pushFrameWithBatch(g, f, shape.a, w(g, prov, 0), w(g, prov, 1), prev_frame, enc_slot, dec_slot, target);
             let next_frame = local32(g, f);
             opIndex(g, OP_global_get, effect_context);
             opIndex(g, OP_local_set, next_frame);
@@ -262,7 +273,7 @@ recursive fn handleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         provider => {
             let pmerr = materializeVal(g, f, provider);
             if pmerr != Error.none { return neverVal(), pmerr; }
-            pushFrame(g, f, g.operationId(shape.a), w(g, provider, 0), w(g, provider, 1), saved);
+            pushFrame(g, f, shape.a, w(g, provider, 0), w(g, provider, 1), saved);
         },
         state_provider => {
             let get_operation = g.types.words[shape.a];
@@ -280,12 +291,10 @@ recursive fn handleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let set, set_target, error = stateAccessor(g, f, emit::InstanceKind.state_set, state, id);
             if error != Error.none { return neverVal(), error; }
             let frame = local32(g, f);
-            pushFrame(g, f, g.operationId(get_operation), get, address, saved);
-            if f.lexical_len <= 16 { f.lexical[f.lexical_len - 1].instance = get_target; }
+            pushFrame(g, f, get_operation, get, address, saved, get_target);
             opIndex(g, OP_global_get, effect_context);
             opIndex(g, OP_local_set, frame);
-            pushFrame(g, f, g.operationId(set_operation), set, address, frame);
-            if f.lexical_len <= 16 { f.lexical[f.lexical_len - 1].instance = set_target; }
+            pushFrame(g, f, set_operation, set, address, frame, set_target);
         },
         _ => {
             g.failOpen(m, id);
@@ -319,6 +328,43 @@ fn memoryOp(g: Generator&, code: u8, offset: u32) {
     uleb(g, 2);
     uleb(g, offset);
 }
+// An open row alone says nothing about which operations the callee uses.
+// Carry the suffix down to its outermost named operation. Keep intervening
+// frames in order so their addresses can be recovered from the current head.
+// Match the declaration here, then check all type arguments at the use site.
+fn specializeHandlers(g: const Generator&, f: const Fn&, m: const Module&, body: const squid_check_core::Body&, spec: emit::CallSpec&) {
+    var ty = m.binding(body.binding).ty;
+    var start = f.lexical_len;
+    for _ in m.bodyParameters(body) {
+        let arrow, err = m.types.withoutForall(ty);
+        if err != squid_error::Error.none { return; }
+        let n = m.types.node(arrow);
+        if n.tag != squid_check_types::Tag.function { return; }
+        for label in m.types.rowLabels(n.c) {
+            let identity = m.types.operation(label).identity;
+            for i in 0..start {
+                if g.types.nominalIdentity(f.lexical[i].operation) == identity {
+                    start = i;
+                    break;
+                }
+            }
+        }
+        ty = n.b;
+    }
+    if start == f.lexical_len { return; }
+    // A first-class use may also require the shared body. Bound the cost
+    // of emitting a second copy, especially for large orchestration code.
+    var nodes: i64 = 0;
+    countAstNodesBounded(m, body.root, nodes, 257);
+    if nodes > 256 { return; }
+    spec.handlers_len = (f.lexical_len - start) as u8;
+    spec.depth = f.call_spec_depth + 1;
+    for i in start..f.lexical_len {
+        let frame = f.lexical[i];
+        spec.handlers[i - start] = emit::HandlerTarget { frame.operation, frame.instance };
+    }
+}
+
 // Only calls syntactically applying an operation may use this evidence.
 // First-class operation values keep their invocation-time lookup.
 fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val, bool, Error {
@@ -330,12 +376,11 @@ fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val,
     let info = m.operationValue(head);
     let operation, err = operationType(g, f, info.identity, m.operationValueArguments(head), head);
     if err != Error.none { return neverVal(), true, err; }
-    let op_id = g.operationId(operation);
     var at = f.lexical_len;
     while at > 0 {
         at -= 1;
         let known = f.lexical[at];
-        if known.operation != op_id { continue; }
+        if known.operation != operation { continue; }
         let signature, serr = lower(g, f, info.signature, head);
         if serr != Error.none { return neverVal(), true, serr; }
         let argument, aerr = expr(g, f, arg);
@@ -353,6 +398,7 @@ fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val,
         lget(g, known.address); loadI32(g, 8); lset(g, env);
         if known.instance != 0 {
             reportDecision(g, f, id, "handler", "known", "lexical-target");
+            g.recordDep(known.instance);
             let result, error = callClosureInstanceDirect(g, f, known.instance, env, signature, argument, id, false);
             lget(g, saved); gset(g, ctx);
             return result, true, error;
@@ -372,7 +418,8 @@ fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val,
 // and makes it the effect context. `slot` and `environment` are locals.
 // Uses 24 bytes only when `std/sys_wire` is loaded (preserving 16-byte layout
 // for all non-sys programs).
-fn pushFrameWithBatch(g: Generator&, f: Fn&, operation_id: u32, slot: u32, environment: u32, previous: u32, enc_slot: u32, dec_slot: u32) {
+fn pushFrameWithBatch(g: Generator&, f: Fn&, operation: Ty, slot: u32, environment: u32, previous: u32, enc_slot: u32, dec_slot: u32, target: u32 = 0) {
+    let operation_id = g.operationId(operation);
     let effect_context = g.runtime_().effect_context;
     let has_batch = g.s.has_use_batch && g.s.sys_wire_unit != 0;
     let frame = allocate(g, f, if has_batch { 24 } else { 16 });
@@ -393,15 +440,17 @@ fn pushFrameWithBatch(g: Generator&, f: Fn&, operation_id: u32, slot: u32, envir
     opIndex(g, OP_local_get, frame);
     opIndex(g, OP_global_set, effect_context);
     if f.lexical_len < 16 {
-        let index = findKnownClosure(f, slot, environment);
-        var instance: u32 = 0;
-        if index >= 0 { instance = f.known_closures[index].instance_id; }
-        f.lexical[f.lexical_len] = LexicalFrame { operation_id, frame, instance };
+        var instance = target;
+        if instance == 0 {
+            let index = findKnownClosure(f, slot, environment);
+            if index >= 0 { instance = f.known_closures[index].instance_id; }
+        }
+        f.lexical[f.lexical_len] = LexicalFrame { operation, frame, instance };
     }
     f.lexical_len += 1;
 }
-fn pushFrame(g: Generator&, f: Fn&, operation_id: u32, slot: u32, environment: u32, previous: u32) {
-    pushFrameWithBatch(g, f, operation_id, slot, environment, previous, 0, 0);
+fn pushFrame(g: Generator&, f: Fn&, operation: Ty, slot: u32, environment: u32, previous: u32, target: u32 = 0) {
+    pushFrameWithBatch(g, f, operation, slot, environment, previous, 0, 0, target);
 }
 // A local holding the table slot of a state cell accessor closure.
 fn stateAccessor(g: Generator&, f: Fn&, kind: InstanceKind, state: Ty, id: u32) -> u32, u32, Error {

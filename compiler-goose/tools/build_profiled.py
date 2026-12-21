@@ -73,7 +73,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=COMPILER / "build", prefix="pgo-") as work:
         tree = Path(work)
         (tree / "std").mkdir()
-        shutil.copy2(ROOT / "std/prelude.sq", tree / "std")
+        for module in (ROOT / "std").glob("*.sq"):
+            shutil.copy2(module, tree / "std")
         work = tree / "compiler-goose"
         work.mkdir()
         shutil.copytree(COMPILER / "src", work / "src")

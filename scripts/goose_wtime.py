@@ -71,7 +71,7 @@ def stage_sources(dest):
                    cwd=root, check=True)
 
 
-def rebuild_x64_aot(bootstrap):
+def rebuild_x64_aot(bootstrap, windows=False):
     # The release binary bootstraps the compiler with the vector alias fix.
     stage = bootstrap.parent / "wtime"
     stage_sources(stage / "src")
@@ -79,22 +79,32 @@ def rebuild_x64_aot(bootstrap):
     goosew = subprocess.check_output(
         ["sh", BUILD.parent / "compiler-goose/build.sh", "--print-goosew"], text=True
     ).strip()
-    subprocess.run([sys.executable, stage / "scripts/build.py", "--target", "wtime-aot",
-                    "--goosew", goosew, "--wtime-aot", bootstrap], check=True)
+    command = [sys.executable, stage / "scripts/build.py", "--target", "wtime-aot",
+               "--goosew", goosew, "--wtime-aot", bootstrap]
+    if windows:
+        # wtime's Windows linker runs on the Linux x64 bootstrap.
+        subprocess.run([*command, "--windows"], check=True)
+        (stage / "build/wtime-aot.exe").replace(BUILD / "wtime-aot.exe")
+        return
+    subprocess.run(command, check=True)
     subprocess.run([sys.executable, stage / "scripts/package_aot.py", bootstrap,
                     "--compiler", stage / "build/wtime-aot.host.elf"], check=True)
 
 
-def install_tools():
+def install_tools(windows_aot=False):
     cpu = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine())
     os_name = {"Linux": "unknown-linux-gnu", "Darwin": "apple-darwin", "Windows": "pc-windows-msvc"}
     target = f"{cpu}-{os_name[platform.system()]}"
+    if windows_aot and target != "x86_64-unknown-linux-gnu":
+        raise SystemExit("--windows-aot requires Linux x64")
     ext, suffix = ".tar.gz", ""
     if platform.system() == "Windows":
         ext, suffix = ".zip", ".exe"
     BUILD.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         for tool, digest in zip(("wtime-cli", "wtime-aot"), TOOLS[target]):
+            if windows_aot and tool != "wtime-aot":
+                continue
             archive = Path(tmp) / f"{tool}-{VERSION}-{target}{ext}"
             download(f"https://github.com/mewhhaha/wtime/releases/download/{VERSION}/{archive.name}",
                      archive, digest)
@@ -108,10 +118,12 @@ def install_tools():
                     bundle.extract(name, tmp, filter="data")
             binary.chmod(0o755)
             if tool == "wtime-aot" and target == "x86_64-unknown-linux-gnu":
-                rebuild_x64_aot(binary)
+                rebuild_x64_aot(binary, windows_aot)
+                if windows_aot:
+                    return
             binary.replace(BUILD / name)
     shutil.copyfile(sources() / "LICENSE-MIT", BUILD / "LICENSE-wtime-MIT")
 
 
 if __name__ == "__main__":
-    install_tools()
+    install_tools(sys.argv[1:] == ["--windows-aot"])

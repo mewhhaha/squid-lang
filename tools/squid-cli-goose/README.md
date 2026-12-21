@@ -15,6 +15,13 @@ build/squid lint --json examples/streams.sq
 build/squid lsp --stdio
 ```
 
+Use `squid check entry.sq --explain-proofs` or
+`squid build entry.sq out.wasm --explain-proofs` to request strict bounds
+checking even when the project defaults to runtime checks. The first
+failure includes the missing comparison where the source is available.
+The flag also works with `--json`. It conflicts with explicit
+`--runtime-index-checks`, `--check-only` and `--dependencies`.
+
 The compiler gate uses this executable for the Squid suites.
 `just test-cli` exercises the editor commands, including compiler
 diagnostics on an unsaved file. Run `just test-goose-host` with WABT

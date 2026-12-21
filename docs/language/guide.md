@@ -741,19 +741,19 @@ the payload tuple. A tuple of `Result` values with a common error type works
 similarly. Arguments evaluate normally, then `sequence` returns the first
 failure from left to right, or all the payloads in order.
 
-Use `consume.both` to compute two results in one traversal. Nest pairs
-to group related results. Each branch processes items in order until it
-stops, and both finish even if the input is empty.
+Use `consume.both` for two results or `consume.four` for four in one
+traversal. The latter runs one combined step per item and returns a flat
+tuple in the same order as the consumers. Each branch can stop on its
+own. The producer stops when all branches are done. Every branch finishes
+even when the input is empty.
 
 ```squid
 import * as consume from "std/consume"
 import * as iter from "std/iter"
 
 func stats (scores: &[U32]) =>
-  let totals = consume.both (consume.sum (), consume.count ())
-  let bounds = consume.both (consume.min (), consume.max ())
-  let ((sum, count), (low, high)) = iter.reduce (consume.both (totals, bounds)) scores
-  return (sum, count, low, high)
+  let summary = consume.four (consume.sum (), consume.count (), consume.min (), consume.max ())
+  return iter.reduce summary scores
 ```
 
 Declare nominal algebraic types with `type ... is data`, including generic
@@ -2189,23 +2189,92 @@ access := step access
 A slice (`&rows[a..b]`) borrows its owner's elements for reading.
 Assigning through its index is a type error, including through a slice
 stored in a record or passed to a generic writer. After the last read, the
-owner can be updated with `rows[i] := next`. You can also write outside a
-single borrowed range when the compiler can prove the write is disjoint.
-For example, the end of a slice is exclusive, so this returns 11.
+owner can be updated with `rows[i] := next`. You can also write while
+slices are live if each write is provably outside all of them.
+The end of a slice is exclusive, so both writes here leave the first
+element untouched. This returns 11.
 
 ```squid
-let values = #[11, 12]
+let values = #[11, 12, 13]
 let first = &values[0..1]
 values[1] := 9
+values[2] := 10
 if first.length == 0: return 0
 return first[0]
 ```
 
-For a deeply owned grid, `let row = grid[i]` can coexist with
-`grid[j][0] := 9` inside `if i != j:`. The comparison must resolve to a
-primitive that proves the indices differ. Both indices still need bounds
-checks or bounds proofs. This proof covers one write while the borrow is
-live. Finish reading the view before a second write or a resize.
+Two slices can overlap each other. The write must miss both until you
+finish reading one of them. Here index 2 lies in the gap. After reading
+`left` for the last time you can also update index 0 while `right` is
+still live.
+
+```squid
+let xs = #[10, 11, 12, 13, 14]
+let left = &xs[..2]
+let right = &xs[3..]
+xs[2] := 20
+if left.length == 0 or right.length == 0: return 0
+let saved = left[0]
+xs[0] := 42
+return saved + right[0] + xs[2]
+```
+
+The compiler follows nested record fields. Here the two slices leave a
+gap at index 2. Updating `serial` preserves both borrows, so the second
+write must still fall in the gap.
+
+```squid
+let state: { left: { xs: #[5; U32], serial: U32 } } =
+  { left: { xs: #[10, 11, 12, 13, 14], serial: 0 } }
+let left = &state.left.xs[..2]
+let right = &state.left.xs[3..]
+state.left.xs[2] := 6
+state.left.serial := 7
+state.left.xs[2] := self + state.left.serial
+if left.length == 0 or right.length == 0: return 0
+return left[0] + right[0] + state.left.xs[2]
+```
+
+An independently owned `state.right.xs` can still be updated at any
+valid index. Keeping a name for all of `state.left` live across the
+write would block it, since that name could read the gap too.
+
+When the endpoints vary, guard the write with `if i < lo or i >= hi:`.
+You can also return early on overlap. In this example, `i == lo` returns
+early and `i == hi` can proceed if the index is in bounds.
+
+```squid
+let xs = #[10, 11, 12, 13]
+if lo >= hi or hi > xs.length or i >= xs.length: return 0
+if i >= lo and i < hi: return 1
+let window = &xs[lo..hi]
+xs[i] := 20
+if window.length == 0: return 0
+return window[0] + xs[i]
+```
+
+For a deeply owned grid, you can read one row while updating another
+inside `if i != j:`. You can also return early when the indices match.
+Here the guard checks both bounds and rules out overlap for both writes.
+
+```squid
+let grid: #[#[1; U32]] = #[#[11], #[12]]
+if i >= grid.length or j >= grid.length or i == j: return 0
+let row = grid[i]
+grid[j][0] := 6
+grid[j][0] := self + 3
+return row[0] + grid[j][0]
+```
+
+The comparison must resolve to a primitive that proves the indices
+differ. Reassigning an index requires fresh evidence for that index.
+Finish reading the row before resizing the grid, handing off the owner
+or writing to a possibly overlapping element.
+
+Use `squid check entry.sq --explain-proofs` to see which bound is missing.
+For example, when reading `values[i]`, the compiler can ask for
+`i < values.length`. If an update conflicts with a named borrow, the
+diagnostic can identify the binding that still holds it.
 
 The compiler treats the borrow as retained if you store it in a record,
 tuple or array, pass it to a function value, or carry an element that

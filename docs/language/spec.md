@@ -1118,14 +1118,36 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      scalar and logical operations, or use a verified pure, read-only scalar
      accessor. A consuming guard prevents transfer, as do shared or borrowed
      inputs.
-   - With one direct read of a deeply owned array, a write to a storage-free
-     leaf can proceed during that borrow if its outer index is disjoint.
-     Different constant indices qualify. For a single element, the true arm
-     of an `if` can establish distinct indices using primitive `!=`, `<` or
-     `>` on the same bindings, including in an `and` condition. For a view,
-     the exclusive end itself or a constant provably outside the interval
-     qualifies. Bounds checks apply independently. Resizing or transferring
-     the whole array still requires the borrow to have ended.
+   - With direct reads of a deeply owned array, each write to a
+     storage-free leaf must prove that its outer index is outside every
+     live read. Read ranges may overlap each other. Each read stays live
+     across writes until its own last use. If a reader escapes, ending
+     the other reads cannot restore exclusive ownership.
+     This rule follows direct record fields up to the first array
+     index. For example, a write to `state.left.xs[i]` must exclude
+     every live read of `state.left.xs`. A live alias of `state`,
+     `state.left` or the whole array blocks the write. Independently
+     owned siblings, including `state.right.xs`, stay separate. Updating
+     `state.left.serial` preserves the outstanding reads. Replacing
+     `state.left` disconnects those reads from the new value. The
+     replacement must establish ownership from its own source.
+     The proof does not compare indices across different levels of
+     nested arrays or rely on a user-defined accessor.
+     Different constant indices qualify. For a single
+     element, primitive U32 comparisons on the same bindings establish
+     distinct indices when `!=`, `<` or `>` is true, or when `==`, `<=`
+     or `>=` is false. For a slice `&xs[lo..hi]`, a write at `i` qualifies
+     if constants or primitive U32 comparisons on the same bindings prove
+     `i < lo` or `i >= hi`. The exclusive end itself qualifies. For a
+     suffix `&xs[lo..]`, the write must be strictly before `lo`.
+     A true `and` or false `or` establishes both operands. For a true `or`
+     or false `and`, each alternative must independently exclude overlap.
+     Primitive `not` reverses the outcome. These facts apply in the
+     corresponding arm. If one arm ends directly in `return`, `break`,
+     `continue` or a panic, the surviving outcome also applies to the
+     following statements in the same scope. Bounds checks apply
+     independently. Resizing or transferring the whole array still
+     requires the borrow to have ended.
    - After a direct field update (`box.serial := n`) with a numeric or Boolean
      replacement, reading that field on the resulting version of `box` does
      not extend the lifetime of its sibling storage. This also applies when

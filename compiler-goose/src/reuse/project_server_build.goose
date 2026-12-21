@@ -79,8 +79,6 @@ fn buildSources(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_b
     let committed,failure=buildSnapshot(writer,opened,replay,id,assets,profile,snapshot,cacheable);snapshot.deinit();return committed,failure;
 }
 fn buildSnapshot(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,snapshot:squid_reuse_revision_inputs::Snapshot&,cacheable:bool)->bool,Error {
-    var record:const squid_reuse_revision_inputs::Snapshot?=null;
-    if cacheable {record .= snapshot;}
     var allow_reuse=true;
     loop {
         var candidate=Retained{..};var reused=false;var load=SourceLoad{};
@@ -88,7 +86,7 @@ fn buildSnapshot(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
         load.sourceReads=snapshot.counts().source_reads;
         if error!=Error.none {candidate.deinit();if error==Error.out_of_memory {return false,error;}return false,operationFailure(writer,opened,id,err::error_name(error),"Compiler operation failed");}
         var retry=false;
-        let committed,failure=buildPrepared(writer,opened,replay,id,assets,profile,preparation,reused,candidate.source.lease!=0,load,retry,record);
+        let committed,failure=buildPrepared(writer,opened,replay,id,assets,profile,preparation,reused,candidate.source.lease!=0,load,retry,snapshot,cacheable);
         if committed && candidate.source.lease!=0 {
             if reused {candidate.completeFrom(opened.checked);}
             match preparation {ready payload=>{
@@ -119,7 +117,14 @@ fn indexProofSkips(opened: const OpenProject&, paths: const u8[:][:], skip: bool
         skip.push(squid_reuse_project::isStdPath(path, opts, root[..]) || (prelude.len != 0 && path == prelude[..]));
     }
 }
-fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,preparation:Preparation&,reused:bool,retainable:bool,load:SourceLoad,retry:bool&,snapshot:const squid_reuse_revision_inputs::Snapshot?)->bool,Error {
+fn proofSource(snapshot: const squid_reuse_revision_inputs::Snapshot&, path: const u8[:]) -> const u8[:] {
+    if squid_index_proofs::explain_proofs {
+        let captured = snapshot.capturedSource(path);
+        if captured.present { return captured.value; }
+    }
+    return "";
+}
+fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,preparation:Preparation&,reused:bool,retainable:bool,load:SourceLoad,retry:bool&,snapshot:const squid_reuse_revision_inputs::Snapshot&,cacheable:bool)->bool,Error {
     match preparation {
         inactive=>{return false,Error.missing_rejection_diagnostic;},
         rejected payload=>{let diagnostic,error=issue(payload.value,opened.entry);if error!=Error.none {return false,error;}return false,reject(writer,id,opened.revisions,diagnostic);},
@@ -160,7 +165,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                     let source = payload.value.units[failure.unit-1].span(failure.node);
                     let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
                     var message: u8[>..] = [];
-                    squid_index_proofs::describeFailure(payload.value.units, failure, if failure.source_unit != 0 { payload.value.paths[failure.source_unit-1] } else { "" }, message);
+                    squid_index_proofs::describeFailure(payload.value.units, failure, if failure.source_unit != 0 { payload.value.paths[failure.source_unit-1] } else { "" }, message, proofSource(snapshot, path));
                     return false, reject(writer, id, opened.revisions, Diagnostic{filename: path, stage: "check-project", code: code, start: source.start, end: source.end, message: message[..], ..});
                 }
             }
@@ -293,7 +298,9 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 validationUs:validation_us,
                 summaryBytes:if retained_state {image::summaryBytes(replay.state,sites.len)} else {sites.len*4},
             };
-            let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,current_non_staged,operands,!track,snapshot,analysis);
+            var record: const squid_reuse_revision_inputs::Snapshot? = null;
+            if cacheable { record .= snapshot; }
+            let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,current_non_staged,operands,!track,record,analysis);
             if operands>=0 {
                 // Relocations borrow the image. Never transfer or free it.
                 result.result.compiled.bytes=default<u8[:]>();

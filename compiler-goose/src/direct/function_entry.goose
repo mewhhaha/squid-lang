@@ -3930,7 +3930,7 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     if key.parent != 0 {
         if ((key.parent - 1) as i64) >= g.s.call_specs.len { return -1, -1; }
         let cs = g.s.call_specs[(key.parent - 1) as i64];
-        if cs.len != 0 || cs.constants_len != 0 || cs.effect_vars_len != 0 ||
+        if cs.len != 0 || cs.constants_len != 0 || cs.effect_vars_len != 0 || cs.handlers_len != 0 ||
             (cs.host_ro_mask == 0 && cs.guest_view_mask == 0) {
             return -1, -1;
         }
@@ -4179,6 +4179,21 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         if key.parent != 0 && ((key.parent - 1) as i64) < g.s.call_specs.len {
             let call_spec = g.s.call_specs[(key.parent - 1) as i64];
             f.call_spec_depth = call_spec.depth;
+            // Bind addresses from this invocation, never from the caller's
+            // locals. The frame layout and callback ABI stay unchanged.
+            if call_spec.handlers_len != 0 {
+                f.lexical_len = call_spec.handlers_len as i64;
+                gget(g, g.runtime_().effect_context);
+                var at = f.lexical_len;
+                while at > 0 {
+                    at -= 1;
+                    let target = call_spec.handlers[at];
+                    let address = local32(g, f);
+                    lset(g, address);
+                    f.lexical[at] = LexicalFrame { target.operation, address, target.instance };
+                    if at != 0 { lget(g, address); loadI32(g, 12); }
+                }
+            }
             if call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 {
                 for pi in 0..(inputs.len as i64) {
                     if pi >= 32 { break; }

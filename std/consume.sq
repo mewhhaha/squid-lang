@@ -121,6 +121,31 @@ pub func both (pair: own (Consumer [item, s, a], Consumer [item, t, b]))
       return (end_left l.value, end_right r.value)
     return (seed, step, finish)
 
+/// Run four consumers in a single step per item. Each can stop independently.
+/// Return the four results in input order, including for an empty source.
+@[inline]
+pub func four (sinks: own (Consumer [i, s, a], Consumer [i, t, b], Consumer [i, u, c], Consumer [i, v, d]))
+  : Consumer [i, (Step s, Step t, Step u, Step v), (a, b, c, d)] =>
+    let ((s0, step_a, end_a), (t0, step_b, end_b), (u0, step_c, end_c), (v0, step_d, end_d)) = sinks
+    let seed = (continue_with s0, continue_with t0, continue_with u0, continue_with v0)
+    let step = func (state: own (Step s, Step t, Step u, Step v)) -> x =>
+      let (a, b, c, d) = state
+      if a.more:
+        a := step_a self.value x
+      if b.more:
+        b := step_b self.value x
+      if c.more:
+        c := step_c self.value x
+      if d.more:
+        d := step_d self.value x
+      if a.more or b.more or c.more or d.more:
+        return continue_with (a, b, c, d)
+      return stop_with (a, b, c, d)
+    let finish = func (state: own (Step s, Step t, Step u, Step v)) =>
+      let (a, b, c, d) = state
+      return (end_a a.value, end_b b.value, end_c c.value, end_d d.value)
+    return (seed, step, finish)
+
 /// Only pass matching items to the consumer.
 @[inline]
 pub func filter (keep: item -> Bool) -> (sink: own (Consumer [item, s, b])): Consumer [item, s, b] =>

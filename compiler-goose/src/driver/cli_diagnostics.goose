@@ -3,6 +3,7 @@ namespace squid_cli;
 namespace check = squid_check_check;
 namespace err = squid_error;
 import .cli;
+import .index_proofs;
 import support.json;
 import support.json_adapters;
 import support.io;
@@ -25,7 +26,7 @@ fn emit<T>(stream:squid_io::Writer,value:T)->Error {var bytes:u8[>..]=[];let err
 struct BasicDiagnostic {kind:const u8[:]="diagnostic",filename:const u8[:],stage:const u8[:],code:const u8[:],start:u32,end:u32,message:const u8[:]}
 struct LowerDiagnostic {kind:const u8[:]="diagnostic",filename:const u8[:],stage:const u8[:]="lower",code:const u8[:],start:u32,end:u32,message:const u8[:],origin_kind:const u8[:] = "",origin_start:u32 = 0,origin_end:u32 = 0,subject_start:u32 = 0,subject_end:u32 = 0,holder_start:u32 = 0,holder_end:u32 = 0}
 fn diagnostic(writer:squid_io::Writer,filename:const u8[:],stage:const u8[:],code:const u8[:],start:u32,end:u32,message:const u8[:])->Error {return emit(writer,BasicDiagnostic{filename:filename,stage:stage,code:code,start:start,end:end,message:message,..});}
-fn lowerDiagnostics(writer:squid_io::Writer,filename:const u8[:],module:const squid_check_core::Module&)->Error {
+fn lowerDiagnostics(writer:squid_io::Writer,filename:const u8[:],module:const squid_check_core::Module&,source:const u8[:]=[])->Error {
  if module.diagnostics.len==0 {return Error.none;}
  var origins:squid_check_uniqueness::OriginInfo[>..<]=[];
  squid_check_uniqueness::explain(module,origins);
@@ -39,7 +40,14 @@ fn lowerDiagnostics(writer:squid_io::Writer,filename:const u8[:],module:const sq
   }
   var error=Error.none;
   if matched {
-   error=emit(writer,LowerDiagnostic{filename:filename,code:enumName(item.code),start:item.span.start,end:item.span.end,message:item.message(),origin_kind:origin.origin_kind,origin_start:origin.origin_start,origin_end:origin.origin_end,subject_start:origin.subject_start,subject_end:origin.subject_end,holder_start:origin.holder_start,holder_end:origin.holder_end,..});
+   var message: u8[>..] = [];
+   message.append(item.message());
+   if squid_index_proofs::explain_proofs && item.code == squid_check_core::Code.aliased_update && origin.origin_kind == "borrowed" {
+    message.append(". The borrow held by `");
+    message.append(squid_index_proofs::excerpt(source, origin.holder_start, origin.holder_end, "another binding"));
+    message.append("` is still live. Each indexed write must be provably disjoint from that borrow.");
+   }
+   error=emit(writer,LowerDiagnostic{filename:filename,code:enumName(item.code),start:item.span.start,end:item.span.end,message:message[..],origin_kind:origin.origin_kind,origin_start:origin.origin_start,origin_end:origin.origin_end,subject_start:origin.subject_start,subject_end:origin.subject_end,holder_start:origin.holder_start,holder_end:origin.holder_end,..});
   } else {
    error=diagnostic(writer,filename,"lower",enumName(item.code),item.span.start,item.span.end,item.message());
   }

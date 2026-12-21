@@ -100,6 +100,8 @@ fn fieldName(units: const Module[:], field: FieldRef) -> const u8[:] {
     return units[field.unit - 1].fieldSpelling(field.symbol).value;
 }
 
+var explain_proofs = false;
+
 struct Failure {
     node: u32 = 0,
     impossible: bool = false,
@@ -113,6 +115,10 @@ struct Failure {
     callback_parameter: u32 = 0,
     table_argument: u32 = 0,
     row_width: u32 = 0,
+    selector: u32 = 0,
+    ordered: bool = false,
+    end_bounded: bool = false,
+    width: u32 = 0,
 }
 
 struct OwnerPath {
@@ -4030,10 +4036,8 @@ fn viewAccess(units: const Module[:], m: const Module&, definitions: const u32[:
     if start_le_end && end_ok {
         return Failure {..};
     }
-    if r_start.lo > r_end.hi || r_end.lo > length.hi {
-        return Failure {node, true, ..};
-    }
-    return Failure {node, false, ..};
+    return Failure {node: node, impossible: r_start.lo > r_end.hi || r_end.lo > length.hi,
+        ordered: start_le_end, end_bounded: end_ok, ..};
 }
 
 fn simdOpLaneCount(op: collections::Op) -> u32 {
@@ -6284,7 +6288,7 @@ fn checkRequirements(pass: ProofPass&, units: const Module[:], m: const Module&,
             if reference || need.indices >= m.children(id).len { return Failure {node: id, ..}; }
             let position = m.children(id)[need.indices];
             if provenSimdChunk(units, m, definitions, arg, position, need.count, facts) { continue; }
-            return Failure {node: position, source: need.source, source_unit: need.source_unit, ..};
+            return Failure {node: position, width: need.count, source: need.source, source_unit: need.source_unit, ..};
         }
         if need.stride != 0 {
             if reference || need.indices >= m.children(id).len { return Failure {node: id, ..}; }
@@ -6423,7 +6427,95 @@ fn checkUses(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
     return Failure {..}, active;
 }
 
-fn describeFailure(units: const Module[:], failure: Failure, origin_path: const u8[:], message: u8[>..]&) {
+// Use the same Core operands as the failed proof. Only render short,
+// single-line spans from the failing unit, never a caller's source file.
+fn operand(m: const Module&, source: const u8[:], id: u32, fallback: const u8[:]) -> const u8[:] {
+    let span = m.span(id);
+    return excerpt(source, span.start, span.end, fallback);
+}
+
+fn excerpt(source: const u8[:], start: u32, end: u32, fallback: const u8[:]) -> const u8[:] {
+    if end <= start || end > source.len || end - start > 80 { return fallback; }
+    let text = source[start..end];
+    for c in text { if c < 32 || c == 127 { return fallback; } }
+    return text;
+}
+
+fn explainFailure(m: const Module&, failure: Failure, source: const u8[:], out: u8[>..]&) {
+    let id = failure.node;
+    let n = m.node(id);
+    if failure.minimum != 0 || failure.table_argument != 0 {
+        out.append(" The argument here is `");
+        out.append(operand(m, source, id, "the supplied value"));
+        out.append("`.");
+        return;
+    }
+    if failure.width != 0 {
+        out.append(" The starting position `");
+        out.append(operand(m, source, id, "index"));
+        out.append("` must leave room for ");
+        squid_direct_function::appendU32Dec(out, failure.width);
+        out.append(" elements.");
+        return;
+    }
+    var index: u32 = 0;
+    var start: u32 = 0;
+    var end: u32 = 0;
+    if n.tag == Tag.update {
+        let steps = m.updateSelectors(id);
+        if failure.selector >= steps.len || steps[failure.selector].kind != core::UpdateKind.index { return; }
+        index = steps[failure.selector].index;
+        // A synthesized root spans the whole assignment. Stop at this
+        // selector's bracket so earlier indices are part of the receiver.
+        start = m.span(id).start;
+        end = m.span(index).start;
+        if end <= source.len {
+            while end > start && source[end - 1] == ' ' { end--; }
+            if end > start && source[end - 1] == '[' { end--; }
+            else { end = start; }
+        }
+    } else if n.tag == Tag.storage || n.tag == Tag.array_op {
+        let args = m.children(id);
+        if args.len < 2 { return; }
+        if n.tag == Tag.storage {
+            let op, error = ops::opFromCode(n.c);
+            if error == err::Error.none && op == ops::Op.view && args.len >= 3 {
+                let end = operand(m, source, args[2], "end");
+                out.append(" Required slice bound `");
+                if !failure.ordered {
+                    out.append(operand(m, source, args[1], "start"));
+                    out.append(" <= ");
+                }
+                out.append(end);
+                if !failure.end_bounded {
+                    out.append(" <= ");
+                    out.append(operand(m, source, args[0], "collection"));
+                    out.append(".length");
+                }
+                out.append("`.");
+                return;
+            }
+        }
+        start = m.span(args[0]).start;
+        end = m.span(args[0]).end;
+        index = args[1];
+    } else { return; }
+    out.append(" Required bound `");
+    out.append(operand(m, source, index, "index"));
+    out.append(" < ");
+    out.append(excerpt(source, start, end, "collection"));
+    out.append(".length`.");
+}
+
+fn describeFailure(units: const Module[:], failure: Failure, origin_path: const u8[:], message: u8[>..]&, source: const u8[:] = []) {
+    describeRequirement(units, failure, origin_path, message);
+    if explain_proofs {
+        if message.len != 0 && message[message.len - 1] != '.' { message.push('.'); }
+        explainFailure(units[failure.unit - 1], failure, source, message);
+    }
+}
+
+fn describeRequirement(units: const Module[:], failure: Failure, origin_path: const u8[:], message: u8[>..]&) {
     if failure.table_argument != 0 {
         message.append("Check that every index in this argument is below the length of argument ");
         squid_direct_function::appendU32Dec(message, failure.table_argument);
@@ -7507,7 +7599,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                                 var b: i64 = 128;
                                 let pos = numberRange(units, m, definitions, step.index, facts[..], [], b);
                                 if pos.hi < (lit_len as u64) { step_ok = true; }
-                                else if pos.lo >= (lit_len as u64) && !pass.opportunistic { return Failure {id, true, ..}; }
+                                else if pos.lo >= (lit_len as u64) && !pass.opportunistic { return Failure {node: id, impossible: true, selector: ordinal as u32, ..}; }
                             }
                         }
                         if !step_ok {
@@ -7517,7 +7609,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                                 step_ok = true;
                             }
                         }
-                        if !step_ok { if !pass.opportunistic { return Failure {id, false, ..}; } complete = false; }
+                        if !step_ok { if !pass.opportunistic { return Failure {node: id, selector: ordinal as u32, ..}; } complete = false; }
                     }
                 }
             }

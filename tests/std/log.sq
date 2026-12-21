@@ -76,14 +76,17 @@ test "stopping log consumption preserves the body, level policy and other effect
 @[test.suite]
 test "one log handler can answer independent queries":
   let warnings = consume.filter (func (entry: log.LogEntry) => entry.level == $log.Warn) (consume.count ())
-  let stats = consume.both (consume.first (), warnings)
-  let (value, (head, count)) = log.with_consumer $log.Info stats (func () =>
+  let stats = consume.four (consume.first (), warnings, consume.last (), consume.count ())
+  let (value, (head, count, tail, total)) = log.with_consumer $log.Info stats (func () =>
     use log.info "app" "started"
     use log.warn "net" "retry"
     use log.info "app" "finished"
     return 42u32)
   use test.eq "job" 42u32 value
   use test.eq "warnings" 1u32 count
+  use test.eq "all entries" 3u32 total
+  let $Just last = tail else: return use test.holds "missing last" false
+  use test.eq_string "last" "finished" last.message
   let $Just first = head else: return use test.holds "missing" false
   use test.eq_string "first" "started" first.message
 

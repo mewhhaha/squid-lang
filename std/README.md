@@ -913,9 +913,12 @@ func report () =>
   return log.with_consumer $log.Info (consume.both (consume.first (), warnings)) work
 ```
 
-`stats` counts every item while retaining only the first. A pair stops when
-both sides stop. Each side finishes once on normal completion, even with no
-items. `consume.map f sink` transforms incoming items before feeding them to
+`stats` counts every item while retaining only the first. For four results,
+`consume.four (a, b, c, d)` handles each item in one combined step and
+returns a flat tuple. Both combinators stop when all branches stop. Each
+branch finishes once on normal completion, even with no items.
+
+`consume.map f sink` transforms incoming items before feeding them to
 `sink`. `consume.filter pred sink` skips items that fail the predicate.
 
 Where the consumer runs determines what a stop means.

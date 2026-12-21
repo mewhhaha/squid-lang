@@ -4,11 +4,18 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 from support import COMPILER, ROOT, cli
 
-SOURCE = (ROOT / "compiler-goose/tests/fixtures/ownership_paths.sq").read_text()
+FIXTURES = ROOT / "compiler-goose/tests/fixtures"
+SOURCE = (FIXTURES / "ownership_paths.sq").read_text()
+GUARDS = (FIXTURES / "ownership_guards.sq").read_text()
+FIELD_RANGES = (FIXTURES / "ownership_field_ranges.sq").read_text()
+NESTED = (FIXTURES / "ownership_nested.sq").read_text()
+MULTIPLE = (FIXTURES / "ownership_multiple.sq").read_text()
+RANGES = (FIXTURES / "ownership_ranges.sq").read_text()
 
 
 class OwnershipPaths(unittest.TestCase):
@@ -40,6 +47,56 @@ class OwnershipPaths(unittest.TestCase):
                     self.assertEqual(cli("run", self.module, "run", "0"), f"#[12, 2, 2, 6, 20, {tail}]")
                     self.assertEqual(cli("run", self.module, "run", "1"), "#[12, 3, 1, 6, 0, 0]")
 
+    def test_return_guards(self):
+        for condition, left, right in [
+            ("i == j", 20, 21), ("j == i", 20, 21),
+            ("i >= j", 20, 0), ("i <= j", 0, 21),
+            ("not (i != j)", 20, 21),
+            ("(i <= j and j <= i)", 20, 21),
+            ("@u32.eq i j", 20, 21),
+        ]:
+            with self.subTest(condition=condition):
+                self.compile(GUARDS.replace("i == j", condition))
+                for n, result in [(0, 0), (1, left), (4, right), (5, 0), (2, 0), (8, 0)]:
+                    self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
+
+    def test_only_the_surviving_path_supplies_evidence(self):
+        check = "if i >= grid.length or j >= grid.length or i == j: return 0"
+        bounds = "if i >= grid.length or j >= grid.length: return 0\n  "
+        for branch in [
+            "if i != j:\n    let x = 1\n  else:\n    return 0",
+            "if i == j: return 0",
+            'if i == j: @panic "same row"',
+        ]:
+            self.compile(GUARDS.replace(check, bounds + branch))
+        function, entry = GUARDS.split("\nio run", 1)
+        before, body = function.split(check + "\n", 1)
+        other = before + bounds + "if i == j:\n    return 0\n  else:\n"
+        self.compile(other + textwrap.indent(body, "  ") + "\nio run" + entry)
+        for transfer in ("continue", "break"):
+            loop = before + bounds + f"for k in 0..1:\n    if i == j: {transfer}\n"
+            self.compile(loop + textwrap.indent(body, "  ") + "  return 0\n\nio run" + entry)
+            self.compile(loop + body + "\nio run" + entry, "aliased_update")
+        for branch in [
+            "if i == j and i == 0: return 0",
+            "if i != j: return 0",
+            "if i < j: return 0",
+            "if i == j:\n    let x = 1",
+            "if i == 0:\n    if i == j: return 0",
+            "if i == j:\n    if i == 0: return 0",
+            "if i == j: return 0\n  let j = i",
+            "if i == j: return 0\n  j := i",
+        ]:
+            with self.subTest(branch=branch):
+                self.compile(GUARDS.replace(check, bounds + branch), "aliased_update")
+
+    def test_return_guard_resolves_the_operator(self):
+        prelude = self.work / "prelude.sq"
+        prelude.write_text((ROOT / "std/prelude.sq").read_text().replace(
+            "pub const U32.eq = @u32.eq", "pub const U32.eq = @u32.ne"))
+        self.compile(GUARDS, "aliased_update", prelude)
+        self.compile(GUARDS.replace("i == j", "@u32.eq i j"), prelude=prelude)
+
     def test_disjoint_requires_evidence(self):
         for old, new in [
             ("i != j", "i <= j"),
@@ -49,23 +106,389 @@ class OwnershipPaths(unittest.TestCase):
             ("let left = grid[i]", "let j = i\n    let left = grid[i]"),
             ("let grid: #[#[1; U32]] = #[#[11], #[12]]",
              "let row: #[1; U32] = #[11]\n  let grid = #[row, row]"),
-            ("grid[j][0] := 9", "grid[i][0] := 9"),
-            ("events[1] := 4", "events[0] := 4"),
-            ("events[1] := 4", "events[1] := 4\n  events[0] := 9"),
+            ("grid[j][0] := self + 3", "grid[i][0] := self + 3"),
+            ("events[1] := 3", "events[0] := 3"),
+            ("events[1] := self + 1", "events[0] := 9"),
+            ("events[1] := self + 1", "events[n] := 9"),
+            ("events[1] := self + 1", "events := self.push 4"),
+            ("events[1] := self + 1", "let pair = (first, 3)\n  events[1] := 4"),
+            ("events[1] := self + 1", "let all = events\n  events[1] := 4\n  let other = all[1]"),
+            ("grid[j][0] := self + 3", "let j = i\n    grid[j][0] := 9"),
             ("&events[0..1]", "&events[0..2]"),
-            ("events[1] := 4", "events := self.push 4"),
-            ("events[1] := 4", "let rest = &events[1..]\n  events[1] := 4\n  let other = rest[0]"),
+            ("events[1] := self + 1", "let rest = &events[1..]\n  events[1] := 4\n  let other = rest[0]"),
         ]:
             with self.subTest(change=new):
+                self.assertIn(old, SOURCE)
                 rejection = "aliased_update"
                 if "push" in new:
                     rejection = "own_argument"
                 self.compile(SOURCE.replace(old, new), rejection)
 
+    def test_reads_of_a_record_field(self):
+        self.compile(FIELD_RANGES)
+        self.assertEqual(cli("run", self.module, "run", "7"), "128")
+        for old, new, holder in [
+            ("state.xs[2] := n", "state.xs[1] := n", "first"),
+            ("state.xs[2] := self + 1", "state.xs[3] := 6", "last"),
+            ("state.xs[0] := 42", "state.xs[4] := 42", "last"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(FIELD_RANGES.replace(old, new), "aliased_update")
+                result = cli("check", self.work / "entry.sq", "--explain-proofs", "--json", status=1)
+                self.assertIn(f"borrow held by `{holder}`", json.loads(result.splitlines()[0])["message"])
+        self.compile(FIELD_RANGES.replace("state.n := 42", "state.xs := self.push 1"), "own_argument")
+
+    def test_escaped_field_reader_does_not_restore_storage(self):
+        prefix = FIELD_RANGES.split("  state.xs[2] := n")[0]
+        source = prefix + """  let pair = (last, 1)
+  if first.length < 2: return 0
+  let a = first[1]
+  state.xs[3] := n
+  let (view, k) = pair
+  if view.length == 0: return 0
+  return a + view[0] + k
+"""
+        self.compile(source, "aliased_update")
+        self.compile(source.replace("state.xs[3] := n",
+                                    "if state.ys.length < 1: return 0\n  state.ys[0] := n"))
+
+    def test_record_alias_across_sibling_update(self):
+        prefix = FIELD_RANGES.split("  let last")[0]
+        self.compile(prefix + """  let alias = state
+  state.n := 42
+  if first.length < 2: return 0
+  let a = first[1]
+  state.xs[3] := n
+  if alias.xs.length < 5: return 0
+  return a + alias.xs[3]
+""", "aliased_update")
+
+    def test_whole_field_blocks_an_indexed_write(self):
+        for alias in ("state.xs", "&state.xs[..]"):
+            with self.subTest(alias=alias):
+                source = FIELD_RANGES.replace("&state.xs[3..]", alias)
+                self.compile(source, "aliased_update")
+
+    def test_loop_keeps_other_field_readers(self):
+        prefix = FIELD_RANGES.split("  state.xs[2] := n")[0]
+        source = prefix + """  for x in first:
+    state.n := self + x
+  if state.xs.length < 5 or last.length < 2: return 0
+  state.xs[2] := n
+  return state.n + last[0] + state.xs[2]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "48")
+        self.compile(source.replace("state.xs[2] := n", "state.xs[3] := n"), "aliased_update")
+
+    def test_open_record_siblings(self):
+        # Like Ink's frame builder, borrow one generic field through an
+        # intermediate name, then write another after its own last read.
+        source = """func edit (own state) =>
+  let ys: #[1; U32] = state.ys
+  let xs: #[1; U32] = state.xs
+  let view = &ys[..]
+  let a = xs.length + view.length
+  state.xs[0] := a + 4
+  return state
+
+io run (n: U32): U32 =>
+  let input: { xs: #[1; U32], ys: #[1; U32] } = { xs: #[n], ys: #[4u32] }
+  let result = edit input
+  return result.xs[0]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "6")
+        self.compile(source.replace("return state", "let b = xs[0]\n  return state"), "aliased_update")
+
+    def test_nested_paths_require_owned_storage(self):
+        source = """io run (n: U32): U32 =>
+  let xs: #[5; U32] = #[1, 2, 3, 4, 5]
+  let state = { left: { xs: xs }, right: { xs: xs } }
+  let first = &state.left.xs[..1]
+  state.left.xs[1] := n
+  if first.length == 0: return 0
+  return first[0] + state.right.xs[1]
+"""
+        self.compile(source, "aliased_update")
+        self.compile(source.replace("let state =", "let ys: #[5; U32] = #[2, 3, 4, 5, 6]\n  let state =")
+                     .replace("right: { xs: xs }", "right: { xs: ys }"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "4")
+
+    def test_nested_variable_guard(self):
+        source = NESTED.split("  let first")[0] + """  if n >= 5 or n < 2: return 0
+  let view = &state.left.xs[..2]
+  state.left.xs[n] := 6
+  if view.length < 2: return 0
+  return view[1] + state.left.xs[n]
+"""
+        self.compile(source)
+        for n, result in [(1, 0), (2, 17), (4, 17), (5, 0)]:
+            self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
+        self.compile(source.replace("n < 2", "n < 1"), "aliased_update")
+        self.compile(source.replace("let view", "let n = 1u32\n  let view"), "aliased_update")
+
+    def test_nested_accessor_borrows_its_receiver(self):
+        accessor = "func Column.chosen (self: Column): &[U32] => &self.xs[..]\n\n"
+        source = NESTED.split("  let first")[0].replace("io run", accessor + "io run") + """  let head = state.right.chosen
+  state.right.xs[0] := n
+  if head.length == 0: return 0
+  return head[0]
+"""
+        self.compile(source, "aliased_update")
+        self.compile(source.replace("right.xs[0] := n", "left.xs[0] := n"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "20")
+
+    def test_nested_dynamic_array_returns_to_its_owner(self):
+        source = NESTED.split("  let first")[0].replace("#[5; U32]", "#[U32]") + """  if state.left.xs.length < 5: return 0
+  let first = &state.left.xs[..2]
+  let last = &state.left.xs[3..]
+  state.left.xs[2] := n
+  state.left.serial := 42
+  state.left.xs[2] := self + 1
+  if first.length == 0 or last.length == 0: return 0
+  let saved = first[0] + last[0]
+  state.left.xs := self.push n
+  if state.left.xs.length < 6: return 0
+  return saved + state.left.xs[2] + state.left.xs[5]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "38")
+        self.compile(source.replace("state.left.serial := 42", "state.left.xs := self.push n"), "own_argument")
+
+    def test_nested_paths(self):
+        self.compile(NESTED)
+        self.assertEqual(cli("run", self.module, "run", "7"), "160")
+        for old, new, holder in [
+            ("left.xs[2] := n", "left.xs[1] := n", "first"),
+            ("left.xs[2] := self + 1", "left.xs[3] := n", "last"),
+            ("right.xs[3] := 6", "right.xs[0] := 6", "other"),
+            ("left.xs[0] := 42", "left.xs[4] := 42", "last"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(NESTED.replace(old, new), "aliased_update")
+                result = cli("check", self.work / "entry.sq", "--explain-proofs", "--json", status=1)
+                self.assertIn(f"borrow held by `{holder}`", json.loads(result.splitlines()[0])["message"])
+
+    def test_nested_ancestors_and_escape(self):
+        start = NESTED.split("  let last")[0]
+        for alias, read in [("state", "alias.left.xs[1]"), ("state.left", "alias.xs[1]"),
+                            ("state.left.xs", "alias[1]")]:
+            for update in ("", "  state.left.serial := n\n"):
+                with self.subTest(alias=alias, update=update):
+                    source = start + f"  let alias = {alias}\n" + update + f"""  if first.length == 0: return 0
+  let a = first[0]
+  state.left.xs[2] := n
+  return a + {read}
+"""
+                    self.compile(source, "aliased_update")
+                    if alias != "state":
+                        self.compile(source.replace("left.xs[2] := n", "right.xs[2] := n"))
+        for escaped, read in [("let alias = state.left\n  let pair = (alias, n)", "held.xs[0]"),
+                              ("let pair = (first, n)", "held.length")]:
+            source = start + f"""  let second = &state.left.xs[3..]
+  {escaped}
+  if first.length == 0 or second.length == 0: return 0
+  let a = first[0] + second[0]
+  state.left.xs[0] := n
+  let (held, k) = pair
+  return a + k + {read}
+"""
+            self.compile(source, "aliased_update")
+            self.compile(source.replace("left.xs[0] := n", "right.xs[0] := n"))
+
+    def test_nested_replacement(self):
+        source = NESTED.split("  let last")[0] + """  let alias = state.left
+  state.left := $Column { xs: #[30, 31, 32, 33, 34], serial: 2 }
+  state.left.xs[0] := n
+  if first.length == 0: return 0
+  return alias.xs[0] + first[0] + state.left.xs[0]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "27")
+        # A previous reader must never restore the fact of a newly shared array.
+        shared = source.replace("#[30, 31, 32, 33, 34]", "state.right.xs").replace(
+            "  state.left.xs[0] := n\n", "").replace("  return alias.xs[0] + first[0] +", """  let old = alias.xs[0] + first[0]
+  state.left.xs[0] := n
+  return old + state.right.xs[0] +""")
+        self.compile(shared, "aliased_update")
+
+    def test_nested_loop(self):
+        source = NESTED.split("  let other")[0] + """  for x in first:
+    state.left.serial := self + x
+  if last.length == 0: return 0
+  state.left.xs[2] := n
+  return state.left.serial + last[0] + state.left.xs[2]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "41")
+        self.compile(source.replace("left.xs[2] := n", "left.xs[3] := n"), "aliased_update")
+
+    def test_nested_index_is_relative_to_its_own_array(self):
+        source = """io run (n: U32): U32 =>
+  let state: { table: { rows: #[2; #[2; U32]] } } = { table: { rows: #[#[10u32, 11], #[20, 21]] } }
+  if state.table.rows.length < 2: return 0
+  let row = state.table.rows[0]
+  if row.length < 2 or state.table.rows[1].length < 2: return 0
+  state.table.rows[1][0] := n
+  return row[1] + state.table.rows[1][0]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "18")
+        self.compile(source.replace("let row = state.table.rows[0]", "let row = &state.table.rows[1][..1]")
+                     .replace("row.length < 2", "row.length == 0").replace("row[1]", "row[0]"),
+                     "aliased_update")
+
+    def test_deep_projection_chains(self):
+        for depth in (3, 8, 9, 12):
+            ty = "#[2; U32]"
+            value = "#[10u32, 11]"
+            for _ in range(depth):
+                ty = "{ inner: " + ty + " }"
+                value = "{ inner: " + value + " }"
+            path = "state" + ".inner" * depth
+            source = f"""io run (n: U32): U32 =>
+  let state: {ty} = {value}
+  let first = &{path}[..1]
+  {path}[1] := n
+  if first.length == 0: return 0
+  return first[0] + {path}[1]
+"""
+            with self.subTest(depth=depth):
+                self.compile(source)
+                self.assertEqual(cli("run", self.module, "run", "7"), "17")
+                self.compile(source.replace("[1] := n", "[0] := n"), "aliased_update")
+
+    def test_multiple_readers(self):
+        for source in [MULTIPLE, MULTIPLE.replace(
+            "let first = &xs[0..2]\n  let last = &xs[3..5]",
+            "let last = &xs[3..5]\n  let first = &xs[0..2]")]:
+            self.compile(source)
+            self.assertEqual(cli("run", self.module, "run", "7"), "128")
+
+    def test_overlapping_reader_outlives_two_others(self):
+        source = MULTIPLE.replace("let last =", "let middle = &xs[1..2]\n  let last =")
+        source = source.replace("xs := self.push 1", "if middle.length == 0: return 0\n  xs := self.push middle[0]")
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "138")
+        self.compile(source.replace("xs[3] := 53", "xs[1] := 53"), "aliased_update")
+
+    def test_multiple_rows(self):
+        source = """func edit (i: U32) -> (j: U32) -> (k: U32): U32 =>
+  let grid: #[#[1; U32]] = #[#[11], #[12], #[13]]
+  if i >= grid.length or j >= grid.length or k >= grid.length: return 0
+  if i == k or j == k: return 1
+  let left = grid[i]
+  let right = grid[j]
+  grid[k][0] := 6
+  grid[k][0] := self + 3
+  return left[0] + right[0] + grid[k][0]
+
+io run (n: U32): U32 => edit 0 n 2
+"""
+        self.compile(source)
+        for n, result in enumerate([31, 32, 1, 0]):
+            self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
+        for condition in ["i == k", "j == k"]:
+            self.compile(source.replace("i == k or j == k", condition), "aliased_update")
+
+    def test_suffix_needs_a_strict_lower_write(self):
+        source = RANGES.replace("&xs[lo..hi]", "&xs[lo..]")
+        check = "i >= lo and i < hi"
+        self.compile(source.replace(check, "i >= lo"))
+        for condition in ["i > lo", "i == lo", "i < lo", "i < hi", check]:
+            self.compile(source.replace(check, condition), "aliased_update")
+
+    def test_each_live_reader_must_exclude_each_write(self):
+        for old, new, holder in [
+            ("xs[2] := n", "xs[1] := n", "first"),
+            ("xs[2] := n", "xs[3] := n", "last"),
+            ("xs[2] := self + 1", "xs[0] := 2", "first"),
+            ("xs[2] := self + 1", "xs[4] := 2", "last"),
+            ("xs[0] := 42", "xs[3] := 42", "last"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(MULTIPLE.replace(old, new), "aliased_update")
+                result = cli("check", self.work / "entry.sq", "--explain-proofs", "--json", status=1)
+                diag = json.loads(result.splitlines()[0])
+                self.assertIn(f"borrow held by `{holder}`", diag["message"])
+        self.compile(MULTIPLE.replace("xs[0] := 42", "xs := self.push 1"), "own_argument")
+
+    def test_escaped_reader_prevents_restoration(self):
+        source = """io run (n: U32): U32 =>
+  let xs = #[10, 11, 12, 13, 14]
+  let first = &xs[0..2]
+  let last = &xs[3..5]
+  let pair = (last, 1)
+  if first.length < 2: return 0
+  let a = first[1]
+  xs[3] := n
+  let (view, k) = pair
+  if view.length == 0: return 0
+  return a + view[0] + k
+"""
+        for write in ["", "  xs[2] := 7\n"]:
+            self.compile(source.replace("  let pair", write + "  let pair"), "aliased_update")
+            self.compile(source.replace("  let pair", write + "  let pair").replace(
+                "xs[3] := n", "xs[2] := n"), "aliased_update")
+
+    def test_explain_live_borrow_after_a_write(self):
+        path = self.work / "overlap.sq"
+        path.write_text(SOURCE.replace("events[1] := self + 1", "events[0] := 4"))
+        result = cli("check", path, "--explain-proofs", "--json", status=1)
+        diag = json.loads(result.splitlines()[0])
+        self.assertEqual(diag["code"], "aliased_update")
+        self.assertEqual(diag["origin_kind"], "borrowed")
+        self.assertIn("borrow held by `first`", diag["message"])
+
+    def test_variable_slice_guards(self):
+        overlap = "i >= lo and i < hi"
+        for condition, expected in [
+            (overlap, [33, 1, 1, 33]),
+            ("hi > i and lo <= i", [33, 1, 1, 33]),
+            ("not (i < lo or i >= hi)", [33, 1, 1, 33]),
+            ("i >= lo", [33, 1, 1, 1]),
+            ("i < hi", [1, 1, 1, 33]),
+            ("hi != i", [1, 1, 1, 33]),
+        ]:
+            with self.subTest(condition=condition):
+                self.compile(RANGES.replace(overlap, condition))
+                for i, result in enumerate(expected):
+                    self.assertEqual(cli("run", self.module, "run", str(i)), str(result))
+        before, body = RANGES.split("if " + overlap + ": return 1\n", 1)
+        writes, entry = body.split("\nio run", 1)
+        self.compile(before + "if i < lo or hi <= i:\n" + textwrap.indent(writes, "  ")
+                     + "  return 1\n\nio run" + entry)
+
+    def test_variable_slice_rejects_possible_overlap(self):
+        for old, new in [
+            ("i >= lo", "i > lo"),
+            ("i < hi", "i < lo"),
+            ("i >= lo and i < hi", "i == lo"),
+            ("i >= lo and i < hi", "i != lo"),
+            ("i >= lo and i < hi", "i == hi"),
+            ("i >= lo and i < hi", "not (i < lo or i == lo)"),
+            ("i >= lo and i < hi", "i >= lo and i < hi and i == 0"),
+            ("let view", "i := lo\n  let view"),
+            ("let view", "let hi = xs.length\n  let view"),
+            ("xs[i] := self + 2", "xs[lo] := 2"),
+            ("xs[i] := self + 2", "let i = lo\n  xs[i] := 2"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(RANGES.replace(old, new), "aliased_update")
+
+    def test_slice_guard_uses_resolved_comparison(self):
+        prelude = self.work / "prelude.sq"
+        prelude.write_text((ROOT / "std/prelude.sq").read_text().replace(
+            "pub const U32.ge = @u32.ge", "pub const U32.ge = @u32.gt"))
+        self.compile(RANGES, "aliased_update", prelude)
+        self.compile(RANGES.replace("i >= lo", "@u32.ge i lo").replace(
+            "i >= xs.length", "@u32.ge i xs.length"), prelude=prelude)
+
     def test_exclusive_end_and_last_read(self):
         source = SOURCE.replace(
-            "let first = &events[0..1]\n  events[1] := 4",
-            "if n >= events.length: return #[]\n  let first = &events[0..n]\n  events[n] := 4",
+            "let first = &events[0..1]\n  events[1] := 3\n  events[1] := self + 1",
+            "if n >= events.length: return #[]\n  let first = &events[0..n]\n  events[n] := 3\n  events[n] := self + 1",
         ).replace("let pushed = append", "events := self.push 1\n  let pushed = append")
         self.compile(source)
         self.assertEqual(cli("run", self.module, "run", "1"), "#[12, 3, 1, 6, 0, 0]")

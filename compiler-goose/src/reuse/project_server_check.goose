@@ -359,11 +359,11 @@ fn appendLoadDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:], loaded:
     return Error.none;
 }
 
-fn appendIndexFailure(buf: CheckDiagBuffer&, filename: const u8[:], units: const core::Module[:], failure: squid_index_proofs::Failure, origin: const u8[:]) -> Error {
+fn appendIndexFailure(buf: CheckDiagBuffer&, filename: const u8[:], units: const core::Module[:], failure: squid_index_proofs::Failure, origin: const u8[:], text: const u8[:]) -> Error {
     let source = units[failure.unit-1].span(failure.node);
     let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
     var message: u8[>..] = [];
-    squid_index_proofs::describeFailure(units, failure, origin, message);
+    squid_index_proofs::describeFailure(units, failure, origin, message, text);
     return pushBasic(buf, filename, "check-project", code, source.start, source.end, message[..]);
 }
 
@@ -477,7 +477,7 @@ fn checkFromCache(
                 failure = perr;
                 handled = false;
             } else if proof_fail.node != 0 {
-                failure = appendIndexFailure(buf, cache.source.filename(proof_fail.unit), units[..], proof_fail, if proof_fail.source_unit != 0 { cache.source.filename(proof_fail.source_unit) } else { "" });
+                failure = appendIndexFailure(buf, cache.source.filename(proof_fail.unit), units[..], proof_fail, if proof_fail.source_unit != 0 { cache.source.filename(proof_fail.source_unit) } else { "" }, if proof_fail.unit == entry_id { entry_source } else { cache.source.unit(proof_fail.unit).source });
                 if failure != Error.none {
                     handled = false;
                 }
@@ -590,7 +590,7 @@ fn checkUncached(opened: OpenProject&, loaded: project::Project&, buf: CheckDiag
         if perr != Error.none {
             err = perr;
         } else if proof_fail.node != 0 {
-            err = appendIndexFailure(buf, loaded.filename(proof_fail.unit), units[..], proof_fail, if proof_fail.source_unit != 0 { loaded.filename(proof_fail.source_unit) } else { "" });
+            err = appendIndexFailure(buf, loaded.filename(proof_fail.unit), units[..], proof_fail, if proof_fail.source_unit != 0 { loaded.filename(proof_fail.source_unit) } else { "" }, loaded.unit(proof_fail.unit).source);
         }
     }
     for &o in owners {

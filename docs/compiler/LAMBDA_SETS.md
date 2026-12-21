@@ -226,8 +226,20 @@ The argument runs in the caller's context. The handler runs in the
 saved outer context of its frame, allowing forwarding to a shadowed
 handler. The caller's context is restored before continuing.
 
-First-class operation values, operations in separately emitted helpers
-without a local frame, and deeper stacks use the usual runtime lookup.
+At a direct call, a named helper can inherit the caller's handler
+information even with `@[noinline]`. Its effect row must name an installed
+operation. The specialization key records the frames from the oldest
+match through the top of the stack, including intervening handlers.
+The helper loads their addresses from the current invocation once on
+entry and checks the full operation type at each use. A literal handler
+can have a known call target even when it captures mutable state. The
+captured values still come from the live frame.
+
+This uses the existing per-function specialization budget, with at most
+four levels of specialization and 256 syntax nodes per helper. Larger
+bodies can be costly to duplicate when a first-class use also needs the
+shared body. First-class operation values, deeper stacks and calls
+without sufficient handler information keep the usual runtime lookup.
 `--report-alloc` identifies `lexical-frame` and `lexical-target` decisions
 by unit, byte offset and emitting instance.
 
