@@ -75,6 +75,7 @@ fn compileTrackedWithAnalysis(units: const Module[:], entry: u32, types: wasmty:
 }
 
 fn finishCompile(entry: u32, module: const wasm::Module&, state: const emit::State&, error: Error, message: u8[>..<]&) -> Result {
+    emit::reapDeferredEmitPool();
     if error != Error.none {
         if !state.has_failure {
             message.append("Direct backend: unsupported program");

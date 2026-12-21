@@ -1083,23 +1083,28 @@ int64_t squid_emit_pool_wait_job(uint64_t h, uint32_t q_slot, const uint32_t *pi
     atomic_store_explicit(&p->waiting_slot, q_slot, memory_order_seq_cst);
     const pid_t caller = getpid();
     const uint64_t deadline = p->deadline;
+    uint64_t next_health_check = squid_clock_ns() + PERSIST_WAIT_NS;
     while ((size = atomic_load_explicit(&reply->size_plus_one, memory_order_seq_cst)) == 0) {
-        if (atomic_load_explicit(&p->failed, memory_order_acquire) != 0 ||
-            squid_clock_ns() >= deadline) break;
-        for (uint32_t i = 0; i < count; ++i) {
-            if (pids[i] && persist_worker_exited((pid_t)pids[i], caller)) {
-                atomic_store_explicit(&p->failed, 1, memory_order_release);
-                atomic_store_explicit(&p->waiting_slot, UINT32_MAX, memory_order_release);
-                return -1;
+        if (atomic_load_explicit(&p->failed, memory_order_acquire) != 0) break;
+        const uint64_t now = squid_clock_ns();
+        if (now >= deadline) break;
+        if (now >= next_health_check) {
+            for (uint32_t i = 0; i < count; ++i) {
+                if (pids[i] && persist_worker_exited((pid_t)pids[i], caller)) {
+                    atomic_store_explicit(&p->failed, 1, memory_order_release);
+                    atomic_store_explicit(&p->waiting_slot, UINT32_MAX, memory_order_release);
+                    return -1;
+                }
             }
-        }
-        for (uint32_t i = 0; i < p->worker_count; ++i) {
-            pid_t wpid = atomic_load_explicit(&p->worker_pids[i], memory_order_acquire);
-            if (wpid > 0 && persist_worker_exited(wpid, caller)) {
-                atomic_store_explicit(&p->failed, 1, memory_order_release);
-                atomic_store_explicit(&p->waiting_slot, UINT32_MAX, memory_order_release);
-                return -1;
+            for (uint32_t i = 0; i < p->worker_count; ++i) {
+                pid_t wpid = atomic_load_explicit(&p->worker_pids[i], memory_order_acquire);
+                if (wpid > 0 && persist_worker_exited(wpid, caller)) {
+                    atomic_store_explicit(&p->failed, 1, memory_order_release);
+                    atomic_store_explicit(&p->waiting_slot, UINT32_MAX, memory_order_release);
+                    return -1;
+                }
             }
+            next_health_check = now + PERSIST_WAIT_NS;
         }
         struct timespec wait = { .tv_nsec = PERSIST_WAIT_NS };
         (void)syscall(SYS_futex, &reply->size_plus_one, FUTEX_WAIT, 0, &wait, NULL, 0);

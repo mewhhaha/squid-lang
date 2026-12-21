@@ -3490,6 +3490,22 @@ struct EmitPool {
     exported_storage: bool = false,
 }
 
+var deferred_emit_pool = EmitPool {};
+
+fn stopEmitPoolAsync(pool: EmitPool&) {
+    if pool.handle == 0 { return; }
+    reapDeferredEmitPool();
+    squid_native::emit_pool_stop(pool.handle);
+    deferred_emit_pool = pool;
+    pool = EmitPool {};
+    par_track_aux = false;
+}
+
+fn reapDeferredEmitPool() {
+    if deferred_emit_pool.handle == 0 { return; }
+    closeEmitPool(deferred_emit_pool);
+}
+
 fn closeEmitPool(pool: EmitPool&) {
     if pool.handle == 0 { return; }
     squid_native::emit_pool_stop(pool.handle);
@@ -4418,6 +4434,7 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
 }
 
 fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
+    reapDeferredEmitPool();
     let handle = squid_native::emit_pool_open(width as u32);
     if handle == 0 { return false; }
     pool.handle = handle;
@@ -4445,7 +4462,7 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
     pool.host_slots = g.module.host_slots;
     pool.exported_storage = g.s.exported_storage;
     // Two-level parallel fork cuts serial parent fork() latency across large COW heaps.
-    let leaders = if width >= 6 { min(4, width) } else { width };
+    let leaders = if width >= 10 { 3 } else if width >= 4 { 2 } else { width };
     var spawned_leaders: i64 = 0;
     for li in 0..leaders {
         let start_lane = (li * width) / leaders;
@@ -4964,37 +4981,25 @@ fn emitAll(g: Generator&) -> Error {
     let workers = wasm::emitWorkers();
     var allow_parallel = workers > 1 && squid_native::platform_is_linux() != 0 && !g.s.replaying;
     var pool_width: i64 = 0;
+    var total_core_nodes: i64 = 0;
     if allow_parallel {
-        var total_core_nodes: i64 = 0;
         for u in g.units { total_core_nodes += u.nodes.len; }
-        if total_core_nodes < 250000 {
+        if total_core_nodes < 75000 {
             allow_parallel = false;
         } else {
-            pool_width = min(workers as i64, 12);
+            var max_width: i64 = 12;
+            if total_core_nodes < 200000 { max_width = 8; }
+            pool_width = min(workers as i64, max_width);
             if pool_width <= 1 { allow_parallel = false; }
         }
     }
-    if allow_parallel {
-        g.s.instance_index.reserve(8192);
-        if g.s.track_deps {
-            g.s.inlined_callees.reserve(2048);
-            g.s.inline_edge_pairs.reserve(16384);
-            g.s.inline_edge_head.reserve(2048);
-        }
-        g.s.polymorphic.reserve(1024);
-    }
+    var parallel_reserved = false;
     var pool = EmitPool {};
     var tr_chunk_sizes: u32[>..] = [];
     var sync_buf: u8[>..<] = [];
     var packet: u8[>..<] = [];
     var q_slots: u32[>..<] = [];
     var p_insts: u32[>..<] = [];
-    if allow_parallel {
-        sync_buf.resize(262144, 0);
-        sync_buf.clear();
-        packet.resize(65536, 0);
-        packet.clear();
-    }
     var ev_vals: u32[>..<] = [];
     var ev_insts: u32[>..<] = [];
     var u32_buf: u32[>..] = [];
@@ -5061,14 +5066,39 @@ fn emitAll(g: Generator&) -> Error {
                 pool_draining = false;
             }
             if pool.handle == 0 && (g.s.queue.len - next) >= 24 {
-                ensureAssociatedIndex(g);
-                if !openEmitPool(g, pool, pool_width) {
-                    allow_parallel = false;
-                } else {
-                    pool.stream_base = next;
-                    dispatched = next;
-                    pool_draining = false;
-                    tr_pool_opens += 1;
+                var open_now = total_core_nodes >= 200000 || (g.s.queue.len - next) >= 48;
+                if !open_now {
+                    var pending_weight: u64 = 0;
+                    for qi in next..g.s.queue.len {
+                        pending_weight += bodyWeight(g, g.s.queue[qi]) as u64;
+                        if pending_weight >= 12000 { open_now = true; break; }
+                    }
+                }
+                if open_now {
+                    if !parallel_reserved {
+                        parallel_reserved = true;
+                        let large = total_core_nodes >= 200000;
+                        g.s.instance_index.reserve(if large { 8192 } else { 2048 });
+                        if g.s.track_deps {
+                            g.s.inlined_callees.reserve(if large { 2048 } else { 512 });
+                            g.s.inline_edge_pairs.reserve(if large { 16384 } else { 4096 });
+                            g.s.inline_edge_head.reserve(if large { 2048 } else { 512 });
+                        }
+                        g.s.polymorphic.reserve(if large { 1024 } else { 256 });
+                        sync_buf.resize(if large { 262144 } else { 65536 }, 0);
+                        sync_buf.clear();
+                        packet.resize(if large { 65536 } else { 32768 }, 0);
+                        packet.clear();
+                    }
+                    ensureAssociatedIndex(g);
+                    if !openEmitPool(g, pool, pool_width) {
+                        allow_parallel = false;
+                    } else {
+                        pool.stream_base = next;
+                        dispatched = next;
+                        pool_draining = false;
+                        tr_pool_opens += 1;
+                    }
                 }
             }
             if pool.handle != 0 {
@@ -5169,7 +5199,11 @@ fn emitAll(g: Generator&) -> Error {
         let error = squid_direct_function::emitInstance(g, id);
         if error != Error.none { result_err = error; break; }
     }
-    closeEmitPool(pool);
+    if result_err == Error.none {
+        stopEmitPoolAsync(pool);
+    } else {
+        closeEmitPool(pool);
+    }
     if do_trace {
         var line: u8[>..] = [];
         line.append("emit_trace: total_q="); putInt(line, g.s.queue.len as u64);

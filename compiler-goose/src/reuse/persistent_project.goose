@@ -101,14 +101,14 @@ fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:Module
  squid_native::persist_set_workers(handle,width as u32);
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
  var children:u64=0;
- let leaders=if width>=6 { min(4,width) } else { width };
+ let leaders=if width>=10 { 3 } else if width>=4 { 2 } else { width };
  for g in 0..leaders {
   let start_lane=(g*width)/leaders;
   let end_lane=((g+1)*width)/leaders;
   let pid=squid_native::fork_process();
   if pid==0 {
    squid_phase_profile::installTrace(null);
-   var sub_pids:i64[4]=[0;4];
+   var sub_pids:i64[8]=[0;8];
    var sub_n:i64=0;
    for lane in (start_lane+1)..end_lane {
     let spid=squid_native::fork_process();

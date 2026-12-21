@@ -99,6 +99,37 @@ fn effectiveWorkers(policy:Policy,units:i64,source_bytes:i64)->u8 {
  }
  return 1;
 }
+fn effectiveEmitWorkers(policy:Policy,source_bytes:i64)->u8 {
+ if policy.frontend_workers!=0 {return policy.frontend_workers;}
+ if source_bytes>=65536 {
+  var cap:u8=4;
+  if source_bytes>=524288 {cap=8;}
+  if source_bytes>=2097152 {cap=16;}
+  return min(cap,squid_native::available_workers());
+ }
+ return 1;
+}
+// True when live modules in `loaded.order` contain enough off-critical-path
+// syntax work to amortize persistent worker fork and IPC overhead.
+fn hasParallelCheckWork(loaded:const Project&)->bool {
+ if loaded.order.len<=1 {return false;}
+ var dp:i64[>..]=[];
+ dp.resize(loaded.units.len,0);
+ var total_nodes:i64=0;
+ var crit_nodes:i64=0;
+ for unit in loaded.order.items {
+  var pred:i64=0;
+  for imported in loaded.unitImports(unit) {
+   pred=max(pred,dp[imported.target-1]);
+  }
+  let self_n=loaded.unitNodeCount(unit);
+  let cur=pred+self_n;
+  dp[unit-1]=cur;
+  total_nodes+=self_n;
+  crit_nodes=max(crit_nodes,cur);
+ }
+ return total_nodes-crit_nodes>=1200;
+}
 // The cache is a checksum followed by a source manifest and the Wasm.
 // Replay canonicalization for every import, including repeated imports via
 // different symlinks. A changed input or damaged record takes the normal path.
@@ -250,7 +281,7 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
   loaded=ordinary;
  }
  loaded.checking=project::Lowering{io:true,workers:effectiveWorkers(policy,loaded.units.len,loaded.source_bytes)};
- squid_direct_writer::setEmitWorkers(loaded.checking.workers);
+ squid_direct_writer::setEmitWorkers(effectiveEmitWorkers(policy,loaded.source_bytes));
  // In a small one-shot build, returning these owners to their typed pools
  // creates freelists which the process will never allocate from again.
  let reclaim_at_exit=exiting && reused && loaded.units.len==2 && loaded.source_bytes<=524288;
@@ -266,8 +297,9 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
   if shared.len!=0 {
    stats.shared_modules=squid_prelude_image::useShared(loaded,options,shared,squid_config_state::configured_identity,library,modules,reuse,seed);
   }
-  // One live entry has no module-level parallelism. Keep backend workers.
-  if loaded.order.len==1 {loaded.checking.workers=1;}
+  // Skip check workers when live modules have too little parallel work, while
+  // keeping backend emit workers active.
+  if loaded.order.len<=1 || (policy.frontend_workers==0 && !hasParallelCheckWork(loaded)) {loaded.checking.workers=1;}
  }
  if loaded.checking.workers>1 && loaded.units.len>=parallel_units && loaded.compiled_modules.len!=0 {
   let err=squid_prelude_image::retainStandard(loaded,library,seed);

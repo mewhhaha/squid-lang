@@ -33,6 +33,7 @@ struct PersistentCache {
     scratch:u8[:]=default<u8[:]>(),
     shared:u64=0,
     current:u32=0,
+    last_unit:u32=0,
     declaration_reads:u64=0,
     declaration_waits:u64=0,
     error:Error=Error.none,
@@ -64,6 +65,15 @@ fn initPersistentWorker(source:Project)->Engine,Error {
     engine.source.symbols.read_only=true;
     engine.source.symbols.missing_name=false;
     predecodeEmbeddedPrelude(engine);
+    if engine.source.prelude_unit!=0 {
+        let cache:PersistentCache& =engine.persistentCache();
+        if !cache.prelude_methods.present {
+            let verified .= engine.source.compiledModule(engine.source.prelude_unit);
+            if verified {
+                cache.prelude_methods=squid_support::some(squid_check_check::buildPreludeMethodsFrozen(verified.interface));
+            }
+        }
+    }
     return engine,Error.none;
 }
 
@@ -89,7 +99,7 @@ fn predecodeEmbeddedPrelude(self_:Engine&) {
     if cache.producers.len==0 || cache.producers[0].owner.slot!=0 {return;}
     let derr=decodePersistentProducer(cache.producers[0],1,iface_bytes[..]);
     if derr!=Error.none {return;}
-    if self_.compact_associated && !cache.prelude_methods.present {
+    if !cache.prelude_methods.present {
         cache.prelude_methods=squid_support::some(squid_check_check::buildPreludeMethodsFrozen(cache.producers[0].interface));
     }
 }
@@ -493,6 +503,16 @@ fn persistentUnit(self_:Engine&,unit:u32,shared:u64,packet:u8[>..<]&,need_interf
 }
 fn runPersistentUnitBody(self_:Engine&,unit:u32,shared:u64,packet:u8[>..<]&,need_interface:bool)->Error {
     let cache:PersistentCache& =self_.persistentCache();
+    if cache.last_unit!=0 {
+        let prev_slots=moduleSlots(self_.result);
+        let prev=(cache.last_unit-1) as i64;
+        if prev<prev_slots.len && prev_slots[prev].present {
+            prev_slots[prev].value.deinit();
+            prev_slots[prev]=squid_support::none<Module>();
+        }
+        releaseRetiredBatches(cache);
+        cache.last_unit=0;
+    }
     if squid_check_check::hasNumericFailure(self_.source.unit(unit).tree) {
         return Error.invalid_artifact;
     }
@@ -540,9 +560,7 @@ fn runPersistentUnitBody(self_:Engine&,unit:u32,shared:u64,packet:u8[>..<]&,need
     let slots=moduleSlots(self_.result);
     if !slots[unit-1].present || !slots[unit-1].value.valid {return Error.invalid_artifact;}
     let error=publishPersistentUnit(self_.source,slots[unit-1].value,unit,shared,work,resolution_used,associated_used,check_elapsed,packet,need_interface);
-    slots[unit-1].value.deinit();
-    slots[unit-1]=squid_support::none<Module>();
-    releaseRetiredBatches(cache);
+    cache.last_unit=unit;
     if self_.source.symbols.outsideView() {return Error.invalid_artifact;}
     return error;
 }
@@ -602,9 +620,10 @@ fn publishPersistentUnit(source:Project&,module:const Module&,unit:u32,shared:u6
     squid_project_packet::put(writer,lower_elapsed);
     squid_project_packet::put(writer,has_fork_byte);
     squid_project_packet::putExecutionCoreTables(writer,core.value);
+    if writer.failure!=Error.none {core.deinit();return writer.failure;}
+    if source.symbols.outsideView() {core.deinit();return Error.invalid_artifact;}
+    if shared!=0 && !squid_native::persist_publish(shared,unit,2,packet[0],packet.len as u64) {core.deinit();return Error.invalid_artifact;}
     core.deinit();
-    if writer.failure!=Error.none {return writer.failure;}
-    if shared!=0 && !squid_native::persist_publish(shared,unit,2,packet[0],packet.len as u64) {return Error.invalid_artifact;}
     return Error.none;
 }
 

@@ -728,3 +728,35 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
             self.assertEqual(error["filename"], str(generated))
             self.assertEqual(error["code"], "index_proof_required")
             self.assertEqual(rejected.revision, good.revision)
+
+    def test_medium_parallel_emit_and_local_compaction_determinism(self):
+        cmd = [COMPILER, "build-project", ROOT / "tests/std/iter.sq", self.wasm,
+               "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq", "--test"]
+        serial = subprocess.run([*cmd, "--frontend-workers", "1"], capture_output=True, text=True, check=True, timeout=60)
+        serial_stats = json.loads(serial.stdout.splitlines()[-1])
+        expected = self.wasm.read_bytes()
+        for extra in ([], ["--frontend-workers", "2"], ["--frontend-workers", "4"]):
+            proc = subprocess.run([*cmd, *extra], capture_output=True, text=True, check=True, timeout=60)
+            stats = json.loads(proc.stdout.splitlines()[-1])
+            self.assertEqual(self.wasm.read_bytes(), expected)
+            self.assertEqual(stats["emitted_functions"], serial_stats["emitted_functions"])
+            self.assertIn(stats["memory"]["live_bytes"], (None, 0))
+
+        # Exercise both <=128 in-place local compaction and >128 mixed-width local compaction.
+        lines = ["io wide_locals (seed: U32): U32 =>"]
+        for i in range(150):
+            if i == 0:
+                lines.append("  let v0 = seed + 1u32")
+            else:
+                lines.append(f"  let v{i} = v{i - 1} + {i % 7 + 1}u32")
+        sum_expr = " + ".join(f"v{i}" for i in range(0, 150, 3))
+        lines.append(f"  return {sum_expr}")
+        self.entry.write_text("\n".join(lines) + "\n")
+        subprocess.run([COMPILER, "build-project", self.entry, self.wasm,
+                        "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq"],
+                       check=True, stdout=subprocess.DEVNULL, timeout=60)
+        vals = [3 + 1]
+        for i in range(1, 150):
+            vals.append(vals[-1] + (i % 7) + 1)
+        expected_sum = sum(vals[i] for i in range(0, 150, 3)) & 0xffffffff
+        self.assertEqual(cli("run", self.wasm, "wide_locals", "3"), str(expected_sum))

@@ -3800,8 +3800,12 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     }
                 }
             }
-            if call_peer_idx < 0 && instance != f.instance_id && !g.s.parallel_readonly && !(g.s.has_rt && g.s.rt.has_fork) && !g.s.instances[f.instance_id].inferring {
+            let par_spec_blocked = resolved_parallel_spec &&
+                (call_spec.len != 0 || call_spec.constants_len != 0 || call_spec.effect_vars_len != 0 ||
+                 (call_spec.host_ro_mask == 0 && call_spec.guest_view_mask == 0));
+            if call_peer_idx < 0 && instance != f.instance_id && !par_spec_blocked && !(g.s.has_rt && g.s.rt.has_fork) && !g.s.instances[f.instance_id].inferring {
                 let ext_spec, ext_peer = resolveWorkerSpec(g, instance, true);
+                if g.s.parallel_aborted { return neverVal(), Error.unsupported; }
                 if ext_spec >= 0 && ext_peer >= 0 {
                     let sp = g.s.worker_specs[ext_spec];
                     var ext_ok = true;
@@ -4349,18 +4353,13 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     let caller_bytes = g.s.code.len - f.code_base;
     let caller_cap: i64 = if f.loop_depth > 0 { 8192 } else { 3072 };
-    if !force_inline && g.s.parallel_readonly {
-        if f.worker_spec < 0 && f.loop_depth == 0 { emit::checkInlineLimit(g, caller_bytes, 8192); }
-        if f.worker_spec < 0 || (f.inline_depth == 0 && !cold_caller) {
-            emit::checkInlineLimit(g, caller_bytes, caller_cap);
-        }
-    }
     if !force_inline && f.worker_spec < 0 && f.loop_depth == 0 && caller_bytes > 8192 {
         return neverVal(), false, Error.none;
     }
     if !force_inline && f.worker_spec < 0 && caller_bytes > caller_cap && !canInlineTarget(g, target, 2) {
         return neverVal(), false, Error.none;
     }
+    var used_wide_cap = false;
     if !force_inline && !canInlineTarget(g, target, f.inline_depth, cold_caller) {
         // Pillar 3: Aggregate call-traffic inlining cost model. A non-recursive,
         // call-free, loop-free leaf function passing wide flat aggregates (e.g.
@@ -4412,6 +4411,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if !wide_ok {
             return neverVal(), false, Error.none;
         }
+        used_wide_cap = true;
     }
     let boxed_ret, berr = g.types.boxed(after);
     if wasmty::isErr(berr) {
@@ -4419,6 +4419,12 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     if !force_inline && boxed_ret && !canInlineTarget(g, target, 2) {
         return neverVal(), false, Error.none;
+    }
+    if !force_inline && g.s.parallel_readonly {
+        if f.worker_spec < 0 && f.loop_depth == 0 { emit::checkInlineLimit(g, caller_bytes, 8192); }
+        if used_wide_cap || (f.worker_spec < 0 && !canInlineTarget(g, target, 2)) {
+            emit::checkInlineLimit(g, caller_bytes, caller_cap);
+        }
     }
     var body_root: u32 = 0;
     var param_bindings: u32[16] = [0; 16];
