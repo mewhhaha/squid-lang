@@ -30,6 +30,27 @@ const k_vel: U32 = 2
 const k_active: U32 = 3
 const k_frozen: U32 = 4
 
+const dense_filter: query.Filter = #[$query.With k_pos, $query.With k_vel, $query.All 2]
+const sparse_filter: query.Filter = #[$query.With k_pos, $query.With k_vel, $query.With k_active, $query.Without k_frozen, $query.All 4]
+
+// Query sources borrow the pools only for the duration of preparation.
+func prepare_dense alive -> entity_meta -> pos -> pos_meta -> vel -> vel_meta
+  -> (key: own #[U32]) -> (ids: own #[U32]) -> (meta: own #[U32]) =>
+    return query.prepare alive entity_meta dense_filter #[
+      query.source k_pos pos pos_meta,
+      query.source k_vel vel vel_meta,
+    ] key ids meta
+
+func prepare_sparse alive -> entity_meta -> pos -> pos_meta -> vel -> vel_meta
+  -> active -> active_meta -> frozen -> frozen_meta
+  -> (key: own #[U32]) -> (ids: own #[U32]) -> (meta: own #[U32]) =>
+    return query.prepare alive entity_meta sparse_filter #[
+      query.source k_pos pos pos_meta,
+      query.source k_vel vel vel_meta,
+      query.source k_active active active_meta,
+      query.source k_frozen frozen frozen_meta,
+    ] key ids meta
+
 func build_world (count: U32): EcsWorld =>
   let alive = ecs.entities ()
   let entity_meta = ecs.metadata 1
@@ -55,16 +76,10 @@ func build_world (count: U32): EcsWorld =>
       let (next_f, next_fm) = ecs.insert alive frozen frozen_meta i true
       frozen := next_f
       frozen_meta := next_fm
-  let dense_filter: query.Filter = #[$query.With k_pos, $query.With k_vel, $query.All 2]
-  let sparse_filter: query.Filter = #[$query.With k_pos, $query.With k_vel, $query.With k_active, $query.Without k_frozen, $query.All 4]
-  let s_pos = query.source k_pos pos pos_meta #[]
-  let s_vel = query.source k_vel vel vel_meta #[]
-  let s_act = query.source k_active active active_meta #[]
-  let s_frz = query.source k_frozen frozen frozen_meta #[]
-  let (dense_key, dense_ids, dense_meta) = query.prepare alive entity_meta dense_filter #[s_pos, s_vel] #[] #[] #[0]
-  let s_pos2 = query.source k_pos pos pos_meta #[]
-  let s_vel2 = query.source k_vel vel vel_meta #[]
-  let (sparse_key, sparse_ids, sparse_meta) = query.prepare alive entity_meta sparse_filter #[s_pos2, s_vel2, s_act, s_frz] #[] #[] #[0]
+  let (dense_key, dense_ids, dense_meta) = prepare_dense alive entity_meta
+    pos pos_meta vel vel_meta #[] #[] #[0]
+  let (sparse_key, sparse_ids, sparse_meta) = prepare_sparse alive entity_meta
+    pos pos_meta vel vel_meta active active_meta frozen frozen_meta #[] #[] #[0]
   return $EcsWorld {
     alive, entity_meta,
     pos, pos_meta,
@@ -150,12 +165,10 @@ func world_step (st: own EcsWorld) -> (cmd: U32): (EcsWorld, U32) =>
     pos_meta := ecs.bump_payload self
     out := checksum_pos pos
   if cmd == 2:
-    let dense_filter: query.Filter = #[$query.With k_pos, $query.With k_vel, $query.All 2]
     let metas = #[query.source_meta k_pos pos_meta, query.source_meta k_vel vel_meta]
     if not (query.is_current entity_meta dense_filter metas dense_key dense_meta):
-      let s_pos = query.source k_pos pos pos_meta #[]
-      let s_vel = query.source k_vel vel vel_meta #[]
-      let (dk, di, dm) = query.prepare alive entity_meta dense_filter #[s_pos, s_vel] dense_key dense_ids dense_meta
+      let (dk, di, dm) = prepare_dense alive entity_meta
+        pos pos_meta vel vel_meta dense_key dense_ids dense_meta
       dense_key := dk
       dense_ids := di
       dense_meta := dm
@@ -163,14 +176,10 @@ func world_step (st: own EcsWorld) -> (cmd: U32): (EcsWorld, U32) =>
     pos_meta := ecs.bump_payload self
     out := checksum_pos pos
   if cmd == 3:
-    let sparse_filter: query.Filter = #[$query.With k_pos, $query.With k_vel, $query.With k_active, $query.Without k_frozen, $query.All 4]
     let metas = #[query.source_meta k_pos pos_meta, query.source_meta k_vel vel_meta, query.source_meta k_active active_meta, query.source_meta k_frozen frozen_meta]
     if not (query.is_current entity_meta sparse_filter metas sparse_key sparse_meta):
-      let s_pos = query.source k_pos pos pos_meta #[]
-      let s_vel = query.source k_vel vel vel_meta #[]
-      let s_act = query.source k_active active active_meta #[]
-      let s_frz = query.source k_frozen frozen frozen_meta #[]
-      let (sk, si, sm) = query.prepare alive entity_meta sparse_filter #[s_pos, s_vel, s_act, s_frz] sparse_key sparse_ids sparse_meta
+      let (sk, si, sm) = prepare_sparse alive entity_meta
+        pos pos_meta vel vel_meta active active_meta frozen frozen_meta sparse_key sparse_ids sparse_meta
       sparse_key := sk
       sparse_ids := si
       sparse_meta := sm

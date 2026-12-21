@@ -56,6 +56,15 @@ deno run --allow-read --allow-write --allow-run --allow-env=SQUID_CLIENT_TEST_AM
   benchmarks/comparison/bench_multicore_kernel.ts
 ```
 
+With the sibling Ink library, verify the 10,000-entity spawn checksum
+of `70292880` before timing the persistent ECS workloads.
+
+```sh
+build/squid build benchmarks/comparison/ink_ecs_bench.sq build/ink-ecs.wasm \
+  --alias "ink/=$PWD/../ink/lib" --runtime-index-checks
+build/squid run build/ink-ecs.wasm ecs_spawn_batch 10000
+```
+
 ## Recorded Evidence
 
 - [2026-12-02-par-macro-lang/results.json](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-02-par-macro-lang/results.json):
