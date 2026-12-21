@@ -7,9 +7,9 @@ import {
 const words = (list: string) => new Set(list.split(" "));
 
 const KEYWORDS = words(
-  "and as break case complete const continue contract copy data do effect else ever export " +
-    "for from func handler if impl import in io is layer let not of opaque or panic private " +
-    "produce rec return scoped test then trait type use where while yield",
+  "abort and as break case catch complete const continue contract copy data do effect else ever export " +
+    "finally for from func handler if impl import in io is layer let not of opaque or panic private " +
+    "produce rec return scoped test then trait try type use where while yield",
 );
 
 // The words Squid adds to say who owns a value and how wide it runs. With `:=`

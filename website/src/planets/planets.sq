@@ -457,13 +457,14 @@ io frame (input: #[F32]): #[U32] =>
   let time = input[2]
   let turn = input[3]
   let tip = input[4]
-  let state = F32.to_u32 input[5]
+  let seed = F32.to_u32 input[5]
   if width < 16 or height < 16:
     return #[]
 
   // The same seed always deals the same system.
-  handler dice: Dice =>
-    roll () =>
+  let dice: Dice = handler:
+    let state = seed
+    func roll () =>
       state := hash (self + 0x9e3779b9)
       return U32.to_f32 (state >> 8) / 16777216.0
   let planets = scatter.handle dice

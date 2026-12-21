@@ -214,8 +214,8 @@ const stops: Array<Stop> = [
     what: "layers two effect handlers",
     text: (
       <p>
-        Randomness and logging are effects here, each with its own handler. Stack handlers with{" "}
-        <code>layer</code> and a program becomes something you can test and replay exactly.
+        Each run starts with the same seed. The log handler adds up the rolls and returns the total.
+        Combine both handlers with <code>layer</code> to replay the same five rolls.
       </p>
     ),
     notes: {
