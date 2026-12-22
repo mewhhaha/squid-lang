@@ -1,0 +1,103 @@
+import * as consume from "std/consume"
+import { Consumer } from "std/consume"
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+// Experimental expansion of both (both (a, b), c) for heterogeneous leaves.
+// Only the two known both nodes disappear. Each opaque leaf keeps its gate.
+func fused (leaves: own (Consumer [i, s, a], Consumer [i, t, b], Consumer [i, u, c]))
+  : Consumer [i, ((Step s, Step t), Step u), ((a, b), c)] =>
+    let ((sa, fa, ga), (sb, fb, gb), (sc, fc, gc)) = leaves
+    let seed = ((continue_with sa, continue_with sb), continue_with sc)
+    let step = func (state: own ((Step s, Step t), Step u)) -> x =>
+      let ((l, m), r) = state
+      if l.more:
+        l := fa self.value x
+      if m.more:
+        m := fb self.value x
+      if r.more:
+        r := fc self.value x
+      return $Step { more: l.more or m.more or r.more, value: ((l, m), r) }
+    let finish = func (state: own ((Step s, Step t), Step u)) =>
+      let ((l, m), r) = state
+      return ((ga l.value, gb m.value), gc r.value)
+    return (seed, step, finish)
+
+func prefix (limit: U32): Consumer [U32, #[U32], #[U32]] =>
+  let step = func (xs: own #[U32]) -> x =>
+    if xs.length >= limit:
+      @panic "revisited a stopped owner"
+    let items = @storage.push xs x
+    return $Step { more: items.length < limit, value: items }
+  let finish = func (xs: own #[U32]) => @storage.push xs (100u32 + limit)
+  return (#[], step, finish)
+
+@[test.suite]
+test "stopped owners survive later writes and the last stop ends upstream effects":
+  let source = iter.range 1 9 |> iter.map (func x =>
+    use test.holds "no effect past the last stop" (x <= 4u32)
+    return x)
+  let even = consume.filter (func x => x % 2 == 0) (consume.first ())
+  use result <- iter.reduce (fused (prefix 1, even, prefix 4)) source
+  let ((early, second), late) = result
+  use test.eq "early" #[1u32, 101] early
+  use test.eq "filtered" ($Just 2u32) second
+  use test.eq "late" #[1u32, 2, 3, 4, 104] late
+
+@[test.suite]
+test "empty scoped inputs still finalize each owner":
+  let result = produce scoped fused (prefix 2, consume.first (), prefix 3):
+    return ()
+  let ((xs, first), ys) = result
+  use test.eq "left" #[102u32] xs
+  use test.is_nothing "empty" first
+  use test.eq "right" #[103u32] ys
+
+// Same state and result types as both (count (), count ()). This callback
+// stops after one item even though both fields inside the state say more.
+func opaque (): Consumer [U32, (Step U32, Step U32), (U32, U32)] =>
+  let step = func (state: own (Step U32, Step U32)) -> x =>
+    let (a, b) = state
+    return stop_with (continue_with (a.value + x), continue_with (b.value + 1))
+  let finish = func (state: own (Step U32, Step U32)) =>
+    let (a, b) = state
+    return (a.value, b.value)
+  return ((continue_with 0u32, continue_with 0u32), step, finish)
+
+@[test.suite]
+test "pair-shaped state cannot authorize removing an opaque consumer's own stop":
+  let xs = #[3u32, 5, 7]
+  let ref = consume.both (consume.both (opaque (), consume.first ()), consume.count ())
+  let original = iter.reduce ref xs
+  let result = iter.reduce (fused (opaque (), consume.first (), consume.count ())) xs
+  use test.eq "opaque stopped" (((3u32, 1u32), $Just 3u32), 3u32) original
+  use test.eq "guarded leaf" original result
+  // Deliberately discard the outer stop and replay while its sibling counts.
+  let (seed, advance, done) = opaque ()
+  let wrong = iter.fold (func state -> x => (advance state x).value) seed (iter.from_array xs)
+  use test.eq "unguarded counterexample" (15u32, 3u32) (done wrong)
+
+@[test.suite]
+test "a mapped pair must skip the mapping after both children stop":
+  let guarded = consume.map (func x =>
+    if x > 1u32:
+      @panic "re-entered stopped mapping"
+    return x) (consume.both (consume.first (), consume.first ()))
+  let result = produce scoped fused (guarded, consume.first (), prefix 3):
+    yield 1u32
+    yield 2u32
+    yield 3u32
+    @panic "read after last stop"
+  let ((pair, first), xs) = result
+  use test.eq "mapped" ($Just 1u32, $Just 1u32) pair
+  use test.eq "first" ($Just 1u32) first
+  use test.eq "owner" #[1u32, 2, 3, 103] xs
+
+@[test.suite]
+test "an externally replaced pair flag overrides live descendants":
+  let inner = consume.both (consume.count (), consume.count ())
+  let (seed, advance, done) = consume.both (inner, consume.count ())
+  let (left, right) = seed
+  let next = advance (stop_with left.value, right) 7u32
+  use test.holds "right still active" next.more
+  use test.eq "left remains paused" ((0u32, 0u32), 1u32) (done next.value)
