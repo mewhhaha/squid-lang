@@ -270,6 +270,12 @@ jobs:
 
           **Ownership and indexing.** Squid checks writes against every live borrow and can prove that a write falls outside a borrowed slice. Use `squid check app.sq --explain-proofs` to see which bounds still need proof.
 
+          ### What's new since 0.20.0
+
+          - **Upstream `wtime v0.18.34` on all targets.** Squid's Goose register-interpreter optimizations, sparse memory page cache and Windows C-backend driver fixes now ship directly in upstream `wtime` with no local patch.
+          - **Faster typed abort handlers.** Effect-row tracking and specialized handler targets skip redundant pending-abort checks when nothing in a protected body can escape.
+          - **Direct callback dispatch through wide tuple factories.** Nested `consume.both`, `consume.four` and generic extrema keep known callbacks direct without indirect dispatch.
+
           ### Inside the archive
 
           The bundle includes `squid`, `squidc`, the execution host, native compilation tools, the standard library, examples and offline documentation. Run `squid guide streams`, `squid guide effects` or `squid guide --list`.
