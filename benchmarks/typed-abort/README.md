@@ -4,6 +4,10 @@
 consumers. This benchmark measures calls in the presence of typed aborts,
 including the cost of crossing a handler, recovering and running cleanup.
 
+See [handler dispatch measurements](dispatch.md) for the comparison with
+explicit `Result` at two and 33 operations per installation. The measurements
+below isolate the earlier change to pending-bit checks.
+
 ## What the compiler can prove
 
 One explicit abort causes the module to allocate a pending bit. Previously
@@ -37,6 +41,7 @@ indirect calls and separately emitted functions.
 | [ordinary](ordinary.sq) and [mixed](mixed.sq) | Identical arithmetic, two named calls and a two-target callback. Only mixed exports a second function that can abort. |
 | [stateful](stateful.sq) | A local handler subtracts two amounts. The other export calls the same shop under an aborting implementation. |
 | [checked](checked.sq) and [result](result.sq) | Start with 10, spend 3, then spend the input. Return 42 plus the remaining balance on success, or ten times the rejected amount plus the unchanged balance on failure. |
+| [repeated](repeated.sq) and [repeated_result](repeated_result.sq) | Start with 39 and spend 1 in each of 32 iterations before the final spend. Both versions have the same balance and outcomes as checked. |
 | [nested](nested.sq) and [nested_result](nested_result.sq) | Inner recovery transforms the error and rethrows. Outer recovery adds 1000. |
 | [cleanup](../../compiler-goose/tests/fixtures/handler_lifecycle.sq) and [cleanup_result](cleanup_result.sq) | The last two digits record the balance after either outcome. The handler emits an audit effect in `finally`. The control reads the balance carried in its result. |
 
@@ -77,7 +82,7 @@ measurement. Each round reverses case order and swaps baseline and candidate.
 Runtime is main-thread CPU time per call, including the JS loop and Wasm
 boundary. Compilation and instantiation are outside that timer.
 
-## Measurements on December 22, 2026
+## Pending-bit check measurements on December 22, 2026
 
 Both the baseline at `f3cf9df0` and the patched compiler used Goose v2026.6-11
 and Clang 23 with `-O2`. The benchmark ran on logical CPU 3 of a shared Linux
@@ -146,11 +151,3 @@ Every build-time interquartile range included zero.
 The release compiler passed the full compiler gate and Ink's 578 tests.
 Gdev emitted identical Wasm with both compilers on open, lighting edit
 and revert. This comparison checks compilation only.
-
-## What remains unmeasured
-
-A possible next experiment is to specialize the handler passed through the
-`run` callback so that more calls can use the installed target directly.
-That could reduce dispatch and frame traffic. It could also duplicate code.
-This patch does not attempt it. A useful test would keep the same success,
-failure and cleanup paths and count both indirect calls and module bytes.
