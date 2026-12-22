@@ -7772,8 +7772,8 @@
      "body_lowerings": 12,
      "check_occurs_steps": 579,
      "checker": {
-      "associated_steps": 13822,
-      "inference_steps": 14277,
+      "associated_steps": 13828,
+      "inference_steps": 14283,
       "instantiations": 59,
       "memo_declined": 0,
       "memo_hits": 0,

@@ -110,6 +110,34 @@ io traversed (xs: #[U32]): #[U32] =>
                     self.assertEqual(cli("run", self.wasm, name, "#[2, 4, 5]"), expected)
                     self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_contextual_callbacks_match_their_effect_requirement(self):
+        library = self.tmp / "choose.sq"
+        library.write_text("""pub type Event is effect = { read: U32 -> U32 }
+pub type Allowed a is trait = { ok: a -> Bool }
+pub type Logged = U32 -> U32 ! { Event }
+pub const Logged.Allowed: Allowed Logged = { ok: func _ => true }
+pub func count (items: #[a]): U32 where { Allowed a } => items.length
+""")
+        self.entry.write_text("""import { count, Event } from "./choose"
+io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
+""")
+        with self.session() as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "5"), "1")
+            # The function is stored, never called. Its effects still select
+            # the implementation required by the imported signature.
+            for body in ["count #[func (x: U32) => x + n]",
+                         "\n  let fs = #[func (x: U32) => x + n]\n  return count fs"]:
+                source = self.entry.read_text().split("=> count")[0] + "=>" + body + "\n"
+                bad = server.build(sources={self.entry: source})
+                self.assertFalse(bad.success)
+                error = bad.diagnostics[0]
+                self.assertEqual(error["code"], "missing_implementation", error)
+                self.assertEqual(source[error["start"]:error["end"]], "count")
+                self.assertEqual(server.build().wasm, good.wasm)
+
     def test_stream_constraints_and_inlined_equality(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_constraints"
         for path in examples.glob("*.sq"):

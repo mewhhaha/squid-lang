@@ -1,0 +1,9 @@
+// rejects: missing_implementation
+import { Eq, eq } from "std/equality"
+
+func same (items: #[a]): Bool where { Eq a } =>
+  for item in items:
+    if not (eq item item): return false
+  return true
+
+io run (n: U32): Bool => same #[func (x: U32) => n + x]

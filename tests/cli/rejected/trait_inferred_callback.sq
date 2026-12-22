@@ -1,0 +1,8 @@
+// rejects: missing_implementation
+import { Eq } from "std/equality"
+
+func count (items: #[a]): U32 where { Eq a } => items.length
+
+io run (n: U32): U32 =>
+  let items = #[func (x: U32) => n + x]
+  return count items

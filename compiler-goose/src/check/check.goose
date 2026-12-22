@@ -9946,7 +9946,7 @@ recursive fn ordinaryArgument(self_:Engine&,source:u32,function:types::Node,expe
   if view.present && view.value.kind==storage::view {
    let array,err=self_.types.array(view.value.element);
    if err!=Error.none {return 0,err;}
-   if self_.isStringLiteralTarget(array) {return self_.contextualLambda(source,array);}
+   if self_.isStringLiteralTarget(array) {return self_.checkArgument(source,array);}
   }
  }
  if parameter.tag==types::Tag.function && expected!=0 && self_.hasContextualNumeric(expected) {
@@ -9957,7 +9957,7 @@ recursive fn ordinaryArgument(self_:Engine&,source:u32,function:types::Node,expe
    if ret_hint!=0 {
     let fn_hint,ferr=self_.types.functionWithEffects(parameter.a,ret_hint,parameter.c);
     if ferr!=Error.none {return 0,ferr;}
-    return self_.contextualLambda(source,fn_hint);
+    return self_.checkArgument(source,fn_hint);
    }
   }
  }
@@ -9969,7 +9969,7 @@ recursive fn ordinaryArgument(self_:Engine&,source:u32,function:types::Node,expe
    let snode=self_.tree.node(unwrapGroupNode(self_.tree,source));
    let is_str_lit=snode.tag==ast::tag_string && snode.b==0;
    if self_.numericLiteralSyntax(source) || storage::isDomain(self_.types,h) || self_.hasDomainInType(h) || is_str_lit {
-    return self_.contextualLambda(source,hint);
+    return self_.checkArgument(source,hint);
    }
   }
  }
@@ -9981,7 +9981,7 @@ recursive fn ordinaryArgument(self_:Engine&,source:u32,function:types::Node,expe
   let u_src=unwrapGroupNode(self_.tree,source);
   fn_lambda_arg=u_src!=0 && self_.tree.node(u_src).tag==ast::tag_lambda;
  }
- if parameter.tag==types::Tag.forall || taking || fn_lambda_arg || self_.types.node(self_.types.head(wanted,0)).tag==types::Tag.usage || self_.contextualData(root) || self_.effectFamilyNominal(root).present || ((root==types::u32_type || root==types::f32_type) && self_.numericLiteralSyntax(source)) {return self_.contextualLambda(source,wanted);}
+ if parameter.tag==types::Tag.forall || taking || fn_lambda_arg || self_.types.node(self_.types.head(wanted,0)).tag==types::Tag.usage || self_.contextualData(root) || self_.effectFamilyNominal(root).present || ((root==types::u32_type || root==types::f32_type) && self_.numericLiteralSyntax(source)) {return self_.checkArgument(source,wanted);}
  return self_.checkArgument(source);
 }
 
@@ -11645,7 +11645,17 @@ fn applicationFlow(self_:Engine&,id:u32,callee:u32,argument:u32,result:u32)->u32
 }
 recursive fn evidenceCall(self_:Engine&,source:u32,depth:i64)->bool,Error {if self_.implementations.len==0 {return false,Error.none;}if depth>=256 {return false,Error.type_limit;}let step,err=self_.associatedStep(source);if err!=Error.none {return false,err;}if !step {return false,Error.type_limit;}let node=self_.tree.node(source);if node.tag==ast::tag_apply || node.tag==ast::tag_group {return self_.evidenceCall(node.a,depth+1);}let binding=self_.resolved[source];if binding==0 {return false,Error.none;}return self_.evidenceScheme(binding,depth);}
 recursive fn evidenceScheme(self_:Engine&,binding:u32,depth:i64)->bool,Error {if depth>=256 {return false,Error.type_limit;}let step,err=self_.associatedStep(self_.bindings[binding].declaration);if err!=Error.none {return false,err;}if !step {return false,Error.type_limit;}if self_.bindings[binding].summary.shareable {return false,Error.none;}let principal=self_.bindings[binding].scheme;for predicate in self_.obligations[principal.obligations.start..principal.obligations.start+principal.obligations.len] {if predicate.kind==types::ObligationKind.contract || predicate.kind==types::ObligationKind.type_eq {return true,Error.none;}if predicate.kind==types::ObligationKind.callee_use && predicate.identity.unit==self_.unit {let evidence,err=self_.evidenceScheme(predicate.identity.decl,depth+1);if err!=Error.none {return false,err;}if evidence {return true,Error.none;}}}return false,Error.none;}
-recursive fn checkArgument(self_:Engine&,id:u32)->u32,Error {let actual,err=self_.expression(id);if err!=Error.none {return 0,err;}if !self_.exact_argument_types {return actual,Error.none;}var certified=IdBuffer{..};let result,error=checkArgumentRows(self_,id,actual,certified);certified.deinit(equation_type_ids);return result,error;}
+// A contextual argument can contain lambdas too. Use their certified
+// rows when picking a contract implementation, just as for a bare lambda.
+recursive fn checkArgument(self_: Engine&, id: u32, expected: u32 = 0) -> u32, Error {
+    let actual,err=self_.contextualLambda(id,expected);
+    if err!=Error.none {return 0,err;}
+    if !self_.exact_argument_types {return actual,Error.none;}
+    var certified=IdBuffer{..};
+    let result,error=checkArgumentRows(self_,id,actual,certified);
+    certified.deinit(equation_type_ids);
+    return result,error;
+}
 fn checkArgumentRows(self_:Engine&,id:u32,actual:u32,certified:IdBuffer&)->u32,Error {for decision in self_.body_closed_rows {let step,err=self_.associatedStep(id);if err!=Error.none {return 0,err;}if !step {return actual,Error.none;}if decision.owner==self_.current {let err=certified.append(decision.variable);if err!=Error.none {return 0,err;}}}let resolved,err=self_.types.resolve(actual,0);if err!=Error.none {return 0,err;}return self_.types.closeCovariant(resolved,certified.items,[]);}
 fn reverseOperatorMethodName(op:types::Operator)->const u8[:] {
     match op {
