@@ -1,0 +1,9 @@
+// rejects: own_argument
+import * as iter from "std/iter"
+
+io run (n: U32): U32 =>
+  let input = #[n]
+  let source = iter.from_array input
+  let target = source
+  input := self.push 4
+  return iter.sum target

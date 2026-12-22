@@ -1150,7 +1150,9 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
  for parameter in parameters.items {
   if parameter.stream==0 {continue;}
   let point=parameter.start;
-  let input=add(p,tokens,a_name,p.tree.node(parameter.node).a,0,0,point);
+  // Pair the generated receiver with the signature declared by [a].
+  // A plain iterable loop has no corresponding parameter annotation.
+  let input=add(p,tokens,a_name,p.tree.node(parameter.node).a,parameter.stream,0,point);
   let source_=stream_input(p,tokens,input,parameter.stream,point);
   let target=add(p,tokens,a_pattern_name,parameter.name,0,0,point);
   prefix.push(add(p,tokens,a_let_stmt,target,source_,extra(p,tokens,[parameter.stream,0,0,0,0]),point));

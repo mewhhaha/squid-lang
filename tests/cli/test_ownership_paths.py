@@ -39,6 +39,21 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_single_use_stream_moves(self):
+        source = (FIXTURES / "stream_moves.sq").read_text()
+        self.compile(source)
+        for n in (0, 3, 5):
+            for name, result in [("moved", n + 7), ("branch", 6), ("arm", 6), ("block", n + 3)]:
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", self.module, name, str(n)), str(result))
+        for name in ("source", "next", "last"):
+            with self.subTest(replayed=name):
+                self.compile(source.replace("iter.sum last", f"iter.sum last + iter.sum {name}"), "spent_value")
+        # A second use after the join is invalid even if two arms hand
+        # over the same source. Only one of those arms ran.
+        self.compile(source.replace("iter.sum result", "iter.sum result + iter.sum result"), "spent_value")
+        self.compile(source.replace("let last = next", "let last = next\n  input := self.push 1"), "own_argument")
+
     def test_targeted_returns(self):
         source = (FIXTURES / "targeted_returns.sq").read_text()
         self.compile(source)

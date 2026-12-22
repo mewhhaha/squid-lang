@@ -1127,15 +1127,22 @@ fn movableName(self_: const Analyzer&, m: const Module&, node: u32, binding: u32
     if self_.born[binding] != loop_id && self_.leaving_root != root { return false; }
     return self_.home[binding] == root;
 }
+// A read spends a single-use stream immediately, before we know who
+// receives it. Only the old name is spent. Moving the closure does not
+// transfer ownership of its captures to the new name.
+fn moveOut(self_: Analyzer&, m: const Module&, node: u32, origin: u32) -> Fact {
+    let fact = self_.facts[origin];
+    kill(self_, origin);
+    if fact == spent && pushSource(self_, m, m.typeOf(node)) { return none; }
+    return fact;
+}
 // The fact the holder of `value` gets, where `node` computed it: a fresh
 // value's own fact, a moved local's fact, or none for an alias, which also
 // ends the uniqueness of the version it aliases.
 fn taken(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Fact {
     if value.origin == 0 { return value.fact; }
     if moves(self_, m, node, value.origin) {
-        let fact = self_.facts[value.origin];
-        kill(self_, value.origin);
-        return fact;
+        return moveOut(self_, m, node, value.origin);
     }
     escape(self_, value);
     return none;
@@ -1189,9 +1196,8 @@ fn takenPart(self_: Analyzer&, m: const Module&, node: u32, value: Value, later:
 // own value, moved out: `_ => world` beside arms that return a new world.
 fn armValue(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Value {
     if node == 0 || value.origin == 0 || !moves(self_, m, node, value.origin) { return value; }
-    let fact = self_.facts[value.origin];
     let wsite: u32 = if local(self_, value.origin) { self_.weakened_at[value.origin] } else { 0 };
-    kill(self_, value.origin);
+    let fact = moveOut(self_, m, node, value.origin);
     return Value { fact: fact, exits: value.exits, weakened_site: wsite, .. };
 }
 fn subjectOfNode(self_: const Analyzer&, m: const Module&, node: u32) -> u32 {
@@ -5074,7 +5080,11 @@ fn bindReader(self_: Analyzer&, m: const Module&, child: u32, source: u32, holde
     if !local(self_, source) || self_.loan_holds[source] == 0 || !movableName(self_, m, child, source) { return false; }
     if !self_.last_read[child] && !alias { return false; }
     let mark = self_.statement_mark;
-    if mark < 0 || self_.tentative != self_.statement_tentative || viewHolder(self_, m, m.typeOf(child), holder) == 0 { return false; }
+    if mark < 0 || self_.tentative != self_.statement_tentative { return false; }
+    // A direct stream rename moves all of its outstanding borrows.
+    // It may never duplicate a closure's loans into a second reader.
+    let transfer = alias && self_.last_read[child] && self_.facts[source] == spent && pushSource(self_, m, m.typeOf(child));
+    if !transfer && viewHolder(self_, m, m.typeOf(child), holder) == 0 { return false; }
     var count: u32 = 0;
     for loan in self_.loans[mark..] { if loan.live && loan.holder == source { count += 1; } }
     if count != self_.loan_holds[source] { return false; }

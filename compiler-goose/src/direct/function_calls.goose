@@ -3800,8 +3800,10 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         var factory: u32 = 0;
         if !has_value && !dest_here && !flat_sum_here && !effective_cold && !is_cold &&
             !g.s.replaying && !body.exported {
-            if evidence_context == 0 && tagOf(g, after) == wasmty::Tag.function {
-                factory = returnedClosureRoot(g, tm, body, direct);
+            if tagOf(g, after) == wasmty::Tag.function {
+                if evidence_context == 0 { factory = returnedClosureRoot(g, tm, body, direct); }
+                // A stream factory constructs the actual closures under
+                // the callee's evidence. Each driver retains that context.
                 if factory == 0 { factory = returnedStreamRoot(g, tm, body, direct, after); }
             } else if is_force_inline && tagOf(g, after) == wasmty::Tag.tuple {
                 factory = literalClosureTuple(tm, body);

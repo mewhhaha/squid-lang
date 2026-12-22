@@ -2739,6 +2739,13 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     // A generalized local closure is built at each use, at that use's types;
     // its captures are already immutable values.
     let rhs_tag = m.node(n.b).tag;
+    // A closure with no reader has no call site to determine its
+    // accumulator. Its captures were already evaluated. Include exits,
+    // which the use count deliberately skips for other optimizations.
+    if rhs_tag == core::Tag.closure && n.c == 0 && uses(g, f, n.a) == 0 {
+        let root = currentBodyRoot(g, f);
+        if root != 0 && !nodeReadsBinding(m, root, n.a, 0) { return unitVal(), Error.none; }
+    }
     var deferred = false;
     match rhs_tag {
         closure, constructor_function, primitive_function, reference => { deferred = true; },

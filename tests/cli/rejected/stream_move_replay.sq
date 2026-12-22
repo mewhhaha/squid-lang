@@ -1,0 +1,7 @@
+// rejects: spent_value
+import * as iter from "std/iter"
+
+io run (n: U32): U32 =>
+  let source = iter.range 0 n
+  let target = source
+  return iter.sum target + iter.sum source

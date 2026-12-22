@@ -1,0 +1,10 @@
+// rejects: missing_predicate
+import { Eq, eq } from "std/equality"
+import * as iter from "std/iter"
+
+func change (key: a) -> (xs: [a]): [a] where { Eq a } => produce:
+  for x in xs:
+    if eq key x:
+      yield x + key
+
+io run (n: U32): U32 => change n #[n] |> iter.sum

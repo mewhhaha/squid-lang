@@ -1,0 +1,20 @@
+import { Eq } from "std/equality"
+import * as iter from "std/iter"
+import * as select from "./select"
+
+type Badge is data = $Badge { number: U32 }
+const Badge.Eq: Eq Badge = { eq: func a -> b => a.number % 3 == b.number % 3 }
+
+func badge n => $Badge { number: n }
+
+io matches (n: U32): #[U32] =>
+  return select.matching (badge n) (iter.range 0 15 |> iter.map badge)
+    |> iter.map (func item => item.number)
+    |> iter.collect_array
+
+io ordinary (n: U32): #[U32] =>
+  let xs = #[n, 3, 6]
+  return select.join xs (&xs[1..]) |> select.matching n |> iter.collect_array
+
+io ignored (n: U32): U32 =>
+  return select.ignore (if n == 0 then @panic "argument evaluated" else #[n])

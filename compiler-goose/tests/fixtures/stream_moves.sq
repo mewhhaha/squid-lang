@@ -1,0 +1,31 @@
+import * as iter from "std/iter"
+
+io moved (n: U32): U32 =>
+  let input = #[1u32, n, 2]
+  let source = iter.from_array input
+  let next = source
+  let last = next
+  let total = iter.sum last
+  input := self.push 4
+  return total + input.length
+
+io branch (n: U32): U32 =>
+  let source = iter.range 0 4
+  let result = if n == 0 then source else source
+  return iter.sum result
+
+io arm (n: U32): U32 =>
+  let source = iter.range 0 4
+  let result = case n of
+    0 => source
+    _ => source
+  return iter.sum result
+
+func through (items: [U32]) -> (n: U32): U32 =>
+  let result = do:
+    if n == 0:
+      break items
+    break items
+  return iter.sum result
+
+io block (n: U32): U32 => through #[1u32, n, 2] n

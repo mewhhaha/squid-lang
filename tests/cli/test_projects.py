@@ -110,6 +110,37 @@ io traversed (xs: #[U32]): #[U32] =>
                     self.assertEqual(cli("run", self.wasm, name, "#[2, 4, 5]"), expected)
                     self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_stream_constraints_and_inlined_equality(self):
+        examples = ROOT / "compiler-goose/tests/fixtures/stream_constraints"
+        for path in examples.glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        original = self.entry.read_text()
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+            self.assertNotIn("call_indirect", wat)
+            self.assertEqual(cli("run", self.wasm, "ordinary", "3"), "#[3, 3, 3]")
+            self.assertEqual(cli("run", self.wasm, "matches", "7"), "#[1, 4, 7, 10, 13]")
+            self.assertEqual(cli("run", self.wasm, "ignored", "1"), "7")
+            cli("run", self.wasm, "ignored", "0", status=3)
+
+            edited = original.replace("% 3", "% 2")
+            change = server.build(sources={self.entry: edited})
+            self.assertTrue(change.success, change.diagnostics)
+            with self.session() as cold:
+                self.assertEqual(change.wasm, cold.build(sources={self.entry: edited}).wasm)
+            self.wasm.write_bytes(change.wasm)
+            self.assertEqual(cli("run", self.wasm, "matches", "7"), "#[1, 3, 5, 7, 9, 11, 13]")
+
+            # Ignoring the stream still requires a traversable input.
+            invalid = original.split("  return select.ignore")[0] + "  return select.ignore n\n"
+            bad = server.build(sources={self.entry: invalid})
+            self.assertFalse(bad.success)
+            self.assertEqual(bad.diagnostics[0]["code"], "missing_member")
+            self.assertEqual(server.build().wasm, baseline.wasm)
+
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"
         for path in examples.glob("*.sq"):

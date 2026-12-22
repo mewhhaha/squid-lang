@@ -1,0 +1,13 @@
+import { Eq, eq } from "std/equality"
+
+@[inline]
+pub func matching (key: a) -> (source: [a]): [a] where { Eq a } => produce:
+  for item in source:
+    if eq key item:
+      yield item
+
+pub func join (left: [a]) -> (right: [a]): [a] where { Eq a } => produce:
+  left yield
+  right yield
+
+pub func ignore (items: [a]): U32 where { Eq a } => 7

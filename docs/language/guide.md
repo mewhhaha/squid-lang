@@ -1635,7 +1635,24 @@ leaves the driver for `right` unopened if `left` supplies an item.
 To traverse a source twice, call its producer function
 twice or explicitly collect the items. A second read of a named stream
 on the same path reports `spent_value`. Separate branches can each take
-the stream when only one branch runs.
+the stream when only one branch runs. Assigning a stream to another
+name moves its one traversal, including any borrow of the input.
+
+```squid
+import * as iter from "std/iter"
+
+func append_sum (input: own #[U32]): #[U32] =>
+  let source = iter.from_array input
+  let next = source
+  let total = iter.sum next
+  input := self.push total
+  return input
+```
+
+Here the read of `next` finishes before the push. Reading `source`
+again would spend the same traversal twice. In a generic function,
+`(items: [a])` already asks for an iterable source. A `where` clause
+can focus on the item operations, for example `where { Eq a }`.
 
 A cursor keeps its own traversal position; copying a cursor does not advance the
 original. An Array cursor borrows its input owner while live rather than

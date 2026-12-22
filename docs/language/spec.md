@@ -867,13 +867,18 @@ Range       = Expression ".." Expression
   an effect row shared by the consumer step and the traversal. Its
   representation is `(own s -> (a -> Step s ! { | e })) -> (own s -> Step s ! { | e })`.
   A named stream is consumed by a read, including transfer to another
-  binding. The ordinary control-flow rules for spent values apply.
+  binding. The new name receives the remaining traversal and keeps any
+  input loans live until its last use. The ordinary control-flow rules
+  for spent values apply.
 - A named parameter `(xs: [a])` binds a lazy traversal of the supplied
   iterable. The argument is evaluated once. Its driver opens only when
   traversal starts, even if a function accepts several stream parameters.
   The driver receives the consumer step and owned seed and returns the
   resulting `Step`, preserving effects and early stops. Traversing a borrowed
-  array or view leaves its owner available after the last use.
+  array or view leaves its owner available after the last use. The
+  annotation supplies the traversal requirement in a function with
+  an explicit `where` clause. The checker still verifies the actual
+  driver's item type and effects at the call.
 - A custom producer can expose a `stream_from` method or field of type
   `U32 -> [a]` on its receiver. `iter.seekable start` wraps a function of
   that type. `iter.skip n source` requests a suffix starting at zero-based
