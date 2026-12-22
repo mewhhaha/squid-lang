@@ -108,8 +108,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/bytes.sq": {
-    "fmt": "e47739d03539ff52c954cd5ada8ae8bb9aeda7b295a44d9ea50ea1b1da5eea02",
-    "lint": "a2e73b8ada473c623d8941214c83b3ab3c6a9268f7ad93021d95a2407a357b0e"
+    "fmt": "7b867deb6517119a77cc054fb3502d53ebf64cabccbc5c94d8fdc5c7eeadcca5",
+    "lint": "650beb8494c628f9dad99d17047c3ec62cceea6093051b24b60cf6bf60583bad"
   },
   "std/char.sq": {
     "fmt": "8b6da67e2b49122956aac1996c5ff1a856617eb0ee226eab411869b78dc714d2",
@@ -260,8 +260,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/prelude.sq": {
-    "fmt": "3d96ff9b1fa43f82daf6a63e27410328c7e55dddd00f89daf1e64d79070273f1",
-    "lint": "ffbfd8cc0635b2b42e34d0726edd2e78535f0f84df7278b96d5c34128cab81a0"
+    "fmt": "936a75b1ac10290804f98cde2d7fa328221ece9ecadee2cddaa3a3bf5d60448b",
+    "lint": "c00fbc4f01b34c61831cce9d3cbcc8cd1bb476d9488b24bb659f3afe5fe3c6df"
   },
   "std/process.sq": {
     "fmt": "3826dbe73bdf8ac77942ffd5eab6080a303ec4e07bf8296e84c3b2aa07250d3a",
@@ -1496,8 +1496,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/array.sq": {
-    "fmt": "0b9a85877d9ac3e272432c0ea4c01ba10d2499b42826714aabcea0512ad5935a",
-    "lint": "a634faa81c6cdb23df6e26fb12885afcac219985d674ec223234149cdd3cdeb5"
+    "fmt": "b94cbd85c3efab90ebb78fe96d12962715d90237419040c0391a746e13dc5733",
+    "lint": "26501246458a8edb5bcffbef8b1851954ea332d736e390c38c2da44a28b39e07"
   },
   "tests/std/bigint.sq": {
     "fmt": "6ed5e1659bdbe54868302d21dc02b3b38f14ef7c7f4d733581d1e0cfbc93191f",
@@ -1512,8 +1512,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/bytes.sq": {
-    "fmt": "c2cfdf2b3a2d1a27dfbd5002f74463b41dd90fcffbc45a4548d709835dc67911",
-    "lint": "eb5552cc2ff29d6a981bdc618c06324fc4cdc20ebc607e0d210549c18fae382c"
+    "fmt": "a64fee0175e5928555e450679f3a2590c1f2ca85f7c8b5e80a418fe8a334d917",
+    "lint": "5a5207d19fc3a3a723ec946fdbee362df5d8bb6755ceecbc4152bb751eefd87c"
   },
   "tests/std/characters.sq": {
     "fmt": "48df666c43050b6367f93a3a8bcb7bf9042ed73f9b77ded05f820d4337176f60",

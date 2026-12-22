@@ -122,6 +122,22 @@ func byte_view_checks (): Unit ! { test.Test } =>
   use test.is_nothing "end outside the subview" (bytes.index_of_byte_view 'A' 0 34 view)
   use test.is_nothing "reversed range" (bytes.index_of_byte_view 'A' 0xffff_ffff 33 view)
 
+  use test.is_nothing "empty reverse search" (bytes.last_index_of_byte_view '!' (&buf[1..1]))
+  use test.eq "last of repeated bytes" ($Just 17) (bytes.last_index_of_byte_view '1' view)
+  use test.eq "reverse scan includes lane zero" ($Just 0) (bytes.last_index_of_byte_view 'A' block)
+  use test.eq "reverse scan includes lane fifteen" ($Just 15) (bytes.last_index_of_byte_view 'B' block)
+  use test.is_nothing "reverse scan excludes neighbors" (bytes.last_index_of_byte_view '!' block)
+
+  // Exercise every remainder before each full group of sixteen bytes.
+  let repeated = #[if i % 7 == 0 then 255u8 else 128u8 | i <- 0..68]
+  for end in 1..repeated.length:
+    let window = &repeated[1..end]
+    let last = $Nothing
+    for i in 0..window.length:
+      if window[i] == 255:
+        last := $Just i
+    use test.eq "reverse match is relative to the subview" last (bytes.last_index_of_byte_view 255 window)
+
   use test.holds "space is whitespace" (bytes.is_whitespace ' ')
   use test.holds "newline is whitespace" (bytes.is_whitespace '\n')
   use test.holds "digit is not whitespace" (not (bytes.is_whitespace '0'))

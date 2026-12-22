@@ -448,7 +448,7 @@ pub func Array.replace (values: own #[a]) -> (index: U32) -> (value: a): #[a] =>
 pub func View.is_empty (values: &[a]): Bool => View.length values == 0
 /// Copy the visible range into an independent outer array. Views inside elements still borrow.
 pub func View.to_array (values: &[a]): #[a] =>
-  return @array.generate values.length (func i => values.at i)
+  return #[value | value <- values]
 pub func Array.is_empty (values: #[a]): Bool => Array.length values == 0
 pub func Array.get (values: #[a]) -> (index: U32): Maybe a =>
   if index < Array.length values:
@@ -1436,14 +1436,13 @@ pub func String.trim (value: String): String =>
   return $String (@array.slice s start (end - start))
 
 // Search [start, end) with indices relative to the view. Invalid ranges miss.
+@[inline]
 pub func View.find_byte (buf: &[U8]) -> (needle: U8) -> (start: U32) -> (end: U32): Maybe U32 =>
   if start >= end or end > buf.length:
     return $Nothing
   let i = start
   let target = @simd.u8x16.splat needle
-  for ever:
-    if end - i < 16:
-      break
+  while end - i >= 16:
     let chunk = @simd.load_u8x16 buf i
     let mask = @simd.u8x16.bitmask (@simd.u8x16.eq chunk target)
     if mask != 0:

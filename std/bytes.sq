@@ -2662,14 +2662,20 @@ pub func index_of_view (needle: &[U8]) -> (start: U32) -> (buf: &[U8]): Maybe U3
   View.find_bytes buf needle start
 
 /// Find the last occurrence of `needle` byte in `buf`.
+@[inline]
 pub func last_index_of_byte_view (needle: U8) -> (buf: &[U8]): Maybe U32 =>
   let i = buf.length
-  for ever:
-    if i == 0:
-      return $Nothing
+  let target = simd.u8_splat needle
+  while i >= 16:
+    i := self - 16
+    let mask = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 i buf) target)
+    if mask != 0:
+      return $Just (i + (31 - mask.leading_zeros))
+  while i > 0:
     i := self - 1
     if buf[i] == needle:
       return $Just i
+  return $Nothing
 
 /// Find the last occurrence of `needle` slice in `buf`.
 pub func last_index_of_view (needle: &[U8]) -> (buf: &[U8]): Maybe U32 =>
