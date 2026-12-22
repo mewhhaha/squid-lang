@@ -1,0 +1,56 @@
+func finish (xs: own #[U32]) -> (n: U32): #[U32] =>
+  let m = do:
+    if n > 0: return[finish] xs.push n
+    break n
+  return xs.push (m + 1)
+
+func keep (xs: own #[a]) -> (x: a) -> (n: U32) =>
+  if n > 0: return[keep] xs
+  return xs.push x
+
+func early (xs: own #[U32]) -> (n: U32): #[U32] =>
+  for i in 0..n:
+    if i == 1: return[early] xs.push 22
+    xs := self.push i
+  return xs.push 77
+
+io nested (n: U32) => finish #[5u32, 7] n
+io loop (n: U32) => early #[1u32] n
+io generic (n: U32) => keep #[1u32] 3 n
+
+func inferred (n: U32) =>
+  return[inferred] n
+
+io block (n: U32): #[U32] =>
+  let t = do:
+    let k = case n of
+      0 =>
+        return[do] #[1u32]
+      _ => inferred n
+    return #[k]
+  return t.push 33
+
+func items (n: U32) => #[n]
+
+io scopes (n: U32): #[U32] =>
+  let t = do:
+    let inner = do:
+      if n == 0: return[scopes] use items n
+      return[do] use items (n + 1)
+    if n == 1: return[do] inner
+    return inner.push 33
+  return t.push 23
+
+io tail (n: U32): #[U32] => do:
+  if n == 0: return[do] #[5u32]
+  return #[8u32]
+
+func read (source: Result [U32, #[U32]]): Result [U32, #[U32]] => do try:
+  use x <- source
+  return $Ok x
+
+io forwarded (n: U32): #[U32] =>
+  let xs = #[5u32]
+  let source: Result [U32, #[U32]] = $Err xs
+  let $Err err = read source else: return #[1u32]
+  return (err.push n).extend xs

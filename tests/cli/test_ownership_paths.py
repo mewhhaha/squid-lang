@@ -39,6 +39,58 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_targeted_returns(self):
+        source = (FIXTURES / "targeted_returns.sq").read_text()
+        self.compile(source)
+        for export, results in [
+            ("nested", [[5, 7, 1], [5, 7, 1], [5, 7, 2]]),
+            ("loop", [[1, 77], [1, 0, 77], [1, 0, 22]]),
+            ("generic", [[1, 3], [1], [1]]),
+            ("block", [[1, 33], [1, 33], [2, 33]]),
+            ("scopes", [[0], [2, 23], [3, 33, 23]]),
+            ("tail", [[5], [8], [8]]),
+            ("forwarded", [[5, 0, 5], [5, 1, 5], [5, 2, 5]]),
+        ]:
+            for n, result in enumerate(results):
+                with self.subTest(export=export, n=n):
+                    self.assertEqual(cli("run", self.module, export, str(n)), "#" + str(result))
+        # Both arms leave the outer block. It still has a result type.
+        self.compile(source.replace("_ => inferred n", "_ =>\n        return[do] #[9u32]")
+                     .replace("return #[k]", "return #[7u32]"))
+        self.assertEqual(cli("run", self.module, "block", "3"), "#[9, 33]")
+
+    def test_nonlocal_exit_cannot_hide_a_loan(self):
+        for argument in ["xs", "(xs: #[U32])"]:
+            for value in ["xs", "(xs, 1u32)", "{ items: xs }", "$Just xs", "&xs[..]"]:
+                if argument == "xs" and value == "&xs[..]":
+                    continue
+                with self.subTest(argument=argument, value=value):
+                    self.compile(f"""@[inline]
+func shortcut {argument} -> (n: U32): U32 =>
+  let result = {value}
+  if n == 0: return[do] result
+  return n
+io run (n: U32): U32 =>
+  let xs = #[5u32]
+  let t = do:
+    let _ = shortcut xs n
+    return {value}
+  return n
+""", "result_not_owned")
+        self.compile("""@[inline]
+func shortcut xs -> (n: U32): U32 =>
+  if n == 0: return[do] (@copy xs)
+  return n
+io run (n: U32): #[U32] =>
+  let xs = #[5u32]
+  let other = #[77u32]
+  let t = do:
+    let _ = shortcut (&xs[..]) n
+    return &other[..]
+  xs := self.push n
+  return t.to_array
+""", "storage_unsupported")
+
     def test_aggregate_readers_release_their_sources(self):
         source = (FIXTURES / "ownership_readers.sq").read_text()
         for expression in ["before", "read b.xs", "$Slice { parts: &b.xs[..] }"]:

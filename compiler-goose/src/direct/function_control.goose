@@ -5118,6 +5118,16 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         f.env = bound_env;
         restored_env = true;
+        // A generic copy cannot detach a view. Check its concrete payload.
+        let payload = m.activePayload(value_node);
+        if payload != 0 {
+            let ty, terr = typeOf(g, f, payload);
+            if terr != Error.none { f.env = saved_env; return neverVal(), terr; }
+            if holdsBorrow(g, ty) {
+                f.env = saved_env;
+                return neverVal(), g.fail(m, id, "return[do] across a call cannot carry a borrowed view or a callback");
+            }
+        }
     }
     let value, error = stmt(g, f, value_node);
     if restored_env { f.env = saved_env; }

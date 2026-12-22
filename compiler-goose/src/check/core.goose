@@ -632,6 +632,13 @@ struct IteratorStep {
     update_index: i64 = 0,
 }
 
+// Only the active constructor's payload crosses a nonlocal return.
+// In particular, $Nothing never retains its type argument.
+fn activePayload(m: const Module&, value: Id) -> Id {
+    var payload = value;
+    while payload != 0 && m.node(payload).tag == Tag.construct { payload = m.node(payload).b; }
+    return payload;
+}
 fn localBinding(m: const Module&, id: Id) -> BindingId {
     if id == 0 || m.node(id).tag != Tag.reference { return 0; }
     let ref = m.reference(id);

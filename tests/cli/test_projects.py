@@ -292,9 +292,12 @@ io answer (n: U32): U32 => return do:
         src = self.tmp / "number.sq"
         # A named return carries a symbol that changes between the two layouts.
         src.write_text('import * as simd from "std/simd"\n'
-                       'pub func shared_choice (early: Bool): U32 => do:\n'
+                       '@[inline]\n'
+                       'func shortcut (early: Bool): U32 =>\n'
                        '  if early: return[shared_choice] 42\n'
-                       '  return 0\n')
+                       '  return 0\n'
+                       'pub func shared_choice (early: Bool): U32 =>\n'
+                       '  return shortcut early + 1\n')
         (self.tmp / "unused.sq").write_text("pub func other (): U32 => 10\n")
         roots = self.tmp / "roots.sq"
         roots.write_text('import * as unused from "./unused"\nimport * as n from "./number"\n')

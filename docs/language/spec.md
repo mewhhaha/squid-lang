@@ -1376,9 +1376,16 @@ let score = fork world:
     `return use call` sequences the call and supplies its result. Falling
     through an explicit `do:` produces `Unit`.
   - `return[name] value` (or `return[name] use call`) returns from the active
-    enclosing function `name` in the same module through an inlineable call
-    path; `return[do] value` exits the enclosing `do` block (used by `.try`
-    adapters). The brackets must attach directly to `return` with no space.
+    enclosing function `name` in the same module. Inside that function the
+    exit participates in result inference and may transfer an owner, even
+    from a nested block or loop. An exit across an inlineable call requires
+    a synchronous path with a non-owning result.
+  - `return[do] value` exits the enclosing `do` block. An intervening case
+    arm does not change the target. An inline `.try` adapter can also exit
+    its caller's block. Its payload must be independent of any storage the
+    caller retained. A generic adapter can transfer an `own` parameter or
+    explicitly copy a payload. A view or callback cannot cross this call
+    boundary. The brackets must attach directly to `return` with no space.
   - `break` leaves the innermost loop and `continue` starts its next iteration;
     `break[label]` and `continue[label]` (no space before `[`) target the
     enclosing loop labeled `label`, carrying the latest rebound locals visible

@@ -1,0 +1,7 @@
+// rejects: own_argument
+io run (n: U32): #[U32] =>
+  let xs = #[5u32]
+  let out = do:
+    if n == 0: return[do] xs
+    return #[n]
+  return (out.push 23).extend xs

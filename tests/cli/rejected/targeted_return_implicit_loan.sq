@@ -1,0 +1,13 @@
+// rejects: result_not_owned
+@[inline]
+func shortcut xs -> (n: U32): U32 =>
+  let result = $Just xs
+  if n == 0: return[do] result
+  return n
+io run (n: U32): #[U32] =>
+  let xs = #[5u32]
+  let t = do:
+    let x = shortcut xs n
+    return $Just #[x]
+  let $Just out = t else: return #[]
+  return (out.push 23).extend xs

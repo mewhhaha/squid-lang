@@ -431,7 +431,8 @@ pub func Result.try (candidate: Result [a, e]): a =>
   case candidate of
     $Ok value => value
     $Err error =>
-      return[do] ($Err error)
+      // The caller can still hold candidate when this escapes the do block.
+      return[do] ($Err (@copy error))
 
 /// Unwrap a fallible value (`Maybe`, `Result`, or any type implementing `.try`) inside a `do try:` block,
 /// exiting the enclosing `do` block early on failure (`$Nothing` / `$Err`).

@@ -260,8 +260,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/prelude.sq": {
-    "fmt": "c8c7984ee3c37f05c079b2e7d02a6b72b64b3c602e6a7f8500fd4e3386be31a8",
-    "lint": "c00fbc4f01b34c61831cce9d3cbcc8cd1bb476d9488b24bb659f3afe5fe3c6df"
+    "fmt": "46fdae7671eeb250b22e8d772f57f41563a14d262ccdc2954546400d4db0ca4a",
+    "lint": "e6a085443c019ef1265a7995b9fe5d24af734d99be889d65d27201d960340411"
   },
   "std/process.sq": {
     "fmt": "3826dbe73bdf8ac77942ffd5eab6080a303ec4e07bf8296e84c3b2aa07250d3a",

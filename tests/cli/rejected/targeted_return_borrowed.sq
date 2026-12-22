@@ -1,0 +1,7 @@
+// rejects: result_not_owned
+func bad (xs: #[U32]) -> (n: U32): #[U32] =>
+  let x = do:
+    if n == 0: return[bad] xs
+    break 2u32
+  return #[x]
+io run (n: U32): #[U32] => bad #[4u32] n

@@ -7497,7 +7497,7 @@ recursive fn collectReturnDomain(self_:const Engine&,raw_id:u32,ret_ty:u32,is_st
 }
 // Parsed declarations own a contiguous run of nodes. Trees without that
 // index still need the span check over the entire resolution table.
-fn referencesSelf(self_:const Engine&,binding:u32,decl_id:u32)->bool {
+fn referencesSelf(self_:const Engine&,binding:u32,decl_id:u32,include_exits:bool)->bool {
  let decl_span=self_.tree.span(decl_id);
  let nodes,indexed=ast::declaration_nodes(self_.tree,decl_id);
  var first:i64=1;
@@ -7508,6 +7508,7 @@ fn referencesSelf(self_:const Engine&,binding:u32,decl_id:u32)->bool {
  }
  for nid in first..end {
   if self_.resolved[nid]!=binding || (nid as u32)==decl_id {continue;}
+  if !include_exits && self_.tree.node(nid as u32).tag==ast::tag_function_return_stmt {continue;}
   let span=self_.tree.span(nid as u32);
   if span.start>=decl_span.start && span.end<=decl_span.end {return true;}
  }
@@ -7523,7 +7524,9 @@ fn refineFunctionReturn(self_:Engine&,binding:u32)->Error {
  if decl_id==0 || self_.tree.node(decl_id).tag!=ast::tag_value_decl {return Error.none;}
  let decl=self_.tree.value_decl(decl_id);
  if !decl.function_declaration || decl.annotation!=0 || decl.runtime || self_.tree.testMeta(decl_id).present || ast::hasNonHintAttributes(self_.tree,self_.pool,decl.attributes) {return Error.none;}
- if self_.referencesSelf(binding,decl_id) {return Error.none;}
+ // A named exit inside a local initializer can bypass the final return.
+ // The domain collector only walks the outer suite's result paths.
+ if self_.referencesSelf(binding,decl_id,true) {return Error.none;}
  // Walk lambda spine
  var lam_ids:u32[16]=[0;16];
  var param_tys:u32[16]=[0;16];
@@ -7643,7 +7646,7 @@ recursive fn finishComponentStage(self_:Engine&,binding:u32,start:i64,state_inde
   if self_.bindings[member].capability_parameters.inline_hint==ast::compiler_hint_inline {
    var is_rec=group.len>1 || recursive_;
    let decl_id=self_.bindings[member].declaration;
-   if !is_rec && decl_id!=0 {is_rec=self_.referencesSelf(member,decl_id);}
+   if !is_rec && decl_id!=0 {is_rec=self_.referencesSelf(member,decl_id,false);}
    if is_rec {
     let err=self_.diagnostic(Code.unsupported_attribute,decl_id);if err!=Error.none {return ComponentProgress.done,err;}
     self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText("cannot apply @[inline] to a recursive function"));
@@ -10256,6 +10259,9 @@ recursive fn conditionalExpression(self_:Engine&,id:u32)->u32,Error {
 }
 recursive fn blockExpression(self_:Engine&,id:u32)->u32,Error {let node=self_.tree.node(id);let pending_before=self_.pending.len;var resolver_type:u32=0;if node.c!=0 {let value,err=self_.expression(node.c);if err!=Error.none {return 0,err;}resolver_type=value;}if resolver_type!=0 {let root,err=self_.types.resolve(resolver_type,0);if err!=Error.none {return 0,err;}let resolver=self_.types.node(root);if resolver.tag==types::Tag.provider || resolver.tag==types::Tag.state_provider {return self_.providerBlock(id,resolver_type);}}let scope=self_.env.len;let target=self_.return_target;let owner=self_.owner;let arm_block=self_.arm_block;let arm_return=self_.arm_nested_return;let saved_try_owner=self_.do_try_owner;let saved_try_kind=self_.do_try_kind;let saved_try_use=self_.do_try_use;let result,error=blockExpressionBody(self_,id,node,resolver_type,pending_before);self_.env.resize(scope);self_.return_target=target;self_.owner=owner;self_.arm_block=arm_block;self_.arm_nested_return=arm_return;self_.do_try_owner=saved_try_owner;self_.do_try_kind=saved_try_kind;self_.do_try_use=saved_try_use;return result,error;}
 recursive fn blockExpressionBody(self_:Engine&,id:u32,node:ast::Node,resolver_type:u32,pending_before:i64)->u32,Error {let scope=self_.env.len;let first_binding=self_.bindings.len;let nested=self_.function_body!=id;var arm=opt::none<ArmCapture>();let capture=self_.arm_capture;if capture.present && capture.value.block_==id && resolver_type==0 {arm=capture;}if arm.present {self_.arm_block=id;self_.arm_nested_return=0;}let fresh,err=self_.types.fresh();if err!=Error.none {return 0,err;}var result=fresh;if self_.expected_lambda_source==id && self_.contextualData(self_.expected_lambda_type) {result=self_.expected_lambda_type;}
+ // A return[do] inside a nested case can supply this block's result
+ // even when all paths through the case diverge.
+ self_.expr_types[id]=0;
  self_.return_target=result;self_.owner=id;self_.do_try_owner=0;self_.do_try_kind=0;self_.do_try_use=0;
  if resolver_type!=0 {
   let resolver=self_.types.node(self_.types.head(resolver_type,0));
@@ -10280,7 +10286,11 @@ recursive fn blockExpressionBody(self_:Engine&,id:u32,node:ast::Node,resolver_ty
    }
   }
  }
- let flow,err=self_.suite(id);if err!=Error.none {return 0,err;}var carried:i64=0;if arm.present {let versions=armVersions(arm.value);let enclosing=self_.env[..versions.len];for entry,index in enclosing {versions[index]=self_.latestSuccessor(entry.binding);}var carrying=false;for entry,index in enclosing {if versions[index]!=entry.binding {carrying=true;break;}}self_.arm_capture.value.carrying=carrying;carried=versions.len;if carrying && self_.arm_nested_return!=0 {let err=self_.diagnostic(Code.case_arm_return,self_.arm_nested_return);if err!=Error.none {return 0,err;}}}if nested {let err=self_.deadRebindings(scope,first_binding,carried);if err!=Error.none {return 0,err;}}if !flow.exits {let before_diags=self_.diagnostics.len;let err=self_.constrain(result,types::unit,id);if err!=Error.none {return 0,err;}if self_.do_try_owner==self_.owner && self_.do_try_kind!=0 && self_.diagnostics.len>before_diags {let err=self_.decorateDoTryFallthrough(self_.diagnostics.len-1,result);if err!=Error.none {return 0,err;}}}if flow.exits && flow.breaks && !flow.returns {return types::never,Error.none;}return result,Error.none;
+ let flow,err=self_.suiteFlow(id,false);if err!=Error.none {return 0,err;}var carried:i64=0;if arm.present {let versions=armVersions(arm.value);let enclosing=self_.env[..versions.len];for entry,index in enclosing {versions[index]=self_.latestSuccessor(entry.binding);}var carrying=false;for entry,index in enclosing {if versions[index]!=entry.binding {carrying=true;break;}}self_.arm_capture.value.carrying=carrying;carried=versions.len;if carrying && self_.arm_nested_return!=0 {let err=self_.diagnostic(Code.case_arm_return,self_.arm_nested_return);if err!=Error.none {return 0,err;}}}if nested {let err=self_.deadRebindings(scope,first_binding,carried);if err!=Error.none {return 0,err;}}if !flow.exits {let before_diags=self_.diagnostics.len;let err=self_.constrain(result,types::unit,id);if err!=Error.none {return 0,err;}if self_.do_try_owner==self_.owner && self_.do_try_kind!=0 && self_.diagnostics.len>before_diags {let err=self_.decorateDoTryFallthrough(self_.diagnostics.len-1,result);if err!=Error.none {return 0,err;}}}if self_.expr_types[id]!=0 {
+ let err=self_.constrain(result,self_.expr_types[id],id);
+ if err!=Error.none {return 0,err;}
+}else if flow.exits && flow.breaks && !flow.returns {return types::never,Error.none;}
+return result,Error.none;
 }
 recursive fn forkExpression(self_:Engine&,id:u32)->u32,Error {
  let node=self_.tree.node(id);
@@ -12333,7 +12343,22 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
 }
 recursive fn rebindStatement(self_:Engine&,id:u32)->Flow,Error {let node=self_.tree.node(id);if self_.tree.node(node.a).tag==ast::tag_pattern_product {return self_.rebindTuple(id);}if self_.tree.node(node.a).tag!=ast::tag_name {return self_.rebindFields(id);}let name=self_.tree.node(node.a).a;let previous=self_.lookup(name);if !previous.present {let err=self_.diagnostic(Code.unknown_rebinding,id);return Flow{..},err;}if isOuterSparkBinding(self_,name) {let err=self_.diagnostic(Code.spark_capture,id);return Flow{..},err;}if isWithLocked(previous.value) {let err=self_.diagnostic(Code.borrow_conflict,id);return Flow{..},err;}let with_outer=self_.findWithOuterTarget(previous.value);let scope=self_.env.len;self_.env.push(Entry{self_.self_name,previous.value, ..});let wanted=self_.bindings[previous.value].ty;
 let value_raw,error=self_.pureExpression(node.b,if self_.hasContextualNumeric(wanted) || storage::isTextType(self_.types,self_.types.head(wanted,0)) || (self_.types.head(wanted,0)==types::u32_type && self_.isCharLiteralNode(node.b)) {wanted} else {0});if error!=Error.none {self_.env.resize(scope);return Flow{..},error;}removeSelfEntry(self_,scope);var value=value_raw;if self_.tryDomainWiden(node.b,value,wanted) {value=wanted;}if with_outer!=0 {let cerr=self_.constrainValue(node.b,value,self_.bindings[with_outer].ty,id);if cerr!=Error.none {return Flow{..},cerr;}recordWithShadowed(with_outer);self_.projection_resolved[id]=with_outer;}let latest_prev=self_.latestSuccessor(previous.value);let binding,err=self_.rebound(name,value,id);if err!=Error.none {return Flow{..},err;}self_.bindings[binding].predecessor=latest_prev;if with_outer!=0 {self_.bindings[binding].read=true;}self_.resolved[id]=binding;self_.resolved[node.a]=previous.value;self_.expr_types[node.a]=self_.bindings[previous.value].ty;let root,err=self_.types.resolve(value,0);if err!=Error.none {return Flow{..},err;}let exits=root==types::never;self_.expr_types[id]=types::unit;if exits {self_.expr_types[id]=types::never;}return Flow{exits:exits,breaks:exits, ..},Error.none;}
-recursive fn returnStatement(self_:Engine&,id:u32)->Flow,Error {let node=self_.tree.node(id);var value:u32=0;if self_.return_target!=0 && (self_.contextualData(self_.return_target) || self_.effectFamilyNominal(self_.return_target).present || ((self_.types.head(self_.return_target,0)==types::u32_type || self_.types.head(self_.return_target,0)==types::f32_type) && self_.numericLiteralSyntax(node.a))) {let result,err=self_.contextualLambda(node.a,self_.return_target);if err!=Error.none {return Flow{..},err;}value=result;}else {let result,err=self_.expression(node.a);if err!=Error.none {return Flow{..},err;}value=result;}
+recursive fn returnStatement(self_:Engine&,id:u32)->Flow,Error {
+ let node=self_.tree.node(id);
+ if node.c==0 || node.c==self_.owner {return self_.blockReturn(id,node);}
+ let flow=Flow{ty:types::never,exits:true,breaks:true, ..};
+ if self_.expr_types[node.c]==0 {
+  let fresh,err=self_.types.fresh();
+  if err!=Error.none {return flow,err;}
+  self_.expr_types[node.c]=fresh;
+ }
+ let target=self_.expr_types[node.c];
+ let value,err=self_.contextualLambda(node.a,target);
+ if err!=Error.none {return flow,err;}
+ self_.expr_types[id]=types::never;
+ return flow,self_.constrainValue(node.a,value,target,id);
+}
+recursive fn blockReturn(self_:Engine&,id:u32,node:ast::Node)->Flow,Error {var value:u32=0;if self_.return_target!=0 && (self_.contextualData(self_.return_target) || self_.effectFamilyNominal(self_.return_target).present || ((self_.types.head(self_.return_target,0)==types::u32_type || self_.types.head(self_.return_target,0)==types::f32_type) && self_.numericLiteralSyntax(node.a))) {let result,err=self_.contextualLambda(node.a,self_.return_target);if err!=Error.none {return Flow{..},err;}value=result;}else {let result,err=self_.expression(node.a);if err!=Error.none {return Flow{..},err;}value=result;}
  // A diverging operand performs no scope exit and carries no rebindings.
  if self_.types.head(value,0)!=types::never && self_.arm_block!=0 && self_.owner==self_.arm_block && self_.arm_nested_return==0 && !inList(self_.tree.children(self_.arm_block),id) {self_.arm_nested_return=id;}
  if node.b!=0 {let err=self_.diagnostic(Code.resolver_required,id);if err!=Error.none {return Flow{..},err;}}if self_.return_target==0 {let err=self_.diagnostic(Code.return_outside_block,id);if err!=Error.none {return Flow{..},err;}}else {let before_diags=self_.diagnostics.len;let err=self_.constrainValue(node.a,value,self_.return_target,id);if err!=Error.none {return Flow{..},err;}if self_.do_try_owner==self_.owner && self_.do_try_kind!=0 && self_.diagnostics.len>before_diags {let derr=self_.decorateDoTryReturn(self_.diagnostics.len-1,value,self_.return_target);if derr!=Error.none {return Flow{..},derr;}}}self_.expr_types[id]=types::never;
@@ -12384,6 +12409,12 @@ recursive fn functionReturnStatement(self_:Engine&,id:u32)->Flow,Error {
   }
   var annotation:u32=0;
   while self_.tree.node(current).tag==ast::tag_lambda {
+   // A named exit in this function needs the same contextual result,
+   // ownership checks and cleanup as an ordinary function return.
+   if self_.tree.node(current).b==self_.function_body {
+    self_.resolved[id]=binding;
+    return self_.localFunctionReturn(id,operand);
+   }
    let lambda=self_.tree.node(current);
    if lambda.c!=0 {annotation=lambda.c;}
    current=lambda.b;
@@ -12398,7 +12429,38 @@ recursive fn functionReturnStatement(self_:Engine&,id:u32)->Flow,Error {
   if err!=Error.none {return flow,err;}
   let cerr=self_.constrainValue(operand,value,wanted,id);
   return flow,cerr;
- }var value:u32=0;if self_.function_result_expected!=0 {let ty,err=self_.contextualLambda(operand,self_.function_result_expected);if err!=Error.none {return Flow{..},err;}value=ty;}else {let ty,err=self_.expression(operand);if err!=Error.none {return Flow{..},err;}value=ty;}if !self_.function_exit_allowed {let err=self_.diagnostic(Code.return_outside_function,id);if err!=Error.none {return Flow{..},err;}}else {if self_.function_exit_target==0 {let fresh,err=self_.types.fresh();if err!=Error.none {return Flow{..},err;}self_.function_exit_target=fresh;}if self_.function_result_expected!=0 && self_.tryDomainWiden(operand,value,self_.function_result_expected) {value=self_.function_result_expected;}let err=self_.constrainValue(operand,value,self_.function_exit_target,id);if err!=Error.none {return Flow{..},err;}}self_.expr_types[id]=types::never;return Flow{ty:types::never,exits:true,breaks:true, ..},Error.none;}
+ }
+ return self_.localFunctionReturn(id,operand);
+}
+recursive fn localFunctionReturn(self_:Engine&,id:u32,operand:u32)->Flow,Error {
+ var value:u32=0;
+ if self_.function_result_expected!=0 {
+  let ty,err=self_.contextualLambda(operand,self_.function_result_expected);
+  if err!=Error.none {return Flow{..},err;}
+  value=ty;
+ }else {
+  let ty,err=self_.expression(operand);
+  if err!=Error.none {return Flow{..},err;}
+  value=ty;
+ }
+ if !self_.function_exit_allowed {
+  let err=self_.diagnostic(Code.return_outside_function,id);
+  if err!=Error.none {return Flow{..},err;}
+ }else {
+  if self_.function_exit_target==0 {
+   let fresh,err=self_.types.fresh();
+   if err!=Error.none {return Flow{..},err;}
+   self_.function_exit_target=fresh;
+  }
+  if self_.function_result_expected!=0 && self_.tryDomainWiden(operand,value,self_.function_result_expected) {
+   value=self_.function_result_expected;
+  }
+  let err=self_.constrainValue(operand,value,self_.function_exit_target,id);
+  if err!=Error.none {return Flow{..},err;}
+ }
+ self_.expr_types[id]=types::never;
+ return Flow{ty:types::never,exits:true,breaks:true, ..},Error.none;
+}
 fn replaceDiagnosticDetail(issue:Diagnostic&,text:const u8[:]) {
  if issue.detail.present {freeDiagnosticText(issue.detail.value);}
  issue.detail=opt::some<const u8[:]>(ownDiagnosticText(text));
@@ -12758,6 +12820,14 @@ fn expressionStatementResult(self_:Engine&,id:u32,ty:u32)->Flow,Error {
 }
 
 recursive fn suite(self_:Engine&,id:u32,retain_facts:bool=false)->Flow,Error {
+ let flow,err=self_.suiteFlow(id,retain_facts);
+ if err==Error.none {
+  self_.expr_types[id]=types::unit;
+  if flow.exits {self_.expr_types[id]=types::never;}
+ }
+ return flow,err;
+}
+recursive fn suiteFlow(self_:Engine&,id:u32,retain_facts:bool)->Flow,Error {
  let saved_narrow=self_.flow_narrowing_len;
  let saved_lazy_len=self_.lazy_pending_len;
  var pending_names:u32[64]=[0;64];
@@ -12823,8 +12893,6 @@ recursive fn suite(self_:Engine&,id:u32,retain_facts:bool=false)->Flow,Error {
  }
  self_.lazy_pending_len=saved_lazy_len;
  if !retain_facts {self_.flow_narrowing_len=saved_narrow;}
- self_.expr_types[id]=types::unit;
- if result.exits {self_.expr_types[id]=types::never;}
  return result,Error.none;
 }
 fn flowsFrom(self_:const Engine&,initial:u32,original:u32)->bool {var binding=initial;var steps:i64=0;while binding!=0 && steps<self_.bindings.len {if binding==original {return true;}binding=self_.bindings[binding].predecessor;steps+=1;}return false;}

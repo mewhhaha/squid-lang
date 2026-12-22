@@ -6149,16 +6149,20 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
 }
 
-recursive fn holdsContainerVisited(g: Generator&, ty: Ty, visited: Ty[64]&, visited_len: i64&) -> bool {
+recursive fn containsStorage(g: Generator&, ty: Ty, loans: bool, visited: Ty[64]&, visited_len: i64&) -> bool {
     let n = g.types.node(ty);
     match n.tag {
-        array, packed, seq => { return true; },
+        array, packed, seq => {
+            if !loans { return true; }
+            return containsStorage(g, n.a, loans, visited, visited_len);
+        },
+        function, provider, state_provider, ref, view, link, cell => { return loans; },
         tuple => {
-            for at in 0..(n.b as i64) { if holdsContainerVisited(g, g.types.words[n.a + at], visited, visited_len) { return true; } }
+            for at in 0..(n.b as i64) { if containsStorage(g, g.types.words[n.a + at], loans, visited, visited_len) { return true; } }
             return false;
         },
         record => {
-            for index in 0..(n.b as i64) { if holdsContainerVisited(g, g.types.recordField(ty, index).ty, visited, visited_len) { return true; } }
+            for index in 0..(n.b as i64) { if containsStorage(g, g.types.recordField(ty, index).ty, loans, visited, visited_len) { return true; } }
             return false;
         },
         nominal => {
@@ -6170,7 +6174,7 @@ recursive fn holdsContainerVisited(g: Generator&, ty: Ty, visited: Ty[64]&, visi
             if error != Error.none { return false; }
             for at in 0..(cases.len as i64) {
                 let payload = g.types.variant_payloads[cases.payloads + at];
-                if holdsContainerVisited(g, payload, visited, visited_len) { return true; }
+                if containsStorage(g, payload, loans, visited, visited_len) { return true; }
             }
             return false;
         },
@@ -6180,7 +6184,13 @@ recursive fn holdsContainerVisited(g: Generator&, ty: Ty, visited: Ty[64]&, visi
 fn holdsContainer(g: Generator&, ty: Ty, depth: i64) -> bool {
     var visited: Ty[64] = [0; 64];
     var visited_len: i64 = 0;
-    return holdsContainerVisited(g, ty, visited, visited_len);
+    return containsStorage(g, ty, false, visited, visited_len);
+}
+
+fn holdsBorrow(g: Generator&, ty: Ty) -> bool {
+    var visited: Ty[64] = [0; 64];
+    var visited_len: i64 = 0;
+    return containsStorage(g, ty, true, visited, visited_len);
 }
 
 // Emit a memoized recursive Wasm helper `deep_copy_nom(old_ptr: i32) -> new_ptr: i32`

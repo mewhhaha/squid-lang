@@ -2261,8 +2261,37 @@ recursive fn visitHandle(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     return body_val;
 }
 
+// A symbolic exit names a caller, not a local block. The ordinary result
+// signature cannot expose a loan returned on this path. Nonlocal function
+// exits are scalar-only. A do adapter can also send independent storage.
+recursive fn nonlocalReturn(self_: Analyzer&, m: const Module&, n: core::Node) -> Value {
+    let payload = m.activePayload(n.a);
+    if payload == 0 { return Value { exits: true, .. }; }
+    let value = visit(self_, m, payload);
+    let fact = taken(self_, m, payload, value);
+    let target = m.fieldSpelling(n.b);
+    if !self_.dry && !value.exits && target.present && target.value == "do" {
+        let ty = m.typeOf(payload);
+        var independent = ownedAs(self_, m, fact, ty, 0) && !lends(self_, m, ty);
+        if openType(self_, m, ty) {
+            // Inside a generic body an aggregate of unknown elements may
+            // look plain. Require a transfer or a copy at the boundary.
+            let binding = m.localBinding(payload);
+            independent = fact == deep && binding != 0 && m.binding(binding).kind == iface::Kind.parameter;
+            let expression = m.node(payload);
+            if expression.tag == core::Tag.storage {
+                let op, error = ops::opFromCode(expression.c);
+                independent = error == err::Error.none && op == ops::Op.copy;
+            }
+        }
+        if !independent { rejectSubject(self_, m, culprit(self_, m, payload), core::Code.result_not_owned, value.origin); }
+    }
+    return Value { exits: true, .. };
+}
+
 recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let n = m.node(id);
+    if n.c == 1 { return nonlocalReturn(self_, m, n); }
     let leaves = self_.function_roots.len != 0 && n.b == self_.function_roots[self_.function_roots.len - 1];
     // A local that leaves with the function has no later use, so the
     // value keeps the local's fact; so does one a tail block breaks with.

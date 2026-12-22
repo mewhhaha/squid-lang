@@ -363,7 +363,21 @@ func ping_pong () =>
 ```
 
 Use `return value` for the nearest result scope. To leave a named function
-from a nested `do:`, use `return[name] value`.
+from a nested `do:`, use `return[name] value`. Each path can transfer the
+same owner once. Here an early exit skips the final push.
+
+```squid
+func finish (xs: own #[U32]) -> (n: U32): #[U32] =>
+  let k = do:
+    if n > 0: return[finish] xs.push n
+    return 1u32
+  return xs.push k
+```
+
+Across an inline callback, a named function exit requires a synchronous
+path and a non-owning result. An inline `.try` adapter that exits its
+caller's `do` must also protect the caller's data. For example, `Result.try`
+uses `return[do] ($Err (@copy error))` because its input is borrowed.
 
 ```squid
 type Beat is data = $Up | $Down
