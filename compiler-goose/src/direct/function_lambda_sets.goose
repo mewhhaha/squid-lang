@@ -648,7 +648,7 @@ fn knownClosureTarget(g: Generator&, f: Fn&, head: Val, kc: KnownClosure, id: u3
         g.recordDep(inst);
         return inst, true, Error.none;
     }
-    if !squid_direct_lambda_sets::isCanonicalClosure(g, kc.unit, kc.id) { return 0, false, Error.none; }
+    if kc.cap_count > 4 || !squid_direct_lambda_sets::isCanonicalClosure(g, kc.unit, kc.id) { return 0, false, Error.none; }
     if !g.hasUnit(kc.unit) { return 0, false, Error.none; }
     let cm .= g.units[kc.unit - 1];
     let cty, cerr = g.types.lower(cm, cm.typeOf(kc.id), Env {});

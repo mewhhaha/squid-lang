@@ -741,7 +741,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
                     dup = true;
                 } else {
                     for ci in 0..(kc.cap_count as i64) {
-                        if sameWords(g, aval, kc.caps[ci]) { dup = true; break; }
+                        if sameWords(g, aval, knownCapture(g, kc, ci)) { dup = true; break; }
                     }
                 }
             }
@@ -911,7 +911,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         assert(ok_load);
     }
     for ci in 0..(loaded_kc.cap_count as i64) {
-        bindPut(g, f, loaded_kc.cap_bindings[ci], loaded_kc.caps[ci]);
+        bindPut(g, f, knownCaptureBinding(g, loaded_kc, ci), knownCapture(g, loaded_kc, ci));
     }
     for pi in 0..peeled {
         if param_bs[pi] == 0 { continue; }
@@ -3477,7 +3477,7 @@ fn returnedTupleRoot(g: Generator&, m: const Module&, body: const core::Body&, i
         let init = m.node(local.b);
         if init.tag == core::Tag.closure {
             let captures = m.closureCaptures(local.b);
-            if captures.len > 4 { return 0; }
+            if captures.len > wasmty::box_words { return 0; }
             for binding in captures {
                 if !tupleCallback(g, m, unpack.a, input, binding) { return 0; }
             }

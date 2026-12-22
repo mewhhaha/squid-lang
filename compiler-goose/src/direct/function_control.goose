@@ -8967,11 +8967,11 @@ recursive fn resizeFree(
                 if lm.node(unwrapped).tag == core::Tag.closure { return true; }
                 var next = ResizeClosureBindings {};
                 for ci in 0..(kc.cap_count as i64) {
-                    let cv = kc.caps[ci];
+                    let cv = knownCapture(g, kc, ci);
                     if cv.len == 2 && tagOf(g, cv.ty) == wasmty::Tag.function {
                         let ck = findKnownClosure(f, w(g, cv, 0), w(g, cv, 1));
                         if ck >= 0 && next.count < 8 {
-                            next.bindings[next.count] = kc.cap_bindings[ci];
+                            next.bindings[next.count] = knownCaptureBinding(g, kc, ci);
                             next.closures[next.count] = ck;
                             next.count += 1;
                         }
@@ -19634,14 +19634,14 @@ recursive fn emitLoopCore(
     let inc_step: u32 = if ptr_view_step != 0 { ptr_view_step } else { 1 };
     var row = emit::ProjectedRow {};
     let scalar_guard = if has_source && !bottom_inc { zipScalarGuard(g, f, m, id, info, zipped_views, zipped_starts) } else { 0 };
-    var pairs: PairStep[16] = [PairStep {}; 16];
-    var pair_count: i64 = 0;
-    var pair_rhs: u32 = 0;
+    var groups: GroupStep[16] = [GroupStep {}; 16];
+    var group_count: i64 = 0;
+    var group_rhs: u32 = 0;
     if seed_flags != 0 && scalar_guard == 0 && has_index && !thresh_skip.active {
-        let count, rhs = preparePairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, pairs);
-        pair_count = count;
-        pair_rhs = rhs;
-        if count != 0 { seedExtrema(g, f, pairs[0..count], index, end_loc); }
+        let count, rhs = prepareGroupStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, groups);
+        group_count = count;
+        group_rhs = rhs;
+        if count != 0 { seedExtrema(g, f, groups[0..count], index, end_loc); }
     }
     let loop_start = g.s.code.len;
     let exit = open(g, f, OP_block);
@@ -19905,17 +19905,17 @@ recursive fn emitLoopCore(
     }
     if row.binding != 0 { g.s.projected_rows.push(row); }
     var remaining = info.body;
-    if pair_count != 0 {
-        let err = emitPairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, remaining, pairs[0..pair_count], pair_rhs);
+    if group_count != 0 {
+        let err = emitGroupStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, remaining, groups[0..group_count], group_rhs);
         if err != Error.none { return err; }
     }
     let saved_cell = f.loop_cell;
     f.loop_cell = LoopCell {};
     if has_index && !has_source && carries.len == 0 && !unroll2 && bottom_inc &&
-        !thresh_skip.active && scalar_guard == 0 && pair_count == 0 {
+        !thresh_skip.active && scalar_guard == 0 && group_count == 0 {
         f.loop_cell.site = loopOperation(g, f, m, remaining);
     }
-    let body, error = stmt(g, f, remaining, scalar_guard != 0 || pair_count != 0);
+    let body, error = stmt(g, f, remaining, scalar_guard != 0 || group_count != 0);
     let cell = f.loop_cell;
     f.loop_cell = saved_cell;
     if row.binding != 0 { g.s.projected_rows.resize(g.s.projected_rows.len - 1); }
@@ -20749,7 +20749,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let value, present, rerr = readBindingVal(g, f, carry.incoming, id);
             if rerr != Error.none { return neverVal(), rerr; }
             if !present { return neverVal(), g.fail(m, id, "loop carry without an incoming value"); }
-            if carries.len == 1 && value.len >= 6 && value.len <= 16 && tagOf(g, value.ty) == wasmty::Tag.nominal {
+            if carries.len == 1 && value.len >= 3 && value.len <= 16 && tagOf(g, value.ty) == wasmty::Tag.nominal {
                 seed_flags = stepSeedFlags(g, f, value);
             }
             g.s.vals[incoming.start + at] = value;

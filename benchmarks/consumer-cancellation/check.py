@@ -18,13 +18,50 @@ def trees(start, count):
                 yield (left, right)
 
 
-def render(tree, field, join=""):
+def render(tree, field, consumers=False):
     if isinstance(tree, str):
         if callable(field):
             return field(int(tree))
         return field.replace("@", tree)
-    left, right = tree
-    return f"{join}({render(left, field, join)}, {render(right, field, join)})"
+    children = ", ".join(render(child, field, consumers) for child in tree)
+    name = ""
+    if consumers:
+        name = {2: "consume.both", 4: "consume.four"}.get(len(tree), f"group{len(tree)}") + " "
+    return f"{name}({children})"
+
+
+def groups(tree):
+    if isinstance(tree, tuple):
+        yield len(tree)
+        for child in tree:
+            yield from groups(child)
+
+
+# Custom arities use a direct Step with the OR of every updated flag.
+def factory(width):
+    ids = range(width)
+
+    def group(part):
+        return '(' + ', '.join(part.replace('@', str(i)) for i in ids) + ')'
+
+    state = group("Step s@")
+
+    updates = "\n".join(f"    if a{i}.more:\n      a{i} := next{i} self.value x" for i in ids)
+    live = " or ".join(f"a{i}.more" for i in ids)
+    return f"""
+@[inline]
+func group{width} (sinks: own {group("Consumer [i, s@, r@]")}): Consumer [i, {state}, {group("r@")}] =>
+  let {group("(s@, next@, end@)")} = sinks
+  let seed = {group('continue_with s@')}
+  let step = func (state: own {state}) -> x =>
+    let {group('a@')} = state
+{updates}
+    return $Step {{ more: {live}, value: {group('a@')} }}
+  let finish = func (state: own {state}) =>
+    let {group('a@')} = state
+    return {group("end@ a@.value")}
+  return (seed, step, finish)
+"""
 
 
 PREFIX = """import * as iter from "std/iter"
@@ -82,10 +119,10 @@ def reducer(tree, digits, name):
                 return "consume.sum ()"
         return f"leaf l{i}"
 
-    if name == "fused":
+    if name in ("fused", "local"):
         setup = fused_setup(tree, ids)
     else:
-        setup = "  let (seed, step, finish) = " + render(tree, consumer, "consume.both ")
+        setup = "  let (seed, step, finish) = " + render(tree, consumer, consumers=True)
     # Base-five digits encode the first stop at 1..4, or still live after 4.
     limits = []
     for i, radix in enumerate(digits):
@@ -108,7 +145,7 @@ def reducer(tree, digits, name):
       @panic "source continued after last stop"
     return x)
   let result = source step seed"""
-    if name in ("direct", "sums"):
+    if name in ("direct", "sums", "local"):
         driver = "  let result = iter.range 1 (size + 1) step seed"
     return f"""
 func {name} (plan: U32) -> (size: U32): Bool =>
@@ -124,7 +161,8 @@ def program(tree, digits, variants):
     reducers = "".join(reducer(tree, digits, v) for v in variants)
     checks = "\n".join(f"""      if not ({v} plan size):
         return {i} + {len(variants)} * (5 * plan + size)""" for i, v in enumerate(variants, 1))
-    return PREFIX + reducers + f"""
+    factories = "".join(factory(n) for n in sorted(set(groups(tree)) - {2, 4}))
+    return PREFIX + factories + reducers + f"""
 io check (plans: U32): U32 =>
   for plan in 0..plans:
     for size in 0..5:
@@ -149,6 +187,8 @@ def run(width, tree, folder, mask=0):
     variants = ("original", "fused", "direct")
     if mask:
         variants += ("sums",)
+    if width >= 7 and len(tree) == width:
+        variants += ("local",)
     src.write_text(program(tree, digits, variants))
     build = subprocess.run(
         [CC, "build-project", src, wasm, "--std-root", ROOT / "std",
@@ -156,9 +196,18 @@ def run(width, tree, folder, mask=0):
         capture_output=True, text=True)
     if build.returncode:
         raise RuntimeError(build.stdout + build.stderr)
-    specialized = build.stderr.count("reason=paired_steps")
-    if width in (3, 4) and specialized != len(variants) - 2:
-        raise ValueError(f"{name} expected each direct loop to specialize once, got {specialized}")
+    specialized = build.stderr.count("reason=grouped_steps")
+    # Two words per leaf, one flag per nested group, four callback words.
+    descriptor_words = 2 * width + len(list(groups(tree))) - 1 + 4
+    expected = 0
+    if descriptor_words <= 16:
+        expected = 1 + bool(mask)
+    # A local step avoids returning the boxed descriptor. Its carry adds
+    # just the root flag, fitting seven U32 leaves but not eight.
+    if "local" in variants and 2 * width + 1 <= 16:
+        expected += 1
+    if specialized != expected:
+        raise ValueError(f"{name} expected {expected} direct loops, got {specialized}")
     live = mask.bit_count()
     for reason, expected in [("always_continue_leaf", 2 * live),
                              ("live_add_one", live), ("live_add_item", live)]:
@@ -191,16 +240,24 @@ console.log(loadGuest(process.argv[1]).invoke("check", Number(process.argv[2])))
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         total = 0
-        for width in range(2, 8):
-            shapes = list(trees(0, width))
+        for width in range(2, 9):
+            shapes = []
+            if width <= 7:
+                shapes = list(trees(0, width))
             if width == 7:
                 balanced = ((("0", "1"), "2"), (("3", "4"), ("5", "6")))
                 shapes = [shapes[0], balanced, shapes[-1]]
+            if width >= 3:
+                shapes.append(tuple(map(str, range(width))))
+            if width == 4:
+                shapes.extend([(("0", "1", "2"), "3"), ("0", ("1", "2"), "3")])
+            if width == 5:
+                shapes.extend([(("0", "1", "2", "3"), "4"), ("0", "1", "2", ("3", "4"))])
             hits = sum(run(width, tree, Path(temp)) for tree in shapes)
             count = len(shapes) * 5 ** (width + 1)
             print(f"{width} leaves, {len(shapes)} trees, {hits} specializations, {count:,} cases", flush=True)
             total += count
-            if width in (3, 4):
+            if width in (2, 3, 4):
                 masks = range(1, 1 << width)
                 hits = sum(bool(run(width, t, Path(temp), m)) for t in shapes for m in masks)
                 count = len(shapes) * 5 * (6**width - 5**width)

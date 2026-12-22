@@ -283,6 +283,8 @@ struct KnownClosure {
     full_ty: Ty = 0,
     cap_count: u8 = 0,
     caps: Val[4] = [Val {}; 4],
+    // Larger callback tuples reuse the literal's existing capture range.
+    wide_caps: Vals = Vals {},
     cap_bindings: u32[4] = [0; 4],
     lambda_env: Env = Env {},
     depth: u32 = 0,
@@ -1217,6 +1219,14 @@ fn findKnownClosure(f: const Fn&, fn_local: u32, env_local: u32) -> i64 {
         }
     }
     return -1;
+}
+fn knownCapture(g: const Generator&, kc: const KnownClosure&, at: i64) -> Val {
+    if kc.wide_caps.len != 0 { return g.s.vals[kc.wide_caps.start + at]; }
+    return kc.caps[at];
+}
+fn knownCaptureBinding(g: const Generator&, kc: const KnownClosure&, at: i64) -> u32 {
+    if kc.wide_caps.len != 0 { return g.units[kc.unit - 1].closureCaptures(kc.id)[at]; }
+    return kc.cap_bindings[at];
 }
 fn recordKnownClosure(f: Fn&, kc: KnownClosure) {
     if f.known_closures_len >= 64 { return; }
@@ -4143,7 +4153,7 @@ recursive fn materializeKnownClosure(g: Generator&, f: Fn&, idx: i64) -> Error {
     if !kc.deferred || kc.materialized { return Error.none; }
     let cap_n = kc.cap_count as i64;
     for ci in 0..cap_n {
-        let merr = materializeVal(g, f, kc.caps[ci]);
+        let merr = materializeVal(g, f, knownCapture(g, kc, ci));
         if merr != Error.none { return merr; }
     }
     var instance = kc.instance_id;
@@ -4172,7 +4182,7 @@ recursive fn materializeKnownClosure(g: Generator&, f: Fn&, idx: i64) -> Error {
             }
             let key = InstanceKey { emit::InstanceKind.lambda, kc.unit, kc.id, kc.closure_ty, lambda_parent, kc.evidence_context };
             let capture_types = Tys { g.s.tys.len as u32, cap_n as u32 };
-            for ci in 0..cap_n { g.s.tys.push(kc.caps[ci].ty); }
+            for ci in 0..cap_n { g.s.tys.push(knownCapture(g, kc, ci).ty); }
             var found, present = g.findWithCaptures(key, capture_types);
             if !present {
                 let parameters = g.saveTys([arrow.a]);
@@ -4189,7 +4199,7 @@ recursive fn materializeKnownClosure(g: Generator&, f: Fn&, idx: i64) -> Error {
         f.known_closures[idx].instance_id = instance;
     }
     let caps = g.reserveVals(cap_n);
-    for ci in 0..cap_n { g.s.vals[caps.start + ci] = kc.caps[ci]; }
+    for ci in 0..cap_n { g.s.vals[caps.start + ci] = knownCapture(g, kc, ci); }
     let cerr = makeClosureInto(g, f, instance, caps, kc.fn_local, kc.env_local);
     if cerr != Error.none { return cerr; }
     if f.depth == kc.depth {
@@ -4503,13 +4513,14 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, E
         if error != Error.none { return neverVal(), error; }
         g.s.vals[captures.start + at] = value;
     }
-    if capture_ids.len <= 4 && !g.s.replaying &&
+    if capture_ids.len <= wasmty::box_words && !g.s.replaying &&
         f.known_closures_len < 64 && g.types.concrete(ty, 0) {
         var defer_ok = true;
         for binding, at in capture_ids {
             let _, bound_here = bindGet(g, f, binding);
             let cv = g.s.vals[captures.start + at];
-            if !bound_here || tagOf(g, cv.ty) == wasmty::Tag.cell {
+            if !bound_here || tagOf(g, cv.ty) == wasmty::Tag.cell ||
+                (capture_ids.len > 4 && tagOf(g, cv.ty) != wasmty::Tag.function) {
                 defer_ok = false;
                 break;
             }
@@ -4536,9 +4547,13 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, E
                 parent_instance: f.instance_id,
                 closure_ty: ty,
             };
-            for binding, at in capture_ids {
-                kc.caps[at] = g.s.vals[captures.start + at];
-                kc.cap_bindings[at] = binding;
+            if capture_ids.len > 4 {
+                kc.wide_caps = captures;
+            } else {
+                for binding, at in capture_ids {
+                    kc.caps[at] = g.s.vals[captures.start + at];
+                    kc.cap_bindings[at] = binding;
+                }
             }
             recordKnownClosure(f, kc);
             f.has_deferred_closures = true;

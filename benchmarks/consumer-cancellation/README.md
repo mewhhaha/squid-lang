@@ -1,39 +1,47 @@
 # Which consumer stop flags can be removed?
 
-A private tree built from [consume.both](../../std/consume.sq#L102) can
-drop the intermediate `Step` records while keeping independent cancellation.
-Keep one flag and one owned state per leaf, plus the outer `Step` returned
-to the source. Keep every unknown consumer, including a wrapper around a
-pair, as a leaf. The result retains the original tree shape.
-
+[consume.both](../../std/consume.sq#L102), [consume.four](../../std/consume.sq#L121)
+and user-defined groups can share one loop. Each child may stop independently.
 The [direct backend](../../compiler-goose/src/direct/function_spark.goose)
-now specializes a bounded subset of these trees. On the [profiled
-workload](../evidence/measurements/2026-12-22-paired-steps/README.md)
-this cut native x64 time by 66.1% with the same library and nested result.
+recognizes the callback body at each level, so flat and nested groups can
+mix without changing the state or result type. See the [x64 comparison](../evidence/measurements/2026-12-22-groups/README.md)
+and [original nested measurements](../evidence/measurements/2026-12-22-paired-steps/README.md).
 
 ## Compiler boundaries
 
-The compiler follows known callbacks and checks the actual pair body,
-including both guards, unchanged stopped states, update order and the
-returned OR. It requires a canonical reduction loop with one private
-carry, scalar items and a flat state of at most 16 words with no memory
-ownership. A transparent yield may forward the item. Unknown targets,
-unproven internal gates and unsupported layouts keep ordinary lowering.
+The step must unpack the incoming tuple once and visit each child in
+tuple order. Each guard must check that child's flag, apply the captured
+callback to the child's payload and the unchanged item, and leave the
+child unchanged on the false path. The result must return every updated
+child in order and combine all updated flags with OR. Parentheses may
+vary. An explicit continue/stop branch must forward the same tuple through
+verified constructors on both exits. An unrecognized subgroup remains
+a single guarded callback, preserving any extra work or cancellation rule.
 
-Each recognized internal flag must start true. Later it can be false
-only if every descendant is stopped. The loop can therefore update the
-live leaves directly in their own locals. It still writes each internal
-OR that can change so callers can inspect the complete final state. A wrapper with its
-own behavior retains its guard. The original seed and finalizers keep
-their ownership and result types. No descriptor escapes with a changed
-layout.
+The loop must have one private carry, scalar items and a flat state of at
+most 16 words with no memory ownership. A transparent yield may forward
+the item. Each internal group must start live. Unknown targets, unproven
+internal gates and unsupported layouts keep ordinary lowering. This
+includes zero-word payloads such as the Unit state of `consume.ignore`.
+
+The size limit applies separately to the returned descriptor and the
+loop state. For example, six U32 leaves use twelve words for the flags
+and values plus four for the step and finish callbacks. A seventh makes
+that descriptor indirect. A local step with no returned descriptor fits
+seven leaves plus the root flag in fifteen words. Eight need seventeen.
+The compiler reuses the captured values of wider callback tuples without
+enlarging the inline four-capture arrays or changing closure layout in Wasm.
+
+The [group fixture](../../compiler-goose/tests/fixtures/consumer_groups.sq)
+exercises a five-way reducer, a disabled group, owned storage and a
+runtime choice of callback. The [code generation tests](../../tests/cli/test_codegen.py)
+also change guards, operands, OR terms and output positions independently.
+A swapped stop result must still be visible on the final item.
 
 The [executed fixture](../../compiler-goose/tests/fixtures/consumer_cancellation.sq)
 checks unequal stops, visible intermediate flags, a caller-controlled
 parent flag, a trapping map, owned storage and a pair using AND in place
-of OR. The [code generation
-test](../../tests/cli/test_codegen.py) checks for specialization and
-executes the results.
+of OR.
 
 ## When a leaf always continues
 
@@ -108,28 +116,28 @@ for moving these checks and inlining the comparisons.
 
 ## Why the rule holds
 
-For each internal pair, its flag equals the OR of the live flags below it.
+The invariant at a group boundary is that a stopped group has no live
+child. A live group may start with some or even all children disabled.
 
-1. The original seed starts every child with `continue_with`. All flags
-   are true, including for a source that never yields.
-2. On each item the pair visits its live children in order. A false child
+1. The proof requires each recognized group to start live. Keep the actual
+   leaf flags and payloads, including caller-supplied values. With no
+   input, the original seed reaches the finalizer unchanged.
+2. On each item the group visits its live children in order. A false child
    flag means every leaf below it has stopped. Skipping that subtree and
    individually skipping all its leaves therefore have identical behavior.
    By induction the same live leaves receive the same input in the same
    order, each once. Retain the state returned on the stopping call.
-3. After the updates, each pair computes the OR of its children's new
-   flags. Associativity gives the same answer at the root using only the
-   leaf flags. Compute this **after** the calls. Short-circuiting the calls
-   themselves could starve a sibling.
-4. Each pair finalizer consumes both child states in order and returns a
-   pair of their results. Rebuild that nesting and finalize stopped leaves
-   too. Keep descriptor evaluation, transfers of ownership, traps and
-   [producer exit rules](../../docs/language/spec.md#L910) unchanged.
-
-This reasoning applies at any finite depth when the implementation can
-prove the pair construction and that the state flows only from those seeds
-and step results to the matching reduction. It does not justify changing
-an observable descriptor type or rewriting an arbitrary step function.
+3. After the updates, each group computes the OR of its children's new
+   flags. That restores the invariant for any number of children. Compute
+   this **after** the calls. Short-circuiting the calls themselves could
+   starve a sibling. Keep every observable intermediate flag unless the
+   proof shows it stays true.
+4. Each child owns a disjoint slice of the private state with the exact
+   input and output types of its callback. Updating one slice cannot
+   replace another. Keep the original finalizers, including those for
+   stopped leaves, so the result retains its exact nesting. Descriptor
+   evaluation, ownership transfers, traps and [producer exit rules](../../docs/language/spec.md#L910)
+   remain unchanged.
 
 ## Boundaries tested
 
@@ -148,7 +156,7 @@ empty scoped source, a filtered leaf and three limits on the rule.
 
 ## Execution
 
-[check.py](check.py) generates three versions of each tree. The library
+[check.py](check.py) generates at least three versions of each tree. The library
 and hand-expanded versions use a mapped source that traps on an extra
 pull after the last stop. A direct range lets the compiler specialize
 the library version. Each checks an independent expected result for
@@ -159,26 +167,19 @@ schedule within the bound, including ties and exhaustion on a stop.
 
 | Ordered shapes | Trees | Cases per runtime |
 | --- | ---: | ---: |
-| All shapes with 2–6 leaves | 64 | 3,517,000 |
+| All binary shapes with 2–6 leaves | 64 | 3,517,000 |
 | Left-heavy, right-heavy and balanced with 7 leaves | 3 | 1,171,875 |
-| Dynamic stop schedules | 67 | 4,688,875 |
-| All nonempty subsets of always-continuing leaves, 3–4 leaves | 89 | 17,685 |
-| Total | 156 | 4,706,560 |
+| Flat groups of 3–8 leaves and mixed groups of 4–5 | 10 | 2,478,750 |
+| All nonempty subsets of always-continuing leaves, 2–4 leaves | 144 | 28,260 |
+| Total | 221 | 7,195,885 |
 
-At `9323e7b8` both implementations passed all dynamic cases on Linux x64
-wtime 0.18.34 and Node 24.12.0, using the same Wasm per tree. The matrix
-took 20.5 seconds including compilation. The five focused cases passed
-18 assertions each on the native runner and Goose interpreter. As a
-negative check, removing one leaf guard, omitting one leaf from the OR
-or forcing the root to continue each failed on both matrix runners.
-
-For the 89 trees with always-continuing leaves, the direct version uses
+For the 144 trees with always-continuing leaves, the direct version uses
 unconditional counters and a fourth version uses sums in the same
 positions. The two references set those leaves' limits beyond the input.
 Each sum must equal `size * (size + 1) / 2` for the range starting at one.
 The runner checks the exact number of both kinds of updates in each
-program. The seven original three- and four-leaf trees specialize with
-zero such proofs. The other 60 shapes exercise the fallback.
+program. For seven and eight flat leaves, it also builds a local step
+to check the separate descriptor and loop-state limits.
 
 Run from the repository root with a release build, wtime-aot and Node 24.
 

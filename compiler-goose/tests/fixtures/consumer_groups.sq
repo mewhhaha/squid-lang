@@ -1,0 +1,70 @@
+import * as iter from "std/iter"
+import * as consume from "std/consume"
+import { Consumer } from "std/consume"
+
+// A user-defined group beyond the small closure capture limit.
+@[inline]
+func gather (sinks: own (Consumer [U32, U32, U32], Consumer [U32, U32, U32],
+    Consumer [U32, U32, U32], Consumer [U32, U32, U32], Consumer [U32, U32, U32]))
+  : Consumer [U32, (Step U32, Step U32, Step U32, Step U32, Step U32), (U32, U32, U32, U32, U32)] =>
+    let ((s, fa, ea), (t, fb, eb), (u, fc, ec), (v, fd, ed), (w, fe, ee)) = sinks
+    let seed = (continue_with s, continue_with t, continue_with u, continue_with v, continue_with w)
+    let step = func (state: own (Step U32, Step U32, Step U32, Step U32, Step U32)) -> x =>
+      let (a, b, c, d, e) = state
+      if a.more: a := fa self.value x
+      if b.more: b := fb self.value x
+      if c.more: c := fc self.value x
+      if d.more: d := fd self.value x
+      if e.more: e := fe self.value x
+      return $Step { more: (a.more or b.more) or (c.more or (d.more or e.more)), value: (a, b, c, d, e) }
+    let finish = func (state: own (Step U32, Step U32, Step U32, Step U32, Step U32)) =>
+      let (a, b, c, d, e) = state
+      return (ea a.value, eb b.value, ec c.value, ed d.value, ee e.value)
+    return (seed, step, finish)
+
+@[inline]
+func until (limit: U32): Consumer [U32, U32, U32] =>
+  let advance = func (n: own U32) -> (x: U32) =>
+    if n >= limit or x != n + 1: @panic "unexpected visit"
+    return $Step { more: x < limit, value: x }
+  return (0u32, advance, (func (x: own U32) => x + 10 * limit))
+
+io stops (n: U32): #[U32] =>
+  let (seed, step, finish) = gather (until 3, until 1, until 2, until 5, until 4)
+  let result = iter.range 1 (n + 1) step seed
+  if result.more != (n < 5): @panic "lost demand"
+  let (a, b, c, d, e) = finish result.value
+  return #[a, b, c, d, e]
+
+io stats (n: U32): #[U32] =>
+  let sinks = gather (consume.sum (), until 1, consume.count (), until 2, consume.sum ())
+  let (a, b, c, d, e) = iter.range 1 (n + 1) |> iter.reduce sinks
+  return #[a, b, c, d, e]
+
+// A disabled parent must stay disabled even when its four children are live.
+io supplied (n: U32): #[U32] =>
+  let group = consume.four (consume.count (), consume.sum (), consume.count (), consume.sum ())
+  let (seed, step, finish) = consume.both (group, consume.count ())
+  let (left, right) = seed
+  let gate = $Step { more: n == 2, value: left.value }
+  let result = iter.range 1 (n + 1) step (gate, right)
+  let ((a, b, c, d), e) = finish result.value
+  return #[a, b, c, d, e]
+
+// Owned array storage must keep the original transfer and finalizer.
+io owned (n: U32): #[U32] =>
+  let sinks = consume.four (consume.first (), consume.count (), consume.array (), consume.sum ())
+  let (a, b, c, d) = iter.reduce sinks #[n, 2u32, 3]
+  if c.length != 3: @panic "lost array"
+  return #[Maybe.unwrap_or 0 a, b, c[0], c[2], d]
+
+// Selecting a callback at runtime must also work when five captures
+// have to be stored in a closure instead of inlined.
+io selected (n: U32): #[U32] =>
+  let (seed, step, finish) = gather (until 3, until 1, until 2, until 5, until 4)
+  let skip = func (s: own (Step U32, Step U32, Step U32, Step U32, Step U32)) -> (_: U32) =>
+    stop_with s
+  let next = if n == 0 then skip else step
+  let result = iter.range 1 4 next seed
+  let (a, b, c, d, e) = finish result.value
+  return #[a, b, c, d, e]

@@ -325,8 +325,8 @@ io run (n: U32): U32 =>
             self.assertEqual(build.stderr.count(f"reason={reason}"), count, build.stderr)
         return module
 
-    def compile_pairs(self, source, expected, continuing, extrema):
-        return self.compile_with_decisions(source, paired_steps=expected,
+    def compile_groups(self, source, expected, continuing, extrema):
+        return self.compile_with_decisions(source, grouped_steps=expected,
                                            always_continue_leaf=continuing, optional_extremum=extrema)
 
     def test_open_ended_stream_push(self):
@@ -400,7 +400,7 @@ io run (n: U32): U32 =>
 
     def test_direct_accumulator_updates(self):
         fixture = ROOT / "compiler-goose/tests/fixtures/consumer_accumulators.sq"
-        module = self.compile_with_decisions(fixture, paired_steps=6, live_add_item=2, live_add_one=4)
+        module = self.compile_with_decisions(fixture, grouped_steps=6, live_add_item=2, live_add_one=4)
         for flags in ((), ("--aot",)):
             for export, n, expected in [
                 ("supplied", 0, [4294967294, 4294967295, 7]),
@@ -418,13 +418,17 @@ io run (n: U32): U32 =>
                     self.assertEqual(cli("run", *flags, module, export, str(n)), "#" + str(expected))
             cli("run", *flags, module, "observable", "0", status=3)
 
-    def test_independent_pair_cancellation(self):
+    def test_grouped_accumulators(self):
         fixtures = ROOT / "compiler-goose/tests/fixtures"
-        # All four stats leaves continue. In the cancellation fixture only
-        # demand's counter and mixed's adder have both a live seed and proof.
-        stats = self.compile_with_decisions(fixtures / "consumer_nested.sq", paired_steps=1,
-                                            always_continue_leaf=4, optional_extremum=2,
-                                            live_add_item=1, live_add_one=1)
+        for name in ("consumer_four.sq", "consumer_nested.sq"):
+            with self.subTest(name=name):
+                stats = self.compile_with_decisions(
+                    fixtures / name, grouped_steps=1, always_continue_leaf=4,
+                    optional_extremum=2, live_add_item=1, live_add_one=1,
+                )
+                self.check_stats_loop(stats)
+
+    def check_stats_loop(self, stats):
         wat = subprocess.check_output(["wasm2wat", "--enable-all", stats], text=True, timeout=30)
         body, = re.findall(r"^  \(func \$named\.stats#.*?(?=^  \()", wat, re.M | re.S)
         # After the element load there is no per-item presence test or call.
@@ -439,8 +443,59 @@ io run (n: U32): U32 =>
         ))
         for op in ("i32.lt_u", "i32.gt_u"):
             self.assertRegex(loop, rf"{re.escape(op)}\s+select")
-        module = self.compile_pairs(fixtures / "consumer_cancellation.sq", 4, 2, 0)
-        extrema = self.compile_pairs(fixtures / "consumer_extrema.sq", 6, 15, 9)
+
+    def test_wide_consumer_groups(self):
+        fixture = ROOT / "compiler-goose/tests/fixtures/consumer_groups.sq"
+        # Only the two five-way loops qualify. A supplied parent flag
+        # and a group containing owned storage must take the fallback.
+        module = self.compile_with_decisions(fixture, grouped_steps=2, always_continue_leaf=3,
+                                             live_add_item=2, live_add_one=1)
+        for flags in ((), ("--aot",)):
+            for export, n, expected in [
+                ("stops", 0, [30, 10, 20, 50, 40]),
+                ("stops", 2, [32, 11, 22, 52, 42]),
+                ("stops", 7, [33, 11, 22, 55, 44]),
+                ("stats", 0, [0, 10, 0, 20, 0]),
+                ("stats", 4, [10, 11, 4, 22, 10]),
+                ("supplied", 2, [2, 3, 2, 3, 2]),
+                ("supplied", 4, [0, 0, 0, 0, 4]),
+                ("owned", 7, [7, 3, 7, 3, 12]),
+                ("selected", 0, [30, 10, 20, 50, 40]),
+                ("selected", 1, [33, 11, 22, 53, 43]),
+            ]:
+                with self.subTest(export=export, n=n, flags=flags):
+                    self.assertEqual(cli("run", *flags, module, export, str(n)), "#" + str(expected))
+
+    def test_group_proof_requires_every_guard_flag_and_exit(self):
+        fixture = ROOT / "compiler-goose/tests/fixtures/consumer_groups.sq"
+        source = fixture.read_text()
+        changed = self.work / "changed.sq"
+        for old, new in [
+            ("if b.more:", "if a.more:"),
+            ("fc self.value x", "fc self.value (x + 1)"),
+            ("d.more or e.more", "d.more or d.more"),
+            ("value: (a, b, c, d, e)", "value: (a, b, c, e, d)"),
+        ]:
+            with self.subTest(change=new):
+                self.assertEqual(source.count(old), 1)
+                changed.write_text(source.replace(old, new))
+                self.compile_with_decisions(changed, grouped_steps=0)
+
+        # The stop exit must agree with the continue exit, even when
+        # only the final call makes the permutation observable.
+        branch = """      if a.more or b.more or c.more or d.more or e.more:
+        return continue_with (a, b, c, d, e)
+      return stop_with (a, b, c, e, d)"""
+        changed.write_text(re.sub(r"^      return \$Step .*", branch, source, flags=re.M))
+        module = self.compile_with_decisions(changed, grouped_steps=0)
+        self.assertEqual(cli("run", "--aot", module, "stops", "7"), "#[33, 11, 22, 54, 45]")
+
+    def test_independent_pair_cancellation(self):
+        fixtures = ROOT / "compiler-goose/tests/fixtures"
+        # The outer pair of the AND example also qualifies. Its custom
+        # inner step must stay opaque while the counter continues.
+        module = self.compile_groups(fixtures / "consumer_cancellation.sq", 5, 3, 0)
+        extrema = self.compile_groups(fixtures / "consumer_extrema.sq", 6, 15, 9)
         for flags in ((), ("--aot",)):
             for program, export, cases in [
                 (extrema, "bounds", [(0, 987), (1, 111), (5, 115)]),
@@ -488,7 +543,7 @@ io wrap_{ty} (n: U32): U32 =>
 """)
         widths = len(types)
         module = self.compile_with_decisions(
-            source, paired_steps=2 * widths, always_continue_leaf=5 * widths,
+            source, grouped_steps=2 * widths, always_continue_leaf=5 * widths,
             optional_extremum=2 * widths, live_add_item=widths, live_add_one=2 * widths,
         )
         for ty in types:

@@ -5670,13 +5670,10 @@ fn predictableFilter(g: Generator&, f: const Fn&, idx: i64, depth: u32, selectio
             } else {
                 let binding = localRef(m, cmp.b);
                 if binding == 0 || kc.caps_from_env { return false; }
-                for ci in 0..(kc.cap_count as i64) {
-                    if kc.cap_bindings[ci] == binding && kc.caps[ci].ty == wasmty::u32_ {
-                        selection.threshold = w(g, kc.caps[ci], 0);
-                        selection.from_local = true;
-                    }
-                }
-                if !selection.from_local { return false; }
+                let threshold = capturedLocal(g, kc, binding);
+                if threshold.ty != wasmty::u32_ { return false; }
+                selection.threshold = w(g, threshold, 0);
+                selection.from_local = true;
             }
             selection.comparison = cmp.op;
         } else {
@@ -5813,7 +5810,7 @@ fn stepSeedFlags(g: Generator&, f: const Fn&, value: Val) -> u32 {
 }
 
 // Match precisely "if a.more: a := callback self.value item", including
-// the unchanged false edge. A map or filter outside a pair stays a leaf.
+// the unchanged false edge. A map or filter around a group stays a leaf.
 fn guardedCallback(m: const Module&, id: u32, a: u32, item: u32) -> u32, u32 {
     let n = m.node(id);
     if n.tag != core::Tag.if_stmt || n.c != 0 || !streamField(m, n.a, a, "more") { return 0, 0; }
@@ -5826,29 +5823,87 @@ fn guardedCallback(m: const Module&, id: u32, a: u32, item: u32) -> u32, u32 {
     return cb, joins[0].result;
 }
 
-fn pairCallbacks(g: const Generator&, kc: const KnownClosure&) -> Val, Val {
-    if kc.kind != 2 || kc.cap_count != 2 || kc.caps_from_env { return Val {}, Val {}; }
+fn capturedLocal(g: const Generator&, kc: const KnownClosure&, binding: u32) -> Val {
+    if binding == 0 || kc.caps_from_env { return Val {}; }
+    for i in 0..(kc.cap_count as i64) {
+        if knownCaptureBinding(g, kc, i) == binding { return knownCapture(g, kc, i); }
+    }
+    return Val {};
+}
+
+// Match an OR tree in field order. Every term must read the updated
+// flag of exactly one child. Parenthesization does not matter.
+recursive fn groupDemand(m: const Module&, id: u32, results: const u32[:], at: i64&, depth: i64) -> bool {
+    if id == 0 || at >= results.len || depth >= results.len { return false; }
+    let test = m.node(id);
+    if test.tag == core::Tag.logical && test.op == core::Op.or_ {
+        return groupDemand(m, test.a, results, at, depth + 1) &&
+            groupDemand(m, test.b, results, at, depth + 1);
+    }
+    if !streamField(m, id, results[at], "more") { return false; }
+    at += 1;
+    return true;
+}
+
+fn groupValues(m: const Module&, id: u32, results: const u32[:]) -> bool {
+    if id == 0 || m.node(id).tag != core::Tag.product { return false; }
+    let fields = m.children(id);
+    if fields.len != results.len { return false; }
+    for field, at in fields {
+        if localRef(m, field) != results[at] { return false; }
+    }
+    return true;
+}
+
+// Either return the Step directly, or select between verified continue
+// and stop constructors. Both exits must forward the same updated tuple.
+fn groupResult(g: Generator&, m: const Module&, tail: const u32[:], results: const u32[:]) -> bool {
+    let ret = m.node(tail[tail.len - 1]);
+    if ret.tag != core::Tag.return_ || ret.c != 0 { return false; }
+    var demand: u32 = 0;
+    if tail.len == 1 {
+        let more, values = streamStepFields(m, ret.a);
+        if !groupValues(m, values, results) { return false; }
+        demand = more;
+    } else {
+        let branch = m.node(tail[0]);
+        if branch.tag != core::Tag.if_stmt || branch.c != 0 || m.branchMerges(tail[0]).len != 0 { return false; }
+        let yes = m.node(unwrapSingleBody(m, branch.b));
+        if yes.tag != core::Tag.return_ || yes.c != 0 { return false; }
+        let live, _ = streamAdapter(g, m, yes.a, StreamAdapter.forward);
+        let done, _ = streamAdapter(g, m, ret.a, StreamAdapter.stop);
+        if !groupValues(m, live, results) || !groupValues(m, done, results) { return false; }
+        demand = branch.a;
+    }
+    var at: i64 = 0;
+    return groupDemand(m, demand, results, at, 0) && at == results.len;
+}
+
+fn groupCallbacks(g: Generator&, kc: const KnownClosure&, callbacks: Val[16]&) -> bool {
+    let count = kc.cap_count as i64;
+    if kc.kind != 2 || count < 2 || count > 16 || kc.caps_from_env { return false; }
     let m .= g.units[kc.unit - 1];
     let acc, item, body = binaryStreamBody(m, kc.id);
-    let root = unwrapStreamBody(m, body);
-    if acc == 0 || item == 0 || body == 0 || m.node(root).tag != core::Tag.block_ { return Val {}, Val {}; }
+    let root = peelStreamExpr(m, body);
+    if acc == 0 || item == 0 || root == 0 || m.node(root).tag != core::Tag.block_ { return false; }
     let stmts = m.children(root);
-    if stmts.len != 4 || m.node(stmts[3]).tag != core::Tag.return_ { return Val {}, Val {}; }
-    let a, b = streamPairBindings(m, stmts[0], acc);
-    if a == 0 { return Val {}, Val {}; }
-    let left, l = guardedCallback(m, stmts[1], a, item);
-    let right, r = guardedCallback(m, stmts[2], b, item);
-    if left == 0 || right == 0 || left == right { return Val {}, Val {}; }
-    let more, pair = streamStepFields(m, m.node(stmts[3]).a);
-    if more == 0 || m.node(pair).tag != core::Tag.product { return Val {}, Val {}; }
-    let fields = m.children(pair);
-    let test = m.node(more);
-    if fields.len != 2 || localRef(m, fields[0]) != l || localRef(m, fields[1]) != r ||
-        test.tag != core::Tag.logical || test.op != core::Op.or_ ||
-        !streamField(m, test.a, l, "more") || !streamField(m, test.b, r, "more") { return Val {}, Val {}; }
-    if kc.cap_bindings[0] == left && kc.cap_bindings[1] == right { return kc.caps[0], kc.caps[1]; }
-    if kc.cap_bindings[1] == left && kc.cap_bindings[0] == right { return kc.caps[1], kc.caps[0]; }
-    return Val {}, Val {};
+    if stmts.len < count + 2 || stmts.len > count + 3 { return false; }
+    let unpack = m.node(stmts[0]);
+    if unpack.tag != core::Tag.pattern_bind || unpack.c != 0 || localRef(m, unpack.b) != acc ||
+        m.pattern(unpack.a).tag != core::PatternTag.product { return false; }
+    let parts = m.patternChildren(unpack.a);
+    if parts.len != count { return false; }
+    var results: u32[16] = [0; 16];
+    for part, at in parts {
+        let p = m.pattern(part);
+        if p.tag != core::PatternTag.bind || p.a == 0 { return false; }
+        let cb, result = guardedCallback(m, stmts[at + 1], p.a, item);
+        if cb == 0 || result == 0 { return false; }
+        results[at] = result;
+        callbacks[at] = capturedLocal(g, kc, cb);
+        if callbacks[at].len == 0 { return false; }
+    }
+    return groupResult(g, m, stmts[count + 1..], results[0..count]);
 }
 
 // A continuing result must be reached on every normal exit. In particular,
@@ -5951,11 +6006,11 @@ fn liveAddition(g: Generator&, m: const Module&, root: u32, acc: u32, x: u32, st
 
 // Postorder over a flat loop carry. Leaves own disjoint slices. Internal
 // nodes have no temporary Step, just an OR for the observable exit flag.
-struct PairStep {
+struct GroupStep {
     state: Val = Val {},
     callback: Val = Val {},
-    left: u32 = 0,
-    right: u32 = 0,
+    // Bit i marks a direct child's flag at word i of this state.
+    children: u32 = 0,
     always_live: bool = false,
     add: LiveAdd = LiveAdd.none,
     extremum: core::Op = core::Op.none,
@@ -6001,7 +6056,7 @@ fn optionalExtremum(g: Generator&, f: const Fn&, kc: const KnownClosure&, state:
 
 // For a nonempty source, replace only an absent seed by the neutral
 // integer bound. Existing seeds, including both endpoints, are data.
-fn seedExtrema(g: Generator&, f: Fn&, plan: const PairStep[:], index: u32, end_loc: u32) {
+fn seedExtrema(g: Generator&, f: Fn&, plan: const GroupStep[:], index: u32, end_loc: u32) {
     var opened = false;
     for entry in plan {
         if entry.extremum == core::Op.none { continue; }
@@ -6135,8 +6190,8 @@ fn extremumCall(g: Generator&, kc: const KnownClosure&, id: u32, acc: u32, x: u3
     return result;
 }
 
-recursive fn planPair(g: Generator&, f: const Fn&, state: Val, callback: Val, item: Ty, flags: u32,
-    plan: PairStep[16]&, count: i64&) -> bool {
+recursive fn planGroup(g: Generator&, f: const Fn&, state: Val, callback: Val, item: Ty, flags: u32,
+    plan: GroupStep[16]&, count: i64&) -> bool {
     if state.len == 0 || callback.len != 2 || tagOf(g, callback.ty) != wasmty::Tag.function { return false; }
     let payload = streamPayload(g, state.ty);
     let outer = g.types.node(callback.ty);
@@ -6147,30 +6202,28 @@ recursive fn planPair(g: Generator&, f: const Fn&, state: Val, callback: Val, it
     if inner.a != item || inner.b != state.ty { return false; }
     let idx = findKnownClosure(f, w(g, callback, 0), w(g, callback, 1));
     if idx < 0 { return false; }
-    let left, right = pairCallbacks(g, f.known_closures[idx]);
-    var entry = PairStep { state: state, callback: callback };
-    if left.len != 0 {
-        // After the first update a pair can be inactive only when both
-        // children are inactive. Independently supplied gates need not
-        // obey that invariant, so require a proven live initial flag.
+    var callbacks: Val[16] = [Val {}; 16];
+    var entry = GroupStep { state: state, callback: callback };
+    if groupCallbacks(g, f.known_closures[idx], callbacks) {
+        // A stopped group can be skipped leaf by leaf only if the caller
+        // did not supply a stopped parent with live descendants.
         if (flags & 1) == 0 || tagOf(g, payload) != wasmty::Tag.tuple { return false; }
-        let fields = g.types.tupleItems(payload);
-        if fields.len != 2 { return false; }
-        let a = fields[0];
-        let b = fields[1];
-        let aw, ae = g.types.layout(a);
-        let width = aw.len as u32;
-        let bw, be = g.types.layout(b);
-        if ae != Error.none || be != Error.none || width + (bw.len as u32) + 1 != state.len { return false; }
-        let l = Val { a, state.start + 1, width };
-        let r = Val { b, l.start + width, bw.len as u32 };
-        if !planPair(g, f, l, left, item, flags >> 1, plan, count) { return false; }
-        let left_live = plan[count - 1].always_live;
-        if !planPair(g, f, r, right, item, flags >> (1 + width), plan, count) { return false; }
-        entry.always_live = left_live || plan[count - 1].always_live;
+        let arity = g.types.tupleItems(payload).len;
+        if arity != (f.known_closures[idx].cap_count as i64) { return false; }
+        var offset: u32 = 1;
+        for at in 0..arity {
+            let field = g.types.tupleItems(payload)[at];
+            let words, err = g.types.layout(field);
+            let width = words.len as u32;
+            if err != Error.none || width == 0 || offset + width > state.len { return false; }
+            let child = Val { field, state.start + offset, width };
+            if !planGroup(g, f, child, callbacks[at], item, flags >> offset, plan, count) { return false; }
+            entry.children |= (1 as u32) << offset;
+            entry.always_live = entry.always_live || plan[count - 1].always_live;
+            offset += width;
+        }
+        if offset != state.len { return false; }
         entry.callback = Val {};
-        entry.left = w(g, l, 0);
-        entry.right = w(g, r, 0);
     } else if (flags & 1) != 0 {
         let live, add = liveLeaf(g, f.known_closures[idx], payload, item);
         entry.always_live = live;
@@ -6186,7 +6239,7 @@ recursive fn planPair(g: Generator&, f: const Fn&, state: Val, callback: Val, it
     return true;
 }
 
-fn preparePairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, flags: u32, plan: PairStep[16]&) -> i64, u32 {
+fn prepareGroupStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, flags: u32, plan: GroupStep[16]&) -> i64, u32 {
     let m .= g.units[f.unit - 1];
     if g.s.replaying || g.runtime_().has_fork || info.pattern == 0 || m.node(info.body).tag != core::Tag.suite ||
         m.pattern(info.pattern).tag != core::PatternTag.bind || isShadowVal(g, state) { return 0, 0; }
@@ -6224,29 +6277,34 @@ fn preparePairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state
         root = Val { streamPayload(g, state.ty), state.start + 1, state.len - 1 };
         root_flags >>= 1;
     }
-    // Every node accounts for a distinct flag word in the carry (at
-    // most 16 words). A nested pair needs two branches and three leaves.
+    // Each node owns a distinct flag in the bounded carry. A single
+    // opaque leaf has no grouping work to eliminate.
     var count: i64 = 0;
-    if root.ty == 0 || !planPair(g, f, root, callback, item, root_flags, plan, count) ||
-        count < 5 { return 0, 0; }
+    if root.ty == 0 || !planGroup(g, f, root, callback, item, root_flags, plan, count) ||
+        count < 3 { return 0, 0; }
 
     return count, rhs;
 }
 
-recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val,
-    flags: u32, remaining: u32&, plan: const PairStep[:], rhs: u32) -> Error {
+recursive fn emitGroupStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val,
+    flags: u32, remaining: u32&, plan: const GroupStep[:], rhs: u32) -> Error {
     let m .= g.units[f.unit - 1];
     let carry = m.loopCarries(id)[0];
     let stmts = m.children(info.body);
     let item, found = bindGet(g, f, m.pattern(info.pattern).a);
     if !found { return g.fail(m, id, "missing scalar reduction item"); }
     let root = plan[plan.len - 1].state;
-    reportDecision(g, f, id, "loop", "proven", "paired_steps");
+    reportDecision(g, f, id, "loop", "proven", "grouped_steps");
     for entry in plan {
         let flag = w(g, entry.state, 0);
         if entry.callback.len == 0 {
             if entry.always_live { continue; }
-            lget(g, entry.left); lget(g, entry.right); op(g, OP_i32_or); lset(g, flag);
+            for at in 1..(entry.state.len as i64) {
+                if (entry.children & ((1 as u32) << (at as u32))) == 0 { continue; }
+                lget(g, w(g, entry.state, at));
+                if at != 1 { op(g, OP_i32_or); }
+            }
+            lset(g, flag);
             continue;
         }
         let payload = Val { g.types.node(entry.callback.ty).a, entry.state.start + 1, entry.state.len - 1 };
@@ -11481,10 +11539,8 @@ recursive fn isPureNonTrappingPushExpr(
             if closure >= 0 {
                 let kc .= f.known_closures[closure];
                 if kc.caps_from_env { return false; }
-                for at in 0..(kc.cap_count as i64) {
-                    if kc.cap_bindings[at] == b { return isScalarTag(tagOf(g, kc.caps[at].ty)); }
-                }
-                return false;
+                let value = capturedLocal(g, kc, b);
+                return value.len != 0 && isScalarTag(tagOf(g, value.ty));
             }
             let _, is_cell = withCellType(g, f, b);
             if is_cell { return false; }
@@ -16351,12 +16407,9 @@ fn tryEmitU8EarlyExitLoop(
 }
 
 fn lookupCapKC(g: const Generator&, f: const Fn&, kc: const KnownClosure&, cap_b: u32) -> i64 {
-    for ci in 0..(kc.cap_count as i64) {
-        if kc.cap_bindings[ci] == cap_b && kc.caps[ci].len == 2 {
-            return findKnownClosure(f, w(g, kc.caps[ci], 0), w(g, kc.caps[ci], 1));
-        }
-    }
-    return -1;
+    let callback = capturedLocal(g, kc, cap_b);
+    if callback.len != 2 { return -1; }
+    return findKnownClosure(f, w(g, callback, 0), w(g, callback, 1));
 }
 
 fn flipU8CmpOp(op: core::Op) -> core::Op {
@@ -16415,10 +16468,9 @@ fn matchU8PredClosure(g: const Generator&, f: const Fn&, kc_idx: i64) -> bool, c
     }
     let ob = localRef(pm, other);
     if ob != 0 {
-        for ci in 0..(kc.cap_count as i64) {
-            if kc.cap_bindings[ci] == ob && kc.caps[ci].len == 1 && tagOf(g, kc.caps[ci].ty) == wasmty::Tag.u8_ {
-                return true, op_k, false, 0, w(g, kc.caps[ci], 0);
-            }
+        let value = capturedLocal(g, kc, ob);
+        if value.len == 1 && tagOf(g, value.ty) == wasmty::Tag.u8_ {
+            return true, op_k, false, 0, w(g, value, 0);
         }
     }
     return false, core::Op.none, false, 0, 0;
