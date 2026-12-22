@@ -48,6 +48,21 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "copied", "0"), "0")
         self.assertEqual(cli("run", module, "copied", "100"), "5050")
 
+    def test_numbered_and_adjacent_items_stay_in_the_producer_loop(self):
+        module, wat = self.build("../../benchmarks/iterators/transformers", "--no-cache")
+        for name in ("enumerate", "adjacent_pairs"):
+            body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertIn("loop", body)
+            self.assertNotIn("call_indirect", body)
+            self.assertNotIn("call $named.map#", body)
+            self.assertNotIn("call $runtime.stack", body)
+        for n in (0, 1, 17, 127):
+            xs = [(i * 73 + 19) & 255 for i in range(n)]
+            numbered = sum(i * x for i, x in enumerate(xs))
+            adjacent = sum(a * b for a, b in zip([11] + xs, xs))
+            self.assertEqual(cli("run", module, "enumerate", str(n)), str(numbered))
+            self.assertEqual(cli("run", module, "adjacent_pairs", str(n)), str(adjacent))
+
     def test_conversion_in_discarded_validation_result(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/conversion/main", "--no-cache")
         # A deferred integer literal and an explicitly sized argument both

@@ -580,41 +580,26 @@ pub func AdaptiveIndex.stream_from (source: AdaptiveIndex a)
 
 /// Transform and keep elements where `f` returns `$Just value`.
 @[inline]
-pub func filter_map (f: a -> Maybe b ! { | e })
-  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
-  -> (step: own acc -> (b -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    use out <- source (func (acc: own acc) -> x =>
-      use res <- f x
-      return case res of
-        $Just y => do:
-          use next <- step acc y
-          return next
-        $Nothing => continue_with acc) init
-    return out
+pub func filter_map (f: a -> Maybe b ! { | e }) -> (source: [a]): [b] => produce:
+  for item in source:
+    use result <- f item
+    let $Just value = result else: continue
+    yield value
 
 /// Expand each element into an inner stream and push all produced elements downstream.
 @[inline]
-pub func flat_map (f: a -> ((own acc -> (b -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e })) ! { | e })
-  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
-  -> (step: own acc -> (b -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    use out <- source (func (acc: own acc) -> x =>
-      use inner <- f x
-      use next <- inner step acc
-      return next) init
-    return out
+pub func flat_map (f: a -> [b] ! { | e }) -> (source: [a]): [b] => produce:
+  for item in source:
+    use inner <- f item
+    inner yield
 
 /// Pair each element with its zero-based position `(index: U32, value)`.
 @[inline]
-pub func enumerate (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e })) -> (own (U32, acc) -> Step (U32, acc) ! { | e }))
-  -> (step: own acc -> ((U32, a) -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    use pair <- source (func (state: own (U32, acc)) -> x =>
-      let (idx, acc) = state
-      use next <- step acc (idx, x)
-      return Step.keep_state (idx + 1) next) (0, init)
-    return Step.drop_state pair
+pub func enumerate (source: [a]): [(U32, a)] => produce:
+  let index = 0u32
+  for item in source:
+    yield (index, item)
+    index := self + 1
 
 /// Keep the first `limit` elements and stop the input at that point.
 @[inline]
@@ -646,79 +631,54 @@ pub func skip (offset: U32) -> source
 
 /// Yield elements while `pred` holds, stopping the source on the first failure.
 @[inline]
-pub func take_while (pred: a -> Bool ! { | e })
-  -> (source: (own (Bool, acc) -> (a -> Step (Bool, acc) ! { | e })) -> (own (Bool, acc) -> Step (Bool, acc) ! { | e }))
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    use outcome <- source (func (state: own (Bool, acc)) -> x =>
-      let (_, acc) = state
-      use keep <- pred x
-      if not keep:
-        return stop_with (true, acc)
-      use next <- step acc x
-      return $Step { more: next.more, value: (false, next.value) }) (false, init)
-    let $Step { more, value: (stopped_here, result) } = outcome
-    return $Step { more: more or stopped_here, value: result }
+pub func take_while (pred: a -> Bool ! { | e }) -> (source: [a]): [a] => produce:
+  for item in source:
+    use keep <- pred item
+    if not keep:
+      break
+    yield item
 
 /// Skip leading elements while `pred` holds, then forward all remaining elements.
 @[inline]
-pub func skip_while (pred: a -> Bool ! { | e })
-  -> (source: (own (Bool, acc) -> (a -> Step (Bool, acc) ! { | e })) -> (own (Bool, acc) -> Step (Bool, acc) ! { | e }))
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    use pair <- source (func (state: own (Bool, acc)) -> x =>
-      let (skipping, acc) = state
-      if skipping:
-        use drop <- pred x
-        if drop:
-          return continue_with (true, acc)
-      use next <- step acc x
-      return Step.keep_state false next) (true, init)
-    return Step.drop_state pair
+pub func skip_while (pred: a -> Bool ! { | e }) -> (source: [a]): [a] => produce:
+  let skipping = true
+  for item in source:
+    if skipping:
+      use drop <- pred item
+      if drop:
+        continue
+      skipping := false
+    yield item
 
 /// Forward only the first occurrence of each distinct element using a `Set a`.
 @[inline]
-pub func unique (source: (own (sets.Set a, acc) -> (a -> Step (sets.Set a, acc) ! { | e })) -> (own (sets.Set a, acc) -> Step (sets.Set a, acc) ! { | e }))
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } where { Hash a, Eq a } =>
-    let empty_seen: sets.Set a = sets.empty ()
-    use pair <- source (func (state: own (sets.Set a, acc)) -> x =>
-      let (seen, acc) = state
-      let (next_seen, added) = sets.insert_new (@copy x) seen
-      if not added:
-        return continue_with (next_seen, acc)
-      use next <- step acc x
-      return Step.keep_state next_seen next) (empty_seen, init)
-    return Step.drop_state pair
+pub func unique (source: [a]): [a] where { Hash a, Eq a } => produce:
+  let seen: sets.Set a = sets.empty ()
+  for item in source:
+    (seen, let added) := sets.insert_new (@copy item) seen
+    if added:
+      yield item
 
 /// Transform each element while threading running state `s`, emitting each `b`.
 @[inline]
-pub func scan (initial: s)
-  -> (f: s -> (a -> (s, b) ! { | e }))
-  -> (source: (own (s, acc) -> (a -> Step (s, acc) ! { | e })) -> (own (s, acc) -> Step (s, acc) ! { | e }))
-  -> (step: own acc -> (b -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    use pair <- source (func (pair: own (s, acc)) -> x =>
-      let (st, acc) = pair
-      use next_pair <- f st x
-      let (st2, y) = next_pair
-      use acc2 <- step acc y
-      return Step.keep_state st2 acc2) (initial, init)
-    return Step.drop_state pair
+pub func scan (initial: s) -> (f: s -> (a -> (s, b) ! { | e })) -> (source: [a]): [b] => produce:
+  let state = initial
+  for item in source:
+    use next <- f state item
+    (state, let value) := next
+    yield value
 
 /// Emit each item paired with its predecessor, using `first` for the first item.
 @[inline]
-pub func adjacent_pairs_from (first: a)
-  -> (source: (own (a, acc) -> (a -> Step (a, acc) ! { | e })) -> (own (a, acc) -> Step (a, acc) ! { | e }))
-  -> (step: own acc -> ((a, a) -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    return use scan first (func previous -> current => (current, (previous, current))) source step init
+pub func adjacent_pairs_from (first: a) -> (source: [a]): [(a, a)] =>
+  scan first (func previous -> current => (current, (previous, current))) source
 
-/// Running prefix scan: thread scalar state `s` via `f st x -> next_st` and emit each `next_st`.
+/// Emit each successive value of the running state.
+/// Keeping the state beside the consumer lets the compiler vectorize prefix scans.
 @[inline]
 pub func scan_state (initial: s)
   -> (f: s -> (a -> s ! { | e }))
-  -> (source: (own (s, acc) -> (a -> Step (s, acc) ! { | e })) -> (own (s, acc) -> Step (s, acc) ! { | e }))
+  -> (source: [a])
   -> (step: own acc -> (s -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
     use pair <- source (func (pair: own (s, acc)) -> x =>
@@ -730,84 +690,55 @@ pub func scan_state (initial: s)
 
 /// Drop consecutive duplicate elements (keeping the first of each run).
 @[inline]
-pub func dedup
-  (source: (own (Maybe a, acc) -> (a -> Step (Maybe a, acc) ! { | e })) -> (own (Maybe a, acc) -> Step (Maybe a, acc) ! { | e }))
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } where { Eq a } =>
-    use pair <- source (func (state: own (Maybe a, acc)) -> x =>
-      let (prev, acc) = state
-      case prev of
-        $Just p =>
-          if eq p x:
-            return continue_with ($Just p, acc)
-        $Nothing =>
-          ()
-      let saved = @copy x
-      use next <- step acc x
-      return Step.keep_state ($Just saved) next) ($Nothing, init)
-    return Step.drop_state pair
+pub func dedup (source: [a]): [a] where { Eq a } => produce:
+  let previous: Maybe a = $Nothing
+  for item in source:
+    case previous of
+      $Just value =>
+        if eq value item:
+          continue
+      $Nothing =>
+        ()
+    previous := $Just (@copy item)
+    yield item
 
 /// Flatten a stream of arrays `#[a]` into a stream of `a`.
+/// Forward the same step to each row so a stop reaches both traversals.
 @[inline]
-pub func flatten
-  (source: (own acc -> (#[a] -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+pub func flatten (source: [#[a]])
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
-    use out <- source (func (acc: own acc) -> items =>
-      let state = continue_with acc
-      for item in items:
-        use next <- step state.value item
-        state := next
-        if not state.more:
-          break
-      return state) init
-    return out
+    return use source (func (acc: own acc) -> items =>
+      return use from_array items step acc) init
 
 /// Insert a copy of `sep` between consecutive items.
 @[inline]
-pub func intersperse (sep: a)
-  -> (source: (own (Bool, acc) -> (a -> Step (Bool, acc) ! { | e })) -> (own (Bool, acc) -> Step (Bool, acc) ! { | e }))
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    use pair <- source (func (state: own (Bool, acc)) -> x =>
-      let (started, acc) = state
-      if started:
-        use mid <- step acc (@copy sep)
-        if not mid.more:
-          return stop_with (true, mid.value)
-        use next <- step mid.value x
-        return Step.keep_state true next
-      use next <- step acc x
-      return Step.keep_state true next) (false, init)
-    return Step.drop_state pair
+pub func intersperse (sep: a) -> (source: [a]): [a] => produce:
+  let first = true
+  for item in source:
+    if not first:
+      yield @copy sep
+    first := false
+    yield item
 
 /// Run `action` on each item for its side effects, then forward the item unchanged.
 @[inline]
-pub func inspect (action: a -> Unit ! { | e })
-  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    use out <- source (func (acc: own acc) -> x =>
-      use _ <- action x
-      use next <- step acc x
-      return next) init
-    return out
+pub func inspect (action: a -> Unit ! { | e }) -> (source: [a]): [a] => produce:
+  for item in source:
+    use action item
+    yield item
 
 /// Forward every `stride`-th item starting with index 0. A zero stride yields no items.
 @[inline]
-pub func step_by (stride: U32)
-  -> (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e })) -> (own (U32, acc) -> Step (U32, acc) ! { | e }))
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    if stride == 0:
-      return continue_with init
-    use pair <- source (func (state: own (U32, acc)) -> x =>
-      let (rem, acc) = state
-      if rem == 0:
-        use next <- step acc x
-        return Step.keep_state (stride - 1) next
-      return continue_with (rem - 1, acc)) (0u32, init)
-    return Step.drop_state pair
+pub func step_by (stride: U32) -> (source: [a]): [a] => produce:
+  if stride == 0:
+    return ()
+  let remaining = 0u32
+  for item in source:
+    if remaining == 0:
+      yield item
+      remaining := stride
+    remaining := self - 1
 
 // ---------------------------------------------------------------------------
 // Consumers

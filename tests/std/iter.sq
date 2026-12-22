@@ -600,3 +600,65 @@ test "chain only starts the next source if the consumer requests it":
   use test.eq "left prefix" #[1u32, 2, 3] prefix
   let both = iter.chain (iter.range 0 2 |> iter.take 1) (iter.range 4 6) |> iter.collect_array
   use test.eq "local limit" #[0u32, 4, 5] both
+
+@[test.suite]
+test "an inner take_while can finish without cancelling the outer source":
+  use firsts <- iter.range 1 4
+    |> iter.flat_map (func start =>
+      return iter.range start 8 |> iter.take_while (func value =>
+        use test.holds "the first failure stops the predicate" (value <= start + 1)
+        return value == start))
+    |> iter.collect_array
+  use test.eq "one item per run" #[1u32, 2, 3] firsts
+
+  use prefix <- iter.range 1 9
+    |> iter.inspect (func value => use test.holds "only two items requested" (value <= 2u32))
+    |> iter.intersperse 0u32
+    |> iter.take 2
+    |> iter.collect_array
+  use test.eq "downstream stopped on the separator" #[1u32, 0] prefix
+
+  use empty <- iter.range 0 5
+    |> iter.inspect (func _ => use test.holds "stride zero never opens the input" false)
+    |> iter.step_by 0
+    |> iter.count
+  use test.eq "no steps" 0u32 empty
+
+@[test.suite]
+test "stateful stream transforms accept view slices and direct arrays":
+  let xs = #[90u32, 2, 2, 3, 5, 2, 90]
+  use kept <- &xs[1..6]
+    |> iter.skip_while (func x =>
+      use test.holds "no predicate calls after the first failure" (x < 5u32)
+      return x == 2)
+    |> iter.enumerate
+    |> iter.filter_map (func (i, x) => if i == 1 then $Nothing else $Just (x + i))
+    |> iter.collect_array
+  use test.eq "kept their original indices" #[3u32, 4] kept
+  use test.eq "all repeats" #[2u32, 3, 5] (iter.unique (&xs[1..6]) |> iter.collect_array)
+  use test.eq "successive repeats" #[90u32, 2, 3, 5, 2, 90] (iter.dedup xs |> iter.collect_array)
+  use test.eq "wrapping stride" #[90u32] (iter.step_by 0xffff_ffff xs |> iter.collect_array)
+  use test.eq "adjacent products" 37u32 (iter.adjacent_pairs_from 3u32 (&xs[2..6])
+    |> iter.map (func (a, b) => a * b)
+    |> iter.sum)
+
+@[test.suite]
+test "a flattened input stops before visiting the next array":
+  use prefix <- iter.range 1 7
+    |> iter.map (func x =>
+      use test.holds "no rows after the match" (x <= 2u32)
+      return #[x, x + 10])
+    |> iter.flatten
+    |> iter.take 3
+    |> iter.collect_array
+  use test.eq "partial last row" #[1u32, 11, 2] prefix
+
+@[test.suite]
+test "a separator snapshot stays independent of the next one":
+  let sep = #[91u32]
+  let rows = #[#[1u32], #[2], #[3]]
+  let out = #[row.copy | row <- (iter.intersperse sep rows)]
+  if out.length == 5 and out[1].length == 1:
+    out[1][0] := 72
+  use test.eq "untouched argument" #[91u32] sep
+  use test.eq "only the first separator changed" #[#[1u32], #[72], #[2], #[91], #[3]] out
