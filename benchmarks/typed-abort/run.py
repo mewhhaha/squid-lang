@@ -67,7 +67,7 @@ def trace(wasm, cost):
                 stack_steps=stack_steps, value=value)
 
 
-def measure(compilers, folder, rounds, repetitions):
+def measure(compilers, folder, rounds, repetitions, node_flags):
     stats = {}
     for name, source in SOURCES.items():
         paths = [folder / f"{name}-{tag}.wasm" for tag in ("base", "new")]
@@ -85,7 +85,7 @@ def measure(compilers, folder, rounds, repetitions):
                     times[j]["emit_us"].append(data["emit_us"])
         stats[name] = [dict(**inspect(path), **samples)
                        for path, samples in zip(paths, times)]
-    timings = json.loads(output("node", "--no-liftoff", HERE / "trace.mjs", folder,
+    timings = json.loads(output("node", *node_flags, HERE / "trace.mjs", folder,
                                 str(rounds), str(repetitions), *SOURCES))
     for key, samples in timings.items():
         name, start = key.split("/")
@@ -102,17 +102,27 @@ def main():
     parser.add_argument("--compiler", type=Path, default=ROOT / "compiler-goose/build/squidc-goose")
     parser.add_argument("--rounds", type=int, default=30)
     parser.add_argument("--repetitions", type=int, default=100000)
+    parser.add_argument("--default-tiering", action="store_true",
+                        help="Allow V8 to start in its baseline compiler and tier up normally")
+    parser.add_argument("--no-wasm-inlining", action="store_true",
+                        help="Disable V8's own Wasm inliner to isolate compiler-side inlining")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if args.rounds < 1 or args.repetitions < 1:
         parser.error("rounds and repetitions must be positive")
     compilers = [args.baseline.resolve(), args.compiler.resolve()]
     inputs = [*sorted(HERE.glob("*.sq")), SOURCES["cleanup"]]
+    node_flags = []
+    if not args.default_tiering:
+        node_flags.append("--no-liftoff")
+    if args.no_wasm_inlining:
+        node_flags.append("--no-wasm-inlining")
     load = os.getloadavg()
     with tempfile.TemporaryDirectory() as tmp:
-        stats = measure(compilers, Path(tmp), args.rounds, args.repetitions)
+        stats = measure(compilers, Path(tmp), args.rounds, args.repetitions, node_flags)
     if args.json:
         report = dict(compilers=list(map(digest, compilers)), node=output("node", "-v").strip(),
+                      node_flags=node_flags,
                       sources={str(path.relative_to(ROOT)): digest(path) for path in inputs},
                       wabt=output("wasm-interp", "--version").strip(),
                       load_before=load, load_after=os.getloadavg(),
