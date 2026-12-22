@@ -1,0 +1,5 @@
+pub func product (x, y) => x * y
+pub func square x => x * x
+
+@[noinline]
+pub func separate (x, y) => x * y

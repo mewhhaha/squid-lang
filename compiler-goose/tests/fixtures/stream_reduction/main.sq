@@ -1,0 +1,22 @@
+import * as iter from "std/iter"
+import * as pair from "./pair"
+
+@[inline]
+func pairs left -> right: [(U32, U32)] => produce:
+  let end = min left.length right.length
+  for i in 0..end:
+    yield (left.at i, right.at i)
+
+io dot (items: #[U32]): U32 =>
+  if items.is_empty:
+    return 0
+  return pairs items (&items[1..]) |> iter.map pair.product |> iter.sum
+
+io separate (items: #[U32]): U32 =>
+  return pairs items items |> iter.map pair.separate |> iter.sum
+
+io stopped (items: #[U32]): U32 =>
+  return pairs items items |> iter.map pair.product |> iter.take 2 |> iter.sum
+
+io singles (items: #[U32]): U32 =>
+  return iter.from_array items |> iter.map pair.square |> iter.sum

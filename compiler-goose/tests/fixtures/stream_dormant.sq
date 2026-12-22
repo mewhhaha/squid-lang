@@ -1,0 +1,19 @@
+import * as iter from "std/iter"
+
+@[inline]
+func link (first: [a]) -> (second: [a]) -> step -> (init: own acc): Step acc ! { | e } =>
+  use after <- first step init
+  if not after.more:
+    return after
+  return use second step after.value
+
+io run (n: U32): U32 =>
+  let later = produce:
+    @panic "ran second source"
+    yield 3u32
+  let sum = 0u32
+  for x in link (iter.range 1 n |> iter.take 2) later:
+    sum := self + x
+    if x == 2:
+      break
+  return sum

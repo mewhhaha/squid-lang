@@ -4605,7 +4605,7 @@ fn identityMapper(g: Generator&, f: const Fn&, binding: u32) -> bool {
     let kc .= f.known_closures[index];
     if !g.hasUnit(kc.unit) || kc.cap_count != 0 { return false; }
     let m .= g.units[kc.unit - 1];
-    let param, result = unaryClosureBody(m, kc);
+    let param, result, _ = unaryClosureBody(m, kc);
     if param == 0 || localRef(m, result) != param { return false; }
     if kc.kind == 1 { g.recordInlined(kc.unit, kc.id); }
     return true;

@@ -110,6 +110,40 @@ io traversed (xs: #[U32]): #[U32] =>
                     self.assertEqual(cli("run", self.wasm, name, "#[2, 4, 5]"), expected)
                     self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_named_stream_reductions_follow_mapper_edits(self):
+        examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"
+        for path in examples.glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        mapper = self.tmp / "pair.sq"
+        original = mapper.read_text()
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+            for name in ("dot", "singles", "stopped", "separate"):
+                body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
+                self.assertEqual("i32x4.mul" in body, name in ("dot", "singles"), name)
+            for n in (0, 1, 15, 16, 17, 18, 67):
+                xs = [(7919 * i + 0xfffffff0) & 0xffffffff for i in range(n)]
+                adjacent = sum(a * b for a, b in zip(xs, xs[1:]))
+                squares = [x * x for x in xs]
+                for name, result in [("dot", adjacent), ("singles", sum(squares)),
+                                     ("separate", sum(squares)), ("stopped", sum(squares[:2]))]:
+                    with self.subTest(n=n, name=name):
+                        self.assertEqual(cli("run", self.wasm, name, "#" + str(xs)), str(result & 0xffffffff))
+
+            changed = original.replace("x * y", "x + y", 1).replace("x * x", "x + x")
+            edit = server.build(sources={mapper: changed})
+            self.assertTrue(edit.success, edit.diagnostics)
+            with self.session() as cold:
+                self.assertEqual(edit.wasm, cold.build(sources={mapper: changed}).wasm)
+            self.wasm.write_bytes(edit.wasm)
+            xs = list(range(34))
+            self.assertEqual(cli("run", self.wasm, "dot", "#" + str(xs)), str(33 * 33))
+            self.assertEqual(cli("run", self.wasm, "singles", "#" + str(xs)), str(2 * sum(xs)))
+            self.assertEqual(server.build().wasm, baseline.wasm)
+
     def test_implicit_views_across_modules(self):
         examples = ROOT / "compiler-goose/tests/fixtures/implicit_views"
         for path in examples.glob("*.sq"):

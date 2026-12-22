@@ -446,6 +446,14 @@ io run (n: U32): U32 =>
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
 
+    def test_a_diverging_second_producer_stays_dormant(self):
+        # The second source has an unreachable yield. It still has to
+        # compile, and must trap only when the caller reaches that source.
+        module, _ = self.build("../../compiler-goose/tests/fixtures/stream_dormant", "--no-cache")
+        for n in (3, 5):
+            self.assertEqual(cli("run", module, "run", str(n)), "3")
+        cli("run", module, "run", "2", status=3)
+
     def test_conditional_stream_push(self):
         # The nested and shifted filters can share their input checks.
         # An allocation inside the item still needs the ordinary reads.

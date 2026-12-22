@@ -7142,11 +7142,11 @@
      "syntax_nodes": 34065,
      "type_nodes": 2664,
      "type_versions": 74,
-     "wasm_bytes": 6335
+     "wasm_bytes": 6290
     }
    ],
-   "wasm_bytes": 6335,
-   "wasm_sha256": "e506b9a2b79dd6f6a654e618086c81c16db17a55920ccc331fd86943c5116387"
+   "wasm_bytes": 6290,
+   "wasm_sha256": "35aaff4bb83dea3144bfb106eb99f366f39beb65d2b86ca6330a39a10b1daf62"
   },
   "scoped-loop-cleanup.sq": {
    "exit": 0,
@@ -7723,6 +7723,47 @@
    "wasm_bytes": 9440,
    "wasm_sha256": "48b7b6dff37ce6ece73d115fd1e2b37b8e05e7d7f6df89737179db00d909acd1"
   },
+  "stream_dormant.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 2,
+     "body_lowerings": 3,
+     "check_occurs_steps": 355,
+     "checker": {
+      "associated_steps": 14730,
+      "inference_steps": 15166,
+      "instantiations": 62,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 10,
+      "pending_peak": 10,
+      "projection_memo_hits": 0,
+      "shared_uses": 2,
+      "use_expansions": 2
+     },
+     "core_nodes": 19607,
+     "effect_rows": 436,
+     "emitted_functions": 34,
+     "filename": "stream_dormant.sq",
+     "files": 13,
+     "imported_schemes": 10,
+     "kind": "compilation",
+     "row_versions": 90,
+     "shared_modules": 0,
+     "source_bytes": 249917,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 34320,
+     "type_nodes": 2400,
+     "type_versions": 121,
+     "wasm_bytes": 5720
+    }
+   ],
+   "wasm_bytes": 5720,
+   "wasm_sha256": "004d0560f3e11305278f90e1c78bb44ba0bc9fd10da9ddab9e3d0f3c7cd183aa"
+  },
   "stream_filter_seek.sq": {
    "exit": 0,
    "records": [
@@ -7856,6 +7897,95 @@
      "syntax_nodes": 33897,
      "type_nodes": 1145,
      "type_versions": 32,
+     "wasm_bytes": 0
+    }
+   ]
+  },
+  "stream_reduction/main.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 8,
+     "body_lowerings": 9,
+     "check_occurs_steps": 481,
+     "checker": {
+      "associated_steps": 15431,
+      "inference_steps": 15707,
+      "instantiations": 53,
+      "memo_declined": 0,
+      "memo_hits": 1,
+      "memo_misses": 7,
+      "obligations_appended": 49,
+      "pending_peak": 46,
+      "projection_memo_hits": 0,
+      "shared_uses": 13,
+      "use_expansions": 13
+     },
+     "core_nodes": 19524,
+     "effect_rows": 628,
+     "emitted_functions": 43,
+     "filename": "stream_reduction/main.sq",
+     "files": 14,
+     "imported_schemes": 19,
+     "kind": "compilation",
+     "row_versions": 105,
+     "shared_modules": 0,
+     "source_bytes": 250236,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 34065,
+     "type_nodes": 2745,
+     "type_versions": 155,
+     "wasm_bytes": 8546
+    }
+   ],
+   "wasm_bytes": 8546,
+   "wasm_sha256": "f87c14a951ac486738c660a90156a9c1064050f70d66ba9366b21f7046983317"
+  },
+  "stream_reduction/pair.sq": {
+   "exit": 1,
+   "records": [
+    {
+     "code": "no_entry",
+     "end": 0,
+     "filename": "stream_reduction/pair.sq",
+     "kind": "diagnostic",
+     "message": "A build requires at least one io, #kernel, or #process declaration",
+     "stage": "emit",
+     "start": 0
+    },
+    {
+     "body_elaborations": 3,
+     "body_lowerings": 3,
+     "check_occurs_steps": 21,
+     "checker": {
+      "associated_steps": 33,
+      "inference_steps": 87,
+      "instantiations": 4,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 3,
+      "pending_peak": 3,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5242,
+     "effect_rows": 16,
+     "emitted_functions": 0,
+     "filename": "stream_reduction/pair.sq",
+     "files": 2,
+     "imported_schemes": 1,
+     "kind": "compilation",
+     "row_versions": 5,
+     "shared_modules": 0,
+     "source_bytes": 70487,
+     "stage": "build-project",
+     "success": false,
+     "syntax_nodes": 34,
+     "type_nodes": 190,
+     "type_versions": 7,
      "wasm_bytes": 0
     }
    ]
