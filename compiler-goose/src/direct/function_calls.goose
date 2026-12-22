@@ -1837,43 +1837,39 @@ fn matchRodataIndexParam(g: const Generator&, tm: const Module&, idx_node: u32, 
     return false;
 }
 
-fn matchArrayGetOrAt(g: Generator&, tm: const Module&, inner: u32) -> bool, u32, u32 {
-    let ok, arr_n, idx_n = matchArrayGet(tm, inner);
+fn forwardsElementRead(g: Generator&, target: BindingRef) -> bool {
+    if !g.hasUnit(target.unit) { return false; }
+    let m .= g.units[target.unit - 1];
+    let body .= m.body(target.binding);
+    if !body || !body.is_function || body.runtime { return false; }
+    let params = m.bodyParameters(body);
+    if params.len != 2 || params[0].binding == 0 || params[1].binding == 0 { return false; }
+    let root = scratchReturned(m, unwrapSingleBody(m, body.root));
+    if root == 0 { return false; }
+    let ok, values, index = matchArrayGet(m, root);
+    if !ok || localRef(m, values) != params[0].binding || localRef(m, index) != params[1].binding { return false; }
+    g.recordInlined(target.unit, target.binding);
+    return true;
+}
+
+fn matchArrayGetOrAt(g: Generator&, m: const Module&, inner: u32, env: Env = Env {}) -> bool, u32, u32 {
+    let ok, arr_n, idx_n = matchArrayGet(m, inner);
     if ok { return true, arr_n, idx_n; }
-    let n = tm.node(inner);
-    if n.tag == core::Tag.apply {
-        let fn_n = tm.node(n.a);
-        if fn_n.tag == core::Tag.project {
-            let sp = tm.fieldSpelling(tm.projection(fn_n.b).field);
-            if sp.present && sp.value == "at" {
-                let rty, rerr = g.types.lower(tm, tm.typeOf(fn_n.a), Env {});
-                if rerr != Error.none {
-                    g.dropFailure();
-                } else if tagOf(g, rty) == wasmty::Tag.array {
-                    return true, fn_n.a, n.b;
-                }
+    let n = m.node(inner);
+    if n.tag == core::Tag.apply && m.node(n.a).tag == core::Tag.project {
+        let project = m.node(n.a);
+        let ty, known = lowerInEnv(g, m, m.typeOf(project.a), env);
+        if known && (tagOf(g, ty) == wasmty::Tag.array || tagOf(g, ty) == wasmty::Tag.view) {
+            let identity, present = g.receiverIdentity(ty);
+            if present {
+                let target, exists = g.dispatchTarget(m, identity, m.projection(project.b).field, types::Operator.none);
+                if exists && forwardsElementRead(g, target) { return true, project.a, n.b; }
             }
         }
     } else if n.tag == core::Tag.call {
-        let ci = tm.call(inner);
-        if ci.arguments.len == 2 {
-            let ct = followAliasTarget(g, g.resolve(tm, ci.target));
-            if g.hasUnit(ct.unit) {
-                let cm .= g.units[ct.unit - 1];
-                let cb .= cm.body(ct.binding);
-                if cb && cb.is_function {
-                    let cparams = cm.bodyParameters(cb);
-                    if cparams.len == 2 {
-                        let cinner = scratchReturned(cm, unwrapSingleBody(cm, cb.root));
-                        if cinner != 0 {
-                            let cok, carr, cidx = matchArrayGet(cm, cinner);
-                            if cok && localRef(cm, carr) == cparams[0].binding && localRef(cm, cidx) == cparams[1].binding {
-                                return true, ci.arguments[0], ci.arguments[1];
-                            }
-                        }
-                    }
-                }
-            }
+        let ci = m.call(inner);
+        if ci.arguments.len == 2 && forwardsElementRead(g, followAliasTarget(g, g.resolve(m, ci.target))) {
+            return true, ci.arguments[0], ci.arguments[1];
         }
     }
     return false, 0, 0;
@@ -2217,7 +2213,7 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
         if cerr != Error.none { return counted, cerr; }
         let count_loc, clerr = scalarLocal(g, f, counted, id);
         if clerr != Error.none { return neverVal(), clerr; }
-        let inlined, did_inline, ierr = tryEmitGenerateInlineClosure(g, f, count_loc, gen_arg1, gen_out_ty, id);
+        let inlined, did_inline, ierr = tryEmitGenerateInlineClosure(g, f, gen_arg0, count_loc, gen_arg1, gen_out_ty, id);
         if ierr != Error.none { return inlined, ierr; }
         if did_inline {
             g.recordInlined(gen_resolved.unit, gen_resolved.binding);

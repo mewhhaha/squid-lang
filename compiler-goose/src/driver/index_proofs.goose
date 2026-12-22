@@ -6393,7 +6393,13 @@ fn checkRequirements(pass: ProofPass&, units: const Module[:], m: const Module&,
         if need.scalar_position {
             if reference || need.indices >= m.children(id).len { return Failure {node: id, ..}; }
             let position = m.children(id)[need.indices];
+            // A helper that reads one item has exactly the same precondition
+            // as writing xs[i] in the caller, including range and path facts.
+            if need.count == 1 && elementAccess(units, m, definitions, id, arg, position, facts).node == 0 { continue; }
             if provenSimdChunk(units, m, definitions, arg, position, need.count, facts) { continue; }
+            let owner = local(m, arg);
+            if lastOwnerInvalidation(m, definitions, owner, facts) < 0 &&
+                requireIndices(pass, m, owner, local(m, position), need) { continue; }
             return Failure {node: position, width: need.count, source: need.source, source_unit: need.source_unit, ..};
         }
         if need.stride != 0 {
@@ -6558,7 +6564,8 @@ fn explainFailure(m: const Module&, failure: Failure, source: const u8[:], out: 
         out.append(operand(m, source, id, "index"));
         out.append("` must leave room for ");
         squid_direct_function::appendU32Dec(out, failure.width);
-        out.append(" elements.");
+        if failure.width == 1 { out.append(" element."); }
+        else { out.append(" elements."); }
         return;
     }
     var index: u32 = 0;

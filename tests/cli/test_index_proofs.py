@@ -44,6 +44,42 @@ class IndexProofs(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stderr
 
+    def test_helpers_inherit_element_bounds_at_the_call(self):
+        source = """func get (xs: #[U32]) -> (i: U32) => xs[i]
+func via i -> xs => get xs i
+
+io all (xs: #[U32]): #[U32] => #[via i xs | i <- 0..xs.length]
+
+io guard (i: U32): U32 =>
+  let xs = #[3u32, 4, 5]
+  if i >= xs.length: return 99
+  return via i xs
+
+io path (xs: #[U32]): U32 =>
+  let state = { values: xs }
+  let sum = 0u32
+  for i in 0..state.values.length:
+    sum := self + get state.values i
+  return sum
+"""
+        self.compile(source)
+        for xs in ([], [7], [1, 2, 3]):
+            self.assertEqual(cli("run", self.module, "all", "#" + str(xs)), "#" + str(xs))
+            self.assertEqual(cli("run", self.module, "path", "#" + str(xs)), str(sum(xs)))
+        for i, expected in [(0, 3), (2, 5), (3, 99), (4294967295, 99)]:
+            self.assertEqual(cli("run", self.module, "guard", str(i)), str(expected))
+
+        for original, replacement in [
+            ("i >= xs.length", "i > xs.length"),
+            ("return via i xs", "let removed = @storage.pop xs\n  return via i xs"),
+            ("xs[i]", "xs[i + 1]"),
+            ("get xs i", "get xs (i + 1)"),
+            ("0..xs.length", "0..(xs.length + 1)"),
+            ("get state.values i", "get #[91] i"),
+        ]:
+            with self.subTest(replacement=replacement):
+                self.compile(source.replace(original, replacement), rejection="index_proof_required")
+
     def test_collection_patterns_and_case_guards(self):
         source = (FIXTURES / "guarded_indices.sq").read_text()
         self.compile(source)

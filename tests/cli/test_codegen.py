@@ -466,6 +466,43 @@ io run (n: U32): U32 =>
         for name, arg in [("host", "#[255, 17, 0]"), ("collected", "259")]:
             self.assertEqual(cli("run", wide, name, arg), cli("run", module, name, arg))
 
+    def test_map_and_index_traversals(self):
+        fixture = ROOT / "compiler-goose/tests/fixtures/generate_map.sq"
+        module = self.compile_with_decisions(fixture, append_source=2, copy_source=5)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", module], text=True, timeout=30)
+        self.assertNotIn("call_indirect", wat)
+        for name in ("indexed", "generated", "offset", "delegated"):
+            body, = re.findall(rf"^  \(func \$named\.{name}#\d+ (.*?)(?=^  \()", wat, re.M | re.S)
+            self.assertIn("memory.copy", body)
+            self.assertNotRegex(body, r"\bloop\b")
+
+        for n in (0, 1, 2, 3, 4, 259):
+            items = list(range(n))
+            argument = "#" + str(items)
+            for name, result in [
+                ("named", items), ("literal", items), ("generated", items),
+                ("indexed", items), ("delegated", [11, *items, 22]),
+                ("offset", items[1:-1]), ("suffix", items[1:]),
+                ("reversed", items[::-1]), ("custom", [x + 1 for x in items]),
+                ("mapped", [x * 3 + 1 for x in items]),
+                ("captured", [x * 3 + n for x in items]),
+            ]:
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", module, name, argument), "#" + str(result))
+            for name in ("independent", "nested"):
+                self.assertEqual(cli("run", module, name, str(n)), f"#[{n}, 42]")
+
+        # An identity with an extra statement can trap. So can a full
+        # traversal whose length came from a different owner.
+        self.assertEqual(cli("run", module, "validate", "#[]"), "#[]")
+        self.assertEqual(cli("run", module, "validate", "#[4, 5]"), "#[4, 5]")
+        cli("run", module, "validate", "#[4, 3, 5]", status=3)
+        self.assertEqual(cli("run", module, "different", "2"), "#[2, 3]")
+        cli("run", module, "different", "4", status=3)
+        wide, _ = self.build("../../compiler-goose/tests/fixtures/generate_map", "--memory64")
+        for name in ("indexed", "literal", "named", "mapped", "offset"):
+            self.assertEqual(cli("run", wide, name, argument), cli("run", module, name, argument))
+
     def test_comprehension_accumulators(self):
         fixtures = "../../compiler-goose/tests/fixtures/direct/"
         module, _ = self.build(fixtures + "comprehensions", "--no-cache")

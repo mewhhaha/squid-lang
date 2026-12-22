@@ -497,6 +497,12 @@ unique ownership (`own`) rather than separate grow/resize types:
   This bound holds across loop iterations if the loop carries the
   resulting field type.
 
+  If a helper reads `xs[i]`, a direct caller can prove that single
+  access using the same evidence as an inline read. The requirement
+  follows the array and index when another helper forwards both
+  unchanged. A helper that reads additional elements needs a proof
+  covering its entire range.
+
   The checker verifies every direct call, including recursive calls, and
   every explicit reference to the function. A callback's instantiated
   parameter type must guarantee the required length for every invocation.

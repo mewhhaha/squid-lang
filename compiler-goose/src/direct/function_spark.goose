@@ -5628,6 +5628,20 @@ struct StreamSelection {
     from_local: bool = false,
 }
 
+// A known unary closure can be a named function or a direct lambda.
+fn unaryClosureBody(m: const Module&, kc: const KnownClosure&) -> u32, u32 {
+    if kc.kind == 2 && m.node(kc.id).tag == core::Tag.closure {
+        let cl = m.closure(kc.id);
+        return cl.parameter.binding, peelStreamExpr(m, cl.body);
+    }
+    if kc.kind != 1 || kc.cap_count != 0 { return 0, 0; }
+    let body .= m.body(kc.id);
+    if !body || !body.is_function || body.runtime || body.exported { return 0, 0; }
+    let params = m.bodyParameters(body);
+    if params.len != 1 { return 0, 0; }
+    return params[0].binding, peelStreamExpr(m, body.root);
+}
+
 // Only a literal true predicate is transparent on arbitrary producers.
 // For consecutive range values we can also count matches of a comparison
 // or a single residue class. Do not infer positions from purity alone.
@@ -5636,21 +5650,8 @@ fn predictableFilter(g: Generator&, f: const Fn&, idx: i64, depth: u32, selectio
     let kc .= f.known_closures[idx];
     if !g.hasUnit(kc.unit) { return false; }
     let m .= g.units[kc.unit - 1];
-    var param: u32 = 0;
-    var root: u32 = 0;
-    if kc.kind == 2 && m.node(kc.id).tag == core::Tag.closure {
-        let cl = m.closure(kc.id);
-        param = cl.parameter.binding;
-        root = cl.body;
-    } else if kc.kind == 1 && kc.cap_count == 0 {
-        let body .= m.body(kc.id);
-        if !body || !body.is_function || body.runtime || body.exported { return false; }
-        let params = m.bodyParameters(body);
-        if params.len != 1 { return false; }
-        param = params[0].binding;
-        root = body.root;
-    } else { return false; }
-    let id = peelStreamExpr(m, root);
+    let param, id = unaryClosureBody(m, kc);
+    if id == 0 { return false; }
     let cmp = m.node(id);
     if isConstIntVal(m, id, 1) {
         reloc::unpatchableOperand(kc.unit, id);
@@ -7105,19 +7106,18 @@ fn selectStreamRange(g: Generator&, f: Fn&, selection: const StreamSelection&, i
 }
 
 // A single push of each input in order has the same layout as extend.
-// Require a direct element reference, a single destination, and no mapper,
-// cancellation, conditional, or additional work anywhere in the body.
+// Accept either a bound element or an unchanged index from 0..xs.length.
+// A mapper, cancellation, conditional or additional work prevents copying.
 fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
-    outgoing: Vals, source: Val) -> bool, Error {
-    if info.carries.len != 1 || info.pattern == 0 || f.append_slot != 0xffffffff ||
-        (tagOf(g, source.ty) != wasmty::Tag.view && tagOf(g, source.ty) != wasmty::Tag.array) ||
-        findDirectArrayBySlot(f, w(g, source, 0)) >= 0 { return false, Error.none; }
+    outgoing: Vals, input: Val) -> bool, Error {
+    if info.carries.len != 1 || info.pattern == 0 || f.append_slot != 0xffffffff { return false, Error.none; }
     let m .= g.units[f.unit - 1];
     let c = m.loopCarries(id)[0];
     let pat = m.pattern(info.pattern);
     if c.backedge == 0 || pat.tag != core::PatternTag.bind || pat.a == 0 { return false, Error.none; }
     let state = g.s.vals[iteration.start];
     var dst = state;
+    var item: u32 = 0;
     let stepped = tagOf(g, state.ty) == wasmty::Tag.nominal;
     if stepped {
         if state.len != 3 { return false, Error.none; }
@@ -7127,7 +7127,8 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
         if body == 0 || (m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_) { return false, Error.none; }
         let rhs = streamStepStmts(m, m.children(body), c.backedge, id, true);
         let ok, step, acc, elem = matchCurriedApply2(m, rhs);
-        if !ok || !streamField(m, acc, c.iteration, "value") || localRef(m, elem) != pat.a { return false, Error.none; }
+        if !ok || !streamField(m, acc, c.iteration, "value") { return false, Error.none; }
+        item = elem;
         let idx = streamClosure(g, f, step);
         if idx < 0 || !streamPush(g, f.known_closures[idx], payload) { return false, Error.none; }
         dst = Val { payload, state.start + 1, 2 };
@@ -7139,9 +7140,25 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
         if bind.tag != core::Tag.bind || bind.c >= 2 || bind.a != c.backedge { return false, Error.none; }
         var same: u32[64] = [0; 64];
         same[0] = c.iteration;
-        let matched, item = matchPushOnSet(g, m, dst.ty, bind.b, same, 1);
-        if !matched || localRef(m, item) != pat.a { return false, Error.none; }
+        let matched, pushed = matchPushOnSet(g, m, dst.ty, bind.b, same, 1);
+        if !matched { return false, Error.none; }
+        item = pushed;
     }
+    var source = input;
+    var receiver = info.first;
+    if info.kind == core::LoopKind.range {
+        if m.node(info.first).tag != core::Tag.constant { return false, Error.none; }
+        let node, value = fullTraversal(g, f, m, info.end, pat.a, item);
+        if node == 0 { return false, Error.none; }
+        // Editing the start from zero to one or back changes the loop
+        // shape. Re-emit its body even when the current start is nonzero.
+        reloc::unpatchableOperand(m.unit, info.first);
+        if !isConstIntVal(m, info.first, 0) { return false, Error.none; }
+        receiver = node;
+        source = value;
+    } else if localRef(m, item) != pat.a { return false, Error.none; }
+    if (tagOf(g, source.ty) != wasmty::Tag.view && tagOf(g, source.ty) != wasmty::Tag.array) ||
+        findDirectArrayBySlot(f, w(g, source, 0)) >= 0 { return false, Error.none; }
     let element = g.types.node(dst.ty).a;
     if !isScalarTag(tagOf(g, element)) || element != g.types.node(source.ty).a ||
         findDirectArrayBySlot(f, w(g, dst, 0)) >= 0 { return false, Error.none; }
@@ -7152,7 +7169,7 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
     if lerr != Error.none { return false, lerr; }
     lget(g, length);
     let nonempty = open(g, f, OP_if_);
-    let _, cerr = emitArrayExtend(g, f, dst, source, m.typeOf(info.first), id, false, length, true);
+    let _, cerr = emitArrayExtend(g, f, dst, source, m.typeOf(receiver), id, false, length, true);
     if cerr != Error.none { return false, cerr; }
     if stepped { i32Const(g, 1); lset(g, w(g, out, 0)); }
     popCheckedArraysAt(f, nonempty);
@@ -8011,44 +8028,32 @@ fn matchLengthReceiverNode(g: Generator&, f: const Fn&, m: const Module&, id: u3
     let direct = lengthReceiver(m, id);
     if direct != 0 { return direct; }
     let n = m.node(id);
+    var target = BindingRef { binding: 0 };
+    var receiver: u32 = 0;
     if n.tag == core::Tag.project {
-        let rb = localRef(m, n.a);
-        if rb == 0 { return 0; }
-        let rv, rok = bindGet(g, f, rb);
-        if !rok { return 0; }
-        let rtag = tagOf(g, rv.ty);
-        if rtag != wasmty::Tag.array && rtag != wasmty::Tag.view { return 0; }
-        let identity, has_id = g.receiverIdentity(rv.ty);
-        if !has_id { return 0; }
-        let target, exists = g.dispatchTarget(m, identity, m.projection(n.b).field, types::Operator.none);
-        if !exists || !g.hasUnit(target.unit) { return 0; }
-        let unit .= g.units[target.unit - 1];
-        let body .= unit.body(target.binding);
-        if !body || !body.is_function { return 0; }
-        let params = unit.bodyParameters(body);
-        if params.len == 1 && lengthReceiver(unit, scratchReturned(unit, body.root)) == params[0].binding {
-            return rb;
-        }
+        receiver = localRef(m, n.a);
+        if receiver == 0 { return 0; }
+        let rv, ok = bindGet(g, f, receiver);
+        if !ok || (tagOf(g, rv.ty) != wasmty::Tag.array && tagOf(g, rv.ty) != wasmty::Tag.view) { return 0; }
+        let identity, known = g.receiverIdentity(rv.ty);
+        if !known { return 0; }
+        let callee, exists = g.dispatchTarget(m, identity, m.projection(n.b).field, types::Operator.none);
+        if !exists { return 0; }
+        target = callee;
     } else if n.tag == core::Tag.call {
-        let cinfo = m.call(id);
-        if cinfo.arguments.len == 1 {
-            let rb = localRef(m, cinfo.arguments[0]);
-            if rb != 0 {
-                let target = g.resolve(m, cinfo.target);
-                if g.hasUnit(target.unit) {
-                    let unit .= g.units[target.unit - 1];
-                    let body .= unit.body(target.binding);
-                    if body && body.is_function {
-                        let params = unit.bodyParameters(body);
-                        if params.len == 1 && lengthReceiver(unit, scratchReturned(unit, body.root)) == params[0].binding {
-                            return rb;
-                        }
-                    }
-                }
-            }
-        }
+        let ci = m.call(id);
+        if ci.arguments.len != 1 { return 0; }
+        receiver = localRef(m, ci.arguments[0]);
+        target = g.resolve(m, ci.target);
     }
-    return 0;
+    if receiver == 0 || !g.hasUnit(target.unit) { return 0; }
+    let unit .= g.units[target.unit - 1];
+    let body .= unit.body(target.binding);
+    if !body || !body.is_function || body.runtime { return 0; }
+    let params = unit.bodyParameters(body);
+    if params.len != 1 || params[0].binding == 0 || lengthReceiver(unit, peelStreamExpr(unit, body.root)) != params[0].binding { return 0; }
+    g.recordInlined(target.unit, target.binding);
+    return receiver;
 }
 
 // 16-wide `i32x4` dual-load SIMD vectorization for `LoopKind.range` zipped push

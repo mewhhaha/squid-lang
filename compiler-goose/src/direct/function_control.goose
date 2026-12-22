@@ -21890,7 +21890,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
 
 
 
-    if !emitted_loop && has_source && info.kind == core::LoopKind.array && !u8_bitmask_done && !g.runtime_().has_fork {
+    if !emitted_loop && !u8_bitmask_done && !g.runtime_().has_fork &&
+        ((has_source && info.kind == core::LoopKind.array) || (has_index && !has_source && info.kind == core::LoopKind.range)) {
         let copied, err = tryEmitAppendSource(g, f, id, info, iteration, outgoing, source);
         if err != Error.none { return neverVal(), err; }
         emitted_loop = copied;

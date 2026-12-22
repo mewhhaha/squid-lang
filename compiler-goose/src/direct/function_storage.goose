@@ -3725,7 +3725,7 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let count, error = scalarLocal(g, f, counted, id);
             if error != Error.none { return neverVal(), error; }
             if operation == collections::Op.generate && m.node(gen_arg1).tag == core::Tag.closure && has_declared {
-                let inlined, did_inline, ierr = tryEmitGenerateInlineClosure(g, f, count, gen_arg1, declared, id);
+                let inlined, did_inline, ierr = tryEmitGenerateInlineClosure(g, f, gen_arg0, count, gen_arg1, declared, id);
                 if ierr != Error.none { return inlined, ierr; }
                 if did_inline { return inlined, Error.none; }
             }
@@ -4597,10 +4597,47 @@ fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: 
     close(g, f);
     return handle, Error.none;
 }
-// Inline a direct syntactic closure `(func i => body)` passed to `@array.generate`
-// or `std/array.generate` when the body is non-allocating, avoiding closure
-// allocation and per-element `call_indirect`.
-recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count: u32, closure_node: u32, out_ty: Ty, id: u32) -> Val, bool, Error {
+// A known mapper is an identity only when it returns its sole parameter
+// without executing any other statement.
+fn identityMapper(g: Generator&, f: const Fn&, binding: u32) -> bool {
+    let index = streamClosure(g, f, binding);
+    if index < 0 { return false; }
+    let kc .= f.known_closures[index];
+    if !g.hasUnit(kc.unit) || kc.cap_count != 0 { return false; }
+    let m .= g.units[kc.unit - 1];
+    let param, result = unaryClosureBody(m, kc);
+    if param == 0 || localRef(m, result) != param { return false; }
+    if kc.kind == 1 { g.recordInlined(kc.unit, kc.id); }
+    return true;
+}
+
+// Check both ends of a full traversal: the length must belong to the
+// very same local as the read, and the index must be unmodified.
+fn fullTraversal(g: Generator&, f: const Fn&, m: const Module&, size: u32, index: u32, item: u32) -> u32, Val {
+    let values = matchLengthReceiverNode(g, f, m, size);
+    if values == 0 { return 0, neverVal(); }
+    var read = item;
+    let n = m.node(item);
+    if n.tag == core::Tag.apply && localRef(m, n.a) != 0 && identityMapper(g, f, localRef(m, n.a)) { read = n.b; }
+    let ok, receiver, position = matchArrayGetOrAt(g, m, read, f.env);
+    if !ok || localRef(m, receiver) != values || localRef(m, position) != index { return 0, neverVal(); }
+    let value, found = bindGet(g, f, values);
+    if !found { return 0, neverVal(); }
+    return receiver, value;
+}
+
+// A generator can directly forward a non-allocating argument to a captured
+// function. The ordinary generator loop already permits that function call.
+// Avoid allocating and invoking a second closure just to prepare its input.
+fn generateMapper(g: Generator&, f: Fn&, m: const Module&, body: u32) -> bool {
+    if body == 0 { return false; }
+    let apply = m.node(body);
+    if apply.tag != core::Tag.apply || localRef(m, apply.a) == 0 { return false; }
+    var budget: i64 = 256;
+    return coreTypeUnboxed(g, f.env, m, m.typeOf(body)) && bodyNoAlloc(g, f.env, m, apply.b, budget);
+}
+
+recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32, count: u32, closure_node: u32, out_ty: Ty, id: u32) -> Val, bool, Error {
     if tagOf(g, out_ty) != wasmty::Tag.array { return neverVal(), false, Error.none; }
     var param_binding: u32 = 0;
     var body_node: u32 = 0;
@@ -4610,8 +4647,19 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count: u32, clo
         let cinfo = m.closure(closure_node);
         if cinfo.parameter.binding == 0 { return neverVal(), false, Error.none; }
         refine(g, f, cinfo.parameter.ty, wasmty::u32_);
+        let result = peelStreamExpr(m, cinfo.body);
+        let element = g.types.node(out_ty).a;
+        if result != 0 && !g.runtime_().has_fork && isScalarTag(tagOf(g, element)) {
+            let receiver, value = fullTraversal(g, f, m, count_node, cinfo.parameter.binding, result);
+            if receiver != 0 && (tagOf(g, value.ty) == wasmty::Tag.array || tagOf(g, value.ty) == wasmty::Tag.view) &&
+                g.types.node(value.ty).a == element && findDirectArrayBySlot(f, w(g, value, 0)) < 0 {
+                reportDecision(g, f, id, "generate", "proven", "copy_source");
+                let copied, error = copyContainer(g, f, value, out_ty, id);
+                return copied, true, error;
+            }
+        }
         var no_alloc_budget: i64 = 256;
-        if !bodyNoAlloc(g, f.env, m, cinfo.body, no_alloc_budget) {
+        if !bodyNoAlloc(g, f.env, m, cinfo.body, no_alloc_budget) && !generateMapper(g, f, m, result) {
             return neverVal(), false, Error.none;
         }
         param_binding = cinfo.parameter.binding;

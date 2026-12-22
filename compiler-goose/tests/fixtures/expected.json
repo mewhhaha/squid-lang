@@ -2040,7 +2040,7 @@
      },
      "core_nodes": 10764,
      "effect_rows": 71,
-     "emitted_functions": 40,
+     "emitted_functions": 39,
      "filename": "direct/inferred_types.sq",
      "files": 8,
      "imported_schemes": 10,
@@ -2053,11 +2053,11 @@
      "syntax_nodes": 11031,
      "type_nodes": 659,
      "type_versions": 42,
-     "wasm_bytes": 5672
+     "wasm_bytes": 5599
     }
    ],
-   "wasm_bytes": 5672,
-   "wasm_sha256": "30caf1179255b88c8991a2b11a99e803eea3482bda5475fb9894652fa38afe41"
+   "wasm_bytes": 5599,
+   "wasm_sha256": "bae75dfb5f9d49297f7218dc8cb06ad76f121d575946138970477d3d87861a9a"
   },
   "direct/loop-pattern-filter.sq": {
    "exit": 0,
@@ -3732,6 +3732,47 @@
     }
    ]
   },
+  "generate_map.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 18,
+     "body_lowerings": 19,
+     "check_occurs_steps": 370,
+     "checker": {
+      "associated_steps": 11920,
+      "inference_steps": 12512,
+      "instantiations": 95,
+      "memo_declined": 0,
+      "memo_hits": 2,
+      "memo_misses": 3,
+      "obligations_appended": 23,
+      "pending_peak": 23,
+      "projection_memo_hits": 0,
+      "shared_uses": 7,
+      "use_expansions": 7
+     },
+     "core_nodes": 22718,
+     "effect_rows": 415,
+     "emitted_functions": 79,
+     "filename": "generate_map.sq",
+     "files": 15,
+     "imported_schemes": 19,
+     "kind": "compilation",
+     "row_versions": 169,
+     "shared_modules": 0,
+     "source_bytes": 279495,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 38968,
+     "type_nodes": 2387,
+     "type_versions": 248,
+     "wasm_bytes": 16434
+    }
+   ],
+   "wasm_bytes": 16434,
+   "wasm_sha256": "a0b6438e8621ba1c733edcdd48007cb9c0ec12d3412c73a6560489832ea0591b"
+  },
   "generated_indices.sq": {
    "exit": 0,
    "records": [
@@ -4567,11 +4608,11 @@
      "syntax_nodes": 11448,
      "type_nodes": 1402,
      "type_versions": 174,
-     "wasm_bytes": 7115
+     "wasm_bytes": 7019
     }
    ],
-   "wasm_bytes": 7115,
-   "wasm_sha256": "55d81b9b4a54d54f281f0aa9c02df196f4e162cde568735c75196350edf3c2c5"
+   "wasm_bytes": 7019,
+   "wasm_sha256": "ce3851f0797c3172595d2b8ece93d7e12e5d0b74546fe0fa4f716f753263e0c4"
   },
   "input_alias_borrow_escape.sq": {
    "exit": 0,
@@ -6876,7 +6917,7 @@
      },
      "core_nodes": 26351,
      "effect_rows": 266,
-     "emitted_functions": 49,
+     "emitted_functions": 48,
      "filename": "scoped-loop-refinement.sq",
      "files": 13,
      "imported_schemes": 33,
@@ -6889,11 +6930,11 @@
      "syntax_nodes": 34245,
      "type_nodes": 1589,
      "type_versions": 154,
-     "wasm_bytes": 11110
+     "wasm_bytes": 10976
     }
    ],
-   "wasm_bytes": 11110,
-   "wasm_sha256": "074a6de76672c765506411a2b8d5a749b3c0e4652846f906bd017281ea7d8e08"
+   "wasm_bytes": 10976,
+   "wasm_sha256": "5d44f2fcf61ff4312e1856b3aea457cd78df95af2fe7e09b10a85e04e39cc188"
   },
   "scoped-opaque/facade.sq": {
    "exit": 1,

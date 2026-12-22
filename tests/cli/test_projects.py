@@ -79,6 +79,37 @@ class ProjectTests(unittest.TestCase):
                     self.assertEqual(restored.wasm, baseline.wasm)
                     observe(restored, ordinary)
 
+    def test_retained_map_and_index_edits(self):
+        library = self.tmp / "mapper.sq"
+        library.write_text("""pub func transform (x: U32) => x
+pub func read (xs: #[U32]) -> (i: U32) => @array.get xs i
+pub func count (xs: #[U32]) => @array.length xs
+""")
+        self.entry.write_text("""import * as array from "std/array"
+import * as mapper from "./mapper"
+io mapped (xs: #[U32]): #[U32] => array.map mapper.transform xs
+io traversed (xs: #[U32]): #[U32] =>
+  return #[mapper.read xs i | i <- 0..(mapper.count xs)]
+""")
+        with self.session(runtime_index_checks=True) as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            for path, before, after, name, expected in [
+                (library, "=> x\n", "=> x + 1\n", "mapped", "#[3, 5, 6]"),
+                (library, "get xs i", "get xs i + 2", "traversed", "#[4, 6, 7]"),
+                (library, "length xs", "length xs / 2", "traversed", "#[2]"),
+                (self.entry, "0..", "1..", "traversed", "#[4, 5]"),
+            ]:
+                with self.subTest(edit=after):
+                    sources = {path: path.read_text().replace(before, after)}
+                    changed = server.build(sources=sources)
+                    self.assertTrue(changed.success, changed.diagnostics)
+                    with self.session(runtime_index_checks=True) as cold:
+                        self.assertEqual(changed.wasm, cold.build(sources=sources).wasm)
+                    self.wasm.write_bytes(changed.wasm)
+                    self.assertEqual(cli("run", self.wasm, name, "#[2, 4, 5]"), expected)
+                    self.assertEqual(server.build().wasm, baseline.wasm)
+
     def test_worker_and_inference_identity(self):
         self.entry.write_text("io const answer = func () => return 42\n")
         options = dict(executable=COMPILER, entry=self.entry)

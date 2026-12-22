@@ -1,0 +1,59 @@
+import * as array from "std/array"
+import * as iter from "std/iter"
+
+io indexed (xs: &[U32]): #[U32] => #[xs[i] | i <- 0..xs.length]
+
+io delegated (xs: #[U32]): #[U32] =>
+  return produce iter.collect_array:
+    yield 11
+    for i in 0..xs.length:
+      yield xs[i]
+    yield 22
+
+io named (xs: &[U32]): #[U32] => array.map identity xs
+io literal (xs: #[U32]): #[U32] => array.map (func x => x) xs
+io generated (xs: &[U32]): #[U32] => @array.generate xs.length (func i => xs[i])
+
+io offset (xs: #[U32]): #[U32] =>
+  if xs.length < 2: return #[]
+  let middle = &xs[1..(xs.length - 1)]
+  return array.generate middle.length (func i => middle.at i)
+
+func affine (x: U32) => x * 3 + 1
+
+io mapped (xs: &[U32]): #[U32] => array.map affine xs
+io captured (xs: &[U32]): #[U32] =>
+  let len = xs.length
+  return array.map (func x => x * 3 + len) xs
+
+io independent (n: U32): #[U32] =>
+  let xs = #[n]
+  let ys = array.map identity xs
+  if ys.length == 1: ys[0] := 42
+  return #[xs[0], ys.at 0]
+
+func checked (x: U32) =>
+  if x == 3: return @panic "third item"
+  return x
+
+io validate (xs: &[U32]): #[U32] => array.map checked xs
+
+io suffix (xs: &[U32]): #[U32] => #[xs[i] | i <- 1..xs.length]
+io reversed (xs: &[U32]): #[U32] =>
+  return @array.generate xs.length (func i => xs.at (xs.length - 1 - i))
+
+io different (n: U32): #[U32] =>
+  let source = #[2u32, 3, 5]
+  let other = @array.fill n 0u32
+  return @array.generate other.length (func i => source.at i)
+
+func at (xs: #[U32]) -> (i: U32) => xs.at i + 1
+
+io custom (xs: #[U32]): #[U32] =>
+  return @array.generate xs.length (func i => at xs i)
+
+io nested (n: U32): #[U32] =>
+  let xs = #[#[n], #[n + 1]]
+  let ys = array.map (func x => @copy x) xs
+  if ys.length == 2 and ys[0].length == 1: ys[0][0] := 42
+  return #[(xs.at 0).at 0, (ys.at 0).at 0]
