@@ -1,0 +1,6 @@
+// rejects: stream_escape
+import * as iter from "std/iter"
+
+io use_twice (n: U32): U32 =>
+  let items = iter.range 0 n
+  return iter.range 0 2 |> iter.map (func _ => iter.sum items) |> iter.sum

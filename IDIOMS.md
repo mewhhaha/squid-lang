@@ -60,7 +60,9 @@ io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
   prevents the next effectful call. Put required cleanup outside the producer.
 - Take `[T]` to consume once, `&[T]` to look back or make another pass,
   and `own #[T]` to reuse a caller's output buffer. A named stream is
-  spent after one traversal. A collection passed as a stream stays usable.
+  spent after one traversal. Renaming it or capturing it moves that one
+  traversal. Build a fresh stream inside a reusable callback. A collection
+  passed as a stream stays usable.
 - Keep a direct loop when the loop itself is the only consumer and it
   updates several related fields. Use an effect when a caller must supply
   policy, such as what to do on a failed operation.

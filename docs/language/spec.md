@@ -870,6 +870,14 @@ Range       = Expression ".." Expression
   binding. The new name receives the remaining traversal and keeps any
   input loans live until its last use. The ordinary control-flow rules
   for spent values apply.
+- A local function that captures a stream takes its traversal. Reading
+  such a function consumes its name, including when partially applying
+  it or capturing it in another function. An ordinary callback parameter
+  does not specify how often the callback runs. Passing the function
+  there, returning it as a reusable function or storing it in a reusable
+  container reports `stream_escape`. A tuple literal unpacked immediately
+  into separate names transfers each traversal directly. Creating a
+  fresh stream inside a function imposes no restriction on its calls.
 - A named parameter `(xs: [a])` binds a lazy traversal of the supplied
   iterable. The argument is evaluated once. Its driver opens only when
   traversal starts, even if a function accepts several stream parameters.

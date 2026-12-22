@@ -65,9 +65,12 @@ type Fact = u32;
 let none: Fact = 0;
 let shell: Fact = 1;
 let deep: Fact = 2;
+// Calling a closure that captures a stream uses that traversal. Like a
+// stream, it can move between local names but it cannot be replayed.
+let once: Fact = 3;
 // A loop loan identifies an otherwise unique array by the foreach node
 // reading it. It permits no writes. Only that loop may release it.
-let first_loan: Fact = 3;
+let first_loan: Fact = 4;
 let first_record: Fact = 0x10000000;
 fn loopLoan(fact: Fact) -> bool { return fact >= first_loan && fact < first_record; }
 let top: Fact = 0xffffffff;
@@ -902,7 +905,7 @@ fn kill(self_: Analyzer&, binding: u32) {
         }
         self_.loan_holds[binding] = 0;
     }
-    if self_.facts[binding] == spent { return; }
+    if self_.facts[binding] == spent || self_.facts[binding] == once { return; }
     // A part that was given away stays given away.
     if partSpent(self_, self_.facts[binding]) { set(self_, binding, spent); return; }
     set(self_, binding, none);
@@ -1115,7 +1118,11 @@ fn moves(self_: const Analyzer&, m: const Module&, node: u32, binding: u32) -> b
 
 // Sharing the loans of a view follows the same scope rules as moving it.
 fn movableName(self_: const Analyzer&, m: const Module&, node: u32, binding: u32) -> bool {
-    if self_.dry || !local(self_, binding) || m.node(node).tag != core::Tag.reference { return false; }
+    if m.node(node).tag != core::Tag.reference { return false; }
+    return movableHere(self_, binding);
+}
+fn movableHere(self_: const Analyzer&, binding: u32) -> bool {
+    if self_.dry || !local(self_, binding) { return false; }
     let wc_slot = withCellSlot(self_, binding);
     if wc_slot >= 0 && wc_slot != self_.rebinding_cell_slot { return false; }
     var loop_id: u32 = 0;
@@ -1141,6 +1148,7 @@ fn moveOut(self_: Analyzer&, m: const Module&, node: u32, origin: u32) -> Fact {
 // ends the uniqueness of the version it aliases.
 fn taken(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Fact {
     if value.origin == 0 { return value.fact; }
+    if value.fact == once { kill(self_, value.origin); return once; }
     if moves(self_, m, node, value.origin) {
         return moveOut(self_, m, node, value.origin);
     }
@@ -1195,6 +1203,7 @@ fn takenPart(self_: Analyzer&, m: const Module&, node: u32, value: Value, later:
 // The value of an arm that names a local at its last read is that local's
 // own value, moved out: `_ => world` beside arms that return a new world.
 fn armValue(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Value {
+    if value.fact == once { escape(self_, value); return Value { fact: once, exits: value.exits, .. }; }
     if node == 0 || value.origin == 0 || !moves(self_, m, node, value.origin) { return value; }
     let wsite: u32 = if local(self_, value.origin) { self_.weakened_at[value.origin] } else { 0 };
     let fact = moveOut(self_, m, node, value.origin);
@@ -1468,6 +1477,7 @@ recursive fn meet(self_: Analyzer&, left: Fact, right: Fact) -> Fact {
     if right == top { return left; }
     if left == right { return left; }
     if left == spent || right == spent { return spent; }
+    if left == once || right == once { return once; }
     if left == none || right == none { return none; }
     // A replacement or escape on even one path loses the loan identity.
     if loopLoan(left) || loopLoan(right) { return none; }
@@ -2373,6 +2383,7 @@ recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         fact = taken(self_, m, n.a, result);
     }
     self_.rebinding_cell_slot = outer_rebind_slot;
+    if leaves { checkClosureResult(self_, m, n.a, result); }
     if leaves && n.a != 0 && !result.exits && resultChecked(self_, m, n.b, m.typeOf(n.a)) && !ownedAs(self_, m, fact, m.typeOf(n.a), 0) { rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin, if fact == shell { result.weakened_site } else { 0 }); }
     if leaves && n.a != 0 && !result.exits && m.node(n.b).tag == core::Tag.block_ && m.node(n.b).c == 1 && (lends(self_, m, m.typeOf(n.a)) || storage::isShared(m.types, m.typeOf(n.a))) {
         rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
@@ -2440,7 +2451,7 @@ recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     return Value { exits: field_break, .. };
 }
 
-recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
+recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0) -> Value {
     if id == 0 || id >= m.nodes.len { return Value { .. }; }
     let n = m.node(id);
     let tag = n.tag;
@@ -2506,6 +2517,10 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if self_.facts[target.binding] == spent { rejectSubject(self_, m, id, core::Code.spent_value, target.binding); return Value { .. }; }
         // Read as a whole while a field of it is given away.
         if !based && !self_.dry && partSpent(self_, self_.facts[target.binding]) { rejectSubject(self_, m, id, core::Code.spent_value, target.binding); return Value { .. }; }
+        if !based && self_.facts[target.binding] == once {
+            set(self_, target.binding, spent);
+            return Value { origin: target.binding, fact: once, .. };
+        }
         if !based && pushSource(self_, m, n.ty) { set(self_, target.binding, spent); }
         return Value { origin: target.binding, .. };
     },
@@ -2563,9 +2578,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             }
         }
         if borrows && result.origin != 0 && bindReader(self_, m, n.b, result.origin, n.a, true) {
-            result = Value { fact: none, exits: result.exits, .. };
+            result = Value { fact: result.fact, exits: result.exits, .. };
         }
-        if borrows && result.origin != 0 && !moves(self_, m, n.b, result.origin) {
+        if borrows && result.origin != 0 && result.fact != once && !moves(self_, m, n.b, result.origin) {
             self_.rebinding_cell_slot = outer_rebind_slot;
             define(self_, n.a, none);
             borrow(self_, m, n.a, result.origin, n.b, true);
@@ -2639,9 +2654,11 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if n.op == core::Op.field_rebind && m.node(n.b).tag == core::Tag.product {
             self_.result_node = n.b;
         }
-        let whole = visit(self_, m, n.b);
-        self_.result_node = prior_result;
         let pat_tag = m.pattern(n.a).tag;
+        var target: u32 = 0;
+        if pat_tag == core::PatternTag.product { target = n.a; }
+        let whole = visit(self_, m, n.b, target);
+        self_.result_node = prior_result;
         if pat_tag == core::PatternTag.collection {
             if patternRetainsCollectionStorage(self_, m, n.a, 0) { escape(self_, whole); }
         } else if pat_tag != core::PatternTag.wildcard {
@@ -2710,8 +2727,18 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         let link = self_.chain == id;
         let is_with_handler = self_.with_handler_node == id;
         let closure_holder: u32 = if !self_.dry && lends_to != 0 && local(self_, lends_to) { lends_to } else { 0 };
+        let stream_mark = self_.children.len;
         for captured in m.closureCaptures(id) {
             read(self_, captured, id);
+            if !self_.dry && local(self_, captured) && (self_.facts[captured] == once || pushSource(self_, m, m.binding(captured).ty)) {
+                // Capture transfers the traversal even if the body takes
+                // an early return. The body still has to check its reads.
+                self_.children.push(captured);
+                if closure_holder == 0 || !movableHere(self_, captured) || !transferLoans(self_, captured, closure_holder, true) {
+                    kill(self_, captured);
+                }
+                continue;
+            }
             var carried = false;
             if link { for outer in self_.chained { if outer == captured { carried = true; } } }
             if is_with_handler { for wc in self_.with_cells { if wc == captured { carried = true; } } }
@@ -2778,6 +2805,11 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         escape(self_, value);
         self_.rebinding_cell_slot = outer_rebind_slot;
         self_.function_roots.resize(self_.function_roots.len - 1);
+        if self_.children.len > stream_mark {
+            for captured in self_.children[stream_mark..] { set(self_, captured, spent); }
+            self_.children.resize(stream_mark);
+            if !pushSource(self_, m, n.ty) { return Value { fact: once, .. }; }
+        }
         return Value { .. };
     },
     project => {
@@ -2878,6 +2910,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         var first_shared: u32 = 0;
         for child in m.children(id) {
             let value = visit(self_, m, child);
+            checkStoredStream(self_, m, child, value);
             let fact = taken(self_, m, child, value);
             exits = exits || value.exits;
             let child_deep = fact == deep || ownedAs(self_, m, fact, m.typeOf(child), 0);
@@ -2896,9 +2929,14 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         let leaving = id == self_.result_node;
         let holder = viewHolder(self_, m, n.ty, lends_to);
         for child, index in m.children(id) {
-            let fact, ended = literalPart(self_, m, child, m.children(id)[index + 1..], leaving, holder);
+            var target: u32 = 0;
+            if unpack != 0 && index < m.patternChildren(unpack).len {
+                let part = m.pattern(m.patternChildren(unpack)[index]);
+                if part.tag == core::PatternTag.bind { target = part.a; }
+            }
+            let fact, ended = literalPart(self_, m, child, m.children(id)[index + 1..], leaving, holder, target);
             exits = exits || ended;
-            parts_deep = parts_deep && ownedAs(self_, m, fact, m.typeOf(child), 0);
+            parts_deep = parts_deep && fact != once && ownedAs(self_, m, fact, m.typeOf(child), 0);
         }
         var fact: Fact = none;
         if parts_deep { fact = deep; }
@@ -3134,6 +3172,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             let ends = self_.briefs.len;
             let held_base = self_.arguments_held.len;
             let place_base = self_.argument_places.len;
+            var partial = false;
             if tag == core::Tag.call {
                 for child, pos in m.call(id).arguments {
                     let arg_holder = holder && !(pos < 32 && ((non_esc >> (pos as! u32)) & 1) != 0);
@@ -3166,6 +3205,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 } else {
                     callee = lend(self_, m, head, holder, lends_to, brief);
                 }
+                partial = callee.fact == once && m.types.node(n.ty).tag == types::Tag.function && !pushSource(self_, m, n.ty);
                 exits = callee.exits;
                 var arg_offset: i64 = 0;
                 if head_tag == core::Tag.project { arg_offset = 1; }
@@ -3189,6 +3229,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             var fact: Fact = none;
             // (a result of a type that is not known yet is its caller's too)
             if !returns_lent && (owns(self_, m, n.ty) || openType(self_, m, n.ty)) { fact = deep; }
+            if partial { fact = once; }
             return Value { fact: fact, exits: exits, .. };
         }
         let exits = visitChildren(self_, m, id);
@@ -4077,6 +4118,7 @@ recursive fn lend(self_: Analyzer&, m: const Module&, child: u32, holder: bool, 
     // result goes.
     if !holder || brief { self_.brief_node = child; } else if lends_to != 0 { self_.let_node = child; self_.let_holder = lends_to; }
     let value = visit(self_, m, child);
+    if value.fact == once && !self_.heads[child] { rejectSubject(self_, m, child, core::Code.stream_escape, value.origin); }
     self_.brief_node = 0;
     self_.let_node = 0;
     for at in from..self_.captured.len { self_.captured[at].stamp = self_.touch[self_.captured[at].binding]; }
@@ -4087,7 +4129,10 @@ recursive fn lend(self_: Analyzer&, m: const Module&, child: u32, holder: bool, 
         if found && src.binding == value.origin { held_place = src; }
         self_.argument_places.push(held_place);
     }
-    if holder { held(self_, m, child, value, lends_to, brief); }
+    if holder {
+        if value.fact == once && lends_to != 0 && bindReader(self_, m, child, value.origin, lends_to, true) { return value; }
+        held(self_, m, child, value, lends_to, brief);
+    }
     return value;
 }
 // The result of a call may hold `value`, its argument at `child`. Bound by
@@ -4854,7 +4899,26 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
 }
 // The value a function with an `own` parameter ends with, when it ends
 // without a `return`.
+// A field or element can be extracted any number of times.
+fn checkStoredStream(self_: Analyzer&, m: const Module&, child: u32, value: Value) {
+    if !self_.dry && child != 0 && (value.fact == once || pushSource(self_, m, m.typeOf(child))) {
+        rejectSubject(self_, m, child, core::Code.stream_escape, value.origin);
+    }
+}
+
+// Curried lambdas return the inner parameter directly. The outer
+// closure already sees the same captures and takes the traversal.
+fn checkClosureResult(self_: Analyzer&, m: const Module&, node: u32, value: Value) {
+    if value.fact != once { return; }
+    if self_.function_roots.len > 1 {
+        var root = self_.function_roots[self_.function_roots.len - 1];
+        if m.node(root).tag == core::Tag.return_ { root = m.node(root).a; }
+        if root == node && m.node(node).tag == core::Tag.closure { return; }
+    }
+    rejectSubject(self_, m, node, core::Code.stream_escape, value.origin);
+}
 fn ownedResult(self_: Analyzer&, m: const Module&, node: u32, value: Value) {
+    checkClosureResult(self_, m, node, value);
     var fact = value.fact;
     if value.origin != 0 {
         fact = none;
@@ -5079,16 +5143,20 @@ recursive fn block_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
 fn bindReader(self_: Analyzer&, m: const Module&, child: u32, source: u32, holder: u32, alias: bool = false) -> bool {
     if !local(self_, source) || self_.loan_holds[source] == 0 || !movableName(self_, m, child, source) { return false; }
     if !self_.last_read[child] && !alias { return false; }
-    let mark = self_.statement_mark;
-    if mark < 0 || self_.tentative != self_.statement_tentative { return false; }
     // A direct stream rename moves all of its outstanding borrows.
     // It may never duplicate a closure's loans into a second reader.
-    let transfer = alias && self_.last_read[child] && self_.facts[source] == spent && pushSource(self_, m, m.typeOf(child));
+    let transfer = alias && self_.last_read[child] && self_.facts[source] == spent;
     if !transfer && viewHolder(self_, m, m.typeOf(child), holder) == 0 { return false; }
+    return transferLoans(self_, source, holder, self_.last_read[child]);
+}
+
+fn transferLoans(self_: Analyzer&, source: u32, holder: u32, move: bool) -> bool {
+    let mark = self_.statement_mark;
+    if mark < 0 || self_.tentative != self_.statement_tentative { return false; }
     var count: u32 = 0;
     for loan in self_.loans[mark..] { if loan.live && loan.holder == source { count += 1; } }
     if count != self_.loan_holds[source] { return false; }
-    if self_.last_read[child] {
+    if move {
         for &loan in self_.loans[mark..] {
             if loan.live && loan.holder == source {
                 loan.holder = holder;
@@ -5123,11 +5191,19 @@ fn viewHolder(self_: Analyzer&, m: const Module&, ty: u32, holder: u32) -> u32 {
     return holder;
 }
 
-recursive fn literalPart(self_: Analyzer&, m: const Module&, child: u32, later: const u32[:], leaving: bool, holder: u32) -> Fact, bool {
+recursive fn literalPart(self_: Analyzer&, m: const Module&, child: u32, later: const u32[:], leaving: bool, holder: u32, target: u32 = 0) -> Fact, bool {
     if leaving { self_.result_node = child; }
     let loan = holder != 0 && child != 0 && lends(self_, m, m.typeOf(child));
     if loan { self_.let_node = child; self_.let_holder = holder; }
     let value = visit(self_, m, child);
+    // A literal unpacked immediately gives each traversal to a
+    // separate name. No tuple remains from which to take it again.
+    if !self_.dry && target != 0 && (value.fact == once || pushSource(self_, m, m.typeOf(child))) {
+        if value.origin != 0 && !bindReader(self_, m, child, value.origin, target, true) { escape(self_, value); }
+        define(self_, target, value.fact);
+        return value.fact, value.exits;
+    }
+    checkStoredStream(self_, m, child, value);
     if leaving { return takenPart(self_, m, child, value, later), value.exits; }
     if loan && value.origin != 0 {
         if bindReader(self_, m, child, value.origin, holder) { return none, value.exits; }
@@ -5303,6 +5379,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
         if self_.in_fork != 0 { setForkTaint(self_, info.self_binding, nodeTaint(self_, m, info.root, 0)); }
     }
     let value = visit(self_, m, info.value);
+    checkStoredStream(self_, m, info.value, value);
     let replacement = taken(self_, m, info.value, value);
     var through_storage = false;
     var reflective = false;
@@ -5483,6 +5560,7 @@ recursive fn arrayOp(self_: Analyzer&, m: const Module&, id: u32, bound: bool, b
         let grown = visit(self_, m, children[0]);
         let owned = local(self_, grown.origin) && unique(self_.facts[grown.origin]);
         let item = visit(self_, m, children[1]);
+        checkStoredStream(self_, m, children[1], item);
         let added = taken(self_, m, children[1], item);
         let exits = grown.exits || item.exits;
         if owned {
@@ -5720,6 +5798,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
                 val_child = children[2];
             }
             let value = visit(self_, m, val_child);
+            checkStoredStream(self_, m, val_child, value);
             let pushed = taken(self_, m, val_child, value);
             self_.argument_places.resize(place_base);
             exits = exits || value.exits;
@@ -5896,6 +5975,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
         if operation == ops::Op.copy {
             let input_ty = m.typeOf(children[0]);
             let container = visit(self_, m, children[0]);
+            if container.fact == once { return container; }
             if !storage::isShared(m.types, input_ty) && copyHasUncopiedInner(self_, m, n.ty, [], [], 0) { escape(self_, container); }
             var fact = copyResultFact(self_, m, n.ty, 0);
             let input = m.node(children[0]);

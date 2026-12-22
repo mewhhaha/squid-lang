@@ -54,6 +54,48 @@ class OwnershipPaths(unittest.TestCase):
         self.compile(source.replace("iter.sum result", "iter.sum result + iter.sum result"), "spent_value")
         self.compile(source.replace("let last = next", "let last = next\n  input := self.push 1"), "own_argument")
 
+    def test_stream_captures_move_with_their_input_loans(self):
+        source = (FIXTURES / "stream_captures.sq").read_text()
+        self.compile(source)
+        for n in (0, 3, 5):
+            answers = {"captured": n + 5, "choose": 6 + n, "partial": 7 + n,
+                       "tuple": 6 + n, "fresh": n * (n - 1)}
+            for name, result in answers.items():
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", self.module, name, str(n)), str(result))
+        self.compile(source.replace("let total = run ()", "input := self.push 1\n  let total = run ()"), "own_argument")
+        for after in ("run ()", "next ()", "sum ()", "iter.sum source"):
+            with self.subTest(after=after):
+                self.compile(source.replace("let total = run ()", f"let total = run () + {after}"), "spent_value")
+        self.compile(source.replace("return add 1", "return add 1 + add 2"), "spent_value")
+        self.compile(source.replace("read () + more", "read () + more + read ()"), "spent_value")
+
+    def test_a_reusable_callback_cannot_keep_a_stream(self):
+        prefix = """import * as iter from "std/iter"
+func twice (f: Unit -> U32) => f () + f ()
+io run (n: U32): U32 =>
+  let source = iter.range 0 n
+  let sum = func () => iter.sum source
+"""
+        for body in [
+            "return twice sum",
+            "return iter.range 0 n |> iter.map (func _ => sum ()) |> iter.sum",
+            "let fs = #[sum]\n  return fs.length",
+            "let pair = (sum, n)\n  return n",
+            "let fs = #[func () => 1u32]\n  fs[0] := sum\n  return n",
+            "let saved = $Just sum\n  return n",
+        ]:
+            with self.subTest(body=body):
+                self.compile(prefix + "  " + body + "\n", "stream_escape")
+        for body in [
+            "let f = @copy sum\n  return f () + f ()",
+            "let f = if n == 0 then sum else sum\n  return f () + f ()",
+            "let f = do:\n    break sum\n  return f () + f ()",
+            "let xs = produce:\n    yield sum ()\n  return iter.sum xs + sum ()",
+        ]:
+            with self.subTest(body=body):
+                self.compile(prefix + "  " + body + "\n", "spent_value")
+
     def test_targeted_returns(self):
         source = (FIXTURES / "targeted_returns.sq").read_text()
         self.compile(source)

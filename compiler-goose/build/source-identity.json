@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/stdlib"
   },
-  "digest": "459dc54bcf0d07b543251934055666ff002184b93ce03a6f4e580b6627440308",
+  "digest": "00da526dc6d8b9b8fd8ce319cd3ae2849ce6ae8f20b21803b5bb8bf3b6ede28d",
   "goose": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -250,9 +250,9 @@
       "sha256": "20ad65ee429e0dacbd5bec6834a93a63cc9f7c3910d16f2233a5d4ffeb77f62d"
     },
     {
-      "bytes": 68691,
+      "bytes": 68927,
       "path": "src/check/core.goose",
-      "sha256": "0a046af3f945cc9bb9e4ba9105a0e43c5c539b8b210937f804b6866664b2a5f7"
+      "sha256": "b70a8978c4eaf54d26973ef0caeb5e44e2b942b1fc8d4989609d3c879d7d3a13"
     },
     {
       "bytes": 333709,
@@ -385,9 +385,9 @@
       "sha256": "304ea8419807b6a0954cd02d0e17af4dcf911e66ced0a841d81247278eec932e"
     },
     {
-      "bytes": 383090,
+      "bytes": 387534,
       "path": "src/check/uniqueness.goose",
-      "sha256": "0b1a16e4a7847244abaaefb398e5c7ba4d006c4cc1a48d7d92e34a1f44985eb5"
+      "sha256": "a58c1999dc78a9b0c9fa54f6519bca060cdcf7e325a6b9bcbdae06bab872780d"
     },
     {
       "bytes": 80361,
@@ -685,9 +685,9 @@
       "sha256": "f44a3b5dd34da7f26605990e5ace44cc45a4aeb7fcb50b0f4b9e9aa0a5ccfd63"
     },
     {
-      "bytes": 490474,
+      "bytes": 490762,
       "path": "src/reuse/dependency_format_codecs.goose",
-      "sha256": "e7cc03a6ea38ab00c7ff0491194a454375b6448d544895f60f7b223b68be21ad"
+      "sha256": "eec9cf5b03b7da4413f436b51507b5177a2b52c4931ef7c455ecd33cd2199b55"
     },
     {
       "bytes": 90980,
@@ -1005,9 +1005,9 @@
       "sha256": "66ce7469cc28735e74744a13cffa9c227050c29aa32b9f30a12ed401506792ac"
     },
     {
-      "bytes": 184100,
+      "bytes": 184192,
       "path": "src/support/project_packet_codecs.goose",
-      "sha256": "f0b1935341a5060fcedd183820218889fd3996023fa5f255b5f76eef9ffaa49c"
+      "sha256": "212f52bd2898890ee7e6c923152324b470ab4b594a95f6a8a5f1fe2cd55883a3"
     },
     {
       "bytes": 12646,

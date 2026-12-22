@@ -1,0 +1,7 @@
+// rejects: spent_value
+import * as iter from "std/iter"
+
+io replay (n: U32): U32 =>
+  let items = iter.range 0 n
+  let sum = func () => iter.sum items
+  return sum () + sum ()

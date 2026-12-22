@@ -1,0 +1,10 @@
+// rejects: stream_escape
+import * as iter from "std/iter"
+
+func reuse (n: U32) =>
+  let items = iter.range 0 n
+  return func () => iter.sum items
+
+io run (n: U32): U32 =>
+  let f = reuse n
+  return f () + f ()

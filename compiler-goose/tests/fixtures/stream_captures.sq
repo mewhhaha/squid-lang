@@ -1,0 +1,39 @@
+import * as iter from "std/iter"
+
+io captured (n: U32): U32 =>
+  let input = #[n, 2u32]
+  let source = iter.from_array input
+  let sum = func () => iter.sum source
+  let next = sum
+  let run = func () => next ()
+  let total = run ()
+  input := self.push total
+  return total + input.length
+
+io choose (n: U32): U32 =>
+  let source = iter.range 0 4
+  let sum = func () => iter.sum source
+  let read = case n of
+    0 => sum
+    _ => sum
+  if n == 0:
+    return read ()
+  return read () + n
+
+io partial (n: U32): U32 =>
+  let source = iter.range 0 4
+  let sum = func a -> b => iter.sum source + a + b
+  let add = sum n
+  return add 1
+
+io tuple (n: U32): U32 =>
+  let source = iter.range 0 4
+  let (items, extra) = (source, n)
+  let sum = func () => iter.sum items
+  let (read, more) = (sum, extra)
+  return read () + more
+
+io fresh (n: U32): U32 =>
+  let generate = func () => iter.range 0 n
+  let sum = func () => iter.sum (generate ())
+  return sum () + sum ()

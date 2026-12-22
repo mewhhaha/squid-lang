@@ -4451,6 +4451,11 @@
           "parallel_mutable_capture",
           12,
           "parallel_mutable_capture"
+        ],
+        [
+          "stream_escape",
+          13,
+          "stream_escape"
         ]
       ]
     },

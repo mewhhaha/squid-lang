@@ -1654,6 +1654,12 @@ again would spend the same traversal twice. In a generic function,
 `(items: [a])` already asks for an iterable source. A `where` clause
 can focus on the item operations, for example `where { Eq a }`.
 
+A local function that closes over `next` gets its one traversal.
+It can run once. If a callback needs to run repeatedly, create the
+stream inside it. For example, `func () => iter.sum (iter.from_array input)`
+starts a new traversal on every call. Collect the items first when
+restarting the producer would repeat effects.
+
 A cursor keeps its own traversal position; copying a cursor does not advance the
 original. An Array cursor borrows its input owner while live rather than
 preserving an independent payload snapshot; uniqueness and borrow checks still
