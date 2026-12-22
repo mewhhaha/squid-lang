@@ -2433,8 +2433,34 @@ let row = grid.at 0          // shares with grid
 let mine = (grid.at 0).copy  // an array of its own; grid stays unique
 ```
 
-Such a function cannot be used as a value, or applied partly, where the
-variable is an array (`lent_result_value`): pass a function that copies.
+Using such a function as a value or applying it partly can lose the
+connection between the array and its owner. Squid reports
+`lent_result_value` even if you package the callback in a tuple, record,
+array, or constructor. Call the reader directly, or provide a callback
+that copies the result or takes ownership of its input.
+
+Squid uses the function's signature at the call site. For example, a
+generic helper of type `(Unit -> a) -> Unit -> a` might call the first
+argument once and return the saved value on every later call. If `a` is a
+writable array, call the helper with both arguments together or return
+the fresh value directly from the callback.
+
+The step inside `consume.array ()` can also be unpacked and called
+on its own. It cannot promise unique rows if it stores each
+borrowed row. To share rows for reading, use `iter.collect_array`.
+To edit a collection of `#[U32]` rows independently in a scoped
+consumer, take ownership of the accumulator and copy each incoming row.
+
+```squid
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+
+func snapshots (rows: #[#[U32]]): #[#[U32]] =>
+  let sink = consume.fold #[]
+    (func (acc: own #[#[U32]]) -> (row: #[U32]) => acc.push row.copy)
+    (func (acc: own #[#[U32]]) => acc)
+  return iter.reduce sink rows
+```
 
 **Dynamic arrays and kept values.** Values pushed into an array the function
 does not own, written via `@simd.store`, or passed to an effect operation

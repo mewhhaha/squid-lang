@@ -854,7 +854,7 @@
    "lent_result_value",
    557,
    565,
-   "This function may return what it was lent or still holds, which here holds an array, so it cannot be used as a value or partly applied: give it all its arguments in one call, or pass a function that copies the result"
+   "This function value may return or keep a borrowed array. Call the reader directly, or provide a callback that copies the result or takes ownership of its input."
   ]
  ],
  "g14_copying_function_value": [],
@@ -882,7 +882,7 @@
    "lent_result_value",
    377,
    381,
-   "This function may return what it was lent or still holds, which here holds an array, so it cannot be used as a value or partly applied: give it all its arguments in one call, or pass a function that copies the result"
+   "This function value may return or keep a borrowed array. Call the reader directly, or provide a callback that copies the result or takes ownership of its input."
   ]
  ],
  "h13_closure_gives_back": [],

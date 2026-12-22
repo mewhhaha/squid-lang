@@ -76,6 +76,8 @@ to the same loop with or without the copy. Arrays still need real storage.
 When collecting arrays, choose where to copy. `iter.collect_array` owns
 the outer array and can share rows with the input. Use `row.copy` before
 editing a single row, or `#[row.copy | row <- source]` to edit them all.
+In a scoped consumer, a stored step must also be safe when called on its
+own. For writable rows use [a fold that copies each row](compiler-goose/tests/fixtures/owned_callbacks/main.sq).
 
 ## 2. Zero-Copy Ownership, `own`, and In-Place Updates
 

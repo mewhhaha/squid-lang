@@ -288,6 +288,8 @@ root struct Analyzer {
     lent_cache: dictionary<u64, bool> = dictionary<u64, bool> {},
     lends_cache: u8[>..<] = [],
     calls_cache: u8[>..<] = [],
+    // Generic inputs that cannot be captured in a returned callback.
+    hidden_inputs: u32[>..<] = [],
     // The root of the function being checked when its result must be owned,
     // and of a contract's member, whose result is its implementation's.
     owned_result: u32 = 0,
@@ -430,6 +432,7 @@ fn resetAnalyzer(a: Analyzer&) {
     resetUniqDict(a.lent_cache);
     a.lends_cache.clear();
     a.calls_cache.clear();
+    a.hidden_inputs.clear();
     a.owned_result = 0;
     a.exempt_root = 0;
     a.keeps_root = 0;
@@ -770,6 +773,8 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Di
         // An entry's result goes to the host, which copies it.
         // So may a `lent` function return what it shares, while `=` exists.
         let named = module.bindings[body.binding];
+        analyzer.hidden_inputs.clear();
+        if named.scheme.variables.len != 0 && body.is_function { findHiddenInputs(analyzer, module, body.binding); }
         let lent = body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results && kind == 0;
         let to_host = (body.runtime || body.exported || lent) && own == 0;
         // `lent const again = same` names a `lent` function: not a use of it as a value.
@@ -808,6 +813,7 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Di
         if tt.nominal.unit != 0 && tt.nominal.unit != module.unit { continue; }
         if module.node(tt.value).tag == core::Tag.invalid { continue; }
         analyzer.in_fork = 0;
+        analyzer.hidden_inputs.clear();
         analyzer.owned_result = tt.value;
         analyzer.exempt_root = 0;
         analyzer.keeps_root = 0;
@@ -1740,7 +1746,7 @@ fn owns(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
         let bit = self_.owns_cache[ty];
         if bit != 0 { return bit == 2; }
     }
-    let result = partsIn(self_, m, ty, 0, [], [], 0);
+    let result = partsIn(self_, m, ty, Part.owner, [], [], 0);
     if ty < self_.owns_cache.len {
         var bit: u8 = 1;
         if result { bit = 2; }
@@ -1754,7 +1760,7 @@ fn lends(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
         let bit = self_.lends_cache[ty];
         if bit != 0 { return bit == 2; }
     }
-    let result = partsIn(self_, m, ty, 1, [], [], 0);
+    let result = partsIn(self_, m, ty, Part.borrower, [], [], 0);
     if ty < self_.lends_cache.len {
         var bit: u8 = 1;
         if result { bit = 2; }
@@ -1769,7 +1775,7 @@ fn calls(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
         let bit = self_.calls_cache[ty];
         if bit != 0 { return bit == 2; }
     }
-    let result = partsIn(self_, m, ty, 2, [], [], 0);
+    let result = partsIn(self_, m, ty, Part.callable, [], [], 0);
     if ty < self_.calls_cache.len {
         var bit: u8 = 1;
         if result { bit = 2; }
@@ -1777,8 +1783,6 @@ fn calls(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
     }
     return result;
 }
-// Whether `ty` has a part that owns an array (`want` 0), a part that
-// borrows (1) or a function (2).
 fn isPreludeScalar(m: const Module&, nominal: core::Nominal) -> bool {
     if !nominal.is_opaque || nominal.variables.len != 0 { return false; }
     let name = m.name(nominal.diagnostic_name);
@@ -1809,29 +1813,32 @@ fn isPreludeStringTy(self_: Analyzer&, m: const Module&, raw_ty: u32) -> bool {
     if !found { return false; }
     return isPreludeString(m, m.nominal(index));
 }
-fn partsIn(self_: Analyzer&, m: const Module&, ty: u32, want: u8, variables: const u32[:], arguments: const bool[:], depth: i64) -> bool {
+// A query walks only the data fields of nominal types. String owns
+// its bytes but exposes them only through immutable views or copies.
+enum Part { owner, borrower, callable, writable, parameter }
+fn partsIn(self_: Analyzer&, m: const Module&, ty: u32, want: Part, variables: const u32[:], arguments: const bool[:], depth: i64) -> bool {
     var memo = WalkMemo {};
     return partsInMemo(self_, m, ty, want, variables, arguments, depth, memo);
 }
-recursive fn partsInMemo(self_: Analyzer&, m: const Module&, ty: u32, want: u8, variables: const u32[:], arguments: const bool[:], depth: i64, memo: WalkMemo&) -> bool {
+recursive fn partsInMemo(self_: Analyzer&, m: const Module&, ty: u32, want: Part, variables: const u32[:], arguments: const bool[:], depth: i64, memo: WalkMemo&) -> bool {
     if !tracking(memo, depth) { return partsInNode(self_, m, ty, want, variables, arguments, depth, memo); }
-    let key = WalkNode { ty, (memo.scope << 2) | (want as u64), depth };
+    let key = WalkNode { ty, memo.scope, depth };
     let cached .= memo.answers.get(key);
     if cached { let answer: bool = cached; return answer; }
     let answer = partsInNode(self_, m, ty, want, variables, arguments, depth, memo);
     memo.answers.insert(key, answer);
     return answer;
 }
-recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: u8, variables: const u32[:], arguments: const bool[:], depth: i64, memo: WalkMemo&) -> bool {
+recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: Part, variables: const u32[:], arguments: const bool[:], depth: i64, memo: WalkMemo&) -> bool {
     if ty == types::unit || ty == types::boolean || ty == types::u32_type || ty == types::f32_type || ty == types::never { return false; }
-    let want_owned = want == 0;
-    let conservative = want == 1;
+    let want_owned = want == Part.owner || want == Part.writable;
+    let conservative = want == Part.borrower || want == Part.parameter;
     if depth > 64 || ty >= m.types.nodes.len { return conservative; }
     for variable, at in variables { if variable == ty { return arguments[at]; } }
     let n = m.types.node(ty);
     if n.tag == types::Tag.unit || n.tag == types::Tag.boolean || types::isNumeric(n.tag) || n.tag == types::Tag.never { return false; }
     if n.tag == types::Tag.variable || n.tag == types::Tag.rigid || n.tag == types::Tag.bound { return false; }
-    if n.tag == types::Tag.function { return want != 0; }
+    if n.tag == types::Tag.function { return want == Part.borrower || want == Part.callable; }
     if n.tag == types::Tag.usage { return partsInMemo(self_, m, n.a, want, variables, arguments, depth + 1, memo); }
     if n.tag == types::Tag.array {
         if want_owned { return true; }
@@ -1869,7 +1876,7 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: u8, 
             if !inner.present { return conservative; }
             return partsInMemo(self_, m, inner.value, want, variables, arguments, depth + 1, memo);
         }
-        if want != 2 { return want == 1; }
+        if want != Part.callable && want != Part.parameter { return want == Part.borrower; }
         for argument in m.types.nominalArguments(n) { if partsInMemo(self_, m, argument, want, variables, arguments, depth + 1, memo) { return true; } }
         return false;
     }
@@ -1878,7 +1885,7 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: u8, 
     if !found { return conservative; }
     let nominal = m.nominal(index);
     if isPreludeScalar(m, nominal) { return false; }
-    if isPreludeString(m, nominal) { return want == 0; }
+    if isPreludeString(m, nominal) { return want == Part.owner; }
     if nominal.is_opaque { return conservative; }
     let own = m.types.list(nominal.variables);
     let given = m.types.nominalArguments(n);
@@ -2473,6 +2480,11 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         based = self_.base_node == id;
         self_.base_node = 0;
     }
+    if tag == core::Tag.call {
+        checkCallbackResult(self_, m, id, bindingIndex(self_, m.call(id).target), m.call(id).callee_type);
+    } else if tag == core::Tag.reference || (tag == core::Tag.project && m.dispatchSignature(id) != 0) {
+        checkCallbackResult(self_, m, id, calleeBinding(self_, m, id), calleeType(m, id));
+    }
     match tag {
     state_provider, effect_provider, handle => {
         // A provider names the operations it answers; that is not a use
@@ -2742,6 +2754,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             var carried = false;
             if link { for outer in self_.chained { if outer == captured { carried = true; } } }
             if is_with_handler { for wc in self_.with_cells { if wc == captured { carried = true; } } }
+            if !carried && self_.hidden_inputs.len != 0 && !self_.dry && !is_with_handler && local(self_, captured) && openType(self_, m, m.binding(captured).ty) {
+                checkFactoryCapture(self_, m, id, captured);
+            }
             if carried {
                 self_.home[captured] = body;
             } else if closure_holder != 0 && local(self_, captured) && self_.facts[captured] != spent && !isWithCell(self_, captured) {
@@ -2999,6 +3014,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                     // The member the value's type selects says it itself; the
                     // signature the checker wrote for the use need not.
                     let named = calleeBinding(self_, m, callee);
+                    checkCallbackResult(self_, m, id, named, m.dispatchSignature(callee));
                     if named != 0 && m.bindings[named].capability_parameters.own != 0 {
                         taking = ((m.bindings[named].capability_parameters.own_count as u64) << 32) | m.bindings[named].capability_parameters.own;
                     } else {
@@ -3099,6 +3115,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         // A call given a `lent` function is as little to be relied on as
         // the function: it shares its arguments and its result is not
         // unique.
+        if !self_.dry && binding != 0 && m.types.node(n.ty).tag == types::Tag.function && (self_.hidden_inputs.len != 0 || finalOwns(self_, m, n.ty)) && !pushSource(self_, m, n.ty) {
+            checkPartialFactory(self_, m, id, binding, used_at, count);
+        }
         let lent_given = lentArgument(self_, m, id);
         let reads = !lent_given && trusted(self_, m, binding) && reader(self_, m, binding) && count >= self_.reader_arity[binding] as i64 && lentHere(self_, m, binding, used_at);
         // Only a concrete container in the declaration guarantees fresh
@@ -4033,56 +4052,71 @@ fn sharedWith(self_: Analyzer&, shared: Value&, argument: Value) {
     if shared.origin == 0 && argument.origin != 0 { shared.origin = argument.origin; return; }
     escape(self_, argument);
 }
+root struct InstanceWalk {
+    variable: u32,
+    writable: bool,
+    matches: WalkMemo = WalkMemo {},
+    occurrences: WalkMemo = WalkMemo {}
+}
 // Whether `actual`, an instance of the scheme type `pattern`, gives
 // `variable` a type that owns an array. Where the two cannot be matched it
 // may.
-fn instanceOwns(self_: Analyzer&, m: const Module&, pattern: u32, actual: u32, variable: u32, depth: i64) -> bool {
-    var memo = WalkMemo {};
-    var occurrences = WalkMemo {};
-    return instanceOwnsMemo(self_, m, pattern, actual, variable, depth, memo, occurrences);
+fn instanceOwns(self_: Analyzer&, m: const Module&, pattern: u32, actual: u32, variable: u32, writable: bool = false) -> bool {
+    var walk = InstanceWalk { variable: variable, writable: writable, .. };
+    return instanceOwnsMemo(self_, m, pattern, actual, walk, 0);
 }
-recursive fn instanceOwnsMemo(self_: Analyzer&, m: const Module&, pattern: u32, actual: u32, variable: u32, depth: i64, memo: WalkMemo&, occurrences: WalkMemo&) -> bool {
-    if !tracking(memo, depth) { return instanceOwnsNode(self_, m, pattern, actual, variable, depth, memo, occurrences); }
+recursive fn instanceOwnsMemo(self_: Analyzer&, m: const Module&, pattern: u32, actual: u32, walk: InstanceWalk&, depth: i64) -> bool {
+    if !tracking(walk.matches, depth) { return instanceOwnsNode(self_, m, pattern, actual, walk, depth); }
     let key = WalkNode { pattern, actual, depth };
-    let cached .= memo.answers.get(key);
+    let cached .= walk.matches.answers.get(key);
     if cached { let answer: bool = cached; return answer; }
-    let answer = instanceOwnsNode(self_, m, pattern, actual, variable, depth, memo, occurrences);
-    memo.answers.insert(key, answer);
+    let answer = instanceOwnsNode(self_, m, pattern, actual, walk, depth);
+    walk.matches.answers.insert(key, answer);
     return answer;
 }
-recursive fn instanceOwnsNode(self_: Analyzer&, m: const Module&, pattern: u32, actual: u32, variable: u32, depth: i64, memo: WalkMemo&, occurrences: WalkMemo&) -> bool {
-    if pattern == variable { return owns(self_, m, actual); }
-    if !occursMemo(m, variable, pattern, false, 0, occurrences) { return false; }
+recursive fn instanceOwnsNode(self_: Analyzer&, m: const Module&, pattern: u32, actual: u32, walk: InstanceWalk&, depth: i64) -> bool {
+    if pattern == walk.variable {
+        // A stored callback can hide its reader behind another generic
+        // factory. Its open arguments can become writable at the next use.
+        if self_.hidden_inputs.len != 0 && openType(self_, m, actual) && hiddenStorage(self_, m, actual) { return true; }
+        if walk.writable { return partsIn(self_, m, actual, Part.writable, [], [], 0); }
+        return owns(self_, m, actual);
+    }
+    if !occursMemo(m, walk.variable, pattern, false, 0, walk.occurrences) { return false; }
     if depth > 64 || actual == 0 || actual >= m.types.nodes.len || pattern >= m.types.nodes.len { return true; }
     let p = m.types.node(pattern);
     let a = m.types.node(actual);
-    if p.tag == types::Tag.usage { return instanceOwnsMemo(self_, m, p.a, actual, variable, depth + 1, memo, occurrences); }
-    if a.tag == types::Tag.usage { return instanceOwnsMemo(self_, m, pattern, a.a, variable, depth + 1, memo, occurrences); }
+    if p.tag == types::Tag.usage { return instanceOwnsMemo(self_, m, p.a, actual, walk, depth + 1); }
+    if a.tag == types::Tag.usage { return instanceOwnsMemo(self_, m, pattern, a.a, walk, depth + 1); }
     if p.tag != a.tag { return true; }
-    if p.tag == types::Tag.function { return instanceOwnsMemo(self_, m, p.a, a.a, variable, depth + 1, memo, occurrences) || instanceOwnsMemo(self_, m, p.b, a.b, variable, depth + 1, memo, occurrences); }
-    if p.tag == types::Tag.array { return instanceOwnsMemo(self_, m, p.a, a.a, variable, depth + 1, memo, occurrences); }
+    if p.tag == types::Tag.function { return instanceOwnsMemo(self_, m, p.a, a.a, walk, depth + 1) || instanceOwnsMemo(self_, m, p.b, a.b, walk, depth + 1); }
+    if p.tag == types::Tag.array { return instanceOwnsMemo(self_, m, p.a, a.a, walk, depth + 1); }
     if p.tag == types::Tag.product {
         if p.b != a.b { return true; }
         let left = m.types.list(types::List { start: p.a, len: p.b });
         let right = m.types.list(types::List { start: a.a, len: a.b });
-        for item, at in left { if instanceOwnsMemo(self_, m, item, right[at], variable, depth + 1, memo, occurrences) { return true; } }
+        for item, at in left { if instanceOwnsMemo(self_, m, item, right[at], walk, depth + 1) { return true; } }
         return false;
     }
     if p.tag == types::Tag.record {
         if p.b != a.b { return true; }
-        for index in 0..p.b { if instanceOwnsMemo(self_, m, m.types.recordField(p, index).ty, m.types.recordField(a, index).ty, variable, depth + 1, memo, occurrences) { return true; } }
+        for index in 0..p.b { if instanceOwnsMemo(self_, m, m.types.recordField(p, index).ty, m.types.recordField(a, index).ty, walk, depth + 1) { return true; } }
         return false;
     }
-    if p.tag == types::Tag.nominal {
+    // An associated state in a callback descriptor can depend on the
+    // sink tuple without depending on the step's item type.
+    let projection = walk.writable && p.tag == types::Tag.projection;
+    if p.tag == types::Tag.nominal || projection {
+        if projection && m.types.projectionMember(p) != m.types.projectionMember(a) { return true; }
         if storage::isLenOp(p.a, p.b) || storage::isLengthLiteral(p.a, p.b) { return false; }
         let left = m.types.nominalArguments(p);
         let right = m.types.nominalArguments(a);
         if p.a != a.a || p.b != a.b || left.len != right.len { return true; }
         let storage = storage::identity(p.a, p.b);
-        let skip_len = storage.present && (storage::isFixedOrShaped(storage.value) || storage.value == storage::bounded_index || storage::isMinArray(storage.value));
+        let skip_len = !projection && storage.present && (storage::isFixedOrShaped(storage.value) || storage.value == storage::bounded_index || storage::isMinArray(storage.value));
         for item, at in left {
             if skip_len && at == 0 { continue; }
-            if instanceOwnsMemo(self_, m, item, right[at], variable, depth + 1, memo, occurrences) { return true; }
+            if instanceOwnsMemo(self_, m, item, right[at], walk, depth + 1) { return true; }
         }
         return false;
     }
@@ -4103,7 +4137,7 @@ fn lentHereCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32
         if !in_result && !comptime { continue; }
         let lent = borrowedVariable(self_, m, binding, variable, own);
         if !lent && !comptime { continue; }
-        let var_owns = (in_result || lent) && instanceOwns(self_, m, scheme.root, actual, variable, 0);
+        let var_owns = (in_result || lent) && instanceOwns(self_, m, scheme.root, actual, variable);
         if in_result && lent && var_owns { return true; }
         if lent && var_owns { lent_param_owns = true; }
         if in_result && var_owns { result_var_owns = true; }
@@ -4113,6 +4147,7 @@ fn lentHereCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32
 }
 fn lentHere(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> bool {
     if !reader(self_, m, binding) { return false; }
+    if self_.hidden_inputs.len != 0 { return lentHereCompute(self_, m, binding, actual); }
     let key = ((binding as u64) << 32) | (actual as u64);
     let cached .= self_.lent_cache.get(key);
     if cached { let answer: bool = cached; return answer; }
@@ -4143,10 +4178,8 @@ fn keeping(self_: const Analyzer&) -> bool {
 // that borrows. A call through a function value whose result borrows
 // shares its arguments and is not unique, whatever the function does.
 fn finalOwns(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
-    var result = ty;
-    var steps: i64 = 0;
-    while steps < 64 && result != 0 && result < m.types.nodes.len && m.types.node(result).tag == types::Tag.function { result = m.types.node(result).b; steps += 1; }
-    return steps != 0 && owns(self_, m, result) && !lends(self_, m, result);
+    let result = finalType(m, ty);
+    return result != ty && owns(self_, m, result) && !lends(self_, m, result);
 }
 // An argument of a call that only borrows. A closure written as the
 // argument holds what it captured for the length of the call: nothing
@@ -4407,10 +4440,181 @@ fn keeperValue(self_: Analyzer&, m: const Module&, node: u32, ty: u32) {
     if m.node(node).tag == core::Tag.primitive_function { keeps = keeps || (takes && sinks); } else { keeps = keeps || takes; }
     if keeps { reject(self_, m, node, core::Code.lent_result_value); }
 }
+fn finalType(m: const Module&, ty: u32) -> u32 {
+    var result = ty;
+    while result != 0 && result < m.types.nodes.len && m.types.node(result).tag == types::Tag.function { result = m.types.node(result).b; }
+    return result;
+}
+struct CallbackInputs {
+    data: bool = false,
+    owned: bool = false,
+    supplied: bool = false
+}
+fn callbackInputs(self_: Analyzer&, m: const Module&, root: u32, result: u32, variable: u32, supplied_before: i64 = -1) -> CallbackInputs {
+    var inputs = CallbackInputs {};
+    var parameter = root;
+    var pos: i64 = 0;
+    while parameter != result {
+        let arrow = m.types.node(parameter);
+        if containsData(self_, m, variable, arrow.a) {
+            inputs.data = true;
+            if unwrapUsage(m, arrow.a) != arrow.a { inputs.owned = true; }
+        // The step of a stream receives its state by ownership at
+        // traversal. It does not supply a saved result to the factory.
+        } else if (supplied_before < 0 || (pos < supplied_before && arrow.b != result)) &&
+                calls(self_, m, arrow.a) && occurs(m, variable, arrow.a, false, 0) &&
+                !pushSource(self_, m, parameter) {
+            inputs.supplied = true;
+        }
+        parameter = arrow.b;
+        pos += 1;
+    }
+    return inputs;
+}
+// Borrowed data is visible to the caller. A value transferred to a
+// factory, or supplied by another function, can be hidden in a callback.
+fn findHiddenInputs(self_: Analyzer&, m: const Module&, binding: u32) {
+    let scheme = m.bindings[binding].scheme;
+    let result = finalType(m, scheme.root);
+    if !calls(self_, m, result) { return; }
+    for variable in m.types.list(scheme.variables) {
+        let inputs = callbackInputs(self_, m, scheme.root, result, variable);
+        if inputs.owned || (inputs.supplied && !inputs.data) { self_.hidden_inputs.push(variable); }
+    }
+}
+fn hiddenStorage(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
+    for variable in self_.hidden_inputs {
+        if containsData(self_, m, variable, ty) { return true; }
+    }
+    return false;
+}
+// A function supplied to a partial application may run only once.
+// Its result must not become a fresh result at every later invocation.
+fn checkPartialFactory(self_: Analyzer&, m: const Module&, id: u32, binding: u32, actual: u32, count: i64) {
+    let scheme = m.bindings[binding].scheme;
+    if scheme.variables.len == 0 { return; }
+    let result = finalType(m, scheme.root);
+    for variable in m.types.list(scheme.variables) {
+        if !occurs(m, variable, result, true, 0) { continue; }
+        let inputs = callbackInputs(self_, m, scheme.root, result, variable, count);
+        if inputs.supplied && instanceOwns(self_, m, scheme.root, actual, variable, true) {
+            reject(self_, m, id, core::Code.lent_result_value);
+            return;
+        }
+    }
+}
+// A type parameter of a record can occur solely in the types of its
+// callbacks, as with a codec that decodes an A but stores no A.
+fn containsData(self_: Analyzer&, m: const Module&, variable: u32, ty: u32) -> bool {
+    if !occurs(m, variable, ty, true, 0) { return false; }
+    return partsIn(self_, m, ty, Part.parameter, [variable], [true], 0);
+}
+// A callback may be invoked more than once. Its factory cannot
+// turn a transferred state or a value supplied once by another
+// function into a fresh result at every call.
+fn checkFactoryCapture(self_: Analyzer&, m: const Module&, id: u32, captured: u32) {
+    let ty = finalType(m, m.typeOf(id));
+    for variable in self_.hidden_inputs {
+        if containsData(self_, m, variable, m.binding(captured).ty) && occurs(m, variable, ty, true, 0) {
+            rejectSubject(self_, m, id, core::Code.result_not_owned, captured);
+            return;
+        }
+    }
+}
+struct CallbackWalk {
+    captured: bool = false,
+    transferred: bool = false,
+    seen: dictionary<u64, bool> = dictionary<u64, bool> {}
+}
+// A callback inside an aggregate has the same result contract as a
+// first-class function. A generic step that stores its borrowed item
+// in the result would lose that fact when unpacked from a consumer.
+recursive fn storedReader(self_: Analyzer&, m: const Module&, ty: u32, variable: u32, walk: CallbackWalk&, depth: i64) -> bool {
+    if ty == 0 || ty >= m.types.nodes.len || !occurs(m, variable, ty, false, 0) { return false; }
+    // A recursive nominal can reach the same callback more than once.
+    if depth > 64 { return true; }
+    let key = ((ty as u64) << 32) | variable;
+    let known .= walk.seen.get(key);
+    if known { return false; }
+    walk.seen.insert(key, true);
+    let n = m.types.node(ty);
+    if n.tag == types::Tag.function {
+        let mask = typeTaking(m, ty);
+        let arity = (mask >> 32) as i64;
+        var parameter = ty;
+        var taken = false;
+        for pos in 0..arity {
+            let arrow = m.types.node(parameter);
+            if occurs(m, variable, arrow.a, true, 0) || yieldsVariable(self_, m, variable, arrow.a) {
+                if ((mask >> (pos as u32)) & 1) == 0 { return keeps(m, ty, arity, variable); }
+                taken = true;
+            }
+            parameter = arrow.b;
+        }
+        // A stored function may also be applied one argument at a time.
+        if arity > 1 && occurs(m, variable, parameter, true, 0) {
+            let inputs = callbackInputs(self_, m, ty, parameter, variable, arity - 1);
+            if inputs.supplied { return true; }
+        }
+        // A seed transferred alongside a step can be given back to
+        // the step by ownership. It cannot also be captured (checked
+        // at the declaration by checkFactoryCapture).
+        if walk.captured && !(taken && walk.transferred) && occurs(m, variable, parameter, true, 0) { return true; }
+        return storedReader(self_, m, parameter, variable, walk, depth + 1);
+    }
+    if n.tag == types::Tag.usage || n.tag == types::Tag.array { return storedReader(self_, m, n.a, variable, walk, depth + 1); }
+    if n.tag == types::Tag.product {
+        for item in m.types.list(types::List { n.a, n.b }) {
+            if storedReader(self_, m, item, variable, walk, depth + 1) { return true; }
+        }
+    }
+    if n.tag == types::Tag.record {
+        for index in 0..n.b {
+            if storedReader(self_, m, m.types.recordField(n, index).ty, variable, walk, depth + 1) { return true; }
+        }
+    }
+    if n.tag == types::Tag.nominal {
+        for arg in m.types.nominalArguments(n) {
+            if storedReader(self_, m, arg, variable, walk, depth + 1) { return true; }
+        }
+        let index, found = nominalIndex(self_, m, n.a, n.b);
+        if !found || !calls(self_, m, ty) { return false; }
+        let nominal = m.nominal(index);
+        var matched: u32[16] = [0; 16];
+        if !matchNominalArgs(m, nominal, m.types.nominalArguments(n), matched) { return true; }
+        for formal, i in m.types.list(nominal.variables) {
+            if !occurs(m, variable, matched[i], false, 0) { continue; }
+            for constructor in m.nominalConstructors(index) {
+                if storedReader(self_, m, m.constructor(constructor).payload, formal, walk, depth + 1) { return true; }
+            }
+        }
+    }
+    return false;
+}
+fn checkCallbackResult(self_: Analyzer&, m: const Module&, id: u32, binding: u32, actual: u32) {
+    if self_.dry || binding == 0 || binding >= m.bindings.len { return; }
+    let scheme = m.bindings[binding].scheme;
+    if scheme.variables.len == 0 { return; }
+    let result = finalType(m, scheme.root);
+    if !calls(self_, m, result) { return; }
+    for variable in m.types.list(scheme.variables) {
+        if !occurs(m, variable, result, false, 0) || !instanceOwns(self_, m, scheme.root, actual, variable, true) { continue; }
+        let inputs = callbackInputs(self_, m, scheme.root, result, variable);
+        var walk = CallbackWalk { captured: inputs.data, transferred: inputs.owned && occurs(m, variable, result, true, 0), .. };
+        if storedReader(self_, m, result, variable, walk, 0) {
+            reject(self_, m, id, core::Code.lent_result_value);
+            return;
+        }
+    }
+}
 fn lentValue(self_: Analyzer&, m: const Module&, node: u32) {
     let binding = calleeBinding(self_, m, node);
     if binding == 0 { return; }
-    if lentHere(self_, m, binding, calleeType(m, node)) { reject(self_, m, node, core::Code.lent_result_value); }
+    let actual = calleeType(m, node);
+    if lentHere(self_, m, binding, actual) { reject(self_, m, node, core::Code.lent_result_value); }
+    if !self_.dry && !self_.heads[node] && (self_.hidden_inputs.len != 0 || finalOwns(self_, m, actual)) && !pushSource(self_, m, actual) {
+        checkPartialFactory(self_, m, node, binding, actual, 32);
+    }
 }
 // Which parameters a function of type `ty` takes over, and how many it
 // has: the count above bit 32, one bit a parameter below.
@@ -4733,7 +4937,7 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
         if ((own_mask >> (pos as! u32)) & 1) != 0 { continue; }
         if !holds(self_, m, m.typeOf(arguments[pos])) { continue; }
         for variable in variables {
-            if lentParameter(self_, m, binding, variable, param_tys[pos]) && keeps(m, scheme.root, arity, variable) && instanceOwns(self_, m, scheme.root, used_at, variable, 0) {
+            if lentParameter(self_, m, binding, variable, param_tys[pos]) && keeps(m, scheme.root, arity, variable) && instanceOwns(self_, m, scheme.root, used_at, variable) {
                 stored_mask |= (1 as u32) << (pos as! u32);
                 break;
             }

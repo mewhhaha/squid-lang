@@ -1,0 +1,8 @@
+pub type Tree a is data = $Leaf {read: a -> U32} | $More (Tree a)
+pub type Decoder a is data = $Decoder {make: U32 -> a}
+
+pub func leaf () => $Leaf {read: func _ => 3u32}
+pub func start (value: own a) => (value, func (next: own a) => next)
+pub func copier () => {apply: func (row: #[U32]) => row.copy}
+pub func reader () => {apply: func x => x}
+pub func forward (d: Decoder a) => {get: func n => $Just (d.make n)}

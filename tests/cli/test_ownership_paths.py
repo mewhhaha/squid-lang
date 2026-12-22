@@ -71,6 +71,127 @@ io run (n: U32): U32 =>
                     self.compile(source.replace("SOURCE", method).replace("ACTION", action),
                                  "aliased_update")
 
+    def test_stored_callbacks_keep_their_result_contract(self):
+        folder = FIXTURES / "owned_callbacks"
+        (self.work / "producers.sq").write_bytes((folder / "producers.sq").read_bytes())
+        self.compile((folder / "main.sq").read_text())
+        for name, result in [("snapshots", "#[17, 5]"), ("handoff", "#[11, 5]"),
+                             ("scalar", "9"), ("generated", "#[5, 11]")]:
+            with self.subTest(method=name):
+                self.assertEqual(cli("run", self.module, name, "5"), result)
+
+        source = """import * as iter from "std/iter"
+import * as consume from "std/consume"
+import * as lib from "./lib"
+io update (n: U32): U32 =>
+  let rows = #[#[11u32], #[17]]
+  ACTION
+  out[1][0] := n
+  return rows[1][0]
+"""
+        for declaration, action in [
+            ("", "let out = iter.reduce (consume.array ()) rows"),
+            ("", "let (out, _) = iter.reduce (consume.all (consume.array (), consume.count ())) rows"),
+            ("", "let out = produce scoped consume.array ():\n  for row in rows:\n    yield row"),
+            ("", "let (seed, step, end) = consume.first ()\n"
+             "let $Just out = end (step seed rows).value else: return 0"),
+            ("", "let $Just row = iter.reduce (consume.last ()) rows else: return 0\n"
+             "let out = #[row, row]"),
+            ("pub func pair () => (func x => x, 0u32)", "let (f, _) = lib.pair ()\nlet out = f rows"),
+            ("pub const box = {apply: func x => x}", "let out = lib.box.apply rows"),
+            ("pub type Box a is data = $Box {apply: a -> a}\n"
+             "pub func box () => $Box {apply: func x => x}", "let r = lib.box ()\nlet out = r.apply rows"),
+            ("pub func maybe () => $Just (func x => x)",
+             "let $Just f = lib.maybe () else: return 0\nlet out = f rows"),
+            ("pub func table () => #[func x => x]", "let f = (lib.table ()).at 0u32\nlet out = f rows"),
+            ("pub func remember x => {apply: func () => x}",
+             "let make = lib.remember\nlet r = make rows\nlet out = r.apply ()"),
+            ("pub func box x => {run: func (_: own a) => $Just x}",
+             "let r = lib.box rows\nlet $Just out = r.run #[] else: return 0"),
+            ("pub func box (x: a) => {run: func (_: own a) => (1u32, x)}",
+             "let r = lib.box rows\nlet (_, out) = r.run #[]"),
+            ("pub func box (x: a) => {step: func (acc: own #[a]) => acc.push x}",
+             "let r = lib.box rows\nlet out = (r.step #[]).at 0u32"),
+        ]:
+            with self.subTest(action=action):
+                (self.work / "lib.sq").write_text(declaration + "\n")
+                self.compile(source.replace("ACTION", action.replace("\n", "\n  ")), "lent_result_value")
+
+    def test_returned_steps_cannot_replay_the_same_supplier_result(self):
+        cache = """pub func cache (get: Unit -> a) =>
+  let value = get ()
+  return func () => value
+"""
+        source = """import * as lib from "./lib"
+io update (n: U32): U32 =>
+  let run = FACTORY (func () => #[11u32])
+  let input = run ()
+  let out = run ()
+  out[0] := n
+  return input[0]
+"""
+        for declaration, factory in [
+            ("", "lib.cache"),
+            ("", "(if n == 70 then lib.cache else lib.cache)"),
+            ("pub const box = {save: cache}", "lib.box.save"),
+            ("pub func box () => {save: cache}", "(lib.box ()).save"),
+            ("pub func box get => {run: cache get}", "func get => (lib.box get).run"),
+            ("pub func box get =>\n  let save = cache\n  return {run: save get}",
+             "func get => (lib.box get).run"),
+        ]:
+            with self.subTest(declaration=declaration, factory=factory):
+                (self.work / "lib.sq").write_text(cache + declaration + "\n")
+                self.compile(source.replace("FACTORY", f"({factory})"), "lent_result_value")
+
+    def test_a_reusable_callback_cannot_substitute_captured_state(self):
+        for body in ["x", "if false then y else x", "do:\n    return x"]:
+            with self.subTest(body=body):
+                self.compile(f"""func pair (x: own a) =>
+  let run = func (y: own a) => {body}
+  return (x, run)
+io update (n: U32): U32 =>
+  let (input, run) = pair #[11u32]
+  let out = run #[17u32]
+  out[0] := n
+  return input[0]
+""", "result_not_owned")
+
+        self.compile("""func cache (get: Unit -> a) =>
+  let value = get ()
+  return {run: func () => value}
+io update (n: U32): U32 =>
+  let box = cache (func () => #[11u32])
+  let input = box.run ()
+  let out = box.run ()
+  out[0] := n
+  return input[0]
+""", "result_not_owned")
+
+        self.compile("""func deferred (get: Unit -> a) => {save: func () =>
+  let value = get ()
+  return {run: func () => value}}
+io update (n: U32): U32 =>
+  let box = (deferred (func () => #[11u32])).save ()
+  let input = box.run ()
+  let out = box.run ()
+  out[0] := n
+  return input[0]
+""", "result_not_owned")
+
+    def test_returned_steps_cannot_hide_a_reader_behind_another_helper(self):
+        for result, step in [("func (_: own a) => x", "keep x"),
+                             ("{step: func (_: own a) => x}", "(keep x).step")]:
+            with self.subTest(step=step):
+                (self.work / "lib.sq").write_text(
+                    f"func keep (x: a) => {result}\npub func pair (x: own a) => (x, {step})\n")
+                self.compile("""import * as lib from "./lib"
+io update (n: U32): U32 =>
+  let (input, run) = lib.pair #[11u32]
+  let out = run #[17u32]
+  out[0] := n
+  return input[0]
+""", "lent_result_value")
+
     def test_single_use_stream_moves(self):
         source = (FIXTURES / "stream_moves.sq").read_text()
         self.compile(source)

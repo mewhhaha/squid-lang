@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/stdlib"
   },
-  "digest": "7b66604937c9ed2f17d34a5f5c2fa76ca9b9cbb175d315b7b702d59abbec8b4a",
+  "digest": "28f64779fcd3043decc6777524e953edca015efb7ba85aa999ccabf8e4db3bd6",
   "goose": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -250,9 +250,9 @@
       "sha256": "20ad65ee429e0dacbd5bec6834a93a63cc9f7c3910d16f2233a5d4ffeb77f62d"
     },
     {
-      "bytes": 68927,
+      "bytes": 68871,
       "path": "src/check/core.goose",
-      "sha256": "b70a8978c4eaf54d26973ef0caeb5e44e2b942b1fc8d4989609d3c879d7d3a13"
+      "sha256": "d6e652d771474805545173d80efbd952e6d544982f8bd6f991e4da53ff530307"
     },
     {
       "bytes": 333709,
@@ -385,9 +385,9 @@
       "sha256": "304ea8419807b6a0954cd02d0e17af4dcf911e66ced0a841d81247278eec932e"
     },
     {
-      "bytes": 390883,
+      "bytes": 401279,
       "path": "src/check/uniqueness.goose",
-      "sha256": "5cf1d3155067eeb6645a87e55e69f3ea98862f869e988a60ce2adc8e31c53b83"
+      "sha256": "523144cbb907947c1fbcfbd0b6bb4a66e4bbe3733e62fdecc884114697eb1014"
     },
     {
       "bytes": 80361,
@@ -970,9 +970,9 @@
       "sha256": "6b3d946435d8cba1c74824f53dee6740480b1701f3ec1ee4bd720a71c3ef0dd8"
     },
     {
-      "bytes": 404743,
+      "bytes": 405626,
       "path": "src/support/json_adapters.goose",
-      "sha256": "b03ae437c70cecfab002299aa0b7b6f0117faa1d501dba86319e25b847866d43"
+      "sha256": "7271cb87633e82664a969b9bf7d578c8bfcc217a8572a2730fdecd0dce79c80c"
     },
     {
       "bytes": 9599,
@@ -1030,9 +1030,9 @@
       "sha256": "2b45b129b1cb8c9a64c4ae5d83ae7b70dab628b3420a4849fac0b25d450721c2"
     },
     {
-      "bytes": 279132,
+      "bytes": 279738,
       "path": "src/support/structural_adapters.goose",
-      "sha256": "81c6075cec758dbcf8cf28ccc2768bf90b11a94afaf03225488b78435d43bc19"
+      "sha256": "265df5bf193ec578e65c16ec11f778b9670e3213fd74c4ff2850d0cb76517e18"
     },
     {
       "bytes": 185,

@@ -1247,6 +1247,13 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      still be read through the result, the source of that row stays
      borrowed. This applies through a generic forwarding function and
      when a row is removed from the result.
+   - A callback stored in an aggregate must meet the same result
+     ownership contract as a standalone function value. A generic
+     callback that could return or retain borrowed mutable storage
+     cannot be instantiated at that storage type as a value
+     (`lent_result_value`). A reusable callback can return state
+     received through its own `own` parameter. It cannot repeatedly
+     return the same captured state as a fresh result.
    - Non-`io` call results are linear by default. When an operation takes a
      container with shared elements, direct destructuring of a pair of the
      container and an element preserves outer ownership of the container.

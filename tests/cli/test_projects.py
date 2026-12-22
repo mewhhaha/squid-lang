@@ -138,6 +138,26 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 self.assertEqual(source[error["start"]:error["end"]], "count")
                 self.assertEqual(server.build().wasm, good.wasm)
 
+    def test_returned_callback_ownership_survives_edits(self):
+        for path in (ROOT / "compiler-goose/tests/fixtures/owned_callbacks").glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        library = self.tmp / "producers.sq"
+        with self.session(frontend_workers=4) as server:
+            original = server.build()
+            self.assertTrue(original.success, original.diagnostics)
+            for before, after, code in [
+                ("(next: own a) => next", "(next: own a) => value", "result_not_owned"),
+                ("func (row: #[U32]) => row.copy", "func row => row", "lent_result_value"),
+            ]:
+                with self.subTest(edit=after):
+                    sources = {library: library.read_text().replace(before, after)}
+                    edited = server.build(sources=sources)
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], code, edited.diagnostics)
+                    with self.session() as fresh:
+                        self.assertEqual(fresh.build(sources=sources).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build().wasm, original.wasm)
+
     def test_callback_traits_keep_effects_and_ownership(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/callback_traits").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())

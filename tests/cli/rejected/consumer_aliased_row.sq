@@ -1,0 +1,11 @@
+// rejects: lent_result_value
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+
+io update (n: U32): U32 =>
+  let rows = #[#[11u32]]
+  let out = iter.reduce (consume.array ()) rows
+  if out.length == 0 or out[0].length == 0: return 0
+  out[0][0] := n
+  if rows.length == 0 or rows[0].length == 0: return 0
+  return rows[0][0]

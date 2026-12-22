@@ -1,0 +1,38 @@
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+import * as producers from "./producers"
+
+io snapshots (n: U32): #[U32] =>
+  let rows = #[#[11u32], #[17]]
+  let sink = consume.fold #[]
+    (func (acc: own #[#[U32]]) -> (row: #[U32]) => acc.push row.copy)
+    (func (acc: own #[#[U32]]) => acc)
+  let out = iter.reduce sink rows
+  if out.length < 2 or out[1].length == 0: return #[]
+  out[1][0] := n
+  if rows.length < 2 or rows[1].length == 0: return #[]
+  return #[rows[1][0], out[1][0]]
+
+io handoff (n: U32): #[U32] =>
+  let (row, next) = producers.start #[11u32]
+  let copy = producers.copier ()
+  let out = next (copy.apply row)
+  if out.length == 0: return #[]
+  out[0] := n
+  if row.length == 0: return #[]
+  return #[row[0], out[0]]
+
+io scalar (n: U32): U32 =>
+  let r = producers.reader ()
+  let $producers.Leaf {read: f} = producers.leaf () else: return 0
+  let (values, count) = iter.reduce (consume.all (consume.array (), consume.count ())) #[n]
+  return r.apply n + count + f values
+
+// The decoder creates a fresh row for each call.
+io generated (n: U32): #[U32] =>
+  let box = producers.forward ($producers.Decoder {make: func v => #[v]})
+  let $Just first = box.get 11u32 else: return #[]
+  let $Just second = box.get 11u32 else: return #[]
+  if first.length == 0 or second.length == 0: return #[]
+  first[0] := n
+  return #[first[0], second[0]]

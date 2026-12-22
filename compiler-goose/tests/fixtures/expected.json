@@ -6061,6 +6061,95 @@
    "wasm_bytes": 6930,
    "wasm_sha256": "5941492d791f1d815b00b3dc7945528b1ac1c520ac7b2652f8a0d236b82f2aea"
   },
+  "owned_callbacks/main.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 9,
+     "body_lowerings": 10,
+     "check_occurs_steps": 346,
+     "checker": {
+      "associated_steps": 11651,
+      "inference_steps": 12024,
+      "instantiations": 59,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 1,
+      "obligations_appended": 4,
+      "pending_peak": 4,
+      "projection_memo_hits": 0,
+      "shared_uses": 2,
+      "use_expansions": 2
+     },
+     "core_nodes": 20056,
+     "effect_rows": 249,
+     "emitted_functions": 66,
+     "filename": "owned_callbacks/main.sq",
+     "files": 14,
+     "imported_schemes": 21,
+     "kind": "compilation",
+     "row_versions": 105,
+     "shared_modules": 0,
+     "source_bytes": 243980,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 35080,
+     "type_nodes": 2645,
+     "type_versions": 157,
+     "wasm_bytes": 12280
+    }
+   ],
+   "wasm_bytes": 12280,
+   "wasm_sha256": "66f1b3ae0f02b77be25a8aa309ca88eb28d5d422ac94022ef675d51de8bf17ff"
+  },
+  "owned_callbacks/producers.sq": {
+   "exit": 1,
+   "records": [
+    {
+     "code": "no_entry",
+     "end": 0,
+     "filename": "owned_callbacks/producers.sq",
+     "kind": "diagnostic",
+     "message": "A build requires at least one io, #kernel, or #process declaration",
+     "stage": "emit",
+     "start": 0
+    },
+    {
+     "body_elaborations": 5,
+     "body_lowerings": 5,
+     "check_occurs_steps": 44,
+     "checker": {
+      "associated_steps": 36,
+      "inference_steps": 98,
+      "instantiations": 1,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5247,
+     "effect_rows": 38,
+     "emitted_functions": 0,
+     "filename": "owned_callbacks/producers.sq",
+     "files": 2,
+     "imported_schemes": 1,
+     "kind": "compilation",
+     "row_versions": 9,
+     "shared_modules": 0,
+     "source_bytes": 70794,
+     "stage": "build-project",
+     "success": false,
+     "syntax_nodes": 77,
+     "type_nodes": 326,
+     "type_versions": 19,
+     "wasm_bytes": 0
+    }
+   ]
+  },
   "ownership_branches.sq": {
    "exit": 0,
    "records": [

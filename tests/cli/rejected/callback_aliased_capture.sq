@@ -1,0 +1,11 @@
+// rejects: lent_result_value
+func remember x => {read: func () => x}
+
+io update (n: U32): U32 =>
+  let input = #[11u32]
+  let stored = remember input
+  let out = stored.read ()
+  if out.length == 0: return 0
+  out[0] := n
+  if input.length == 0: return 0
+  return input[0]
