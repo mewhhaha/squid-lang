@@ -37,8 +37,53 @@ class RasterLoops(unittest.TestCase):
         return result.stderr
 
     def test_spark_carry(self):
-        module, _ = self.build("spark_carry")
+        module, wat = self.build("spark_carry")
+        for fn in ("main", "resize", "guarded"):
+            code = body(wat, fn)
+            self.assertNotIn("call $runtime.check", code)
+            self.assertGreater(code.index("call $runtime.create"), code.index("loop "))
+        skipped, _ = self.build("spark_carry", "skipped", lambda source: source.replace(
+            "if i % 2 == 0:", "if i > n:"))
+        self.assertEqual(cli("run", skipped, "guarded", "3"), "#[]")
         subprocess.run(["node", HERE / "raster_loops.mjs", "spark", module], check=True)
+
+    def test_vector_result(self):
+        module, wat = self.build("vector_result")
+        main = body(wat, "main")
+        self.assertIn("v128.any_true", main)
+        self.assertNotIn("f32.const nan", main)
+        self.assertNotIn("i64x2.extract_lane", main)
+        self.assertIn("i8x16.extract_lane_u 12", main)
+        blit = body(wat, "blit").rsplit("loop ", 1)[1].split("i32.const 49152", 1)[0]
+        self.assertEqual(blit.count("v128.load"), 2)
+        self.assertEqual(blit.count("unreachable"), 2)
+        self.assertNotIn("call $runtime.check", blit)
+        self.assertEqual(cli("run", module, "main", "0"), "1")
+        self.assertEqual(cli("run", module, "main", "7"), "15")
+        self.assertEqual(cli("run", module, "blit", "0"), "#[]")
+        self.assertEqual(cli("run", module, "blit", "1"), "#[3, 0, 0, 0, 0, 0, 0, 0]")
+
+        def observe(source):
+            return source.replace("let (y, bytes) = lanes x", "let (first, _, _, _) = bits").replace(
+                "F32.to_u32 y + U8.to_u32 (simd.u8_extract 12 bytes)", "first")
+
+        raw, code = self.build("vector_result", "observe", observe)
+        self.assertIn("f32.const nan", body(code, "main"))
+        self.assertEqual(cli("run", raw, "main", "0"), str(0x7FC00000))
+        payload, _ = self.build("vector_result", "payload", lambda source: observe(source).replace(
+            "simd.f32_splat (x / x)", "simd.f32_from_bits (simd.u32_splat n)"))
+        self.assertEqual(cli("run", payload, "main", str(0x7FA12345)), str(0x7FA12345))
+
+    def test_row_window(self):
+        module, wat = self.build("row_window")
+        main = body(wat, "main")
+        self.assertIn("i64.gt_u", main.split("loop ", 1)[0])
+        inner = main.rsplit("loop ", 1)[1].split("i32.store", 1)[0]
+        self.assertEqual(inner.count("i32.load8_u"), 4)
+        self.assertNotIn("unreachable", inner)
+        conditional, _ = self.build("row_window", "conditional", lambda source: source.replace(
+            "  let p =", "  if stride == 9: return 7\n  let p ="))
+        subprocess.run(["node", HERE / "raster_loops.mjs", "window", module, conditional], check=True)
 
     def test_packed(self):
         module, wat = self.build("packed_stream")
@@ -47,6 +92,7 @@ class RasterLoops(unittest.TestCase):
         # Four field buffers, with no additional contiguous array for the call.
         self.assertEqual(body(wat, "scan").count("call $runtime.open_array"), 4)
         self.assertNotIn("call $runtime.open_array", body(wat, "scalar_sum"))
+        self.assertNotIn("call $runtime.check", body(wat, "scan").split("loop ", 1)[1])
         for fn in ("sum", "scalar", "edges"):
             consumer = body(wat, fn)
             self.assertNotRegex(consumer, r"memory.copy|call \$runtime\.(create|push|copy|open_array)")
@@ -61,6 +107,12 @@ class RasterLoops(unittest.TestCase):
         module, wat = self.build("coordinate_stream")
         self.assertNotIn("call_indirect", wat)
         self.assertNotIn("squid:par", wat)
+        self.assertNotIn("call $named.byte#", wat)
+        self.assertNotIn("call $named.signed#", wat)
+        mixed = body(wat, "mixed")
+        self.assertIn("f32.neg", mixed)
+        self.assertNotIn("f32.sub", mixed)
+        self.assertNotIn("global.set", mixed.split("loop ", 1)[1].split("call $runtime.push", 1)[0])
         self.assertEqual(cli("run", module, "main", "#[1, 2, 3]"), "12.0")
         self.assertEqual(cli("run", module, "mixed", "#[5, 3, 1, 2]"), "#[5.0, 2.0, 2.0, 260.0]")
         self.assertEqual(cli("run", module, "first", "#[5]"), "5.0")
