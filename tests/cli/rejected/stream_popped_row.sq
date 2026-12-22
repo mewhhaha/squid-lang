@@ -1,0 +1,9 @@
+// rejects: aliased_update
+import * as iter from "std/iter"
+
+io read (n: U32): U32 =>
+  let input = #[#[11u32], #[17]]
+  let rows = iter.from_array input |> iter.collect_array
+  (rows, let item) := self.pop
+  input[1][0] := n
+  return item[0]

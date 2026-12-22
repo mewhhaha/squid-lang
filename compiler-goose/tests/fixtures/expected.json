@@ -7730,6 +7730,95 @@
     }
    ]
   },
+  "stream_borrows/main.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 10,
+     "body_lowerings": 12,
+     "check_occurs_steps": 458,
+     "checker": {
+      "associated_steps": 20364,
+      "inference_steps": 21077,
+      "instantiations": 123,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 1,
+      "obligations_appended": 12,
+      "pending_peak": 7,
+      "projection_memo_hits": 0,
+      "shared_uses": 4,
+      "use_expansions": 4
+     },
+     "core_nodes": 19656,
+     "effect_rows": 465,
+     "emitted_functions": 44,
+     "filename": "stream_borrows/main.sq",
+     "files": 14,
+     "imported_schemes": 29,
+     "kind": "compilation",
+     "row_versions": 170,
+     "shared_modules": 0,
+     "source_bytes": 248623,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 34591,
+     "type_nodes": 3707,
+     "type_versions": 245,
+     "wasm_bytes": 11565
+    }
+   ],
+   "wasm_bytes": 11565,
+   "wasm_sha256": "7671fd512e103b5572705dd793e19c9f69b7ce620283d33de356aa638aec57a8"
+  },
+  "stream_borrows/rows.sq": {
+   "exit": 1,
+   "records": [
+    {
+     "code": "no_entry",
+     "end": 0,
+     "filename": "stream_borrows/rows.sq",
+     "kind": "diagnostic",
+     "message": "A build requires at least one io, #kernel, or #process declaration",
+     "stage": "emit",
+     "start": 0
+    },
+    {
+     "body_elaborations": 5,
+     "body_lowerings": 6,
+     "check_occurs_steps": 172,
+     "checker": {
+      "associated_steps": 9912,
+      "inference_steps": 10198,
+      "instantiations": 26,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 5,
+      "pending_peak": 5,
+      "projection_memo_hits": 0,
+      "shared_uses": 1,
+      "use_expansions": 0
+     },
+     "core_nodes": 19361,
+     "effect_rows": 192,
+     "emitted_functions": 0,
+     "filename": "stream_borrows/rows.sq",
+     "files": 13,
+     "imported_schemes": 4,
+     "kind": "compilation",
+     "row_versions": 47,
+     "shared_modules": 0,
+     "source_bytes": 246918,
+     "stage": "build-project",
+     "success": false,
+     "syntax_nodes": 34210,
+     "type_nodes": 1492,
+     "type_versions": 65,
+     "wasm_bytes": 0
+    }
+   ]
+  },
   "stream_bounds.sq": {
    "exit": 0,
    "records": [

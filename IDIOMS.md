@@ -73,6 +73,10 @@ uses the original to compute the next item only if the consumer continues.
 For U32 the [pipeline benchmark](benchmarks/iterators/pipelines.sq) compiles
 to the same loop with or without the copy. Arrays still need real storage.
 
+When collecting arrays, choose where to copy. `iter.collect_array` owns
+the outer array and can share rows with the input. Use `row.copy` before
+editing a single row, or `#[row.copy | row <- source]` to edit them all.
+
 ## 2. Zero-Copy Ownership, `own`, and In-Place Updates
 
 - **Borrow by default.** An unannotated parameter (`func sum (xs: #[U32])`) borrows with zero copies and leaves ownership with the caller.

@@ -1241,6 +1241,12 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      outer storage and shared elements when its signature preserves the
      container and the operation needs only outer ownership. Storing a
      borrowed element can leave a container in this state.
+   - A borrowed element may also arrive through a stream. For example,
+     collecting a stream of arrays gives the caller its own outer array.
+     Its rows may still alias the input or each other. While a row can
+     still be read through the result, the source of that row stays
+     borrowed. This applies through a generic forwarding function and
+     when a row is removed from the result.
    - Non-`io` call results are linear by default. When an operation takes a
      container with shared elements, direct destructuring of a pair of the
      container and an element preserves outer ownership of the container.
@@ -1264,7 +1270,9 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      borrows the entire input and preserves the reader's effects. This
      conversion cannot transfer ownership or return a borrowed view.
 4. **Explicit `@copy` and `@freeze`:**
-   - `@copy x`: explicit independent linear clone (`O(n)`). When `x` is already
+   - `@copy x`: explicit independent linear clone (`O(n)`). Copying an array
+     copies its slots. Shared elements stay shared. To edit the inner
+     arrays of `rows`, use `#[row.copy | row <- rows]`. When `x` is already
      linear at its last use, `@copy x` compiles to a zero-cost move.
    - `@freeze x`: `O(1)` linear transfer `own T -> *T` (same memory, zero copy).
      A generic `own #[a]` may be frozen when the concrete element is flat.

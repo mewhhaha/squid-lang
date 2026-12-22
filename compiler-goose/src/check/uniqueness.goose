@@ -3100,7 +3100,17 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         // the function: it shares its arguments and its result is not
         // unique.
         let lent_given = lentArgument(self_, m, id);
-        if !lent_given && trusted(self_, m, binding) && reader(self_, m, binding) && count >= self_.reader_arity[binding] as i64 && lentHere(self_, m, binding, used_at) {
+        let reads = !lent_given && trusted(self_, m, binding) && reader(self_, m, binding) && count >= self_.reader_arity[binding] as i64 && lentHere(self_, m, binding, used_at);
+        // Only a concrete container in the declaration guarantees fresh
+        // outer storage. A bare type variable could alias the entire input.
+        var shared_items = false;
+        if reads {
+            var result = m.bindings[binding].scheme.root;
+            for _ in 0..self_.reader_arity[binding] { result = m.types.node(result).b; }
+            shared_items = element(self_, m, result).present && owns(self_, m, result);
+        }
+        if shared_items && tag == core::Tag.apply { self_.lent_arguments[head] = true; }
+        if reads && !shared_items {
             var shared = Value { .. };
             if tag == core::Tag.call {
                 for child in m.call(id).arguments { let value = visit(self_, m, child); sharedWith(self_, shared, value); }
@@ -3164,9 +3174,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             // With all its arguments the call only borrows them. A part
             // of the result that borrows (a function, when arguments are
             // still missing) may hold them, so then they are shared.
-            let holder = lends(self_, m, n.ty) || (unresolved && openType(self_, m, n.ty)) || (returns_lent && (holds(self_, m, n.ty) || openType(self_, m, n.ty)));
+            let holder = shared_items || lends(self_, m, n.ty) || (unresolved && openType(self_, m, n.ty)) || (returns_lent && (holds(self_, m, n.ty) || openType(self_, m, n.ty)));
             var non_esc: u32 = 0;
-            if holder && !unresolved { non_esc = nonEscaping(self_, m, binding, count); }
+            if holder && !unresolved && !shared_items { non_esc = nonEscaping(self_, m, binding, count); }
             var exits = false;
             let base = self_.captured.len;
             let ends = self_.briefs.len;
@@ -3229,6 +3239,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             var fact: Fact = none;
             // (a result of a type that is not known yet is its caller's too)
             if !returns_lent && (owns(self_, m, n.ty) || openType(self_, m, n.ty)) { fact = deep; }
+            if shared_items { return Value { fact: shell, exits: exits, weakened_site: id, .. }; }
             if partial { fact = once; }
             return Value { fact: fact, exits: exits, .. };
         }
@@ -3931,6 +3942,54 @@ fn hasComptimeReflect(self_: Analyzer&, m: const Module&, binding: u32) -> bool 
 fn readerOwnMask(m: const Module&, binding: u32) -> u32 {
     return m.bindings[binding].capability_parameters.own | (typeTaking(m, m.bindings[binding].scheme.root) as! u32);
 }
+// A push source is a callback but its step receives borrowed data.
+// A consumer may store an item just as a reader may store a parameter.
+fn yieldsVariable(self_: Analyzer&, m: const Module&, variable: u32, ty: u32) -> bool {
+    if !pushSource(self_, m, ty) { return false; }
+    let step = m.types.node(m.types.node(ty).a);
+    return occurs(m, variable, m.types.node(step.b).a, true, 0);
+}
+recursive fn lentParameter(self_: Analyzer&, m: const Module&, binding: u32, variable: u32, ty: u32, depth: u32 = 0) -> bool {
+    if occurs(m, variable, ty, true, 0) || yieldsVariable(self_, m, variable, ty) { return true; }
+    // A [T] parameter keeps the receiver and its item type related
+    // through the inferred drive_steps signature, outside the arrow.
+    let goals = m.bindings[binding].scheme.obligations;
+    for goal in m.obligations[goals.start..goals.start + goals.len] {
+        if goal.kind == types::ObligationKind.callee_use {
+            // A forwarding helper can retain this relationship in a
+            // shared instantiation. Match the item and receiver together.
+            let callee = goal.identity.decl;
+            if callee == 0 || callee >= m.bindings.len { continue; }
+            let product = m.types.node(goal.ty);
+            if product.tag != types::Tag.product { continue; }
+            let actual = m.types.list(types::List { product.a, product.b });
+            let formal = m.types.list(m.binding(callee).public_variables);
+            for item, i in formal {
+                if i >= actual.len || !occurs(m, variable, actual[i], true, 0) { continue; }
+                for receiver, j in formal {
+                    if j >= actual.len || !occurs(m, actual[j], ty, true, 0) { continue; }
+                    if depth >= 32 || lentParameter(self_, m, callee, item, receiver, depth + 1) { return true; }
+                }
+            }
+            continue;
+        }
+        if goal.kind != types::ObligationKind.field || !occurs(m, goal.ty, ty, true, 0) { continue; }
+        if !yieldsVariable(self_, m, variable, goal.result) { continue; }
+        let name = m.fieldSpelling(goal.name);
+        if name.present && name.value == "drive_steps" { return true; }
+    }
+    return false;
+}
+fn borrowedVariable(self_: Analyzer&, m: const Module&, binding: u32, variable: u32, own: u32) -> bool {
+    var parameter = m.bindings[binding].scheme.root;
+    for position in 0..self_.reader_arity[binding] {
+        let taken_over = position < 32 && (own >> (position as u32)) & 1 != 0;
+        let arrow = m.types.node(parameter);
+        if !taken_over && lentParameter(self_, m, binding, variable, arrow.a) { return true; }
+        parameter = arrow.b;
+    }
+    return false;
+}
 // Whether `binding` is a generic function that may return what it was lent:
 // a type variable of its scheme occurs in its result and, as data, in a
 // parameter it does not take over. Also sets how many arguments its type
@@ -3954,13 +4013,7 @@ fn reader(self_: Analyzer&, m: const Module&, binding: u32) -> bool {
     for variable in variables {
         let in_result = keeps(m, scheme.root, arity as i64, variable);
         if in_result { has_result_var = true; }
-        var in_lent_param = false;
-        var parameter = scheme.root;
-        for position in 0..(arity as i64) {
-            let taken_over = position < 32 && (own >> (position as! u32)) & 1 != 0;
-            if !taken_over && occurs(m, variable, m.types.node(parameter).a, true, 0) { in_lent_param = true; break; }
-            parameter = m.types.node(parameter).b;
-        }
+        let in_lent_param = borrowedVariable(self_, m, binding, variable, own);
         if in_lent_param { has_param_var = true; }
         if in_result && in_lent_param { found = true; break; }
     }
@@ -4048,13 +4101,7 @@ fn lentHereCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32
     for variable in m.types.list(scheme.variables) {
         let in_result = keeps(m, scheme.root, arity, variable);
         if !in_result && !comptime { continue; }
-        var lent = false;
-        var parameter = scheme.root;
-        for position in 0..arity {
-            let taken_over = position < 32 && (own >> (position as! u32)) & 1 != 0;
-            if !taken_over && occurs(m, variable, m.types.node(parameter).a, true, 0) { lent = true; break; }
-            parameter = m.types.node(parameter).b;
-        }
+        let lent = borrowedVariable(self_, m, binding, variable, own);
         if !lent && !comptime { continue; }
         let var_owns = (in_result || lent) && instanceOwns(self_, m, scheme.root, actual, variable, 0);
         if in_result && lent && var_owns { return true; }
@@ -4130,7 +4177,7 @@ recursive fn lend(self_: Analyzer&, m: const Module&, child: u32, holder: bool, 
         self_.argument_places.push(held_place);
     }
     if holder {
-        if value.fact == once && lends_to != 0 && bindReader(self_, m, child, value.origin, lends_to, true) { return value; }
+        if lends_to != 0 && (value.fact == once || pushSource(self_, m, m.typeOf(child))) && bindReader(self_, m, child, value.origin, lends_to, true) { return value; }
         held(self_, m, child, value, lends_to, brief);
     }
     return value;
@@ -4684,9 +4731,9 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
         if hasOwnCallback(m, param_tys[pos], 0) { any_own_callback = true; }
         if map_removal || deep_extend { continue; }
         if ((own_mask >> (pos as! u32)) & 1) != 0 { continue; }
-        if !owns(self_, m, m.typeOf(arguments[pos])) { continue; }
+        if !holds(self_, m, m.typeOf(arguments[pos])) { continue; }
         for variable in variables {
-            if occurs(m, variable, param_tys[pos], true, 0) && keeps(m, scheme.root, arity, variable) && instanceOwns(self_, m, scheme.root, used_at, variable, 0) {
+            if lentParameter(self_, m, binding, variable, param_tys[pos]) && keeps(m, scheme.root, arity, variable) && instanceOwns(self_, m, scheme.root, used_at, variable, 0) {
                 stored_mask |= (1 as u32) << (pos as! u32);
                 break;
             }
@@ -4868,7 +4915,9 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
             rejectSubject(self_, m, child, core::Code.own_argument, subject, rej_wsite);
         }
         if accepted && named != 0 {
-            if holder && self_.loan_holds[named] != 0 { kill(self_, named); }
+            // The result of a pop can outlive the shell that lent its
+            // element. The last read of the shell cannot end that loan.
+            if (holder || allow_shell) && self_.loan_holds[named] != 0 { kill(self_, named); }
             set(self_, named, spent);
             if self_.collect_origins { if call_node != 0 { self_.killer[named] = call_node; } else { self_.killer[named] = child; } }
         } else if accepted && part.len != 0 && value.origin == part.binding {
@@ -5687,6 +5736,11 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
                     return Value { fact: fact, exits: exits, .. };
                 }
                 return Value { fact: container.fact, origin: container.origin, exits: exits, .. };
+            }
+            if local(self_, container.origin) && self_.loan_holds[container.origin] != 0 && holds(self_, m, n.ty) {
+                let old = self_.facts[container.origin];
+                kill(self_, container.origin);
+                set(self_, container.origin, old);
             }
             return Value { exits: exits, .. };
         }

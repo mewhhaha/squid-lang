@@ -1,0 +1,50 @@
+import * as iter from "std/iter"
+import * as rows from "./rows"
+
+// Reading the last item ends the loan of the input.
+io resume (n: U32): U32 =>
+  let input = #[#[11u32], #[17]]
+  let source = iter.from_array input
+  let renamed = source
+  let result = rows.forwarded renamed
+  if result.length < 2 or result[1].length == 0: return 0
+  let x = result[1][0]
+  if input.length >= 2 and input[1].length > 0:
+    input[1][0] := n
+    return x + input[1][0]
+  return 0
+
+// The array belongs to the caller. Its rows can still be shared.
+io edit (n: U32): U32 =>
+  let input = #[#[11u32], #[17]]
+  let result = rows.gathered input
+  result := self.push #[n]
+  if result.length == 0: return 0
+  (result, let item) := self.pop
+  if result.length < 2 or item.length == 0: return 0
+  return result.length + item[0]
+
+// Copy each row when the result needs mutable inner arrays.
+io snapshots (n: U32): #[U32] =>
+  let input = #[#[11u32], #[17]]
+  let result = #[row.copy | row <- (iter.from_array input)]
+  if result.length == 0 or result[0].length == 0: return #[]
+  result[0][0] := n
+  if input.length == 0 or input[0].length == 0: return #[]
+  return #[input[0][0], result[0][0]]
+
+io independent (n: U32): #[U32] =>
+  let input = #[#[11u32], #[17]]
+  let result = iter.from_array input |> iter.collect_array
+  if result.length == 0: return #[]
+  (result, let item) := self.pop
+  let snapshot = item.copy
+  if snapshot.length == 0 or item.length == 0: return #[]
+  snapshot[0] := n
+  return #[item[0], snapshot[0]]
+
+io appended (n: U32): U32 =>
+  let input = #[#[11u32], #[17]]
+  let first = rows.append (iter.from_array input) #[]
+  let second = rows.append_view input #[]
+  return first.length + second.length + n

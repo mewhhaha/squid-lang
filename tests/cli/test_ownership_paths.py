@@ -39,6 +39,38 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_collected_rows_keep_their_input_borrow(self):
+        folder = FIXTURES / "stream_borrows"
+        (self.work / "rows.sq").write_bytes((folder / "rows.sq").read_bytes())
+        self.compile((folder / "main.sq").read_text())
+        for name, result in [("resume", "22"), ("edit", "7"), ("snapshots", "#[11, 5]"),
+                             ("independent", "#[17, 5]"), ("appended", "9")]:
+            with self.subTest(method=name):
+                self.assertEqual(cli("run", self.module, name, "5"), result)
+
+        source = """import * as iter from "std/iter"
+import * as rows from "./rows"
+io run (n: U32): U32 =>
+  let input = #[#[11u32], #[17]]
+  let result = SOURCE
+  ACTION
+"""
+        for method in ["iter.from_array input |> iter.collect_array",
+                       "iter.from_view (&input[..]) |> iter.collect_array_with_capacity 4",
+                       "rows.collect input", "rows.gathered input",
+                       "rows.forwarded (iter.from_array input)",
+                       "rows.append (iter.from_array input) #[]", "rows.append_view input #[]"]:
+            for action in [
+                "result[0][0] := n\n  return input[0][0]",
+                "input[0][0] := n\n  return result[0][0]",
+                "(result, let item) := self.pop\n  item[0] := n\n  return input[1][0]",
+                "(result, let item) := self.pop\n  input[1][0] := n\n  return item[0]",
+                "let item = @storage.pop result\n  input[1][0] := n\n  return item[0]",
+            ]:
+                with self.subTest(source=method, action=action):
+                    self.compile(source.replace("SOURCE", method).replace("ACTION", action),
+                                 "aliased_update")
+
     def test_single_use_stream_moves(self):
         source = (FIXTURES / "stream_moves.sq").read_text()
         self.compile(source)

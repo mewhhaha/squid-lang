@@ -1693,6 +1693,12 @@ func multiples (n: U32): #[U32] =>
   return iter.range 0 n |> scale 3 |> iter.collect_array
 ```
 
+When a stream yields arrays, collecting it gives you a new outer array.
+You can append and pop rows, but a row may still be shared with the
+input. Copy just the row you want to edit with `let draft = row.copy`.
+If every row needs to change, `#[row.copy | row <- source]` makes the
+copies in one traversal.
+
 Each input contributes one scalar, so the compiler can reserve space for
 `n` items once and skip the growth check on each push. The same optimization
 works for arrays and views, nested helpers and simple `iter.map` calls.
