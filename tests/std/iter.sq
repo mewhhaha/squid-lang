@@ -541,3 +541,54 @@ test "adaptive filtering promotes a sparse prefix once across repeated ranks":
   use test.eq "nine directory entries, 18 positions and two words" 124u32 bytes
   use test.eq "sparse to shifted bitmap" #[2600u32, 2620u32, 4096u32, 4097u32] across
   use test.eq "last partial word" 4161u32 last
+
+@[test.suite]
+test "shorter zip input and cancellation both stop the mapper":
+  let xs = #[1u32, 2, 3]
+  let ys = #[0u32, 4, 5]
+  let left = iter.zip_views (&xs[1..]) ys |> iter.collect_array
+  use test.eq "left ends" #[(2u32, 0u32), (3, 4)] left
+  let right = iter.zip xs (&ys[1..]) |> iter.collect_array
+  use test.eq "right ends" #[(1u32, 4u32), (2, 5)] right
+  use test.eq "empty" 0u32 (iter.zip_arrays xs (#[0u32].truncate 0) |> iter.count)
+  use one <- iter.zip_with (func a -> b =>
+    use test.eq "no call after the limit" 1u32 a
+    return a + b) xs (&ys[1..]) |> iter.take 1 |> iter.collect_array
+  use test.eq "first sum" #[5u32] one
+
+@[test.suite]
+test "borrowed chunks, windows and strides honor the visible range":
+  let input = #[99u32, 3, 4, 5, 6, 7, 99]
+  let xs = &input[1..6]
+  let upper = 4294967295u32
+  use test.eq "partial chunk" #[7u32, 11, 7] (iter.chunks 2 xs |> iter.map (func part => iter.sum_of part) |> iter.collect_array)
+  use test.eq "maximum chunk" #[25u32] (iter.chunks upper xs |> iter.map (func part => iter.sum_of part) |> iter.collect_array)
+  use test.eq "whole window" #[25u32] (iter.windows xs.length xs |> iter.map (func part => iter.sum_of part) |> iter.collect_array)
+  use test.eq "no chunks" 0u32 (iter.chunks 0 xs |> iter.count)
+  use test.eq "empty input" 0u32 (iter.chunks 1 (&xs[..0]) |> iter.count)
+  use test.eq "empty windows" 0u32 (iter.windows 0 xs |> iter.count)
+  use test.eq "overlong" 0u32 (iter.windows upper xs |> iter.count)
+  use test.eq "maximum stride" #[4u32] (iter.from_view_step 1 upper xs |> iter.collect_array)
+  use test.eq "zero stride" 0u32 (iter.from_view_step 0 0 xs |> iter.count)
+  use test.eq "past end" 0u32 (iter.from_view_step upper 1 xs |> iter.count)
+
+@[test.suite]
+test "direct sums use the element type and preserve source effects":
+  let xs: #[F32] = #[1.5, 0.25, 2.0]
+  use test.eq "fraction" 3.75f32 (iter.sum_of xs)
+  use test.eq "empty" 0.0f32 (iter.sum_of (&xs[..0]))
+  use test.eq "wrapping" 2u32 (iter.sum_of #[4294967295u32, 3])
+  use test.eq "wide" 4294967297u64 (iter.sum_of #[4294967295u64, 2])
+  use total <- iter.sum_of (iter.range 1 4 |> iter.map (func x =>
+    use test.holds "effect before adding each item" (x > 0)
+    return x))
+  use test.eq "effectful source" 6u32 total
+
+@[test.suite]
+test "chain only starts the next source if the consumer requests it":
+  use prefix <- iter.chain (iter.range 1 4) (iter.range 4 8 |> iter.map (func n =>
+    use test.holds "the second source never starts" false
+    return n)) |> iter.take 3 |> iter.collect_array
+  use test.eq "left prefix" #[1u32, 2, 3] prefix
+  let both = iter.chain (iter.range 0 2 |> iter.take 1) (iter.range 4 6) |> iter.collect_array
+  use test.eq "local limit" #[0u32, 4, 5] both

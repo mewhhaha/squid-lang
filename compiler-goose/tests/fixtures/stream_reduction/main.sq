@@ -20,3 +20,20 @@ io stopped (items: #[U32]): U32 =>
 
 io singles (items: #[U32]): U32 =>
   return iter.from_array items |> iter.map pair.square |> iter.sum
+
+io combined (items: #[U32]): U32 =>
+  if items.is_empty:
+    return 0
+  return iter.zip_with pair.multiply (&items[1..]) items |> iter.sum
+
+io skipped (items: #[U32]): #[U32] =>
+  return iter.zip_with pair.multiply items items |> iter.skip 1 |> iter.collect_array
+
+io squares (items: #[U32]): U32 =>
+  return iter.zip_with (func x -> y => x * y) items items |> iter.map pair.square |> iter.sum
+
+io cutoff (items: #[U32]): U32 =>
+  return iter.zip_with pair.multiply items items |> iter.take 2 |> iter.sum
+
+io wider (items: #[U32]): U64 =>
+  return iter.zip_with (func x -> y => x.to_u64 * y.to_u64) items items |> iter.sum

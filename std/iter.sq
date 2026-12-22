@@ -59,17 +59,8 @@ pub func range_rev (start: U32) -> (end: U32): [U32] => [i | i <- (start..end).r
 
 /// Push `start, start + stride, ...` while `< end`. A zero stride produces no items.
 @[inline]
-pub func range_step (start: U32) -> (end: U32) -> (stride: U32): [U32] => produce:
-  if stride == 0:
-    return ()
-  let i = start
-  for ever:
-    if i >= end:
-      break
-    yield i
-    if end - i <= stride:
-      break
-    i := self + stride
+pub func range_step (start: U32) -> (end: U32) -> (stride: U32): [U32] =>
+  [i | i <- (start..end).step stride]
 
 /// Push `value` `count` times.
 @[inline]
@@ -111,15 +102,9 @@ pub func successors (first: Maybe a) -> (next_fn: a -> Maybe a ! { | e }): [a] =
 
 /// Concatenate two push streams: run `first`, and if the consumer continues, run `second`.
 @[inline]
-pub func chain
-  (first: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
-  -> (second: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    use after_first <- first step init
-    if not after_first.more:
-      return after_first
-    return use second step after_first.value
+pub func chain (first: [a]) -> (second: [a]): [a] => produce:
+  first yield
+  second yield
 
 /// Repeat elements of `values` cyclically until the consumer stops. Empty input produces nothing.
 @[inline]
@@ -149,20 +134,8 @@ pub func from_view (values: &[a]): [a] => [value | value <- values]
 /// Push strided elements `values[start], values[start + stride], ...` while `< values.length` (bounds-check-free).
 /// A zero stride produces no items.
 @[inline]
-pub func from_view_step (start: U32)
-  -> (stride: U32)
-  -> (values: &[a])
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    if stride == 0:
-      return continue_with init
-    let state = continue_with init
-    for i in (start..values.length).step stride:
-      use next <- step state.value values[i]
-      state := next
-      if not state.more:
-        break
-    return state
+pub func from_view_step (start: U32) -> (stride: U32) -> (values: &[a]): [a] =>
+  [values[i] | i <- (start..values.length).step stride]
 
 /// Push every element of a packed collection `%[a]` in order.
 @[inline]
@@ -174,121 +147,40 @@ pub func from_seq (values: ~[a]): [a] => [value | value <- values]
 
 /// Push paired elements `(left[i], right[i])` up to `min left.length right.length`.
 @[inline]
-pub func zip_arrays (left: #[a])
-  -> (right: #[b])
-  -> (step: own acc -> ((a, b) -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    if left.length <= right.length:
-      for i in 0..left.length:
-        if i < right.length:
-          use next <- step state.value (left[i], right[i])
-          state := next
-          if not state.more:
-            break
-    else:
-      for i in 0..right.length:
-        if i < left.length:
-          use next <- step state.value (left[i], right[i])
-          state := next
-          if not state.more:
-            break
-    return state
+pub func zip_arrays (left: #[a]) -> (right: #[b]): [(a, b)] => zip left right
 
 /// Push paired elements `(left[i], right[i])` across two views up to `min left.length right.length`.
 @[inline]
-pub func zip_views (left: &[a])
-  -> (right: &[b])
-  -> (step: own acc -> ((a, b) -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    if left.length <= right.length:
-      for i in 0..left.length:
-        if i < right.length:
-          use next <- step state.value (left[i], right[i])
-          state := next
-          if not state.more:
-            break
-    else:
-      for i in 0..right.length:
-        if i < left.length:
-          use next <- step state.value (left[i], right[i])
-          state := next
-          if not state.more:
-            break
-    return state
+pub func zip_views (left: &[a]) -> (right: &[b]): [(a, b)] => zip left right
 
 /// Push paired elements `(left[i], right[i])` across any readable arrays or views
 /// up to `min left.length right.length` without allocating.
 @[inline]
-pub func zip left
-  -> right
-  -> (step: own acc -> ((a, b) -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    let n = if left.length < right.length then left.length else right.length
-    for i in 0..n:
-      use next <- step state.value (left.at i, right.at i)
-      state := next
-      if not state.more:
-        break
-    return state
+pub func zip left -> right: [(a, b)] => produce:
+  for i in 0..(order.min left.length right.length):
+    yield (left.at i, right.at i)
 
 /// Push `f left[i] right[i]` across two readable arrays or views up to `min left.length right.length`.
 @[inline]
-pub func zip_with (f: a -> (b -> c ! { | e }))
-  -> left
-  -> right
-  -> (step: own acc -> (c -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    let n = if left.length < right.length then left.length else right.length
-    for i in 0..n:
-      use combined <- f (left.at i) (right.at i)
-      use next <- step state.value combined
-      state := next
-      if not state.more:
-        break
-    return state
+pub func zip_with (f: a -> (b -> c ! { | e })) -> left -> right: [c] => produce:
+  for i in 0..(order.min left.length right.length):
+    use combined <- f (left.at i) (right.at i)
+    yield combined
 
 /// Push contiguous `&[a]` chunks of up to `size` elements from a view (or auto-borrowed array).
 @[inline]
-pub func chunks (size: U32)
-  -> (values: &[a])
-  -> (step: own acc -> (&[a] -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    if size == 0:
-      return continue_with init
-    let state = continue_with init
-    let i: U32 = 0
-    for ever:
-      if i >= values.length:
-        break
-      let rem = values.length - i
-      let end = if rem <= size then values.length else i + size
-      use next <- step state.value (values.slice_clamped i end)
-      state := next
-      if not state.more:
-        break
-      i := end
-    return state
+pub func chunks (size: U32) -> (values: &[a]): [&[a]] => produce:
+  for i in (0..values.length).step size:
+    let width = order.min size (values.length - i)
+    yield &values[i..i + width]
 
 /// Push overlapping `&[a]` sliding windows of length `size` from a view (or auto-borrowed array).
 @[inline]
-pub func windows (size: U32)
-  -> (values: &[a])
-  -> (step: own acc -> (&[a] -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    if size == 0 or size > values.length:
-      return continue_with init
-    let state = continue_with init
-    let limit = values.length - size + 1
-    for i in 0..limit:
-      use next <- step state.value (values.slice_clamped i (i + size))
-      state := next
-      if not state.more:
-        break
-    return state
+pub func windows (size: U32) -> (values: &[a]): [&[a]] => produce:
+  if size == 0 or size > values.length:
+    return ()
+  for i in 0..(values.length - size + 1):
+    yield &values[i..i + size]
 
 // ---------------------------------------------------------------------------
 // Transformers
@@ -1019,7 +911,10 @@ pub func sum (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! {
 /// Sum all elements of any `Iterable` directly without calling `from_iterable`.
 @[inline]
 pub func sum_of values =>
-  return from_iterable values |> sum
+  let total = Zero.zero ()
+  for value in values:
+    total := self + value
+  return total
 
 @[inline]
 func product_from (initial: own a)

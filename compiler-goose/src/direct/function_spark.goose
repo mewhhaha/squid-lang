@@ -6665,6 +6665,20 @@ fn streamZipRead(g: Generator&, f: Fn&, m: const Module&, id: u32, iter: u32, so
     return binding;
 }
 
+// Keep a named binary mapper attached to its defining module so edits
+// invalidate both the skip proof and vectorized reductions.
+fn binaryMapperBody(g: Generator&, m: const Module&, kc: const KnownClosure&) -> u32, u32, u32 {
+    if kc.kind == 2 { return binaryStreamBody(m, kc.id); }
+    if kc.kind != 1 || kc.cap_count != 0 { return 0, 0, 0; }
+    let body .= m.body(kc.id);
+    if !body || !body.is_function || body.runtime || body.exported ||
+        squid_parse_ast::isNoInlineHint(m.binding(kc.id).capability_parameters.inline_hint) { return 0, 0, 0; }
+    let params = m.bodyParameters(body);
+    if params.len != 2 { return 0, 0, 0; }
+    g.recordInlined(kc.unit, kc.id);
+    return params[0].binding, params[1].binding, body.root;
+}
+
 fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
     if mapper < 0 { return false; }
     let mk = f.known_closures[mapper];
@@ -6672,7 +6686,13 @@ fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
     let m .= g.units[mk.unit - 1];
     var used = false;
     var budget: i64 = 128;
-    if mk.kind == 1 && !binary && mk.cap_count <= 1 {
+    if binary {
+        let first, second, rhs = binaryMapperBody(g, m, mk);
+        if first == 0 || second == 0 || rhs == 0 { return false; }
+        let depth: u32 = if mk.kind == 1 { 1 } else { 0 };
+        return isPureNonTrappingPushExpr(g, f, m, peelStreamExpr(m, rhs), first, used, budget, mapper, second, depth);
+    }
+    if mk.kind == 1 && mk.cap_count <= 1 {
         let fn_body .= m.body(mk.id);
         if !fn_body || !fn_body.is_function || fn_body.runtime || fn_body.exported { return false; }
         let params = m.bodyParameters(fn_body);
@@ -6688,13 +6708,7 @@ fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
     var a = cl.parameter.binding;
     var b: u32 = 0;
     var body = unwrapStreamBody(m, cl.body);
-    if binary {
-        let first, second, rhs = binaryStreamBody(m, mk.id);
-        if rhs == 0 { return false; }
-        a = first;
-        b = second;
-        body = rhs;
-    } else if m.node(body).tag == core::Tag.suite || m.node(body).tag == core::Tag.block_ {
+    if m.node(body).tag == core::Tag.suite || m.node(body).tag == core::Tag.block_ {
         let stmts = m.children(body);
         if stmts.len != 2 { return false; }
         let first, second = streamPairBindings(m, stmts[0], a);
@@ -6704,6 +6718,22 @@ fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
         body = stmts[1];
     }
     return isPureNonTrappingPushExpr(g, f, m, peelStreamExpr(m, body), a, used, budget, mapper, b);
+}
+
+// A paired traversal either yields both reads or binds the result of
+// one binary mapper and yields that binding.
+fn zippedInputs(m: const Module&, item: u32, combined: u32) -> u32, u32, u32 {
+    if combined != 0 {
+        let bind = m.node(combined);
+        if bind.tag != core::Tag.bind || bind.c != 0 || localRef(m, item) != bind.a { return 0, 0, 0; }
+        let ok, mapper, left, right = matchCurriedApply2(m, bind.b);
+        if !ok { return 0, 0, 0; }
+        return left, right, mapper;
+    }
+    if m.node(item).tag != core::Tag.product { return 0, 0, 0; }
+    let pair = m.children(item);
+    if pair.len != 2 { return 0, 0, 0; }
+    return pair[0], pair[1], 0;
 }
 
 // zip and zip_with have already computed the shorter length. The
@@ -6739,22 +6769,8 @@ fn streamLoopStep(g: Generator&, f: Fn&, m: const Module&, id: u32, info: core::
         return step;
     }
     if info.kind != core::LoopKind.range { return 0; }
-    var left: u32 = 0;
-    var right: u32 = 0;
-    if combined {
-        let bind = m.node(stmts[0]);
-        if bind.tag != core::Tag.bind || bind.c != 0 || localRef(m, elem) != bind.a { return 0; }
-        let applied, mapper, a, b = matchCurriedApply2(m, bind.b);
-        if !applied || !pureStreamMapper(g, f, streamClosure(g, f, mapper), true) { return 0; }
-        left = a;
-        right = b;
-    } else {
-        if m.node(elem).tag != core::Tag.product { return 0; }
-        let pair = m.children(elem);
-        if pair.len != 2 { return 0; }
-        left = pair[0];
-        right = pair[1];
-    }
+    let left, right, mapper = zippedInputs(m, elem, if combined { stmts[0] } else { 0 });
+    if left == 0 || (mapper != 0 && !pureStreamMapper(g, f, streamClosure(g, f, mapper), true)) { return 0; }
     let l = streamZipRead(g, f, m, left, iter, zip_left);
     let r = streamZipRead(g, f, m, right, iter, zip_right);
     if l == 0 || r == 0 { return 0; }
@@ -7482,11 +7498,35 @@ fn matchStreamScan(g: Generator&, f: const Fn&, step: u32, pushes: bool) -> core
     return scan_op, scanOp(g, f, reduce_idx, pushes);
 }
 
+// zip_with supplies the first stage directly. The same vector checker
+// used by a tuple mapper verifies the expression before any code is emitted.
+fn binaryStreamStage(g: Generator&, f: Fn&, mapper: u32, reduction: StreamReduction&) -> bool {
+    let index = streamClosure(g, f, mapper);
+    if index < 0 { return false; }
+    let kc = f.known_closures[index];
+    if kc.cap_count != 0 || !g.hasUnit(kc.unit) || tagOf(g, kc.full_ty) != wasmty::Tag.function { return false; }
+    let signature = g.types.node(kc.full_ty);
+    if signature.a != wasmty::u32_ || tagOf(g, signature.b) != wasmty::Tag.function { return false; }
+    let tail = g.types.node(signature.b);
+    if tail.a != wasmty::u32_ || tail.b != wasmty::u32_ { return false; }
+    let m .= g.units[kc.unit - 1];
+    let first, second, body = binaryMapperBody(g, m, kc);
+    if first == 0 || second == 0 || body == 0 { return false; }
+    let ty = if kc.kind == 1 { m.binding(kc.id).ty } else { m.typeOf(kc.id) };
+    var env = kc.lambda_env;
+    g.types.match_(m, ty, kc.full_ty, env);
+    reduction.stages[0] = StreamStage {
+        unit: kc.unit, param: first, second: second, expr: peelStreamExpr(m, body), env: env,
+    };
+    reduction.count = 1;
+    return true;
+}
+
 fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes: bool, reduction: StreamReduction&) -> bool {
     var kc_idx = streamClosure(g, f, step_b);
     // At most three unary maps, plus the optional pair map and the final reducer.
     let limit: i64 = if zipped { 5 } else { 4 };
-    for hop in 0..limit {
+    for hop in reduction.count..limit {
         if kc_idx < 0 { return false; }
         let pair = zipped && hop == 0;
         let kc = f.known_closures[kc_idx];
@@ -8162,8 +8202,12 @@ fn tryEmitZippedStreamVectorReduceImpl(
         // instead break and return the final state after the loop.
         var step_rhs: u32 = 0;
         let bn = m.node(inner_body);
+        var combined: u32 = 0;
         if pushes {
-            step_rhs = streamStepCall(m, inner_body, target_back, loop_id);
+            if bn.tag != core::Tag.suite && bn.tag != core::Tag.block_ { return Error.none; }
+            let stmts = m.children(inner_body);
+            if stmts.len == 4 { combined = stmts[0]; }
+            step_rhs = streamStepStmts(m, if combined != 0 { stmts[1..] } else { stmts }, target_back, loop_id);
         } else if bn.tag == core::Tag.suite || bn.tag == core::Tag.block_ {
             let ch = m.children(inner_body);
             if ch.len == 2 {
@@ -8190,12 +8234,10 @@ fn tryEmitZippedStreamVectorReduceImpl(
         if pushes {
             if !streamField(m, a0, acc_iter, "value") { return Error.none; }
         } else if localRef(m, a0) != acc_iter { return Error.none; }
-        let pnode = m.node(a1);
-        if pnode.tag != core::Tag.product { return Error.none; }
-        let pch = m.children(a1);
-        if pch.len != 2 { return Error.none; }
-        let a = streamZipRead(g, f, m, pch[0], iter_b, va);
-        let b = streamZipRead(g, f, m, pch[1], iter_b, vb);
+        let left, right, mapper = zippedInputs(m, a1, combined);
+        if left == 0 || (mapper != 0 && !binaryStreamStage(g, f, mapper, reduction)) { return Error.none; }
+        let a = streamZipRead(g, f, m, left, iter_b, va);
+        let b = streamZipRead(g, f, m, right, iter_b, vb);
         if a == 0 || b == 0 || (guard_arr_b != 0 && guard_arr_b != a && guard_arr_b != b) {
             return Error.none;
         }

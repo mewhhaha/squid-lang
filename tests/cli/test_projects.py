@@ -121,19 +121,25 @@ io traversed (xs: #[U32]): #[U32] =>
             self.assertTrue(baseline.success, baseline.diagnostics)
             self.wasm.write_bytes(baseline.wasm)
             wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
-            for name in ("dot", "singles", "stopped", "separate"):
+            vector = ("dot", "singles", "combined", "squares")
+            for name in (*vector, "stopped", "separate", "cutoff", "wider"):
                 body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
-                self.assertEqual("i32x4.mul" in body, name in ("dot", "singles"), name)
+                self.assertEqual("i32x4.mul" in body, name in vector, name)
             for n in (0, 1, 15, 16, 17, 18, 67):
                 xs = [(7919 * i + 0xfffffff0) & 0xffffffff for i in range(n)]
                 adjacent = sum(a * b for a, b in zip(xs, xs[1:]))
                 squares = [x * x for x in xs]
-                for name, result in [("dot", adjacent), ("singles", sum(squares)),
+                for name, result in [("dot", adjacent), ("combined", adjacent), ("singles", sum(squares)),
+                                     ("squares", sum(x * x for x in squares)), ("cutoff", sum(squares[:2])),
                                      ("separate", sum(squares)), ("stopped", sum(squares[:2]))]:
                     with self.subTest(n=n, name=name):
                         self.assertEqual(cli("run", self.wasm, name, "#" + str(xs)), str(result & 0xffffffff))
 
-            changed = original.replace("x * y", "x + y", 1).replace("x * x", "x + x")
+                self.assertEqual(cli("run", self.wasm, "wider", "#" + str(xs)), str(sum(squares) & 0xffffffffffffffff))
+                self.assertEqual(cli("run", self.wasm, "skipped", "#" + str(xs)),
+                                 "#" + str([x & 0xffffffff for x in squares[1:]]))
+
+            changed = original.replace("x * y", "x + y", 2).replace("x * x", "x + x")
             edit = server.build(sources={mapper: changed})
             self.assertTrue(edit.success, edit.diagnostics)
             with self.session() as cold:
@@ -141,7 +147,14 @@ io traversed (xs: #[U32]): #[U32] =>
             self.wasm.write_bytes(edit.wasm)
             xs = list(range(34))
             self.assertEqual(cli("run", self.wasm, "dot", "#" + str(xs)), str(33 * 33))
+            self.assertEqual(cli("run", self.wasm, "combined", "#" + str(xs)), str(33 * 33))
             self.assertEqual(cli("run", self.wasm, "singles", "#" + str(xs)), str(2 * sum(xs)))
+            # The skipped prefix must still trap when the mapper can divide by zero.
+            changed = original.replace("x * y", "x / y")
+            unsafe = server.build(sources={mapper: changed})
+            self.assertTrue(unsafe.success, unsafe.diagnostics)
+            self.wasm.write_bytes(unsafe.wasm)
+            cli("run", self.wasm, "skipped", "#[0, 1, 2]", status=3)
             self.assertEqual(server.build().wasm, baseline.wasm)
 
     def test_implicit_views_across_modules(self):
