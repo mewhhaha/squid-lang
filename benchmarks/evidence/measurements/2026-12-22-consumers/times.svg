@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="480" viewBox="0 0 1000 480">
+<rect width="1000" height="480" rx="18" fill="#f8fafc"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#13243a">
+<text x="35" y="47" font-size="31" fill="#13243a" font-weight="700">Time to reduce 100,000 U32 values</text>
+<text x="35" y="81" font-size="19" fill="#40516a" font-weight="400">Median paired time relative to main at 705291d7. Shorter bars are faster.</text>
+<rect x="36" y="106" width="19" height="19" rx="3" fill="#a64f29"/>
+<text x="64" y="122" font-size="19" fill="#13243a" font-weight="400">PR nested</text>
+<rect x="247" y="106" width="19" height="19" rx="3" fill="#08766c"/>
+<text x="275" y="122" font-size="19" fill="#13243a" font-weight="400">New nested</text>
+<rect x="467" y="106" width="19" height="19" rx="3" fill="#3968b0"/>
+<text x="495" y="122" font-size="19" fill="#13243a" font-weight="400">New four</text>
+<text x="35" y="198" font-size="22" fill="#13243a" font-weight="700">PR x64</text>
+<text x="35" y="223" font-size="17" fill="#52657c" font-weight="400">wtime 0.18.10</text>
+<rect x="262" y="165" width="471.4" height="21" rx="3" fill="#a64f29"/>
+<text x="743.4" y="182" font-size="18" fill="#a64f29" font-weight="700">1.964×</text>
+<rect x="262" y="192" width="144.2" height="21" rx="3" fill="#08766c"/>
+<text x="416.2" y="209" font-size="18" fill="#08766c" font-weight="700">0.601×</text>
+<rect x="262" y="219" width="115.0" height="21" rx="3" fill="#3968b0"/>
+<text x="387.0" y="236" font-size="18" fill="#3968b0" font-weight="700">0.479×</text>
+<text x="35" y="302" font-size="22" fill="#13243a" font-weight="700">Current x64</text>
+<text x="35" y="327" font-size="17" fill="#52657c" font-weight="400">wtime 0.18.34</text>
+<rect x="262" y="269" width="599.6" height="21" rx="3" fill="#a64f29"/>
+<text x="871.6" y="286" font-size="18" fill="#a64f29" font-weight="700">2.498×</text>
+<rect x="262" y="296" width="198.1" height="21" rx="3" fill="#08766c"/>
+<text x="514" y="313" font-size="18" fill="#08766c" font-weight="700">0.825×</text>
+<rect x="262" y="323" width="153.5" height="21" rx="3" fill="#3968b0"/>
+<text x="425.5" y="340" font-size="18" fill="#3968b0" font-weight="700">0.640×</text>
+<text x="35" y="406" font-size="22" fill="#13243a" font-weight="700">Node</text>
+<text x="35" y="431" font-size="17" fill="#52657c" font-weight="400">24.12.0</text>
+<rect x="262" y="373" width="310.5" height="21" rx="3" fill="#a64f29"/>
+<text x="582.5" y="390" font-size="18" fill="#a64f29" font-weight="700">1.294×</text>
+<rect x="262" y="400" width="20.2" height="21" rx="3" fill="#08766c"/>
+<text x="292.2" y="417" font-size="18" fill="#08766c" font-weight="700">0.084×</text>
+<rect x="262" y="427" width="12.6" height="21" rx="3" fill="#3968b0"/>
+<text x="284.6" y="444" font-size="18" fill="#3968b0" font-weight="700">0.052×</text>
+<path d="M502 150V456" stroke="#13243a" stroke-dasharray="4 4" stroke-width="2"/>
+<text x="715" y="122" font-size="19" fill="#40516a" font-weight="700">Main = 1.000×</text>
+</g></svg>

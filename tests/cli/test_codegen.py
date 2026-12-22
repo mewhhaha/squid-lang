@@ -90,18 +90,23 @@ class Codegen(unittest.TestCase):
 
     def test_returned_consumer_callbacks(self):
         fixtures = "../../compiler-goose/tests/fixtures/"
-        # The four-way consumer still has generic min/max calls. Neither
-        # consumer should dispatch its combined step or finalizer indirectly.
-        for name, limit, cases in [
-            ("consumer_pair", 0, [("0", "0"), ("6", "6")]),
-            ("consumer_four", 4, [("#[]", "0"), ("#[7, 2, 4]", "25")]),
+        for name, cases in [
+            ("consumer_pair", [("0", "0"), ("6", "6")]),
+            ("consumer_four", [("#[]", "0"), ("#[7, 2, 4]", "25")]),
+            ("consumer_nested", [("#[]", "0"), ("#[7, 2, 4]", "25"), ("#[9]", "28")]),
         ]:
             with self.subTest(program=name):
                 module, wat = self.build(fixtures + name)
-                indirect = re.findall(r"\b(?:return_)?call_indirect\b", wat)
-                self.assertLessEqual(len(indirect), limit)
+                self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
                 for arg, expected in cases:
                     self.assertEqual(cli("run", module, "stats", arg), expected)
+
+    def test_wide_callback_inputs(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/wide_callbacks")
+        self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
+        for n, direct, selected in [("0", "408", "408"), ("1", "1011", "1020"), ("2", "1614", "1614")]:
+            self.assertEqual(cli("run", module, "run", n), direct)
+            self.assertEqual(cli("run", module, "selected", n), selected)
 
     def test_tuple_callbacks_preserve_early_returns_and_captures(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/tuple_callbacks")
@@ -113,6 +118,7 @@ class Codegen(unittest.TestCase):
             self.assertEqual(cli("run", module, "choose", n), chosen)
             self.assertEqual(cli("run", module, "captured", n), captured)
             self.assertEqual(cli("run", module, "twice", n), twice)
+            self.assertEqual(cli("run", module, "reuse", n), str(310 + 100 * int(n)))
 
     def test_packed_scalars_and_switches(self):
         module, wat = self.build("compiler/scalar_niches_packing_switches_division_and_length_folding")

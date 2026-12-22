@@ -1,0 +1,23 @@
+// Nine words per side. The pair crosses the register tuple limit.
+type Side = (U32 -> U32, U32 -> U32, U32 -> U32, U32 -> U32, U32)
+
+@[inline]
+func chain (args: (Side, Side)): ((U32, U32), U32 -> U32, U32 -> U32) =>
+  let ((a, b, c, d, x), (e, f, g, h, y)) = args
+  let seeds = (x, y)
+  let left = func n => d (c (b (a n)))
+  let right = func n => h (g (f (e n)))
+  return (seeds, left, right)
+
+io run (n: U32): U32 =>
+  let plus = func (x: U32) => x + n
+  let twice = func (x: U32) => x * 2
+  let ((x, y), l, r) = chain ((plus, twice, plus, twice, 1), (twice, plus, twice, plus, 2))
+  return l x * 100 + r y
+
+io selected (n: U32): U32 =>
+  let plus = func (x: U32) => x + n
+  let twice = func (x: U32) => x * 2
+  let op = if n == 1 then twice else plus
+  let ((x, y), l, r) = chain ((op, twice, plus, twice, 1), (twice, plus, twice, op, 2))
+  return l x * 100 + r y

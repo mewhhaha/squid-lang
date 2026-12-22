@@ -124,7 +124,7 @@
     "lint": "6c21ccfdd37bc15333e7951d76413f8dcf3f9e88a01da51cb9e96cccb2463451"
   },
   "std/consume.sq": {
-    "fmt": "70b1ba852db28be589e2213f2a1d6511633d2c4bfe861d54bd937d7b4b4b1985",
+    "fmt": "310b03ffc63c0149d6f95c1db7810a398c8bdfaf9eb5fbe5a3b4934d8866549a",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/convert.sq": {
@@ -1524,7 +1524,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/consume.sq": {
-    "fmt": "44549952acc484c17ab8d6032c8c097b29fd365f28c65eb20a4407181cbe742e",
+    "fmt": "f22bed5e10b446a3ab5a18c853b843b3fb14de721596a8db997fb2c7da19ba38",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/crypto.sq": {
@@ -1644,7 +1644,7 @@
     "lint": "2e34bfaec614c4ae94c492f10a8c62e3f2a42a195cd2e8a93f4416802a2da7b9"
   },
   "tests/std/reductions.sq": {
-    "fmt": "d6f006ba0c826f6f08911249595ba079423c43201e30a62488eb4d5340f8c600",
+    "fmt": "55eb965138ad99303c5b41ca30e5bae545b487cc27e449ea959b655cff9fea17",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/regex.sq": {

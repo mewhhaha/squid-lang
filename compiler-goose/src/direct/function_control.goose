@@ -22973,7 +22973,7 @@ recursive fn tryEmitFlatBindPatternBind(g: Generator&, f: Fn&, bind_id: u32, pat
     return res, true, rerr;
 }
 
-recursive fn patternBind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {}) -> Val, Error {
     let n = g.units[f.unit - 1].node(id);
     {
         let pm .= g.units[f.unit - 1];
@@ -23106,7 +23106,9 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var tuple_fields = Vals {};
     var value = neverVal();
     let m .= g.units[f.unit - 1];
-    if m.pattern(n.a).tag == core::PatternTag.product && boxedTupleLiteral(g, f, n.b) {
+    if supplied.len != 0 {
+        tuple_fields = supplied;
+    } else if m.pattern(n.a).tag == core::PatternTag.product && boxedTupleLiteral(g, f, n.b) {
         let fields, error = emitProductFields(g, f, n.b);
         if error != Error.none { return neverVal(), error; }
         tuple_fields = fields;

@@ -112,3 +112,40 @@ test "an effectful stream only visits demanded inputs":
     return x)
   use result <- iter.reduce (consume.first ()) source
   use test.eq "first" ($Just 1u32) result
+
+@[test.suite]
+test "nested consumers move array owners and finalize empty seeds":
+  let offset = consume.fold 7u32 (func n -> x => n + x) (func n => n + 1)
+  let stats = consume.both (consume.both (consume.array (), consume.first ()), consume.both (offset, consume.array ()))
+  let ((xs, head), (n, ys)) = iter.range 0 0 |> iter.reduce stats
+  use test.eq "left empty" 0u32 xs.length
+  use test.is_nothing "empty first" head
+  use test.eq "custom finalizer" 8u32 n
+  use test.eq "right empty" 0u32 ys.length
+  let even = consume.filter (func x => x % 2 == 0) (consume.array ())
+  let stats = consume.both (consume.both (consume.array (), consume.first ()), consume.both (consume.count (), even))
+  let ((all, first), (size, matches)) = iter.reduce stats #[1u32, 2, 3, 4]
+  use test.eq "left owner" #[1u32, 2, 3, 4] all
+  use test.eq "stopped" ($Just 1u32) first
+  use test.eq "count" 4u32 size
+  use test.eq "right owner" #[2u32, 4] matches
+
+@[test.suite]
+test "nested consumers stop upstream only after the last branch":
+  let even = consume.filter (func n => n % 2 == 0) (consume.first ())
+  let stats = consume.both (consume.both (consume.first (), consume.first ()), consume.both (even, consume.first ()))
+  let ((a, b), (c, d)) = limited () |> iter.reduce stats
+  use test.eq "first" ($Just 1u32) a
+  use test.eq "second" ($Just 1u32) b
+  use test.eq "first even" ($Just 2u32) c
+  use test.eq "fourth" ($Just 1u32) d
+
+@[test.suite]
+test "an uneven tree keeps separate captured callbacks and nested results":
+  let values = #[1u32, 2, 3, 4]
+  let above = func threshold => consume.filter (func x => x > threshold) (consume.first ())
+  let stats = consume.both (above 1, consume.both (consume.array (), above 3))
+  let (early, (items, late)) = iter.reduce stats values
+  use test.eq "early" ($Just 2u32) early
+  use test.eq "complete" #[1u32, 2, 3, 4] items
+  use test.eq "late" ($Just 4u32) late

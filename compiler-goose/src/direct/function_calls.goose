@@ -2196,6 +2196,20 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
             }
         }
     }
+    if arguments.len == 1 && !tail_here && !flat_sum_here && !dest_here &&
+        m.node(arguments[0]).tag == core::Tag.product {
+        let factory, ty = splitTupleFactory(g, f, target, id, arguments[0]);
+        if factory != 0 {
+            let result, ok, err = inlineSmall(g, f, target, Vals {}, ty, g.types.node(ty).b, id,
+                elide_nan, true, 0, false, factory, arguments[0]);
+            if err != Error.none { return neverVal(), err; }
+            if ok {
+                g.recordInlined(target.unit, target.binding);
+                refine(g, f, info.callee_type, ty);
+                return result, Error.none;
+            }
+        }
+    }
     let values = g.reserveVals(arguments.len);
     // Building a function value has no effects, so one whose type the other
     // arguments still determine is built after them.
@@ -3308,11 +3322,47 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
     return outer;
 }
 
+// A direct tuple of literals and capture-free lambdas needs no unpack.
+// Each lambda carries its own evidence context through tryInlineKnownLambda.
+// Do not lift a local reference or execute a call on this path.
+fn literalClosureTuple(m: const Module&, body: const core::Body&) -> u32 {
+    let root = forwardingRoot(m, body.root);
+    if m.node(root).tag != core::Tag.product { return 0; }
+    var found = false;
+    for field in m.children(root) {
+        let n = m.node(field);
+        if n.tag == core::Tag.constant || (n.tag == core::Tag.construct && n.b == 0) { continue; }
+        if n.tag != core::Tag.closure || m.closureCaptures(field).len != 0 { return 0; }
+        found = true;
+    }
+    if !found { return 0; }
+    return root;
+}
+
+// Boxing a wide tuple hides known closures behind memory loads. Fuse a
+// literal with its sole unpack when the entire call type is already known.
+// boxedTupleLiteral excludes fields that need a storage snapshot.
+fn splitTupleFactory(g: Generator&, f: Fn&, target: BindingRef, id: u32, arg: u32) -> u32, Ty {
+    if g.s.replaying || f.inline_depth >= 20 || f.worker_spec >= 0 || !g.hasUnit(target.unit) { return 0, 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.exported || tm.bodyParameters(body).len != 1 ||
+        tm.binding(target.binding).capability_parameters.inline_hint != ast::compiler_hint_inline ||
+        !boxedTupleLiteral(g, f, arg) || evidenceContext(g, f, target, id) != 0 { return 0, 0; }
+    let m .= g.units[f.unit - 1];
+    let ty, known = lowerInEnv(g, m, m.call(id).callee_type, f.env);
+    if !known || tagOf(g, ty) != wasmty::Tag.function { return 0, 0; }
+    let arrow = g.types.node(ty);
+    let input, ok = lowerInEnv(g, m, m.typeOf(arg), f.env);
+    if !ok || arrow.a != input || tagOf(g, arrow.b) != wasmty::Tag.tuple ||
+        bindingUses(g, tm, tm.bodyParameters(body)[0].binding) != 1 { return 0, 0; }
+    return returnedTupleRoot(g, tm, body, input), ty;
+}
+
 // An inline factory can unpack callbacks, build a seed and return the new
 // closures alongside it. Keep their original locals only when every result
 // is defined unconditionally and the captures come from the input tuple.
-fn returnedTupleRoot(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals) -> u32 {
-    if direct.len != 1 { return 0; }
+fn returnedTupleRoot(g: Generator&, m: const Module&, body: const core::Body&, input: Ty) -> u32 {
     let root = forwardingRoot(m, body.root);
     let suite = m.node(root);
     if suite.tag != core::Tag.block_ && suite.tag != core::Tag.suite { return 0; }
@@ -3326,7 +3376,6 @@ fn returnedTupleRoot(g: Generator&, m: const Module&, body: const core::Body&, d
     if m.node(result).tag != core::Tag.product { return 0; }
     let fields = m.children(result);
     if fields.len != stmts.len - 2 { return 0; }
-    let input = g.s.vals[direct.start].ty;
     var has_closure = false;
     for field, at in fields {
         let local = m.node(stmts[at + 1]);
@@ -3506,12 +3555,15 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         let effective_cold = caller_is_cold && !cold_needs_inline;
         var factory: u32 = 0;
         if !has_value && !dest_here && !flat_sum_here && !effective_cold && !is_cold &&
-            !g.s.replaying && evidence_context == 0 && !body.exported {
-            if tagOf(g, after) == wasmty::Tag.function {
+            !g.s.replaying && !body.exported {
+            if evidence_context == 0 && tagOf(g, after) == wasmty::Tag.function {
                 factory = returnedClosureRoot(g, tm, body, direct);
                 if factory == 0 { factory = returnedStreamRoot(g, tm, body, direct, after); }
             } else if is_force_inline && tagOf(g, after) == wasmty::Tag.tuple {
-                factory = returnedTupleRoot(g, tm, body, direct);
+                factory = literalClosureTuple(tm, body);
+                if factory == 0 && evidence_context == 0 && direct.len == 1 {
+                    factory = returnedTupleRoot(g, tm, body, g.s.vals[direct.start].ty);
+                }
             }
         }
         // A generic consumer can construct a callback closing over the
@@ -4385,7 +4437,7 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_ca
     return (mask & bit) != 0;
 }
 
-recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, callee: Ty, after: Ty, id: u32, elide_nan: bool = false, force_inline: bool = false, evidence_context: u32 = 0, cold_caller: bool = false, factory: u32 = 0) -> Val, bool, Error {
+recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, callee: Ty, after: Ty, id: u32, elide_nan: bool = false, force_inline: bool = false, evidence_context: u32 = 0, cold_caller: bool = false, factory: u32 = 0, split_arg: u32 = 0) -> Val, bool, Error {
     match g.s.instances[f.instance_id].key.kind { partial => { return neverVal(), false, Error.none; }, _ => {}, }
     var fn_ret = false;
     match tagOf(g, after) {
@@ -4536,10 +4588,14 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             }
         }
         let parameters = tm.bodyParameters(body);
-        if parameters.len > 16 || parameters.len != direct.len {
+        if split_arg != 0 {
+            param_bindings[0] = parameters[0].binding;
+            let pty, known = lowerInEnv(g, tm, parameters[0].ty, env);
+            if !known || pty != g.types.node(callee).a { return neverVal(), false, Error.none; }
+        } else if parameters.len > 16 || parameters.len != direct.len {
             return neverVal(), false, Error.none;
         }
-        for parameter, at in parameters {
+        for parameter, at in parameters[0..direct.len] {
             let pty, perr = g.types.lower(tm, parameter.ty, env);
             if perr != Error.none {
                 g.dropFailure();
@@ -4551,7 +4607,16 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             }
             param_bindings[at] = parameter.binding;
         }
-        param_count = parameters.len;
+        param_count = direct.len as i64;
+    }
+
+    // All declines precede evaluation. The split argument has no parameter
+    // local and its fields are evaluated exactly once in caller order.
+    var fields = Vals {};
+    if split_arg != 0 {
+        let values, err = emitProductFields(g, f, split_arg);
+        if err != Error.none { return neverVal(), false, err; }
+        fields = values;
     }
 
     // Forward single-use uniquely-owned array arguments from caller into the
@@ -4942,6 +5007,14 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if suite.tag == core::Tag.suite || suite.tag == core::Tag.block_ {
             let children = tm.children(factory);
             for i in 0..(children.len - 1) {
+                if i == 0 && split_arg != 0 {
+                    if (own_param_mask & 1) != 0 {
+                        intmap::put(g.s.map_pool, f.unique_owned, param_bindings[0], 1);
+                    }
+                    let _, bind_err = patternBind(g, f, children[i], fields);
+                    if bind_err != Error.none { setup_err = bind_err; break; }
+                    continue;
+                }
                 let _, prefix_err = stmt(g, f, children[i]);
                 if prefix_err != Error.none { setup_err = prefix_err; break; }
             }

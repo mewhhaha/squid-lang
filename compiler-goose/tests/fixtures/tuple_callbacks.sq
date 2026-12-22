@@ -39,3 +39,19 @@ io twice (n: U32): U32 =>
   let (a, b) = compose (plus, scale)
   let (c, d) = compose (scale, plus)
   return a 0 * 1000 + b 0 * 100 + c 0 * 10 + d 0
+
+// A second use of the input needs the entire tuple after the unpack.
+type Wide = (U32 -> U32, U32 -> U32, U32 -> U32, U32 -> U32, U32)
+
+@[inline]
+func keep (args: (Wide, Wide)): (((Wide, Wide), U32), U32 -> U32) =>
+  let ((f, _, _, _, x), _) = args
+  let seed = (args, x)
+  let apply = func n => f n
+  return (seed, apply)
+
+io reuse (n: U32): U32 =>
+  let add = func (x: U32) => x + n
+  let double = func (x: U32) => x * 2
+  let (((_, (g, _, _, _, y)), x), f) = keep ((add, add, add, add, 3), (double, add, add, add, 5))
+  return f x * 100 + g y

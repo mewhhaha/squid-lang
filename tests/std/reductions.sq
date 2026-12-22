@@ -1,3 +1,4 @@
+import * as consume from "std/consume"
 import * as iter from "std/iter"
 import * as test from "std/test"
 import { Zero, One } from "std/ops"
@@ -79,3 +80,17 @@ test "adjacent pair folds keep only neighbors in order":
   use test.eq "order and repeated values" 3113u32 (pairs #[3, 1, 3])
   let seeded = iter.from_array #[3u32, 1, 3] |> iter.fold_adjacent_pairs_from 2u32 digits 0u32
   use test.eq "stream with a seed" 233113u32 seeded
+
+@[test.suite]
+test "nested extrema preserve the caller's ordering":
+  let stats = consume.both (consume.both (consume.sum (), consume.count ()), consume.both (consume.min (), consume.max ()))
+  let values = #[$Score 4, $Score 2, $Score 9]
+  let (($Score total, size), (lo, hi)) = iter.reduce stats values
+  use test.eq "total" 15u32 total
+  use test.eq "size" 3u32 size
+  use test.holds "reversed minimum" (case lo of
+    $Just ($Score 9) => true
+    _ => false)
+  use test.holds "reversed maximum" (case hi of
+    $Just ($Score 2) => true
+    _ => false)

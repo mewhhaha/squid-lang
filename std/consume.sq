@@ -78,27 +78,23 @@ func add (state: own a) -> (item: a): Step a where { associated "add" a a a } =>
 pub func sum (): Consumer [a, a, a] where { Zero a, associated "add" a a a } =>
   return (Zero.zero (), add, finish)
 
-@[inline]
-func smaller (state: own (Maybe a)) -> (item: a): Step (Maybe a) where { Ord a } =>
-  case state of
-    $Just current => continue_with ($Just (order.min current item))
-    $Nothing => continue_with ($Just item)
-
 /// Find the smallest element, returning $Nothing for empty input.
 @[inline]
 pub func min (): Consumer [a, Maybe a, Maybe a] where { Ord a } =>
-  return ($Nothing, smaller, finish)
-
-@[inline]
-func larger (state: own (Maybe a)) -> (item: a): Step (Maybe a) where { Ord a } =>
-  case state of
-    $Just current => continue_with ($Just (order.max current item))
-    $Nothing => continue_with ($Just item)
+  return ($Nothing, (func (state: own (Maybe a)) -> (item: a) =>
+    case state of
+      $Just current => continue_with ($Just (order.min current item))
+      $Nothing => continue_with ($Just item)
+  ), (func (x: own (Maybe a)) => x))
 
 /// Find the largest element, returning $Nothing for empty input.
 @[inline]
 pub func max (): Consumer [a, Maybe a, Maybe a] where { Ord a } =>
-  return ($Nothing, larger, finish)
+  return ($Nothing, (func (state: own (Maybe a)) -> (item: a) =>
+    case state of
+      $Just current => continue_with ($Just (order.max current item))
+      $Nothing => continue_with ($Just item)
+  ), (func (x: own (Maybe a)) => x))
 
 /// Each branch remembers whether it still wants items. Only stop the
 /// upstream producer when neither branch wants another item.
@@ -113,9 +109,7 @@ pub func both (pair: own (Consumer [item, s, a], Consumer [item, t, b]))
         l := left self.value x
       if r.more:
         r := right self.value x
-      if l.more or r.more:
-        return continue_with (l, r)
-      return stop_with (l, r)
+      return $Step { more: l.more or r.more, value: (l, r) }
     let finish = func (state: own (Step s, Step t)) =>
       let (l, r) = state
       return (end_left l.value, end_right r.value)
