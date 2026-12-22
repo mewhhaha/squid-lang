@@ -118,9 +118,7 @@ compilers also agreed on the six tail-call cases. Ink passed 578 tests.
 Gdev produced byte-identical Wasm between compilers on open, a lighting
 edit and revert. The Gdev check covers compilation only.
 
-## Next experiment
+## Follow-up
 
-Combining the cells, closure environments and frames into a single stack
-allocation could reduce setup cost. That is a prediction. A prototype would
-need to preserve per-installation lifetime, alignment, forwarding to older
-handlers, and owner writeback before recovery and cleanup.
+[Combining handler stack allocations](storage.md) measures the effect of
+reserving space for the cells, closure environments and frames together.

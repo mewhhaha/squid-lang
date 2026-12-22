@@ -4,9 +4,10 @@
 consumers. This benchmark measures calls in the presence of typed aborts,
 including the cost of crossing a handler, recovering and running cleanup.
 
-See [handler dispatch measurements](dispatch.md) for the comparison with
-explicit `Result` at two and 33 operations per installation. The measurements
-below isolate the earlier change to pending-bit checks.
+See [combining stack allocations](storage.md) for the latest comparison
+with explicit `Result` at two and 33 operations per installation.
+[Handler dispatch measurements](dispatch.md) isolate specialization.
+The measurements below isolate the earlier change to pending-bit checks.
 
 ## What the compiler can prove
 
