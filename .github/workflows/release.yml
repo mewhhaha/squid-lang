@@ -270,11 +270,11 @@ jobs:
 
           **Ownership and indexing.** Squid checks writes against every live borrow and can prove that a write falls outside a borrowed slice. Use `squid check app.sq --explain-proofs` to see which bounds still need proof.
 
-          ### What's new since 0.20.0
+          ### What's new since 0.20.1
 
-          - **Upstream `wtime v0.18.34` on all targets.** Squid's Goose register-interpreter optimizations, sparse memory page cache and Windows C-backend driver fixes now ship directly in upstream `wtime` with no local patch.
-          - **Faster typed abort handlers.** Effect-row tracking and specialized handler targets skip redundant pending-abort checks when nothing in a protected body can escape.
-          - **Direct callback dispatch through wide tuple factories.** Flat and nested `consume.all` groups and generic extrema keep known callbacks direct without indirect dispatch.
+          - **Upstream `wtime __WTIME__` on all targets.** Guarded x64 `memory32` shared libraries now recover faults through the active ABI 8 frame with `DF_1_NODELETE`, share XMM allocation across scalar and vector locals by weight, keep float lane operations in XMM, fuse bounded unsigned SIMD truncation, and preserve pinned `RDI`/`R11` across sparse loops.
+          - **Loop-carried `@spark` reuse and tighter rasterizer/SIMD codegen.** Completely replaced multidimensional `@spark` maps reuse their buffer across iterations (`#150`, `#151`). The compiler also eliminates payload-insensitive SIMD NaN canonicalizations, carries vector fields across inline returns, shares adjacent access/two-row read guards, inlines small view readers, and forwards `Packed` pushes through a checked grow entry (`#152`).
+          - **Direct stream transformers and unified `consume.all`.** Stream transformers express enumeration, nested traversal, filtering, scans, separators and strides with typed sources, `yield` and local state, alongside `consume.all` over typed tuples.
 
           ### Inside the archive
 
