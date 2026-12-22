@@ -108,9 +108,8 @@ The median of the per-module paired build changes was −4.5% (−0.58 ms).
 Even the byte-identical ordinary and `Result` modules compiled faster.
 These numbers do not establish a handler-specific compilation speedup.
 
-A possible next experiment is to pass a known operation its captured cell
-directly when the environment contains only that address. The potential
-gain is unmeasured. Dynamic lookup and forwarding still need valid frames.
+[Passing handler cells directly](cells.md) measures the follow-up
+experiment that removes the extra environment lookup for a single cell.
 
 ## Verification
 

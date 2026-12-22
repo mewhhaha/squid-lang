@@ -4,8 +4,10 @@
 consumers. This benchmark measures calls in the presence of typed aborts,
 including the cost of crossing a handler, recovering and running cleanup.
 
-See [combining stack allocations](storage.md) for the latest comparison
-with explicit `Result` at two and 33 operations per installation.
+See [passing handler cells directly](cells.md) for the comparison with
+explicit `Result` at two and 33 operations per installation, including
+the default V8 tiering regressions on short calls.
+[Combining stack allocations](storage.md) measures installation cost.
 [Handler dispatch measurements](dispatch.md) isolate specialization.
 The measurements below isolate the earlier change to pending-bit checks.
 
