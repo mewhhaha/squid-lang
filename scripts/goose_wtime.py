@@ -20,7 +20,7 @@ TOOLS = {
         "5d906f9e47c8bcd6aed1287004f29d96208862cb7271c347a85dc524f26d2fea",
     ),
     "aarch64-unknown-linux-gnu": (
-        "c726145a7f84c4664b8991974a4f72ab4d2d2340be57a1d6531d5b91071645b",
+        "c726145a7f84c4664b8991974a4f72ab4d2d2340be57a1d6531d5b91071645b7",
         "48f15b77ecacdbcf4ec3c402445792f36d68997fc277e38616efdb76c754c2ed",
     ),
     "x86_64-apple-darwin": (
