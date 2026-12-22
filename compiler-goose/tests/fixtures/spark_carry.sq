@@ -24,3 +24,10 @@ io guarded (n: U32): #[U8] =>
     if i % 2 == 0:
       out := @spark #[U32.to_u8 (i + x + y) | y <- 0..16, x <- 0..16]
   return out
+
+io history (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    let previous = out.length
+    out := @spark #[previous + x | y <- 0..1, x <- 0..(i + 1)]
+  return out

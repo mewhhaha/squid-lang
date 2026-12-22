@@ -3735,6 +3735,38 @@ fn plainFactoryCaptures(g: Generator&, tm: const Module&, body: const core::Body
     return true;
 }
 
+// Follow the first evaluated expression through scalar readers. A read
+// after a branch is insufficient: the caller may never touch the view.
+recursive fn startsWithViewRead(g: Generator&, m: const Module&, id: u32, param: u32, left: i64) -> bool {
+    if id == 0 || left == 0 || param == 0 { return false; }
+    let n = m.node(id);
+    match n.tag {
+        block_, suite => {
+            let ch = m.children(id);
+            return ch.len > 0 && startsWithViewRead(g, m, ch[0], param, left - 1);
+        },
+        bind => { return startsWithViewRead(g, m, n.b, param, left - 1); },
+        return_, scalar => { return startsWithViewRead(g, m, n.a, param, left - 1); },
+        call => {
+            let call = m.call(id);
+            if call.arguments.len == 0 { return false; }
+            let first = call.arguments[0];
+            if localRef(m, first) != param { return startsWithViewRead(g, m, first, param, left - 1); }
+            let target = g.resolve(m, call.target);
+            if !g.hasUnit(target.unit) { return false; }
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            if !body || !body.is_function || tm.bodyParameters(body).len != call.arguments.len { return false; }
+            return startsWithViewRead(g, tm, body.root, tm.bodyParameters(body)[0].binding, left - 1);
+        },
+        apply, storage, array_op => {
+            let read, view, _ = matchArrayGetOrAt(g, m, id);
+            return read && localRef(m, view) == param;
+        },
+        _ => { return false; },
+    }
+}
+
 recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool = false, elide_narrow: bool = false) -> Val, Error {
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
@@ -3850,7 +3882,30 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             var margin = budget;
             inline_operation = canInlineBodyMargin(g, tm, body.root, InlineCandidate { binding: target, operation: true }, budget, margin);
         }
-        let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || inline_consumer || inline_operation || factory != 0;
+        // A small view reader pays for four parameter words and slice
+        // validation per call. Allow a bounded chain through scalar wrappers.
+        var inline_reader = false;
+        if !has_value && !effective_cold && !is_cold && !body.exported && f.inline_depth < 10 &&
+            direct.len > 0 && tagOf(g, g.s.vals[direct.start].ty) == wasmty::Tag.view &&
+            isScalarTag(tagOf(g, after)) {
+            var budget: i64 = 40;
+            inline_reader = canInlineBody(g, tm, body.root, target, budget) &&
+                startsWithViewRead(g, tm, body.root, parameters[0].binding, 24);
+            let v = g.s.vals[direct.start];
+            if inline_reader && !g.runtime_().has_fork && viewMemKind(g, f, v) == 0 &&
+                findDirectArrayBySlot(f, w(g, v, 0)) < 0 && f.checked_views_len < 8 &&
+                findCheckedView(f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3)) < 0 {
+                let elem, err = elementOf(g, f, v.ty, id);
+                if err != Error.none { return neverVal(), err; }
+                let step, serr = stride(g, f, elem, id);
+                if serr != Error.none { return neverVal(), serr; }
+                let base, length = ensureCheckedArray(g, f, v);
+                checkViewExtent(g, f, w(g, v, 2), w(g, v, 3), length, id);
+                let addr = emitOffsetAddress(g, f, base, w(g, v, 2), step);
+                recordCheckedView(f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3), addr);
+            }
+        }
+        let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || inline_consumer || inline_operation || factory != 0 || inline_reader;
         if has_direct_array_arg { skip_inline_for_tco = false; }
         let max_inline_depth: u32 = if effective_force_inline { 20 } else if effective_cold { 1 } else { 3 };
         if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth {
@@ -5866,7 +5921,10 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 return value, true, error;
             },
             push => {
-                if operand_count != 2 || tagOf(g, result) != wasmty::Tag.array { return neverVal(), false, Error.none; }
+                if operand_count != 2 { return neverVal(), false, Error.none; }
+                let owner = g.s.vals[forwarded.start];
+                if tagOf(g, result) != wasmty::Tag.array && !(tagOf(g, result) == wasmty::Tag.packed &&
+                    findCheckedGrow(f, w(g, owner, 0), w(g, owner, 1)) >= 0) { return neverVal(), false, Error.none; }
                 let pushed = g.s.vals[forwarded.start + 1];
                 let holds, herr = g.contentsHoldMemory(pushed.ty);
                 if herr != Error.none { return neverVal(), false, herr; }
