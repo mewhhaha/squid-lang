@@ -6964,6 +6964,47 @@
     }
    ]
   },
+  "stream_append.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 10,
+     "body_lowerings": 11,
+     "check_occurs_steps": 323,
+     "checker": {
+      "associated_steps": 12902,
+      "inference_steps": 14030,
+      "instantiations": 99,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 2,
+      "pending_peak": 2,
+      "projection_memo_hits": 0,
+      "shared_uses": 1,
+      "use_expansions": 1
+     },
+     "core_nodes": 19842,
+     "effect_rows": 399,
+     "emitted_functions": 50,
+     "filename": "stream_append.sq",
+     "files": 13,
+     "imported_schemes": 17,
+     "kind": "compilation",
+     "row_versions": 142,
+     "shared_modules": 0,
+     "source_bytes": 251399,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 35247,
+     "type_nodes": 2603,
+     "type_versions": 181,
+     "wasm_bytes": 14171
+    }
+   ],
+   "wasm_bytes": 14171,
+   "wasm_sha256": "10db0d053ea57e130fe1c9c6d8115cd59b505fb065070526f88dec53cf91e06b"
+  },
   "stream_bitmap_borrow.sq": {
    "exit": 1,
    "records": [
@@ -7478,11 +7519,11 @@
      "syntax_nodes": 344,
      "type_nodes": 312,
      "type_versions": 25,
-     "wasm_bytes": 5422
+     "wasm_bytes": 5472
     }
    ],
-   "wasm_bytes": 5422,
-   "wasm_sha256": "4020429975025b9ae5b05cf4245208fea8d61f0713c40f867f2030ac6b6a383b"
+   "wasm_bytes": 5472,
+   "wasm_sha256": "a46a7adaea1a6a6650f5bf9dec9962c532bc97b50fcff35213ec2bbdfc179a17"
   },
   "validation_paths.sq": {
    "exit": 0,

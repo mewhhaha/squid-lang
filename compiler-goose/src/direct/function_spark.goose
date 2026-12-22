@@ -6974,6 +6974,63 @@ fn selectStreamRange(g: Generator&, f: Fn&, selection: const StreamSelection&, i
     }
 }
 
+// A single push of each input in order has the same layout as extend.
+// Require a direct element reference, a single destination, and no mapper,
+// cancellation, conditional, or additional work anywhere in the body.
+fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
+    outgoing: Vals, source: Val) -> bool, Error {
+    if info.carries.len != 1 || info.pattern == 0 || f.append_slot != 0xffffffff ||
+        (tagOf(g, source.ty) != wasmty::Tag.view && tagOf(g, source.ty) != wasmty::Tag.array) ||
+        findDirectArrayBySlot(f, w(g, source, 0)) >= 0 { return false, Error.none; }
+    let m .= g.units[f.unit - 1];
+    let c = m.loopCarries(id)[0];
+    let pat = m.pattern(info.pattern);
+    if c.backedge == 0 || pat.tag != core::PatternTag.bind || pat.a == 0 { return false, Error.none; }
+    let state = g.s.vals[iteration.start];
+    var dst = state;
+    let stepped = tagOf(g, state.ty) == wasmty::Tag.nominal;
+    if stepped {
+        if state.len != 3 { return false, Error.none; }
+        let payload = streamPayload(g, state.ty);
+        if payload == 0 || tagOf(g, payload) != wasmty::Tag.array { return false, Error.none; }
+        let body = unwrapStreamBody(m, info.body);
+        if body == 0 || (m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_) { return false, Error.none; }
+        let rhs = streamStepStmts(m, m.children(body), c.backedge, id, true);
+        let ok, step, acc, elem = matchCurriedApply2(m, rhs);
+        if !ok || !streamField(m, acc, c.iteration, "value") || localRef(m, elem) != pat.a { return false, Error.none; }
+        let idx = streamClosure(g, f, step);
+        if idx < 0 || !streamPush(g, f.known_closures[idx], payload) { return false, Error.none; }
+        dst = Val { payload, state.start + 1, 2 };
+    } else {
+        if tagOf(g, dst.ty) != wasmty::Tag.array { return false, Error.none; }
+        let stmt = unwrapSingleBody(m, info.body);
+        if stmt == 0 { return false, Error.none; }
+        let bind = m.node(stmt);
+        if bind.tag != core::Tag.bind || bind.c >= 2 || bind.a != c.backedge { return false, Error.none; }
+        var same: u32[64] = [0; 64];
+        same[0] = c.iteration;
+        let matched, item = matchPushOnSet(g, m, dst.ty, bind.b, same, 1);
+        if !matched || localRef(m, item) != pat.a { return false, Error.none; }
+    }
+    let element = g.types.node(dst.ty).a;
+    if !isScalarTag(tagOf(g, element)) || element != g.types.node(source.ty).a ||
+        findDirectArrayBySlot(f, w(g, dst, 0)) >= 0 { return false, Error.none; }
+    let out = g.s.vals[outgoing.start];
+    let err = copy(g, f, state, out, id);
+    if err != Error.none { return false, err; }
+    let length, lerr = lengthOf(g, f, source, id);
+    if lerr != Error.none { return false, lerr; }
+    lget(g, length);
+    let nonempty = open(g, f, OP_if_);
+    let _, cerr = emitArrayExtend(g, f, dst, source, m.typeOf(info.first), id, false, length, true);
+    if cerr != Error.none { return false, cerr; }
+    if stepped { i32Const(g, 1); lset(g, w(g, out, 0)); }
+    popCheckedArraysAt(f, nonempty);
+    close(g, f);
+    reportDecision(g, f, id, "loop", "proven", "append_source");
+    return true, Error.none;
+}
+
 // A producer with an open-ended cursor has no trip count to reserve.
 // The sole backedge must carry the result of exactly the known push
 // callback. Cache only the stable table entry. Its length, capacity and

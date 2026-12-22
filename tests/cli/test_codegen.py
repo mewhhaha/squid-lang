@@ -337,6 +337,55 @@ io run (n: U32): U32 =>
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
 
+    def test_collect_contiguous_elements(self):
+        fixtures = ROOT / "compiler-goose/tests/fixtures"
+        module = self.compile_with_decisions(fixtures / "stream_append.sq", append_source=5)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", module], text=True, timeout=30)
+        bodies = dict(re.findall(r"^  \(func \$named\.(\w+)#\d+ (.*?)(?=^  \()", wat, re.M | re.S))
+        for name in ("plain", "collected", "host", "wide", "words"):
+            self.assertEqual(bodies[name].count("memory.copy"), 1)
+            self.assertNotIn("call_indirect", bodies[name])
+        self.assertIn("memory.copy 0 1", bodies["host"])
+        for name in ("mapped", "stopped", "filtered"):
+            self.assertNotIn("memory.copy", bodies[name])
+
+        for n in (0, 1, 2, 3, 4, 259):
+            items = list(range(n))
+            for name, result in [
+                ("plain", [42, *range(10, n + 10)]),
+                ("collected", [42, *(list(range(1, n + 1)) * 2), 99]),
+                ("mapped", list(range(1, n + 1))),
+                ("stopped", items[:2]),
+                ("filtered", [42, *items[::2]]),
+                ("nested", [n, 42]),
+            ]:
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
+            for name, width in [("host", 8), ("words", 16), ("wide", 64)]:
+                mask = (1 << width) - 1
+                values = [mask - (i & mask) for i in items]
+                expected = values
+                if name == "words":
+                    expected = [123, *values]
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", module, name, "#" + str(values)), "#" + str(expected))
+
+        indexed = self.compile_with_decisions(fixtures / "validated_record_fields.sq", append_source=1)
+        self.assertEqual(cli("run", indexed, "run", "1"), "98")
+        self.assertEqual(cli("run", indexed, "run", "2"), "0")
+
+        wide, _ = self.build("../../compiler-goose/tests/fixtures/stream_append", "--memory64")
+        for name, arg in [("host", "#[255, 17, 0]"), ("collected", "259")]:
+            self.assertEqual(cli("run", wide, name, arg), cli("run", module, name, arg))
+
+    def test_bulk_growth_in_mutable_worker(self):
+        # A worker has a checked table entry in place of the array handle.
+        # Exercise two one-element appends and an empty view across growth.
+        module, wat = self.build("guest/own_call_invalidates_array_checks", "--no-cache")
+        worker, = re.findall(r"^  \(func \$worker .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(worker.count("memory.copy"), 3)
+        self.assertEqual(cli("run", module, "test_own_call_invalidation", "0"), "#[90, 150, 10, 5]")
+
     def test_direct_accumulator_updates(self):
         fixture = ROOT / "compiler-goose/tests/fixtures/consumer_accumulators.sq"
         module = self.compile_with_decisions(fixture, paired_steps=6, live_add_item=2, live_add_one=4)

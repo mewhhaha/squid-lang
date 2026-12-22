@@ -2775,6 +2775,73 @@ fn emitRodataRead(g: Generator&, f: Fn&, rd: emit::RodataEntry, idx_node: u32, i
     return loadElement(g, f, scaled, rd.addr, rd.elem_ty, id);
 }
 
+// Growth can relocate the payload. Keep only the entry across the
+// call, then reload the base before storing. A mutable worker receives
+// the checked entry instead of a (slot, generation) pair.
+fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_len: u32, step: u32) {
+    let rt = g.runtime_();
+    let fast = entry != 0xffffffff;
+    let worker = fast && findWorkerM(f, w(g, dst, 0), w(g, dst, 1)) >= 0;
+    var need: u32 = 0;
+    var cap: u32 = 0;
+    var grow: u32 = 0;
+    if fast {
+        let max_elems = if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
+        need = emitScaledBytes(g, f, next_len, step);
+        cap = local32(g, f);
+        lget(g, entry);
+        loadI32(g, rt::entry_capacity);
+        if worker || knownMutable(g, f, dst) {
+            if worker { ltee(g, cap); }
+            i32Const(g, rt::capacity_mask);
+            op(g, OP_i32_and);
+            lget(g, need);
+            op(g, OP_i32_lt_u);
+            lget(g, next_len);
+            i32Const(g, max_elems);
+            op(g, OP_i32_gt_u);
+            if worker { trap(g, f); } else { op(g, OP_i32_or); }
+        } else {
+            ltee(g, cap);
+            i32Const(g, 0);
+            op(g, OP_i32_lt_s);
+            lget(g, next_len);
+            i32Const(g, max_elems);
+            op(g, OP_i32_le_u);
+            op(g, OP_i32_and);
+            lget(g, need);
+            lget(g, cap);
+            i32Const(g, rt::capacity_mask);
+            op(g, OP_i32_and);
+            op(g, OP_i32_le_u);
+            op(g, OP_i32_and);
+            op(g, OP_i32_eqz);
+        }
+        grow = open(g, f, OP_if_);
+    }
+    if worker {
+        // Only fork-free code can use a worker. push_grow never
+        // consults the slot for that runtime.
+        i32Const(g, 0);
+        lget(g, entry);
+        lget(g, need);
+        lget(g, length);
+        i32Const(g, step);
+        lget(g, cap);
+        callf(g, rt.push_grow);
+    } else {
+        lget(g, w(g, dst, 0));
+        lget(g, w(g, dst, 1));
+        lget(g, next_len);
+        i32Const(g, step);
+        callf(g, rt.reserve);
+    }
+    if fast {
+        popCheckedArraysAt(f, grow);
+        close(g, f);
+    }
+}
+
 fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: emit::RodataEntry, id: u32) -> Val, Error {
     let element, eerr = elementOf(g, f, dst.ty, id);
     if eerr != Error.none { return neverVal(), eerr; }
@@ -2782,7 +2849,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
     if sterr != Error.none { return neverVal(), sterr; }
     let rt = g.runtime_();
     let fast_eligible = !rt.has_fork && step > 0 && step <= 65536 && tagOf(g, dst.ty) == wasmty::Tag.array;
-    var dst_entry: u32 = 0;
+    var dst_entry: u32 = 0xffffffff;
     var dst_len: u32 = 0;
     if fast_eligible {
         dst_entry = ensureCheckedGrow(g, f, dst);
@@ -2806,52 +2873,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         op(g, OP_i32_lt_u);
         trap(g, f);
     }
-    if fast_eligible {
-        let max_elems = if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
-        let need_bytes = emitScaledBytes(g, f, next_len, step);
-        let cap = local32(g, f);
-        lget(g, dst_entry);
-        loadI32(g, rt::entry_capacity);
-        if knownMutable(g, f, dst) {
-            i32Const(g, rt::capacity_mask);
-            op(g, OP_i32_and);
-            lget(g, need_bytes);
-            op(g, OP_i32_lt_u);
-            lget(g, next_len);
-            i32Const(g, max_elems);
-            op(g, OP_i32_gt_u);
-            op(g, OP_i32_or);
-        } else {
-            ltee(g, cap);
-            i32Const(g, 0);
-            op(g, OP_i32_lt_s);
-            lget(g, next_len);
-            i32Const(g, max_elems);
-            op(g, OP_i32_le_u);
-            op(g, OP_i32_and);
-            lget(g, need_bytes);
-            lget(g, cap);
-            i32Const(g, rt::capacity_mask);
-            op(g, OP_i32_and);
-            op(g, OP_i32_le_u);
-            op(g, OP_i32_and);
-            op(g, OP_i32_eqz);
-        }
-        let need_grow = open(g, f, OP_if_);
-        lget(g, w(g, dst, 0));
-        lget(g, w(g, dst, 1));
-        lget(g, next_len);
-        i32Const(g, step);
-        callf(g, rt.reserve);
-        popCheckedArraysAt(f, need_grow);
-        close(g, f);
-    } else {
-        lget(g, w(g, dst, 0));
-        lget(g, w(g, dst, 1));
-        lget(g, next_len);
-        i32Const(g, step);
-        callf(g, rt.reserve);
-    }
+    reserveArray(g, f, dst, dst_entry, dst_len, next_len, step);
     if rd.count > 0 {
         if !fast_eligible {
             dst_entry = local32(g, f);
@@ -4660,6 +4682,157 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count: u32, clo
     close(g, f);
     return handle, true, Error.none;
 }
+// A variable-size memory.copy can cost more than the original loop on
+// small spans. Inline up to three elements when appending in a loop.
+fn emitAppendCopy(g: Generator&, f: Fn&, dst: u32, src: u32, mem: u32, len: u32, bytes: u32, step: u32, in_loop: bool) {
+    var load = OP_i32_load;
+    var store = OP_i32_store;
+    if step == 1 { load = OP_i32_load8_u; store = OP_i32_store8; }
+    if step == 2 { load = OP_i32_load16_u; store = OP_i32_store16; }
+    if step == 8 { load = OP_i64_load; store = OP_i64_store; }
+    let small = in_loop && (step == 1 || step == 2 || step == 4 || step == 8);
+    if small {
+        let done = open(g, f, OP_block);
+        lget(g, len); i32Const(g, 3); op(g, OP_i32_le_u);
+        let short = open(g, f, OP_if_);
+        for i in 0..3 {
+            if i != 0 {
+                lget(g, len); i32Const(g, i as u32); op(g, OP_i32_eq);
+                br(g, f, OP_br_if, done);
+            }
+            lget(g, dst); lget(g, src);
+            op(g, load); emitMemArg(g, 0, (i as u32) * step, mem);
+            memOp(g, store, 0, (i as u32) * step);
+        }
+        popCheckedArraysAt(f, short);
+        op(g, OP_else_);
+    }
+    lget(g, dst); lget(g, src); lget(g, bytes);
+    memoryCopyMemOp(g, 0, mem);
+    if small { close(g, f); close(g, f); }
+}
+
+// Both extend and an unconditional push loop reserve once. The loop
+// checks for empty input before touching the destination. Nested owners
+// in an explicit extend still need element-wise copies.
+fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u32,
+    is_direct: bool, src_len: u32, nonempty: bool) -> Val, Error {
+    let element, eerr = elementOf(g, f, dst.ty, id);
+    if eerr != Error.none { return neverVal(), eerr; }
+    let step, sterr = stride(g, f, element, id);
+    if sterr != Error.none { return neverVal(), sterr; }
+    let rt = g.runtime_();
+    let fast_eligible = !rt.has_fork && step > 0 && step <= 65536 && tagOf(g, dst.ty) == wasmty::Tag.array;
+    var dst_entry: u32 = 0xffffffff;
+    var dst_len: u32 = 0;
+    if fast_eligible {
+        dst_entry = ensureCheckedGrow(g, f, dst);
+        dst_len = local32(g, f);
+        lget(g, dst_entry);
+        loadI32(g, rt::entry_length);
+        lset(g, dst_len);
+    } else {
+        let dl, dlerr = lengthOf(g, f, dst, id);
+        if dlerr != Error.none { return neverVal(), dlerr; }
+        dst_len = dl;
+    }
+    let next_len = local32(g, f);
+    lget(g, dst_len);
+    lget(g, src_len);
+    op(g, OP_i32_add);
+    ltee(g, next_len);
+    lget(g, dst_len);
+    op(g, OP_i32_lt_u);
+    trap(g, f);
+    reserveArray(g, f, dst, dst_entry, dst_len, next_len, step);
+    if !holdsContainer(g, element, 0) {
+        if !nonempty {
+            let _ = open(g, f, OP_block);
+            lget(g, src_len);
+            op(g, OP_i32_eqz);
+            opIndex(g, OP_br_if, 0);
+        }
+        if !fast_eligible {
+            dst_entry = local32(g, f);
+            lget(g, w(g, dst, 0));
+            lget(g, w(g, dst, 1));
+            callf(g, rt.check);
+            lset(g, dst_entry);
+        }
+        let dst_base = local32(g, f);
+        lget(g, dst_entry);
+        loadI32(g, rt::entry_base);
+        lset(g, dst_base);
+        let dst_ptr = emitOffsetAddress(g, f, dst_base, dst_len, step);
+        let copy_bytes = emitScaledBytes(g, f, src_len, step);
+        if rt.has_fork {
+            recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
+        }
+        let in_loop = nonempty || (f.loop_depth > 0 && !rt.has_fork);
+        let svm = viewMemKind(g, f, src);
+        if svm == 1 {
+            let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
+            emitAppendCopy(g, f, dst_ptr, ro_ptr, 1, src_len, copy_bytes, step, in_loop);
+        } else if svm == 2 {
+            lget(g, w(g, src, 0));
+            i32Const(g, host_ro_view_slot);
+            op(g, OP_i32_eq);
+            let branch = open(g, f, OP_if_);
+            let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
+            emitAppendCopy(g, f, dst_ptr, ro_ptr, 1, src_len, copy_bytes, step, in_loop);
+            popCheckedArraysAt(f, branch);
+            op(g, OP_else_);
+            let g_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step);
+            emitAppendCopy(g, f, dst_ptr, g_ptr, 0, src_len, copy_bytes, step, in_loop);
+            close(g, f);
+        } else {
+            var src_ptr: u32 = 0;
+            if tagOf(g, src.ty) == wasmty::Tag.view {
+                let cv = findCheckedView(f, w(g, src, 0), w(g, src, 1), w(g, src, 2), w(g, src, 3));
+                if cv >= 0 {
+                    src_ptr = f.checked_views[cv].base;
+                } else {
+                    src_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step);
+                }
+            } else {
+                src_ptr = baseOf(g, f, src);
+            }
+            emitAppendCopy(g, f, dst_ptr, src_ptr, 0, src_len, copy_bytes, step, in_loop);
+        }
+        lget(g, dst_entry);
+        lget(g, next_len);
+        storeI32(g, rt::entry_length);
+        if !nonempty { close(g, f); }
+    } else {
+        let idx = constLocal(g, f, 0);
+        let exit = open(g, f, OP_block);
+        let top = open(g, f, OP_loop);
+        lget(g, idx);
+        lget(g, src_len);
+        op(g, OP_i32_ge_u);
+        br(g, f, OP_br_if, exit);
+        let elem_val, rerr = readElement(g, f, src, idx, id, src_ty, false);
+        if rerr != Error.none { return neverVal(), rerr; }
+        let copied_elem, cerr = deepCopyValue(g, f, elem_val, element, id, 0);
+        if cerr != Error.none { return neverVal(), cerr; }
+        let _, perr = emitStoragePushVal(g, f, dst, copied_elem, id, is_direct);
+        if perr != Error.none { return neverVal(), perr; }
+        lget(g, idx);
+        i32Const(g, 1);
+        op(g, OP_i32_add);
+        lset(g, idx);
+        br(g, f, OP_br, top);
+        close(g, f);
+        close(g, f);
+    }
+    if is_direct && tagOf(g, dst.ty) == wasmty::Tag.array {
+        invalidateCheckedOwner(g, f, dst);
+    } else {
+        invalidateCheckedContainers(f);
+    }
+    return dst, Error.none;
+}
+
 fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, selective: bool = false) -> Val, Error {
     let append = f.append_slot != 0xffffffff && tagOf(g, container.ty) == wasmty::Tag.array &&
         w(g, container, 0) == f.append_slot && w(g, container, 1) == f.append_generation;
@@ -5604,42 +5777,11 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             lget(g, cur_len);
             op(g, OP_i32_lt_u);
             trap(g, f);
+            var entry: u32 = 0xffffffff;
             if !rt.has_fork && step > 0 && step <= 65536 && tagOf(g, container.ty) == wasmty::Tag.array {
-                let entry = ensureCheckedGrow(g, f, container);
-                let max_elems = if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
-                let need_bytes = emitScaledBytes(g, f, need_elems, step);
-                let cap = local32(g, f);
-                lget(g, entry);
-                loadI32(g, rt::entry_capacity);
-                ltee(g, cap);
-                i32Const(g, 0);
-                op(g, OP_i32_lt_s);
-                lget(g, need_elems);
-                i32Const(g, max_elems);
-                op(g, OP_i32_le_u);
-                op(g, OP_i32_and);
-                lget(g, need_bytes);
-                lget(g, cap);
-                i32Const(g, rt::capacity_mask);
-                op(g, OP_i32_and);
-                op(g, OP_i32_le_u);
-                op(g, OP_i32_and);
-                op(g, OP_i32_eqz);
-                let need_grow = open(g, f, OP_if_);
-                lget(g, w(g, container, 0));
-                lget(g, w(g, container, 1));
-                lget(g, need_elems);
-                i32Const(g, step);
-                callf(g, rt.reserve);
-                popCheckedArraysAt(f, need_grow);
-                close(g, f);
-            } else {
-                lget(g, w(g, container, 0));
-                lget(g, w(g, container, 1));
-                lget(g, need_elems);
-                i32Const(g, step);
-                callf(g, rt.reserve);
+                entry = ensureCheckedGrow(g, f, container);
             }
+            reserveArray(g, f, container, entry, cur_len, need_elems, step);
             if is_direct && tagOf(g, container.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, container);
             } else {
@@ -5663,177 +5805,9 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if tagOf(g, dst.ty) == wasmty::Tag.packed || tagOf(g, src.ty) == wasmty::Tag.packed {
                 return emitPackedExtend(g, f, dst, src, m.typeOf(children[1]), id, is_direct);
             }
-            let element, eerr = elementOf(g, f, dst.ty, id);
-            if eerr != Error.none { return neverVal(), eerr; }
-            let step, sterr = stride(g, f, element, id);
-            if sterr != Error.none { return neverVal(), sterr; }
-            let src_len, slerr = lengthOf(g, f, src, id);
-            if slerr != Error.none { return neverVal(), slerr; }
-            let rt = g.runtime_();
-            let fast_eligible = !rt.has_fork && step > 0 && step <= 65536 && tagOf(g, dst.ty) == wasmty::Tag.array;
-            var dst_entry: u32 = 0;
-            var dst_len: u32 = 0;
-            if fast_eligible {
-                dst_entry = ensureCheckedGrow(g, f, dst);
-                dst_len = local32(g, f);
-                lget(g, dst_entry);
-                loadI32(g, rt::entry_length);
-                lset(g, dst_len);
-            } else {
-                let dl, dlerr = lengthOf(g, f, dst, id);
-                if dlerr != Error.none { return neverVal(), dlerr; }
-                dst_len = dl;
-            }
-            let next_len = local32(g, f);
-            lget(g, dst_len);
-            lget(g, src_len);
-            op(g, OP_i32_add);
-            ltee(g, next_len);
-            lget(g, dst_len);
-            op(g, OP_i32_lt_u);
-            trap(g, f);
-            if fast_eligible {
-                let max_elems = if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
-                let need_bytes = emitScaledBytes(g, f, next_len, step);
-                let cap = local32(g, f);
-                let skip_flags = knownMutable(g, f, dst);
-                lget(g, dst_entry);
-                loadI32(g, rt::entry_capacity);
-                if skip_flags {
-                    i32Const(g, rt::capacity_mask);
-                    op(g, OP_i32_and);
-                    lget(g, need_bytes);
-                    op(g, OP_i32_lt_u);
-                    lget(g, next_len);
-                    i32Const(g, max_elems);
-                    op(g, OP_i32_gt_u);
-                    op(g, OP_i32_or);
-                } else {
-                    ltee(g, cap);
-                    i32Const(g, 0);
-                    op(g, OP_i32_lt_s);
-                    lget(g, next_len);
-                    i32Const(g, max_elems);
-                    op(g, OP_i32_le_u);
-                    op(g, OP_i32_and);
-                    lget(g, need_bytes);
-                    lget(g, cap);
-                    i32Const(g, rt::capacity_mask);
-                    op(g, OP_i32_and);
-                    op(g, OP_i32_le_u);
-                    op(g, OP_i32_and);
-                    op(g, OP_i32_eqz);
-                }
-                let need_grow = open(g, f, OP_if_);
-                lget(g, w(g, dst, 0));
-                lget(g, w(g, dst, 1));
-                lget(g, next_len);
-                i32Const(g, step);
-                callf(g, rt.reserve);
-                popCheckedArraysAt(f, need_grow);
-                close(g, f);
-            } else {
-                lget(g, w(g, dst, 0));
-                lget(g, w(g, dst, 1));
-                lget(g, next_len);
-                i32Const(g, step);
-                callf(g, rt.reserve);
-            }
-            if !holdsContainer(g, element, 0) {
-                let non_empty = open(g, f, OP_block);
-                lget(g, src_len);
-                op(g, OP_i32_eqz);
-                opIndex(g, OP_br_if, 0);
-                if !fast_eligible {
-                    dst_entry = local32(g, f);
-                    lget(g, w(g, dst, 0));
-                    lget(g, w(g, dst, 1));
-                    callf(g, rt.check);
-                    lset(g, dst_entry);
-                }
-                let dst_base = local32(g, f);
-                lget(g, dst_entry);
-                loadI32(g, rt::entry_base);
-                lset(g, dst_base);
-                let dst_ptr = emitOffsetAddress(g, f, dst_base, dst_len, step);
-                let copy_bytes = emitScaledBytes(g, f, src_len, step);
-                if rt.has_fork {
-                    recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
-                }
-                let svm = viewMemKind(g, f, src);
-                if svm == 1 {
-                    let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
-                    lget(g, dst_ptr);
-                    lget(g, ro_ptr);
-                    lget(g, copy_bytes);
-                    memoryCopyMemOp(g, 0, 1);
-                } else if svm == 2 {
-                    lget(g, w(g, src, 0));
-                    i32Const(g, host_ro_view_slot);
-                    op(g, OP_i32_eq);
-                    let branch = open(g, f, OP_if_);
-                    let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);
-                    lget(g, dst_ptr);
-                    lget(g, ro_ptr);
-                    lget(g, copy_bytes);
-                    memoryCopyMemOp(g, 0, 1);
-                    popCheckedArraysAt(f, branch);
-                    op(g, OP_else_);
-                    let g_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step);
-                    lget(g, dst_ptr);
-                    lget(g, g_ptr);
-                    lget(g, copy_bytes);
-                    memoryCopyOp(g);
-                    close(g, f);
-                } else {
-                    var src_ptr: u32 = 0;
-                    if tagOf(g, src.ty) == wasmty::Tag.view {
-                        let cv = findCheckedView(f, w(g, src, 0), w(g, src, 1), w(g, src, 2), w(g, src, 3));
-                        if cv >= 0 {
-                            src_ptr = f.checked_views[cv].base;
-                        } else {
-                            src_ptr = emitOffsetAddress(g, f, baseOf(g, f, src), w(g, src, 2), step);
-                        }
-                    } else {
-                        src_ptr = baseOf(g, f, src);
-                    }
-                    lget(g, dst_ptr);
-                    lget(g, src_ptr);
-                    lget(g, copy_bytes);
-                    memoryCopyOp(g);
-                }
-                lget(g, dst_entry);
-                lget(g, next_len);
-                storeI32(g, rt::entry_length);
-                close(g, f);
-            } else {
-                let idx = constLocal(g, f, 0);
-                let exit = open(g, f, OP_block);
-                let top = open(g, f, OP_loop);
-                lget(g, idx);
-                lget(g, src_len);
-                op(g, OP_i32_ge_u);
-                br(g, f, OP_br_if, exit);
-                let elem_val, rerr = readElement(g, f, src, idx, id, m.typeOf(children[1]), false);
-                if rerr != Error.none { return neverVal(), rerr; }
-                let copied_elem, cerr = deepCopyValue(g, f, elem_val, element, id, 0);
-                if cerr != Error.none { return neverVal(), cerr; }
-                let _, perr = emitStoragePushVal(g, f, dst, copied_elem, id, is_direct);
-                if perr != Error.none { return neverVal(), perr; }
-                lget(g, idx);
-                i32Const(g, 1);
-                op(g, OP_i32_add);
-                lset(g, idx);
-                br(g, f, OP_br, top);
-                close(g, f);
-                close(g, f);
-            }
-            if is_direct && tagOf(g, dst.ty) == wasmty::Tag.array {
-                invalidateCheckedOwner(g, f, dst);
-            } else {
-                invalidateCheckedContainers(f);
-            }
-            return dst, Error.none;
+            let length, err = lengthOf(g, f, src, id);
+            if err != Error.none { return neverVal(), err; }
+            return emitArrayExtend(g, f, dst, src, m.typeOf(children[1]), id, is_direct, length, false);
         },
         full_view, suffix_view => {
             if operation == ops::Op.full_view && wasm::singleShotEnabled() && g.module.has_host_ro {

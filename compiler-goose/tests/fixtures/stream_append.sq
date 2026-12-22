@@ -1,0 +1,71 @@
+import * as iter from "std/iter"
+
+io plain (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i + 10)
+  let out = #[42u32]
+  for x in xs:
+    out := self.push x
+  return out
+
+io collected (n: U32): #[U32] =>
+  let xs = @array.generate (n + 2) (func i => i)
+  if xs.length < 2:
+    return #[]
+  let middle = &xs[1..(xs.length - 1)]
+  return produce iter.collect_array:
+    yield 42
+    for _ in 0..2:
+      for x in middle:
+        yield x
+    yield 99
+
+io host (xs: &[U8]): #[U8] =>
+  return produce iter.collect_array:
+    for x in xs:
+      yield x
+
+io mapped (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return produce iter.collect_array:
+    for x in xs:
+      yield (x + 1)
+
+io stopped (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  let source = produce:
+    for x in xs:
+      yield x
+  return source |> iter.take 2 |> iter.collect_array
+
+io filtered (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  let out = #[42u32]
+  for x in xs:
+    if x % 2 == 0:
+      out := self.push x
+  return out
+
+io words (xs: #[U16]): #[U16] =>
+  let out = #[123u16]
+  for x in xs:
+    out := self.push x
+  return out
+
+io wide (xs: #[U64]): #[U64] =>
+  return produce iter.collect_array:
+    for x in xs:
+      yield x
+
+func first (rows: #[#[U32]]): U32 =>
+  if rows.length == 2 and rows[0].length == 1:
+    return rows[0][0]
+  return @panic "unexpected shape"
+
+io nested (n: U32): #[U32] =>
+  let pairs = #[#[n], #[n + 1]]
+  let out: #[#[U32]] = #[]
+  for pair in pairs:
+    out := self.push (@copy pair)
+  if out.length == 2 and out[0].length == 1:
+    out[0][0] := 42
+  return #[first pairs, first out]
