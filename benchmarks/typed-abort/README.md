@@ -4,6 +4,8 @@
 consumers. This benchmark measures calls in the presence of typed aborts,
 including the cost of crossing a handler, recovering and running cleanup.
 
+[Keeping state in a Wasm local](locals.md) compares handler and explicit
+`Result` loops from zero iterations through recovery on the 225th spend.
 [Loop-only inlining](loops.md) measures success and abort inside the loop,
 including the cost of checking for abort after each operation.
 [Inlining small handler operations](inlining.md) compares two compiler

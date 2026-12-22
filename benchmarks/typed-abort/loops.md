@@ -117,13 +117,10 @@ establish a minimum profitable trip count.
 | 224 | 727.1 | 696.6 | 602.2 | 232.7 | -17.3% |
 | 225 | 731.1 | 708.0 | 590.8 | 212.7 | -15.0% |
 
-## What to investigate next
+## Keeping state in a local
 
-The state cell still lives in memory. Keeping its value in a local
-across iterations might narrow the gap with explicit `Result`. That
-would require proving which calls can observe the cell and writing it
-back before every observable exit, including recovery. This experiment
-did not measure that change.
+The [follow-up experiment](locals.md) moves the cell loads outside
+eligible loops and measures writeback on normal exit and abort.
 
 ## How to reproduce
 

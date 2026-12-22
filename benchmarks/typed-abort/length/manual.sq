@@ -1,0 +1,11 @@
+import { resolve } from "../explicit"
+
+@[noinline]
+func cart (n: U32): Result [(U32, U32), (U32, U32)] => do try:
+  let balance = 224u32
+  for _ in 0..n:
+    if balance == 0: return $Err (1, balance)
+    balance := self - 1
+  return $Ok (42, balance)
+
+io run (n: U32): U32 => resolve (cart n)
