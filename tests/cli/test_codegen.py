@@ -52,6 +52,23 @@ class Codegen(unittest.TestCase):
         module, _ = self.build("../../compiler-goose/tests/fixtures/result_selected_operand")
         self.assertEqual(cli("run", module, "caller_selects", "5"), "907")
 
+    def test_scalar_conversion_wrappers(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/conversion/main", "--no-cache")
+
+        def instructions(name):
+            body, = re.findall(rf"^  \(func \$named\.{name}#\d+ (.*?)(?=^  \()", wat, re.M | re.S)
+            return body
+
+        for name, argument, expected in [("narrow", "15.75", "15"), ("widen", "15", "15.0")]:
+            self.assertEqual(cli("run", module, name, argument), expected)
+            self.assertEqual(instructions(name), instructions("explicit_" + name))
+
+    def test_known_local_consumer_uses_each_concrete_layout(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/iteration_ownership", "--no-cache")
+        body, = re.findall(r"^  \(func \$named\.project#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertNotIn("call_indirect", body)
+        self.assertEqual(cli("run", module, "project", "35"), "#[35, 36]")
+
     def test_handler_forwarding_state_and_restoration(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/direct/providers")
         # The second operation forwards to the older first handler (20).

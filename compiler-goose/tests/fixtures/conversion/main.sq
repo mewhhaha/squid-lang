@@ -26,3 +26,9 @@ func chain value => from (from value)
 io label (value: F32): U32 =>
   let $Label n = chain value
   return n
+
+// Both spellings should lower to the same scalar instructions.
+io narrow (value: F32): U32 => from value
+io explicit_narrow (value: F32): U32 => value.to_u32
+io widen (value: U32): F32 => from value
+io explicit_widen (value: U32): F32 => value.to_f32

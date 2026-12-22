@@ -5037,7 +5037,10 @@ fn applyStreamJob(
             let poff = squid_bytes::get_u32(pkt, pbase + 1) as i64;
             let pev = squid_bytes::get_u32(pkt, pbase + 5) as i64;
             if poff > cursor { g.module.text.append(pkt[body_pos + cursor..body_pos + poff]); }
-            let pval = ev_vals[pev];
+            // The same closure event can supply a table slot for its
+            // value and a function index for a direct call.
+            var pval = ev_vals[pev];
+            if pkind == PAR_PATCH_CALL { pval = g.s.instances[ev_insts[pev]].function; }
             var ebuf: u8[8] = [0; 8];
             var elen: i64 = 0;
             if pkind == PAR_PATCH_CALL || pkind == PAR_PATCH_SIG {

@@ -398,7 +398,7 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
             let inlined, did_inline, ierr = tryInlineKnownLambda(g, f, kc, eval_args, chain_args, chain_len, id, is_tail);
             if ierr != Error.none { return neverVal(), ierr; }
             if did_inline { return inlined, Error.none; }
-            let direct_v, did_direct, derr = tryDirectCallCanonicalClosure(g, f, head_val, kc, eval_args, id, is_tail);
+            let direct_v, did_direct, derr = tryDirectCallKnownClosure(g, f, head_val, kc, eval_args, id, is_tail);
             if derr != Error.none { return neverVal(), derr; }
             if did_direct { return direct_v, Error.none; }
         }
@@ -527,7 +527,7 @@ recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args
             let inlined, did_inline, ierr = tryInlineKnownLambda(g, f, kc, eval_args, empty_chain, 0, id, is_tail);
             if ierr != Error.none { return neverVal(), ierr; }
             if did_inline { return inlined, Error.none; }
-            let direct_v, did_direct, derr = tryDirectCallCanonicalClosure(g, f, head_val, kc, eval_args, id, is_tail);
+            let direct_v, did_direct, derr = tryDirectCallKnownClosure(g, f, head_val, kc, eval_args, id, is_tail);
             if derr != Error.none { return neverVal(), derr; }
             if did_direct { return direct_v, Error.none; }
         }
@@ -5504,6 +5504,26 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
     if !body.exported {
         let value, forwarded, error = forwardSimd(g, f, tm, body, root, arguments, result, id, elide_nan);
         if forwarded { return value, true, error; }
+    }
+    // Forward single-argument scalar conversions through their checked
+    // methods. The dispatch receiver can be either the input or the result.
+    if (n.tag == core::Tag.result_associated || n.tag == core::Tag.project) &&
+        arguments.len == 1 && parameters.len == 1 && forwardedParameter(tm, body, n.a) == 0 &&
+        isScalarTag(g.types.node(result).tag) {
+        let input = g.s.vals[arguments.start].ty;
+        if !isScalarTag(g.types.node(input).tag) { return neverVal(), false, Error.none; }
+        var receiver = result;
+        var member = n.b;
+        if n.tag == core::Tag.project {
+            receiver = input;
+            member = tm.projection(n.b).field;
+        }
+        let identity, ok = g.receiverIdentity(receiver);
+        if !ok { return neverVal(), false, Error.none; }
+        let target, found = g.dispatchTarget(tm, identity, member, types::Operator.none);
+        if !found || requiresEvidence(g, target) { return neverVal(), false, Error.none; }
+        let value, error = callTarget(g, f, target, arguments, callee, result, id);
+        return value, true, error;
     }
     var operands: u32[8] = [0; 8];
     var operand_count: i64 = 0;

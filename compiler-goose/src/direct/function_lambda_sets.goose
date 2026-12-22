@@ -631,27 +631,44 @@ fn callClosureInstanceDirect(g: Generator&, f: Fn&, instance: u32, env_local: u3
     return received(g, f, arrow.b, id);
 }
 
-// Direct-call fallback for a canonical `KIND_CLOSURE` when `tryInlineKnownLambda`
-// declines (e.g. body > 256 nodes or inline depth exceeded).
-recursive fn tryDirectCallCanonicalClosure(g: Generator&, f: Fn&, head_val: Val, kc: KnownClosure, eval_args: Vals, id: u32, is_tail: bool) -> Val, bool, Error {
-    if kc.kind != 2 || (g.s.replaying && !g.s.reuse_analysis) || eval_args.len == 0 { return neverVal(), false, Error.none; }
-    if !squid_direct_lambda_sets::isCanonicalClosure(g, kc.unit, kc.id) { return neverVal(), false, Error.none; }
-    if !g.hasUnit(kc.unit) { return neverVal(), false, Error.none; }
+// A materialized literal already identifies its specialization, including
+// the enclosing type evidence. A target recovered from the lambda set still
+// needs a canonical instance shared between creation sites.
+fn knownClosureTarget(g: Generator&, f: Fn&, head: Val, kc: KnownClosure, id: u32) -> u32, bool, Error {
+    var inst = kc.instance_id;
+    if kc.deferred {
+        let at = findKnownClosure(f, w(g, head, 0), w(g, head, 1));
+        if at >= 0 { inst = f.known_closures[at].instance_id; }
+    }
+    if inst != 0 {
+        let key = g.s.instances[inst].key;
+        if key.kind != emit::InstanceKind.lambda || key.unit != kc.unit || key.id != kc.id || key.ty != head.ty {
+            return 0, false, Error.none;
+        }
+        g.recordDep(inst);
+        return inst, true, Error.none;
+    }
+    if !squid_direct_lambda_sets::isCanonicalClosure(g, kc.unit, kc.id) { return 0, false, Error.none; }
+    if !g.hasUnit(kc.unit) { return 0, false, Error.none; }
     let cm .= g.units[kc.unit - 1];
     let cty, cerr = g.types.lower(cm, cm.typeOf(kc.id), Env {});
-    if cerr != Error.none { g.dropFailure(); return neverVal(), false, Error.none; }
-    if cty != kc.closure_ty { return neverVal(), false, Error.none; }
+    if cerr != Error.none { g.dropFailure(); return 0, false, Error.none; }
+    if cty != kc.closure_ty || cty != head.ty { return 0, false, Error.none; }
     var cap_tys: Ty[4] = [0; 4];
     for ci in 0..(kc.cap_count as i64) {
         cap_tys[ci] = if kc.caps_from_env { kc.cap_tys[ci] } else { kc.caps[ci].ty };
     }
-    let inst, ok, ierr = getOrCreateCanonicalLambda(g, f, kc.unit, kc.id, kc.closure_ty, cap_tys, kc.cap_count as i64, id);
-    if ierr != Error.none { return neverVal(), false, ierr; }
-    if !ok { return neverVal(), false, Error.none; }
+    return getOrCreateCanonicalLambda(g, f, kc.unit, kc.id, kc.closure_ty, cap_tys, kc.cap_count as i64, id);
+}
+
+recursive fn tryDirectCallKnownClosure(g: Generator&, f: Fn&, head_val: Val, kc: KnownClosure, eval_args: Vals, id: u32, is_tail: bool) -> Val, bool, Error {
+    if kc.kind != 2 || (g.s.replaying && !g.s.reuse_analysis) || eval_args.len == 0 { return neverVal(), false, Error.none; }
     let mherr = materializeVal(g, f, head_val);
     if mherr != Error.none { return neverVal(), true, mherr; }
+    let inst, ok, ierr = knownClosureTarget(g, f, head_val, kc, id);
+    if ierr != Error.none || !ok { return neverVal(), false, ierr; }
     let arg_n = eval_args.len as i64;
-    let first_res, ferr = callClosureInstanceDirect(g, f, inst, kc.env_local, kc.closure_ty, g.s.vals[eval_args.start], id, is_tail && arg_n == 1);
+    let first_res, ferr = callClosureInstanceDirect(g, f, inst, kc.env_local, head_val.ty, g.s.vals[eval_args.start], id, is_tail && arg_n == 1);
     if ferr != Error.none { return first_res, true, ferr; }
     if arg_n == 1 { return first_res, true, Error.none; }
     let rem_args = Vals { eval_args.start + 1, (arg_n - 1) as u32 };

@@ -802,6 +802,24 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
         expected = 6 + sum((6 + i) * (i + 1) for i in range(68))
         self.assertEqual(cli("run", self.wasm, "main", "3"), str(expected))
 
+    def test_parallel_direct_calls_to_specialized_closures(self):
+        # Each worker needs both the table slot for a closure value and
+        # the function index for a direct call to that same instance.
+        lines = ["type Key is data = $Key { id: U32 }"]
+        for i in range(68):
+            lines.extend([f"io entry{i} (n: U32): #[U32] =>",
+                          "  let ids = func values =>",
+                          "    let out: #[U32] = #[]",
+                          "    for key in values:",
+                          f"      out := self.push (key.id + {i}u32)",
+                          "    return out",
+                          "  return ids #[$Key {id: n}]"])
+        trace = self.compare_medium_emission(lines)
+        if sys.platform == "linux":
+            self.assertIn("opens=1 ", trace)
+        for i in (0, 32, 67):
+            self.assertEqual(cli("run", self.wasm, f"entry{i}", "3"), f"#[{3 + i}]")
+
     def test_parallel_callback_specialization_budget(self):
         # Distinct callbacks compete for a single target's specialization
         # budget. Keep its body large enough to prevent inlining.
