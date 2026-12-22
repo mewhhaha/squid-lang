@@ -1,0 +1,7 @@
+@[noinline]
+pub func shop (cost: U32): Result [(U32, U32), (U32, U32)] =>
+  let balance = 10u32
+  if 3 > balance: return $Err (3, balance)
+  balance := self - 3
+  if cost > balance: return $Err (cost, balance)
+  return $Ok (42, balance - cost)

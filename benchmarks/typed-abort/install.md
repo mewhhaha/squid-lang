@@ -176,8 +176,9 @@ the paired changes. Compare within each group.
 
 The portable [runner](install.mjs) uses Node's thread CPU timer and about
 two million purchases per sample to accommodate its coarser resolution.
-It compiles all six source files, checks each outcome, rotates compiler
-order and writes nine samples per case after three warmup rounds.
+It compiles the cases including the [handwritten batch](manual_batch.sq),
+checks each outcome, rotates compiler order and writes nine samples per
+case after three warmup rounds.
 Keys ending in `/1` cover successful prices and `/8` covers rejections.
 Each array follows the compiler order on the command line.
 

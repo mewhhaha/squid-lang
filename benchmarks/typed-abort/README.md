@@ -4,6 +4,9 @@
 consumers. This benchmark measures calls in the presence of typed aborts,
 including the cost of crossing a handler, recovering and running cleanup.
 
+[Skipping handler installation](elision.md) measures a closed scalar
+consumer against two explicit `Result` controls and explains a V8 slowdown
+in an unrelated export.
 [Handler installation and export cleanup](install.md) compares six
 prototypes on single purchases and batches of 64, including a prior trap
 and recovery check.

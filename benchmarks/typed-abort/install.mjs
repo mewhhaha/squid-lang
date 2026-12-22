@@ -12,7 +12,8 @@ const std = resolve(here, "../../std");
 const scratch = mkdtempSync(join(tmpdir(), "squid-install-"));
 const tasks = [];
 try {
-  for (const name of ["checked", "result", "manual", "history", "isolated", "batched"]) {
+  const batches = ["isolated", "batched", "manual_batch"];
+  for (const name of ["checked", "result", "manual", "history", ...batches]) {
     const modules = compilers.map((compiler) => {
       const file = join(scratch, name + ".wasm");
       execFileSync(compiler, ["build-project", join(here, name + ".sq"), file,
@@ -21,7 +22,7 @@ try {
     });
     let exports = ["run"];
     if (name === "history") exports = ["run", "pressure", "active", "many"];
-    if (name === "isolated" || name === "batched") exports = ["many"];
+    if (batches.includes(name)) exports = ["many"];
     for (const method of exports) {
       const runs = modules.map((module) => {
         const api = new WebAssembly.Instance(module).exports;
