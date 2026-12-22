@@ -36,6 +36,10 @@ class RasterLoops(unittest.TestCase):
             capture_output=True, text=True, check=True)
         return result.stderr
 
+    def test_spark_carry(self):
+        module, _ = self.build("spark_carry")
+        subprocess.run(["node", HERE / "raster_loops.mjs", "spark", module], check=True)
+
     def test_packed(self):
         module, wat = self.build("packed_stream")
         self.assertEqual(cli("run", module, "main", "4"), "11")

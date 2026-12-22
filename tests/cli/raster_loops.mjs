@@ -3,7 +3,19 @@ import { loadGuest } from "./instance.mjs";
 
 const [mode, module, escape, partial, ranged, misaligned] = process.argv.slice(2);
 const { invoke, memory } = loadGuest(module);
-if (mode === "owners") {
+if (mode === "spark") {
+  assert.deepEqual(invoke("main", 0, Uint8Array), new Uint8Array());
+  let warm;
+  for (const n of [1, 10000]) {
+    const expected = Uint8Array.from({ length: 256 }, (_, j) => n - 1 + (j >> 4) + (j & 15));
+    assert.deepEqual(invoke("main", n, Uint8Array), expected);
+    if (n === 1) warm = memory.buffer.byteLength;
+  }
+  assert.deepEqual(invoke("guarded", 10000, Uint8Array), invoke("main", 9999, Uint8Array));
+  assert.equal(memory.buffer.byteLength, warm);
+  assert.deepEqual([...invoke("resize", 4, Uint32Array)], [102, 103, 104, 202, 203, 204]);
+  assert.deepEqual([...invoke("reverse", 3, Uint32Array)], [4, 3, 2, 1]);
+} else if (mode === "owners") {
   let size;
   for (let i = 0; i < 80; ++i) {
     const out = invoke("main", 4096, Uint32Array);
