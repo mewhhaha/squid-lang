@@ -16,7 +16,7 @@ ROOT = HERE.parents[1]
 STD = ROOT / "std"
 SOURCES = {name: HERE / (name + ".sq") for name in (
     "ordinary", "mixed", "stateful", "checked", "result", "repeated", "repeated_result",
-    "nested", "nested_result", "cleanup_result",
+    "in_loop", "in_loop_result", "nested", "nested_result", "cleanup_result",
 )}
 SOURCES["cleanup"] = ROOT / "compiler-goose/tests/fixtures/handler_lifecycle.sq"
 

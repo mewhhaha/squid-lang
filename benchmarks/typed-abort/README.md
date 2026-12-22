@@ -47,6 +47,7 @@ indirect calls and separately emitted functions.
 | [stateful](stateful.sq) | A local handler subtracts two amounts. The other export calls the same shop under an aborting implementation. |
 | [checked](checked.sq) and [result](result.sq) | Start with 10, spend 3, then spend the input. Return 42 plus the remaining balance on success, or ten times the rejected amount plus the unchanged balance on failure. |
 | [repeated](repeated.sq) and [repeated_result](repeated_result.sq) | Start with 39 and spend 1 in each of 32 iterations before the final spend. Both versions have the same balance and outcomes as checked. |
+| [in_loop](in_loop.sq) and [in_loop_result](in_loop_result.sq) | Start with 224 and spend the input up to 32 times. Inputs 1–7 succeed. Inputs 8–14 fail inside the loop and preserve the balance at rejection. |
 | [nested](nested.sq) and [nested_result](nested_result.sq) | Inner recovery transforms the error and rethrows. Outer recovery adds 1000. |
 | [cleanup](../../compiler-goose/tests/fixtures/handler_lifecycle.sq) and [cleanup_result](cleanup_result.sq) | The last two digits record the balance after either outcome. The handler emits an audit effect in `finally`. The control reads the balance carried in its result. |
 

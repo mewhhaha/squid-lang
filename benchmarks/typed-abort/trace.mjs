@@ -10,6 +10,11 @@ function expected(name, x) {
     return v + 2 * x;
   }
   if (name === "stateful") return 49 - x;
+  if (name === "in_loop" || name === "in_loop_result") {
+    const total = 32 * x;
+    if (total <= 224) return 42 + 224 - total;
+    return x * 10 + (224 % x);
+  }
   let left = 7;
   let value = x * 10 + left;
   if (x <= left) {

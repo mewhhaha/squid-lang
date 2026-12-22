@@ -1,0 +1,11 @@
+import { spend, resolve } from "./explicit"
+
+@[noinline]
+func cart (cost: U32): Result [(U32, U32), (U32, U32)] => do try:
+  let balance = 224u32
+  for _ in 0..32:
+    use next <- spend balance cost
+    balance := next
+  return $Ok (42, balance)
+
+io run (cost: U32): U32 => resolve (cart cost)
