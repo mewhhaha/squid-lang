@@ -1,0 +1,15 @@
+import * as numeric from "ink/numeric"
+
+io policy (input: &[U8]): U32 =>
+  let total = 0.0
+  for x in input:
+    total := self + numeric.div_with numeric.fallback 0.0 2.0 x.to_u32.to_f32
+  return total.to_u32
+
+io handled (input: &[U8]): U32 =>
+  return numeric.run_fallback (func () =>
+    let total = 0.0
+    for x in input:
+      use term <- numeric.div 0.0 2.0 x.to_u32.to_f32
+      total := self + term
+    return total.to_u32)

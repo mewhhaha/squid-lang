@@ -51,3 +51,66 @@ io array_direct (s: own #[U8]): U32 =>
   for c in s:
     sum := self + mix c
   return sum
+
+// Hold the consumer and the input fixed. A plain sum of consecutive
+// integers can collapse to arithmetic and hide the cost of a traversal.
+@[inline]
+func mixed_sum (s: &[U8]) -> (indices: [U32]): U32 =>
+  let total = 0u32
+  for i in indices:
+    total := self + mix (s.at i)
+  return total
+
+@[inline]
+func copied (first: Maybe a) -> (next_fn: a -> Maybe a ! { | e }): [a] => produce:
+  let cur = first
+  for ever:
+    let $Just item = cur else:
+      break
+    yield @copy item
+    use following <- next_fn item
+    cur := following
+
+// U32 is a value. Removing the copy here is safe for these indices only.
+@[inline]
+func scalar (first: Maybe a) -> (next_fn: a -> Maybe a ! { | e }): [a] => produce:
+  let cur = first
+  for ever:
+    let $Just item = cur else:
+      break
+    yield item
+    use following <- next_fn item
+    cur := following
+
+io view_successors (s: &[U8]): U32 =>
+  iter.successors ($Just 0u32) (func i => $Just (i + 1))
+    |> iter.take s.length
+    |> mixed_sum s
+
+io view_copy (s: &[U8]): U32 =>
+  copied ($Just 0u32) (func i => $Just (i + 1))
+    |> iter.take s.length
+    |> mixed_sum s
+
+io view_scalar (s: &[U8]): U32 =>
+  scalar ($Just 0u32) (func i => $Just (i + 1))
+    |> iter.take s.length
+    |> mixed_sum s
+
+io view_unfold (s: &[U8]): U32 =>
+  iter.unfold 0u32 (func i => $Just (i, i + 1))
+    |> iter.take s.length
+    |> mixed_sum s
+
+io view_range (s: &[U8]): U32 =>
+  mixed_sum s (iter.range 0 s.length)
+
+io view_stride (s: &[U8]): U32 =>
+  iter.range_step 0 (3 * s.length) 3
+    |> iter.map (func i => i / 3)
+    |> mixed_sum s
+
+io view_step (s: &[U8]): U32 =>
+  [i | i <- (0..(3 * s.length)).step 3]
+    |> iter.map (func i => i / 3)
+    |> mixed_sum s

@@ -15,6 +15,9 @@ CASES = [
     f"{kind}_{route}"
     for kind in ("view", "array")
     for route in ("generic", "typed", "custom", "direct")
+] + [
+    f"view_{source}"
+    for source in ("successors", "copy", "scalar", "unfold", "range", "stride", "step")
 ]
 
 
@@ -28,10 +31,10 @@ def expected(size):
     return total & 0xFFFFFFFF
 
 
-def build(folder, compiler, backend):
+def build(folder, compiler, backend, home):
     folder.mkdir()
     module = folder / "pipelines.wasm"
-    env = dict(os.environ, SQUID_HOME=str(ROOT), SQUIDC_BIN=str(compiler.resolve()))
+    env = dict(os.environ, SQUID_HOME=str(home.resolve()), SQUIDC_BIN=str(compiler.resolve()))
     cli = ROOT / "build/squid"
     subprocess.run([cli, "build", HERE / "pipelines.sq", module], env=env, check=True)
     if backend == "v8":
@@ -97,23 +100,29 @@ def main():
         "--compiler", type=Path, default=ROOT / "compiler-goose/build/squidc-goose"
     )
     parser.add_argument("--baseline", type=Path, help="another squidc-goose executable")
+    parser.add_argument("--baseline-home", type=Path, help="directory containing the baseline std/")
     parser.add_argument("--backend", choices=("native", "v8"), default="native")
     parser.add_argument("--size", type=int, default=24056)
     parser.add_argument("--rounds", type=int, default=13)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
+    if args.baseline_home:
+        if not (args.baseline_home / "std/iter.sq").is_file():
+            parser.error("--baseline-home must contain std/iter.sq")
+        if not args.baseline:
+            args.baseline = args.compiler
     if not (1 <= args.size <= 65536 and args.rounds >= 1):
         parser.error("use 1 to 65536 bytes and at least one round")
     answer = expected(args.size)
     with TemporaryDirectory() as tmp, ExitStack() as stack:
         procs = {}
-        for label, compiler in [
-            ("baseline", args.baseline),
-            ("current", args.compiler),
+        for label, compiler, home in [
+            ("baseline", args.baseline, args.baseline_home or ROOT),
+            ("current", args.compiler, ROOT),
         ]:
             if compiler is None:
                 continue
-            cmd = build(Path(tmp) / label, compiler, args.backend)
+            cmd = build(Path(tmp) / label, compiler, args.backend, home)
             proc = stack.enter_context(
                 subprocess.Popen(
                     cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True

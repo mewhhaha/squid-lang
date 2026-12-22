@@ -14,7 +14,7 @@ Squid puts memory layout in the type symbol so hot loops stay dense without chan
 | `%[T]` (`Packed T`) | `%[1, 2, 3]` | Non-indexable dense sequential storage: SoA columns for records/tuples, dense U8 tag + payload streams for sums | Event/command logs, particle SoA sweeps, sum-type streams scanned with `for` + `case` |
 | `~[T]` (`Seq T`) | `~[1, 2, 3]`, `Seq.ramp` | 16-way SIMD-RRB tree with focus gap & packed leaves; O(1) `.reverse`/`.copy`/`@freeze`, O(log16 m) `.split`/`.concat`/`.slice`/`.insert`/`.remove` | Rope/undo buffers, reversible sequences, front+back queues, structural sharing |
 | `[T]` | `func squares (xs: [U32]): [U32] => [x * x \| x <- xs]` | Single-use traversal of a collection or producer | Stop early with `return` or `break`. For another pass, call the producer again or collect once with `iter.collect_array`. |
-| `[e \| x <- xs]` | `[x * 2 \| x <- 0..n, x % 2 == 0]` | Lazy zero-allocation push stream; short-circuits on early consumer stop | Fused `std/iter` pipelines without intermediate buffers (`\|> iter.sum`, `\|> iter.collect_array`) |
+| `[e \| x <- xs]` | `[x * 2 \| x <- 0..n, x % 2 == 0]` | Lazy push stream that stops when its consumer stops | Fused `std/iter` pipelines without intermediate buffers (`\|> iter.sum`, `\|> iter.collect_array`) |
 | `*T` | `@freeze x` | O(1) frozen shared handle | Immutable lookup tables, snapshots shared freely across scopes or closures |
 
 Prefer `%[T]` when you only push and scan sequentially, especially for sum types (`for ev in events: case ev of ...` fuses tag scanning and skips runs in 16-byte SIMD) and wide records where loops only read a subset of fields (SoA). Prefer `~[T]` when you need cheap `.copy`, `.reverse`, `.split`, `.concat`, or front edits:
@@ -48,6 +48,27 @@ func mirror_middle (n: U32): U32 =>
 
 io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
 ```
+
+### Choosing a stream or a loop
+
+- Use a comprehension for one output per matching input. Write
+  `[value | value <- values, value > 0]` and let the consumer decide
+  whether to collect, sum or stop at the first match.
+- Use `produce:` when the next item depends on state. In
+  [iter.unfold](std/iter.sq), `yield item` replaces a call to the consumer,
+  an accumulator update and a stop check. A consumer that stops also
+  prevents the next effectful call. Put required cleanup outside the producer.
+- Take `[T]` to consume once, `&[T]` to look back or make another pass,
+  and `own #[T]` to reuse a caller's output buffer. A named stream is
+  spent after one traversal. A collection passed as a stream stays usable.
+- Keep a direct loop when the loop itself is the only consumer and it
+  updates several related fields. Use an effect when a caller must supply
+  policy, such as what to do on a failed operation.
+
+For a hot path, check the emitted code before generalizing. A generic
+producer may need `@copy` to retain an item for the next iteration.
+Even for U32, that copy can prevent the compiler from turning the pipeline
+into a direct loop. Keep the copy when two independent owners are needed.
 
 ## 2. Zero-Copy Ownership, `own`, and In-Place Updates
 
@@ -139,7 +160,7 @@ io main (): U32 =>
 - **Vectorize pure elementwise maps with `@spark`.** `@spark #[expr | i <- 0 .. n]` compiles to 4-wide Wasm `v128` SIMD (and reuses uniquely owned buffers in place when assigned back).
 - **Scale across CPU cores with `@par_spark` and `@par_reduce`.** `@par_spark #[expr | i <- 0 .. n]` and `@par_reduce init combine #[expr | i <- 0 .. n]` outline pure parallel chunk workers over native OS threads (`SQUID_THREADS=N`) with deterministic fixed-chunk reduction order (bit-exact across thread counts, even for `F32`/`F64`). Captures must be shareable (`*T`, `&[T]`, or scalars — non-frozen owned containers are statically rejected with `PARALLEL_MUTABLE_CAPTURE`).
 - **Stream host buffers zero-copy with `&[T]`.** Entrypoints taking `buf: &[U8]` (or `&[U32]`, `&[F32]`, `&[F64]`, `(meta, &[T])`) read directly from read-only host memory (`squid:host_ro`, memory 1) without copying through the transport bank.
-- **Compose zero-alloc pipelines and dense structures.** Use bare stream comprehensions `[expr | x <- xs, guard]` and `std/iter` push `Stream` (`from_view` -> `filter` -> `map` -> `fold`) for fused zero-allocation pipelines, `std/ring` (`Pow2`, `Ring a`) for branch-free masked circular buffers, `std/pool` (`Pool a`, `Handle a`) for generational dense-sparse handles, and `@[inline]`/`@[cold]`/`@[noinline]` to guide inlining and cold-code placement (preserved through both `squidc` and Binaryen `--wasm-opt=O4`).
+- **Avoid intermediate collections.** Use bare stream comprehensions `[expr | x <- xs, guard]` and `std/iter` push `Stream` (`from_view` -> `filter` -> `map` -> `fold`) for single-pass pipelines, `std/ring` (`Pow2`, `Ring a`) for branch-free masked circular buffers, `std/pool` (`Pool a`, `Handle a`) for generational dense-sparse handles, and `@[inline]`/`@[cold]`/`@[noinline]` to guide inlining and cold-code placement (preserved through both `squidc` and Binaryen `--wasm-opt=O4`).
 - **Write direct `for v in xs:` reductions.** `for v in xs: acc := self + v` automatically lowers to 16-wide `v128` SIMD for `U32`/`I32`, 8-wide `v128` for `U64`/`I64`, and exact IEEE-754 left-to-right 4× unrolled loops for `F32`/`F64` across `#[T]`, `%[T]`, and `~[T]`.
 - **Pre-reserve or use counted range-push loops.** `for i in 0 .. n: out := self.push (a * i + b)` pre-reserves once and fills via SIMD without repeated growth checks; for conditional pushes, start with `Array.with_capacity n`.
 - **Use `std/simd` and method-style SIMD/LE loads & stores for byte-level / 16-bit kernels.** Build constant tables with `simd.u8x16 #[...]` / `simd.u16x8 #[...]` / `simd.i16x8 #[...]` and constant `*_splat` (all folded to `v128.const`, staying zero-spill across `@[inline]` returns), or borrow larger module constants zero-copy via `&CONST_LUT[..]`. Combine `u8_*` / `i8_*` (`i8_lt`/`gt`/`le`/`ge`, `i8_any_*`) / `u16_*` arithmetic, bitwise, comparisons, `any_*` / `all_true` predicates, `u8_extract` / `u16_extract`, multi-byte slides (`u8_slide_right_{1,2,4,8}`, `u8_slide_left_{1,2,4,8}`), `(simd.u8_shr k v) & const_mask` (fused to `i16x8.shr_u`), `u32_extadd_pairwise_u16`, `i32_dot_i16`, `u8_bitmask` / `u16_bitmask` / `u32_bitmask`, and `simd.u8x16_slice_u64`/`u32`. Read/write unaligned chunks directly via `buf.load_u8x16 i`, `buf := self.store_u8x16 i v`, `buf.load_u32_le i`, `buf := self.store_u32_le i w`, `buf.load_u64_le i`, `buf := self.store_u64_le i w` (on `Array`, `View`, and `SizedArray`, or `bytes.write_u32_le`/`write_u64_le`). Scan chunks with `while n - i >= 16:`, `while ck + 64 <= p:` (with constant/owner-length `p` bounds), or runtime guards `if p <= CONST:` so all chunk bounds checks are elided statically, and use `.trailing_zeros`/`.leading_zeros`/`.count_ones` and mixed-width shifts (`x << shift_u32`) on every integer width.
@@ -318,7 +339,7 @@ io main (): U32 =>
 | `do try:` + `use v <- expr` / `let $Just v = opt else: return 0` | Nested `case` pyramids | Zero-overhead early propagation via `return[do]` and flat happy paths |
 | `#[N; 0..M]` domain-typed index arrays | Manual `& (M - 1)` masks on every lookup | Static element-range proofs eliminate redundant downstream bounds checks |
 | `xs := self.push v` / `xs[i] := self + 1` | Rebuilding arrays in a loop | Updates uniquely owned storage in place with zero copies |
-| `[x * x \| x <- 0..n, x % 2 == 0] \|> iter.sum` | Materializing temporary `#[...]` arrays just to fold/reduce | Bare stream comprehensions fuse zero-allocation push iteration with early-stop support |
+| `[x * x \| x <- 0..n, x % 2 == 0] \|> iter.sum` | Materializing temporary `#[...]` arrays just to fold/reduce | Bare stream comprehensions support early stop without a temporary array |
 | `@[cold]` / `@[noinline]` + `--wasm-opt=O4` + `--report-alloc` | Letting rare fallback loops bloat hot functions or guessing `.bss` vs heap | Keeps cold paths out-of-line through Binaryen and verifies static `.bss` / `.rodata` views |
 | `let snap = xs.copy` only when needed | Defensive `.copy` on every call | Unannotated parameters already borrow zero-copy |
 | `%[Event]` for append-and-scan streams | `#[Event]` when random indexing is unused | Enables dense U8 tag streams, SoA columns, and SIMD tag-run skipping |
@@ -327,7 +348,7 @@ io main (): U32 =>
 | `region:` around loop-local temporary scratch | Letting per-iteration scratch accumulate | O(1) deterministic rewind with compile-time escape checking |
 | `@par_spark` / `@par_reduce` over `*T` / `&[T]` | Manual thread partitioning | Deterministic fixed-chunk parallel scaling with zero data races |
 | `use x <~ expr` for independent I/O or pure fan-out | Sequential `use x <- ...` chains with no data dependency | Statically verifies independence (`DEPENDENT_LAZY_USE`), batches host `Sys` effects into one concurrent `OP_BATCH`, and parallelizes pure non-allocating work across threads |
-| `std/iter`, `std/ring`, `std/pool` | Ad-hoc intermediate arrays / modulo queues | Zero-alloc push streams, power-of-two masked rings, dense generational handles |
+| `std/iter`, `std/ring`, `std/pool` | Ad-hoc intermediate arrays / modulo queues | Single-use streams, power-of-two masked rings, dense generational handles |
 | ``x `F32.min` y`` or `|>` chains | Deeply nested right-leaning parens | Clear left-to-right data flow |
 | Small `handler`s composed with `layer` | Monolithic effect records | Easier deterministic testing and local reuse |
 | Module-`const` partials, function records, & small closure joins (`<= 8`) | Hand-rolled integer dispatch enums | Whole-program lambda-set specialization (LSS) emits direct calls/branches with zero `call_indirect` |

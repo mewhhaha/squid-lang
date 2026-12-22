@@ -7,6 +7,11 @@ the results through `iter.from_iterable` or the explicitly typed producer.
 The second pair writes the loop in an ordinary generic function or directly
 in a typed export. The generic function uses no iterator library calls.
 
+The [source idioms audit](../evidence/measurements/2026-12-22-source-idioms/README.md)
+adds seven ways to generate the same indices and checks the cost of
+`yield @copy item` with a scalar item. Pass `--baseline-home DIR` to compare
+a second standard library in `DIR/std` with the same compiler and inputs.
+
 ## Results
 
 Median thread CPU time per call in microseconds on a Ryzen 7 7800X3D, Linux

@@ -3,10 +3,10 @@
 #include <stdio.h>
 #include <time.h>
 
-static uint64_t invoke(WtimeHandle *guest, const char *name, uint64_t arg) {
+static uint64_t invoke_guest(void *guest, const char *name, uint64_t arg) {
     uint64_t result;
     uint8_t trap = 0;
-    if (wtime_aot_call_export(guest, (const uint8_t *)name, strlen(name),
+    if (wtime_aot_call_export(guest, name, strlen(name),
                               arg, &result, &trap)) {
         fprintf(stderr, "%s trapped (%u)\n", name, trap);
         exit(1);
@@ -25,7 +25,7 @@ int main(void) {
     unsigned len;
     if (scanf("%u", &len) != 1 || len > sizeof(data)) return 1;
     for (unsigned i = 0; i < len; ++i) data[i] = (uint8_t)(i * 73 + 19);
-    WtimeHandle *guest = wtime_aot_new(NULL, NULL, 0, &trap);
+    void *guest = wtime_aot_new(NULL, NULL, 0, &trap);
     if (!guest || wtime_aot_bind_ro_memory(guest, 1, data, len)) return 1;
 
     char name[64];
@@ -36,9 +36,9 @@ int main(void) {
         const uint64_t start = now_ns();
         for (unsigned i = 0; i < count; ++i) {
             uint64_t arg = len;
-            invoke(guest, "squid:reset", 0);
+            invoke_guest(guest, "squid:reset", 0);
             if (owned) {
-                arg = invoke(guest, "squid:allocate", (len + 7) & ~3u);
+                arg = invoke_guest(guest, "squid:allocate", (len + 7) & ~3u);
                 uint8_t *mem;
                 size_t size;
                 wtime_aot_mem_data(guest, &mem, &size);
@@ -46,8 +46,8 @@ int main(void) {
                 memcpy(mem + arg, &len, 4);
                 memcpy(mem + arg + 4, data, len);
             }
-            result = invoke(guest, name, arg);
-            invoke(guest, "squid:finish_invocation", 0);
+            result = invoke_guest(guest, name, arg);
+            invoke_guest(guest, "squid:finish_invocation", 0);
         }
         printf("%u %llu\n", (unsigned)result, (unsigned long long)(now_ns() - start));
         fflush(stdout);
