@@ -502,7 +502,9 @@ unique ownership (`own`) rather than separate grow/resize types:
 - **Local bounds** can justify selecting between two indices when both are
   strictly below the same length. If `i < xs.length`, the reverse index
   `xs.length - 1 - i` is also in range, as are `xs.length - i - 1` and
-  `xs.length - (i + 1)`. The same bound prevents `i + 1` from wrapping.
+  `xs.length - (i + 1)`. The same bound prevents `i + 1` from wrapping
+  and permits the exclusive end in `&xs[..(i + 1)]` or `&xs[i..(i + 1)]`.
+  A different start still requires proof that it is at most the end.
   Excluding `i + 1 == xs.length` or `i == xs.length - 1` then permits
   reading the next element. For `xs[start + offset]`, the
   guards `start <= xs.length` and `offset < xs.length - start` exclude

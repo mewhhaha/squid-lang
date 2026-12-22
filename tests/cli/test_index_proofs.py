@@ -380,6 +380,54 @@ io run (x: I32): I32 => read x 10
         self.compile(source.replace("x < -10 or x >= limit or limit > 10",
                                     "x < limit or limit < -10 or x >= 10"))
 
+    def test_slice_through_element(self):
+        source = (FIXTURES / "view_through_index.sq").read_text()
+        for runtime in [False, True]:
+            self.compile(source, runtime=runtime)
+            for n, expected in [(0, [1, 1]), (1, [2, 1]), (2, [3, 1]),
+                                (3, [3, 0]), (4294967295, [3, 0])]:
+                self.assertEqual(cli("run", self.module, "run", str(n)), "#" + str(expected))
+        for old, new in [
+            ("i + 1", "i + 2"),
+            ("i >= xs.length", "i > xs.length"),
+            ("i..end", "2..end"),
+            ("let end", "i := i + 1\n  let end"),
+        ]:
+            with self.subTest(change=new):
+                changed = source.replace(old, new)
+                self.compile(changed, runtime=True)
+                self.compile(changed, rejection="index_proof_required")
+        subtract = "func (+) (x: U32) -> (y: U32): U32 => @u32.sub x y\n"
+        self.compile(subtract + source, runtime=True)
+        self.compile(subtract + source, rejection="index_proof_required")
+
+        stale = """io run (xs: #[U32]): U32 =>
+  let i = xs.length
+  let end = i + 1
+  i := 0
+  if i >= xs.length: return 0
+  let view = &xs[..end]
+  return view.length
+"""
+        self.compile(stale, runtime=True)
+        self.compile(stale, rejection="index_proof_required")
+
+    def test_slice_through_index_requires_current_owner(self):
+        for setup in [
+            "let ys = #[1u32, 2, 3]\n  let i = xs.length - 1",
+            "let i = xs.length - 1\n  let ys = xs.truncate i",
+            "let i = xs.length\n  let ys = xs",
+        ]:
+            source = f"""io run (xs: own #[U32]): U32 =>
+  if xs.length == 0: return 0
+  {setup}
+  let view = &ys[..(i + 1)]
+  return view.length
+"""
+            with self.subTest(setup=setup):
+                self.compile(source, runtime=True)
+                self.compile(source, rejection="index_proof_required")
+
     def test_slice_and_clamp_guards(self):
         self.compile(LIMITS.replace("i > j", "i >= j").replace("  if i == j: return 0\n", ""))
         self.compile(LIMITS.replace("i == j", "j == i"))

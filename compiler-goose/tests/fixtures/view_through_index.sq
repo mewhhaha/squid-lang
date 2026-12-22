@@ -1,0 +1,17 @@
+func through (xs: &[U32]) -> (target: U32): &[U32] =>
+  for i in 0..xs.length:
+    if xs[i] == target:
+      return &xs[..(i + 1)]
+  return xs
+
+func single (xs: &[U32]) -> (i: U32): &[U32] =>
+  if i >= xs.length:
+    return &xs[..0]
+  let end = 1u32 + i
+  return &xs[i..end]
+
+io run (n: U32): #[U32] =>
+  let xs = #[0u32, 1, 2]
+  let prefix = through xs n
+  let item = single xs n
+  return #[prefix.length, item.length]

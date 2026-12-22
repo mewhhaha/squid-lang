@@ -3828,6 +3828,10 @@ fn guardedGap(units: const Module[:], m: const Module&, definitions: const u32[:
 
 fn access(units: const Module[:], m: const Module&, definitions: const u32[:], node: u32, owner: u32, index: u32, facts: const Fact[:]) -> Failure {
     if squid_direct_proven::isProven(m.unit, node) { return Failure {..}; }
+    return elementAccess(units, m, definitions, node, owner, index, facts);
+}
+
+fn elementAccess(units: const Module[:], m: const Module&, definitions: const u32[:], node: u32, owner: u32, index: u32, facts: const Fact[:]) -> Failure {
     if owner != 0 {
         let owner_binding = local(m, owner);
         let inv_pos = lastOwnerInvalidation(m, definitions, owner_binding, facts);
@@ -4023,6 +4027,15 @@ fn viewAccess(units: const Module[:], m: const Module&, definitions: const u32[:
         if exact_len != 0 && sameTerm(units, m, definitions, end, exact_len) &&
             hasLeOwnerLen(units, m, definitions, owner_binding, start, active) {
             start_le_end = true;
+        }
+    }
+    // A valid element index is strictly below this owner's length, so
+    // its successor cannot wrap and is a valid exclusive end.
+    if !end_ok || !start_le_end {
+        let index, delta, added = matchAddConst(units, m, definitions, end);
+        if added && delta == 1 && elementAccess(units, m, definitions, node, owner, index, facts).node == 0 {
+            end_ok = true;
+            start_le_end = start_le_end || hasLeFact(units, m, definitions, start, index, active);
         }
     }
     // `end = min(a, b)`: `end <= owner.length` if either branch is `<= owner.length`,
