@@ -20175,13 +20175,14 @@ recursive fn emitLoopCore(
         }
     }
     if row.binding != 0 { g.s.projected_rows.push(row); }
+    var remaining = info.body;
     var paired = false;
     if seed_flags != 0 && scalar_guard == 0 && row.binding == 0 && has_index {
-        let used, err = emitPairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags);
+        let used, err = emitPairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, remaining);
         if err != Error.none { return err; }
         paired = used;
     }
-    let body, error = stmt(g, f, info.body, scalar_guard != 0 || paired);
+    let body, error = stmt(g, f, remaining, scalar_guard != 0 || paired);
     if row.binding != 0 { g.s.projected_rows.resize(g.s.projected_rows.len - 1); }
     f.inplace_carry_bind = saved_ic_bind;
     f.inplace_carry_val = saved_ic_val;

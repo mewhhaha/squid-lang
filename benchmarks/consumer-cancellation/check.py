@@ -20,6 +20,8 @@ def trees(start, count):
 
 def render(tree, field, join=""):
     if isinstance(tree, str):
+        if callable(field):
+            return field(int(tree))
         return field.replace("@", tree)
     left, right = tree
     return f"{join}({render(left, field, join)}, {render(right, field, join)})"
@@ -38,6 +40,12 @@ func leaf (limit: U32): Consumer [U32, U32, U32] =>
     return $Step { more: x < limit, value: x }
   let finish = func (n: own U32) => n + 10u32 * limit
   return (0u32, advance, finish)
+
+// The dynamic reference uses limit 5, beyond every input in this test.
+@[inline]
+func keep (): Consumer [U32, U32, U32] =>
+  let advance = func (n: own U32) -> (x: U32) => continue_with (n + 1)
+  return (0u32, advance, (func (n: own U32) => n + 50u32))
 
 func expected (limit: U32) -> (size: U32): U32 =>
   if limit < size:
@@ -63,14 +71,26 @@ def fused_setup(tree, ids):
     return {render(tree, 'end@ a@.value')}"""
 
 
-def reducer(tree, width, name):
-    ids = range(width)
+def reducer(tree, digits, name):
+    ids = range(len(digits))
+
+    def consumer(i):
+        if name == "direct" and not digits[i]:
+            return "keep ()"
+        return f"leaf l{i}"
+
     if name == "fused":
         setup = fused_setup(tree, ids)
     else:
-        setup = "  let (seed, step, finish) = " + render(tree, "leaf l@", "consume.both ")
+        setup = "  let (seed, step, finish) = " + render(tree, consumer, "consume.both ")
     # Base-five digits encode the first stop at 1..4, or still live after 4.
-    limits = "\n".join(f"  let l{i} = plan / {5**i} % 5 + 1" for i in ids)
+    limits = []
+    for i, radix in enumerate(digits):
+        if radix:
+            limits.append(f"  let l{i} = plan / {radix} % 5 + 1")
+        else:
+            limits.append(f"  let l{i} = 5u32")
+    limits = "\n".join(limits)
     live = " or ".join(f"l{i} > size" for i in ids)
     checks = " and ".join(f"r{i} == expected l{i} size" for i in ids)
     poison = " and ".join(f"x > l{i}" for i in ids)
@@ -94,8 +114,8 @@ func {name} (plan: U32) -> (size: U32): Bool =>
 VARIANTS = ("original", "fused", "direct")
 
 
-def program(tree, width):
-    reducers = "".join(reducer(tree, width, v) for v in VARIANTS)
+def program(tree, digits):
+    reducers = "".join(reducer(tree, digits, v) for v in VARIANTS)
     checks = "\n".join(f"""      if not ({v} plan size):
         return {i} + {len(VARIANTS)} * (5 * plan + size)""" for i, v in enumerate(VARIANTS, 1))
     return PREFIX + reducers + f"""
@@ -107,11 +127,20 @@ io check (plans: U32): U32 =>
 """
 
 
-def run(width, tree, folder):
+def run(width, tree, folder, mask=0):
+    # Allocate base-five digits only to the leaves with a dynamic stop.
+    digits = []
+    plans = 1
+    for i in range(width):
+        if mask & (1 << i):
+            digits.append(0)
+        else:
+            digits.append(plans)
+            plans *= 5
     name = render(tree, "@").replace(" ", "")
     src = folder / f"{name}.sq"
     wasm = folder / f"{name}.wasm"
-    src.write_text(program(tree, width))
+    src.write_text(program(tree, digits))
     build = subprocess.run(
         [CC, "build-project", src, wasm, "--std-root", ROOT / "std",
          "--prelude", ROOT / "std/prelude.sq", "--report-alloc"],
@@ -121,7 +150,10 @@ def run(width, tree, folder):
     specialized = build.stderr.count("reason=paired_steps")
     if width in (3, 4) and specialized != 1:
         raise ValueError(f"{name} expected the direct loop to specialize once, got {specialized}")
-    plans = str(5**width)
+    continuing = build.stderr.count("reason=always_continue_leaf")
+    if continuing != mask.bit_count():
+        raise ValueError(f"{name} mask {mask} got {continuing} continuing leaves")
+    plans = str(plans)
     for cmd in [
         [ROOT / "build/squid", "run", "--aot", wasm, "check", plans],
         ["node", "--input-type=module", "-e", """
@@ -133,7 +165,12 @@ console.log(loadGuest(process.argv[1]).invoke("check", Number(process.argv[2])))
         if answer != "0":
             case, variant = divmod(int(answer) - 1, len(VARIANTS))
             plan, size = divmod(case, 5)
-            stops = [plan // 5**i % 5 + 1 for i in range(width)]
+            stops = []
+            for radix in digits:
+                if radix:
+                    stops.append(plan // radix % 5 + 1)
+                else:
+                    stops.append("always")
             which = VARIANTS[variant]
             raise ValueError(f"{name} {cmd[0]} {which} failed for size {size} and stops {stops}")
     return specialized
@@ -151,4 +188,10 @@ if __name__ == "__main__":
             count = len(shapes) * 5 ** (width + 1)
             print(f"{width} leaves, {len(shapes)} trees, {hits} specializations, {count:,} cases", flush=True)
             total += count
+            if width in (3, 4):
+                masks = range(1, 1 << width)
+                hits = sum(run(width, t, Path(temp), m) for t in shapes for m in masks)
+                count = len(shapes) * 5 * (6**width - 5**width)
+                print(f"  {hits} trees with continuing leaves, {count:,} cases", flush=True)
+                total += count
         print(f"{total:,} cases passed on both native and Node")

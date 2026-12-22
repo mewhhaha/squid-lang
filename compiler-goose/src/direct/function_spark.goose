@@ -5848,6 +5848,74 @@ fn pairCallbacks(g: const Generator&, kc: const KnownClosure&) -> Val, Val {
     return Val {}, Val {};
 }
 
+// A continuing result must be reached on every normal exit. In particular,
+// do not look through arbitrary blocks in a constructor argument: an early
+// return there could bypass the constructor. Calls still execute as usual.
+recursive fn stepOperand(m: const Module&, id: u32, depth: u32) -> bool {
+    if id == 0 { return true; }
+    if depth > 16 { return false; }
+    let n = m.node(id);
+    match n.tag {
+        reference, constant => { return true; },
+        construct => { return stepOperand(m, n.b, depth + 1); },
+        project => { return stepOperand(m, n.a, depth + 1); },
+        scalar, associated, apply => {
+            return stepOperand(m, n.a, depth + 1) && stepOperand(m, n.b, depth + 1);
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if !stepOperand(m, arg, depth + 1) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+recursive fn continuingResult(g: Generator&, unit: u32, root: u32, depth: u32) -> bool {
+    let m .= g.units[unit - 1];
+    let id = peelStreamExpr(m, root);
+    if id == 0 || depth > 8 { return false; }
+    let n = m.node(id);
+    if n.tag == core::Tag.match_ {
+        for input in m.matchInputs(id) {
+            if !stepOperand(m, input, 0) { return false; }
+        }
+        let arms = m.matchArms(id);
+        for arm in arms {
+            if arm.guard_ != 0 || !continuingResult(g, unit, arm.body, depth + 1) { return false; }
+        }
+        return arms.len != 0;
+    }
+    if n.tag == core::Tag.if_value {
+        return stepOperand(m, n.a, 0) && continuingResult(g, unit, n.b, depth + 1) &&
+            continuingResult(g, unit, n.c, depth + 1);
+    }
+    let more, value = streamStepFields(m, id);
+    if more != 0 {
+        if !isConstIntVal(m, more, 1) || !stepOperand(m, value, 0) { return false; }
+        reloc::unpatchableOperand(unit, more);
+        return true;
+    }
+    let arg, _ = streamAdapter(g, m, id, StreamAdapter.forward);
+    return arg != 0 && stepOperand(m, arg, 0);
+}
+
+fn alwaysContinues(g: Generator&, kc: const KnownClosure&) -> bool {
+    if !g.hasUnit(kc.unit) { return false; }
+    let m .= g.units[kc.unit - 1];
+    if kc.kind == 2 {
+        let _, _, root = binaryStreamBody(m, kc.id);
+        return root != 0 && continuingResult(g, kc.unit, root, 0);
+    }
+    if kc.kind != 1 || kc.cap_count != 0 { return false; }
+    let body .= m.body(kc.id);
+    if !body || !body.is_function || body.runtime || body.exported || m.bodyParameters(body).len != 2 ||
+        !continuingResult(g, kc.unit, body.root, 0) { return false; }
+    g.recordInlined(kc.unit, kc.id);
+    return true;
+}
+
 // Postorder over a flat loop carry. Leaves own disjoint slices. Internal
 // nodes have no temporary Step, just an OR for the observable exit flag.
 struct PairStep {
@@ -5855,6 +5923,7 @@ struct PairStep {
     callback: Val = Val {},
     left: u32 = 0,
     right: u32 = 0,
+    always_live: bool = false,
 }
 
 recursive fn planPair(g: Generator&, f: const Fn&, state: Val, callback: Val, item: Ty, flags: u32,
@@ -5886,18 +5955,22 @@ recursive fn planPair(g: Generator&, f: const Fn&, state: Val, callback: Val, it
         if ae != Error.none || be != Error.none || width + (bw.len as u32) + 1 != state.len { return false; }
         let l = Val { a, state.start + 1, width };
         let r = Val { b, l.start + width, bw.len as u32 };
-        if !planPair(g, f, l, left, item, flags >> 1, plan, count) ||
-            !planPair(g, f, r, right, item, flags >> (1 + width), plan, count) { return false; }
+        if !planPair(g, f, l, left, item, flags >> 1, plan, count) { return false; }
+        let left_live = plan[count - 1].always_live;
+        if !planPair(g, f, r, right, item, flags >> (1 + width), plan, count) { return false; }
+        entry.always_live = left_live || plan[count - 1].always_live;
         entry.callback = Val {};
         entry.left = w(g, l, 0);
         entry.right = w(g, r, 0);
+    } else {
+        entry.always_live = (flags & 1) != 0 && alwaysContinues(g, f.known_closures[idx]);
     }
     plan[count] = entry;
     count += 1;
     return true;
 }
 
-recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, var flags: u32) -> bool, Error {
+recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, flags: u32, remaining: u32&) -> bool, Error {
     let m .= g.units[f.unit - 1];
     if g.s.replaying || g.runtime_().has_fork || info.pattern == 0 || m.node(info.body).tag != core::Tag.suite ||
         m.pattern(info.pattern).tag != core::PatternTag.bind || isShadowVal(g, state) { return false, Error.none; }
@@ -5921,6 +5994,7 @@ recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
     if kc.kind != 2 || kc.caps_from_env { return false, Error.none; }
     var callback = head;
     var root = state;
+    var root_flags = flags;
     // A [T] stream may wrap the reducer in the standard yield adapter.
     if kc.cap_count == 1 {
         let tm .= g.units[kc.unit - 1];
@@ -5932,35 +6006,57 @@ recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
         if child < 0 || !selection.consecutive { return false, Error.none; }
         callback = kc.caps[0];
         root = Val { streamPayload(g, state.ty), state.start + 1, state.len - 1 };
-        flags >>= 1;
+        root_flags >>= 1;
     }
     // Every node accounts for a distinct flag word in the carry (at
     // most 16 words). A nested pair needs two branches and three leaves.
     var plan: PairStep[16] = [PairStep {}; 16];
     var count: i64 = 0;
-    if root.ty == 0 || !planPair(g, f, root, callback, item.ty, flags, plan, count) ||
+    if root.ty == 0 || !planPair(g, f, root, callback, item.ty, root_flags, plan, count) ||
         count < 5 { return false, Error.none; }
 
     reportDecision(g, f, id, "loop", "proven", "paired_steps");
     for entry in plan[0..count] {
         let flag = w(g, entry.state, 0);
         if entry.callback.len == 0 {
+            if entry.always_live { continue; }
             lget(g, entry.left); lget(g, entry.right); op(g, OP_i32_or); lset(g, flag);
             continue;
         }
         let payload = Val { g.types.node(entry.callback.ty).a, entry.state.start + 1, entry.state.len - 1 };
-        lget(g, flag);
-        open(g, f, OP_if_);
+        if entry.always_live {
+            reportDecision(g, f, id, "loop", "proven", "always_continue_leaf");
+        } else {
+            lget(g, flag);
+            open(g, f, OP_if_);
+        }
         let before = f.abort_sources;
         let next, error = applyEvaluatedChain(g, f, entry.callback, g.saveVals([payload, item]), rhs, false);
         if error != Error.none { return false, error; }
         if f.abort_sources != before { abortExit(g, f, true); }
-        let copied = copyParallel(g, f, next, entry.state, rhs);
+        var from = next;
+        var to = entry.state;
+        if entry.always_live && next.ty != wasmty::never {
+            // The seeded true flag is invariant. Only carry the new payload.
+            from = Val { payload.ty, next.start + 1, payload.len };
+            to = payload;
+        }
+        let copied = copyParallel(g, f, from, to, rhs);
         if copied != Error.none { return false, copied; }
-        close(g, f);
+        if !entry.always_live { close(g, f); }
     }
-    if root.start != state.start { lget(g, w(g, root, 0)); lset(g, w(g, state, 0)); }
-    bindPut(g, f, m.node(stmts[0]).a, state);
+    let live = plan[count - 1].always_live;
+    if root.start != state.start && (!live || (flags & 1) == 0) {
+        lget(g, w(g, root, 0)); lset(g, w(g, state, 0));
+    }
+    if live {
+        // A single permanently live leaf keeps the source running. Other
+        // leaves still have their own guards and observable final flags.
+        bindPut(g, f, carry.backedge, state);
+        remaining = 0;
+    } else {
+        bindPut(g, f, m.node(stmts[0]).a, state);
+    }
     return true, Error.none;
 }
 

@@ -170,7 +170,7 @@ io run (n: U32): U32 =>
                     self.assertEqual(cli("run", module, "stats", arg), expected)
 
     def test_independent_pair_cancellation(self):
-        def compile_pairs(name, expected):
+        def compile_pairs(name, expected, continuing):
             module = self.work / (name + ".wasm")
             source = ROOT / "compiler-goose/tests/fixtures" / (name + ".sq")
             build = subprocess.run(
@@ -178,12 +178,13 @@ io run (n: U32): U32 =>
                  "--prelude", ROOT / "std/prelude.sq", "--report-alloc"],
                 capture_output=True, text=True, timeout=60, check=True)
             self.assertEqual(build.stderr.count("reason=paired_steps"), expected, build.stderr)
+            self.assertEqual(build.stderr.count("reason=always_continue_leaf"), continuing, build.stderr)
             return module
 
-        # Only stats, stops and demand qualify. The other exports exercise
-        # supplied flags, a mapping, owned storage and a different stop rule.
-        compile_pairs("consumer_nested", 1)
-        module = compile_pairs("consumer_cancellation", 2)
+        # All four stats leaves continue. In the cancellation fixture only
+        # demand's counter and mixed's adder have both a live seed and proof.
+        compile_pairs("consumer_nested", 1, 4)
+        module = compile_pairs("consumer_cancellation", 4, 2)
         for flags in ((), ("--aot",)):
             for export, cases in [
                 ("stops", [(0, 111), (1, 111), (3, 113), (6, 114)]),
@@ -192,6 +193,8 @@ io run (n: U32): U32 =>
                 ("wrapped", [(0, 0), (4, 7)]),
                 ("owned", [(0, 6), (4, 14)]),
                 ("together", [(0, 0), (1, 111), (5, 115)]),
+                ("seeded", [(0, 0), (1, 11), (2, 211), (4, 11)]),
+                ("mixed", [(0, 0), (1, 111), (2, 331), (4, 401)]),
             ]:
                 for n, expected in cases:
                     with self.subTest(export=export, n=n, flags=flags):

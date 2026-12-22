@@ -23,7 +23,7 @@ unproven internal gates and unsupported layouts keep ordinary lowering.
 Each recognized internal flag must start true. Later it can be false
 only if every descendant is stopped. The loop can therefore update the
 live leaves directly in their own locals. It still writes each internal
-OR so callers can inspect the complete final state. A wrapper with its
+OR that can change so callers can inspect the complete final state. A wrapper with its
 own behavior retains its guard. The original seed and finalizers keep
 their ownership and result types. No descriptor escapes with a changed
 layout.
@@ -34,6 +34,21 @@ parent flag, a trapping map, owned storage and a pair using AND in place
 of OR. The [code generation
 test](../../tests/cli/test_codegen.py) checks for specialization and
 executes the results.
+
+## When a leaf always continues
+
+A step that always returns `more = true` still needs its guard if a caller
+can supply a stopped initial state. The compiler checks both the seed
+and the callback. It accepts a literal true field or a verified forwarding
+constructor on every recognized return path, including every arm of a
+case. Unknown paths and early exits keep their guards. This proof uses
+the callback bodies, so it also works for user-defined consumers.
+
+One such leaf keeps its ancestors live through the last item. Their
+flags stay true and the source can skip its cancellation check. Other
+leaves still check their own flags. On empty input the untouched seed
+goes to the original finalizers. The [paired measurements](../evidence/measurements/2026-12-22-always-continue/README.md)
+show what this second optimization saves.
 
 ## Why the rule holds
 
@@ -90,20 +105,24 @@ schedule within the bound, including ties and exhaustion on a stop.
 | --- | ---: | ---: |
 | All shapes with 2–6 leaves | 64 | 3,517,000 |
 | Left-heavy, right-heavy and balanced with 7 leaves | 3 | 1,171,875 |
-| Total | 67 | 4,688,875 |
+| Dynamic stop schedules | 67 | 4,688,875 |
+| All nonempty subsets of always-continuing leaves, 3–4 leaves | 89 | 17,685 |
+| Total | 156 | 4,706,560 |
 
-At `9323e7b8` both implementations passed all cases on Linux x64
+At `9323e7b8` both implementations passed all dynamic cases on Linux x64
 wtime 0.18.34 and Node 24.12.0, using the same Wasm per tree. The matrix
 took 20.5 seconds including compilation. The five focused cases passed
 18 assertions each on the native runner and Goose interpreter. As a
 negative check, removing one leaf guard, omitting one leaf from the OR
 or forcing the root to continue each failed on both matrix runners.
 
-The three-version run passed the same matrix on both runtimes. Compiler
-reports confirmed specialization for all seven three- and four-leaf
-trees (16,875 schedules per runtime). The other 60 shapes exercised the
-fallback. The matrix checks the reported optimization count so a missing
-fast path cannot silently pass as a successful optimization.
+The three-version run also checks every placement of one or more
+always-continuing leaves in a three- or four-leaf tree. For those leaves
+the direct version uses an unconditional counter while both references
+use a limit beyond the largest input. The runner checks the exact number
+of proven leaves in each program. The seven original three- and four-leaf
+trees specialize with zero such proofs. The other 60 shapes exercise
+the fallback.
 
 Run from the repository root with a release build, wtime-aot and Node 24.
 

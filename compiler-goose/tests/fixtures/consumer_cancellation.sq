@@ -71,3 +71,29 @@ io together (n: U32): U32 =>
   let result = iter.range 1 (n + 1) advance seed
   let ((first, short), long) = done result.value
   return Maybe.unwrap_or 0 first * 100 + short * 10 + long
+
+// A callback which always continues can still start disabled.
+io seeded (n: U32): U32 =>
+  let sinks = consume.both (consume.count (), consume.both (consume.first (), consume.first ()))
+  let (seed, step, finish) = sinks
+  let (left, pair) = seed
+  let gate = $Step { more: n == 2, value: left.value }
+  let result = iter.range 1 (n + 1) step (gate, pair)
+  if result.more != (n == 0 or n == 2): @panic "wrong demand"
+  let (a, (b, c)) = finish result.value
+  return a * 100 + Maybe.unwrap_or 0 b * 10 + Maybe.unwrap_or 0 c
+
+// Every exit of a case must continue. A stopped leaf keeps its final value.
+io mixed (n: U32): U32 =>
+  let changing = func (s: own (Maybe U32)) -> (x: U32) =>
+    case s of
+      $Nothing => continue_with ($Just x)
+      $Just prev => stop_with ($Just (prev + x))
+  let keep = func (s: own U32) -> (x: U32) =>
+    return $Step { more: true, value: s + x }
+  let left = ($Nothing, changing, (func (x: own (Maybe U32)) => Maybe.unwrap_or 0 x))
+  let right = (0u32, keep, (func (x: own U32) => x))
+  let (seed, step, finish) = consume.both (consume.both (left, right), consume.first ())
+  let result = iter.range 1 (n + 1) step seed
+  let ((a, b), first) = finish result.value
+  return a * 100 + b * 10 + Maybe.unwrap_or 0 first

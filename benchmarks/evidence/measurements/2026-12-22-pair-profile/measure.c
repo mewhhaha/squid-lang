@@ -103,6 +103,16 @@ int main(int argc, char **argv) {
             p[0] = n;
             for (uint32_t i = 0; i < n; i++)
                 p[i + 1] = i;
+#ifdef SHUFFLE
+            uint32_t seed = 142;
+            for (uint32_t t = n; t > 1; --t) {
+                seed = 1664525u * seed + 1013904223u;
+                uint32_t j = 1u + seed % t;
+                uint32_t x = p[t];
+                p[t] = p[j];
+                p[j] = x;
+            }
+#endif
             uint64_t wall = ns(CLOCK_MONOTONIC_RAW), cpu = ns(CLOCK_THREAD_CPUTIME_ID);
             struct counts a = read_counts(fd);
             uint32_t got = call(g, "stats", 5, arg);

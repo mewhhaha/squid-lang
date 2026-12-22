@@ -1,0 +1,12 @@
+io stats (xs: #[U32]): U32 =>
+  if xs.length == 0: return 0
+  let total = 0u32
+  let size = 0u32
+  let lo = 4294967295u32
+  let hi = 0u32
+  for x in xs:
+    total := self + x
+    size := self + 1
+    if x < lo: lo := x
+    if x > hi: hi := x
+  return total + size + lo + hi

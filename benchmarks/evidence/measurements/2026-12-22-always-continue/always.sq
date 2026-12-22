@@ -1,0 +1,14 @@
+import * as consume from "std/consume"
+io stats (xs: #[U32]): U32 =>
+  let (total, add, finish_sum) = consume.sum ()
+  let (size, count, finish_count) = consume.count ()
+  let (lo, lower, finish_min) = consume.min ()
+  let (hi, higher, finish_max) = consume.max ()
+  for x in xs:
+    total := (add self x).value
+    size := (count self x).value
+    lo := (lower self x).value
+    hi := (higher self x).value
+  let result = ((finish_sum total, finish_count size), (finish_min lo, finish_max hi))
+  let ((a, b), (c, e)) = result
+  return a + b + (Maybe.unwrap_or 0 c) + (Maybe.unwrap_or 0 e)
