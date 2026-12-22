@@ -6855,24 +6855,38 @@ fn forwardsStreamDriver(g: Generator&, target: BindingRef) -> bool {
     let params = m.bodyParameters(body);
     let suite = unwrapStreamBody(m, body.root);
     if params.len != 3 || (m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_) { return false; }
-    let stmts = m.children(suite);
-    if stmts.len != 2 { return false; }
-    let call = m.node(stmts[0]);
-    let ret = m.node(stmts[1]);
-    if call.tag != core::Tag.bind || call.c >= 2 || ret.tag != core::Tag.return_ || localRef(m, ret.a) != call.a { return false; }
-    let ok, driver, step, seed = matchCurriedApply2(m, call.b);
-    return ok && driver == params[0].binding && localRef(m, step) == params[1].binding &&
-        localRef(m, seed) == params[2].binding;
+    let driver = forwardedDriver(m, m.children(suite), params[1].binding, params[2].binding);
+    return driver != 0 && localRef(m, driver) == params[0].binding;
 }
 
-// A typed stream argument or one-generator comprehension lowers to one
-// push traversal. It initializes a Step, invokes the driver exactly once,
-// unpacks its state and propagates cancellation. The callback itself must
-// still pass streamYieldTarget before a skip can move through it.
-fn singleStreamTraversal(g: Generator&, m: const Module&, root: u32, seed: u32) -> bool {
+// A transparent pass-through invokes its input once and returns the
+// resulting Step unchanged. Neither the seed nor demand is transformed.
+fn forwardedDriver(m: const Module&, stmts: const u32[:], step: u32, seed: u32) -> u32 {
+    if stmts.len != 2 { return 0; }
+    let call = m.node(stmts[0]);
+    let ret = m.node(stmts[1]);
+    if call.tag != core::Tag.bind || call.c >= 2 || ret.tag != core::Tag.return_ || localRef(m, ret.a) != call.a { return 0; }
+    let visit = m.node(call.b);
+    if visit.tag != core::Tag.apply || localRef(m, visit.b) != seed { return 0; }
+    let send = m.node(visit.a);
+    if send.tag != core::Tag.apply || localRef(m, send.b) != step { return 0; }
+    return send.a;
+}
+
+fn singleStreamTraversal(g: Generator&, m: const Module&, root: u32, step: u32, seed: u32) -> bool {
     let suite = unwrapStreamBody(m, root);
     if m.node(suite).tag != core::Tag.block_ && m.node(suite).tag != core::Tag.suite { return false; }
     let stmts = m.children(suite);
+    // A typed stream input forwards input.drive_steps, including any
+    // downstream skip. A chain has multiple calls and must retain it.
+    if stmts.len == 2 {
+        let driver = forwardedDriver(m, stmts, step, seed);
+        if driver == 0 || m.node(driver).tag != core::Tag.project { return false; }
+        let source = localRef(m, m.node(driver).a);
+        return source != 0 && streamField(m, driver, source, "drive_steps");
+    }
+    // A one-generator comprehension wraps the Step to propagate
+    // cancellation. The callback must still pass streamYieldTarget.
     if stmts.len != 3 || m.node(stmts[1]).tag != core::Tag.suite { return false; }
     let init = m.node(stmts[0]);
     let ret = m.node(stmts[2]);

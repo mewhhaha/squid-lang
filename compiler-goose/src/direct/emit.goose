@@ -2076,7 +2076,7 @@ recursive fn calleeFromArguments(g: Generator&, target: BindingRef, arguments: T
     var env = Env {};
     return inferCallee(g, target, arguments, site, site_id, evidence_context, env);
 }
-recursive fn inferCallee(g: Generator&, target: BindingRef, arguments: Tys, site: const Module&, site_id: u32, evidence_context: u32, env: Env&) -> Ty, Error {
+recursive fn inferCallee(g: Generator&, target: BindingRef, arguments: Tys, site: const Module&, site_id: u32, evidence_context: u32, env: Env&, defer_function_result: bool = false) -> Ty, Error {
     let m .= unitModule(g, target.unit);
     let binding = m.binding(target.binding);
     var arrow = binding.ty;
@@ -2100,6 +2100,10 @@ recursive fn inferCallee(g: Generator&, target: BindingRef, arguments: Tys, site
     if solved != Error.none { return 0, solved; }
     let ty, error = g.types.lower(m, binding.ty, env);
     if error == Error.none { return ty, Error.none; }
+    // A receiver alone does not determine the accumulator of a
+    // returned stream. A field constraint can use the known parts and
+    // specialize the method when the consumer supplies the rest.
+    if defer_function_result && m.types.node(arrow).tag == types::Tag.function { return 0, Error.unsupported; }
     // Only the body determines the result: key the instance by its parameter
     // types, infer the result, and alias the full type.
     if !body { return 0, typeFailure(g, site, site_id); }
@@ -2471,12 +2475,13 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types
             if !has_identity || !has_target { continue; }
             g.s.solve_depth += 1;
             var partial = Env {};
-            let callee, error = inferCallee(g, target, saveTys(g, [receiver]), m, 0, 0, partial);
+            let wants_function = m.types.node(goal.result).tag == types::Tag.function;
+            let callee, error = inferCallee(g, target, saveTys(g, [receiver]), m, 0, 0, partial, wants_function);
             g.s.solve_depth -= 1;
             if error != Error.none {
                 if error == Error.unsupported {
                     dropFailure(g);
-                    if g.hasUnit(target.unit) && m.types.node(goal.result).tag == types::Tag.function {
+                    if g.hasUnit(target.unit) && wants_function {
                         let owner .= g.units[target.unit - 1];
                         let method = owner.types.node(owner.binding(target.binding).ty);
                         if method.tag == types::Tag.function {

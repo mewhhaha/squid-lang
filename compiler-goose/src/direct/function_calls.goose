@@ -867,7 +867,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.tag_peel_active = false;
     f.tag_peel_in_progress = false;
     let saved_seek_base = f.stream_seek_base;
-    if peeled != 2 || !singleStreamTraversal(g, g.units[kc.unit - 1], final_body, param_bs[1]) {
+    if peeled != 2 || !singleStreamTraversal(g, g.units[kc.unit - 1], final_body, param_bs[0], param_bs[1]) {
         f.stream_seek_base = f.inlining_targets_len;
     }
     f.inlining_targets_base = f.inlining_targets_len;
@@ -3415,7 +3415,7 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
         let children = tm.children(outer);
         let local = tm.node(children[0]);
         if local.tag != core::Tag.bind || local.c != 0 || tm.node(local.b).tag != core::Tag.closure { return 0; }
-        if !plainFactoryCaptures(g, tm, body, direct, local.b, 0) { return 0; }
+        if !plainFactoryCaptures(g, tm, body, direct, local.b, []) { return 0; }
         bound = local.a;
         root = forwardingRoot(tm, children[1]);
     }
@@ -3441,7 +3441,7 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
         if !adapter || !adapter.is_function || am.bodyParameters(adapter).len <= supplied { return 0; }
         closure = adapter_head.b;
     }
-    if !plainFactoryCaptures(g, tm, body, direct, closure, bound) { return 0; }
+    if !plainFactoryCaptures(g, tm, body, direct, closure, [bound]) { return 0; }
     return outer;
 }
 
@@ -3668,7 +3668,10 @@ fn returnedStreamRoot(g: Generator&, m: const Module&, body: const core::Body&, 
     let root = forwardingRoot(m, body.root);
     let n = m.node(root);
     var tail = root;
-    var bound: u32 = 0;
+    // A stream parameter is bound once at entry. A producer can close
+    // over several such inputs, all of which dominate its construction.
+    var bound: u32[8] = [0; 8];
+    var count: i64 = 0;
     var budget: i64 = 32;
     if n.tag == core::Tag.block_ || n.tag == core::Tag.suite {
         let stmts = m.children(root);
@@ -3676,17 +3679,18 @@ fn returnedStreamRoot(g: Generator&, m: const Module&, body: const core::Body&, 
         for i in 0..(stmts.len - 1) {
             let local = m.node(stmts[i]);
             if local.tag != core::Tag.bind || local.c != 0 ||
-                !streamConstruction(g, m, body, direct, local.b, bound, budget) { return 0; }
-            bound = local.a;
+                !streamConstruction(g, m, body, direct, local.b, bound[0..count], budget) { return 0; }
+            bound[count] = local.a;
+            count += 1;
         }
         tail = forwardingRoot(m, stmts[stmts.len - 1]);
     }
-    if !streamConstruction(g, m, body, direct, tail, bound, budget) { return 0; }
+    if !streamConstruction(g, m, body, direct, tail, bound[0..count], budget) { return 0; }
     return root;
 }
 
 recursive fn streamConstruction(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals,
-    id: u32, bound: u32, budget: i64&) -> bool {
+    id: u32, bound: const u32[:], budget: i64&) -> bool {
     if id == 0 || budget <= 0 { return false; }
     budget -= 1;
     let n = m.node(id);
@@ -3707,13 +3711,16 @@ recursive fn streamConstruction(g: Generator&, m: const Module&, body: const cor
     }
 }
 
-fn plainFactoryCaptures(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals, closure: u32, bound: u32) -> bool {
+fn plainFactoryCaptures(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals, closure: u32, bound: const u32[:]) -> bool {
     let captures = tm.closureCaptures(closure);
     if captures.len > 8 { return false; }
     let params = tm.bodyParameters(body);
     for binding in captures {
-        if binding == bound { continue; }
         var found = false;
+        for local in bound {
+            if binding == local { found = true; break; }
+        }
+        if found { continue; }
         for param, at in params {
             if param.binding != binding { continue; }
             let ty = g.s.vals[direct.start + at].ty;

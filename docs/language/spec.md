@@ -869,10 +869,11 @@ Range       = Expression ".." Expression
   A named stream is consumed by a read, including transfer to another
   binding. The ordinary control-flow rules for spent values apply.
 - A named parameter `(xs: [a])` binds a lazy traversal of the supplied
-  iterable, equivalent to `let xs: [a] = [x | x <- input]` with a fresh
-  input binding. The argument is evaluated once. Traversing a borrowed
-  array or view leaves its owner available after the last use. The
-  adapter preserves the producer's effects and propagates an early stop.
+  iterable. The argument is evaluated once. Its driver opens only when
+  traversal starts, even if a function accepts several stream parameters.
+  The driver receives the consumer step and owned seed and returns the
+  resulting `Step`, preserving effects and early stops. Traversing a borrowed
+  array or view leaves its owner available after the last use.
 - A custom producer can expose a `stream_from` method or field of type
   `U32 -> [a]` on its receiver. `iter.seekable start` wraps a function of
   that type. `iter.skip n source` requests a suffix starting at zero-based

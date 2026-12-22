@@ -1145,18 +1145,13 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
  var result: Id=0; if eat(p,tokens,t_colon) { result=type_expression(p,source,tokens); } if declaration { declaration_where=where_clause(p,source,tokens); } expect(p,tokens,t_fat_arrow);
  var body,is_suite_body=lambda_body(p,source,tokens);
  if p.failure!=Error.none { let __cleanup_result_41_0: Id = 0; parameters.deinit(); return __cleanup_result_41_0; }
- // Bind each stream once at function entry. This is the same lazy
- // traversal as `let xs: [a] = [x | x <- input]`, with a fresh input
- // name so that an effectful argument is never evaluated twice.
+ // Bind the input once. Its driver is opened only on traversal.
  var prefix=ScratchIdBuffer {};
  for parameter in parameters.items {
   if parameter.stream==0 {continue;}
   let point=parameter.start;
   let input=add(p,tokens,a_name,p.tree.node(parameter.node).a,0,0,point);
-  let name=collection_name(p,tokens,point);
-  let pat=add(p,tokens,a_pattern_name,name,0,0,point);
-  let item=add(p,tokens,a_name,name,0,0,point);
-  let source_=lower_stream_comprehension(p,tokens,"",item,[Qualifier{0,pat,input,0,point}],point);
+  let source_=stream_input(p,tokens,input,parameter.stream,point);
   let target=add(p,tokens,a_pattern_name,parameter.name,0,0,point);
   prefix.push(add(p,tokens,a_let_stmt,target,source_,extra(p,tokens,[parameter.stream,0,0,0,0]),point));
  }
@@ -2529,6 +2524,27 @@ fn finish_producer(p: Parser&,tokens: const Token[:],module_name: const u8[:],se
  let item_name=intern(p,tokens,str("stream_item$",serial));
  let item_type=add(p,tokens,a_type_name,item_name,0,0,start);
  let step_fn,acc_type,_,_,_=producer_signature(p,tokens,module_name,serial,item_type,start);
+ return stream_lambda(p,tokens,step,initial,step_fn,acc_type,body,start);
+}
+
+// Forward the consumer and its owned seed directly. Looping over the
+// input to yield each item would wrap its Step in a second Step.
+fn stream_input(p: Parser&,tokens: const Token[:],input: Id,signature: Id,start: u32) -> Id {
+ let step=collection_name(p,tokens,start);
+ let initial=collection_name(p,tokens,start);
+ let result=collection_name(p,tokens,start);
+ let driver=add(p,tokens,a_field_access,input,intern(p,tokens,"drive_steps"),signature,start);
+ let send=add(p,tokens,a_apply,driver,add(p,tokens,a_name,step,0,0,start),0,start);
+ let visit=add(p,tokens,a_apply,send,add(p,tokens,a_name,initial,0,0,start),0,start);
+ let run=add(p,tokens,a_use_stmt,result,visit,0,start);
+ let end=add(p,tokens,a_function_return_stmt,add(p,tokens,a_name,result,0,0,start),0,0,start);
+ let body=list_node(p,tokens,a_block,[run,end],start);
+ let stream=p.tree.node(signature);
+ let seed=p.tree.node(p.tree.node(stream.b).a).b;
+ return stream_lambda(p,tokens,step,initial,stream.a,seed,body,start);
+}
+
+fn stream_lambda(p: Parser&,tokens: const Token[:],step: Symbol,initial: Symbol,step_fn: Id,acc_type: Id,body: Id,start: u32) -> Id {
  let step_param=add(p,tokens,a_parameter,step,step_fn,extra(p,tokens,[0 as u32,0,0,0]),start);
  let seed_param=add(p,tokens,a_parameter,initial,acc_type,extra(p,tokens,[10 as u32,0,0,0]),start);
  let consume=add(p,tokens,a_lambda,seed_param,body,0,start);

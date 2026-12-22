@@ -1,0 +1,48 @@
+import * as iter from "std/iter"
+
+type Gate is data = $Gate U32
+
+func Gate.drive_steps (gate: Gate): [U32] =>
+  let $Gate n = gate
+  if n == 0:
+    @panic "unused source was opened"
+  return produce:
+    yield n
+
+func Gate.open (gate: Gate): [U32] =>
+  let $Gate n = gate
+  return produce:
+    yield n
+    yield n + 1
+
+func sum_if (source: [U32]) -> (read: Bool): U32 =>
+  if read:
+    return iter.sum source
+  return 7
+
+func read input: U32 => iter.sum input.open
+
+@[inline]
+func three (a: [U32]) -> (b: [U32]) -> (c: [U32]): [U32] => produce:
+  a yield
+  b yield
+  c yield
+
+io run (n: U32): U32 => sum_if ($Gate n) (n != 0)
+
+io forced (n: U32): U32 => sum_if ($Gate n) true
+
+io opened (n: U32): U32 => read ($Gate n)
+
+io through (n: U32): #[U32] =>
+  let xs = #[9u32, 3, 5]
+  return three (&xs[1..]) (iter.range 10 12) ($Gate n)
+    |> iter.take (4 + n)
+    |> iter.collect_array
+
+type Adjust is effect = { increase: U32 -> U32 }
+
+io adjusted (n: U32): U32 =>
+  return do (@effect.provider Adjust.increase (func x => x + 2u32)):
+    use total <- sum_if (iter.range 0 n |> iter.map Adjust.increase) true
+    break total

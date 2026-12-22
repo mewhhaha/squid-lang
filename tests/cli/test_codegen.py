@@ -446,6 +446,30 @@ io run (n: U32): U32 =>
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
 
+    def test_stream_inputs_open_only_when_demanded(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/stream_inputs", "--no-cache")
+        self.assertEqual(cli("run", module, "run", "0"), "7")
+        cli("run", module, "forced", "0", status=3)
+        for n in (0, 1, 5, 17):
+            with self.subTest(n=n):
+                self.assertEqual(cli("run", module, "run", str(n)), str(n or 7))
+                self.assertEqual(cli("run", module, "opened", str(n)), str(2 * n + 1))
+                self.assertEqual(cli("run", module, "adjusted", str(n)), str(sum(range(2, n + 2))))
+                items = [3, 5, 10, 11]
+                if n:
+                    items.append(n)
+                self.assertEqual(cli("run", module, "through", str(n)), "#" + str(items))
+
+    def test_typed_inputs_preserve_skips_through_one_traversal(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/stream_helpers", "--no-cache")
+        # The opener checks the requested offset, including that it is
+        # never called for an empty suffix. A filter may not skip its prefix.
+        for n in (0, 1, 4, 7, 8, 9, 10, 17, 0xffffffff):
+            with self.subTest(n=n):
+                suffix = [3 * i for i in range(10)][n:n + 2]
+                self.assertEqual(cli("run", module, "typed", str(n)), "#" + str(suffix))
+                self.assertEqual(cli("run", module, "residual", str(n)), "#" + str([1, 3, 5, 7, 11][n:]))
+
     def test_a_diverging_second_producer_stays_dormant(self):
         # The second source has an unreachable yield. It still has to
         # compile, and must trap only when the caller reaches that source.

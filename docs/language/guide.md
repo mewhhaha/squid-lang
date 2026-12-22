@@ -1628,7 +1628,11 @@ func first_square (xs: &[U32]): U32 =>
 ```
 
 The early return stops the source after the first element. No array of
-squares is built. To traverse a source twice, call its producer function
+squares is built. Passing a stream evaluates its argument once and leaves
+traversal to the consumer. For example, `iter.chain left right |> iter.take 1`
+leaves the driver for `right` unopened if `left` supplies an item.
+
+To traverse a source twice, call its producer function
 twice or explicitly collect the items. A second read of a named stream
 on the same path reports `spent_value`. Separate branches can each take
 the stream when only one branch runs.
