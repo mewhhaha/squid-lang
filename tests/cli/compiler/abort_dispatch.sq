@@ -1,0 +1,56 @@
+type Gate is effect = { enter: Unit -> Unit }
+
+const boundary: Gate = handler:
+  func enter () => ()
+  catch error:
+    return error
+
+@[noinline]
+func keep (n: U32): U32 => n
+
+@[noinline]
+func reject (n: U32): U32 ! { Abort U32 } =>
+  abort n
+
+@[noinline]
+func choose (n: U32): U32 ! { Gate, Abort U32 } =>
+  use Gate.enter ()
+  let callback = if n > 7 then reject else keep
+  use value <- callback n
+  if n > 7: @panic "continued after callback abort"
+  return value + 100
+
+io run (n: U32): U32 => (choose.handle boundary).run n
+
+type Read is effect = { read: Unit -> U32 }
+
+@[noinline]
+func read_value (): U32 ! { Read } =>
+  use n <- Read.read ()
+  return n + 100
+
+func wrapped (): U32 ! { Gate, Abort U32, Read } =>
+  use Gate.enter ()
+  handler inner: Read =>
+    read () => abort 42u32
+  use @handle inner read_value
+  return @panic "continued after handler abort"
+
+func trial (): U32 ! { Gate, Abort U32 } =>
+  handler outer: Read =>
+    read () => 1u32
+  return use @handle outer wrapped
+
+io shadow (): U32 => (trial.handle boundary).run ()
+
+@[noinline]
+func invoke (f: U32 -> U32 ! { | e }) -> (n: U32): U32 ! { | e } =>
+  use value <- f n
+  return value + 100
+
+func polymorphic (n: U32): U32 ! { Gate, Abort U32 } =>
+  use Gate.enter ()
+  use invoke reject n
+  return @panic "continued after open-row abort"
+
+io open_row (n: U32): U32 => (polymorphic.handle boundary).run n

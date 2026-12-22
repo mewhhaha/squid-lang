@@ -1,0 +1,39 @@
+import * as test from "std/test"
+
+type Log is effect = { write: U32 -> Unit }
+type Audit is effect = { mark: U32 -> Unit }
+
+func collect (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): U32 ! { Audit } =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value =>
+      if value == 9: abort value
+      entries := self.push value
+      return ()
+    try:
+      use answer <- run ()
+      return answer + entries.length
+    catch value:
+      return value * 10 + entries.length
+    finally:
+      use Audit.mark entries.length
+  return use @handle log body
+
+@[noinline]
+func work (): U32 ! { Log } =>
+  use Log.write 2
+  use Log.write 9
+  use Log.write 3
+  return 42
+
+func trial (): U32 ! { Audit } =>
+  return use collect #[1u32] work
+
+@[test.suite]
+test "catch and finally see the updated owner on abort":
+  let count = 0u32
+  handler audit: Audit =>
+    mark n => count := self + n
+  let value = (trial.handle audit).run ()
+  use test.eq "payload and length" 92u32 value
+  use test.eq "cleanup" 2u32 count

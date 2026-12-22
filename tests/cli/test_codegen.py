@@ -38,6 +38,44 @@ class Codegen(unittest.TestCase):
         for cost, expected in [("2", "4705"), ("7", "4200"), ("8", "8707")]:
             self.assertEqual(cli("run", module, "run", cost), expected)
 
+    def test_abort_dispatch(self):
+        module, wat = self.build("compiler/abort_dispatch", "--no-cache")
+        # Only one callback can abort. The caller must skip +100 in that arm.
+        self.assertIn("call $named.keep#", wat)
+        self.assertIn("call $named.reject#", wat)
+        for n, expected in [(2, 102), (8, 8)]:
+            self.assertEqual(cli("run", module, "run", str(n)), str(expected))
+
+        # A non-aborting outer implementation is shadowed by a local abort.
+        self.assertEqual(cli("run", module, "shadow"), "42")
+        # An open effect row can be instantiated with a typed abort.
+        self.assertEqual(cli("run", module, "open_row", "9"), "9")
+
+    def test_abort_check_elision(self):
+        def bodies(wat, name):
+            return re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+
+        cases = "../../benchmarks/typed-abort/"
+        module, wat = self.build(cases + "mixed", "--no-cache")
+        guard = r"global.get \d+\s+br_if"
+        run, = bodies(wat, "run")
+        apply, = bodies(wat, "apply")
+        self.assertNotRegex(run, guard)
+        self.assertNotRegex(apply, guard)
+        self.assertIn("call $named.twice#", apply)
+        self.assertIn("call $named.bump#", apply)
+        self.assertEqual(cli("run", module, "run", "3"), "18")
+        self.assertEqual(cli("run", module, "probe", "8"), "87")
+
+        # Same operation and function, two installations. Only one can abort.
+        module, wat = self.build(cases + "stateful", "--no-cache")
+        run, = bodies(wat, "run")
+        self.assertNotRegex(run, guard)
+        shops = bodies(wat, "shop")
+        self.assertEqual(sorted(len(re.findall(guard, body)) for body in shops), [0, 2])
+        self.assertEqual(cli("run", module, "run", "8"), "41")
+        self.assertEqual(cli("run", module, "probe", "8"), "87")
+
     def test_lambda_set_specialization(self):
         for name, calls in [
             ("lss_eliminates_call_indirect_across_consts_records_joins_arrays_and_frozen_closures",

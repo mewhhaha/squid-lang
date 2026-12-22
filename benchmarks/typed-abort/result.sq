@@ -1,0 +1,3 @@
+import { shop, resolve } from "./explicit"
+
+io run (cost: U32): U32 => resolve (shop cost)

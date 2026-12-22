@@ -1,0 +1,31 @@
+import { Wallet, shop } from "./wallet"
+
+type Scope is effect = { enter: Unit -> Unit }
+
+const budget: Wallet = handler run:
+  let balance = 10u32
+  func spend cost =>
+    if cost > balance: abort cost
+    balance := self - cost
+    return ()
+  try:
+    use receipt <- run ()
+    return receipt + balance
+  catch cost:
+    abort cost * 10 + balance
+
+func recover (code: U32): U32 => code + 1000
+
+const outer: Scope = handler:
+  func enter () => ()
+  catch code:
+    return recover code
+
+@[noinline]
+func visit (cost: U32): U32 ! { Scope, Wallet } =>
+  use Scope.enter ()
+  return use shop cost
+
+io run (cost: U32): U32 =>
+  return (visit.handle budget).handle outer
+    .run cost

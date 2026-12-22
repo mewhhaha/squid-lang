@@ -1,0 +1,12 @@
+@[noinline]
+func bump (x: U32): U32 => x + 3
+
+@[noinline]
+func twice (x: U32): U32 => x * 2
+
+@[noinline]
+func apply (step: U32 -> U32) -> (x: U32): U32 => step x
+
+pub func calculate (x: U32): U32 =>
+  let step = if x % 2 == 0 then bump else twice
+  return apply step (bump x) + twice x

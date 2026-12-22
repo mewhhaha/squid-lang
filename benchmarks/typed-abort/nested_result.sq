@@ -1,0 +1,12 @@
+import { shop } from "./explicit"
+
+@[noinline]
+func visit (cost: U32): Result [U32, U32] =>
+  return case shop cost of
+    $Ok (receipt, balance) => $Ok (receipt + balance)
+    $Err (rejected, balance) => $Err (rejected * 10 + balance)
+
+io run (cost: U32): U32 =>
+  return case visit cost of
+    $Ok value => value
+    $Err code => code + 1000

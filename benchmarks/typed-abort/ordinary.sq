@@ -1,0 +1,3 @@
+import { calculate } from "./calls"
+
+io run (x: U32): U32 => calculate x

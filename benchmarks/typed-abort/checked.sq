@@ -1,0 +1,3 @@
+import { purchase } from "./budget"
+
+io run (cost: U32): U32 => purchase cost

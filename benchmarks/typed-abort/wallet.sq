@@ -1,0 +1,7 @@
+pub type Wallet is effect = { spend: U32 -> Unit }
+
+@[noinline]
+pub func shop (cost: U32): U32 ! { Wallet } =>
+  use Wallet.spend 3
+  use Wallet.spend cost
+  return 42

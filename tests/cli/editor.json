@@ -1067,6 +1067,10 @@
     "fmt": "11017f81eebb91cfe84dae2234dd600c021464a85862136f4eb1cfd4053d2ea0",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/handler_owned_abort.sq": {
+    "fmt": "d5a2deb57dc8fc5f3ff32fdb3684e5dbbffbd801c3e8becc017b3d957b20fa00",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/handler_owned_seed.sq": {
     "fmt": "889c909d73c0ca989a0c977b5ec51282dd89aea71696e049f54db15dd070d65f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"

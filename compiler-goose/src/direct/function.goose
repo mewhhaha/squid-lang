@@ -320,6 +320,9 @@ struct FlatSumDest {
 struct LexicalFrame { operation: Ty = 0, address: u32 = 0, instance: u32 = 0 }
 struct Fn {
     abort_depth: u32 = 0,
+    // Snapshot around an expression to include inlined bodies and all
+    // specialized dispatch arms. A capture consumes its own sources.
+    abort_sources: u64 = 0,
     lexical: LexicalFrame[16] = [LexicalFrame {}; 16],
     lexical_len: i64 = 0,
     response_allocation: u32 = 0,
@@ -2409,6 +2412,7 @@ recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = f
     let depth = f.depth;
     let s .= g.s;
     let labels = s.labels.len;
+    let before = f.abort_sources;
     let value, error = exprInner(g, f, id, first_statement_done);
     if error != Error.none {
         if error == Error.unsupported { g.recordFailure(m, id); }
@@ -2420,10 +2424,10 @@ recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = f
         return neverVal(), Error.none;
     }
     if value.ty != wasmty::never && id != 0 {
-        if g.s.rt.abort_pending!=0 {
-            let tag=m.node(id).tag;
-            if tag==core::Tag.call || tag==core::Tag.apply || tag==core::Tag.with_handle || tag==core::Tag.associated {
-                abortExit(g,f,true);
+        if f.abort_sources != before {
+            match m.node(id).tag {
+                call, apply, with_handle, associated => { abortExit(g, f, true); },
+                _ => {},
             }
         }
         let rty = m.typeOf(id);
@@ -2567,10 +2571,12 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         handle => { return handleNode(g, f, id); },
         break_ => { return breakNode(g, f, id); },
         panic => {
-            if n.c==core::abort_transfer {
-                i32Const(g,1);gset(g,g.runtime_().abort_pending);
-                abortExit(g,f,false);
-                return neverVal(),Error.none;
+            if n.c == core::abort_transfer {
+                f.abort_sources += 1;
+                i32Const(g, 1);
+                gset(g, g.runtime_().abort_pending);
+                abortExit(g, f, false);
+                return neverVal(), Error.none;
             }
             emitPanicTrap(g, f, id);
             op(g, OP_unreachable_);

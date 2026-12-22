@@ -89,57 +89,131 @@ recursive fn stateProvider(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if merr != Error.none { return neverVal(), merr; }
     return Val { ty, initial.start, initial.len }, Error.none;
 }
+
+// Use the actual target chosen by lexical dispatch or lambda specialization.
+// The Wasm signature erases effects. In particular an operation's signature
+// is not evidence about the closure installed for it.
+fn nonAbortingClosure(g: const Generator&, instance: u32) -> bool {
+    let key = g.s.instances[instance].key;
+    match key.kind {
+        state_get, state_set => { return true; },
+        lambda => {
+            let m .= g.units[key.unit - 1];
+            return coreCallTypeIsPure(m, m.typeOf(key.id), 1);
+        },
+        _ => { return false; },
+    }
+}
+
+// A closed row can also be safe when every operation resolves to a
+// non-aborting implementation at this call site. Match the nearest frame
+// exactly as lexicalOperation does. Do not equate different instantiations
+// by declaration alone or use an outer frame past a dynamic shadow.
+fn nonAbortingCall(g: const Generator&, f: const Fn&, m: const Module&, body: const squid_check_core::Body&) -> bool {
+    let parameters = m.bodyParameters(body);
+    var ty = body.scheme.root;
+    if coreCallTypeIsPure(m, ty, parameters.len) { return true; }
+    if f.lexical_len == 0 || f.lexical_len > 16 { return false; }
+    for _ in parameters {
+        if ty == 0 || (ty as i64) >= m.types.nodes.len { return false; }
+        let arrow, err = m.types.withoutForall(ty);
+        if err != squid_error::Error.none { return false; }
+        let n = m.types.node(arrow);
+        if n.tag != squid_check_types::Tag.function { return false; }
+        ty = n.b;
+        if n.c == 0 { continue; }
+        if (n.c as i64) >= m.types.effects.rows.len { return false; }
+        let row = m.types.row(n.c);
+        match row.tail {
+            closed => {},
+            _ => { return false; },
+        }
+        for label in m.types.rowLabels(n.c) {
+            let op = m.types.operation(label);
+            if op.arguments.len != 0 || op.instance.unit != 0 || op.instance.decl != 0 { return false; }
+            var at = f.lexical_len;
+            var target: u32 = 0;
+            while at > 0 {
+                at -= 1;
+                let frame = f.lexical[at];
+                if g.types.nominalIdentity(frame.operation) != op.identity { continue; }
+                if g.types.nominalArguments(frame.operation).len != 0 { return false; }
+                target = frame.instance;
+                break;
+            }
+            if target == 0 || !nonAbortingClosure(g, target) { return false; }
+        }
+    }
+    return true;
+}
+
 // The receiver already owns the typed error. Only a pending bit travels
 // across calls. Leave through the current scope so cells are written back
 // and the old effect context is restored before cleanup or recovery.
-fn abortExit(g:Generator&,f:Fn&,conditional:bool) {
- var depth=f.abort_depth;
- if depth==0 {
-  var i=g.s.labels.len;
-  while i>f.physical_labels_base {
-   i-=1;
-   let label=g.s.labels[i];
-   if label.kind==emit::LabelKind.function {depth=label.depth;break;}
-  }
- }
- if depth==0 {
-  if !conditional {op(g,OP_unreachable_);}
-  return;
- }
- if conditional {gget(g,g.s.rt.abort_pending);br(g,f,OP_br_if,depth);}
- else {br(g,f,OP_br,depth);}
+fn abortExit(g: Generator&, f: Fn&, conditional: bool) {
+    var depth = f.abort_depth;
+    if depth == 0 {
+        var i = g.s.labels.len;
+        while i > f.physical_labels_base {
+            i -= 1;
+            let label = g.s.labels[i];
+            if label.kind == emit::LabelKind.function { depth = label.depth; break; }
+        }
+    }
+    if depth == 0 {
+        if !conditional { op(g, OP_unreachable_); }
+        return;
+    }
+    if conditional {
+        gget(g, g.s.rt.abort_pending);
+        br(g, f, OP_br_if, depth);
+    } else {
+        br(g, f, OP_br, depth);
+    }
 }
-recursive fn protectedBlock(g:Generator&,f:Fn&,id:u32) -> Val,Error {
- let m .= g.units[f.unit-1];
- let children=m.children(id);
- let cleanup=m.node(id).c==squid_check_core::ensure_block;
- let saved=f.abort_depth;
- f.abort_depth=open(g,f,OP_block);
- f.tco_inhibit+=1;
- let value,err=stmt(g,f,children[0]);
- f.tco_inhibit-=1;
- f.abort_depth=saved;
- close(g,f);
- if err!=Error.none {return value,err;}
- let pending=g.s.rt.abort_pending;
- var signal:u32=0;
- if pending!=0 {
-  if cleanup {
-   signal=local32(g,f);
-   gget(g,pending);lset(g,signal);
-  }
-  i32Const(g,0);gset(g,pending);
- }
- if cleanup {
-  let ignored,cerr=stmt(g,f,children[1]);
-  if cerr!=Error.none {return ignored,cerr;}
-  if pending!=0 {
-   lget(g,signal);gset(g,pending);
-   abortExit(g,f,true);
-  }
- }
- return value,Error.none;
+
+recursive fn protectedBlock(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    let children = m.children(id);
+    let cleanup = m.node(id).c == squid_check_core::ensure_block;
+    let saved = f.abort_depth;
+    let before = f.abort_sources;
+    f.abort_depth = open(g, f, OP_block);
+    f.tco_inhibit += 1;
+    let value, err = stmt(g, f, children[0]);
+    f.tco_inhibit -= 1;
+    f.abort_depth = saved;
+    close(g, f);
+    if err != Error.none { return value, err; }
+
+    let pending = g.s.rt.abort_pending;
+    let can_abort = f.abort_sources != before;
+    var signal: u32 = 0;
+    if can_abort {
+        if cleanup {
+            signal = local32(g, f);
+            gget(g, pending);
+            lset(g, signal);
+        } else {
+            // The catch body is outside this capture. A rethrow will
+            // register a fresh source in the surrounding scope.
+            f.abort_sources = before;
+        }
+        i32Const(g, 0);
+        gset(g, pending);
+    }
+    if cleanup {
+        let ignored, cerr = stmt(g, f, children[1]);
+        if cerr != Error.none { return ignored, cerr; }
+        if can_abort {
+            lget(g, signal);
+            gset(g, pending);
+            abortExit(g, f, true);
+        }
+    }
+    return value, Error.none;
 }
+
 fn pushHandleCells(g: Generator&, f: Fn&, saved: u32, depth: u32, cells_start: u32, cells_len: u32) {
     let at = f.handles_base + f.handles_len;
     if at < g.s.handles.len { g.s.handles[at] = emit::Handle { saved, depth, cells_start, cells_len }; }

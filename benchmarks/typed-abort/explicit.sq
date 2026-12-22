@@ -1,0 +1,15 @@
+@[noinline]
+func spend (balance: U32) -> (cost: U32): Result [U32, (U32, U32)] =>
+  if cost > balance: return $Err (cost, balance)
+  return $Ok (balance - cost)
+
+@[noinline]
+pub func shop (cost: U32): Result [(U32, U32), (U32, U32)] => do try:
+  use first <- spend 10 3
+  use left <- spend first cost
+  return $Ok (42, left)
+
+pub func resolve (outcome: Result [(U32, U32), (U32, U32)]): U32 =>
+  return case outcome of
+    $Ok (receipt, balance) => receipt + balance
+    $Err (rejected, balance) => rejected * 10 + balance

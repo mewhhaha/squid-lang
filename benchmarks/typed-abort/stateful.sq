@@ -1,0 +1,11 @@
+import { purchase } from "./budget"
+import { Wallet, shop } from "./wallet"
+
+io run (cost: U32): U32 =>
+  let balance = 10u32
+  handler budget: Wallet =>
+    spend amount => balance := self - amount
+  let receipt = (shop.handle budget).run cost
+  return receipt + balance
+
+io probe (cost: U32): U32 => purchase cost

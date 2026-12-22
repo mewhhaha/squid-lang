@@ -3856,11 +3856,11 @@
      "syntax_nodes": 178,
      "type_nodes": 409,
      "type_versions": 42,
-     "wasm_bytes": 6078
+     "wasm_bytes": 6054
     }
    ],
-   "wasm_bytes": 6078,
-   "wasm_sha256": "44c0b27e7021acee8bb848164974a85744c3c336a92d4bdf7d8725422a4cc718"
+   "wasm_bytes": 6054,
+   "wasm_sha256": "7d8e0e1ee204c8dbd8ccd3e262d2ef5e449cfcbb9306e66912014dc9f4134c90"
   },
   "identity_join.sq": {
    "exit": 1,

@@ -1,0 +1,9 @@
+import { shop, resolve } from "./explicit"
+
+io run (cost: U32): U32 =>
+  let outcome = shop cost
+  let value = resolve outcome
+  let trace = case outcome of
+    $Ok (_, balance) => balance
+    $Err (_, balance) => balance
+  return value * 100 + trace

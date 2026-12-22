@@ -617,6 +617,7 @@ fn callClosureInstanceDirect(g: Generator&, f: Fn&, instance: u32, env_local: u3
         f.checked_elems_len = 0;
         return neverVal(), Error.none;
     }
+    if g.s.rt.abort_pending != 0 && !nonAbortingClosure(g, instance) { f.abort_sources += 1; }
     callf(g, fn_idx);
     f.checked_elems_len = 0;
     let arg_holds, arg_herr = g.holdsMemory(arrow.a);

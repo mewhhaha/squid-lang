@@ -197,6 +197,9 @@ fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_t
         return neverVal(), Error.none;
     }
     reportDecision(g, f, id, "dispatch", "declined", "indirect");
+    // The slot may select an operation with an aborting handler, even
+    // when its public signature says nothing about Abort.
+    if g.s.rt.abort_pending != 0 { f.abort_sources += 1; }
     opIndex(g, OP_call_indirect, signature);
     uleb(g, 0);
     f.checked_elems_len = 0;
@@ -3849,6 +3852,11 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 f.const_tags_len = 0;
                 br(g, f, OP_br, f.self_tco_loop);
                 return neverVal(), Error.none;
+            }
+            // Use the finalized scheme. Inlined bodies and all earlier
+            // dispatch arms have already contributed their own sources.
+            if g.s.rt.abort_pending != 0 && !nonAbortingCall(g, f, tm, body) {
+                f.abort_sources += 1;
             }
             var call_spec_idx: i64 = -1;
             var call_peer_idx: i64 = -1;
