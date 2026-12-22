@@ -15,11 +15,10 @@ import { VERSION, links } from "../site";
 export const Route = createFileRoute("/")({ component: Home });
 
 const SPECS: Array<[name: string, value: string]> = [
-  ["Version", VERSION],
   ["Compiles to", "WebAssembly, or a native x64 or ARM64 binary"],
-  ["Memory", "One owner per value, updated in place. No garbage collector."],
-  ["Effects", "Typed and algebraic, with handlers you can swap"],
-  ["Parallelism", "SIMD with @spark, every core with @par_spark and @par_reduce"],
+  ["Memory", "Checked ownership and borrows. No garbage collector."],
+  ["Effects", "Typed operations with handlers that can return results"],
+  ["Parallelism", "SIMD with @spark, multiple cores with @par_spark and @par_reduce"],
   ["Compile time", "#for, #if and #fields in ordinary Squid. No macros."],
   ["Tools", "Formatter, language server, test runner, package manager, docs"],
   ["Runs on", "Linux, macOS and Windows"],
@@ -37,8 +36,8 @@ function Home() {
         <SquidStage onPoke={() => jolt() && setShaken(true)} />
         <div className="hero-copy">
           <p className="lede">
-            A language that builds a {measurements.modules}-module game in {measurements.coldMs} ms.
-            No garbage collector. No lifetimes.
+            A language for games that compiles straight to WebAssembly. Squid built a{" "}
+            {measurements.modules}-module game in {measurements.coldMs} ms.
           </p>
           <div className="actions">
             <Link to="/" hash="get" className="button">
@@ -50,7 +49,7 @@ function Home() {
           </div>
           <p className="small">
             <Link to="/tour" hash="streams">
-              Try single-use streams in Squid {VERSION}
+              Follow a hit from stream to score
             </Link>
           </p>
           <p className="hero-hint" aria-live="polite">
@@ -67,9 +66,9 @@ function Home() {
           <div className="feature-text">
             <h2>Done before you look up.</h2>
             <p>
-              Squid {VERSION} for Linux x64 compiled all {measurements.modules} modules of Gdev from
-              scratch in {measurements.coldMs} ms on a Ryzen 7 7800X3D. Taking that WebAssembly all
-              the way to a native x64 library with <code>wtime-aot</code> took{" "}
+              In the December 18 benchmark on Linux x64, Squid compiled all {measurements.modules}{" "}
+              modules of Gdev from scratch in {measurements.coldMs} ms on a Ryzen 7 7800X3D. Taking
+              that WebAssembly all the way to a native x64 library with <code>wtime-aot</code> took{" "}
               {measurements.nativeMs} ms in total.
             </p>
             <p>
@@ -112,8 +111,7 @@ function Home() {
             </dl>
           </div>
           <p className="orrery-note small">
-            Compiled with Squid {build.squid} on a {build.cpu.replace(/^AMD /, "")}, start to finish
-            of <code>squid build</code>.
+            Median time for <code>squid build</code> on a {build.cpu.replace(/^AMD /, "")}.
           </p>
         </section>
 
@@ -121,9 +119,14 @@ function Home() {
           <div className="feature-text">
             <h2>Chance is an effect.</h2>
             <p>
-              <code>scatter</code> lays out the planets by rolling dice, and never learns where the
-              dice come from. Here the handler rolls from a seed, so the same seed always deals the
-              same system, and a click only has to change one number.
+              <code>scatter</code> asks <code>Dice.roll</code> where to put each planet. The handler
+              starts from a seed, so the same seed always gives you the same sky. A click changes
+              just that one number.
+            </p>
+            <p>
+              <Link to="/tour" hash="effects">
+                See how a handler adds up five rolls
+              </Link>
             </p>
           </div>
           <Code
@@ -154,9 +157,9 @@ function Home() {
           <div className="feature-text">
             <h2>One owner.</h2>
             <p>
-              <code>own</code> hands the canvas to <code>plot</code>, which writes into it and hands
-              it back. Nothing is copied, and nothing is left for a collector. The bounds check is
-              the <code>if</code>: an index the compiler cannot prove is in range does not compile.
+              <code>plot</code> takes ownership of the canvas, writes one pixel and hands the canvas
+              back. The <code>if</code> rules out indices past either array, so the compiler knows
+              the writes are in bounds.
             </p>
           </div>
           <Code
@@ -171,8 +174,8 @@ function Home() {
           <div className="feature-text">
             <h2>Four pixels at a time.</h2>
             <p>
-              <code>@spark</code> turns a comprehension into WebAssembly SIMD. The empty sky behind
-              the planets is worked out four pixels at once.
+              Each pixel of the night sky can be drawn independently. With <code>@spark</code>,
+              Squid uses WebAssembly SIMD to calculate four pixels at once.
             </p>
             <p className="small">
               <a href={links.planets}>Read all {build.lines} lines</a>.
@@ -205,7 +208,15 @@ function Home() {
           <h2>Get Squid.</h2>
           <p>
             Download the bundle for your system, put its <code>bin</code> folder on your{" "}
-            <code>PATH</code>, and try the stream example from the extracted folder.
+            <code>PATH</code>, and run these commands from the extracted folder.
+          </p>
+          <p>
+            The stream yields 7 and 9. Stop at the first hit or get both the first hit and the total
+            in one pass.
+          </p>
+          <p>
+            The wallet starts with 10 and spends 3. Spend 2 more and you get receipt 42 with 5 left.
+            Try to spend 8 instead and the handler returns the rejected cost and the remaining 7.
           </p>
           <div className="actions">
             <a href={links.releases} className="button">
@@ -216,7 +227,11 @@ function Home() {
             </a>
           </div>
         </div>
-        <Code lang="shell" code={install} label="Commands to check and run the stream example" />
+        <Code
+          lang="shell"
+          code={install}
+          label="Run the stream and wallet examples and open the effects guide"
+        />
       </section>
     </main>
   );

@@ -37,12 +37,12 @@ function Root() {
       <footer className="site-footer ink">
         <SquidMark />
         <p>
-          Squid is open source under the <a href={links.license}>MIT license</a>. It is young and
-          still changing, so expect a breaking release now and then.
+          Squid is open source under the <a href={links.license}>MIT license</a>. The language can
+          change before 1.0.
         </p>
         <nav aria-label="More about Squid">
           <a href={links.repo}>GitHub</a>
-          <a href={links.releases}>Releases</a>
+          <a href={links.releases}>Download</a>
           <a href={links.cheatsheet}>Cheatsheet</a>
           <a href={links.guide}>Guide</a>
           <a href={links.benchmarks}>Benchmarks</a>

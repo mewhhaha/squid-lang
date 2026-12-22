@@ -1,16 +1,17 @@
+import version from "../../VERSION?raw";
 import measurements from "./measurements.json";
 
-export const VERSION = measurements.gdevVersion;
+export const VERSION = version.trim();
 
 // Match the shake to the measured median cold Gdev build.
 export const GAME_BUILD_MS = measurements.coldMs;
 
 const REPO = "https://github.com/mewhhaha/squid-lang";
-const file = (path: string) => `${REPO}/blob/main/${path}`;
+const file = (path: string) => `${REPO}/blob/v${VERSION}/${path}`;
 
 export const links = {
   repo: REPO,
-  releases: `${REPO}/releases/latest`,
+  releases: `${REPO}/releases/tag/v${VERSION}`,
   cheatsheet: file("CHEATSHEET.md"),
   idioms: file("IDIOMS.md"),
   guide: file("docs/language/guide.md"),

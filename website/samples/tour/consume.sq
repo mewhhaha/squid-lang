@@ -1,0 +1,7 @@
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+
+func report (damage: [U32]) =>
+  let hits = [n | n <- damage, n > 0]
+  let summary = consume.both (consume.first (), consume.sum ())
+  return iter.reduce summary hits

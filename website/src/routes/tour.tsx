@@ -46,9 +46,9 @@ const stops: Array<Stop> = [
     ),
     notes: {
       haskell:
-        "Shorter, and nothing is updated: each call builds a new tree and a new list, and leaves the old ones to the garbage collector.",
+        "Both functions return new values. The caller can still use the original tree and list.",
       typescript:
-        "Updated in place, for everyone who holds the same array. Nothing says who else that is.",
+        "Both functions change their inputs in place. Anyone holding a reference to the array sees those updates.",
     },
   },
   {
@@ -58,22 +58,18 @@ const stops: Array<Stop> = [
     text: (
       <p>
         <code>fork</code> runs a block against a value, then puts the value back the way it was. It
-        keeps a journal of what the block overwrote, so taking a move back costs the edits, not the
-        size of the board.
+        records each write, so undoing a move only touches the cells that changed.
       </p>
     ),
     notes: {
       haskell: (
         <>
-          Nothing to undo: <code>adjust'</code> returns a changed board that shares the rest with
-          the old one. The price is a tree where Squid has a flat array.
+          <code>adjust'</code> returns a new sequence that shares unchanged parts with the original
+          board.
         </>
       ),
       typescript: (
-        <>
-          Undo by hand again. <code>structuredClone</code> would copy the whole board to try one
-          move.
-        </>
+        <>The last subtraction undoes the move. Each additional edit needs its own undo step.</>
       ),
     },
   },
@@ -90,11 +86,11 @@ const stops: Array<Stop> = [
         <dl className="terms">
           <div>
             <dt>#[T]</dt>
-            <dd>An array: one block, indexed.</dd>
+            <dd>An indexed array in one block.</dd>
           </div>
           <div>
             <dt>%[T]</dt>
-            <dd>Packed: a stream for each field or variant.</dd>
+            <dd>Packed storage with separate columns for fields or variants.</dd>
           </div>
           <div>
             <dt>~[T]</dt>
@@ -109,9 +105,9 @@ const stops: Array<Stop> = [
     ),
     notes: {
       haskell:
-        "A linked list of pointers to events on the heap. A flat layout comes from a library, with functions of its own.",
+        "The list comprehension matches Hit and skips Miss, so only damage values reach sum.",
       typescript:
-        "An array of objects, each allocated on its own. A dense layout means typed arrays and index arithmetic.",
+        "The events share an array. Checking the kind field tells TypeScript which events have a damage field.",
     },
   },
   {
@@ -142,6 +138,39 @@ const stops: Array<Stop> = [
     },
   },
   {
+    id: "consume",
+    title: "Keep the first hit and the total.",
+    what: "gets two results from a single pass over the hits",
+    text: (
+      <>
+        <p>
+          What if the scoreboard needs the first hit and the total damage? A consumer tells{" "}
+          <code>iter.reduce</code> what to keep as each item arrives. <code>consume.both</code>{" "}
+          feeds two consumers from one stream.
+        </p>
+        <p>
+          With <code>#[0, 7, 9]</code>, the first consumer stops at 7. The sum keeps going through
+          9. The result is <code>($Just 7, 16)</code>. With no hits you get{" "}
+          <code>($Nothing, 0)</code>.
+        </p>
+      </>
+    ),
+    notes: {
+      haskell: (
+        <>
+          The fold carries a pair. The first hit sets the first field to <code>Just 7</code>. Later
+          hits change only the total.
+        </>
+      ),
+      typescript: (
+        <>
+          <code>??=</code> sets the first hit once. If every shot misses, <code>first</code> stays{" "}
+          <code>undefined</code>.
+        </>
+      ),
+    },
+  },
+  {
     id: "lengths",
     title: "Lengths are types.",
     what: "uses array lengths and number ranges as types",
@@ -155,12 +184,12 @@ const stops: Array<Stop> = [
     notes: {
       haskell: (
         <>
-          <code>NonEmpty</code> is in the standard library. Lengths in types take a library, and
-          division still looks for zero as it runs.
+          <code>NonEmpty</code> guarantees a first element. In the dot product, <code>zipWith</code>{" "}
+          stops when either list ends.
         </>
       ),
       typescript:
-        "A tuple type can say one or more. Nothing ties two lengths together, and any number may be zero.",
+        "The tuple guarantees at least one element. The two arrays in the dot product can have different lengths.",
     },
   },
   {
@@ -199,7 +228,7 @@ const stops: Array<Stop> = [
     ),
     notes: {
       haskell:
-        "Home ground for Haskell. A list only comes apart from the front, though, so reaching the last element walks all of it.",
+        "The pattern takes the first element in one step. Finding the last element requires walking the rest of the list.",
       typescript: (
         <>
           <code>if</code> and <code>switch</code> do the matching. A rest element has to come last,
@@ -210,21 +239,34 @@ const stops: Array<Stop> = [
   },
   {
     id: "effects",
-    title: "Effects that compose.",
-    what: "layers two effect handlers",
+    title: "What did the player roll?",
+    what: "uses two handlers to replay and total five rolls",
     text: (
-      <p>
-        Each run starts with the same seed. The log handler adds up the rolls and returns the total.
-        Combine both handlers with <code>layer</code> to replay the same five rolls.
-      </p>
+      <>
+        <p>
+          <code>roll_loot</code> asks for random numbers, logs the loot and returns <code>()</code>.
+          Where does the score come from?
+        </p>
+        <p>
+          <code>layer</code> combines two handlers. The first starts each run with seed 42, so the
+          loot is always 37, 75, 32, 85 and 19. The second keeps a running total. Its{" "}
+          <code>try</code> block calls <code>run ()</code> and returns that total,{" "}
+          <strong>248</strong>. Use <code>handler:</code> without a <code>try</code> block to keep
+          the original <code>()</code>.
+        </p>
+      </>
     ),
     notes: {
-      haskell:
-        "The classic answer: a class for each effect, and one monad that carries the state for both.",
+      haskell: (
+        <>
+          The <code>Game</code> type keeps the seed and total together. <code>execState</code>{" "}
+          returns the final pair and <code>snd</code> picks the total.
+        </>
+      ),
       typescript: (
         <>
-          Close, as long as you remember to pass <code>rng</code> and <code>log</code> along. No
-          signature says that a function rolls dice.
+          <code>rollLoot</code> takes <code>rng</code> and <code>log</code> as arguments. The caller
+          reads <code>total</code> after the fifth roll.
         </>
       ),
     },
@@ -242,8 +284,7 @@ const stops: Array<Stop> = [
     notes: {
       haskell: (
         <>
-          Written by hand for each type. <code>GHC.Generics</code> can derive it from the names and
-          types of the fields, but a field has nowhere to carry a tag.
+          The <code>Encode</code> instance lists each field to write next to its numeric tag.
         </>
       ),
       typescript:
@@ -269,23 +310,24 @@ const stops: Array<Stop> = [
           get operators of their own.
         </>
       ),
-      typescript: "No operator overloading, so the arithmetic reads inside out.",
+      typescript:
+        "The step function scales the velocity by the time interval, then adds it to the position.",
     },
   },
   {
     id: "spark",
-    title: "SIMD for a word.",
+    title: "Four floats at a time.",
     what: "vectorizes a loop with @spark",
     text: (
       <p>
-        Put <code>@spark</code> in front of an elementwise comprehension and it compiles to
-        WebAssembly SIMD, four lanes at a time.
+        Each output depends only on the two inputs at the same index. With <code>@spark</code>,
+        Squid can use WebAssembly SIMD to do the same arithmetic on four floats at a time.
       </p>
     ),
     notes: {
       haskell:
-        "GHC has no vectorizer of its own, and a list is a chain of boxed numbers, read one at a time.",
-      typescript: "JavaScript has no SIMD. The engine runs this one number at a time.",
+        "After the length check, zipWith pairs up the inputs and applies the same function to each pair.",
+      typescript: "The loop reads two typed arrays and writes each result to a new Float32Array.",
     },
   },
 ];
@@ -296,7 +338,7 @@ function Tour() {
       <section className="band intro">
         <h1>The tour.</h1>
         <p className="lede">
-          Eleven things Squid does its own way. Each comes with the code, and with the same code in
+          Preview a move, add up the damage and roll for loot. Compare each Squid example with
           Haskell and TypeScript.
         </p>
         <nav className="contents" aria-label="On this page">

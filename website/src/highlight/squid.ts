@@ -7,8 +7,8 @@ import {
 const words = (list: string) => new Set(list.split(" "));
 
 const KEYWORDS = words(
-  "abort and as break case catch complete const continue contract copy data do effect else ever export " +
-    "finally for from func handler if impl import in io is layer let not of opaque or panic private " +
+  "abort and as break case catch const continue copy data do effect else ever export " +
+    "finally for from func handler if import in io is layer let not of opaque or panic private " +
     "produce rec return scoped test then trait try type use where while yield",
 );
 

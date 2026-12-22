@@ -1,9 +1,9 @@
 {
-  "squid": "0.19.3",
+  "squid": "0.20.0",
   "cpu": "AMD Ryzen 7 3800X",
   "lines": 520,
   "bytes": 47053,
-  "buildMs": 9,
+  "buildMs": 5,
   "source": "f773a69e5102e39c34ecc3b610ac2296e960f0f9b50391c329b8a192a1875f35",
   "wasm": "155880c378f23afbfd9490c4de2813b663cf2493291f15e41042e9ed7a30f5e8"
 }

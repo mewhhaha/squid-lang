@@ -15,6 +15,11 @@ pnpm check:samples   # compile the tour's samples, each with its own language's 
 pnpm build:planets   # compile the planets with `squid build` and record the numbers
 ```
 
+The download and guide links use the repository's `VERSION` file. Publish the
+matching release before deploying the site. Describe features in the present
+tense and use the version to identify the download. Keep benchmark dates and
+hardware with the measurements.
+
 ## The tour's samples
 
 Each section of the tour shows one piece of code in Squid, Haskell and

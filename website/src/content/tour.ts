@@ -4,6 +4,7 @@ export const tourIds = [
   "fork",
   "packed",
   "streams",
+  "consume",
   "lengths",
   "bitfield",
   "patterns",
