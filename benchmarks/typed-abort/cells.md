@@ -144,9 +144,9 @@ changes relative to the original compiler.
 The magnitude of the short-call regression varied substantially with the
 workload mix. Both direct and cached variants regressed on successful
 two-spend calls under default tiering. Caching did not reliably improve
-the cart and also lost ground on nested calls. A follow-up could test
-inlining small known operation bodies in Squid while preserving the
-handler context and abort exits. That potential speedup is unmeasured.
+the cart and also lost ground on nested calls. The [follow-up experiment](inlining.md)
+measures compiler-side inlining with and without moving the handler
+context switch to the abort path.
 
 ## Verification
 

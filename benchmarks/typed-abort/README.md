@@ -4,6 +4,8 @@
 consumers. This benchmark measures calls in the presence of typed aborts,
 including the cost of crossing a handler, recovering and running cleanup.
 
+[Inlining small handler operations](inlining.md) compares two compiler
+prototypes against direct calls and explicit `Result` with three V8 settings.
 See [passing handler cells directly](cells.md) for the comparison with
 explicit `Result` at two and 33 operations per installation, including
 the default V8 tiering regressions on short calls.
