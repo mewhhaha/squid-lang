@@ -11,9 +11,9 @@ The clearest win came from avoiding work on each successful spend.
 Inlining alone made the cart 5.5% slower on optimizing V8. Delaying the
 switch removed 33 loads and brought successful execution from 1,906 to
 1,543 WABT steps. Optimizing V8 then ran the cart 6.7% faster.
-Nested recovery was close to flat on default V8. The next experiment
-I would try is limiting the optimization to repeated operations inside
-loops. Its effect on real applications remains unmeasured.
+Nested recovery was close to flat on default V8. The [loop-only follow-up](loops.md)
+kept short calls unchanged and measured aborts both inside and after
+the loop. Its effect on real application performance remains unmeasured.
 
 ## What changed
 

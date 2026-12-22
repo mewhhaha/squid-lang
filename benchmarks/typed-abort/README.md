@@ -4,6 +4,8 @@
 consumers. This benchmark measures calls in the presence of typed aborts,
 including the cost of crossing a handler, recovering and running cleanup.
 
+[Loop-only inlining](loops.md) measures success and abort inside the loop,
+including the cost of checking for abort after each operation.
 [Inlining small handler operations](inlining.md) compares two compiler
 prototypes against direct calls and explicit `Result` with three V8 settings.
 See [passing handler cells directly](cells.md) for the comparison with
