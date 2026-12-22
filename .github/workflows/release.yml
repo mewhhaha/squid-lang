@@ -118,23 +118,7 @@ jobs:
           name: release-macos-${{ matrix.arch }}
           path: dist/*
 
-  windows-aot:
-    name: Cross-compile Windows wtime-aot
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: python3 scripts/goose_wtime.py --windows-aot
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-aot
-          path: build/wtime-aot.exe
-          if-no-files-found: error
-
   build-windows-x64:
-    needs: windows-aot
     name: Windows x64
     runs-on: windows-latest
     timeout-minutes: 45
@@ -162,21 +146,18 @@ jobs:
           $ErrorActionPreference = "Stop"
           $clangBin = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "clang64\bin"
           $clangBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-aot
-          path: windows-aot
       - name: Check Windows native compilation before the full compiler build
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/goose_wtime.py
           # A Wasm function exporting answer() = 42.
           $module = "0061736D010000000105016000017F03020100070A0106616E7377657200000A06010400412A0B"
           [IO.File]::WriteAllBytes("$PWD/answer.wasm", [Convert]::FromHexString($module))
           $cache = Join-Path $env:RUNNER_TEMP "native test"
           New-Item -ItemType Directory -Path $cache -Force | Out-Null
-          ./windows-aot/wtime-aot.exe build answer.wasm --cache $cache --cdylib --backend c --c-opt O2
+          ./build/wtime-aot.exe build answer.wasm --cache $cache --cdylib --backend c --c-opt O2
       - name: Fetch pinned goosew and build squidc.exe
         shell: pwsh
         run: |
@@ -199,8 +180,6 @@ jobs:
           $gooseRoot = Join-Path $extract "goose-to-wasm-$ver-windows-x64"
           $goosew = Join-Path $gooseRoot "bin\goosew.exe"
           $env:GOOSEW_BIN = $goosew
-          python scripts/goose_wtime.py
-          Copy-Item windows-aot/wtime-aot.exe build/wtime-aot.exe -Force
           python scripts/build_goose_host.py
           python scripts/build_goose_cli.py
           $stdlib = Join-Path $gooseRoot "bin\stdlib"

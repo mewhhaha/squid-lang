@@ -42,8 +42,6 @@ def main():
     clang = Path(shutil.which(cc) or cc).resolve()
     key.update(f"{clang}:{clang.stat().st_mtime_ns}".encode())
     pinned = "WTIME_ROOT" not in os.environ
-    if pinned:
-        key.update(goose_wtime.PATCH.read_bytes())
     if pinned and output.is_file() and stamp.is_file() and stamp.read_text() == key.hexdigest():
         print(output)
         return

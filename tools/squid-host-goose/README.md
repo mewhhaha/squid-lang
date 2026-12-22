@@ -24,9 +24,8 @@ The scalar example prints `42`. The last command checks the process
 protocol, uses WABT's `wat2wasm` for isolation tests and runs the Squid suites.
 
 Rebuild the host with `just build-goose-host`. The build verifies and caches
-[wtime 0.18.33](https://github.com/mewhhaha/wtime/commit/7534163eca7fd430839d454747167433d67bfd8e).
-The build uses Git to apply [Squid's Goose changes](../../scripts/wtime-0.18.33.patch)
-to a temporary copy. The interpreter keeps values in registers through
+upstream [wtime 0.18.34](https://github.com/mewhhaha/wtime/commit/2d9c4bdbc5f46ac35841c64487cf5dcbef3fd982)
+directly with no local patch. The interpreter keeps values in registers through
 nested blocks, conditions and loops, including common 128-bit vector
 operations. Ordinary runs use a short dispatch loop with a 512-slot
 register window. When a scalar loop calls a guest function, its callee
@@ -46,12 +45,10 @@ arithmetic and conversions in the same dispatch loop as integer operations.
 Consecutive F32 field copies preserve their bits and use the same memory
 checks as single accesses. Metered execution retains instruction accounting.
 
-On Linux x64, `python3 scripts/goose_wtime.py` installs the upstream `v0.18.33`
-`wtime-aot` binary directly (including the x64 vector-alias and copy-root /
-dominated-comparison optimizations). Windows release builds still cross-link
-`wtime-aot.exe` with `--windows-aot` to include Squid's Windows C-driver patch.
+On all supported targets, `python3 scripts/goose_wtime.py` installs the
+upstream `v0.18.34` `wtime-cli` and `wtime-aot` binaries directly.
 
-Set `WTIME_ROOT` to test a local Goose wtime checkout without the patch.
+Set `WTIME_ROOT` to test a local Goose wtime checkout.
 `GOOSEW_BIN` and `CC` override the build tools. To install standalone Goose wtime tools for
 a local AOT test, run `python3 scripts/goose_wtime.py` and set
 `WTIME_AOT_BIN="$PWD/build/wtime-aot"` in the environment.
