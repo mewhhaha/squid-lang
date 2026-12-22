@@ -30,6 +30,7 @@ import * as consume from "std/consume"
 import { Consumer } from "std/consume"
 
 // A stopped leaf traps if it sees a later item. Check exact input order too.
+@[inline]
 func leaf (limit: U32): Consumer [U32, U32, U32] =>
   let advance = func (n: own U32) -> (x: U32) =>
     if n >= limit or x != n + 1:
@@ -73,29 +74,35 @@ def reducer(tree, width, name):
     live = " or ".join(f"l{i} > size" for i in ids)
     checks = " and ".join(f"r{i} == expected l{i} size" for i in ids)
     poison = " and ".join(f"x > l{i}" for i in ids)
+    driver = f"""  let source = iter.range 1 (size + 1) |> iter.map (func x =>
+    if {poison}:
+      @panic "source continued after last stop"
+    return x)
+  let result = source step seed"""
+    if name == "direct":
+        driver = "  let result = iter.range 1 (size + 1) step seed"
     return f"""
 func {name} (plan: U32) -> (size: U32): Bool =>
 {limits}
 {setup}
-  let source = iter.range 1 (size + 1) |> iter.map (func x =>
-    if {poison}:
-      @panic "source continued after last stop"
-    return x)
-  let result = source step seed
+{driver}
   let {render(tree, 'r@')} = finish result.value
   return result.more == ({live}) and {checks}
 """
 
 
+VARIANTS = ("original", "fused", "direct")
+
+
 def program(tree, width):
-    return PREFIX + reducer(tree, width, "original") + reducer(tree, width, "fused") + """
+    reducers = "".join(reducer(tree, width, v) for v in VARIANTS)
+    checks = "\n".join(f"""      if not ({v} plan size):
+        return {i} + {len(VARIANTS)} * (5 * plan + size)""" for i, v in enumerate(VARIANTS, 1))
+    return PREFIX + reducers + f"""
 io check (plans: U32): U32 =>
   for plan in 0..plans:
     for size in 0..5:
-      if not (original plan size):
-        return 1 + 10 * plan + 2 * size
-      if not (fused plan size):
-        return 2 + 10 * plan + 2 * size
+{checks}
   return 0
 """
 
@@ -105,8 +112,15 @@ def run(width, tree, folder):
     src = folder / f"{name}.sq"
     wasm = folder / f"{name}.wasm"
     src.write_text(program(tree, width))
-    subprocess.run([CC, "build-project", src, wasm, "--std-root", ROOT / "std",
-                    "--prelude", ROOT / "std/prelude.sq"], check=True, stdout=subprocess.DEVNULL)
+    build = subprocess.run(
+        [CC, "build-project", src, wasm, "--std-root", ROOT / "std",
+         "--prelude", ROOT / "std/prelude.sq", "--report-alloc"],
+        capture_output=True, text=True)
+    if build.returncode:
+        raise RuntimeError(build.stdout + build.stderr)
+    specialized = build.stderr.count("reason=paired_steps")
+    if width in (3, 4) and specialized != 1:
+        raise ValueError(f"{name} expected the direct loop to specialize once, got {specialized}")
     plans = str(5**width)
     for cmd in [
         [ROOT / "build/squid", "run", "--aot", wasm, "check", plans],
@@ -117,24 +131,24 @@ console.log(loadGuest(process.argv[1]).invoke("check", Number(process.argv[2])))
     ]:
         answer = subprocess.check_output(cmd, text=True, cwd=ROOT).strip()
         if answer != "0":
-            plan, detail = divmod(int(answer) - 1, 10)
-            size, variant = divmod(detail, 2)
+            case, variant = divmod(int(answer) - 1, len(VARIANTS))
+            plan, size = divmod(case, 5)
             stops = [plan // 5**i % 5 + 1 for i in range(width)]
-            which = ("original", "fused")[variant]
+            which = VARIANTS[variant]
             raise ValueError(f"{name} {cmd[0]} {which} failed for size {size} and stops {stops}")
-    return 5 ** (width + 1)
+    return specialized
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         total = 0
-        for width in range(2, 7):
+        for width in range(2, 8):
             shapes = list(trees(0, width))
-            count = sum(run(width, tree, Path(temp)) for tree in shapes)
-            print(f"{width} leaves, {len(shapes)} trees, {count:,} cases", flush=True)
+            if width == 7:
+                balanced = ((("0", "1"), "2"), (("3", "4"), ("5", "6")))
+                shapes = [shapes[0], balanced, shapes[-1]]
+            hits = sum(run(width, tree, Path(temp)) for tree in shapes)
+            count = len(shapes) * 5 ** (width + 1)
+            print(f"{width} leaves, {len(shapes)} trees, {hits} specializations, {count:,} cases", flush=True)
             total += count
-        wide = list(trees(0, 7))
-        balanced = ((("0", "1"), "2"), (("3", "4"), ("5", "6")))
-        count = sum(run(7, t, Path(temp)) for t in (wide[0], balanced, wide[-1]))
-        print(f"7 leaves, 3 trees, {count:,} cases")
-        print(f"{total + count:,} cases passed on both native and Node")
+        print(f"{total:,} cases passed on both native and Node")

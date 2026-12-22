@@ -6,8 +6,34 @@ Keep one flag and one owned state per leaf, plus the outer `Step` returned
 to the source. Keep every unknown consumer, including a wrapper around a
 pair, as a leaf. The result retains the original tree shape.
 
-This is a source-level experiment following the [native profile](../evidence/measurements/2026-12-22-pair-profile/README.md).
-The compiler and library are unchanged.
+The [direct backend](../../compiler-goose/src/direct/function_spark.goose)
+now specializes a bounded subset of these trees. On the [profiled
+workload](../evidence/measurements/2026-12-22-paired-steps/README.md)
+this cut native x64 time by 66.1% with the same library and nested result.
+
+## Compiler boundaries
+
+The compiler follows known callbacks and checks the actual pair body,
+including both guards, unchanged stopped states, update order and the
+returned OR. It requires a canonical reduction loop with one private
+carry, scalar items and a flat state of at most 16 words with no memory
+ownership. A transparent yield may forward the item. Unknown targets,
+unproven internal gates and unsupported layouts keep ordinary lowering.
+
+Each recognized internal flag must start true. Later it can be false
+only if every descendant is stopped. The loop can therefore update the
+live leaves directly in their own locals. It still writes each internal
+OR so callers can inspect the complete final state. A wrapper with its
+own behavior retains its guard. The original seed and finalizers keep
+their ownership and result types. No descriptor escapes with a changed
+layout.
+
+The [executed fixture](../../compiler-goose/tests/fixtures/consumer_cancellation.sq)
+checks unequal stops, visible intermediate flags, a caller-controlled
+parent flag, a trapping map, owned storage and a pair using AND in place
+of OR. The [code generation
+test](../../tests/cli/test_codegen.py) checks for specialization and
+executes the results.
 
 ## Why the rule holds
 
@@ -51,11 +77,12 @@ empty scoped source, a filtered leaf and three limits on the rule.
 
 ## Execution
 
-[check.py](check.py) generates real Squid for the library tree and an
-expansion with just leaf guards. Each runs against an independent expected
-result for each leaf and for root demand. A leaf traps on a duplicate,
-skipped, out-of-order or post-stop item. The source traps on an extra
-pull after the last stop. Each leaf stops on item 1, 2, 3, 4 or keeps
+[check.py](check.py) generates three versions of each tree. The library
+and hand-expanded versions use a mapped source that traps on an extra
+pull after the last stop. A direct range lets the compiler specialize
+the library version. Each checks an independent expected result for
+each leaf and for root demand. Leaves trap on duplicate, skipped,
+out-of-order or post-stop items. Each leaf stops on item 1, 2, 3, 4 or keeps
 going. The input ranges from zero to four items. This covers every stop
 schedule within the bound, including ties and exhaustion on a stop.
 
@@ -71,9 +98,12 @@ took 20.5 seconds including compilation. The five focused cases passed
 18 assertions each on the native runner and Goose interpreter. As a
 negative check, removing one leaf guard, omitting one leaf from the OR
 or forcing the root to continue each failed on both matrix runners.
-These tests cover the source transformation. A future compiler pass
-still needs its own eligibility, ownership, code generation and timing
-checks.
+
+The three-version run passed the same matrix on both runtimes. Compiler
+reports confirmed specialization for all seven three- and four-leaf
+trees (16,875 schedules per runtime). The other 60 shapes exercised the
+fallback. The matrix checks the reported optimization count so a missing
+fast path cannot silently pass as a successful optimization.
 
 Run from the repository root with a release build, wtime-aot and Node 24.
 

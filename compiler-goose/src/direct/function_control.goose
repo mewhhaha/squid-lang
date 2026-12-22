@@ -19811,6 +19811,7 @@ recursive fn emitLoopCore(
     zipped_starts: Words = Words {},
     allow_thresh_skip: bool = false,
     range_step: u32 = 1,
+    seed_flags: u32 = 0,
 ) -> Error {
     let m .= g.units[f.unit - 1];
     if has_source && tagOf(g, source.ty) == wasmty::Tag.packed {
@@ -20174,7 +20175,13 @@ recursive fn emitLoopCore(
         }
     }
     if row.binding != 0 { g.s.projected_rows.push(row); }
-    let body, error = stmt(g, f, info.body, scalar_guard != 0);
+    var paired = false;
+    if seed_flags != 0 && scalar_guard == 0 && row.binding == 0 && has_index {
+        let used, err = emitPairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags);
+        if err != Error.none { return err; }
+        paired = used;
+    }
+    let body, error = stmt(g, f, info.body, scalar_guard != 0 || paired);
     if row.binding != 0 { g.s.projected_rows.resize(g.s.projected_rows.len - 1); }
     f.inplace_carry_bind = saved_ic_bind;
     f.inplace_carry_val = saved_ic_val;
@@ -20984,6 +20991,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if bulk_done { return unitVal(), Error.none; }
     }
     let input_locals = localCount(g, f);
+    var seed_flags: u32 = 0;
     var iteration = Vals {};
     var outgoing = Vals {};
     var slots = Words {};
@@ -21001,6 +21009,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let value, present, rerr = readBindingVal(g, f, carry.incoming, id);
             if rerr != Error.none { return neverVal(), rerr; }
             if !present { return neverVal(), g.fail(m, id, "loop carry without an incoming value"); }
+            if carries.len == 1 && value.len >= 6 && value.len <= 16 && tagOf(g, value.ty) == wasmty::Tag.nominal {
+                seed_flags = stepSeedFlags(g, f, value);
+            }
             g.s.vals[incoming.start + at] = value;
             if at < 64 && value.len == 1 && value.ty == wasmty::u32_ {
                 carry_incoming_u32[at] = w(g, value, 0);
@@ -22166,7 +22177,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         }
         var range_step: u32 = 1;
         let collecting = has_index && ramp_flag == 0xffffffff && prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step);
-        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step);
+        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
         if collecting { f.append_slot = 0xffffffff; }
         if ramp_flag != 0xffffffff { close(g, f); }
         if cerr != Error.none { return neverVal(), cerr; }

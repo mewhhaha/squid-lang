@@ -5778,6 +5778,192 @@ fn streamPairBindings(m: const Module&, stmt: u32, param: u32) -> u32, u32 {
     return a.a, b.a;
 }
 
+// A direct continue_with constructor introduces a true flag and forwards
+// every word of its argument. Only fresh inline results can carry this fact.
+fn noteStepSeed(g: Generator&, f: Fn&, target: BindingRef, root: u32, param: u32, arg: Val, result: Val) {
+    if param == 0 || arg.len + 1 != result.len || streamPayload(g, result.ty) != arg.ty { return; }
+    let m .= g.units[target.unit - 1];
+    let flag, value = streamStepFields(m, forwardingRoot(m, root));
+    if flag == 0 || !isConstIntVal(m, flag, 1) || localRef(m, value) != param { return; }
+    recordConstU32(f, w(g, result, 0), 1, target.unit, flag);
+    for i in 0..(arg.len as i64) {
+        let c, known = constU32(f, w(g, arg, i));
+        if known && seedFlag(g, c) { recordConstU32(f, w(g, result, i + 1), 1, c.unit, c.node); }
+    }
+}
+
+fn seedFlag(g: const Generator&, c: ConstU32) -> bool {
+    return c.value == 1 && c.node != 0 && g.hasUnit(c.unit) && g.units[c.unit - 1].typeOf(c.node) == types::boolean;
+}
+
+// Snapshot the incoming proof before loop lowering invalidates constants.
+fn stepSeedFlags(g: Generator&, f: const Fn&, value: Val) -> u32 {
+    var flags: u32 = 0;
+    for i in 0..(value.len as i64) {
+        let c, known = constU32(f, w(g, value, i));
+        if known && seedFlag(g, c) {
+            useConstU32(c);
+            flags |= (1 as u32) << (i as u32);
+        }
+    }
+    return flags;
+}
+
+// Match precisely "if a.more: a := callback self.value item", including
+// the unchanged false edge. A map or filter outside a pair stays a leaf.
+fn guardedCallback(m: const Module&, id: u32, a: u32, item: u32) -> u32, u32 {
+    let n = m.node(id);
+    if n.tag != core::Tag.if_stmt || n.c != 0 || !streamField(m, n.a, a, "more") { return 0, 0; }
+    let joins = m.branchMerges(id);
+    if joins.len != 1 || joins[0].else_binding != a { return 0, 0; }
+    let update = m.node(unwrapSingleBody(m, n.b));
+    if update.tag != core::Tag.bind || update.c != 1 || update.a != joins[0].then_binding { return 0, 0; }
+    let ok, cb, arg, x = matchCurriedApply2(m, update.b);
+    if !ok || !streamField(m, arg, a, "value") || localRef(m, x) != item { return 0, 0; }
+    return cb, joins[0].result;
+}
+
+fn pairCallbacks(g: const Generator&, kc: const KnownClosure&) -> Val, Val {
+    if kc.kind != 2 || kc.cap_count != 2 || kc.caps_from_env { return Val {}, Val {}; }
+    let m .= g.units[kc.unit - 1];
+    let acc, item, body = binaryStreamBody(m, kc.id);
+    let root = unwrapStreamBody(m, body);
+    if acc == 0 || item == 0 || body == 0 || m.node(root).tag != core::Tag.block_ { return Val {}, Val {}; }
+    let stmts = m.children(root);
+    if stmts.len != 4 || m.node(stmts[3]).tag != core::Tag.return_ { return Val {}, Val {}; }
+    let a, b = streamPairBindings(m, stmts[0], acc);
+    if a == 0 { return Val {}, Val {}; }
+    let left, l = guardedCallback(m, stmts[1], a, item);
+    let right, r = guardedCallback(m, stmts[2], b, item);
+    if left == 0 || right == 0 || left == right { return Val {}, Val {}; }
+    let more, pair = streamStepFields(m, m.node(stmts[3]).a);
+    if more == 0 || m.node(pair).tag != core::Tag.product { return Val {}, Val {}; }
+    let fields = m.children(pair);
+    let test = m.node(more);
+    if fields.len != 2 || localRef(m, fields[0]) != l || localRef(m, fields[1]) != r ||
+        test.tag != core::Tag.logical || test.op != core::Op.or_ ||
+        !streamField(m, test.a, l, "more") || !streamField(m, test.b, r, "more") { return Val {}, Val {}; }
+    if kc.cap_bindings[0] == left && kc.cap_bindings[1] == right { return kc.caps[0], kc.caps[1]; }
+    if kc.cap_bindings[1] == left && kc.cap_bindings[0] == right { return kc.caps[1], kc.caps[0]; }
+    return Val {}, Val {};
+}
+
+// Postorder over a flat loop carry. Leaves own disjoint slices. Internal
+// nodes have no temporary Step, just an OR for the observable exit flag.
+struct PairStep {
+    state: Val = Val {},
+    callback: Val = Val {},
+    left: u32 = 0,
+    right: u32 = 0,
+}
+
+recursive fn planPair(g: Generator&, f: const Fn&, state: Val, callback: Val, item: Ty, flags: u32,
+    plan: PairStep[16]&, count: i64&) -> bool {
+    if state.len == 0 || callback.len != 2 || tagOf(g, callback.ty) != wasmty::Tag.function { return false; }
+    let payload = streamPayload(g, state.ty);
+    let outer = g.types.node(callback.ty);
+    if payload == 0 || outer.a != payload || tagOf(g, outer.b) != wasmty::Tag.function { return false; }
+    let layout, err = g.types.layout(payload);
+    if err != Error.none || (layout.len as u32) + 1 != state.len { return false; }
+    let inner = g.types.node(outer.b);
+    if inner.a != item || inner.b != state.ty { return false; }
+    let idx = findKnownClosure(f, w(g, callback, 0), w(g, callback, 1));
+    if idx < 0 { return false; }
+    let left, right = pairCallbacks(g, f.known_closures[idx]);
+    var entry = PairStep { state: state, callback: callback };
+    if left.len != 0 {
+        // After the first update a pair can be inactive only when both
+        // children are inactive. Independently supplied gates need not
+        // obey that invariant, so require a proven live initial flag.
+        if (flags & 1) == 0 || tagOf(g, payload) != wasmty::Tag.tuple { return false; }
+        let fields = g.types.tupleItems(payload);
+        if fields.len != 2 { return false; }
+        let a = fields[0];
+        let b = fields[1];
+        let aw, ae = g.types.layout(a);
+        let width = aw.len as u32;
+        let bw, be = g.types.layout(b);
+        if ae != Error.none || be != Error.none || width + (bw.len as u32) + 1 != state.len { return false; }
+        let l = Val { a, state.start + 1, width };
+        let r = Val { b, l.start + width, bw.len as u32 };
+        if !planPair(g, f, l, left, item, flags >> 1, plan, count) ||
+            !planPair(g, f, r, right, item, flags >> (1 + width), plan, count) { return false; }
+        entry.callback = Val {};
+        entry.left = w(g, l, 0);
+        entry.right = w(g, r, 0);
+    }
+    plan[count] = entry;
+    count += 1;
+    return true;
+}
+
+recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, var flags: u32) -> bool, Error {
+    let m .= g.units[f.unit - 1];
+    if g.s.replaying || g.runtime_().has_fork || info.pattern == 0 || m.node(info.body).tag != core::Tag.suite ||
+        m.pattern(info.pattern).tag != core::PatternTag.bind || isShadowVal(g, state) { return false, Error.none; }
+    // Only the canonical loop may overwrite the private iteration locals.
+    // The remaining statements check demand and forward the new state.
+    let carry = m.loopCarries(id)[0];
+    let stmts = m.children(info.body);
+    let rhs = streamStepStmts(m, stmts, carry.backedge, id, true);
+    let ok, step, arg, x = matchCurriedApply2(m, rhs);
+    if !ok || !streamField(m, arg, carry.iteration, "value") ||
+        localRef(m, x) != m.pattern(info.pattern).a { return false, Error.none; }
+    let item, found = bindGet(g, f, localRef(m, x));
+    if !found || !isScalarTag(tagOf(g, item.ty)) { return false, Error.none; }
+    let holds, err = g.contentsHoldMemory(state.ty);
+    if holds || err != Error.none { return false, Error.none; }
+    let head, present = bindGet(g, f, step);
+    if !present || head.len != 2 { return false, Error.none; }
+    let idx = streamClosure(g, f, step);
+    if idx < 0 { return false, Error.none; }
+    let kc = f.known_closures[idx];
+    if kc.kind != 2 || kc.caps_from_env { return false, Error.none; }
+    var callback = head;
+    var root = state;
+    // A [T] stream may wrap the reducer in the standard yield adapter.
+    if kc.cap_count == 1 {
+        let tm .= g.units[kc.unit - 1];
+        let acc, element, body = binaryStreamBody(tm, kc.id);
+        let suite = unwrapStreamBody(tm, body);
+        if acc == 0 || element == 0 || body == 0 || tm.node(suite).tag != core::Tag.block_ || tm.children(suite).len != 6 { return false, Error.none; }
+        var selection = StreamSelection { consecutive: true };
+        let child = streamYieldTarget(g, f, idx, tm.children(suite), acc, element, selection);
+        if child < 0 || !selection.consecutive { return false, Error.none; }
+        callback = kc.caps[0];
+        root = Val { streamPayload(g, state.ty), state.start + 1, state.len - 1 };
+        flags >>= 1;
+    }
+    // Every node accounts for a distinct flag word in the carry (at
+    // most 16 words). A nested pair needs two branches and three leaves.
+    var plan: PairStep[16] = [PairStep {}; 16];
+    var count: i64 = 0;
+    if root.ty == 0 || !planPair(g, f, root, callback, item.ty, flags, plan, count) ||
+        count < 5 { return false, Error.none; }
+
+    reportDecision(g, f, id, "loop", "proven", "paired_steps");
+    for entry in plan[0..count] {
+        let flag = w(g, entry.state, 0);
+        if entry.callback.len == 0 {
+            lget(g, entry.left); lget(g, entry.right); op(g, OP_i32_or); lset(g, flag);
+            continue;
+        }
+        let payload = Val { g.types.node(entry.callback.ty).a, entry.state.start + 1, entry.state.len - 1 };
+        lget(g, flag);
+        open(g, f, OP_if_);
+        let before = f.abort_sources;
+        let next, error = applyEvaluatedChain(g, f, entry.callback, g.saveVals([payload, item]), rhs, false);
+        if error != Error.none { return false, error; }
+        if f.abort_sources != before { abortExit(g, f, true); }
+        let copied = copyParallel(g, f, next, entry.state, rhs);
+        if copied != Error.none { return false, copied; }
+        close(g, f);
+    }
+    if root.start != state.start { lget(g, w(g, root, 0)); lset(g, w(g, state, 0)); }
+    bindPut(g, f, m.node(stmts[0]).a, state);
+    return true, Error.none;
+}
+
 fn streamCounterOp(m: const Module&, id: u32, op_: core::Op, counter: u32, literal: u32) -> bool {
     let n = m.node(id);
     if n.tag != core::Tag.scalar || n.op != op_ || localRef(m, n.a) != counter ||

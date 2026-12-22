@@ -1,0 +1,73 @@
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+
+// The left pair stops together. Its sibling has an independent limit.
+io stops (limit: U32): U32 =>
+  let early = func (n: own U32) -> (x: U32) =>
+    if n != 0: @panic "early restarted"
+    return stop_with x
+  let late = func (n: own U32) -> (x: U32) =>
+    if n != 0 and n >= limit: @panic "late restarted"
+    return $Step { more: x < limit, value: x }
+  let end = func (n: own U32) => n
+  let sinks = consume.both (consume.both ((0u32, early, end), consume.first ()), (0u32, late, end))
+  let ((a, b), c) = iter.reduce sinks #[1u32, 2, 3, 4]
+  return a * 100 + Maybe.unwrap_or 0 b * 10 + c
+
+// A caller can observe both the root and intermediate demand after the loop.
+io demand (n: U32): U32 =>
+  let sinks = consume.both (consume.count (), consume.both (consume.first (), consume.first ()))
+  let (seed, step, finish) = sinks
+  let result = iter.range 1 (n + 1) step seed
+  let (a, pair) = result.value
+  if not result.more: @panic "counter stopped"
+  if pair.more != (n == 0): @panic "lost pair flag"
+  let (count, (x, y)) = finish (a, pair)
+  return count * 100 + Maybe.unwrap_or 0 x * 10 + Maybe.unwrap_or 0 y
+
+// Caller-supplied state can contradict the child flags.
+io replaced (n: U32): U32 =>
+  let (seed, step, finish) = consume.both (consume.both (consume.count (), consume.count ()), consume.count ())
+  let (a, b) = seed
+  let supplied = $Step { more: n == 2, value: a.value }
+  let result = iter.range 0 n step (supplied, b)
+  let ((x, y), z) = finish result.value
+  return x * 100 + y * 10 + z
+
+// The map is observable even when neither of its children wants more.
+io wrapped (n: U32): U32 =>
+  let guarded = consume.map (func x =>
+    if x > 1u32: @panic "re-entered stopped mapping"
+    return x) (consume.both (consume.first (), consume.first ()))
+  let sinks = consume.both (guarded, consume.both (consume.first (), consume.count ()))
+  let (seed, step, finish) = sinks
+  let result = iter.range 1 (n + 1) step seed
+  let ((a, b), (c, count)) = finish result.value
+  return Maybe.unwrap_or 0 a + Maybe.unwrap_or 0 b + Maybe.unwrap_or 0 c + count
+
+// The array carries owned storage through the ordinary lowering.
+io owned (n: U32): U32 =>
+  let sinks = consume.both (consume.both (consume.array (), consume.first ()), consume.count ())
+  let ((xs, first), count) = iter.reduce sinks #[n, 2u32, 3]
+  if xs.length < 3: return 0
+  return xs[0] + xs[2] + Maybe.unwrap_or 0 first + count
+
+// A pair using AND stops both callbacks as soon as either stops.
+io together (n: U32): U32 =>
+  let (s, left, end_left) = consume.first ()
+  let (t, right, end_right) = consume.count ()
+  let step = func (state: own (Step (Maybe U32), Step U32)) -> x =>
+    let (a, b) = state
+    if a.more:
+      a := left self.value x
+    if b.more:
+      b := right self.value x
+    return $Step { more: a.more and b.more, value: (a, b) }
+  let finish = func (state: own (Step (Maybe U32), Step U32)) =>
+    let (a, b) = state
+    return (end_left a.value, end_right b.value)
+  let custom = ((continue_with s, continue_with t), step, finish)
+  let (seed, advance, done) = consume.both (custom, consume.count ())
+  let result = iter.range 1 (n + 1) advance seed
+  let ((first, short), long) = done result.value
+  return Maybe.unwrap_or 0 first * 100 + short * 10 + long

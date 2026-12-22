@@ -14,6 +14,8 @@ if not __debug__:
 CASES = ['folds', 'nested', 'four', 'split', 'candidate', 'flat']
 if '--isolate' in sys.argv:
     CASES = ['folds', 'nested', 'four', 'stdlib', 'split', 'candidate']
+elif '--paired' in sys.argv:
+    CASES = ['folds', 'nested', 'four', 'paired', 'candidate', 'flat']
 N = 100_000
 PACKET = (c.c_uint32 * (N + 1))(N, *range(N))
 EXPECTED = (N * (N + 1) // 2 + N - 1) & 0xffffffff

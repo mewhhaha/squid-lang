@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="358" viewBox="0 0 1000 358">
+  <title>Native x64 time and stack moves before and after nested pair specialization</title>
+  <rect width="1000" height="358" rx="14" fill="#f7f9fc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#182941">
+    <text x="34" y="46" font-weight="bold" font-size="26">Nested pairs on native x64</text>
+    <text x="34" y="77" font-size="17">Sum, count, minimum and maximum of 100,000 U32s · wtime 0.18.34</text>
+    <g font-weight="bold" font-size="17">
+      <text x="246" y="124">Median time per call</text>
+      <text x="656" y="124">Stack moves per item</text>
+    </g>
+    <path d="M246 141V304M656 141V304" stroke="#a0afc0" stroke-width="2"/>
+    <g fill="#72849a">
+      <rect x="247" y="149" width="273" height="34"/>
+      <rect x="657" y="149" width="222" height="34"/>
+    </g>
+    <g fill="#4465bd">
+      <rect x="247" y="204" width="211.4" height="34"/>
+      <rect x="657" y="204" width="171.4" height="34"/>
+    </g>
+    <g fill="#00806e">
+      <rect x="247" y="259" width="92.5" height="34"/>
+      <rect x="657" y="259" width="62.1" height="34"/>
+    </g>
+    <g font-size="18">
+      <text x="34" y="172">Nested before</text>
+      <text x="34" y="227">consume.four</text>
+      <text x="34" y="282" font-weight="bold" fill="#006956">Nested after</text>
+      <text x="531" y="172">4.627 ms</text><text x="890" y="172">329</text>
+      <text x="470" y="227">3.583 ms</text><text x="839" y="227">254</text>
+      <text x="351" y="282" font-weight="bold" fill="#006956">1.568 ms</text>
+      <text x="730" y="282" font-weight="bold" fill="#006956">92</text>
+    </g>
+    <text x="34" y="334" font-size="15" fill="#495d71">108 paired rounds including input transfer · Stack moves traced on the second loop iteration</text>
+  </g>
+</svg>

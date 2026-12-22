@@ -5235,6 +5235,9 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         return neverVal(), true, Error.none;
     }
     let ret_val = g.s.slots[slot].value;
+    if !use_dest_val && direct.len == 1 && ret_val.len >= 2 && tagOf(g, ret_val.ty) == wasmty::Tag.nominal {
+        noteStepSeed(g, f, target, body_root, param_bindings[0], g.s.vals[direct.start], ret_val);
+    }
     if tagOf(g, ret_val.ty) == wasmty::Tag.array && ret_val.len >= 2 {
         let tm .= g.units[target.unit - 1];
         var matched_param = false;

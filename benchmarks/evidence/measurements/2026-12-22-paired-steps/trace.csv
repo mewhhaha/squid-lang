@@ -1,0 +1,7 @@
+module,instructions,stack_loads,stack_stores,branches,jumps,calls,returns
+./0.18.10-candidate.so,489,175,180,50,25,2,2
+./0.18.10-flat.so,397,136,140,40,19,2,2
+./0.18.10-paired.so,218,51,59,30,11,2,2
+./0.18.34-candidate.so,445,147,182,50,25,2,2
+./0.18.34-flat.so,353,115,139,40,19,2,2
+./0.18.34-paired.so,181,35,57,30,11,2,2

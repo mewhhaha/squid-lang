@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import CLI, HERE, cli
+from support import CLI, COMPILER, HERE, ROOT, cli
 
 
 class Codegen(unittest.TestCase):
@@ -155,6 +155,34 @@ io run (n: U32): U32 =>
                 self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
                 for arg, expected in cases:
                     self.assertEqual(cli("run", module, "stats", arg), expected)
+
+    def test_independent_pair_cancellation(self):
+        def compile_pairs(name, expected):
+            module = self.work / (name + ".wasm")
+            source = ROOT / "compiler-goose/tests/fixtures" / (name + ".sq")
+            build = subprocess.run(
+                [COMPILER, "build-project", source, module, "--std-root", ROOT / "std",
+                 "--prelude", ROOT / "std/prelude.sq", "--report-alloc"],
+                capture_output=True, text=True, timeout=60, check=True)
+            self.assertEqual(build.stderr.count("reason=paired_steps"), expected, build.stderr)
+            return module
+
+        # Only stats, stops and demand qualify. The other exports exercise
+        # supplied flags, a mapping, owned storage and a different stop rule.
+        compile_pairs("consumer_nested", 1)
+        module = compile_pairs("consumer_cancellation", 2)
+        for flags in ((), ("--aot",)):
+            for export, cases in [
+                ("stops", [(0, 111), (1, 111), (3, 113), (6, 114)]),
+                ("demand", [(0, 0), (1, 111), (4, 411)]),
+                ("replaced", [(0, 0), (2, 222), (4, 4)]),
+                ("wrapped", [(0, 0), (4, 7)]),
+                ("owned", [(0, 6), (4, 14)]),
+                ("together", [(0, 0), (1, 111), (5, 115)]),
+            ]:
+                for n, expected in cases:
+                    with self.subTest(export=export, n=n, flags=flags):
+                        self.assertEqual(cli("run", *flags, module, export, str(n)), str(expected))
 
     def test_wide_callback_inputs(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/wide_callbacks")
