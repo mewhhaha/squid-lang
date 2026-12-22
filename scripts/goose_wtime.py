@@ -11,31 +11,31 @@ import zipfile
 from pathlib import Path
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
-VERSION = "v0.18.10"
-PATCH = Path(__file__).with_name("wtime-0.18.10.patch")
-REVISION = "94b8172c2fe3829f4b1e5d21e0d21bd38764d765"
-SOURCE_SHA = "94bcacae7617d998e9429135f0a6985d7a0f40c8eb6fb1f3bf44594629603768"
+VERSION = "v0.18.29"
+PATCH = Path(__file__).with_name("wtime-0.18.29.patch")
+REVISION = "b8ebbfcefd36ae2c3cb5252177f074e50fb104dd"
+SOURCE_SHA = "b55e041ce0a619ba94836009bf43852d18fdf8040faac5c278f020648aebae05"
 # SHA-256 of the wtime-cli and wtime-aot archives, respectively.
 TOOLS = {
     "aarch64-apple-darwin": (
-        "31d66061fc6b9b57a0bb77217cc905e943414b7e10bd48db08aabb7adedb6fb2",
-        "3dd922be6947e0330ffa3550137dccbfcb32ea8bf6de15122893909254c28f1d",
+        "3ec1cdb59163cbac6d2228eabf8c1140f33c6719e9ac7fe883766d53c46dfda2",
+        "f89ccfaa11107871e22a8005539a6066f0e69a8232b161ab90bf79f6fb8aa794",
     ),
     "aarch64-unknown-linux-gnu": (
-        "effdd90ab1030129c1b1532e9d1aa0c76fe49e616b69eda0d76de64c3f340246",
-        "5cc5758a83eb0868d077fcefb72e39798720921c038b80420a5528df3d030e9c",
+        "4deeaecbe310dd51d141e5f5f412c8aaed6f4035e4f61f77917332ba15dc472c",
+        "b5632f6ade96b9d8d534cc6c460852976b691834501a6e8a2b78caafcc64d407",
     ),
     "x86_64-apple-darwin": (
-        "697f82d219c43bdc71e8566bd20d38be904bc1b0ef7d66bd0339cb6ab256768f",
-        "3762953c79f4e6407faf8aed9ec8f3ea7b3bb4c98e69fb39a3470164f58dc249",
+        "7964ceb1f6b158781101e481f6935e143efe60da71338647bf5dada35628490e",
+        "a14ad43cf4a398f1f96f6ad95eb5620bb9cdcb00c2e408e54cae0458331c1e0a",
     ),
     "x86_64-pc-windows-msvc": (
-        "51b94a8d05458ea0db2fca37a9c5f9747a426c4e236dba05ff5bf0b7faacaea5",
-        "7267f331f9bf96b08b6331700454fea846c93bbf79e063bf37926e2f0f2e1f17",
+        "fd605bb86de35cd65a212196e88c7a5d22022e2e8d8008ddc3347979bdfaf4c9",
+        "139498a29a985167f0ead1e11094a7486c5d9d1951074452a075970ee8f7bd87",
     ),
     "x86_64-unknown-linux-gnu": (
-        "d475026692820d2378fcc8b192f959140db3547d63dcb4a9a01733d3b663510f",
-        "99774d3f369bef75a20932ac422e048837004b8f402f2e6cd00a94b3c14d3cbf",
+        "ee7e186a10347361f63f586311351840a36dbe4efe93a33d1e34f695fc10a553",
+        "ad40365d68956452be4f6255da59b906120b31fc62c2d1227f96e5dd39898253",
     ),
 }
 
@@ -63,32 +63,26 @@ def sources():
 
 
 def stage_sources(dest):
-    # Apply Squid's interpreter and x64 fixes only to disposable copies of
-    # the pinned Goose sources. Keep the upstream cache pristine.
+    # Apply Squid's interpreter and Windows driver patches only to disposable
+    # copies of the pinned Goose sources. Keep the upstream cache pristine.
     shutil.copytree(sources() / "src", dest)
     root = BUILD.parent
     subprocess.run(["git", "apply", "--directory", dest.relative_to(root).as_posix(), PATCH],
                    cwd=root, check=True)
 
 
-def rebuild_x64_aot(bootstrap, windows=False):
-    # The release binary bootstraps the compiler with the vector alias fix.
+def rebuild_windows_aot(bootstrap):
+    # wtime's Windows linker runs on the Linux x64 bootstrap to include Squid's
+    # Windows C-compiler lookup and cache directory patch.
     stage = bootstrap.parent / "wtime"
     stage_sources(stage / "src")
     shutil.copytree(sources() / "scripts", stage / "scripts")
     goosew = subprocess.check_output(
         ["sh", BUILD.parent / "compiler-goose/build.sh", "--print-goosew"], text=True
     ).strip()
-    command = [sys.executable, stage / "scripts/build.py", "--target", "wtime-aot",
-               "--goosew", goosew, "--wtime-aot", bootstrap]
-    if windows:
-        # wtime's Windows linker runs on the Linux x64 bootstrap.
-        subprocess.run([*command, "--windows"], check=True)
-        (stage / "build/wtime-aot.exe").replace(BUILD / "wtime-aot.exe")
-        return
-    subprocess.run(command, check=True)
-    subprocess.run([sys.executable, stage / "scripts/package_aot.py", bootstrap,
-                    "--compiler", stage / "build/wtime-aot.host.elf"], check=True)
+    subprocess.run([sys.executable, stage / "scripts/build.py", "--target", "wtime-aot",
+                    "--goosew", goosew, "--wtime-aot", bootstrap, "--windows"], check=True)
+    (stage / "build/wtime-aot.exe").replace(BUILD / "wtime-aot.exe")
 
 
 def install_tools(windows_aot=False):
@@ -117,10 +111,9 @@ def install_tools(windows_aot=False):
                 with tarfile.open(archive) as bundle:
                     bundle.extract(name, tmp, filter="data")
             binary.chmod(0o755)
-            if tool == "wtime-aot" and target == "x86_64-unknown-linux-gnu":
-                rebuild_x64_aot(binary, windows_aot)
-                if windows_aot:
-                    return
+            if windows_aot and tool == "wtime-aot":
+                rebuild_windows_aot(binary)
+                return
             binary.replace(BUILD / name)
     shutil.copyfile(sources() / "LICENSE-MIT", BUILD / "LICENSE-wtime-MIT")
 
