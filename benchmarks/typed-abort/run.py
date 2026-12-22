@@ -15,7 +15,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 STD = ROOT / "std"
 SOURCES = {name: HERE / (name + ".sq") for name in (
-    "ordinary", "mixed", "stateful", "checked", "result", "nested", "nested_result", "cleanup_result"
+    "ordinary", "mixed", "stateful", "checked", "result", "repeated", "repeated_result",
+    "nested", "nested_result", "cleanup_result",
 )}
 SOURCES["cleanup"] = ROOT / "compiler-goose/tests/fixtures/handler_lifecycle.sq"
 
@@ -35,14 +36,34 @@ def inspect(wasm):
     assert instructions
     checks = sum(a.startswith("global.get ") and b.startswith("br_if ")
                  for a, b in zip(instructions, instructions[1:]))
+    indirect = sum(op.startswith(("call_indirect ", "return_call_indirect ")) for op in instructions)
     return dict(bytes=wasm.stat().st_size, instructions=len(instructions), checks=checks,
-                sha256=digest(wasm))
+                indirect=indirect, sha256=digest(wasm))
 
 
 def trace(wasm, cost):
     text = output("wasm-interp", wasm, "--trace", "-r", "run", "-a", f"i32:{cost}")
     value = int(text.strip().split("=> i32:")[1])
-    return dict(steps=text.count("\n#"), value=value)
+    # Include the slow path and nested allocation helpers in runtime.stack.
+    symbols = output("wasm-objdump", "-x", wasm)
+    stack, = re.findall(r"func\[(\d+)\] <runtime\.stack>", symbols)
+    stack_call = "| call $" + stack
+    stack_depth = 0
+    stack_calls = 0
+    stack_steps = 0
+    for line in text.splitlines():
+        if not line.startswith("#"):
+            continue
+        depth = int(line[1:line.index(".")])
+        if stack_depth and depth >= stack_depth:
+            stack_steps += 1
+        else:
+            stack_depth = 0
+        if line.endswith(stack_call):
+            stack_depth = depth + 1
+            stack_calls += 1
+    return dict(steps=text.count("\n#"), indirect=text.count("call_indirect "),
+                stack_calls=stack_calls, stack_steps=stack_steps, value=value)
 
 
 def measure(compilers, folder, rounds, repetitions):
@@ -96,14 +117,14 @@ def main():
                       load_before=load, load_after=os.getloadavg(),
                       rounds=args.rounds, repetitions=args.repetitions, cases=stats)
         args.json.write_text(json.dumps(report, indent=2) + "\n")
-    print("case version bytes ops checks compile_ms success_steps ns abort_steps ns")
+    print("case version bytes ops checks indirect compile_ms success_steps indirect ns abort_steps indirect ns")
     for name, versions in stats.items():
         for tag, v in zip(("base", "new"), versions):
-            row = [name, tag, v["bytes"], v["instructions"], v["checks"],
+            row = [name, tag, v["bytes"], v["instructions"], v["checks"], v["indirect"],
                    round(median(v["compile_ms"]), 3)]
             for start in ("1", "8"):
                 if start in v:
-                    row.extend([v[start]["steps"], round(median(v[start]["ns"]), 2)])
+                    row.extend([v[start]["steps"], v[start]["indirect"], round(median(v[start]["ns"]), 2)])
             print(*row)
 
 

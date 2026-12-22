@@ -1,5 +1,5 @@
 @[noinline]
-func spend (balance: U32) -> (cost: U32): Result [U32, (U32, U32)] =>
+pub func spend (balance: U32) -> (cost: U32): Result [U32, (U32, U32)] =>
   if cost > balance: return $Err (cost, balance)
   return $Ok (balance - cost)
 

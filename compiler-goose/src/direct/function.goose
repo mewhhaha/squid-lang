@@ -4598,25 +4598,30 @@ recursive fn inferredClosure(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     refine(g, f, m.typeOf(id), ty);
     return makeClosure(g, f, instance, ty, captures, id);
 }
-// An effect operation as a function value: a closure over its trampoline,
-// which finds the newest provider frame for it.
-fn operationValue(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+// Both direct applications and first-class operations share the lookup
+// trampoline. Only first-class uses need to build a closure over it.
+fn operationTarget(g: Generator&, f: Fn&, id: u32) -> u32, Ty, Error {
     let m .= g.units[f.unit - 1];
     let info = m.operationValue(id);
     let operation, error = operationType(g, f, info.identity, m.operationValueArguments(id), id);
-    if error != Error.none { return neverVal(), error; }
+    if error != Error.none { return 0, 0, error; }
     let signature, error = lower(g, f, info.signature, id);
-    if error != Error.none { return neverVal(), error; }
+    if error != Error.none { return 0, 0, error; }
     let arrow = g.types.node(signature);
-    if arrow.tag != wasmty::Tag.function { return neverVal(), g.fail(m, id, "operation of a non-function type"); }
+    if arrow.tag != wasmty::Tag.function { return 0, 0, g.fail(m, id, "operation of a non-function type"); }
     let operation_id = g.operationId(operation);
     let key = InstanceKey { emit::InstanceKind.operation, 0, operation_id, signature, 0, 0 };
     var instance, present = g.find(key);
     if !present {
         let made, error = g.addInstanceWith(key, Env {}, g.saveTys([arrow.a]), arrow.b, true, Tys {}, m, id);
-        if error != Error.none { return neverVal(), error; }
+        if error != Error.none { return 0, 0, error; }
         instance = made;
     }
+    return instance, signature, Error.none;
+}
+fn operationValue(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let instance, signature, error = operationTarget(g, f, id);
+    if error != Error.none { return neverVal(), error; }
     return makeClosure(g, f, instance, signature, Vals {}, id);
 }
 // The lowered nominal type naming an effect operation and its arguments, as a

@@ -1,0 +1,34 @@
+type Counter is effect = { next: Unit -> U32 }
+
+const count: Counter = handler run:
+  let current = 0u32
+  func next () =>
+    if current > 10: abort current
+    current := self + 1
+    return current
+  try:
+    return use run ()
+  catch error:
+    return error + 10u32
+
+const fail: Counter = handler run:
+  let current = 6u32
+  func next () =>
+    current := self + 1
+    abort current
+  try:
+    return use run ()
+  catch error:
+    return error + current
+
+@[noinline]
+func work (): U32 ! { Counter } =>
+  use a <- Counter.next ()
+  use b <- Counter.next ()
+  return a * 10 + b
+
+io run (n: U32): U32 =>
+  let selected = if n == 0 then count else fail
+  let first = (work.handle selected).run ()
+  let second = (work.handle count).run ()
+  return first * 100 + second

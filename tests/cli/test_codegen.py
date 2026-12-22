@@ -38,6 +38,27 @@ class Codegen(unittest.TestCase):
         for cost, expected in [("2", "4705"), ("7", "4200"), ("8", "8707")]:
             self.assertEqual(cli("run", module, "run", cost), expected)
 
+    def test_handler_dispatch(self):
+        for name, success, failure in [
+            ("checked", "47", "97"),
+            ("nested", "47", "1097"),
+        ]:
+            with self.subTest(program=name):
+                module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
+                # Only the abort receiver may still require an indirect call.
+                self.assertLessEqual(len(re.findall(r"\b(?:return_)?call_indirect\b", wat)), 1)
+                shop, = re.findall(r"^  \(func \$named\.shop#.*?(?=^  \()", wat, re.M | re.S)
+                self.assertNotIn("call_indirect", shop)
+                self.assertEqual(cli("run", module, "run", "2"), success)
+                self.assertEqual(cli("run", module, "run", "9"), failure)
+
+    def test_runtime_handler_selection(self):
+        # The first installation depends on input. The second always starts
+        # a fresh counter, including after the first handler has recovered.
+        module, _ = self.build("compiler/handler_selection", "--no-cache")
+        self.assertEqual(cli("run", module, "run", "0"), "1212")
+        self.assertEqual(cli("run", module, "run", "1"), "1412")
+
     def test_abort_dispatch(self):
         module, wat = self.build("compiler/abort_dispatch", "--no-cache")
         # Only one callback can abort. The caller must skip +100 in that arm.

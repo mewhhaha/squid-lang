@@ -292,9 +292,24 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         return applyChain(g, f, head_val, chain_args, chain_len, id, is_tail, cursor);
     }
     let n = m.node(id);
-    if (f.lexical_len > 0 || squid_direct_writer::reportAllocEnabled()) && m.node(n.a).tag == core::Tag.operation_value {
-        let result, handled, err = lexicalOperation(g, f, n.a, n.b, id);
-        if handled { return result, err; }
+    if m.node(n.a).tag == core::Tag.operation_value {
+        if f.lexical_len > 0 || squid_direct_writer::reportAllocEnabled() {
+            let result, handled, err = lexicalOperation(g, f, n.a, n.b, id);
+            if handled { return result, err; }
+        }
+        // The operation is fixed even if the installed implementation is
+        // dynamic. Call its lookup trampoline directly with an empty environment.
+        let instance, signature, err = operationTarget(g, f, n.a);
+        if err != Error.none { return neverVal(), err; }
+        refine(g, f, m.typeOf(n.a), signature);
+        let argument, aerr = expr(g, f, n.b);
+        if aerr != Error.none { return argument, aerr; }
+        let words, werr = layoutLen(g, f, g.types.node(signature).a, id);
+        if werr != Error.none { return neverVal(), werr; }
+        if words != argument.len { return neverVal(), g.fail(m, id, "operation argument layout mismatch"); }
+        let noted = noteStore(g, f, argument);
+        if noted != Error.none { return neverVal(), noted; }
+        return callClosureInstanceDirect(g, f, instance, constLocal(g, f, 0), signature, argument, id, is_tail);
     }
     let callee, error = expr(g, f, n.a);
     if error != Error.none { return callee, error; }
@@ -667,7 +682,12 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             is_partial_closure = true;
         } else {
             var budget: i64 = 256;
-            if !canInlineBody(g, lm, final_body, BindingRef { 0, 0 }, budget, true) {
+            // Inline the installation around the run thunk. Its body can
+            // then use the same lexical targets as a scoped handler.
+            let installation = isHandlerInstallation(g.units[f.unit - 1], id);
+            var margin = budget;
+            let candidate = InlineCandidate { BindingRef { 0, 0 }, 0, installation };
+            if !canInlineBodyMargin(g, lm, final_body, candidate, budget, margin, true) {
                 return neverVal(), false, Error.none;
             }
         }
@@ -1014,6 +1034,27 @@ recursive fn canInlineConstBody(g: Generator&, tm: const Module&, id: u32, targe
     }
 }
 
+// These are the private projection and one-field record from
+// installationLayer and the parser's handler literal, respectively.
+fn isHandlerInstallation(m: const Module&, id: u32) -> bool {
+    if id == 0 || m.node(id).tag != core::Tag.apply { return false; }
+    let site = m.node(id);
+    let head = m.node(site.a);
+    if head.tag != core::Tag.project || m.node(site.b).tag != core::Tag.closure { return false; }
+    let name = m.fieldSpelling(m.projection(head.b).field);
+    return name.present && name.value == "$handler.install";
+}
+
+fn isHandlerLiteral(m: const Module&, id: u32) -> bool {
+    if m.node(id).tag != core::Tag.record || m.children(id).len != 1 { return false; }
+    let child = m.children(id)[0];
+    if m.node(child).tag != core::Tag.closure || m.closureCaptures(child).len != 0 { return false; }
+    let source = m.types.node(m.typeOf(id));
+    if source.tag != types::Tag.record { return false; }
+    let name = m.fieldSpelling(m.types.recordField(source, 0).name);
+    return name.present && name.value == "$handler.install";
+}
+
 recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, bool, Error {
     if g.s.instances[f.instance_id].key.kind == emit::InstanceKind.partial {
         return neverVal(), false, Error.none;
@@ -1135,7 +1176,21 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
 
     let body_val, b_err = stmt(g, f, body_root);
     var final_err = b_err;
-    if final_err == Error.none {
+    // A bare installation lambda has no captures or competing returns.
+    // Forward its deferred pair across the block instead of materializing
+    // an extra generic copy of the handler just to fill the return slot.
+    var forwarded = false;
+    if final_err == Error.none && body_val.len == 2 && !s.slots[slot].present &&
+        isHandlerLiteral(g.units[f.unit - 1], body_root) {
+        let known = findKnownClosure(f, w(g, body_val, 0), w(g, body_val, 1));
+        if known >= 0 && known + 1 == f.known_closures_len &&
+            f.known_closures[known].depth == exit && f.known_closures[known].deferred {
+            f.known_closures[known].depth = exit - 1;
+            s.slots[slot] = emit::Slot { true, body_val };
+            forwarded = true;
+        }
+    }
+    if final_err == Error.none && !forwarded {
         let derr = deliver(g, f, body_val, slot, body_root);
         if derr == Error.unsupported { g.recordFailure(g.units[target.unit - 1], body_root); }
         else if derr != Error.none { final_err = derr; }
@@ -4210,7 +4265,8 @@ fn restType(g: Generator&, f: const Fn&, ty: Ty, count: i64, id: u32) -> Ty, Err
 // for the entire walk, including loops nested in branches and closures.
 struct InlineCandidate {
     binding: BindingRef,
-    extra_uses: i64 = 0
+    extra_uses: i64 = 0,
+    installation: bool = false
 }
 
 // Estimate the copy at the loop header before specialization. Use the
@@ -4242,6 +4298,18 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
     budget -= 1;
     let n = tm.node(id);
     match n.tag {
+        with_handle => {
+            if !target.installation { return false; }
+            for child in tm.extra[n.b..n.b + n.c] {
+                if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }
+            }
+            return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures);
+        },
+        operation_value => { return target.installation; },
+        effect_provider => {
+            // The arm still has its own function and cell environment.
+            return target.installation && tm.node(n.b).tag == core::Tag.closure;
+        },
         constant, panic => { return true; },
         reference => {
             let resolved = g.resolve(tm, tm.reference(id));

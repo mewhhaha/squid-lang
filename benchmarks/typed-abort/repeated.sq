@@ -1,0 +1,22 @@
+import { Wallet } from "./wallet"
+
+const budget: Wallet = handler run:
+  let balance = 39u32
+  func spend cost =>
+    if cost > balance: abort cost
+    balance := self - cost
+    return ()
+  try:
+    use receipt <- run ()
+    return receipt + balance
+  catch cost:
+    return cost * 10 + balance
+
+@[noinline]
+func cart (cost: U32): U32 ! { Wallet } =>
+  for _ in 0..32:
+    use Wallet.spend 1
+  use Wallet.spend cost
+  return 42
+
+io run (cost: U32): U32 => (cart.handle budget).run cost
