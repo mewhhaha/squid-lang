@@ -664,26 +664,14 @@ fn lengthOwner(units: const Module[:], m: const Module&, id: u32) -> u32 {
     return squid_direct_function::lengthReceiver(m, id);
 }
 
-fn inverseComparison(op: Op) -> Op {
-    match op {
-        less => { return core::Op.greater_equal; },
-        less_equal => { return core::Op.greater; },
-        greater => { return core::Op.less_equal; },
-        greater_equal => { return core::Op.less; },
-        equal => { return core::Op.not_equal; },
-        not_equal => { return core::Op.equal; },
-        _ => { return core::Op.none; },
-    }
-}
-
 fn guardFact(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, yes: bool) -> Fact {
     let n = m.node(id);
     if n.tag != core::Tag.scalar && n.tag != core::Tag.associated { return Fact {0, 0, ..}; }
     let ty = m.typeOf(n.a);
     if !isUnsignedTypeIn(m.types, ty) || m.typeOf(n.b) != ty { return Fact {0, 0, ..}; }
     let comparison = scalarOperator(units, m, n);
-    if inverseComparison(comparison) == core::Op.none { return Fact {0, 0, ..}; }
-    let op = if yes { comparison } else { inverseComparison(comparison) };
+    if core::inverseIntegerComparison(comparison) == core::Op.none { return Fact {0, 0, ..}; }
+    let op = if yes { comparison } else { core::inverseIntegerComparison(comparison) };
     var result = Fact {comparison: op, left: n.a, right: n.b, owner: 0, index: 0, ..};
     if ty != types::u32_type { return result; }
     if op == core::Op.less || op == core::Op.less_equal {

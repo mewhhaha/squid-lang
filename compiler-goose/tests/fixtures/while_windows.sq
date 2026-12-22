@@ -1,0 +1,40 @@
+import * as simd from "std/simd"
+
+func count (input: &[U8]) -> (limit: U32): U32 =>
+  let i = 0u32
+  let total = 0u32
+  while i + 32 <= limit:
+    let a = simd.u8_bitmask (simd.load_u8x16 i input)
+    let b = simd.u8_bitmask (simd.load_u8x16 (i + 16) input)
+    total := self + a + b
+    i := self + 32
+  return total
+
+io run (input: #[U8]): U32 =>
+  if input.is_empty: return 0
+  let limit = input[0].to_u32
+  return count input limit
+
+io sum (input: #[U32]): U32 =>
+  if input.is_empty: return 0
+  let n = input[0]
+  let i = 0u32
+  let total = 0u32
+  while i != n:
+    if i >= input.length: return @panic "short input"
+    total := self + input[i]
+    i := self + 1
+  return total
+
+// A NaN makes both < and >= false.
+io ordered (x: F32): Bool =>
+  while x / x < 2.0:
+    return true
+  return false
+
+io repeated (input: #[U32]): #[U32] =>
+  let out: #[U32] = #[]
+  for _ in 0..3:
+    out := self.extend_view (&input[..])
+    out := self.extend input
+  return out

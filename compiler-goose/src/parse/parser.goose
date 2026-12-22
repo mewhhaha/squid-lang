@@ -2356,9 +2356,8 @@ recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:]
  let empty=collection_literal(p,tokens,[],start,collection_kind);
  let initial=collection_binding(p,tokens,accumulator,empty,start);
  let target=add(p,tokens,a_name,accumulator,0,0,start); let receiver=add(p,tokens,a_name,accumulator,0,0,start);
- var append_name: const u8[:]="@array.append";
- if collection_kind==2 || collection_kind==3 { append_name="@storage.push"; }
- let appended=collection_intrinsic(p,tokens,append_name,[receiver,result],start);
+ // The accumulator is fresh and private, even when elements are borrowed.
+ let appended=collection_intrinsic(p,tokens,"@storage.push",[receiver,result],start);
  let rebind=add(p,tokens,a_rebind_stmt,target,appended,0,start);
  let leaf=list_node(p,tokens,a_block,[rebind],start);
  let body=wrap_comprehension(p,tokens,qualifiers.items,leaf);

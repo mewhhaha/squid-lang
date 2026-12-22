@@ -24,6 +24,9 @@ io host (xs: &[U8]): #[U8] =>
     for x in xs:
       yield x
 
+io materialize (xs: &[U32]): #[U32] =>
+  return #[x | x <- xs]
+
 io mapped (n: U32): #[U32] =>
   let xs = @array.generate n (func i => i)
   return produce iter.collect_array:

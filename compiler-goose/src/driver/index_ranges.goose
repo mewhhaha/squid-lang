@@ -451,13 +451,13 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         let cn = m.node(n.a);
         if budget > 4 && (cn.tag == core::Tag.scalar || cn.tag == core::Tag.associated) {
             let cop = scalarOperator(units, m, cn);
-            if inverseComparison(cop) != core::Op.none && isUnsignedTypeIn(m.types, m.typeOf(cn.a)) && m.typeOf(cn.b) == m.typeOf(cn.a) {
+            if core::inverseIntegerComparison(cop) != core::Op.none && isUnsignedTypeIn(m.types, m.typeOf(cn.a)) && m.typeOf(cn.b) == m.typeOf(cn.a) {
                 let tb_a = sameTerm(units, m, definitions, n.b, cn.a);
                 let tb_b = !tb_a && sameTerm(units, m, definitions, n.b, cn.b);
                 let ec_a = sameTerm(units, m, definitions, n.c, cn.a);
                 let ec_b = !ec_a && sameTerm(units, m, definitions, n.c, cn.b);
                 if tb_a || tb_b || ec_a || ec_b {
-                    let inv = inverseComparison(cop);
+                    let inv = core::inverseIntegerComparison(cop);
                     if tb_a || ec_a {
                         var cb: i64 = 12;
                         let rcb = numberRangeImpl(units, m, definitions, cn.b, facts, substitutions, cb, extra);

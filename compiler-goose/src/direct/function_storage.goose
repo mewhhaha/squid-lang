@@ -4768,7 +4768,14 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
         if rt.has_fork {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
         }
-        let in_loop = nonempty || (f.loop_depth > 0 && !rt.has_fork);
+        // A prelude wrapper resets the local loop depth when inlined.
+        // Its caller may still be extending the array on every iteration.
+        var in_loop = nonempty || (f.loop_depth > 0 && !rt.has_fork);
+        if !in_loop && !rt.has_fork {
+            for i in f.physical_labels_base..g.s.labels.len {
+                if g.s.labels[i].kind == emit::LabelKind.loop_ { in_loop = true; break; }
+            }
+        }
         let svm = viewMemKind(g, f, src);
         if svm == 1 {
             let ro_ptr = emitScaledBytes(g, f, w(g, src, 2), step);

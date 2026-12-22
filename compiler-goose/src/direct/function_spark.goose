@@ -16422,18 +16422,6 @@ fn flipU8CmpOp(op: core::Op) -> core::Op {
     }
 }
 
-fn invertU8CmpOp(op: core::Op) -> core::Op {
-    match op {
-        equal => { return core::Op.not_equal; },
-        not_equal => { return core::Op.equal; },
-        less => { return core::Op.greater_equal; },
-        less_equal => { return core::Op.greater; },
-        greater => { return core::Op.less_equal; },
-        greater_equal => { return core::Op.less; },
-        _ => { return core::Op.none; },
-    }
-}
-
 // Matches a 1-arg U8 predicate closure `func c => c <cmp> K` (or `K <cmp> c`).
 // Returns (ok, cmp_op_with_c_on_left, is_const, const_u8, cap_loc).
 fn matchU8PredClosure(g: const Generator&, f: const Fn&, kc_idx: i64) -> bool, core::Op, bool, u8, u32 {
@@ -16690,7 +16678,7 @@ fn tryEmitU8ViewStreamLoop(
                                             let pok, pop, pc, pcv, pcl = matchU8PredClosure(g, f, pred_kc_idx);
                                             if pok {
                                                 stream_mode = 1;
-                                                cmp_op = if is_any { pop } else { invertU8CmpOp(pop) };
+                                                cmp_op = if is_any { pop } else { core::inverseIntegerComparison(pop) };
                                                 rhs_is_const = pc;
                                                 rhs_const_u8 = pcv;
                                                 rhs_cap_loc = pcl;

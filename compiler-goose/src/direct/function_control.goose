@@ -10612,7 +10612,7 @@ recursive fn extractSimdOpArgs(g: const Generator&, m: const Module&, id: u32, d
 recursive fn stmtAlwaysBreaks(m: const Module&, id: u32) -> bool {
     if id == 0 { return false; }
     let n = m.node(id);
-    if n.tag == core::Tag.break_ { return true; }
+    if n.tag == core::Tag.break_ { return n.op != core::Op.continue_; }
     if n.tag == core::Tag.suite || n.tag == core::Tag.block_ {
         let ch = m.children(id);
         return ch.len > 0 && stmtAlwaysBreaks(m, ch[ch.len - 1]);

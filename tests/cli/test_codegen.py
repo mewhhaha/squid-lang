@@ -351,13 +351,14 @@ io run (n: U32): U32 =>
 
     def test_collect_contiguous_elements(self):
         fixtures = ROOT / "compiler-goose/tests/fixtures"
-        module = self.compile_with_decisions(fixtures / "stream_append.sq", append_source=5)
+        module = self.compile_with_decisions(fixtures / "stream_append.sq", append_source=6)
         wat = subprocess.check_output(["wasm2wat", "--enable-all", module], text=True, timeout=30)
         bodies = dict(re.findall(r"^  \(func \$named\.(\w+)#\d+ (.*?)(?=^  \()", wat, re.M | re.S))
-        for name in ("plain", "collected", "host", "wide", "words"):
+        for name in ("plain", "collected", "host", "wide", "words", "materialize"):
             self.assertEqual(bodies[name].count("memory.copy"), 1)
             self.assertNotIn("call_indirect", bodies[name])
         self.assertIn("memory.copy 0 1", bodies["host"])
+        self.assertIn("memory.copy 0 1", bodies["materialize"])
         for name in ("mapped", "stopped", "filtered"):
             self.assertNotIn("memory.copy", bodies[name])
 
@@ -373,7 +374,7 @@ io run (n: U32): U32 =>
             ]:
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
-            for name, width in [("host", 8), ("words", 16), ("wide", 64)]:
+            for name, width in [("host", 8), ("words", 16), ("materialize", 32), ("wide", 64)]:
                 mask = (1 << width) - 1
                 values = [mask - (i & mask) for i in items]
                 expected = values
@@ -390,6 +391,20 @@ io run (n: U32): U32 =>
         for name, arg in [("host", "#[255, 17, 0]"), ("collected", "259")]:
             self.assertEqual(cli("run", wide, name, arg), cli("run", module, name, arg))
 
+    def test_comprehension_accumulators(self):
+        fixtures = "../../compiler-goose/tests/fixtures/direct/"
+        module, _ = self.build(fixtures + "comprehensions", "--no-cache")
+        for name, result in [
+            ("comp", 27), ("simple", 27), ("guarded", 11), ("from_view", 12), ("nested", 4),
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(cli("run", module, name, "4"), str(result))
+        module, _ = self.build(fixtures + "generic_comprehensions", "--no-cache")
+        for name in ("annotated_count", "generic_count", "generic_view_count"):
+            with self.subTest(name=name):
+                self.assertEqual(cli("run", module, name, "4"), "3")
+                self.assertEqual(cli("run", module, name, "1"), "2")
+
     def test_bulk_growth_in_mutable_worker(self):
         # A worker has a checked table entry in place of the array handle.
         # Exercise two one-element appends and an empty view across growth.
@@ -397,6 +412,40 @@ io run (n: U32): U32 =>
         worker, = re.findall(r"^  \(func \$worker .*?(?=^  \()", wat, re.M | re.S)
         self.assertEqual(worker.count("memory.copy"), 3)
         self.assertEqual(cli("run", module, "test_own_call_invalidation", "0"), "#[90, 150, 10, 5]")
+
+    def test_integer_while_windows_and_small_appends(self):
+        fixture = "../../compiler-goose/tests/fixtures/while_windows"
+        module, wat = self.build(fixture, "--runtime-index-checks", "--no-cache")
+        # A leading break must drive the same optimizations as a while guard.
+        source = (HERE / (fixture + ".sq")).read_text().replace(
+            "while i + 32 <= limit:", "for ever:\n    if i + 32 > limit: break"
+        ).replace("while i != n:", "for ever:\n    if i == n: break")
+        explicit = self.work / "explicit.sq"
+        explicit.write_text(source)
+        other = self.work / "explicit.wasm"
+        cli("build", explicit, other, "--runtime-index-checks", "--no-cache")
+        self.assertEqual(module.read_bytes(), other.read_bytes())
+
+        bodies = dict(re.findall(r"^  \(func \$named\.(\w+)#\d+ (.*?)(?=^  \()", wat, re.M | re.S))
+        # The fast loop checks both windows once. An untrusted limit can
+        # still reach the checked loop, where a short input must trap.
+        _, fast, slow = re.split(r"\bloop\b", bodies["run"])
+        self.assertEqual(fast.count("v128.load"), 2)
+        self.assertNotIn("unreachable", fast)
+        self.assertIn("unreachable", slow)
+        for n in (1, 31, 32, 63, 64):
+            values = [n] + [255] * (n - 1)
+            expected = max(0, n // 32 * 2 * 65535 - 1)
+            self.assertEqual(cli("run", module, "run", "#" + str(values)), str(expected))
+        cli("run", module, "run", "#[32]", status=3)
+        self.assertEqual(cli("run", module, "sum", "#[3, 5, 6, 8]"), "14")
+        cli("run", module, "sum", "#[3, 5]", status=3)
+        self.assertEqual(cli("run", module, "ordered", "0"), "false")
+        self.assertEqual(cli("run", module, "ordered", "1"), "true")
+        self.assertEqual(bodies["repeated"].count("i32.store offset=8 align=1"), 2)
+        for n in (0, 1, 2, 3, 4, 33):
+            items = list(range(n))
+            self.assertEqual(cli("run", module, "repeated", "#" + str(items)), "#" + str(items * 6))
 
     def test_direct_accumulator_updates(self):
         fixture = ROOT / "compiler-goose/tests/fixtures/consumer_accumulators.sq"
