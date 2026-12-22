@@ -27,8 +27,10 @@ class Codegen(unittest.TestCase):
         subprocess.run(["node", HERE / "abi.mjs", CLI, self.work / "module.wasm"],
                        check=True, timeout=120)
 
-    def test_generic_producer_copy_specializes_to_a_scalar_loop(self):
+    def test_producer_case_and_copied_scalar_loop(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/producer_block", "--no-cache")
+        self.assertEqual(cli("run", module, "trace", "2"), "12")
+        self.assertEqual(cli("run", module, "trace", "7"), "1239")
         copied, = re.findall(r"^  \(func \$named\.copied#.*?(?=^  \()", wat, re.M | re.S)
         self.assertNotIn("call_indirect", copied)
         self.assertEqual(cli("run", module, "copied", "0"), "0")

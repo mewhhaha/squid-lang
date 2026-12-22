@@ -2925,6 +2925,14 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],pri
   return add(p,tokens,a_continue_stmt,target,0,0,start);
  }
  if at(p,tokens,t_kw_if) { return if_statement(p,source,tokens); }
+ // Only statement arms carry the producer's accumulator back out. The
+ // scrutinee, guards and expression-valued arms still go through expression.
+ if p.producer.step!=0 && at(p,tokens,t_kw_case) {
+  if !enter(p,tokens) {return 0;}
+  let value=case_expression(p,source,tokens);
+  p.depth--;
+  return value;
+ }
  if at(p,tokens,t_kw_for)||at(p,tokens,t_kw_while) {
   let join=p.scoped_join;
   p.scoped_join=false;

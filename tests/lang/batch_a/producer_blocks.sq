@@ -4,6 +4,24 @@ import * as test from "std/test"
 func collect source => source |> iter.collect_array
 
 @[test.suite]
+test "statement case arms forward yields and stop the whole producer":
+  let source = produce[items]:
+    for i in 1u32..5:
+      case i of
+        1 =>
+          yield i
+        2 =>
+          iter.range yield[items] 2 4
+        _ =>
+          yield[items] i + 1
+          @panic "ran after the last requested item"
+      yield 0u32
+  let digits = source
+    |> iter.take 6
+    |> iter.collect_array
+  use test.eq "arm and outer updates" #[1u32, 0, 2, 3, 0, 4] digits
+
+@[test.suite]
 test "a labeled jump keeps the owned accumulator and skips the group tail":
   let digits = produce[results] collect:
     for[group] g in 1u32..4:

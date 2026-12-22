@@ -1,0 +1,12 @@
+// rejects: unknown_value
+import * as iter from "std/iter"
+
+io run (input: Bool): U32 =>
+  let items = produce:
+    let value = case input of
+      true =>
+        yield 1u32
+        return 2u32
+      false => 3u32
+    yield value
+  return items |> iter.sum
