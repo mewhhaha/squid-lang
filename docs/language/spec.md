@@ -471,6 +471,15 @@ unique ownership (`own`) rather than separate grow/resize types:
   requires new evidence. Every branch and loop path reaching the
   access must preserve the bound. A computed member can depend on
   other fields and does not establish an independent record path.
+- **Case guards** must prove their own indexed accesses. In a single
+  pattern row, a match such as `[head, ..., last]` establishes a minimum
+  length of two for the guard and its arm. An access guarded by
+  `i < xs.length and xs[i] != 0` is valid both in the right operand and
+  in that arm's body. A later arm cannot assume that the guard succeeded.
+  A saved length or predicate still describes the version it inspected.
+  After a pop, the new length needs a fresh check. When evaluating the
+  replacement in `xs[i] := value` can shrink `xs`, the write checks the
+  current bounds even if `i` was valid when selecting the element.
 - **Caller-proved bounds** apply in strict index mode. A constant index
   `k` into a parameter or a collection reached through named fields
   can require at least `k + 1` elements at each direct call. Forwarding
@@ -1125,9 +1134,13 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      Binding a direct field of such a local (`let xs = r.items`) can transfer
      that field. A projection of a fresh record such as `(split data).left`
      also preserves the selected field's ownership.
-     The arms of an `if` are mutually exclusive. A read after the join keeps
-     the old binding live in both arms. Distinct owners can trade places on a
-     loop backedge if each incoming path keeps them distinct.
+     The bodies of `if` and `case` arms are mutually exclusive. A guard may
+     run even when its arm is skipped. A move in that guard spends the owner
+     for later arms whose patterns can also match. An early `if done: break xs`
+     in a `do` block and a later `break xs.push item` can each transfer `xs`.
+     A read after the choice keeps the old binding live on every path reaching
+     that read. Distinct owners can trade places on a loop backedge if each
+     incoming path keeps them distinct.
    - In a returned tuple or record, a local owner can move alongside later
      observations of its value. For example, `return (work, work.costs.length)`
      returns one owner and a number. The observation can use fields, indexed

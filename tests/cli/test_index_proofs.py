@@ -44,6 +44,104 @@ class IndexProofs(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stderr
 
+    def test_collection_patterns_and_case_guards(self):
+        source = (FIXTURES / "guarded_indices.sq").read_text()
+        self.compile(source)
+        for export, rows in [
+            ("guard", [("#[]", 41), ("#[3]", 7), ("#[0]", 41)]),
+            ("pattern", [("#[]", 41), ("#[3]", 3), ("#[2, 5]", 5),
+                         ("#[2, 5, 6]", 5), ("#[0, 5]", 41)]),
+            ("rest", [("#[]", 41), ("#[9]", 9)]),
+            ("indexed", [("0", 3), ("1", 41), ("2", 41)]),
+            ("pop", [("55", 55)]),
+        ]:
+            for value, expected in rows:
+                with self.subTest(export=export, value=value):
+                    self.assertEqual(cli("run", self.module, export, value), str(expected))
+
+        for original, replacement in [
+            ("xs.length > 0 and first xs", "first xs"),
+            ("xs.length > 0 and first xs", "xs[0]"),
+            ("i < xs.length and xs[i]", "xs[i]"),
+            ("and xs[i] != 4 => xs[i]\n    _ => 41", "=> xs[i]\n    _ => xs[i]"),
+            ("[_, ..., _] if", "[_, ...] if"),
+            ("let [_, ...]", "let [...]"),
+        ]:
+            with self.subTest(replacement=replacement):
+                self.compile(source.replace(original, replacement), rejection="index_proof_required")
+
+    def test_stale_bounds_after_a_pop(self):
+        head = "io run (n: U32): U32 =>\n  let xs = #[n]\n  "
+        # One test per route by which stale evidence could re-enter the proof.
+        for snippet in [
+            "return case n of\n    _ if @storage.pop xs == 0 => n\n    _ => xs[0]",
+            "return case n of\n    _ if xs.length > 0 and @storage.pop xs == 1 => xs[0]\n    _ => n",
+            "let k = n == 1 and @storage.pop xs == 2\n  return xs[0]",
+            "let k = not xs.is_empty\n  let x = @storage.pop xs\n  if k: return xs[0]\n  return x",
+            "for i in 0..n:\n    let x = @storage.pop xs\n  return xs[0]",
+        ]:
+            with self.subTest(snippet=snippet):
+                self.compile(head + snippet + "\n", rejection="index_proof_required")
+                self.compile(head + snippet + "\n", runtime=True)
+                cli("run", self.module, "run", "1", status=3)
+
+        after_pop = head + "let size = xs.length\n  let x = @storage.pop xs\n  "
+        for snippet in [
+            "if size > 0: return xs[0]\n  return x",
+            "let v = &xs[..size]\n  return v.length",
+            "let v = &xs[..min size 1]\n  return v.length",
+            "for i in 0..size:\n    return xs[i]\n  return x",
+            "let out = @array.generate size (func i => xs[i])\n  return out.length",
+        ]:
+            with self.subTest(snippet=snippet):
+                self.compile(after_pop + snippet + "\n", rejection="index_proof_required")
+                self.compile(after_pop + snippet + "\n", runtime=True)
+                cli("run", self.module, "run", "1", status=3)
+                self.compile(after_pop + snippet.replace("size", "xs.length") + "\n")
+                cli("run", self.module, "run", "1")
+
+        self.compile(head + "for i in 0..n:\n    let a = xs[0]\n    let x = @storage.pop xs\n  return n\n",
+                     rejection="index_proof_required")
+
+    def test_update_rechecks_its_target_after_evaluating_the_value(self):
+        # A later array read would itself trap, masking a missed write check.
+        source = """io run (n: U32): U32 =>
+  let xs = #[n]
+  xs[0] := do:
+    let x = @storage.pop xs
+    break 42
+  return xs.length
+"""
+        for runtime in [False, True]:
+            with self.subTest(runtime=runtime):
+                self.compile(source, runtime=runtime)
+                cli("run", self.module, "run", "1", status=3)
+
+    def test_every_invalidated_owner_reaches_the_join(self):
+        head = "io run (n: U32): U32 =>\n"
+        head += "".join(f"  let xs{i} = #[n]\n" for i in range(17))
+        for branch, tail, indent in [
+            ("  if n == 1:\n", "", "    "),
+            ("  case n of\n    1 =>\n", "    _ =>\n      return n\n", "      "),
+        ]:
+            pops = "".join(f"{indent}let x{i} = @storage.pop xs{i}\n" for i in range(17))
+            source = head + branch + pops + tail + "  return xs16[0]\n"
+            self.compile(source, rejection="index_proof_required")
+            self.compile(source, runtime=True)
+            cli("run", self.module, "run", "1", status=3)
+
+    def test_sibling_guards_do_not_exhaust_the_nesting_limit(self):
+        source = """io run (n: U32): U32 =>
+  let xs = #[n]
+  let k = do:
+""" + "".join(f"    if n == {i}: break 0u32\n" for i in range(1100)) + """    break 1u32
+  if k < xs.length: return xs[k]
+  return 42
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1099"), "1099")
+        self.assertEqual(cli("run", self.module, "run", "1100"), "42")
+
     def test_explain_proofs(self):
         path = self.work / "proof.sq"
         for body, bound in [

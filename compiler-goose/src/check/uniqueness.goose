@@ -56,7 +56,6 @@ import support.native;
 type Module = core::Module;
 type UpdateStep = core::UpdateStep;
 type LoopCarry = core::LoopCarry;
-type Merge = core::Merge;
 
 // `none`: something else may observe it. `shell`: its own storage is unique,
 // but storage held by its elements may be shared. `deep`: it and all storage
@@ -82,6 +81,7 @@ struct Record { default_: Fact, start: u32, len: u32 }
 struct Change { binding: u32, old: Fact, defined: bool = false }
 struct IndexGuard { condition: u32, yes: bool }
 struct LoopOuter { binding: u32, fact: Fact }
+struct GuardMove { arm: i64, binding: u32, fact: Fact }
 // A live reader saves the ownership fact for its path in loan_fields.
 // An empty path denotes the whole binding.
 struct Loan { holder: u32, source: u32, start: u32, len: u32, fact: Fact, kills: u32, live: bool, access: u32 = 0 }
@@ -135,8 +135,9 @@ struct Changed { binding: u32, fact: Fact, arms: i64, last: i64, previous: i64, 
 struct Join {
     // Where this arm's reads start in the dry run's log.
     log: i64 = 0,
+    begin: i64 = 0,
     base: i64,
-    merges: const Merge[:],
+    node: u32,
     falls: i64 = 0,
     value: Fact = 0xffffffff,
     exits: bool = true,
@@ -232,6 +233,9 @@ root struct Analyzer {
     changed_slot: i64[>..<] = [],
     // Per join: one fact per branch merge.
     merged: Fact[>..<] = [],
+    block_joins: Join[>..<] = [],
+    case_reads: i64[>..<] = [],
+    guard_moves: GuardMove[>..<] = [],
     // While positive, loop bodies are only probed: rejections are dropped.
     probing: u32 = 0,
     // The closure that is the whole body of the closure being read, and
@@ -384,6 +388,9 @@ fn resetAnalyzer(a: Analyzer&) {
     a.fields.clear();
     a.loop_facts.clear();
     a.changed.clear();
+    a.block_joins.clear();
+    a.case_reads.clear();
+    a.guard_moves.clear();
     a.changed_slot.clear();
     a.merged.clear();
     a.probing = 0;
@@ -980,19 +987,24 @@ fn borrow(self_: Analyzer&, m: const Module&, holder: u32, source: u32, node: u3
     self_.loan_holds[holder] += 1;
     setLoanEnded(self_, holder, false);
 }
-// Ends the loans made since `mark` whose name has been read for the last
-// time, or all of them when their block ends.
-fn giveBackLoans(self_: Analyzer&, mark: i64, all: bool) {
+enum LoanEnd { last_read, block_end, early_break }
+
+// A break ends this block's loans on one path. Include the restored
+// ownership in the join, but leave the readers live on the other path.
+fn giveBackLoans(self_: Analyzer&, mark: i64, end: LoanEnd) {
+    if mark == self_.loans.len { return; }
+    var saved: Loan[>..<] = [];
+    if end == LoanEnd.early_break { saved.append(self_.loans[..]); }
     for at in mark..self_.loans.len {
         let loan = self_.loans[at];
-        if !loan.live || (!all && !self_.loan_ended[loan.holder]) { continue; }
-        if !all {
+        if !loan.live || (end == LoanEnd.last_read && !self_.loan_ended[loan.holder]) { continue; }
+        if end == LoanEnd.last_read {
             var in_use = false;
             for held in self_.arguments_held { in_use = in_use || held == loan.holder; }
             if in_use { continue; }
         }
         self_.loans[at].live = false;
-        if self_.loan_holds[loan.holder] != 0 { self_.loan_holds[loan.holder] -= 1; }
+        if end != LoanEnd.early_break && self_.loan_holds[loan.holder] != 0 { self_.loan_holds[loan.holder] -= 1; }
         if !local(self_, loan.source) || self_.kills[loan.source] != loan.kills || self_.facts[loan.source] == spent { continue; }
         let path = loanPath(self_, loan);
         let parent = coveringLoan(self_, loan.source, path);
@@ -1005,7 +1017,9 @@ fn giveBackLoans(self_: Analyzer&, mark: i64, all: bool) {
             self_.loans[parent].fact = loan.fact;
         }
     }
-    if all && mark < self_.loans.len {
+    if end == LoanEnd.early_break {
+        for loan, i in saved { self_.loans[i] = loan; }
+    } else if end == LoanEnd.block_end {
         self_.loan_fields.resize(self_.loans[mark].start);
         self_.loans.resize(mark);
     }
@@ -1047,7 +1061,16 @@ fn define(self_: Analyzer&, binding: u32, fact: Fact) {
 fn read(self_: Analyzer&, binding: u32, node: u32) {
     if self_.dry && local(self_, binding) { self_.reads.push(binding); self_.reads.push(node); self_.ever_read[binding] = true; }
 }
-// A zero binding ends an if and stores the two arm starts. Walk each
+// Two disjoint paths reach the same continuation. Mark the split only
+// after their reads, so a later use still prevents moving in either arm.
+fn alternatives(self_: Analyzer&, begin: i64, mid: i64) {
+    if !self_.dry || begin >= mid || mid >= self_.reads.len { return; }
+    self_.reads.push(0);
+    self_.reads.push(begin as! u32);
+    self_.reads.push(0);
+    self_.reads.push(mid as! u32);
+}
+// A zero binding ends a branch and stores the two arm starts. Walk each
 // arm backwards with the same live-out set, then union the reads before
 // visiting the condition. Log changes only while an arm needs undoing.
 // The smaller arm is the one undone, bounding work for long else-if chains.
@@ -3108,7 +3131,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 endBriefs(self_, ends);
                 // A name read for the last time by this call, which kept
                 // nothing, gives back what it borrowed.
-                if !self_.dry && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, false); }
+                if !self_.dry && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, LoanEnd.last_read); }
             }
             var fact: Fact = none;
             // (a result of a type that is not known yet is its caller's too)
@@ -3139,7 +3162,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if self_.captured.len != base { giveBack(self_, base); }
         if !holder {
             if self_.briefs.len != ends { endBriefs(self_, ends); }
-            if !self_.dry && self_.loans.len != 0 && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, false); }
+            if !self_.dry && self_.loans.len != 0 && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, LoanEnd.last_read); }
         }
         var fact: Fact = none;
         if !primitive_result && (owns(self_, m, n.ty) || openType(self_, m, n.ty)) { fact = deep; }
@@ -3171,7 +3194,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if self_.captured.len != base { giveBack(self_, base); }
         if !holder {
             if self_.briefs.len != ends { endBriefs(self_, ends); }
-            if !self_.dry && self_.loans.len != 0 && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, false); }
+            if !self_.dry && self_.loans.len != 0 && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, LoanEnd.last_read); }
         }
         var fact: Fact = none;
         if !primitive_result && (owns(self_, m, n.ty) || openType(self_, m, n.ty)) { fact = deep; }
@@ -4634,7 +4657,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
         // The other arguments are computed. A name they read for the last
         // time gives back what it borrowed before the given ones are
         // judged, unless an argument still being read holds it.
-        giveBackLoans(self_, self_.statement_mark, false);
+        giveBackLoans(self_, self_.statement_mark, LoanEnd.last_read);
     }
     for child, position in arguments {
         let ty = m.typeOf(child);
@@ -4770,7 +4793,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
     giveBack(self_, base);
     if !holder {
         endBriefs(self_, ends);
-        if !self_.dry && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, false); }
+        if !self_.dry && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, LoanEnd.last_read); }
     }
     let out_slot: i8 = if weakened { shell_slot } else { -1 };
     let out_wsite: u32 = if weakened { if weakened_site != 0 { weakened_site } else { call_node } } else { 0 };
@@ -4862,6 +4885,17 @@ fn memberCopy(self_: Analyzer&, m: const Module&, id: u32) -> Fact, bool {
     if isPreludeStringTy(self_, m, n.ty) { return deep, true; }
     return freshContainer(self_, m, n.ty, false), true;
 }
+// An if whose first arm breaks out of this do block makes all remaining
+// statements the other path. The paths first meet after the block.
+fn breaksBlock(m: const Module&, id: u32, target: u32) -> bool {
+    let n = m.node(id);
+    if n.tag != core::Tag.if_stmt || m.node(n.b).tag != core::Tag.suite || m.branchMerges(id).len != 0 { return false; }
+    let body = m.children(n.b);
+    if body.len == 0 { return false; }
+    let last = m.node(body[body.len - 1]);
+    return last.tag == core::Tag.return_ && last.b == target;
+}
+
 // Consecutive projections of distinct tuple columns are one disjoint
 // unpack. Only the last one may be the final read of the whole tuple.
 // Each builder reads exactly one position and discards all the others.
@@ -4903,6 +4937,8 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
     let outer_loops = self_.statement_loops;
     let outer_roots = self_.statement_roots;
     let outer_tentative = self_.statement_tentative;
+    let joins = self_.block_joins.len;
+    let do_block = m.node(id).tag == core::Tag.block_ && m.node(id).c != 1;
     let stmts = m.children(id);
     for child, i in stmts {
         self_.statement_mark = mark;
@@ -4917,12 +4953,17 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
             column = disjointColumnRead(self_, m, stmts[i..]);
             if column != 0 { self_.last_read[column] = true; }
         }
-        let value = visit(self_, m, child);
+        var value = Value { .. };
+        if do_block && breaksBlock(m, child, id) {
+            value = conditional(self_, m, child, true);
+        } else {
+            value = visit(self_, m, child);
+        }
         if column != 0 { self_.last_read[column] = false; }
         self_.brief_node = 0;
         if discarded { endBriefs(self_, ends); }
         exits = value.exits || exits;
-        giveBackLoans(self_, mark, false);
+        giveBackLoans(self_, mark, LoanEnd.last_read);
         if stop_on_exit && exits { break; }
         if !self_.dry && m.node(child).tag == core::Tag.if_stmt {
             let branch = m.node(child);
@@ -4930,8 +4971,16 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
             if yes != exitsArm(m, branch.b) { self_.index_guards.push(IndexGuard { condition: branch.a, yes: yes }); }
         }
     }
+    while self_.block_joins.len > joins {
+        var join = self_.block_joins[self_.block_joins.len - 1];
+        self_.block_joins.resize(self_.block_joins.len - 1);
+        let mid = join.log;
+        arm(self_, m, join, 1, Value { exits: exits });
+        alternatives(self_, join.begin, mid);
+        exits = finish(self_, m, join).exits;
+    }
     self_.index_guards.resize(guards);
-    giveBackLoans(self_, mark, true);
+    giveBackLoans(self_, mark, LoanEnd.block_end);
     self_.statement_mark = outer_mark;
     self_.statement_loops = outer_loops;
     self_.statement_roots = outer_roots;
@@ -5897,18 +5946,18 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
     return Value { exits: exits, .. };
 }
 
-recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32) -> Value {
+recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32, defer_else: bool = false) -> Value {
     let n = m.node(id);
     let condition = visitEscaping(self_, m, n.a);
-    var join = joinInit(self_, m.branchMerges(id));
+    var join = joinInit(self_, m, id);
     self_.tentative += 1;
-    let begin = join.log;
     let guards = self_.index_guards.len;
     if !self_.dry { self_.index_guards.push(IndexGuard { condition: n.a, yes: true }); }
     var first = visit(self_, m, n.b);
     self_.index_guards.resize(guards);
     if n.tag == core::Tag.if_value { first = armValue(self_, m, n.b, first); }
-    arm(self_, join, 0, first);
+    if defer_else { giveBackLoans(self_, self_.statement_mark, LoanEnd.early_break); }
+    arm(self_, m, join, 0, first);
     let mid = join.log;
     var second = Value { .. };
     if n.c != 0 {
@@ -5917,15 +5966,15 @@ recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         self_.index_guards.resize(guards);
     }
     if n.tag == core::Tag.if_value { second = armValue(self_, m, n.c, second); }
-    arm(self_, join, 1, second);
-    if self_.dry && begin < mid && mid < join.log {
-        self_.reads.push(0);
-        self_.reads.push(begin as! u32);
-        self_.reads.push(0);
-        self_.reads.push(mid as! u32);
+    if defer_else {
+        self_.block_joins.push(join);
+        self_.tentative -= 1;
+        return Value { exits: condition.exits || second.exits };
     }
+    arm(self_, m, join, 1, second);
+    alternatives(self_, join.begin, mid);
     self_.tentative -= 1;
-    let value = finish(self_, join);
+    let value = finish(self_, m, join);
     var fact: Fact = none;
     if n.tag == core::Tag.if_value { fact = value.fact; }
     return Value { fact: fact, exits: condition.exits || value.exits, weakened_site: if fact == shell { value.weakened_site } else { 0 }, .. };
@@ -6006,6 +6055,29 @@ recursive fn observing(self_: Analyzer&, m: const Module&, id: u32, owner: u32, 
     return true;
 }
 
+// A failed guard only reaches another arm if the patterns can overlap.
+// Prove disjointness for simple tags and exact integer patterns. Leave
+// ranges, payloads with the same tag and alternative rows conservative.
+fn disjointArms(m: const Module&, left: core::MatchArm, right: core::MatchArm) -> bool {
+    let a = m.armRows(left);
+    let b = m.armRows(right);
+    if a.len != 1 || b.len != 1 { return false; }
+    let xs = m.rowPatterns(a[0]);
+    let ys = m.rowPatterns(b[0]);
+    if xs.len != ys.len { return false; }
+    for pat, i in xs {
+        let x = m.pattern(pat);
+        let y = m.pattern(ys[i]);
+        if x.tag != y.tag || x.ty != y.ty { continue; }
+        if x.tag == core::PatternTag.constructor && m.constructor(x.a).tag != m.constructor(y.a).tag { return true; }
+        if x.tag == core::PatternTag.constant && x.c == 0 && y.c == 0 && x.ty != 0 {
+            let tag = m.types.node(x.ty).tag;
+            if (types::isInteger(tag) || tag == types::Tag.boolean) && (x.a != y.a || x.b != y.b) { return true; }
+        }
+    }
+    return false;
+}
+
 recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let info = m.matchInfo(id);
     let inputs = m.matchInputs(id);
@@ -6027,9 +6099,19 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         }
         exits = value.exits || exits;
     }
-    var join = joinInit(self_, m.branchMerges(id));
+    var join = joinInit(self_, m, id);
     self_.tentative += 1;
+    let paths_start = self_.case_reads.len;
+    let moves_start = self_.guard_moves.len;
     for case_, index in m.matchArms(id) {
+        // An unsuccessful guard can still have moved an outer owner.
+        // Include that path in the next arm, then undo it with the arm.
+        for at in moves_start..self_.guard_moves.len {
+            let entry = self_.guard_moves[at];
+            if disjointArms(m, m.matchArms(id)[entry.arm], case_) { continue; }
+            let after = meet(self_, self_.facts[entry.binding], entry.fact);
+            set(self_, entry.binding, after);
+        }
         for row in m.armRows(case_) {
             let pats = m.rowPatterns(row);
             for pat_id, col in pats {
@@ -6048,15 +6130,41 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             }
         }
         var guard_exits = false;
-        if case_.guard_ != 0 { let guarded = visitEscaping(self_, m, case_.guard_); guard_exits = guarded.exits; }
+        if case_.guard_ != 0 {
+            let mark = self_.trail.len;
+            let guarded = visitEscaping(self_, m, case_.guard_);
+            guard_exits = guarded.exits;
+            if !self_.dry && !guard_exits {
+                for at in mark..self_.trail.len {
+                    let change = self_.trail[at];
+                    let fact = self_.facts[change.binding];
+                    if !change.defined && partSpent(self_, fact) {
+                        self_.guard_moves.push(GuardMove { arm: index, binding: change.binding, fact: fact });
+                    }
+                }
+            }
+        }
+        // Guards run before a choice. On a miss later arms can still
+        // read everything the guard used, even if its own body returns.
+        let begin = self_.reads.len;
+        join.log = begin;
         var body = Value { .. };
         if case_.body != 0 { body = visit(self_, m, case_.body); }
         body = armValue(self_, m, case_.body, body);
         body.exits = body.exits || guard_exits;
-        arm(self_, join, index, body);
+        arm(self_, m, join, index, body);
+        if self_.dry && begin < join.log {
+            self_.case_reads.push(begin);
+            self_.case_reads.push(join.log);
+        }
     }
+    while self_.case_reads.len > paths_start {
+        alternatives(self_, self_.case_reads[self_.case_reads.len - 2], self_.case_reads[self_.case_reads.len - 1]);
+        self_.case_reads.resize(self_.case_reads.len - 2);
+    }
+    self_.guard_moves.resize(moves_start);
     self_.tentative -= 1;
-    let value = finish(self_, join);
+    let value = finish(self_, m, join);
     var fact = value.fact;
     if info.statement { fact = none; }
     return Value { fact: fact, exits: exits || value.exits, weakened_site: if fact == shell { value.weakened_site } else { 0 }, .. };
@@ -6831,20 +6939,23 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
 
 // ---- Joins -------------------------------------------------------------
 
-fn joinInit(self_: Analyzer&, merges: const Merge[:]) -> Join {
-    let join = Join { log: self_.reads.len, base: self_.trail.len, merges: merges, changed_start: self_.changed.len, merged_start: self_.merged.len, .. };
+fn joinInit(self_: Analyzer&, m: const Module&, id: u32) -> Join {
+    let join = Join {
+        log: self_.reads.len, begin: self_.reads.len, base: self_.trail.len, node: id,
+        changed_start: self_.changed.len, merged_start: self_.merged.len,
+    };
     self_.join_loan_base.push(self_.loan_trail_binding.len);
     self_.join_loan_changed_start.push(self_.loan_ended_changed.len);
-    for at in 0..merges.len { self_.merged.push(top); }
+    for at in 0..m.branchMerges(id).len { self_.merged.push(top); }
     return join;
 }
-fn arm(self_: Analyzer&, join: Join&, index: i64, result: Value) {
+fn arm(self_: Analyzer&, m: const Module&, join: Join&, index: i64, result: Value) {
     let loan_base = self_.join_loan_base[self_.join_loan_base.len - 1];
     if self_.dry {
         // An arm that only leaves the function reads nothing afterwards.
         if result.exits { lastReads(self_, join.log); }
         if index < 2 {
-            for merge in join.merges {
+            for merge in m.branchMerges(join.node) {
                 var binding = merge.else_binding;
                 if index == 0 { binding = merge.then_binding; }
                 read(self_, binding, merge.node);
@@ -6863,7 +6974,7 @@ fn arm(self_: Analyzer&, join: Join&, index: i64, result: Value) {
             join.weakened_site = result.weakened_site;
         }
         if index < 2 {
-            for merge, at in join.merges {
+            for merge, at in m.branchMerges(join.node) {
                 var binding = merge.else_binding;
                 if index == 0 { binding = merge.then_binding; }
                 var current: Fact = none;
@@ -6901,7 +7012,7 @@ fn arm(self_: Analyzer&, join: Join&, index: i64, result: Value) {
     undo(self_, join.base);
     undoLoanEnded(self_, loan_base);
 }
-fn finish(self_: Analyzer&, join: Join&) -> Value {
+fn finish(self_: Analyzer&, m: const Module&, join: Join&) -> Value {
     let loan_changed_start = self_.join_loan_changed_start[self_.join_loan_changed_start.len - 1];
     self_.join_loan_base.resize(self_.join_loan_base.len - 1);
     self_.join_loan_changed_start.resize(self_.join_loan_changed_start.len - 1);
@@ -6925,7 +7036,7 @@ fn finish(self_: Analyzer&, join: Join&) -> Value {
         }
     }
     self_.loan_ended_changed.resize(loan_changed_start);
-    for merge, index in join.merges {
+    for merge, index in m.branchMerges(join.node) {
         var fact = self_.merged[join.merged_start + index];
         if fact == top { fact = none; }
         define(self_, merge.result, fact);
@@ -7233,9 +7344,9 @@ recursive fn forkNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         let _ = visit(self_, m, child);
         self_.brief_node = 0;
         if discarded { endBriefs(self_, ends); }
-        giveBackLoans(self_, loan_mark, false);
+        giveBackLoans(self_, loan_mark, LoanEnd.last_read);
     }
-    giveBackLoans(self_, loan_mark, true);
+    giveBackLoans(self_, loan_mark, LoanEnd.block_end);
     self_.blocks.resize(self_.blocks.len - 1);
     self_.function_roots.resize(self_.function_roots.len - 1);
     self_.in_fork -= 1;

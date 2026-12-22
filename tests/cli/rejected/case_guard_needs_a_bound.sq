@@ -1,0 +1,5 @@
+// rejects: index_proof_required
+io run (xs: #[U32]): U32 =>
+  return case xs.length of
+    _ if xs[0] == 1 => 2
+    _ => 3

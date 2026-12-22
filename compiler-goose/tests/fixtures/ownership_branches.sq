@@ -1,0 +1,38 @@
+func add (xs: own #[U32]) -> (n: U32): #[U32] => xs.push n
+
+io block (n: U32): #[U32] =>
+  let xs = #[1u32]
+  let out = do:
+    if n == 0:
+      break xs
+    if n == 1:
+      break add xs 10
+    break add xs 20
+  return add out 77
+
+io select (n: U32): #[U32] =>
+  let xs = #[1u32]
+  let out = case n of
+    0 => xs
+    _ if n == xs.length => add xs 10
+    2 => do:
+      if n == 2:
+        break add xs 20
+      break add xs 30
+    _ => xs
+  return add out 77
+
+io distinct (n: U32): #[U32] =>
+  let xs = #[1u32]
+  return case n of
+    0 if (add xs 3).length == 1 => #[2]
+    1 => add xs 10
+    _ => #[3]
+
+io tags (n: U32): #[U32] =>
+  let xs = #[1u32]
+  let value = if n == 0 then $Nothing else $Just n
+  return case value of
+    $Nothing if (add xs 3).length == 1 => #[2]
+    $Just item => add xs item
+    _ => #[3]

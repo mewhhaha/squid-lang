@@ -1,0 +1,7 @@
+// rejects: spent_value
+func add (xs: own #[U32]) -> n => xs.push n
+io run (n: U32): #[U32] =>
+  let xs = #[1u32]
+  return case n of
+    _ if n == (add xs 3).length => #[0]
+    _ => add xs 10

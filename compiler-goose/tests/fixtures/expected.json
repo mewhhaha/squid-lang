@@ -4115,6 +4115,47 @@
    "wasm_bytes": 6000,
    "wasm_sha256": "033059ce9a7ca44284cc495edec1429831e80a94f79ca54e057782168700bc80"
   },
+  "guarded_indices.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 6,
+     "body_lowerings": 6,
+     "check_occurs_steps": 66,
+     "checker": {
+      "associated_steps": 35,
+      "inference_steps": 241,
+      "instantiations": 19,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5299,
+     "effect_rows": 70,
+     "emitted_functions": 42,
+     "filename": "guarded_indices.sq",
+     "files": 2,
+     "imported_schemes": 11,
+     "kind": "compilation",
+     "row_versions": 30,
+     "shared_modules": 0,
+     "source_bytes": 70629,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 164,
+     "type_nodes": 378,
+     "type_versions": 56,
+     "wasm_bytes": 5896
+    }
+   ],
+   "wasm_bytes": 5896,
+   "wasm_sha256": "44756678bf8a2986a4a72034602820870ab49977b2ba785aee0085ab5a0e805f"
+  },
   "handler_calls.sq": {
    "exit": 0,
    "records": [
@@ -5677,6 +5718,47 @@
    ],
    "wasm_bytes": 6930,
    "wasm_sha256": "5941492d791f1d815b00b3dc7945528b1ac1c520ac7b2652f8a0d236b82f2aea"
+  },
+  "ownership_branches.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 5,
+     "body_lowerings": 5,
+     "check_occurs_steps": 111,
+     "checker": {
+      "associated_steps": 91,
+      "inference_steps": 378,
+      "instantiations": 39,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5321,
+     "effect_rows": 124,
+     "emitted_functions": 40,
+     "filename": "ownership_branches.sq",
+     "files": 2,
+     "imported_schemes": 4,
+     "kind": "compilation",
+     "row_versions": 54,
+     "shared_modules": 0,
+     "source_bytes": 70814,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 218,
+     "type_nodes": 555,
+     "type_versions": 75,
+     "wasm_bytes": 7838
+    }
+   ],
+   "wasm_bytes": 7838,
+   "wasm_sha256": "e49ae05de14a5eaada7dd63350d1c7ce5bf7801c84e9ba82d844f781157e5641"
   },
   "ownership_field_ranges.sq": {
    "exit": 0,

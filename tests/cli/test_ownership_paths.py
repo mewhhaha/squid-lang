@@ -39,6 +39,95 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_alternative_owner_transfers(self):
+        self.compile((FIXTURES / "ownership_branches.sq").read_text())
+        for export, results in [
+            ("block", [[1, 77], [1, 10, 77], [1, 20, 77], [1, 20, 77]]),
+            ("select", [[1, 77], [1, 10, 77], [1, 20, 77], [1, 77]]),
+            ("distinct", [[3], [1, 10], [3], [3]]),
+            ("tags", [[3], [1, 1], [1, 2], [1, 3]]),
+        ]:
+            for n, result in enumerate(results):
+                with self.subTest(export=export, n=n):
+                    self.assertEqual(cli("run", self.module, export, str(n)), "#" + str(result))
+
+        # The explicit else is also on the path to the final break.
+        source = (FIXTURES / "ownership_branches.sq").read_text()
+        self.compile(source.replace("    if n == 1:",
+                                    "    else:\n      let count = xs.length\n    if n == 1:"))
+        self.assertEqual(cli("run", self.module, "block", "1"), "#[1, 10, 77]")
+
+    def test_owner_needed_after_a_choice(self):
+        head = """func add (xs: own #[U32]) -> n => xs.push n
+io run (n: U32): #[U32] =>
+  let xs = #[1u32]
+"""
+        for choice in [
+            "do:\n    if n == 0: break LEFT\n    break RIGHT",
+            "case n of\n    0 => LEFT\n    _ => RIGHT",
+        ]:
+            for a, b in [("LEFT", "RIGHT"), ("RIGHT", "LEFT")]:
+                with self.subTest(choice=choice, owner_in=a):
+                    start = head + "  let out = " + choice.replace(b, "#[2u32]") + "\n"
+                    self.compile(start.replace(a, "xs") + """  let next = add out 3
+  return #[xs.length, next.length]
+""", "own_argument")
+                    self.compile(start.replace(a, "add xs 3") +
+                                 "  return #[xs.length, out.length]\n", "spent_value")
+        self.compile(head + """  let held = &xs[..]
+  let out = do:
+    if n == 0: break add xs 10
+    break xs
+  return #[held.length, out.length]
+""", "own_argument")
+        self.compile(head + """  let view = do:
+    if n == 0: break &xs[..]
+    break &xs[..]
+  xs := add self 10
+  return #[view.length, xs.length]
+""", "own_argument")
+
+    def test_early_break_releases_temporary_readers(self):
+        # A helper can borrow the whole record even when it returns one view.
+        source = """type Box is data = $Box { a: #[U32], b: #[U32] }
+func borrow x => &x.a[..]
+func extend (xs: own #[U32]) -> n => xs.push n
+io run (n: U32): #[U32] =>
+  let x = $Box { a: #[1u32], b: #[2u32] }
+  let k = do:
+    let view = borrow x
+    if n == 0: break 0u32
+    break view.length
+  x.b := extend self k
+  return x.b
+"""
+        for reader in ["borrow x", "&x.b[..]", "x.b"]:
+            with self.subTest(reader=reader):
+                self.compile(source.replace("borrow x\n", reader + "\n"))
+                for n in [0, 1]:
+                    self.assertEqual(cli("run", self.module, "run", str(n)), f"#[2, {n}]")
+        self.compile(source.replace("break 0u32", "break &x.b[..]")
+                           .replace("break view.length", "break view")
+                           .replace("extend self k", "extend self n")
+                           .replace("return x.b", "return #[x.b.length, k.length]"),
+                     "own_argument")
+
+    def test_guard_changes_only_the_consumed_field(self):
+        path = ROOT / "tests/cli/rejected/ownership_guard_field_move.sq"
+        source = path.read_text().replace("_ => add x.a", "_ => add x.b")
+        self.compile(source)
+        for n, result in [(0, "#[2, 9]"), (2, "#[3]")]:
+            self.assertEqual(cli("run", self.module, "run", str(n)), result)
+        self.compile("""func add (xs: own #[U32]) -> n => xs.push n
+io run (n: U32): #[U32] =>
+  let xs = #[1u32]
+  return case n of
+    0 => add xs 77
+    _ if n == 3 and n == (add xs 5).length => #[33]
+    _ if n > 0 => #[xs.length]
+    _ => #[44]
+""", "spent_value")
+
     def test_guest(self):
         for borrow in ["&frame.events[..]", "frame.events"]:
             for order, tail in [("i != j", 21), ("i < j", 0)]:

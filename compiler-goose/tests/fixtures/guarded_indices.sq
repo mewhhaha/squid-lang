@@ -1,0 +1,29 @@
+func first (xs: #[U32]): U32 => xs[0]
+
+io guard (xs: #[U32]): U32 =>
+  return case xs.length of
+    _ if xs.length > 0 and first xs == 3 => xs[0] + 4
+    _ => 41
+
+io pattern (xs: #[U32]): U32 =>
+  return case xs of
+    [_, ..., _] if xs[0] != 0 => xs[1]
+    [_] => xs[0]
+    _ => 41
+
+io indexed (i: U32): U32 =>
+  let xs = #[3u32, 4]
+  return case i of
+    _ if i < xs.length and xs[i] != 4 => xs[i]
+    _ => 41
+
+io rest (xs: #[U32]): U32 =>
+  let [_, ...] = xs else:
+    return 41
+  return xs[0]
+
+io pop (n: U32): U32 =>
+  let xs = #[n, 2u32]
+  return case n of
+    _ if @storage.pop xs == 2 and xs.length > 0 => xs[0]
+    _ => 41

@@ -1,0 +1,8 @@
+// rejects: spent_value
+type Box is data = $Box { a: #[U32], b: #[U32] }
+func add (xs: own #[U32]) -> n => xs.push n
+io run (n: U32): #[U32] =>
+  let x = $Box { a: #[1u32], b: #[2u32] }
+  return case n of
+    _ if n == (add x.a 5).length => #[3]
+    _ => add x.a 9

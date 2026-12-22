@@ -47,6 +47,7 @@ struct Fact {
     right: u32 = 0,
     invalidated: u32 = 0,
     invalidated_by: u32 = 0,
+    witness: u32 = 0,
     // A destructured result is an independent value. Retain the call and
     // slot for length queries only, without making it an alias in definitions.
     result_binding: u32 = 0,
@@ -1421,7 +1422,7 @@ fn sliceGuard(units: const Module[:], m: const Module&, id: u32) -> Fact {
     var argc: i64 = 0;
     let name, known = preludeDeclName(units, m, id, args[..], argc);
     if known && argc == 3 && (name == "Array.has_slice" || name == "View.has_slice") {
-        return Fact {owner: 0, index: 0, span_owner: local(m, args[0]), span_start: args[1], span_len: args[2], ..};
+        return Fact {owner: 0, index: 0, witness: args[0], span_owner: local(m, args[0]), span_start: args[1], span_len: args[2], ..};
     }
     return Fact {0, 0, ..};
 }
@@ -1501,6 +1502,21 @@ fn survivingGuard(m: const Module&, arm: u32) -> u32, bool {
     return n.a, yes;
 }
 
+fn addMinimum(m: const Module&, definitions: const u32[:], owner: u32, length: u32, out: Fact[:], count: i64&) -> bool {
+    if owner == 0 || length == 0 || count >= out.len { return false; }
+    let binding = local(m, owner);
+    if binding != 0 {
+        out[count] = Fact {owner: 0, index: 0, minimum_owner: binding, minimum: length, witness: owner, ..};
+    } else {
+        if m.node(owner).tag != core::Tag.project { return false; }
+        let path = extractOwnerPath(m, definitions, owner);
+        if path.binding == 0 || path.open_fields { return false; }
+        out[count] = Fact {owner: 0, index: 0, minimum_field: owner, minimum: length, ..};
+    }
+    count++;
+    return true;
+}
+
 recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, yes: bool, out: Fact[:], count: i64&, depth: i64 = 0) {
     if id == 0 || depth > 12 || count >= out.len { return; }
     let inner, is_not = isBoolNotCall(units, m, id);
@@ -1533,22 +1549,7 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
         }
     } else {
         let owner = emptyReceiver(units, m, id);
-        if owner != 0 {
-            let binding = local(m, owner);
-            if binding != 0 {
-                out[count] = Fact {owner: 0, index: 0, minimum_owner: binding, minimum: 1, ..};
-                count++;
-                return;
-            }
-            if m.node(owner).tag == core::Tag.project {
-                let path = extractOwnerPath(m, definitions, owner);
-                if path.binding != 0 && !path.open_fields {
-                    out[count] = Fact {owner: 0, index: 0, minimum_field: owner, minimum: 1, ..};
-                    count++;
-                    return;
-                }
-            }
-        }
+        if addMinimum(m, definitions, owner, 1, out, count) { return; }
         let gl, gr, is_any_gt = matchSimdAnyGt(units, m, definitions, id);
         if is_any_gt {
             emitSimdU8MaxBounds(units, m, definitions, gl, gr, out, count, 0);
@@ -5958,6 +5959,13 @@ fn collectLoopCarryFacts(
 recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&, definitions: const u32[:], pat_id: u32, val_id: u32, facts: const Fact[:], out: Fact[:], count: i64&) {
     if pat_id == 0 || val_id == 0 || count >= out.len { return; }
     let pat = m.pattern(pat_id);
+    if pat.tag == core::PatternTag.collection {
+        // Each fixed element on either side of a rest pattern must exist.
+        var minimum = pat.b;
+        if pat.c != 0 { minimum--; }
+        addMinimum(m, definitions, val_id, minimum, out, count);
+        return;
+    }
     if pat.tag == core::PatternTag.bind && m.binding(pat.a).ty == types::u32_type {
         var b: i64 = 48;
         let r = numberRange(units, m, definitions, val_id, facts, [], b);
@@ -6065,6 +6073,10 @@ struct ProofPass {
     needs: Requirement[>..<]&,
     heads: dictionary<BindingRef, i64>&,
     visited: bool[>..<]&,
+    changes: Fact[>..<]&,
+    observed: u32[>..<]&,
+    epoch: u32 = 0,
+    has_pops: bool = false,
     caller: u32 = 0,
     start: i64 = 0,
     end: i64 = 0,
@@ -6769,7 +6781,9 @@ fn checkProject(units: const Module[:], skip: const bool[:], opportunistic_mode:
     var heads = dictionary<BindingRef, i64>{};
     var visited: bool[>..<] = [];
     let scalar_only = !opportunistic_mode && scalarProject(units, skip);
-    var pass = ProofPass {opportunistic: opportunistic_mode, caller_facts: caller_facts, units: units, needs: needs, heads: heads, visited: visited, ..};
+    var changes: Fact[>..<] = [];
+    var observed: u32[>..<] = [];
+    var pass = ProofPass {changes: changes, observed: observed, opportunistic: opportunistic_mode, caller_facts: caller_facts, units: units, needs: needs, heads: heads, visited: visited, ..};
     while true {
         for m, i in units {
             if selected.len != 0 && !selected[i] { continue; }
@@ -7353,23 +7367,83 @@ recursive fn collectValidationFacts(units: const Module[:], m: const Module&, de
         let owner = local(m, args[check.collection]);
         if owner == 0 { continue; }
         if check.elements {
-            out[count] = Fact {owner: 0, index: 0, element_source: owner, element_limit: args[check.count], ..};
+            out[count] = Fact {owner: 0, index: 0, witness: args[check.collection], element_source: owner, element_limit: args[check.count], ..};
         } else if check.start >= 0 {
             let start = boundArgument(units, m, args[check.start], check.field_unit, check.start_field);
             let length = boundArgument(units, m, args[check.count], check.field_unit, check.count_field);
             if start == 0 || length == 0 { continue; }
-            out[count] = Fact {owner: 0, index: 0, span_owner: owner, span_start: start, span_len: length, ..};
+            out[count] = Fact {owner: 0, index: 0, witness: args[check.collection], span_owner: owner, span_start: start, span_len: length, ..};
         } else {
-            out[count] = Fact {owner: 0, index: 0, exact_len_owner: owner, exact_len_node: args[check.count], ..};
+            out[count] = Fact {owner: 0, index: 0, witness: args[check.collection], exact_len_owner: owner, exact_len_node: args[check.count], ..};
         }
         count++;
     }
 }
 
+// A saved predicate or length describes the collection version it read.
+// Remember evaluation order only in modules that mutate storage in place.
+// A reference can appear before or after a pop inside the same guard.
+fn invalidateLength(pass: ProofPass&, m: const Module&, facts: Fact[>..<]&, binding: u32, id: u32) {
+    if pass.epoch == 0 { pass.observed.resize(m.nodes.len, 0); }
+    pass.epoch++;
+    pass.observed[id] = pass.epoch;
+    facts.push(Fact {owner: 0, index: 0, invalidated: binding, invalidated_by: id, ..});
+}
+
+fn staleRead(pass: const ProofPass&, m: const Module&, definitions: const u32[:], facts: const Fact[:], ref: u32) -> bool {
+    if ref == 0 || pass.epoch == 0 { return false; }
+    let at = lastOwnerInvalidation(m, definitions, local(m, ref), facts);
+    return at >= 0 && pass.observed[ref] < pass.observed[facts[at].invalidated_by];
+}
+
+recursive fn staleLength(pass: const ProofPass&, m: const Module&, definitions: const u32[:], facts: const Fact[:], id: u32, depth: u32 = 0) -> bool {
+    if id == 0 || pass.epoch == 0 { return false; }
+    if depth >= 12 { return true; }
+    let ref = lengthTargetNode(pass.units, m, origin(m, definitions, id));
+    if ref != 0 { return staleRead(pass, m, definitions, facts, ref); }
+    let a, b, capped = matchMinExpr(pass.units, m, definitions, id);
+    return capped && (staleLength(pass, m, definitions, facts, a, depth + 1) ||
+        staleLength(pass, m, definitions, facts, b, depth + 1));
+}
+
+fn addEvidence(pass: const ProofPass&, m: const Module&, definitions: const u32[:], facts: Fact[>..<]&, evidence: const Fact[:]) {
+    for &fact in evidence {
+        if pass.epoch != 0 {
+            if staleRead(pass, m, definitions, facts[..], fact.witness) ||
+                staleLength(pass, m, definitions, facts[..], fact.left) ||
+                staleLength(pass, m, definitions, facts[..], fact.right) { continue; }
+            // A common bound merged from different tests has no single read.
+            if fact.owner != 0 && fact.comparison == core::Op.none &&
+                lastOwnerInvalidation(m, definitions, fact.owner, facts[..]) >= 0 { continue; }
+        }
+        facts.push(fact);
+    }
+}
+
+// Facts learned in a branch expire at its end. Length changes outlive
+// the branch, including changes to more than one owner's storage.
+fn keepInvalidations(facts: Fact[>..<]&, saved: i64) {
+    var end = saved;
+    for i in saved..facts.len {
+        if facts[i].invalidated != 0 {
+            facts[end] = facts[i];
+            end++;
+        }
+    }
+    facts.resize(end, Fact {0, 0, ..});
+}
+
+fn finishBranch(facts: Fact[>..<]&, saved: i64, changes: Fact[>..<]&) {
+    for i in saved..facts.len {
+        if facts[i].invalidated != 0 { changes.push(facts[i]); }
+    }
+    facts.resize(saved, Fact {0, 0, ..});
+}
+
 recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], statements: const u32[:], facts: Fact[>..<]&, depth: u32, ordered: bool) -> Failure {
     let m .= graph.m;
     let entry_saved = facts.len;
-    for id, ordinal in statements {
+    for id in statements {
         let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, id), facts, depth+1);
         if failure.node != 0 { facts.resize(entry_saved, Fact {0, 0, ..}); return failure; }
         let n = m.node(id);
@@ -7405,7 +7479,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             var added: Fact[16] = [Fact {0, 0, ..}; 16];
             var count: i64 = 0;
             collectValidationFacts(units, m, definitions, id, Outcome.normal, added[..], count, 0);
-            for i in 0..count { facts.push(added[i]); }
+            addEvidence(pass, m, definitions, facts, added[..count]);
         }
         if n.tag == core::Tag.loop_ {
             if ordered {
@@ -7430,41 +7504,14 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             var out_added: Fact[32] = [Fact {0, 0, ..}; 32];
             var out_count: i64 = 0;
             collectLoopCarryFacts(units, m, definitions, id, facts, true, out_added[..], out_count);
-            if out_count != 0 {
-                let saved = facts.len;
-                for oi in 0..out_count { facts.push(out_added[oi]); }
-                let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1, ordered);
-                var kept: Fact[16] = [Fact {0, 0, ..}; 16];
-                var kcount: i64 = 0;
-                var scan = entry_saved;
-                while scan < facts.len && kcount < 16 {
-                    if facts[scan].invalidated != 0 { kept[kcount] = facts[scan]; kcount++; }
-                    scan++;
-                }
-                facts.resize(entry_saved, Fact {0, 0, ..});
-                for ki in 0..kcount { facts.push(kept[ki]); }
-                return res;
-            }
+            for i in 0..out_count { facts.push(out_added[i]); }
             continue;
         }
         if n.tag == core::Tag.pattern_bind && (n.c == 0 || leavesSuite(m, n.c)) {
             var p_added: Fact[16] = [Fact {0, 0, ..}; 16];
             var p_count: i64 = 0;
             collectPatternLengthFacts(units, m, definitions, n.a, n.b, facts[..], p_added[..], p_count);
-            if p_count != 0 {
-                for ai in 0..p_count { facts.push(p_added[ai]); }
-                let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1, ordered);
-                var kept: Fact[16] = [Fact {0, 0, ..}; 16];
-                var kcount: i64 = 0;
-                var scan = entry_saved;
-                while scan < facts.len && kcount < 16 {
-                    if facts[scan].invalidated != 0 { kept[kcount] = facts[scan]; kcount++; }
-                    scan++;
-                }
-                facts.resize(entry_saved, Fact {0, 0, ..});
-                for ki in 0..kcount { facts.push(kept[ki]); }
-                return res;
-            }
+            for i in 0..p_count { facts.push(p_added[i]); }
             continue;
         }
         if n.tag != core::Tag.if_stmt { continue; }
@@ -7480,30 +7527,46 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             if a == 0 || b == 0 { continue; }
             commonBounds(units, m, definitions, a, yes_a, b, yes_b, added[..], count, 0);
         }
-        if count == 0 { continue; }
-        for ai in 0..count { facts.push(added[ai]); }
-        let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1, ordered);
-        var kept: Fact[16] = [Fact {0, 0, ..}; 16];
-        var kcount: i64 = 0;
-        var scan = entry_saved;
-        while scan < facts.len && kcount < 16 {
-            if facts[scan].invalidated != 0 { kept[kcount] = facts[scan]; kcount++; }
-            scan++;
-        }
-        facts.resize(entry_saved, Fact {0, 0, ..});
-        for ki in 0..kcount { facts.push(kept[ki]); }
-        return res;
+        addEvidence(pass, m, definitions, facts, added[..count]);
     }
-    var kept: Fact[16] = [Fact {0, 0, ..}; 16];
-    var kcount: i64 = 0;
-    var scan = entry_saved;
-    while scan < facts.len && kcount < 16 {
-        if facts[scan].invalidated != 0 { kept[kcount] = facts[scan]; kcount++; }
-        scan++;
-    }
-    facts.resize(entry_saved, Fact {0, 0, ..});
-    for ki in 0..kcount { facts.push(kept[ki]); }
+    keepInvalidations(facts, entry_saved);
     return Failure {..};
+}
+
+fn popsInPlace(node: core::Node) -> bool {
+    if node.tag != core::Tag.storage { return false; }
+    let op, error = ops::opFromCode(node.c);
+    if error != err::Error.none { return false; }
+    match op {
+        pop, pop_sized, pop_front, remove => { return true; },
+        _ => { return false; },
+    }
+}
+
+// A pop changes the same binding on the next iteration. Do not start a
+// new iteration with its original length. Locals initialized by the body
+// itself are fresh each time.
+recursive fn previousPops(pass: ProofPass&, graph: const Graph&, definitions: const u32[:], vertex: i64, facts: Fact[>..<]&, depth: u32) {
+    if depth >= 1024 { return; }
+    let m .= graph.m;
+    let item = graph.item(vertex);
+    if item.kind == Kind.node {
+        let id = item.id as u32;
+        if id == 0 { return; }
+        if popsInPlace(m.node(id)) {
+            let b = local(m, m.children(id)[0]);
+            if b != 0 && (definitions[b] == 0 || pass.observed[definitions[b]] != 0) {
+                invalidateLength(pass, m, facts, b, id);
+            }
+        }
+    }
+    var slot: i64 = 0;
+    while true {
+        let child = graph.edge(vertex, slot);
+        if !child.present { break; }
+        previousPops(pass, graph, definitions, child.value, facts, depth + 1);
+        slot++;
+    }
 }
 
 recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], vertex: i64, facts: Fact[>..<]&, depth: u32) -> Failure {
@@ -7514,6 +7577,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
     if item.kind == squid_check_frozen_core_validation::Kind.node {
         let id = item.id as u32;
         let n = m.node(id);
+        if pass.epoch != 0 { pass.observed[id] = pass.epoch; }
         if n.tag == core::Tag.suite || n.tag == core::Tag.use_batch || n.tag == core::Tag.block_ {
             return visitSuite(pass, units, graph, definitions, m.children(id), facts, depth, n.tag != core::Tag.use_batch);
         }
@@ -7527,8 +7591,10 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, count), facts, depth + 1);
                 if failed.node != 0 { return failed; }
                 let saved = facts.len;
-                facts.push(Fact {owner: lengthOwner(units, m, origin(m, definitions, count)),
-                    index: m.closure(callback).parameter.binding, range_end: local(m, count), loop_end: count, ..});
+                if !staleLength(pass, m, definitions, facts[..], count) {
+                    facts.push(Fact {owner: lengthOwner(units, m, origin(m, definitions, count)),
+                        index: m.closure(callback).parameter.binding, range_end: local(m, count), loop_end: count, ..});
+                }
                 let result = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, callback), facts, depth + 1);
                 facts.resize(saved, Fact {0, 0, ..});
                 return result;
@@ -7627,12 +7693,18 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 } else if !pass.opportunistic { return failed; }
             }
             if pass.end == 0 && error == err::Error.none && operation == ops::Op.view {
+                let child = visitEdges(pass, units, graph, definitions, vertex, facts, depth);
+                if child.node != 0 { return child; }
                 let args = m.children(id);
                 if args.len >= 3 {
-                    let failed = viewAccess(units, m, definitions, id, args[0], args[1], args[2], facts[..]);
+                    var failed = Failure {node: id, ..};
+                    if !staleLength(pass, m, definitions, facts[..], args[2]) {
+                        failed = viewAccess(units, m, definitions, id, args[0], args[1], args[2], facts[..]);
+                    }
                     if failed.node == 0 { squid_direct_proven::markProven(m.unit, id); }
                     else if !pass.opportunistic { return failed; }
                 }
+                return Failure {..};
             }
             if error == err::Error.none {
                 var mutates_len = false;
@@ -7648,19 +7720,13 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                     _ => {},
                 }
                 if mutates_len {
-                    var cslot: i64 = 0;
-                    while true {
-                        let child = graph.edge(vertex, cslot);
-                        if !child.present { break; }
-                        let failure = visit(pass, units, graph, definitions, child.value, facts, depth + 1);
-                        if failure.node != 0 { return failure; }
-                        cslot++;
-                    }
+                    let failed = visitEdges(pass, units, graph, definitions, vertex, facts, depth);
+                    if failed.node != 0 { return failed; }
                     let args = m.children(id);
                     if args.len != 0 {
                         let b = local(m, args[0]);
                         if b != 0 {
-                            facts.push(Fact {owner: 0, index: 0, invalidated: b, invalidated_by: id, ..});
+                            invalidateLength(pass, m, facts, b, id);
                         }
                     }
                     return Failure {..};
@@ -7706,7 +7772,15 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                     }
                 }
             }
-            if complete { squid_direct_proven::markProven(m.unit, id); }
+            // The selector is evaluated before its replacement. A proof for
+            // that read cannot also justify the write if the target shrinks.
+            let mark = facts.len;
+            let child = visitEdges(pass, units, graph, definitions, vertex, facts, depth);
+            if child.node != 0 { return child; }
+            if complete && lastOwnerInvalidation(m, definitions, local(m, root), facts[mark..]) < 0 {
+                squid_direct_proven::markProven(m.unit, id);
+            }
+            return Failure {..};
         }
         if n.tag == core::Tag.logical {
             let lhs_fail = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.a), facts, depth + 1);
@@ -7715,16 +7789,15 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             var count: i64 = 0;
             collectGuardFacts(units, m, definitions, n.a, n.op == core::Op.and_, added[..], count);
             let saved = facts.len;
-            for ai in 0..count { facts.push(added[ai]); }
+            addEvidence(pass, m, definitions, facts, added[..count]);
             let res = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.b), facts, depth + 1);
-            facts.resize(saved, Fact {0, 0, ..});
+            keepInvalidations(facts, saved);
             return res;
         }
         if n.tag == core::Tag.if_stmt || n.tag == core::Tag.if_value {
             let condition = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.a), facts, depth + 1);
             if condition.node != 0 { return condition; }
-            var branch_invs: Fact[16] = [Fact {0, 0, ..}; 16];
-            var bi_count: i64 = 0;
+            let mark = pass.changes.len;
             for branch in 0..2 {
                 let target = if branch == 0 { n.b } else { n.c };
                 var added: Fact[16] = [Fact {0, 0, ..}; 16];
@@ -7740,20 +7813,13 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                     }
                 }
                 let saved = facts.len;
-                for ai in 0..count { facts.push(added[ai]); }
+                addEvidence(pass, m, definitions, facts, added[..count]);
                 let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, target), facts, depth + 1);
-                var scan = saved;
-                while scan < facts.len && bi_count < 16 {
-                    if facts[scan].invalidated != 0 {
-                        branch_invs[bi_count] = facts[scan];
-                        bi_count++;
-                    }
-                    scan++;
-                }
-                facts.resize(saved, Fact {0, 0, ..});
+                finishBranch(facts, saved, pass.changes);
                 if failure.node != 0 { return failure; }
             }
-            for bi in 0..bi_count { facts.push(branch_invs[bi]); }
+            facts.append(pass.changes[mark..]);
+            pass.changes.resize(mark, Fact {0, 0, ..});
             return Failure {..};
         }
         if n.tag == core::Tag.match_ {
@@ -7762,8 +7828,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, inp), facts, depth + 1);
                 if failed.node != 0 { return failed; }
             }
-            var branch_invs: Fact[16] = [Fact {0, 0, ..}; 16];
-            var bi_count: i64 = 0;
+            let mark = pass.changes.len;
             for arm in m.matchArms(id) {
                 var added: Fact[16] = [Fact {0, 0, ..}; 16];
                 var count: i64 = 0;
@@ -7777,20 +7842,26 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                     }
                 }
                 let saved = facts.len;
-                for ai in 0..count { facts.push(added[ai]); }
-                let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.body), facts, depth + 1);
-                var scan = saved;
-                while scan < facts.len && bi_count < 16 {
-                    if facts[scan].invalidated != 0 {
-                        branch_invs[bi_count] = facts[scan];
-                        bi_count++;
-                    }
-                    scan++;
+                addEvidence(pass, m, definitions, facts, added[..count]);
+                if arm.guard_ != 0 {
+                    let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.guard_), facts, depth + 1);
+                    if failed.node != 0 { return failed; }
                 }
-                facts.resize(saved, Fact {0, 0, ..});
+                // Failed guards may run before a later arm. Only the matching
+                // body may rely on the guard being true.
+                let body_saved = facts.len;
+                if arm.guard_ != 0 {
+                    count = 0;
+                    collectGuardFacts(units, m, definitions, arm.guard_, true, added[..], count);
+                    addEvidence(pass, m, definitions, facts, added[..count]);
+                }
+                let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.body), facts, depth + 1);
+                finishBranch(facts, body_saved, pass.changes);
+                keepInvalidations(facts, saved);
                 if failure.node != 0 { return failure; }
             }
-            for bi in 0..bi_count { facts.push(branch_invs[bi]); }
+            facts.append(pass.changes[mark..]);
+            pass.changes.resize(mark, Fact {0, 0, ..});
             return Failure {..};
         }
         if n.tag == core::Tag.spark {
@@ -7865,7 +7936,8 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 }
             }
             let saved = facts.len;
-            if loop_.kind == core::LoopKind.range {
+            if pass.has_pops { previousPops(pass, graph, definitions, graph.vertex(Kind.node, loop_.body), facts, depth + 1); }
+            if loop_.kind == core::LoopKind.range && !staleLength(pass, m, definitions, facts[..], loop_.end) {
                 pushRangeLoopFacts(units, m, definitions, id, facts);
                 pairedCursorGuard(units, m, definitions, id, facts);
             } else if loop_.kind == core::LoopKind.array && loop_.pattern != 0 {
@@ -7886,14 +7958,18 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             }
             if loop_.pattern != 0 {
                 let pres = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.pattern, loop_.pattern), facts, depth + 1);
-                facts.resize(saved, Fact {0, 0, ..});
+                keepInvalidations(facts, saved);
                 return pres;
             }
-            facts.resize(saved, Fact {0, 0, ..});
+            keepInvalidations(facts, saved);
             return Failure {..};
         }
     }
 
+    return visitEdges(pass, units, graph, definitions, vertex, facts, depth);
+}
+
+recursive fn visitEdges(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], vertex: i64, facts: Fact[>..<]&, depth: u32) -> Failure {
     var slot: i64 = 0;
     while true {
         let child = graph.edge(vertex, slot);
@@ -7926,6 +8002,17 @@ fn bindingDefinitions(m: const Module&, definitions: u32[>..<]&) {
 }
 
 fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Failure, err::Error {
+    pass.observed.resize(0, 0);
+    pass.epoch = 0;
+    pass.has_pops = false;
+    for node in m.nodes {
+        if popsInPlace(node) {
+            pass.has_pops = true;
+            pass.observed.resize(m.nodes.len, 0);
+            pass.epoch = 1;
+            break;
+        }
+    }
     let graph, error = squid_check_frozen_core_validation::initGraph(m);
     if error != err::Error.none { return Failure {..}, error; }
     var definitions: u32[>..<] = [];
