@@ -1,0 +1,48 @@
+import * as array from "std/array"
+import * as iter from "std/iter"
+
+// Build the same inputs inside each timed call. The right view starts
+// at index one so a traversal that ignores its offset changes the sum.
+func input (n: U32) => array.generate n (func i => (i * 73 + 19) & 255)
+func right (n: U32) => array.generate n (func i => (i * 17 + 27) & 255)
+
+func dot (x, y) => x * y
+
+io zip_arrays (n: U32): U32 =>
+  let xs = input n
+  let ys = right (n + 1)
+  return iter.zip_arrays xs ys |> iter.map dot |> iter.sum
+
+io zip_views (n: U32): U32 =>
+  let xs = input n
+  let ys = right (n + 1)
+  return iter.zip_views (&xs[..]) (&ys[1..]) |> iter.map dot |> iter.sum
+
+io zip_mixed (n: U32): U32 =>
+  let xs = input n
+  let ys = right (n + 1)
+  return iter.zip xs (&ys[1..]) |> iter.map dot |> iter.sum
+
+io zip_with (n: U32): U32 =>
+  let xs = input n
+  let ys = right (n + 1)
+  return iter.zip_with (func x -> y => x * y) xs (&ys[1..]) |> iter.sum
+
+io chunks (n: U32): U32 =>
+  let xs = input n
+  return iter.chunks 8 xs |> iter.map (func part => iter.sum_of part) |> iter.sum
+
+io windows (n: U32): U32 =>
+  let xs = input n
+  return iter.windows 3 xs |> iter.map (func part => iter.sum_of part) |> iter.sum
+
+io every_third (n: U32): U32 =>
+  let xs = input n
+  return iter.from_view_step 1 3 xs |> iter.sum
+
+io chain (n: U32): U32 =>
+  let xs = input n
+  let ys = right n
+  return iter.chain (iter.from_array xs) (iter.from_array ys)
+    |> iter.map (func x => x * x)
+    |> iter.sum

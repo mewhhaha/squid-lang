@@ -1,0 +1,52 @@
+import * as iter from "std/iter"
+
+// Cycle through all 256 values in a non-monotone order.
+func mix (x: U32) => (x * 73 + 19) & 255
+
+@[inline]
+func input (n: U32) => iter.range 0 n |> iter.map mix
+
+io filter_map (n: U32): U32 =>
+  return input n |> iter.filter_map (func x => if x % 3 == 0 then $Just (x + 1) else $Nothing) |> iter.sum
+
+io flatten (n: U32): U32 =>
+  let xs = #[3u32, 7, 11]
+  return iter.repeat n xs |> iter.flatten |> iter.sum
+
+io flat_map (n: U32): U32 =>
+  return input n |> iter.flat_map (func x => iter.range x (x + 2)) |> iter.sum
+
+io enumerate (n: U32): U32 =>
+  return input n |> iter.enumerate |> iter.map (func (i, x) => i * x) |> iter.sum
+
+io take_while (n: U32): U32 =>
+  let threshold = n - n / 8
+  return iter.range 0 n |> iter.take_while (func i => i < threshold) |> iter.map mix |> iter.sum
+
+io skip_while (n: U32): U32 =>
+  let threshold = n / 8
+  return iter.range 0 n |> iter.skip_while (func i => i < threshold) |> iter.map mix |> iter.sum
+
+io unique (n: U32): U32 =>
+  return input n |> iter.unique |> iter.sum
+
+io scan (n: U32): U32 =>
+  return input n |> iter.scan 11u32 (func state -> x => (state + x, state * x)) |> iter.sum
+
+io adjacent_pairs (n: U32): U32 =>
+  return input n |> iter.adjacent_pairs_from 11u32 |> iter.map (func (a,b) => a * b) |> iter.sum
+
+io scan_state (n: U32): U32 =>
+  return input n |> iter.scan_state 11u32 (func acc -> x => acc + x) |> iter.sum
+
+io dedup (n: U32): U32 =>
+  return iter.range 0 n |> iter.map (func i => mix (i / 2)) |> iter.dedup |> iter.sum
+
+io intersperse (n: U32): U32 =>
+  return input n |> iter.intersperse 103u32 |> iter.sum
+
+io inspect (n: U32): U32 =>
+  return input n |> iter.inspect (func i => if i < 256 then () else @panic "out of range") |> iter.sum
+
+io step_by (n: U32): U32 =>
+  return input n |> iter.step_by 3 |> iter.sum

@@ -5,6 +5,8 @@ import json
 import os
 import subprocess
 from contextlib import ExitStack
+from hashlib import sha256
+from itertools import accumulate
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -21,22 +23,68 @@ CASES = [
 ]
 
 
-def expected(size):
+def pipelines(size):
     total = 0
     for i in range(size):
         x = (73 * i + 19) & 255
         for k in range(6):
             x = ((x ^ (x >> 16)) * 0x7FEB352D + k) & 0xFFFFFFFF
         total += x & 65535
-    return total & 0xFFFFFFFF
+    return dict.fromkeys(CASES, total & 0xFFFFFFFF)
 
 
-def build(folder, compiler, backend, home):
+def reductions(size):
+    xs = [(73 * i + 19) & 255 for i in range(size)]
+    ys = [(17 * i + 27) & 255 for i in range(size + 1)]
+    shifted = sum(a * b for a, b in zip(xs, ys[1:]))
+    sums = {
+        "zip_arrays": sum(a * b for a, b in zip(xs, ys)),
+        "zip_views": shifted,
+        "zip_mixed": shifted,
+        "zip_with": shifted,
+        "chunks": sum(xs),
+        "windows": sum(sum(xs[i:i + 3]) for i in range(size - 2)),
+        "every_third": sum(xs[1::3]),
+        "chain": sum(x * x for x in xs + ys[:-1]),
+    }
+    return {case: result & 0xFFFFFFFF for case, result in sums.items()}
+
+
+def transformers(size):
+    xs = [(73 * i + 19) & 255 for i in range(size)]
+    prefix = list(accumulate(xs, initial=11))
+    sums = {
+        "filter_map": sum(x + 1 for x in xs if x % 3 == 0),
+        "flatten": size * (3 + 7 + 11),
+        "flat_map": 2 * sum(xs) + size,
+        "enumerate": sum(i * x for i, x in enumerate(xs)),
+        "take_while": sum(xs[:size - size // 8]),
+        "skip_while": sum(xs[size // 8:]),
+        "unique": sum(set(xs)),
+        "scan": sum(a * b for a, b in zip(prefix, xs)),
+        "adjacent_pairs": sum(a * b for a, b in zip([11] + xs, xs)),
+        "scan_state": sum(prefix[1:]),
+        "dedup": sum(xs[:(size + 1) // 2]),
+        "intersperse": sum(xs) + (size - 1) * 103,
+        "inspect": sum(xs),
+        "step_by": sum(xs[::3]),
+    }
+    return {case: result & 0xFFFFFFFF for case, result in sums.items()}
+
+
+SUITES = {"pipelines": pipelines, "reductions": reductions, "transformers": transformers}
+
+
+def digest(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def build(folder, compiler, backend, home, suite):
     folder.mkdir()
-    module = folder / "pipelines.wasm"
+    module = folder / (suite + ".wasm")
     env = dict(os.environ, SQUID_HOME=str(home.resolve()), SQUIDC_BIN=str(compiler.resolve()))
     cli = ROOT / "build/squid"
-    subprocess.run([cli, "build", HERE / "pipelines.sq", module], env=env, check=True)
+    subprocess.run([cli, "build", HERE / (suite + ".sq"), module, "--no-cache"], env=env, check=True)
     if backend == "v8":
         return [
             "node",
@@ -102,6 +150,7 @@ def main():
     parser.add_argument("--baseline", type=Path, help="another squidc-goose executable")
     parser.add_argument("--baseline-home", type=Path, help="directory containing the baseline std/")
     parser.add_argument("--backend", choices=("native", "v8"), default="native")
+    parser.add_argument("--suite", choices=SUITES, default="pipelines")
     parser.add_argument("--size", type=int, default=24056)
     parser.add_argument("--rounds", type=int, default=13)
     parser.add_argument("--json", type=Path)
@@ -112,8 +161,9 @@ def main():
         if not args.baseline:
             args.baseline = args.compiler
     if not (1 <= args.size <= 65536 and args.rounds >= 1):
-        parser.error("use 1 to 65536 bytes and at least one round")
-    answer = expected(args.size)
+        parser.error("use 1 to 65536 items and at least one round")
+    answers = SUITES[args.suite](args.size)
+    hashes = {}
     with TemporaryDirectory() as tmp, ExitStack() as stack:
         procs = {}
         for label, compiler, home in [
@@ -122,7 +172,15 @@ def main():
         ]:
             if compiler is None:
                 continue
-            cmd = build(Path(tmp) / label, compiler, args.backend, home)
+            folder = Path(tmp) / label
+            cmd = build(folder, compiler, args.backend, home, args.suite)
+            if args.suite != "pipelines":
+                cmd.append("--size-only")
+            hashes[label] = {
+                "compiler": digest(compiler),
+                "iter": digest(home / "std/iter.sq"),
+                "wasm": digest(folder / (args.suite + ".wasm")),
+            }
             proc = stack.enter_context(
                 subprocess.Popen(
                     cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
@@ -130,29 +188,37 @@ def main():
             )
             print(args.size, file=proc.stdin, flush=True)
             procs[label] = proc
-        order = [(label, case) for case in CASES for label in procs]
-        samples = {label: {case: [] for case in CASES} for label in procs}
+        order = [(label, case) for case in answers for label in procs]
+        samples = {label: {case: [] for case in answers} for label in procs}
         counts = {}
         for key in order:
             label, case = key
             count = 1
-            while (ns := batch(procs[label], case, count, answer)) < 3_000_000:
+            while (ns := batch(procs[label], case, count, answers[case])) < 3_000_000:
                 count *= 2
             counts[key] = max(1, round(18_000_000 * count / ns))
         for i in range(args.rounds):
             for label, case in order if i % 2 == 0 else reversed(order):
                 n = counts[label, case]
-                samples[label][case].append(batch(procs[label], case, n, answer) / n)
-    print(f"{args.backend}, {args.size} bytes, median thread CPU µs/call")
+                samples[label][case].append(batch(procs[label], case, n, answers[case]) / n)
+    print(f"{args.suite}, {args.backend}, {args.size} items, median thread CPU µs/call")
     print("case".ljust(20), *(k.rjust(10) for k in procs))
-    for case in CASES:
+    for case in answers:
         times = [median(samples[k][case]) / 1000 for k in procs]
-        ratio = f"{times[0] / times[1]:.2f}×" if len(times) == 2 else ""
+        ratio = ""
+        if len(times) == 2 and times[1] > 0:
+            ratio = f"{times[0] / times[1]:.2f}×"
         print(case.ljust(20), *(f"{t:10.3f}" for t in times), ratio)
     if args.json:
         args.json.write_text(
             json.dumps(
-                dict(backend=args.backend, size=args.size, thread_cpu_ns=samples),
+                {
+                    "suite": args.suite,
+                    "backend": args.backend,
+                    "size": args.size,
+                    "sha256": hashes,
+                    "thread_cpu_ns": samples,
+                },
                 indent=2,
             )
             + "\n"

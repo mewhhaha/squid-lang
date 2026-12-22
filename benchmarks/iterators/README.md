@@ -12,6 +12,13 @@ adds seven ways to generate the same indices and checks the cost of
 `yield @copy item` with a scalar item. Pass `--baseline-home DIR` to compare
 a second standard library in `DIR/std` with the same compiler and inputs.
 
+Two more suites check the cost of building longer pipelines.
+[Reductions](reductions.sq) covers zipped products, including views with a
+nonzero start, windows, chunks, strides and chained streams.
+[Transformers](transformers.sq) covers 14 operations including enumeration,
+adjacent pairs, prefix sums, duplicate removal and nested streams. The
+Python runner computes a reference result for each export.
+
 ## Results
 
 Median thread CPU time per call in microseconds on a Ryzen 7 7800X3D, Linux
@@ -42,26 +49,20 @@ microbenchmark. Other transformations and backends will see different gains.
 
 To check that the compiler treats a local producer the same way, insert
 this function after the import in `pipelines.sq` and replace both uses of
-`iter.from_iterable` with `push_each`. The two builds produced byte-identical
-Wasm in this experiment.
+`iter.from_iterable` with `push_each`. Both versions produced byte-identical
+Wasm with 37839a5d.
 
 ```squid
 @[inline]
-func push_each values
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    for item in values:
-      use next <- step state.value item
-      state := next
-      if not state.more: break
-    return state
+func push_each values: [a] => produce:
+  for item in values:
+    yield item
 ```
 
 The generic `for` determines how to read each item. It specializes even
 without `@[inline]`, as in `checksum`. Here `@[inline]` also exposes the
 consumer to the producer so the compiler can put its work in the loop.
-Checking `state.more` before advancing lets the consumer stop immediately.
+When the consumer stops, `yield` exits the producer before the next item.
 
 ## Reproduce
 
@@ -75,19 +76,27 @@ Clang 23.1.5 and Node 24.19.0.
 export WTIME_AOT_BIN="$PWD/../wtime/tools/wtime-aot/target/release/wtime-aot"
 python3 benchmarks/iterators/run.py
 python3 benchmarks/iterators/run.py --backend v8
+python3 benchmarks/iterators/run.py --suite reductions --size 16384
+python3 benchmarks/iterators/run.py --suite transformers --size 8191 --backend v8
 ```
 
 For paired measurements save the earlier `squidc-goose` binary before
 rebuilding. Pass it as `--baseline /path/to/old/squidc-goose`. Use
-`--compiler` to select the candidate, `--json PATH` for samples and
-`--size N` to vary the input from 1 to 65,536 bytes.
+`--compiler` to select the candidate, `--json PATH` for samples and SHA-256
+digests of both compilers, iterator libraries and modules, and `--size N`
+to vary the input from 1 to 65,536 items.
 
-The default input is 24,056 deterministic bytes. Each route processes the
+The default `pipelines` suite uses 24,056 deterministic bytes. Each route processes the
 same bytes and the harness checks the result of each batch against a Python
 reference. Input generation, compilation, instantiation and host communication
 with the benchmark driver are outside the clock. Each invocation includes the
 ABI reset, solve and finish calls. Views use preloaded host memory. Owned
 arrays get a fresh input packet each time. Compare routes within a source type.
+
+The other two suites take a U32 size. Generating the values inside Squid
+is timed, including array construction when the benchmark uses arrays.
+Every call ends with `squid:finish_invocation`. Each batch checks the final
+result against Python, including wrapping arithmetic and incomplete tails.
 
 The runner warms each export, calibrates batches to about 18 ms, then
 interleaves the two builds in alternating forward and reverse order for 13
