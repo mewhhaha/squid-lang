@@ -24,8 +24,8 @@ The scalar example prints `42`. The last command checks the process
 protocol, uses WABT's `wat2wasm` for isolation tests and runs the Squid suites.
 
 Rebuild the host with `just build-goose-host`. The build verifies and caches
-[wtime 0.18.29](https://github.com/mewhhaha/wtime/commit/b8ebbfcefd36ae2c3cb5252177f074e50fb104dd).
-The build uses Git to apply [Squid's Goose changes](../../scripts/wtime-0.18.29.patch)
+[wtime 0.18.33](https://github.com/mewhhaha/wtime/commit/7534163eca7fd430839d454747167433d67bfd8e).
+The build uses Git to apply [Squid's Goose changes](../../scripts/wtime-0.18.33.patch)
 to a temporary copy. The interpreter keeps values in registers through
 nested blocks, conditions and loops, including common 128-bit vector
 operations. Ordinary runs use a short dispatch loop with a 512-slot
@@ -46,7 +46,7 @@ arithmetic and conversions in the same dispatch loop as integer operations.
 Consecutive F32 field copies preserve their bits and use the same memory
 checks as single accesses. Metered execution retains instruction accounting.
 
-On Linux x64, `python3 scripts/goose_wtime.py` installs the upstream `v0.18.29`
+On Linux x64, `python3 scripts/goose_wtime.py` installs the upstream `v0.18.33`
 `wtime-aot` binary directly (including the x64 vector-alias and copy-root /
 dominated-comparison optimizations). Windows release builds still cross-link
 `wtime-aot.exe` with `--windows-aot` to include Squid's Windows C-driver patch.

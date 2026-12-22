@@ -11,31 +11,31 @@ import zipfile
 from pathlib import Path
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
-VERSION = "v0.18.29"
-PATCH = Path(__file__).with_name("wtime-0.18.29.patch")
-REVISION = "b8ebbfcefd36ae2c3cb5252177f074e50fb104dd"
-SOURCE_SHA = "b55e041ce0a619ba94836009bf43852d18fdf8040faac5c278f020648aebae05"
+VERSION = "v0.18.33"
+PATCH = Path(__file__).with_name("wtime-0.18.33.patch")
+REVISION = "7534163eca7fd430839d454747167433d67bfd8e"
+SOURCE_SHA = "90c2921261af8be8ec74d87ee25b85ab9f018ba9a5283286855c65f05538fb9b"
 # SHA-256 of the wtime-cli and wtime-aot archives, respectively.
 TOOLS = {
     "aarch64-apple-darwin": (
-        "3ec1cdb59163cbac6d2228eabf8c1140f33c6719e9ac7fe883766d53c46dfda2",
-        "f89ccfaa11107871e22a8005539a6066f0e69a8232b161ab90bf79f6fb8aa794",
+        "67829547aac0b3260a74d7c20fec6f2acfc360e6f9fa99a5d5c52f5dacc65a51",
+        "155759907276668aaecbceeabaef369ce8b8db1f02bfddf34ab5a54b9eac25d0",
     ),
     "aarch64-unknown-linux-gnu": (
-        "4deeaecbe310dd51d141e5f5f412c8aaed6f4035e4f61f77917332ba15dc472c",
-        "b5632f6ade96b9d8d534cc6c460852976b691834501a6e8a2b78caafcc64d407",
+        "9109b01fdaefdabf265dbb19847e5359d7a080eb014582e912c515b21eef9e5d",
+        "5b45e44d3e554b40750d7599544c6ae68f5babec9e2f89c850452bda981c9f46",
     ),
     "x86_64-apple-darwin": (
-        "7964ceb1f6b158781101e481f6935e143efe60da71338647bf5dada35628490e",
-        "a14ad43cf4a398f1f96f6ad95eb5620bb9cdcb00c2e408e54cae0458331c1e0a",
+        "31a31d99758819899fb98a5608ecad4b597059fbcbc24ddef2e7d98fa0ba5acb",
+        "dfe6122eeeb994f69cd703c6875d873e1f8a04c2c7539facd0af5f581700ed61",
     ),
     "x86_64-pc-windows-msvc": (
-        "fd605bb86de35cd65a212196e88c7a5d22022e2e8d8008ddc3347979bdfaf4c9",
-        "139498a29a985167f0ead1e11094a7486c5d9d1951074452a075970ee8f7bd87",
+        "94282ce73ea7bb626a5e70ffe78ba8ffefaa145a00f144e59ed42be3d9004d66",
+        "4499ecd6a8f0c7405caea6f6257737952d6be56867f03ff864dc170bcbb3c76c",
     ),
     "x86_64-unknown-linux-gnu": (
-        "ee7e186a10347361f63f586311351840a36dbe4efe93a33d1e34f695fc10a553",
-        "ad40365d68956452be4f6255da59b906120b31fc62c2d1227f96e5dd39898253",
+        "8ab191689ae1c89143d24393c28316c3649ed20836a9305de2dfc5e45a520079",
+        "a1194c9dabdc6e6791ea20f54467d4c675a36ef5c734d099c8179a72f1e492fa",
     ),
 }
 
