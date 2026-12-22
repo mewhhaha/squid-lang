@@ -949,6 +949,34 @@ io run (n: U32): U32 => inspect { b: { c: { c: #[11, 12], d: #[9] } } } n
                 self.assertEqual(PATHS.count(old), 1)
                 self.compile(PATHS.replace(old, new), rejection="index_proof_required")
 
+    def test_nonempty_nested_field(self):
+        source = """type Work is data = $Work { costs: #[U32], other: #[U32] }
+func update (w: own {inner: Work}): U32 =>
+  if w.inner.costs.is_empty: return 0
+  w.inner.costs[0] := 17
+  return w.inner.costs[0]
+io run (xs: own #[U32]): U32 => update {inner: $Work {costs: xs, other: #[]}}
+"""
+        for guard in ["w.inner.costs.is_empty", "w.inner.costs.length == 0",
+                      "0 == w.inner.costs.length"]:
+            with self.subTest(guard=guard):
+                self.compile(source.replace("w.inner.costs.is_empty", guard))
+                self.assertEqual(cli("run", self.module, "run", "#[]"), "0")
+                self.assertEqual(cli("run", self.module, "run", "#[4]"), "17")
+        for old, new in [
+            ("costs.is_empty", "other.is_empty"),
+            ("costs.is_empty", "costs.length == 1"),
+            ("if w.inner.costs.is_empty", "if not w.inner.costs.is_empty"),
+            ("return 0", "w.inner.costs := #[]"),
+            ("  w.inner.costs[0] :=", "  w.inner.costs := #[]\n  w.inner.costs[0] :="),
+            ("costs[0]", "costs[1]"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+        self.compile("func is_empty (xs: #[U32]): Bool => xs.length == 1\n" +
+                     source.replace("w.inner.costs.is_empty", "is_empty w.inner.costs"),
+                     rejection="index_proof_required")
+
     def test_predicate_identity_and_replacement(self):
         self.compile("""func is_empty (xs: #[U32]): Bool => xs.length == 1
 io run (xs: #[U32]): U32 =>

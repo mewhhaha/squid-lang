@@ -1,0 +1,31 @@
+type Work is data = $Work { costs: #[U32], n: U32 }
+type Row is data = $Row { first: U32, total: U32 }
+type Snapshot is data = $Snapshot { work: Work, size: U32 }
+
+func count (work: Work): U32 => work.costs.length
+
+func select (work: own Work): (Work, Row) =>
+  if work.costs.length == 0:
+    return (work, $Row {first: 0, total: work.n})
+  return (work, $Row {first: work.costs[0], total: work.n + work.costs[0]})
+
+func save (work: own Work): Snapshot =>
+  return $Snapshot {work, size: work.costs.length}
+
+func paired (work: own Work): (Work, U32, U32) =>
+  return (work, work.n, count work)
+
+func separate (work: own Work): (Work, Work) =>
+  return (work, @copy work)
+
+io run (input: own #[U32]): #[U32] =>
+  let work = $Work { costs: input, n: 9 }
+  let (next, row) = select work
+  let saved = save next
+  let (next, n, size) = paired saved.work
+  let (next, backup) = separate next
+  next.costs := self.push 1
+  if next.costs.length > 0:
+    next.costs[0] := 42
+  let first = if backup.costs.length > 0 then backup.costs[0] else 0
+  return #[row.first, row.total, n, size, saved.size, first, next.costs.length]

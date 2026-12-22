@@ -1493,6 +1493,10 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         while fi > 0 && budget > 0 {
             fi--;
             let f = facts[fi];
+            if f.minimum_field != 0 && f.minimum > result.lo && f.minimum <= result.hi &&
+                sameOwnerPath(m, definitions, path, extractOwnerPath(m, definitions, f.minimum_field)) {
+                result.lo = f.minimum;
+            }
             if f.comparison == core::Op.none { continue; }
             var other: u32 = 0;
             var op = f.comparison;

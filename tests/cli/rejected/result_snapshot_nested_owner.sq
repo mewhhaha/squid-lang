@@ -1,0 +1,7 @@
+// rejects: result_not_owned
+type Work is data = $Work { costs: #[U32], n: U32 }
+func update (w: own Work): (Work, (U32, #[U32])) =>
+  return (w, (w.n, w.costs))
+io run (input: own #[U32]): U32 =>
+  let (next, copied) = update ($Work {costs: input, n: 9})
+  return next.n

@@ -524,7 +524,12 @@ unique ownership (`own`) rather than separate grow/resize types:
   can also be capped by the saved length. Reserving capacity contributes
   no elements. A helper can supply a length guarantee when the compiler
   proves the same change on every returning path.
-- **Nonempty views** can be established by ordering the endpoints.
+- **Nonempty collections** permit a read or update at index zero. An
+  early exit such as `if work.costs.is_empty: return 0` or
+  `if work.costs.length == 0: return 0` establishes this for the same
+  field until its length can shrink. The predicate must implement the
+  length test.
+- **Nonempty views** can also be established by ordering the endpoints.
   A valid `&xs[start..end]` already guarantees `start <= end`. On paths
   where `start != end`, its length is at least one. This justifies
   reading element zero. A guard such as `end - start >= 2` also permits
@@ -1123,6 +1128,13 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      The arms of an `if` are mutually exclusive. A read after the join keeps
      the old binding live in both arms. Distinct owners can trade places on a
      loop backedge if each incoming path keeps them distinct.
+   - In a returned tuple or record, a local owner can move alongside later
+     observations of its value. For example, `return (work, work.costs.length)`
+     returns one owner and a number. The observation can use fields, indexed
+     reads, scalar operations and pure read-only functions with flat results.
+     An explicit deep copy such as `return (work, @copy work)` also gives
+     independent results. A view, another move or a consuming call on the
+     same owner cannot take the place of an observation.
    - When `case` or `if let` matches a single deeply owned value, a
      constructor pattern such as `$Ok bytes` can transfer the payload to
      its direct binding. The input must be fresh or a local that can move

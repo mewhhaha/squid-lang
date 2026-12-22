@@ -1112,10 +1112,37 @@ fn taken(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Fact {
     escape(self_, value);
     return none;
 }
+// A later component must be independent of the returned owner.
+// For an explicit deep copy, only the input expression borrows it.
+fn snapshotInput(self_: Analyzer&, m: const Module&, id: u32) -> u32 {
+    let n = m.node(id);
+    if lends(self_, m, n.ty) || openType(self_, m, n.ty) { return 0; }
+    if !holds(self_, m, n.ty) { return id; }
+    if n.tag == core::Tag.project {
+        let fact, copied = memberCopy(self_, m, id);
+        if copied && fact == deep && !elementHolds(self_, m, n.ty) { return n.a; }
+    }
+    if n.tag == core::Tag.storage {
+        let op, error = ops::opFromCode(n.c);
+        if error == err::Error.none && op == ops::Op.copy && copyResultFact(self_, m, n.ty, 0) == deep &&
+            !copyHasUncopiedInner(self_, m, n.ty, [], [], 0) { return m.children(id)[0]; }
+    }
+    return 0;
+}
+
 // The fact a part of the function's result gets. A field of a local that
 // leaves with the function moves out of it: `return { rows: world.rows }`.
 // The field is spent from there on, so it cannot leave twice.
-fn takenPart(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Fact {
+fn takenPart(self_: Analyzer&, m: const Module&, node: u32, value: Value, later: const u32[:]) -> Fact {
+    if !self_.dry && value.origin != 0 && m.localBinding(node) == value.origin &&
+        !self_.last_read[node] && !isWithCell(self_, value.origin) && owns(self_, m, m.typeOf(node)) {
+        var last: u32 = 0;
+        for child in later {
+            let input = snapshotInput(self_, m, child);
+            if input == 0 || !observing(self_, m, input, value.origin, last, 0) { break; }
+            if last != 0 { return taken(self_, m, last, value); }
+        }
+    }
     if value.origin != 0 && !self_.dry && !isWithCell(self_, value.origin) && m.node(node).tag == core::Tag.project && local(self_, value.origin) && self_.function_roots.len != 0 && self_.facts[value.origin] != spent {
         let target, found = place(self_, m, node);
         if found && target.len != 0 && target.binding == value.origin && self_.home[value.origin] == self_.function_roots[self_.function_roots.len - 1] {
@@ -2788,11 +2815,11 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         var parts_deep = true;
         var exits = false;
         let leaving = id == self_.result_node;
-        for child in m.children(id) {
+        for child, index in m.children(id) {
             if leaving { self_.result_node = child; }
             let value = visit(self_, m, child);
             var fact: Fact = none;
-            if leaving { fact = takenPart(self_, m, child, value); } else { fact = taken(self_, m, child, value); }
+            if leaving { fact = takenPart(self_, m, child, value, m.children(id)[index + 1..]); } else { fact = taken(self_, m, child, value); }
             exits = exits || value.exits;
             parts_deep = parts_deep && ownedAs(self_, m, fact, m.typeOf(child), 0);
         }
@@ -4918,7 +4945,7 @@ recursive fn recordLiteral(self_: Analyzer&, m: const Module&, id: u32) -> Value
         if leaving { self_.result_node = child; }
         let value = visit(self_, m, child);
         var fact: Fact = none;
-        if leaving { fact = takenPart(self_, m, child, value); } else { fact = taken(self_, m, child, value); }
+        if leaving { fact = takenPart(self_, m, child, value, m.children(id)[index + 1..]); } else { fact = taken(self_, m, child, value); }
         exits = exits || value.exits;
         if !self_.dry && !self_.culprits.contains(id) && owns(self_, m, m.typeOf(child)) && !ownedAs(self_, m, fact, m.typeOf(child), 0) { self_.culprits.insert(id, child); }
         if !is_record { continue; }
@@ -5883,33 +5910,62 @@ fn matchInputIsReadOnlyCollection(self_: Analyzer&, m: const Module&, id: u32, c
     return saw_collection;
 }
 
-// These guards inspect values only. In particular no consuming call, assignment,
-// closure or effect can keep the payload if the guard falls through.
-recursive fn observingGuard(self_: Analyzer&, m: const Module&, id: u32, depth: i64) -> bool {
+// A guard may inspect a value without consuming it. In a function
+// result also allow flat snapshots such as (work, $Row {cost: work.costs[i]}).
+// Find the final read of that owner without crossing a move or an effect.
+recursive fn observing(self_: Analyzer&, m: const Module&, id: u32, owner: u32, last: u32&, depth: i64) -> bool {
     if id == 0 { return true; }
     if depth >= 32 { return false; }
     let n = m.node(id);
     match n.tag {
-        reference, constant => { return true; },
-        scalar, logical => { return observingGuard(self_, m, n.a, depth + 1) && observingGuard(self_, m, n.b, depth + 1); },
+        reference => {
+            if owner != 0 && m.localBinding(id) == owner && self_.last_read[id] { last = id; }
+            return true;
+        },
+        constant => { return true; },
+        scalar, logical => {
+            return observing(self_, m, n.a, owner, last, depth + 1) &&
+                observing(self_, m, n.b, owner, last, depth + 1);
+        },
         project => {
             let signature = m.dispatchSignature(id);
-            if signature != 0 {
+            // An open row can leave a dispatch signature on a resolved field.
+            if signature != 0 && (owner == 0 || m.projectionVariants(n.b).len == 0) {
                 let member = calleeBinding(self_, m, id);
                 if !trusted(self_, m, member) || readerOwnMask(m, member) != 0 ||
                     holds(self_, m, n.ty) || !arrowsHaveNoConcreteEffects(m, signature, 1) { return false; }
             }
-            return observingGuard(self_, m, n.a, depth + 1);
+            return observing(self_, m, n.a, owner, last, depth + 1);
         },
         array_op => {
-            return m.arrayOperation(id) == collections::Op.length && observingGuard(self_, m, m.children(id)[0], depth + 1);
+            let op = m.arrayOperation(id);
+            if op != collections::Op.length && (owner == 0 || op != collections::Op.get) { return false; }
         },
         storage => {
             let op, error = ops::opFromCode(n.c);
-            return error == err::Error.none && op == ops::Op.length && observingGuard(self_, m, m.children(id)[0], depth + 1);
+            if error != err::Error.none || (op != ops::Op.length &&
+                (owner == 0 || (op != ops::Op.index && op != ops::Op.index_value))) { return false; }
+        },
+        construct => { return owner != 0 && observing(self_, m, n.b, owner, last, depth + 1); },
+        record, product => { if owner == 0 { return false; } },
+        call => {
+            if owner == 0 { return false; }
+            let info = m.call(id);
+            let callee = bindingIndex(self_, info.target);
+            if info.own != 0 || !trusted(self_, m, callee) || readerOwnMask(m, callee) != 0 ||
+                !arrowsHaveNoConcreteEffects(m, info.callee_type, info.arguments.len) ||
+                holds(self_, m, n.ty) || lends(self_, m, n.ty) || openType(self_, m, n.ty) { return false; }
+            for arg in info.arguments {
+                if calls(self_, m, m.typeOf(arg)) || !observing(self_, m, arg, owner, last, depth + 1) { return false; }
+            }
+            return true;
         },
         _ => { return false; },
     }
+    for child in m.children(id) {
+        if !observing(self_, m, child, owner, last, depth + 1) { return false; }
+    }
+    return true;
 }
 
 recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
@@ -5917,9 +5973,10 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let inputs = m.matchInputs(id);
     // A guard may expose a binding before a different arm is selected.
     // Only a fresh value or the last read of a unique local can transfer.
+    var ignored: u32 = 0;
     var transfer = inputs.len == 1;
     for branch in m.matchArms(id) {
-        if m.armRows(branch).len != 1 || !observingGuard(self_, m, branch.guard_, 0) { transfer = false; }
+        if m.armRows(branch).len != 1 || !observing(self_, m, branch.guard_, 0, ignored, 0) { transfer = false; }
     }
     var exits = false;
     for input, col in inputs {

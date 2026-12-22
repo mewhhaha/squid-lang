@@ -27,6 +27,18 @@ class Codegen(unittest.TestCase):
         subprocess.run(["node", HERE / "abi.mjs", CLI, self.work / "module.wasm"],
                        check=True, timeout=120)
 
+    def test_owner_with_result_snapshots(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/result_snapshot", "--no-cache")
+        # Mutating the returned owner changes neither the scalar observations
+        # nor the independently copied record.
+        for values, expected in [
+            ("#[]", "#[0, 9, 9, 0, 0, 0, 1]"),
+            ("#[4]", "#[4, 13, 9, 1, 1, 4, 2]"),
+            ("#[5, 6, 8]", "#[5, 14, 9, 3, 3, 5, 4]"),
+        ]:
+            with self.subTest(values=values):
+                self.assertEqual(cli("run", module, "run", values), expected)
+
     def test_producer_case_and_copied_scalar_loop(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/producer_block", "--no-cache")
         self.assertEqual(cli("run", module, "trace", "2"), "12")

@@ -36,6 +36,7 @@ struct Fact {
     loop_first: u32 = 0,
     loop_end: u32 = 0,
     minimum_owner: u32 = 0,
+    minimum_field: u32 = 0,
     minimum: u32 = 0,
     search_owner: u32 = 0,
     search_index: u32 = 0,
@@ -575,8 +576,20 @@ fn provenPathHere(units: const Module[:], m: const Module&, definitions: const u
                 }
             }
         }
+        if current.minimum_field != 0 && sameOwnerPath(m, definitions, target_path, extractOwnerPath(m, definitions, current.minimum_field)) {
+            let k, known = sameConstU32(m, definitions, index_node);
+            if known && k < current.minimum { return true; }
+        }
         if current.comparison != core::Op.none {
-            let op = current.comparison;
+            // A successful length != 0 guard is a strict lower bound.
+            // Keep the original fact for sentinel and range proofs.
+            var op = current.comparison;
+            if op == core::Op.not_equal {
+                let left, lhs_known = sameConstU32(m, definitions, current.left);
+                let right, rhs_known = sameConstU32(m, definitions, current.right);
+                if lhs_known && left == 0 { op = core::Op.less; }
+                else if rhs_known && right == 0 { op = core::Op.greater; }
+            }
             var lo_node: u32 = 0;
             var len_node: u32 = 0;
             var strict = false;
@@ -1446,7 +1459,7 @@ fn emptyReceiver(units: const Module[:], m: const Module&, id: u32) -> u32 {
         target = referenceTarget(units, m, m.call(id).target);
         arg = m.children(id)[0];
     }
-    if target.binding == 0 || target.unit == 0 || local(m, arg) == 0 { return 0; }
+    if target.binding == 0 || target.unit == 0 || arg == 0 { return 0; }
     let def .= units[target.unit-1];
     let body .= def.body(target.binding);
     if !body || !body.is_function || body.runtime || def.bodyParameters(body).len != 1 { return 0; }
@@ -1458,12 +1471,12 @@ fn emptyReceiver(units: const Module[:], m: const Module&, id: u32) -> u32 {
     if rhs.tag != core::Tag.constant || rhs.ty != types::u32_type || rhs.a != 0 { return 0; }
     let param = def.bodyParameters(body)[0].binding;
     if param == 0 { return 0; }
-    if lengthOwner(units, def, test.a) == param && scalarOperator(units, def, test) == core::Op.equal { return local(m, arg); }
+    if lengthOwner(units, def, test.a) == param && scalarOperator(units, def, test) == core::Op.equal { return arg; }
     if test.tag == core::Tag.associated && test.c != 0 &&
         storage::arrayElement(m.types, withoutUsage(m, m.typeOf(arg))).present &&
         local(def, lengthTargetNode(units, def, test.a, true)) == param &&
         scalarMethod(units, def, types::u32_type, test.c) == core::Op.equal {
-        return local(m, arg);
+        return arg;
     }
     return 0;
 }
@@ -1533,9 +1546,20 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
     } else {
         let owner = emptyReceiver(units, m, id);
         if owner != 0 {
-            out[count] = Fact {owner: 0, index: 0, minimum_owner: owner, minimum: 1, ..};
-            count++;
-            return;
+            let binding = local(m, owner);
+            if binding != 0 {
+                out[count] = Fact {owner: 0, index: 0, minimum_owner: binding, minimum: 1, ..};
+                count++;
+                return;
+            }
+            if m.node(owner).tag == core::Tag.project {
+                let path = extractOwnerPath(m, definitions, owner);
+                if path.binding != 0 && !path.open_fields {
+                    out[count] = Fact {owner: 0, index: 0, minimum_field: owner, minimum: 1, ..};
+                    count++;
+                    return;
+                }
+            }
         }
         let gl, gr, is_any_gt = matchSimdAnyGt(units, m, definitions, id);
         if is_any_gt {
