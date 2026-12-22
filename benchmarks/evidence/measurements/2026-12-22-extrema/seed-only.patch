@@ -1,0 +1,73 @@
+--- a/compiler-goose/src/direct/function_spark.goose
++++ b/compiler-goose/src/direct/function_spark.goose
+@@ -5925,12 +5925,13 @@
+     right: u32 = 0,
+     always_live: bool = false,
+     extremum: core::Op = core::Op.none,
++    selector: BindingRef = BindingRef { 0, 0 },
+     present: u32 = 0,
+ }
+
+ // The empty arm takes the item, the full arm takes the extremum of the
+ // existing value and the item. Only a proven always-live leaf reaches here.
+-fn optionalExtremum(g: Generator&, f: const Fn&, kc: const KnownClosure&, state: Ty, item: Ty) -> core::Op, u32 {
++fn optionalExtremum(g: Generator&, f: const Fn&, kc: const KnownClosure&, state: Ty, item: Ty, selector: BindingRef&) -> core::Op, u32 {
+     if kc.kind != 2 || kc.cap_count != 0 { return core::Op.none, 0; }
+     let flat, empty, present, element, tagged = canFlatten2VariantUnitSum(g, f, state, 0);
+     if !flat || !tagged || element != item { return core::Op.none, 0; }
+@@ -5958,7 +5959,7 @@
+             let pat = m.pattern(pat_id);
+             if pat.tag != core::PatternTag.constructor || m.constructor(pat.a).tag != present || pat.b == 0 ||
+                 m.pattern(pat.b).tag != core::PatternTag.bind { return core::Op.none, 0; }
+-            op_ = extremumCall(g, kc, ctor.b, m.pattern(pat.b).a, x, item);
++            op_ = extremumCall(g, kc, ctor.b, m.pattern(pat.b).a, x, item, selector);
+         }
+     }
+     if !saw_empty { return core::Op.none, 0; }
+@@ -6045,7 +6046,7 @@
+
+ // Match a selector of the form "case compare a b of K => b, _ => a".
+ // Resolve its contract in the closure's evidence context, just like a call.
+-fn extremumCall(g: Generator&, kc: const KnownClosure&, id: u32, acc: u32, x: u32, item: Ty) -> core::Op {
++fn extremumCall(g: Generator&, kc: const KnownClosure&, id: u32, acc: u32, x: u32, item: Ty, selector: BindingRef&) -> core::Op {
+     let src .= g.units[kc.unit - 1];
+     if acc == 0 || src.node(id).tag != core::Tag.call { return core::Op.none; }
+     let call = src.call(id);
+@@ -6095,7 +6096,7 @@
+     if err != Error.none { g.dropFailure(); return core::Op.none; }
+     let result = integerOrder(g, target, item, take);
+     if result != core::Op.none {
+-        g.recordInlined(select.unit, select.binding);
++        selector = select;
+         g.recordInlined(method.unit, method.binding);
+     }
+     return result;
+@@ -6140,7 +6141,7 @@
+     } else {
+         entry.always_live = (flags & 1) != 0 && alwaysContinues(g, f.known_closures[idx]);
+         if entry.always_live && state.len == 3 && isIntegerTag(g.types.node(item).tag) {
+-            let operation, tag = optionalExtremum(g, f, f.known_closures[idx], payload, item);
++            let operation, tag = optionalExtremum(g, f, f.known_closures[idx], payload, item, entry.selector);
+             entry.extremum = operation;
+             entry.present = tag;
+         }
+@@ -6222,13 +6223,13 @@
+         }
+         if entry.extremum != core::Op.none {
+             reportDecision(g, f, id, "loop", "proven", "optional_extremum");
+-            let best = w(g, payload, 1);
+-            lget(g, w(g, item, 0)); lget(g, best);
+-            lget(g, w(g, item, 0)); lget(g, best);
+-            let err = scalarOp(g, f, entry.extremum, item.ty, id);
++            let best = Val { item.ty, payload.start + 1, 1 };
++            let args = g.saveVals([best, item]);
++            let signature, err = curried(g, args, item.ty);
+             if err != Error.none { return err; }
+-            op(g, OP_select);
+-            lset(g, best);
++            let value, error = callTarget(g, f, entry.selector, args, signature, item.ty, rhs);
++            if error != Error.none { return error; }
++            lget(g, w(g, value, 0)); lset(g, w(g, best, 0));
+             continue;
+         }
+         let before = f.abort_sources;

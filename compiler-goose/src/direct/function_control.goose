@@ -19915,6 +19915,15 @@ recursive fn emitLoopCore(
     let inc_step: u32 = if ptr_view_step != 0 { ptr_view_step } else { 1 };
     var row = emit::ProjectedRow {};
     let scalar_guard = if has_source && !bottom_inc { zipScalarGuard(g, f, m, id, info, zipped_views, zipped_starts) } else { 0 };
+    var pairs: PairStep[16] = [PairStep {}; 16];
+    var pair_count: i64 = 0;
+    var pair_rhs: u32 = 0;
+    if seed_flags != 0 && scalar_guard == 0 && has_index && !thresh_skip.active {
+        let count, rhs = preparePairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, pairs);
+        pair_count = count;
+        pair_rhs = rhs;
+        if count != 0 { seedExtrema(g, f, pairs[0..count], index, end_loc); }
+    }
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
@@ -20176,13 +20185,11 @@ recursive fn emitLoopCore(
     }
     if row.binding != 0 { g.s.projected_rows.push(row); }
     var remaining = info.body;
-    var paired = false;
-    if seed_flags != 0 && scalar_guard == 0 && row.binding == 0 && has_index {
-        let used, err = emitPairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, remaining);
+    if pair_count != 0 {
+        let err = emitPairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, remaining, pairs[0..pair_count], pair_rhs);
         if err != Error.none { return err; }
-        paired = used;
     }
-    let body, error = stmt(g, f, remaining, scalar_guard != 0 || paired);
+    let body, error = stmt(g, f, remaining, scalar_guard != 0 || pair_count != 0);
     if row.binding != 0 { g.s.projected_rows.resize(g.s.projected_rows.len - 1); }
     f.inplace_carry_bind = saved_ic_bind;
     f.inplace_carry_val = saved_ic_val;

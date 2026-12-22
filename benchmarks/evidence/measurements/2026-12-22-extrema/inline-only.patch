@@ -1,0 +1,33 @@
+--- a/compiler-goose/src/direct/function_control.goose
++++ b/compiler-goose/src/direct/function_control.goose
+@@ -19922,7 +19922,6 @@
+         let count, rhs = preparePairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, pairs);
+         pair_count = count;
+         pair_rhs = rhs;
+-        if count != 0 { seedExtrema(g, f, pairs[0..count], index, end_loc); }
+     }
+     let exit = open(g, f, OP_block);
+     let top = open(g, f, OP_loop);
+--- a/compiler-goose/src/direct/function_spark.goose
++++ b/compiler-goose/src/direct/function_spark.goose
+@@ -6222,13 +6222,20 @@
+         }
+         if entry.extremum != core::Op.none {
+             reportDecision(g, f, id, "loop", "proven", "optional_extremum");
++            let tag = w(g, payload, 0);
+             let best = w(g, payload, 1);
++            lget(g, tag); i32Const(g, entry.present); op(g, OP_i32_ne);
++            open(g, f, OP_if_);
++            lget(g, w(g, item, 0)); lset(g, best);
++            i32Const(g, entry.present); lset(g, tag);
++            op(g, OP_else_);
+             lget(g, w(g, item, 0)); lget(g, best);
+             lget(g, w(g, item, 0)); lget(g, best);
+             let err = scalarOp(g, f, entry.extremum, item.ty, id);
+             if err != Error.none { return err; }
+             op(g, OP_select);
+             lset(g, best);
++            close(g, f);
+             continue;
+         }
+         let before = f.abort_sources;

@@ -28,16 +28,19 @@ fn requiresEvidence(g: const Generator&, target: BindingRef) -> bool {
     return false;
 }
 fn evidenceContext(g: Generator&, f: const Fn&, target: BindingRef, id: u32) -> u32 {
+    return callEvidenceContext(g, f.unit, f.evidence_context, target, id);
+}
+fn callEvidenceContext(g: Generator&, source: u32, context_: u32, target: BindingRef, id: u32) -> u32 {
     if !requiresEvidence(g, target) { return 0; }
-    if f.evidence_context == 0 { return f.unit; }
-    if id != 0 && f.unit != f.evidence_context {
-        let m .= g.units[f.unit - 1];
+    if context_ == 0 { return source; }
+    if id != 0 && source != context_ {
+        let m .= g.units[source - 1];
         var signature = m.typeOf(id);
         if m.node(id).tag == core::Tag.call { signature = m.call(id).callee_type; }
         let _, error = g.types.lower(m, signature, Env {});
-        if error == Error.none { return f.unit; }
+        if error == Error.none { return source; }
     }
-    return f.evidence_context;
+    return context_;
 }
 
 // Contract member symbols are local to each Core module. The members in
@@ -69,11 +72,11 @@ recursive fn hasContractArgumentIdentity(g: const Generator&, ty: Ty, depth: i64
     return true;
 }
 
-fn staticContractTarget(g: Generator&, f: const Fn&, id: u32) -> BindingRef, Error {
-    let m .= g.units[f.unit - 1];
+fn staticContractTarget(g: Generator&, source: u32, env: Env, context_: u32, id: u32) -> BindingRef, Error {
+    let m .= g.units[source - 1];
     let template = m.member_templates[m.node(id).a];
-    var context = f.evidence_context;
-    if context == 0 { context = f.unit; }
+    var context = context_;
+    if context == 0 { context = source; }
     let ct_unit = if template.contract.unit != 0 && g.hasUnit(template.contract.unit) { template.contract.unit } else { m.unit };
     let contract_owner .= g.units[ct_unit - 1];
     for contract in contract_owner.contracts {
@@ -83,7 +86,7 @@ fn staticContractTarget(g: Generator&, f: const Fn&, id: u32) -> BindingRef, Err
     }
     var parameters: Ty[>..<] = [];
     for argument in m.types.list(template.arguments) {
-        let resolved, error = g.types.lower(m, argument, f.env);
+        let resolved, error = g.types.lower(m, argument, env);
         if error != Error.none { return BindingRef { 0, 0 }, g.typeFailure(m, id); }
         if !hasContractArgumentIdentity(g, resolved, 0) {
             return BindingRef { 0, 0 }, g.fail(m, id, "a contract method whose type arguments are not first-order data");
@@ -134,7 +137,7 @@ fn staticContractTarget(g: Generator&, f: const Fn&, id: u32) -> BindingRef, Err
 }
 recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
-    let target, error = staticContractTarget(g, f, id);
+    let target, error = staticContractTarget(g, f.unit, f.env, f.evidence_context, id);
     if error != Error.none { return neverVal(), error; }
     let arguments = m.children(id);
     let values = g.reserveVals(arguments.len);

@@ -24,6 +24,6 @@ for version in 0.18.34 0.18.10; do
         taskset -c 5 ./measure 100000 48 "${modules[@]}" | sed "s/^/$process,/" >>"$version.csv"
     done
 done
-python3 -B "$here/verify.py" "$2" "$3"
+python3 -B "$here/verify.py" "$here/modules.sha256" "$2" "$3"
 bash "$here/trace.sh" >trace.csv
 python3 "$here/summarize.py"

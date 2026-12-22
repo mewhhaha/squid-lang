@@ -1,5 +1,6 @@
 """Run inside GDB with one module and at least three input items."""
 from collections import Counter
+import os
 import re
 import subprocess
 
@@ -15,8 +16,9 @@ asm = subprocess.check_output(['objdump', '-d', '-Mintel', '--no-show-raw-insn',
 # First guest function is stats. Its first long backward jump is the loop
 # backedge. Ignore jumps to the trap stubs below 0x1100.
 jumps = re.findall(r'([0-9a-f]+):\s+jmp\s+([0-9a-f]+) ', asm)
+min_span = int(os.environ.get("MIN_LOOP_SPAN", "1000"))
 head = next(int(b, 16) for a, b in jumps
-            if int(b, 16) >= 0x1100 and int(a, 16) - int(b, 16) > 1000)
+            if int(b, 16) >= 0x1100 and int(a, 16) - int(b, 16) > min_span)
 sym = subprocess.check_output(['nm', '-D', module], text=True)
 new = int(re.search(r'([0-9a-f]+) T wtime_aot_new', sym)[1], 16)
 gdb.execute('set disassembly-flavor intel')

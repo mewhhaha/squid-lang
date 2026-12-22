@@ -5924,6 +5924,181 @@ struct PairStep {
     left: u32 = 0,
     right: u32 = 0,
     always_live: bool = false,
+    extremum: core::Op = core::Op.none,
+    present: u32 = 0,
+}
+
+// The empty arm takes the item, the full arm takes the extremum of the
+// existing value and the item. Only a proven always-live leaf reaches here.
+fn optionalExtremum(g: Generator&, f: const Fn&, kc: const KnownClosure&, state: Ty, item: Ty) -> core::Op, u32 {
+    if kc.kind != 2 || kc.cap_count != 0 { return core::Op.none, 0; }
+    let flat, empty, present, element, tagged = canFlatten2VariantUnitSum(g, f, state, 0);
+    if !flat || !tagged || element != item { return core::Op.none, 0; }
+    let m .= g.units[kc.unit - 1];
+    let acc, x, body = binaryStreamBody(m, kc.id);
+    let mid = peelStreamExpr(m, body);
+    if acc == 0 || x == 0 || mid == 0 || m.node(mid).tag != core::Tag.match_ { return core::Op.none, 0; }
+    let inputs = m.matchInputs(mid);
+    let arms = m.matchArms(mid);
+    if inputs.len != 1 || localRef(m, inputs[0]) != acc || arms.len != 2 { return core::Op.none, 0; }
+    var op_ = core::Op.none;
+    var saw_empty = false;
+    for arm in arms {
+        let rows = m.armRows(arm);
+        if arm.guard_ != 0 || rows.len != 1 || m.rowPatterns(rows[0]).len != 1 { return core::Op.none, 0; }
+        let pat_id = m.rowPatterns(rows[0])[0];
+        let value, _ = streamAdapter(g, m, peelStreamExpr(m, arm.body), StreamAdapter.forward);
+        if value == 0 { return core::Op.none, 0; }
+        let ctor = m.node(value);
+        if ctor.tag != core::Tag.construct || m.constructor(ctor.a).tag != present || ctor.b == 0 { return core::Op.none, 0; }
+        if isNullMatchPattern(m, pat_id, empty, false) {
+            if localRef(m, ctor.b) != x { return core::Op.none, 0; }
+            saw_empty = true;
+        } else {
+            let pat = m.pattern(pat_id);
+            if pat.tag != core::PatternTag.constructor || m.constructor(pat.a).tag != present || pat.b == 0 ||
+                m.pattern(pat.b).tag != core::PatternTag.bind { return core::Op.none, 0; }
+            op_ = extremumCall(g, kc, ctor.b, m.pattern(pat.b).a, x, item);
+        }
+    }
+    if !saw_empty { return core::Op.none, 0; }
+    return op_, present;
+}
+
+// For a nonempty source, replace only an absent seed by the neutral
+// integer bound. Existing seeds, including both endpoints, are data.
+fn seedExtrema(g: Generator&, f: Fn&, plan: const PairStep[:], index: u32, end_loc: u32) {
+    var opened = false;
+    for entry in plan {
+        if entry.extremum == core::Op.none { continue; }
+        if !opened {
+            lget(g, index); lget(g, end_loc); op(g, OP_i32_lt_u);
+            open(g, f, OP_if_);
+            opened = true;
+        }
+        let tag = w(g, entry.state, 1);
+        lget(g, tag); i32Const(g, entry.present); op(g, OP_i32_ne);
+        open(g, f, OP_if_);
+        let item = g.types.node(g.types.node(entry.callback.ty).b).a;
+        let min = entry.extremum == core::Op.less;
+        match g.types.node(item).tag {
+            u8_ => { i32Const(g, if min { 255 } else { 0 }); },
+            u16_ => { i32Const(g, if min { 65535 } else { 0 }); },
+            u32_ => { i32Const(g, if min { 0xffffffff } else { 0 }); },
+            u64_ => { i64Const(g, if min { -1 } else { 0 }); },
+            i8_ => { i32Const(g, if min { 127 } else { 0xffffff80 }); },
+            i16_ => { i32Const(g, if min { 32767 } else { 0xffff8000 }); },
+            i32_ => { i32Const(g, if min { 0x7fffffff } else { 0x80000000 }); },
+            i64_ => { i64Const(g, if min { 0x7fffffffffffffff } else { (-0x7fffffffffffffff) - 1 }); },
+            _ => { assert(false); },
+        }
+        lset(g, w(g, entry.state, 2));
+        i32Const(g, entry.present); lset(g, tag);
+        close(g, f);
+    }
+    if opened { close(g, f); }
+}
+
+// Prove the comparison from its implementation. Check the three actual
+// result tags, since a custom order can reverse them or group distinct keys.
+fn integerOrder(g: Generator&, target: BindingRef, item: Ty, take: u32) -> core::Op {
+    let cmp = recordAliasChain(g, target);
+    if !g.hasUnit(cmp.unit) { return core::Op.none; }
+    let m .= g.units[cmp.unit - 1];
+    let body .= m.body(cmp.binding);
+    if !body || !body.is_function || body.runtime || body.exported { return core::Op.none; }
+    let params = m.bodyParameters(body);
+    if params.len != 2 || params[0].binding == 0 || params[1].binding == 0 { return core::Op.none; }
+    for p in params {
+        let ty, ok = lowerInEnv(g, m, p.ty, Env {});
+        if !ok || ty != item { return core::Op.none; }
+    }
+    let root = unwrapStreamBody(m, body.root);
+    if root == 0 || m.node(root).tag != core::Tag.block_ { return core::Op.none; }
+    let stmts = m.children(root);
+    if stmts.len != 3 { return core::Op.none; }
+    var selected = core::Op.none;
+    var tags: u32[3] = [0; 3];
+    for stmt_id, i in stmts {
+        var ret = m.node(stmt_id);
+        if i < 2 {
+            if ret.tag != core::Tag.if_stmt || ret.c != 0 { return core::Op.none; }
+            let test = m.node(ret.a);
+            if !isScalarOrAssocOp(test) || localRef(m, test.a) != params[0].binding ||
+                localRef(m, test.b) != params[1].binding { return core::Op.none; }
+            let op_, alias, ok = resolveSparkScalarOp(g, m, test.op, test.c, test.tag == core::Tag.associated, item);
+            if !ok || (i == 0 && op_ != core::Op.less) || (i == 1 && op_ != core::Op.greater) { return core::Op.none; }
+            if alias.binding != 0 { g.recordInlined(alias.unit, alias.binding); }
+            ret = m.node(unwrapSingleBody(m, ret.b));
+        }
+        if ret.tag != core::Tag.return_ || ret.c != 0 || ret.a == 0 { return core::Op.none; }
+        let value = m.node(ret.a);
+        if value.tag != core::Tag.construct || value.b != 0 { return core::Op.none; }
+        tags[i] = m.constructor(value.a).tag;
+    }
+    if tags[0] == tags[1] || tags[0] == tags[2] || tags[1] == tags[2] { return core::Op.none; }
+    if take == tags[0] { selected = core::Op.greater; }
+    if take == tags[1] { selected = core::Op.less; }
+    if selected != core::Op.none { g.recordInlined(cmp.unit, cmp.binding); }
+    return selected;
+}
+
+// Match a selector of the form "case compare a b of K => b, _ => a".
+// Resolve its contract in the closure's evidence context, just like a call.
+fn extremumCall(g: Generator&, kc: const KnownClosure&, id: u32, acc: u32, x: u32, item: Ty) -> core::Op {
+    let src .= g.units[kc.unit - 1];
+    if acc == 0 || src.node(id).tag != core::Tag.call { return core::Op.none; }
+    let call = src.call(id);
+    if call.arguments.len != 2 || localRef(src, call.arguments[0]) != acc ||
+        localRef(src, call.arguments[1]) != x { return core::Op.none; }
+    let select = recordAliasChain(g, g.resolve(src, call.target));
+    if !g.hasUnit(select.unit) { return core::Op.none; }
+    let m .= g.units[select.unit - 1];
+    let body .= m.body(select.binding);
+    if !body || !body.is_function || body.runtime || body.exported { return core::Op.none; }
+    let params = m.bodyParameters(body);
+    let mid = peelStreamExpr(m, body.root);
+    if params.len != 2 || mid == 0 || m.node(mid).tag != core::Tag.match_ { return core::Op.none; }
+    let inputs = m.matchInputs(mid);
+    let arms = m.matchArms(mid);
+    if inputs.len != 1 || m.node(inputs[0]).tag != core::Tag.call || arms.len != 2 { return core::Op.none; }
+    let test = m.call(inputs[0]);
+    if test.arguments.len != 2 { return core::Op.none; }
+    var take: u32 = 0;
+    for arm, i in arms {
+        let rows = m.armRows(arm);
+        if params[i].binding == 0 || arm.guard_ != 0 || rows.len != 1 || m.rowPatterns(rows[0]).len != 1 ||
+            localRef(m, test.arguments[i]) != params[i].binding ||
+            localRef(m, peelStreamExpr(m, arm.body)) != params[1 - i].binding { return core::Op.none; }
+        let p = m.pattern(m.rowPatterns(rows[0])[0]);
+        if i == 0 {
+            if p.tag != core::PatternTag.constructor || p.b != 0 { return core::Op.none; }
+            take = m.constructor(p.a).tag;
+        } else if p.tag != core::PatternTag.wildcard { return core::Op.none; }
+    }
+    let method = recordAliasChain(g, g.resolve(m, test.target));
+    if !g.hasUnit(method.unit) { return core::Op.none; }
+    let tm .= g.units[method.unit - 1];
+    let stub .= tm.body(method.binding);
+    if !stub || tm.node(stub.root).tag != core::Tag.contract_method { return core::Op.none; }
+    let formal = tm.bodyParameters(stub);
+    let args = tm.children(stub.root);
+    if formal.len != 2 || args.len != 2 { return core::Op.none; }
+    var env = Env {};
+    for arg, i in args {
+        if formal[i].binding == 0 || localRef(tm, arg) != formal[i].binding { return core::Op.none; }
+        g.types.match_(tm, formal[i].ty, item, env);
+    }
+    let context = callEvidenceContext(g, kc.unit, kc.evidence_context, select, id);
+    let evidence = callEvidenceContext(g, select.unit, context, method, inputs[0]);
+    let target, err = staticContractTarget(g, method.unit, env, evidence, stub.root);
+    if err != Error.none { g.dropFailure(); return core::Op.none; }
+    let result = integerOrder(g, target, item, take);
+    if result != core::Op.none {
+        g.recordInlined(select.unit, select.binding);
+        g.recordInlined(method.unit, method.binding);
+    }
+    return result;
 }
 
 recursive fn planPair(g: Generator&, f: const Fn&, state: Val, callback: Val, item: Ty, flags: u32,
@@ -5964,16 +6139,21 @@ recursive fn planPair(g: Generator&, f: const Fn&, state: Val, callback: Val, it
         entry.right = w(g, r, 0);
     } else {
         entry.always_live = (flags & 1) != 0 && alwaysContinues(g, f.known_closures[idx]);
+        if entry.always_live && state.len == 3 && isIntegerTag(g.types.node(item).tag) {
+            let operation, tag = optionalExtremum(g, f, f.known_closures[idx], payload, item);
+            entry.extremum = operation;
+            entry.present = tag;
+        }
     }
     plan[count] = entry;
     count += 1;
     return true;
 }
 
-recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, flags: u32, remaining: u32&) -> bool, Error {
+fn preparePairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, flags: u32, plan: PairStep[16]&) -> i64, u32 {
     let m .= g.units[f.unit - 1];
     if g.s.replaying || g.runtime_().has_fork || info.pattern == 0 || m.node(info.body).tag != core::Tag.suite ||
-        m.pattern(info.pattern).tag != core::PatternTag.bind || isShadowVal(g, state) { return false, Error.none; }
+        m.pattern(info.pattern).tag != core::PatternTag.bind || isShadowVal(g, state) { return 0, 0; }
     // Only the canonical loop may overwrite the private iteration locals.
     // The remaining statements check demand and forward the new state.
     let carry = m.loopCarries(id)[0];
@@ -5981,17 +6161,17 @@ recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
     let rhs = streamStepStmts(m, stmts, carry.backedge, id, true);
     let ok, step, arg, x = matchCurriedApply2(m, rhs);
     if !ok || !streamField(m, arg, carry.iteration, "value") ||
-        localRef(m, x) != m.pattern(info.pattern).a { return false, Error.none; }
-    let item, found = bindGet(g, f, localRef(m, x));
-    if !found || !isScalarTag(tagOf(g, item.ty)) { return false, Error.none; }
+        localRef(m, x) != m.pattern(info.pattern).a { return 0, 0; }
+    let item, found = lowerInEnv(g, m, m.pattern(info.pattern).ty, f.env);
+    if !found || !isScalarTag(tagOf(g, item)) { return 0, 0; }
     let holds, err = g.contentsHoldMemory(state.ty);
-    if holds || err != Error.none { return false, Error.none; }
+    if holds || err != Error.none { return 0, 0; }
     let head, present = bindGet(g, f, step);
-    if !present || head.len != 2 { return false, Error.none; }
+    if !present || head.len != 2 { return 0, 0; }
     let idx = streamClosure(g, f, step);
-    if idx < 0 { return false, Error.none; }
+    if idx < 0 { return 0, 0; }
     let kc = f.known_closures[idx];
-    if kc.kind != 2 || kc.caps_from_env { return false, Error.none; }
+    if kc.kind != 2 || kc.caps_from_env { return 0, 0; }
     var callback = head;
     var root = state;
     var root_flags = flags;
@@ -6000,23 +6180,33 @@ recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
         let tm .= g.units[kc.unit - 1];
         let acc, element, body = binaryStreamBody(tm, kc.id);
         let suite = unwrapStreamBody(tm, body);
-        if acc == 0 || element == 0 || body == 0 || tm.node(suite).tag != core::Tag.block_ || tm.children(suite).len != 6 { return false, Error.none; }
+        if acc == 0 || element == 0 || body == 0 || tm.node(suite).tag != core::Tag.block_ || tm.children(suite).len != 6 { return 0, 0; }
         var selection = StreamSelection { consecutive: true };
         let child = streamYieldTarget(g, f, idx, tm.children(suite), acc, element, selection);
-        if child < 0 || !selection.consecutive { return false, Error.none; }
+        if child < 0 || !selection.consecutive { return 0, 0; }
         callback = kc.caps[0];
         root = Val { streamPayload(g, state.ty), state.start + 1, state.len - 1 };
         root_flags >>= 1;
     }
     // Every node accounts for a distinct flag word in the carry (at
     // most 16 words). A nested pair needs two branches and three leaves.
-    var plan: PairStep[16] = [PairStep {}; 16];
     var count: i64 = 0;
-    if root.ty == 0 || !planPair(g, f, root, callback, item.ty, root_flags, plan, count) ||
-        count < 5 { return false, Error.none; }
+    if root.ty == 0 || !planPair(g, f, root, callback, item, root_flags, plan, count) ||
+        count < 5 { return 0, 0; }
 
+    return count, rhs;
+}
+
+recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val,
+    flags: u32, remaining: u32&, plan: const PairStep[:], rhs: u32) -> Error {
+    let m .= g.units[f.unit - 1];
+    let carry = m.loopCarries(id)[0];
+    let stmts = m.children(info.body);
+    let item, found = bindGet(g, f, m.pattern(info.pattern).a);
+    if !found { return g.fail(m, id, "missing scalar reduction item"); }
+    let root = plan[plan.len - 1].state;
     reportDecision(g, f, id, "loop", "proven", "paired_steps");
-    for entry in plan[0..count] {
+    for entry in plan {
         let flag = w(g, entry.state, 0);
         if entry.callback.len == 0 {
             if entry.always_live { continue; }
@@ -6030,9 +6220,20 @@ recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
             lget(g, flag);
             open(g, f, OP_if_);
         }
+        if entry.extremum != core::Op.none {
+            reportDecision(g, f, id, "loop", "proven", "optional_extremum");
+            let best = w(g, payload, 1);
+            lget(g, w(g, item, 0)); lget(g, best);
+            lget(g, w(g, item, 0)); lget(g, best);
+            let err = scalarOp(g, f, entry.extremum, item.ty, id);
+            if err != Error.none { return err; }
+            op(g, OP_select);
+            lset(g, best);
+            continue;
+        }
         let before = f.abort_sources;
         let next, error = applyEvaluatedChain(g, f, entry.callback, g.saveVals([payload, item]), rhs, false);
-        if error != Error.none { return false, error; }
+        if error != Error.none { return error; }
         if f.abort_sources != before { abortExit(g, f, true); }
         var from = next;
         var to = entry.state;
@@ -6042,10 +6243,10 @@ recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
             to = payload;
         }
         let copied = copyParallel(g, f, from, to, rhs);
-        if copied != Error.none { return false, copied; }
+        if copied != Error.none { return copied; }
         if !entry.always_live { close(g, f); }
     }
-    let live = plan[count - 1].always_live;
+    let live = plan[plan.len - 1].always_live;
     if root.start != state.start && (!live || (flags & 1) == 0) {
         lget(g, w(g, root, 0)); lset(g, w(g, state, 0));
     }
@@ -6057,7 +6258,7 @@ recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
     } else {
         bindPut(g, f, m.node(stmts[0]).a, state);
     }
-    return true, Error.none;
+    return Error.none;
 }
 
 fn streamCounterOp(m: const Module&, id: u32, op_: core::Op, counter: u32, literal: u32) -> bool {

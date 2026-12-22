@@ -11,9 +11,9 @@ import bench
 rng = random.Random(142)
 checks = [[], [1], [0], [0xffffffff], [7, 7, 7], [2, 1, 1, 0xffffffff], [2, 1, 3, 7, 0, 9]]
 checks += [[rng.getrandbits(32) for i in range(rng.randrange(1024))] for _ in range(100)]
-for aot in sys.argv[1:]:
+for aot in sys.argv[2:]:
     with tempfile.TemporaryDirectory() as work:
-        for line in Path(__file__).with_name('modules.sha256').read_text().splitlines():
+        for line in Path(sys.argv[1]).read_text().splitlines():
             name = Path(line.split()[1]).stem
             invoke, drop = bench.guest(aot, work, name)
             for xs in checks:

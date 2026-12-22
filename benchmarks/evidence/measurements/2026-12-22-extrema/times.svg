@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="398" viewBox="0 0 1000 398">
+  <title>Native CPU time per 100,000 integers on wtime 0.18.34 x64</title>
+  <rect width="1000" height="398" rx="14" fill="#f6f9fc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#18324a">
+    <text x="26" y="40" font-weight="bold" font-size="24">Min and max in a nested reduction</text>
+    <text x="26" y="72" font-size="17">Native x64 · 100,000 U32s · Median thread CPU time in milliseconds · Lower is better</text>
+    <g font-size="17" font-weight="bold">
+      <text x="268" y="111">Ascending input</text><text x="630" y="111">Shuffled input</text>
+    </g>
+    <path d="M267 124V363M629 124V363" stroke="#9eafbf" stroke-width="2"/>
+    <g font-size="17">
+      <text x="26" y="155">Nested before</text>
+      <rect x="268" y="135" width="259.0" height="28" fill="#405ca1"/><text x="537.0" y="155">1.650</text>
+      <rect x="630" y="135" width="216.9" height="28" fill="#405ca1"/><text x="856.9" y="155">1.382</text>
+      <text x="26" y="203">Move optional checks</text>
+      <rect x="268" y="183" width="130.9" height="28" fill="#7f94bd"/><text x="408.9" y="203">0.834</text>
+      <rect x="630" y="183" width="115.5" height="28" fill="#7f94bd"/><text x="755.5" y="203">0.736</text>
+      <text x="26" y="251">Inline comparisons</text>
+      <rect x="268" y="231" width="75.1" height="28" fill="#567ab6"/><text x="353.1" y="251">0.478</text>
+      <rect x="630" y="231" width="63.6" height="28" fill="#567ab6"/><text x="703.6" y="251">0.405</text>
+      <text x="26" y="299">Both changes</text>
+      <rect x="268" y="279" width="66.8" height="28" fill="#007964"/><text x="344.8" y="299">0.426</text>
+      <rect x="630" y="279" width="59.1" height="28" fill="#007964"/><text x="699.1" y="299">0.376</text>
+      <text x="26" y="347">Direct loop</text>
+      <rect x="268" y="327" width="31.6" height="28" fill="#738499"/><text x="309.6" y="347">0.202</text>
+      <rect x="630" y="327" width="28.3" height="28" fill="#738499"/><text x="668.3" y="347">0.180</text>
+    </g>
+  </g>
+</svg>

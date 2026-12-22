@@ -50,6 +50,26 @@ leaves still check their own flags. On empty input the untouched seed
 goes to the original finalizers. The [paired measurements](../evidence/measurements/2026-12-22-always-continue/README.md)
 show what this second optimization saves.
 
+## When an optional integer becomes a scalar
+
+A proven live leaf can drop its per-item presence check if its empty arm
+takes the input and its present arm keeps the smaller or larger value.
+The compiler follows the actual selector and the resolved comparison
+implementation. It checks the integer operands, the three result tags
+and which argument each arm returns. Unknown orderings, floats and
+possibly disabled leaves keep their ordinary callbacks.
+
+For a nonempty input only, an absent minimum starts at the greatest
+integer and an absent maximum at the least. The first comparison then
+gives exactly the first item, even if it equals that limit. The result
+stays present by induction. A supplied value remains the initial value.
+An empty input skips initialization entirely. The optional tag remains
+available to the original finalizer and the nested result is unchanged.
+
+See the [executed cases](../../compiler-goose/tests/fixtures/consumer_extrema.sq)
+and [separate measurements](../evidence/measurements/2026-12-22-extrema/README.md)
+for moving these checks and inlining the comparisons.
+
 ## Why the rule holds
 
 For each internal pair, its flag equals the OR of the live flags below it.

@@ -185,36 +185,75 @@ io run (n: U32): U32 =>
                 for arg, expected in cases:
                     self.assertEqual(cli("run", module, "stats", arg), expected)
 
-    def test_independent_pair_cancellation(self):
-        def compile_pairs(name, expected, continuing):
-            module = self.work / (name + ".wasm")
-            source = ROOT / "compiler-goose/tests/fixtures" / (name + ".sq")
-            build = subprocess.run(
-                [COMPILER, "build-project", source, module, "--std-root", ROOT / "std",
-                 "--prelude", ROOT / "std/prelude.sq", "--report-alloc"],
-                capture_output=True, text=True, timeout=60, check=True)
-            self.assertEqual(build.stderr.count("reason=paired_steps"), expected, build.stderr)
-            self.assertEqual(build.stderr.count("reason=always_continue_leaf"), continuing, build.stderr)
-            return module
+    def compile_pairs(self, source, expected, continuing, extrema):
+        module = self.work / source.with_suffix(".wasm").name
+        build = subprocess.run(
+            [COMPILER, "build-project", source, module, "--std-root", ROOT / "std",
+             "--prelude", ROOT / "std/prelude.sq", "--report-alloc"],
+            capture_output=True, text=True, timeout=60, check=True)
+        for reason, count in [("paired_steps", expected), ("always_continue_leaf", continuing),
+                              ("optional_extremum", extrema)]:
+            self.assertEqual(build.stderr.count(f"reason={reason}"), count, build.stderr)
+        return module
 
+    def test_independent_pair_cancellation(self):
+        fixtures = ROOT / "compiler-goose/tests/fixtures"
         # All four stats leaves continue. In the cancellation fixture only
         # demand's counter and mixed's adder have both a live seed and proof.
-        compile_pairs("consumer_nested", 1, 4)
-        module = compile_pairs("consumer_cancellation", 4, 2)
+        stats = self.compile_pairs(fixtures / "consumer_nested.sq", 1, 4, 2)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", stats], text=True, timeout=30)
+        body, = re.findall(r"^  \(func \$named\.stats#.*?(?=^  \()", wat, re.M | re.S)
+        # After the element load there is no per-item presence test or call.
+        loop = body.split("loop ", 1)[1].split("br 0 ", 1)[0].split("i32.load", 1)[1]
+        self.assertNotRegex(loop, r"\b(call|call_indirect|if|br_if|br_table)\b")
+        for op in ("i32.lt_u", "i32.gt_u"):
+            self.assertRegex(loop, rf"{re.escape(op)}\s+select")
+        module = self.compile_pairs(fixtures / "consumer_cancellation.sq", 4, 2, 0)
+        extrema = self.compile_pairs(fixtures / "consumer_extrema.sq", 6, 15, 9)
         for flags in ((), ("--aot",)):
-            for export, cases in [
-                ("stops", [(0, 111), (1, 111), (3, 113), (6, 114)]),
-                ("demand", [(0, 0), (1, 111), (4, 411)]),
-                ("replaced", [(0, 0), (2, 222), (4, 4)]),
-                ("wrapped", [(0, 0), (4, 7)]),
-                ("owned", [(0, 6), (4, 14)]),
-                ("together", [(0, 0), (1, 111), (5, 115)]),
-                ("seeded", [(0, 0), (1, 11), (2, 211), (4, 11)]),
-                ("mixed", [(0, 0), (1, 111), (2, 331), (4, 401)]),
+            for program, export, cases in [
+                (extrema, "bounds", [(0, 987), (1, 111), (5, 115)]),
+                (extrema, "supplied", [(0, 270), (3, 273), (7, 297)]),
+                (extrema, "gated", [(0, 900), (2, 921), (3, 131)]),
+                (extrema, "signed", [(1, 4)]),
+                (extrema, "floating", [(1, 4)]),
+                (extrema, "custom", [(4, 417)]),
+                (module, "stops", [(0, 111), (1, 111), (3, 113), (6, 114)]),
+                (module, "demand", [(0, 0), (1, 111), (4, 411)]),
+                (module, "replaced", [(0, 0), (2, 222), (4, 4)]),
+                (module, "wrapped", [(0, 0), (4, 7)]),
+                (module, "owned", [(0, 6), (4, 14)]),
+                (module, "together", [(0, 0), (1, 111), (5, 115)]),
+                (module, "seeded", [(0, 0), (1, 11), (2, 211), (4, 11)]),
+                (module, "mixed", [(0, 0), (1, 111), (2, 331), (4, 401)]),
             ]:
                 for n, expected in cases:
                     with self.subTest(export=export, n=n, flags=flags):
-                        self.assertEqual(cli("run", *flags, module, export, str(n)), str(expected))
+                        self.assertEqual(cli("run", *flags, program, export, str(n)), str(expected))
+
+    def test_integer_extremum_endpoints(self):
+        # A singleton at either limit must give two present, equal results.
+        source = self.work / "endpoints.sq"
+        exports = []
+        with source.open("w") as out:
+            out.write('import * as consume from "std/consume"\nimport * as iter from "std/iter"\n')
+            for bits in (8, 16, 32, 64):
+                sign = 1 << (bits - 1)
+                for ty, low, high in [(f"u{bits}", 0, 2 * sign - 1), (f"i{bits}", -sign, sign - 1)]:
+                    exports.append(f"check_{ty}")
+                    out.write(f"""
+io check_{ty} (n: U32): U32 =>
+  let x = if n == 0 then ({low}{ty}) else {high}{ty}
+  let sinks = consume.both (consume.count (), consume.both (consume.min (), consume.max ()))
+  let (count, (lo, hi)) = iter.reduce sinks #[x]
+  if Maybe.unwrap_or 1 lo != x or Maybe.unwrap_or 1 hi != x: return 0
+  return count
+""")
+        module = self.compile_pairs(source, len(exports), 3 * len(exports), 2 * len(exports))
+        for export in exports:
+            for n in ("0", "1"):
+                with self.subTest(export=export, n=n):
+                    self.assertEqual(cli("run", "--aot", module, export, n), "1")
 
     def test_wide_callback_inputs(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/wide_callbacks")
