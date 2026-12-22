@@ -8249,6 +8249,17 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
     }
     return assign(g, f, Vals { plain_values.start, plain }, Vals { plain_targets.start, plain }, id);
 }
+// A known push may only grow its destination. On alias use the normal
+// checked read, the same fallback as a failed speculative view check.
+fn guardStreamView(g: Generator&, f: Fn&, id: u32, slot: u32, base: u32, state: Val) -> u32 {
+    let checked = local32(g, f);
+    lget(g, base); i32Const(g, 0);
+    lget(g, slot); lget(g, w(g, state, 1));
+    op(g, OP_i32_ne); op(g, OP_select); lset(g, checked);
+    reportDecision(g, f, id, "loop", "guarded", "stream_view");
+    return checked;
+}
+
 // Speculatively validates a View handle and computes its shifted base address
 // without trapping; returns 0 in `vbase` when the view is stale, out-of-bounds,
 // or (if `require_immutable`) backed by mutable growable storage.
@@ -8727,6 +8738,7 @@ recursive fn resizeFree(
     left: i64&,
     kc_depth: i64,
     captures: const ResizeClosureBindings&,
+    cursor_push: u32 = 0,
 ) -> bool {
     if id == 0 { return true; }
     if left <= 0 { return false; }
@@ -8734,8 +8746,11 @@ recursive fn resizeFree(
     let n = m.node(id);
     let f .= enclosing;
     fn child(node: u32) -> bool {
-        return resizeFree(g, enclosing, m, node, left, kc_depth, captures);
+        return resizeFree(g, enclosing, m, node, left, kc_depth, captures, cursor_push);
     }
+    // A matched yield calls a known push on a separate destination.
+    // The expression producing the item must still be checked.
+    if id == cursor_push { return child(n.b); }
     match n.tag {
         suite, block_, product, record, array, break_ => {
             for item in m.children(id) {
@@ -9055,14 +9070,14 @@ recursive fn resizeFree(
     }
 }
 
-fn noStorageResize(g: const Generator&, m: const Module&, id: u32, left: i64&) -> bool {
+fn noStorageResize(g: const Generator&, m: const Module&, id: u32, left: i64&, cursor_push: u32 = 0) -> bool {
     let empty = ResizeClosureBindings {};
-    return resizeFree(g, null, m, id, left, 0, empty);
+    return resizeFree(g, null, m, id, left, 0, empty, cursor_push);
 }
 
-fn noStorageResizeInFn(g: const Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&) -> bool {
+fn noStorageResizeInFn(g: const Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&, cursor_push: u32 = 0) -> bool {
     let empty = ResizeClosureBindings {};
-    return resizeFree(g, f, m, id, left, 0, empty);
+    return resizeFree(g, f, m, id, left, 0, empty, cursor_push);
 }
 
 fn inResizedSet(set: const u32[16]&, len: i64, b: u32) -> bool {
@@ -9624,7 +9639,7 @@ fn bindingResizedInLoop(m: const Module&, loop_id: u32, b: u32, resized: const u
     }
     return false;
 }
-fn rangeOwner(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, selective_resize: bool, resized: const u32[16]&, resized_len: i64) -> Val, bool {
+fn rangeOwner(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, selective_resize: bool, resized: const u32[16]&, resized_len: i64, cursor_push: u32) -> Val, bool {
     let m .= g.units[f.unit - 1];
     if info.pattern == 0 { return neverVal(), false; }
     let pattern = m.pattern(info.pattern);
@@ -9654,7 +9669,7 @@ fn rangeOwner(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, selective_re
     }
     if tag == wasmty::Tag.view {
         var budget: i64 = 256;
-        if !noStorageResize(g, m, info.body, budget) { return neverVal(), false; }
+        if !noStorageResize(g, m, info.body, budget, cursor_push) { return neverVal(), false; }
         return handle, true;
     }
     var receiver_node: u32 = info.end;
@@ -21008,6 +21023,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     var zipped_views = Vals {};
     var zipped_starts = Words {};
     var range = CheckedRange {};
+    let cursor_push, cursor_state = streamCursor(g, f, id, info, iteration);
     var body_no_resize_budget: i64 = 2048;
     let body_no_resize = noStorageResizeInFn(g, f, m, info.body, body_no_resize_budget) ||
         !storageFacts(g, f, m, info.body).unknown;
@@ -21166,7 +21182,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if error != Error.none { return first, error; }
             let copied = copy(g, f, first, valOf1(g, wasmty::u32_, index), id);
             if copied != Error.none { return neverVal(), copied; }
-            let handle, is_view = rangeOwner(g, f, id, info, selective_resize, resized_bindings, resized_len);
+            let handle, is_view = rangeOwner(g, f, id, info, selective_resize, resized_bindings, resized_len, cursor_push);
             if handle.ty != wasmty::never && !is_view {
                 let base, len = ensureCheckedArray(g, f, handle);
                 end = valOf1(g, wasmty::u32_, len);
@@ -21229,6 +21245,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                     range.end_local = vlen;
                     range.is_view = true;
                     range.view_start = vstart;
+                    if cursor_push != 0 {
+                        range.base = guardStreamView(g, f, id, vslot, range.base, cursor_state);
+                        range.trusted_view = false;
+                    }
                 } else {
                     range.end_local = vlen;
                 }
@@ -21384,9 +21404,11 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                             range.view_start = vstart;
                         } else {
                             var budget: i64 = 256;
-                            let static_safe = noStorageResizeInFn(g, f, m, info.body, budget);
-                            let vbase = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, !static_safe);
-                            source_view_base = vbase;
+                            let safe = noStorageResizeInFn(g, f, m, info.body, budget, cursor_push);
+                            source_view_base = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, !safe);
+                            if safe && cursor_push != 0 {
+                                source_view_base = guardStreamView(g, f, id, vslot, source_view_base, cursor_state);
+                            }
                         }
                     } else {
                         range.end_local = vlen;
@@ -21971,9 +21993,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             op(g, OP_else_);
         }
         var range_step: u32 = 1;
-        let collecting = prepareStreamCursor(g, f, id, info, iteration) ||
-            (has_index && ramp_flag == 0xffffffff &&
-             prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step));
+        let collecting = (has_index && ramp_flag == 0xffffffff &&
+            prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step)) ||
+            prepareStreamCursor(g, f, id, cursor_state);
         let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
         if collecting { f.append_slot = 0xffffffff; }
         if ramp_flag != 0xffffffff { close(g, f); }

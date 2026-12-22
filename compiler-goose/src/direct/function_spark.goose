@@ -7178,41 +7178,62 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
     return true, Error.none;
 }
 
-// A producer with an open-ended cursor has no trip count to reserve.
-// The sole backedge must carry the result of exactly the known push
-// callback. Cache only the stable table entry. Its length, capacity and
-// data pointer can all change on each push.
-fn prepareStreamCursor(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals) -> bool {
-    if info.kind != core::LoopKind.forever || g.runtime_().has_fork || f.append_slot != 0xffffffff { return false; }
+// Follow the value carried to the next iteration. A conditional yield
+// leaves it unchanged on the path that did not call the consumer.
+recursive fn cursorPush(m: const Module&, body: u32, state: u32, back: u32, depth: u32) -> u32, u32 {
+    if depth > 16 || back == 0 { return 0, 0; }
+    let root = unwrapStreamBody(m, body);
+    if m.node(root).tag != core::Tag.suite && m.node(root).tag != core::Tag.block_ { return 0, 0; }
+    let stmts = m.children(root);
+    for id, at in stmts {
+        let n = m.node(id);
+        if n.tag == core::Tag.if_stmt {
+            for join in m.branchMerges(id) {
+                if join.result != back { continue; }
+                if join.else_binding == state { return cursorPush(m, n.b, state, join.then_binding, depth + 1); }
+                if n.c != 0 && join.then_binding == state { return cursorPush(m, n.c, state, join.else_binding, depth + 1); }
+                return 0, 0;
+            }
+        }
+        if n.tag != core::Tag.bind || at + 3 > stmts.len { continue; }
+        let rhs, _, _ = streamAdvance(m, stmts[at..at + 3], back, false);
+        if rhs == 0 { continue; }
+        let ok, step, acc, _ = matchCurriedApply2(m, rhs);
+        if ok && streamField(m, acc, state, "value") { return rhs, step; }
+    }
+    return 0, 0;
+}
+
+// A producer with an unknown output count can cache the checked entry
+// on its first push. Length, capacity and data still change on each push.
+fn streamCursor(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals) -> u32, Val {
+    if info.kind == core::LoopKind.update_ || g.runtime_().has_fork || f.append_slot != 0xffffffff { return 0, neverVal(); }
     let m .= g.units[f.unit - 1];
-    let body = unwrapStreamBody(m, info.body);
-    if m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_ { return false; }
-    let stmts = m.children(body);
-    if stmts.len < 3 { return false; }
     for carry, ci in m.loopCarries(id) {
         let state = g.s.vals[iteration.start + ci];
         if carry.backedge == 0 || state.len != 3 { continue; }
         let payload = streamPayload(g, state.ty);
         if payload == 0 || tagOf(g, payload) != wasmty::Tag.array { continue; }
-        for at in 0..(stmts.len - 2) {
-            let rhs, _, _ = streamAdvance(m, stmts[at..at + 3], carry.backedge, false);
-            if rhs == 0 { continue; }
-            let ok, step, acc, _ = matchCurriedApply2(m, rhs);
-            if !ok || !streamField(m, acc, carry.iteration, "value") { continue; }
-            var budget: i64 = 512;
-            if bodyHasContinueForLoop(m, body, id, budget) { return false; }
-            let idx = streamClosure(g, f, step);
-            if idx < 0 || !streamPush(g, f.known_closures[idx], payload) { continue; }
-            f.append_slot = w(g, state, 1);
-            f.append_generation = w(g, state, 2);
-            f.append_length = 0xffffffff;
-            f.append_entry = local32(g, f);
-            i32Const(g, 0); lset(g, f.append_entry);
-            reportDecision(g, f, id, "loop", "proven", "stream_push");
-            return true;
-        }
+        let push, step = cursorPush(m, info.body, carry.iteration, carry.backedge, 0);
+        if push == 0 { continue; }
+        let idx = streamClosure(g, f, step);
+        if idx < 0 || !streamPush(g, f.known_closures[idx], payload) { continue; }
+        var budget: i64 = 512;
+        if bodyHasContinueForLoop(m, info.body, id, budget) { return 0, neverVal(); }
+        return push, state;
     }
-    return false;
+    return 0, neverVal();
+}
+
+fn prepareStreamCursor(g: Generator&, f: Fn&, id: u32, state: Val) -> bool {
+    if state.ty == wasmty::never { return false; }
+    f.append_slot = w(g, state, 1);
+    f.append_generation = w(g, state, 2);
+    f.append_length = 0xffffffff;
+    f.append_entry = local32(g, f);
+    i32Const(g, 0); lset(g, f.append_entry);
+    reportDecision(g, f, id, "loop", "proven", "stream_push");
+    return true;
 }
 
 // The return value tells the caller whether to clear a cached append slot.

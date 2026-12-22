@@ -1,0 +1,40 @@
+import * as iter from "std/iter"
+
+func selected (source: &[U32]): [U32] => produce:
+  for i in 0..source.length:
+    if source[i] % 2 == 0:
+      if source[i] != 4:
+        yield source[i] + i
+
+func excluded (source: &[U32]): [U32] => produce:
+  for element in source:
+    if element % 3 == 0:
+      continue
+    yield element
+
+func thirds (items: &[U32]): [U32] => produce:
+  for value in items:
+    if value % 3 == 0:
+      yield value
+
+func allocations (items: &[U32]): [U32] => produce:
+  for i in 0..items.length:
+    if items[i] % 2 == 0:
+      yield (#[i].push items[i]).length
+
+io indexed (items: #[U32]): #[U32] =>
+  return selected items |> iter.collect_array
+
+io shifted (items: #[U32]): #[U32] =>
+  if items.is_empty:
+    return #[]
+  return thirds (&items[1..]) |> iter.collect_array
+
+io limited (items: #[U32]): #[U32] =>
+  return selected items |> iter.take 2 |> iter.collect_array
+
+io skipped (items: #[U32]): #[U32] =>
+  return excluded items |> iter.collect_array
+
+io allocating (items: #[U32]): #[U32] =>
+  return allocations items |> iter.collect_array

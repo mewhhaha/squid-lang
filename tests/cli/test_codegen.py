@@ -446,6 +446,24 @@ io run (n: U32): U32 =>
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
 
+    def test_conditional_stream_push(self):
+        # The nested and shifted filters can share their input checks.
+        # An allocation inside the item still needs the ordinary reads.
+        # Neither an early stop nor a continue qualifies for the cursor.
+        fixture = ROOT / "compiler-goose/tests/fixtures/stream_selected.sq"
+        module = self.compile_with_decisions(fixture, stream_view=2, stream_push=3)
+        for items in ([], [1, 3, 5], [2, 1, 0, 4, 6, 8, 10], list(range(519))):
+            selected = [x + i for i, x in enumerate(items) if x % 2 == 0 and x != 4]
+            for name, result in [
+                ("indexed", selected),
+                ("shifted", [x for x in items[1:] if x % 3 == 0]),
+                ("limited", selected[:2]),
+                ("skipped", [x for x in items if x % 3]),
+                ("allocating", [2 for x in items if x % 2 == 0]),
+            ]:
+                with self.subTest(name=name, length=len(items)):
+                    self.assertEqual(cli("run", module, name, "#" + str(items)), "#" + str(result))
+
     def test_collect_contiguous_elements(self):
         fixtures = ROOT / "compiler-goose/tests/fixtures"
         module = self.compile_with_decisions(fixtures / "stream_append.sq", append_source=6)
