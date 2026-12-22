@@ -1,0 +1,5 @@
+// rejects: ambiguous_associated
+
+io run (input: F32): Bool =>
+  let _ = from input
+  return true

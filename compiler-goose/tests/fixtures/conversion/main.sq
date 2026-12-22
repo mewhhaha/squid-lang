@@ -1,0 +1,28 @@
+import * as lanes from "./lanes"
+
+// Neither the discarded value nor its type occurs in the result.
+func validate limit -> value =>
+  let _ = lanes.integer value limit
+  return true
+
+func byte value => validate 255 value
+
+io checked (value: F32): Bool => byte value
+io wider (value: F32): Bool => validate 65535u32 value
+
+// The same helper must specialize independently at both call sites.
+func within (x: F32) -> limit =>
+  let number = from x
+  return number <= limit
+
+io fractional (input: F32): Bool =>
+  within input 12 and not within input 12.0
+
+// Selecting the outer conversion also supplies the inner destination.
+type Label is data = $Label U32
+func Label.from (value: U32): Label => $Label (value + 1)
+func chain value => from (from value)
+
+io label (value: F32): U32 =>
+  let $Label n = chain value
+  return n

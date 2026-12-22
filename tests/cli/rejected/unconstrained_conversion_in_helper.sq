@@ -1,0 +1,7 @@
+// rejects: ambiguous_associated
+
+func pass input =>
+  let _ = from input
+  return input
+
+io run (value: F32): F32 => pass value

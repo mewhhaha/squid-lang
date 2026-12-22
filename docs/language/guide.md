@@ -3592,6 +3592,12 @@ chooses that type's ordinary `from` function. Primitive implementations use
 `to_f32`/`to_u32`; custom types can define their own conversions. There is no
 default target when the context leaves it ambiguous.
 
+A comparison can supply that context. In `from value <= limit`, a U32 limit
+selects U32 if it is the only compatible destination. This also works when
+a helper receives `limit` from its caller and discards the converted number
+after validation. If a custom type can also compare with U32, write
+`let number: U32 = from value` to choose the destination.
+
 ```squid
 io normalized (first: U32) => return from first / 6555.0
 io explicit (value: U32) => return do:

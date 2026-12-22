@@ -36,6 +36,22 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "copied", "0"), "0")
         self.assertEqual(cli("run", module, "copied", "100"), "5050")
 
+    def test_conversion_in_discarded_validation_result(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/conversion/main", "--no-cache")
+        # A deferred integer literal and an explicitly sized argument both
+        # supply the type of the conversion inside the imported validator.
+        self.assertEqual(cli("run", module, "checked", "255"), "true")
+        self.assertEqual(cli("run", module, "wider", "256"), "true")
+        cli("run", module, "checked", "256", status=3)
+        cli("run", module, "wider", "12.5", status=3)
+        self.assertEqual(cli("run", module, "fractional", "12.5"), "true")
+        self.assertEqual(cli("run", module, "fractional", "12"), "false")
+        self.assertEqual(cli("run", module, "label", "12"), "13")
+
+        # A caller-visible conversion retains both specializations.
+        module, _ = self.build("../../compiler-goose/tests/fixtures/result_selected_operand")
+        self.assertEqual(cli("run", module, "caller_selects", "5"), "907")
+
     def test_handler_forwarding_state_and_restoration(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/direct/providers")
         # The second operation forwards to the older first handler (20).

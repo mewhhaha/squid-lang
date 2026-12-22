@@ -2159,6 +2159,28 @@ recursive fn matchMethodParts(g: Generator&, caller: const Module&, wanted: u32,
     if err == Error.none { g.types.match_(caller, wanted, known, env); }
 }
 
+// A conversion can appear directly or through a shared scheme (e.g. from).
+// Its output can stay local to the function, absent from its public type.
+recursive fn resultSelected(m: const Module&, span: types::List, output: u32, depth: u32 = 0) -> bool {
+    if depth >= 32 { return false; }
+    for goal in m.obligations[span.start..span.start + span.len] {
+        if goal.kind == types::ObligationKind.result_dispatch && goal.result == output { return true; }
+        if goal.kind != types::ObligationKind.callee_use { continue; }
+        let decl = goal.identity.decl;
+        if decl == 0 || decl >= m.bindings.len { continue; }
+        let signature = m.binding(decl);
+        let uses = signature.scheme.obligations;
+        if uses.len != 1 { continue; }
+        let product = m.types.node(goal.ty);
+        if product.tag != types::Tag.product { continue; }
+        let args = m.types.list(types::List { product.a, product.b });
+        for variable, i in m.types.list(signature.public_variables) {
+            if i < args.len && args[i] == output && resultSelected(m, uses, variable, depth + 1) { return true; }
+        }
+    }
+    return false;
+}
+
 recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types::List, env: Env&) -> Error {
     let count = goals_span.len as i64;
     if count == 0 { return Error.none; }
@@ -2166,6 +2188,7 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types
     var pass: i64 = 0;
     while pass <= count {
         let before = env.count;
+        var unresolved_receiver = false;
         for at in 0..count {
             if at < 64 && ((done >> (at as u64)) & 1) != 0 { continue; }
             let goal = m.obligations[goals_span.start + at];
@@ -2331,9 +2354,29 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types
                 }
                 continue;
             }
+            if goal.kind == types::ObligationKind.result_dispatch {
+                // A selected destination may require a particular input,
+                // e.g. when converting the result of another conversion.
+                let _, known = g.types.lower(m, goal.ty, env);
+                if known == Error.none { continue; }
+                let destination, err = g.types.lower(m, goal.result, env);
+                if err != Error.none { continue; }
+                let identity, ok = receiverIdentity(g, destination);
+                if !ok { continue; }
+                let target, found = dispatchTarget(g, m, identity, goal.name, Operator.none);
+                if !found || !g.hasUnit(target.unit) { continue; }
+                let tm .= g.units[target.unit - 1];
+                let method = tm.types.node(tm.binding(target.binding).ty);
+                if method.tag != types::Tag.function { continue; }
+                var tenv = Env {};
+                g.types.match_(tm, method.b, destination, tenv);
+                let input, ierr = g.types.lower(tm, method.a, tenv);
+                if ierr == Error.none { g.types.match_(m, goal.ty, input, env); }
+                continue;
+            }
             if goal.kind == types::ObligationKind.dispatch {
                 let receiver, rerr = g.types.lower(m, goal.ty, env);
-                if rerr != Error.none { continue; }
+                if rerr != Error.none { unresolved_receiver = true; continue; }
                 let target, has_target, has_id = dispatchTargetForReceiver(g, m, goal.ty, receiver, goal.name, goal.operator);
                 if !has_id || !has_target || !g.hasUnit(target.unit) { continue; }
                 let tm_d .= g.units[target.unit - 1];
@@ -2421,6 +2464,29 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types
             if arrow.tag == wasmty::Tag.function {
                 g.types.match_(m, goal.result, arrow.b, env);
                 if at < 64 { done |= ((1 as u64) << (at as u64)); }
+            }
+        }
+        // The checker already resolved the concrete call. Replay the
+        // homogeneous scalar hint only after ordinary inference stalls.
+        if env.count == before && unresolved_receiver {
+            for goal in m.obligations[goals_span.start..goals_span.start + goals_span.len] {
+                if goal.kind != types::ObligationKind.dispatch || goal.other == 0 || goal.operator == Operator.none { continue; }
+                if m.types.node(goal.ty).tag != types::Tag.variable { continue; }
+                let _, known = g.types.lower(m, goal.ty, env);
+                if known == Error.none { continue; }
+                let rhs, err = g.types.lower(m, goal.other, env);
+                if err != Error.none { continue; }
+                let identity, ok = receiverIdentity(g, rhs);
+                if !ok || identity.unit != 0 || !types::isNumericId(identity.decl) { continue; }
+                if !resultSelected(m, goals_span, goal.ty) { continue; }
+                let target, found = dispatchTarget(g, m, identity, goal.name, goal.operator);
+                if !found || !g.hasUnit(target.unit) { continue; }
+                let tm .= g.units[target.unit - 1];
+                let first = tm.types.node(tm.binding(target.binding).ty);
+                if first.tag != types::Tag.function || first.a != identity.decl { continue; }
+                let second = tm.types.node(first.b);
+                if second.tag != types::Tag.function || second.a != identity.decl { continue; }
+                g.types.match_(m, goal.ty, g.types.carrier(rhs), env);
             }
         }
         if env.count == before { return Error.none; }

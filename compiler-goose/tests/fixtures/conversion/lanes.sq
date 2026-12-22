@@ -1,0 +1,9 @@
+func convert x => from x
+
+pub func integer (value: F32) => func maximum =>
+  let number = convert value
+  if value != from number:
+    return @panic "fractional lane"
+  if number <= maximum:
+    return number
+  return @panic "large lane"

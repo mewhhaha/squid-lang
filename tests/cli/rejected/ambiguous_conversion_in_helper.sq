@@ -1,0 +1,12 @@
+// rejects: ambiguous_associated
+
+type Other is data = $Other U32
+func Other.from (value: F32): Other => $Other value.to_u32
+func Other.le ($Other value) -> (limit: U32): Bool => value > limit
+
+func check (input: F32) -> max =>
+  let value = from input
+  return value <= max
+
+func nested input => check input 4
+io run (input: F32): Bool => nested input
