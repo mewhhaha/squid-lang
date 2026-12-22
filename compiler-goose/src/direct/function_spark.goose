@@ -6332,6 +6332,43 @@ fn streamCounterTarget(g: Generator&, f: Fn&, kc: const KnownClosure&, stmts: co
 // Bound the closure walk, including the terminal collector.
 let stream_pipeline_limit: u32 = 8;
 
+// collect_array pushes its arguments directly. A for loop first binds
+// them to local names, rebinds the accumulator and returns its new value.
+fn streamPush(g: Generator&, kc: const KnownClosure&, payload: Ty) -> bool {
+    if kc.kind != 2 || kc.cap_count != 0 || !g.hasUnit(kc.unit) { return false; }
+    let m .= g.units[kc.unit - 1];
+    let acc, item, body = binaryStreamBody(m, kc.id);
+    if acc == 0 || item == 0 || body == 0 { return false; }
+    let expr = peelStreamExpr(m, body);
+    if expr == 0 { return false; }
+    var dst = acc;
+    var x = item;
+    var push: u32 = 0;
+    if m.node(expr).tag == core::Tag.block_ || m.node(expr).tag == core::Tag.suite {
+        let stmts = m.children(expr);
+        if stmts.len != 4 { return false; }
+        let container = m.node(stmts[0]);
+        let value = m.node(stmts[1]);
+        let updated = m.node(stmts[2]);
+        if container.tag != core::Tag.bind || value.tag != core::Tag.bind || updated.tag != core::Tag.bind ||
+            container.c >= 2 || value.c >= 2 || updated.c >= 2 || m.node(stmts[3]).tag != core::Tag.return_ ||
+            localRef(m, container.b) != acc || localRef(m, value.b) != item { return false; }
+        let out, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[3]), StreamAdapter.forward);
+        if updated.a == 0 || localRef(m, out) != updated.a { return false; }
+        dst = container.a;
+        x = value.a;
+        push = updated.b;
+    } else {
+        let pushed, _ = streamAdapter(g, m, expr, StreamAdapter.forward);
+        push = pushed;
+    }
+    if push == 0 || dst == 0 || x == 0 { return false; }
+    var set: u32[64] = [0; 64];
+    set[0] = dst;
+    let matched, operand = matchPushOnSet(g, m, payload, push, set, 1);
+    return matched && localRef(m, operand) == x;
+}
+
 // Walk callbacks and their flat state together. Each forwarding Step adds
 // a more flag, each counter a U32, and a pure map adds no state. A proven
 // prefix can skip input even if the remaining consumer is opaque. Only a
@@ -6343,20 +6380,15 @@ fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u3
     for _ in 0..stream_pipeline_limit {
         if idx < 0 || ty == 0 { return 0; }
         let kc = f.known_closures[idx];
+        if kc.cap_count == 0 {
+            if words != depth + 2 || tagOf(g, ty) != wasmty::Tag.array { return 0; }
+            if !streamPush(g, kc, ty) { return 0; }
+            return ty;
+        }
         if kc.kind != 2 || !g.hasUnit(kc.unit) { return 0; }
         let m .= g.units[kc.unit - 1];
         let acc, x, body = binaryStreamBody(m, kc.id);
         if body == 0 { return 0; }
-        if kc.cap_count == 0 {
-            if words != depth + 2 || tagOf(g, ty) != wasmty::Tag.array { return 0; }
-            let push, _ = streamAdapter(g, m, peelStreamExpr(m, body), StreamAdapter.forward);
-            if push == 0 || m.node(push).tag != core::Tag.storage { return 0; }
-            let kind, err = ops::opFromCode(m.node(push).c);
-            let args = m.children(push);
-            if err != squid_error::Error.none || kind != ops::Op.push || args.len != 2 ||
-                localRef(m, args[0]) != acc || localRef(m, args[1]) != x { return 0; }
-            return ty;
-        }
         let steps_body = unwrapStreamBody(m, body);
         if m.node(steps_body).tag != core::Tag.suite && m.node(steps_body).tag != core::Tag.block_ { return 0; }
         let stmts = m.children(steps_body);
@@ -6887,6 +6919,43 @@ fn selectStreamRange(g: Generator&, f: Fn&, selection: const StreamSelection&, i
         lget(g, trip); i32Const(g, d); op(g, OP_i32_rem_u);
         i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_add); lset(g, trip);
     }
+}
+
+// A producer with an open-ended cursor has no trip count to reserve.
+// The sole backedge must carry the result of exactly the known push
+// callback. Cache only the stable table entry. Its length, capacity and
+// data pointer can all change on each push.
+fn prepareStreamCursor(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals) -> bool {
+    if info.kind != core::LoopKind.forever || g.runtime_().has_fork || f.append_slot != 0xffffffff { return false; }
+    let m .= g.units[f.unit - 1];
+    let body = unwrapStreamBody(m, info.body);
+    if m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_ { return false; }
+    let stmts = m.children(body);
+    if stmts.len < 3 { return false; }
+    for carry, ci in m.loopCarries(id) {
+        let state = g.s.vals[iteration.start + ci];
+        if carry.backedge == 0 || state.len != 3 { continue; }
+        let payload = streamPayload(g, state.ty);
+        if payload == 0 || tagOf(g, payload) != wasmty::Tag.array { continue; }
+        for at in 0..(stmts.len - 2) {
+            let rhs, _, _ = streamAdvance(m, stmts[at..at + 3], carry.backedge, false);
+            if rhs == 0 { continue; }
+            let ok, step, acc, _ = matchCurriedApply2(m, rhs);
+            if !ok || !streamField(m, acc, carry.iteration, "value") { continue; }
+            var budget: i64 = 512;
+            if bodyHasContinueForLoop(m, body, id, budget) { return false; }
+            let idx = streamClosure(g, f, step);
+            if idx < 0 || !streamPush(g, f.known_closures[idx], payload) { continue; }
+            f.append_slot = w(g, state, 1);
+            f.append_generation = w(g, state, 2);
+            f.append_length = 0xffffffff;
+            f.append_entry = local32(g, f);
+            i32Const(g, 0); lset(g, f.append_entry);
+            reportDecision(g, f, id, "loop", "proven", "stream_push");
+            return true;
+        }
+    }
+    return false;
 }
 
 // The return value tells the caller whether to clear a cached append slot.

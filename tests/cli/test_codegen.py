@@ -259,16 +259,39 @@ io run (n: U32): U32 =>
                 for arg, expected in cases:
                     self.assertEqual(cli("run", module, "stats", arg), expected)
 
-    def compile_pairs(self, source, expected, continuing, extrema):
+    def compile_with_decisions(self, source, **counts):
         module = self.work / source.with_suffix(".wasm").name
         build = subprocess.run(
             [COMPILER, "build-project", source, module, "--std-root", ROOT / "std",
              "--prelude", ROOT / "std/prelude.sq", "--report-alloc"],
             capture_output=True, text=True, timeout=60, check=True)
-        for reason, count in [("paired_steps", expected), ("always_continue_leaf", continuing),
-                              ("optional_extremum", extrema)]:
+        for reason, count in counts.items():
             self.assertEqual(build.stderr.count(f"reason={reason}"), count, build.stderr)
         return module
+
+    def compile_pairs(self, source, expected, continuing, extrema):
+        return self.compile_with_decisions(source, paired_steps=expected,
+                                           always_continue_leaf=continuing, optional_extremum=extrema)
+
+    def test_open_ended_stream_push(self):
+        # The two delegated loops and the direct push always carry the same
+        # array. Cancellation, replacement and continue each need a fallback.
+        fixture = ROOT / "compiler-goose/tests/fixtures/stream_cursor.sq"
+        module = self.compile_with_decisions(fixture, stream_push=3)
+        for n in (0, 1, 259):
+            items = list(range(n))
+            replaced = [42, *items]
+            if n > 3:
+                replaced = items[3:]
+            for name, result in [
+                ("delegated", items * 2),
+                ("pushed", [42, *items]),
+                ("stopped", items[:2]),
+                ("replaced", replaced),
+                ("skipped", list(range(1, n + 1, 2))),
+            ]:
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
 
     def test_independent_pair_cancellation(self):
         fixtures = ROOT / "compiler-goose/tests/fixtures"

@@ -335,7 +335,8 @@ struct Fn {
     lexical_len: i64 = 0,
     inline_operation_frame: u32 = 0xffffffff,
     response_allocation: u32 = 0,
-    // Valid only during emission of a straight-line, pre-sized append loop.
+    // Scoped to an append loop. An unknown length (0xffffffff)
+    // caches only the entry, leaving normal capacity checks in place.
     append_slot: u32 = 0xffffffff,
     append_generation: u32 = 0xffffffff,
     append_entry: u32 = 0,

@@ -4661,8 +4661,9 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count: u32, clo
     return handle, true, Error.none;
 }
 fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, selective: bool = false) -> Val, Error {
-    let fast_append = f.append_slot != 0xffffffff && tagOf(g, container.ty) == wasmty::Tag.array &&
+    let append = f.append_slot != 0xffffffff && tagOf(g, container.ty) == wasmty::Tag.array &&
         w(g, container, 0) == f.append_slot && w(g, container, 1) == f.append_generation;
+    let fast_append = append && f.append_length != 0xffffffff;
     reportDecision(g, f, id, "capacity", if fast_append { "proven" } else { "checked" }, "push");
     if tagOf(g, container.ty) == wasmty::Tag.packed {
         return emitPackedPushVal(g, f, container, value, id, selective);
@@ -4688,7 +4689,20 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
         storeI32(g, rt::entry_length);
     } else if !g.runtime_().has_fork && step > 0 && step <= 65536 && ctag == wasmty::Tag.array {
         let wm = findWorkerM(f, w(g, container, 0), w(g, container, 1));
-        let entry = ensureCheckedGrow(g, f, container);
+        var entry: u32 = 0;
+        if append {
+            // Validate at the first push, including when a producer can
+            // exit without yielding. A zero entry means no push yet.
+            entry = f.append_entry;
+            lget(g, entry); op(g, OP_i32_eqz);
+            let first = open(g, f, OP_if_);
+            lget(g, f.append_slot); lget(g, f.append_generation);
+            callf(g, g.runtime_().check); lset(g, entry);
+            popCheckedArraysAt(f, first);
+            close(g, f);
+        } else {
+            entry = ensureCheckedGrow(g, f, container);
+        }
         let len = local32(g, f);
         let next_len = local32(g, f);
         lget(g, entry);

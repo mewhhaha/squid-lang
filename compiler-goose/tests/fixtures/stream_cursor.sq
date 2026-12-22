@@ -1,0 +1,43 @@
+import * as iter from "std/iter"
+
+func cells (n: U32): [U32] => produce:
+  let i = 0u32
+  for ever:
+    if i >= n:
+      break
+    yield i
+    i := self + 1
+
+io delegated (n: U32): #[U32] =>
+  return produce iter.collect_array:
+    cells yield n
+    cells yield n
+
+io pushed (n: U32): #[U32] =>
+  let out = #[42u32]
+  for x in cells n:
+    out := self.push x
+  return out
+
+io stopped (n: U32): #[U32] =>
+  return cells n |> iter.take 2 |> iter.collect_array
+
+io replaced (n: U32): #[U32] =>
+  let out = #[42u32]
+  for x in cells n:
+    if x == 3:
+      out := #[x]
+    else:
+      out := self.push x
+  return out
+
+io skipped (n: U32): #[U32] =>
+  return produce iter.collect_array:
+    let i = 0u32
+    for ever:
+      if i >= n:
+        break
+      i := self + 1
+      if i % 2 == 0:
+        continue
+      yield i

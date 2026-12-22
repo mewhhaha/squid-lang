@@ -22184,7 +22184,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             op(g, OP_else_);
         }
         var range_step: u32 = 1;
-        let collecting = has_index && ramp_flag == 0xffffffff && prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step);
+        let collecting = prepareStreamCursor(g, f, id, info, iteration) ||
+            (has_index && ramp_flag == 0xffffffff &&
+             prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step));
         let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
         if collecting { f.append_slot = 0xffffffff; }
         if ramp_flag != 0xffffffff { close(g, f); }
