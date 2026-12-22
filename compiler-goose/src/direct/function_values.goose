@@ -431,18 +431,21 @@ fn emitReciprocalQuotient(g: Generator&, f: const Fn&, left_id: u32, left: Val, 
 fn emitU32StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, left: Val, right_id: u32, right: Val) -> bool {
     if machine != core::Op.mul && machine != core::Op.div && machine != core::Op.rem { return false; }
     let rhs, rhs_known = u32OperandConstant(g, f, right_id, right, true);
+    // A literal edit can enable a shift as well as remove one. Recheck
+    // both decisions when a multiplier or divisor changes.
+    if rhs_known { useConstU32(rhs); }
     if machine == core::Op.mul {
         var input = left;
         var input_id = left_id;
         var factor = rhs;
         if !rhs_known || (rhs.value != 0 && (rhs.value & (rhs.value - 1)) != 0) {
             let lhs, lhs_known = u32OperandConstant(g, f, left_id, left, true);
+            if lhs_known { useConstU32(lhs); }
             if !lhs_known || (lhs.value != 0 && (lhs.value & (lhs.value - 1)) != 0) { return false; }
             factor = lhs;
             input = right;
             input_id = right_id;
         }
-        useConstU32(factor);
         if factor.value == 0 { i32Const(g, 0); }
         else {
             pushScalarOperand(g, f, input_id, input);
@@ -461,7 +464,6 @@ fn emitU32StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
         if d != 1 && (d & (d - 1)) != 0 && wasm::singleShotEnabled() {
             return false;
         }
-        useConstU32(rhs);
         if d == 1 {
             if remainder { i32Const(g, 0); } else { pushScalarOperand(g, f, left_id, left); }
             return true;

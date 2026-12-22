@@ -43,15 +43,17 @@ fn callEvidenceContext(g: Generator&, source: u32, context_: u32, target: Bindin
     return context_;
 }
 
-// Contract member symbols are local to each Core module. The members in
-// Lowered Wasm function types omit effect rows. Comparing them would merge
-// separate implementation heads and could select the wrong proof.
+// Callback keys retain their ownership modes and effects when used
+// in trait heads. Opaque runtime handles still lack dispatch identity.
 recursive fn hasContractArgumentIdentity(g: const Generator&, ty: Ty, depth: i64) -> bool {
     if depth >= 256 { return false; }
     let shape = g.types.node(ty);
     match shape.tag {
         unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, domain => { return true; },
-        function, provider, state_provider, cell, never => { return false; },
+        function => {
+            return hasContractArgumentIdentity(g, shape.a, depth + 1) && hasContractArgumentIdentity(g, shape.b, depth + 1);
+        },
+        provider, state_provider, cell, never => { return false; },
         array, packed, seq, ref, view, link => { return hasContractArgumentIdentity(g, shape.a, depth + 1); },
         tuple => {
             for child in g.types.words[shape.a..shape.a + shape.b] {
@@ -89,7 +91,7 @@ fn staticContractTarget(g: Generator&, source: u32, env: Env, context_: u32, id:
         let resolved, error = g.types.lower(m, argument, env);
         if error != Error.none { return BindingRef { 0, 0 }, g.typeFailure(m, id); }
         if !hasContractArgumentIdentity(g, resolved, 0) {
-            return BindingRef { 0, 0 }, g.fail(m, id, "a contract method whose type arguments are not first-order data");
+            return BindingRef { 0, 0 }, g.fail(m, id, "a contract method whose arguments contain a provider, cell or unresolved type");
         }
         parameters.push(resolved);
     }

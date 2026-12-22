@@ -234,6 +234,7 @@ root struct Types {
     scratch_layout: ValType[>..] = [],
     scratch_layout_len: i64 = 0,
     has_seq_type: bool = false,
+    contract_callbacks: bool = false,
 }
 
 fn pushScratch(self_: Types&, value: u32) {
@@ -274,10 +275,44 @@ fn growZerosU8(buf: u8[>..]&, count: i64) {
     while rem >= 4096 { buf.append(fill_zeros_u8[..]); rem -= 4096; }
     if rem > 0 { buf.append(fill_zeros_u8[..rem]); }
 }
+// Function layout erases effects and parameter modes. Keep these in
+// specialization keys only if a trait implementation can observe them.
+recursive fn hasContractCallbacks(m: const Module&, ty: TId, depth: i64) -> bool {
+    if depth >= 256 { return true; }
+    if ty <= types::never { return false; }
+    let n = m.types.node(ty);
+    match n.tag {
+        function => { return true; },
+        array, usage, forall => { return hasContractCallbacks(m, n.a, depth + 1); },
+        product => {
+            for item in m.types.list(types::List { n.a, n.b }) {
+                if hasContractCallbacks(m, item, depth + 1) { return true; }
+            }
+        },
+        record => {
+            for i in 0..n.b {
+                if hasContractCallbacks(m, m.types.recordField(n, i).ty, depth + 1) { return true; }
+            }
+        },
+        nominal, projection => {
+            for item in m.types.nominalArguments(n) {
+                if hasContractCallbacks(m, item, depth + 1) { return true; }
+            }
+        },
+        _ => {},
+    }
+    return false;
+}
 fn initUnitTables(self_: Types&) {
     var total_types: i64 = 0;
     var total_fields: i64 = 0;
     for m in self_.units {
+        for impl_ in m.implementations {
+            if self_.contract_callbacks { break; }
+            for arg in m.types.list(impl_.head) {
+                if hasContractCallbacks(m, arg, 0) { self_.contract_callbacks = true; }
+            }
+        }
         self_.closed_base.push(total_types as u32);
         self_.closed_len.push(m.types.nodes.len as u32);
         total_types += m.types.nodes.len;
@@ -440,7 +475,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     var arity: i64 = -1;
     var listed = false;
     match tag {
-        function => { arity = 2; },
+        function => { if payload.len < 2 { return 0, Error.unsupported; } arity = payload.len; },
         seq => { arity = 1; self_.has_seq_type = true; },
         // Retain the immutable backing of *#[T] in specialization keys.
         // Its layout and element type are identical to #[T].
@@ -458,7 +493,8 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
         if isErr(error) { return 0, error; }
         start = stored;
     }
-    // The arity check above gives a function two words and a container one.
+    // A function key starts with its parameter and result. Any remaining
+    // words discriminate implementations without changing the layout.
     var first: u32 = 0;
     if arity >= 0 { first = payload[0]; }
     var value = Node { tag: tag };
@@ -467,7 +503,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
         tuple, state_provider, domain => { value = Node { tag, start, payload.len as u32 }; },
         record => { value = Node { tag, start, (payload.len / 2) as u32 }; },
         nominal => { value = Node { tag, start, (payload.len - 2) as u32 }; },
-        function => { value = Node { tag, first, payload[payload.len - 1] }; },
+        function => { value = Node { tag, first, payload[1] }; },
         array => { value = Node { tag, first, (arity - 1) as u32 }; },
         packed, seq, ref, view, link, provider, cell => { value = Node { tag, first, 0 }; },
     }
@@ -1036,6 +1072,44 @@ recursive fn lowerTupleFields(self_: Types&, m: const Module&, ty: TId, n: types
     self_.scratch_len = mark;
     return result, error;
 }
+// Intern each operation with its type arguments and instance across
+// units. Sort the resulting IDs so {Log, Clock} and {Clock, Log}
+// select the same implementation.
+recursive fn lowerFunction(self_: Types&, m: const Module&, n: types::Node, parameter: Ty, returned: Ty, env: Env, open: bool&, depth: i64) -> Ty, Error {
+    if !self_.contract_callbacks { return function(self_, parameter, returned); }
+    let input = m.types.node(n.a);
+    var usage: u32 = 0;
+    if input.tag == types::Tag.usage { usage = input.b + 1; }
+    if usage == 0 && (n.c == 0 || m.types.rowLabels(n.c).len == 0) { return function(self_, parameter, returned); }
+    let mark = self_.scratch_len;
+    self_.pushScratch(parameter);
+    self_.pushScratch(returned);
+    self_.pushScratch(usage);
+    let first = self_.scratch_len;
+    for label in m.types.rowLabels(n.c) {
+        let op = m.types.operation(label);
+        var key, error = lowerNominal(self_, m, op.identity, m.types.list(op.arguments), env, open, depth);
+        if error != Error.none { self_.scratch_len = mark; return 0, error; }
+        if op.instance.unit != 0 || op.instance.decl != 0 {
+            let instance, err = intern(self_, Tag.nominal, [op.instance.unit, op.instance.decl]);
+            if err != Error.none { self_.scratch_len = mark; return 0, err; }
+            let pair, err = tuple(self_, [key, instance]);
+            if err != Error.none { self_.scratch_len = mark; return 0, err; }
+            key = pair;
+        }
+        var at = self_.scratch_len;
+        self_.pushScratch(key);
+        while at > first && self_.scratch[at - 1] > key {
+            self_.scratch[at] = self_.scratch[at - 1];
+            at -= 1;
+        }
+        self_.scratch[at] = key;
+    }
+    let made, error = intern(self_, Tag.function, self_.scratch[mark..self_.scratch_len]);
+    self_.scratch_len = mark;
+    return made, error;
+}
+
 recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open: bool&, depth: i64) -> Ty, Error {
     if ty >= types::unit && ty <= types::never { return lowerBuiltin(ty), Error.none; }
     if depth > 256 { return 0, fail(self_, m, ty, "type nesting exceeds 256"); }
@@ -1063,7 +1137,7 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
             if isErr(error) { return 0, error; }
             let returned, error = lowerInner(self_, m, n.b, env, child_open, depth + 1);
             if isErr(error) { return 0, error; }
-            let made, error = function(self_, parameter, returned);
+            let made, error = lowerFunction(self_, m, n, parameter, returned, env, child_open, depth);
             if isErr(error) { return 0, error; }
             result = made;
         },
@@ -1167,16 +1241,7 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                 }
             } else {
                 if n.a == 0xffffffff { return 0, fail(self_, m, ty, "compiler-owned nominal type"); }
-                let mark = self_.scratch_len;
-                self_.pushScratch(n.a);
-                self_.pushScratch(n.b);
-                for argument in arguments {
-                    let item, error = lowerInner(self_, m, argument, env, child_open, depth + 1);
-                    if error != Error.none { self_.scratch_len = mark; return 0, error; }
-                    self_.pushScratch(item);
-                }
-                let made, error = intern(self_, Tag.nominal, self_.scratch[mark..self_.scratch_len]);
-                self_.scratch_len = mark;
+                let made, error = lowerNominal(self_, m, types::NominalIdentity { n.a, n.b }, arguments, env, child_open, depth);
                 if error != Error.none { return 0, error; }
                 result = made;
             }
@@ -1298,10 +1363,12 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
 recursive fn operation(self_: Types&, m: const Module&, ty: TId, env: Env, open: bool&, depth: i64) -> Ty, Error {
     let n = m.types.node(ty);
     if n.tag != types::Tag.nominal { return lowerInner(self_, m, ty, env, open, depth); }
-    let arguments = m.types.nominalArguments(n);
+    return lowerNominal(self_, m, types::NominalIdentity { n.a, n.b }, m.types.nominalArguments(n), env, open, depth);
+}
+recursive fn lowerNominal(self_: Types&, m: const Module&, identity: types::NominalIdentity, arguments: const TId[:], env: Env, open: bool&, depth: i64) -> Ty, Error {
     let mark = self_.scratch_len;
-    self_.pushScratch(n.a);
-    self_.pushScratch(n.b);
+    self_.pushScratch(identity.unit);
+    self_.pushScratch(identity.decl);
     for argument in arguments {
         let item, error = lowerInner(self_, m, argument, env, open, depth + 1);
         if error != Error.none { self_.scratch_len = mark; return 0, error; }

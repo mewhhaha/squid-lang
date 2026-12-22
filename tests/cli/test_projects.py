@@ -138,6 +138,36 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 self.assertEqual(source[error["start"]:error["end"]], "count")
                 self.assertEqual(server.build().wasm, good.wasm)
 
+    def test_callback_traits_keep_effects_and_ownership(self):
+        for path in (ROOT / "compiler-goose/tests/fixtures/callback_traits").glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        library = self.tmp / "choose.sq"
+
+        def observe(build, expected, streamed):
+            self.assertTrue(build.success, build.diagnostics)
+            self.wasm.write_bytes(build.wasm)
+            self.assertEqual(cli("run", self.wasm, "evaluate", "5"), expected)
+            self.assertEqual(cli("run", self.wasm, "distinct", "5"), "#[11, 13, 12, 6, 3]")
+            self.assertEqual(cli("run", self.wasm, "streamed", "5"), f"#[84, {streamed}]")
+
+        normal = "#[42, 99, 42, 99, 43, 101, 42, 99]"
+        with self.session(frontend_workers=4, semantic_workers=4) as server:
+            original = server.build()
+            observe(original, normal, 203)
+            for path, before, after, expected, streamed in [
+                (self.entry, "n + x + 1", "return use Event.read x + n",
+                 "#[42, 99, 42, 99, 104, 101, 42, 99]", 203),
+                (library, "x * 3u32", "x * 4u32", "#[42, 132, 42, 132, 43, 134, 42, 132]", 269),
+                (library, "Event, Tick", "Tick, Event", normal, 203),
+            ]:
+                with self.subTest(edit=after):
+                    sources = {path: path.read_text().replace(before, after)}
+                    edited = server.build(sources=sources)
+                    observe(edited, expected, streamed)
+                    with self.session(frontend_workers=1) as cold:
+                        self.assertEqual(edited.wasm, cold.build(sources=sources).wasm)
+                    self.assertEqual(server.build().wasm, original.wasm)
+
     def test_stream_constraints_and_inlined_equality(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_constraints"
         for path in examples.glob("*.sq"):
@@ -735,6 +765,30 @@ io answer (n: U32): U32 => return do:
             self.assertEqual(restored.wasm, good.wasm)
             self.wasm.write_bytes(restored.wasm)
             self.assertEqual(cli("run", self.wasm, "read", "2"), "18")
+
+    def test_literal_edits_can_enable_integer_reductions(self):
+        initial = """io scale (n: U32): U32 => 3 * n
+io divide (n: U32): U32 => n / 0
+io remainder (n: U32): U32 => n % 0
+"""
+        self.entry.write_text(initial)
+        with self.session() as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            self.wasm.write_bytes(first.wasm)
+            for name in ("divide", "remainder"):
+                cli("run", self.wasm, name, "19", status=3)
+            for factor in (4, 1, 7):
+                source = initial.replace("3 * n", f"{factor} * n").replace(" 0\n", f" {factor}\n")
+                edit = server.build(sources={self.entry: source})
+                self.assertTrue(edit.success, edit.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(edit.wasm, cold.build(sources={self.entry: source}).wasm)
+                self.wasm.write_bytes(edit.wasm)
+                for name, result in [("scale", 19 * factor), ("divide", 19 // factor),
+                                     ("remainder", 19 % factor)]:
+                    self.assertEqual(cli("run", self.wasm, name, "19"), str(result))
+                self.assertEqual(server.build().wasm, first.wasm)
 
     def test_closure_targets_after_literal_edits(self):
         self.entry.write_text('import * as helper from "./helper"\n'

@@ -1,0 +1,40 @@
+import * as iter from "std/iter"
+import { Event, Tick, State, read, tag } from "./choose"
+
+func normal (x: U32): U32 => x + 5
+func logging (x: U32): U32 ! { Event } => return use Event.read x
+
+io evaluate (n: U32): #[U32] =>
+  let pure = #[func (x: U32) => n + x]
+  let logged = #[func (x: U32) => return use Event.read x]
+  return #[
+    read pure,
+    read logged,
+    read #[normal],
+    read #[logging],
+    read #[func (x: U32) => n + x + 1],
+    read #[func (x: U32) => return use Event.read x + 2],
+    tag normal,
+    tag logging
+  ]
+
+func work (x: U32): U32 ! { Tick, Event } => return use Event.read x + Tick.count ()
+func word (x: U32): U32 ! { State.get U32 } => return use State.get U32 ()
+func flag (x: U32): U32 ! { State.get Bool } =>
+  use b <- State.get Bool ()
+  return if b then x else 1u32
+
+io distinct (n: U32): #[U32] =>
+  return #[
+    read #[work],
+    read #[flag],
+    read #[word],
+    read #[func (xs: #[U32]) => xs.length + n],
+    read #[func (xs: own #[U32]) => (xs.push n).length]
+  ]
+
+// Both mapper sites have the same Wasm signature.
+io streamed (n: U32): #[U32] =>
+  let simple = iter.from_array #[normal, func (x: U32) => x + n]
+  let effects = iter.from_array #[logging, func (x: U32) => return use Event.read x + n]
+  return #[simple |> iter.map tag |> iter.sum, effects |> iter.map tag |> iter.sum]
