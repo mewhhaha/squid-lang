@@ -7,6 +7,10 @@
     "fmt": "ce48aa52a6ce6f990475b20debb4c9fca6780349f4799492598debdf7522ab5f",
     "lint": "92a85f0310498ec8c09cde91391a2f0304d043700eadadb154480012686dc63c"
   },
+  "examples/effects.sq": {
+    "fmt": "71185f6291128fd55e2d7eff5a9f63ca8b5e3403c08fc915530f3131cdc68891",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "examples/generators/csv_gen.sq": {
     "fmt": "832c2a4bcce8dd42e26f466a9d86b4ba299db8bca13fbb724dedb0bf0dacbe3b",
     "lint": "43cd6093d828521fa959baa624429cf3e78d9687f671d7506112ff7541a90220"
@@ -56,8 +60,8 @@
     "lint": "68cac1b2ec45010a6f48e56c5a3c393fd4464a8fb016c99907852311807b4ce1"
   },
   "examples/streams.sq": {
-    "fmt": "bcaf29413b8c944d24a7073d23d9e901fb588a416e838027b82f3dd0808792d3",
-    "lint": "7a76c6827e3531f1fa408c94a4404ef895b657753c19369d8e43a9a35faf8999"
+    "fmt": "9a212d184907fd7278686130a076d4d91031d4d25545fb07ba2e998ddd6e0e49",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "examples/syntax.sq": {
     "fmt": "019c25dd8bb566fa3878d5827e3f001029839335bfd2657a73c0e76bd790706e",

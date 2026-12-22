@@ -1552,27 +1552,7 @@ Integer `+`, `-`, `*` wrap deterministically at bit width; floats follow IEEE 75
 
 ---
 
-## Annex A. Retired Forms (Removed From Earlier Squid)
-
-| Retired | vNext Replacement |
-| --- | --- |
-| `GrowArray T`, `ResizeArray T`, `#[+T]`, `#[~T]`, `seal` | Unified dynamic `#[T]` (`Array T`, ownership-gated `push`/`pop`/`truncate`) and fixed `#[n; T]` |
-| `List T`, `[...]`, `[head \| tail]`, `std/list`, `std/iter`, `@cursor` | `#[T]`, `%[T]`, and `~[T]` |
-| `=` mutable store, `lent` functions, `@storage.write` | `:=` on `own` values + `let (a, w) = ...; x := w` |
-| First-class escaping capturing closures | 2A templated downward closures, `A -> B` fn ptrs, `*(A -> B)` frozen closures |
-| Built-in `State` / `@effect.state/run/reader/writer/provider/scope` | Composable `handler` bindings + `.handle ... .run` / `@handle` / `layer` shadowing outer locals |
-| `@computation`, `@requests`, `yield`, `complete`, `do (monad ...)`, `with` | Ordinary `let ... else:` and `handler` + `.handle ... .run` / `@handle` |
-| `is contract`, `impl`, `@type.call`, string predicates (`associated`, `field`, `result`, `type_eq`) | `is trait`, `const Type.Trait`, named outputs `{ out }` |
-| Row-polymorphic records, `@record.merge`, `std/path` | Closed structural records |
-| `forall`, `exists`, `pack`, `unpack`, `@code.*`, `@proof.*`, `@usage.*` | Monomorphized generics, `#[n; T]`, `#run`, `#for` |
-| Untyped `#quote` / `#(...)` macros | Typed body-only `#for` / `#if` over `#fields` / `#variants` |
-| `=> return do:` with `break value` | `=> do:` with `return value`. The compiler still parses the earlier spelling during migration. |
-| Custom `infix`/`infixl`/`infixr`, backtick infix, `.x` selectors, `:x` witnesses | Lexical operator precedence (`func (++) ...`), prelude operators via `@type.call` / `@pipe`, `.name` chaining, explicit type args |
-| `Bool.not`, `@hole`, `@storage.copy` | `not`, `_`, `@copy` |
-
----
-
-## Annex B. Implementation Details to Settle During Rollout
+## Annex. Implementation Details to Settle During Rollout
 
 1. **`*T` reclamation policy:** Linear values pay zero refcounting. For
    long-lived `*T` (e.g., 64-frame history buffers), choose between opt-in

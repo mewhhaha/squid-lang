@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach assets to (e.g. v0.8.0)"
+        description: "Release tag to build and attach assets to"
         required: true
         type: string
       prerelease:
@@ -274,29 +274,32 @@ jobs:
 
           Standalone Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
 
-          ### Included tools and files
-          - `bin/squid` — Goose CLI for ABI 8 (`squid check`, `squid build [--aot] [--wasi] [--wasm-opt[=LEVEL]] [--report-alloc]`, `squid run [--aot]`, `squid test`, `squid dependencies`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
-          - `bin/squid-host-goose` — Goose wtime execution host
-          - `bin/squid-aot-runner` — native execution helper for Linux, macOS and Windows
-          - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
-          - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
-          - `std/` — the Squid standard library
-          - `examples/streams.sq` — run `squid run examples/streams.sq run 7` to try a producer
-          - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
+          ### Try Squid
 
-          ### What's new since 0.19.2
+          Extract the archive, add its `bin` directory to your `PATH` and run these commands from the extracted folder.
 
-          - Squid can now carry a known effect handler through calls to named helpers, even with `@[noinline]`. When it can identify the handler function, it calls it directly. Captured state stays local to each invocation.
-          - Keep a slice or row borrowed across repeated writes when Squid can prove each write is disjoint. An early return such as `if i == j: return 0` now lets Squid use the fact that the remaining indices differ.
-          - Use `squid check entry.sq --explain-proofs` or `squid build entry.sq out.wasm --explain-proofs` to see which bounds or borrowing conditions still need proof.
+          ```sh
+          squid run examples/streams.sq run 7       # 7
+          squid run examples/streams.sq summary 7   # #[7, 16]
+          squid run examples/effects.sq run 2       # #[42, 5]
+          squid run examples/effects.sq run 8       # #[8, 7]
+          ```
 
-          No source changes are required to upgrade from 0.19.2.
+          **Streams and consumers.** The stream skips zero and yields 7 and 9. The first command stops at 7. The second uses `consume.both` to keep the first hit and sum all the damage in one pass. Use `consume.four` for four results or `log.with_consumer` to collect entries while a program runs.
+
+          **Handlers.** The wallet starts with 10 and spends 3. A second purchase costing 2 succeeds and returns receipt 42 with 5 left. A purchase costing 8 triggers a typed abort. The handler returns the rejected cost and the remaining 7. Use `try` to transform a result, `catch` to recover an abort and `finally` to clean up on either path.
+
+          **Ownership and indexing.** Squid checks writes against every live borrow and can prove that a write falls outside a borrowed slice. Use `squid check app.sq --explain-proofs` to see which bounds still need proof.
+
+          ### Inside the archive
+
+          The bundle includes `squid`, `squidc`, the execution host, native compilation tools, the standard library, examples and offline documentation. Run `squid guide streams`, `squid guide effects` or `squid guide --list`.
 
           On macOS and Windows, native library builds require Clang or GCC. Guest optimization policy checks require Python 3 and WABT. Install Binaryen for `--wasm-opt`.
 
-          The guest ABI stays at 8 and the session protocol stays at 2.
+          Squid uses guest ABI 8 and session protocol 2.
 
-          [Streams guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md#single-use-streams) · [Runnable example](https://github.com/mewhhaha/squid-lang/blob/v__VER__/examples/streams.sq)
+          [Streams guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md#single-use-streams) · [Effect handlers](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md#a-handler-that-returns-a-result)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

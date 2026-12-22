@@ -5,8 +5,8 @@
 <h1 align="center">Squid</h1>
 
 <p align="center">
-  <b>A zero-GC, ownership-checked language compiling straight to WebAssembly in milliseconds.</b><br>
-  The safety and ergonomics of functional scripting with native-class speed, without a garbage collector or LLVM.
+  <b>A programming language for games that compiles straight to WebAssembly.</b><br>
+  Write ordinary loops and functions. Squid checks ownership and borrows at compile time.
 </p>
 
 <p align="center">
@@ -18,11 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-**[Download Squid 0.19.3](https://github.com/mewhhaha/squid-lang/releases/tag/v0.19.3)** · [Single-use streams](#streams-in-0170) · [See the stream example](https://mewhhaha.github.io/squid-lang/tour#streams)
+**[Download Squid 0.20.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.20.0)** · [Streams and consumers](#streams-and-consumers) · [Effects](#effects-that-compose) · [Interactive tour](https://mewhhaha.github.io/squid-lang/tour)
 
-![Squid 0.16.0 builds Gdev in 393 ms to Wasm and 588 ms to native x64. The lighting edit takes 17 ms.](benchmarks/evidence/measurements/2026-12-16-squid-0.16/overview.svg)
-
-**[Squid 0.16.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.16.0) rebuilt a lighting change in 17 ms.** Starting from scratch, it compiled the 339 modules of Gdev to WebAssembly in **393 ms**, or **588 ms** including native x64 compilation. These are medians for the Linux x64 release package on a Ryzen 7 7800X3D. [Measurements and reproduction steps](benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md)
+Squid compiled all 339 modules of Gdev to WebAssembly in **352 ms** and rebuilt a lighting change in **13 ms**. Including native x64 compilation took **506 ms** from scratch. These are medians from the [December 18 measurements](benchmarks/evidence/measurements/2026-12-18-squid-0.17/README.md) on a Ryzen 7 7800X3D.
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -46,7 +44,7 @@ io main (): #[U32] =>
 
 ## Why Squid
 
-- **No GC, no lifetimes.** Values have a single owner, update in place with `:=`, and free deterministically when their scope ends.
+- **No garbage collector or lifetime annotations.** Values have a single owner, update in place with `:=`, and free deterministically when their scope ends.
 - **Native-class, no LLVM.** Direct compilation to compact WebAssembly (`wtime-aot` to native x64/ARM64) delivers millisecond cold builds and competitive runtime.
 - **Deterministic by construction.** Every guest runs in a memory-isolated sandbox where all host I/O enters through typed, swappable algebraic effects.
 - **Comptime without macros.** `#for`, `#if`, and `#fields` inspect types and generate specialized code at compile time using ordinary Squid syntax.
@@ -79,7 +77,7 @@ func scale (items: own #[F32]) -> (k: F32): #[F32] =>
 
 → [Owned updates and copies](docs/language/guide.md#owned-updates-and-copies)
 
-### Streams in 0.17.0
+### Streams and consumers
 
 A function taking `[U32]` can traverse an array, a borrowed view or another
 stream once. Use `produce:` when a loop decides which items to emit.
@@ -99,6 +97,22 @@ func first_hit (damage: &[U32]): U32 =>
 With `#[0, 7, 9]`, the first hit is 7. The return stops the producer before
 it reads 9. To keep every hit for later, collect the stream with
 `iter.collect_array` from `std/iter`.
+
+To get the first hit and total damage together, feed each hit to two
+consumers. The first stops at 7. The sum keeps going and includes 9.
+
+```squid
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+
+func report (damage: [U32]) =>
+  let hits = [n | n <- damage, n > 0]
+  let summary = consume.both (consume.first (), consume.sum ())
+  return iter.reduce summary hits
+```
+
+`report #[0u32, 7u32, 9u32]` returns `($Just 7, 16)`. With no hits it
+returns `($Nothing, 0)`.
 
 [Stream guide](docs/language/guide.md#single-use-streams) · [Runnable example](examples/streams.sq)
 
@@ -133,7 +147,9 @@ func damage (raw: #[U32]): U32 =>
 
 ### Effects that compose
 
-All I/O, randomness, and host state enter through typed effects—stack `handler` values with `layer` (or `@handle`) to test and replay deterministically.
+A game asks for random numbers and logs the loot it rolls. The same code can
+run with a fixed seed in a test. Here the log handler turns the five writes
+into the total loot.
 
 ```squid
 type Rng is effect = { next: Unit -> U32 }
@@ -163,7 +179,11 @@ io main (): U32 =>
   return (roll_loot.handle env).run 5
 ```
 
-→ [Effects & I/O](docs/language/effects-and-io.md)
+The rolls are 37, 75, 32, 85 and 19. The game returns Unit, and the handler
+returns **248**. Each run starts with a fresh seed and a fresh total.
+Omit the `run` binder and `try` block to keep the game’s own return value.
+
+[Effects and I/O](docs/language/effects-and-io.md) · [Recovering a rejected purchase](examples/effects.sq)
 
 ### Reflection at compile time
 
@@ -197,7 +217,7 @@ io main (): #[U32] => encode_fields ($Player { id: 7 }) // #[10, 7, 20, 100]
 Mark an elementwise comprehension with `@spark` to auto-vectorize straight to Wasm `v128` SIMD—the mechanism behind Squid's **2.25×** lead over C++ on `particles`—or scale across cores with `@par_spark` / `@par_reduce`. For byte-level and 16-bit kernels, write explicit 128-bit `std/simd` code (`U8x16`, `I8x16`, `U16x8`, `U32x4`, `F32x4`, `U64x2`, `F64x2`) with `v128.const` tables, method-style `buf.load_u8x16` / `buf.store_u8x16`, static `.bss` scratch, zero-copy `&CONST[..]` `.rodata` views, and static chunk bounds proofs.
 
 ```squid
-func integrate (px: #[n; F32]) -> (vx: #[n; F32]) -> (ax: #[n; F32]) -> (dt: F32): #[n; F32] =>
+func integrate (px: #[n; F32]) -> (vx: #[n; F32]) -> (ax: #[n; F32]) -> (dt: F32): #[F32] =>
   let half_dt2 = 0.5 * dt * dt
   return @spark #[px[i] + vx[i] * dt + ax[i] * half_dt2 | i <- 0 .. px.length]
 ```
@@ -264,22 +284,22 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-### Gdev in 0.16.0
+### Gdev builds and frame replay
 
-| Workload | Before (`6b57a7a6`) | 0.16.0 | Change |
+| Workload | Baseline (`6b57a7a6`) | December 16 build | Change |
 | --- | ---: | ---: | ---: |
 | Lighting edit in an open project, one worker | 24.46 ms | 17.77 ms | 27% less time |
 | Fresh Wasm build, eight workers | 381 ms | 350 ms | 8% less time |
 | Replay of 180 frames in V8, thread CPU | 26.29 ms | 7.97 ms | 3.30× faster |
 | Replay of 180 frames on native x64, thread CPU | 25.88 ms | 8.23 ms | 3.15× faster |
 
-The compiler rechecked one module and patched four Wasm operands on each lighting change. It still read all source inputs and returned the complete module. The table compares local builds using eight workers for fresh compilation. The headline uses the published Linux binary with automatic worker selection.
+The compiler rechecked one module and patched four Wasm operands on each lighting change. It still read all source inputs and returned the complete module. The table compares local builds using eight workers for fresh compilation. The December 18 measurements above use automatic worker selection.
 
 The replay measures game logic, protocol handling and hashing. It excludes GPU rendering. The first hardware-rendered frame and its trace also matched the baseline byte for byte. [Gdev study](benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md) · [Historical results](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
 
 ### Runtime benchmarks
 
-The [December 12 development build](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md) led all 46 runtime comparisons; on Suite 1 medium, 15 of 16 benchmarks emit identical Wasm sizes in Squid `0.13.0`. The following cross-language charts cover [Squid 0.11.1](benchmarks/readme-overview.svg).
+Squid led all 46 runtime comparisons in the [December 12 study](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md). [Cross-language overview](benchmarks/readme-overview.svg)
 
 ### Multi-core `@par_spark` and `@par_reduce`
 
@@ -289,13 +309,13 @@ Using the faster Squid tier for each workload and thread count, Squid beat both 
 
 ### Idiomatic Wasm
 
-In Deno 2.9.7 / V8, Squid **0.13.0** ran faster than Rust Wasm `-O3` on **18/18 workloads**, with **0.51×** the runtime by geometric mean and **41.4 ms** vs **59.0 ms** cold compile time (**0.70×** Rust). All 126 outputs matched across seven seeds. [Per-workload measurements](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/results.json)
+In the December 14 run on Deno 2.9.7 / V8, Squid ran faster than Rust Wasm `-O3` on **18/18 workloads**, with **0.51×** the runtime by geometric mean and **41.4 ms** vs **59.0 ms** cold compile time (**0.70×** Rust). All 126 outputs matched across seven seeds. [Per-workload measurements](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/results.json)
 
-![Runtime, compilation and module size for 18 paired Wasm programs with Squid 0.13.0](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/idiomatic_overview.svg)
+![Runtime, compilation and module size for 18 paired Wasm programs on December 14](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/idiomatic_overview.svg)
 
 ### Suite 1 cross-language comparison
 
-Squid had the lowest median CPU time on **16/16** medium workloads and beat Goose on **16/16**. By geometric mean, Squid used **0.71× Goose CPU time**, **0.60× expert C++ CPU time** and **0.58× expert C++ peak memory** (all 93 implementations from the [December 12 run](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md); 15/16 Wasm sizes unchanged in `0.13.0`). [All 93 implementations](benchmarks/evidence/measurements/2026-12-12-simd-streams/suite1/results.json)
+Squid had the lowest median CPU time on **16/16** medium workloads and beat Goose on **16/16**. By geometric mean, Squid used **0.71× Goose CPU time**, **0.60× expert C++ CPU time** and **0.58× expert C++ peak memory** (all 93 implementations from the [December 12 run](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md)). [All 93 implementations](benchmarks/evidence/measurements/2026-12-12-simd-streams/suite1/results.json)
 
 ![Suite 1 runtime, peak memory and native build CPU time](benchmarks/evidence/measurements/2026-12-12-simd-streams/suite1/summary_overview.svg)
 
@@ -350,7 +370,17 @@ Prebuilt Squid bundles include `squid`, `squidc`, `squid-host-goose`, `wtime-cli
 | macOS Intel (`x86_64`) | `squid-<ver>-macos-x64.tar.gz` |
 | Windows `x86_64` | `squid-<ver>-windows-x64.zip` |
 
-Extract an archive and put `bin/` on your `PATH` to use the standalone `squid` CLI.
+Extract the archive, add its `bin/` folder to your `PATH` and try these commands from the extracted folder.
+
+```sh
+squid check examples/streams.sq
+squid run examples/streams.sq summary 7   # #[7, 16]
+squid run examples/effects.sq run 2       # #[42, 5]
+squid run examples/effects.sq run 8       # #[8, 7]
+squid guide effects
+```
+
+For your own project, substitute the path to your entry file, the name of its exported function and the directory containing your tests.
 
 ```sh
 # Type-check, compile to Wasm ABI 8, WASI, or AOT-compile to a native binary via wtime-aot
@@ -361,11 +391,10 @@ squid build path/to/app.sq app.wasm --wasi --wasm-opt=O4 --report-alloc
 squid build path/to/app.sq app.wasm --aot -o app
 
 # Compile and run directly through Goose wtime
-squid run examples/scalar.sq answer
-squid run app.sq main
+squid run path/to/app.sq main
 
 # Run Squid unit tests through wtime
-squid test tests/std
+squid test path/to/tests
 
 # Inspect diagnostics and browse built-in guides
 squid explain SPENT_VALUE
@@ -397,8 +426,12 @@ execution, validation and source generators. Keep `squid-host-goose` beside
 Pass `--interpreter` to test with the Goose host.
 
 ```sh
-squid run examples/streams.sq run 7
-squid test tests/std/iter.sq --json
+squid guide streams
+squid run examples/streams.sq run 7       # 7
+squid run examples/streams.sq summary 7   # #[7, 16]
+squid guide effects
+squid run examples/effects.sq run 2       # #[42, 5]
+squid run examples/effects.sq run 8       # #[8, 7]
 ```
 
 Repeated `squid build`, `squid run` and `squid test` calls [reuse compiled Wasm](tools/squid-cli-goose/README.md#running-from-source)

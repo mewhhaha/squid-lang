@@ -1,22 +1,15 @@
 # Squid executable language guide
 
-Read this before writing Squid. This describes the current executable language;
-[spec.md](spec.md) records the full **Squid vNext** specification, and
-[VNEXT_ROADMAP.md](../compiler/VNEXT_ROADMAP.md) tracks the compiler pruning
-roadmap. Each `squid` code block below is an independent, compilable module.
+Start with `squid guide streams` to follow values from a producer to a
+consumer, or `squid guide effects` to see a handler return a result.
+The [specification](spec.md) covers ownership and how values cross calls.
+Examples are complete modules unless introduced as excerpts or project files.
 
-The Goose compiler emits Wasm directly. Applications use linear owned values,
-explicit copies, and invocation-local borrows with guest ABI 8. See
-[spec.md](spec.md) for ownership rules and how values cross calls.
-The [migration handoff](../../CONTINUE.md) tracks current frontier metrics and
-qualification.
+## Quick reference
 
-## Squid vNext quick reference (implemented today)
-
-- **Function syntax:** single-expression `func x => expr` (implicit return) and
-  block-bodied `func x =>` indented suites with explicit `return value` /
-  `return use call`. Legacy `=> return expr` and `=> return do:` remain accepted
-  during migration.
+- **Functions** use `func` and curried arguments. A single expression gives
+  the result directly. In an indented suite, use `return value` or
+  `return use call`.
 - **Array & ownership type symbols:**
   - `#[T]` (unified owned dynamic array, equivalent to `Array T`),
   - `#[n; T]` (length-indexed array with symbolic arithmetic `#[n + 1; T]`, `#[a + b; T]`) and `#[k..; T]` (non-empty / minimum-length array such as `#[1..; T]`),
@@ -357,21 +350,20 @@ Two buffers can swap places inside a conditional. Here both paths keep
 `src` and `dst` distinct, so the next pass can write to `dst`.
 
 ```squid
-let src = #[1, 2]
-let dst = #[0, 0]
-for pass in 0..3:
-  if pass != 1:
-    for i in 0..src.length:
-      if i < dst.length:
-        dst[i] := src[i] + 1
-    (src, dst) := (dst, src)
+func ping_pong () =>
+  let src = #[1, 2]
+  let dst = #[0, 0]
+  for pass in 0..3:
+    if pass != 1:
+      for i in 0..src.length:
+        if i < dst.length:
+          dst[i] := src[i] + 1
+      (src, dst) := (dst, src)
+  return src
 ```
 
-In existing code, replace `break value` with `return value` in a `do:`.
-Check each existing `return` inside a nested `do:` for its intended target.
-Use `return[name] value` for a named function exit, or restructure the code so
-the return is in the function's result scope. The compiler still accepts
-`break value` and the inline `=> return expr` spelling during migration.
+Use `return value` for the nearest result scope. To leave a named function
+from a nested `do:`, use `return[name] value`.
 
 ```squid
 type Beat is data = $Up | $Down
@@ -484,15 +476,13 @@ expression.
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
 or `region:`); a loop creates no new result scope. `break` / `break[label]`
 exits the target loop and carries its latest local values into the statements
-after it (in a request loop it also cancels the captured computation).
+after it.
 `continue` / `continue[label]` skips the rest of the current iteration and
 carries the values visible at that point into the next one. Range and collection
 loops still advance one element; `while` loops re-evaluate their condition;
 effects already performed stay performed, and temporary values from the skipped
 path are cleaned up. A `continue` in a monadic loop produces its resolver's
-`Continue` state. A request handler can use `continue` in a loop inside that
-handler, but it cannot continue the enclosing request loop across the handler
-callback boundary.
+`Continue` state.
 
 The bounds prover understands `while` loop guards (such as `while n - i >= 16:`
 or `while pos <= lim:`) and inductive constant upper bounds on carried `U32`
@@ -610,9 +600,10 @@ zero, so `j - 1` needs a fresh proof after the loop. The
 uses the same approach on groups of up to 16 elements.
 
 To merge two sorted runs, start one cursor at the beginning of each
-run. Advance only the cursor you read from.
+run. Advance only the cursor you read from. This excerpt uses the bounds
+and the index array established by the enclosing sort.
 
-```squid
+```squid excerpt
 let i = low
 let j = mid
 for k in low..high:
@@ -720,11 +711,12 @@ func active_total (scores: &[U32]) -> (active: &[Bool]) -> (weights: &[U32]): U3
 
 Tuple operations derive their result types from the fields at each call site.
 Use `unzip rows` to split an array or view of tuples into a tuple of owned arrays
-in one traversal, preserving row order. This replaces the earlier
-`std/array.unzip` and `std/array.unzip3` helpers.
+in one traversal, preserving row order.
 
 ```squid
-let (scores, flags, labels) = unzip #[(7u32, true, "oak"), (3u32, false, "ash")]
+func columns () =>
+  let (scores, flags, labels) = unzip #[(7u32, true, "oak"), (3u32, false, "ash")]
+  return (scores.length, flags.length, labels.length)
 ```
 
 `map_tuple functions values` takes one pure unary function per field. Each
@@ -732,8 +724,10 @@ function's result determines the corresponding output type, and the functions
 run in tuple order. Both tuples can be passed as variables.
 
 ```squid
-let transforms = (func (n: U32) => n + 1, func flag => if flag then "yes" else "no")
-let (next, answer) = map_tuple transforms (6u32, true)
+func transform () =>
+  let transforms = (func (n: U32) => n + 1, func flag => if flag then "yes" else "no")
+  let (next, answer) = map_tuple transforms (6u32, true)
+  return (next, answer.length)
 ```
 
 `sequence candidates` combines a tuple of `Maybe` values into a `Maybe` of
@@ -852,21 +846,16 @@ io marked (n: U32): Bool =>
 When an inferred callback takes the old field by ownership, pass
 `(own self)`, as in `row.buffer := policy.write row (own self)`.
 
-`@record.merge left right` constructs a structural record with all fields of
-both operands. Right-hand fields replace same-named left fields, including their
-types. Both operands execute once, left to right, even when a field is replaced.
-The operation copies field words and shares nested values; merging with an empty
-record reuses the other record. Nominal constructor values must be explicitly
-unpacked before merging. A generic function can retain this shape equation using
-a `merge Left Right Result` predicate:
+To combine fields from different records, name each field in the result.
+Here a flag comes from the settings and the score comes from the player.
 
 ```squid
-type Merge [a, b, c] is contract = { merge a b c }
-const extend: a -> b -> c where { Merge [a, b, c] } =
-  func left => return func right => return @record.merge left right
-const original = { x: 40, enabled: false }
-const updated = extend original { enabled: true, extra: 2 }
-io answer () => return @u32.add updated.x updated.extra
+func join (player, settings) =>
+  return { score: player.score, enabled: settings.enabled }
+
+io answer (): U32 =>
+  let row = join ({ score: 42u32 }, { enabled: true })
+  return if row.enabled then row.score else 0
 ```
 
 Tuples use `(a, b)`; project with patterns or `@product.get tuple 0` with a
@@ -970,10 +959,8 @@ Precedence and associativity are determined lexically by each operator's spellin
 Custom and standard symbolic operators are ordinary functions or bindings named in parentheses:
 
 ```squid
-func (++) (a: Text) -> (b: Text): Text => a.concat b
-const (><) = func left -> right => left * 10 + right
-import { (++) } from "./ops"
-let sum = fold (+) 0 xs
+func (><) (left: U32) -> (right: U32): U32 => left * 10 + right
+io answer (): U32 => 4 >< 2
 ```
 
 Parenthesized operator names work in `func`, `const`, `let`, `import`/`export`, first-class value references (`(+)`), and module-qualified lookups (`ops.(++)`).
@@ -1344,6 +1331,9 @@ updates the first element. With `Wrap`, `pair` and `from_pool` as above,
 this version of `run` returns 42 for input 33.
 
 ```squid
+type Wrap a = { pool: a }
+func pair s: U32 => s.values[0] + s.values[1]
+func from_pool (world: Wrap a): U32 => pair world.pool
 func install (own world) -> (n: U32) =>
   if n == 0:
     return world
@@ -1434,6 +1424,8 @@ directly with `@storage.length`. The compiler checks that the count
 matches the annotation.
 
 ```squid
+import * as array from "std/array"
+
 let squares: #[4; U32] = array.generate 4 (func i => i * i)
 ```
 
@@ -1558,11 +1550,31 @@ cursor calls keep their ordinary meaning.
 
 ### Single-use streams
 
-Use a push pipeline for one-pass processing with early termination. Each step
-can stop the upstream traversal. An eager array operation still produces its
-whole result before its consumer runs. This distinction matters when a later
-element can trap or a callback has effects. Specializing traversal makes no
-promise about SIMD or the elimination of intermediate arrays.
+A producer sends items with `yield`. A consumer decides when it has enough
+and what to return. You can get several answers from a stream in one pass.
+
+```squid
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+
+func report (damage: [U32]) =>
+  let hits = [n | n <- damage, n > 0]
+  let summary = consume.both (consume.first (), consume.sum ())
+  return iter.reduce summary hits
+```
+
+With `#[0u32, 7u32, 9u32]`, the result is `($Just 7, 16)`. The first
+consumer stops at 7. The sum still needs 9, so the producer keeps running.
+With no hits you get `($Nothing, 0)`. For four results, pass a tuple of
+four consumers to `consume.four`.
+
+Try `squid run examples/streams.sq summary 7`. The example uses a `produce:`
+block to send the same hits and prints the two numbers as `#[7, 16]`.
+With `run` in place of `summary`, the first hit ends the whole traversal.
+
+A stream can stop before a later element traps or performs an effect.
+An eager array operation produces its whole result before the next step
+runs. Stream traversal alone guarantees neither SIMD nor allocation removal.
 
 A `for` loop can consume a push source directly. For example, this function
 sums values from successive groups and stops each group at the first zero.
@@ -1775,7 +1787,7 @@ For example, consider 65,536 rows with 16,384 matches. With 128 matches
 in every block, the whole bitmap wins at 8,704 bytes. With alternating
 blocks of 252 and four matches, the mixed layout uses 5,632 bytes.
 Both support the same `iter.skip` and `iter.take` queries. Code that
-pattern matches on the index can now encounter `$iter.Blocks` as well
+pattern matches on the index can encounter `$iter.Blocks` as well
 as `$iter.Positions` and `$iter.Bitmap`.
 
 A bitmap first estimates the starting block from the requested offset
@@ -1846,6 +1858,16 @@ A helper can take a typed stream and return another one. This example
 uses the same `rows` factory.
 
 ```squid
+import * as iter from "std/iter"
+
+func rows (length: U32) -> (offset: U32): [U32] =>
+  return produce:
+    let i = offset
+    for ever:
+      if i >= length: break
+      yield (i * 3 + 1)
+      i := self + 1
+
 func double (xs: [U32]): [U32] => [x * 2 | x <- xs]
 
 func first (n: U32) -> (xs: [U32]): [U32] => xs |> iter.take n
@@ -2043,7 +2065,8 @@ io answer () => return do:
   let payload = #[10, 20, 30, 40]
   let ranges = #[{ start: 1, count: 2 }, { start: 0, count: 1 }]
   let copied = array.flatten ranges payload
-  break copied[0] + copied[1] + copied[2]
+  if copied.length < 3: return 0
+  return copied[0] + copied[1] + copied[2]
 ```
 
 ### Ordering positions
@@ -2167,6 +2190,7 @@ func scaled (rows: Array U32) -> (k: U32): Array U32 => return #[x * k | x <- ro
 io run (n: U32) : U32 => return do:
   let rows = #[1, 2, 3]
   let more = scaled rows n
+  if more.length == 0: return 0
   more[0] := 9
   rows[1] := 5
   break more[0] + rows[1]
@@ -2183,7 +2207,7 @@ Two kinds of function are not held to this, and their results are not
 taken to be unique either:
 
 - an `io` entry function, whose result goes to the host, which copies it;
-- a contract's member, which passes on what the chosen implementation
+- a trait's member, which passes on what the chosen implementation
   returns. Implementations are held to it.
 
 A result whose type owns no array is not checked: a number, a view, a
@@ -2195,9 +2219,15 @@ an array nothing else holds.
 shares it only while the name is in use:
 
 ```squid
-let response = access.response     // access is shared from here
-program.append response outgoing   // the last read of response
-access := step access              // access is its holder's own again
+func step (own access) =>
+  access.response := self.push 1u32
+  return access
+
+func next (own access) =>
+  let response = access.response
+  let size = response.length
+  access := step access
+  return (size, access)
 ```
 
 That holds when the name's value went nowhere else (it was not bound to
@@ -2214,11 +2244,12 @@ arguments is given back as soon as what is written around it is done with
 it, when that keeps nothing:
 
 ```squid
-let stored = salt.stored (salt.read_state access)       // an argument of a call
-let site = (buildings.read_state access).sites[0].plot  // a plain value read out of it
-for stack in stacks_of access:                          // what a loop walks,
-  total := total + stack.count                          // given back after the loop
-access := step access
+func count_then_step (own access) =>
+  let total = 0u32
+  for stack in access.stacks:
+    total := self + stack.count
+  access.stacks := self.push { count: 1u32 }
+  return (total, access)
 ```
 
 A slice (`&rows[a..b]`) borrows its owner's elements for reading.
@@ -2230,12 +2261,13 @@ The end of a slice is exclusive, so both writes here leave the first
 element untouched. This returns 11.
 
 ```squid
-let values = #[11, 12, 13]
-let first = &values[0..1]
-values[1] := 9
-values[2] := 10
-if first.length == 0: return 0
-return first[0]
+func keep_first (): U32 =>
+  let values = #[11, 12, 13]
+  let first = &values[0..1]
+  values[1] := 9
+  values[2] := 10
+  if first.length == 0: return 0
+  return first[0]
 ```
 
 Two slices can overlap each other. The write must miss both until you
@@ -2244,14 +2276,15 @@ finish reading one of them. Here index 2 lies in the gap. After reading
 still live.
 
 ```squid
-let xs = #[10, 11, 12, 13, 14]
-let left = &xs[..2]
-let right = &xs[3..]
-xs[2] := 20
-if left.length == 0 or right.length == 0: return 0
-let saved = left[0]
-xs[0] := 42
-return saved + right[0] + xs[2]
+func two_views (): U32 =>
+  let xs = #[10, 11, 12, 13, 14]
+  let left = &xs[..2]
+  let right = &xs[3..]
+  xs[2] := 20
+  if left.length == 0 or right.length == 0: return 0
+  let saved = left[0]
+  xs[0] := 42
+  return saved + right[0] + xs[2]
 ```
 
 The compiler follows nested record fields. Here the two slices leave a
@@ -2259,15 +2292,16 @@ gap at index 2. Updating `serial` preserves both borrows, so the second
 write must still fall in the gap.
 
 ```squid
-let state: { left: { xs: #[5; U32], serial: U32 } } =
-  { left: { xs: #[10, 11, 12, 13, 14], serial: 0 } }
-let left = &state.left.xs[..2]
-let right = &state.left.xs[3..]
-state.left.xs[2] := 6
-state.left.serial := 7
-state.left.xs[2] := self + state.left.serial
-if left.length == 0 or right.length == 0: return 0
-return left[0] + right[0] + state.left.xs[2]
+func nested_views (): U32 =>
+  let state: { left: { xs: #[5; U32], serial: U32 } } =
+    { left: { xs: #[10, 11, 12, 13, 14], serial: 0 } }
+  let left = &state.left.xs[..2]
+  let right = &state.left.xs[3..]
+  state.left.xs[2] := 6
+  state.left.serial := 7
+  state.left.xs[2] := self + state.left.serial
+  if left.length == 0 or right.length == 0: return 0
+  return left[0] + right[0] + state.left.xs[2]
 ```
 
 An independently owned `state.right.xs` can still be updated at any
@@ -2279,13 +2313,14 @@ You can also return early on overlap. In this example, `i == lo` returns
 early and `i == hi` can proceed if the index is in bounds.
 
 ```squid
-let xs = #[10, 11, 12, 13]
-if lo >= hi or hi > xs.length or i >= xs.length: return 0
-if i >= lo and i < hi: return 1
-let window = &xs[lo..hi]
-xs[i] := 20
-if window.length == 0: return 0
-return window[0] + xs[i]
+func write_outside (lo: U32) -> (hi: U32) -> (i: U32): U32 =>
+  let xs = #[10, 11, 12, 13]
+  if lo >= hi or hi > xs.length or i >= xs.length: return 0
+  if i >= lo and i < hi: return 1
+  let window = &xs[lo..hi]
+  xs[i] := 20
+  if window.length == 0: return 0
+  return window[0] + xs[i]
 ```
 
 For a deeply owned grid, you can read one row while updating another
@@ -2293,12 +2328,13 @@ inside `if i != j:`. You can also return early when the indices match.
 Here the guard checks both bounds and rules out overlap for both writes.
 
 ```squid
-let grid: #[#[1; U32]] = #[#[11], #[12]]
-if i >= grid.length or j >= grid.length or i == j: return 0
-let row = grid[i]
-grid[j][0] := 6
-grid[j][0] := self + 3
-return row[0] + grid[j][0]
+func update_row (i: U32) -> (j: U32): U32 =>
+  let grid: #[#[1; U32]] = #[#[11], #[12]]
+  if i >= grid.length or j >= grid.length or i == j: return 0
+  let row = grid[i]
+  grid[j][0] := 6
+  grid[j][0] := self + 3
+  return row[0] + grid[j][0]
 ```
 
 The comparison must resolve to a primitive that proves the indices
@@ -2323,11 +2359,13 @@ frame.events` or `let front = (slice_mesh mesh plane).front`. If you want
 to keep the frame, use a temporary view instead.
 
 ```squid
-let pending = &frame.events[..]
-for event in pending:
-  if event != 0:
-    frame.history := self.push event
-frame.events := self.push 7
+func record (frame: own { events: #[U32], history: #[U32] }) =>
+  let pending = &frame.events[..]
+  for event in pending:
+    if event != 0:
+      frame.history := self.push event
+  frame.events := self.push 7
+  return frame
 ```
 
 A guard like `$Just rows if rows.length > 0` can inspect the array before
@@ -2408,6 +2446,7 @@ through it writes in place, and it can be returned.
 type World is data = $World { counts: Array U32, size: U32 }
 
 func World.damage (world: own World) -> (index: U32): World => return do:
+  if index >= world.counts.length: return world
   world.counts[index] := world.counts[index] + 1
   break world
 
@@ -2415,6 +2454,7 @@ io run (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0, 0], size: 3 }
   for i in 0..n:
     world := world.damage 2
+  if world.counts.length < 3: return 0
   world.counts[0] := world.size
   break world.counts[0] * 10 + world.counts[2]
 ```
@@ -2441,6 +2481,7 @@ function is a value like any other, and a parameter, a record field or a
 local can hold one:
 
 ```squid
+type World is data = $World { counts: Array U32, size: U32 }
 type Hooks is data = $Hooks { step: own World -> U32 -> World }
 
 func run (hooks: Hooks) -> (world: own World): World => return do:
@@ -2471,7 +2512,9 @@ the same statement; the other fields stay usable meanwhile, and the local
 cannot be read as a whole:
 
 ```squid
-world.robots := ecs.insert world.entities world.robots index robot
+func add_robot (own world) -> robot =>
+  world.robots := self.push robot
+  return world
 ```
 
 The other arguments of such a call are lent as in any call and are their
@@ -2484,7 +2527,14 @@ A view borrows the field it is made of, so one field can be lent as a view
 while another is given in the same call:
 
 ```squid
-world.out := write (&world.rows[0..world.rows.length]) world.out
+func write (rows: &[U32]) -> (out: own #[U32]) =>
+  for row in rows:
+    out := self.push row
+  return out
+
+func copy_rows (own world) =>
+  world.out := write (&world.rows[..]) world.out
+  return world
 ```
 
 An arm of a `case` or an `if` that just names a local at its last read
@@ -2492,9 +2542,11 @@ hands that value on, so a world can be rebound from arms that change it
 and arms that do not:
 
 ```squid
-world := case kind of
-  0 => damage world 0
-  _ => world
+func update (own world) -> (kind: U32) =>
+  world := case kind of
+    0 => { hits: world.hits.push 1u32 }
+    _ => world
+  return world
 ```
 
 A field also leaves with the function. `return stream.output` hands the
@@ -2502,6 +2554,9 @@ caller that field of a local of the function's own, and a returned record,
 constructor or tuple may be made of such fields. Each can leave once:
 
 ```squid
+type Parts = { rows: #[U32], marks: #[Bool] }
+type World is data = $World { rows: #[U32], marks: #[Bool] }
+
 func bind (parts: own Parts): World => return $World { rows: parts.rows, marks: parts.marks }
 func split (world: own World) => return (world.rows, world.marks)
 ```
@@ -2552,7 +2607,7 @@ the value for any number of calls (`own_function_value`); so does
 
 What is not built yet:
 
-- `own` on a contract member, an implementation member or a member an
+- `own` on a trait member, an implementation member or a member an
   operator stands for (`World.add` for `+`) is `own_parameter`. So is
   `own` in a type anywhere but a function type's parameter.
 - A function that takes a parameter over cannot return a function to be
@@ -2860,17 +2915,17 @@ rules; source spelling alone does not guarantee allocation-free execution.
 
 Optimizations preserve F32 expression order and U32 wrapping. No reduction may
 be silently regrouped: `f32_sum` adds left to right, while `f32_sum_pairwise`
-explicitly chooses `(a + b) + (c + d)` and can round differently. Earlier
-backend-specific automatic-vectorization admission and private-value optimizer
-measurements remain in
-[the historical guide](https://github.com/mewhhaha/squid-lang/blob/4b594a129df6683c900021f355dd771a3de4a311/compiler/guide.md#simd).
-They are not cost or representation guarantees for the owned-storage profile.
+explicitly chooses `(a + b) + (c + d)` and can round differently.
 
 ## Effects and host capabilities
 
-`type Name a is effect = Input -> Output` declares a family of closed
-operations, granting no IO. `@effect.provider Name implementation` creates a
-provider; `do provider:` handles it in that scope. `use value <- call` sequences
+`type Reader a is effect = { ask: Unit -> a }` declares an operation without
+granting access to IO. A `handler` supplies the operations and can keep local
+state for one run. A [handler with a result](#a-handler-that-returns-a-result)
+can also transform the answer, recover from an abort or clean up.
+
+For a single operation, `@effect.provider operation implementation` creates
+a provider. `do provider:` handles it in that scope. `use value <- call` sequences
 an effectful result; `use call` discards it. `use value <~ expr` (or `use <~ expr`)
 registers a deferred independent batch item whose siblings cannot reference each
 other (`DEPENDENT_LAZY_USE`) and resolve together at the first demand barrier
@@ -2909,9 +2964,12 @@ they cannot be runtime-reachable or create authority.
 
 ### A handler that returns a result
 
-A handler can answer requests and report what happened. For example, give
-each shopping trip a fresh budget and return the remaining balance alongside
-either the receipt or the rejected cost.
+An effect operation asks for a reply. A stream's `yield` sends an item to
+a consumer. Both can collect a result. A handler can also decide whether
+the computation continues after a request.
+
+Here each shopping trip gets a fresh budget. The handler returns the
+remaining balance alongside either the receipt or the rejected cost.
 
 ```squid
 type Wallet is effect = { spend: U32 -> Unit }
@@ -2948,6 +3006,7 @@ For a handler that keeps the original result, omit the run binder and the
 whole `try` block. You can still add `catch` or `finally` independently.
 
 ```squid
+type Wallet is effect = { spend: U32 -> Unit }
 type Audit is effect = { mark: U32 -> Unit }
 
 const audited: Wallet = handler:
@@ -2967,49 +3026,31 @@ An abort then continues to the next enclosing `catch`. Cleanup returns
 or return a `Result` from the normal result transformation. An ordinary
 `$Err` is a value and does not trigger `catch`.
 
-### Request handlers
+Run `squid run examples/effects.sq run 2` to see `#[42, 5]` or pass `8`
+to see `#[8, 7]`. The example converts each result to a pair of numbers
+for the CLI. A panic or Wasm trap bypasses `catch` and `finally`.
 
-`@computation thunk` captures a function taking Unit without running it.
-`for request in @requests computation:` handles the thunk's operations. Its body
-is one `case request of`, with distinct `effect` clauses and exactly one
-`complete` clause:
+### Using a consumer with a log handler
+
+A producer can stop as soon as its consumer is done. A log handler can stop
+collecting and let the computation keep running. Here only the first entry
+is kept. The second write still runs and `work` returns 42.
 
 ```squid
-type Validate is effect = { check: U32 -> U32 }
+import * as consume from "std/consume"
+import * as log from "std/log"
 
-func checked computation => return do:
-  for request in @requests computation:
-    case request of
-      effect Validate.check value =>
-        if value == 0:
-          break 0
-        yield value
-      complete value =>
-        break value
+func work (): U32 ! { log.Log } =>
+  use log.info "app" "starting"
+  use log.warn "net" "retry"
+  return 42
 
-io answer () => return checked (@computation (func () => return do:
-  use first <- Validate.check 40
-  use second <- Validate.check 2
-  break first + second
-))
+func report () =>
+  return log.with_consumer $log.Info (consume.first ()) work
 ```
 
-Indent each clause suite after `=>`. `yield value` supplies the operation result
-and ends the clause. `return value` cancels the computation and exits the nearest
-enclosing `do`. Bare `break` cancels the computation, exits the request loop,
-and runs the following statements. A
-`complete` clause receives the thunk's final result and must exit; it cannot
-yield. Every operation clause must reply or exit on each path. There are no
-prelude constructors to import.
-
-Outer locals rebound with `:=` carry handler state between requests and after
-`break`. A captured computation can run again with fresh handler state. Calls
-through helpers use the same handler; unrelated effects remain visible. Clause
-bodies run outside the request installation, allowing forwarding to an outer
-handler or provider. Generic operation clauses name a closed instance with parentheses, as in
-`effect (Reader.ask U32) () =>`. This interface supports one reply per request,
-without an exposed continuation value. For new code, prefer composable
-`handler` bindings with `.handle ... .run` / `@handle` / `layer` (see [spec.md](spec.md)).
+`report ()` returns `(42, $Just entry)` with the starting message. Substitute
+`consume.count ()` to get `(42, 2)` or `consume.array ()` to keep both entries.
 
 ### Effect families and scoped state
 
@@ -3209,92 +3250,27 @@ const convert: a -> b ! {| e} where { result "from" a b ! {| e} } =
   func value => return @type.result "from" value
 ```
 
-This requirement can also appear in a named contract or a local binding's
-`where` clause. Inferred conversions continue to work without a written clause.
-A written clause must cover an open result-selection requirement just as it
-covers an associated operation or field requirement.
+### Named traits
 
-Use `type Name parameters is contract = { ... }` to name a reusable bundle of
-predicates. Contracts can include other contracts, refer forward, take shaped or
-explicitly curried type parameters, and be imported by name or namespace. They
-introduce no runtime values or dictionaries; the ordinary evidence and
-associated-dispatch rules still choose implementations.
+A trait describes the operations a caller needs. Declare the implementation
+as a constant on the type. The `where` clause lets `twice` use the operation
+without knowing which type it will receive.
 
 ```squid
-type Add a is contract = { associated "add" a a a }
-type Arithmetic a is contract = { Add a, associated "mul" a a a }
-type Project [owner, value] is contract = { field "value" owner value }
-type Box a is data = $Box { value: a }
-const twice: a -> a where { Arithmetic a } = func value => return value + value
-const read: a -> b where { Project [a, b] } = func box => return box.value
-io answer () => return twice (read ($Box { value: 21 }))
-```
+type Bump a is trait = { bump: a -> a }
 
-Every use instantiates the contract's type and effect-row parameters separately.
-Contracts are erased requirements, not type aliases or type-constructor values.
-Their bodies are checked even when unused. Recursive bundles, undeclared type
-parameters, wrong argument shapes, and missing requirements are errors. Existing
-rules about written function effects remain in force: use `a -> b ! {| e}` when
-a wrapper propagates effects.
-
-Contracts also declare defined type equations, abstract types and complete
-abstract function signatures. Members share one name space. Contract parameters
-scope over each member; members cannot introduce additional type or row binders.
-
-```squid
-type Identity a is contract = { type Item = a }
-type Source s is contract = { type Item, const first: s -> (Source.Item s) }
-type View a = Identity.Item a
-const keep: a -> (Identity.Item a) where { Identity a } = func value => return value
-io answer () => return keep 42
-```
-
-A projection such as `Identity.Item U32` supplies the contract's complete
-argument shapes and normalizes by type and effect-row substitution. A namespace
-import uses `lib.Identity.Item U32`. Forwarding retains the original producer
-and member identity. Generic aliases retain the projection recipe and propagate
-its requirements at each use. Data and opaque payloads must discharge those
-requirements when declared.
-
-`type_eq T U` gives logical semantic equality within a qualified body and must
-be discharged at a concrete use. Equality includes nominal identity and exact
-function effect rows. It never infers a contract input from an abstract output.
-Abstract projections may remain in principal schemes under their contract
-requirement; concrete execution requires implementation evidence. Residual
-projections provide no backend layout. Direct, mutual and growing equation cycles reject after alias expansion;
-normalization shares exact graph work within the project budget. See
-[spec.md](spec.md) for the complete trait and associated-type rules.
-
-An explicit implementation supplies every abstract type and function member. Its
-named parameters must be determined by its head; prerequisites cannot introduce
-extra binders. Defined equations cannot be overridden.
-
-```squid
-type Source s is contract = { type Item, const first: s -> (Source.Item s) }
-impl ArraySource a : Source (Array a) = {
-  type Item = a,
-  const first = func values => return @array.get values 0,
+const U32.Bump: Bump U32 = {
+  bump: func n => n + 1,
 }
-const read: s -> (Source.Item s) where { Source s } =
-  func values => return Source.first values
-io first () => return read #[42]
+
+func twice (x: a): a where { Bump a } => Bump.bump (Bump.bump x)
+
+io answer (): U32 => twice 40u32
 ```
 
-Heads must be disjoint across the acquired public module graph, irrespective of
-prerequisites. The original contract producer or the producer of the head's
-anchor nominal owns each implementation. Generic callers supply their own
-evidence context. Known inputs
-select a unique head and then discharge its complete prerequisites; an
-incompatible head has no fallback. Selection never executes a method or forces
-its captures. Member functions use ordinary callbacks, currying, effects and
-ownership when called. They do not register legacy receiver methods or
-operators.
-
-In gdev, const resource/component registrations determine the nested world type;
-`ecs.build` discards registration metadata and retains initial state, scope and
-checkpoint closures. Storage values remain runtime state. Its `get`, `previous`,
-column and query helpers require a unary constructor/function witness; wrap a
-nullary constructor as `(func () => return $Idle)`.
+A trait can also name output types. For example, `std/ops` declares
+`Mul [lhs, rhs] { output }` so multiplying a matrix by a vector can
+return a vector. See [traits](spec.md) for dispatch and ownership rules.
 
 ## Expression tags
 
@@ -3340,7 +3316,7 @@ argument selects an entry.
 ```squid
 func lookup (base: U32): (U32 -> U32) => return do:
   let rows: Array U32 = @array.generate 4 (func i => return @u32.add base i)
-  return func (i: U32): U32 => return @array.get rows i
+  return func (i: U32): U32 => if i < rows.length then rows[i] else 0
 io answer (i: U32): U32 => return (#run (lookup 40)) i
 ```
 
@@ -3371,14 +3347,16 @@ Quoted code still needs backend support.
 
 A project can grant a named file to a build by declaring a native asset with
 kind `input`. Its module exports `file`. Pass that value to the ordinary
-`include` function from `std/build` inside `#run`.
+`include` function from `std/build` inside `#run`. This project file needs the
+asset module `./icon`.
 
-```squid
+```squid project
 import { include } from "std/build"
 import { file as icon } from "./icon"
 func header file => return do:
   let bytes = include file
-  return { magic: @array.get bytes 0, size: @array.length bytes }
+  let magic = if bytes.length > 0 then bytes[0] else 0
+  return { magic, size: bytes.length }
 io icon_size () => return #do:
   let image = header icon
   break image.size
@@ -3483,7 +3461,7 @@ original producer and kind.
 
 `type Token is opaque = U32` declares a nominal type with one private
 constructor, `$Token`. `opaque` takes the kind position used by `data`,
-`contract` and `effect`. The producer can construct and match it, including
+`trait` and `effect`. The producer can construct and match it, including
 `func ($Token value) => return value`, and inspect record representation fields.
 Callers use public factories, observers and associated declarations; aliases and
 type witnesses preserve opacity. Token remains distinct from U32 inside its
@@ -3582,14 +3560,13 @@ func step count => return
 io answer () => return Maybe.unwrap_or 0 (Maybe.iterate 0 step)
 ```
 
-Not yet executable: collection patterns, F64, arbitrary first-class
+Not yet executable: F64, arbitrary first-class
 type-valued computation outside `#for`/`#if`, and exposed multi-shot
 continuation values. Do not infer availability from editor highlighting or
 design examples.
 
 The native CLI uses the Goose wtime host. The owned-storage integration
-uses guest ABI 8 and session protocol 2. Ordinary programs can still emit earlier profiles while the
-legacy backend is being retired; the host rejects mixed-profile modules. Numeric
+uses guest ABI 8 and session protocol 2. The host rejects mixed-profile modules. Numeric
 arrays cross as copied typed arrays; host callbacks are explicit scalar or
 numeric-array capabilities. Async capabilities suspend a guest invocation
 without discarding its local state. A guest closure capturing a host callback

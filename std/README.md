@@ -13,7 +13,7 @@ Beyond the prelude, `std/` ships a complete batteries-included standard library
 spanning core traits (`equality`, `ord`, `hash`, `default`, `convert`, `ops`,
 `functor`, `codec`, `char`), numeric/SIMD/linear-algebra libraries (`math`,
 `vector`, `linalg`, `bigint`, `word`, `simd`), collections and data structures
-(`array`, `iter`, `fold`, `map`, `set`, `btree`, `dsu`, `deque`, `heap`,
+(`array`, `iter`, `consume`, `map`, `set`, `btree`, `dsu`, `deque`, `heap`,
 `ring`, `pool`, `bitset`, `rolling`, `summary`, `memo`), graph/grid/sorting
 algorithms (`sort`, `graph`, `grid`), text/binary/serialization tools (`bytes`,
 `string`, `text`, `fmt`, `json`, `regex`, `csv`, `encoding`, `compress`),
@@ -321,9 +321,10 @@ resolver-forwarding syntax passes through an already wrapped monadic result.
 a Boolean carry. Pass the carry to the next word when adding large integers.
 
 ```squid
-let (low, carry) = U64.add_with_carry 0xffff_ffff_ffff_ffffu64 1u64 false
-let (high, _) = U64.add_with_carry 7u64 0u64 carry
-// low == 0u64 and high == 8u64
+func add_words () =>
+  let (low, carry) = U64.add_with_carry 0xffff_ffff_ffff_ffffu64 1u64 false
+  let (high, _) = U64.add_with_carry 7u64 0u64 carry
+  return (low, high) // (0u64, 8u64)
 ```
 
 ## F32 and game math

@@ -1,3 +1,6 @@
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+
 func hits (damage: [U32]): [U32] => produce:
   for points in damage:
     if points > 0:
@@ -11,4 +14,11 @@ func first_hit (damage: &[U32]): U32 =>
 // run 7 returns 7. run 0 skips both misses and returns 9.
 io run (n: U32): U32 =>
   let damage = #[0u32, n, 9u32]
-  return first_hit &damage[0..damage.length]
+  return first_hit &damage[..]
+
+// The first hit and the sum of all hits, in one pass.
+io summary (n: U32): #[U32] =>
+  let both = consume.both (consume.first (), consume.sum ())
+  let (first, total) = iter.reduce both (hits #[0u32, n, 9u32])
+  let $Just hit = first else: return #[]
+  return #[hit, total]

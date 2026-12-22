@@ -7,6 +7,9 @@ to select a particular compiler.
 
 ```sh
 build/squid guide streams
+build/squid run examples/streams.sq summary 7   # #[7, 16]
+build/squid guide effects
+build/squid run examples/effects.sq run 8       # #[8, 7]
 build/squid check examples/scalar.sq
 build/squid run examples/scalar.sq answer
 build/squid test tests/std tests/lang --jobs 8 --json

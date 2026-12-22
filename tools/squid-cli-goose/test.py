@@ -2,6 +2,7 @@
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -560,8 +561,27 @@ io noop (): Unit => ()
             self.assertIn("A &lt;simple&gt; example.", page)
             self.assertIn("Arithmetic", page)
 
+    def test_documentation_examples(self):
+        files = ("README.md", "CHEATSHEET.md", "IDIOMS.md", "std/README.md",
+                 "docs/language/guide.md", "docs/language/effects-and-io.md")
+        blocks = re.compile(r"^```squid\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+        with tempfile.TemporaryDirectory() as tmp:
+            example = Path(tmp) / "example.sq"
+            for name in files:
+                text = (ROOT / name).read_text(encoding="utf-8")
+                for match in blocks.finditer(text):
+                    line = text.count("\n", 0, match.start()) + 1
+                    with self.subTest(path=name, line=line):
+                        example.write_text(match[1], encoding="utf-8")
+                        cli("check", example)
+
     def test_guide(self):
-        self.assertIn("produce:", cli("guide", "streams"))
+        streams = cli("guide", "streams")
+        self.assertIn("produce:", streams)
+        self.assertIn("consume.both", streams)
+        effects = cli("guide", "effects")
+        self.assertIn("handler run:", effects)
+        self.assertIn("finally", effects)
         self.assertIn("## SPENT_VALUE", cli("explain", "spent-value"))
 
     def test_packages(self):

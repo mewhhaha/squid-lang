@@ -111,66 +111,40 @@ func report () => (work.handle count).run () // (42, 1)
 With `handler:` and no `try`, the result passes through unchanged. Add
 `catch error:` to recover an `abort error`, or `finally:` for cleanup on
 either path. Cleanup must return Unit and handle its own aborts.
-See [the wallet example](guide.md#a-handler-that-returns-a-result).
+A returned `$Err` is a normal result. Neither a panic nor a Wasm trap runs
+the cleanup block. Try the [wallet example](../../examples/effects.sq)
+with `squid run examples/effects.sq run 8`. The purchase fails and
+`catch` returns the rejected cost and the remaining balance, printed as
+`#[8, 7]`.
+
+### Collecting log entries
+
+Use the same consumer for a stream of values or for log entries. Here the
+handler returns the answer from `work` and the number of warnings.
+
+```squid
+import * as consume from "std/consume"
+import * as log from "std/log"
+
+func work (): U32 ! { log.Log } =>
+  use log.info "app" "starting"
+  use log.warn "net" "retry"
+  return 42
+
+func report () =>
+  let warnings = consume.filter (func (e: log.LogEntry) => e.level == $log.Warn) (consume.count ())
+  return log.with_consumer $log.Info warnings work
+```
+
+The result is `(42, 1)`. Pass `consume.array ()` instead of `warnings` to
+keep both entries. With `consume.first ()`, the consumer stops after the
+first entry, and `work` still runs to completion. When all consumers of a
+stream stop, its producer stops too.
 
 When a handler needs to consume an existing owned buffer, declare it with
 `let` and install it immediately using `return use @handle name body`.
 The compiler can then prove the buffer moves just once. See
 [`log.with_consumer`](../../std/log.sq) for a consumer that owns its seed.
-
-## Request handlers
-
-Capture a Unit thunk with `@computation`, then handle its operations with a
-request loop. Capturing does not run the thunk. Each operation clause can reply
-with `yield`, finish the handler's enclosing `do` or function with
-`return value` (or targeted `return[name] value`), or cancel and exit the
-request loop with bare `break` / `break[label]`:
-
-```squid
-type Validate is effect = { check: U32 -> U32 }
-
-func checked computation =>
-  for request in @requests computation:
-    case request of
-      effect Validate.check value =>
-        if value == 0: return 0
-        yield value
-      complete value =>
-        return value
-
-io answer (): U32 => checked (@computation (func () =>
-  use left <- Validate.check 40
-  use right <- Validate.check 2
-  return left + right
-))
-```
-
-The loop contains one `case` on its request binding, with distinct operation
-clauses and exactly one `complete` clause. An operation's argument pattern and
-`yield` value follow its declared signature. A generic operation must name its
-closed instance, for example `effect (Reader.ask U32) () =>`.
-
-`yield value` supplies the pending operation's result and ends that clause. The
-computation proceeds to its next operation or completion without keeping a
-recursive chain of handler callbacks. `return value` cancels the computation and
-exits the nearest enclosing result scope; it skips the loop's suffix. Bare
-`break` (or `break[label]`) cancels the computation and runs the suffix after
-the target request loop. The `complete` clause receives the computation's final
-value and must exit; it cannot yield. Clauses cannot fall through.
-
-Rebinding an outer local with `:=` carries handler state to subsequent requests
-and to the suffix after `break`, following ordinary loop rebinding rules.
-Reusing a captured computation runs its thunk again and starts with fresh
-handler state. Handlers also intercept operations invoked through helpers and
-nested loops. Clause bodies run outside their request installation, so a call to
-the same operation forwards to an outer handler or provider. Unmatched
-operations and clause-body effects remain visible in the handler's type.
-
-These forms are compiler syntax: `@computation`, `@requests`, `effect`,
-`complete`, `yield`, `return`, and `break`. They do not require prelude request
-constructors. The API permits one reply or cancellation per request; exposing or
-invoking an arbitrary continuation remains outside this interface. See
-[the executable example](../../examples/requests.sq) for cancellation and state.
 
 ## Scoped state
 

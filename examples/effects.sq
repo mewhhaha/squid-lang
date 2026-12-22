@@ -1,0 +1,26 @@
+type Wallet is effect = { spend: U32 -> Unit }
+
+const budget: Wallet = handler run:
+  let balance = 10u32
+
+  func spend cost =>
+    if cost > balance: abort cost
+    balance := self - cost
+    return ()
+
+  try:
+    use receipt <- run ()
+    return $Ok (receipt, balance)
+  catch cost:
+    return $Err (cost, balance)
+
+func shop (cost: U32): U32 ! { Wallet } =>
+  use Wallet.spend 3
+  use Wallet.spend cost
+  return 42
+
+// A purchase returns the receipt and balance. A refusal returns the cost and balance.
+io run (cost: U32): #[U32] =>
+  case (shop.handle budget).run cost of
+    $Ok (receipt, left) => #[receipt, left]
+    $Err (rejected, left) => #[rejected, left]

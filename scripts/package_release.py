@@ -26,7 +26,9 @@ def stage(bundle):
     shutil.copytree(ROOT / "std", bundle / "std", ignore=shutil.ignore_patterns("*.wasm", ".DS_Store"))
     shutil.copy2(ROOT / "build/LICENSE-wtime-MIT", bundle)
     for name in ("LICENSE", "VERSION", "README.md", "CHEATSHEET.md", "IDIOMS.md", "examples/streams.sq",
-                 "docs/language/guide.md", "skills/squid-diagnostics/SKILL.md"):
+                 "examples/effects.sq", "docs/language/guide.md", "docs/language/effects-and-io.md",
+                 "docs/language/spec.md",
+                 "skills/squid-diagnostics/SKILL.md"):
         path = bundle / name
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, path)
@@ -50,7 +52,12 @@ def verify(bundle, work):
     sample = bundle / "examples/streams.sq"
     run("run", sample, "run", "7", expected="7")
     run("run", sample, "run", "0", expected="9")
-    for topic in ("--list", "--cheatsheet", "--idioms", "streams"):
+    run("run", sample, "summary", "7", expected="#[7, 16]")
+    run("run", sample, "summary", "0", expected="#[9, 9]")
+    wallet = bundle / "examples/effects.sq"
+    run("run", wallet, "run", "2", expected="#[42, 5]")
+    run("run", wallet, "run", "8", expected="#[8, 7]")
+    for topic in ("--list", "--cheatsheet", "--idioms", "streams", "effects"):
         run("guide", topic)
     run("explain", "SPENT_VALUE")
     source = work / "smoke.sq"

@@ -1,6 +1,6 @@
 # Squid Idioms
 
-Practical patterns for writing fast, zero-GC, ownership-checked Squid vNext code. Run `squid guide --idioms` to print this document, `squid guide --cheatsheet` for syntax tables, or `squid guide --list` to browse focused topics.
+Practical patterns for writing fast, zero-GC, ownership-checked Squid code. Run `squid guide --idioms` to print this document, `squid guide --cheatsheet` for syntax tables, or `squid guide --list` to browse focused topics.
 
 ## 1. Choosing the Right Collection
 
@@ -202,10 +202,10 @@ io main (): U32 => transform #[10, 20, 30]
 
 ## 6. Composable Effects & Deterministic Testing
 
-- **Keep effect interfaces small and capability-scoped.** Functions infer their effect row automatically (or annotate `!{ Clock, Log }`).
-- **Invoke operations with `use r <- Eff.op arg`** (never `let`).
-- **Batch independent work with `use r <~ expr`.** Sibling `<~` items cannot reference each other (`DEPENDENT_LAZY_USE`) and resolve together at the first demand barrier: pure non-allocating batches run concurrently across CPU threads (`squid:par`), host `Sys`-backed capability calls (`fs.read_string`, `net.http_get`, `time.Clock.*`, `sys_wire.call`, including inside `do try:`) execute in one concurrent `SSYS1` `OP_BATCH` round-trip, and local/stateful handlers (like `MemoryFs`) transparently fall back to deterministic source order.
-- **Compose handlers with `layer` and bind them locally** via `.handle env .run arg` (or `@handle`). Because handlers are ordinary values, swapping production I/O for a deterministic replay handler requires zero global state or mocks.
+An effect describes what a function can ask for. A handler decides how to
+answer. Here `sample_twice` asks for the time twice and records the difference
+plus a bias. The clock supplies the same two ticks on every run. The log
+returns a second result without changing `sample_twice`.
 
 ```squid
 type Clock is effect = { now: Unit -> U32 }
@@ -236,6 +236,30 @@ io main (): U32 =>
   let (result, logged) = (sample_twice.handle env).run 4
   return result + logged
 ```
+
+The clock reads 116 and 132. With a bias of 4 the function returns 20.
+The log also records 20, so the caller receives `(20, 20)` and `main` returns 40.
+
+- `handler:` runs the computation once and passes its result through.
+- `handler run:` names the computation. Start `try:` with `use value <- run ()`
+  and return the result you want the caller to see. Each installation gets
+  fresh state.
+- `catch error:` can recover a typed `abort error`. Without it the abort
+  propagates. A returned `$Err` is an ordinary value.
+- `finally:` runs after success, recovery or a propagating abort. It can
+  appear on its own. Cleanup returns Unit and must handle its own aborts.
+  A panic or Wasm trap bypasses this mechanism.
+
+Try `squid run examples/effects.sq run 2` for a purchase or change the cost
+to `8` to see the handler recover a refused payment.
+
+A stream sends items to a consumer. An effect asks a handler for a reply.
+They can share a consumer. For example, `log.with_consumer $log.Info
+(consume.count ()) work` returns the result of `work` alongside the number
+of accepted entries. If a consumer stops early, logging stops feeding it
+and the application keeps running.
+
+- **Batch independent work with `use r <~ expr`.** Sibling `<~` items cannot reference each other (`DEPENDENT_LAZY_USE`) and resolve together at the first demand barrier: pure non-allocating batches run concurrently across CPU threads (`squid:par`), host `Sys`-backed capability calls (`fs.read_string`, `net.http_get`, `time.Clock.*`, `sys_wire.call`, including inside `do try:`) execute in one concurrent `SSYS1` `OP_BATCH` round-trip, and local/stateful handlers (like `MemoryFs`) transparently fall back to deterministic source order.
 
 ## 7. Comptime Reflection Without Macros
 
