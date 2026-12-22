@@ -1202,6 +1202,12 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      borrowed through the loop. Conditional writes to siblings preserve the
      borrow. When all paths keep the field intact and no alias escapes, the
      outgoing record regains ownership after the last read.
+   - A local tuple, record or constructor containing only views and plain
+     values keeps the fields it borrows read-only until its last use. For
+     example, `let r = { rows: &box.rows[..], n }` permits a write to
+     `box.labels` while `r` is live. A named view used for the last time
+     in such a literal in the same suite transfers its borrow to the new
+     name. A surviving alias still prevents a write to the source.
 3. **Across calls (no cross-call inference; signatures decide):**
    - Default parameter = **borrowed** (read-only; cannot be shadowed in place or
      returned in an owning position). Lending an argument does not end the

@@ -1,0 +1,7 @@
+// rejects: own_argument
+func first (a, b) => a
+io run (xs: own #[U32]): U32 =>
+  let pair = (&xs[..], 0u32)
+  let reader = { pair }
+  xs := self.push 10
+  return (first reader.pair).length

@@ -1,0 +1,38 @@
+type Box is data = $Box { xs: #[U32], ys: #[U32], out: #[U32] }
+type Slice is data = $Slice { parts: &[U32] }
+type Reader is data = $Reader { slice: Slice, n: U32 }
+
+func read (xs: #[U32]): Slice =>
+  return $Slice { parts: &xs[..] }
+
+func sum (slice: Slice): U32 =>
+  let total = 0u32
+  for x in slice.parts:
+    total := self + x
+  return total
+
+func first (a, b) => a
+
+func collect (b: own Box) -> (n: U32): Box =>
+  let before = read b.xs
+  let reader = $Reader { slice: before, n }
+  let named = reader
+  b.ys := self.push n
+  b.out := self.push (sum named.slice + named.n)
+  b.xs := self.push 5
+
+  let both = { left: read b.xs, right: $Slice { parts: &b.ys[..] } }
+  b.out := self.push (sum both.left)
+  b.out := self.push (sum both.right)
+  b.xs := self.push 6
+  b.ys := self.push 7
+
+  let pair = (read b.xs, n)
+  b.ys := self.push 8
+  b.out := self.push (sum (first pair) + b.ys.length)
+  b.xs := self.push 9
+  return b
+
+io run (n: U32): #[U32] =>
+  let b = collect ($Box { xs: #[1u32, 2], ys: #[9u32], out: #[] }) n
+  return (b.out.push b.xs.length).push b.ys.length

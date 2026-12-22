@@ -2522,6 +2522,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 result = Value { fact: part, exits: result.exits, .. };
             }
         }
+        if borrows && result.origin != 0 && transferReader(self_, m, n.b, result.origin, n.a) {
+            result = Value { fact: none, exits: result.exits, .. };
+        }
         if borrows && result.origin != 0 && !moves(self_, m, n.b, result.origin) {
             self_.rebinding_cell_slot = outer_rebind_slot;
             define(self_, n.a, none);
@@ -2839,30 +2842,28 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         var parts_deep = true;
         var exits = false;
         let leaving = id == self_.result_node;
+        let holder = viewHolder(self_, m, n.ty, lends_to);
         for child, index in m.children(id) {
-            if leaving { self_.result_node = child; }
-            let value = visit(self_, m, child);
-            var fact: Fact = none;
-            if leaving { fact = takenPart(self_, m, child, value, m.children(id)[index + 1..]); } else { fact = taken(self_, m, child, value); }
-            exits = exits || value.exits;
+            let fact, ended = literalPart(self_, m, child, m.children(id)[index + 1..], leaving, holder);
+            exits = exits || ended;
             parts_deep = parts_deep && ownedAs(self_, m, fact, m.typeOf(child), 0);
         }
         var fact: Fact = none;
         if parts_deep { fact = deep; }
         return Value { fact: fact, exits: exits, .. };
     },
-    record => { return recordLiteral(self_, m, id); },
+    record => { return recordLiteral(self_, m, id, lends_to); },
     construct => {
         if id == self_.result_node { self_.result_node = n.b; }
-        let payload = visit(self_, m, n.b);
         let literal = n.b != 0 && m.node(n.b).tag == core::Tag.record;
-        let held = taken(self_, m, n.b, payload);
+        let holder = viewHolder(self_, m, n.ty, lends_to);
+        let held, exits = literalPart(self_, m, n.b, [], false, holder);
         var fact: Fact = none;
-        if literal && payload.origin == 0 { fact = held; }
+        if literal { fact = held; }
         // A constructor holds what its payload does: nothing without one,
         // and a payload nothing else holds stays that way inside it.
         if n.b == 0 || ownedAs(self_, m, held, m.typeOf(n.b), 0) { fact = deep; }
-        return Value { fact: fact, exits: payload.exits, .. };
+        return Value { fact: fact, exits: exits, .. };
     },
     staging => {
         if n.c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.read_input) || n.c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.evaluate) {
@@ -5020,7 +5021,51 @@ recursive fn block_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     return Value { exits: exits, .. };
 }
 
-recursive fn recordLiteral(self_: Analyzer&, m: const Module&, id: u32) -> Value {
+// A last-use local consisting only of views can give its loans to the
+// next name in the same suite. Transfers across a branch or loop would
+// also change the loans on a path that did not take the transfer.
+fn transferReader(self_: Analyzer&, m: const Module&, child: u32, source: u32, holder: u32) -> bool {
+    if !local(self_, source) || self_.loan_holds[source] == 0 || !moves(self_, m, child, source) { return false; }
+    let mark = self_.statement_mark;
+    if mark < 0 || self_.tentative != self_.statement_tentative || viewHolder(self_, m, m.typeOf(child), holder) == 0 { return false; }
+    var count: u32 = 0;
+    for loan in self_.loans[mark..] { if loan.live && loan.holder == source { count += 1; } }
+    if count != self_.loan_holds[source] { return false; }
+    for &loan in self_.loans[mark..] {
+        if loan.live && loan.holder == source {
+            loan.holder = holder;
+            loan.access = 0;
+        }
+    }
+    self_.loan_holds[holder] += count;
+    self_.loan_holds[source] = 0;
+    setLoanEnded(self_, holder, !self_.ever_read[holder]);
+    return true;
+}
+
+// A name bound to an aggregate of views holds its fields' loans for the
+// same lifetime as a single view. Owners, closures and open shapes keep
+// their normal transfer and escape rules.
+fn viewHolder(self_: Analyzer&, m: const Module&, ty: u32, holder: u32) -> u32 {
+    if holder == 0 || !lends(self_, m, ty) || owns(self_, m, ty) || calls(self_, m, ty) || openType(self_, m, ty) { return 0; }
+    return holder;
+}
+
+recursive fn literalPart(self_: Analyzer&, m: const Module&, child: u32, later: const u32[:], leaving: bool, holder: u32) -> Fact, bool {
+    if leaving { self_.result_node = child; }
+    let loan = holder != 0 && child != 0 && lends(self_, m, m.typeOf(child));
+    if loan { self_.let_node = child; self_.let_holder = holder; }
+    let value = visit(self_, m, child);
+    if leaving { return takenPart(self_, m, child, value, later), value.exits; }
+    if loan && value.origin != 0 {
+        if transferReader(self_, m, child, value.origin, holder) { return none, value.exits; }
+        held(self_, m, child, value, holder, false);
+        return none, value.exits;
+    }
+    return taken(self_, m, child, value), value.exits;
+}
+
+recursive fn recordLiteral(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) -> Value {
     let n = m.node(id);
     var shape = types::Node { tag: types::Tag.absent, .. };
     if n.ty != 0 && n.ty < m.types.nodes.len { shape = m.types.node(n.ty); }
@@ -5028,12 +5073,10 @@ recursive fn recordLiteral(self_: Analyzer&, m: const Module&, id: u32) -> Value
     let mark = self_.scratch.len;
     var exits = false;
     let leaving = id == self_.result_node;
+    let holder = viewHolder(self_, m, n.ty, lends_to);
     for child, index in m.children(id) {
-        if leaving { self_.result_node = child; }
-        let value = visit(self_, m, child);
-        var fact: Fact = none;
-        if leaving { fact = takenPart(self_, m, child, value, m.children(id)[index + 1..]); } else { fact = taken(self_, m, child, value); }
-        exits = exits || value.exits;
+        let fact, ended = literalPart(self_, m, child, m.children(id)[index + 1..], leaving, holder);
+        exits = exits || ended;
         if !self_.dry && !self_.culprits.contains(id) && owns(self_, m, m.typeOf(child)) && !ownedAs(self_, m, fact, m.typeOf(child), 0) { self_.culprits.insert(id, child); }
         if !is_record { continue; }
         let destination = m.recordDestinations(id)[index];

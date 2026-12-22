@@ -1,0 +1,9 @@
+// rejects: own_argument
+type Slice is data = $Slice { parts: &[U32] }
+io run (xs: own #[U32]): U32 =>
+  let slice = $Slice { parts: &xs[..] }
+  let reader = { slice, n: 1u32 }
+  let alias = reader.slice.parts
+  let before = reader.slice.parts.length
+  xs := self.push 10
+  return before + alias.length

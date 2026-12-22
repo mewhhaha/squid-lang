@@ -39,6 +39,61 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_aggregate_readers_release_their_sources(self):
+        source = (FIXTURES / "ownership_readers.sq").read_text()
+        for expression in ["before", "read b.xs", "$Slice { parts: &b.xs[..] }"]:
+            with self.subTest(expression=expression):
+                variant = source
+                if expression != "before":
+                    variant = variant.replace("  let before = read b.xs\n", "")
+                    variant = variant.replace("slice: before", "slice: " + expression)
+                self.compile(variant)
+                for n in (0, 4):
+                    expected = [n + 3, 8, n + 9, 18, 5, 4]
+                    self.assertEqual(cli("run", self.module, "run", str(n)), "#" + str(expected))
+                for write in ["b.ys := self.push n", "b.out := self.push (sum both.right)",
+                              "b.ys := self.push 8"]:
+                    self.compile(variant.replace(write, "b.xs := self.push 1\n  " + write),
+                                 "own_argument")
+                self.compile(variant.replace("b.out := self.push (sum both.right)",
+                                             "b.ys := self.push 1\n  b.out := self.push (sum both.right)"),
+                             "own_argument")
+
+    def test_readers_in_loops_and_escaping_aliases(self):
+        source = (FIXTURES / "ownership_readers.sq").read_text()
+        intro = source[:source.index("  let before")]
+        end = source[source.index("  return b\n"):]
+        self.compile(intro + """  for i in 0..n:
+    let before = read b.xs
+    let r = { before }
+    b.ys := self.push 0
+    b.out := self.push (sum r.before)
+    b.xs := self.push i
+""" + end)
+        self.assertEqual(cli("run", self.module, "run", "4"), "#[3, 3, 4, 6, 6, 5]")
+        for body in [
+            """  let r = { before }
+  let use_it = func () => sum r.before
+  b.xs := self.push 1
+  b.out := self.push (use_it ())""",
+            """  let other = read b.xs
+  let r = { before }
+  b.out := self.push (sum r.before)
+  b.xs := self.push 1
+  b.out := self.push (sum other)""",
+            """  if n > 0:
+    let r = { before }
+    b.xs := self.push 1
+    b.out := self.push (sum r.before)""",
+            """  for i in 0..n:
+    let r = { before }
+    b.out := self.push (sum r.before)
+    b.xs := self.push i""",
+        ]:
+            with self.subTest(body=body):
+                self.compile(intro + "  let before = read b.xs\n" + body + "\n" + end,
+                             "own_argument")
+
     def test_alternative_owner_transfers(self):
         self.compile((FIXTURES / "ownership_branches.sq").read_text())
         for export, results in [
