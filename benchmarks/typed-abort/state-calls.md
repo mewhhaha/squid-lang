@@ -88,6 +88,8 @@ slowed 4.6% in the default two-build comparison and 7.2% with three builds.
 V8 again declined the second stack rewind in the unrelated export at a
 budget of 114 instead of 120. Standalone arithmetic emitted identical Wasm
 and varied by 0.0% and +3.5% in those runs.
+The [arithmetic investigation](arithmetic.md) reproduces the slowdown,
+isolates the inlining decision and compares two proposed fixes.
 
 | Module | Wasm bytes | Static instructions | Warm steps at 2 | Warm steps at 9 |
 |---|---:|---:|---:|---:|
