@@ -26,7 +26,7 @@ def render(tree, field, consumers=False):
     children = ", ".join(render(child, field, consumers) for child in tree)
     name = ""
     if consumers:
-        name = {2: "consume.both", 4: "consume.four"}.get(len(tree), f"group{len(tree)}") + " "
+        name = "consume.all "
     return f"{name}({children})"
 
 
@@ -35,33 +35,6 @@ def groups(tree):
         yield len(tree)
         for child in tree:
             yield from groups(child)
-
-
-# Custom arities use a direct Step with the OR of every updated flag.
-def factory(width):
-    ids = range(width)
-
-    def group(part):
-        return '(' + ', '.join(part.replace('@', str(i)) for i in ids) + ')'
-
-    state = group("Step s@")
-
-    updates = "\n".join(f"    if a{i}.more:\n      a{i} := next{i} self.value x" for i in ids)
-    live = " or ".join(f"a{i}.more" for i in ids)
-    return f"""
-@[inline]
-func group{width} (sinks: own {group("Consumer [i, s@, r@]")}): Consumer [i, {state}, {group("r@")}] =>
-  let {group("(s@, next@, end@)")} = sinks
-  let seed = {group('continue_with s@')}
-  let step = func (state: own {state}) -> x =>
-    let {group('a@')} = state
-{updates}
-    return $Step {{ more: {live}, value: {group('a@')} }}
-  let finish = func (state: own {state}) =>
-    let {group('a@')} = state
-    return {group("end@ a@.value")}
-  return (seed, step, finish)
-"""
 
 
 PREFIX = """import * as iter from "std/iter"
@@ -161,8 +134,7 @@ def program(tree, digits, variants):
     reducers = "".join(reducer(tree, digits, v) for v in variants)
     checks = "\n".join(f"""      if not ({v} plan size):
         return {i} + {len(variants)} * (5 * plan + size)""" for i, v in enumerate(variants, 1))
-    factories = "".join(factory(n) for n in sorted(set(groups(tree)) - {2, 4}))
-    return PREFIX + factories + reducers + f"""
+    return PREFIX + reducers + f"""
 io check (plans: U32): U32 =>
   for plan in 0..plans:
     for size in 0..5:

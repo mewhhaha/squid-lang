@@ -1529,6 +1529,17 @@ func derive_encode (own out: #[U8]) -> (val: t): #[U8] =>
   result type the checker can infer with an abstract input field. An
   overloaded operation can need an explicit type. The plain `#fields` builder
   keeps the original type.
+- Type variables from the enclosing function are shared by all iterations.
+  Variables introduced by the builder are local to each position. For
+  example, `consume.all` requires the same item type for every consumer
+  while each state and result type can differ. The same field index can
+  project a tuple produced by a builder over the same input type.
+- A positional builder can move each field of a deeply owned local tuple
+  on its last use. The body must read the tuple only through that field,
+  once, in straight-line code. Consecutive builders can split tuples of
+  tuples by selecting distinct positions with a pattern such as
+  `let (_, next, _) = sinks.(field)`. Each builder must yield the selected
+  value or pass it to a unary function. The original owner cannot be reused.
 - `val.(field)` projects the compile-time field from `val`; `field.name`,
   `field.has_tag`, `field.tag`, and `field.has_default` inspect field metadata
   and `@[...]` tags at compile time.

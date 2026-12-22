@@ -5879,15 +5879,87 @@ fn groupResult(g: Generator&, m: const Module&, tail: const u32[:], results: con
     return groupDemand(m, demand, results, at, 0) && at == results.len;
 }
 
-fn groupCallbacks(g: Generator&, kc: const KnownClosure&, callbacks: Val[16]&) -> bool {
-    let count = kc.cap_count as i64;
+fn positionalRead(m: const Module&, id: u32, binder: u32, tuple: u32) -> bool {
+    let n = m.node(id);
+    return n.tag == core::Tag.comptime_meta && n.c == 0 && n.b == binder && localRef(m, n.a) == tuple;
+}
+
+// The one-field helper must forward the original accumulator when
+// stopped, and invoke only the supplied callback on the live path.
+fn guardedField(g: Generator&, m: const Module&, id: u32, binder: u32, acc: u32, steps: u32, item: u32) -> bool {
+    if m.node(id).tag != core::Tag.call { return false; }
+    let call = m.call(id);
+    let args = call.arguments;
+    if args.len != 3 || !positionalRead(m, args[0], binder, acc) ||
+        !positionalRead(m, args[1], binder, steps) || localRef(m, args[2]) != item { return false; }
+    let target = recordAliasChain(g, g.resolve(m, call.target));
+    if !g.hasUnit(target.unit) || target.binding == 0 { return false; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime { return false; }
+    let params = tm.bodyParameters(body);
+    if params.len != 3 || params[0].binding == 0 || params[1].binding == 0 || params[2].binding == 0 { return false; }
+    let root = forwardingRoot(tm, body.root);
+    if tm.node(root).tag != core::Tag.block_ && tm.node(root).tag != core::Tag.suite { return false; }
+    let stmts = tm.children(root);
+    if stmts.len != 2 || tm.node(stmts[1]).tag != core::Tag.return_ { return false; }
+    let cb, result = guardedCallback(tm, stmts[0], params[0].binding, params[2].binding);
+    if cb != params[1].binding || result == 0 || localRef(tm, tm.node(stmts[1]).a) != result { return false; }
+    g.recordInlined(target.unit, target.binding);
+    return true;
+}
+
+// The reflected form has one tuple of callbacks. Prove that the builder
+// visits the matching state and callback in order and carries precisely
+// the OR of the new flags from false into the returned Step.
+fn mappedCallbacks(g: Generator&, kc: const KnownClosure&, m: const Module&, stmts: const u32[:],
+    acc: u32, item: u32, count: i64, callbacks: Val[16]&) -> bool {
+    if stmts.len != 3 || count < 2 || count > 16 { return false; }
+    let start = m.node(stmts[0]);
+    let value = m.node(stmts[1]);
+    let ret = m.node(stmts[2]);
+    if start.tag != core::Tag.bind || start.c != 0 || !isConstIntVal(m, start.b, 0) ||
+        value.tag != core::Tag.bind || value.c != 0 || ret.tag != core::Tag.return_ { return false; }
+    let loop_node = m.node(value.b);
+    if loop_node.tag != core::Tag.comptime_for || m.extra[loop_node.c + 2] != 3 ||
+        m.extra[loop_node.c + 1] != 1 || m.node(loop_node.b).tag != core::Tag.block_ { return false; }
+    let carry = m.loop_carries[m.extra[loop_node.c]];
+    let demand, fields = streamStepFields(m, ret.a);
+    if carry.incoming != start.a || demand == 0 || fields == 0 ||
+        localRef(m, demand) != carry.outgoing || localRef(m, fields) != value.a { return false; }
+    let row = m.children(loop_node.b);
+    if row.len != 3 { return false; }
+    let applied = m.node(row[0]);
+    let update = m.node(row[1]);
+    let end = m.node(row[2]);
+    if applied.tag != core::Tag.bind || applied.c != 0 || update.tag != core::Tag.bind || update.c != 1 ||
+        end.tag != core::Tag.return_ || end.b != loop_node.b || localRef(m, end.a) != applied.a { return false; }
+    let joins = m.branchMerges(row[2]);
+    let test = m.node(update.b);
+    if joins.len != 1 || joins[0].then_binding != update.a || test.tag != core::Tag.logical ||
+        test.op != core::Op.or_ || localRef(m, test.a) != carry.iteration ||
+        !streamField(m, test.b, applied.a, "more") { return false; }
+    let captured = knownCapture(g, kc, 0);
+    if tagOf(g, captured.ty) != wasmty::Tag.tuple || captured.len != 2 * count ||
+        g.types.tupleItems(captured.ty).len != count { return false; }
+    for field, i in g.types.tupleItems(captured.ty) {
+        if tagOf(g, field) != wasmty::Tag.function { return false; }
+        callbacks[i] = Val { field, captured.start + 2 * (i as u32), 2 };
+    }
+    if !guardedField(g, m, applied.b, loop_node.a, acc, knownCaptureBinding(g, kc, 0), item) { return false; }
+    reloc::unpatchableOperand(kc.unit, start.b);
+    return true;
+}
+
+fn groupCallbacks(g: Generator&, kc: const KnownClosure&, count: i64, callbacks: Val[16]&) -> bool {
     if kc.kind != 2 || count < 2 || count > 16 || kc.caps_from_env { return false; }
     let m .= g.units[kc.unit - 1];
     let acc, item, body = binaryStreamBody(m, kc.id);
     let root = peelStreamExpr(m, body);
     if acc == 0 || item == 0 || root == 0 || m.node(root).tag != core::Tag.block_ { return false; }
     let stmts = m.children(root);
-    if stmts.len < count + 2 || stmts.len > count + 3 { return false; }
+    if kc.cap_count == 1 { return mappedCallbacks(g, kc, m, stmts, acc, item, count, callbacks); }
+    if (kc.cap_count as i64) != count || stmts.len < count + 2 || stmts.len > count + 3 { return false; }
     let unpack = m.node(stmts[0]);
     if unpack.tag != core::Tag.pattern_bind || unpack.c != 0 || localRef(m, unpack.b) != acc ||
         m.pattern(unpack.a).tag != core::PatternTag.product { return false; }
@@ -6204,12 +6276,12 @@ recursive fn planGroup(g: Generator&, f: const Fn&, state: Val, callback: Val, i
     if idx < 0 { return false; }
     var callbacks: Val[16] = [Val {}; 16];
     var entry = GroupStep { state: state, callback: callback };
-    if groupCallbacks(g, f.known_closures[idx], callbacks) {
+    if tagOf(g, payload) == wasmty::Tag.tuple &&
+        groupCallbacks(g, f.known_closures[idx], g.types.tupleItems(payload).len, callbacks) {
         // A stopped group can be skipped leaf by leaf only if the caller
         // did not supply a stopped parent with live descendants.
         if (flags & 1) == 0 || tagOf(g, payload) != wasmty::Tag.tuple { return false; }
         let arity = g.types.tupleItems(payload).len;
-        if arity != (f.known_closures[idx].cap_count as i64) { return false; }
         var offset: u32 = 1;
         for at in 0..arity {
             let field = g.types.tupleItems(payload)[at];
@@ -6265,7 +6337,7 @@ fn prepareGroupStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state:
     var root = state;
     var root_flags = flags;
     // A [T] stream may wrap the reducer in the standard yield adapter.
-    if kc.cap_count == 1 {
+    if kc.cap_count == 1 && tagOf(g, knownCapture(g, kc, 0).ty) == wasmty::Tag.function {
         let tm .= g.units[kc.unit - 1];
         let acc, element, body = binaryStreamBody(tm, kc.id);
         let suite = unwrapStreamBody(tm, body);

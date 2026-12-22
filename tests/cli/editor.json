@@ -60,7 +60,7 @@
     "lint": "68cac1b2ec45010a6f48e56c5a3c393fd4464a8fb016c99907852311807b4ce1"
   },
   "examples/streams.sq": {
-    "fmt": "9a212d184907fd7278686130a076d4d91031d4d25545fb07ba2e998ddd6e0e49",
+    "fmt": "d989d018d7de803aacd97a8c161238b4844eb15b204735af8abaef092e5b6fc6",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "examples/syntax.sq": {
@@ -124,7 +124,7 @@
     "lint": "6c21ccfdd37bc15333e7951d76413f8dcf3f9e88a01da51cb9e96cccb2463451"
   },
   "std/consume.sq": {
-    "fmt": "310b03ffc63c0149d6f95c1db7810a398c8bdfaf9eb5fbe5a3b4934d8866549a",
+    "fmt": "42b9b0bde946c9d14f2096b0393de177334ea135057e81682af20a1282d241bd",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/convert.sq": {
@@ -1524,7 +1524,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/consume.sq": {
-    "fmt": "f22bed5e10b446a3ab5a18c853b843b3fb14de721596a8db997fb2c7da19ba38",
+    "fmt": "77d61861b1bf78d2f50b11a449546b503efeedecf53340cb6e30b6bcc5f3ca82",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/crypto.sq": {
@@ -1596,8 +1596,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/iter.sq": {
-    "fmt": "49377fbdfa2b62860af7384b7d8987004bb8df9cc798e12477370bf1bb5a0014",
-    "lint": "c3bf77ccd832d54be7100fd17d3893d1bb5a99c541767fe16bcebbe6b711323b"
+    "fmt": "94c507e6aa98a92b53c7e0a6578e3bd46750f34da7a2536930b66e2e6e72a5dc",
+    "lint": "3307730836e7e2123b88bc3f4e97b0431abedbbc766e9b15464e2cf1873e8006"
   },
   "tests/std/json.sq": {
     "fmt": "ec898a71581464e186ab01c8caf4d90a8f95131f527c2b02191c6a678655e79f",
@@ -1608,7 +1608,7 @@
     "lint": "256322f6cdd8b956eb48d5d138ccb3c8cc76a99abec36de492d5cea8af560295"
   },
   "tests/std/log.sq": {
-    "fmt": "799b2d51dd884c2c4f0268a43e8cffe64c82849e1a26bcbfaee589d2282f6854",
+    "fmt": "abf755cc30f62de6f2e2ce8b7fa42efc934cdb652bfa5ab17f8befce91d64293",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/map.sq": {
@@ -1644,7 +1644,7 @@
     "lint": "2e34bfaec614c4ae94c492f10a8c62e3f2a42a195cd2e8a93f4416802a2da7b9"
   },
   "tests/std/reductions.sq": {
-    "fmt": "55eb965138ad99303c5b41ca30e5bae545b487cc27e449ea959b655cff9fea17",
+    "fmt": "856b6c04211147dd4f045200319cdc036ae09848b663103454746897c43e1a4f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/regex.sq": {

@@ -3,8 +3,8 @@ import { Consumer } from "std/consume"
 import * as iter from "std/iter"
 import * as test from "std/test"
 
-// Experimental expansion of both (both (a, b), c) for heterogeneous leaves.
-// Only the two known both nodes disappear. Each opaque leaf keeps its gate.
+// Hand expansion of all (all (a, b), c) for heterogeneous leaves.
+// Each opaque leaf keeps its own gate.
 func fused (leaves: own (Consumer [i, s, a], Consumer [i, t, b], Consumer [i, u, c]))
   : Consumer [i, ((Step s, Step t), Step u), ((a, b), c)] =>
     let ((sa, fa, ga), (sb, fb, gb), (sc, fc, gc)) = leaves
@@ -53,7 +53,7 @@ test "empty scoped inputs still finalize each owner":
   use test.is_nothing "empty" first
   use test.eq "right" #[103u32] ys
 
-// Same state and result types as both (count (), count ()). This callback
+// Same state and result types as all (count (), count ()). This callback
 // stops after one item even though both fields inside the state say more.
 func opaque (): Consumer [U32, (Step U32, Step U32), (U32, U32)] =>
   let step = func (state: own (Step U32, Step U32)) -> x =>
@@ -67,7 +67,7 @@ func opaque (): Consumer [U32, (Step U32, Step U32), (U32, U32)] =>
 @[test.suite]
 test "pair-shaped state cannot authorize removing an opaque consumer's own stop":
   let xs = #[3u32, 5, 7]
-  let ref = consume.both (consume.both (opaque (), consume.first ()), consume.count ())
+  let ref = consume.all (consume.all (opaque (), consume.first ()), consume.count ())
   let original = iter.reduce ref xs
   let result = iter.reduce (fused (opaque (), consume.first (), consume.count ())) xs
   use test.eq "opaque stopped" (((3u32, 1u32), $Just 3u32), 3u32) original
@@ -82,7 +82,7 @@ test "a mapped pair must skip the mapping after both children stop":
   let guarded = consume.map (func x =>
     if x > 1u32:
       @panic "re-entered stopped mapping"
-    return x) (consume.both (consume.first (), consume.first ()))
+    return x) (consume.all (consume.first (), consume.first ()))
   let result = produce scoped fused (guarded, consume.first (), prefix 3):
     yield 1u32
     yield 2u32
@@ -95,8 +95,8 @@ test "a mapped pair must skip the mapping after both children stop":
 
 @[test.suite]
 test "an externally replaced pair flag overrides live descendants":
-  let inner = consume.both (consume.count (), consume.count ())
-  let (seed, advance, done) = consume.both (inner, consume.count ())
+  let inner = consume.all (consume.count (), consume.count ())
+  let (seed, advance, done) = consume.all (inner, consume.count ())
   let (left, right) = seed
   let next = advance (stop_with left.value, right) 7u32
   use test.holds "right still active" next.more

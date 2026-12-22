@@ -3352,6 +3352,31 @@ recursive fn normalizeAssociatedProjection(self_:Engine&,id:u32,node:types::Node
   return self_.normalizeTupleFields(id,node,source,arguments,changed);
  }
  let identity=Identity{node.a,node.b, ..};let selected:u32={let scalar_lookup_43 .= self_.catalogs.contract_identities.get(identity);if !scalar_lookup_43 {let err=self_.diagnostic(Code.missing_type_member,source);return id,err;}let scalar_value_43:u32=scalar_lookup_43;scalar_value_43};let index=selected;let contract=self_.contracts[index];let name=self_.types.projectionMember(node);let selected_member=self_.memberIndex(contract,name);if !selected_member.present {let err=self_.diagnostic(Code.missing_type_member,source);return id,err;}let member=selected_member.value;if inList(active.items,member) {let err=self_.diagnostic(Code.recursive_associated_type,source);return id,err;}for cached in memo.projections.items {let allowed,err=self_.associatedStep(source);if err!=Error.none || !allowed {return id,err;}if cached.member!=member || cached.arguments.len!=arguments.len {continue;}var same=true;let type_span_33=checkedTypeList(self_.types,cached.arguments);for ordinal in 0..(type_span_33.len as i64) {let before=self_.types.list(type_span_33)[ordinal];let equal,err=self_.types.equalSymbolic(before,arguments[ordinal]);if err!=Error.none {return 0,err;}if !equal {same=false;break;}}if same {self_.counters.projection_memo_hits+=1;return cached.result,Error.none;}}let err=self_.resolveMember(member);if err!=Error.none {return 0,err;}let old=equation_type_ids.alloc_slice(contract.variables.len);let type_span_34=checkedTypeList(self_.types,contract.variables);for ordinal in 0..(type_span_34.len as i64) {let value=self_.types.list(type_span_34)[ordinal];old[ordinal]=value;}let fresh=equation_type_ids.alloc_slice(old.len);let old_rows=equation_type_ids.alloc_slice(contract.row_variables.len);let type_span_35=checkedTypeList(self_.types,contract.row_variables);for ordinal in 0..(type_span_35.len as i64) {let value=self_.types.list(type_span_35)[ordinal];old_rows[ordinal]=value;}let fresh_rows=equation_type_ids.alloc_slice(old_rows.len);let shapes=equation_type_ids.alloc_slice(contract.parameters.len);let type_span_36=checkedTypeList(self_.types,contract.parameters);for ordinal in 0..(type_span_36.len as i64) {let value=self_.types.list(type_span_36)[ordinal];shapes[ordinal]=value;}let result,err=normalizeAssociatedProjectionBound(self_,id,identity,name,index,contract,member,source,requirements,memo,active,depth,arguments,changed,old,fresh,old_rows,fresh_rows,shapes);equation_type_ids.free_slice(shapes);equation_type_ids.free_slice(fresh_rows);equation_type_ids.free_slice(old_rows);equation_type_ids.free_slice(fresh);equation_type_ids.free_slice(old);return result,err;}
+recursive fn mappedTupleField(self_:Engine&,function:u32,slots:u32,field:u32,id:u32)->u32,Error {
+ let params=self_.types.node(slots);
+ var independent:u32[>..<]=[];
+ var fresh:u32[>..<]=[];
+ if params.tag==types::Tag.product {
+  for slot in self_.types.list(types::List{params.a,params.b,..}) {
+   let resolved=self_.types.head(slot,0);
+   if self_.types.node(resolved).tag==types::Tag.variable && !inList(independent,resolved) {
+    independent.push(resolved);
+   }
+  }
+ }
+ for unused in independent {
+  let variable,err=self_.types.fresh();
+  if err!=Error.none {return 0,err;}
+  fresh.push(variable);
+ }
+ let mapped,err=self_.types.substitute(function,independent,fresh);
+ if err!=Error.none {return 0,err;}
+ let arrow=self_.types.node(mapped);
+ if arrow.tag!=types::Tag.function {return 0,Error.invalid_artifact;}
+ let err=self_.constrain(field,arrow.a,id);
+ return arrow.b,err;
+}
+
 recursive fn normalizeTupleFields(self_:Engine&,id:u32,node:types::Node,source:u32,arguments:const u32[:],changed:bool)->u32,Error {
  if arguments.len!=3 {return 0,Error.invalid_artifact;}
  if arguments[0]==types::unit {return arguments[0],Error.none;}
@@ -8362,6 +8387,17 @@ recursive fn comptimeProjectExpression(self_:Engine&,id:u32)->u32,Error {
  var eff_target=binder.target_ty;
  let tunw=storage::sharedInner(self_.types,self_.types.head(eff_target,0));
  if tunw.present { eff_target=tunw.value; }
+ // A tuple builder preserves positions. When projecting its result
+ // with the original field binder, instantiate the mapper at that field.
+ let projected=self_.types.node(eff_val);
+ if comptime_input_types[bidx]!=0 && projected.tag==types::Tag.projection &&
+    types::isTupleFields(projected.a,projected.b) {
+  let args=self_.types.nominalArguments(projected);
+  if args.len==3 && self_.types.head(args[0],0)==self_.types.head(eff_target,0) {
+   self_.resolved[id]=binder.binding;
+   return self_.mappedTupleField(args[1],args[2],comptime_input_types[bidx],id);
+  }
+ }
  let target_was_var=self_.types.node(self_.types.head(eff_target,0)).tag==types::Tag.variable;
  let cerr=self_.constrain(eff_val,eff_target,node.a);
  if cerr!=Error.none { return 0,cerr; }
@@ -12549,14 +12585,19 @@ recursive fn useStatement(self_:Engine&,id:u32)->Flow,Error {
   if derr!=Error.none {return Flow{..},derr;}
  }
  var bound_ty=value;if node.c!=0 {let required,err=self_.annotation(node.c);if err!=Error.none {return Flow{..},err;}let err=self_.constrain(value,required,id);if err!=Error.none {return Flow{..},err;}bound_ty=required;}if node.a!=0 {let binding,err=self_.addBinding(Binding{name:node.a,declaration:id,owner:self_.owner,kind:iface::Kind.local,ty:bound_ty,scheme:types::Scheme{root:bound_ty, ..}, ..});if err!=Error.none {return Flow{..},err;}self_.env.push(Entry{node.a,binding, ..});self_.resolved[id]=binding;}self_.expr_types[id]=types::unit;return Flow{..},Error.none;}
-recursive fn inferTupleFields(self_:Engine&,source:u32,target:u32,input:u32,output:u32)->u32,Error {
+recursive fn inferTupleFields(self_:Engine&,source:u32,target:u32,input:u32,output:u32,outer:i64)->u32,Error {
  let captured,err=self_.environmentFree();
  if err!=Error.none {return 0,err;}
  let variables,err=self_.types.freeVariables(input);
  if err!=Error.none {equation_type_ids.free_slice(captured);return 0,err;}
  var independent:u32[>..<]=[];
  for variable in variables {
-  if !inList(captured,variable) {independent.push(variable);}
+  if inList(captured,variable) {continue;}
+  var shared=false;
+  for entry in self_.type_env.items[..outer] {
+   if self_.types.head(entry.ty,0)==variable {shared=true; break;}
+  }
+  if !shared {independent.push(variable);}
  }
  equation_type_ids.free_slice(captured);
  // The source shape is known at each call. The mapper's private type
@@ -12648,6 +12689,7 @@ recursive fn comptimeForStatement(self_:Engine&,id:u32)->Flow,Error {
    comptime_binder_len+=1;
   }
  }
+ let outer_types=self_.type_env.items.len;
  let flow,ferr=self_.suite(body);
  comptime_binder_len=saved_b;
  self_.owner=saved_owner;
@@ -12673,7 +12715,7 @@ recursive fn comptimeForStatement(self_:Engine&,id:u32)->Flow,Error {
  if mode==2 {self_.expr_types[id]=target_ty;}
  work.deinit();
  if mode==3 {
-  let value,err=self_.inferTupleFields(id,target_ty,input_var,field_var);
+  let value,err=self_.inferTupleFields(id,target_ty,input_var,field_var,outer_types);
   if err!=Error.none {return Flow{..},err;}
   self_.expr_types[id]=value;
  }

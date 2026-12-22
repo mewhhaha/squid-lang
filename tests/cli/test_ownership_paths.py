@@ -526,3 +526,43 @@ io run (): U32 => 0
 """
         self.compile(source, "kept_value")
         self.compile(source.replace("items: #[U32]", "items: own #[U32]"))
+
+    def test_consumers_share_input_type(self):
+        self.compile("""import * as consume from "std/consume"
+import * as iter from "std/iter"
+io mixed (n: U32): U32 =>
+  let words = consume.filter (func (x: U32) => x > 0) (consume.count ())
+  let flags = consume.filter (func (x: Bool) => x) (consume.count ())
+  let (a, b) = iter.reduce (consume.all (words, flags)) #[n]
+  return a + b
+""", "type_mismatch")
+
+    def test_tuple_builders_transfer_each_owned_column_once(self):
+        source = """func grow (items: own #[U32]): #[U32] =>
+  return items.push 9
+
+func split (rows: own t) =>
+  let left = #for f in #fields t into tuple:
+    let (a, _) = rows.(f)
+    break grow a
+  let right = #for f in #fields t into tuple:
+    let (_, b) = rows.(f)
+    break grow b
+  return (left, right)
+
+io run (n: U32): #[U32] =>
+  let ((a, b), (c, d)) = split ((#[n], #[2u32]), (#[3u32], #[4u32]))
+  if a.length != 2 or b.length != 2 or c.length != 2 or d.length != 2: return #[]
+  return #[a[0], b[0], c[0], d[0]]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "#[1, 3, 2, 4]")
+        self.compile(source.replace("rows: own t", "rows: t"), "own_argument")
+        borrowed = source.replace("  let left =", "  let alias = rows\n  let left =")
+        borrowed = borrowed.replace("return (left, right)", "return (left, right, alias)")
+        self.compile(borrowed.replace("let ((a, b), (c, d))", "let ((a, b), (c, d), _)"), "own_argument")
+        self.compile(source.replace("let (_, b)", "let (b, _)"), "own_argument")
+        self.compile(source.replace("return (left, right)", "return (left, right, rows)")
+                     .replace("let ((a, b), (c, d))", "let ((a, b), (c, d), _)"), "own_argument")
+        self.compile(source.replace("let (a, _) = rows.(f)", "let (other, _) = rows.(f)\n    let (a, _) = rows.(f)"),
+                     "own_argument")

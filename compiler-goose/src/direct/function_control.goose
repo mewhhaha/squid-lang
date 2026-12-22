@@ -4019,7 +4019,10 @@ recursive fn collectComptimeProjectVars(m: const Module&, id: u32, binder: u32, 
         comptime_meta => {
             if n.c == 0 {
                 if n.b == binder && (include_compound || m.types.node(n.ty).tag == types::Tag.variable) {
-                    recordProjVar(vars, count, n.ty);
+                    let base = m.types.node(m.typeOf(n.a));
+                    // A mapped output gets its type from the builder's mapper.
+                    let mapped = base.tag == types::Tag.projection && types::isTupleFields(base.a, base.b);
+                    if !include_compound || !mapped { recordProjVar(vars, count, n.ty); }
                 }
                 collectComptimeProjectVars(m, n.a, binder, vars, count, depth + 1, include_compound);
             } else if n.c == 10 && n.a == binder && m.types.node(n.ty).tag == types::Tag.variable {
@@ -4307,6 +4310,13 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 g.types.recordField(fields_ty, pos)
             };
             f.env = saved_env;
+            if tuple_builder {
+                let output = m.types.node(n.ty);
+                if output.tag == types::Tag.projection && types::isTupleFields(output.a, output.b) {
+                    let mapper = m.types.node(m.types.nominalArguments(output)[1]);
+                    g.types.match_(m, mapper.a, fld.ty, f.env);
+                }
+            }
             for pi in 0..proj_var_len {
                 if tuple_builder { g.types.match_(m, proj_vars[pi], fld.ty, f.env); }
                 else { g.types.envPut(f.env, f.unit, proj_vars[pi], fld.ty); }
@@ -4445,7 +4455,9 @@ recursive fn comptimeMetaNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let val, err = expr(g, f, n.a);
         if err != Error.none { return val, err; }
         if tagOf(g, cf.target_ty) == wasmty::Tag.tuple {
-            if val.ty != cf.target_ty || !matchesComptimeFieldType(g, f, m, n.ty, cf.field_ty) {
+            if tagOf(g, val.ty) != wasmty::Tag.tuple ||
+                g.types.tupleItems(val.ty).len != g.types.tupleItems(cf.target_ty).len ||
+                !matchesComptimeFieldType(g, f, m, n.ty, g.types.tupleItems(val.ty)[cf.index]) {
                 return neverVal(), g.fail(m, id, "comptime projection has the wrong tuple field type");
             }
             return tupleItem(g, f, val, cf.index as i64, id);

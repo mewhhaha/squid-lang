@@ -590,6 +590,30 @@ io run (n: U32): U32 =>
                 with self.subTest(export=export, n=n, flags=flags):
                     self.assertEqual(cli("run", *flags, module, export, str(n)), "#" + str(expected))
 
+    def test_mapped_group_proof(self):
+        # The proof must follow the actual mapper and its guard helper,
+        # including when they are defined outside the standard library.
+        library = (ROOT / "std/consume.sq").read_text()
+        start = library.index("@[inline]\nfunc advance_branch")
+        end = library.index("/// Only pass", start)
+        group = library[start:end].replace("pub func all ", "func gather ")
+        fixture = (ROOT / "compiler-goose/tests/fixtures/consumer_four.sq").read_text()
+        source = fixture.replace("consume.all ", "gather ").replace(
+            "io stats ", 'import { Consumer } from "std/consume"\n\n' + group + "io stats ")
+        changed = self.work / "mapped.sq"
+        changed.write_text(source)
+        self.compile_with_decisions(changed, grouped_steps=1)
+        for old, new in [
+            ("if state.more:", "if not state.more:"),
+            ("let more = false", "let more = true"),
+            ("self or updated.more", "self and updated.more"),
+            ("next self.value x", "next self.value (id x)"),
+        ]:
+            with self.subTest(change=new):
+                self.assertEqual(source.count(old), 1)
+                changed.write_text(source.replace(old, new) + "\nfunc id x => x\n")
+                self.compile_with_decisions(changed, grouped_steps=0)
+
     def test_group_proof_requires_every_guard_flag_and_exit(self):
         fixture = ROOT / "compiler-goose/tests/fixtures/consumer_groups.sq"
         source = fixture.read_text()
@@ -654,13 +678,13 @@ io run (n: U32): U32 =>
                     out.write(f"""
 io check_{ty} (n: U32): U32 =>
   let x = if n == 0 then ({low}{ty}) else {high}{ty}
-  let sinks = consume.both (consume.count (), consume.both (consume.min (), consume.max ()))
+  let sinks = consume.all (consume.count (), consume.all (consume.min (), consume.max ()))
   let (count, (lo, hi)) = iter.reduce sinks #[x]
   if Maybe.unwrap_or 1 lo != x or Maybe.unwrap_or 1 hi != x: return 0
   return count
 
 io wrap_{ty} (n: U32): U32 =>
-  let sinks = consume.both (consume.sum (), consume.both (consume.count (), consume.first ()))
+  let sinks = consume.all (consume.sum (), consume.all (consume.count (), consume.first ()))
   let (total, (count, first)) = iter.reduce sinks #[{high}{ty}, 1{ty}]
   if total != ({low}{ty}) or Maybe.unwrap_or 0 first != {high}{ty}: return 0
   return count + n

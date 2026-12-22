@@ -638,6 +638,42 @@ fn localBinding(m: const Module&, id: Id) -> BindingId {
     return if ref.unit == 0 || ref.unit == m.unit { ref.binding } else { 0 };
 }
 
+// Match a positional unpack that selects exactly one column. The
+// other elements must be wildcards. Both the ownership and inlining
+// proofs need the same selection and the same single read of the input.
+// Return the column index, selected binding, yield and input reference.
+fn tupleColumn(m: const Module&, id: u32) -> i64, u32, u32, u32 {
+    let n = m.node(id);
+    if n.tag != core::Tag.comptime_for || m.extra[n.c + 2] != 3 || m.extra[n.c + 1] != 0 ||
+        m.node(n.b).tag != core::Tag.block_ { return -1, 0, 0, 0; }
+    let stmts = m.children(n.b);
+    if stmts.len != 2 { return -1, 0, 0, 0; }
+    let pat = m.node(stmts[0]);
+    let ret = m.node(stmts[1]);
+    if pat.tag != core::Tag.pattern_bind || pat.c != 0 || m.pattern(pat.a).tag != core::PatternTag.product ||
+        ret.tag != core::Tag.return_ || ret.b != n.b { return -1, 0, 0, 0; }
+    let field = m.node(pat.b);
+    if field.tag != core::Tag.comptime_meta || field.c != 0 || field.b != n.a ||
+        m.localBinding(field.a) == 0 { return -1, 0, 0, 0; }
+    var selected = ret.a;
+    if m.node(selected).tag == core::Tag.call {
+        let args = m.call(selected).arguments;
+        if args.len != 1 { return -1, 0, 0, 0; }
+        selected = args[0];
+    }
+    let name = m.localBinding(selected);
+    var index:i64 = -1;
+    if name != 0 {
+        for child, i in m.patternChildren(pat.a) {
+            let item = m.pattern(child);
+            if item.tag == core::PatternTag.wildcard { continue; }
+            if item.tag != core::PatternTag.bind || item.a != name || index >= 0 { return -1, 0, 0, 0; }
+            index = i;
+        }
+    }
+    return index, name, ret.a, field.a;
+}
+
 fn iteratorStep(m: const Module&, stmts: const Id[:]) -> IteratorStep {
     if stmts.len < 2 { return IteratorStep {}; }
     let first = m.node(stmts[0]);

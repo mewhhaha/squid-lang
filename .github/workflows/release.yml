@@ -264,7 +264,7 @@ jobs:
           squid run examples/effects.sq run 8       # #[8, 7]
           ```
 
-          **Streams and consumers.** The stream skips zero and yields 7 and 9. The first command stops at 7. The second uses `consume.both` to keep the first hit and sum all the damage in one pass. Use `consume.four` for four results or `log.with_consumer` to collect entries while a program runs.
+          **Streams and consumers.** The stream skips zero and yields 7 and 9. The first command stops at 7. The second uses `consume.all` to keep the first hit and sum all the damage in one pass. Add consumers to the tuple for more results. Use `log.with_consumer` to collect entries while a program runs.
 
           **Handlers.** The wallet starts with 10 and spends 3. A second purchase costing 2 succeeds and returns receipt 42 with 5 left. A purchase costing 8 triggers a typed abort. The handler returns the rejected cost and the remaining 7. Use `try` to transform a result, `catch` to recover an abort and `finally` to clean up on either path.
 
@@ -274,7 +274,7 @@ jobs:
 
           - **Upstream `wtime v0.18.34` on all targets.** Squid's Goose register-interpreter optimizations, sparse memory page cache and Windows C-backend driver fixes now ship directly in upstream `wtime` with no local patch.
           - **Faster typed abort handlers.** Effect-row tracking and specialized handler targets skip redundant pending-abort checks when nothing in a protected body can escape.
-          - **Direct callback dispatch through wide tuple factories.** Nested `consume.both`, `consume.four` and generic extrema keep known callbacks direct without indirect dispatch.
+          - **Direct callback dispatch through wide tuple factories.** Flat and nested `consume.all` groups and generic extrema keep known callbacks direct without indirect dispatch.
 
           ### Inside the archive
 

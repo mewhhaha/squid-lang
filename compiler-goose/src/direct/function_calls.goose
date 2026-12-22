@@ -3319,6 +3319,27 @@ fn siteCalleeCoreType(m: const Module&, id: u32) -> u32 {
     return 0;
 }
 
+// A tuple mapper binds its private slots once per field. No single
+// concrete type for these slots exists at the outer call boundary.
+recursive fn tupleMapperSlot(m: const Module&, ty: u32, slot: u32, depth: i64) -> bool {
+    if ty <= types::never || depth > 12 { return false; }
+    let n = m.types.node(ty);
+    if n.tag == types::Tag.projection && types::isTupleFields(n.a, n.b) {
+        let params = m.types.node(m.types.nominalArguments(n)[2]);
+        if params.tag != types::Tag.product { return false; }
+        for var_ in m.types.list(types::List { params.a, params.b }) {
+            if var_ == slot { return true; }
+        }
+    }
+    if n.tag == types::Tag.function { return tupleMapperSlot(m, n.b, slot, depth + 1); }
+    if n.tag == types::Tag.product {
+        for field in m.types.list(types::List { n.a, n.b }) {
+            if tupleMapperSlot(m, field, slot, depth + 1) { return true; }
+        }
+    }
+    return false;
+}
+
 fn hasUnboundSchemeVar(g: const Generator&, tm: const Module&, body: const core::Body&, env: Env) -> bool {
     for v in tm.types.list(body.scheme.variables) {
         let _, present = g.types.envGet(env, tm.unit, v);
@@ -3428,15 +3449,25 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
     return outer;
 }
 
-// A direct tuple of literals and capture-free lambdas needs no unpack.
-// Each lambda carries its own evidence context through tryInlineKnownLambda.
-// Do not lift a local reference or execute a call on this path.
+// A direct tuple can hold named functions or capture-free lambdas.
+// Evaluate a literal or nullary initializer in place, before the callbacks.
+// Each lambda keeps the enclosing evidence context.
 fn literalClosureTuple(m: const Module&, body: const core::Body&) -> u32 {
     let root = forwardingRoot(m, body.root);
     if m.node(root).tag != core::Tag.product { return 0; }
     var found = false;
-    for field in m.children(root) {
+    for field, at in m.children(root) {
         let n = m.node(field);
+        if n.tag == core::Tag.reference {
+            let ref_ = m.reference(field);
+            if ref_.unit != 0 && ref_.unit != m.unit { return 0; }
+            let target .= m.body(ref_.binding);
+            if !target || !target.is_function { return 0; }
+            found = true;
+            continue;
+        }
+        if at == 0 && (n.tag == core::Tag.call || n.tag == core::Tag.contract_method) &&
+            m.children(field).len == 1 && m.node(m.children(field)[0]).tag == core::Tag.constant { continue; }
         if n.tag == core::Tag.constant || (n.tag == core::Tag.construct && n.b == 0) { continue; }
         if n.tag != core::Tag.closure || m.closureCaptures(field).len != 0 { return 0; }
         found = true;
@@ -3460,21 +3491,118 @@ fn splitTupleFactory(g: Generator&, f: Fn&, target: BindingRef, id: u32, arg: u3
     if !known || tagOf(g, ty) != wasmty::Tag.function { return 0, 0; }
     let arrow = g.types.node(ty);
     let input, ok = lowerInEnv(g, m, m.typeOf(arg), f.env);
-    if !ok || arrow.a != input || tagOf(g, arrow.b) != wasmty::Tag.tuple ||
-        bindingUses(g, tm, tm.bodyParameters(body)[0].binding) != 1 { return 0, 0; }
-    return returnedTupleRoot(g, tm, body, input), ty;
+    if !ok || arrow.a != input || tagOf(g, arrow.b) != wasmty::Tag.tuple { return 0, 0; }
+    return returnedTupleRoot(g, tm, body, input, true), ty;
+}
+
+fn returnedColumns(g: Generator&, m: const Module&, root: u32, param: u32, input: Ty) -> u32 {
+    let stmts = m.children(root);
+    let tail = forwardingRoot(m, stmts[stmts.len - 1]);
+    if m.node(tail).tag != core::Tag.product { return 0; }
+    var columns: i64 = 0;
+    for id in stmts[..stmts.len-1] {
+        let n = m.node(id);
+        if n.tag != core::Tag.bind || n.c != 0 { return 0; }
+        if m.node(n.b).tag == core::Tag.closure { break; }
+        if tagOf(g, input) != wasmty::Tag.tuple || g.types.tupleItems(input).len == 0 { return 0; }
+        let index, _, _, ref_ = m.tupleColumn(n.b);
+        if index < 0 || localRef(m, ref_) != param { return 0; }
+        for row in g.types.tupleItems(input) {
+            if tagOf(g, row) != wasmty::Tag.tuple || index >= g.types.tupleItems(row).len { return 0; }
+        }
+        columns += 1;
+    }
+    // A small factory can also bind its callbacks directly, capturing
+    // just the scalar parameter (for example a stopping threshold).
+    if columns == 0 {
+        if input != wasmty::unit && !isScalarTag(tagOf(g, input)) { return 0; }
+    } else if columns == stmts.len - 1 || bindingUses(g, m, param) != columns { return 0; }
+    for id in stmts[columns..stmts.len-1] {
+        let n = m.node(id);
+        if n.tag != core::Tag.bind || n.c != 0 || m.node(n.b).tag != core::Tag.closure { return 0; }
+        for capture in m.closureCaptures(n.b) {
+            if columns == 0 && capture == param { continue; }
+            var known = false;
+            for init in stmts[..columns] {
+                let col = m.node(init);
+                if col.a != capture { continue; }
+                let index, _, value, _ = m.tupleColumn(col.b);
+                if m.node(value).tag != core::Tag.reference { return 0; }
+                for row in g.types.tupleItems(input) {
+                    if tagOf(g, g.types.tupleItems(row)[index]) != wasmty::Tag.function { return 0; }
+                }
+                known = true;
+            }
+            if !known { return 0; }
+        }
+    }
+    for item in m.children(tail) {
+        if columns == 0 {
+            let field = m.node(item);
+            if field.tag == core::Tag.constant { continue; }
+            if field.tag == core::Tag.closure && m.closureCaptures(item).len == 0 { continue; }
+        }
+        let binding = localRef(m, item);
+        var known = false;
+        for id in stmts[..stmts.len-1] { if m.node(id).a == binding { known = true; } }
+        if !known { return 0; }
+    }
+    return root;
+}
+
+recursive fn inlineColumn(g: Generator&, f: Fn&, id: u32, param: u32, fields: Vals) -> Error {
+    let m .= g.units[f.unit - 1];
+    let col = m.node(id);
+    let index, name, value, _ = m.tupleColumn(col.b);
+    let n = m.node(col.b);
+    let field = m.node(m.children(n.b)[0]).b;
+    let input, terr = lower(g, f, m.typeOf(m.node(field).a), id);
+    if terr != Error.none { return terr; }
+    let result, rerr = lower(g, f, n.ty, id);
+    if rerr != Error.none { return rerr; }
+    let output = g.reserveVals(g.types.tupleItems(input).len);
+    let saved = f.env;
+    for i in 0..(output.len as i64) {
+        var row = Val {};
+        if fields.len != 0 { row = g.s.vals[fields.start+i]; }
+        else {
+            let tuple, ok = bindGet(g, f, param);
+            if !ok { return g.fail(m, id, "missing tuple input"); }
+            let v, err = tupleItem(g, f, tuple, i, id);
+            if err != Error.none { return err; }
+            row = v;
+        }
+        let v, err = tupleItem(g, f, row, index, id);
+        if err != Error.none { return err; }
+        if m.node(value).tag == core::Tag.reference {
+            g.s.vals[output.start+i] = v;
+            continue;
+        }
+        f.env = saved;
+        g.types.match_(m, m.typeOf(field), row.ty, f.env);
+        bindPut(g, f, name, v);
+        let item, ierr = expr(g, f, value);
+        if ierr != Error.none { return ierr; }
+        g.s.vals[output.start+i] = item;
+    }
+    f.env = saved;
+    let packed, err = packProduct(g, f, col.b, result, output);
+    if err == Error.none { bindPut(g, f, col.a, packed); }
+    return err;
 }
 
 // An inline factory can unpack callbacks, build a seed and return the new
 // closures alongside it. Keep their original locals only when every result
 // is defined unconditionally and the captures come from the input tuple.
-fn returnedTupleRoot(g: Generator&, m: const Module&, body: const core::Body&, input: Ty) -> u32 {
+fn returnedTupleRoot(g: Generator&, m: const Module&, body: const core::Body&, input: Ty, split: bool = false) -> u32 {
     let root = forwardingRoot(m, body.root);
     let suite = m.node(root);
     if suite.tag != core::Tag.block_ && suite.tag != core::Tag.suite { return 0; }
     let stmts = m.children(root);
-    if stmts.len < 3 || stmts.len > 8 { return 0; }
+    if stmts.len < 2 || stmts.len > 8 { return 0; }
     let unpack = m.node(stmts[0]);
+    if unpack.tag == core::Tag.bind { return returnedColumns(g, m, root, m.bodyParameters(body)[0].binding, input); }
+    if split && bindingUses(g, m, m.bodyParameters(body)[0].binding) != 1 { return 0; }
     if unpack.tag != core::Tag.pattern_bind || unpack.c != 0 ||
         localRef(m, unpack.b) != m.bodyParameters(body)[0].binding ||
         m.pattern(unpack.a).tag != core::PatternTag.product || !isIrrefutableSubpat(m, unpack.a) { return 0; }
@@ -4360,6 +4488,16 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
     budget -= 1;
     let n = tm.node(id);
     match n.tag {
+        comptime_for => {
+            // Inline a straight-line tuple mapper so its captured
+            // functions still resolve to the caller's known targets.
+            if !allow_closures || tm.extra[n.c + 2] != 3 || tm.extra[n.c + 1] != 0 ||
+                tm.node(n.b).tag != core::Tag.block_ || tm.children(n.b).len != 1 { return false; }
+            return canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures);
+        },
+        comptime_meta => {
+            return n.c == 0 && tm.node(n.a).tag == core::Tag.reference;
+        },
         with_handle => {
             if !target.installation { return false; }
             for child in tm.extra[n.b..n.b + n.c] {
@@ -4729,6 +4867,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         let body .= tm.body(target.binding);
         if !body { return neverVal(), false, Error.none; }
         for v in tm.types.list(body.scheme.variables) {
+            if factory != 0 && tupleMapperSlot(tm, body.scheme.root, v, 0) { continue; }
             let _, verr = g.types.lower(tm, v, env);
             if verr != Error.none {
                 g.dropFailure();
@@ -5155,6 +5294,12 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if suite.tag == core::Tag.suite || suite.tag == core::Tag.block_ {
             let children = tm.children(factory);
             for i in 0..(children.len - 1) {
+                let init = tm.node(children[i]);
+                if init.tag == core::Tag.bind && tm.node(init.b).tag == core::Tag.comptime_for && tm.node(children[0]).tag == core::Tag.bind {
+                    setup_err = inlineColumn(g, f, children[i], param_bindings[0], fields);
+                    if setup_err != Error.none { break; }
+                    continue;
+                }
                 if i == 0 && split_arg != 0 {
                     if (own_param_mask & 1) != 0 {
                         intmap::put(g.s.map_pool, f.unique_owned, param_bindings[0], 1);

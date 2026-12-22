@@ -578,7 +578,7 @@ io noop (): Unit => ()
     def test_guide(self):
         streams = cli("guide", "streams")
         self.assertIn("produce:", streams)
-        self.assertIn("consume.both", streams)
+        self.assertIn("consume.all", streams)
         effects = cli("guide", "effects")
         self.assertIn("handler run:", effects)
         self.assertIn("finally", effects)

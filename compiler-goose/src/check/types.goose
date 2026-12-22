@@ -2388,8 +2388,40 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
     }
     return Error.none;
 }
+// Two independently written tuple builders may bind different private
+// variables for the same field transformation. Rename only these slots,
+// leaving captured variables (such as a common item type) untouched.
+recursive fn sameTupleMapper(self_:Store&,left:const Id[:],right:const Id[:])->bool,Error {
+    let a = node(self_,head(self_,left[2],0));
+    let b = node(self_,head(self_,right[2],0));
+    if a.tag != Tag.product || b.tag != Tag.product || a.b != b.b { return false,Error.none; }
+    var ax:Id[>..<]=[];
+    var bx:Id[>..<]=[];
+    var slots:Id[>..<]=[];
+    for slot in list(self_,List{a.a,a.b,..}) { ax.push(head(self_,slot,0)); }
+    for slot in list(self_,List{b.a,b.b,..}) { bx.push(head(self_,slot,0)); }
+    for slot,i in ax {
+        if node(self_,slot).tag!=Tag.variable || node(self_,bx[i]).tag!=Tag.variable {return false,Error.none;}
+        let v,err=fresh(self_);
+        if err!=Error.none {return false,err;}
+        slots.push(v);
+    }
+    let l,err=resolve(self_,left[1],0);
+    if err!=Error.none {return false,err;}
+    let r,err=resolve(self_,right[1],0);
+    if err!=Error.none {return false,err;}
+    let one,err=substitute(self_,l,ax,slots);
+    if err!=Error.none {return false,err;}
+    let two,err=substitute(self_,r,bx,slots);
+    if err!=Error.none {return false,err;}
+    return equalSymbolic(self_,one,two);
+}
 recursive fn unifyProjectionArguments<R>(self_:Store&,a:Id,b:Id,reporter:R,aa:const Id[:],bb:const Id[:])->Error {
                 if aa.len != bb.len { return mismatch(self_, reporter, a, b); }
+                if aa.len == 3 && isTupleFields(node(self_,a).a,node(self_,a).b) && head(self_,aa[0],0) == head(self_,bb[0],0) {
+                    let same,err=sameTupleMapper(self_,aa,bb);
+                    if err!=Error.none || same {return err;}
+                }
                 for left_arg, i in aa {
                     let al, ae = resolve(self_, left_arg, 0); if ae != Error.none { return ae; } let bl, be = resolve(self_, bb[i], 0); if be != Error.none { return be; }
                     if al == bl { continue; } let same, error = equalSymbolic(self_, al, bl); if error != Error.none { return error; } if !same { return mismatch(self_, reporter, a, b); }

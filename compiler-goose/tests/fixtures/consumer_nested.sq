@@ -1,5 +1,5 @@
 import * as iter from "std/iter"
 import * as consume from "std/consume"
 io stats (xs: #[U32]): U32 =>
-  let ((total, size), (lo, hi)) = iter.reduce (consume.both (consume.both (consume.sum (), consume.count ()), consume.both (consume.min (), consume.max ()))) xs
+  let ((total, size), (lo, hi)) = iter.reduce (consume.all (consume.all (consume.sum (), consume.count ()), consume.all (consume.min (), consume.max ()))) xs
   return total + size + (Maybe.unwrap_or 0 lo) + (Maybe.unwrap_or 0 hi)

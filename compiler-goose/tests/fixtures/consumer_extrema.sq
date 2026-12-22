@@ -4,7 +4,7 @@ import * as ord from "std/ord"
 
 // Distinguish the two positions, absence, and an independently stopped sibling.
 io bounds (n: U32): U32 =>
-  let sinks = consume.both (consume.first (), consume.both (consume.min (), consume.max ()))
+  let sinks = consume.all (consume.first (), consume.all (consume.min (), consume.max ()))
   let (seed, step, finish) = sinks
   let result = iter.range 1 (n + 1) step seed
   let (first, (lo, hi)) = finish result.value
@@ -12,7 +12,7 @@ io bounds (n: U32): U32 =>
 
 // Present seeds are part of the reduction, even on an empty range.
 io supplied (n: U32): U32 =>
-  let sinks = consume.both (consume.both (consume.min (), consume.max ()), consume.count ())
+  let sinks = consume.all (consume.all (consume.min (), consume.max ()), consume.count ())
   let (_, step, finish) = sinks
   let pair = continue_with (continue_with ($Just 2u32), continue_with ($Just 7u32))
   let result = iter.range 3 (n + 3) step (pair, continue_with 0u32)
@@ -21,7 +21,7 @@ io supplied (n: U32): U32 =>
 
 // A disabled minimum must stay absent even while its sibling runs.
 io gated (n: U32): U32 =>
-  let sinks = consume.both (consume.min (), consume.both (consume.max (), consume.first ()))
+  let sinks = consume.all (consume.min (), consume.all (consume.max (), consume.first ()))
   let (seed, step, finish) = sinks
   let (left, pair) = seed
   let gate = $Step { more: n == 3, value: left.value }
@@ -30,14 +30,14 @@ io gated (n: U32): U32 =>
   return Maybe.unwrap_or 9 lo * 100 + Maybe.unwrap_or 0 hi * 10 + Maybe.unwrap_or 0 first
 
 io signed (n: U32): U32 =>
-  let sinks = consume.both (consume.count (), consume.both (consume.min (), consume.max ()))
+  let sinks = consume.all (consume.count (), consume.all (consume.min (), consume.max ()))
   let (count, (lo, hi)) = iter.reduce sinks #[(-4i64), (-9i64), (-2i64)]
   if Maybe.unwrap_or 0 lo != -9i64 or Maybe.unwrap_or 0 hi != -2i64: return 0
   return n + count
 
 // NaN sorts above finite numbers in the library order.
 io floating (n: U32): U32 =>
-  let sinks = consume.both (consume.count (), consume.both (consume.min (), consume.max ()))
+  let sinks = consume.all (consume.count (), consume.all (consume.min (), consume.max ()))
   let (count, (lo, hi)) = iter.reduce sinks #[F32.div 0.0 0.0, 3.0, 2.0]
   let high = Maybe.unwrap_or 0.0 hi
   if Maybe.unwrap_or 0.0 lo != 2.0 or high == high: return 0
@@ -54,6 +54,6 @@ io custom (n: U32): U32 =>
       $Nothing => continue_with ($Just x)
       $Just prev => continue_with ($Just (choose prev x))
   let keep = ($Nothing, step, (func (x: own (Maybe U32)) => Maybe.unwrap_or 0 x))
-  let sinks = consume.both (keep, consume.both (consume.min (), consume.max ()))
+  let sinks = consume.all (keep, consume.all (consume.min (), consume.max ()))
   let (a, (lo, hi)) = iter.reduce sinks #[n, 1u32, 7]
   return a * 100 + Maybe.unwrap_or 0 lo * 10 + Maybe.unwrap_or 0 hi

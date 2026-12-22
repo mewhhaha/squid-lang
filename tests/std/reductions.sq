@@ -83,7 +83,7 @@ test "adjacent pair folds keep only neighbors in order":
 
 @[test.suite]
 test "nested extrema preserve the caller's ordering":
-  let stats = consume.both (consume.both (consume.sum (), consume.count ()), consume.both (consume.min (), consume.max ()))
+  let stats = consume.all (consume.all (consume.sum (), consume.count ()), consume.all (consume.min (), consume.max ()))
   let values = #[$Score 4, $Score 2, $Score 9]
   let (($Score total, size), (lo, hi)) = iter.reduce stats values
   use test.eq "total" 15u32 total

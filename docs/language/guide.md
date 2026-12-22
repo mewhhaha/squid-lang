@@ -735,18 +735,19 @@ the payload tuple. A tuple of `Result` values with a common error type works
 similarly. Arguments evaluate normally, then `sequence` returns the first
 failure from left to right, or all the payloads in order.
 
-Use `consume.both` for two results or `consume.four` for four in one
-traversal. The latter runs one combined step per item and returns a flat
-tuple in the same order as the consumers. Each branch can stop on its
-own. The producer stops when all branches are done. Every branch finishes
-even when the input is empty.
+Pass a tuple of consumers to `consume.all` to get several results in one
+traversal. The result has the same order and nesting as the input tuple.
+For example, `consume.all (a, consume.all (b, c))` returns a consumer
+whose result is shaped like `(x, (y, z))`. Each branch can stop on its own.
+The producer stops when all branches are done. Every branch finishes even
+when the input is empty.
 
 ```squid
 import * as consume from "std/consume"
 import * as iter from "std/iter"
 
 func stats (scores: &[U32]) =>
-  let summary = consume.four (consume.sum (), consume.count (), consume.min (), consume.max ())
+  let summary = consume.all (consume.sum (), consume.count (), consume.min (), consume.max ())
   return iter.reduce summary scores
 ```
 
@@ -1559,14 +1560,14 @@ import * as iter from "std/iter"
 
 func report (damage: [U32]) =>
   let hits = [n | n <- damage, n > 0]
-  let summary = consume.both (consume.first (), consume.sum ())
+  let summary = consume.all (consume.first (), consume.sum ())
   return iter.reduce summary hits
 ```
 
 With `#[0u32, 7u32, 9u32]`, the result is `($Just 7, 16)`. The first
 consumer stops at 7. The sum still needs 9, so the producer keeps running.
-With no hits you get `($Nothing, 0)`. For four results, pass a tuple of
-four consumers to `consume.four`.
+With no hits you get `($Nothing, 0)`. Add more consumers to the tuple
+to collect more results in the same pass.
 
 Try `squid run examples/streams.sq summary 7`. The example uses a `produce:`
 block to send the same hits and prints the two numbers as `#[7, 16]`.

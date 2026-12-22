@@ -1,16 +1,20 @@
 # Which consumer stop flags can be removed?
 
-[consume.both](../../std/consume.sq#L102), [consume.four](../../std/consume.sq#L121)
+[consume.all](../../std/consume.sq)
 and user-defined groups can share one loop. Each child may stop independently.
 The [direct backend](../../compiler-goose/src/direct/function_spark.goose)
 recognizes the callback body at each level, so flat and nested groups can
-mix without changing the state or result type. See the [x64 comparison](../evidence/measurements/2026-12-22-groups/README.md)
+mix without changing the state or result type. See the [API comparison](../evidence/measurements/2026-12-22-consume-all/README.md),
+[original x64 group comparison](../evidence/measurements/2026-12-22-groups/README.md)
 and [original nested measurements](../evidence/measurements/2026-12-22-paired-steps/README.md).
 
 ## Compiler boundaries
 
-The step must unpack the incoming tuple once and visit each child in
-tuple order. Each guard must check that child's flag, apply the captured
+The step must visit each child once in tuple order. It may unpack the
+tuple directly or use a positional tuple builder as in `consume.all`.
+For a builder, the state and callback must use the same field index.
+The compiler checks the guard helper's body and requires demand to
+start at false and accumulate the OR of the updated flags. Each guard must check that child's flag, apply the captured
 callback to the child's payload and the unchanged item, and leave the
 child unchanged on the false path. The result must return every updated
 child in order and combine all updated flags with OR. Parentheses may

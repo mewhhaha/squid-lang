@@ -10,13 +10,13 @@ io stops (limit: U32): U32 =>
     if n != 0 and n >= limit: @panic "late restarted"
     return $Step { more: x < limit, value: x }
   let end = func (n: own U32) => n
-  let sinks = consume.both (consume.both ((0u32, early, end), consume.first ()), (0u32, late, end))
+  let sinks = consume.all (consume.all ((0u32, early, end), consume.first ()), (0u32, late, end))
   let ((a, b), c) = iter.reduce sinks #[1u32, 2, 3, 4]
   return a * 100 + Maybe.unwrap_or 0 b * 10 + c
 
 // A caller can observe both the root and intermediate demand after the loop.
 io demand (n: U32): U32 =>
-  let sinks = consume.both (consume.count (), consume.both (consume.first (), consume.first ()))
+  let sinks = consume.all (consume.count (), consume.all (consume.first (), consume.first ()))
   let (seed, step, finish) = sinks
   let result = iter.range 1 (n + 1) step seed
   let (a, pair) = result.value
@@ -27,7 +27,7 @@ io demand (n: U32): U32 =>
 
 // Caller-supplied state can contradict the child flags.
 io replaced (n: U32): U32 =>
-  let (seed, step, finish) = consume.both (consume.both (consume.count (), consume.count ()), consume.count ())
+  let (seed, step, finish) = consume.all (consume.all (consume.count (), consume.count ()), consume.count ())
   let (a, b) = seed
   let supplied = $Step { more: n == 2, value: a.value }
   let result = iter.range 0 n step (supplied, b)
@@ -38,8 +38,8 @@ io replaced (n: U32): U32 =>
 io wrapped (n: U32): U32 =>
   let guarded = consume.map (func x =>
     if x > 1u32: @panic "re-entered stopped mapping"
-    return x) (consume.both (consume.first (), consume.first ()))
-  let sinks = consume.both (guarded, consume.both (consume.first (), consume.count ()))
+    return x) (consume.all (consume.first (), consume.first ()))
+  let sinks = consume.all (guarded, consume.all (consume.first (), consume.count ()))
   let (seed, step, finish) = sinks
   let result = iter.range 1 (n + 1) step seed
   let ((a, b), (c, count)) = finish result.value
@@ -47,7 +47,7 @@ io wrapped (n: U32): U32 =>
 
 // The array carries owned storage through the ordinary lowering.
 io owned (n: U32): U32 =>
-  let sinks = consume.both (consume.both (consume.array (), consume.first ()), consume.count ())
+  let sinks = consume.all (consume.all (consume.array (), consume.first ()), consume.count ())
   let ((xs, first), count) = iter.reduce sinks #[n, 2u32, 3]
   if xs.length < 3: return 0
   return xs[0] + xs[2] + Maybe.unwrap_or 0 first + count
@@ -67,14 +67,14 @@ io together (n: U32): U32 =>
     let (a, b) = state
     return (end_left a.value, end_right b.value)
   let custom = ((continue_with s, continue_with t), step, finish)
-  let (seed, advance, done) = consume.both (custom, consume.count ())
+  let (seed, advance, done) = consume.all (custom, consume.count ())
   let result = iter.range 1 (n + 1) advance seed
   let ((first, short), long) = done result.value
   return Maybe.unwrap_or 0 first * 100 + short * 10 + long
 
 // A callback which always continues can still start disabled.
 io seeded (n: U32): U32 =>
-  let sinks = consume.both (consume.count (), consume.both (consume.first (), consume.first ()))
+  let sinks = consume.all (consume.count (), consume.all (consume.first (), consume.first ()))
   let (seed, step, finish) = sinks
   let (left, pair) = seed
   let gate = $Step { more: n == 2, value: left.value }
@@ -93,7 +93,7 @@ io mixed (n: U32): U32 =>
     return $Step { more: true, value: s + x }
   let left = ($Nothing, changing, (func (x: own (Maybe U32)) => Maybe.unwrap_or 0 x))
   let right = (0u32, keep, (func (x: own U32) => x))
-  let (seed, step, finish) = consume.both (consume.both (left, right), consume.first ())
+  let (seed, step, finish) = consume.all (consume.all (left, right), consume.first ())
   let result = iter.range 1 (n + 1) step seed
   let ((a, b), first) = finish result.value
   return a * 100 + b * 10 + Maybe.unwrap_or 0 first

@@ -666,7 +666,7 @@ still apply.
 | --- | --- |
 | [array.sq](array.sq) | Full array & view suite: `map`, `filter`, `filter_map`, `fold_left`, `fold_right`, `scan`, `first`, `last`, `contains`, `index_of`, `last_index_of`, `rfind`, `rposition`, `starts_with`, `ends_with`, `split_at`, `split_by`, `insert`, `remove`, `swap_remove`, `retain`, `rotate_left`, `rotate_right`, `intersperse`, `zip_with`, `min_by`/`max_by`, `transpose`, `binary_search` |
 | [iter.sq](iter.sq) | Push streams & cursor adapters: `empty`, `once`, `unfold`, `successors`, `from_iterable`, `from_view`, `range`, `chain`, `cycle`, `rev`, `dedup`, `flatten`, `flat_map`, `intersperse`, `inspect`, `step_by`, `take`, `skip`, `windows`, `chunks`, `zip_with`, `partition`, `position`, `nth`, `last`, `min_by`/`max_by`, `fold_until`, `try_fold`, `group_by`, `reduce`, and `collect` |
-| [consume.sq](consume.sq) | Consumers for streams, scoped producers and logs (`array`, `first`, `last`, `ignore`, `count`, `sum`, `min`, `max`, `fold`, `both`, `filter`, `map`) |
+| [consume.sq](consume.sq) | Consumers for streams, scoped producers and logs (`array`, `first`, `last`, `ignore`, `count`, `sum`, `min`, `max`, `fold`, `all`, `filter`, `map`) |
 | [map.sq](map.sq) | Open-addressed `Map [k, v]` (with flat `U32`/`U64` fast paths), `iter`, `clear`, `retain`, `filter`, `extend`, `merge`, `upsert`, `remove_entry`, `get_or_else`, `Eq`/`Default`/`FromIterator`, plus unboxed `U32Map` and `U64Map` |
 | [set.sq](set.sq) | Hash `Set a` with set algebra (`union`, `intersection`, `difference`, `symmetric_difference`, subset/disjoint), `clear`, `retain`, `filter`, `from_view`, `Eq`/`Default`, plus unboxed `U32Set` and `U64Set` |
 | [btree.sq](btree.sq) | Arena-backed balanced AVL `BTreeMap [k, v]` and `BTreeSet a` with O(log n) lookup/insert/remove, `min`/`max`, `floor`/`ceiling`, pruned `range`, sorted iterators, `Eq`/`Default`/`FromIterator` |
@@ -896,7 +896,7 @@ import * as iter from "std/iter"
 import * as log from "std/log"
 
 func stats values =>
-  return iter.reduce (consume.both (consume.first (), consume.count ())) values
+  return iter.reduce (consume.all (consume.first (), consume.count ())) values
 
 func two_items () =>
   let first = produce scoped consume.first ():
@@ -911,13 +911,14 @@ func work (): U32 ! { log.Log } =>
 
 func report () =>
   let warnings = consume.filter (func (e: log.LogEntry) => e.level == $log.Warn) (consume.count ())
-  return log.with_consumer $log.Info (consume.both (consume.first (), warnings)) work
+  return log.with_consumer $log.Info (consume.all (consume.first (), warnings)) work
 ```
 
-`stats` counts every item while retaining only the first. For four results,
-`consume.four (a, b, c, d)` handles each item in one combined step and
-returns a flat tuple. Both combinators stop when all branches stop. Each
-branch finishes once on normal completion, even with no items.
+`stats` counts every item while retaining only the first.
+`consume.all` accepts a tuple of consumers that share an item type. It keeps
+the order and nesting of their results. Each branch stops independently.
+When all branches stop, the source stops. Each finalizer runs once on normal
+completion, even with no items.
 
 `consume.map f sink` transforms incoming items before feeding them to
 `sink`. `consume.filter pred sink` skips items that fail the predicate.

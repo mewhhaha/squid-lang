@@ -18,7 +18,7 @@ io run (n: U32): U32 =>
 
 // The first hit and the sum of all hits, in one pass.
 io summary (n: U32): #[U32] =>
-  let both = consume.both (consume.first (), consume.sum ())
-  let (first, total) = iter.reduce both (hits #[0u32, n, 9u32])
+  let stats = consume.all (consume.first (), consume.sum ())
+  let (first, total) = iter.reduce stats (hits #[0u32, n, 9u32])
   let $Just hit = first else: return #[]
   return #[hit, total]

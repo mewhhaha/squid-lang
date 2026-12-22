@@ -2,5 +2,5 @@ import * as consume from "std/consume"
 import * as iter from "std/iter"
 
 io stats (n: U32): U32 =>
-  let (first, count) = iter.range 1 n |> iter.reduce (consume.both (consume.first (), consume.count ()))
+  let (first, count) = iter.range 1 n |> iter.reduce (consume.all (consume.first (), consume.count ()))
   return Maybe.unwrap_or 0 first + count

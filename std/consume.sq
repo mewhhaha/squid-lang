@@ -69,14 +69,12 @@ func discard (_: own Unit) -> (_: a): Step Unit => continue_with ()
 pub func ignore (): Consumer [a, Unit, Unit] =>
   return ((), discard, finish)
 
-@[inline]
-func add (state: own a) -> (item: a): Step a where { associated "add" a a a } =>
-  continue_with (state + item)
-
 /// Add the elements using their zero and addition operation.
 @[inline]
 pub func sum (): Consumer [a, a, a] where { Zero a, associated "add" a a a } =>
-  return (Zero.zero (), add, finish)
+  return (Zero.zero (), (func (state: own a) -> (item: a) =>
+    continue_with (state + item)
+  ), (func (x: own a) => x))
 
 /// Find the smallest element, returning $Nothing for empty input.
 @[inline]
@@ -96,49 +94,40 @@ pub func max (): Consumer [a, Maybe a, Maybe a] where { Ord a } =>
       $Nothing => continue_with ($Just item)
   ), (func (x: own (Maybe a)) => x))
 
-/// Each branch remembers whether it still wants items. Only stop the
-/// upstream producer when neither branch wants another item.
 @[inline]
-pub func both (pair: own (Consumer [item, s, a], Consumer [item, t, b]))
-  : Consumer [item, (Step s, Step t), (a, b)] =>
-    let ((ls, left, end_left), (rs, right, end_right)) = pair
-    let seed = (continue_with ls, continue_with rs)
-    let step = func (state: own (Step s, Step t)) -> x =>
-      let (l, r) = state
-      if l.more:
-        l := left self.value x
-      if r.more:
-        r := right self.value x
-      return $Step { more: l.more or r.more, value: (l, r) }
-    let finish = func (state: own (Step s, Step t)) =>
-      let (l, r) = state
-      return (end_left l.value, end_right r.value)
-    return (seed, step, finish)
+func advance_branch (state: own (Step s)) -> (next: own s -> item -> Step s) -> (x: item): Step s =>
+  if state.more:
+    state := next self.value x
+  return state
 
-/// Run four consumers in a single step per item. Each can stop independently.
-/// Return the four results in input order, including for an empty source.
 @[inline]
-pub func four (sinks: own (Consumer [i, s, a], Consumer [i, t, b], Consumer [i, u, c], Consumer [i, v, d]))
-  : Consumer [i, (Step s, Step t, Step u, Step v), (a, b, c, d)] =>
-    let ((s0, step_a, end_a), (t0, step_b, end_b), (u0, step_c, end_c), (v0, step_d, end_d)) = sinks
-    let seed = (continue_with s0, continue_with t0, continue_with u0, continue_with v0)
-    let step = func (state: own (Step s, Step t, Step u, Step v)) -> x =>
-      let (a, b, c, d) = state
-      if a.more:
-        a := step_a self.value x
-      if b.more:
-        b := step_b self.value x
-      if c.more:
-        c := step_c self.value x
-      if d.more:
-        d := step_d self.value x
-      if a.more or b.more or c.more or d.more:
-        return continue_with (a, b, c, d)
-      return stop_with (a, b, c, d)
-    let finish = func (state: own (Step s, Step t, Step u, Step v)) =>
-      let (a, b, c, d) = state
-      return (end_a a.value, end_b b.value, end_c c.value, end_d d.value)
-    return (seed, step, finish)
+func finish_branch (state: own (Step s)) -> (end: own s -> result): result =>
+  end state.value
+
+/// Feed one stream to a tuple of consumers. Each can stop independently.
+/// Finish every branch in order and preserve the tuple shape.
+@[inline]
+pub func all (sinks: own t): Consumer [item, states, results] =>
+  let steps = #for field in #fields t into tuple:
+    let (_, next, _): Consumer [item, s1, r1] = sinks.(field)
+    break next
+  let ends = #for field in #fields t into tuple:
+    let (_, _, end): Consumer [item, s2, r2] = sinks.(field)
+    break end
+  let seed: states = #for field in #fields t into tuple:
+    let (initial, _, _): Consumer [item, s, r] = sinks.(field)
+    break continue_with initial
+  let step = func (state: own states) -> (x: item) =>
+    let more = false
+    let value = #for field in #fields t into tuple:
+      let updated = advance_branch state.(field) steps.(field) x
+      more := self or updated.more
+      break updated
+    return $Step { more, value }
+  let finish = func (state: own states) =>
+    return #for field in #fields t into tuple:
+      break finish_branch state.(field) ends.(field)
+  return (seed, step, finish)
 
 /// Only pass matching items to the consumer.
 @[inline]

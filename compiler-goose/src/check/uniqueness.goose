@@ -2554,6 +2554,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     comptime_meta => {
         if n.c == 0 {
             let base = visit(self_, m, n.a);
+            if movesTupleField(self_, m, id, base.origin) { return Value { fact: deep, exits: base.exits, .. }; }
             return Value { origin: base.origin, exits: base.exits, .. };
         }
         if n.c == 1 || n.c == 10 { return Value { fact: deep, .. }; }
@@ -4861,6 +4862,36 @@ fn memberCopy(self_: Analyzer&, m: const Module&, id: u32) -> Fact, bool {
     if isPreludeStringTy(self_, m, n.ty) { return deep, true; }
     return freshContainer(self_, m, n.ty, false), true;
 }
+// Consecutive projections of distinct tuple columns are one disjoint
+// unpack. Only the last one may be the final read of the whole tuple.
+// Each builder reads exactly one position and discards all the others.
+fn disjointColumnRead(self_: const Analyzer&, m: const Module&, stmts: const u32[:]) -> u32 {
+    if self_.dry || stmts.len < 2 || self_.loops.len != 0 { return 0; }
+    var first: u32 = 0;
+    var seen: u32 = 0;
+    for id in stmts {
+        let n = m.node(id);
+        if n.tag != core::Tag.bind || n.c != 0 { return 0; }
+        let index, _, _, ref_ = m.tupleColumn(n.b);
+        if index < 0 || index >= 32 { return 0; }
+        if first == 0 {
+            let owner = m.localBinding(ref_);
+            // Marking a borrow's read as final would release its loan.
+            if !local(self_, owner) || self_.facts[owner] != deep || self_.loan_holds[owner] != 0 { return 0; }
+            first = ref_;
+        }
+        if m.localBinding(first) != m.localBinding(ref_) { return 0; }
+        let bit = (1 as u32) << (index as u32);
+        if (seen & bit) != 0 { return 0; }
+        seen |= bit;
+        if self_.last_read[ref_] {
+            if ref_ == first { return 0; }
+            return first;
+        }
+    }
+    return 0;
+}
+
 // The statements of a block or a suite, one after another. Each is the
 // place where the loans of names it read for the last time end, and the
 // result of a call that stands as a statement is gone with it.
@@ -4872,7 +4903,8 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
     let outer_loops = self_.statement_loops;
     let outer_roots = self_.statement_roots;
     let outer_tentative = self_.statement_tentative;
-    for child in m.children(id) {
+    let stmts = m.children(id);
+    for child, i in stmts {
         self_.statement_mark = mark;
         self_.statement_loops = self_.loops.len;
         self_.statement_roots = self_.function_roots.len;
@@ -4880,7 +4912,13 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
         let discarded = m.node(child).tag == core::Tag.call || m.node(child).tag == core::Tag.apply;
         let ends = self_.briefs.len;
         if discarded { self_.brief_node = child; }
+        var column: u32 = 0;
+        if m.node(child).tag == core::Tag.bind && m.node(m.node(child).b).tag == core::Tag.comptime_for {
+            column = disjointColumnRead(self_, m, stmts[i..]);
+            if column != 0 { self_.last_read[column] = true; }
+        }
         let value = visit(self_, m, child);
+        if column != 0 { self_.last_read[column] = false; }
         self_.brief_node = 0;
         if discarded { endBriefs(self_, ends); }
         exits = value.exits || exits;
@@ -6022,6 +6060,44 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     var fact = value.fact;
     if info.statement { fact = none; }
     return Value { fact: fact, exits: exits || value.exits, weakened_site: if fact == shell { value.weakened_site } else { 0 }, .. };
+}
+
+// A positional builder visits each field once. A single projection
+// of an otherwise dead, deeply owned tuple can therefore transfer the
+// field just as an irrefutable tuple pattern would. Restrict this to
+// straight-line bodies with no other way to observe the tuple.
+fn movesTupleField(self_: const Analyzer&, m: const Module&, id: u32, binding: u32) -> bool {
+    if self_.dry || !local(self_, binding) || self_.facts[binding] != deep || self_.loan_holds[binding] != 0 ||
+        self_.loops.len != 1 || self_.function_roots.len == 0 || self_.born[binding] != 0 ||
+        self_.home[binding] != self_.function_roots[self_.function_roots.len - 1] ||
+        withCellSlot(self_, binding) >= 0 { return false; }
+    let field = m.node(id);
+    let loop_node = m.node(self_.loops[0].id);
+    if loop_node.tag != core::Tag.comptime_for || m.extra[loop_node.c + 2] != 3 ||
+        field.b != loop_node.a || m.node(field.a).tag != core::Tag.reference ||
+        !self_.last_read[field.a] { return false; }
+    var pending: u32[>..<] = [];
+    pending.push(loop_node.b);
+    var found = false;
+    while pending.len != 0 {
+        let current = pending.pop();
+        if current == 0 { continue; }
+        let node = m.node(current);
+        match node.tag {
+            reference => {
+                let ref_ = m.reference(current);
+                if (ref_.unit == 0 || ref_.unit == m.unit) && ref_.binding == binding {
+                    if found || current != field.a { return false; }
+                    found = true;
+                }
+            },
+            suite, block_, bind, pattern_bind, return_, product, call, apply, project, logical, constant, comptime_meta => {
+                appendChildren(pending, m, current);
+            },
+            _ => { return false; },
+        }
+    }
+    return found;
 }
 
 recursive fn comptimeFor(self_: Analyzer&, m: const Module&, id: u32) -> Value {
