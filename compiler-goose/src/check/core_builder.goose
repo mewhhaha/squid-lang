@@ -616,7 +616,7 @@ fn isCoreNominalTy(self_:const Builder&,ty:u32)->bool {
  if cur!=0 && self_.tables.type_nodes[cur].tag==types::Tag.usage {cur=self_.tables.type_nodes[cur].a;}
  return cur!=0 && self_.tables.type_nodes[cur].tag==types::Tag.nominal && coreStrDomainRecord(self_,cur)==0 && coreIntDomainCarrier(self_,cur)==0;
 }
-fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u32,to_ty:u32)->u32,Error {
+recursive fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u32,to_ty:u32)->u32,Error {
  if from_ty==to_ty || to_ty==0 {return val_node,Error.none;}
  let to_node=self_.tables.type_nodes[to_ty];
  let original=self_.tables.type_nodes[from_ty];
@@ -644,7 +644,16 @@ fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u32,to_ty:u
  if to_node.tag==types::Tag.nominal && to_node.a==0xffffffff && to_node.b==storage::view {
   let from_node=self_.tables.type_nodes[from_ty];
   if !(from_node.tag==types::Tag.nominal && from_node.a==0xffffffff && from_node.b==storage::view) {
-   let values,verr=self_.save([val_node]);
+   var collection=val_node;
+   if coreStrDomainRecord(self_,from_ty)!=0 {
+    // A literal union is a tag. Decode its code points before borrowing.
+    let text,terr=self_.addType(types::Node{tag:types::Tag.array,a:types::u32_type, ..});
+    if terr!=Error.none {return 0,terr;}
+    let decoded,derr=self_.emitDomainCoercion(source,val_node,from_ty,text);
+    if derr!=Error.none {return 0,derr;}
+    collection=decoded;
+   }
+   let values,verr=self_.save([collection]);
    if verr!=Error.none {return 0,verr;}
    return self_.make(source,core::Node{tag:core::Tag.storage,ty:to_ty,a:values.start,b:values.len,c:ops::opCode(ops::Op.full_view), ..});
   }

@@ -1239,6 +1239,12 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      receiver length. `&xs[..]` selects the whole receiver. Each expression
      is evaluated once. Invalid ranges trap. A view of a view is relative
      to its visible range and has the same lifetime restrictions.
+   - Passing a contiguous array to a view parameter borrows its full range.
+     In `func draw page => print_codes page.line.codes`, if `print_codes`
+     expects `&[U32]`, the caller may supply a field holding either an
+     array or a view of U32. The borrow has the same lifetime as an
+     explicit slice. Text literals and unions of text literals can supply
+     a U32 view of their code points.
    - A named unary reader `&[T] -> R` can satisfy a callback parameter
      `#[T] -> R` for numeric, Boolean and unit results. Each invocation
      borrows the entire input and preserves the reader's effects. This

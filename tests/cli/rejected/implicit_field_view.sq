@@ -1,0 +1,9 @@
+// rejects: own_argument
+func read (values: &[U32]) => values
+func saved page => read page.line.codes
+
+io run (n: U32): #[U32] =>
+  let page = {line: {codes: #[n]}}
+  let view = saved page
+  page.line.codes := self.push n
+  return page.line.codes.extend_view view

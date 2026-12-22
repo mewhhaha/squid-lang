@@ -5482,12 +5482,8 @@ recursive fn checkHandleRun(self_:Engine&,site_id:u32,handler_asts:const u32[:],
              failure=self_.constrain(aelem.value,wanted_info.value.element,site_id);
              given=wanted;
             }
-           } else if wanted_info.present && wanted_info.value.kind==storage::view && actual!=wanted && actual_node.tag!=types::Tag.variable && (!actual_info.present || actual_info.value.kind!=storage::view) {
-            let readable=storage::readableElement(self_.types,actual);
-            if readable.present {
-             failure=self_.constrain(readable.value,wanted_info.value.element,site_id);
-             if failure==Error.none { self_.recordCoercion(arg_ast,wanted); given=wanted; }
-            }
+           } else if wanted_info.present && wanted_info.value.kind==storage::view && actual!=wanted && (!actual_info.present || actual_info.value.kind!=storage::view) {
+            given,failure=self_.borrowArgument(arg_ast,actual,wanted,wanted_info.value.element,site_id);
            } else if actual_info.present && actual_info.value.kind==storage::shared && wrapper.tag!=types::Tag.variable && (!wanted_info.present || wanted_info.value.kind!=storage::shared) {
             failure=self_.constrain(actual_info.value.element,wanted,site_id);
             given=wanted;
@@ -7943,6 +7939,21 @@ fn intrinsicArity(name:const u8[:])->opt::Option<i64> {
  for candidate in ["@state.reader","@state.writer","@effect.state","@array.set","@type.call"] {if name==candidate {return opt::some(3 as i64);}}
  for candidate in ["@effect.run","@effect.reader","@effect.writer"] {if name==candidate {return opt::some(4 as i64);}}return opt::none<i64>();
 }
+// A later field selection or write determines this collection's storage.
+fn pendingStorage(self_:Engine&,root:u32)->bool,Error {
+ let count=self_.pending.len;
+ for index in 0..count {
+  let other=self_.pending[index];
+  if other.owner!=self_.current || other.solved {continue;}
+  if other.value.kind==types::ObligationKind.collection && other.value.signature==storage::indexed_write {
+   if self_.types.head(other.value.ty,0)==root {return true,Error.none;}
+  } else if other.value.kind==types::ObligationKind.writable_field || other.value.kind==types::ObligationKind.field {
+   let result,err=self_.types.resolve(other.value.result,0);if err!=Error.none {return false,err;}
+   if result==root {return true,Error.none;}
+  }
+ }
+ return false,Error.none;
+}
 // A projected field or an owned parameter can carry its indexing
 // requirement to the caller. Keep the receiver type open even when a read
 // precedes the first write. Other unconstrained reads default to Array.
@@ -7965,17 +7976,9 @@ recursive fn constrainIndexed(self_:Engine&,owner:u32,element:u32,source:u32,mod
     deferred=self_.tree.node(decl).tag==ast::tag_parameter && self_.tree.parameter(decl).own;
    }
   }
-  let count=self_.pending.len;
-  for index in 0..count {
-   if deferred {break;}
-   let other=self_.pending[index];
-   if other.owner!=self_.current || other.solved {continue;}
-   if other.value.kind==types::ObligationKind.collection && other.value.signature==storage::indexed_write {
-    deferred=self_.types.head(other.value.ty,0)==root;
-   } else if other.value.kind==types::ObligationKind.writable_field || other.value.kind==types::ObligationKind.field {
-    let result,err=self_.types.resolve(other.value.result,0);if err!=Error.none {return err;}
-    deferred=result==root;
-   }
+  if !deferred {
+   let pending,e=self_.pendingStorage(root);if e!=Error.none {return e;}
+   deferred=pending;
   }
   if deferred {
    return self_.appendPending(PendingObligation{value:types::Obligation{ty:owner,kind:types::ObligationKind.collection,source:source,result:element,signature:mode,..},owner:self_.current,..});
@@ -10044,6 +10047,27 @@ fn hasDomainInType(self_:const Engine&,ty:u32)->bool {
  }
  return false;
 }
+// Passing a collection to a view parameter is a full slice. Its
+// element type is known here, but its storage may come from the caller.
+fn borrowArgument(self_:Engine&,source:u32,actual:u32,wanted:u32,element:u32,site:u32)->u32,Error {
+ var err=Error.none;
+ if self_.types.node(actual).tag==types::Tag.variable {
+  if self_.pendingLiteralKind(actual)!=3 {
+   let pending,e=self_.pendingStorage(actual);if e!=Error.none {return 0,e;}
+   if !pending {return actual,Error.none;}
+  }
+  err=self_.constrainIndexed(actual,element,source,storage::contiguous_read);
+ } else if storage::isStrDomain(self_.types,actual) {
+  err=self_.constrain(types::u32_type,element,site);
+ } else {
+  let readable=storage::readableElement(self_.types,actual);
+  if !readable.present {return actual,Error.none;}
+  err=self_.constrain(readable.value,element,site);
+ }
+ if err!=Error.none {return 0,err;}
+ self_.recordCoercion(source,wanted);
+ return wanted,Error.none;
+}
 fn coerceCallArgument(self_:Engine&,arg_source:u32,argument:u32,wanted:u32,id:u32,callee:u32=0)->u32,Error {
  let actual=self_.types.head(argument,0);
  if self_.tryDomainWiden(arg_source,actual,wanted) {return wanted,Error.none;}
@@ -10110,14 +10134,8 @@ fn coerceCallArgument(self_:Engine&,arg_source:u32,argument:u32,wanted:u32,id:u3
    let e2=self_.constrain(aelem.value,wanted_info.value.element,id);if e2!=Error.none {return 0,e2;}
    return wanted,Error.none;
   }
- } else if wanted_info.present && wanted_info.value.kind==storage::view && actual!=wanted && actual_node.tag!=types::Tag.variable && (!actual_info.present || actual_info.value.kind!=storage::view) {
-  let readable=storage::readableElement(self_.types,actual);
-  if readable.present {
-   let err=self_.constrain(readable.value,wanted_info.value.element,id);
-   if err!=Error.none {return 0,err;}
-   self_.recordCoercion(arg_source,wanted);
-   return wanted,Error.none;
-  }
+ } else if wanted_info.present && wanted_info.value.kind==storage::view && actual!=wanted && (!actual_info.present || actual_info.value.kind!=storage::view) {
+  return self_.borrowArgument(arg_source,actual,wanted,wanted_info.value.element,id);
  } else if actual_info.present && actual_info.value.kind==storage::shared && wrapper.tag!=types::Tag.variable && (!wanted_info.present || wanted_info.value.kind!=storage::shared) {
   let err=self_.constrain(actual_info.value.element,wanted,id);
   if err!=Error.none {return 0,err;}

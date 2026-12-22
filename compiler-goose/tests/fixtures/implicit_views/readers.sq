@@ -1,0 +1,17 @@
+pub func sum (codes: &[U32]): U32 =>
+  let total = 0u32
+  for code in codes:
+    total := self + code
+  return total
+
+pub func score page =>
+  let codes = page.line.codes
+  return sum codes
+
+pub func piped page => page.line.codes |> sum
+
+func read (codes: &[U32]): &[U32] => codes
+
+pub func stored page => read page.line.codes
+
+pub func title (n: U32) => if n == 0 then "å" else "🍓"

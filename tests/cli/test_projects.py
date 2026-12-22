@@ -110,6 +110,37 @@ io traversed (xs: #[U32]): #[U32] =>
                     self.assertEqual(cli("run", self.wasm, name, "#[2, 4, 5]"), expected)
                     self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_implicit_views_across_modules(self):
+        examples = ROOT / "compiler-goose/tests/fixtures/implicit_views"
+        for path in examples.glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        readers = self.tmp / "readers.sq"
+        source = self.entry.read_text()
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            for n, result in [(0, [5, 5, 5, 5, 5, 5, 229, 229, 229, 229]),
+                              (2, [7, 5, 7, 5, 7, 5, 229, 197, 197, 127827])]:
+                self.assertEqual(cli("run", self.wasm, "run", str(n)), "#" + str(result))
+            for codes in ("%[n]", "#[1u8]", "true"):
+                with self.subTest(codes=codes):
+                    change = source.replace("codes: input", "codes: " + codes)
+                    failed = server.build(sources={self.entry: change})
+                    self.assertFalse(failed.success)
+                    self.assertIn("type_mismatch", [d["code"] for d in failed.diagnostics])
+                    self.assertEqual(server.build().wasm, baseline.wasm)
+            # Replacing a literal changes the code points, even when the
+            # number of alternatives and the layout of the tag are unchanged.
+            sources = {readers: readers.read_text().replace("🍓", "αβ")}
+            edited = server.build(sources=sources)
+            self.assertTrue(edited.success, edited.diagnostics)
+            with self.session() as cold:
+                self.assertEqual(edited.wasm, cold.build(sources=sources).wasm)
+            self.wasm.write_bytes(edited.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "2"),
+                             "#[7, 5, 7, 5, 7, 5, 229, 197, 197, 1891]")
+
     def test_worker_and_inference_identity(self):
         self.entry.write_text("io const answer = func () => return 42\n")
         options = dict(executable=COMPILER, entry=self.entry)

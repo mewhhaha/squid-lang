@@ -1,0 +1,23 @@
+import * as readers from "./readers"
+
+io run (n: U32): #[U32] =>
+  let input = #[n, 2, 3]
+  let full = {line: {codes: input}}
+  let tail = {line: {codes: &input[1..]}}
+  let literal = "å"
+  let branch = if n == 0 then "å" else "bc"
+  let other = case n of
+    0 => "å"
+    _ => "bc"
+  return #[
+    readers.score full,
+    readers.score tail,
+    readers.piped full,
+    readers.piped tail,
+    readers.sum (readers.stored full),
+    readers.sum (readers.stored tail),
+    readers.sum literal,
+    readers.sum branch,
+    readers.sum other,
+    readers.sum (readers.title n),
+  ]
