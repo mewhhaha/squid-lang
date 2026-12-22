@@ -1,0 +1,43 @@
+import * as iter from "std/iter"
+func byte (b: &[U8]) -> (i: U32) => U8.to_u32 (b.at i)
+func signed (b: &[U8]) -> (i: U32) => U32.to_f32 (byte b i * 256 + byte b (i + 1))
+func coordinates (b: &[U8])
+  -> (pos: U32)
+  -> (flags: [U8])
+  -> (short: U32)
+  -> (origin: F32): [F32] => produce:
+    let value = origin
+    let p = pos
+    for bits in flags:
+      let flag = U8.to_u32 bits
+      let positive = (flag & (short << 3)) != 0
+      if (flag & short) != 0:
+        let d = U32.to_f32 (byte b p)
+        if positive:
+          value := self + d
+        else:
+          value := self - d
+        p := self + 1
+      else if not positive:
+        value := self + signed b p
+        p := self + 2
+      yield value
+
+func axis (b: &[U8]) -> (pos: U32) -> (flags: #[U8]) -> (short: U32) -> (origin: F32): #[F32] =>
+  return coordinates b pos flags short origin |> iter.collect_array_with_capacity flags.length
+
+func decode (b: &[U8]) -> (n: U32): F32 =>
+  let flags = @array.fill n 54u8
+  use xs <~ axis b 0 flags 2 0.0
+  use ys <~ axis b 0 flags 4 0.0
+  return xs.at (n - 1) + ys.at (n - 1)
+
+io main (b: #[U8]): F32 => decode &b[..] b.length
+
+io mixed (b: #[U8]): #[F32] =>
+  return axis &b[..] 0 #[18u8, 2u8, 16u8, 0u8] 2 0.0
+
+io first (b: #[U8]): F32 =>
+  for x in coordinates &b[..] 0 #[18u8, 0u8] 2 0.0:
+    return x
+  return 0.0

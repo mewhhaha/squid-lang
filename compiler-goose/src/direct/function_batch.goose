@@ -754,13 +754,22 @@ fn emitParBatchWorker(g: Generator&, task_index: i64) -> Error {
     return Error.none;
 }
 
+fn declineBatch(g: Generator&, f: const Fn&, id: u32, reason: Chars) -> Val, bool, Error {
+    reportDecision(g, f, id, "parallel-batch", "declined", reason);
+    return unitVal(), false, Error.none;
+}
+
 recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
-    if f.in_par_worker || g.s.par_dispatch_import == 0xffffffff {
+    if f.in_par_worker { return declineBatch(g, f, id, "nested-worker"); }
+    if !wasm::parallelDispatchEnabled() { return declineBatch(g, f, id, "dispatch-disabled"); }
+    // Import discovery skips allocating batches. When reporting, walk
+    // the same eligibility checks to give the actual source reason.
+    if g.s.par_dispatch_import == 0xffffffff && !wasm::reportAllocEnabled() {
         return unitVal(), false, Error.none;
     }
     let count = g.units[f.unit - 1].children(id).len;
     if count < 2 || count > 32 {
-        return unitVal(), false, Error.none;
+        return declineBatch(g, f, id, "batch-size");
     }
 
     var bind_ids: u32[32] = [0; 32];
@@ -776,7 +785,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         var b_id: u32 = 0;
         var rhs: u32 = ch;
         if cn.tag == core::Tag.bind {
-            if cn.c >= 2 { return unitVal(), false, Error.none; }
+            if cn.c >= 2 { return declineBatch(g, f, id, "binding-mode"); }
             b_id = cn.a;
             rhs = cn.b;
         }
@@ -798,28 +807,28 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
                 raw = g.units[f.unit - 1].call(rhs).arguments[0];
                 adapt_call = rhs;
             } else {
-                return unitVal(), false, Error.none;
+                return declineBatch(g, f, id, "may-allocate");
             }
         }
         if parBatchHasBoxedAlloc(g, f, g.units[f.unit - 1], raw, 0) {
-            return unitVal(), false, Error.none;
+            return declineBatch(g, f, id, "boxed-allocation");
         }
         let rty, rerr = g.types.lower(g.units[f.unit - 1], g.units[f.unit - 1].typeOf(raw), f.env);
         if rerr != Error.none {
             g.dropFailure();
-            return unitVal(), false, Error.none;
+            return declineBatch(g, f, id, "result-type");
         }
         if rty == wasmty::never {
-            return unitVal(), false, Error.none;
+            return declineBatch(g, f, id, "never-result");
         }
         let holds, herr = g.contentsHoldMemory(rty);
-        if herr != Error.none { g.dropFailure(); return unitVal(), false, Error.none; }
-        if holds { return unitVal(), false, Error.none; }
+        if herr != Error.none { g.dropFailure(); return declineBatch(g, f, id, "result-layout"); }
+        if holds { return declineBatch(g, f, id, "memory-result"); }
         let boxed, berr = g.types.boxed(rty);
-        if berr != Error.none { g.dropFailure(); return unitVal(), false, Error.none; }
-        if boxed { return unitVal(), false, Error.none; }
+        if berr != Error.none { g.dropFailure(); return declineBatch(g, f, id, "result-layout"); }
+        if boxed { return declineBatch(g, f, id, "boxed-result"); }
         let _, tberr = tyPlainWordBytes(g, rty);
-        if tberr != Error.none { g.dropFailure(); return unitVal(), false, Error.none; }
+        if tberr != Error.none { g.dropFailure(); return declineBatch(g, f, id, "result-layout"); }
 
         bind_ids[i] = b_id;
         raw_nodes[i] = raw;
@@ -828,6 +837,8 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         apply_nodes[i] = apply_id;
         res_tys[i] = rty;
     }
+
+    if g.s.par_dispatch_import == 0xffffffff { return declineBatch(g, f, id, "no-dispatch-import"); }
 
     // Collect all free local captures across the batch items.
     var cap_bs: u32[64] = [0; 64];
@@ -838,7 +849,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         var defs_len: i64 = 0;
         collectFreeLocals(g.units[f.unit - 1], raw_nodes[i], defs, defs_len, cap_bs, cap_len, overflow, 0);
         if overflow || cap_len > 32 {
-            return unitVal(), false, Error.none;
+            return declineBatch(g, f, id, "capture-limit");
         }
     }
 
@@ -857,16 +868,16 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         let cap_b = cap_bs[ci];
         let _, is_cell = withCellType(g, f, cap_b);
         if is_cell || findDirectArray(f, cap_b) >= 0 {
-            return unitVal(), false, Error.none;
+            return declineBatch(g, f, id, "local-storage");
         }
         let cap_val, found = bindGet(g, f, cap_b);
-        if !found { return unitVal(), false, Error.none; }
+        if !found { return declineBatch(g, f, id, "unbound-capture"); }
         if !isShareableParBatchCapture(g, cap_val.ty) &&
             !batchViewRanges(g, f, id, cap_val.ty, desc_bytes, spans, steps, span_count, 0) {
-            return unitVal(), false, Error.none;
+            return declineBatch(g, f, id, "unshareable-capture");
         }
         let cbytes, cberr = tyPlainWordBytes(g, cap_val.ty);
-        if cberr != Error.none { g.dropFailure(); return unitVal(), false, Error.none; }
+        if cberr != Error.none { g.dropFailure(); return declineBatch(g, f, id, "capture-layout"); }
         cap_vals[ci] = cap_val;
         let vm = viewMemKind(g, f, cap_val);
         if vm == 1 { host_ro_cap_mask |= (1 << (ci as u32)); }
@@ -883,7 +894,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
             } else {
                 let step, serr = stride(g, f, elem, id);
                 if serr != Error.none { return neverVal(), true, serr; }
-                if span_count >= 32 { return unitVal(), false, Error.none; }
+                if span_count >= 32 { return declineBatch(g, f, id, "span-limit"); }
                 spans[span_count] = desc_bytes;
                 steps[span_count] = if tag == wasmty::Tag.view { step | 0x80000000 } else { step };
                 span_count += 1;
@@ -892,6 +903,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         desc_bytes += parAlignUp8(cbytes);
     }
 
+    reportDecision(g, f, id, "parallel-batch", "known", "worker");
     var res_offs: u32[32] = [0; 32];
     for i in 0..count {
         res_offs[i] = desc_bytes;

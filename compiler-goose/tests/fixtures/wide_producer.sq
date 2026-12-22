@@ -1,0 +1,42 @@
+func points (n: U32): [U32] => produce:
+  for row in 0..n:
+    for col in 0..2:
+      yield (row + col)
+
+io main (n: U32): #[U32] =>
+  let out: #[U32] = Array.with_capacity (2 * n)
+  let a0 = 0
+  let a1 = 0
+  let a2 = 0
+  let a3 = 0
+  let a4 = 0
+  let a5 = 0
+  let a6 = 0
+  let a7 = 0
+  let a8 = 0
+  let a9 = 0
+  let a10 = 0
+  let a11 = 0
+  let a12 = 0
+  let a13 = 0
+  let a14 = 0
+  let a15 = 0
+  for x in points n:
+    a0 := self + x
+    a1 := self + a0
+    a2 := self + a1
+    a3 := self + a2
+    a4 := self + a3
+    a5 := self + a4
+    a6 := self + a5
+    a7 := self + a6
+    a8 := self + a7
+    a9 := self + a8
+    a10 := self + a9
+    a11 := self + a10
+    a12 := self + a11
+    a13 := self + a12
+    a14 := self + a13
+    a15 := self + a14
+    out := self.push a15
+  return out

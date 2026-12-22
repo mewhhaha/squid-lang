@@ -356,6 +356,7 @@ struct Fn {
     append_entry: u32 = 0,
     append_base: u32 = 0,
     append_length: u32 = 0,
+    append_columns: u32[16] = [0; 16],
 
     // Only stable value locals have facts. Loop-carried copies and mutable
     // counters start out unknown. An in-place array carry keeps its handle.
@@ -3300,7 +3301,7 @@ fn isFloatOrVecCoreType(m: const Module&, ty: TId) -> bool {
     }
     return false;
 }
-fn callIsCanonicalFloatConsumer(g: const Generator&, m: const Module&, call_id: u32, allow_body: bool) -> bool {
+fn callIsCanonicalFloatConsumer(g: const Generator&, m: const Module&, call_id: u32, allow_body: bool, result_safe: bool = false) -> bool {
     let info = m.call(call_id);
     let arguments = info.arguments;
     if arguments.len == 0 || arguments.len > 4 { return false; }
@@ -3321,9 +3322,12 @@ fn callIsCanonicalFloatConsumer(g: const Generator&, m: const Module&, call_id: 
     if !body || !body.is_function || rtm.bodyParameters(body).len != arguments.len { return false; }
     let root = forwardingRoot(rtm, body.root);
     let node = rtm.node(root);
+    // abs and neg preserve payload bits. Only pass through them when
+    // the enclosing consumer already discards those bits.
     if node.tag == core::Tag.scalar && node.c == 0 &&
         (isF32x4CoreExpr(rtm, node.a) || isF64x2CoreExpr(rtm, node.a)) &&
-        (isCanonicalF32Consumer(node.op) || canonicalV128Producer(node.op)) &&
+        (isCanonicalF32Consumer(node.op) || canonicalV128Producer(node.op) ||
+            (result_safe && (node.op == core::Op.abs || node.op == core::Op.neg))) &&
         simdForwardingOperands(rtm, body, node.a, node.b) {
         return true;
     }
@@ -3537,7 +3541,7 @@ recursive fn scanNanUses(
             scanNanUses(g, f, m, n.b, false, edge_src, edge_dst, edge_len, overflow, left);
         },
         call => {
-            let consumer = callIsCanonicalFloatConsumer(g, m, id, true);
+            let consumer = callIsCanonicalFloatConsumer(g, m, id, true, safe_ref);
             for arg in m.call(id).arguments {
                 scanNanUses(g, f, m, arg, consumer, edge_src, edge_dst, edge_len, overflow, left);
             }
@@ -4530,7 +4534,8 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, E
             let _, bound_here = bindGet(g, f, binding);
             let cv = g.s.vals[captures.start + at];
             if !bound_here || tagOf(g, cv.ty) == wasmty::Tag.cell ||
-                (capture_ids.len > 4 && tagOf(g, cv.ty) != wasmty::Tag.function) {
+                (capture_ids.len > 4 && tagOf(g, cv.ty) != wasmty::Tag.function &&
+                    tagOf(g, cv.ty) != wasmty::Tag.view && !isScalarTag(tagOf(g, cv.ty))) {
                 defer_ok = false;
                 break;
             }

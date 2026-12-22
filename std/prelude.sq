@@ -1711,6 +1711,15 @@ pub func Array.drive_steps (values: #[a]) -> (step: own acc -> (a -> Step acc ! 
   return state
 
 @[inline]
+pub func Packed.drive_steps (values: %[a]) -> (step: own acc -> (a -> Step acc ! { | e })) -> (seed: own acc): Step acc ! { | e } =>
+  let state = continue_with seed
+  for x in values:
+    use next <- step state.value x
+    if not next.more: return next
+    state := next
+  return state
+
+@[inline]
 pub func View.drive_steps (values: &[a]) -> (step: own acc -> (a -> Step acc ! { | e })) -> (seed: own acc): Step acc ! { | e } =>
   let state = continue_with seed
   for x in values:

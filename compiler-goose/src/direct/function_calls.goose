@@ -3702,7 +3702,7 @@ recursive fn streamConstruction(g: Generator&, m: const Module&, body: const cor
 
 fn plainFactoryCaptures(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals, closure: u32, bound: u32) -> bool {
     let captures = tm.closureCaptures(closure);
-    if captures.len > 4 { return false; }
+    if captures.len > 8 { return false; }
     let params = tm.bodyParameters(body);
     for binding in captures {
         if binding == bound { continue; }
@@ -4535,7 +4535,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
         return_ => { return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures); },
         product, record => {
             let children = tm.children(id);
-            if children.len > 16 { return false; }
+            if children.len > 16 && (!allow_closures || children.len > 32) { return false; }
             for child in children {
                 if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }
             }

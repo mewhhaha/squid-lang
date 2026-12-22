@@ -1711,6 +1711,35 @@ fn nominalOrdinal(self_: Types&, owner: const Module&, identity: types::NominalI
 let box_words: i64 = 16;
 fn layoutSlice(self_: const Types&, slot: Slot) -> const ValType[:] { return self_.layout_words[slot.start..slot.start + slot.len]; }
 fn onePointer(self_: const Types&) -> const ValType[:] { return self_.layout_words[0..1]; }
+// A producer threads its owned tuple through a Step record at each
+// yield. Keep the handle and scalar locals flat through the wrappers.
+// Limit the exception to one owner and a bounded register footprint.
+fn ownerAccumulator(self_: Types&, ty: Ty) -> bool {
+    var payload = ty;
+    if self_.node(payload).tag == Tag.nominal {
+        let cases, err = variants(self_, payload);
+        if err != Error.none || cases.len != 1 { return false; }
+        payload = self_.variant_payloads[cases.payloads];
+    }
+    let n = self_.node(payload);
+    if n.tag == Tag.record && n.b == 2 && self_.recordField(payload, 0).ty == boolean {
+        payload = self_.recordField(payload, 1).ty;
+    }
+    if self_.node(payload).tag != Tag.tuple { return false; }
+    var owner = false;
+    for item in self_.tupleItems(payload) {
+        match self_.node(item).tag {
+            array => {
+                if owner { return false; }
+                owner = true;
+            },
+            boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_ => {},
+            _ => { return false; },
+        }
+    }
+    return owner;
+}
+
 // Whether values of `ty` are boxed: a pointer to their flat words.
 fn boxed(self_: Types&, ty: Ty) -> bool, Error {
     let cached = self_.meta[ty].boxed;
@@ -1722,7 +1751,8 @@ fn boxed(self_: Types&, ty: Ty) -> bool, Error {
     }
     let slot, error = flatSlot(self_, ty);
     if error != Error.none { return false, error; }
-    let is_b = self_.meta[ty].recursive_.present || (slot.len as i64) > box_words;
+    let is_b = self_.meta[ty].recursive_.present ||
+        ((slot.len as i64) > box_words && (slot.len > 32 || !ownerAccumulator(self_, ty)));
     if is_b {
         self_.meta[ty].boxed = 2;
         self_.meta[ty].reg_layout = Slot { true, 0, 1 };

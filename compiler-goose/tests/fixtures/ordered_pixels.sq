@@ -1,0 +1,24 @@
+import * as simd from "std/simd"
+
+io main (v: #[F32]): U32 =>
+  let (a,b,c,d) = simd.load 0 v
+  let x = v.at 4 + a
+  let y = x + b
+  let z = y + c
+  let w = z + d
+  let scaled = simd.f32_mul (simd.f32_abs (x,y,z,w)) (simd.f32_splat 255.0)
+  let rounded = simd.to_u32 (simd.f32_add scaled (simd.f32_splat 0.5))
+  let (r,g,blue,alpha) = simd.u32_min rounded (simd.u32_splat 255)
+  return r | (g << 8) | (blue << 16) | (alpha << 24)
+
+io blocks_of_eight (a: #[F32]): U32 =>
+  let total = 0
+  let blocks = a.length >> 3
+  let x = 0
+  while x < blocks * 8:
+    let left = simd.f32_bits (simd.load x a)
+    let right = simd.f32_bits (simd.load (x + 4) a)
+    if simd.any_true (simd.u32_or left right):
+      total := self + 1
+    x := self + 8
+  return total

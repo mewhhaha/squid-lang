@@ -4889,7 +4889,8 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
 }
 
 fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, selective: bool = false) -> Val, Error {
-    let append = f.append_slot != 0xffffffff && tagOf(g, container.ty) == wasmty::Tag.array &&
+    let append = f.append_slot != 0xffffffff &&
+        (tagOf(g, container.ty) == wasmty::Tag.array || tagOf(g, container.ty) == wasmty::Tag.packed) &&
         w(g, container, 0) == f.append_slot && w(g, container, 1) == f.append_generation;
     let fast_append = append && f.append_length != 0xffffffff;
     reportDecision(g, f, id, "capacity", if fast_append { "proven" } else { "checked" }, "push");

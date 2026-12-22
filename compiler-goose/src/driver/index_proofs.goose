@@ -4286,6 +4286,39 @@ fn sumPlusConstLeOwnerLen(units: const Module[:], m: const Module&, definitions:
     return false;
 }
 
+// A power of two divides 2^32, so modular addition preserves
+// alignment. Reject alternative backedges that could break it.
+fn alignedLoopIndex(units: const Module[:], m: const Module&, definitions: const u32[:], x: u32, width: u32) -> bool {
+    for node, id in m.nodes {
+        if node.tag != core::Tag.loop_ { continue; }
+        for carry in m.loopCarries(id as u32) {
+            if carry.iteration != x { continue; }
+            let start, fixed = sameConstU32(m, definitions, definitions[carry.incoming]);
+            let base, stride, known = matchAddConst(units, m, definitions, definitions[carry.backedge]);
+            if !fixed || start != 0 || !known || stride != width || local(m, base) != x { return false; }
+            for jump in m.nodes {
+                if jump.tag == core::Tag.break_ && jump.a == id && jump.op == core::Op.continue_ { return false; }
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+fn wholeBlocks(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, blocks: u32, width: u32, facts: const Fact[:]) -> bool {
+    let source = origin(m, definitions, blocks);
+    if source == 0 { return false; }
+    let n = m.node(source);
+    if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) { return false; }
+    let op = scalarOperator(units, m, n);
+    if op != core::Op.div && op != core::Op.shift_right { return false; }
+    let k, known = sameConstU32(m, definitions, n.b);
+    if !known || (op == core::Op.shift_right && k >= 31) { return false; }
+    let divisor = if op == core::Op.div { k } else { (1 as u32) << k };
+    return divisor >= width && hasLeOwnerLen(units, m, definitions, owner, n.a, facts);
+}
+
 // Proves that a SIMD access at `[index .. index + lane_count)` stays in bounds
 // without overflow (used to mark proven SIMD loads/stores for bounds-check elision).
 recursive fn provenSimdChunk(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, lane_count: u32, facts: const Fact[:], depth: i64 = 0) -> bool {
@@ -4331,23 +4364,23 @@ recursive fn provenSimdChunk(units: const Module[:], m: const Module&, definitio
                 lim = f.loop_end;
             }
             if lim == 0 { continue; }
-            let lsrc = origin(m, definitions, lim);
-            if lsrc == 0 { continue; }
-            let ln = m.node(lsrc);
-            if ln.ty == types::u32_type && (ln.tag == core::Tag.scalar || ln.tag == core::Tag.associated) {
-                let lop = scalarOperator(units, m, ln);
-                var div_ok = false;
-                if lop == core::Op.shift_right {
-                    let k, kk = sameConstU32(m, definitions, ln.b);
-                    if kk && k < 31 && ((1 as u32) << k) >= mult { div_ok = true; }
-                } else if lop == core::Op.div {
-                    let d, kd = sameConstU32(m, definitions, ln.b);
-                    if kd && d >= mult { div_ok = true; }
-                }
-                if div_ok && hasLeOwnerLen(units, m, definitions, owner_binding, ln.a, active) {
-                    return true;
-                }
-            }
+            if wholeBlocks(units, m, definitions, owner_binding, lim, mult, active) { return true; }
+        }
+    }
+
+    // Aligned x < (length / width) * width leaves at least one full
+    // block. Only use a strict guard in scope at this particular load.
+    let x = local(m, index);
+    if x != 0 && owner_binding != 0 {
+        for bound in active {
+            var end: u32 = 0;
+            if bound.comparison == core::Op.less && local(m, bound.left) == x { end = bound.right; }
+            if bound.comparison == core::Op.greater && local(m, bound.right) == x { end = bound.left; }
+            if end == 0 { continue; }
+            let blocks, width, known = matchSmallMultiple(units, m, definitions, end);
+            if known && width >= lane_count && (width & (width - 1)) == 0 &&
+                wholeBlocks(units, m, definitions, owner_binding, blocks, width, active) &&
+                alignedLoopIndex(units, m, definitions, x, width) { return true; }
         }
     }
 

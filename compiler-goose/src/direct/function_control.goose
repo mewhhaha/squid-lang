@@ -11584,10 +11584,12 @@ recursive fn tryEmitSingleAppendLoop(
     var target_step: u32 = 0;
     var entry: u32 = 0;
     var target_val = neverVal();
+    var columns = PackedPlan {};
     for carry, ci in carries {
         if ci >= 64 || !carry_in_place[ci] { continue; }
         let iv = g.s.vals[iteration.start + ci];
-        if tagOf(g, iv.ty) != wasmty::Tag.array || !knownMutable(g, f, iv) { continue; }
+        let packed = tagOf(g, iv.ty) == wasmty::Tag.packed;
+        if (!packed && tagOf(g, iv.ty) != wasmty::Tag.array) || !knownMutable(g, f, iv) { continue; }
         let elem_ty, eerr = elementOf(g, f, iv.ty, id);
         if eerr != Error.none { continue; }
         let step, serr = stride(g, f, elem_ty, id);
@@ -11599,25 +11601,38 @@ recursive fn tryEmitSingleAppendLoop(
         let checked = findCheckedGrow(f, sl, gen);
         let worker = findWorkerM(f, sl, gen);
         if checked < 0 && worker < 0 { continue; }
+        if packed {
+            if worker >= 0 || holdsContainer(g, elem_ty, 0) { continue; }
+            let plan, err = computePackedPlan(g, f, elem_ty, id);
+            if err != Error.none || plan.mode != PACKED_SOA { continue; }
+            columns = plan;
+        }
         entry = if worker >= 0 { f.worker_m[worker].entry } else { f.checked_grows[checked].entry };
         target_ci = ci;
-        target_step = step;
+        target_step = if packed { 1 } else { step };
         target_val = iv;
         break;
     }
     if target_ci < 0 { return false, Error.none; }
 
     let orig_len = local32(g, f);
-    let cap_bytes = local32(g, f);
+    let capacity = local32(g, f);
     let trip = local32(g, f);
     lget(g, entry);
     loadI32(g, rt::entry_length);
     lset(g, orig_len);
+    // Packed columns share a capacity measured in rows. The owner
+    // entry itself describes only the header, not the column storage.
     lget(g, entry);
-    loadI32(g, rt::entry_capacity);
-    i32Const(g, rt::capacity_mask);
-    op(g, OP_i32_and);
-    lset(g, cap_bytes);
+    if columns.mode == PACKED_SOA {
+        loadI32(g, rt::entry_base);
+        loadI32(g, PACKED_SOA_HDR_CAP);
+    } else {
+        loadI32(g, rt::entry_capacity);
+        i32Const(g, rt::capacity_mask);
+        op(g, OP_i32_and);
+    }
+    lset(g, capacity);
     // trip = if end_loc > index then end_loc - index else 0
     lget(g, end_loc);
     lget(g, index);
@@ -11637,7 +11652,7 @@ recursive fn tryEmitSingleAppendLoop(
         line.append(" pushes_per_iteration=1 fast_growth_bytes=0 fallback=checked\n");
         wasm::emitAllocReport(line[..]);
     }
-    // Widened u64 capacity guard: (orig_len + trip) * step <= cap_bytes
+    // Widened u64 capacity guard: (orig_len + trip) * step <= capacity
     lget(g, orig_len);
     op(g, wasm::OP_i64_extend_i32_u);
     lget(g, trip);
@@ -11647,7 +11662,7 @@ recursive fn tryEmitSingleAppendLoop(
         i64Const(g, target_step as i64);
         op(g, OP_i64_mul);
     }
-    lget(g, cap_bytes);
+    lget(g, capacity);
     op(g, wasm::OP_i64_extend_i32_u);
     op(g, wasm::OP_i64_le_u);
 
@@ -11700,6 +11715,14 @@ recursive fn tryEmitSingleAppendLoop(
     lget(g, entry);
     loadI32(g, rt::entry_base);
     lset(g, base_loc);
+    if columns.mode == PACKED_SOA {
+        for s in 0..columns.stream_count {
+            f.append_columns[s] = local32(g, f);
+            lget(g, base_loc);
+            loadI32(g, packedSoaColBaseOff(columns, s));
+            lset(g, f.append_columns[s]);
+        }
+    }
     lget(g, orig_len);
     lset(g, cur_len);
     f.append_slot = w(g, target_val, 0);

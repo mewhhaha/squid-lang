@@ -1,0 +1,20 @@
+import * as iter from "std/iter"
+
+func values (flags: [U8]) -> (bias: F32): [F32] => produce:
+  let x = bias
+  for f in flags:
+    x := self + U32.to_f32 (U8.to_u32 f)
+    yield x
+
+func axis (flags: #[U8]) -> (bias: F32): #[F32] =>
+  return values flags bias |> iter.collect_array_with_capacity flags.length
+
+io main (flags: #[U8]): F32 =>
+  use xs <~ axis flags 1.0
+  use ys <~ axis flags 2.0
+  if flags.length == 0: return 0.0
+  let i = flags.length - 1
+  return xs.at i + ys.at i
+
+io horizontal (flags: #[U8]): #[F32] => axis flags 1.0
+io vertical (flags: #[U8]): #[F32] => axis flags 2.0

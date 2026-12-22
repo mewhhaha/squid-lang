@@ -1,0 +1,38 @@
+type Event is data = $Value U32 | $Stop | $Trap
+
+func sum (xs: [Event]): U32 =>
+  let total = 0
+  for x in xs:
+    case x of
+      $Value n =>
+        total := self + n
+      $Stop =>
+        break
+      $Trap =>
+        return @panic "past stop"
+  return total
+
+io main (n: U32): U32 =>
+  let items: %[Event] = %[$Value n, $Stop, $Trap]
+  return sum items + sum items + items.length
+
+func scalar (xs: [U32]): U32 =>
+  let total = 0
+  for x in xs:
+    total := self + x
+  return total
+
+io scalar_sum (n: U32): U32 => scalar %[1, n]
+
+func edges (xs: [(F32, F32, F32, F32)]): F32 =>
+  let total = 0.0
+  for (x, y, u, v) in xs:
+    total := self + x * v - y * u
+  return total
+
+io scan (n: U32): F32 =>
+  let xs: %[(F32, F32, F32, F32)] = Packed.with_capacity n
+  for i in 0..n:
+    let x = U32.to_f32 i
+    xs := self.push (x, x + 1.0, x + 2.0, x + 3.0)
+  return edges xs

@@ -1069,6 +1069,19 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
         return container, Error.none;
     }
+    if plan.mode == PACKED_SOA && f.append_slot != 0xffffffff && f.append_length != 0xffffffff &&
+        w(g, container, 0) == f.append_slot && w(g, container, 1) == f.append_generation {
+        let err = emitPackedSoaStoreAt(g, f, plan, f.append_columns[..], f.append_length, value, id);
+        if err != Error.none { return neverVal(), err; }
+        lget(g, f.append_entry);
+        lget(g, f.append_length);
+        i32Const(g, 1);
+        op(g, OP_i32_add);
+        ltee(g, f.append_length);
+        storeI32(g, rt::entry_length);
+        invalidateCheckedOwner(g, f, container);
+        return container, Error.none;
+    }
     let h_entry, h_base, h_len = emitCheckPackedHeaderMutable(g, f, container);
     if plan.mode == PACKED_BITPACKED {
         let shift: u32 = if plan.bit_width == 1 { 3 } else if plan.bit_width == 2 { 2 } else { 1 };
