@@ -1,0 +1,26 @@
+// Replacing a complete map on each draw needs only one live output.
+io main (n: U32): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 0..n:
+    out := @spark #[U32.to_u8 (i + x + y) | y <- 0..16, x <- 0..16]
+  return out
+
+io resize (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    out := @spark #[100 * y + x | y <- 1..3, x <- 2..(2 + i)]
+  return out
+
+// A read of the previous result must see its original last element.
+io reverse (n: U32): #[U32] =>
+  let out = #[1, 2, 3, 4]
+  for _ in 0..n:
+    out := @spark #[out.at (3 - x) | x <- 0..4]
+  return out
+
+io guarded (n: U32): #[U8] =>
+  let out: #[U8] = #[]
+  for i in 0..n:
+    if i % 2 == 0:
+      out := @spark #[U32.to_u8 (i + x + y) | y <- 0..16, x <- 0..16]
+  return out

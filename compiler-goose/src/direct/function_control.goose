@@ -23108,6 +23108,45 @@ recursive fn countSparkCandRefs(
         _ => { return false; },
     }
 }
+
+// Match only the assignment that supplies the next iteration. A guarded
+// assignment may also forward the old value on the path that skips the map.
+fn sparkReplacesCarry(g: Generator&, f: Fn&, m: const Module&, body: u32, carry: core::LoopCarry, id: u32) -> bool {
+    let b = carry.iteration;
+    if !isUniqueOwned(g, f, b) || bindingCaptured(g, f, b) || ownedRefUses(g, f, b) != 0 { return false; }
+    let flows = ownedFlowUses(g, f, b);
+    if flows == 0 { return findSingleBindRhs(m, body, carry.backedge, 0) == id; }
+    if flows != 1 || (m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_) { return false; }
+    for child in m.children(body) {
+        let n = m.node(child);
+        if n.tag != core::Tag.if_stmt || n.c != 0 { continue; }
+        for merge in m.branchMerges(child) {
+            if merge.result == carry.backedge && merge.else_binding == b &&
+                ownedTotalUses(g, f, merge.then_binding) == 1 && !bindingCaptured(g, f, merge.then_binding) {
+                return findSingleBindRhs(m, n.b, merge.then_binding, 0) == id;
+            }
+        }
+    }
+    return false;
+}
+
+fn overwrittenSparkCarry(g: Generator&, f: Fn&, m: const Module&, id: u32, out_ty: Ty) -> u32 {
+    var at = g.s.labels.len;
+    while at > f.labels_base {
+        at -= 1;
+        let label = g.s.labels[at];
+        if label.kind != emit::LabelKind.loop_ { continue; }
+        if m.node(label.target).tag != core::Tag.loop_ { break; }
+        let body = m.loopInfo(label.target).body;
+        for carry in m.loopCarries(label.target) {
+            let val, ok = bindGet(g, f, carry.iteration);
+            if ok && val.ty == out_ty && sparkReplacesCarry(g, f, m, body, carry, id) { return carry.iteration; }
+        }
+        break;
+    }
+    return 0;
+}
+
 fn findSparkReuseCandidate(g: Generator&, f: Fn&, m: const Module&, info: core::SparkInfo, out_ty: Ty, elem_ty: Ty) -> u32 {
     if g.runtime_().has_fork { return 0; }
     if tagOf(g, out_ty) != wasmty::Tag.array || !isScalarTag(tagOf(g, elem_ty)) { return 0; }
@@ -24542,7 +24581,14 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         lget(g, tot64); op(g, OP_i32_wrap_i64); lset(g, total_count);
     }
 
-    let reuse_cand = if edims == 0 && !dst_is_packed { findSparkReuseCandidate(g, f, g.units[f.unit - 1], info, out_ty, elem_ty) } else { 0 };
+    var reuse_cand: u32 = 0;
+    if info.is_range && !g.runtime_().has_fork && tagOf(g, out_ty) == wasmty::Tag.array && isScalarTag(tagOf(g, elem_ty)) {
+        reuse_cand = overwrittenSparkCarry(g, f, m, id, out_ty);
+    }
+    let overwrites = reuse_cand != 0;
+    if !overwrites && edims == 0 && !dst_is_packed {
+        reuse_cand = findSparkReuseCandidate(g, f, m, info, out_ty, elem_ty);
+    }
     var handle = neverVal();
     var base: u32 = 0;
     if dst_is_split_sum {
@@ -24580,12 +24626,16 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let made_handle, herr = fresh(g, f, out_ty, id);
         if herr != Error.none { return neverVal(), herr; }
         let made_base = local32(g, f);
-        lget(g, start_local);
-        op(g, OP_i32_eqz);
-        lget(g, count);
+        // Reading the old buffer at map indices requires a zero start.
+        // Overwriting it only requires the flattened lengths to agree.
+        if !overwrites {
+            lget(g, start_local);
+            op(g, OP_i32_eqz);
+        }
+        lget(g, total_count);
         lget(g, cand_len);
         op(g, OP_i32_eq);
-        op(g, OP_i32_and);
+        if !overwrites { op(g, OP_i32_and); }
         let reuse_if = open(g, f, OP_if_);
         let cp1_err = copy(g, f, cand_val, made_handle, id);
         if cp1_err != Error.none { return neverVal(), cp1_err; }
@@ -24593,7 +24643,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         lset(g, made_base);
         popCheckedArraysAt(f, reuse_if);
         op(g, OP_else_);
-        let alloc_handle, alloc_base, aerr = createUninit(g, f, out_ty, count, id);
+        let alloc_handle, alloc_base, aerr = createUninit(g, f, out_ty, total_count, id);
         if aerr != Error.none { return alloc_handle, aerr; }
         let cp2_err = copy(g, f, alloc_handle, made_handle, id);
         if cp2_err != Error.none { return neverVal(), cp2_err; }
