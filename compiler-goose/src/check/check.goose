@@ -1970,7 +1970,51 @@ fn explainResult(self_:Engine&,destination:u32,member:u32)->Error {
     return err;
 }
 fn explainReceiver(self_:Engine&,receiver:u32,member:u32)->Error {var builder=squid_reuse_dispatch_explanation::Builder{..};let spelling,err=self_.spellType(builder,receiver);if err!=Error.none {builder.deinit();return err;}builder.add(squid_reuse_dispatch_explanation::Side.receiver,opt::some(spelling),squid_reuse_dispatch_explanation::Outcome.no_member);let err=self_.attachExplanation(builder,member,types::Operator.none);builder.deinit();return err;}
-recursive fn resultDispatch(self_:Engine&,input:u32,expected:u32,member:u32,source:u32,direct:bool)->opt::Option<u32>,Error {let destination,err=self_.types.resolve(expected,0);if err!=Error.none {return opt::none<u32>(),err;}let identity=self_.identityOf(destination);if !identity.present {return opt::none<u32>(),Error.none;}let index:u32={let scalar_lookup_21 .= self_.lookupMember(AssociatedMember{identity.value,member, ..});if !scalar_lookup_21 {return opt::none<u32>(),Error.none;}let scalar_value_21:u32=scalar_lookup_21;scalar_value_21};let binding,err=self_.associatedBinding(index);if err!=Error.none {return opt::none<u32>(),err;}let prepared,err=self_.prepareSelectedGlobal(binding);if err!=Error.none || !prepared {return opt::none<u32>(),err;}var function,err=self_.instantiate(binding,source);if err!=Error.none {return opt::none<u32>(),err;}if self_.exact_argument_types {let resolved_fn,rerr=self_.types.resolve(function,0);if rerr!=Error.none {return opt::none<u32>(),rerr;}let opened_fn,oerr=self_.types.openCovariant(resolved_fn);if oerr!=Error.none {return opt::none<u32>(),oerr;}function=opened_fn;}let expected_function,err=self_.invocation(input,destination);if err!=Error.none {return opt::none<u32>(),err;}let err=self_.constrain(function,expected_function,source);if err!=Error.none {return opt::none<u32>(),err;}self_.dispatch_signatures[source]=expected_function;if direct {self_.resolved[source]=binding;}return opt::some(destination),Error.none;}
+recursive fn resultDispatch(self_:Engine&,input:u32,expected:u32,member:u32,source:u32,direct:bool)->opt::Option<u32>,Error {
+    let destination,err=self_.types.resolve(expected,0);
+    if err!=Error.none {return opt::none<u32>(),err;}
+    let identity=self_.identityOf(destination);
+    if !identity.present {return opt::none<u32>(),Error.none;}
+    let index .= self_.lookupMember(AssociatedMember{identity.value,member, ..});
+    if !index {return opt::none<u32>(),Error.none;}
+    let binding,err=self_.associatedBinding(index);
+    if err!=Error.none {return opt::none<u32>(),err;}
+    let prepared,err=self_.prepareSelectedGlobal(binding);
+    if err!=Error.none || !prepared {return opt::none<u32>(),err;}
+    var function,err=self_.instantiate(binding,source);
+    if err!=Error.none {return opt::none<u32>(),err;}
+    if self_.exact_argument_types {
+        let resolved,rerr=self_.types.resolve(function,0);
+        if rerr!=Error.none {return opt::none<u32>(),rerr;}
+        let opened,oerr=self_.types.openCovariant(resolved);
+        if oerr!=Error.none {return opt::none<u32>(),oerr;}
+        function=opened;
+    }
+    // A selected member can require a domain or take an ordinary scalar.
+    // Widen only within the same representation after checking the bound.
+    var argument=input;
+    let actual=self_.types.head(input,0);
+    if storage::isIntDomain(self_.types,actual) {
+        let selected=self_.types.node(self_.types.head(function,0));
+        if selected.tag==types::Tag.function {
+            let parameter=self_.types.head(selected.a,0);
+            let carrier=storage::intDomainCarrier(self_.types,actual);
+            if !storage::isIntDomain(self_.types,parameter) {
+                argument=carrier;
+            }else if carrier==storage::intDomainCarrier(self_.types,parameter) &&
+                     storage::intDomainSubset(self_.types,actual,parameter) {
+                argument=parameter;
+            }
+        }
+    }
+    let expected_function,err=self_.invocation(argument,destination);
+    if err!=Error.none {return opt::none<u32>(),err;}
+    let err=self_.constrain(function,expected_function,source);
+    if err!=Error.none {return opt::none<u32>(),err;}
+    self_.dispatch_signatures[source]=expected_function;
+    if direct {self_.resolved[source]=binding;}
+    return opt::some(destination),Error.none;
+}
 fn typeVariable(self_:Engine&,name:u32,source:u32)->u32,Error {for entry,index in self_.row_env.items {if entry.name==name {var point=source;if index<self_.inherited_rows {point=self_.annotation_binding;}let err=self_.diagnostic(Code.annotation_kind_mismatch,point);if err!=Error.none {return 0,err;}return self_.types.fresh();}}var index=self_.type_env.items.len;while index!=0 {index-=1;if self_.type_env.items[index].name==name {return self_.type_env.items[index].ty,Error.none;}}let ty,err=self_.types.fresh();if err!=Error.none {return 0,err;}if self_.closed_type_variables {let err=self_.diagnostic(Code.unsupported_type,source);return ty,err;}let growth=self_.type_env.append(Engine_type_env{name,ty, ..});return ty,growth;}
 fn rowVariable(self_:Engine&,name:u32,source:u32)->u32,Error {var type_index=self_.type_env.items.len;while type_index!=0 {type_index-=1;let entry=self_.type_env.items[type_index];if entry.name!=name {continue;}let leaf=self_.types.node(self_.types.head(entry.ty,0));if (leaf.tag==types::Tag.bound && leaf.b==1) || (leaf.tag==types::Tag.rigid && leaf.c==1) {break;}var point=source;if type_index<self_.inherited_types {point=self_.annotation_binding;}let err=self_.diagnostic(Code.annotation_kind_mismatch,point);if err!=Error.none {return 0,err;}return self_.types.freshEffects();}var index=self_.row_env.items.len;while index!=0 {index-=1;if self_.row_env.items[index].name==name {return self_.row_env.items[index].row,Error.none;}}let row,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}if self_.closed_type_variables && !self_.implicit_row_parameters {let err=self_.diagnostic(Code.invalid_effect_annotation,source);return row,err;}let growth=self_.row_env.append(Engine_row_env{name,row, ..});return row,growth;}
 fn annotationChildTrivial(self_:const Engine&,id:u32)->bool {
@@ -6948,7 +6992,15 @@ recursive fn solveTypeEq(self_:Engine&,constraint:types::Obligation)->bool,Error
 }
 recursive fn schemeCandidateScan(self_:Engine&,group:const u32[:],capture:bool,scope:u32,candidates:SchemeCandidates&,range:PendingRange,parts:IdBuffer&)->Error {for index in range.start..range.end {let pending=self_.pending[index];if pending.solved || pending.covered || pending.local_scheme || !inList(group,pending.owner) || (pending.declared && pending.scope!=scope) {continue;}if pendingHasComptimeFieldVar(self_,pending.value) {continue;}if pending.value.kind==types::ObligationKind.contract {if !pending.declared {let open,err=self_.requirementOpen(pending.value);if err!=Error.none {return err;}if !open {let saved=self_.current;self_.current=pending.owner;let solved,error=schemeSelectClosed(self_,pending);self_.current=saved;if error!=Error.none {return error;}if solved {self_.pending[index].solved=true;continue;}}}}if pending.value.kind==types::ObligationKind.type_eq && !pending.declared {let saved=self_.current;let saved_impl=self_.checking_implementation;self_.current=pending.owner;{let il .= self_.implementation_bindings.get(pending.owner);if il {self_.checking_implementation=opt::some(il);}else {self_.checking_implementation=opt::none<u32>();}}let solved,error=self_.solveTypeEq(pending.value);self_.current=saved;self_.checking_implementation=saved_impl;if error!=Error.none {return error;}if solved {self_.pending[index].solved=true;continue;}}if !capture && self_.explicitRequirement(pending.value) && index<self_.local_requirements_start {continue;}var qualified=false;for boundary in self_.qualifications {if boundary.scope==scope {qualified=true;break;}}if qualified && !pending.declared && pending.scope==scope && sourceRequirement(pending.value.kind) {continue;}self_.frontend_work.candidates+=1;if candidates.variables.items.len>0xffffffff || candidates.rows.items.len>0xffffffff {return Error.type_limit;}let variable_start=candidates.variables.items.len as u32;let row_start=candidates.rows.items.len as u32;parts.clear();if !capture && pending.value.kind==types::ObligationKind.callee_use && self_.bindings[pending.value.identity.decl].summary.has_explicit {let err=self_.requirementParts(pending.value,parts);if err!=Error.none {return err;}}else {for part in [pending.value.ty,pending.value.other,pending.value.result,pending.value.signature] {if part!=0 {let err=parts.append(part);if err!=Error.none {return err;}}}}self_.frontend_work.candidate_parts+=parts.items.len as u64;let dependencies,err=self_.scheme_dependencies.query(self_.types,index,parts.items);if err!=Error.none {return err;}assert(dependencies!=null);for variable in dependencies.variables {let err=candidates.variables.append(variable);if err!=Error.none {return err;}}for row in dependencies.rows {let err=candidates.rows.append(row);if err!=Error.none {return err;}}if candidates.variables.items.len-variable_start>0xffffffff || candidates.rows.items.len-row_start>0xffffffff {return Error.type_limit;}let variables=types::List{start:variable_start,len:(candidates.variables.items.len-variable_start) as u32, ..};let rows=types::List{start:row_start,len:(candidates.rows.items.len-row_start) as u32, ..};self_.frontend_work.candidate_variables+=variables.len;self_.frontend_work.candidate_rows+=rows.len;let err=buffers::push(candidates.entries,SchemeCandidate{index:index,variables:variables,rows:rows, ..},scheme_candidate_runs);if err!=Error.none {return err;}}return Error.none;}
 recursive fn schemeSelectClosed(self_:Engine&,pending:PendingObligation)->bool,Error {let application=self_.types.node(self_.types.head(pending.value.ty,0));if application.tag!=types::Tag.product {return false,Error.none;}let had_missing=hasDiagnosticCodeAt(self_,Code.missing_implementation,pending.value.source);let before=self_.diagnostics.len;let matched,_,err=self_.resolveTraitImpl(pending.value.identity,self_.types.list(types::List{application.a,application.b, ..}),0,pending.value.source);if err!=Error.none {return false,err;}let emitted=self_.diagnostics.len!=before;if emitted && had_missing {var all_dup=true;for issue in self_.diagnostics[before..] {if issue.code!=Code.missing_implementation || issue.node!=pending.value.source {all_dup=false;break;}}if all_dup {deinitDiagnosticPayloads(self_.diagnostics[before..]);self_.diagnostics.resize(before);}}return matched || emitted,Error.none;}
-fn schemeRequirements<O>(self_:Engine&,candidates:const SchemeCandidate[:],capture:bool,output:O&,suspensions:Suspensions?)->types::List,Error {let start=predicateValues(output).len as u32;for candidate in candidates {if !candidate.retained {continue;}let pending=self_.pending[candidate.index];if pending.solved || pending.covered {continue;}let ty,err=self_.types.resolve(pending.value.ty,0);if err!=Error.none {return types::List{..},err;}var result:u32=0;if pending.value.result!=0 {let root,err=self_.types.resolve(pending.value.result,0);if err!=Error.none {return types::List{..},err;}result=root;}var other:u32=0;if pending.value.other!=0 {let root,err=self_.types.resolve(pending.value.other,0);if err!=Error.none {return types::List{..},err;}other=root;}var signature:u32=0;if pending.value.signature!=0 {let root,err=self_.types.resolve(pending.value.signature,0);if err!=Error.none {return types::List{..},err;}signature=root;}let value=types::Obligation{ty:ty,kind:pending.value.kind,source:pending.value.source,name:pending.value.name,result:result,other:other,signature:signature,operator:pending.value.operator,identity:pending.value.identity,explicit:pending.value.explicit,qualification_span:pending.value.qualification_span,qualification_unit:pending.value.qualification_unit, ..};let err=predicateAppend(output,value);if err!=Error.none {return types::List{..},err;}if suspensions {let err=buffers::push(suspensions,candidate.index,suspension_runs);if err!=Error.none {return types::List{..},err;}}else {self_.pending[candidate.index].suspended=true;}if !capture && self_.explicitRequirement(pending.value) {self_.pending[candidate.index].local_scheme=true;}}return types::List{start:start,len:predicateValues(output).len as u32-start, ..},Error.none;}
+fn schemeRequirements<O>(self_:Engine&,candidates:const SchemeCandidate[:],capture:bool,output:O&,suspensions:Suspensions?)->types::List,Error {let start=predicateValues(output).len as u32;for candidate in candidates {if !candidate.retained {continue;}let pending=self_.pending[candidate.index];if pending.solved || pending.covered {continue;}let ty,err=self_.types.resolve(pending.value.ty,0);if err!=Error.none {return types::List{..},err;}var result:u32=0;if pending.value.result!=0 {let root,err=self_.types.resolve(pending.value.result,0);if err!=Error.none {return types::List{..},err;}result=root;}var other:u32=0;if pending.value.other!=0 {let root,err=self_.types.resolve(pending.value.other,0);if err!=Error.none {return types::List{..},err;}other=root;}var signature:u32=0;if pending.value.signature!=0 {let root,err=self_.types.resolve(pending.value.signature,0);if err!=Error.none {return types::List{..},err;}signature=root;}var value=types::Obligation{ty:ty,kind:pending.value.kind,source:pending.value.source,name:pending.value.name,result:result,other:other,signature:signature,operator:pending.value.operator,identity:pending.value.identity,explicit:pending.value.explicit,qualification_span:pending.value.qualification_span,qualification_unit:pending.value.qualification_unit, ..};
+ // Keep the site introducing a conversion requirement in its signature.
+ // Imported requirements lose their local syntax IDs but retain this span.
+ if value.kind==types::ObligationKind.callee_use && !value.qualification_span.present &&
+    value.source!=0 && self_.bindings[value.identity.decl].summary.only_result_selected {
+    value.qualification_unit=self_.unit;
+    value.qualification_span=opt::some(self_.tree.span(value.source));
+ }
+ let err=predicateAppend(output,value);if err!=Error.none {return types::List{..},err;}if suspensions {let err=buffers::push(suspensions,candidate.index,suspension_runs);if err!=Error.none {return types::List{..},err;}}else {self_.pending[candidate.index].suspended=true;}if !capture && self_.explicitRequirement(pending.value) {self_.pending[candidate.index].local_scheme=true;}}return types::List{start:start,len:predicateValues(output).len as u32-start, ..},Error.none;}
 struct SchemeWork {candidates:SchemeCandidates=SchemeCandidates{..},outer:IdBuffer=IdBuffer{..},outer_rows:IdBuffer=IdBuffer{..},variables:IdBuffer=IdBuffer{..},row_variables:IdBuffer=IdBuffer{..},protected_rows:IdBuffer=IdBuffer{..},outer_index:squid_check_ordered_membership::PooledIndex=squid_check_ordered_membership::PooledIndex{..},outer_rows_index:squid_check_ordered_membership::PooledIndex=squid_check_ordered_membership::PooledIndex{..},variables_index:squid_check_ordered_membership::PooledIndex=squid_check_ordered_membership::PooledIndex{..},row_variables_index:squid_check_ordered_membership::PooledIndex=squid_check_ordered_membership::PooledIndex{..},protected_rows_index:squid_check_ordered_membership::PooledIndex=squid_check_ordered_membership::PooledIndex{..}}
 fn deinit(self_:SchemeWork&) {self_.protected_rows_index.deinit();self_.row_variables_index.deinit();self_.variables_index.deinit();self_.outer_rows_index.deinit();self_.outer_index.deinit();self_.protected_rows.deinit(equation_type_ids);self_.row_variables.deinit(equation_type_ids);self_.variables.deinit(equation_type_ids);self_.outer_rows.deinit(equation_type_ids);self_.outer.deinit(equation_type_ids);self_.candidates.deinit();}
 recursive fn scheme(self_:Engine&,root:u32,excluded:const u32[:],group:const u32[:],capture:bool,certificate_owner:u32,scope:u32)->types::Scheme,Error {return self_.schemeInto(root,excluded,group,capture,certificate_owner,scope,self_.obligations,null);}
@@ -7091,7 +7143,12 @@ fn instantiate(self_: Engine&, binding: u32, source: u32) -> u32, Error {
 fn instantiateVariables(self_:Engine&,principal:types::Scheme,source:u32,old:const u32[:],fresh:u32[:])->u32,Error {for &variable in fresh {let root,err=self_.types.fresh();if err!=Error.none {return 0,err;}variable=root;}let old_rows=equation_type_ids.alloc_slice(principal.row_variables.len);let type_span_98=checkedTypeList(self_.types,principal.row_variables);for index in 0..(type_span_98.len as i64) {let value=self_.types.list(type_span_98)[index];old_rows[index]=value;}let rows=equation_type_ids.alloc_slice(old_rows.len);let result,err=instantiateRows(self_,principal,source,old,fresh,old_rows,rows);equation_type_ids.free_slice(rows);equation_type_ids.free_slice(old_rows);return result,err;}
 fn instantiateRows(self_:Engine&,principal:types::Scheme,source:u32,old:const u32[:],fresh:const u32[:],old_rows:const u32[:],rows:u32[:])->u32,Error {for &row in rows {let root,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}row=root;}var leaves:dictionary<u32,u32> = dictionary<u32,u32>{};var row_leaves:dictionary<u32,u32> = dictionary<u32,u32>{};let prepared,err=self_.types.prepareSubstitution(old,fresh,old_rows,rows,leaves,row_leaves);if err!=Error.none {return 0,err;}var substitution=prepared;let result,error=instantiatePrepared(self_,principal,source,substitution);substitution.deinit();return result,error;}
 fn instantiatePrepared(self_:Engine&,principal:types::Scheme,source:u32,substitution:types::Substitution&)->u32,Error {let value,err=self_.types.substitutePrepared(substitution,principal.root);if err!=Error.none {return 0,err;}let err=self_.appendInstance(principal.obligations,substitution,source,0);if err!=Error.none {return 0,err;}if self_.exact_argument_types {return value,Error.none;}return self_.types.openCovariant(value);}
-fn appendInstance(self_:Engine&,span:types::List,substitution:types::Substitution&,source:u32,expansion:u32)->Error {for constraint in self_.obligations[span.start..span.start+span.len] {let ty,err=self_.types.substitutePrepared(substitution,constraint.ty);if err!=Error.none {return err;}let origin,err=self_.memberUseOrigin(constraint,source);if err!=Error.none {return err;}var result:u32=0;if constraint.result!=0 {let root,err=self_.types.substitutePrepared(substitution,constraint.result);if err!=Error.none {return err;}result=root;}var other:u32=0;if constraint.other!=0 {let root,err=self_.types.substitutePrepared(substitution,constraint.other);if err!=Error.none {return err;}other=root;}var signature:u32=0;if constraint.signature!=0 {let root,err=self_.types.substitutePrepared(substitution,constraint.signature);if err!=Error.none {return err;}signature=root;}let value=types::Obligation{ty:ty,kind:constraint.kind,source:source,name:constraint.name,result:result,other:other,signature:signature,operator:constraint.operator,identity:constraint.identity,explicit:constraint.explicit,qualification_span:constraint.qualification_span,qualification_unit:constraint.qualification_unit, ..};let err=self_.appendPending(PendingObligation{ value:value, owner:self_.current, origin:origin, method_member:constraint.kind==types::ObligationKind.receiver && !constraint.explicit, suspended:constraint.explicit && constraint.kind!=types::ObligationKind.type_eq, expansion:expansion, .. });if err!=Error.none {return err;}}return Error.none;}
+fn appendInstance(self_:Engine&,span:types::List,substitution:types::Substitution&,source:u32,expansion:u32,use:const types::Obligation?=null)->Error {for constraint in self_.obligations[span.start..span.start+span.len] {let ty,err=self_.types.substitutePrepared(substitution,constraint.ty);if err!=Error.none {return err;}let origin,err=self_.memberUseOrigin(constraint,source);if err!=Error.none {return err;}var result:u32=0;if constraint.result!=0 {let root,err=self_.types.substitutePrepared(substitution,constraint.result);if err!=Error.none {return err;}result=root;}var other:u32=0;if constraint.other!=0 {let root,err=self_.types.substitutePrepared(substitution,constraint.other);if err!=Error.none {return err;}other=root;}var signature:u32=0;if constraint.signature!=0 {let root,err=self_.types.substitutePrepared(substitution,constraint.signature);if err!=Error.none {return err;}signature=root;}var value=types::Obligation{ty:ty,kind:constraint.kind,source:source,name:constraint.name,result:result,other:other,signature:signature,operator:constraint.operator,identity:constraint.identity,explicit:constraint.explicit,qualification_span:constraint.qualification_span,qualification_unit:constraint.qualification_unit, ..};
+ if use && constraint.kind==types::ObligationKind.result_dispatch && !value.qualification_span.present {
+    value.qualification_span=use.qualification_span;
+    value.qualification_unit=use.qualification_unit;
+ }
+ let err=self_.appendPending(PendingObligation{ value:value, owner:self_.current, origin:origin, method_member:constraint.kind==types::ObligationKind.receiver && !constraint.explicit, suspended:constraint.explicit && constraint.kind!=types::ObligationKind.type_eq, expansion:expansion, .. });if err!=Error.none {return err;}}return Error.none;}
 fn shareScheme(self_:Engine&,binding:u32,source:u32)->u32,Error {let callee=self_.bindings[binding];let public_vars=equation_type_ids.alloc_slice(callee.summary.public_variables.len);let type_span_100=checkedTypeList(self_.types,callee.summary.public_variables);for index in 0..(type_span_100.len as i64) {let value=self_.types.list(type_span_100)[index];public_vars[index]=value;}let public_rows=equation_type_ids.alloc_slice(callee.summary.public_rows.len);let type_span_101=checkedTypeList(self_.types,callee.summary.public_rows);for index in 0..(type_span_101.len as i64) {let value=self_.types.list(type_span_101)[index];public_rows[index]=value;}if public_rows.len>0x7fffffffffffffff-public_vars.len {equation_type_ids.free_slice(public_rows);equation_type_ids.free_slice(public_vars);return 0,Error.type_limit;}let instance=equation_type_ids.alloc_slice(public_vars.len+public_rows.len);let rows=equation_type_ids.alloc_slice(public_rows.len);let result,err=shareSchemeInstance(self_,binding,source,callee,public_vars,public_rows,instance,rows);equation_type_ids.free_slice(rows);equation_type_ids.free_slice(instance);equation_type_ids.free_slice(public_rows);equation_type_ids.free_slice(public_vars);return result,err;}
 fn shareSchemeInstance(self_:Engine&,binding:u32,source:u32,callee:Binding,public_vars:const u32[:],public_rows:const u32[:],instance:u32[:],rows:u32[:])->u32,Error {for &variable in instance[..public_vars.len] {let root,err=self_.types.fresh();if err!=Error.none {return 0,err;}variable=root;}for &row,index in rows {let root,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}row=root;let carrier,err=self_.types.functionWithEffects(types::unit,types::unit,root);if err!=Error.none {return 0,err;}instance[public_vars.len+index]=carrier;}let value,err=self_.types.substituteWithRows(callee.scheme.root,public_vars,instance[..public_vars.len],public_rows,rows);if err!=Error.none {return 0,err;}let product,err=self_.types.product(instance);if err!=Error.none {return 0,err;}let err=self_.appendPending(PendingObligation{ value:types::Obligation{ty:product,kind:types::ObligationKind.callee_use,source:source,identity:Identity{unit:self_.unit,decl:binding, ..}, ..}, owner:self_.current, .. });if err!=Error.none {return 0,err;}self_.counters.shared_uses+=1;if self_.exact_argument_types {return value,Error.none;}return self_.types.openCovariant(value);}
 fn findId(values:const u32[:],wanted:u32)->opt::Option<i64> {for value,index in values {if value==wanted {return opt::some(index);}}return opt::none<i64>();}
@@ -7125,7 +7182,7 @@ fn expandUsePrincipal(self_:Engine&,use:PendingObligation,expansion:u32,instance
     let principal=callee.scheme;
 let public_vars=equation_type_ids.alloc_slice(callee.summary.public_variables.len);let type_span_103=checkedTypeList(self_.types,callee.summary.public_variables);for index in 0..(type_span_103.len as i64) {let value=self_.types.list(type_span_103)[index];public_vars[index]=value;}let public_rows=equation_type_ids.alloc_slice(callee.summary.public_rows.len);let type_span_104=checkedTypeList(self_.types,callee.summary.public_rows);for index in 0..(type_span_104.len as i64) {let value=self_.types.list(type_span_104)[index];public_rows[index]=value;}let old=equation_type_ids.alloc_slice(principal.variables.len);let type_span_105=checkedTypeList(self_.types,principal.variables);for index in 0..(type_span_105.len as i64) {let value=self_.types.list(type_span_105)[index];old[index]=value;}let fresh=equation_type_ids.alloc_slice(old.len);let error=expandUseVariables(self_,use,expansion,principal,instance,public_vars,public_rows,old,fresh);equation_type_ids.free_slice(fresh);equation_type_ids.free_slice(old);equation_type_ids.free_slice(public_rows);equation_type_ids.free_slice(public_vars);return error;}
 fn expandUseVariables(self_:Engine&,use:PendingObligation,expansion:u32,principal:types::Scheme,instance:const u32[:],public_vars:const u32[:],public_rows:const u32[:],old:const u32[:],fresh:u32[:])->Error {for variable,index in old {let at=findId(public_vars,variable);if at.present {fresh[index]=instance[at.value];}else {let root,err=self_.types.fresh();if err!=Error.none {return err;}fresh[index]=root;}}let old_rows=equation_type_ids.alloc_slice(principal.row_variables.len);let type_span_106=checkedTypeList(self_.types,principal.row_variables);for index in 0..(type_span_106.len as i64) {let value=self_.types.list(type_span_106)[index];old_rows[index]=value;}let rows=equation_type_ids.alloc_slice(old_rows.len);let result=expandUseRows(self_,use,expansion,principal,instance,public_vars,public_rows,old,fresh,old_rows,rows);equation_type_ids.free_slice(rows);equation_type_ids.free_slice(old_rows);return result;}
-fn expandUseRows(self_:Engine&,use:PendingObligation,expansion:u32,principal:types::Scheme,instance:const u32[:],public_vars:const u32[:],public_rows:const u32[:],old:const u32[:],fresh:const u32[:],old_rows:const u32[:],rows:u32[:])->Error {for variable,index in old_rows {let at=findId(public_rows,variable);if at.present {rows[index]=self_.types.node(instance[public_vars.len+at.value]).c;}else {let row,err=self_.types.freshEffects();if err!=Error.none {return err;}rows[index]=row;}}var leaves:dictionary<u32,u32> = dictionary<u32,u32>{};var row_leaves:dictionary<u32,u32> = dictionary<u32,u32>{};let prepared,err=self_.types.prepareSubstitution(old,fresh,old_rows,rows,leaves,row_leaves);if err!=Error.none {return err;}var substitution=prepared;let result=self_.appendInstance(principal.obligations,substitution,use.value.source,expansion);substitution.deinit();return result;}
+fn expandUseRows(self_:Engine&,use:PendingObligation,expansion:u32,principal:types::Scheme,instance:const u32[:],public_vars:const u32[:],public_rows:const u32[:],old:const u32[:],fresh:const u32[:],old_rows:const u32[:],rows:u32[:])->Error {for variable,index in old_rows {let at=findId(public_rows,variable);if at.present {rows[index]=self_.types.node(instance[public_vars.len+at.value]).c;}else {let row,err=self_.types.freshEffects();if err!=Error.none {return err;}rows[index]=row;}}var leaves:dictionary<u32,u32> = dictionary<u32,u32>{};var row_leaves:dictionary<u32,u32> = dictionary<u32,u32>{};let prepared,err=self_.types.prepareSubstitution(old,fresh,old_rows,rows,leaves,row_leaves);if err!=Error.none {return err;}var substitution=prepared;let result=self_.appendInstance(principal.obligations,substitution,use.value.source,expansion,use.value);substitution.deinit();return result;}
 
 // Stable source names used by purity diagnostic specialization keys.
 struct PuritySource {engine:Engine&,texts:buffers::Buffer<const u8[:]> =buffers::Buffer<const u8[:]> {..}}
@@ -9948,11 +10005,26 @@ fn hasDomainInType(self_:const Engine&,ty:u32)->bool {
  }
  return false;
 }
-fn coerceCallArgument(self_:Engine&,arg_source:u32,argument:u32,wanted:u32,id:u32)->u32,Error {
+fn coerceCallArgument(self_:Engine&,arg_source:u32,argument:u32,wanted:u32,id:u32,callee:u32=0)->u32,Error {
  let actual=self_.types.head(argument,0);
  if self_.tryDomainWiden(arg_source,actual,wanted) {return wanted,Error.none;}
  let wrapper=self_.types.node(wanted);
  if wrapper.tag==types::Tag.variable && (self_.expected_lambda_type==0 || !self_.hasDomainInType(self_.expected_lambda_type)) {
+  // The result-selected member may need the original bound, as in Char.from.
+  // Keep the proof until we know which implementation will take the argument.
+  if callee!=0 {
+   let binding=self_.resolved[unwrapGroupNode(self_.tree,callee)];
+   if binding!=0 && self_.bindings[binding].summary.only_result_selected {
+    if storage::isIntDomain(self_.types,actual) {return actual,Error.none;}
+    let scalar,lo,hi,_=storage::scalarRange(actual);
+    if scalar {
+     let known,lower,upper=evalExprInterval(self_,arg_source,actual);
+     if known && (lower!=lo || upper!=hi) {
+      return storage::makeIntDomain(self_.types,actual,[storage::IntSeg{lo:lower,hi:upper}]);
+     }
+    }
+   }
+  }
   if storage::isIntDomain(self_.types,actual) {
    let c=storage::intDomainCarrier(self_.types,actual);
    self_.recordCoercion(arg_source,c);
@@ -10050,7 +10122,7 @@ fn coerceCallArgument(self_:Engine&,arg_source:u32,argument:u32,wanted:u32,id:u3
 recursive fn ordinaryApplicationFinish(self_:Engine&,id:u32,leaf:u32,node:ast::Node,pending_begin:i64,function_ty:u32,function:types::Node,argument:u32)->u32,Error {
  if function.tag==types::Tag.function {var source=node.b;while self_.tree.node(source).tag==ast::tag_group {source=self_.tree.node(source).a;}let supplied=self_.tree.node(source);let expected_id,err=self_.types.resolve(function.a,0);if err!=Error.none {return 0,err;}let expected=self_.types.node(expected_id);if supplied.tag==ast::tag_record && supplied.a==0 && expected.tag==types::Tag.record {let syntax_source_44=source;let syntax_count_44=self_.tree.children(syntax_source_44).len;for syntax_index_44 in 0..syntax_count_44 {let field_source=self_.tree.children(syntax_source_44)[syntax_index_44];let name=self_.tree.node(field_source).a;var found=false;for index in 0..expected.b {if self_.types.recordField(expected,index).name==name {found=true;break;}}if !found {return self_.diagnosticFresh(Code.unknown_field,field_source);}}}}
  if self_.tree.node(leaf).tag==ast::tag_intrinsic && self_.pool.get(self_.tree.node(leaf).a)=="@type.same" {let rigid,err=self_.types.containsRigid(argument,0);if err!=Error.none {return 0,err;}if rigid {let err=self_.diagnostic(Code.abstract_representation_access,node.b);if err!=Error.none {return 0,err;}}}
- let initial,err=self_.types.fresh();if err!=Error.none {return 0,err;}var result=initial;var given=argument;var takes=false;{var marked=node.b;while self_.tree.node(marked).tag==ast::tag_group {if self_.tree.node(marked).b==1 {takes=true;}marked=self_.tree.node(marked).a;}}if function.tag==types::Tag.function {let wanted,err=self_.types.resolve(function.a,0);if err!=Error.none {return 0,err;}let wrapper=self_.types.node(wanted);if wrapper.tag==types::Tag.usage && wrapper.b==types::usageCode(ast::usagekind_own) {takes=true;}else if !takes {let coerced,cerr=self_.coerceCallArgument(node.b,argument,wanted,id);if cerr!=Error.none {return 0,cerr;}given=coerced;}}if takes {let wrapped,err=self_.types.usage(argument,ast::usagekind_own,0);if err!=Error.none {return 0,err;}given=wrapped;}let invocation,err=self_.invocation(given,result);if err!=Error.none {return 0,err;}let err=self_.constrain(function_ty,invocation,id);if err!=Error.none {return 0,err;}
+ let initial,err=self_.types.fresh();if err!=Error.none {return 0,err;}var result=initial;var given=argument;var takes=false;{var marked=node.b;while self_.tree.node(marked).tag==ast::tag_group {if self_.tree.node(marked).b==1 {takes=true;}marked=self_.tree.node(marked).a;}}if function.tag==types::Tag.function {let wanted,err=self_.types.resolve(function.a,0);if err!=Error.none {return 0,err;}let wrapper=self_.types.node(wanted);if wrapper.tag==types::Tag.usage && wrapper.b==types::usageCode(ast::usagekind_own) {takes=true;}else if !takes {let coerced,cerr=self_.coerceCallArgument(node.b,argument,wanted,id,node.a);if cerr!=Error.none {return 0,cerr;}given=coerced;}}if takes {let wrapped,err=self_.types.usage(argument,ast::usagekind_own,0);if err!=Error.none {return 0,err;}given=wrapped;}let invocation,err=self_.invocation(given,result);if err!=Error.none {return 0,err;}let err=self_.constrain(function_ty,invocation,id);if err!=Error.none {return 0,err;}
  return self_.applicationFlow(id,function_ty,argument,result);
 }
 recursive fn productExpression(self_:Engine&,id:u32)->u32,Error {var fields=IdBuffer{..};let result,error=productExpressionWork(self_,id,fields);fields.deinit(equation_type_ids);return result,error;}
@@ -11689,7 +11761,7 @@ recursive fn checkPipe(self_:Engine&,value_source:u32,fn_source:u32,id:u32)->u32
    let wrapped,err=self_.types.usage(left,ast::usagekind_own,0);if err!=Error.none {return 0,err;}
    given=wrapped;
   } else {
-   let coerced,cerr=self_.coerceCallArgument(value_source,left,wanted,id);
+   let coerced,cerr=self_.coerceCallArgument(value_source,left,wanted,id,fn_source);
    if cerr!=Error.none {return 0,cerr;}
    given=coerced;
   }
@@ -13705,6 +13777,9 @@ fn expandCheckedUse(self_:Engine&,use:PendingObligation,serial:u32,arguments:con
 }
 recursive fn resolveUseWork(self_:Engine&,index:i64,use:PendingObligation,callee:Binding,work:UseWork&)->bool,Error {let type_count=callee.summary.public_variables.len;let err=work.key.word(use.value.identity.decl);if err!=Error.none {return false,err;}var input_open=false;var input_partial=false;var plain=true;for item,position in work.instance {if position<type_count {let value=self_.types.node(item);let input=self_.types.list(callee.summary.public_inputs)[position]!=0;if value.tag==types::Tag.variable {if input {input_open=true;}if inList(work.seen_types.items,value.a) {plain=false;}else {let err=work.seen_types.append(value.a);if err!=Error.none {return false,err;}}let err=work.open.push(position,suspension_runs);if err!=Error.none {return false,err;}let err=work.key.byte(0);if err!=Error.none {return false,err;}}else {let err=work.key.byte(1);if err!=Error.none {return false,err;}let closed,err=self_.closedKey(item,work.key,0);if err!=Error.none {return false,err;}if !closed {plain=false;if input {input_partial=true;}}}}else {let row,err=self_.types.resolveEffects(self_.types.node(item).c,0);if err!=Error.none {return false,err;}let value=self_.types.row(row);var variable=opt::none<u32>();match value.tail {variable payload=>{if value.labels.len==0 {variable=opt::some(payload.value);}},_=>{},}if variable.present {if inList(work.seen_rows.items,variable.value) {plain=false;}else {let err=work.seen_rows.append(variable.value);if err!=Error.none {return false,err;}}let err=work.open.push(position,suspension_runs);if err!=Error.none {return false,err;}let err=work.key.byte(0);if err!=Error.none {return false,err;}}else {let err=work.key.byte(1);if err!=Error.none {return false,err;}let closed,err=self_.closedRowKey(row,work.key,0);if err!=Error.none {return false,err;}if !closed {plain=false;}}}}
  if callee.summary.only_result_selected {
+    // Once the destination is known, check the selected member even when
+    // every input is closed. Otherwise an invalid argument can go unchecked
+    // and each importer inherits the conversion in the caller's signature.
     for output,ordinal in self_.types.list(callee.summary.public_outputs) {
         if output==0 {continue;}
         let actual=work.instance[ordinal];
@@ -13712,9 +13787,6 @@ recursive fn resolveUseWork(self_:Engine&,index:i64,use:PendingObligation,callee
         if err!=Error.none {return false,err;}
         if !closed {return false,Error.none;}
     }
-    // Closed arguments do not settle an intermediate conversion whose
-    // destination is absent from the function's public type.
-    if plain && work.open.items.len==0 && callee.scheme.variables.len==type_count {return false,Error.none;}
  }else if !input_partial && input_open {return false,Error.none;}if callee.summary.has_explicit && plain && !input_partial {var data_closed=true;for position in work.open.items {if position<type_count {data_closed=false;break;}}if data_closed {return false,Error.none;}}
  self_.counters.use_expansions+=1;if input_partial || !plain || self_.expansion_depth>=64 {self_.pending[index].solved=true;let err=self_.expandCheckedUse(use,0,work.instance);return true,err;}let outcome .= self_.callee_memo.get(work.key.items);if outcome {var matched=true;for position,slot in work.open.items {var error=Error.none;if position<type_count {if outcome.types[slot]!=unchanged_output {error=self_.types.unify(work.instance[position],outcome.types[slot]);}}else {if outcome.rows[slot]!=unchanged_output {error=self_.types.unifyEffects(self_.types.node(work.instance[position]).c,outcome.rows[slot]);}}if error==Error.out_of_memory || error==Error.type_limit {return false,error;}if error!=Error.none {matched=false;}}if matched {self_.counters.memo_hits+=1;self_.pending[index].solved=true;return true,Error.none;}self_.pending[index].solved=true;let err=self_.expandUse(use,0);return true,err;}
  self_.expansion_serial+=1;let serial=self_.expansion_serial;let start=self_.pending.len;let diagnostic_count=self_.diagnostics.len;self_.pending[index].suspended=true;let err=self_.expandCheckedUse(use,serial,work.instance);if err!=Error.none {return false,err;}self_.expansion_depth+=1;let result,error=resolveUseOutcome(self_,index,serial,start,diagnostic_count,type_count,work);self_.expansion_depth-=1;return result,error;
@@ -13948,9 +14020,21 @@ fn finishDeferredLiterals(self_:Engine&)->Error {
 }
 fn finish(self_:Engine&)->Error {let derr=self_.checkDataTagsAndDefaults();if derr!=Error.none {return derr;}let err=self_.solveFields();if err!=Error.none {return err;}let lerr=self_.finishDeferredLiterals();if lerr!=Error.none {return lerr;}var lambda_rows:dictionary<u32,IdBuffer> = dictionary<u32,IdBuffer>{};let error=finishFacts(self_,lambda_rows);for &slot in lambda_rows.slots {if slot.tag!=0 {slot.val.deinit(equation_type_ids);}}return error;}
 fn finishFacts(self_:Engine&,lambda_rows:dictionary<u32,IdBuffer>&)->Error {for decision in self_.body_closed_rows {let scalar_lookup_93 .= self_.row_sources.get(decision.variable);if scalar_lookup_93 {let source:u32=scalar_lookup_93;let known .= lambda_rows.get(source);if !known {lambda_rows.insert(source,IdBuffer{..});}let list .= lambda_rows.get(source);assert(list);if !inList(list.items,decision.variable) {let err=list.append(decision.variable);if err!=Error.none {return err;}}}}for slot in lambda_rows.slots {if slot.tag!=0 {let list,err=self_.types.saveList(slot.val.items);if err!=Error.none {return err;}self_.lambda_closed_rows[slot.key]=list;}}let error=finishUnsolved(self_);if error!=Error.none {return error;}return finishNormalized(self_);}
+fn ambiguousResult(self_:Engine&,goal:types::Obligation,destination:u32,name:u32)->Error {
+    let err=self_.diagnostic(Code.ambiguous_associated,goal.source);
+    if err!=Error.none {return err;}
+    let unit=goal.qualification_unit;
+    if goal.qualification_span.present && (unit==self_.unit ||
+        (self_.purity_origins.has_source_available && self_.purity_origins.sourceAvailable(unit))) {
+        let issue .= self_.diagnostics[self_.diagnostics.len-1];
+        issue.origin_unit=unit;
+        issue.span=goal.qualification_span.value;
+    }
+    return self_.explainResult(destination,name);
+}
 // A public result can still be selected at a call site. A discarded
 // conversion in a concrete entry point has no caller left to choose it.
-fn checkHiddenResult(self_:Engine&,pending:PendingObligation)->Error {
+fn checkHiddenResult(self_:Engine&,pending:PendingObligation,reported:u32[>..]&)->Error {
     let goal=pending.value;
     if pending.local_scheme || pending.covered || pending.declared {return Error.none;}
     if goal.kind!=types::ObligationKind.result_dispatch && goal.kind!=types::ObligationKind.callee_use {return Error.none;}
@@ -13960,20 +14044,22 @@ fn checkHiddenResult(self_:Engine&,pending:PendingObligation)->Error {
     if pending.suspended && !self_.tree.value_decl(decl).exported && !self_.tree.testMeta(decl).present {return Error.none;}
     let output,err=self_.hiddenResult(goal,owner.ty);
     if err!=Error.none || output==0 {return err;}
+    if inList(reported[..],output) {return Error.none;}
+    reported.push(output);
     var name=goal.name;
     if goal.kind==types::ObligationKind.callee_use {name=self_.bindings[goal.identity.decl].name;}
-    let err=self_.diagnostic(Code.ambiguous_associated,goal.source);
-    if err!=Error.none {return err;}
-    return self_.explainResult(output,name);
+    return self_.ambiguousResult(goal,output,name);
 }
 fn finishUnsolved(self_:Engine&)->Error {
     // Most modules finish with no open variable obligations. Build the index
     // on the first query and compare exact type IDs, including historical views.
     var quantified:u64[>..]=[];
-    for pending in self_.pending {
+    var reported:u32[>..]=[];
+    var operators:u32[>..]=[];
+    for pending,index in self_.pending {
         if pending.solved {continue;}
         if pending.suspended || pending.value.kind==types::ObligationKind.callee_use {
-            let err=self_.checkHiddenResult(pending);
+            let err=self_.checkHiddenResult(pending,reported);
             if err!=Error.none {return err;}
             continue;
         }
@@ -13992,7 +14078,43 @@ fn finishUnsolved(self_:Engine&)->Error {
             }
             if resolved/64<quantified.len && (quantified[resolved/64] & ((1 as u64) << (resolved%64)))!=0 {continue;}
         }
-        let kind=pending.value.kind;if kind==types::ObligationKind.type_eq {let open,oerr=self_.requirementOpen(pending.value);if oerr!=Error.none {return oerr;}var code=Code.ambiguous_qualified;if !open {code=Code.type_mismatch;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText("Unresolved associated type equality constraint"));continue;}if kind==types::ObligationKind.effect_operation || kind==types::ObligationKind.effect_handler || kind==types::ObligationKind.type_head {continue;}if kind==types::ObligationKind.field || kind==types::ObligationKind.writable_field {var code=Code.missing_member;if kind==types::ObligationKind.writable_field {code=Code.missing_field;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}let err=self_.explainReceiver(pending.value.ty,pending.value.name);if err!=Error.none {return err;}continue;}if kind==types::ObligationKind.result_dispatch {let destination,err=self_.types.resolve(pending.value.result,0);if err!=Error.none {return err;}var code=Code.missing_associated;if self_.types.node(destination).tag==types::Tag.variable {code=Code.ambiguous_associated;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}let err=self_.explainResult(destination,pending.value.name);if err!=Error.none {return err;}continue;}if kind==types::ObligationKind.dispatch {var code=Code.missing_associated;if pending.value.name==0 {code=Code.ambiguous_operator;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}let err=self_.explainDispatch(pending.value.ty,pending.value.name,pending.value.operator,false);if err!=Error.none {return err;}continue;}if tag==types::Tag.unsigned32 || (tag==types::Tag.floating32 && kind!=types::ObligationKind.integer) || (tag==types::Tag.boolean && kind==types::ObligationKind.equality) {continue;}let err=self_.diagnostic(Code.ambiguous_operator,pending.value.source);if err!=Error.none {return err;}var detail:u8[>..<]=[];let err=squid_reuse_type_display::text(self_,detail,"Unresolved ");if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail,types::obligationKindName(kind));if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail," requirement for ");if err!=Error.none {return err;}let err=squid_reuse_type_display::append(self_,detail,resolved);if err!=Error.none {return err;}if kind==types::ObligationKind.update && pending.value.name!=0 {let err=squid_reuse_type_display::text(self_,detail," at field ");if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail,self_.pool.get(pending.value.name));if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail," with replacement ");if err!=Error.none {return err;}let root,err=self_.types.resolve(pending.value.other,0);if err!=Error.none {return err;}let err=squid_reuse_type_display::append(self_,detail,root);if err!=Error.none {return err;}}self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(detail));}return Error.none;}
+        let kind=pending.value.kind;if kind==types::ObligationKind.type_eq {let open,oerr=self_.requirementOpen(pending.value);if oerr!=Error.none {return oerr;}var code=Code.ambiguous_qualified;if !open {code=Code.type_mismatch;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText("Unresolved associated type equality constraint"));continue;}if kind==types::ObligationKind.effect_operation || kind==types::ObligationKind.effect_handler || kind==types::ObligationKind.type_head {continue;}if kind==types::ObligationKind.field || kind==types::ObligationKind.writable_field {var code=Code.missing_member;if kind==types::ObligationKind.writable_field {code=Code.missing_field;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}let err=self_.explainReceiver(pending.value.ty,pending.value.name);if err!=Error.none {return err;}continue;}
+        if kind==types::ObligationKind.result_dispatch {
+            let destination,err=self_.types.resolve(pending.value.result,0);
+            if err!=Error.none {return err;}
+            if self_.types.node(destination).tag==types::Tag.variable {
+                if inList(reported[..],destination) {continue;}
+                reported.push(destination);
+                let err=self_.ambiguousResult(pending.value,destination,pending.value.name);
+                if err!=Error.none {return err;}
+                continue;
+            }
+            let err=self_.diagnostic(Code.missing_associated,pending.value.source);
+            if err!=Error.none {return err;}
+            let err=self_.explainResult(destination,pending.value.name);
+            if err!=Error.none {return err;}
+            continue;
+        }
+        if kind==types::ObligationKind.dispatch {
+            operators.push(index as u32);
+            continue;
+        }
+        if tag==types::Tag.unsigned32 || (tag==types::Tag.floating32 && kind!=types::ObligationKind.integer) || (tag==types::Tag.boolean && kind==types::ObligationKind.equality) {continue;}let err=self_.diagnostic(Code.ambiguous_operator,pending.value.source);if err!=Error.none {return err;}var detail:u8[>..<]=[];let err=squid_reuse_type_display::text(self_,detail,"Unresolved ");if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail,types::obligationKindName(kind));if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail," requirement for ");if err!=Error.none {return err;}let err=squid_reuse_type_display::append(self_,detail,resolved);if err!=Error.none {return err;}if kind==types::ObligationKind.update && pending.value.name!=0 {let err=squid_reuse_type_display::text(self_,detail," at field ");if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail,self_.pool.get(pending.value.name));if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail," with replacement ");if err!=Error.none {return err;}let root,err=self_.types.resolve(pending.value.other,0);if err!=Error.none {return err;}let err=squid_reuse_type_display::append(self_,detail,root);if err!=Error.none {return err;}}self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(detail));}
+    // Replayed operators can precede their original conversion. A missing
+    // implementation is misleading when that operand has no type yet.
+    for index in operators {
+        let goal=self_.pending[index].value;
+        if inList(reported[..],self_.types.head(goal.ty,0)) ||
+           (goal.other!=0 && inList(reported[..],self_.types.head(goal.other,0))) {continue;}
+        var code=Code.missing_associated;
+        if goal.name==0 {code=Code.ambiguous_operator;}
+        let err=self_.diagnostic(code,goal.source);
+        if err!=Error.none {return err;}
+        let err=self_.explainDispatch(goal.ty,goal.name,goal.operator,false);
+        if err!=Error.none {return err;}
+    }
+    return Error.none;
+}
 
 // This batch reads final type roots at cursor zero while union-find bindings
 // are immutable (no unification or rollback occurs until coverage/validation).

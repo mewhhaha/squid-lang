@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io run (): U8 =>
+  let valid: Char = from 65u8
+  let invalid: Char = from 200u8
+  return U8.from valid + U8.from invalid

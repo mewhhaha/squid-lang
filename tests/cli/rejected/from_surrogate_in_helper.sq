@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+func convert x => from x
+
+io run (): U32 =>
+  let invalid: Rune = convert 0xd800u32
+  return invalid.to_u32

@@ -1,0 +1,13 @@
+func convert value => from value
+
+io run (byte: U8): #[U32] =>
+  if byte > 127:
+    return #[]
+  let guarded: Char = byte |> from
+  let digits: 48u8..=57u8 = 55
+  let narrow: Char = convert digits
+  let literal: Char = from 65u8
+  let last: Rune = convert 0x10ffffu32
+  let wide: F32 = from digits
+  return #[(U8.from guarded).to_u32, (U8.from narrow).to_u32,
+    (U8.from literal).to_u32, last.to_u32, wide.to_u32]

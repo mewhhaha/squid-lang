@@ -1,0 +1,4 @@
+// rejects: type_mismatch
+io run (byte: U8): U8 =>
+  let code: Char = from byte
+  return U8.from code

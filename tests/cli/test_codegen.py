@@ -52,6 +52,12 @@ class Codegen(unittest.TestCase):
         module, _ = self.build("../../compiler-goose/tests/fixtures/result_selected_operand")
         self.assertEqual(cli("run", module, "caller_selects", "5"), "907")
 
+    def test_selected_conversion_keeps_domain_evidence(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/conversion/domains", "--no-cache")
+        for byte in (0, 127):
+            self.assertEqual(cli("run", module, "run", str(byte)), f"#[{byte}, 55, 65, 1114111, 55]")
+        self.assertEqual(cli("run", module, "run", "128"), "#[]")
+
     def test_scalar_conversion_wrappers(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/conversion/main", "--no-cache")
 

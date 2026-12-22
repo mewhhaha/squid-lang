@@ -3598,6 +3598,11 @@ a helper receives `limit` from its caller and discards the converted number
 after validation. If a custom type can also compare with U32, write
 `let number: U32 = from value` to choose the destination.
 
+The selected function still checks its input. For example, `Char.from`
+requires an ASCII byte. A literal such as `65u8`, a `CharCode`, or a byte
+guarded by `byte <= 127` carries enough evidence for `let ch: Char = from byte`.
+Use `Char.try_from byte` for an unrestricted byte and handle `$Nothing`.
+
 ```squid
 io normalized (first: U32) => return from first / 6555.0
 io explicit (value: U32) => return do:

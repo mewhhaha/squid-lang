@@ -97,6 +97,67 @@ class ProjectTests(unittest.TestCase):
         with ProjectClient(**options, runtime_index_checks=True) as server:
             self.assertNotEqual(server.compiler_identity, identity)
 
+    def test_closed_conversion_cost_is_local(self):
+        lanes = self.tmp / "lanes.sq"
+        explicit = """pub func integer (x: F32) => func (limit: U32) =>
+  let n: U32 = F32.to_u32 x
+  if x != U32.to_f32 n or n > limit:
+    return @panic "invalid lane"
+  return n
+"""
+        generic = explicit.replace("F32.to_u32", "from").replace("U32.to_f32", "from")
+
+        def extra_imports(count):
+            imports, calls = [], []
+            for i in range(count):
+                imports.append(f'import * as f{i} from "./f{i}"')
+                (self.tmp / f"f{i}.sq").write_text(
+                    'import * as lanes from "./lanes"\n'
+                    f'pub func read (x: F32): U32 => lanes.integer x {255 + i}u32\n')
+                calls.append(f"f{i}.read x")
+            self.entry.write_text("\n".join(imports) + "\nio run (x: F32): U32 => " + " + ".join(calls))
+            totals = []
+            for source in (explicit, generic):
+                lanes.write_text(source)
+                with self.session(frontend_workers=1) as server:
+                    build = server.build()
+                self.assertTrue(build.success, build.diagnostics)
+                totals.append(build.stats["frontend"]["imported_schemes"])
+                self.wasm.write_bytes(build.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "7"), str(7 * count))
+            return totals[1] - totals[0]
+
+        self.assertEqual(extra_imports(1), extra_imports(8))
+
+    def test_conversion_error_does_not_blame_its_caller(self):
+        # The second tuple field keeps this helper polymorphic. Its comparison
+        # and conversion become separate obligations for the same unknown type.
+        helper = self.tmp / "lanes.sq"
+        fixture = (HERE / "rejected/ambiguous_conversion_in_helper.sq").read_text()
+        source = fixture.split("func nested")[0].replace("func check", "pub func check")
+        helper.write_text(source)
+        self.entry.write_text("""import * as lanes from "./lanes"
+func nested dummy -> x => (lanes.check x 4, dummy)
+io run (input: F32): Bool =>
+  let (ok, _) = nested 1u32 input
+  return ok
+""")
+        with self.session(frontend_workers=4) as server:
+            for content in [source, "// moved 雪\n" + source]:
+                failed = server.build(sources={helper: content})
+                self.assertFalse(failed.success)
+                self.assertEqual([d["code"] for d in failed.diagnostics], ["ambiguous_associated"])
+                issue, = failed.diagnostics
+                self.assertIn("from", issue["message"])
+                self.assertEqual(Path(issue["filename"]), helper)
+                self.assertEqual(content.encode()[issue["start"]:issue["end"]], b"from")
+            fixed = source.replace("let value =", "let value: U32 =")
+            built = server.build(sources={helper: fixed})
+            self.assertTrue(built.success, built.diagnostics)
+            self.wasm.write_bytes(built.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "4"), "true")
+            self.assertEqual(cli("run", self.wasm, "run", "5"), "false")
+
     def test_aggregate_shape_sharing(self):
         library = ["func layer0 x => return x"]
         for i in range(1, 13):
