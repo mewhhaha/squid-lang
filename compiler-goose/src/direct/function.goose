@@ -336,7 +336,18 @@ struct HandlerStorage {
     body_at: i64 = 0,
     active: bool = false,
 }
+struct ExitMerge { saved: u32 = 0, start: i64 = 0, end: i64 = 0 }
+
+struct SparkBuffer {
+    serial: u32 = 0,
+    node: u32 = 0,
+    base: u32 = 0,
+    length: u32 = 0,
+}
+
 struct Fn {
+    exit_merge: ExitMerge = ExitMerge {},
+    spark_buffer: SparkBuffer = SparkBuffer {},
     handler_state: Val = Val {},
     handler_payload: Val = Val {},
     loop_cell: LoopCell = LoopCell {},
@@ -2350,21 +2361,24 @@ fn copy(g: Generator&, f: Fn&, from: Val, to: Val, id: u32) -> Error {
         g.put(")");
         return g.failClose();
     }
-    if isShadowVal(g, to) {
-        let dst_at = shadowIndex(g.s.words[to.start]);
-        let dst_shadow = g.s.v128_shadows[dst_at];
-        let src_vloc = ensureV128(g, f, from);
-        g.s.v128_shadows[dst_at].has_const = false;
-        if src_vloc != dst_shadow.vloc {
-            lget(g, src_vloc);
-            lset(g, dst_shadow.vloc);
-            g.s.shadow_epoch += 1;
-        }
-        return Error.none;
-    }
     for at in 0..(from.len as i64) {
         let source = g.s.words[from.start + at];
         let target = g.s.words[to.start + at];
+        if isShadowWord(target) {
+            if (target & 3) != 0 { continue; }
+            let dst_at = shadowIndex(target);
+            let dst_shadow = g.s.v128_shadows[dst_at];
+            let width: u32 = if dst_shadow.is_wide { 2 } else { 4 };
+            assert(at + width <= to.len && isShadowVal(g, Val { to.ty, to.start + (at as u32), width }));
+            let src_vloc = ensureV128(g, f, Val { from.ty, from.start + (at as u32), width });
+            g.s.v128_shadows[dst_at].has_const = false;
+            if src_vloc != dst_shadow.vloc {
+                lget(g, src_vloc);
+                lset(g, dst_shadow.vloc);
+                g.s.shadow_epoch += 1;
+            }
+            continue;
+        }
         if source == target { continue; }
         opIndex(g, OP_local_get, source);
         opIndex(g, OP_local_set, target);
@@ -2564,7 +2578,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             // Like a block, a suite ends when its previous statement
             // diverges. A never-returning initializer binds no value.
             while at < children.len && last.ty != wasmty::never {
-                if at >= guarded_until { guarded_until = at + guardStoreRun(g, f, m, children[at..]); }
+                if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
                 let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
                 if berr != Error.none { f.skip_fill_len = saved_skip; return bval, berr; }
                 if bcount > 0 {
@@ -2573,7 +2587,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
                     continue;
                 }
                 if at + 1 < children.len {
-                    let fval, fused, ferr = tryEmitFlatBindPatternBind(g, f, children[at], children[at + 1]);
+                    let fval, fused, ferr = tryFuseBinding(g, f, children[at], children[at + 1]);
                     if ferr != Error.none { f.skip_fill_len = saved_skip; return fval, ferr; }
                     if fused {
                         last = fval;

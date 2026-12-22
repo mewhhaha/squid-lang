@@ -845,6 +845,35 @@ fn isSafeBuiltinFloatProject(name: Chars) -> bool {
         name == "abs" || name == "neg" || name == "sqrt" || name == "floor" || name == "ceil" ||
         name == "trunc" || name == "min" || name == "max" || name == "at";
 }
+// A zero test cannot distinguish NaN payloads, including through bitwise
+// OR. Only bypass wrappers consisting entirely of the forwarded operation.
+fn forwardedLaneOp(g: const Generator&, m: const Module&, id: u32) -> core::Op {
+    if id == 0 || m.node(id).tag != core::Tag.call { return core::Op.none; }
+    let call = m.call(id);
+    let target = g.resolve(m, call.target);
+    if !g.hasUnit(target.unit) { return core::Op.none; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || tm.bodyParameters(body).len != call.arguments.len { return core::Op.none; }
+    let n = tm.node(forwardingRoot(tm, body.root));
+    if n.tag != core::Tag.scalar || n.c != 0 || !simdForwardingOperands(tm, body, n.a, n.b) { return core::Op.none; }
+    return n.op;
+}
+
+fn soleZeroTest(g: Generator&, m: const Module&, binding: u32, next: u32) -> bool {
+    var test = next;
+    if m.node(test).tag == core::Tag.if_stmt || m.node(test).tag == core::Tag.if_value { test = m.node(test).a; }
+    if forwardedLaneOp(g, m, test) != core::Op.any_true { return false; }
+    let args = m.call(test).arguments;
+    if args.len != 1 || localRef(m, args[0]) != binding || bindingUses(g, m, binding) != 1 { return false; }
+    // bindingUses omits explicit loop exits.
+    for n, at in m.nodes {
+        if n.tag != core::Tag.break_ { continue; }
+        for arg in m.children(at as u32) { if localRef(m, arg) == binding { return false; } }
+    }
+    return true;
+}
+
 recursive fn scanBodyObservesFloatBits(
     g: Generator&,
     m: const Module&,
@@ -854,6 +883,7 @@ recursive fn scanBodyObservesFloatBits(
     budget: i64&,
     saw_scalar_bits: bool&,
     saw_non_canon_risk: bool&,
+    zero_only: bool = false,
 ) -> bool {
     if id == 0 { return false; }
     if budget <= 0 { saw_non_canon_risk = true; return true; }
@@ -895,8 +925,15 @@ recursive fn scanBodyObservesFloatBits(
             }
             return false;
         },
-        suite, block_, product, record, array, array_op, storage, break_ => {
-            for ch in m.children(id) {
+        suite, block_, use_batch, product, record, array, array_op, storage, break_ => {
+            let children = m.children(id);
+            for ch, at in children {
+                let child = m.node(ch);
+                if child.tag == core::Tag.bind && child.c == 0 && at + 1 < children.len &&
+                    soleZeroTest(g, m, child.a, children[at + 1]) {
+                    if scanBodyObservesFloatBits(g, m, child.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk, true) { return true; }
+                    continue;
+                }
                 if scanBodyObservesFloatBits(g, m, ch, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
             }
             return false;
@@ -920,7 +957,11 @@ recursive fn scanBodyObservesFloatBits(
             return scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
                 scanBodyObservesFloatBits(g, m, n.c, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
-        if_stmt, if_value => {
+        flat_op => {
+            if n.c != core::flat_op_scalar { return true; }
+            return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
+        },
+        comptime_if, if_stmt, if_value => {
             return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
                 scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
                 scanBodyObservesFloatBits(g, m, n.c, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
@@ -970,9 +1011,12 @@ recursive fn scanBodyObservesFloatBits(
         },
         call => {
             let info = m.call(id);
+            let op = forwardedLaneOp(g, m, id);
+            let test = op == core::Op.any_true || (zero_only && op == core::Op.bit_or);
             for arg in info.arguments {
-                if scanBodyObservesFloatBits(g, m, arg, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true; }
+                if scanBodyObservesFloatBits(g, m, arg, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk, test) { return true; }
             }
+            if test || (zero_only && op == core::Op.bits) { return false; }
             let target = g.resolve(m, info.target);
             if !enqueueFloatCheckTarget(g, target, queue, visited) { saw_non_canon_risk = true; return true; }
             return false;
@@ -1001,14 +1045,32 @@ recursive fn scanBodyObservesFloatBits(
                         saw_non_canon_risk = true;
                         return false;
                     }
+                    if rtag == types::Tag.array && (sp.value == "load_u32_le" || sp.value == "load_u64_le" ||
+                        sp.value == "store_u32_le" || sp.value == "store_u64_le") { return false; }
                     if isSafeBuiltinFloatProject(sp.value) { return false; }
                 }
-                saw_non_canon_risk = true;
-                return true;
             }
             // Try resolving concrete nominal field or associated method.
             let lowered, lerr = g.types.lower(m, rty_id, Env {});
-            if lerr != Error.none { g.dropFailure(); saw_non_canon_risk = true; return true; }
+            if lerr != Error.none {
+                // In generic code the receiver can still be a type variable.
+                // Visit every possible implementation, including private ones.
+                g.dropFailure();
+                let spelling = m.fieldSpelling(m.projection(n.b).field);
+                if !spelling.present || spelling.value == "to_bits" || spelling.value == "from_bits" { return true; }
+                let name, known = g.types.fieldNameOf(m, m.projection(n.b).field, true);
+                if !known { return true; }
+                emit::ensureAssociatedIndex(g);
+                for method in g.s.assoc_global_entries {
+                    if method.has_member && method.key_part == name &&
+                        !enqueueFloatCheckTarget(g, method.target, queue, visited) { return true; }
+                }
+                for method in g.s.assoc_unit_entries {
+                    if method.has_member && method.key_part == name &&
+                        !enqueueFloatCheckTarget(g, method.target, queue, visited) { return true; }
+                }
+                return false;
+            }
             let proj = m.projection(n.b);
             if tagOf(g, lowered) == wasmty::Tag.nominal {
                 let cases, cerr = g.types.variants(lowered);
@@ -1078,7 +1140,7 @@ fn analyzeFloatBitsObservable(g: Generator&, entry: u32, pinfo: const squid_chec
         var budget: i64 = 4096;
         if scanBodyObservesFloatBits(g, um, body.root, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) { return true, false; }
     }
-    if saw_non_canon_risk { return true, false; }
+    if saw_scalar_bits && saw_non_canon_risk { return true, false; }
     if saw_scalar_bits { return false, true; }
     return false, false;
 }

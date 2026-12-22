@@ -468,6 +468,33 @@ recursive fn isPureSelectExpr(g: const Generator&, f: const Fn&, m: const Module
         _ => { return false; },
     }
 }
+// Select the sign of a shared delta before adding. This preserves the
+// rounding and signed zeros of subtraction, including when both inputs are zero.
+fn selectDelta(g: Generator&, f: Fn&, m: const Module&, id: u32, condition: Val) -> bool {
+    let branch = m.node(id);
+    let merge = m.branchMerges(id)[0];
+    let t = m.node(unwrapSingleBody(m, branch.b));
+    let e = m.node(unwrapSingleBody(m, branch.c));
+    if t.tag != core::Tag.bind || e.tag != core::Tag.bind || t.a != merge.then_binding || e.a != merge.else_binding { return false; }
+    let plus = m.node(t.b);
+    let minus = m.node(e.b);
+    if plus.tag != core::Tag.scalar || minus.tag != core::Tag.scalar ||
+        plus.op != core::Op.add || minus.op != core::Op.sub { return false; }
+    let x = localRef(m, plus.a);
+    let d = localRef(m, plus.b);
+    if x == 0 || d == 0 || localRef(m, minus.a) != x || localRef(m, minus.b) != d { return false; }
+    let lhs, lok = bindGet(g, f, x);
+    let rhs, rok = bindGet(g, f, d);
+    if !lok || !rok || lhs.ty != wasmty::f32_ || rhs.ty != wasmty::f32_ { return false; }
+    let out = local(g, f, VT_f32);
+    lget(g, w(g, lhs, 0));
+    lget(g, w(g, rhs, 0)); lget(g, w(g, rhs, 0)); op(g, OP_f32_neg);
+    lget(g, w(g, condition, 0)); op(g, OP_select);
+    op(g, OP_f32_add); canonicalizeF32Stack(g, f); lset(g, out);
+    bindPut(g, f, merge.result, valOf1(g, wasmty::f32_, out));
+    return true;
+}
+
 fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     var cond_id: u32 = 0;
     var then_id: u32 = 0;
@@ -538,6 +565,9 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     let condition, cerr = expr(g, f, cond_id);
     if cerr != Error.none { return condition, true, cerr; }
     if is_stmt {
+        if merge_count == 1 && else_id != 0 && selectDelta(g, f, g.units[f.unit - 1], id, condition) {
+            return unitVal(), true, Error.none;
+        }
         if else_id == 0 {
             let then_val, terr = stmt(g, f, then_id);
             if terr != Error.none { return then_val, true, terr; }
@@ -3338,72 +3368,79 @@ fn plainStoreLanes(m: const Module&, id: u32) -> bool {
     return true;
 }
 
-// A transparent store helper has no other work and returns its owner.
+// Transparent SIMD helpers only forward their operands.
 // Translate its array, index and value back to the caller's arguments.
-fn windowStore(g: Generator&, m: const Module&, id: u32) -> u32, u32, u32 {
+fn windowAccess(g: Generator&, m: const Module&, id: u32) -> u32, u32, u32, bool {
     let n = m.node(id);
     if n.tag == core::Tag.array_op {
         let operation = m.arrayOperation(id);
         let args = m.children(id);
+        if isDirectArraySimdLoadOp(operation) && args.len == 2 {
+            return localRef(m, args[0]), args[1], simdWindowLanes(operation, false), false;
+        }
         if isDirectArraySimdStoreOp(operation) && args.len == 3 && plainStoreLanes(m, args[2]) {
-            return localRef(m, args[0]), args[1], simdWindowLanes(operation, true);
+            return localRef(m, args[0]), args[1], simdWindowLanes(operation, true), true;
         }
     } else if n.tag == core::Tag.call {
         let call = m.call(id);
-        if call.arguments.len != 3 { return 0, 0, 0; }
+        if call.arguments.len != 2 && call.arguments.len != 3 { return 0, 0, 0, false; }
         let target = g.resolve(m, call.target);
-        if !g.hasUnit(target.unit) || isColdBindingTarget(g, target) { return 0, 0, 0; }
+        if !g.hasUnit(target.unit) || isColdBindingTarget(g, target) { return 0, 0, 0, false; }
         let tm .= g.units[target.unit - 1];
         let body .= tm.body(target.binding);
-        if !body || !body.is_function { return 0, 0, 0; }
+        if !body || !body.is_function { return 0, 0, 0, false; }
         let params = tm.bodyParameters(body);
-        if params.len != 3 { return 0, 0, 0; }
+        if params.len != call.arguments.len { return 0, 0, 0, false; }
         let inner = scratchReturned(tm, unwrapSingleBody(tm, body.root));
-        if inner == 0 || tm.node(inner).tag != core::Tag.array_op { return 0, 0, 0; }
+        if inner == 0 || tm.node(inner).tag != core::Tag.array_op { return 0, 0, 0, false; }
         let operation = tm.arrayOperation(inner);
-        let store = tm.children(inner);
-        if !isDirectArraySimdStoreOp(operation) || store.len != 3 { return 0, 0, 0; }
+        let operands = tm.children(inner);
+        if operands.len != params.len || (operands.len == 3 && !isDirectArraySimdStoreOp(operation)) ||
+            (operands.len == 2 && !isDirectArraySimdLoadOp(operation)) { return 0, 0, 0, false; }
         // Require a permutation. An unused argument could have effects.
         var actual: u32[3] = [0; 3];
         var used: bool[3] = [false; 3];
-        for arg, i in store {
+        for arg, i in operands {
             let b = localRef(tm, arg);
-            if b == 0 { return 0, 0, 0; }
+            if b == 0 { return 0, 0, 0, false; }
             for p, j in params {
                 if p.binding != b { continue; }
-                if used[j] { return 0, 0, 0; }
+                if used[j] { return 0, 0, 0, false; }
                 used[j] = true;
                 actual[i] = call.arguments[j];
             }
-            if actual[i] == 0 { return 0, 0, 0; }
+            if actual[i] == 0 { return 0, 0, 0, false; }
+        }
+        if operands.len == 2 {
+            return localRef(m, actual[0]), actual[1], simdWindowLanes(operation, false), false;
         }
         if plainStoreLanes(m, actual[2]) {
-            return localRef(m, actual[0]), actual[1], simdWindowLanes(operation, true);
+            return localRef(m, actual[0]), actual[1], simdWindowLanes(operation, true), true;
         }
     }
-    return 0, 0, 0;
+    return 0, 0, 0, false;
 }
 
-fn guardStoreRun(g: Generator&, f: Fn&, m: const Module&, statements: const u32[:]) -> i64 {
+fn guardAccessRun(g: Generator&, f: Fn&, m: const Module&, statements: const u32[:]) -> i64 {
     if statements.len < 2 || f.checked_simd_len >= 8 { return 0; }
     let first = m.node(statements[0]);
     if first.tag != core::Tag.bind { return 0; }
-    let source, start, lanes = windowStore(g, m, first.b);
-    if source == 0 || findDirectArray(f, source) >= 0 { return 0; }
+    let source, start, lanes, store = windowAccess(g, m, first.b);
+    if source == 0 || lanes == 0 || (!store && first.c != 0) || findDirectArray(f, source) >= 0 { return 0; }
     let base = localRef(m, start);
     if base == 0 { return 0; }
     let _, src_cell = withCellType(g, f, source);
     let _, base_cell = withCellType(g, f, base);
     if src_cell || base_cell { return 0; }
-    var owner = first.a;
+    var owner = if store { first.a } else { source };
     var width = lanes;
     var count: i64 = 1;
     while count < statements.len && count < 8 {
         let n = m.node(statements[count]);
         if n.tag != core::Tag.return_ && n.tag != core::Tag.bind { break; }
         let expr_id = if n.tag == core::Tag.return_ { n.a } else { n.b };
-        let next, index, step = windowStore(g, m, expr_id);
-        if next == 0 || next != owner { break; }
+        let next, index, step, next_store = windowAccess(g, m, expr_id);
+        if next != owner || step == 0 || next_store != store || (!store && n.tag == core::Tag.bind && n.c != 0) { break; }
         let add = m.node(index);
         if !isScalarOrAssocOp(add) || add.op != core::Op.add || localRef(m, add.a) != base { break; }
         let k, ok = condConstU32(m, add.b);
@@ -3411,7 +3448,7 @@ fn guardStoreRun(g: Generator&, f: Fn&, m: const Module&, statements: const u32[
         width += step;
         count += 1;
         if n.tag == core::Tag.return_ { break; }
-        owner = n.a;
+        if store { owner = n.a; }
     }
     if count < 2 { return 0; }
     let array, found = bindGet(g, f, source);
@@ -3879,7 +3916,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     while at < children.len {
         // Statements after one that always diverges are unreachable.
         if last.ty == wasmty::never { break; }
-        if at >= guarded_until { guarded_until = at + guardStoreRun(g, f, m, children[at..]); }
+        if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
         if id == f.scratch_body {
             markScratchPair(g, f, children, at);
         } else {
@@ -3890,14 +3927,14 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 at += bcount;
                 continue;
             }
-            if at + 1 < children.len {
-                let fval, fused, ferr = tryEmitFlatBindPatternBind(g, f, children[at], children[at + 1]);
-                if ferr != Error.none { if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return fval, ferr; }
-                if fused {
-                    last = fval;
-                    at += 2;
-                    continue;
-                }
+        }
+        if at + 1 < children.len && (id != f.scratch_body || m.node(children[at + 1]).tag == core::Tag.loop_) {
+            let fval, fused, ferr = tryFuseBinding(g, f, children[at], children[at + 1]);
+            if ferr != Error.none { if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return fval, ferr; }
+            if fused {
+                last = fval;
+                at += 2;
+                continue;
             }
         }
         let value, error = stmt(g, f, children[at]);
@@ -4713,6 +4750,24 @@ fn deliverComptimeCarry(g: Generator&, f: Fn&, binding: u32, slot: i64, id: u32)
     return copy(g, f, value, dest, id);
 }
 
+// A flattened result may contain whole vectors alongside ordinary words.
+// Give each such field its own vector local at the join. Partial lanes and
+// scalar-only fields retain their ordinary layout.
+fn preserveTupleVectors(g: Generator&, f: Fn&, value: Val, dst: Val) {
+    if value.len < 3 || g.types.node(value.ty).tag != wasmty::Tag.tuple || isShadowVal(g, dst) { return; }
+    for at in 0..(value.len as i64) {
+        let word = w(g, value, at);
+        if !isShadowWord(word) || (word & 3) != 0 { continue; }
+        let shadow = g.s.v128_shadows[shadowIndex(word)];
+        let width: u32 = if shadow.is_wide { 2 } else { 4 };
+        if at + width > value.len || !isShadowVal(g, Val { value.ty, value.start + (at as u32), width }) { continue; }
+        let key = shadow_word_bit | ((g.s.v128_shadows.len as u32) << 2);
+        let vloc = local(g, f, VT_v128);
+        g.s.v128_shadows.push(emit::V128Shadow { w(g, dst, at), vloc, shadow.is_float, shadow.is_wide, 0, .. });
+        for i in 0..width { g.s.words[dst.start + at + i] = key + (i as u32); }
+    }
+}
+
 // Copies `value` into a lazily allocated result slot.
 fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
@@ -4723,6 +4778,7 @@ fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
         } else {
             let made, error = fresh(g, f, value.ty, id);
             if error != Error.none { return error; }
+            preserveTupleVectors(g, f, value, made);
             g.s.slots[slot] = emit::Slot { true, made, 0, Val {} };
         }
     }
@@ -5156,8 +5212,7 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         while lk > at + 1 {
             lk -= 1;
             if g.s.labels[lk].kind == emit::LabelKind.loop_ && g.s.labels[lk].has_release {
-                g.s.labels[lk].used = true;
-                emitMergeEscapeMinCurrent(g, f, g.s.labels[lk].saved_esc);
+                mergeLoopExit(g, f, lk);
             }
         }
         let left = leaveHandles(g, f, label.depth);
@@ -5233,8 +5288,7 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         while lk > at + 1 {
             lk -= 1;
             if g.s.labels[lk].kind == emit::LabelKind.loop_ && g.s.labels[lk].has_release {
-                g.s.labels[lk].used = true;
-                emitMergeEscapeMinCurrent(g, f, g.s.labels[lk].saved_esc);
+                mergeLoopExit(g, f, lk);
             }
         }
         let left = leaveHandles(g, f, label.depth);
@@ -10258,6 +10312,14 @@ recursive fn scanCarryInPlaceMulti(
                 !walk(info.value) { return false; }
             for sel in m.updateSelectors(id) {
                 if sel.kind == core::UpdateKind.index && !walk(sel.index) { return false; }
+            }
+            return true;
+        },
+        spark => {
+            let info = m.sparkInfo(id);
+            if !walk(info.source) || !walk(info.end) || !walk(info.init) || !walk(info.combine) || !walk(info.body) { return false; }
+            for dim in 0..m.sparkExtraDimCount(id) {
+                if !walk(m.sparkExtraDimStart(id, dim)) || !walk(m.sparkExtraDimEnd(id, dim)) { return false; }
             }
             return true;
         },
@@ -19993,6 +20055,18 @@ recursive fn emitLoopCore(
         s.labels.resize(labels_mark);
         f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error;
     }
+    let merge = f.exit_merge;
+    if release && !boxed_carries && f.allocations == allocations && s.labels[labels_mark].used &&
+        merge.end > merge.start && merge.start >= mark_at && merge.end <= s.code.len && merge.saved == saved_esc {
+        // With no release, the outer escape minimum stays live throughout.
+        let bytes = merge.end - merge.start;
+        for i in merge.end..s.code.len { s.code[i - bytes] = s.code[i]; }
+        s.code.resize(s.code.len - bytes);
+        reloc::compactPending(f.sites_base, [merge.end], [bytes]);
+        if s.parallel_readonly { emit::compactParallelPatches([merge.end], [bytes]); }
+        s.labels[labels_mark].used = false;
+        f.exit_merge = ExitMerge {};
+    }
     let do_unroll2 = unroll2 && !release && !has_index && body.ty != wasmty::never;
     if body.ty != wasmty::never {
         let backedge = g.reserveVals(carries.len);
@@ -20065,7 +20139,8 @@ recursive fn emitLoopCore(
     return Error.none;
 }
 
-fn insertLoopPrefix(g: Generator&, f: const Fn&, at_start: i64, prefix: const u8[:]) {
+fn insertLoopPrefix(g: Generator&, f: Fn&, at_start: i64, prefix: const u8[:]) {
+    if f.exit_merge.end > at_start { f.exit_merge = ExitMerge {}; }
     let s .= g.s;
     reloc::insert(f.sites_base, at_start, prefix.len);
     if g.s.parallel_readonly { emit::shiftParallelPatches(at_start, prefix.len); }
@@ -22059,6 +22134,17 @@ fn emitMergeEscapeMin(g: Generator&, f: Fn&, cur_esc: u32, saved_esc: u32) {
     op(g, OP_select);
     gset(g, rt.escape_min_slot);
 }
+// Remember one exit until we know whether the inlined loop actually
+// allocated. A second exit or insertion invalidates the recorded span.
+fn mergeLoopExit(g: Generator&, f: Fn&, at: i64) {
+    let label = g.s.labels[at];
+    let start = g.s.code.len;
+    emitMergeEscapeMinCurrent(g, f, label.saved_esc);
+    g.s.labels[at].used = true;
+    f.exit_merge = ExitMerge {};
+    if !label.used { f.exit_merge = ExitMerge { label.saved_esc, start, g.s.code.len }; }
+}
+
 fn emitMergeEscapeMinCurrent(g: Generator&, f: Fn&, saved_esc: u32) {
     let cur_esc = local32(g, f);
     gget(g, g.runtime_().escape_min_slot);
@@ -22259,14 +22345,14 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         while lk > at + 1 {
             lk -= 1;
             if g.s.labels[lk].kind == emit::LabelKind.loop_ && g.s.labels[lk].has_release {
-                g.s.labels[lk].used = true;
-                emitMergeEscapeMinCurrent(g, f, g.s.labels[lk].saved_esc);
+                mergeLoopExit(g, f, lk);
             }
         }
         if n.op == core::Op.continue_ {
             let assigned = assignCarries(g, f, values, label.iteration, label.slots, label.unchanged, label.release_owner, label.release_stack, id);
             if assigned != Error.none { return neverVal(), assigned; }
             if label.has_release {
+                f.exit_merge = ExitMerge {};
                 g.s.labels[at].used = true;
                 let iter_esc = local32(g, f);
                 gget(g, g.runtime_().escape_min_slot);
@@ -22286,16 +22372,14 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 i32Const(g, 1);
                 lset(g, label.update_did_break);
                 if label.has_release {
-                    g.s.labels[at].used = true;
-                    emitMergeEscapeMinCurrent(g, f, label.saved_esc);
+                    mergeLoopExit(g, f, at);
                 }
                 br(g, f, OP_br, label.update_iter_end);
             } else {
                 let assigned = assign(g, f, values, label.outgoing, id);
                 if assigned != Error.none { return neverVal(), assigned; }
                 if label.has_release {
-                    g.s.labels[at].used = true;
-                    emitMergeEscapeMinCurrent(g, f, label.saved_esc);
+                    mergeLoopExit(g, f, at);
                 }
                 br(g, f, OP_br, label.depth);
             }
@@ -22687,12 +22771,63 @@ fn buildFlatSumPayload(g: Generator&, f: Fn&, payload_ty: Ty, pat_bind_id: u32, 
     return fresh(g, f, payload_ty, id);
 }
 
+// A fresh empty array whose sole use is a completely overwritten map
+// can wait until loop exit. No path reads the old value. A skipped map
+// forwards its handle unchanged, including the initial zero sentinel.
+recursive fn tryEmptySparkLoop(g: Generator&, f: Fn&, m: const Module&, seed: core::Node, loop_id: u32) -> Val, bool, Error {
+    if m.node(seed.b).tag != core::Tag.array || m.children(seed.b).len != 0 ||
+        g.runtime_().has_fork || bindingCaptured(g, f, seed.a) ||
+        ownedRefUses(g, f, seed.a) != 0 || ownedFlowUses(g, f, seed.a) != 1 { return neverVal(), false, Error.none; }
+    let loop_info = m.loopInfo(loop_id);
+    if loop_info.kind != core::LoopKind.range { return neverVal(), false, Error.none; }
+    let ty, ok = lowerInEnv(g, m, m.binding(seed.a).ty, f.env);
+    if !ok || g.types.node(ty).tag != wasmty::Tag.array || !isScalarTag(tagOf(g, g.types.node(ty).a)) { return neverVal(), false, Error.none; }
+    for carry in m.loopCarries(loop_id) {
+        if carry.incoming != seed.a { continue; }
+        // Unlike ownership analysis, count even non-consuming reads
+        // (e.g. length) and explicit break arguments before deferring allocation.
+        for ref in m.references {
+            if (ref.unit == 0 || ref.unit == m.unit) &&
+                (ref.binding == seed.a || ref.binding == carry.iteration || ref.binding == carry.backedge) {
+                return neverVal(), false, Error.none;
+            }
+        }
+        let site = sparkReplacement(g, f, m, loop_info.body, carry);
+        if site == 0 || m.node(site).tag != core::Tag.spark || !m.sparkInfo(site).is_range ||
+            m.sparkInfo(site).init != 0 || m.sparkExtraDimCount(site) == 0 { break; }
+        let empty, err = fresh(g, f, ty, site);
+        if err != Error.none { return neverVal(), true, err; }
+        for i in 0..2 { i32Const(g, 0); lset(g, w(g, empty, i)); }
+        bindPut(g, f, seed.a, empty);
+        intmap::put(g.s.map_pool, f.unique_owned, seed.a, f.loop_depth + 1);
+        let saved = f.spark_buffer;
+        // A multi-dimensional map checks its product against INT32_MAX.
+        f.spark_buffer = SparkBuffer { f.serial, site, local32(g, f), constLocal(g, f, 0xffffffff) };
+        let result, lerr = stmt(g, f, loop_id);
+        f.spark_buffer = saved;
+        if lerr != Error.none || result.ty == wasmty::never { return result, true, lerr; }
+        let out, present = bindGet(g, f, carry.outgoing);
+        if !present { return neverVal(), true, g.fail(m, loop_id, "missing map result"); }
+        lget(g, w(g, out, 0)); op(g, OP_i32_eqz);
+        let branch = open(g, f, OP_if_);
+        let allocated, aerr = create(g, f, ty, constLocal(g, f, 0), site);
+        if aerr != Error.none { return neverVal(), true, aerr; }
+        let cerr = copy(g, f, allocated, out, site);
+        close(g, f);
+        return result, true, cerr;
+    }
+    return neverVal(), false, Error.none;
+}
+
 // Fuses `let tmp = <call/assoc/construct of nullable-niche sum>; let $Just (...) = tmp else ...`
 // (notably the Core expansion of `for x in iter`) so the sum never allocates on the arena.
-recursive fn tryEmitFlatBindPatternBind(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u32) -> Val, bool, Error {
+recursive fn tryFuseBinding(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u32) -> Val, bool, Error {
     let m .= g.units[f.unit - 1];
     let bn = m.node(bind_id);
     let pn = m.node(pat_bind_id);
+    if bn.tag == core::Tag.bind && bn.c == 0 && pn.tag == core::Tag.loop_ {
+        return tryEmptySparkLoop(g, f, m, bn, pat_bind_id);
+    }
     if bn.tag != core::Tag.bind || bn.c != 0 || pn.tag != core::Tag.pattern_bind {
         return neverVal(), false, Error.none;
     }
@@ -23111,23 +23246,23 @@ recursive fn countSparkCandRefs(
 
 // Match only the assignment that supplies the next iteration. A guarded
 // assignment may also forward the old value on the path that skips the map.
-fn sparkReplacesCarry(g: Generator&, f: Fn&, m: const Module&, body: u32, carry: core::LoopCarry, id: u32) -> bool {
+fn sparkReplacement(g: Generator&, f: Fn&, m: const Module&, body: u32, carry: core::LoopCarry) -> u32 {
     let b = carry.iteration;
-    if !isUniqueOwned(g, f, b) || bindingCaptured(g, f, b) || ownedRefUses(g, f, b) != 0 { return false; }
+    if bindingCaptured(g, f, b) || ownedRefUses(g, f, b) != 0 { return 0; }
     let flows = ownedFlowUses(g, f, b);
-    if flows == 0 { return findSingleBindRhs(m, body, carry.backedge, 0) == id; }
-    if flows != 1 || (m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_) { return false; }
+    if flows == 0 { return findSingleBindRhs(m, body, carry.backedge, 0); }
+    if flows != 1 || (m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_) { return 0; }
     for child in m.children(body) {
         let n = m.node(child);
         if n.tag != core::Tag.if_stmt || n.c != 0 { continue; }
         for merge in m.branchMerges(child) {
             if merge.result == carry.backedge && merge.else_binding == b &&
                 ownedTotalUses(g, f, merge.then_binding) == 1 && !bindingCaptured(g, f, merge.then_binding) {
-                return findSingleBindRhs(m, n.b, merge.then_binding, 0) == id;
+                return findSingleBindRhs(m, n.b, merge.then_binding, 0);
             }
         }
     }
-    return false;
+    return 0;
 }
 
 fn overwrittenSparkCarry(g: Generator&, f: Fn&, m: const Module&, id: u32, out_ty: Ty) -> u32 {
@@ -23140,7 +23275,7 @@ fn overwrittenSparkCarry(g: Generator&, f: Fn&, m: const Module&, id: u32, out_t
         let body = m.loopInfo(label.target).body;
         for carry in m.loopCarries(label.target) {
             let val, ok = bindGet(g, f, carry.iteration);
-            if ok && val.ty == out_ty && sparkReplacesCarry(g, f, m, body, carry, id) { return carry.iteration; }
+            if ok && val.ty == out_ty && isUniqueOwned(g, f, carry.iteration) && sparkReplacement(g, f, m, body, carry) == id { return carry.iteration; }
         }
         break;
     }
@@ -24437,6 +24572,116 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
     return result_val, true, Error.none;
 }
 
+// Prove the footprint of a straight-line scalar kernel. Require a read
+// at the beginning of each row and equal right edges. No conditional
+// reads, early exits or opaque calls can hide an out-of-range element.
+struct RowWindow {
+    array: u32,
+    pitch: u32,
+    index: u32,
+    start: bool[2] = [false; 2],
+    width: i32[2] = [0; 2],
+}
+
+recursive fn scanRowWindow(g: Generator&, m: const Module&, id: u32, win: RowWindow&, left: i64&) -> bool {
+    if id == 0 || left <= 0 { return false; }
+    left -= 1;
+    let n = m.node(id);
+    if n.tag == core::Tag.constant { return true; }
+    if n.tag == core::Tag.reference { return localRef(m, id) != 0; }
+    if isScalarOrAssocOp(n) {
+        if n.op == core::Op.div {
+            let k, ok = condConstU32(m, n.b);
+            if !ok || k == 0 || m.types.node(m.typeOf(n.a)).tag != types::Tag.unsigned32 { return false; }
+        } else if !isPureSelectOp(n.op) { return false; }
+        return n.tag == core::Tag.scalar && isCoreScalar(m, n.a) && scanRowWindow(g, m, n.a, win, left) &&
+            (n.b == 0 || scanRowWindow(g, m, n.b, win, left));
+    }
+    let read, array, idx = matchArrayGetOrAt(g, m, id);
+    if read {
+        if localRef(m, array) != win.array { return false; }
+        let ok, extra, delta = matchSimdWindowExpr(m, idx, win.index);
+        if !ok || delta < 0 || (extra != 0 && extra != win.pitch) { return false; }
+        let row = if extra == 0 { 0 } else { 1 };
+        if delta == 0 { win.start[row] = true; }
+        if win.width[row] <= delta { win.width[row] = delta + 1; }
+        return true;
+    }
+    if n.tag != core::Tag.call { return false; }
+    let call = m.call(id);
+    let target = g.resolve(m, call.target);
+    if call.arguments.len != 1 || !g.hasUnit(target.unit) { return false; }
+    let tm .= g.units[target.unit - 1];
+    let alias, found = primitiveAlias(tm, target.binding);
+    if !found || tm.primitive(alias).op != core::Op.numeric_convert { return false; }
+    return scanRowWindow(g, m, call.arguments[0], win, left);
+}
+
+// Maps of the form kernel(array, pitch, 2 * (y * pitch + x)).
+fn guardRowWindow(g: Generator&, f: Fn&, m: const Module&, id: u32, rows: u32, cols: u32, total: u32) -> bool {
+    let info = m.sparkInfo(id);
+    if wasm::testModeEnabled() || !info.is_range || info.init != 0 || m.node(info.body).tag != core::Tag.call ||
+        m.pattern(info.pattern).tag != core::PatternTag.bind ||
+        m.pattern(m.sparkExtraDimPattern(id, 0)).tag != core::PatternTag.bind { return false; }
+    let y0, yok = condConstU32(m, info.source);
+    let x0, xok = condConstU32(m, m.sparkExtraDimStart(id, 0));
+    if !xok || !yok || x0 != 0 || y0 != 0 { return false; }
+    let call = m.call(info.body);
+    let target = g.resolve(m, call.target);
+    if call.arguments.len != 3 || !g.hasUnit(target.unit) { return false; }
+    let a = localRef(m, call.arguments[0]);
+    let pitch = localRef(m, call.arguments[1]);
+    if a == 0 || pitch == 0 { return false; }
+    let scale = m.node(call.arguments[2]);
+    if scale.tag != core::Tag.scalar || scale.op != core::Op.mul { return false; }
+    let k, ok = condConstU32(m, scale.a);
+    if !ok || k != 2 { return false; }
+    let sum = m.node(scale.b);
+    if sum.tag != core::Tag.scalar || sum.op != core::Op.add || localRef(m, sum.b) != m.pattern(m.sparkExtraDimPattern(id, 0)).a { return false; }
+    let row = m.node(sum.a);
+    if row.tag != core::Tag.scalar || row.op != core::Op.mul || localRef(m, row.a) != m.pattern(info.pattern).a ||
+        localRef(m, row.b) != pitch { return false; }
+    let array, found = bindGet(g, f, a);
+    let stride_val, known = bindGet(g, f, pitch);
+    let _, ac = withCellType(g, f, a);
+    let _, pc = withCellType(g, f, pitch);
+    if !found || !known || ac || pc || tagOf(g, array.ty) != wasmty::Tag.array || stride_val.ty != wasmty::u32_ ||
+        findDirectArray(f, a) >= 0 { return false; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || tm.bodyParameters(body).len != 3 { return false; }
+    let params = tm.bodyParameters(body);
+    if tm.types.node(tm.binding(params[2].binding).ty).tag != types::Tag.unsigned32 { return false; }
+    var win = RowWindow { params[0].binding, params[1].binding, params[2].binding, .. };
+    var root = scratchReturned(tm, body.root);
+    var left: i64 = 80;
+    if tm.node(root).tag == core::Tag.block_ || tm.node(root).tag == core::Tag.suite {
+        let ch = tm.children(root);
+        if ch.len == 0 { return false; }
+        for stmt_id in ch[..ch.len - 1] {
+            let n = tm.node(stmt_id);
+            if n.tag != core::Tag.bind || n.c != 0 || !scanRowWindow(g, tm, n.b, win, left) { return false; }
+        }
+        root = scratchReturned(tm, ch[ch.len - 1]);
+    }
+    if !scanRowWindow(g, tm, root, win, left) ||
+        !win.start[0] || !win.start[1] || win.width[0] != win.width[1] { return false; }
+    // Maximum exclusive address, widened before multiplication. A pitch
+    // >= length fails on the very first second-row read. Otherwise the
+    // step is <= 2 * max_elements, so a failed read precedes any U32 wrap.
+    lget(g, total);
+    let nonempty = open(g, f, OP_if_);
+    let _, length = ensureCheckedArray(g, f, array);
+    lget(g, rows); i32Const(g, 1); op(g, OP_i32_shl); i32Const(g, 1); op(g, OP_i32_sub);
+    op(g, OP_i64_extend_i32_u); lget(g, w(g, stride_val, 0)); op(g, OP_i64_extend_i32_u); op(g, OP_i64_mul);
+    lget(g, cols); i32Const(g, 1); op(g, OP_i32_sub); i32Const(g, 1); op(g, OP_i32_shl);
+    op(g, OP_i64_extend_i32_u); op(g, OP_i64_add); i64Const(g, win.width[0]); op(g, OP_i64_add);
+    lget(g, length); op(g, OP_i64_extend_i32_u); op(g, OP_i64_gt_u);
+    trapBounds(g, f, id);
+    close(g, f);
+    return true;
+}
+
 recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let info = m.sparkInfo(id);
@@ -24622,7 +24867,11 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         base = src_base;
     } else if reuse_cand != 0 && info.is_range {
         let cand_val, _ = bindGet(g, f, reuse_cand);
-        let cand_base, cand_len = ensureCheckedArray(g, f, cand_val);
+        let buffer = f.spark_buffer;
+        let cached = overwrites && buffer.serial == f.serial && buffer.node == id;
+        var cand_base = buffer.base;
+        var cand_len = buffer.length;
+        if !cached { cand_base, cand_len = ensureCheckedArray(g, f, cand_val); }
         let made_handle, herr = fresh(g, f, out_ty, id);
         if herr != Error.none { return neverVal(), herr; }
         let made_base = local32(g, f);
@@ -24649,6 +24898,10 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if cp2_err != Error.none { return neverVal(), cp2_err; }
         lget(g, alloc_base);
         lset(g, made_base);
+        if cached {
+            lget(g, alloc_base); lset(g, buffer.base);
+            lget(g, total_count); lset(g, buffer.length);
+        }
         close(g, f);
         handle = made_handle;
         base = made_base;
@@ -24660,6 +24913,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
 
     if edims > 0 {
+        let guarded = edims == 1 && guardRowWindow(g, f, m, id, count, d_counts[0], total_count);
         let out_idx = constLocal(g, f, 0);
         let i0 = constLocal(g, f, 0);
         let exit0 = open(g, f, OP_block);
@@ -24682,7 +24936,10 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if t1 != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return neverVal(), t1; }
         if edims == 1 {
             f.loop_depth += 2;
+            let proven = f.inlined_proven_all;
+            f.inlined_proven_all = proven || guarded;
             let val, verr = stmt(g, f, info.body);
+            f.inlined_proven_all = proven;
             f.loop_depth -= 2;
             f.bindings = saved_b1;
             if verr != Error.none { f.bindings = saved_b0; return val, verr; }
@@ -24875,6 +25132,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             wasm::sleb(prefix, -1);
             prefix.push(OP_global_set);
             wasm::uleb(prefix, esc_global);
+            if f.exit_merge.end > mark_at { f.exit_merge = ExitMerge {}; }
             reloc::insert(f.sites_base, mark_at, prefix.len);
             if g.s.parallel_readonly { emit::shiftParallelPatches(mark_at, prefix.len); }
             let old_len = g.s.code.len;

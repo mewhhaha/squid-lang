@@ -1,0 +1,14 @@
+func sum (a: #[U8]) -> (stride: U32) -> (i: U32): U32 =>
+  let p = U8.to_u32 (a.at i) + U8.to_u32 (a.at (i + 1))
+  let q = U8.to_u32 (a.at (i + stride)) + U8.to_u32 (a.at (i + stride + 1))
+  return p + q
+
+io main (a: #[U8]): #[U32] =>
+  let pitch = U8.to_u32 (a.at 0)
+  let rows = U8.to_u32 (a.at 1)
+  let cols = U8.to_u32 (a.at 2)
+  return @spark #[sum a pitch (2 * (y * pitch + x)) | y <- 0..rows, x <- 0..cols]
+
+io overflow (pitch: U32): #[U32] =>
+  let a = #[1u8, 2u8, 3u8, 4u8]
+  return @spark #[sum a pitch (2 * (y * pitch + x)) | y <- 0..2, x <- 0..1]

@@ -1,0 +1,31 @@
+import * as simd from "std/simd"
+
+func lanes (x: F32): (F32, simd.U8x16) =>
+  return (x + 1.0, simd.u32x4_as_u8x16 (simd.u32_splat (F32.to_u32 x)))
+
+io main (n: U32): U32 =>
+  let x = U32.to_f32 n
+  let v = simd.f32_splat (x / x)
+  let bits = simd.u32_or (simd.f32_bits v) (simd.f32_bits v)
+  if simd.any_true bits:
+    let (y, bytes) = lanes x
+    return F32.to_u32 y + U8.to_u32 (simd.u8_extract 12 bytes)
+  return 0
+
+// Both loads and both stores must fit. A zero-trip loop touches neither owner.
+func clear (a: own #[F32]) -> (i: U32): #[F32] =>
+  return simd.store i (simd.f32_splat 0.0) a
+
+io blit (n: U32): #[U8] =>
+  let a = Array.create (n * 8) 1.0
+  let dst = Array.create (n * 8) 0u8
+  for i in 0..n:
+    let j = i * 8
+    let l = simd.load j a
+    let r = simd.load (j + 4) a
+    let bits = simd.u32_or (simd.f32_bits l) (simd.f32_bits r)
+    if simd.any_true bits:
+      dst := self.store_u64_le j 3u64
+      a := clear self j
+      a := simd.store (j + 4) (simd.f32_splat 0.0) self
+  return dst

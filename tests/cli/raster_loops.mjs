@@ -5,6 +5,7 @@ const [mode, module, escape, partial, ranged, misaligned] = process.argv.slice(2
 const { invoke, memory } = loadGuest(module);
 if (mode === "spark") {
   assert.deepEqual(invoke("main", 0, Uint8Array), new Uint8Array());
+  assert.deepEqual([...invoke("history", 3, Uint32Array)], [2, 3, 4]);
   let warm;
   for (const n of [1, 10000]) {
     const expected = Uint8Array.from({ length: 256 }, (_, j) => n - 1 + (j >> 4) + (j & 15));
@@ -15,6 +16,16 @@ if (mode === "spark") {
   assert.equal(memory.buffer.byteLength, warm);
   assert.deepEqual([...invoke("resize", 4, Uint32Array)], [102, 103, 104, 202, 203, 204]);
   assert.deepEqual([...invoke("reverse", 3, Uint32Array)], [4, 3, 2, 1]);
+} else if (mode === "window") {
+  const values = Uint8Array.of(5, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18);
+  assert.deepEqual([...invoke("main", values, Uint32Array)], [18, 20, 52, 60]);
+  assert.throws(() => invoke("main", values.slice(0, -1), Uint32Array), WebAssembly.RuntimeError);
+  assert.throws(() => invoke("overflow", 0xffffffff, Uint32Array), WebAssembly.RuntimeError);
+  for (const dims of [[255, 0, 1], [255, 1, 0]]) {
+    assert.equal(invoke("main", Uint8Array.from(dims), Uint32Array).length, 0);
+  }
+  const conditional = loadGuest(escape);
+  assert.deepEqual([...conditional.invoke("main", Uint8Array.of(9, 1, 1), Uint32Array)], [7]);
 } else if (mode === "owners") {
   let size;
   for (let i = 0; i < 80; ++i) {
