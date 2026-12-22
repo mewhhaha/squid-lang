@@ -318,7 +318,15 @@ struct FlatSumDest {
 // An entry names the actual frame local, never the source binding that
 // supplied it. Beyond the depth limit use the existing dynamic lookup.
 struct LexicalFrame { operation: Ty = 0, address: u32 = 0, instance: u32 = 0 }
+struct HandlerStorage {
+    base: u32 = 0,
+    bytes: u32 = 0,
+    size_at: i64 = 0,
+    body_at: i64 = 0,
+    active: bool = false,
+}
 struct Fn {
+    handler_storage: HandlerStorage = HandlerStorage {},
     abort_depth: u32 = 0,
     // Snapshot around an expression to include inlined bodies and all
     // specialized dispatch arms. A capture consumes its own sources.
@@ -4029,6 +4037,9 @@ fn received(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
 // Allocates `bytes` of scope memory and returns its address local.
 fn allocate(g: Generator&, f: Fn&, bytes: u32) -> u32 {
     noteAllocation(f);
+    if f.handler_storage.active && bytes != 0 && bytes <= 8176 - f.handler_storage.bytes {
+        return handlerAddress(g, f, bytes);
+    }
     let stack = g.runtime_().stack;
     let address = local32(g, f);
     i32Const(g, bytes);

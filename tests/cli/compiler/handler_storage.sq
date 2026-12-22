@@ -1,0 +1,34 @@
+type Ledger is effect = { post: U32 -> Unit, read: Unit -> U32 }
+
+const ledger: Ledger = handler run:
+  let amounts = (1u32, 2u32, 3u32, 4u32, 5u32)
+  let count = 0u32
+
+  func post n =>
+    let (a, b, c, d, e) = amounts
+    amounts := (a, b, c, d, e + n)
+    count := self + 1
+    if n > 7: abort n
+    return ()
+
+  func read () =>
+    let (a, b, c, d, e) = amounts
+    return a + b + c + d + e + count
+
+  try:
+    return use run ()
+  catch cost:
+    let (_, _, _, _, last) = amounts
+    return cost * 100 + last + count
+
+@[noinline]
+func work (cost: U32): U32 ! { Ledger } =>
+  use Ledger.post cost
+  return use Ledger.read ()
+
+io run (cost: U32): U32 =>
+  let total = 0u32
+  for i in 0..3:
+    let next = (work.handle ledger).run (cost + i)
+    total := self + next
+  return total

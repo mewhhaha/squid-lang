@@ -223,12 +223,73 @@ fn pushHandleCells(g: Generator&, f: Fn&, saved: u32, depth: u32, cells_start: u
 fn pushHandle(g: Generator&, f: Fn&, saved: u32, depth: u32) {
     pushHandleCells(g, f, saved, depth, 0, 0);
 }
+// A literal installation only copies already-bound values into cells,
+// environments and frames. Dynamic providers and polymorphic captures
+// may run arbitrary code, so leave those allocations alone.
+fn literalSetup(g: const Generator&, f: const Fn&, id: u32) -> bool {
+    let m .= g.units[f.unit - 1];
+    if g.s.has_use_batch && g.s.sys_wire_unit != 0 { return false; }
+    for child in m.children(id) {
+        let n = m.node(child);
+        if n.tag == squid_check_core::Tag.bind { continue; }
+        if n.tag != squid_check_core::Tag.effect_provider || m.node(n.b).tag != squid_check_core::Tag.closure { return false; }
+        for binding in m.closureCaptures(n.b) {
+            let _, bound = bindGet(g, f, binding);
+            if !bound { return false; }
+        }
+    }
+    return true;
+}
+
+// The generated abort receiver wraps the user's installation in plain
+// blocks. Only share its reservation if nothing else has executed, in
+// particular no branches, loops, region marks or calls.
+fn adjacentSetup(g: const Generator&, start: i64) -> bool {
+    if start == 0 || start > g.s.code.len { return false; }
+    var at = start;
+    while at < g.s.code.len {
+        if at + 2 > g.s.code.len || g.s.code[at] != OP_block || g.s.code[at + 1] != 0x40 { return false; }
+        at += 2;
+    }
+    return true;
+}
+
+// Grow the first stack request as the actual layouts become known. A
+// fixed two-byte signed LEB keeps all recorded code positions stable.
+// 8176 is the largest multiple of 16 that fits a positive 14-bit integer.
+fn handlerAddress(g: Generator&, f: Fn&, bytes: u32) -> u32 {
+    let address = local32(g, f);
+    let offset = f.handler_storage.bytes;
+    if offset == 0 {
+        f.handler_storage.base = address;
+        op(g, OP_i32_const);
+        f.handler_storage.size_at = g.s.code.len;
+        g.s.code.push(0x80);
+        g.s.code.push(0);
+        callf(g, g.runtime_().stack);
+    } else {
+        lget(g, f.handler_storage.base);
+        i32Const(g, offset);
+        op(g, OP_i32_add);
+    }
+    lset(g, address);
+    let size = offset + ((bytes + 15) & 0xfffffff0);
+    f.handler_storage.bytes = size;
+    let at = f.handler_storage.size_at;
+    g.s.code[at] = ((size & 127) | 128) as u8;
+    g.s.code[at + 1] = (size >> 7) as u8;
+    return address;
+}
+
 // `with Effect = { ... }: suite`: allocates stack cells for linearly shadowed
 // outer locals, pushes provider frames, runs `suite`, and reads final cell
 // values into the post-`with` bindings.
 recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let mark = f.lexical_len;
+    if !adjacentSetup(g, f.handler_storage.body_at) { f.handler_storage = HandlerStorage {}; }
+    f.handler_storage.active = literalSetup(g, f, id);
     let value, error = withHandleNodeBody(g, f, id);
+    f.handler_storage = HandlerStorage {};
     f.lexical_len = mark;
     return value, error;
 }
@@ -327,11 +388,7 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 enc_slot = es;
                 dec_slot = ds;
             }
-            pushFrameWithBatch(g, f, shape.a, w(g, prov, 0), w(g, prov, 1), prev_frame, enc_slot, dec_slot, target);
-            let next_frame = local32(g, f);
-            opIndex(g, OP_global_get, effect_context);
-            opIndex(g, OP_local_set, next_frame);
-            prev_frame = next_frame;
+            prev_frame = pushFrameWithBatch(g, f, shape.a, w(g, prov, 0), w(g, prov, 1), prev_frame, enc_slot, dec_slot, target);
         }
     }
     for ci in 0..cell_count {
@@ -348,6 +405,12 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     pushHandleCells(g, f, saved, f.depth, cells_mark as u32, cell_count as u32);
     let saved_depth=f.abort_depth;
     if g.s.rt.abort_pending!=0 {f.abort_depth=open(g,f,OP_block);}
+    if f.handler_storage.active && f.handler_storage.bytes != 0 {
+        f.handler_storage.active = false;
+        f.handler_storage.body_at = g.s.code.len;
+    } else {
+        f.handler_storage = HandlerStorage {};
+    }
     var inner, error = stmt(g, f, n.a);
     if g.s.rt.abort_pending!=0 {
         close(g,f);
@@ -560,7 +623,7 @@ fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val,
 // and makes it the effect context. `slot` and `environment` are locals.
 // Uses 24 bytes only when `std/sys_wire` is loaded (preserving 16-byte layout
 // for all non-sys programs).
-fn pushFrameWithBatch(g: Generator&, f: Fn&, operation: Ty, slot: u32, environment: u32, previous: u32, enc_slot: u32, dec_slot: u32, target: u32 = 0) {
+fn pushFrameWithBatch(g: Generator&, f: Fn&, operation: Ty, slot: u32, environment: u32, previous: u32, enc_slot: u32, dec_slot: u32, target: u32 = 0) -> u32 {
     let operation_id = g.operationId(operation);
     let effect_context = g.runtime_().effect_context;
     let has_batch = g.s.has_use_batch && g.s.sys_wire_unit != 0;
@@ -590,9 +653,10 @@ fn pushFrameWithBatch(g: Generator&, f: Fn&, operation: Ty, slot: u32, environme
         f.lexical[f.lexical_len] = LexicalFrame { operation, frame, instance };
     }
     f.lexical_len += 1;
+    return frame;
 }
 fn pushFrame(g: Generator&, f: Fn&, operation: Ty, slot: u32, environment: u32, previous: u32, target: u32 = 0) {
-    pushFrameWithBatch(g, f, operation, slot, environment, previous, 0, 0, target);
+    let _ = pushFrameWithBatch(g, f, operation, slot, environment, previous, 0, 0, target);
 }
 // A local holding the table slot of a state cell accessor closure.
 fn stateAccessor(g: Generator&, f: Fn&, kind: InstanceKind, state: Ty, id: u32) -> u32, u32, Error {
