@@ -654,6 +654,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     var final_body: u32 = 0;
     var after_ty: Ty = kc.full_ty;
     var is_partial_closure = false;
+    var promote_cell = operation_frame != 0xffffffff && f.loop_cell.site == id;
     {
         let lm .= g.units[kc.unit - 1];
         var cur = kc.id;
@@ -685,7 +686,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             is_partial_closure = true;
         } else if operation_frame != 0xffffffff {
             var budget: i64 = 32;
-            if !smallHandlerBody(lm, final_body, budget) { return neverVal(), false, Error.none; }
+            if !smallHandlerBody(lm, final_body, budget, promote_cell) { return neverVal(), false, Error.none; }
         } else {
             var budget: i64 = 256;
             // Inline the installation around the run thunk. Its body can
@@ -884,10 +885,26 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     if operation_frame != 0xffffffff {
         // Load the cell only after accepting the inline. A declined
         // operation keeps the original direct-call instruction sequence.
+        let start = g.s.code.len;
         let env_local = local32(g, f);
         lget(g, operation_frame); loadI32(g, 8); lset(g, env_local);
+        let elem = g.types.node(kc.cap_tys[0]).a;
+        if promote_cell && isWideLoopCell(tagOf(g, elem)) {
+            // These two loads use only locals and fixed memory offsets.
+            // Move them together once the loop and its release marks close.
+            let state, err = readFlat(g, f, env_local, 0, elem, final_body);
+            assert(err == Error.none && state.len == 1);
+            let len = g.s.code.len - start;
+            if len <= f.loop_cell.prefix.len {
+                f.loop_cell.address = env_local;
+                f.loop_cell.value = state;
+                f.loop_cell.len = len;
+                for i in 0..len { f.loop_cell.prefix[i] = g.s.code[start + i]; }
+                g.s.code.resize(start);
+            }
+        }
         loaded_kc.caps[0] = valOf1(g, kc.cap_tys[0], env_local);
-        intmap::put(g.s.map_pool, f.with_cells, kc.cap_bindings[0], g.types.node(kc.cap_tys[0]).a);
+        intmap::put(g.s.map_pool, f.with_cells, kc.cap_bindings[0], elem);
     }
     if loaded_kc.caps_from_env && loaded_kc.cap_count > 0 {
         let ok_load = lambdaLoadCaptures(g, f, loaded_kc.env_local, loaded_kc.cap_tys, loaded_kc.cap_count as i64, loaded_kc);

@@ -1,0 +1,31 @@
+type Counter is effect = { tick: Unit -> Unit }
+type Audit is effect = { mark: U32 -> Unit }
+
+const count: Counter = handler run:
+  let current = 3u32
+  func tick () =>
+    let previous = current
+    current := self + 1
+    if previous == 6: abort previous
+    return ()
+  try:
+    use value <- run ()
+    return value + current
+  catch error:
+    return error * 10 + current
+  finally:
+    use Audit.mark current
+
+@[noinline]
+func repeat (n: U32): U32 ! { Counter } =>
+  for _ in 0..n:
+    use Counter.tick ()
+  return 10
+
+io run (n: U32): U32 =>
+  let seen = 0u32
+  handler record: Audit =>
+    mark value => seen := self * 10 + value
+  let value = (repeat.handle count).handle record
+    .run n
+  return value * 100 + seen

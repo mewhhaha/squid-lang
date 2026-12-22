@@ -606,7 +606,7 @@ fn simpleHandler(g: Generator&, target: u32) -> bool {
 // Keep duplication bounded and exclude closures, new frames, loops and
 // forwarding. Only the signal immediately before an abort transfer can
 // invoke the installing context. Its argument must also be scalar.
-recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&) -> bool {
+recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&, promote: bool&) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
     budget -= 1;
@@ -614,11 +614,11 @@ recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&) -> bool {
     match n.tag {
         constant, reference => { return isScalarCoreType(m, n.ty); },
         panic => { return n.c == core::abort_transfer; },
-        scalar, logical => { return smallHandlerBody(m, n.a, budget) && smallHandlerBody(m, n.b, budget); },
-        bind => { return m.binding(n.a).scheme.variables.len == 0 && smallHandlerBody(m, n.b, budget); },
-        return_ => { return smallHandlerBody(m, n.a, budget); },
+        scalar, logical => { return smallHandlerBody(m, n.a, budget, promote) && smallHandlerBody(m, n.b, budget, promote); },
+        bind => { return m.binding(n.a).scheme.variables.len == 0 && smallHandlerBody(m, n.b, budget, promote); },
+        return_ => { return smallHandlerBody(m, n.a, budget, promote); },
         if_value, if_stmt => {
-            return smallHandlerBody(m, n.a, budget) && smallHandlerBody(m, n.b, budget) && smallHandlerBody(m, n.c, budget);
+            return smallHandlerBody(m, n.a, budget, promote) && smallHandlerBody(m, n.b, budget, promote) && smallHandlerBody(m, n.c, budget, promote);
         },
         block_, suite => {
             if n.c != 0 { return false; }
@@ -630,9 +630,14 @@ recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&) -> bool {
                     let stop = m.node(next.a);
                     if stop.tag != core::Tag.panic || stop.c != core::abort_transfer { return false; }
                     let args = m.call(child).arguments;
+                    // Flush before the signal. A complex payload could still
+                    // change the cell during argument evaluation.
+                    if args.len != 1 { return false; }
+                    let payload = m.node(args[0]);
+                    if payload.tag != core::Tag.constant && payload.tag != core::Tag.reference { promote = false; }
                     budget -= 1;
-                    if args.len != 1 || !smallHandlerBody(m, args[0], budget) { return false; }
-                } else if !smallHandlerBody(m, child, budget) { return false; }
+                    if !smallHandlerBody(m, args[0], budget, promote) { return false; }
+                } else if !smallHandlerBody(m, child, budget, promote) { return false; }
             }
             return true;
         },
@@ -646,6 +651,41 @@ fn enterOperation(g: Generator&, f: Fn&, frame: u32) -> u32 {
     gget(g, ctx); lset(g, saved);
     lget(g, frame); loadI32(g, 12); gset(g, ctx);
     return saved;
+}
+
+// One unconditional operation and a trivial argument leave no opportunity
+// for an alias to observe the cell between iterations. A fork needs the
+// undo log for individual writes. More complex loops keep per-call loads.
+fn loopOperation(g: const Generator&, f: const Fn&, m: const Module&, body: u32) -> u32 {
+    if f.lexical_len == 0 || f.lexical_len > 16 || g.s.rt_has_fork { return 0; }
+    var site = body;
+    while site != 0 {
+        let wrapper = m.node(site);
+        if wrapper.tag != core::Tag.suite && wrapper.tag != core::Tag.block_ { break; }
+        if wrapper.b != 1 || wrapper.c != 0 { return 0; }
+        site = m.children(site)[0];
+    }
+    if site == 0 { return 0; }
+    let n = m.node(site);
+    if n.tag != core::Tag.apply || m.node(n.a).tag != core::Tag.operation_value { return 0; }
+    if m.node(n.b).tag == core::Tag.constant { return site; }
+    let binding = localRef(m, n.b);
+    if binding == 0 { return 0; }
+    let _, cell = withCellType(g, f, binding);
+    if cell { return 0; }
+    return site;
+}
+
+// Narrow cells rely on the truncation and extension of a memory round trip.
+fn isWideLoopCell(tag: wasmty::Tag) -> bool {
+    match tag {
+        u32_, i32_, u64_, i64_, f32_, f64_ => { return true; },
+        _ => { return false; },
+    }
+}
+
+fn flushLoopCell(g: Generator&, f: const Fn&, cell: LoopCell) {
+    if cell.address != 0xffffffff { storeAt(g, f, cell.address, 0, cell.value); }
 }
 
 // Look for a runtime loop in this emitted function. The ownership

@@ -318,6 +318,15 @@ struct FlatSumDest {
 // An entry names the actual frame local, never the source binding that
 // supplied it. Beyond the depth limit use the existing dynamic lookup.
 struct LexicalFrame { operation: Ty = 0, address: u32 = 0, instance: u32 = 0 }
+struct LoopCell {
+    site: u32 = 0,
+    address: u32 = 0xffffffff,
+    value: Val = Val {},
+    // Four local instructions with up to five bytes per index, and
+    // two loads with single-byte alignments and offsets.
+    prefix: u8[32] = [0; 32],
+    len: i64 = 0,
+}
 struct HandlerStorage {
     base: u32 = 0,
     bytes: u32 = 0,
@@ -326,6 +335,7 @@ struct HandlerStorage {
     active: bool = false,
 }
 struct Fn {
+    loop_cell: LoopCell = LoopCell {},
     handler_storage: HandlerStorage = HandlerStorage {},
     abort_depth: u32 = 0,
     // Snapshot around an expression to include inlined bodies and all
@@ -2492,6 +2502,8 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
                 // outer context. Restore it before stmt tests the pending bit.
                 let frame = f.inline_operation_frame;
                 f.inline_operation_frame = 0xffffffff;
+                // The signal may immediately leave the loop through recovery.
+                flushLoopCell(g, f, f.loop_cell);
                 let saved = enterOperation(g, f, frame);
                 let result, err = call(g, f, id, elide_f32_nan, elide_narrow);
                 lget(g, saved); gset(g, g.runtime_().effect_context);
@@ -2632,10 +2644,21 @@ fn readBindingVal(g: Generator&, f: Fn&, binding: u32, id: u32) -> Val, bool, Er
     if !present { return neverVal(), false, Error.none; }
     let elem_ty, is_cell = withCellType(g, f, binding);
     if !is_cell { return bound, true, Error.none; }
+    if w(g, bound, 0) == f.loop_cell.address {
+        // A named snapshot of the old state must survive later writes.
+        let state = w(g, f.loop_cell.value, 0);
+        let copy = local(g, f, localType(g, f, state));
+        lget(g, state); lset(g, copy);
+        return valOf1(g, elem_ty, copy), true, Error.none;
+    }
     let loaded, error = readFlat(g, f, w(g, bound, 0), 0, elem_ty, id);
     return loaded, true, error;
 }
 fn writeWithCell(g: Generator&, f: Fn&, cell_addr: u32, elem_ty: Ty, value: Val, id: u32) -> Error {
+    if cell_addr == f.loop_cell.address {
+        lget(g, w(g, value, 0)); lset(g, w(g, f.loop_cell.value, 0));
+        return Error.none;
+    }
     let noted = noteStore(g, f, value);
     if noted != Error.none { return noted; }
     let bytes, berr = g.types.flatBytes(elem_ty);

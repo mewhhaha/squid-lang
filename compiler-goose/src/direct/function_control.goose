@@ -19924,6 +19924,7 @@ recursive fn emitLoopCore(
         pair_rhs = rhs;
         if count != 0 { seedExtrema(g, f, pairs[0..count], index, end_loc); }
     }
+    let loop_start = g.s.code.len;
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
@@ -20189,7 +20190,15 @@ recursive fn emitLoopCore(
         let err = emitPairedStep(g, f, id, info, g.s.vals[iteration.start], seed_flags, remaining, pairs[0..pair_count], pair_rhs);
         if err != Error.none { return err; }
     }
+    let saved_cell = f.loop_cell;
+    f.loop_cell = LoopCell {};
+    if has_index && !has_source && carries.len == 0 && !unroll2 && bottom_inc &&
+        !thresh_skip.active && scalar_guard == 0 && pair_count == 0 {
+        f.loop_cell.site = loopOperation(g, f, m, remaining);
+    }
     let body, error = stmt(g, f, remaining, scalar_guard != 0 || pair_count != 0);
+    let cell = f.loop_cell;
+    f.loop_cell = saved_cell;
     if row.binding != 0 { g.s.projected_rows.resize(g.s.projected_rows.len - 1); }
     f.inplace_carry_bind = saved_ic_bind;
     f.inplace_carry_val = saved_ic_val;
@@ -20262,20 +20271,29 @@ recursive fn emitLoopCore(
         wasm::sleb(prefix, -1);
         prefix.push(OP_global_set);
         wasm::uleb(prefix, esc_global);
-        reloc::insert(f.sites_base,mark_at,prefix.len);
-        if g.s.parallel_readonly { emit::shiftParallelPatches(mark_at, prefix.len); }
-        let old_len = s.code.len;
-        for byte in prefix { s.code.push(byte); }
-        var at = old_len;
-        while at > mark_at {
-            at -= 1;
-            s.code[at + prefix.len] = s.code[at];
-        }
-        for byte, offset in prefix { s.code[mark_at + offset] = byte; }
+        insertLoopPrefix(g, f, mark_at, prefix[..]);
     }
     close(g, f);
     close(g, f);
+    if cell.address != 0xffffffff {
+        insertLoopPrefix(g, f, loop_start, cell.prefix[..cell.len]);
+        flushLoopCell(g, f, cell);
+    }
     return Error.none;
+}
+
+fn insertLoopPrefix(g: Generator&, f: const Fn&, at_start: i64, prefix: const u8[:]) {
+    let s .= g.s;
+    reloc::insert(f.sites_base, at_start, prefix.len);
+    if g.s.parallel_readonly { emit::shiftParallelPatches(at_start, prefix.len); }
+    let old_len = s.code.len;
+    for byte in prefix { s.code.push(byte); }
+    var at = old_len;
+    while at > at_start {
+        at -= 1;
+        s.code[at + prefix.len] = s.code[at];
+    }
+    for byte, offset in prefix { s.code[at_start + offset] = byte; }
 }
 fn isSimdCallExpr(g: const Generator&, m: const Module&, id: u32) -> bool {
     if id == 0 { return false; }

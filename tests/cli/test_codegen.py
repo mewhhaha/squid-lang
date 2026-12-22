@@ -107,7 +107,18 @@ class Codegen(unittest.TestCase):
                 self.assertEqual(cart.count("call $lambda."), calls)
                 self.assertEqual(cart.count("call $named.Abort.signal#"), 1)
                 self.assertNotIn("call_indirect", cart)
-                self.assertRegex(cart, r"i32.gt_u\s+if[^\n]*\s+global.get ")
+                prefix, loop = re.split(r"\bloop\b", cart)
+                self.assertIn("i32.load offset=8", prefix)
+                self.assertEqual(prefix.count("i32.load"), 2)
+                body, exit_code = loop.split("br 0", 1)
+                # Only the failing branch publishes state and switches context.
+                self.assertEqual(body.count("i32.load"), 1)
+                self.assertEqual(body.count("i32.store"), 1)
+                self.assertRegex(
+                    body,
+                    r"i32.gt_u\s+if[^\n]*\s+local.get \d+\s+local.get \d+\s+i32.store\s+global.get ",
+                )
+                self.assertIn("i32.store", exit_code)
                 # Only the signal and any post-loop call need pending checks.
                 self.assertEqual(len(re.findall(r"global.get \d+\s+br_if", cart)), 1 + calls)
                 for cost, answer in zip(("0", "7", "8", "9"), expected):
@@ -134,11 +145,38 @@ class Codegen(unittest.TestCase):
         for body in bodies:
             self.assertNotIn("call $lambda.", body)
             self.assertIn("call $named.Abort.signal#", body)
+            # A loop carrying an additional sum keeps ordinary cell accesses.
+            self.assertIn("i32.load offset=8", re.split(r"\bloop\b", body)[1])
         # Each operation updates its cell before it can abort. The last two
         # digits record the state observed by finally, even for an empty loop.
         for n, counted, failed in [("0", "0", "5"), ("3", "603", "6606"), ("30", "4404", "6606")]:
             self.assertEqual(cli("run", module, "run", n), counted)
             self.assertEqual(cli("run", module, "always", n), failed)
+
+    def test_loop_cell_snapshot_and_cleanup(self):
+        module, wat = self.build("compiler/handler_loop_cell", "--no-cache")
+        repeat, = re.findall(r"^  \(func \$named\.repeat#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertIn("i32.load offset=8", re.split(r"\bloop\b", repeat)[0])
+        self.assertEqual(repeat.count("i32.store"), 2)
+        # Tick saves 6, increments to 7, then aborts with the saved value.
+        # Both catch and finally must observe 7, even on a long requested run.
+        for n, result in [(0, 1303), (1, 1404), (3, 1606), (4, 6707), (1000, 6707)]:
+            self.assertEqual(cli("run", module, "run", str(n)), str(result))
+
+    def test_loop_cell_fallback(self):
+        program = (HERE / "compiler/handler_loop_cell.sq").read_text()
+        for name, old, new, result, aborted in [
+            ("two", "use Counter.tick ()", "use Counter.tick ()\n    use Counter.tick ()", "6707", "6707"),
+            ("payload", "abort previous", "abort previous + 1", "1505", "7707"),
+        ]:
+            with self.subTest(program=name):
+                source = self.work / (name + ".sq")
+                source.write_text(program.replace(old, new))
+                module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+                repeat, = re.findall(r"^  \(func \$named\.repeat#.*?(?=^  \()", wat, re.M | re.S)
+                self.assertIn("i32.load offset=8", re.split(r"\bloop\b", repeat)[1])
+                self.assertEqual(cli("run", module, "run", "2"), result)
+                self.assertEqual(cli("run", module, "run", "4"), aborted)
 
     def test_handler_dispatch(self):
         for name, success, failure, reservations in [
