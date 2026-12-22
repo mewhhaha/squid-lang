@@ -1,0 +1,9 @@
+// rejects: own_argument
+func page (xs: #[U32]) =>
+  return { copy: @copy xs, history: &xs[..] }
+
+io run (n: U32): #[U32] =>
+  let xs = #[n]
+  let recent = (page xs).history
+  xs := self.push 1
+  return xs.extend_view recent

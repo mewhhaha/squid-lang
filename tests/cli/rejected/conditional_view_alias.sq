@@ -1,0 +1,9 @@
+// rejects: own_argument
+io run (n: U32): #[U32] =>
+  let left = #[1u32]
+  let right = #[2u32]
+  let view = if n == 0 then &left[..] else &right[..]
+  let other = view
+  let count = view.length
+  right := self.push count
+  return right.extend_view other

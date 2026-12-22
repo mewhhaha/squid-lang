@@ -4819,6 +4819,47 @@
    "wasm_bytes": 7859,
    "wasm_sha256": "f9cebdb4af63b667179c358e93be20181e6b0a6a96ee4a3a1d06d06f1ef673ec"
   },
+  "loan_results.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 4,
+     "body_lowerings": 4,
+     "check_occurs_steps": 100,
+     "checker": {
+      "associated_steps": 66,
+      "inference_steps": 273,
+      "instantiations": 41,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5363,
+     "effect_rows": 114,
+     "emitted_functions": 35,
+     "filename": "loan_results.sq",
+     "files": 2,
+     "imported_schemes": 7,
+     "kind": "compilation",
+     "row_versions": 51,
+     "shared_modules": 0,
+     "source_bytes": 71404,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 204,
+     "type_nodes": 616,
+     "type_versions": 64,
+     "wasm_bytes": 7226
+    }
+   ],
+   "wasm_bytes": 7226,
+   "wasm_sha256": "fced76b914fe06b0496b2879bd6ee302d0bcc09bf3cf96c44bca0d4bab94c123"
+  },
   "local_array_lengths.sq": {
    "exit": 0,
    "records": [

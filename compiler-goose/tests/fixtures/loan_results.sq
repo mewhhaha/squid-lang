@@ -1,0 +1,29 @@
+type Pool is data = $Pool { left: #[U32], right: #[U32], out: #[U32] }
+type Line is data = $Line { text: #[U32] }
+type Page is data = $Page { line: Line, history: &[U32] }
+
+func page (xs: #[U32]): Page =>
+  return $Page {line: $Line {text: @copy xs}, history: &xs[..]}
+
+func read (xs: #[U32]): &[U32] => &xs[..]
+
+func collect (pool: own Pool) -> (n: U32) =>
+  let snapshot = (page pool.left).line.text
+  pool.left := self.push 3
+  let view = if n == 0 then &pool.left[..] else read pool.right
+  let other = view
+  pool.out := self.push view.length
+  pool.out := self.extend_view other
+  pool.left := self.push 4
+  pool.right := self.push 5
+  let selected = case n of
+    0 => read pool.right
+    _ => &pool.left[..]
+  pool.out := self.extend_view selected
+  pool.left := self.push 6
+  pool.right := self.push 7
+  snapshot := self.push 99
+  return ((pool.out.extend snapshot).push pool.left.length).push pool.right.length
+
+io run (n: U32): #[U32] =>
+  return collect ($Pool {left: #[1u32], right: #[7u32, 8, 9], out: #[]}) n

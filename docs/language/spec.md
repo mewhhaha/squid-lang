@@ -1208,6 +1208,14 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      `box.labels` while `r` is live. A named view used for the last time
      in such a literal in the same suite transfers its borrow to the new
      name. A surviving alias still prevents a write to the source.
+   - A view selected by `if` or `case` borrows every possible source.
+     Other fields stay writable. For example, after
+     `let codes = if back then &p.history[..] else &p.draft[..]` and
+     `let line = codes`, both sources stay read-only until the last use of
+     either name.
+   - An immediate projection of an independently owned field from a call,
+     such as `let text = (page xs).line.text`, discards any temporary views
+     in the rest of the result. Selecting a view keeps its borrow live.
 3. **Across calls (no cross-call inference; signatures decide):**
    - Default parameter = **borrowed** (read-only; cannot be shadowed in place or
      returned in an owning position). Lending an argument does not end the

@@ -1110,7 +1110,12 @@ fn lastReads(self_: Analyzer&, start: i64) {
 // Whether the value read at `node` moves out of `binding`: `node` names the
 // local, is its last read, and runs once for each definition of it.
 fn moves(self_: const Analyzer&, m: const Module&, node: u32, binding: u32) -> bool {
-    if self_.dry || !local(self_, binding) || m.node(node).tag != core::Tag.reference || !self_.last_read[node] { return false; }
+    return movableName(self_, m, node, binding) && self_.last_read[node];
+}
+
+// Sharing the loans of a view follows the same scope rules as moving it.
+fn movableName(self_: const Analyzer&, m: const Module&, node: u32, binding: u32) -> bool {
+    if self_.dry || !local(self_, binding) || m.node(node).tag != core::Tag.reference { return false; }
     let wc_slot = withCellSlot(self_, binding);
     if wc_slot >= 0 && wc_slot != self_.rebinding_cell_slot { return false; }
     var loop_id: u32 = 0;
@@ -2551,7 +2556,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 result = Value { fact: part, exits: result.exits, .. };
             }
         }
-        if borrows && result.origin != 0 && transferReader(self_, m, n.b, result.origin, n.a) {
+        if borrows && result.origin != 0 && bindReader(self_, m, n.b, result.origin, n.a, true) {
             result = Value { fact: none, exits: result.exits, .. };
         }
         if borrows && result.origin != 0 && !moves(self_, m, n.b, result.origin) {
@@ -2605,7 +2610,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     },
     update => { return update(self_, m, id, 0); },
     return_ => { return visitReturn(self_, m, id); },
-    if_value, if_stmt, comptime_if => { return conditional(self_, m, id); },
+    if_value, if_stmt, comptime_if => { return conditional(self_, m, id, false, lends_to); },
     comptime_meta => {
         if n.c == 0 {
             let base = visit(self_, m, n.a);
@@ -2617,7 +2622,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         return Value { .. };
     },
     comptime_for => { return comptimeFor(self_, m, id); },
-    match_ => { return match_(self_, m, id); },
+    match_ => { return match_(self_, m, id, lends_to); },
     pattern_bind => {
         // Taking a value apart: the parts of a value nothing else holds
         // are each their name's alone. A wildcard `_` binds nothing and
@@ -2828,6 +2833,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         // Open projections can carry a dispatch signature even for a
         // physical field. The real pass still checks for a spent name.
         if self_.dry && !based && readsWrittenScalar(m, id) { return Value { .. }; }
+        let loans = self_.loans.len;
         let value = receiver(self_, m, n.a, n.ty, brief, lends_to);
         if !self_.dry && value.origin != 0 {
             // A field that an `own` parameter took is read again only
@@ -2844,6 +2850,17 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if m.dispatchSignature(id) == 0 && !storage::isShared(m.types, m.typeOf(n.a)) {
             let symbol = m.projection(n.b).field;
             if value.origin == 0 && value.fact != none && value.fact != spent {
+                // A checked result can own a snapshot and lend another
+                // field. Projecting just the snapshot discards the views.
+                if loans < self_.loans.len && value.fact == deep && lends_to != 0 &&
+                    !lends(self_, m, n.ty) && !openType(self_, m, n.ty) &&
+                    (m.node(n.a).tag == core::Tag.call || m.node(n.a).tag == core::Tag.apply) {
+                    var temporary = true;
+                    for loan in self_.loans[loans..] {
+                        if loan.holder != lends_to { temporary = false; break; }
+                    }
+                    if temporary { giveBackLoans(self_, loans, LoanEnd.block_end); }
+                }
                 return Value { fact: field(self_, value.fact, symbol), exits: value.exits, .. };
             }
         }
@@ -5050,24 +5067,40 @@ recursive fn block_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     return Value { exits: exits, .. };
 }
 
-// A last-use local consisting only of views can give its loans to the
-// next name in the same suite. Transfers across a branch or loop would
-// also change the loans on a path that did not take the transfer.
-fn transferReader(self_: Analyzer&, m: const Module&, child: u32, source: u32, holder: u32) -> bool {
-    if !local(self_, source) || self_.loan_holds[source] == 0 || !moves(self_, m, child, source) { return false; }
+// Within one suite a new name can take the previous reader's loans.
+// For a direct alias with both names still live, keep two readers. The
+// earliest live loan for each path holds the fact that restores it.
+fn bindReader(self_: Analyzer&, m: const Module&, child: u32, source: u32, holder: u32, alias: bool = false) -> bool {
+    if !local(self_, source) || self_.loan_holds[source] == 0 || !movableName(self_, m, child, source) { return false; }
+    if !self_.last_read[child] && !alias { return false; }
     let mark = self_.statement_mark;
     if mark < 0 || self_.tentative != self_.statement_tentative || viewHolder(self_, m, m.typeOf(child), holder) == 0 { return false; }
     var count: u32 = 0;
     for loan in self_.loans[mark..] { if loan.live && loan.holder == source { count += 1; } }
     if count != self_.loan_holds[source] { return false; }
-    for &loan in self_.loans[mark..] {
-        if loan.live && loan.holder == source {
+    if self_.last_read[child] {
+        for &loan in self_.loans[mark..] {
+            if loan.live && loan.holder == source {
+                loan.holder = holder;
+                loan.access = 0;
+            }
+        }
+        self_.loan_holds[source] = 0;
+    } else {
+        let end = self_.loans.len;
+        for i in mark..end {
+            var loan = self_.loans[i];
+            if !loan.live || loan.holder != source { continue; }
+            let start = self_.loan_fields.len;
+            for j in 0..loan.len { self_.loan_fields.push(self_.loan_fields[loan.start + j]); }
+            loan.start = start as! u32;
             loan.holder = holder;
             loan.access = 0;
+            loan.fact = none;
+            self_.loans.push(loan);
         }
     }
     self_.loan_holds[holder] += count;
-    self_.loan_holds[source] = 0;
     setLoanEnded(self_, holder, !self_.ever_read[holder]);
     return true;
 }
@@ -5087,7 +5120,7 @@ recursive fn literalPart(self_: Analyzer&, m: const Module&, child: u32, later: 
     let value = visit(self_, m, child);
     if leaving { return takenPart(self_, m, child, value, later), value.exits; }
     if loan && value.origin != 0 {
-        if transferReader(self_, m, child, value.origin, holder) { return none, value.exits; }
+        if bindReader(self_, m, child, value.origin, holder) { return none, value.exits; }
         held(self_, m, child, value, holder, false);
         return none, value.exits;
     }
@@ -6018,14 +6051,27 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
     return Value { exits: exits, .. };
 }
 
-recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32, defer_else: bool = false) -> Value {
+// A conditional view borrows the union of the possible sources. The
+// surrounding name keeps both loans until its final use.
+recursive fn choiceValue(self_: Analyzer&, m: const Module&, id: u32, holder: u32) -> Value {
+    if holder == 0 { return visit(self_, m, id); }
+    self_.let_node = id;
+    self_.let_holder = holder;
+    let value = visit(self_, m, id);
+    if value.origin == 0 { return value; }
+    held(self_, m, id, value, holder, false);
+    return Value { exits: value.exits, .. };
+}
+
+recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32, defer_else: bool = false, lends_to: u32 = 0) -> Value {
     let n = m.node(id);
+    let holder = viewHolder(self_, m, n.ty, lends_to);
     let condition = visitEscaping(self_, m, n.a);
     var join = joinInit(self_, m, id);
     self_.tentative += 1;
     let guards = self_.index_guards.len;
     if !self_.dry { self_.index_guards.push(IndexGuard { condition: n.a, yes: true }); }
-    var first = visit(self_, m, n.b);
+    var first = choiceValue(self_, m, n.b, holder);
     self_.index_guards.resize(guards);
     if n.tag == core::Tag.if_value { first = armValue(self_, m, n.b, first); }
     if defer_else { giveBackLoans(self_, self_.statement_mark, LoanEnd.early_break); }
@@ -6034,7 +6080,7 @@ recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32, defer_else
     var second = Value { .. };
     if n.c != 0 {
         if !self_.dry { self_.index_guards.push(IndexGuard { condition: n.a, yes: false }); }
-        second = visit(self_, m, n.c);
+        second = choiceValue(self_, m, n.c, holder);
         self_.index_guards.resize(guards);
     }
     if n.tag == core::Tag.if_value { second = armValue(self_, m, n.c, second); }
@@ -6150,7 +6196,8 @@ fn disjointArms(m: const Module&, left: core::MatchArm, right: core::MatchArm) -
     return false;
 }
 
-recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
+recursive fn match_(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) -> Value {
+    let holder = viewHolder(self_, m, m.typeOf(id), lends_to);
     let info = m.matchInfo(id);
     let inputs = m.matchInputs(id);
     // A guard may expose a binding before a different arm is selected.
@@ -6221,7 +6268,7 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         let begin = self_.reads.len;
         join.log = begin;
         var body = Value { .. };
-        if case_.body != 0 { body = visit(self_, m, case_.body); }
+        if case_.body != 0 { body = choiceValue(self_, m, case_.body, holder); }
         body = armValue(self_, m, case_.body, body);
         body.exits = body.exits || guard_exits;
         arm(self_, m, join, index, body);

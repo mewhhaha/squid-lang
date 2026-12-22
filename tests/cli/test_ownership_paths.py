@@ -91,6 +91,59 @@ io run (n: U32): #[U32] =>
   return t.to_array
 """, "storage_unsupported")
 
+    def test_conditional_readers_and_independent_results(self):
+        source = (FIXTURES / "loan_results.sq").read_text()
+        # Either alias may be the last one used. The result of page must
+        # stay independent after left grows and the snapshot is updated.
+        for first, last in [("view", "other"), ("other", "view")]:
+            variant = source.replace("self.push view.length", f"self.push {first}.length")
+            variant = variant.replace("self.extend_view other", f"self.extend_view {last}")
+            self.compile(variant)
+            for n, result in enumerate([
+                [2, 1, 3, 7, 8, 9, 5, 1, 99, 4, 5],
+                [3, 7, 8, 9, 1, 3, 4, 1, 99, 4, 5],
+            ]):
+                self.assertEqual(cli("run", self.module, "run", str(n)), "#" + str(result))
+            for field in ("left", "right"):
+                for read in [f"pool.out := self.push {first}.length", f"pool.out := self.extend_view {last}",
+                             "pool.out := self.extend_view selected"]:
+                    with self.subTest(first=first, field=field, read=read):
+                        self.compile(variant.replace(read, f"pool.{field} := self.push 10\n  " + read),
+                                     "own_argument")
+        self.compile(source.replace("@copy xs", "xs"), "result_not_owned")
+        self.compile(source.replace("  let snapshot", "  let held = read pool.left\n  let snapshot")
+                     .replace("  let view =", "  pool.out := self.push held.length\n  let view ="),
+                     "own_argument")
+        history = source.replace("(page pool.left).line.text", "(page pool.left).history")
+        history = history.replace("  snapshot := self.push 99\n", "")
+        self.compile(history.replace("out.extend snapshot", "out.extend_view snapshot"), "own_argument")
+
+    def test_conditional_aliases_cannot_escape_a_write(self):
+        source = (FIXTURES / "loan_results.sq").read_text()
+        intro = source[:source.index("  pool.out := self.push view.length")]
+        end = "  return pool.out\n\n" + source[source.index("io run"):]
+        for body in [
+            """  let size = func () => other.length
+  pool.out := self.push view.length
+  pool.left := self.push 1
+  pool.out := self.push (size ())
+""",
+            """  for i in 0..n:
+    pool.out := self.push other.length
+    pool.out := self.push view.length
+    pool.right := self.push i
+""",
+            """  if n == 0:
+    pool.out := self.push other.length
+  else:
+    pool.out := self.push view.length
+  pool.left := self.push n
+  pool.out := self.push other.length
+""",
+        ]:
+            with self.subTest(body=body):
+                self.compile(intro + body + end, "own_argument")
+
     def test_aggregate_readers_release_their_sources(self):
         source = (FIXTURES / "ownership_readers.sq").read_text()
         for expression in ["before", "read b.xs", "$Slice { parts: &b.xs[..] }"]:
