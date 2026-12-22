@@ -233,6 +233,27 @@ test "batch D stream collectors, filters, windows, chunks, zip_with, sum_of":
   use test.eq "iter.sum_of range" 10u32 (iter.sum_of (1u32..5u32))
 
 @[test.suite]
+test "stream sources preserve bounds, owned items and the last demanded effect":
+  let upper = 4294967295u32
+  use test.eq "last stride cannot wrap" #[
+    4294967292u32,
+    4294967294u32,
+  ] (iter.range_step (upper - 3) upper 2 |> iter.collect_array)
+  use test.eq "zero stride" 0u32 (iter.range_step 1 4 0 |> iter.count)
+  use test.eq "inverted range" 0u32 (iter.range_rev 4 1 |> iter.count)
+  let xs = #[1u32, 2]
+  let repeated = iter.repeat 2 xs |> iter.collect_array
+  use test.eq "repeat preserves the source" #[1u32, 2] xs
+  use test.eq "nested arrays" #[#[1u32, 2], #[1u32, 2]] repeated
+
+  use prefix <- iter.unfold 1u32 (func i =>
+    use test.holds "no call after take" (i <= 2u32)
+    return $Just (i, i + 1))
+    |> iter.take 2
+    |> iter.collect_array
+  use test.eq "unfolded prefix" #[1u32, 2] prefix
+
+@[test.suite]
 test "batch 3 sources, transformers, and consumers":
   let emp: #[U32] = iter.empty |> iter.collect_array
   let expected_empty: #[U32] = #[]

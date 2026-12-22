@@ -45,85 +45,35 @@ pub func Seekable.drive_steps (source: Seekable f)
 
 /// Push any iterable accepted by `for`, stopping as soon as the consumer does.
 @[inline]
-pub func from_iterable values
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    for value in values:
-      use next <- step state.value value
-      state := next
-      if not state.more:
-        break
-    return state
+pub func from_iterable values => produce:
+  for value in values:
+    yield value
 
 /// Push every `U32` in `[start, end)`.
 @[inline]
-pub func range (start: U32)
-  -> (end: U32)
-  -> (step: own acc -> (U32 -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    for i in start..end:
-      use next <- step state.value i
-      state := next
-      if not state.more:
-        break
-    return state
+pub func range (start: U32) -> (end: U32): [U32] => [i | i <- start..end]
 
 /// Push every `U32` in `[start, end)` in reverse order (`end - 1` down to `start`).
 @[inline]
-pub func range_rev (start: U32)
-  -> (end: U32)
-  -> (step: own acc -> (U32 -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    let cur = end
-    for ever:
-      if cur <= start:
-        break
-      cur := self - 1
-      use next <- step state.value cur
-      state := next
-      if not state.more:
-        break
-    return state
+pub func range_rev (start: U32) -> (end: U32): [U32] => [i | i <- (start..end).rev]
 
 /// Push `start, start + stride, ...` while `< end`. A zero stride produces no items.
 @[inline]
-pub func range_step (start: U32)
-  -> (end: U32)
-  -> (stride: U32)
-  -> (step: own acc -> (U32 -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    if stride == 0:
-      return continue_with init
-    let state = continue_with init
-    let i = start
-    for ever:
-      if i >= end:
-        break
-      use next <- step state.value i
-      state := next
-      if not state.more:
-        break
-      if end - i <= stride:
-        break
-      i := self + stride
-    return state
+pub func range_step (start: U32) -> (end: U32) -> (stride: U32): [U32] => produce:
+  if stride == 0:
+    return ()
+  let i = start
+  for ever:
+    if i >= end:
+      break
+    yield i
+    if end - i <= stride:
+      break
+    i := self + stride
 
 /// Push `value` `count` times.
 @[inline]
-pub func repeat (count: U32)
-  -> (value: a)
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    for _ in 0..count:
-      use next <- step state.value value
-      state := next
-      if not state.more:
-        break
-    return state
+pub func repeat (count: U32) -> (value: a): [a] => [value | _ <- 0..count]
 
 /// Produce zero elements.
 @[inline]
@@ -134,31 +84,19 @@ pub func empty
 
 /// Produce a single element `value`.
 @[inline]
-pub func once (value: a)
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    return use step init value
+pub func once (value: a): [a] => produce:
+  yield value
 
 /// Unfold a stream from `seed` by calling `next state` until `$Nothing` or consumer stop.
 @[inline]
-pub func unfold (seed: s)
-  -> (next_fn: s -> Maybe (a, s) ! { | e })
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let cur = seed
-    let state = continue_with init
-    for ever:
-      use produced <- next_fn cur
-      case produced of
-        $Nothing =>
-          break
-        $Just (item, next_seed) =>
-          use next <- step state.value item
-          state := next
-          cur := next_seed
-          if not state.more:
-            break
-    return state
+pub func unfold (seed: s) -> (next_fn: s -> Maybe (a, s) ! { | e }): [a] => produce:
+  let cur = seed
+  for ever:
+    use produced <- next_fn cur
+    let $Just (item, next_seed) = produced else:
+      break
+    yield item
+    cur := next_seed
 
 /// Yield `first`, then `next prev`, until `$Nothing` or consumer stop.
 @[inline]
@@ -227,36 +165,15 @@ pub func rev (values: &[a])
 
 /// Push every element of an owned array `#[a]` in order (bounds-check-free).
 @[inline]
-pub func from_array (values: #[a])
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    for value in values:
-      use next <- step state.value value
-      state := next
-      if not state.more:
-        break
-    return state
+pub func from_array (values: #[a]): [a] => [value | value <- values]
 
 /// Short alias for `from_view`: push every element of a view (or auto-borrowed array) in order.
 @[inline]
-pub func items (values: &[a])
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    return from_view values step init
+pub func items (values: &[a]): [a] => from_view values
 
 /// Push every element of a borrowed view `&[a]` in order (bounds-check-free).
 @[inline]
-pub func from_view (values: &[a])
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    for value in values:
-      use next <- step state.value value
-      state := next
-      if not state.more:
-        break
-    return state
+pub func from_view (values: &[a]): [a] => [value | value <- values]
 
 /// Push strided elements `values[start], values[start + stride], ...` while `< values.length` (bounds-check-free).
 /// A zero stride produces no items.
@@ -278,29 +195,11 @@ pub func from_view_step (start: U32)
 
 /// Push every element of a packed collection `%[a]` in order.
 @[inline]
-pub func from_packed (values: %[a])
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    for value in values:
-      use next <- step state.value value
-      state := next
-      if not state.more:
-        break
-    return state
+pub func from_packed (values: %[a]): [a] => [value | value <- values]
 
 /// Push every element of a sequence `~[a]` in order.
 @[inline]
-pub func from_seq (values: ~[a])
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    for value in values:
-      use next <- step state.value value
-      state := next
-      if not state.more:
-        break
-    return state
+pub func from_seq (values: ~[a]): [a] => [value | value <- values]
 
 /// Push paired elements `(left[i], right[i])` up to `min left.length right.length`.
 @[inline]
