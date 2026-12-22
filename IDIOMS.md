@@ -65,10 +65,11 @@ io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
   updates several related fields. Use an effect when a caller must supply
   policy, such as what to do on a failed operation.
 
-For a hot path, check the emitted code before generalizing. A generic
-producer may need `@copy` to retain an item for the next iteration.
-Even for U32, that copy can prevent the compiler from turning the pipeline
-into a direct loop. Keep the copy when two independent owners are needed.
+Use `yield @copy item` when the consumer needs an independent value and
+the producer still needs the original. For example, `iter.successors`
+uses the original to compute the next item only if the consumer continues.
+For U32 the [pipeline benchmark](benchmarks/iterators/pipelines.sq) compiles
+to the same loop with or without the copy. Arrays still need real storage.
 
 ## 2. Zero-Copy Ownership, `own`, and In-Place Updates
 

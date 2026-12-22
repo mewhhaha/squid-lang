@@ -100,24 +100,14 @@ pub func unfold (seed: s) -> (next_fn: s -> Maybe (a, s) ! { | e }): [a] => prod
 
 /// Yield `first`, then `next prev`, until `$Nothing` or consumer stop.
 @[inline]
-pub func successors (first: Maybe a)
-  -> (next_fn: a -> Maybe a ! { | e })
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let cur = first
-    let state = continue_with init
-    for ever:
-      case cur of
-        $Nothing =>
-          break
-        $Just item =>
-          use next <- step state.value (@copy item)
-          state := next
-          if not state.more:
-            break
-          use following <- next_fn item
-          cur := following
-    return state
+pub func successors (first: Maybe a) -> (next_fn: a -> Maybe a ! { | e }): [a] => produce:
+  let cur = first
+  for ever:
+    let $Just item = cur else:
+      break
+    yield @copy item
+    use following <- next_fn item
+    cur := following
 
 /// Concatenate two push streams: run `first`, and if the consumer continues, run `second`.
 @[inline]
@@ -133,35 +123,16 @@ pub func chain
 
 /// Repeat elements of `values` cyclically until the consumer stops. Empty input produces nothing.
 @[inline]
-pub func cycle (values: &[a])
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    if values.length == 0:
-      return continue_with init
-    let state = continue_with init
-    for ever:
-      for i in 0..values.length:
-        use next <- step state.value (@copy values[i])
-        state := next
-        if not state.more:
-          return state
+pub func cycle (values: &[a]): [a] => produce:
+  if values.length == 0:
+    return ()
+  for ever:
+    for value in values:
+      yield @copy value
 
 /// Push every element of `values` in reverse order (`length - 1` down to `0`).
 @[inline]
-pub func rev (values: &[a])
-  -> (step: own acc -> (a -> Step acc ! { | e }))
-  -> (init: own acc): Step acc ! { | e } =>
-    let state = continue_with init
-    let i = values.length
-    for ever:
-      if i == 0:
-        break
-      i := self - 1
-      use next <- step state.value (@copy values[i])
-      state := next
-      if not state.more:
-        break
-    return state
+pub func rev (values: &[a]): [a] => [@copy values[i] | i <- (0..values.length).rev]
 
 /// Push every element of an owned array `#[a]` in order (bounds-check-free).
 @[inline]

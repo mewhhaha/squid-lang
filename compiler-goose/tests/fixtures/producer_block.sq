@@ -11,3 +11,9 @@ io trace (limit: U32): U32 =>
   return source
     |> iter.take limit
     |> iter.fold (func acc -> x => acc * 10u32 + x) 0u32
+
+// successors retains each item after yielding its independent copy.
+io copied (limit: U32): U32 =>
+  iter.successors ($Just 1u32) (func i => $Just (i + 1))
+    |> iter.take limit
+    |> iter.sum

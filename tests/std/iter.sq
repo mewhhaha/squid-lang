@@ -254,6 +254,25 @@ test "stream sources preserve bounds, owned items and the last demanded effect":
   use test.eq "unfolded prefix" #[1u32, 2] prefix
 
 @[test.suite]
+test "copied stream items are independent and stop before the next effect":
+  let first = #[1u32]
+  use rows <- iter.successors ($Just first) (func row =>
+    use test.eq "only the first item needs a successor" #[1u32] row
+    return $Just (row.copy.push 2))
+    |> iter.take 2
+    |> iter.collect_array
+  use test.eq "two rows" #[#[1u32], #[1u32, 2]] rows
+  if rows.length == 2 and rows[0].length == 1:
+    rows[0][0] := 9
+  use test.eq "original retained" #[1u32] first
+  use test.eq "only the yielded copy changed" #[#[9u32], #[1u32, 2]] rows
+  let repeated = iter.cycle rows |> iter.take 3 |> iter.collect_array
+  use test.eq "cycled rows" #[#[9u32], #[1u32, 2], #[9u32]] repeated
+  use test.eq "reversed rows" #[#[1u32, 2], #[9u32]] (iter.rev rows |> iter.collect_array)
+  let empty: #[U32] = #[]
+  use test.eq "empty cycle terminates" 0u32 (iter.cycle empty |> iter.count)
+
+@[test.suite]
 test "batch 3 sources, transformers, and consumers":
   let emp: #[U32] = iter.empty |> iter.collect_array
   let expected_empty: #[U32] = #[]

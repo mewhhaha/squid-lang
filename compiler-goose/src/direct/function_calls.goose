@@ -4377,7 +4377,16 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
         storage => {
             let op_kind, ok = ops::opFromCode(n.c);
             if ok != squid_error::Error.none { return false; }
-            if op_kind != ops::Op.length && op_kind != ops::Op.read && op_kind != ops::Op.push && op_kind != ops::Op.pop && op_kind != ops::Op.push_front && op_kind != ops::Op.pop_front && op_kind != ops::Op.insert && op_kind != ops::Op.remove && op_kind != ops::Op.truncate && op_kind != ops::Op.with_capacity && op_kind != ops::Op.reserve && op_kind != ops::Op.extend && op_kind != ops::Op.view && op_kind != ops::Op.full_view && op_kind != ops::Op.index && op_kind != ops::Op.index_value { return false; }
+            match op_kind {
+                length, read, push, pop, push_front, pop_front, insert, remove, truncate,
+                with_capacity, reserve, extend, view, full_view, index, index_value => {},
+                copy => {
+                    // A generic callback can specialize to a scalar. Keep its
+                    // step visible and let deepCopyValue handle the actual type.
+                    if !allow_closures && !isCoreScalar(tm, id) { return false; }
+                },
+                _ => { return false; },
+            }
             for child in tm.children(id) {
                 if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }
             }
