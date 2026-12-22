@@ -1,0 +1,10 @@
+import { shop, resolve } from "./explicit"
+
+@[noinline]
+func buy (cost: U32): U32 => resolve (shop cost)
+
+io many (cost: U32): U32 =>
+  let total = 0u32
+  for _ in 0..64:
+    total := self + buy cost
+  return total

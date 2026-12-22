@@ -4,6 +4,9 @@
 consumers. This benchmark measures calls in the presence of typed aborts,
 including the cost of crossing a handler, recovering and running cleanup.
 
+[Handler installation and export cleanup](install.md) compares six
+prototypes on single purchases and batches of 64, including a prior trap
+and recovery check.
 [Keeping state in a Wasm local](locals.md) compares handler and explicit
 `Result` loops from zero iterations through recovery on the 225th spend.
 [Loop-only inlining](loops.md) measures success and abort inside the loop,
