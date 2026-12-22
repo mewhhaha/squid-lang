@@ -1,0 +1,75 @@
+import * as consume from "std/consume"
+import * as iter from "std/iter"
+
+// Nonzero seeds, wraparound and a sibling that stops on the first input.
+io supplied (n: U32): #[U32] =>
+  let sinks = consume.both (consume.both (consume.sum (), consume.count ()), consume.first ())
+  let (seed, step, finish) = sinks
+  let (_, right) = seed
+  let left = continue_with (continue_with 4294967294u32, continue_with 4294967295u32)
+  let result = iter.range 1 (n + 1) step (left, right)
+  if not result.more: @panic "permanent leaf stopped"
+  let ((sum, count), first) = finish result.value
+  return #[sum, count, Maybe.unwrap_or 7 first]
+
+// A leaf can start disabled even if every callback result requests more.
+io gated (n: U32): #[U32] =>
+  let sinks = consume.both (consume.sum (), consume.both (consume.count (), consume.first ()))
+  let (seed, step, finish) = sinks
+  let (_, right) = seed
+  let left = $Step { more: n == 2, value: 9u32 }
+  let result = iter.range 1 (n + 1) step (left, right)
+  let (sum, (count, first)) = finish result.value
+  return #[sum, count, Maybe.unwrap_or 0 first]
+
+func end (x: own U32): U32 => x
+
+// A direct record and an unrelated forwarding helper both qualify.
+func keep (x: own U32): Step U32 => $Step { more: true, value: x }
+func visit (s: own U32) -> (_: U32): Step U32 => keep (s + 1)
+
+io custom (n: U32): #[U32] =>
+  let add = func (s: own U32) -> (x: U32) => $Step { more: true, value: s + x }
+  let total = (5u32, add, (func (x: own U32) => x * 2))
+  let visits = (3u32, visit, end)
+  let sinks = consume.both (consume.first (), consume.both (total, visits))
+  let (first, (sum, count)) = iter.reduce sinks #[n, 2u32, 4]
+  return #[Maybe.unwrap_or 0 first, sum, count]
+
+// None of these callbacks may be replaced by an addition of the item or one.
+func discard (_: own U32): Step U32 => $Step { more: true, value: 77u32 }
+func replace (s: own U32) -> (x: U32): Step U32 => discard (s + x)
+
+io other (n: U32): #[U32] =>
+  let captured = func (s: own U32) -> (_: U32) => continue_with (s + n)
+  let twice = func (s: own U32) -> (_: U32) => continue_with (s + 2)
+  let subtract = func (s: own U32) -> (x: U32) => continue_with (s - x)
+  let a = consume.both ((0u32, replace, end), (0u32, captured, end))
+  let b = consume.both ((1u32, twice, end), (20u32, subtract, end))
+  let ((w, x), (y, z)) = iter.reduce (consume.both (a, b)) #[1u32, 2, 3]
+  return #[w, x, y, z]
+
+// The operand still runs and may trap. Another leaf can stop independently.
+func checked (x: U32): U32 =>
+  if x == 0: @panic "zero item"
+  return x + 3
+
+io observable (n: U32): #[U32] =>
+  let check = func (s: own U32) -> (x: U32) => continue_with (s + checked x)
+  let stop = func (s: own U32) -> (x: U32) => stop_with (s + x)
+  let double = func (s: own U32) -> (_: U32) => continue_with (s + s)
+  let left = consume.both ((0u32, check, end), (0u32, stop, end))
+  let right = consume.both ((1u32, double, end), consume.count ())
+  let ((a, b), (c, d)) = iter.reduce (consume.both (left, right)) #[4u32, n, 2]
+  return #[a, b, c, d]
+
+// Floating sums and non-U32 increments keep their callbacks.
+io fallback (n: U32): #[U32] =>
+  let add = func (s: own F32) -> (x: F32) => continue_with (s + x)
+  let inc = func (s: own U64) -> (_: F32) => continue_with (s + 1u64)
+  let total = (0.25, add, (func (x: own F32) => x))
+  let visits = (3u64, inc, (func (x: own U64) => x))
+  let sinks = consume.both (consume.first (), consume.both (total, visits))
+  let (first, (sum, count)) = iter.reduce sinks #[1.0, 0.25, 4.0]
+  if sum != 5.5 or count != 6u64: return #[0]
+  return #[n]

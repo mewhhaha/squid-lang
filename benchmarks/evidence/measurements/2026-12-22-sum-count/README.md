@@ -88,15 +88,15 @@ here because the counter starts at zero and sees every array element.
 Filtered streams, supplied seeds and independent stops require separate
 proofs.
 
-## Recommendation
+## From experiment to implementation
 
-Prioritize forwarding a proven always-live leaf's payload into its
-own accumulator. The [prototype](experiment.py) only recognizes
-uncaptured named U32 additions of the item or one through a verified
-forwarding helper. The checked-in compiler is unchanged. A production
-implementation should preserve the original expression's evaluation,
-ownership, effects and possible exits, and keep the ordinary path for
-unproven cases. Deriving count from length is a smaller, separate opportunity.
+The [prototype](experiment.py) only recognized uncaptured named U32
+additions of the item or one through a verified forwarding helper.
+The [production rule](../../../consumer-cancellation/README.md#when-an-accumulator-can-update-in-place)
+also handles capture-free lambdas, direct step records and same-type
+integer sums across all widths. On this fixture it emits the exact
+[Wasm measured as `both.wasm`](modules.sha256). It still increments the
+counter on each visit. Deriving count from length requires a separate proof.
 
 ## Reproduce
 

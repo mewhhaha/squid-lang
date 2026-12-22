@@ -75,8 +75,11 @@ def reducer(tree, digits, name):
     ids = range(len(digits))
 
     def consumer(i):
-        if name == "direct" and not digits[i]:
-            return "keep ()"
+        if not digits[i]:
+            if name == "direct":
+                return "keep ()"
+            if name == "sums":
+                return "consume.sum ()"
         return f"leaf l{i}"
 
     if name == "fused":
@@ -92,14 +95,20 @@ def reducer(tree, digits, name):
             limits.append(f"  let l{i} = 5u32")
     limits = "\n".join(limits)
     live = " or ".join(f"l{i} > size" for i in ids)
-    checks = " and ".join(f"r{i} == expected l{i} size" for i in ids)
+
+    def expected(i):
+        if name == "sums" and not digits[i]:
+            return f"r{i} == size * (size + 1) / 2"
+        return f"r{i} == expected l{i} size"
+
+    checks = " and ".join(expected(i) for i in ids)
     poison = " and ".join(f"x > l{i}" for i in ids)
     driver = f"""  let source = iter.range 1 (size + 1) |> iter.map (func x =>
     if {poison}:
       @panic "source continued after last stop"
     return x)
   let result = source step seed"""
-    if name == "direct":
+    if name in ("direct", "sums"):
         driver = "  let result = iter.range 1 (size + 1) step seed"
     return f"""
 func {name} (plan: U32) -> (size: U32): Bool =>
@@ -111,13 +120,10 @@ func {name} (plan: U32) -> (size: U32): Bool =>
 """
 
 
-VARIANTS = ("original", "fused", "direct")
-
-
-def program(tree, digits):
-    reducers = "".join(reducer(tree, digits, v) for v in VARIANTS)
+def program(tree, digits, variants):
+    reducers = "".join(reducer(tree, digits, v) for v in variants)
     checks = "\n".join(f"""      if not ({v} plan size):
-        return {i} + {len(VARIANTS)} * (5 * plan + size)""" for i, v in enumerate(VARIANTS, 1))
+        return {i} + {len(variants)} * (5 * plan + size)""" for i, v in enumerate(variants, 1))
     return PREFIX + reducers + f"""
 io check (plans: U32): U32 =>
   for plan in 0..plans:
@@ -140,7 +146,10 @@ def run(width, tree, folder, mask=0):
     name = render(tree, "@").replace(" ", "")
     src = folder / f"{name}.sq"
     wasm = folder / f"{name}.wasm"
-    src.write_text(program(tree, digits))
+    variants = ("original", "fused", "direct")
+    if mask:
+        variants += ("sums",)
+    src.write_text(program(tree, digits, variants))
     build = subprocess.run(
         [CC, "build-project", src, wasm, "--std-root", ROOT / "std",
          "--prelude", ROOT / "std/prelude.sq", "--report-alloc"],
@@ -148,11 +157,14 @@ def run(width, tree, folder, mask=0):
     if build.returncode:
         raise RuntimeError(build.stdout + build.stderr)
     specialized = build.stderr.count("reason=paired_steps")
-    if width in (3, 4) and specialized != 1:
-        raise ValueError(f"{name} expected the direct loop to specialize once, got {specialized}")
-    continuing = build.stderr.count("reason=always_continue_leaf")
-    if continuing != mask.bit_count():
-        raise ValueError(f"{name} mask {mask} got {continuing} continuing leaves")
+    if width in (3, 4) and specialized != len(variants) - 2:
+        raise ValueError(f"{name} expected each direct loop to specialize once, got {specialized}")
+    live = mask.bit_count()
+    for reason, expected in [("always_continue_leaf", 2 * live),
+                             ("live_add_one", live), ("live_add_item", live)]:
+        actual = build.stderr.count(f"reason={reason}")
+        if actual != expected:
+            raise ValueError(f"{name} mask {mask} expected {expected} {reason}, got {actual}")
     plans = str(plans)
     for cmd in [
         [ROOT / "build/squid", "run", "--aot", wasm, "check", plans],
@@ -163,7 +175,7 @@ console.log(loadGuest(process.argv[1]).invoke("check", Number(process.argv[2])))
     ]:
         answer = subprocess.check_output(cmd, text=True, cwd=ROOT).strip()
         if answer != "0":
-            case, variant = divmod(int(answer) - 1, len(VARIANTS))
+            case, variant = divmod(int(answer) - 1, len(variants))
             plan, size = divmod(case, 5)
             stops = []
             for radix in digits:
@@ -171,7 +183,7 @@ console.log(loadGuest(process.argv[1]).invoke("check", Number(process.argv[2])))
                     stops.append(plan // radix % 5 + 1)
                 else:
                     stops.append("always")
-            which = VARIANTS[variant]
+            which = variants[variant]
             raise ValueError(f"{name} {cmd[0]} {which} failed for size {size} and stops {stops}")
     return specialized
 
@@ -190,7 +202,7 @@ if __name__ == "__main__":
             total += count
             if width in (3, 4):
                 masks = range(1, 1 << width)
-                hits = sum(run(width, t, Path(temp), m) for t in shapes for m in masks)
+                hits = sum(bool(run(width, t, Path(temp), m)) for t in shapes for m in masks)
                 count = len(shapes) * 5 * (6**width - 5**width)
                 print(f"  {hits} trees with continuing leaves, {count:,} cases", flush=True)
                 total += count

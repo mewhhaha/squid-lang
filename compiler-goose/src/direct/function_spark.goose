@@ -5345,7 +5345,7 @@ fn peelStreamExpr(m: const Module&, id: u32) -> u32 {
     for _ in 0..8 {
         if cur == 0 { return 0; }
         let n = m.node(cur);
-        if n.tag == core::Tag.return_ { cur = n.a; continue; }
+        if n.tag == core::Tag.return_ && n.c == 0 { cur = n.a; continue; }
         if (n.tag == core::Tag.suite || n.tag == core::Tag.block_) && m.children(cur).len == 1 {
             cur = m.children(cur)[0];
             continue;
@@ -5525,7 +5525,10 @@ fn streamAdapter(g: Generator&, m: const Module&, id: u32, kind: StreamAdapter) 
         if pair.len != 2 || localRef(unit, pair[0]) != params[0].binding ||
             !streamField(unit, pair[1], params[1].binding, "value") { return 0, 0; }
     } else {
-        if !isConstIntVal(unit, more, if kind == StreamAdapter.stop { 0 } else { 1 }) || localRef(unit, value) != params[0].binding { return 0, 0; }
+        // Zero also denotes a non-reference. A discarded argument cannot
+        // prove that the helper forwards its input.
+        if params[0].binding == 0 || localRef(unit, value) != params[0].binding ||
+            !isConstIntVal(unit, more, if kind == StreamAdapter.stop { 0 } else { 1 }) { return 0, 0; }
         reloc::unpatchableOperand(target.unit, more);
     }
     g.recordInlined(target.unit, target.binding);
@@ -5891,29 +5894,59 @@ recursive fn continuingResult(g: Generator&, unit: u32, root: u32, depth: u32) -
         return stepOperand(m, n.a, 0) && continuingResult(g, unit, n.b, depth + 1) &&
             continuingResult(g, unit, n.c, depth + 1);
     }
-    let more, value = streamStepFields(m, id);
-    if more != 0 {
-        if !isConstIntVal(m, more, 1) || !stepOperand(m, value, 0) { return false; }
-        reloc::unpatchableOperand(unit, more);
-        return true;
-    }
-    let arg, _ = streamAdapter(g, m, id, StreamAdapter.forward);
-    return arg != 0 && stepOperand(m, arg, 0);
+    let value = continuingPayload(g, m, id);
+    return value != 0 && stepOperand(m, value, 0);
 }
 
-fn alwaysContinues(g: Generator&, kc: const KnownClosure&) -> bool {
-    if !g.hasUnit(kc.unit) { return false; }
+fn continuingPayload(g: Generator&, m: const Module&, id: u32) -> u32 {
+    let more, value = streamStepFields(m, id);
+    if more != 0 {
+        if !isConstIntVal(m, more, 1) { return 0; }
+        reloc::unpatchableOperand(m.unit, more);
+        return value;
+    }
+    let arg, _ = streamAdapter(g, m, id, StreamAdapter.forward);
+    return arg;
+}
+
+enum LiveAdd { none, item, one }
+
+fn liveLeaf(g: Generator&, kc: const KnownClosure&, state: Ty, item: Ty) -> bool, LiveAdd {
+    if !g.hasUnit(kc.unit) { return false, LiveAdd.none; }
     let m .= g.units[kc.unit - 1];
     if kc.kind == 2 {
-        let _, _, root = binaryStreamBody(m, kc.id);
-        return root != 0 && continuingResult(g, kc.unit, root, 0);
+        let acc, x, root = binaryStreamBody(m, kc.id);
+        if root == 0 || !continuingResult(g, kc.unit, root, 0) { return false, LiveAdd.none; }
+        if kc.cap_count != 0 { return true, LiveAdd.none; }
+        return true, liveAddition(g, m, root, acc, x, state, item);
     }
-    if kc.kind != 1 || kc.cap_count != 0 { return false; }
+    if kc.kind != 1 || kc.cap_count != 0 { return false, LiveAdd.none; }
     let body .= m.body(kc.id);
-    if !body || !body.is_function || body.runtime || body.exported || m.bodyParameters(body).len != 2 ||
-        !continuingResult(g, kc.unit, body.root, 0) { return false; }
+    if !body || !body.is_function || body.runtime || body.exported { return false, LiveAdd.none; }
+    let params = m.bodyParameters(body);
+    if params.len != 2 || !continuingResult(g, kc.unit, body.root, 0) { return false, LiveAdd.none; }
     g.recordInlined(kc.unit, kc.id);
-    return true;
+    return true, liveAddition(g, m, body.root, params[0].binding, params[1].binding, state, item);
+}
+
+// Only a proven live leaf can omit its Step. Require one expression with
+// no other work, and resolve the operation at the concrete accumulator type.
+fn liveAddition(g: Generator&, m: const Module&, root: u32, acc: u32, x: u32, state: Ty, item: Ty) -> LiveAdd {
+    if !isIntegerTag(g.types.node(state).tag) { return LiveAdd.none; }
+    let value = continuingPayload(g, m, peelStreamExpr(m, root));
+    if acc == 0 || value == 0 { return LiveAdd.none; }
+    let n = m.node(value);
+    if (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) ||
+        localRef(m, n.a) != acc || n.b == 0 { return LiveAdd.none; }
+    let op_, alias, ok = resolveSparkScalarOp(g, m, n.op, n.c, n.tag == core::Tag.associated, state);
+    if !ok || op_ != core::Op.add { return LiveAdd.none; }
+    if alias.binding != 0 { g.recordInlined(alias.unit, alias.binding); }
+    if x != 0 && item == state && localRef(m, n.b) == x { return LiveAdd.item; }
+    if state == wasmty::u32_ && isConstIntVal(m, n.b, 1) {
+        reloc::unpatchableOperand(m.unit, n.b);
+        return LiveAdd.one;
+    }
+    return LiveAdd.none;
 }
 
 // Postorder over a flat loop carry. Leaves own disjoint slices. Internal
@@ -5924,6 +5957,7 @@ struct PairStep {
     left: u32 = 0,
     right: u32 = 0,
     always_live: bool = false,
+    add: LiveAdd = LiveAdd.none,
     extremum: core::Op = core::Op.none,
     present: u32 = 0,
 }
@@ -6137,8 +6171,10 @@ recursive fn planPair(g: Generator&, f: const Fn&, state: Val, callback: Val, it
         entry.callback = Val {};
         entry.left = w(g, l, 0);
         entry.right = w(g, r, 0);
-    } else {
-        entry.always_live = (flags & 1) != 0 && alwaysContinues(g, f.known_closures[idx]);
+    } else if (flags & 1) != 0 {
+        let live, add = liveLeaf(g, f.known_closures[idx], payload, item);
+        entry.always_live = live;
+        entry.add = add;
         if entry.always_live && state.len == 3 && isIntegerTag(g.types.node(item).tag) {
             let operation, tag = optionalExtremum(g, f, f.known_closures[idx], payload, item);
             entry.extremum = operation;
@@ -6219,6 +6255,23 @@ recursive fn emitPairedStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
         } else {
             lget(g, flag);
             open(g, f, OP_if_);
+        }
+        if entry.add != LiveAdd.none {
+            // Read the old value before replacing its private carry word.
+            // Count actual visits, including when a sibling has stopped.
+            let dst = w(g, payload, 0);
+            lget(g, dst);
+            if entry.add == LiveAdd.item {
+                reportDecision(g, f, id, "loop", "proven", "live_add_item");
+                lget(g, w(g, item, 0));
+            } else {
+                reportDecision(g, f, id, "loop", "proven", "live_add_one");
+                i32Const(g, 1);
+            }
+            let err = scalarOp(g, f, core::Op.add, payload.ty, id);
+            if err != Error.none { return err; }
+            lset(g, dst);
+            continue;
         }
         if entry.extremum != core::Op.none {
             reportDecision(g, f, id, "loop", "proven", "optional_extremum");

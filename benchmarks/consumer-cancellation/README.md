@@ -50,6 +50,42 @@ leaves still check their own flags. On empty input the untouched seed
 goes to the original finalizers. The [paired measurements](../evidence/measurements/2026-12-22-always-continue/README.md)
 show what this second optimization saves.
 
+## When an accumulator can update in place
+
+An always-continuing callback can still do observable work. To replace it
+with one addition, the compiler requires a known, capture-free callback
+whose entire result is a continuing step with payload `s + x` or `s + 1`.
+It matches parameter bindings and resolves the operation to primitive
+integer addition. For the first form, the item and state must have the
+same integer type. The second requires a U32 state and the literal one.
+A helper must return its actual argument unchanged with a true flag.
+A helper that ignores the argument and returns a constant fails this test.
+The compiler tracks the definitions and constants used by the proof so
+an incremental build cannot silently change them under the optimized loop.
+
+The invariant is that after any prefix of delivered items, the private
+accumulator equals the original step payload and the flag is true.
+
+1. The original seed supplies both facts, even for a nonzero accumulator.
+   With no input, the finalizer sees that seed unchanged. An unknown or
+   disabled initial flag disqualifies the update.
+2. On the next visit, read the old accumulator and the same item or one.
+   The ordinary scalar addition emitter preserves signedness, width and
+   wraparound. The callback has no other work, and its result flag is
+   true, so storing the sum in the same local restores the invariant.
+   Count increases once per visit, independently of the source length.
+3. Only this leaf's integer local changes. It owns no storage and shares
+   no carry words with siblings. The traversal still visits siblings in
+   order, including their stopping calls. The same payloads and flags
+   reach the original finalizers in the same nested result type.
+
+The [fixture](../../compiler-goose/tests/fixtures/consumer_accumulators.sq)
+also checks captured values, other arithmetic, a trapping operand and
+custom finalizers. The [code generation tests](../../tests/cli/test_codegen.py)
+check wrapping for all eight integer types and inspect the actual updates.
+The nested stats loop emits the same Wasm as the two direct updates in the
+[stack store experiment](../evidence/measurements/2026-12-22-sum-count/README.md).
+
 ## When an optional integer becomes a scalar
 
 A proven live leaf can drop its per-item presence check if its empty arm
@@ -136,13 +172,13 @@ took 20.5 seconds including compilation. The five focused cases passed
 negative check, removing one leaf guard, omitting one leaf from the OR
 or forcing the root to continue each failed on both matrix runners.
 
-The three-version run also checks every placement of one or more
-always-continuing leaves in a three- or four-leaf tree. For those leaves
-the direct version uses an unconditional counter while both references
-use a limit beyond the largest input. The runner checks the exact number
-of proven leaves in each program. The seven original three- and four-leaf
-trees specialize with zero such proofs. The other 60 shapes exercise
-the fallback.
+For the 89 trees with always-continuing leaves, the direct version uses
+unconditional counters and a fourth version uses sums in the same
+positions. The two references set those leaves' limits beyond the input.
+Each sum must equal `size * (size + 1) / 2` for the range starting at one.
+The runner checks the exact number of both kinds of updates in each
+program. The seven original three- and four-leaf trees specialize with
+zero such proofs. The other 60 shapes exercise the fallback.
 
 Run from the repository root with a release build, wtime-aot and Node 24.
 

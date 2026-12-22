@@ -337,16 +337,45 @@ io run (n: U32): U32 =>
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
 
+    def test_direct_accumulator_updates(self):
+        fixture = ROOT / "compiler-goose/tests/fixtures/consumer_accumulators.sq"
+        module = self.compile_with_decisions(fixture, paired_steps=6, live_add_item=2, live_add_one=4)
+        for flags in ((), ("--aot",)):
+            for export, n, expected in [
+                ("supplied", 0, [4294967294, 4294967295, 7]),
+                ("supplied", 1, [4294967295, 0, 1]),
+                ("supplied", 3, [4, 2, 1]),
+                ("gated", 0, [9, 0, 0]),
+                ("gated", 2, [12, 2, 1]),
+                ("gated", 5, [9, 5, 1]),
+                ("custom", 3, [3, 28, 6]),
+                ("other", 5, [77, 15, 7, 14]),
+                ("observable", 4, [19, 4, 8, 3]),
+                ("fallback", 7, [7]),
+            ]:
+                with self.subTest(export=export, n=n, flags=flags):
+                    self.assertEqual(cli("run", *flags, module, export, str(n)), "#" + str(expected))
+            cli("run", *flags, module, "observable", "0", status=3)
+
     def test_independent_pair_cancellation(self):
         fixtures = ROOT / "compiler-goose/tests/fixtures"
         # All four stats leaves continue. In the cancellation fixture only
         # demand's counter and mixed's adder have both a live seed and proof.
-        stats = self.compile_pairs(fixtures / "consumer_nested.sq", 1, 4, 2)
+        stats = self.compile_with_decisions(fixtures / "consumer_nested.sq", paired_steps=1,
+                                            always_continue_leaf=4, optional_extremum=2,
+                                            live_add_item=1, live_add_one=1)
         wat = subprocess.check_output(["wasm2wat", "--enable-all", stats], text=True, timeout=30)
         body, = re.findall(r"^  \(func \$named\.stats#.*?(?=^  \()", wat, re.M | re.S)
         # After the element load there is no per-item presence test or call.
         loop = body.split("loop ", 1)[1].split("br 0 ", 1)[0].split("i32.load", 1)[1]
         self.assertNotRegex(loop, r"\b(call|call_indirect|if|br_if|br_table)\b")
+        # Both adds read and replace their own carry word, without a Step
+        # temporary or result branch. Match the item loaded by this loop.
+        self.assertRegex(loop, (
+            r"local\.set (\d+)\s+"
+            r"local\.get (\d+)\s+local\.get \1\s+i32\.add\s+local\.set \2\s+"
+            r"local\.get (\d+)\s+i32\.const 1\s+i32\.add\s+local\.set \3\b"
+        ))
         for op in ("i32.lt_u", "i32.gt_u"):
             self.assertRegex(loop, rf"{re.escape(op)}\s+select")
         module = self.compile_pairs(fixtures / "consumer_cancellation.sq", 4, 2, 0)
@@ -372,16 +401,16 @@ io run (n: U32): U32 =>
                     with self.subTest(export=export, n=n, flags=flags):
                         self.assertEqual(cli("run", *flags, program, export, str(n)), str(expected))
 
-    def test_integer_extremum_endpoints(self):
+    def test_integer_reduction_endpoints(self):
         # A singleton at either limit must give two present, equal results.
         source = self.work / "endpoints.sq"
-        exports = []
+        types = []
         with source.open("w") as out:
             out.write('import * as consume from "std/consume"\nimport * as iter from "std/iter"\n')
             for bits in (8, 16, 32, 64):
                 sign = 1 << (bits - 1)
                 for ty, low, high in [(f"u{bits}", 0, 2 * sign - 1), (f"i{bits}", -sign, sign - 1)]:
-                    exports.append(f"check_{ty}")
+                    types.append(ty)
                     out.write(f"""
 io check_{ty} (n: U32): U32 =>
   let x = if n == 0 then ({low}{ty}) else {high}{ty}
@@ -389,12 +418,25 @@ io check_{ty} (n: U32): U32 =>
   let (count, (lo, hi)) = iter.reduce sinks #[x]
   if Maybe.unwrap_or 1 lo != x or Maybe.unwrap_or 1 hi != x: return 0
   return count
+
+io wrap_{ty} (n: U32): U32 =>
+  let sinks = consume.both (consume.sum (), consume.both (consume.count (), consume.first ()))
+  let (total, (count, first)) = iter.reduce sinks #[{high}{ty}, 1{ty}]
+  if total != ({low}{ty}) or Maybe.unwrap_or 0 first != {high}{ty}: return 0
+  return count + n
 """)
-        module = self.compile_pairs(source, len(exports), 3 * len(exports), 2 * len(exports))
-        for export in exports:
+        widths = len(types)
+        module = self.compile_with_decisions(
+            source, paired_steps=2 * widths, always_continue_leaf=5 * widths,
+            optional_extremum=2 * widths, live_add_item=widths, live_add_one=2 * widths,
+        )
+        for ty in types:
+            for flags in ((), ("--aot",)):
+                with self.subTest(wrap=ty, flags=flags):
+                    self.assertEqual(cli("run", *flags, module, f"wrap_{ty}", "1"), "3")
             for n in ("0", "1"):
-                with self.subTest(export=export, n=n):
-                    self.assertEqual(cli("run", "--aot", module, export, n), "1")
+                with self.subTest(extrema=ty, n=n):
+                    self.assertEqual(cli("run", "--aot", module, f"check_{ty}", n), "1")
 
     def test_wide_callback_inputs(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/wide_callbacks")
