@@ -533,18 +533,17 @@ fn memoryOp(g: Generator&, code: u8, offset: u32) {
     uleb(g, 2);
     uleb(g, offset);
 }
-// An open row alone says nothing about which operations the callee uses.
-// Carry the suffix down to its outermost named operation. Keep intervening
-// frames in order so their addresses can be recovered from the current head.
+// Find the outermost frame named in the effect rows. An open row
+// alone says nothing about which operations the callee uses.
 // Match the declaration here, then check all type arguments at the use site.
-fn specializeHandlers(g: const Generator&, f: const Fn&, m: const Module&, body: const squid_check_core::Body&, spec: emit::CallSpec&) {
+fn firstHandler(g: const Generator&, f: const Fn&, m: const Module&, body: const squid_check_core::Body&) -> i64 {
     var ty = m.binding(body.binding).ty;
     var start = f.lexical_len;
     for _ in m.bodyParameters(body) {
         let arrow, err = m.types.withoutForall(ty);
-        if err != squid_error::Error.none { return; }
+        if err != squid_error::Error.none { return f.lexical_len; }
         let n = m.types.node(arrow);
-        if n.tag != squid_check_types::Tag.function { return; }
+        if n.tag != squid_check_types::Tag.function { return f.lexical_len; }
         for label in m.types.rowLabels(n.c) {
             let identity = m.types.operation(label).identity;
             for i in 0..start {
@@ -556,6 +555,11 @@ fn specializeHandlers(g: const Generator&, f: const Fn&, m: const Module&, body:
         }
         ty = n.b;
     }
+    return start;
+}
+// Keep intervening frames so their addresses can be recovered from the head.
+fn specializeHandlers(g: const Generator&, f: const Fn&, m: const Module&, body: const squid_check_core::Body&, spec: emit::CallSpec&) {
+    let start = firstHandler(g, f, m, body);
     if start == f.lexical_len { return; }
     // A first-class use may also require the shared body. Bound the cost
     // of emitting a second copy, especially for large orchestration code.
@@ -570,9 +574,45 @@ fn specializeHandlers(g: const Generator&, f: const Fn&, m: const Module&, body:
     }
 }
 
+// A closed handler returning a constant, argument or projected field
+// needs no environment or outer effect context.
+fn simpleHandler(g: Generator&, target: u32) -> bool {
+    if target == 0 { return false; }
+    let key = g.s.instances[target].key;
+    if key.kind != emit::InstanceKind.lambda || g.s.instances[target].captures.len != 0 { return false; }
+    let arrow = g.types.node(key.ty);
+    if arrow.tag != wasmty::Tag.function || !isScalarTag(g.types.node(arrow.b).tag) { return false; }
+    let holds, err = g.holdsMemory(arrow.a);
+    if err != Error.none || holds { return false; }
+    let m .= g.units[key.unit - 1];
+    let arm = m.closure(key.id);
+    var root = forwardingRoot(m, arm.body);
+    if m.node(root).tag == squid_check_core::Tag.constant { return true; }
+    while m.node(root).tag == squid_check_core::Tag.project {
+        let field = m.node(root);
+        // An unresolved projection could invoke a method.
+        if m.projectionVariants(field.b).len == 0 { return false; }
+        root = field.a;
+    }
+    return arm.parameter.binding != 0 && localRef(m, root) == arm.parameter.binding;
+}
+
+recursive fn inlineSimpleHandler(g: Generator&, f: Fn&, target: u32, signature: Ty, argument: Val, id: u32) -> Val, bool, Error {
+    if g.s.instances[target].key.ty != signature || !simpleHandler(g, target) { return neverVal(), false, Error.none; }
+    let key = g.s.instances[target].key;
+    let closure = KnownClosure {
+        kind: 2, unit: key.unit, id: key.id, instance_id: target,
+        full_ty: signature, lambda_env: g.s.instances[target].env,
+        depth: f.depth, evidence_context: key.evidence_context,
+    };
+    let args = g.saveVals([argument]);
+    let chain: u32[8] = [0; 8];
+    return tryInlineKnownLambda(g, f, closure, args, chain, 0, id, false);
+}
+
 // Only calls syntactically applying an operation may use this evidence.
 // First-class operation values keep their invocation-time lookup.
-fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val, bool, Error {
+recursive fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val, bool, Error {
     if f.lexical_len == 0 || f.lexical_len > 16 {
         reportDecision(g, f, id, "handler", "declined", if f.lexical_len > 16 { "budget" } else { "dynamic-context" });
         return neverVal(), false, Error.none;
@@ -592,6 +632,12 @@ fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val,
         if aerr != Error.none || argument.ty == wasmty::never { return argument, true, aerr; }
         let noted = noteStore(g, f, argument);
         if noted != Error.none { return neverVal(), true, noted; }
+        if known.instance != 0 {
+            reportDecision(g, f, id, "handler", "known", "lexical-target");
+            g.recordDep(known.instance);
+            let result, used, error = inlineSimpleHandler(g, f, known.instance, signature, argument, id);
+            if used || error != Error.none { return result, true, error; }
+        }
         // As in the trampoline, the handler sees its defining outer
         // context. Evaluate the argument before switching, and never tail
         // call across the restore.
@@ -602,8 +648,6 @@ fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val,
         let env = local32(g, f);
         lget(g, known.address); loadI32(g, 8); lset(g, env);
         if known.instance != 0 {
-            reportDecision(g, f, id, "handler", "known", "lexical-target");
-            g.recordDep(known.instance);
             let result, error = callClosureInstanceDirect(g, f, known.instance, env, signature, argument, id, false);
             lget(g, saved); gset(g, ctx);
             return result, true, error;

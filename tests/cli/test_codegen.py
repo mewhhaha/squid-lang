@@ -67,6 +67,17 @@ class Codegen(unittest.TestCase):
         for cost, expected in [("2", "4705"), ("7", "4200"), ("8", "8707")]:
             self.assertEqual(cli("run", module, "run", cost), expected)
 
+    def test_handler_projection_in_loop(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/handler_projection", "--no-cache")
+        for name in ("sum", "order", "passthrough"):
+            body, = re.findall(rf"^  \(func \$named\.{name}#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertNotRegex(body, r"call_indirect|call \$(?:lambda\.|named\.(?:term|run_quiet)#)")
+        self.assertEqual(cli("run", module, "sum", "0"), "0")
+        self.assertEqual(cli("run", module, "sum", "6"), "18")
+        self.assertEqual(cli("run", module, "order", "5"), "9905")
+        cli("run", module, "order", "0", status=3)
+        self.assertEqual(cli("run", module, "passthrough", "4294967295"), "4294967295")
+
     def test_handler_dispatch(self):
         for name, success, failure, reservations in [
             ("checked", "47", "97", [64]),

@@ -3649,7 +3649,17 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             let seed = g.s.vals[direct.start + 2];
             inline_consumer = knownStreamPipeline(g, f, step, seed, true);
         }
-        let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || inline_consumer || factory != 0;
+        // For a small helper in a loop, expose a stateless fallback to
+        // the caller without expanding arbitrary handler bodies.
+        var inline_operation = false;
+        if !has_value && f.loop_depth > 0 && f.lexical_len > 0 && f.lexical_len <= 16 && f.inline_depth < 8 &&
+            !is_cold && !effective_cold && !skip_inline_for_tco && !body.exported && !g.s.replaying &&
+            firstHandler(g, f, tm, body) + 1 == f.lexical_len && simpleHandler(g, f.lexical[f.lexical_len - 1].instance) {
+            var budget: i64 = 48;
+            var margin = budget;
+            inline_operation = canInlineBodyMargin(g, tm, body.root, InlineCandidate { binding: target, operation: true }, budget, margin);
+        }
+        let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || inline_consumer || inline_operation || factory != 0;
         if has_direct_array_arg { skip_inline_for_tco = false; }
         let max_inline_depth: u32 = if effective_force_inline { 20 } else if effective_cold { 1 } else { 3 };
         if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth {
@@ -4269,7 +4279,8 @@ fn restType(g: Generator&, f: const Fn&, ty: Ty, count: i64, id: u32) -> Ty, Err
 struct InlineCandidate {
     binding: BindingRef,
     extra_uses: i64 = 0,
-    installation: bool = false
+    installation: bool = false,
+    operation: bool = false
 }
 
 // Estimate the copy at the loop header before specialization. Use the
@@ -4308,7 +4319,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             }
             return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures);
         },
-        operation_value => { return target.installation; },
+        operation_value => { return target.installation || target.operation; },
         effect_provider => {
             // The arm still has its own function and cell environment.
             return target.installation && tm.node(n.b).tag == core::Tag.closure;
@@ -4405,7 +4416,16 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             return true;
         },
         apply => {
-            return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures) && canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures);
+            if !canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures) { return false; }
+            // @handle inserts a thunk around the supplied callback. Count
+            // that callback's invocation as part of the runner itself.
+            if !allow_closures && isHandlerInstallation(tm, id) {
+                let caps = tm.closureCaptures(n.b);
+                if caps.len == 1 && tm.types.node(tm.binding(caps[0]).ty).tag == types::Tag.function {
+                    return canInlineBodyMargin(g, tm, tm.closure(n.b).body, target, budget, margin);
+                }
+            }
+            return canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures);
         },
         update => {
             let uinfo = tm.updateInfo(id);

@@ -1,0 +1,42 @@
+type Fault is data = $Fault { site: U32, fallback: U32 }
+type Recover is effect = { choose: Fault -> U32 }
+
+const quiet: Recover = handler:
+  func choose fault => fault.fallback
+
+func run_quiet (body: Unit -> a ! { Recover }): a =>
+  @handle quiet body
+
+func term (i: U32): U32 ! { Recover } =>
+  if i % 2 == 0:
+    return i
+  return use Recover.choose ($Fault { site: 42, fallback: i + 1 })
+
+io sum (n: U32): U32 =>
+  return run_quiet (func () =>
+    let total = 0u32
+    for i in 0..n:
+      use x <- term i
+      total := self + x
+    return total)
+
+// The inner handler ignores its argument. Its construction must still run,
+// and the next operation must select the outer handler again.
+func fault (n: U32) =>
+  if n == 0: return @panic "argument evaluated"
+  return $Fault { site: 42, fallback: n }
+
+io order (n: U32): U32 =>
+  return do (@effect.provider Recover.choose (func (f: Fault) => f.fallback)):
+    let inner = do (@effect.provider Recover.choose (func _ => 99u32)):
+      use value <- Recover.choose (fault n)
+      break value
+    use outer <- Recover.choose ($Fault { site: 7, fallback: n })
+    break inner * 100 + outer
+
+type Echo is effect = { send: U32 -> U32 }
+
+io passthrough (n: U32): U32 =>
+  return do (@effect.provider Echo.send (func x => x)):
+    use value <- Echo.send n
+    break value
