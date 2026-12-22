@@ -4324,42 +4324,42 @@
    "exit": 0,
    "records": [
     {
-     "body_elaborations": 7,
-     "body_lowerings": 7,
-     "check_occurs_steps": 64,
+     "body_elaborations": 10,
+     "body_lowerings": 10,
+     "check_occurs_steps": 87,
      "checker": {
-      "associated_steps": 43,
-      "inference_steps": 290,
-      "instantiations": 22,
+      "associated_steps": 49,
+      "inference_steps": 388,
+      "instantiations": 32,
       "memo_declined": 0,
       "memo_hits": 0,
       "memo_misses": 0,
-      "obligations_appended": 0,
-      "pending_peak": 0,
+      "obligations_appended": 1,
+      "pending_peak": 1,
       "projection_memo_hits": 0,
       "shared_uses": 0,
       "use_expansions": 0
      },
-     "core_nodes": 5374,
-     "effect_rows": 151,
-     "emitted_functions": 42,
+     "core_nodes": 5423,
+     "effect_rows": 194,
+     "emitted_functions": 45,
      "filename": "handler_projection.sq",
      "files": 2,
      "imported_schemes": 8,
      "kind": "compilation",
-     "row_versions": 45,
+     "row_versions": 64,
      "shared_modules": 0,
-     "source_bytes": 71699,
+     "source_bytes": 72111,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 234,
-     "type_nodes": 440,
-     "type_versions": 48,
-     "wasm_bytes": 5837
+     "syntax_nodes": 312,
+     "type_nodes": 543,
+     "type_versions": 68,
+     "wasm_bytes": 6214
     }
    ],
-   "wasm_bytes": 5837,
-   "wasm_sha256": "407ac9e0bc4e247e3abf7eea14f1f80d681e20844e717c64c652658da238cf6a"
+   "wasm_bytes": 6214,
+   "wasm_sha256": "971c6a5488fa202a185f4eeb93d6a6464929480f9e4f1393c2feb104771663e6"
   },
   "handler_state_call.sq": {
    "exit": 0,
@@ -4800,7 +4800,7 @@
      },
      "core_nodes": 5403,
      "effect_rows": 253,
-     "emitted_functions": 41,
+     "emitted_functions": 39,
      "filename": "iteration_ownership.sq",
      "files": 2,
      "imported_schemes": 25,
@@ -4813,11 +4813,11 @@
      "syntax_nodes": 439,
      "type_nodes": 1099,
      "type_versions": 109,
-     "wasm_bytes": 8078
+     "wasm_bytes": 7859
     }
    ],
-   "wasm_bytes": 8078,
-   "wasm_sha256": "1fc06c8aa86cd1528283eef8c120df1f6ab34c061bc2d1f217c6f2c1a285257c"
+   "wasm_bytes": 7859,
+   "wasm_sha256": "f9cebdb4af63b667179c358e93be20181e6b0a6a96ee4a3a1d06d06f1ef673ec"
   },
   "local_array_lengths.sq": {
    "exit": 0,
@@ -7574,7 +7574,7 @@
      },
      "core_nodes": 19639,
      "effect_rows": 351,
-     "emitted_functions": 44,
+     "emitted_functions": 42,
      "filename": "stream_cursor.sq",
      "files": 13,
      "imported_schemes": 14,
@@ -7587,11 +7587,11 @@
      "syntax_nodes": 34286,
      "type_nodes": 2179,
      "type_versions": 108,
-     "wasm_bytes": 9680
+     "wasm_bytes": 9440
     }
    ],
-   "wasm_bytes": 9680,
-   "wasm_sha256": "a89f7867e75af7cc2d1be3445024063a32da3b210234064fefd165426adfe591"
+   "wasm_bytes": 9440,
+   "wasm_sha256": "48b7b6dff37ce6ece73d115fd1e2b37b8e05e7d7f6df89737179db00d909acd1"
   },
   "stream_filter_seek.sq": {
    "exit": 0,
@@ -7770,6 +7770,47 @@
    ],
    "wasm_bytes": 34313,
    "wasm_sha256": "53f40173d96863030958dc737f3a5a7864b5004a57368a1ce08b2b4e21886019"
+  },
+  "stream_summary.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 3,
+     "body_lowerings": 3,
+     "check_occurs_steps": 217,
+     "checker": {
+      "associated_steps": 73,
+      "inference_steps": 444,
+      "instantiations": 68,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 6,
+      "pending_peak": 6,
+      "projection_memo_hits": 0,
+      "shared_uses": 1,
+      "use_expansions": 1
+     },
+     "core_nodes": 5435,
+     "effect_rows": 233,
+     "emitted_functions": 34,
+     "filename": "stream_summary.sq",
+     "files": 2,
+     "imported_schemes": 15,
+     "kind": "compilation",
+     "row_versions": 79,
+     "shared_modules": 0,
+     "source_bytes": 71032,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 399,
+     "type_nodes": 1034,
+     "type_versions": 95,
+     "wasm_bytes": 6862
+    }
+   ],
+   "wasm_bytes": 6862,
+   "wasm_sha256": "ac932dec1278a967526c0f5958202d21cba2a4285348e0ecac073a9bacb6bdbf"
   },
   "targeted_returns.sq": {
    "exit": 0,

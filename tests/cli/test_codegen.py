@@ -112,6 +112,8 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "order", "5"), "9905")
         cli("run", module, "order", "0", status=3)
         self.assertEqual(cli("run", module, "passthrough", "4294967295"), "4294967295")
+        self.assertEqual(cli("run", module, "ambient", "0"), "420")
+        self.assertEqual(cli("run", module, "ambient", "2"), "50")
 
     def test_state_call_exits(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/handler_state_call", "--no-cache")
@@ -376,6 +378,26 @@ io run (n: U32): U32 =>
                 self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
                 for x, y in calls:
                     self.assertEqual(cli("run", module, "run", str(x)), str(y))
+
+    def test_stream_consumer_returning_a_small_array(self):
+        source = (ROOT / "compiler-goose/tests/fixtures/stream_summary.sq").read_text()
+        for hint in ("", "@[noinline]\n"):
+            with self.subTest(hint=hint):
+                path = self.work / "words.sq"
+                path.write_text(source.replace("func summary", hint + "func summary"))
+                module, wat = self.build(str(path.with_suffix("")), "--no-cache")
+                if hint:
+                    self.assertIn("call $named.summary#", wat)
+                else:
+                    self.assertNotIn("$named.summary#", wat)
+                    self.assertNotIn("call_indirect", wat)
+                for values, expected in [
+                    ("#[]", "#[0, 0, 0, 0]"),
+                    ("#[32, 32]", "#[2, 0, 0, 0]"),
+                    ("#[10, 11, 32]", "#[3, 1, 2, 0]"),
+                    ("#[32, 7, 8, 32, 32, 9]", "#[6, 2, 3, 5]"),
+                ]:
+                    self.assertEqual(cli("run", module, "stats", values), expected)
 
     def test_returned_consumer_callbacks(self):
         fixtures = "../../compiler-goose/tests/fixtures/"

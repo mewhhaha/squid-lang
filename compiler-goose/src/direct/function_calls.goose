@@ -3647,17 +3647,24 @@ recursive fn tupleCallback(g: const Generator&, m: const Module&, pat: u32, ty: 
     return false;
 }
 
+// (state -> item -> Step state) -> state -> Step state
+fn isStreamType(g: Generator&, ty: Ty) -> bool {
+    if tagOf(g, ty) != wasmty::Tag.function { return false; }
+    let stream = g.types.node(ty);
+    if tagOf(g, stream.a) != wasmty::Tag.function || tagOf(g, stream.b) != wasmty::Tag.function { return false; }
+    let push = g.types.node(stream.a);
+    let drive = g.types.node(stream.b);
+    if push.a != drive.a || tagOf(g, push.b) != wasmty::Tag.function ||
+        g.types.node(push.b).b != drive.b || streamPayload(g, drive.b) != drive.a { return false; }
+    return true;
+}
+
 // A helper returning a push stream can hide a partial map/take/skip behind
 // a call boundary. Keep the actual result and captures of a straight-line
 // construction in the caller. This is not a purity proof: all calls still
 // run in order, and the callback walk separately proves what may be skipped.
 fn returnedStreamRoot(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals, after: Ty) -> u32 {
-    let stream = g.types.node(after);
-    if tagOf(g, stream.a) != wasmty::Tag.function || tagOf(g, stream.b) != wasmty::Tag.function { return 0; }
-    let push = g.types.node(stream.a);
-    let drive = g.types.node(stream.b);
-    if push.a != drive.a || tagOf(g, push.b) != wasmty::Tag.function ||
-        g.types.node(push.b).b != drive.b || streamPayload(g, drive.b) != drive.a { return 0; }
+    if !isStreamType(g, after) { return 0; }
     let root = forwardingRoot(m, body.root);
     let n = m.node(root);
     var tail = root;
@@ -3796,19 +3803,20 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 }
             }
         }
-        // A generic consumer can construct a callback closing over the
-        // supplied function. Keep that environment with the caller when
-        // both targets are known, subject to the normal small-body budget.
+        // A concrete stream consumer needs the same callback environment
+        // as a generic one. Keep it with the caller when both targets are
+        // known, subject to the normal small-body budget.
         var inline_consumer = false;
         if !has_value && !is_cold && !effective_cold && !body.exported && !g.s.replaying &&
             !skip_inline_for_tco && evidence_context == 0 && f.inline_depth < 4 &&
-            body.scheme.obligations.len != 0 && tagOf(g, after) != wasmty::Tag.function {
+            tagOf(g, after) != wasmty::Tag.function {
             for at in 0..(direct.len as i64) {
                 let v = g.s.vals[direct.start + at];
                 if v.len != 2 || tagOf(g, v.ty) != wasmty::Tag.function { continue; }
                 let arg = g.types.node(v.ty);
                 if tagOf(g, arg.a) != wasmty::Tag.function || tagOf(g, arg.b) != wasmty::Tag.function { continue; }
                 if findKnownClosure(f, w(g, v, 0), w(g, v, 1)) < 0 { continue; }
+                if body.scheme.obligations.len == 0 && !isStreamType(g, v.ty) { continue; }
                 var budget: i64 = 240;
                 inline_consumer = canInlineBody(g, tm, body.root, target, budget, true);
                 break;
@@ -4533,8 +4541,9 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             return canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures) && canInlineBodyMargin(g, tm, n.c, target, budget, margin, allow_closures);
         },
         return_ => { return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures); },
-        product, record => {
+        product, record, array => {
             let children = tm.children(id);
+            if n.tag == core::Tag.array && (!allow_closures || children.len > 8) { return false; }
             if children.len > 16 && (!allow_closures || children.len > 32) { return false; }
             for child in children {
                 if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }

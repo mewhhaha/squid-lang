@@ -1,0 +1,15 @@
+// rejects: storage_unsupported
+type Echo is effect = { send: U32 -> U32 }
+
+@[inline]
+func field (raw: U32): U32 =>
+  if raw == 0: return[load] 42
+  return raw
+
+func load (raw: U32): U32 =>
+  return do (@effect.provider Echo.send (func x => x * 10)):
+    let x = field raw
+    use value <- Echo.send x
+    break value
+
+io run (raw: U32): U32 => load raw

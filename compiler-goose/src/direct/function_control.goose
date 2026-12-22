@@ -5024,8 +5024,12 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if type_error != Error.none { return neverVal(), type_error; }
             let owns_memory, memory_error = g.holdsMemory(result_type);
             if memory_error != Error.none { return neverVal(), memory_error; }
-            if owns_memory || f.handles_len != 0 || crosses_cleanup {
-                return neverVal(), g.fail(m, id, "experimental named return requires a non-owning result and a plain synchronous scope");
+            // Inlining can put the caller under an ambient handler. Only
+            // providers installed inside the target would be left here.
+            let leaves_handler = f.handles_len != 0 &&
+                g.s.handles[f.handles_base + f.handles_len - 1].depth >= g.s.labels[at].depth;
+            if owns_memory || leaves_handler || crosses_cleanup {
+                return neverVal(), g.fail(m, id, "a named return across a call needs a non-owning result and cannot leave a handler or region");
             }
         }
     } else {

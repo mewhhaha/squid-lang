@@ -1,0 +1,23 @@
+type Span is data = $Span {start: U32, count: U32}
+
+func words (input: &[U32]): [Span] => produce:
+  let start = 0u32
+  for i in 0..input.length:
+    if input[i] == 32:
+      if i > start:
+        yield $Span {start, count: i - start}
+      start := i + 1
+  if start < input.length:
+    yield $Span {start, count: input.length - start}
+
+func summary (size: U32) -> (items: [Span]): #[U32] =>
+  let length = 0u32
+  let points = 0u32
+  let last = 0u32
+  for part in items:
+    length := self + 1
+    points := self + part.count
+    last := part.start
+  return #[size, length, points, last]
+
+io stats (input: #[U32]) => summary input.length (words input)

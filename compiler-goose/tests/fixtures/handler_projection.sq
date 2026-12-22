@@ -40,3 +40,21 @@ io passthrough (n: U32): U32 =>
   return do (@effect.provider Echo.send (func x => x)):
     use value <- Echo.send n
     break value
+
+@[inline]
+func field (raw: U32): U32 =>
+  if raw == 0: return[load] 42
+  return raw
+
+@[inline]
+func load (raw: U32): U32 =>
+  let value = field raw
+  return value + 1
+
+// The helper and its caller are both inside the same handler.
+io ambient (raw: U32): U32 =>
+  return do (@effect.provider Echo.send (func x => x * 10)):
+    use a <- Echo.send raw
+    let x = load raw
+    use b <- Echo.send x
+    break a + b

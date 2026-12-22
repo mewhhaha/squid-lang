@@ -1379,7 +1379,9 @@ let score = fork world:
     enclosing function `name` in the same module. Inside that function the
     exit participates in result inference and may transfer an owner, even
     from a nested block or loop. An exit across an inlineable call requires
-    a synchronous path with a non-owning result.
+    a synchronous path with a non-owning result. The helper and its target
+    may run inside the same handler. The jump cannot leave a handler or
+    region installed between them.
   - `return[do] value` exits the enclosing `do` block. An intervening case
     arm does not change the target. An inline `.try` adapter can also exit
     its caller's block. Its payload must be independent of any storage the
