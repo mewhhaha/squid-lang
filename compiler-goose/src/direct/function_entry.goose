@@ -4149,7 +4149,21 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         if error != Error.none { return error; }
         g.s.vals[inputs.start + at] = value;
     }
+    var threaded = emit::StateCall {};
+    if key.kind == emit::InstanceKind.named && key.parent != 0 {
+        threaded = g.s.call_specs[key.parent - 1].threaded;
+        if threaded.unit != 0 {
+            let state, err = fresh(g, f, threaded.state, 0);
+            if err != Error.none { return err; }
+            f.handler_state = state;
+        }
+    }
     f.parameter_words = localCount(g, f);
+    if threaded.payload != 0 {
+        let payload, err = fresh(g, f, threaded.payload, 0);
+        if err != Error.none { return err; }
+        f.handler_payload = payload;
+    }
     let owner_mark = local(g, f, VT_i32);
     let stack_mark = local(g, f, VT_i32);
     let saved_esc = local(g, f, VT_i32);
@@ -4311,7 +4325,8 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         } else if root != 0 && m.node(root).tag == core::Tag.return_ && m.node(root).a != 0 && m.node(m.node(root).a).tag == core::Tag.block_ && m.node(m.node(root).a).c == 0 {
             f.fn_return_block = m.node(root).a;
         }
-        if !g.s.instances[id].inferring {
+        // All exits of a state-passing function must use the epilogue.
+        if !g.s.instances[id].inferring && threaded.unit == 0 {
             let target = BindingRef { unit, key.id };
             var budget: i64 = 512;
             f.direct_returns = bodyNoAlloc(g, f.env, m, root, budget);
@@ -4458,6 +4473,10 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         emitMergeEscapeMin(g, f, fn_esc, saved_esc);
     }
     if result.ty == wasmty::never { op(g, OP_unreachable_); } else { push(g, result); }
+    if threaded.unit != 0 {
+        push(g, f.handler_state);
+        if threaded.payload != 0 { push(g, f.handler_payload); }
+    }
     op(g, OP_end);
     finishWith(g, g.s.instances[id].function, f, release, owner_mark, stack_mark, saved_esc);
     return Error.none;

@@ -282,7 +282,16 @@ struct ConstantArgument {
 // The contiguous suffix of the runtime handler chain visible at a call.
 // Instance zero means the frame is known but its callback is dynamic.
 struct HandlerTarget { operation: Ty = 0, instance: u32 = 0 }
+// An uninstalled handler is part of the private calling convention.
+// Only scalar builtin type IDs cross the coordinator/worker boundary here.
+struct StateCall {
+    unit: u32 = 0,
+    arm: u32 = 0,
+    state: Ty = 0,
+    payload: Ty = 0,
+}
 struct CallSpec {
+    threaded: StateCall = StateCall {},
     handlers_len: u8 = 0,
     handlers: HandlerTarget[16] = [HandlerTarget {}; 16],
     len: u8 = 0,
@@ -1742,7 +1751,7 @@ fn sameEnv(types: const wasmty::Types&, a: u32, b: u32) -> bool {
     return true;
 }
 fn sameCallSpec(types: const wasmty::Types&, a: CallSpec, b: CallSpec) -> bool {
-    if a.len != b.len || a.constants_len != b.constants_len ||
+    if a.threaded != b.threaded || a.len != b.len || a.constants_len != b.constants_len ||
         a.host_ro_mask != b.host_ro_mask || a.guest_view_mask != b.guest_view_mask ||
         a.effect_vars_len != b.effect_vars_len || a.handlers_len != b.handlers_len {
         return false;
@@ -1784,6 +1793,10 @@ fn hashCallSpec(types: const wasmty::Types&, a: CallSpec) -> u64 {
     h = (h ^ (a.host_ro_mask as u64)) * 0x100000001b3;
     h = (h ^ (a.guest_view_mask as u64)) * 0x100000001b3;
     h = (h ^ (a.effect_vars_len as u64)) * 0x100000001b3;
+    if a.threaded.unit != 0 {
+        h = (h ^ key64(a.threaded.unit, a.threaded.arm)) * 0x100000001b3;
+        h = (h ^ key64(a.threaded.state, a.threaded.payload)) * 0x100000001b3;
+    }
     for i in 0..a.handlers_len {
         let target = a.handlers[i];
         h = (h ^ key64(target.operation, target.instance)) * 0x100000001b3;
@@ -1998,7 +2011,21 @@ fn addInstanceWith(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, r
         if error != Error.none { return 0, typeFailure(g, site, site_id); }
         signature = made;
     } else {
-        let made, error = signatureOf(g, tysOf(g, parameters), result);
+        // Keep the source type and arity for ordinary body lowering. The
+        // physical signature also carries the state and optional abort word.
+        var params = parameters;
+        var output = result;
+        if key.kind == InstanceKind.named && key.parent != 0 {
+            let plan = g.s.call_specs[key.parent - 1].threaded;
+            if plan.unit != 0 {
+                let input = g.s.tys[parameters.start];
+                params = saveTys(g, [input, plan.state]);
+                let tuple, err = g.types.tuple([result, plan.state, plan.payload]);
+                if err != Error.none { return 0, typeFailure(g, site, site_id); }
+                output = tuple;
+            }
+        }
+        let made, error = signatureOf(g, tysOf(g, params), output);
         if error != Error.none { return 0, typeFailure(g, site, site_id); }
         signature = made;
     }
@@ -3198,6 +3225,12 @@ fn packCallSpec(types: const wasmty::Types&, cs: CallSpec, out: u8[>..<]&) {
     out.push(cs.effect_vars_len);
     packU32(out, cs.host_ro_mask);
     packU32(out, cs.guest_view_mask);
+    packU32(out, cs.threaded.unit);
+    if cs.threaded.unit != 0 {
+        packU32(out, cs.threaded.arm);
+        out.push(cs.threaded.state as u8);
+        out.push(cs.threaded.payload as u8);
+    }
     out.push(cs.handlers_len);
     for i in 0..cs.handlers_len {
         packU32(out, cs.handlers[i].operation);
@@ -3236,6 +3269,12 @@ fn packCallSpecGrow(types: const wasmty::Types&, cs: CallSpec, out: u8[>..]&) {
     out.push(cs.effect_vars_len);
     packU32Grow(out, cs.host_ro_mask);
     packU32Grow(out, cs.guest_view_mask);
+    packU32Grow(out, cs.threaded.unit);
+    if cs.threaded.unit != 0 {
+        packU32Grow(out, cs.threaded.arm);
+        out.push(cs.threaded.state as u8);
+        out.push(cs.threaded.payload as u8);
+    }
     out.push(cs.handlers_len);
     for i in 0..cs.handlers_len {
         packTyGrow(types, cs.handlers[i].operation, out);
@@ -3290,6 +3329,18 @@ fn unpackCallSpec(
     cs.host_ro_mask = squid_bytes::get_u32(pkt, pos + 4);
     cs.guest_view_mask = squid_bytes::get_u32(pkt, pos + 8);
     pos += 12;
+    if pos + 4 > pkt.len { ok = false; return cs; }
+    cs.threaded.unit = squid_bytes::get_u32(pkt, pos);
+    pos += 4;
+    if cs.threaded.unit != 0 {
+        if pos + 6 > pkt.len { ok = false; return cs; }
+        cs.threaded.arm = squid_bytes::get_u32(pkt, pos);
+        cs.threaded.state = pkt[pos + 4];
+        cs.threaded.payload = pkt[pos + 5];
+        pos += 6;
+        if cs.threaded.arm == 0 || cs.threaded.state == 0 || cs.threaded.state >= wasmty::never ||
+            cs.threaded.payload >= wasmty::never { ok = false; return cs; }
+    }
     if pos >= pkt.len { ok = false; return cs; }
     cs.handlers_len = pkt[pos];
     pos += 1;
@@ -4810,7 +4861,10 @@ fn replayParallelEvents(
                 }
             }
             if !reused_inst {
-                let chosen, _ = allocateCallSpec(g, BindingRef { unit, binding }, call_spec, limit);
+                let chosen, accepted = allocateCallSpec(g, BindingRef { unit, binding }, call_spec, limit);
+                // A worker emitted extra argument and result words. Retry
+                // the caller if the coordinator cannot honor that ABI.
+                if !accepted && call_spec.threaded.unit != 0 { return false, Error.none; }
                 spec_id = chosen;
             }
             let real_id, err = namedWithSpec(g, BindingRef { unit, binding }, ty, spec_id, unused_holes, g.units[site_unit - 1], 0, ev_ctx);

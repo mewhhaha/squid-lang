@@ -337,6 +337,8 @@ struct HandlerStorage {
     active: bool = false,
 }
 struct Fn {
+    handler_state: Val = Val {},
+    handler_payload: Val = Val {},
     loop_cell: LoopCell = LoopCell {},
     handler_storage: HandlerStorage = HandlerStorage {},
     abort_depth: u32 = 0,
@@ -2508,6 +2510,14 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
             if f.inline_operation_frame != 0xffffffff {
+                if f.handler_state.len != 0 {
+                    // The proof accepted only the forwarding call immediately
+                    // before an abort transfer. The transfer still owns the
+                    // pending bit and the branch to the function exit.
+                    let payload, err = expr(g, f, m.call(id).arguments[0]);
+                    if err != Error.none { return neverVal(), err; }
+                    return unitVal(), copy(g, f, payload, f.handler_payload, id);
+                }
                 // In a scalar arm only the abort signal can observe the
                 // outer context. Restore it before stmt tests the pending bit.
                 let frame = f.inline_operation_frame;

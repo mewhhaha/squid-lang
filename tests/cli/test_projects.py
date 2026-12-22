@@ -825,6 +825,29 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
                 else:
                     self.assertIn(f"applied={count} fallback=0 ", trace)
 
+    def test_closed_handler_edits(self):
+        bench = ROOT / "benchmarks/typed-abort"
+        wallet = self.entry.parent / "wallet.sq"
+        budget = self.entry.parent / "budget.sq"
+        shop = (bench / "wallet.sq").read_text()
+        handler = (bench / "budget.sq").read_text()
+        wallet.write_text(shop)
+        budget.write_text(handler)
+        self.entry.write_bytes((bench / "checked.sq").read_bytes())
+        with self.session() as server:
+            for body, rule, expected in [
+                (shop, handler, (47, 97)),
+                (shop.replace("spend 3", "spend 5"), handler, (45, 95)),
+                (shop, handler.replace("abort cost", "abort balance"), (47, 77)),
+                (shop, handler.replace("abort cost", "abort cost + 1"), (47, 107)),
+                (shop, handler, (47, 97)),
+            ]:
+                result = server.build(sources={wallet: body, budget: rule})
+                self.assertTrue(result.success, result.diagnostics)
+                self.wasm.write_bytes(result.wasm)
+                for cost, answer in zip(("2", "9"), expected):
+                    self.assertEqual(cli("run", self.wasm, "run", cost), str(answer))
+
     def test_handler_targets_across_separate_calls_and_edits(self):
         source = (ROOT / "compiler-goose/tests/fixtures/handler_calls.sq").read_text()
         self.entry.write_text(source)
@@ -842,6 +865,27 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
                 self.assertEqual(cli("run", self.wasm, "run", "0"), "0")
                 # The younger Reader Bool must not shadow Reader U32.
                 self.assertEqual(cli("run", self.wasm, "mixed", "42"), "42")
+
+    def test_parallel_state_handler_calls(self):
+        # Eight private ABIs per consumer. The state value is a parameter,
+        # while the arm body and scalar types are part of the call spec.
+        lines = ["type Sum is effect = { add: U32 -> Unit }"]
+        for group in range(9):
+            lines.extend(["@[noinline]", f"func send{group} (n: U32): Unit ! {{ Sum }} =>",
+                          "  use Sum.add n", "  return ()"])
+        for i in range(72):
+            lines.extend(["@[noinline]", f"func entry{i} (n: U32): U32 =>", "  let total = n",
+                          "  handler sum: Sum =>", f"    add x => total := self + x + {i}u32",
+                          f"  send{i // 8}.handle sum", "    .run n", "  return total"])
+        lines.extend(["io main (n: U32): U32 =>",
+                      "  return " + " + ".join(f"(entry{i} n) * {i + 1}u32" for i in range(72))])
+        trace = self.compare_medium_emission(lines)
+        if sys.platform == "linux":
+            self.assertIn("opens=1 ", trace)
+        wat = subprocess.check_output(["wasm2wat", self.wasm], text=True, timeout=30)
+        self.assertNotRegex(wat, r"(?m)call \$runtime\.stack$")
+        expected = sum((6 + i) * (i + 1) for i in range(72))
+        self.assertEqual(cli("run", self.wasm, "main", "3"), str(expected))
 
     def test_parallel_handler_specialization_budget(self):
         lines = ["type Sum is effect = { add: U32 -> Unit }", "@[noinline]",

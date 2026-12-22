@@ -4,6 +4,9 @@
 consumers. This benchmark measures calls in the presence of typed aborts,
 including the cost of crossing a handler, recovering and running cleanup.
 
+[Passing state through specialized functions](state-calls.md) compares
+ordinary compiler lowering with the installation prototype, including
+conditional operations, early returns and wide state.
 [Skipping handler installation](elision.md) measures a closed scalar
 consumer against two explicit `Result` controls and explains a V8 slowdown
 in an unrelated export.

@@ -296,6 +296,9 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
     }
     let n = m.node(id);
     if m.node(n.a).tag == core::Tag.operation_value {
+        if f.handler_state.len != 0 {
+            return threadedOperation(g, f, id, abort_checked);
+        }
         if f.lexical_len > 0 || squid_direct_writer::reportAllocEnabled() {
             let result, handled, err = lexicalOperation(g, f, n.a, n.b, id, abort_checked);
             if handled { return result, err; }
@@ -686,7 +689,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             is_partial_closure = true;
         } else if operation_frame != 0xffffffff {
             var budget: i64 = 32;
-            if !smallHandlerBody(lm, final_body, budget, promote_cell) { return neverVal(), false, Error.none; }
+            if !smallHandlerBody(lm, final_body, budget, promote_cell, g) { return neverVal(), false, Error.none; }
         } else {
             var budget: i64 = 256;
             // Inline the installation around the run thunk. Its body can
@@ -882,7 +885,15 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         }
     }
     var loaded_kc = kc;
-    if operation_frame != 0xffffffff {
+    let saved_cell = f.loop_cell;
+    let threaded = operation_frame != 0xffffffff && f.handler_state.len != 0;
+    if threaded {
+        // Reuse promoted-cell reads (including snapshots) and writes. There
+        // is no backing address to load or flush at a loop boundary.
+        f.loop_cell = LoopCell { address: operation_frame, value: f.handler_state };
+        loaded_kc.caps[0] = valOf1(g, kc.cap_tys[0], operation_frame);
+        intmap::put(g.s.map_pool, f.with_cells, kc.cap_bindings[0], f.handler_state.ty);
+    } else if operation_frame != 0xffffffff {
         // Load the cell only after accepting the inline. A declined
         // operation keeps the original direct-call instruction sequence.
         let start = g.s.code.len;
@@ -931,6 +942,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         f.inline_operation_frame = operation_frame;
     }
     let body_val, b_err = stmt(g, f, final_body);
+    if threaded { f.loop_cell = saved_cell; }
     f.inline_operation_frame = saved_frame;
     f.lexical_len = saved_lexical;
     var final_err = b_err;

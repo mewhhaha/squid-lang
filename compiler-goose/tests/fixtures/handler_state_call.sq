@@ -1,0 +1,35 @@
+type Counter is effect = { advance: U32 -> U32 }
+
+@[noinline]
+func count (step: U32): U32 ! { Counter } =>
+  let total = 0u32
+  for i in 0..4:
+    if i == 2: return total
+    use before <- Counter.advance (step + i)
+    total := self + before
+  return total
+
+const bounded: Counter = handler run:
+  let current = 10u32
+  func advance amount =>
+    let previous = current
+    current := self + 1
+    if amount > previous: abort previous + 1
+    current := self - amount
+    return previous
+  try:
+    use total <- run ()
+    return total + current
+  catch rejected:
+    return rejected * 100 + current
+
+io run (step: U32): U32 => (count.handle bounded).run step
+
+io wide (step: U32): U64 =>
+  let current = 4294967296u64
+  handler tick: Counter =>
+    advance amount =>
+      current := self + 3u64
+      return amount
+  let value = (count.handle tick).run step
+  return current

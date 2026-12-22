@@ -953,6 +953,9 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
             if key.kind!=emit::InstanceKind.named || key.parent==0 {continue;}
             if key.parent>s.call_specs.len {return false;}
             let cs .= s.call_specs[key.parent-1];
+            // The private ABI depends on both the consumer proof and the
+            // handler closure. Recheck both before reusing either body.
+            if cs.threaded.unit!=0 && (key.unit==changed_unit || cs.threaded.unit==changed_unit) {return false;}
             for si in 0..cs.len {
                 let slot=cs.slots[si];
                 if slot.unit!=changed_unit {continue;}

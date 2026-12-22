@@ -287,6 +287,305 @@ fn handlerAddress(g: Generator&, f: Fn&, bytes: u32) -> u32 {
     return address;
 }
 
+fn stateLocal(m: const Module&, id: u32) -> bool {
+    let binding = localRef(m, id);
+    if binding == 0 { return false; }
+    let kind = m.binding(binding).kind;
+    return kind == squid_reuse_principal_interface::Kind.local || kind == squid_reuse_principal_interface::Kind.parameter;
+}
+
+fn plainOperation(m: const Module&, id: u32) -> bool {
+    if m.node(id).tag != core::Tag.operation_value { return false; }
+    let info = m.operationValue(id);
+    return info.witness == 0 && info.witness_result == 0 && info.capability == 0 &&
+        info.instance.unit == 0 && info.instance.decl == 0;
+}
+
+fn localArm(m: const Module&, id: u32) -> u32 {
+    if m.node(id).tag != core::Tag.with_handle { return 0; }
+    let parts = m.children(id);
+    if parts.len != 2 { return 0; }
+    let binding = m.node(parts[0]);
+    let provider = m.node(parts[1]);
+    if binding.tag != core::Tag.bind || binding.c != 1 || provider.tag != core::Tag.effect_provider ||
+        !plainOperation(m, provider.a) || m.node(provider.b).tag != core::Tag.closure { return 0; }
+    let captures = m.closureCaptures(provider.b);
+    if captures.len != 1 || !stateLocal(m, binding.b) || captures[0] != localRef(m, binding.b) { return 0; }
+    return provider.b;
+}
+
+// Peel only an ordinary function body with its own final return.
+fn localSuite(m: const Module&, root: u32) -> u32 {
+    let n = m.node(root);
+    if n.tag != core::Tag.block_ || n.c != 0 || n.b != 1 { return 0; }
+    let ret = m.node(m.children(root)[0]);
+    if ret.tag != core::Tag.return_ || ret.b != root { return 0; }
+    let scope_node = m.node(ret.a);
+    if scope_node.tag != core::Tag.block_ || scope_node.c != 0 { return 0; }
+    return ret.a;
+}
+
+fn localSignal(g: Generator&, m: const Module&, id: u32, receiver: u32) -> bool {
+    if m.node(id).tag != core::Tag.call || m.children(id).len != 1 { return false; }
+    let ref = g.resolve(m, m.call(id).target);
+    if !g.hasUnit(ref.unit) { return false; }
+    let sm .= g.units[ref.unit - 1];
+    let body .= sm.body(ref.binding);
+    if !body || sm.name(body.declaration_name) != "Abort.signal" || sm.bodyParameters(body).len != 1 { return false; }
+    let sequence = localSuite(sm, body.root);
+    if sequence == 0 { return false; }
+    let parts = sm.children(sequence);
+    if parts.len != 2 { return false; }
+    let take = sm.node(parts[0]);
+    let ret = sm.node(parts[1]);
+    if take.tag != core::Tag.bind || take.c != 0 || ret.tag != core::Tag.return_ ||
+        ret.b != body.root || localRef(sm, ret.a) != take.a { return false; }
+    let send = sm.node(take.b);
+    g.recordInlined(ref.unit, ref.binding);
+    return send.tag == core::Tag.apply && plainOperation(sm, send.a) &&
+        sm.operationValue(send.a).identity == m.operationValue(receiver).identity &&
+        localRef(sm, send.b) == sm.bodyParameters(body)[0].binding;
+}
+
+// Prove that every effect in this consumer is a direct use of this one
+// operation. A first-class operation, helper call or nested handler can
+// observe the dynamic context even when no closure escapes the call.
+recursive fn closedOperations(m: const Module&, id: u32, op_id: squid_check_types::NominalIdentity, budget: i64&, sites: u32&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant => { return isScalarCoreType(m, n.ty); },
+        reference => { return stateLocal(m, id) && isScalarCoreType(m, n.ty); },
+        scalar, logical => {
+            return closedOperations(m, n.a, op_id, budget, sites) && closedOperations(m, n.b, op_id, budget, sites);
+        },
+        bind => { return m.binding(n.a).scheme.variables.len == 0 && closedOperations(m, n.b, op_id, budget, sites); },
+        return_ => { return closedOperations(m, n.a, op_id, budget, sites); },
+        if_value, if_stmt => {
+            return closedOperations(m, n.a, op_id, budget, sites) && closedOperations(m, n.b, op_id, budget, sites) &&
+                closedOperations(m, n.c, op_id, budget, sites);
+        },
+        block_, suite => {
+            if n.c != 0 { return false; }
+            for child in m.children(id) {
+                if !closedOperations(m, child, op_id, budget, sites) { return false; }
+            }
+            return true;
+        },
+        loop_ => {
+            let range_info = m.loopInfo(id);
+            if range_info.kind != core::LoopKind.range { return false; }
+            return closedOperations(m, range_info.first, op_id, budget, sites) && closedOperations(m, range_info.end, op_id, budget, sites) &&
+                closedOperations(m, range_info.body, op_id, budget, sites);
+        },
+        apply => {
+            sites += 1;
+            return sites <= 8 && plainOperation(m, n.a) && m.operationValueArguments(n.a).len == 0 &&
+                m.operationValue(n.a).identity == op_id && isScalarCoreType(m, n.ty) && closedOperations(m, n.b, op_id, budget, sites);
+        },
+        _ => { return false; },
+    }
+}
+
+// The scalar arm uses the ordinary inline lambda emitter. Its only possible
+// call is the proven abort forwarder. The enclosing function label receives
+// both normal returns and abort transfers before pushing the hidden results.
+recursive fn threadedOperation(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    let n = m.node(id);
+    let spec = g.s.instances[f.instance_id].key.parent;
+    let plan = g.s.call_specs[spec - 1].threaded;
+    let signature, serr = lower(g, f, m.operationValue(n.a).signature, n.a);
+    if serr != Error.none { return neverVal(), serr; }
+    let argument, aerr = expr(g, f, n.b);
+    if aerr != Error.none || argument.ty == wasmty::never { return argument, aerr; }
+    let cell, cerr = g.types.cell(plan.state);
+    if cerr != Error.none { return neverVal(), cerr; }
+    var closure = KnownClosure { kind: 2, unit: plan.unit, id: plan.arm, full_ty: signature, depth: f.depth, cap_count: 1 };
+    closure.cap_bindings[0] = g.units[plan.unit - 1].closureCaptures(plan.arm)[0];
+    closure.cap_tys[0] = cell;
+    let args = g.saveVals([argument]);
+    let chain: u32[8] = [0; 8];
+    let saved = f.abort_depth;
+    f.abort_depth = abortTarget(g, f);
+    let value, used, err = tryInlineKnownLambda(g, f, closure, args, chain, 0, id, false, w(g, f.handler_state, 0));
+    f.abort_depth = saved;
+    if err != Error.none { return neverVal(), err; }
+    if !used { return neverVal(), g.fail(m, id, "invalid state-passing handler specialization"); }
+    abort_checked = true;
+    return value, Error.none;
+}
+
+// A direct application, or the compiler-generated thunk used by 'run'.
+// Arguments and the initial state are already evaluated by the caller.
+fn stateConsumer(g: const Generator&, f: const Fn&, invoke: u32) -> BindingRef, Val {
+    let m .= g.units[f.unit - 1];
+    let call = m.node(invoke);
+    let no = BindingRef { 0, 0 };
+    if call.tag != core::Tag.apply || m.node(call.a).tag != core::Tag.reference { return no, Val {}; }
+    if !stateLocal(m, call.a) {
+        if !stateLocal(m, call.b) { return no, Val {}; }
+        let arg, ok = bindGet(g, f, localRef(m, call.b));
+        let _, cell = withCellType(g, f, localRef(m, call.b));
+        if !ok || cell { return no, Val {}; }
+        return g.resolve(m, m.reference(call.a)), arg;
+    }
+    if m.node(call.b).tag != core::Tag.constant || m.typeOf(call.b) != squid_check_types::unit { return no, Val {}; }
+    let thunk, ok = bindGet(g, f, localRef(m, call.a));
+    if !ok || thunk.len != 2 { return no, Val {}; }
+    let idx = findKnownClosure(f, w(g, thunk, 0), w(g, thunk, 1));
+    if idx < 0 { return no, Val {}; }
+    let kc = f.known_closures[idx];
+    if kc.kind != 2 || kc.cap_count != 1 || kc.caps_from_env || kc.evidence_context != 0 { return no, Val {}; }
+    let cm .= g.units[kc.unit - 1];
+    let body = cm.node(cm.closure(kc.id).body);
+    if body.tag != core::Tag.apply || cm.node(body.a).tag != core::Tag.reference ||
+        stateLocal(cm, body.a) || !stateLocal(cm, body.b) || localRef(cm, body.b) != kc.cap_bindings[0] { return no, Val {}; }
+    return g.resolve(cm, cm.reference(body.a)), kc.caps[0];
+}
+
+recursive fn tryStateCall(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
+    if f.lexical_len != 0 || f.handles_len != 0 || g.s.rt_has_fork || g.s.has_use_batch || g.s.replaying ||
+        g.s.instances[f.instance_id].inferring || update_wb_depth != 0 || f.call_spec_depth >= 4 {
+        return neverVal(), false, Error.none;
+    }
+    let m .= g.units[f.unit - 1];
+    var arm = localArm(m, id);
+    if arm == 0 { return neverVal(), false, Error.none; }
+    var inner = id;
+    var receiver: u32 = 0;
+    var receipt: u32 = 0;
+    var success: u32 = 0;
+    var empty = Val {};
+    var tag: u32 = 0;
+    var payload: Ty = 0;
+    // Typed recovery wraps the stateful installation in a second handler.
+    // Prove the receiver saves exactly the forwarded payload and that the
+    // success expression cannot observe the removed receiver.
+    let scope = m.node(id).a;
+    let scope_node = m.node(scope);
+    if scope_node.tag == core::Tag.block_ && scope_node.c == 2 && scope_node.b == 3 {
+        if f.abort_depth == 0 || g.s.rt.abort_pending == 0 { return neverVal(), false, Error.none; }
+        let catcher = m.closure(arm);
+        let save_site = m.node(catcher.body);
+        if save_site.tag != core::Tag.block_ || save_site.b != 1 || save_site.c != 0 { return neverVal(), false, Error.none; }
+        let save = m.node(m.children(catcher.body)[0]);
+        let failure = m.closureCaptures(arm)[0];
+        if save.tag != core::Tag.bind || save.c != failure + 2 || m.node(save.b).tag != core::Tag.construct ||
+            localRef(m, m.node(save.b).b) != catcher.parameter.binding { return neverVal(), false, Error.none; }
+        let slot, present = bindGet(g, f, failure);
+        let _, nested = withCellType(g, f, failure);
+        if !present || nested || slot.len != 2 || tagOf(g, slot.ty) != wasmty::Tag.nominal { return neverVal(), false, Error.none; }
+        let args = g.types.nominalArguments(slot.ty);
+        if args.len != 1 || !isWideLoopCell(tagOf(g, args[0])) { return neverVal(), false, Error.none; }
+        let owns, own_err = g.holdsMemory(slot.ty);
+        if owns || own_err != Error.none { return neverVal(), false, Error.none; }
+        payload = args[0];
+        empty = slot;
+        tag = m.constructor(m.node(save.b).a).tag;
+        receiver = m.node(m.children(id)[1]).a;
+        let steps = m.children(scope);
+        let take = m.node(steps[1]);
+        let ret = m.node(steps[2]);
+        if m.node(steps[0]).tag != core::Tag.constant || take.tag != core::Tag.bind || take.c != 0 ||
+            ret.tag != core::Tag.return_ || ret.b != scope { return neverVal(), false, Error.none; }
+        receipt = take.a;
+        success = ret.a;
+        inner = take.b;
+        arm = localArm(m, inner);
+        if arm == 0 { return neverVal(), false, Error.none; }
+        let result = m.node(success);
+        if localRef(m, success) != receipt && ((result.tag != core::Tag.associated && result.tag != core::Tag.scalar) ||
+            !isPureU32Op(result.op) || localRef(m, result.a) != receipt ||
+            localRef(m, result.b) != m.node(m.children(inner)[0]).a) { return neverVal(), false, Error.none; }
+    }
+    if !isScalarCoreType(m, m.closure(arm).parameter.ty) { return neverVal(), false, Error.none; }
+    let state = m.closureCaptures(arm)[0];
+    let initial, found = bindGet(g, f, state);
+    let _, shared = withCellType(g, f, state);
+    if !found || shared || initial.len != 1 || !isWideLoopCell(tagOf(g, initial.ty)) { return neverVal(), false, Error.none; }
+    let operation = m.node(m.children(inner)[1]).a;
+    if m.operationValueArguments(operation).len != 0 { return neverVal(), false, Error.none; }
+    var budget: i64 = 32;
+    var promote = true;
+    if !smallHandlerBody(m, m.closure(arm).body, budget, promote, g, receiver) { return neverVal(), false, Error.none; }
+    let target, argument = stateConsumer(g, f, m.node(inner).a);
+    if !g.hasUnit(target.unit) || !isScalarTag(tagOf(g, argument.ty)) { return neverVal(), false, Error.none; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || body.exported || !body.is_function || tm.bodyParameters(body).len != 1 ||
+        body.scheme.variables.len != 0 || body.scheme.obligations.len != 0 { return neverVal(), false, Error.none; }
+    // Specializing a widely shared consumer for a few arms leaves all
+    // other sites paying for the general implementation as well.
+    let limit: u8 = 8;
+    if bindingUses(g, tm, target.binding) > limit { return neverVal(), false, Error.none; }
+    var sites: u32 = 0;
+    budget = 256;
+    if !closedOperations(tm, body.root, m.operationValue(operation).identity, budget, sites) || sites == 0 {
+        return neverVal(), false, Error.none;
+    }
+    let callee, terr = g.types.lower(tm, tm.binding(body.binding).ty, Env {});
+    if terr != Error.none || tagOf(g, callee) != wasmty::Tag.function { return neverVal(), false, Error.none; }
+    let arrow = g.types.node(callee);
+    if success != 0 && m.node(success).tag == core::Tag.associated &&
+        (arrow.b != wasmty::u32_ || initial.ty != wasmty::u32_) { return neverVal(), false, Error.none; }
+    if arrow.a != argument.ty || (arrow.b != wasmty::unit && !isScalarTag(tagOf(g, arrow.b))) { return neverVal(), false, Error.none; }
+    let plan = emit::StateCall { m.unit, arm, initial.ty, payload };
+    let spec = emit::CallSpec { threaded: plan, depth: f.call_spec_depth + 1 };
+    let spec_id = g.findCallSpec(spec);
+    var instance: u32 = 0;
+    var exists = false;
+    if spec_id != 0 {
+        let key = emit::InstanceKey { emit::InstanceKind.named, target.unit, target.binding, callee, spec_id, 0 };
+        instance, exists = g.find(key);
+    }
+    if exists {
+        g.recordDep(instance);
+    } else if g.s.parallel_readonly {
+        let provisional, err = g.namedWithParallelSpec(target, callee, spec, limit, false, m, id, 0);
+        if err != Error.none { return neverVal(), true, err; }
+        instance = provisional;
+    } else {
+        let chosen, accepted = g.allocateCallSpec(target, spec, limit);
+        if !accepted { return neverVal(), false, Error.none; }
+        let made, err = g.namedWithSpec(target, callee, chosen, false, m, id, 0);
+        if err != Error.none { return neverVal(), true, err; }
+        instance = made;
+    }
+    push(g, argument);
+    push(g, initial);
+    callf(g, g.s.instances[instance].function);
+    let rejected, perr = pop(g, f, payload, id);
+    if perr != Error.none { return neverVal(), true, perr; }
+    let final, ferr = pop(g, f, initial.ty, id);
+    if ferr != Error.none { return neverVal(), true, ferr; }
+    let value, verr = pop(g, f, arrow.b, id);
+    if verr != Error.none { return neverVal(), true, verr; }
+    bindPut(g, f, m.node(m.children(inner)[0]).a, final);
+    if receiver == 0 { return value, true, Error.none; }
+    bindPut(g, f, receipt, value);
+    refine(g, f, m.binding(receipt).ty, value.ty);
+    let slot, serr = fresh(g, f, empty.ty, id);
+    if serr != Error.none { return neverVal(), true, serr; }
+    let init_err = copy(g, f, empty, slot, id);
+    if init_err != Error.none { return neverVal(), true, init_err; }
+    bindPut(g, f, m.node(m.children(id)[0]).a, slot);
+    gget(g, g.s.rt.abort_pending);
+    let failed = open(g, f, OP_if_);
+    let saved, werr = wrapVariant(g, f, empty.ty, tag, rejected, id);
+    if werr != Error.none { return neverVal(), true, werr; }
+    let cerr = copy(g, f, saved, slot, id);
+    if cerr != Error.none { return neverVal(), true, cerr; }
+    f.abort_sources += 1;
+    abortExit(g, f, false);
+    close(g, f);
+    let answer, aerr = expr(g, f, success);
+    return answer, true, aerr;
+}
+
+
 // `with Effect = { ... }: suite`: allocates stack cells for linearly shadowed
 // outer locals, pushes provider frames, runs `suite`, and reads final cell
 // values into the post-`with` bindings.
@@ -294,6 +593,8 @@ recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let mark = f.lexical_len;
     if !adjacentSetup(g, f.handler_storage.body_at) { f.handler_storage = HandlerStorage {}; }
     f.handler_storage.active = literalSetup(g, f, id);
+    let local_value, used, local_error = tryStateCall(g, f, id);
+    if used { f.handler_storage = HandlerStorage {}; return local_value, local_error; }
     let value, error = withHandleNodeBody(g, f, id);
     f.handler_storage = HandlerStorage {};
     f.lexical_len = mark;
@@ -606,19 +907,20 @@ fn simpleHandler(g: Generator&, target: u32) -> bool {
 // Keep duplication bounded and exclude closures, new frames, loops and
 // forwarding. Only the signal immediately before an abort transfer can
 // invoke the installing context. Its argument must also be scalar.
-recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&, promote: bool&) -> bool {
+recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&, promote: bool&, g: Generator&, receiver: u32 = 0xffffffff) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
     budget -= 1;
     let n = m.node(id);
     match n.tag {
-        constant, reference => { return isScalarCoreType(m, n.ty); },
+        constant => { return isScalarCoreType(m, n.ty); },
+        reference => { return (receiver == 0xffffffff || stateLocal(m, id)) && isScalarCoreType(m, n.ty); },
         panic => { return n.c == core::abort_transfer; },
-        scalar, logical => { return smallHandlerBody(m, n.a, budget, promote) && smallHandlerBody(m, n.b, budget, promote); },
-        bind => { return m.binding(n.a).scheme.variables.len == 0 && smallHandlerBody(m, n.b, budget, promote); },
-        return_ => { return smallHandlerBody(m, n.a, budget, promote); },
+        scalar, logical => { return smallHandlerBody(m, n.a, budget, promote, g, receiver) && smallHandlerBody(m, n.b, budget, promote, g, receiver); },
+        bind => { return m.binding(n.a).scheme.variables.len == 0 && smallHandlerBody(m, n.b, budget, promote, g, receiver); },
+        return_ => { return smallHandlerBody(m, n.a, budget, promote, g, receiver); },
         if_value, if_stmt => {
-            return smallHandlerBody(m, n.a, budget, promote) && smallHandlerBody(m, n.b, budget, promote) && smallHandlerBody(m, n.c, budget, promote);
+            return smallHandlerBody(m, n.a, budget, promote, g, receiver) && smallHandlerBody(m, n.b, budget, promote, g, receiver) && smallHandlerBody(m, n.c, budget, promote, g, receiver);
         },
         block_, suite => {
             if n.c != 0 { return false; }
@@ -629,6 +931,7 @@ recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&, promote: 
                     if next.tag != core::Tag.return_ || next.a == 0 { return false; }
                     let stop = m.node(next.a);
                     if stop.tag != core::Tag.panic || stop.c != core::abort_transfer { return false; }
+                    if receiver != 0xffffffff && (receiver == 0 || !localSignal(g, m, child, receiver)) { return false; }
                     let args = m.call(child).arguments;
                     // Flush before the signal. A complex payload could still
                     // change the cell during argument evaluation.
@@ -636,8 +939,8 @@ recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&, promote: 
                     let payload = m.node(args[0]);
                     if payload.tag != core::Tag.constant && payload.tag != core::Tag.reference { promote = false; }
                     budget -= 1;
-                    if !smallHandlerBody(m, args[0], budget, promote) { return false; }
-                } else if !smallHandlerBody(m, child, budget, promote) { return false; }
+                    if !smallHandlerBody(m, args[0], budget, promote, g, receiver) { return false; }
+                } else if !smallHandlerBody(m, child, budget, promote, g, receiver) { return false; }
             }
             return true;
         },

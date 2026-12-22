@@ -113,13 +113,78 @@ class Codegen(unittest.TestCase):
         cli("run", module, "order", "0", status=3)
         self.assertEqual(cli("run", module, "passthrough", "4294967295"), "4294967295")
 
+    def test_state_call_exits(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/handler_state_call", "--no-cache")
+        counts = re.findall(r"^  \(func \$named\.count#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(len(counts), 2)
+        self.assertIn("(param i32 i32) (result i32 i32 i32)", wat)
+        self.assertIn("(param i32 i64) (result i32 i64)", wat)
+        self.assertEqual(stack_requests(wat), [])
+        for body in counts:
+            self.assertNotRegex(body, r"call |call_indirect|\.(load|store)")
+        # The second advance reads the first update. Either rejection must
+        # publish the increment made before the guard, including to catch.
+        for step, expected in [(2, 26), (5, 17), (6, 606), (11, 1111)]:
+            self.assertEqual(cli("run", module, "run", str(step)), str(expected))
+        self.assertEqual(cli("run", module, "wide", "12"), "4294967302")
+
+    def test_closed_handler(self):
+        for name, consumer, expected in [
+            ("checked", "shop", ["49", "42", "87", "97"]),
+            ("repeated", "cart", ["49", "42", "87", "97"]),
+            ("in_loop", "cart", ["266", "42", "80", "98"]),
+        ]:
+            with self.subTest(program=name):
+                module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
+                self.assertNotRegex(wat, r"(?m)call \$runtime\.stack$")
+                self.assertNotIn("call_indirect", wat)
+                self.assertNotIn("call $named.Abort.signal#", wat)
+                self.assertIn("call $named." + consumer + "#", wat)
+                worker, = re.findall(rf"^  \(func \$named\.{consumer}#.*?(?=^  \()", wat, re.M | re.S)
+                self.assertIn("(param i32 i32) (result i32 i32 i32)", worker)
+                self.assertNotRegex(worker, r"global\.get|i32\.(load|store)|call ")
+                for cost, answer in zip(("0", "7", "8", "9"), expected):
+                    self.assertEqual(cli("run", module, "run", cost), answer)
+
+    def test_closed_handler_cleanup_and_dynamic_operation(self):
+        bench = ROOT / "benchmarks/typed-abort"
+        wallet = (bench / "wallet.sq").read_text()
+        budget = (bench / "budget.sq").read_text()
+        (self.work / "checked.sq").write_bytes((bench / "checked.sq").read_bytes())
+        (self.work / "wallet.sq").write_text(wallet)
+        # Both a successful purchase of 0 and a rejected 9 leave 7.
+        (self.work / "budget.sq").write_text(budget.replace(
+            "return cost * 10 + balance",
+            'return cost * 10 + balance\n  finally:\n    if balance == 7: return @panic "cleanup"'))
+        module, wat = self.build(str(self.work / "checked"), "--no-cache")
+        self.assertEqual(stack_requests(wat), [])
+        result = subprocess.check_output(
+            ["wasm-interp", module, "-r", "run", "-a", "i32:0", "-r", "run", "-a", "i32:9",
+             "-r", "run", "-a", "i32:2"], text=True, timeout=30)
+        self.assertEqual(result.count("unreachable executed"), 2)
+        self.assertIn("run(i32:2) => i32:47", result)
+
+        # A first-class operation is outside the proof. Keep its dynamic frame.
+        (self.work / "budget.sq").write_text(budget)
+        (self.work / "wallet.sq").write_text(wallet.replace(
+            "use Wallet.spend 3", "let perform = Wallet.spend\n  use perform 3"))
+        module, wat = self.build(str(self.work / "checked"), "--no-cache")
+        self.assertTrue(stack_requests(wat))
+        self.assertEqual(cli("run", module, "run", "9"), "97")
+
     def test_stateful_handler_in_loop(self):
+        bench = ROOT / "benchmarks/typed-abort"
+        (self.work / "wallet.sq").write_bytes((bench / "wallet.sq").read_bytes())
         for name, calls, expected in [
             ("repeated", 1, ["49", "42", "87", "97"]),
             ("in_loop", 0, ["266", "42", "80", "98"]),
         ]:
             with self.subTest(program=name):
-                module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
+                # A nontrivial success expression still needs the ordinary path.
+                source = (bench / (name + ".sq")).read_text()
+                (self.work / (name + ".sq")).write_text(
+                    source.replace("receipt + balance", "receipt + balance + 0"))
+                module, wat = self.build(str(self.work / name), "--no-cache")
                 cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
                 # The repeated cart also has one ordinary spend after the loop.
                 self.assertEqual(cart.count("call $lambda."), calls)
@@ -197,20 +262,19 @@ class Codegen(unittest.TestCase):
                 self.assertEqual(cli("run", module, "run", "4"), aborted)
 
     def test_handler_dispatch(self):
-        for name, success, failure, reservations in [
-            ("checked", "47", "97", [64]),
-            ("nested", "47", "1097", [48, 64]),
+        for name, success, failure, reservations, calls in [
+            ("checked", "47", "97", [], 0),
+            ("nested", "47", "1097", [48, 64], 2),
         ]:
             with self.subTest(program=name):
                 module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
-                # Wallet and abort receiver each need only a cell and frame.
-                # The outer recovery scope has a separate reservation.
+                # A nested recovery scope keeps both reservations.
                 self.assertEqual(stack_requests(wat), reservations)
                 # Only the abort receiver may still require an indirect call.
                 self.assertLessEqual(len(re.findall(r"\b(?:return_)?call_indirect\b", wat)), 1)
                 shop, = re.findall(r"^  \(func \$named\.shop#.*?(?=^  \()", wat, re.M | re.S)
                 self.assertNotIn("call_indirect", shop)
-                self.assertEqual(shop.count("call $lambda."), 2)
+                self.assertEqual(shop.count("call $lambda."), calls)
                 self.assertEqual(cli("run", module, "run", "2"), success)
                 self.assertEqual(cli("run", module, "run", "9"), failure)
 
@@ -283,6 +347,17 @@ io run (n: U32): U32 =>
 
         # Same operation and function, two installations. Only one can abort.
         module, wat = self.build(cases + "stateful", "--no-cache")
+        self.assertEqual(len(bodies(wat, "shop")), 2)
+        self.assertTrue(all(not re.search(guard, body) for body in bodies(wat, "shop")))
+        self.assertEqual(cli("run", module, "run", "8"), "41")
+        self.assertEqual(cli("run", module, "probe", "8"), "87")
+
+        # Keep the original pending-bit check on the ordinary fallback too.
+        for name in ("wallet", "budget", "stateful"):
+            source = (ROOT / "benchmarks/typed-abort" / (name + ".sq")).read_text()
+            (self.work / (name + ".sq")).write_text(
+                source.replace("receipt + balance", "receipt + balance + 0"))
+        module, wat = self.build(str(self.work / "stateful"), "--no-cache")
         run, = bodies(wat, "run")
         self.assertNotRegex(run, guard)
         shops = bodies(wat, "shop")
