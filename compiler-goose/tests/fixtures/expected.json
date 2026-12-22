@@ -4027,11 +4027,11 @@
      "syntax_nodes": 210,
      "type_nodes": 326,
      "type_versions": 35,
-     "wasm_bytes": 6159
+     "wasm_bytes": 6171
     }
    ],
-   "wasm_bytes": 6159,
-   "wasm_sha256": "56511c928da583ba34356648f68aea5ed70f95672d412a62e6b91b56ae101ded"
+   "wasm_bytes": 6171,
+   "wasm_sha256": "1c0ebaf331c326f5c57db2f40e7c3aafa0be4a7d6fdcb7eef04d2e531a9566ba"
   },
   "handler_lifecycle.sq": {
    "exit": 0,

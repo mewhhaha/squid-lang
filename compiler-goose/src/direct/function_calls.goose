@@ -236,7 +236,7 @@ fn methodCallee(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, id: 
     return calleeOf(g, f, target, arguments, id);
 }
 
-recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val, Error {
     let is_tail = f.tail_call_node == id;
     f.tail_call_node = 0;
     let m .= g.units[f.unit - 1];
@@ -297,7 +297,7 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let n = m.node(id);
     if m.node(n.a).tag == core::Tag.operation_value {
         if f.lexical_len > 0 || squid_direct_writer::reportAllocEnabled() {
-            let result, handled, err = lexicalOperation(g, f, n.a, n.b, id);
+            let result, handled, err = lexicalOperation(g, f, n.a, n.b, id, abort_checked);
             if handled { return result, err; }
         }
         // The operation is fixed even if the installed implementation is
@@ -637,7 +637,7 @@ recursive fn bindingCapturedInBody(m: const Module&, id: u32, binding: u32, left
     }
 }
 
-recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool) -> Val, bool, Error {
+recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, operation_frame: u32 = 0xffffffff) -> Val, bool, Error {
     if f.inline_depth >= 20 {
         return neverVal(), false, Error.none;
     }
@@ -683,6 +683,9 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
                 return neverVal(), false, Error.none;
             }
             is_partial_closure = true;
+        } else if operation_frame != 0xffffffff {
+            var budget: i64 = 32;
+            if !smallHandlerBody(lm, final_body, budget) { return neverVal(), false, Error.none; }
         } else {
             var budget: i64 = 256;
             // Inline the installation around the run thunk. Its body can
@@ -878,6 +881,14 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         }
     }
     var loaded_kc = kc;
+    if operation_frame != 0xffffffff {
+        // Load the cell only after accepting the inline. A declined
+        // operation keeps the original direct-call instruction sequence.
+        let env_local = local32(g, f);
+        lget(g, operation_frame); loadI32(g, 8); lset(g, env_local);
+        loaded_kc.caps[0] = valOf1(g, kc.cap_tys[0], env_local);
+        intmap::put(g.s.map_pool, f.with_cells, kc.cap_bindings[0], g.types.node(kc.cap_tys[0]).a);
+    }
     if loaded_kc.caps_from_env && loaded_kc.cap_count > 0 {
         let ok_load = lambdaLoadCaptures(g, f, loaded_kc.env_local, loaded_kc.cap_tys, loaded_kc.cap_count as i64, loaded_kc);
         assert(ok_load);
@@ -896,7 +907,15 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             intmap::put(g.s.map_pool, f.unique_boxed, param_bs[pi], 1 | pflag);
         }
     }
+    let saved_lexical = f.lexical_len;
+    let saved_frame = f.inline_operation_frame;
+    if operation_frame != 0xffffffff {
+        f.lexical_len = 0;
+        f.inline_operation_frame = operation_frame;
+    }
     let body_val, b_err = stmt(g, f, final_body);
+    f.inline_operation_frame = saved_frame;
+    f.lexical_len = saved_lexical;
     var final_err = b_err;
     if final_err == Error.none {
         let derr = deliver(g, f, body_val, slot, final_body);

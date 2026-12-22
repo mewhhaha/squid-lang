@@ -333,6 +333,7 @@ struct Fn {
     abort_sources: u64 = 0,
     lexical: LexicalFrame[16] = [LexicalFrame {}; 16],
     lexical_len: i64 = 0,
+    inline_operation_frame: u32 = 0xffffffff,
     response_allocation: u32 = 0,
     // Valid only during emission of a straight-line, pre-sized append loop.
     append_slot: u32 = 0xffffffff,
@@ -2421,7 +2422,8 @@ recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = f
     let s .= g.s;
     let labels = s.labels.len;
     let before = f.abort_sources;
-    let value, error = exprInner(g, f, id, first_statement_done);
+    var abort_checked = false;
+    let value, error = exprInner(g, f, id, first_statement_done, abort_checked);
     if error != Error.none {
         if error == Error.unsupported { g.recordFailure(m, id); }
         // The rest is unreachable; close what the operand left open.
@@ -2432,7 +2434,7 @@ recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = f
         return neverVal(), Error.none;
     }
     if value.ty != wasmty::never && id != 0 {
-        if f.abort_sources != before {
+        if !abort_checked && f.abort_sources != before {
             match m.node(id).tag {
                 call, apply, with_handle, associated => { abortExit(g, f, true); },
                 _ => {},
@@ -2451,7 +2453,7 @@ fn refine(g: Generator&, f: Fn&, ty: TId, actual: Ty) {
     if g.types.isNoVars(f.unit, ty) { return; }
     g.types.match_(g.units[f.unit - 1], ty, actual, f.env);
 }
-recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = false) -> Val, Error {
+recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: bool, abort_checked: bool&) -> Val, Error {
     // Node zero is an absent value, such as a bare `return ()`.
     let elide_f32_nan = id != 0 && f.elide_f32_nan_node == id;
     f.elide_f32_nan_node = 0;
@@ -2484,6 +2486,17 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         call => {
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
+            if f.inline_operation_frame != 0xffffffff {
+                // In a scalar arm only the abort signal can observe the
+                // outer context. Restore it before stmt tests the pending bit.
+                let frame = f.inline_operation_frame;
+                f.inline_operation_frame = 0xffffffff;
+                let saved = enterOperation(g, f, frame);
+                let result, err = call(g, f, id, elide_f32_nan, elide_narrow);
+                lget(g, saved); gset(g, g.runtime_().effect_context);
+                f.inline_operation_frame = frame;
+                return result, err;
+            }
             return call(g, f, id, elide_f32_nan, elide_narrow);
         },
         associated => {
@@ -2561,7 +2574,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             var unused: u32 = 0;
             return closureNode(g, f, id, unused);
         },
-        apply => { return apply(g, f, id); },
+        apply => { return apply(g, f, id, abort_checked); },
         constructor_function => { return constructorFunction(g, f, id); },
         primitive_function => { return primitiveFunction(g, f, id); },
         update => { return update(g, f, id); },

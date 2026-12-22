@@ -1,6 +1,7 @@
 // Effect operations, providers and handlers of the direct backend's function
 // emitter (effect handler emission).
 namespace squid_direct_function;
+namespace core = squid_check_core;
 namespace emit = squid_direct_emit;
 namespace wasmty = squid_direct_types;
 namespace intmap = squid_support_intmap;
@@ -150,7 +151,7 @@ fn nonAbortingCall(g: const Generator&, f: const Fn&, m: const Module&, body: co
 // The receiver already owns the typed error. Only a pending bit travels
 // across calls. Leave through the current scope so cells are written back
 // and the old effect context is restored before cleanup or recovery.
-fn abortExit(g: Generator&, f: Fn&, conditional: bool) {
+fn abortTarget(g: const Generator&, f: const Fn&) -> u32 {
     var depth = f.abort_depth;
     if depth == 0 {
         var i = g.s.labels.len;
@@ -160,6 +161,11 @@ fn abortExit(g: Generator&, f: Fn&, conditional: bool) {
             if label.kind == emit::LabelKind.function { depth = label.depth; break; }
         }
     }
+    return depth;
+}
+
+fn abortExit(g: Generator&, f: Fn&, conditional: bool) {
+    let depth = abortTarget(g, f);
     if depth == 0 {
         if !conditional { op(g, OP_unreachable_); }
         return;
@@ -597,22 +603,112 @@ fn simpleHandler(g: Generator&, target: u32) -> bool {
     return arm.parameter.binding != 0 && localRef(m, root) == arm.parameter.binding;
 }
 
-recursive fn inlineSimpleHandler(g: Generator&, f: Fn&, target: u32, signature: Ty, argument: Val, id: u32) -> Val, bool, Error {
-    if g.s.instances[target].key.ty != signature || !simpleHandler(g, target) { return neverVal(), false, Error.none; }
-    let key = g.s.instances[target].key;
-    let closure = KnownClosure {
+// Keep duplication bounded and exclude closures, new frames, loops and
+// forwarding. Only the signal immediately before an abort transfer can
+// invoke the installing context. Its argument must also be scalar.
+recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference => { return isScalarCoreType(m, n.ty); },
+        panic => { return n.c == core::abort_transfer; },
+        scalar, logical => { return smallHandlerBody(m, n.a, budget) && smallHandlerBody(m, n.b, budget); },
+        bind => { return m.binding(n.a).scheme.variables.len == 0 && smallHandlerBody(m, n.b, budget); },
+        return_ => { return smallHandlerBody(m, n.a, budget); },
+        if_value, if_stmt => {
+            return smallHandlerBody(m, n.a, budget) && smallHandlerBody(m, n.b, budget) && smallHandlerBody(m, n.c, budget);
+        },
+        block_, suite => {
+            if n.c != 0 { return false; }
+            let children = m.children(id);
+            for child, i in children {
+                if m.node(child).tag == core::Tag.call && i + 1 < children.len {
+                    let next = m.node(children[i + 1]);
+                    if next.tag != core::Tag.return_ || next.a == 0 { return false; }
+                    let stop = m.node(next.a);
+                    if stop.tag != core::Tag.panic || stop.c != core::abort_transfer { return false; }
+                    let args = m.call(child).arguments;
+                    budget -= 1;
+                    if args.len != 1 || !smallHandlerBody(m, args[0], budget) { return false; }
+                } else if !smallHandlerBody(m, child, budget) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+fn enterOperation(g: Generator&, f: Fn&, frame: u32) -> u32 {
+    let ctx = g.runtime_().effect_context;
+    let saved = local32(g, f);
+    gget(g, ctx); lset(g, saved);
+    lget(g, frame); loadI32(g, 12); gset(g, ctx);
+    return saved;
+}
+
+// Look for a runtime loop in this emitted function. The ownership
+// loop_depth also counts compile-time iterations and resets in inlined
+// helpers. A loop in a separately emitted caller does not qualify.
+fn inHandlerLoop(g: const Generator&, f: const Fn&) -> bool {
+    for i in f.physical_labels_base..g.s.labels.len {
+        if g.s.labels[i].kind == emit::LabelKind.loop_ { return true; }
+    }
+    return false;
+}
+
+recursive fn inlineHandler(g: Generator&, f: Fn&, known: LexicalFrame, signature: Ty, argument: Val, id: u32, abort_checked: bool&) -> Val, bool, Error {
+    let target = known.instance;
+    let inst .= g.s.instances[target];
+    let key = inst.key;
+    if key.ty != signature { return neverVal(), false, Error.none; }
+    var closure = KnownClosure {
         kind: 2, unit: key.unit, id: key.id, instance_id: target,
-        full_ty: signature, lambda_env: g.s.instances[target].env,
+        full_ty: signature, lambda_env: inst.env,
         depth: f.depth, evidence_context: key.evidence_context,
     };
+    var frame: u32 = 0xffffffff;
+    if !simpleHandler(g, target) {
+        if update_wb_depth != 0 || !directCellEnvironment(g, target) || !inHandlerLoop(g, f) {
+            return neverVal(), false, Error.none;
+        }
+        let arrow = g.types.node(signature);
+        let cell = g.s.tys[inst.captures.start];
+        if arrow.tag != wasmty::Tag.function || argument.ty != arrow.a ||
+            !isScalarTag(tagOf(g, g.types.node(cell).a)) ||
+            (arrow.a != wasmty::unit && !isScalarTag(tagOf(g, arrow.a))) ||
+            (arrow.b != wasmty::unit && !isScalarTag(tagOf(g, arrow.b))) {
+            return neverVal(), false, Error.none;
+        }
+        let bindings = g.units[key.unit - 1].closureCaptures(key.id);
+        if bindings.len != 1 { return neverVal(), false, Error.none; }
+        closure.cap_count = 1;
+        closure.cap_bindings[0] = bindings[0];
+        closure.cap_tys[0] = cell;
+        frame = known.address;
+    }
     let args = g.saveVals([argument]);
     let chain: u32[8] = [0; 8];
-    return tryInlineKnownLambda(g, f, closure, args, chain, 0, id, false);
+    if frame == 0xffffffff {
+        return tryInlineKnownLambda(g, f, closure, args, chain, 0, id, false);
+    }
+    // A scalar operation has no intervening handler or cleanup scope.
+    // Branch to the caller's abort target before entering its inline
+    // function label. The signal call restores the context first.
+    let saved = f.abort_depth;
+    let depth = abortTarget(g, f);
+    if depth == 0 { return neverVal(), false, Error.none; }
+    f.abort_depth = depth;
+    let value, used, err = tryInlineKnownLambda(g, f, closure, args, chain, 0, id, false, frame);
+    f.abort_depth = saved;
+    abort_checked = used;
+    return value, used, err;
 }
 
 // Only calls syntactically applying an operation may use this evidence.
 // First-class operation values keep their invocation-time lookup.
-recursive fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val, bool, Error {
+recursive fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32, abort_checked: bool&) -> Val, bool, Error {
     if f.lexical_len == 0 || f.lexical_len > 16 {
         reportDecision(g, f, id, "handler", "declined", if f.lexical_len > 16 { "budget" } else { "dynamic-context" });
         return neverVal(), false, Error.none;
@@ -635,16 +731,14 @@ recursive fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u3
         if known.instance != 0 {
             reportDecision(g, f, id, "handler", "known", "lexical-target");
             g.recordDep(known.instance);
-            let result, used, error = inlineSimpleHandler(g, f, known.instance, signature, argument, id);
+            let result, used, error = inlineHandler(g, f, known, signature, argument, id, abort_checked);
             if used || error != Error.none { return result, true, error; }
         }
         // As in the trampoline, the handler sees its defining outer
         // context. Evaluate the argument before switching, and never tail
         // call across the restore.
         let ctx = g.runtime_().effect_context;
-        let saved = local32(g, f);
-        gget(g, ctx); lset(g, saved);
-        lget(g, known.address); loadI32(g, 12); gset(g, ctx);
+        let saved = enterOperation(g, f, known.address);
         let env = local32(g, f);
         lget(g, known.address); loadI32(g, 8); lset(g, env);
         if known.instance != 0 {

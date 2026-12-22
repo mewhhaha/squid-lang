@@ -1,0 +1,51 @@
+type Counter is effect = { next: Unit -> U32 }
+type Audit is effect = { mark: U32 -> Unit }
+
+const count: Counter = handler run:
+  let current = 0u32
+  func next () =>
+    current := self + 1
+    if current > 3: abort current
+    return current
+  try:
+    return use run ()
+  catch error:
+    return error * 10 + current
+  finally:
+    use Audit.mark current
+
+const fail: Counter = handler run:
+  let current = 5u32
+  func next () =>
+    current := self + 1
+    abort current
+  try:
+    return use run ()
+  catch error:
+    return error * 10 + current
+  finally:
+    use Audit.mark current
+
+@[noinline]
+func sum (n: U32): U32 ! { Counter } =>
+  let total = 0u32
+  for _ in 0..n:
+    use value <- Counter.next ()
+    total := self + value
+  return total
+
+io run (n: U32): U32 =>
+  let order = 0u32
+  handler record: Audit =>
+    mark value => order := self * 10 + value
+  let a = (sum.handle count).handle record
+    .run n
+  return a * 100 + order
+
+io always (n: U32): U32 =>
+  let order = 0u32
+  handler record: Audit =>
+    mark value => order := self * 10 + value
+  let a = (sum.handle fail).handle record
+    .run n
+  return a * 100 + order

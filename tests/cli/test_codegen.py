@@ -95,6 +95,51 @@ class Codegen(unittest.TestCase):
         cli("run", module, "order", "0", status=3)
         self.assertEqual(cli("run", module, "passthrough", "4294967295"), "4294967295")
 
+    def test_stateful_handler_in_loop(self):
+        for name, calls, expected in [
+            ("repeated", 1, ["49", "42", "87", "97"]),
+            ("in_loop", 0, ["266", "42", "80", "98"]),
+        ]:
+            with self.subTest(program=name):
+                module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
+                cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
+                # The repeated cart also has one ordinary spend after the loop.
+                self.assertEqual(cart.count("call $lambda."), calls)
+                self.assertEqual(cart.count("call $named.Abort.signal#"), 1)
+                self.assertNotIn("call_indirect", cart)
+                self.assertRegex(cart, r"i32.gt_u\s+if[^\n]*\s+global.get ")
+                # Only the signal and any post-loop call need pending checks.
+                self.assertEqual(len(re.findall(r"global.get \d+\s+br_if", cart)), 1 + calls)
+                for cost, answer in zip(("0", "7", "8", "9"), expected):
+                    self.assertEqual(cli("run", module, "run", cost), answer)
+
+    def test_large_loop_handler_stays_out_of_line(self):
+        bench = ROOT / "benchmarks/typed-abort"
+        (self.work / "wallet.sq").write_bytes((bench / "wallet.sq").read_bytes())
+        source = self.work / "large.sq"
+        program = (bench / "in_loop.sq").read_text()
+        spend = "balance := self - cost"
+        source.write_text(program.replace(spend, spend + "\n    balance := self + 1" * 10))
+        module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+        cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertIn("call $lambda.", cart)
+        self.assertNotIn("call $named.Abort.signal#", cart)
+        self.assertEqual(cli("run", module, "run", "7"), "362")
+        self.assertEqual(cli("run", module, "run", "225"), "2474")
+
+    def test_loop_abort_writes_back_before_recovery_and_cleanup(self):
+        module, wat = self.build("compiler/handler_loop", "--no-cache")
+        bodies = re.findall(r"^  \(func \$named\.sum#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(len(bodies), 2)
+        for body in bodies:
+            self.assertNotIn("call $lambda.", body)
+            self.assertIn("call $named.Abort.signal#", body)
+        # Each operation updates its cell before it can abort. The last two
+        # digits record the state observed by finally, even for an empty loop.
+        for n, counted, failed in [("0", "0", "5"), ("3", "603", "6606"), ("30", "4404", "6606")]:
+            self.assertEqual(cli("run", module, "run", n), counted)
+            self.assertEqual(cli("run", module, "always", n), failed)
+
     def test_handler_dispatch(self):
         for name, success, failure, reservations in [
             ("checked", "47", "97", [64]),
@@ -109,6 +154,7 @@ class Codegen(unittest.TestCase):
                 self.assertLessEqual(len(re.findall(r"\b(?:return_)?call_indirect\b", wat)), 1)
                 shop, = re.findall(r"^  \(func \$named\.shop#.*?(?=^  \()", wat, re.M | re.S)
                 self.assertNotIn("call_indirect", shop)
+                self.assertEqual(shop.count("call $lambda."), 2)
                 self.assertEqual(cli("run", module, "run", "2"), success)
                 self.assertEqual(cli("run", module, "run", "9"), failure)
 
