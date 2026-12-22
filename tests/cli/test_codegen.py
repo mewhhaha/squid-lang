@@ -740,6 +740,29 @@ io wrap_{ty} (n: U32): U32 =>
         self.assertEqual(cli("run", relaxed, "test_relaxed_ops", "19"),
                          cli("run", strict, "test_relaxed_ops", "19"))
 
+    def test_stack_rewind_bounds_and_reentry(self):
+        module, wat = self.build("compiler/entry_cleanup", "--no-cache")
+        body, = re.findall(r"^  \(func \$runtime\.rewind_stack (.*?)(?=^  \()", wat, re.M | re.S)
+        guard = body.split("    if ", 1)[0]
+        self.assertIn("i32.ge_u", guard)
+        self.assertIn("i32.le_u", guard)
+        self.assertNotIn("i32.ne", guard)
+        self.assertIn("call $runtime.rewind_stack_slow", body)
+
+        # Trap with two live arrays, then exercise empty, same-chunk and
+        # cross-chunk rewinds on the same instance. The outer array must survive.
+        args = ["wasm-interp", module]
+        for n in (3, 0, 2, 10000, 2, 0, 3):
+            args.extend(["-r", "run", "-a", f"i32:{n}"])
+        # Explicit finish after the second trap releases both owners once.
+        args.extend(["-r", "squid:finish_invocation", "-r", "squid:finish_invocation"])
+        output = subprocess.check_output(args, text=True, timeout=30)
+        trap = "error: unreachable executed"
+        self.assertEqual(re.findall(r"^run\(.*?\) => (.+)$", output, re.M),
+                         [trap, "i32:42", "i32:14", "i32:10012", "i32:14", "i32:42", trap])
+        self.assertEqual(re.findall(r"^squid:finish_invocation\(\) => (.+)$", output, re.M),
+                         ["i32:2", "i32:0"])
+
     def test_single_shot_static_offsets(self):
         wasm, text = self.build("compiler/single_shot_zero_bss_elides_fill_and_folds_offsets", "--single-shot")
         body = re.search(r"^  \(func \$named\.test_bss#.*?(?=^  \()", text, re.S | re.M).group()

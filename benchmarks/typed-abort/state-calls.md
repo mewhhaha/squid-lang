@@ -4,8 +4,9 @@ The compiler can pass one scalar state through a named consumer without
 installing the handler. On default V8 the two-spend case used **45% less
 CPU time on success and 54% less on abort**. A scoped handler without
 recovery also benefited, saving 40%. The [prototype](elision.md) missed
-that case. Two costs remain. The generalized implementation took more time
-in batches than the prototype, and V8 still slowed down an unrelated export.
+that case. The generalized implementation took more time in batches than
+the prototype. A [shorter stack rewind](arithmetic.md) subsequently fixed
+the slowdown in an unrelated arithmetic export.
 
 ## What changes in Wasm
 
@@ -88,8 +89,6 @@ slowed 4.6% in the default two-build comparison and 7.2% with three builds.
 V8 again declined the second stack rewind in the unrelated export at a
 budget of 114 instead of 120. Standalone arithmetic emitted identical Wasm
 and varied by 0.0% and +3.5% in those runs.
-The [arithmetic investigation](arithmetic.md) reproduces the slowdown,
-isolates the inlining decision and compares two proposed fixes.
 
 | Module | Wasm bytes | Static instructions | Warm steps at 2 | Warm steps at 9 |
 |---|---:|---:|---:|---:|

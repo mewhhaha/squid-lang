@@ -1,9 +1,9 @@
 # Why an unrelated handler slowed arithmetic
 
 The [7.2% slowdown](state-calls.md) reproduced at **7.3%** on Node 24.
-I recommend removing one redundant test from the emitted stack rewind.
-The prototype took **9.1% less CPU time** than the regressed build in the
-same experiment and **7.0% less** in a separate repeat.
+Removing one redundant test from the emitted stack rewind restored both
+inlining decisions. The release build used **6.3% less CPU time** than
+the regressed build in an 18-process comparison.
 
 ## What changed
 
@@ -23,7 +23,7 @@ surrounding module. Its trace for the wrapper showed the following.
 |---|---:|---:|---:|---:|
 | Before state passing, `a421ecc5` | 44 | 120 | 118 | 2 |
 | State passing, `fe3989c5` | 44 | 114 | 118 | 1 |
-| Shorter rewind prototype | 38 | 114 | 106 | 2 |
+| Shorter rewind | 38 | 114 | 106 | 2 |
 
 With the same Wasm and `--wasm-inlining-factor=4`, V8 inlined both
 rewinds in both original builds. The slowdown fell to 1.1%. With
@@ -31,11 +31,12 @@ rewinds in both original builds. The slowdown fell to 1.1%. With
 varied by −0.7% under default settings. These controls point to V8's
 inlining decision as the main cause. The precise threshold is engine-specific.
 
-## Proposed change
+## Stack rewind
 
-In [the runtime emitter](../../compiler-goose/src/direct/runtime.goose),
-keep the unsigned range check in `rewind_stack(mark)` and remove the
-separate `stack_chunk != 0` test and its combining `and`.
+The [runtime emitter](../../compiler-goose/src/direct/runtime.goose)
+uses an unsigned range check in `rewind_stack(mark)`. The range itself
+rules out an empty stack, so the separate `stack_chunk != 0` test and
+its combining `and` are redundant.
 
 ```text
 stack_chunk + stack_header_bytes <= mark <= stack_pointer
@@ -53,16 +54,35 @@ This removes six bytes and four static instructions from the module.
 Mixed executed 184 steps at input 2, down from 192. Two spends went from
 204 to 196 on success and 207 to 199 on abort.
 
-I also tried calling the full-reset routine directly at invocation
+An alternative called the full-reset routine directly at invocation
 boundaries. That saved 11.4% on mixed, but adding two unused scalar
 exports made this variant **19.1% slower** than state passing alone.
 V8 then inlined the arithmetic body into the wrapper and left its small
 callees out. Across 1, 2, 4, 8, 16 and 32 extra increment exports, the
-shorter rewind's median changes ranged from −2.2% to +1.4%. This makes
-the shorter helper the better candidate. Other layouts can still cross
-an inlining threshold.
+shorter rewind's median changes ranged from −2.2% to +1.4%.
+Other layouts can still cross an inlining threshold.
 
-## Measurements
+## Release measurements
+
+The original, regressed and fixed modules took 29.48, 30.83 and 29.40 ns
+per call on Node 24.12.0. These are medians across 18 processes. Comparing
+builds within each process, the fix saved 3.0% to 8.7%, with a median of
+6.3%. The median change from the original baseline was −0.4%.
+
+Long samples varied under concurrent builds. Six processes with about
+1.07 million calls per sample measured a median saving of 1.5%, and 18
+processes with 1.9 million calls per sample measured 5.9%. To reduce the
+time between comparisons, the run above alternated builds after about
+100,000 calls and used 20 warmups and 120 measured rounds. It rotated
+all six build orders across three CPU cores.
+
+Rebuilding on `e269ba39` reproduced all 21 benchmark modules byte for
+byte on each side of the change. A fresh six-process repeat measured
+6.0% less CPU time for mixed arithmetic and 6.1% less for standalone
+arithmetic. The two-spend, Result and 64-purchase controls changed by
+less than 2% in either direction.
+
+## Initial experiments
 
 Each comparison uses the median of within-process percentage changes in
 median thread CPU time. Negative means faster. The two main runs used
@@ -94,12 +114,15 @@ operations in the wider suite and 490,000 calls in the layout sweep.
 Repeating the builds at `e8501fb1` reproduced all 21 benchmark modules
 byte for byte, both with and without the shorter rewind.
 
-The proposed patch passed 45 code-generation tests, including re-entry
-after a trap with two live arrays and both same-chunk and cross-chunk
-rewinds. All 270,000 comparisons over 27 handler cases matched, including
+The [regression test](../../tests/cli/test_codegen.py) checks the emitted
+bounds and runs [nested array allocations](../../tests/cli/compiler/entry_cleanup.sq)
+on one instance. It exercises re-entry after a trap with two live arrays,
+same-chunk and cross-chunk rewinds, and explicit cleanup after a second
+trap. Calling the finish hook twice releases two owners and then zero.
+All 270,000 comparisons over 27 handler cases matched, including
 9,839 traps. Of 183 recorded fixtures, 156 shrank by six bytes and 27
 were unchanged. Only sizes and hashes changed. Both direct backend
-references passed after regenerating the runtime bytes in the prototype.
+references passed after regenerating the runtime bytes.
 
 ## Recheck
 

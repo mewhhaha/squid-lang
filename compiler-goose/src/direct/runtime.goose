@@ -1383,15 +1383,13 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         finish(h, module, r.rewind_stack);
     } else {
         var h = H { parameters: 1, locals: 1, .. };
-        gget(h, r.stack_chunk);
-        k(h, 0);
-        op(h, wasm::OP_i32_ne);
+        // With no active chunk the pointer is zero. No unsigned mark
+        // can be both at least stack_header_bytes and at most zero.
         get(h, 0);
         gget(h, r.stack_chunk);
         k(h, stack_header_bytes);
         op(h, wasm::OP_i32_add);
         op(h, wasm::OP_i32_ge_u);
-        op(h, wasm::OP_i32_and);
         get(h, 0);
         gget(h, r.stack_pointer);
         op(h, wasm::OP_i32_le_u);
