@@ -1,0 +1,15 @@
+pub func pack (xs: [a]): %[a] ! { | e } =>
+  return %[x | x <- xs]
+
+pub func queue xs =>
+  return ~[x | x <- xs]
+
+pub func pair (xs: [U32]) -> (limit: U32) =>
+  let packed = %[]
+  let queued = ~[]
+  for x in xs:
+    if x == 0: continue
+    if x > limit: break
+    packed := @storage.push self x
+    queued := @storage.push self (x + 1)
+  return (packed, queued)

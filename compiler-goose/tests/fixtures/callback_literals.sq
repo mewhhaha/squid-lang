@@ -1,0 +1,29 @@
+type Action = own #[U32] -> U32
+type Run = Action -> U32
+
+func append (xs: own #[U32]): U32 => (xs.push 9).length
+
+const once: Run = func f => f #[7u32]
+const table: {single: Run, many: #[Run]} = {
+  single: func f => f #[7u32, 9],
+  many: #[func f => f #[1u32, 2, 3]]
+}
+
+io invoke (n: U32): #[U32] =>
+  let choose: Run = if n == 0 then (func f => f #[]) else (func f => f #[n])
+  let call: Run = case n of
+    0 => func f => f #[n]
+    _ => func f => f #[n, n]
+  let (pair, _): (Run, Bool) = (func f => f #[0u32, n, 2, 3], true)
+  let first = table.many.at 0u32
+  return #[once append, table.single append, first append, pair append, choose append, call append]
+
+type Table a is data = $Table { action: a }
+
+const boxed: Table (Maybe Run) = $Table { action: $Just (func f => f #[7u32, 9]) }
+
+io stored (n: U32): U32 =>
+  let $Just act = boxed.action else: return 0
+  let other: Maybe Run = if n == 0 then $Nothing else $Just (func f => f #[n])
+  let $Just after = other else: return act append
+  return act append + after append

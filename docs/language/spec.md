@@ -666,7 +666,13 @@ unique ownership (`own`) rather than separate grow/resize types:
 
 ### 6.4 Callables (2A + 2B Model)
 
-Functions keep curried `a -> b -> c` syntax while distinguishing three callable
+The expected function type of a literal determines the ownership and
+effect requirements of its parameters. A written type can supply this
+context through a record field, tuple element, collection element,
+constructor payload or branch. The checker verifies the body against
+that contract. A parameter that takes an owner still consumes it.
+
+Functions keep curried `a -> b -> c` syntax while distinguishing four callable
 forms with explicit cost and zero lifetime annotations:
 
 1. **Saturated direct calls (`add 2 3`)**: compiled to direct Wasm calls with
@@ -887,6 +893,10 @@ Range       = Expression ".." Expression
   annotation supplies the traversal requirement in a function with
   an explicit `where` clause. The checker still verifies the actual
   driver's item type and effects at the call.
+- The initial values carried by a producer loop constrain the step's
+  state before its body is checked. In collection comprehensions,
+  `#[...]`, `%[...]` and `~[...]` choose the storage type even when the
+  source is generic. The yielded values constrain its element type.
 - A custom producer can expose a `stream_from` method or field of type
   `U32 -> [a]` on its receiver. `iter.seekable start` wraps a function of
   that type. `iter.skip n source` requests a suffix starting at zero-based

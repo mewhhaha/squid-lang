@@ -1,0 +1,9 @@
+// rejects: spent_value
+type Action = own #[U32] -> U32
+
+const run: Action -> U32 = func f =>
+  let xs = #[7u32, 9]
+  let count = f xs
+  return count + xs.length
+
+io invoke (n: U32): U32 => run (func xs => (xs.push n).length)

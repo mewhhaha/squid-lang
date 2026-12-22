@@ -138,6 +138,44 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 self.assertEqual(source[error["start"]:error["end"]], "count")
                 self.assertEqual(server.build().wasm, good.wasm)
 
+    def test_collection_inference_follows_the_loop_seed(self):
+        for path in (ROOT / "compiler-goose/tests/fixtures/stream_seeds").glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        library = self.tmp / "collect.sq"
+
+        def observe(build):
+            self.assertTrue(build.success, build.diagnostics)
+            self.wasm.write_bytes(build.wasm)
+            for n in (0, 1, 6, 33):
+                values = list(range(n))
+                selected = values[1:4]
+                both = selected + [x + 1 for x in selected]
+                for name, result in [
+                    ("packed", values), ("queued", values), ("both", both),
+                    ("effectful", [x + 7 for x in values]),
+                ]:
+                    with self.subTest(export=name, n=n):
+                        self.assertEqual(cli("run", self.wasm, name, str(n)), f"#{result}")
+                self.assertEqual(cli("run", self.wasm, "nested", str(n)), str(sum(values)))
+
+        with self.session(frontend_workers=4) as server:
+            original = server.build()
+            observe(original)
+            # Switch between two different storage representations in the
+            # helper without changing the types returned by the entry points.
+            swapped = library.read_text().translate(str.maketrans("%~", "~%"))
+            sources = {library: swapped}
+            changed = server.build(sources=sources)
+            observe(changed)
+            with self.session() as fresh:
+                self.assertEqual(changed.wasm, fresh.build(sources=sources).wasm)
+            bad = library.read_text().replace("self (x + 1)", "self false").replace(
+                "let queued = ~[]", "let queued = ~[1u32]")
+            mismatch = server.build(sources={library: bad})
+            self.assertFalse(mismatch.success)
+            self.assertEqual(mismatch.diagnostics[0]["code"], "type_mismatch", mismatch.diagnostics)
+            self.assertEqual(server.build().wasm, original.wasm)
+
     def test_returned_callback_ownership_survives_edits(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/owned_callbacks").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())

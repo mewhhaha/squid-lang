@@ -27,6 +27,13 @@ class Codegen(unittest.TestCase):
         subprocess.run(["node", HERE / "abi.mjs", CLI, self.work / "module.wasm"],
                        check=True, timeout=120)
 
+    def test_literal_callbacks_inherit_ownership_through_their_container(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/callback_literals", "--no-cache")
+        self.assertEqual(cli("run", module, "invoke", "0"), "#[2, 3, 4, 5, 1, 2]")
+        self.assertEqual(cli("run", module, "invoke", "7"), "#[2, 3, 4, 5, 2, 3]")
+        self.assertEqual(cli("run", module, "stored", "0"), "3")
+        self.assertEqual(cli("run", module, "stored", "7"), "5")
+
     def test_owner_with_result_snapshots(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/result_snapshot", "--no-cache")
         # Mutating the returned owner changes neither the scalar observations

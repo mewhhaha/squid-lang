@@ -12,13 +12,13 @@ type Borrow = #[U32] -> U32
 type Consume = own #[U32] -> U32
 
 pub const Pure.Apply: Apply Pure = { act: func f => f 37u32 }
-pub const Logged.Apply: Apply Logged = { act: func (f: Logged) => do (@effect.provider Event.read (func x => x * 3u32)):
+pub const Logged.Apply: Apply Logged = { act: func f => do (@effect.provider Event.read (func x => x * 3u32)):
   break f 33u32 }
 pub const Both.Apply: Apply Both = { act: func _ => 11u32 }
 pub const Words.Apply: Apply Words = { act: func _ => 12u32 }
 pub const Flags.Apply: Apply Flags = { act: func _ => 13u32 }
 pub const Borrow.Apply: Apply Borrow = { act: func f => f #[42u32] }
-pub const Consume.Apply: Apply Consume = { act: func (f: Consume) => f #[7u32, 9] }
+pub const Consume.Apply: Apply Consume = { act: func f => f #[7u32, 9] }
 
 pub func read (items: #[a]): U32 where { Apply a } =>
   if items.length == 0: return 0u32

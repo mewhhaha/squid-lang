@@ -268,6 +268,15 @@ types. An annotation such as `(value: U32)` constrains the fresh argument type;
 generalize only when bound to a syntactic `func` (the value restriction);
 effectful `use` bindings and rebindings (`:=`) do not generalize.
 
+Give the enclosing value a type when a callback needs to know what it
+can consume or which effects it can use. The annotation reaches the
+function inside the constructor. Here `f` takes ownership of its array.
+
+```squid
+type Action = own #[U32] -> U32
+const run: Maybe (Action -> U32) = $Just (func f => f #[7u32, 9])
+```
+
 ## Blocks, shadowing, and composition
 
 While editing, `@hole` stands for an unfinished expression. The checker infers
@@ -1611,6 +1620,12 @@ with the updated total. The loop needs no intermediate collection. You
 can also name a pipeline with `let` or write a source function that takes
 a consumer and an owned seed. A generic loop also works when different
 calls supply an array, a view, a cursor or a producer.
+
+The opening delimiter of a comprehension chooses its destination.
+For example, `func pack (xs: [a]): %[a] ! { | e } => %[x | x <- xs]`
+collects a packed array. Use `~[x | x <- xs]` for a sequence or
+`#[x | x <- xs]` for an ordinary array. A loop with an empty destination
+like `let out = %[]` also keeps that representation as it adds items.
 
 Write `[U32]` for a stream of unsigned integers. An input parameter with
 this annotation accepts a collection or view directly. The function can

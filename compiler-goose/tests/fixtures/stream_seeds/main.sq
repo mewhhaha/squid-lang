@@ -1,0 +1,32 @@
+import * as iter from "std/iter"
+import * as collect from "./collect"
+
+io packed (n: U32): #[U32] =>
+  let xs = collect.pack (iter.range 0 n)
+  return #[x | x <- xs]
+
+io queued (n: U32): #[U32] =>
+  let xs = collect.queue (iter.range 0 n)
+  return #[x | x <- xs]
+
+io both (n: U32): #[U32] =>
+  let (xs, ys) = collect.pair (iter.range 0 n) 3
+  return #[x | x <- xs].extend #[y | y <- ys]
+
+io nested (n: U32): U32 =>
+  let out = ~[]
+  for x in iter.range 0 n:
+    let row = collect.pack (iter.range 0 x)
+    out := @storage.push self row
+  let sum = 0u32
+  for row in out:
+    sum := self + row.length
+  return sum
+
+type Visit is effect = { read: U32 -> U32 }
+
+io effectful (n: U32): #[U32] =>
+  return do (@effect.provider Visit.read (func x => x + 7)):
+    let source = iter.range 0 n |> iter.map Visit.read
+    use xs <- collect.pack source
+    break #[x | x <- xs]
