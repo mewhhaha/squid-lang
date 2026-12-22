@@ -9,6 +9,10 @@ import unittest
 from support import CLI, COMPILER, HERE, ROOT, cli
 
 
+def stack_requests(wat):
+    return [int(size) for size in re.findall(r"i32.const (\d+)\s+call \$runtime\.stack$", wat, re.M)]
+
+
 class Codegen(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -40,14 +44,14 @@ class Codegen(unittest.TestCase):
 
     def test_handler_dispatch(self):
         for name, success, failure, reservations in [
-            ("checked", "47", "97", 1),
-            ("nested", "47", "1097", 2),
+            ("checked", "47", "97", [64]),
+            ("nested", "47", "1097", [48, 64]),
         ]:
             with self.subTest(program=name):
                 module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
-                # Combine adjacent installations, but keep the outer
-                # recovery scope separate across the wallet initializer.
-                self.assertEqual(len(re.findall(r"\bcall \$runtime\.stack$", wat, re.M)), reservations)
+                # Wallet and abort receiver each need only a cell and frame.
+                # The outer recovery scope has a separate reservation.
+                self.assertEqual(stack_requests(wat), reservations)
                 # Only the abort receiver may still require an indirect call.
                 self.assertLessEqual(len(re.findall(r"\b(?:return_)?call_indirect\b", wat)), 1)
                 shop, = re.findall(r"^  \(func \$named\.shop#.*?(?=^  \()", wat, re.M | re.S)
@@ -59,22 +63,23 @@ class Codegen(unittest.TestCase):
         # The 20-byte tuple spans two aligned slots. Both operations see
         # the same state and each iteration starts with a fresh ledger.
         module, wat = self.build("compiler/handler_storage", "--no-cache")
-        self.assertEqual(len(re.findall(r"\bcall \$runtime\.stack$", wat, re.M)), 1)
+        # Both ledger arms capture two cells and still need environments.
+        self.assertEqual(stack_requests(wat), [144])
         for cost, expected in [("0", "51"), ("6", "859"), ("8", "2745")]:
             self.assertEqual(cli("run", module, "run", cost), expected)
 
     def test_handler_storage_limit(self):
-        # The cell and first 255 environment/frame pairs fill the largest
-        # aligned two-byte reservation. The last pair must stay separate.
+        # The cell and first 510 frames fill the largest
+        # aligned two-byte reservation. The last frame must stay separate.
         source = self.work / "wide.sq"
-        ops = ", ".join(f"op{i}: Unit -> U32" for i in range(256))
+        ops = ", ".join(f"op{i}: Unit -> U32" for i in range(511))
         arms = "".join(f"    op{i} () =>\n      count := self + {i + 1}\n      return count\n"
-                       for i in range(256))
+                       for i in range(511))
         source.write_text(f"""type Wide is effect = {{ {ops} }}
 
 func work (): U32 ! {{ Wide }} =>
   use Wide.op0 ()
-  return use Wide.op255 ()
+  return use Wide.op510 ()
 
 io run (n: U32): U32 =>
   let count = n
@@ -82,9 +87,8 @@ io run (n: U32): U32 =>
 {arms}  return (work.handle record).run ()
 """)
         module, wat = self.build(str(source.with_suffix("")), "--no-cache")
-        requests = re.findall(r"i32.const (\d+)\s+call \$runtime\.stack$", wat, re.M)
-        self.assertEqual(requests, ["8176", "4", "16"])
-        self.assertEqual(cli("run", module, "run", "3"), "260")
+        self.assertEqual(stack_requests(wat), [8176, 16])
+        self.assertEqual(cli("run", module, "run", "3"), "515")
 
     def test_runtime_handler_selection(self):
         # The first installation depends on input. The second always starts

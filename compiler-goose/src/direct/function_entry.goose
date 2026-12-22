@@ -4154,7 +4154,10 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     let stack_mark = local(g, f, VT_i32);
     let saved_esc = local(g, f, VT_i32);
     var captures = Vals {};
-    if closure {
+    if closure && directCellEnvironment(g, id) {
+        let ty = g.s.tys[g.s.instances[id].captures.start];
+        captures = g.saveVals([valOf1(g, ty, 0)]);
+    } else if closure {
         let loaded, error = loadCaptures(g, f, g.s.instances[id].captures, 0);
         if error != Error.none { return error; }
         captures = loaded;

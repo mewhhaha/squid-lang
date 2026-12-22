@@ -4192,6 +4192,15 @@ recursive fn materializeVal(g: Generator&, f: Fn&, val: Val) -> Error {
     }
     return Error.none;
 }
+// A single captured handler cell is already an address. Use it as the
+// environment itself. Both sides use the same concrete lambda instance,
+// so an ordinary one-word capture keeps its usual boxed representation.
+fn directCellEnvironment(g: const Generator&, instance: u32) -> bool {
+    let inst .= g.s.instances[instance];
+    return inst.key.kind == emit::InstanceKind.lambda && inst.captures.len == 1 &&
+        g.types.node(g.s.tys[inst.captures.start]).tag == wasmty::Tag.cell;
+}
+
 // Emits a closure over `captures` into existing locals `(fn_local, env_local)`.
 fn makeClosureInto(g: Generator&, f: Fn&, instance: u32, captures: Vals, fn_local: u32, env_local: u32) -> Error {
     for at in 0..(captures.len as i64) {
@@ -4211,6 +4220,12 @@ fn makeClosureInto(g: Generator&, f: Fn&, instance: u32, captures: Vals, fn_loca
         i32Const(g, slot);
     }
     opIndex(g, OP_local_set, fn_local);
+    if directCellEnvironment(g, instance) {
+        let cell = g.s.vals[captures.start];
+        opIndex(g, OP_local_get, w(g, cell, 0));
+        opIndex(g, OP_local_set, env_local);
+        return Error.none;
+    }
     if bytes == 0 {
         i32Const(g, 0);
         opIndex(g, OP_local_set, env_local);

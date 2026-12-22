@@ -63,7 +63,8 @@ def trace(wasm, cost):
             stack_depth = depth + 1
             stack_calls += 1
     return dict(steps=text.count("\n#"), indirect=text.count("call_indirect "),
-                stack_calls=stack_calls, stack_steps=stack_steps, value=value)
+                i32_loads=text.count("| i32.load "), stack_calls=stack_calls,
+                stack_steps=stack_steps, value=value)
 
 
 def measure(compilers, folder, rounds, repetitions):
@@ -117,14 +118,15 @@ def main():
                       load_before=load, load_after=os.getloadavg(),
                       rounds=args.rounds, repetitions=args.repetitions, cases=stats)
         args.json.write_text(json.dumps(report, indent=2) + "\n")
-    print("case version bytes ops checks indirect compile_ms success_steps indirect ns abort_steps indirect ns")
+    print("case version bytes ops checks indirect compile_ms success_steps loads indirect ns abort_steps loads indirect ns")
     for name, versions in stats.items():
         for tag, v in zip(("base", "new"), versions):
             row = [name, tag, v["bytes"], v["instructions"], v["checks"], v["indirect"],
                    round(median(v["compile_ms"]), 3)]
             for start in ("1", "8"):
                 if start in v:
-                    row.extend([v[start]["steps"], v[start]["indirect"], round(median(v[start]["ns"]), 2)])
+                    row.extend([v[start]["steps"], v[start]["i32_loads"], v[start]["indirect"],
+                                round(median(v[start]["ns"]), 2)])
             print(*row)
 
 
