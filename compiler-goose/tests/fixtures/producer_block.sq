@@ -7,8 +7,7 @@ io trace (limit: U32): U32 =>
         case c of
           2 =>
             continue[group]
-          _ =>
-            yield[numbers] g
+          _ => yield[numbers] g
       yield 8u32
     yield 9u32
   return source

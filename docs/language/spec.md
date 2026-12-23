@@ -976,7 +976,7 @@ Range       = Expression ".." Expression
   A label introduces no value binding. A `do adapter:` block retains its
   ordinary `use` semantics.
 - In the producer's statement suite, including loops, conditional branches
-  and indented arms of a statement `case`,
+  and inline or indented arms of a statement `case`,
   `yield item` and `yield[label] item` evaluate one item and invoke the step
   once. The returned `Step` replaces the current state. If `more` is false,
   the producer returns that state immediately. Falling through or executing

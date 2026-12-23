@@ -8,10 +8,8 @@ test "statement case arms forward yields and stop the whole producer":
   let source = produce[items]:
     for i in 1u32..5:
       case i of
-        1 =>
-          yield i
-        2 =>
-          iter.range yield[items] 2 4
+        1 => yield i
+        2 => iter.range yield[items] 2 4
         _ =>
           yield[items] i + 1
           @panic "ran after the last requested item"

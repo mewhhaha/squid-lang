@@ -2819,9 +2819,11 @@ fn field_rebind(p:Parser&,tokens:const Token[:],start:u32,slots:Id[:],value:Id,p
  writes.deinit();
  return last;
 }
-// Recognize only a statement with a named callee and the explicit
-// emitter argument. Ordinary applications and value expressions are unchanged.
-fn forwards_yield(p: Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
+// A statement may yield directly or pass its emitter to a named callee.
+// An expression never inherits the surrounding producer's destination.
+fn yield_ahead(p: Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
+ if p.producer.step==0 || !at(p,tokens,t_identifier) {return false;}
+ if word(p,source,tokens,"yield") {return true;}
  var i=p.index+1;
  while i+1<tokens.len && tokens[i].tag==t_dot && tokens[i].start==tokens[i-1].end && tokens[i+1].tag==t_identifier {i+=2;}
  return i<tokens.len && tokens[i].tag==t_identifier && text(source,tokens[i])=="yield";
@@ -2912,26 +2914,24 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],pri
   return add(p,tokens,ret,stop,0,0,start);
  }
  if named_function_ahead(p,tokens) {return local_function_declaration(p,source,tokens);}
- if p.producer.step!=0 && at(p,tokens,t_identifier) {
+ if yield_ahead(p,source,tokens) {
   let direct=word(p,source,tokens,"yield");
-  if direct || forwards_yield(p,source,tokens) {
-   var helper: Id=0;
-   if !direct {
-    helper=postfix(p,source,tokens);
-    if p.failure!=Error.none {return 0;}
-   }
-   let dest=yield_destination(p,source,tokens);
+  var helper: Id=0;
+  if !direct {
+   helper=postfix(p,source,tokens);
    if p.failure!=Error.none {return 0;}
-   var item: Id=0;
-   if direct {item=expression(p,source,tokens);}
-   else {helper=application_tail(p,source,tokens,false,start,helper);}
-   if p.failure!=Error.none {return 0;}
-   let outcome=collection_name(p,tokens,start);
-   let emit,update,stop=emit_step(p,tokens,dest.step,dest.state,outcome,item,start,dest.exit_label,helper);
-   prior.push(emit);
-   prior.push(update);
-   return stop;
   }
+  let dest=yield_destination(p,source,tokens);
+  if p.failure!=Error.none {return 0;}
+  var item: Id=0;
+  if direct {item=expression(p,source,tokens);}
+  else {helper=application_tail(p,source,tokens,false,start,helper);}
+  if p.failure!=Error.none {return 0;}
+  let outcome=collection_name(p,tokens,start);
+  let emit,update,stop=emit_step(p,tokens,dest.step,dest.state,outcome,item,start,dest.exit_label,helper);
+  prior.push(emit);
+  prior.push(update);
+  return stop;
  }
  if eat(p,tokens,t_kw_let) {
   if string_pattern_ahead(p,tokens) {
@@ -4169,6 +4169,8 @@ recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[
   if at(p,tokens,t_newline) && peek(p,tokens,1)==t_indent {
    let parsed_arm,ignored=suite_body(p,source,tokens,true,false);
    body=parsed_arm;
+  } else if yield_ahead(p,source,tokens) {
+   body=single_statement(p,source,tokens,current(p,tokens).start);
   } else { body=expression(p,source,tokens); }
   let range=list(p,tokens,rows.items);
   arms.push(add(p,tokens,a_case_arm,range.start,range.len,extra(p,tokens,[guard_,body]),point));
