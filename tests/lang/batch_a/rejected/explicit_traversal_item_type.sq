@@ -1,0 +1,13 @@
+// rejects: type_mismatch
+func sum (f: U32 -> source) -> (n: U32): U32
+  where { field "drive_steps" source ([U32]) } =>
+    let acc = 0u32
+    let xs = f n
+    for x in xs:
+      acc := self + x
+    return acc
+
+func flags (n: U32): [Bool] => produce:
+  yield (n > 1)
+
+io main (n: U32): U32 => sum flags n

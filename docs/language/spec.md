@@ -345,6 +345,10 @@ func square (x: a): a where { Mul a { right: a, out: a } } => x * x
 - `where { T a }` is a compile-time hidden argument resolved statically at each
   concrete use. No runtime dictionaries exist unless passed explicitly as a
   normal record parameter.
+- A clause also supplies the requirements an implementation derives from it.
+  With `Eq a` declared, a body can compare `#[a]`, `(a, a)` or `Maybe #[a]`.
+  Exactly one implementation must match the compound type, and the declared
+  clauses must supply every trait it needs in turn, up to eight levels deep.
 - On a type variable `c` with `where { Collection c }`, `c.item` names the
   output type (qualify as `Collection.item c` if ambiguous).
 - **Sound read-only trait lifting:** Any trait parameter whose operations only
@@ -1580,10 +1584,12 @@ AbortStmt      = "abort" Expression
   installation function. Each installation evaluates its initializers afresh.
   Operation definitions use `func` and the effect's parameter and result types.
   Scoped handler statements can still update a caller's bindings.
-- A local handler value immediately followed by `return use @handle h body`
-  at the end of a function can consume an owned initializer. Here `h` names
-  that binding and `body` is a separate, unqualified thunk name. This
-  installation is single-use and executes in the enclosing frame. A handler
+- A local handler value can consume an owned initializer when the very next
+  statement installs it with `use result <- @handle h body` and `h` is not
+  named again. The result can also be unpacked by a pattern, discarded or
+  returned with `return use`. Here `h` names that binding and `body` is a
+  separate, unqualified thunk name. This installation is single-use and
+  executes in the enclosing frame. A handler
   that escapes, is aliased or can run again cannot move a captured owner.
 - With no run binder, the body runs once and its value passes through.
   A run binder and `try` occur together. The first statement of `try` invokes

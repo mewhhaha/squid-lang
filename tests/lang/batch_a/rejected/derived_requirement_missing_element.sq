@@ -1,0 +1,4 @@
+// rejects: missing_predicate
+import { Eq, eq } from "std/equality"
+func same (xs: (a, #[b])) -> (ys: (a, #[b])): Bool where { Eq a } => eq xs ys
+io main (): U32 => if same (1u32, #[2u32]) (1u32, #[2u32]) then 1 else 0

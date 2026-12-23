@@ -2643,6 +2643,19 @@ fn written_names(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,na
 fn immediate_handlers(p:Parser&,source:const u8[:],tokens:const Token[:],items:const Id[:]) {
  for i in 0..items.len-1 {immediate_handler(p,source,tokens,items[i],items[i+1]);}
 }
+// Put the thunk's own binding first in an installation's block.
+fn bind_thunk(p:Parser&,tokens:const Token[:],install:Id,thunk:Id,start:u32) {
+ let owner=p.tree.node(install);
+ let first=collection_binding(p,tokens,p.tree.node(owner.a).a,add(p,tokens,a_name,thunk,0,0,start),start);
+ var statements=ScratchIdBuffer {};
+ statements.push(first);
+ let count=p.tree.children(owner.b).len;
+ for index in 0..count {statements.push(p.tree.children(owner.b)[index]);}
+ let range=list(p,tokens,statements.items);
+ statements.deinit();
+ p.tree.nodes.items[owner.b].a=range.start;
+ p.tree.nodes.items[owner.b].b=range.len;
+}
 fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,use_:Id) {
  let decl=p.tree.node(let_);
  if decl.tag!=a_let_stmt {return;}
@@ -2676,14 +2689,8 @@ fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,
  let block_=p.tree.children(install.b);
  let exit=block_[block_.len-1];
  let thunk=collection_name(p,tokens,start);
- var statements=ScratchIdBuffer {};
- statements.push(collection_binding(p,tokens,p.tree.node(install.a).a,add(p,tokens,a_name,thunk,0,0,start),start));
- for index in 0..block_.len {statements.push(p.tree.children(install.b)[index]);}
- let range=list(p,tokens,statements.items);
- statements.deinit();
+ bind_thunk(p,tokens,field.b,thunk,start);
  if p.failure!=Error.none {return;}
- p.tree.nodes.items[install.b].a=range.start;
- p.tree.nodes.items[install.b].b=range.len;
  p.tree.nodes.items[decl.a].a=thunk;
  p.tree.nodes.items[let_].b=outer.b;
  p.tree.nodes.items[use_].b=install.b;
