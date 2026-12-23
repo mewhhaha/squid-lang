@@ -41,7 +41,7 @@ let r3: u64 = 27;
 inline fn rot(x: u64, n: u64) -> u64 { rotl(x,n) }
 inline fn loadWord(data: const u8[:], at: i64) -> u64 {
     let b = data[at..at+8];
-    return b[0] as u64 |
+    return b[0] |
         (b[1] as u64 << 8) |
         (b[2] as u64 << 16) |
         (b[3] as u64 << 24) |
@@ -121,7 +121,7 @@ inline fn tail(frame: u64, bytes: const u8[:]) -> u64 {
 inline fn finish64(seed: u64, prefix: u64, suffix: u64) -> u64 {
     return scramble(prefix + suffix) ^ rot((seed ^ lane_a) * mult_c,spin_d);
 }
-fn hashU32(key: u32) -> u64 { finish64(0, 4 * length_salt, key as u64) }
+fn hashU32(key: u32) -> u64 { finish64(0, 4 * length_salt, key) }
 fn hash64(seed: u64, bytes: const u8[:]) -> u64 {
     let n = bytes.len;
     let frame = seed ^ (n as u64 * length_salt);

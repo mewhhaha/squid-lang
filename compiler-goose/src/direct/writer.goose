@@ -308,7 +308,7 @@ struct FunctionName { present: bool = false, text: Range }
 inline fn codeU32(code: const u8[:], at: i64&) -> u32, bool {
     if at < code.len {
         let b0 = code[at];
-        if b0 < 128 { at += 1; return b0 as u32, true; }
+        if b0 < 128 { at += 1; return b0, true; }
     }
     var value: u32 = 0;
     for i in 0..5 {
@@ -445,7 +445,7 @@ fn own(module: Module&, value: const u8[:]) -> Range {
 fn text(module: const Module&, range: Range) -> const u8[:] { module.text[range.start..range.start + range.len] }
 fn types(module: const Module&, range: Range) -> const ValType[:] { module.types[range.start..range.start + range.len] }
 inline fn typeWord(v: const ValType[:]) -> u32 {
-    return v[0] as u32 | (v[1] as u32 << 8) | (v[2] as u32 << 16) | (v[3] as u32 << 24);
+    return v[0] | (v[1] as u32 << 8) | (v[2] as u32 << 16) | (v[3] as u32 << 24);
 }
 inline fn same(left: const u8[:], right: const u8[:]) -> bool {
     if left.len != right.len { return false; }
@@ -553,8 +553,8 @@ fn custom(module: Module&, section_name: const u8[:], payload: const u8[:]) {
 fn setCustom(module: Module&, section_name: const u8[:], payload: const u8[:]) {
     if module.readonly { module.readonly_hit = true; return; }
     for &entry in module.customs {
-        let start = entry.name.start as i64;
-        if (entry.name.len as i64) == section_name.len && module.text[start..start + (entry.name.len as i64)] == section_name {
+        let start = entry.name.start;
+        if entry.name.len == section_name.len && module.text[start..start + entry.name.len] == section_name {
             entry.payload = own(module, payload);
             return;
         }
@@ -621,21 +621,21 @@ fn upgradeBodyToMemory64(body: const u8[:], param_count: u32, out: u8[>..<]&) {
                     if op == 0x37 || op == 0x3c || op == 0x3d || op == 0x3e { vloc = tmp_i64; }
                     else if op == 0x38 { vloc = tmp_f32; }
                     else if op == 0x39 { vloc = tmp_f64; }
-                    byte(code_out, OP_local_set); uleb(code_out, vloc as! u64);
+                    byte(code_out, OP_local_set); uleb(code_out, vloc);
                     byte(code_out, 0xad);
-                    byte(code_out, OP_local_get); uleb(code_out, vloc as! u64);
+                    byte(code_out, OP_local_get); uleb(code_out, vloc);
                 }
             }
             byte(code_out, op);
             uleb(code_out, align);
-            if (align & 64) != 0 { uleb(code_out, memidx as! u64); }
+            if (align & 64) != 0 { uleb(code_out, memidx); }
             uleb(code_out, offset);
         } else if op == 0x3f || op == 0x40 {
             var mv: u64 = 0; shift = 0;
             while pos < body.len { let b = body[pos]; pos += 1; mv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
             let memidx = mv as! u32;
             if op == 0x40 && memidx == 0 { used_any = true; byte(code_out, 0xad); }
-            byte(code_out, op); uleb(code_out, memidx as! u64);
+            byte(code_out, op); uleb(code_out, memidx);
             if memidx == 0 { used_any = true; byte(code_out, 0xa7); }
         } else if op == 0xfc {
             var sv: u64 = 0; shift = 0;
@@ -650,29 +650,29 @@ fn upgradeBodyToMemory64(body: const u8[:], param_count: u32, out: u8[>..<]&) {
                 let src = srcv as! u32;
                 if dst == 0 || src == 0 {
                     used_any = true;
-                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_b as! u64);
-                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_a as! u64);
+                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_b);
+                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_a);
                     if dst == 0 { byte(code_out, 0xad); }
-                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_a as! u64);
+                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_a);
                     if src == 0 { byte(code_out, 0xad); }
-                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_b as! u64);
+                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_b);
                     if dst == 0 && src == 0 { byte(code_out, 0xad); }
                 }
-                byte(code_out, 0xfc); uleb(code_out, 10); uleb(code_out, dst as! u64); uleb(code_out, src as! u64);
+                byte(code_out, 0xfc); uleb(code_out, 10); uleb(code_out, dst); uleb(code_out, src);
             } else if sub == 11 {
                 var mv: u64 = 0; shift = 0;
                 while pos < body.len { let b = body[pos]; pos += 1; mv |= ((b & 0x7f) as! u64) << (shift as! u64); if (b & 0x80) == 0 { break; } shift += 7; }
                 let memidx = mv as! u32;
                 if memidx == 0 {
                     used_any = true;
-                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_b as! u64);
-                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_a as! u64);
+                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_b);
+                    byte(code_out, OP_local_set); uleb(code_out, tmp_i32_a);
                     byte(code_out, 0xad);
-                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_a as! u64);
-                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_b as! u64);
+                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_a);
+                    byte(code_out, OP_local_get); uleb(code_out, tmp_i32_b);
                     byte(code_out, 0xad);
                 }
-                byte(code_out, 0xfc); uleb(code_out, 11); uleb(code_out, memidx as! u64);
+                byte(code_out, 0xfc); uleb(code_out, 11); uleb(code_out, memidx);
             } else {
                 var skip_u: i64 = 0;
                 if sub == 8 || sub == 12 || sub == 14 { skip_u = 2; }
@@ -702,16 +702,16 @@ fn upgradeBodyToMemory64(body: const u8[:], param_count: u32, out: u8[>..<]&) {
                     used_any = true;
                     if sub == 11 || has_lane {
                         used_v128 = true;
-                        byte(code_out, OP_local_set); uleb(code_out, tmp_v128 as! u64);
+                        byte(code_out, OP_local_set); uleb(code_out, tmp_v128);
                         byte(code_out, 0xad);
-                        byte(code_out, OP_local_get); uleb(code_out, tmp_v128 as! u64);
+                        byte(code_out, OP_local_get); uleb(code_out, tmp_v128);
                     } else {
                         byte(code_out, 0xad);
                     }
                 }
-                byte(code_out, 0xfd); uleb(code_out, sub as! u64);
+                byte(code_out, 0xfd); uleb(code_out, sub);
                 uleb(code_out, align);
-                if (align & 64) != 0 { uleb(code_out, memidx as! u64); }
+                if (align & 64) != 0 { uleb(code_out, memidx); }
                 uleb(code_out, offset);
                 if has_lane { byte(code_out, lane); }
             } else {
@@ -919,15 +919,15 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
                 byte(payload, 0);
                 if module.memory64 {
                     byte(payload, OP_i64_const);
-                    sleb(payload, seg.mem_offset as! i64);
+                    sleb(payload, seg.mem_offset);
                 } else {
                     byte(payload, OP_i32_const);
                     sleb(payload, seg.mem_offset as! i32);
                 }
                 byte(payload, OP_end);
-                uleb(payload, seg.len as! u64);
+                uleb(payload, seg.len);
                 let s0 = seg.start as i64;
-                raw(payload, module.data[s0..s0 + (seg.len as i64)]);
+                raw(payload, module.data[s0..s0 + seg.len]);
             }
             section(out, 11, payload);
         }
@@ -936,7 +936,7 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
         byte(payload, 0);
         if module.memory64 {
             byte(payload, OP_i64_const);
-            sleb(payload, module.data_offset as! i64);
+            sleb(payload, module.data_offset);
         } else {
             byte(payload, OP_i32_const);
             sleb(payload, module.data_offset as! i32);

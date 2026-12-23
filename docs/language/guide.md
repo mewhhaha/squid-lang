@@ -1291,6 +1291,24 @@ A helper can return the record with a new sibling field or an updated
 array element and preserve a guard on the array's length. Replacing
 `table`, `left` or `values` needs a fresh proof.
 
+For a table with uneven rows, check the row first and then the column.
+The [nested row example](../../compiler-goose/tests/fixtures/index_rows.sq)
+also shows how to use the row's length as the limit of an inner loop.
+
+```squid
+io edit (n: U32): U32 =>
+  let state = { rows: #[#[10u32, 11], #[20], #[]] }
+  let i = n / 2
+  let j = n % 2
+  if i >= state.rows.length: return 0
+  if j >= state.rows[i].length: return 0
+  state.rows[i][j] := self + 1
+  return state.rows[i][j]
+```
+
+Editing a cell leaves the lengths unchanged. After removing a cell,
+check the row's current length before indexing it again.
+
 A proof that crosses a function call can track **32 named fields**.
 Count the full path, including any fields added by forwarding. At 33
 fields the compiler drops that proof. Strict mode reports
@@ -1388,7 +1406,7 @@ func require condition =>
     return @panic "invalid packet"
   return ()
 
-func exact (values: #[U32]) => func count => require (values.length == count)
+func exact (values: #[U32]) -> count => require (values.length == count)
 
 io decode (xs: #[U32]): U32 =>
   use exact xs 2

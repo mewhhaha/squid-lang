@@ -21838,6 +21838,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if replaced || f.checked_grows_len >= 8 { continue; }
             let owner, found = bindGet(g, f, binding);
             if !found || !isMutableOwnerTag(tagOf(g, owner.ty)) { continue; }
+            // A worker gets the base and length of an array that it only reads.
+            if findWorkerR(f, w(g, owner, 0), w(g, owner, 1)) >= 0 { continue; }
             if findDirectArray(f, binding) >= 0 || findDirectArrayBySlot(f, w(g, owner, 0)) >= 0 { continue; }
             let _ = ensureCheckedGrow(g, f, owner);
         }

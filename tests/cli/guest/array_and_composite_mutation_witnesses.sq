@@ -15,11 +15,9 @@ type Rows is data = $Rows { arr: #[#[U32]] }
 func edit (sw: *Rows) -> (x: U32): U32 =>
   let r: Rows = @copy sw
   if r.arr.length == 0 or sw.arr.length == 0: return 0
-  let original = sw.arr[0]
-  if r.arr[0].length < 4 or original.length == 0: return 0
-  let row = @simd.store r.arr[0] 0 (x + 10, 0, 0, 0)
-  if row.length == 0: return 0
-  return row[0] + original[0]
+  if r.arr[0].length < 4 or sw.arr[0].length == 0: return 0
+  let _ = @simd.store r.arr[0] 0 (x + 10, 0, 0, 0)
+  return r.arr[0][0] + sw.arr[0][0]
 
 io nested (xs: #[U32]): #[U32] =>
   let sw: *Rows = @freeze ($Rows { arr: #[#[1, 2, 3, 4]] })
