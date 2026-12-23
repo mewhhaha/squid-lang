@@ -50,9 +50,9 @@ io run_pipeline (n: U32): U32 =>
 
   // 3. Generational dense-sparse pool with O(1) lookup & removal:
   let p: pool.Pool U32 = pool.new ()
-  let (h0, p1) = pool.alloc p (ring_head + 1u32)
-  let (h1, p2) = pool.alloc p1 (ring_head + 2u32)
-  let (_removed, p3) = pool.remove p2 h0
+  let (p1, h0) = pool.alloc p (ring_head + 1u32)
+  let (p2, h1) = pool.alloc p1 (ring_head + 2u32)
+  let (p3, _removed) = pool.remove p2 h0
   let kept = case pool.get p3 h1 of
     $Just v => v
     $Nothing => 0u32
