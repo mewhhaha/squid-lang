@@ -21130,7 +21130,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let value, present, rerr = readBindingVal(g, f, carry.incoming, id);
             if rerr != Error.none { return neverVal(), rerr; }
             if !present { return neverVal(), g.fail(m, id, "loop carry without an incoming value"); }
-            if carries.len == 1 && value.len >= 3 && value.len <= 16 && tagOf(g, value.ty) == wasmty::Tag.nominal {
+            if carries.len == 1 && value.len >= 2 && value.len <= 16 && tagOf(g, value.ty) == wasmty::Tag.nominal {
                 seed_flags = stepSeedFlags(g, f, value);
             }
             g.s.vals[incoming.start + at] = value;
@@ -21879,7 +21879,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
     if info.kind == core::LoopKind.array && (ptr_view_step == 0 || ptr_view_step == 4) {
-        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range, source_base, ptr_view_step == 4, counted_done);
+        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range, source_base, ptr_view_step == 4, seed_flags, counted_done);
         if svec_err != Error.none { return neverVal(), svec_err; }
         if counted_done {
             let err = assign(g, f, iteration, outgoing, id);

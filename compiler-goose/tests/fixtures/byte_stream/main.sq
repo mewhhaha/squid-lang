@@ -30,3 +30,9 @@ io stopped (xs: #[U8]): U32 =>
 
 io branched (xs: #[U8]): U32 =>
   return xs |> iter.map short |> iter.sum
+
+io yielded (xs: #[U8]): U32 =>
+  return [transform x | x <- xs] |> iter.sum
+
+io forwarded (xs: #[U8]): U32 =>
+  return [transform x | x <- iter.from_array xs] |> iter.sum

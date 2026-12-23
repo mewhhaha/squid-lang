@@ -5616,21 +5616,24 @@ fn streamFilterTargets(g: Generator&, f: const Fn&, kc: const KnownClosure&, stm
 
 // The last stage before a sum may be a divisibility filter. A dropped
 // element contributes zero. Never move a filter past a later map.
-fn streamFilter(g: Generator&, f: const Fn&, kc: const KnownClosure&, stmts: const u32[:], acc: u32, x: u32) -> u32, i64 {
-    let idx, next = streamFilterTargets(g, f, kc, stmts, acc, x);
-    if idx < 0 { return 0, -1; }
+fn streamDivisor(g: Generator&, f: const Fn&, idx: i64) -> u32 {
+    if idx < 0 { return 0; }
     let pk .= f.known_closures[idx];
-    if pk.kind != 2 || pk.cap_count != 0 || !g.hasUnit(pk.unit) { return 0, -1; }
+    if pk.kind != 2 || pk.cap_count != 0 || !g.hasUnit(pk.unit) { return 0; }
     let pm .= g.units[pk.unit - 1];
-    if pm.node(pk.id).tag != core::Tag.closure { return 0, -1; }
+    if pm.node(pk.id).tag != core::Tag.closure { return 0; }
     let cb = pm.closure(pk.id);
-    let cmp = pm.node(peelStreamExpr(pm, cb.body));
-    if cmp.tag != core::Tag.scalar || cmp.op != core::Op.equal || !isConstIntVal(pm, cmp.b, 0) { return 0, -1; }
+    return streamPredicate(pm, peelStreamExpr(pm, cb.body), cb.parameter.binding);
+}
+
+fn streamPredicate(pm: const Module&, expr: u32, item: u32) -> u32 {
+    let cmp = pm.node(expr);
+    if cmp.tag != core::Tag.scalar || cmp.op != core::Op.equal || !isConstIntVal(pm, cmp.b, 0) { return 0; }
     let rem = pm.node(cmp.a);
-    if rem.tag != core::Tag.scalar || rem.op != core::Op.rem || localRef(pm, rem.a) != cb.parameter.binding { return 0, -1; }
+    if rem.tag != core::Tag.scalar || rem.op != core::Op.rem || localRef(pm, rem.a) != item { return 0; }
     let valid, divisor = matchSparkConstNonZeroU32(pm, rem.b);
-    if !valid { return 0, -1; }
-    return divisor, next;
+    if !valid { return 0; }
+    return divisor;
 }
 
 // A selected range is still ordered. The filter has no accumulator
@@ -5751,32 +5754,59 @@ fn streamMapTargets(g: const Generator&, f: const Fn&, kc: const KnownClosure&, 
     return mapper, lookupCapKC(g, f, kc, forward);
 }
 
-// A comprehension over a push source wraps the downstream Step in
-// another Step. Prove one emission and an unchanged accumulator on the
-// continuing path. The stop branch is unreachable only if the downstream
-// chain is itself proven to continue on every item.
+// A rejected item must leave the entire Step unchanged.
+fn streamBranch(m: const Module&, id: u32, before: u32, after: u32) -> u32 {
+    let branch = m.node(id);
+    if branch.tag != core::Tag.if_stmt || branch.c != 0 || after == 0 { return 0; }
+    let joins = m.branchMerges(id);
+    if joins.len != 1 || joins[0].else_binding != before || joins[0].result != after { return 0; }
+    let body = m.node(branch.b);
+    if body.tag != core::Tag.suite && body.tag != core::Tag.block_ { return 0; }
+    return joins[0].then_binding;
+}
+
+// A producer iterating over a push source wraps the downstream Step
+// in another Step. Check both exit paths. The caller must also prove
+// that any map or filter is pure and that the downstream step continues.
+fn streamYield(g: Generator&, m: const Module&, stmts: const u32[:], acc: u32, x: u32) -> u32, u32, u32 {
+    if stmts.len < 4 || stmts.len > 7 { return 0, 0, 0; }
+    let state = m.node(stmts[0]);
+    let item = m.node(stmts[1]);
+    let last = stmts.len - 1;
+    if state.tag != core::Tag.bind || state.c != 0 || state.a == 0 || localRef(m, state.b) != acc ||
+        item.tag != core::Tag.bind || item.c != 0 || item.a == 0 || localRef(m, item.b) != x ||
+        m.node(stmts[last]).tag != core::Tag.return_ { return 0, 0, 0; }
+    let continued, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[last]), StreamAdapter.forward);
+    var back = localRef(m, continued);
+    if back == 0 { return 0, 0, 0; }
+    var advance = stmts[last - 3..last];
+    if stmts.len <= 5 {
+        let branch = stmts[last - 1];
+        back = streamBranch(m, branch, state.a, back);
+        if back == 0 { return 0, 0, 0; }
+        advance = m.children(m.node(branch).b);
+    }
+    let rhs, exit, updated = streamAdvance(m, advance, back, false);
+    if rhs == 0 || m.node(exit).tag != core::Tag.return_ { return 0, 0, 0; }
+    let ok, forward, a, b = matchCurriedApply2(m, rhs);
+    if !ok || !streamField(m, a, state.a, "value") { return 0, 0, 0; }
+    let stopped, _ = streamAdapter(g, m, m.node(exit).a, StreamAdapter.stop);
+    if localRef(m, stopped) != updated { return 0, 0, 0; }
+    return forward, item.a, b;
+}
+
 fn streamYieldTarget(g: Generator&, f: Fn&, idx: i64, stmts: const u32[:], acc: u32, x: u32,
     selection: StreamSelection&) -> i64 {
     let kc .= f.known_closures[idx];
     let m .= g.units[kc.unit - 1];
-    let state = m.node(stmts[0]);
-    let item = m.node(stmts[1]);
-    if state.tag != core::Tag.bind || state.c != 0 || localRef(m, state.b) != acc ||
-        item.tag != core::Tag.bind || item.c != 0 || localRef(m, item.b) != x ||
-        m.node(stmts[5]).tag != core::Tag.return_ { return -1; }
-    let rhs, exit, updated = streamAdvance(m, stmts[2..5], 0, false);
-    if rhs == 0 || m.node(exit).tag != core::Tag.return_ { return -1; }
-    let ok, forward, a, b = matchCurriedApply2(m, rhs);
-    if !ok || !streamField(m, a, state.a, "value") { return -1; }
+    if stmts.len != 6 { return -1; }
+    let forward, item, b = streamYield(g, m, stmts, acc, x);
+    if forward == 0 { return -1; }
     var used = false;
     var budget: i64 = 128;
-    if !isPureNonTrappingPushExpr(g, f, m, b, item.a, used, budget, idx) { return -1; }
-    let stopped, _ = streamAdapter(g, m, m.node(exit).a, StreamAdapter.stop);
-    if localRef(m, stopped) != updated { return -1; }
-    let continued, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[5]), StreamAdapter.forward);
-    if localRef(m, continued) != updated { return -1; }
+    if !isPureNonTrappingPushExpr(g, f, m, b, item, used, budget, idx) { return -1; }
     // A typed stream parameter inserts a yield of the original item.
-    if localRef(m, b) != item.a { selection.consecutive = false; }
+    if localRef(m, b) != item { selection.consecutive = false; }
     return lookupCapKC(g, f, kc, forward);
 }
 
@@ -7557,19 +7587,116 @@ fn binaryStreamStage(g: Generator&, f: Fn&, mapper: u32, reduction: StreamReduct
     return true;
 }
 
-fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes: bool, reduction: StreamReduction&, input: Ty = wasmty::u32_) -> bool {
+fn streamMapStage(g: Generator&, f: Fn&, f_kc: i64, pair: bool, input: Ty, reduction: StreamReduction&) -> bool {
+    if f_kc < 0 { return false; }
+    let hop = reduction.count;
+    let fk = f.known_closures[f_kc];
+    if fk.cap_count != 0 || !g.hasUnit(fk.unit) { return false; }
+    let fm .= g.units[fk.unit - 1];
+    let param, mapper, param_ty = unaryClosureBody(fm, fk);
+    if param == 0 || mapper == 0 { return false; }
+    // The vector lanes are U32 throughout. Check the specialized
+    // signature before filling in a generic mapper's result type.
+    if tagOf(g, fk.full_ty) != wasmty::Tag.function { return false; }
+    let signature = g.types.node(fk.full_ty);
+    if signature.b != wasmty::u32_ { return false; }
+    var first = param;
+    var second: u32 = 0;
+    var value = mapper;
+    if pair {
+        if tagOf(g, signature.a) != wasmty::Tag.tuple { return false; }
+        let items = g.types.tupleItems(signature.a);
+        if items.len != 2 || items[0] != wasmty::u32_ || items[1] != wasmty::u32_ { return false; }
+        let n = fm.node(mapper);
+        if n.tag != core::Tag.suite && n.tag != core::Tag.block_ { return false; }
+        let stmts = fm.children(mapper);
+        if stmts.len != 2 { return false; }
+        first, second = streamPairBindings(fm, stmts[0], param);
+        if first == 0 { return false; }
+        value = peelStreamExpr(fm, stmts[1]);
+        if value == 0 { return false; }
+    } else if signature.a != (if hop == 0 { input } else { wasmty::u32_ }) {
+        return false;
+    }
+    if fk.kind == 1 {
+        if squid_parse_ast::isNoInlineHint(fm.binding(fk.id).capability_parameters.inline_hint) { return false; }
+        g.recordInlined(fk.unit, fk.id);
+    }
+    var env = fk.lambda_env;
+    g.types.match_(fm, param_ty, signature.a, env);
+    g.types.match_(fm, fm.typeOf(value), signature.b, env);
+    reduction.stages[hop] = StreamStage {
+        unit: fk.unit, param: first, second: second, expr: value, env: env,
+    };
+    reduction.count += 1;
+    return true;
+}
+
+// The expression in "yield f x" is the first map for an array loop.
+// A nested producer can add the same stage after an earlier map.
+fn streamExpression(g: Generator&, stage: StreamStage, reduction: StreamReduction&) -> bool {
+    let m .= g.units[stage.unit - 1];
+    let result, known = lowerInEnv(g, m, m.typeOf(stage.expr), stage.env);
+    if !known || result != wasmty::u32_ { return false; }
+    reduction.stages[reduction.count] = stage;
+    reduction.count += 1;
+    return true;
+}
+
+// The parser can bind a callback result before the yield or its guard.
+// Accept exactly that one application, with the original item as input.
+fn producerStage(g: Generator&, f: Fn&, kc: const KnownClosure&, stmts: const u32[:],
+    acc: u32, x: u32, input: Ty, reduction: StreamReduction&) -> i64 {
+    let m .= g.units[kc.unit - 1];
+    let forward, item, value = streamYield(g, m, stmts, acc, x);
+    if forward == 0 { return -1; }
+    let next = lookupCapKC(g, f, kc, forward);
+    if next < 0 { return -1; }
+    // With no callback binding the body either forwards the item under
+    // a guard or yields the expression unconditionally.
+    if stmts.len == 4 {
+        if localRef(m, value) != item { return -1; }
+        reduction.divisor = streamPredicate(m, m.node(stmts[2]).a, item);
+        if reduction.divisor == 0 { return -1; }
+        return next;
+    }
+    if stmts.len == 6 {
+        if localRef(m, value) == item { return next; }
+        let stage = StreamStage { unit: kc.unit, param: item, expr: value, env: kc.lambda_env };
+        if !streamExpression(g, stage, reduction) { return -1; }
+        return next;
+    }
+    let bind = m.node(stmts[2]);
+    if bind.tag != core::Tag.bind || bind.c >= 2 || bind.a == 0 { return -1; }
+    let call = m.node(bind.b);
+    if call.tag != core::Tag.apply || localRef(m, call.b) != item { return -1; }
+    let mapper = lookupCapKC(g, f, kc, localRef(m, call.a));
+    if stmts.len == 5 {
+        if localRef(m, m.node(stmts[3]).a) != bind.a || localRef(m, value) != item { return -1; }
+        reduction.divisor = streamDivisor(g, f, mapper);
+        if reduction.divisor == 0 { return -1; }
+    } else if localRef(m, value) != bind.a || !streamMapStage(g, f, mapper, false, input, reduction) {
+        return -1;
+    }
+    return next;
+}
+
+fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes: bool,
+    reduction: StreamReduction&, input: Ty = wasmty::u32_, wrappers: u32 = 0) -> bool {
     var kc_idx = streamClosure(g, f, step_b);
     // At most three unary maps, plus the optional pair map and the final reducer.
     let limit: i64 = if zipped { 5 } else { 4 };
-    for hop in reduction.count..limit {
-        if kc_idx < 0 { return false; }
+    var nested = wrappers;
+    for _ in reduction.count..(limit + (wrappers as i64)) {
+        let hop = reduction.count;
+        if kc_idx < 0 || hop >= limit { return false; }
         let pair = zipped && hop == 0;
         let kc = f.known_closures[kc_idx];
         if kc.kind != 2 || !g.hasUnit(kc.unit) { return false; }
         let km .= g.units[kc.unit - 1];
         let p_acc, p_x, body_id = binaryStreamBody(km, kc.id);
         if body_id == 0 { return false; }
-        if !pair {
+        if !pair && nested == 0 {
             var acc = p_acc;
             var x = p_x;
             let term_id = streamUpdate(g, km, body_id, acc, x, pushes);
@@ -7600,59 +7727,20 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
         let kbn = km.node(kbody);
         if kbn.tag != core::Tag.suite && kbn.tag != core::Tag.block_ { return false; }
         let kch = km.children(kbody);
-        if kch.len != 3 { return false; }
-        let ks0 = km.node(kch[0]);
-        let ks1 = km.node(kch[1]);
-        if ks0.tag != core::Tag.bind || ks0.c >= 2 { return false; }
-        if pushes && !pair && ks1.tag == core::Tag.if_stmt {
-            let divisor, next = streamFilter(g, f, kc, kch, p_acc, p_x);
-            if divisor == 0 { return false; }
-            reduction.divisor = divisor;
+        if kch.len != 3 {
+            if nested == 0 { return false; }
+            nested -= 1;
+            kc_idx = producerStage(g, f, kc, kch, p_acc, p_x, input, reduction);
+        } else if pushes && !pair && km.node(kch[1]).tag == core::Tag.if_stmt {
+            let pred, next = streamFilterTargets(g, f, kc, kch, p_acc, p_x);
+            reduction.divisor = streamDivisor(g, f, pred);
+            if reduction.divisor == 0 { return false; }
             kc_idx = next;
-            continue;
+        } else {
+            let mapper, next = streamMapTargets(g, f, kc, kch, p_acc, p_x);
+            if !streamMapStage(g, f, mapper, pair, input, reduction) { return false; }
+            kc_idx = next;
         }
-        let f_kc, next_kc = streamMapTargets(g, f, kc, kch, p_acc, p_x);
-        if f_kc < 0 || next_kc < 0 { return false; }
-        let fk = f.known_closures[f_kc];
-        if fk.cap_count != 0 || !g.hasUnit(fk.unit) { return false; }
-        let fm .= g.units[fk.unit - 1];
-        let param, mapper, param_ty = unaryClosureBody(fm, fk);
-        if param == 0 || mapper == 0 { return false; }
-        // The vector lanes are U32 throughout. Check the specialized
-        // signature before filling in a generic mapper's result type.
-        if tagOf(g, fk.full_ty) != wasmty::Tag.function { return false; }
-        let signature = g.types.node(fk.full_ty);
-        if signature.b != wasmty::u32_ { return false; }
-        var first = param;
-        var second: u32 = 0;
-        var value = mapper;
-        if pair {
-            if tagOf(g, signature.a) != wasmty::Tag.tuple { return false; }
-            let items = g.types.tupleItems(signature.a);
-            if items.len != 2 || items[0] != wasmty::u32_ || items[1] != wasmty::u32_ { return false; }
-            let n = fm.node(mapper);
-            if n.tag != core::Tag.suite && n.tag != core::Tag.block_ { return false; }
-            let stmts = fm.children(mapper);
-            if stmts.len != 2 { return false; }
-            first, second = streamPairBindings(fm, stmts[0], param);
-            if first == 0 { return false; }
-            value = peelStreamExpr(fm, stmts[1]);
-            if value == 0 { return false; }
-        } else if signature.a != (if hop == 0 { input } else { wasmty::u32_ }) {
-            return false;
-        }
-        if fk.kind == 1 {
-            if squid_parse_ast::isNoInlineHint(fm.binding(fk.id).capability_parameters.inline_hint) { return false; }
-            g.recordInlined(fk.unit, fk.id);
-        }
-        var env = fk.lambda_env;
-        g.types.match_(fm, param_ty, signature.a, env);
-        g.types.match_(fm, fm.typeOf(value), signature.b, env);
-        reduction.stages[hop] = StreamStage {
-            unit: fk.unit, param: first, second: second, expr: value, env: env,
-        };
-        reduction.count += 1;
-        kc_idx = next_kc;
     }
     return false;
 }
@@ -7804,6 +7892,7 @@ fn tryEmitArrayStreamVectorReduce(
     range: const CheckedRange&,
     view_base: u32,
     host_pointer: bool,
+    seed_flags: u32,
     complete: bool&,
 ) -> Error {
     plan = SparkVecPlan {};
@@ -7831,6 +7920,7 @@ fn tryEmitArrayStreamVectorReduce(
 
     var acc_ci: i64 = -1;
     var pushes = false;
+    var wrappers: u32 = 0;
     var is_scan = false;
     var scan_is_xor = false;
     var reduction = StreamReduction {};
@@ -7853,6 +7943,19 @@ fn tryEmitArrayStreamVectorReduce(
                 pushes = true;
                 acc_ci = ci;
                 is_scan = iv.len == 3;
+            } else if iv.len >= 3 && iv.len <= stream_pipeline_limit && tagOf(g, iv.ty) == wasmty::Tag.nominal {
+                // A producer inside another push loop carries a Step for each
+                // enclosing loop. Require an initial continue flag for each
+                // inner step, and match one forwarding yield per layer.
+                var ty = streamPayload(g, iv.ty);
+                for i in 1..(iv.len - 1) {
+                    if ty == 0 || (seed_flags & (1 << i)) == 0 { return Error.none; }
+                    ty = streamPayload(g, ty);
+                    wrappers += 1;
+                }
+                if ty != wasmty::u32_ { return Error.none; }
+                pushes = true;
+                acc_ci = ci;
             } else if iv.len == 1 && tagOf(g, iv.ty) == wasmty::Tag.u32_ {
                 acc_ci = ci;
             } else if iv.len == 2 && tagOf(g, iv.ty) == wasmty::Tag.tuple {
@@ -7877,6 +7980,14 @@ fn tryEmitArrayStreamVectorReduce(
         let bn = m.node(unwrapped_loop_body);
         if pushes {
             step_rhs = streamStepCall(m, unwrapped_loop_body, acc_back, loop_id);
+            if step_rhs == 0 && !is_scan && (seed_flags & 1) != 0 {
+                let branch = unwrapSingleBody(m, info.body);
+                let back = streamBranch(m, branch, acc_iter, acc_back);
+                if back == 0 { return Error.none; }
+                reduction.divisor = streamPredicate(m, m.node(branch).a, val_b);
+                if reduction.divisor == 0 { return Error.none; }
+                step_rhs = streamStepCall(m, m.node(branch).b, back, loop_id);
+            }
         } else if bn.tag == core::Tag.suite || bn.tag == core::Tag.block_ {
             let ch = m.children(unwrapped_loop_body);
             if ch.len == 1 {
@@ -7921,7 +8032,12 @@ fn tryEmitArrayStreamVectorReduce(
         }
         if !matched {
             let ok, step, a, b = matchCurriedApply2(m, step_rhs);
-            if !ok || localRef(m, b) != val_b { return Error.none; }
+            if !ok { return Error.none; }
+            if localRef(m, b) != val_b {
+                if !pushes || is_scan || reduction.divisor != 0 { return Error.none; }
+                let stage = StreamStage { unit: f.unit, param: val_b, expr: b, env: f.env };
+                if !streamExpression(g, stage, reduction) { return Error.none; }
+            }
             if pushes {
                 if !streamField(m, a, acc_iter, "value") { return Error.none; }
             } else if localRef(m, a) != acc_iter { return Error.none; }
@@ -7931,13 +8047,13 @@ fn tryEmitArrayStreamVectorReduce(
                 reduction.is_xor = red == core::Op.bit_xor;
                 matched = scan != core::Op.none && red != core::Op.none;
             } else {
-                matched = matchStreamReduction(g, f, step, false, pushes, reduction, input);
+                matched = matchStreamReduction(g, f, step, false, pushes, reduction, input, wrappers);
             }
         }
     }
     if !matched || (bytes && (is_scan || reduction.count == 0 || reduction.divisor != 0)) { return Error.none; }
     let state = g.s.vals[iteration.start + acc_ci];
-    let offset: u32 = if pushes { 1 } else { 0 };
+    let offset: u32 = if pushes { 1 + wrappers } else { 0 };
     let cloc = w(g, state, offset);
     if !is_scan && !checkStreamReduction(g, f, plan, reduction, input) { return Error.none; }
     // A speculative base of zero means the scalar path must validate

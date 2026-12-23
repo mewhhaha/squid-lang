@@ -40,6 +40,10 @@ generator, forwarding to it, writing a lambda inline and saving the lambda
 in a local. Compare `outside` and `chosen` to see the effect of moving the
 condition from the array to the generator. The Python runner computes a
 reference result for each export.
+[Producers](producers.sq) compares `iter.map` and `iter.filter` with
+handwritten producers and stream comprehensions. All routes generate the
+same array before summing the emitted values. Use an odd size to exercise
+both the vector loop and the scalar remainder.
 
 ## Results
 
@@ -103,6 +107,7 @@ python3 benchmarks/iterators/run.py --suite transformers --size 8191 --backend v
 python3 benchmarks/iterators/run.py --suite slices --size 65536
 python3 benchmarks/iterators/run.py --suite sequences --size 8191
 python3 benchmarks/iterators/run.py --suite choices --size 16385
+python3 benchmarks/iterators/run.py --suite producers --size 16385
 ```
 
 For paired measurements save the earlier `squidc-goose` binary before
@@ -118,7 +123,7 @@ with the benchmark driver are outside the clock. Each invocation includes the
 ABI reset, solve and finish calls. Views use preloaded host memory. Owned
 arrays get a fresh input packet each time. Compare routes within a source type.
 
-The reductions, transformers, slices, sequences and choices suites take a U32 size.
+The reductions, transformers, slices, sequences, choices and producers suites take a U32 size.
 Generating the values inside Squid
 is timed, including array construction when the benchmark uses arrays.
 Every call ends with `squid:finish_invocation`. Each batch checks the final

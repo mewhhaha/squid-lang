@@ -1,0 +1,62 @@
+import * as iter from "std/iter"
+import * as array from "std/array"
+
+func input (n: U32) => array.generate n (func i => (i * 73 + 19) & 255)
+func mix (x: U32): U32 => (x * 3 + 5) ^ (x >> 2)
+
+func relay (xs: [U32]): [U32] => produce:
+  for x in xs:
+    yield mix x
+
+func transform (f: a -> b ! { | e }) -> (xs: [a]): [b] => produce:
+  for x in xs:
+    use y <- f x
+    yield y
+
+func select (f: a -> Bool ! { | e }) -> (xs: [a]): [a] => produce:
+  for x in xs:
+    use ok <- f x
+    if ok:
+      yield x
+
+io map (n: U32): U32 => input n |> iter.map mix |> iter.sum
+
+io mapped (n: U32): U32 => input n |> transform mix |> iter.sum
+
+io direct (n: U32): U32 =>
+  let xs = input n
+  return [mix x | x <- xs] |> iter.sum
+
+io pipe (n: U32): U32 =>
+  let xs = input n
+  return [mix x | x <- iter.from_array xs] |> iter.sum
+
+io bare (n: U32): U32 =>
+  let xs = input n
+  let values = produce:
+    for x in xs:
+      yield mix x
+  return iter.sum values
+
+io identity (n: U32): U32 =>
+  let xs = input n
+  return [x | x <- iter.from_array xs] |> iter.sum
+
+io typed (n: U32): U32 => input n |> relay |> iter.sum
+
+io chained (n: U32): U32 =>
+  return input n |> transform mix |> iter.map (func x => x * 7) |> iter.sum
+
+io even (n: U32): U32 =>
+  return input n |> select (func x => x % 2 == 0) |> iter.sum
+
+io filtered (n: U32): U32 =>
+  return input n |> iter.filter (func x => x % 2 == 0) |> iter.sum
+
+io conditional (n: U32): U32 =>
+  let xs = input n
+  return [x | x <- xs, x % 2 == 0] |> iter.sum
+
+io selected (n: U32): U32 =>
+  let xs = input n
+  return [x | x <- iter.from_array xs, x % 2 == 0] |> iter.sum

@@ -37,3 +37,68 @@ io cutoff (items: #[U32]): U32 =>
 
 io wider (items: #[U32]): U64 =>
   return iter.zip_with (func x -> y => x.to_u64 * y.to_u64) items items |> iter.sum
+
+func transform (f: a -> b ! { | e }) -> (xs: [a]): [b] => produce:
+  for x in xs:
+    use y <- f x
+    yield y
+
+func select (f: a -> Bool ! { | e }) -> (xs: [a]): [a] => produce:
+  for x in xs:
+    use keep <- f x
+    if keep:
+      yield x
+
+io yielded (items: #[U32]): U32 =>
+  let xs = produce:
+    for x in items:
+      yield pair.square x
+  return iter.sum xs
+
+io wrapped (items: #[U32]): U32 =>
+  return [pair.square x | x <- iter.from_array items] |> iter.sum
+
+io forwarded (items: #[U32]): U32 =>
+  return items |> transform pair.square |> iter.sum
+
+io nested (items: #[U32]): U32 =>
+  return items |> transform pair.square |> transform pair.square |> iter.sum
+
+io masked (items: #[U32]): U32 =>
+  return items |> transform pair.square |> select (func x => x % 3 == 0) |> iter.sum
+
+io multiple (items: #[U32]): U32 =>
+  let xs = produce:
+    for x in items:
+      yield pair.square x
+      yield x
+  return iter.sum xs
+
+io stopped_before_zero (items: #[U32]): U32 =>
+  return items |> transform (func x => 7 / x) |> iter.take 1 |> iter.sum
+
+io checked (items: #[U32]): U32 =>
+  return [7 / x | x <- items] |> iter.sum
+
+io view (items: #[U32]): U32 =>
+  return [pair.square x | x <- &items[..]] |> iter.sum
+
+type Log is effect = { get: Unit -> U32, set: U32 -> Unit }
+const log = @effect.state Log.get Log.set 0u32
+
+func record (x: U32): U32 ! { Log.get, Log.set } =>
+  use prior <- Log.get ()
+  use Log.set (prior * 3 + x)
+  return prior + x
+
+io observed (items: #[U32]): #[U32] =>
+  let (last, sum) = do log:
+    use n <- items |> transform record |> iter.sum
+    break n
+  return #[last, sum]
+
+io filtered (items: #[U32]): U32 =>
+  return [x | x <- items, x % 3 == 0] |> iter.sum
+
+io conditional (items: #[U32]): U32 =>
+  return [x | x <- iter.from_array items, x % 3 == 0] |> iter.sum
