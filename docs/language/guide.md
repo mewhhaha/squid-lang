@@ -1580,6 +1580,8 @@ A type can also define `drive_steps`, which pushes its items to the loop. A
 stream is the short way to write one:
 
 ```squid
+type Countdown is data = $Countdown U32
+
 func Countdown.drive_steps (cursor: Countdown): [U32] => produce:
   let $Countdown remaining = cursor
   for i in 0..remaining:
@@ -1598,7 +1600,9 @@ parameter. The `loop_ownership` error reports this. Update a local copy of the
 part that changes and rebuild the value after the loop:
 
 ```squid
-func observe items -> (summary: Summary): Summary =>
+type Summary rows is data = $Summary { rows: rows, mask: U32 }
+
+func observe items -> (summary: Summary rows) =>
   let mask = summary.mask
   for x in items:
     mask := self | (1u32 << x)
