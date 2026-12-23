@@ -270,11 +270,11 @@ jobs:
 
           **Ownership and indexing.** Squid checks writes against every live borrow and can prove that a write falls outside a borrowed slice. Use `squid check app.sq --explain-proofs` to see which bounds still need proof.
 
-          ### What's new since 0.20.1
+          ### What's new since 0.20.2
 
-          - **Upstream `wtime __WTIME__` on all targets.** Guarded x64 `memory32` shared libraries now recover faults through the active ABI 8 frame with `DF_1_NODELETE`, share XMM allocation across scalar and vector locals by weight, keep float lane operations in XMM, fuse bounded unsigned SIMD truncation, and preserve pinned `RDI`/`R11` across sparse loops.
-          - **Loop-carried `@spark` reuse and tighter rasterizer/SIMD codegen.** Completely replaced multidimensional `@spark` maps reuse their buffer across iterations (`#150`, `#151`). The compiler also eliminates payload-insensitive SIMD NaN canonicalizations, carries vector fields across inline returns, shares adjacent access/two-row read guards, inlines small view readers, and forwards `Packed` pushes through a checked grow entry (`#152`).
-          - **Direct stream transformers and unified `consume.all`.** Stream transformers express enumeration, nested traversal, filtering, scans, separators and strides with typed sources, `yield` and local state, alongside `consume.all` over typed tuples.
+          - **Upstream `wtime __WTIME__` on all targets.** Faster bit-exact x64 AOT compilation (`v0.18.38`) plus structured-loop idle GP pin reuse, bit-exact `minss`/`maxss` strict float select fusion, XMM-resident scalar float selects, 128-bit VEX scalar ops, deduplicated `v128` rodata with signed/unsigned capped SIMD truncation folding, and implicit `memory32` guards in frameless leaves (`v0.18.39`).
+          - **Kernel separation, bounds hoisting, loop LICM, and traversal fix (`#153`).** Keeps large call-bearing loop kernels separate from caller register files and bounds single-caller `-O4` expansion while letting pure call-free leaf loop helpers inline cleanly into inner loops (fixing an `id == 0` traversal bug in `bodyContainsCall`/`bodyContainsLoop`). Adds widened cursor guards with checked fallback, non-wrapping adjacent bounds, short-circuited compound branches, and loop-invariant scalar hoisting.
+          - **Faster streams, vector reductions, and tighter borrow lifetimes.** Vectorizes `U32` reductions and borrowed host-word reads, specializes ordinary reductions and sequence leaves without duplicate loops, drives collections/ranges directly with prelude streams, and ends cursor/row borrows at the last surviving read.
 
           ### Inside the archive
 
