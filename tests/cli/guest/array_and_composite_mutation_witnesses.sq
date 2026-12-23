@@ -10,3 +10,17 @@ func body (sw: *Holder) -> (x: U32): U32 =>
 io good (xs: #[U32]): #[U32] =>
   let sw: *Holder = @freeze ($Holder { arr: #[1, 2, 3, 4] })
   return @spark #[body sw x | x <- xs]
+
+type Rows is data = $Rows { arr: #[#[U32]] }
+func edit (sw: *Rows) -> (x: U32): U32 =>
+  let r: Rows = @copy sw
+  if r.arr.length == 0 or sw.arr.length == 0: return 0
+  let original = sw.arr[0]
+  if r.arr[0].length < 4 or original.length == 0: return 0
+  let row = @simd.store r.arr[0] 0 (x + 10, 0, 0, 0)
+  if row.length == 0: return 0
+  return row[0] + original[0]
+
+io nested (xs: #[U32]): #[U32] =>
+  let sw: *Rows = @freeze ($Rows { arr: #[#[1, 2, 3, 4]] })
+  return @spark #[edit sw x | x <- xs]

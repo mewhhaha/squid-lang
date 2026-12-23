@@ -1,6 +1,7 @@
 // rejects: aliased_update
 io bad (): U32 =>
   let s: *#[#[U32]] = @freeze #[#[1, 2]]
-  let c: #[#[U32]] = @copy s
+  let c: #[#[U32]] = #[row | row <- s]
+  if c.length == 0 or c[0].length == 0: return 0
   c[0][0] := 99
   return s[0][0]

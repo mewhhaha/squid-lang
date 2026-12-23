@@ -522,7 +522,7 @@ pub func Array.truncate (values: own #[a]) -> (count: U32): #[a] =>
 pub func Array.pop (values: own #[a]): (#[a], a) =>
   let value = @storage.pop values
   return (values, value)
-// `values.copy` is independent storage with the same elements.
+// Copy owned elements recursively. Views still borrow their original storage.
 pub func Array.copy (values: #[a]): #[a] => @copy values
 @[inline]
 pub func Array.as_view (values: #[a]): &[a] => @storage.full_view values
@@ -668,7 +668,7 @@ pub func Array.extend_packed (values: own #[a]) -> (more: %[a]): #[a] =>
 
 // Reversible generative sequences (`~[T]` / `Seq T`): 16-way SIMD-RRB tree
 // with readable inline focus gap, packed leaves (split-stream sums, SoA records),
-// zero-copy frozen spans, O(1) generative repeat/ramp, O(1) reverse/copy/freeze,
+// zero-copy frozen spans, O(1) generative repeat/ramp, O(1) reverse/freeze,
 // and O(log_16 m) split/concat/slice.
 pub func Seq.length (values: ~[a]): U32 => @storage.length values
 pub func Seq.is_empty (values: ~[a]): Bool => Seq.length values == 0
@@ -711,6 +711,7 @@ pub func Seq.ramp (start: U32) -> (step: U32) -> (count: U32): ~[U32] =>
   return @storage.ramp start step count
 pub func Seq.from_frozen_array (values: *#[a]): ~[a] =>
   return @storage.from_frozen values
+// Flat elements share the tree until an edit. Nested owners are copied.
 pub func Seq.copy (values: ~[a]): ~[a] => @copy values
 pub func Seq.extend (values: own ~[a]) -> (more: ~[a]): ~[a] =>
   return @storage.extend values more

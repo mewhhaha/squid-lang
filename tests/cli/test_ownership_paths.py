@@ -75,6 +75,33 @@ io size (n: U32): U32 => (rows n).length
             with self.subTest(builder=builder, body=body):
                 self.compile(source.replace("BUILDER", builder).replace("BODY", body), "result_not_owned")
 
+    def test_copies_detach_each_owned_row(self):
+        self.compile((FIXTURES / "copy_rows.sq").read_text())
+        for n in (0, 7, 0xFFFFFFFF):
+            for name, result in [
+                ("independent", [11, 12]),
+                ("repeated", [n, 42, n]),
+                ("collected", [13, n]),
+                ("temporary", [14, 15, n]),
+                ("packed", [n, n, 42]),
+                ("fixed", [n, 17]),
+            ]:
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
+
+    def test_copy_keeps_nested_views_borrowed(self):
+        source = """func save (values: #[a]): #[a] => @copy values
+io run (n: U32): U32 =>
+  let base = #[n]
+  let rows = #[{items: &base[..]}]
+  let saved = COPY
+  base[0] := 72
+  return saved[0].items[0]
+"""
+        for expr in ("@copy rows", "rows.copy", "Array.copy rows", "save rows"):
+            with self.subTest(expr=expr):
+                self.compile(source.replace("COPY", expr), "aliased_update")
+
     def test_collected_rows_keep_their_input_borrow(self):
         folder = FIXTURES / "stream_borrows"
         (self.work / "rows.sq").write_bytes((folder / "rows.sq").read_bytes())
