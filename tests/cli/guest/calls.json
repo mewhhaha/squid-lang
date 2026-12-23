@@ -68,6 +68,7 @@
   "continue_forever_and_simultaneous_carries": [["forever", "7"], ["swap", "21"], ["shadow", "99"], ["snapshot", "3"], ["row", "6"]],
   "continue_range_collection_and_pattern_guard": [["range", "18"], ["collection", "8"], ["nested", "6"], ["guarded", "7"], ["folded", "18"]],
   "copies_fork_constants_and_conversions": [["test_const_and_freeze", "#[150, 10, 999, 50, 7777, 199, 8888, 7777]"], ["test_deep_copy_and_fork", "#[1, 999, 300, 0, 50, 150, 303, 5555, 1111, 3333, 4444, 1111]"], ["test_conversions", "#[1, 2, 3, 4, 5, 6, 2, 3, 99, 60]"]],
+  "copies_of_nested_arrays_share_frozen_rows": [["frozen", "7", "51"], ["frozen", "16000000", "51"], ["replaced", "7", "717"], ["sheet", "7", "3491"], ["passed_out", "7", "1234"], ["independent", "7", "107"]],
   "copy_only_initialized_borrow_alternatives": [["answer", "false", "7"], ["answer", "true", "42"]],
   "cross_function_and_field_index_proofs_3": [["fixed_graph", "110"], ["concrete_index", "22"], ["dynamic_graph", "#[5, 9, 17]", "22"], ["dynamic_graph", "#[]", "0"]],
   "cross_function_guards_propagate_composed_narrowing": [["run_guards", "441"]],

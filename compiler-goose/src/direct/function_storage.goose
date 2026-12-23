@@ -6341,6 +6341,8 @@ recursive fn deepCopyValue(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, d
     if value.ty == wasmty::never { return Val { ty, value.start, value.len }, Error.none; }
     if depth > 256 { return neverVal(), g.fail(g.units[f.unit - 1], id, "deep copy type nesting exceeds 256"); }
     let tag = tagOf(g, ty);
+    // Nothing can write to a frozen array, so the copied slot names the same one.
+    if depth > 0 && tag == wasmty::Tag.array && g.types.node(ty).b != 0 { return Val { ty, value.start, value.len }, Error.none; }
     if tag == wasmty::Tag.packed {
         return emitPackedDeepCopy(g, f, value, ty, id, depth);
     }

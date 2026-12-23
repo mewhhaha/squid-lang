@@ -1,0 +1,43 @@
+// Copying an array of frozen rows copies the slots, and the slots stay independent.
+@[noinline]
+func first (xs: #[*#[U32]]): U32 => (xs.at 0).at 0
+type Sheet is data = $Sheet { rows: #[*#[U32]], name: #[U32] }
+io frozen (n: U32): U32 =>
+  let row = @freeze (@array.fill n 17u32)
+  let a: #[*#[U32]] = #[row, row]
+  let b = @copy a
+  return first b + first a + row.at 0
+io replaced (n: U32): U32 =>
+  let row = @freeze (@array.fill n 17u32)
+  let other = @freeze #[n, 2u32]
+  let a: #[*#[U32]] = #[row, row]
+  let b = @copy a
+  if b.length < 2: return 0
+  b[0] := other
+  return (first b * 100) + first a
+io sheet (n: U32): U32 =>
+  let row = @freeze (@array.fill n 17u32)
+  let s = $Sheet { rows: #[row, row, row], name: #[1, 2] }
+  let t = @copy s
+  if t.name.length < 1: return 0
+  t.name[0] := 9
+  return (first t.rows + first s.rows) * 100 + (t.name.at 0) * 10 + s.name.at 0
+io passed_out (n: U32): U32 =>
+  let kept: #[#[*#[U32]]] = #[]
+  for i in 0..4:
+    let row = @freeze (@array.fill n (i + 1))
+    let a: #[*#[U32]] = #[row, row]
+    kept := kept.push (@copy a)
+    let noise = @array.fill 64 99u32
+    if (noise.at i) != 99: return 0
+  let sum = 0u32
+  for rows in kept:
+    sum := (sum * 10) + first rows
+  return sum
+io independent (n: U32): U32 =>
+  let a: #[#[U32]] = #[#[n, 20], #[30, 40]]
+  let b: #[#[U32]] = #[x.copy | x <- a]
+  if b.length < 1: return 0
+  if b[0].length < 1: return 0
+  b[0][0] := 100
+  return ((b.at 0).at 0) + (a.at 0).at 0
