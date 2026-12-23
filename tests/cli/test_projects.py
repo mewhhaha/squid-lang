@@ -178,6 +178,36 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
             self.assertEqual(mismatch.diagnostics[0]["code"], "type_mismatch", mismatch.diagnostics)
             self.assertEqual(server.build().wasm, original.wasm)
 
+    def test_owned_producer_rows_follow_collector_and_driver_edits(self):
+        self.entry.write_text("""func rows (n: U32): #[#[U32]] =>
+  return produce collect:
+    yield #[n]
+
+io size (n: U32): U32 => (rows n).length
+""")
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        push = "    out := @storage.push self x\n  return out\n"
+        run = "    return use source step seed\n"
+        repeat = """    let twice = func (state: own acc) -> x =>
+      use first <- step state x
+      return use step first.value x
+    return use source twice seed
+"""
+        with self.session() as server:
+            built = server.build()
+            self.assertTrue(built.success, built.diagnostics)
+            for before, after in [(push, "    out := @storage.push self x\n" + push), (run, repeat)]:
+                with self.subTest(edit=before):
+                    self.assertEqual(original.count(before), 1)
+                    sources = {prelude: original.replace(before, after)}
+                    edited = server.build(sources=sources)
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], "result_not_owned", edited.diagnostics)
+                    with self.session() as fresh:
+                        self.assertEqual(fresh.build(sources=sources).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build().wasm, built.wasm)
+
     def test_returned_callback_ownership_survives_edits(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/owned_callbacks").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())

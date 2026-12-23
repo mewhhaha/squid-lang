@@ -132,6 +132,7 @@
   "generic_readers_retain_nominal_payloads_and_captured_instantiations": [["integer", "3"], ["floating", "3.75"]],
   "generic_update_u32_f32": [["integer", "42"], ["floating", "4.5"]],
   "global_copies_preserve_variants_and_bits": [["values", "#[-0.0, 1.5]"], ["words", "#[4294967295, 7, 2147483648]"], ["change_copy", "7"]],
+  "grid_dimensions_match_their_cells": [["filled", "0", "0"], ["filled", "2", "131072"], ["filled", "65536", "!trap"], ["generated", "65536", "!trap"], ["mismatched", "6", "6"], ["mismatched", "5", "!trap"], ["flipped", "6", "18"], ["flipped", "5", "!trap"]],
   "guarded_field_requirements_follow_only_length_preserving_changes": [["probe", "#[]", "0"], ["probe", "#[6]", "6"]],
   "handler_shadowing_returned_cells_and_fork_ownership": [["main", "1122"]],
   "height_three_and_heterogeneous_leaves": [["test_empty_and_drain", "#[0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 1225, 3725, 0, 111, 222]"], ["test_packed_sum_lazy_upgrade_and_soa_edits", "#[4250, 1, 900, 9000, 800, 8000, 80, 39]"]],

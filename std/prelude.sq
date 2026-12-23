@@ -498,8 +498,10 @@ pub func collect source => @type.result "collect" source
 
 @[inline]
 pub func Array.collect (source: [a]): #[a] ! { | e } =>
-  use out <- source (func (acc: own #[a]) -> x => return continue_with (@storage.push acc x)) #[]
-  return out.value
+  let out = #[]
+  for x in source:
+    out := @storage.push self x
+  return out
 @[inline]
 pub func Packed.collect (source: [a]): %[a] => %[x | x <- source]
 @[inline]
@@ -1442,7 +1444,7 @@ pub func View.find_byte (buf: &[U8]) -> (needle: U8) -> (start: U32) -> (end: U3
 
 // Resume at the first untested position after a run of expensive misses.
 // KMP uses one U32 per needle element, only on this fallback path.
-func prefix_search (needle: &[a]) -> (start: U32) -> (last: Bool) -> (buf: &[a]): Maybe U32 =>
+func prefix_search (needle: &[a]) -> (start: U32) -> (buf: &[a]): Maybe U32 =>
   let prefix = @array.fill needle.length 0u32
   let k = 0u32
   for i in 1..needle.length:
@@ -1451,7 +1453,6 @@ func prefix_search (needle: &[a]) -> (start: U32) -> (last: Bool) -> (buf: &[a])
     if k < needle.length and needle[k] == needle[i]:
       k := self + 1
     prefix[i] := k
-  let result = $Nothing
   k := 0
   for i in start..buf.length:
     while k > 0 and k < needle.length and needle[k] != buf[i]:
@@ -1459,12 +1460,33 @@ func prefix_search (needle: &[a]) -> (start: U32) -> (last: Bool) -> (buf: &[a])
     if k < needle.length and needle[k] == buf[i]:
       k := self + 1
       if k == needle.length:
-        result := $Just (i + 1 - k)
-        if not last:
-          return result
-        // Resume at the longest proper border to retain overlapping hits.
-        k := prefix[self - 1]
-  return result
+        return $Just (i + 1 - k)
+  return $Nothing
+
+// The mirror image for the last match. It reads `buf` from the end and stops
+// at the first hit, so repeated searches of a shrinking prefix stay linear.
+// `k` counts matched elements from the end of the needle.
+func suffix_search (needle: &[a]) -> (buf: &[a]): Maybe U32 =>
+  let border = @array.fill needle.length 0u32
+  let end = needle.length
+  let k = 0u32
+  for i in 1..needle.length:
+    while k > 0 and k < end and needle.at (end - 1 - k) != needle.at (end - 1 - i):
+      k := border.at (self - 1)
+    if k < end and needle.at (end - 1 - k) == needle.at (end - 1 - i):
+      k := self + 1
+    border[i] := k
+  k := 0
+  let i = buf.length
+  while i > 0:
+    i := self - 1
+    while k > 0 and k < end and needle.at (end - 1 - k) != buf.at i:
+      k := border.at (self - 1)
+    if k < end and needle.at (end - 1 - k) == buf.at i:
+      k := self + 1
+      if k == end:
+        return $Just i
+  return $Nothing
 
 /// Find the first occurrence of `needle` at or after `start` in `buf`.
 func find_slice (next: &[a] -> a -> U32 -> U32 -> Maybe U32) -> (needle: &[a]) -> (start: U32) -> (buf: &[a]): Maybe U32 =>
@@ -1489,7 +1511,7 @@ func find_slice (next: &[a] -> a -> U32 -> U32 -> Maybe U32) -> (needle: &[a]) -
         // fixed bound is cheaper than constructing a prefix table.
         if needle.length > 8:
           if j >= budget and hit + 1 < limit:
-            return prefix_search needle (hit + 1) false buf
+            return prefix_search needle (hit + 1) buf
           budget := self - j
         matched := false
         break
@@ -1527,7 +1549,7 @@ pub func View.rfind_bytes (buf: &[U8]) -> (needle: &[U8]): Maybe U32 =>
         if needle.length > 8:
           if j >= budget and i > 0:
             // Search only the prefix ending at the last untested window.
-            return prefix_search needle 0 true (&buf[0..(i + needle.length - 1)])
+            return suffix_search needle (&buf[0..(i + needle.length - 1)])
           budget := self - j
         matched := false
         break

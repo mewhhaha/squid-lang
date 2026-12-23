@@ -2,7 +2,6 @@
 //! no-op suppression, and `@trace` bridge handlers.
 
 import { Consumer } from "./consume"
-import * as consume from "./consume"
 import { Eq } from "./equality"
 import { Ord, Ordering } from "./ord"
 import * as ord from "./ord"
@@ -129,15 +128,25 @@ pub func with_noop (body: Unit -> a ! { Log | e }): a ! { | e } =>
     func enabled _ => return false
   return use @handle quiet body
 
-/// Filter log entries below `min_level` and forward qualifying entries to an outer `Log` handler.
-pub func with_min_level (min_level: Level) -> (body: Unit -> a ! { Log | e }) =>
-  use (res, captured) <- with_consumer min_level (consume.array ()) body
-  for i in 0..captured.length:
-    let entry = captured[i]
-    use ok <- Log.enabled entry.level
-    if ok:
-      use Log.log ($LogEntry { level: entry.level, target: entry.target.copy, message: entry.message.copy })
-  return res
+/// Filter log entries below `min_level` and forward the others to the outer `Log`
+/// handler as they occur, in order with the body's other effects.
+/// `Log.enabled` is false below `min_level` and otherwise asks the outer handler
+/// once. A direct `Log.log` is forwarded without asking, so the outer handler
+/// applies its own policy to the entry.
+pub func with_min_level (min_level: Level)
+  -> (body: Unit -> a ! { Log, Log | e }): a ! { Log | e } =>
+    let filter: Log = handler:
+      let min_rank = level_rank min_level
+
+      func log entry =>
+        if level_rank entry.level >= min_rank:
+          use Log.log ($LogEntry { level: entry.level, target: entry.target.copy, message: entry.message.copy })
+        return ()
+      func enabled level =>
+        if level_rank level < min_rank:
+          return false
+        return use Log.enabled level
+    return use @handle filter body
 
 /// Bridge `Log` to Squid's built-in `@trace` diagnostic channel for entries at or above `min_level`.
 pub func with_trace (min_level: Level) -> (body: Unit -> a ! { Log | e }): a ! { | e } =>
