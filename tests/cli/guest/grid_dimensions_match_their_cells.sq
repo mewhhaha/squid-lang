@@ -1,0 +1,9 @@
+import * as grid from "std/grid"
+
+io filled (width: U32): U32 => (grid.fill width 65536u32 0u8).cells.length
+
+io generated (width: U32): U32 => (grid.from_fn width 65536u32 (func _ -> _ => 0u8)).cells.length
+
+io mismatched (cells: U32): U32 =>
+  let g = $grid.Grid { cells: @array.fill cells 1u32, width: 2, height: 3 }
+  return g.transpose.cells.length

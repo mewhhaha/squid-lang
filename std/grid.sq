@@ -192,13 +192,28 @@ pub type Grid a is data = $Grid {
   height: U32,
 }
 
-/// Construct a `width x height` grid filled with `value`.
+// Cell count for the given dimensions. A wrapped product would leave
+// in-bounds coordinates without a cell, so it panics instead.
+func area (width: U32) -> (height: U32): U32 =>
+  case U32.checked_mul width height of
+    $Just count => count
+    $Nothing => @panic "grid dimensions exceed U32 cells"
+
+// Cell count of an existing grid, whose fields a caller may have set directly.
+func checked_area (g: Grid a): U32 =>
+  let count = area g.width g.height
+  if count != g.cells.length:
+    @panic "grid dimensions do not match its cells"
+  return count
+
+/// Construct a `width x height` grid filled with `value`. Every constructor
+/// panics if the number of cells does not fit in U32.
 pub func fill (width: U32) -> (height: U32) -> (value: a): Grid a =>
-  $Grid { cells: @array.fill (width * height) value, width, height }
+  $Grid { cells: @array.fill (area width height) value, width, height }
 
 /// Construct a `width x height` grid by evaluating `f row col` at each cell.
 pub func from_fn (width: U32) -> (height: U32) -> (f: U32 -> U32 -> a): Grid a =>
-  let cells: #[a] = Array.with_capacity (width * height)
+  let cells: #[a] = Array.with_capacity (area width height)
   for r in 0..height:
     for c in 0..width:
       cells := @storage.push self (f r c)
@@ -227,7 +242,7 @@ pub func from_rows (rows: &[#[a]]): Grid a =>
   if height == 0:
     return $Grid { cells: #[], width: 0, height: 0 }
   let width = rows[0].length
-  let cells: #[a] = Array.with_capacity (width * height)
+  let cells: #[a] = Array.with_capacity (area width height)
   for r in 0..height:
     let row = rows[r]
     if row.length != width:
@@ -343,7 +358,7 @@ pub func find_all (target: a) -> (g: Grid a): #[(U32, U32)] where { Eq a } =>
 
 /// Transpose rows and columns (`height x width` -> `width x height`).
 pub func transpose (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity (g.width * g.height)
+  let out: #[a] = Array.with_capacity (checked_area g)
   for c in 0..g.width:
     for r in 0..g.height:
       let idx = r * g.width + c
@@ -353,7 +368,7 @@ pub func transpose (g: Grid a): Grid a =>
 
 /// Rotate 90 degrees clockwise (`height x width` -> `width x height`).
 pub func rotate_cw (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity (g.width * g.height)
+  let out: #[a] = Array.with_capacity (checked_area g)
   for c in 0..g.width:
     for r_inv in 0..g.height:
       let r = g.height - 1 - r_inv
@@ -364,7 +379,7 @@ pub func rotate_cw (g: Grid a): Grid a =>
 
 /// Rotate 90 degrees counter-clockwise (`height x width` -> `width x height`).
 pub func rotate_ccw (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity (g.width * g.height)
+  let out: #[a] = Array.with_capacity (checked_area g)
   for c_inv in 0..g.width:
     let c = g.width - 1 - c_inv
     for r in 0..g.height:
