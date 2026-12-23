@@ -1,0 +1,886 @@
+// Save the Squidlings: twelve small squid walk straight ahead whatever is in
+// front of them, and only you can hand out jobs. A puzzle of the kind that kept
+// people up in 1991, on ground you can dig, bash and build one pixel at a time.
+
+import * as px from "./pixels"
+
+const across: U32 = 320
+const deep: U32 = 168
+const flock: U32 = 12
+const levels: U32 = 4
+
+// --- The levels, eight pixels to a letter ---
+//   # earth   = steel   ~ water   H the hatch they fall from   E the way home
+
+const first: #[#[U8]] = #[
+  b"========================================",
+  b"=......................................=",
+  b"=........H.............................=",
+  b"=......................................=",
+  b"=......................................=",
+  b"=.............................#########=",
+  b"=.............................#########=",
+  b"=.............................#########=",
+  b"=######################################=",
+  b"=######################################=",
+  b"=######################################=",
+  b"=......................................=",
+  b"=......................................=",
+  b"=......................................=",
+  b"=......................................=",
+  b"=####..................................=",
+  b"=####..........................E.......=",
+  b"=######################################=",
+  b"=######################################=",
+  b"=######################################=",
+  b"=######################################=",
+]
+
+const second: #[#[U8]] = #[
+  b"========================================",
+  b"=......................................=",
+  b"=......................................=",
+  b"=......................................=",
+  b"=......................................=",
+  b"=......................................=",
+  b"=.....H................................=",
+  b"=......................................=",
+  b"=###...................................=",
+  b"=###...................................=",
+  b"=###...................................=",
+  b"=###...............................E...=",
+  b"=#################....#################=",
+  b"=#################....#################=",
+  b"=#################....#################=",
+  b"=#################....#################=",
+  b"=#################....#################=",
+  b"=#################....#################=",
+  b"=#################~~~~#################=",
+  b"=~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~=",
+  b"=~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~=",
+]
+
+const third: #[#[U8]] = #[
+  b"========================================",
+  b"=......................................=",
+  b"=......................................=",
+  b"=......................................=",
+  b"=#######............###################=",
+  b"=#######.####..........................=",
+  b"=........####..........................=",
+  b"=........####.....H....................=",
+  b"=........####..........................=",
+  b"=........####..........................=",
+  b"=........####..........................=",
+  b"=........####..........................=",
+  b"=...E....####..........................=",
+  b"=############################..........=",
+  b"=############################..........=",
+  b"=############################..........=",
+  b"=############################..........=",
+  b"=############################..........=",
+  b"=############################~~~~~~~~~~=",
+  b"=~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~=",
+  b"=~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~=",
+]
+
+const fourth: #[#[U8]] = #[
+  b"========================================",
+  b"=......................................=",
+  b"=....H..............=====..............=",
+  b"=...................=====..............=",
+  b"=...................=====..............=",
+  b"=...................=====..............=",
+  b"=########################..............=",
+  b"=########################..............=",
+  b"=########################.....#########=",
+  b"==............................#########=",
+  b"==.....................................=",
+  b"==.......####..........................=",
+  b"==.......####..........................=",
+  b"==.......####......................E...=",
+  b"=################.....#################=",
+  b"=################.....#################=",
+  b"=################.....#################=",
+  b"=################.....#################=",
+  b"=################~~~~~#################=",
+  b"=~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~=",
+  b"=~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~=",
+]
+
+const air: U8 = 0
+const earth: U8 = 1
+const steel: U8 = 2
+const brick: U8 = 3
+const water: U8 = 4
+
+type Task is data = $Walk | $Fall | $Block | $Dig | $Bash | $Build | $Home | $Gone
+
+type Squidling is data = $Squidling {
+  x: I32,
+  y: I32,
+  way: I32,
+  task: Task,
+  // Frames spent on the task, then pixels fallen or bricks laid.
+  spent: U32,
+  count: U32,
+  floats: Bool,
+  fuse: U32,
+}
+
+type Fleck is data = $Fleck { x: F32, y: F32, dx: F32, dy: F32, age: F32, tone: U32 }
+
+type Mode is data = $Title | $Playing | $Cleared | $Lost | $Won
+
+type Game is data = $Game {
+  ground: #[U8],
+  squids: #[Squidling],
+  flecks: #[Fleck],
+  stock: #[U32],
+  mode: Mode,
+  level: U32,
+  frame: U32,
+  time: F32,
+  since: F32,
+  tool: U32,
+  cue: U32,
+  released: U32,
+  home: U32,
+  hatch_x: I32,
+  hatch_y: I32,
+  exit_x: I32,
+  exit_y: I32,
+  cursor_x: F32,
+  cursor_y: F32,
+  mouse_x: F32,
+  mouse_y: F32,
+  sounds: U32,
+}
+
+// --- Tools ---
+
+const digger: U32 = 0
+const basher: U32 = 1
+const builder: U32 = 2
+const blocker: U32 = 3
+const floater: U32 = 4
+const bomber: U32 = 5
+const tools: U32 = 6
+
+func tool_name (tool: U32): #[U8] => case tool of
+  0 => b"DIG"
+  1 => b"BASH"
+  2 => b"BUILD"
+  3 => b"BLOCK"
+  4 => b"FLOAT"
+  _ => b"BOOM"
+
+func level_name (level: U32): #[U8] => case level of
+  0 => b"JUST DIG"
+  1 => b"MIND THE GAP"
+  2 => b"WRONG WAY"
+  _ => b"ALL HANDS"
+
+func stock_for (level: U32): #[U32] => case level of
+  0 => #[5, 0, 0, 0, 0, 0]
+  1 => #[2, 2, 4, 1, 0, 1]
+  2 => #[1, 3, 1, 2, 2, 2]
+  _ => #[3, 3, 5, 3, 3, 3]
+
+func needed (level: U32): U32 => case level of
+  0 => 10
+  1 => 8
+  2 => 9
+  _ => 7
+
+// How the title screen plays each level: when a squid gets to this spot
+// going this way, it is handed this job. One cue after another.
+type Cue is data = $Cue { x: I32, way: I32, tool: U32 }
+
+func cue_for (level: U32) -> (n: U32): Maybe Cue =>
+  let cues = case level of
+    0 => #[$Cue { x: 112i32, way: 1i32, tool: digger }]
+    1 => #[$Cue { x: 143i32, way: 1i32, tool: builder }]
+    2 => #[
+      $Cue { x: 215i32, way: 1i32, tool: blocker },
+      $Cue { x: 107i32, way: -1i32, tool: basher },
+    ]
+    _ => #[
+      $Cue { x: 55i32, way: 1i32, tool: digger },
+      $Cue { x: 70i32, way: 1i32, tool: basher },
+      $Cue { x: 98i32, way: 1i32, tool: blocker },
+      $Cue { x: 135i32, way: 1i32, tool: builder },
+      $Cue { x: 171i32, way: 1i32, tool: builder },
+      $Cue { x: 98i32, way: 1i32, tool: bomber },
+    ]
+  return if n < cues.length then $Just (@copy cues[n]) else $Nothing
+
+// --- The ground ---
+
+@[inline] func grain (ground: #[U8]) -> (x: I32) -> (y: I32): U8 =>
+  let cx = I32.to_u32 x
+  let cy = I32.to_u32 y
+  let i = cy * across + cx
+  return if cx < across and cy < deep and i < ground.length then ground[i] else if cy >= deep and y > 0i32 then air else steel
+
+@[inline] func firm (ground: #[U8]) -> (x: I32) -> (y: I32): Bool =>
+  let what = grain ground x y
+  return what != air and what != water
+
+// Clears a rectangle of everything but steel. Says whether it met any steel,
+// and whether there was anything there to clear.
+func scoop (ground: own #[U8]) -> (x: I32) -> (y: I32) -> (w: U32) -> (h: U32): (#[U8], Bool, Bool) =>
+  let hard = false
+  let soft = false
+  for i in 0..w * h:
+    let cx = I32.to_u32 (x + U32.to_i32 (i % max 1 w))
+    let cy = I32.to_u32 (y + U32.to_i32 (i / max 1 w))
+    let at = cy * across + cx
+    if cx < across and cy < deep and at < ground.length:
+      let what = ground[at]
+      if what == steel:
+        hard := true
+      else if what == earth or what == brick:
+        soft := true
+        ground[at] := air
+  return (ground, hard, soft)
+
+func crater (ground: own #[U8]) -> (x: I32) -> (y: I32): #[U8] =>
+  for i in 0u32..441u32:
+    let dx = U32.to_i32 (i % 21) - 10i32
+    let dy = U32.to_i32 (i / 21) - 10i32
+    let cx = I32.to_u32 (x + dx)
+    let cy = I32.to_u32 (y + dy)
+    let at = cy * across + cx
+    if dx * dx + dy * dy <= 100i32 and cx < across and cy < deep and at < ground.length:
+      if ground[at] == earth or ground[at] == brick:
+        ground[at] := air
+  return ground
+
+func enter (game: own Game) -> (level: U32): Game =>
+  let rows = case level of
+    0 => first
+    1 => second
+    2 => third
+    _ => fourth
+  let ground: #[U8] = Array.create (across * deep) air
+  for r in 0..rows.length:
+    let row = rows[r]
+    for c in 0..row.length:
+      let letter = U8.to_u32 row[c]
+      let what = case letter of
+        35 => earth
+        61 => steel
+        126 => water
+        _ => air
+      let left = U32.to_i32 c * 8i32
+      let top = U32.to_i32 r * 8i32
+      if letter == 72:
+        game.hatch_x := left + 4i32
+        game.hatch_y := top
+      if letter == 69:
+        game.exit_x := left + 4i32
+        game.exit_y := top + 8i32
+      if what != air:
+        for i in 0u32..64u32:
+          let x = c * 8 + i % 8
+          let y = r * 8 + i / 8
+          let at = y * across + x
+          if at < ground.length:
+            ground[at] := what
+  game.ground := ground
+  // Earth wears away at its open edges, so it does not look like tiles.
+  for i in across..across * (deep - 1):
+    if i < game.ground.length:
+      if game.ground[i] == earth and px.chance (i * 13 + level) < 0.5:
+        let above = i - across
+        let open = if above < game.ground.length then game.ground[above] == air else false
+        let under = i + across
+        let hangs = if under < game.ground.length then game.ground[under] == air else false
+        if hangs and not open and i < game.ground.length:
+          game.ground[i] := air
+  game.squids := #[]
+  game.flecks := #[]
+  game.stock := stock_for level
+  game.level := level
+  game.frame := 0
+  game.released := 0
+  game.cue := 0
+  game.home := 0
+  game.tool := if level == 1 then builder else if level == 2 then blocker else digger
+  game.since := 0.0
+  return game
+
+func create (seed: U32): Game =>
+  let game = $Game {
+    ground: #[],
+    squids: #[],
+    flecks: #[],
+    stock: #[],
+    mode: $Title,
+    level: 0,
+    frame: 0,
+    time: U32.to_f32 (seed % 60),
+    since: 0.0,
+    tool: 0,
+    cue: 0,
+    released: 0,
+    home: 0,
+    hatch_x: 0i32,
+    hatch_y: 0i32,
+    exit_x: 0i32,
+    exit_y: 0i32,
+    cursor_x: 160.0,
+    cursor_y: 80.0,
+    mouse_x: -1.0,
+    mouse_y: -1.0,
+    sounds: 0,
+  }
+  return enter game 0
+
+// --- Drawing ---
+
+// Far rock, in big soft shapes behind everything.
+func far_rock (x: U32) -> (y: U32) -> (level: U32) -> (speck: U32): U32 =>
+  if speck % 397 == 0:
+    return 0x463c8a
+  let depth = sin (U32.to_f32 x * 0.031 + U32.to_f32 level * 2.0) + sin (U32.to_f32 y * 0.057 + U32.to_f32 x * 0.018) + sin (U32.to_f32 (x + y) * 0.083)
+  return if depth > 1.1 then 0x2a2260 else if depth > 0.1 then 0x211a4e else 0x19133e
+
+func soil (x: U32) -> (y: U32) -> (speck: U32) -> (roots: U32): U32 =>
+  let band = (U32.to_f32 y + sin (U32.to_f32 x * 0.09) * 3.0) * 0.12
+  return case roots of
+    0 => 0x9af06a
+    1 => 0x4fc05a
+    2 => if speck % 3 != 0 then 0x2f8f4a else 0x9c5733
+    _ => if speck % 11 == 0 then 0x7d4129
+      else if speck % 17 == 0 then 0xd08a54
+      else if F32.to_u32 band % 2 == 0 then 0xb0673c
+      else 0x9c5733
+
+func plate (x: U32) -> (y: U32): U32 =>
+  let ix = x % 16
+  let iy = y % 8
+  return if ix == 0 or iy == 0 then 0x3d4668
+    else if iy == 4 and (ix == 3 or ix == 12) then 0xc3cdeb
+    else if iy == 1 then 0x8f9cc4
+    else 0x6673a0
+
+func sea (x: U32) -> (y: U32) -> (time: F32) -> (surface: Bool): U32 =>
+  if surface:
+    return if sin (U32.to_f32 x * 0.15 + time * 2.0) > 0.0 then 0xd4f4ff else 0x2a2260
+  if (x * 3 + y * 7 + F32.to_u32 (time * 9.0)) % 41 < 3:
+    return 0x6fc3f2
+  return px.mix 0x2f86d0 0x123a7a (min 256 ((y - min y 140) * 9))
+
+@[inline] func empty (ground: #[U8]) -> (i: U32): Bool =>
+  return if i < ground.length then ground[i] == air else true
+
+func cavern (screen: own #[U32]) -> (game: Game): #[U32] =>
+  for i in 0..game.ground.length:
+    let x = i % across
+    let y = i / across
+    let speck = px.hash (i + game.level * 77777)
+    let bare = empty game.ground (i - min i across)
+    let colour = case game.ground[i] of
+      0 => far_rock x y game.level speck
+      1 => do:
+        // Grass roots go down three grains from the open air.
+        let roots = if bare then 0u32
+          else if empty game.ground (i - min i (across * 2)) then 1
+          else if empty game.ground (i - min i (across * 3)) then 2
+          else 3
+        break soil x y speck roots
+      2 => plate x y
+      3 => if speck % 3 == 0 then 0xffe08a else 0xf2b84a
+      _ => sea x y game.time bare
+    if i < screen.length:
+      screen[i] := px.ink colour
+  return screen
+
+const body: #[U8] = b"..aaa...aabaa..aaaaa..acdca..aaaaa...aaa.."
+const step_a: #[U8] = b".a.a.a.a..a..."
+const step_b: #[U8] = b".a.a.a...a..a."
+const inks: #[U32] = #[0xff7fae, 0xffc2d8, 0x1a0c2c, 0xffffff]
+
+func one (screen: own #[U32]) -> (game: Game) -> (squid: Squidling): #[U32] =>
+  let left = squid.x - 3i32
+  let top = squid.y - 8i32
+  let flip = squid.way < 0i32
+  let pace = (squid.spent / 5) % 2 == 0
+  let hop = case squid.task of
+    $Dig => if pace then 1i32 else 0i32
+    _ => 0i32
+  screen := px.sprite self body 7 inks left (top + hop) 1i32 flip
+  screen := px.sprite self (if pace then step_a else step_b) 7 inks left (top + 6i32) 1i32 flip
+  let front = if flip then squid.x - 5i32 else squid.x + 4i32
+  case squid.task of
+    $Block =>
+      screen := px.rect self (squid.x - 7i32) (squid.y - 6i32) 4i32 2i32 0xff7fae
+      screen := px.rect self (squid.x + 4i32) (squid.y - 6i32) 4i32 2i32 0xff7fae
+      screen := px.rect self (squid.x - 8i32) (squid.y - 8i32) 2i32 3i32 0xff5a36
+      screen := px.rect self (squid.x + 7i32) (squid.y - 8i32) 2i32 3i32 0xff5a36
+    $Bash =>
+      screen := px.rect self (if pace then front else front - squid.way * 2i32) (squid.y - 5i32) 2i32 2i32 0xffffff
+    $Build =>
+      screen := px.rect self (squid.x - squid.way * 5i32) (squid.y - 6i32) 2i32 4i32 0xf2b84a
+    $Fall =>
+      if squid.floats and squid.count > 14:
+        for c in 0u32..13u32:
+          let dx = U32.to_i32 c - 6i32
+          let rise = 4i32 - dx * dx / 9i32
+          screen := px.rect self (squid.x + dx) (squid.y - 14i32 - rise) 1i32 (rise + 2i32) (if c % 4 < 2 then 0x9fe4ff else 0xffffff)
+        screen := px.line self (I32.to_f32 squid.x - 6.0) (I32.to_f32 squid.y - 13.0) (I32.to_f32 squid.x) (I32.to_f32 squid.y - 8.0) 0xbfc8e8
+        screen := px.line self (I32.to_f32 squid.x + 6.0) (I32.to_f32 squid.y - 13.0) (I32.to_f32 squid.x) (I32.to_f32 squid.y - 8.0) 0xbfc8e8
+    _ => ()
+  if squid.fuse > 0:
+    screen := px.number self ((squid.fuse + 59) / 60) (squid.x + 3i32) (squid.y - 16i32) 1i32 0xff8a5c
+  return screen
+
+func doors (screen: own #[U32]) -> (game: Game): #[U32] =>
+  let x = game.hatch_x
+  let y = game.hatch_y
+  let ajar = min 8i32 (U32.to_i32 (game.frame / 5))
+  screen := px.rect self (x - 13i32) y 26i32 4i32 0x8f5a2e
+  screen := px.rect self (x - 13i32) y 26i32 1i32 0xe0a060
+  screen := px.rect self (x - 12i32) (y + 4i32) 3i32 ajar 0x6b3f20
+  screen := px.rect self (x + 9i32) (y + 4i32) 3i32 ajar 0x6b3f20
+  // Home is a shell with a light on inside.
+  let ex = I32.to_f32 game.exit_x
+  let ey = I32.to_f32 game.exit_y
+  screen := px.disc self ex (ey - 8.0) 12.0 0xa04a80
+  screen := px.disc self ex (ey - 8.0) 10.5 0xffa8c8
+  for rib in 0u32..5u32:
+    let (sine, cosine) = sin_cos (pi * (0.14 + U32.to_f32 rib * 0.18))
+    screen := px.line self ex (ey - 5.0) (ex + cosine * 10.0) (ey - 7.0 - sine * 10.0) 0xd46a9c
+  let glow = if (F32.to_u32 (game.time * 6.0)) % 2 == 0 then 0xfff2a8 else 0xffe27a
+  screen := px.disc self ex (ey - 5.0) 5.0 glow
+  screen := px.rect self (game.exit_x - 5i32) (game.exit_y - 5i32) 11i32 5i32 glow
+  return px.rect screen (game.exit_x - 12i32) game.exit_y 25i32 6i32 0x6b3f20
+
+func icon (screen: own #[U32]) -> (tool: U32) -> (x: I32): #[U32] =>
+  let y = 173i32
+  case tool of
+    0 =>
+      screen := px.rect self (x + 6i32) y 2i32 6i32 0xffffff
+      for w in 0u32..4u32:
+        let k = U32.to_i32 w
+        screen := px.rect self (x + 3i32 + k) (y + 6i32 + k) (8i32 - k * 2i32) 1i32 0xffffff
+    1 =>
+      screen := px.rect self (x + 1i32) (y + 4i32) 7i32 2i32 0xffffff
+      for w in 0u32..4u32:
+        let k = U32.to_i32 w
+        screen := px.rect self (x + 8i32 + k) (y + 1i32 + k) 1i32 (8i32 - k * 2i32) 0xffffff
+    2 =>
+      for w in 0u32..4u32:
+        let k = U32.to_i32 w
+        screen := px.rect self (x + k * 3i32) (y + 8i32 - k * 2i32) 5i32 2i32 0xf2b84a
+    3 =>
+      screen := px.rect self (x + 1i32) (y + 1i32) 12i32 9i32 0xff5a36
+      screen := px.rect self (x + 3i32) (y + 4i32) 8i32 3i32 0xffffff
+    4 =>
+      screen := px.disc self (I32.to_f32 x + 7.0) 178.0 6.0 0x9fe4ff
+      screen := px.rect self x 179i32 14i32 6i32 0x2b2350
+      screen := px.rect self (x + 7i32) 179i32 1i32 5i32 0xffffff
+    _ =>
+      screen := px.disc self (I32.to_f32 x + 6.0) 179.0 4.0 0x0d0a24
+      screen := px.disc self (I32.to_f32 x + 5.0) 178.0 1.0 0x8f9cc4
+      screen := px.rect self (x + 9i32) 173i32 3i32 2i32 0xffb732
+  return screen
+
+func desk (screen: own #[U32]) -> (game: Game): #[U32] =>
+  screen := px.rect self 0i32 168i32 320i32 32i32 0x17112f
+  screen := px.rect self 0i32 168i32 320i32 1i32 0x5b5280
+  for tool in 0..tools:
+    let x = 4i32 + U32.to_i32 tool * 36i32
+    let picked = tool == game.tool
+    screen := px.rect self x 170i32 34i32 29i32 (if picked then 0xffd166 else 0x453a78)
+    screen := px.rect self (x + 1i32) 171i32 32i32 27i32 (if picked then 0x4a3a90 else 0x2b2350)
+    screen := icon self tool (x + 3i32)
+    if tool < game.stock.length:
+      screen := px.number self game.stock[tool] (x + 32i32) 175i32 1i32 (if game.stock[tool] == 0 then 0x6a5fa0 else 0xffffff)
+    let name = tool_name tool
+    screen := px.letters self name (x + (34i32 - px.wide name 1i32) / 2i32) 190i32 1i32 (if picked then 0xffe9b0 else 0xa49cc8)
+  screen := px.letters self b"HOME" 226i32 174i32 1i32 0xa49cc8
+  screen := px.number self game.home 270i32 174i32 1i32 (if game.home >= needed game.level then 0xb8ffcf else 0xffffff)
+  screen := px.letters self b"OF" 274i32 174i32 1i32 0xa49cc8
+  screen := px.number self (needed game.level) 302i32 174i32 1i32 0xffffff
+  screen := px.letters self b"LEVEL" 226i32 188i32 1i32 0xa49cc8
+  return px.number screen (game.level + 1) 270i32 188i32 1i32 0xffffff
+
+// The squid under the cursor, if any: the nearest one that could take the job.
+func under (game: Game): U32 =>
+  let pick = 9999u32
+  let near: F32 = 11.0
+  for i in 0..game.squids.length:
+    let squid = game.squids[i]
+    let away = px.apart (I32.to_f32 squid.x - game.cursor_x) (I32.to_f32 squid.y - 4.0 - game.cursor_y)
+    if away < near and squid.task.busy:
+      near := away
+      pick := i
+  return pick
+
+func Task.busy (self: Task): Bool => case self of
+  $Home => false
+  $Gone => false
+  _ => true
+
+func draw (game: Game): #[U32] =>
+  let screen = px.blank 0
+  screen := cavern self game
+  screen := doors self game
+  for squid in game.squids:
+    if squid.task.busy:
+      screen := one self game squid
+  for fleck in game.flecks:
+    screen := px.rect self (F32.to_i32 fleck.x) (F32.to_i32 fleck.y) 2i32 2i32 fleck.tone
+  screen := desk self game
+  let cx = F32.to_i32 game.cursor_x
+  let cy = F32.to_i32 game.cursor_y
+  let held = under game < game.squids.length
+  let tone = if held then 0xfff2a8 else 0xffffff
+  for corner in 0u32..4u32:
+    let sx = if (corner & 1) == 0 then -1i32 else 1i32
+    let sy = if corner < 2 then -1i32 else 1i32
+    screen := px.rect self (cx + sx * 7i32 - (if sx > 0i32 then 3i32 else 0i32)) (cy + sy * 7i32) 4i32 1i32 tone
+    screen := px.rect self (cx + sx * 7i32) (cy + sy * 7i32 - (if sy > 0i32 then 3i32 else 0i32)) 1i32 4i32 tone
+  let blink = wrap 1.0 game.time < 0.65
+  return case game.mode of
+    $Title => do:
+      let words = px.centred screen b"SAVE THE SQUIDLINGS" 24i32 2i32 0xffb3cf
+      if blink:
+        words := px.centred self b"PRESS FIRE" 44i32 2i32 0xffffff
+      break words
+    $Playing => if game.since < 2.6 then px.centred screen (level_name game.level) 56i32 3i32 0xfff2a8 else screen
+    $Cleared => px.centred (px.centred screen b"SAFE AND WET" 56i32 3i32 0xb8ffcf) b"PRESS FIRE" 84i32 2i32 0xffffff
+    $Lost => px.centred (px.centred screen b"TOO FEW MADE IT" 56i32 3i32 0xff8a5c) b"PRESS FIRE" 84i32 2i32 0xffffff
+    $Won => px.centred (px.centred screen b"ALL SQUID HOME" 56i32 3i32 0xffd166) b"PRESS FIRE" 84i32 2i32 0xffffff
+
+// --- The rules ---
+
+func hear (game: own Game) -> (sound: U32): Game =>
+  game.sounds := self | sound
+  return game
+
+func spray (game: own Game) -> (x: I32) -> (y: I32) -> (n: U32) -> (tone: U32): Game =>
+  for i in 0..n:
+    let luck = px.hash (game.frame * 97 + i * 13 + I32.to_u32 x)
+    game.flecks := self.push ($Fleck {
+      x: I32.to_f32 x,
+      y: I32.to_f32 y,
+      dx: (px.chance luck - 0.5) * 90.0,
+      dy: -20.0 - px.chance (luck + 1) * 80.0,
+      age: 0.0,
+      tone,
+    })
+  return game
+
+// One frame in the life of one squid.
+func live (game: own Game) -> (who: U32) -> (walls: #[(I32, I32)]): Game =>
+  if who >= game.squids.length:
+    return game
+  let me = @copy game.squids[who]
+  if not me.task.busy:
+    return game
+  me.spent := self + 1
+  if me.y > 164i32 or grain game.ground me.x (me.y - 1i32) == water:
+    me.task := $Gone
+    game := spray self me.x (me.y - 2i32) 9 0x8fd8ff
+    game := hear self px.hurt
+  if me.fuse > 0:
+    me.fuse := self - 1
+    if me.fuse == 0:
+      me.task := $Gone
+      game.ground := crater self me.x (me.y - 4i32)
+      game := spray self me.x (me.y - 4i32) 30 0xffb732
+      game := hear self px.boom
+  let grounded = firm game.ground me.x me.y
+  case me.task of
+    $Walk =>
+      if not grounded:
+        me.task := $Fall
+        me.count := 0
+      else if me.spent % 2 == 0:
+        if abs (me.x - game.exit_x) < 3i32 and abs (me.y - game.exit_y) < 4i32:
+          me.task := $Home
+          game.home := self + 1
+          game := hear self px.pickup
+        else:
+          let nx = me.x + me.way
+          let stopped = false
+          for (wx, wy) in walls:
+            if abs (nx - wx) < 7i32 and abs (nx - wx) < abs (me.x - wx) and abs (me.y - wy) < 9i32:
+              stopped := true
+          // Up a step of six at most, or down one of three.
+          let ny = me.y
+          for _ in 0u32..7u32:
+            if firm game.ground nx (ny - 1i32):
+              ny := self - 1i32
+          if ny < me.y - 6i32 or stopped:
+            me.way := 0i32 - self
+          else:
+            for _ in 0u32..3u32:
+              if not (firm game.ground nx ny):
+                ny := self + 1i32
+            me.x := nx
+            me.y := ny
+    $Fall =>
+      let speed = if me.floats and me.count > 14 then (if me.spent % 2 == 0 then 1u32 else 0u32) else 2u32
+      for _ in 0..speed:
+        if not (firm game.ground me.x me.y):
+          me.y := self + 1i32
+          me.count := self + 1
+      if firm game.ground me.x me.y:
+        if me.count > 84 and not me.floats:
+          me.task := $Gone
+          game := spray self me.x (me.y - 2i32) 14 0xff7fae
+          game := hear self px.hurt
+        else:
+          me.task := $Walk
+    $Block =>
+      if not grounded:
+        me.task := $Fall
+        me.count := 0
+    $Dig =>
+      if not grounded:
+        me.task := $Fall
+        me.count := 0
+      else if me.spent % 4 == 0:
+        let (ground, hard, _) = scoop game.ground (me.x - 4i32) me.y 9 1
+        game.ground := ground
+        if hard:
+          me.task := $Walk
+          game := hear self px.tick
+        else:
+          me.y := self + 1i32
+          if me.spent % 16 == 0:
+            game := spray self me.x me.y 2 0xd08a54
+            game := hear self px.tick
+    $Bash =>
+      if not grounded:
+        me.task := $Fall
+        me.count := 0
+      else if me.spent % 4 == 0:
+        let from = if me.way > 0i32 then me.x + 1i32 else me.x - 5i32
+        let (ground, hard, soft) = scoop game.ground from (me.y - 9i32) 5 9
+        game.ground := ground
+        if soft:
+          me.count := 0
+        else:
+          me.count := self + 1
+        if hard:
+          me.way := 0i32 - self
+          me.task := $Walk
+          game := hear self px.tick
+        else if me.count > 6:
+          me.task := $Walk
+        else:
+          me.x := self + me.way
+          if me.spent % 16 == 0:
+            game := spray self (me.x + me.way * 5i32) (me.y - 4i32) 2 0xd08a54
+            game := hear self px.tick
+    $Build =>
+      if me.spent % 13 == 0:
+        let nx = me.x + me.way * 3i32
+        if firm game.ground nx (me.y - 3i32) or firm game.ground (me.x + me.way * 2i32) (me.y - 9i32):
+          me.way := 0i32 - self
+          me.task := $Walk
+        else:
+          let from = if me.way > 0i32 then me.x else me.x - 6i32
+          for w in 0u32..7u32:
+            let cx = I32.to_u32 (from + U32.to_i32 w)
+            let at = I32.to_u32 (me.y - 1i32) * across + cx
+            if cx < across and at < game.ground.length:
+              if game.ground[at] == air:
+                game.ground[at] := brick
+          me.x := nx
+          me.y := self - 1i32
+          me.count := self + 1
+          game := hear self px.tick
+          if me.count >= 12:
+            me.task := $Walk
+    _ => ()
+  if who < game.squids.length:
+    game.squids[who] := me
+  return game
+
+func Task.steady (self: Task): Bool => case self of
+  $Walk => true
+  $Dig => true
+  $Bash => true
+  $Build => true
+  _ => false
+
+func Task.guards (self: Task): Bool => case self of
+  $Block => true
+  _ => false
+
+func Task.strolls (self: Task): Bool => case self of
+  $Walk => true
+  _ => false
+
+func employ (game: own Game) -> (who: U32) -> (tool: U32): Game =>
+  if who >= game.squids.length or tool >= game.stock.length:
+    return game
+  if game.stock[tool] == 0:
+    return hear game px.tick
+  let me = @copy game.squids[who]
+  if tool == floater:
+    if me.floats:
+      return game
+    me.floats := true
+  else if tool == bomber:
+    if me.fuse > 0:
+      return game
+    me.fuse := 180
+  else:
+    if not me.task.steady:
+      return game
+    me.task := case tool of
+      0 => $Dig
+      1 => $Bash
+      2 => $Build
+      _ => $Block
+    me.spent := 0
+    me.count := 0
+  if tool < game.stock.length:
+    game.stock[tool] := self - 1
+  if who < game.squids.length:
+    game.squids[who] := me
+  return hear game px.jump
+
+func tend (game: own Game): Game =>
+  game.frame := self + 1
+  if game.released < flock and game.frame > 60 and game.frame % 46 == 0:
+    game.squids := self.push ($Squidling {
+      x: game.hatch_x,
+      y: game.hatch_y + 10i32,
+      way: 1i32,
+      task: $Fall,
+      spent: 0,
+      count: 0,
+      floats: false,
+      fuse: 0,
+    })
+    game.released := self + 1
+  let walls: #[(I32, I32)] = #[]
+  for squid in game.squids:
+    case squid.task of
+      $Block =>
+        walls := self.push (squid.x, squid.y)
+      _ => ()
+  for who in 0..game.squids.length:
+    game := live self who walls
+  let dt = 0.016666668
+  game.flecks := #[$Fleck { x: x + dx * dt, y: y + dy * dt, dx, dy: dy + 220.0 * dt, age: age + dt, tone } | $Fleck { x, y, dx, dy, age, tone } <- game.flecks, age < 0.7]
+  return game
+
+// How many are still out there and able to get anywhere.
+func afoot (game: Game): U32 =>
+  let n = flock - game.released
+  for squid in game.squids:
+    let counts = case squid.task of
+      $Block => false
+      _ => squid.task.busy
+    if counts:
+      n := self + 1
+  return n
+
+func rehearse (game: own Game): Game =>
+  if let $Just ($Cue { x, way, tool }) = cue_for game.level game.cue:
+    let who = 9999u32
+    let near = 9999i32
+    for i in 0..game.squids.length:
+      let squid = game.squids[i]
+      let ready = if tool == bomber then squid.task.guards else squid.task.strolls and squid.way == way
+      if ready and abs (squid.x - x) < near:
+        near := abs (squid.x - x)
+        who := i
+    if who < game.squids.length:
+      let squid = @copy game.squids[who]
+      game.cursor_x := self + (I32.to_f32 squid.x - self) * 0.09
+      game.cursor_y := self + (I32.to_f32 squid.y - 4.0 - self) * 0.09
+      game.tool := tool
+      if near == 0i32:
+        game := employ self who tool
+        game.cue := self + 1
+  return game
+
+func point (game: own Game) -> (pad: px.Pad): Game =>
+  if pad.mouse_x != game.mouse_x or pad.mouse_y != game.mouse_y:
+    game.cursor_x := pad.mouse_x
+    game.cursor_y := pad.mouse_y
+    game.mouse_x := pad.mouse_x
+    game.mouse_y := pad.mouse_y
+  game.cursor_x := clamp 0.0 319.0 (self + pad.axis px.left px.right * 2.0)
+  game.cursor_y := clamp 0.0 199.0 (self + pad.axis px.up px.down * 2.0)
+  if pad.hits px.alt:
+    for _ in 0..tools:
+      game.tool := (self + 1) % tools
+      if game.tool < game.stock.length:
+        if game.stock[game.tool] > 0:
+          break
+    game := hear self px.tick
+  if pad.clicked or pad.hits px.fire:
+    if game.cursor_y >= 168.0:
+      let slot = F32.to_u32 (max 0.0 (game.cursor_x - 4.0)) / 36
+      if slot < tools:
+        game.tool := slot
+        game := hear self px.tick
+    else:
+      let who = under game
+      let tool = game.tool
+      game := employ self who tool
+  return game
+
+func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
+  let pad = px.pad input
+  let dt = 0.016666668
+  game.time := self + dt
+  game.since := self + dt
+  game.sounds := 0
+  let go = game.since > 0.6 and (pad.hits px.fire or pad.hits px.start or pad.clicked)
+  case game.mode of
+    $Title =>
+      game := tend self
+      game := rehearse self
+      game.sounds := 0
+      if game.frame > 700 and afoot game == 0:
+        game := enter self ((game.level + 1) % levels)
+      if go:
+        game := enter self 0
+        game.mode := $Playing
+        game := hear self px.pickup
+    $Playing =>
+      game := point self pad
+      game := tend self
+      if pad.hits px.start:
+        game := enter self game.level
+      if afoot game == 0:
+        game.since := 0.0
+        if game.home >= needed game.level:
+          game.mode := if game.level + 1 < levels then $Cleared else $Won
+          game := hear self px.win
+        else:
+          game.mode := $Lost
+          game := hear self px.lose
+    $Cleared =>
+      if go:
+        game := enter self (game.level + 1)
+        game.mode := $Playing
+    $Lost =>
+      if go:
+        game := enter self game.level
+        game.mode := $Playing
+    $Won =>
+      if go:
+        game := enter self 0
+        game.mode := $Playing
+  let sounds = game.sounds
+  let screen = px.play (draw game) sounds
+  return (game, screen)
+
+#process const game: Process [U32, #[F32], #[U32]] = {
+  init: create,
+  step: step,
+}
