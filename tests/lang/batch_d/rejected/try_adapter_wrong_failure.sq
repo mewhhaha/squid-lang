@@ -1,0 +1,15 @@
+// rejects-message: does not match the enclosing `do` block's result type
+type Outcome a is data = $Yes a | $No
+
+@[inline]
+func Outcome.try (input: own (Outcome #[U32])): #[U32] =>
+  let $Yes xs = input else: return[do] 5u32
+  return xs
+
+func append (v: own (Outcome #[U32])): Outcome #[U32] => do try:
+  use xs <- v
+  return $Yes (xs.push 9)
+
+io main (): U32 => case append ($Yes #[1]) of
+  $Yes xs => xs.length
+  $No => 0

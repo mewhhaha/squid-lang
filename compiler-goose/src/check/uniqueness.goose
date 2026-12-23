@@ -1183,21 +1183,34 @@ fn taken(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Fact {
     escape(self_, value);
     return none;
 }
-// A later component must be independent of the returned owner.
-// For an explicit deep copy, only the input expression borrows it.
-fn snapshotInput(self_: Analyzer&, m: const Module&, id: u32) -> u32 {
+// A later component may own other storage. Check literals one field at
+// a time so an unrelated owner never hides a second move of this one.
+recursive fn resultObservation(self_: Analyzer&, m: const Module&, id: u32, owner: u32, last: u32&, depth: i64) -> bool {
+    if depth >= 32 { return false; }
     let n = m.node(id);
-    if lends(self_, m, n.ty) || openType(self_, m, n.ty) { return 0; }
-    if !holds(self_, m, n.ty) { return id; }
-    if n.tag == core::Tag.project {
-        let fact, copied = memberCopy(self_, m, id);
-        if copied && fact == deep { return n.a; }
+    if lends(self_, m, n.ty) || openType(self_, m, n.ty) { return false; }
+    if !holds(self_, m, n.ty) { return observing(self_, m, id, owner, last, depth); }
+    match n.tag {
+        reference => { return m.localBinding(id) != owner; },
+        array, product, record => {
+            for child in m.children(id) {
+                if !resultObservation(self_, m, child, owner, last, depth + 1) { return false; }
+            }
+            return true;
+        },
+        construct => { return n.b == 0 || resultObservation(self_, m, n.b, owner, last, depth + 1); },
+        // Only the input of an explicit deep copy borrows its owner.
+        project => {
+            let fact, copied = memberCopy(self_, m, id);
+            return copied && fact == deep && observing(self_, m, n.a, owner, last, depth + 1);
+        },
+        storage => {
+            let op, error = ops::opFromCode(n.c);
+            return error == err::Error.none && op == ops::Op.copy && copyResultFact(self_, m, n.ty, 0) == deep &&
+                observing(self_, m, m.children(id)[0], owner, last, depth + 1);
+        },
+        _ => { return false; },
     }
-    if n.tag == core::Tag.storage {
-        let op, error = ops::opFromCode(n.c);
-        if error == err::Error.none && op == ops::Op.copy && copyResultFact(self_, m, n.ty, 0) == deep { return m.children(id)[0]; }
-    }
-    return 0;
 }
 
 // The fact a part of the function's result gets. A field of a local that
@@ -1208,8 +1221,7 @@ fn takenPart(self_: Analyzer&, m: const Module&, node: u32, value: Value, later:
         !self_.last_read[node] && !isWithCell(self_, value.origin) && owns(self_, m, m.typeOf(node)) {
         var last: u32 = 0;
         for child in later {
-            let input = snapshotInput(self_, m, child);
-            if input == 0 || !observing(self_, m, input, value.origin, last, 0) { break; }
+            if !resultObservation(self_, m, child, value.origin, last, 0) { break; }
             if last != 0 { return taken(self_, m, last, value); }
         }
     }
@@ -2858,11 +2870,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         if m.dispatchSignature(id) != 0 {
             let named = calleeBinding(self_, m, id);
             var taking: u64 = 0;
-            if named != 0 && m.bindings[named].capability_parameters.own != 0 {
-                taking = ((m.bindings[named].capability_parameters.own_count as u64) << 32) | m.bindings[named].capability_parameters.own;
-            } else {
-                taking = typeTaking(m, m.dispatchSignature(id));
-            }
+            taking = memberTaking(self_, m, named, m.dispatchSignature(id));
             let own_mask = taking as! u32;
             let own_arity = (taking >> 32) as i64;
             if own_mask != 0 {
@@ -2893,9 +2901,19 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         }
         if m.dispatchSignature(id) != 0 {
             let member = calleeBinding(self_, m, id);
-            let lent = member != 0 && lentHere(self_, m, member, calleeType(m, id));
+            let loan = callLoan(self_, m, member, calleeType(m, id));
+            let lent = loan != deep;
             if member != 0 { reader(self_, m, member); }
             if trusted(self_, m, member) && self_.reader_arity[member] <= 1 {
+                if loan == shell {
+                    // `rows.to_array` gives a new outer array over the rows
+                    // it was lent, as the same call written with an
+                    // argument does. Its slots are the caller's to replace.
+                    let base = self_.captured.len;
+                    let value = lend(self_, m, n.a, true, lends_to, brief);
+                    giveBack(self_, base);
+                    return Value { fact: shell, exits: value.exits, weakened_site: id, .. };
+                }
                 // `value.member` with no further argument is the whole call.
                 let keeps = lends(self_, m, n.ty);
                 let ends = self_.briefs.len;
@@ -3041,11 +3059,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                     // signature the checker wrote for the use need not.
                     let named = calleeBinding(self_, m, callee);
                     checkCallbackResult(self_, m, id, named, m.dispatchSignature(callee));
-                    if named != 0 && m.bindings[named].capability_parameters.own != 0 {
-                        taking = ((m.bindings[named].capability_parameters.own_count as u64) << 32) | m.bindings[named].capability_parameters.own;
-                    } else {
-                        taking = typeTaking(m, m.dispatchSignature(callee));
-                    }
+                    taking = memberTaking(self_, m, named, m.dispatchSignature(callee));
                 } else {
                     taking = typeTaking(m, m.typeOf(callee));
                 }
@@ -3379,18 +3393,22 @@ fn trusted(self_: const Analyzer&, m: const Module&, binding: u32) -> bool {
     for step in 0..8 {
         if current == 0 || current >= m.bindings.len { return false; }
         if m.bindings[current].capability_parameters.owned_results || self_.member_kind[current] != 0 { return true; }
-        // `const replace = array.replace` names the same function.
-        if m.bindings[current].kind != iface::Kind.global { return false; }
-        var made = m.bindings[current].initializer;
-        let body = m.bindings[current].body_id;
-        if made == 0 && body != 0 && body < m.bodies.len && !m.bodies[body].is_function { made = m.bodies[body].root; }
-        if made != 0 && made < m.nodes.len && m.node(made).tag == core::Tag.return_ { made = m.node(made).a; }
-        if made == 0 || made >= m.nodes.len || m.node(made).tag != core::Tag.reference { return false; }
-        let target = m.reference(made);
-        current = bindingIndex(self_, target);
+        current = aliased(self_, m, current);
         if current == 0 { return false; }
     }
     return false;
+}
+// The function a constant such as `const replace = array.replace` names,
+// or 0 when the constant is anything else.
+fn aliased(self_: const Analyzer&, m: const Module&, binding: u32) -> u32 {
+    let alias = m.bindings[binding];
+    if alias.kind != iface::Kind.global { return 0; }
+    var made = alias.initializer;
+    let body = alias.body_id;
+    if made == 0 && body != 0 && body < m.bodies.len && !m.bodies[body].is_function { made = m.bodies[body].root; }
+    if made != 0 && made < m.nodes.len && m.node(made).tag == core::Tag.return_ { made = m.node(made).a; }
+    if made == 0 || made >= m.nodes.len || m.node(made).tag != core::Tag.reference { return 0; }
+    return bindingIndex(self_, m.reference(made));
 }
 // Whether the storage `node` names is a local's own: nothing else holds
 // it, so writing it in place is the local's business alone.
@@ -4850,6 +4868,24 @@ fn typeTaking(m: const Module&, ty: u32) -> u64 {
         cursor = m.types.node(cursor).b;
     }
     return (arity << 32) | mask;
+}
+// What a member takes over. A function declaration records it, also for
+// constants such as `const Bag.again = Bag.grow` that name one. Any other
+// constant has only its type to say so, and the signature the checker
+// wrote for the use covers members with no binding.
+fn memberTaking(self_: const Analyzer&, m: const Module&, named: u32, signature: u32) -> u64 {
+    var current = named;
+    for step in 0..8 {
+        if current == 0 || current >= m.bindings.len { break; }
+        let member = m.bindings[current];
+        if member.capability_parameters.own != 0 { return ((member.capability_parameters.own_count as u64) << 32) | member.capability_parameters.own; }
+        current = aliased(self_, m, current);
+    }
+    if named != 0 {
+        let taking = typeTaking(m, m.bindings[named].scheme.root);
+        if (taking as! u32) != 0 { return taking; }
+    }
+    return typeTaking(m, signature);
 }
 // Whether `ty` contains a function type with an `own` parameter.
 recursive fn hasOwnCallback(m: const Module&, ty: u32, depth: i64) -> bool {

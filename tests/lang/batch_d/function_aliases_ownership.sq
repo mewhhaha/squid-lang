@@ -1,0 +1,60 @@
+import * as test from "std/test"
+import * as map from "std/map"
+import { Hash } from "std/hash"
+import { Eq } from "std/equality"
+
+func bump (xs: own #[U32]): #[U32] =>
+  let out = xs
+  if out.length > 0:
+    out[0] := 99
+  return out
+
+const bump_alias = bump
+const bump_typed: own #[U32] -> #[U32] = bump
+const extend = map.extend
+const extend_typed: own (map.Map [k, v]) -> map.Map [k, v] -> map.Map [k, v] where { Hash k, Eq k } = map.extend
+
+func kept (joined: own (map.Map [U32, U32])): U32 =>
+  return (joined.retain (func _ -> v => v >= 4u32)).length
+
+@[test.suite]
+test "a second name for a function takes over the same arguments":
+  let a = #[1u32, 2]
+  let b = bump_alias a.copy
+  use test.eq "source" #[1u32, 2] a
+  use test.eq "alias" #[99u32, 2] b
+  use test.eq "typed alias" #[99u32, 2] (bump_typed a)
+
+@[test.suite]
+test "the result of a second name for a function is the caller's own":
+  use test.eq "direct" 2u32 (kept (map.extend (map.from_entries #[(1u32, 1u32)]) (map.from_entries #[(5u32, 4u32), (1, 10), (6, 2)])))
+  use test.eq "alias" 2u32 (kept (extend (map.from_entries #[(1u32, 1u32)]) (map.from_entries #[(5u32, 4u32), (1, 10), (6, 2)])))
+  use test.eq "typed alias" 2u32 (kept (extend_typed (map.from_entries #[(1u32, 1u32)]) (map.from_entries #[(5u32, 4u32), (1, 10), (6, 2)])))
+  let joined = extend (map.from_entries #[(1u32, 1u32)]) (map.from_entries #[(5u32, 4u32), (1, 10), (6, 2)])
+  let changed = joined.retain (func _ -> v => v >= 4u32)
+  use test.eq "named" 2u32 changed.length
+
+type Bag is data = $Bag #[U32]
+
+func Bag.first (bag: Bag): U32 =>
+  let $Bag xs = bag
+  return Maybe.unwrap_or 0 (xs.get 0)
+
+func Bag.adder (bag: own Bag): U32 -> U32 =>
+  let start = bag.first
+  return func x => x + start
+const Bag.adder_alias = Bag.adder
+
+func Bag.put (bag: own Bag) -> (x: U32): Bag =>
+  let $Bag xs = bag
+  return $Bag (xs.push x)
+const Bag.put_alias = Bag.put
+const Bag.put_again = Bag.put_alias
+
+@[test.suite]
+test "a method alias takes its receiver and gives back what the method does":
+  let a = $Bag #[4]
+  let add_to = a.adder_alias
+  use test.eq "returned function" 9u32 (add_to 5)
+  let $Bag xs = ($Bag #[1]).put_again 2
+  use test.eq "alias of an alias" #[1u32, 2] xs

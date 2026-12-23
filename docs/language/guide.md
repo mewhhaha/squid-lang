@@ -350,8 +350,21 @@ brackets attach directly to `return` with no space; it supplies the target's
 result and skips the rest of the traversal.
 
 Branch-local bindings stay in their branch. Rebinding an existing outer name
-carries out through `if`, `if let`, and the `do:` arms of a statement
-`case`. A return directly in such an arm finishes the arm and discards its
+carries out through `if`, `if let`, and statement `case`. A single update
+can follow the arrow directly. Indent a block for several statements.
+
+```squid
+func count_events (events: #[U32]): (U32, U32) =>
+  let hits = 0u32
+  let misses = 0u32
+  for event in events:
+    case event of
+      0 => misses := self + 1
+      _ => hits := self + 1
+  return (hits, misses)
+```
+
+A return directly in a statement arm finishes the arm and discards its
 value. A nested return in an arm that rebinds an outer name currently reports
 `case_arm_return`. Use an expression `case` when you need the arms' values.
 

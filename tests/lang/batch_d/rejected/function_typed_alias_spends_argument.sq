@@ -1,0 +1,13 @@
+// rejects: spent_value
+func bump (xs: own #[U32]): #[U32] =>
+  let out = xs
+  if out.length > 0:
+    out[0] := 99
+  return out
+
+const again: own #[U32] -> #[U32] = bump
+
+io main (n: U32): U32 =>
+  let a = #[n, 2]
+  let b = again a
+  return Maybe.unwrap_or 0 (a.get 0) + b.length

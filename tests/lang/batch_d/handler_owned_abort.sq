@@ -19,6 +19,24 @@ func collect (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): U32 ! { Audit 
       use Audit.mark entries.length
   return use @handle log body
 
+func collect_named (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): U32 ! { Audit } =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value =>
+      if value == 9: abort value
+      entries := self.push value
+      return ()
+    try:
+      use answer <- run ()
+      return answer + entries.length
+    catch value:
+      return value * 10 + entries.length
+    finally:
+      use Audit.mark entries.length
+  use result <- @handle log body
+  use Audit.mark 7
+  return result + 1
+
 @[noinline]
 func work (): U32 ! { Log } =>
   use Log.write 2
@@ -29,6 +47,9 @@ func work (): U32 ! { Log } =>
 func trial (): U32 ! { Audit } =>
   return use collect #[1u32] work
 
+func trial_named (): U32 ! { Audit } =>
+  return use collect_named #[1u32] work
+
 @[test.suite]
 test "catch and finally see the updated owner on abort":
   let count = 0u32
@@ -37,3 +58,12 @@ test "catch and finally see the updated owner on abort":
   let value = (trial.handle audit).run ()
   use test.eq "payload and length" 92u32 value
   use test.eq "cleanup" 2u32 count
+
+@[test.suite]
+test "an abort ends the installation and not the function around it":
+  let marks = #[]
+  handler audit: Audit =>
+    mark n => marks := self.push n
+  let value = (trial_named.handle audit).run ()
+  use test.eq "payload and length" 93u32 value
+  use test.eq "cleanup, then the rest" #[2u32, 7u32] marks

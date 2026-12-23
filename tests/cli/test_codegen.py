@@ -51,6 +51,9 @@ class Codegen(unittest.TestCase):
         ]:
             with self.subTest(values=values):
                 self.assertEqual(cli("run", module, "run", values), expected)
+        for n in (0, 1, 17):
+            expected = [n + 1, 3, n + 2, n, 2]
+            self.assertEqual(cli("run", module, "independent", str(n)), f"#{expected}")
 
     def test_producer_case_and_copied_scalar_loop(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/producer_block", "--no-cache")

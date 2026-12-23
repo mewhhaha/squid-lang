@@ -345,6 +345,10 @@ func square (x: a): a where { Mul a { right: a, out: a } } => x * x
 - `where { T a }` is a compile-time hidden argument resolved statically at each
   concrete use. No runtime dictionaries exist unless passed explicitly as a
   normal record parameter.
+- A clause also supplies the requirements an implementation derives from it.
+  With `Eq a` declared, a body can compare `#[a]`, `(a, a)` or `Maybe #[a]`.
+  Exactly one implementation must match the compound type, and the declared
+  clauses must supply every trait it needs in turn, up to eight levels deep.
 - On a type variable `c` with `where { Collection c }`, `c.item` names the
   output type (qualify as `Collection.item c` if ambiguous).
 - **Sound read-only trait lifting:** Any trait parameter whose operations only
@@ -1093,13 +1097,16 @@ let reach = robots
 ```
 IfExpr     = "if" Expression "then" Expression "else" Expression
 CaseExpr   = "case" Expression,+ "of" NEWLINE INDENT Arm+ DEDENT
-Arm        = PatternRow ("|" PatternRow)* ("if" Expression)? "=>" (Expression | Suite)
+Arm        = PatternRow ("|" PatternRow)* ("if" Expression)? "=>" (Expression | Suite | Rebind)
 ForkExpr   = "fork" LowerName,+ ":" Suite
 RegionExpr = "region" ":" Suite
 ```
 
-- `case` must be exhaustive; guards do not contribute to coverage. Value `case`
-  arms must be expressions of the same type; statement `case` arms may be suites.
+- `case` must be exhaustive. Guards do not contribute to coverage. Value
+  `case` arms must be expressions of the same type. A statement `case`
+  arm can also contain a suite or a single rebinding after `=>`, such as
+  `0 => state.hits := self + 1`. Inline and indented updates carry the same
+  bindings to subsequent statements.
 - In a single-input `case` arm, `if let`, `else let`, or `let ... else:`, a
   template pattern such as `$"*{operand}"` or `$"{left}->{right}"` matches the
   whole value across `String`, `StringView`, `Text` (`#[U32]`), `&[U32]`,
@@ -1205,8 +1212,11 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      incoming path keeps them distinct.
    - In a returned tuple or record, a local owner can move alongside later
      observations of its value. For example, `return (work, work.costs.length)`
-     returns one owner and a number. The observation can use fields, indexed
-     reads, scalar operations and pure read-only functions with flat results.
+     returns one owner and a number. Other owners may appear between the
+     move and the read, as in `return (xs, ys, xs.length + ys.length)`.
+     Each element of an intervening literal must be independent of the moved
+     storage. The observation can use fields, indexed reads, scalar operations
+     and pure read-only functions with flat results.
      An explicit deep copy such as `return (work, @copy work)` also gives
      independent results. A view, another move or a consuming call on the
      same owner cannot take the place of an observation.
@@ -1424,8 +1434,10 @@ let score = fork world:
     travel in the accumulator. Fallthrough, a pattern miss and `continue`
     request another item. A local `break` stops this producer. A jump to
     an enclosing loop or an early function return stops each intervening
-    push traversal and resumes at its lexical destination. Producers must
-    propagate a consumer stop before producing another item.
+    push traversal and resumes at its lexical destination. The destination
+    supplies the expected result type for the return expression, including
+    literals and callbacks inside a tuple. Producers must propagate a
+    consumer stop before producing another item.
   - Ranges and known indexed storage retain direct traversal. Known
     function sources receive the step and seed directly. A type that declares
     `drive_steps` uses that push method, whether or not it also declares
@@ -1580,10 +1592,14 @@ AbortStmt      = "abort" Expression
   installation function. Each installation evaluates its initializers afresh.
   Operation definitions use `func` and the effect's parameter and result types.
   Scoped handler statements can still update a caller's bindings.
-- A local handler value immediately followed by `return use @handle h body`
-  at the end of a function can consume an owned initializer. Here `h` names
-  that binding and `body` is a separate, unqualified thunk name. This
-  installation is single-use and executes in the enclosing frame. A handler
+- A local handler value can consume an owned initializer when the very next
+  statement installs it with `use result <- @handle h body` and `h` is not
+  named again. The result can also be unpacked by a pattern, discarded or
+  returned with `return use`. Here `h` names that binding and `body` is a
+  separate, unqualified thunk name. This installation is single-use and
+  executes in the enclosing frame. Unless it is returned directly, its setup
+  cannot use `return`, and its `try`, `catch` and `finally` suites cannot use
+  `break`, `continue` or a targeted return. A handler
   that escapes, is aliased or can run again cannot move a captured owner.
 - With no run binder, the body runs once and its value passes through.
   A run binder and `try` occur together. The first statement of `try` invokes
