@@ -244,7 +244,7 @@ fn projectScheme<C>(self_: Projector<C>&,scheme: types::Scheme) -> types::Scheme
  let closed_span,e3=self_.projectRowVariableList(scheme.closed_rows); if e3!=Error.none { return types::Scheme {},e3; }
  let start=self_.obligations.len as u32;
  for value in self_.checked.obligations[scheme.obligations.start..scheme.obligations.start+scheme.obligations.len] {
-  var projected=types::Obligation {ty:0,kind:value.kind,source:0,name:value.name,operator:value.operator,identity:value.identity,explicit:value.explicit,qualification_span:value.qualification_span,qualification_unit:value.qualification_unit,lent:value.lent};
+  var projected=types::Obligation {ty:0,kind:value.kind,source:0,name:value.name,operator:value.operator,identity:value.identity,explicit:value.explicit,qualification_span:value.qualification_span,qualification_unit:value.qualification_unit};
   if projected.kind==types::ObligationKind.callee_use && self_.binding_remap.len!=0 && (projected.identity.unit==0 || projected.identity.unit==self_.checked.unit) && (projected.identity.decl as i64)<self_.binding_remap.len { projected.identity.decl=self_.binding_remap[projected.identity.decl]; }
   let ty,oe=self_.projectType(value.ty,0); if oe!=Error.none { return types::Scheme {},oe; } projected.ty=ty;
   let result,oe2=self_.projectType(value.result,0); if oe2!=Error.none { return types::Scheme {},oe2; } projected.result=result;

@@ -2358,7 +2358,48 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         g.put(" for this receiver");
         return neverVal(), BindingRef { 0, 0 }, false, g.failClose();
     }
+    if n.c != core::not_borrowed && borrowsReceiver(g, f, m, id, target, value.ty) {
+        return neverVal(), BindingRef { 0, 0 }, false, g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, "");
+    }
     return neverVal(), target, true, Error.none;
+}
+// Whether member `id` of a value of type `ty` calls a method that takes its
+// receiver over, on a value that the function only borrows.
+fn borrowsReceiver(g: Generator&, f: Fn&, m: const Module&, id: u32, target: BindingRef, ty: Ty) -> bool {
+    if !g.hasUnit(target.unit) { return false; }
+    let tm .= g.units[target.unit - 1];
+    let method = tm.binding(target.binding);
+    let arrow = tm.types.node(method.scheme.root);
+    var takes = (method.capability_parameters.own & 1) != 0;
+    if !takes && arrow.tag == types::Tag.function {
+        let first = tm.types.node(arrow.a);
+        takes = first.tag == types::Tag.usage && first.b == types::usageCode(squid_parse_ast::usagekind_own);
+    }
+    if !takes { return false; }
+    // Nobody can see a change to a value without storage.
+    let held, error = g.holdsMemory(ty);
+    if error != Error.none { g.dropFailure(); } else if !held { return false; }
+    var lender = m.node(id).c;
+    while lender >= core::borrowed_if_field {
+        let part = lender - core::borrowed_if_field;
+        if !selectsField(g, f, m, part) { return false; }
+        lender = m.node(part).c;
+    }
+    return lender == core::is_borrowed;
+}
+fn selectsField(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    let n = m.node(id);
+    let receiver, error = g.types.lower(m, m.typeOf(n.a), f.env);
+    if error != Error.none { g.dropFailure(); return false; }
+    let name, known = g.types.fieldNameOf(m, m.projection(n.b).field, true);
+    if !known { return false; }
+    var record = receiver;
+    if tagOf(g, record) == wasmty::Tag.nominal {
+        let cases, error = g.types.variants(record);
+        if error != Error.none || cases.len != 1 { return false; }
+        record = g.types.variant_payloads[cases.payloads];
+    }
+    return tagOf(g, record) == wasmty::Tag.record && g.types.findField(record, name) >= 0;
 }
 // Direct field projection from a boxed array element (`arr[i].f1.f2`) without
 // stack-allocating and `memory.copy`ing the entire outer element block.

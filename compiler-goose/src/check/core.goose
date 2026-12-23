@@ -274,8 +274,7 @@ struct Obligation {
     explicit: bool = false,
     qualification_span: squid_support::Option<Span>   = squid_support::Option<Span> { false, default<Span>() , ..},
     qualification_unit: u32 = 0,
-    diagnostic_name: Name = Name {..},
-    lent: bool = false
+    diagnostic_name: Name = Name {..}
 }
 struct Associated {
     identity: types::NominalIdentity,
@@ -327,6 +326,12 @@ struct ProjectionVariant {
     tag: u32,
     field: u32
 }
+// `c` of a member that a caller's type selects: whether its receiver is only
+// borrowed. See check/borrowed_receivers.goose.
+let not_borrowed: u32 = 0;
+let is_borrowed: u32 = 1;
+// Plus the node of the member that has to be a field for it.
+let borrowed_if_field: u32 = 2;
 struct Projection {
     nominal: types::NominalIdentity,
     field: u32 = 0,

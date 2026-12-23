@@ -25,7 +25,9 @@ values and static rejection. They make no throughput or allocation claims.
 
 In `example(name, source, expected, observed)`, a number denotes a constant
 result, an array lists the five results and an object describes multiple
-exports. A string expects a specific diagnostic before code emission.
+exports. A string expects a specific diagnostic and no module. The `emit`
+stage counts, because a rule about a caller's type is decided there, while
+the generic function is specialized.
 `staticError` is reserved for a new rule without an assigned diagnostic.
 
 The optional fourth argument records an exact known difference. The test
@@ -67,14 +69,14 @@ io run (n: U32): U32 =>
 The baseline returned 4242 at input 7, because the caller observed a write
 through its old name. All three forms now report `own_argument`: this one,
 the equivalent qualified call and a typed borrower. The inferred form
-reports it at the call that settles the receiver's type.
+reports it at the method, once a call settles the receiver's type.
 Write `func edit (x: own _) => x.replace 0 42u32` and use `edit x.copy` to
 keep the input. This yields 742. Use `x := edit self` if only the successor
 is needed.
 
-One inferred form still slips through. In `func edit x => (x.at 0).push 9u32`
-the receiver is what another method returned, and the checker does not yet
-know that `at` returns a part of `x`. The typed version is rejected.
+One inferred form still slips through: the receiver is what another function
+or method returned, and that result is a part of the parameter. An example is
+`func edit x => (x.at 0).push 9u32`. The typed version is rejected.
 
 ### Result scopes
 

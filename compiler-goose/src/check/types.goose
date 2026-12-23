@@ -57,9 +57,6 @@ struct Obligation {
     identity: NominalIdentity = NominalIdentity { 0, 0 , ..}, explicit: bool = false,
     qualification_span: opt::Option<ast::Span>   = opt::Option<ast::Span> { false, default<ast::Span>() , ..},
     qualification_unit: u32 = 0,
-    // A member of a parameter that its function only borrows. The method a
-    // caller's type selects must not take its receiver over.
-    lent: bool = false,
 }
 struct Version { variable: u32, replacement: Id, position: Cursor, previous: u32, next: u32 = none }
 struct Variable { first: u32 = none, last: u32 = none, region: bool = false, row_effect: effects::Id = none, principal: Id = absent }

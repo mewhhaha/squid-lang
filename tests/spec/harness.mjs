@@ -74,7 +74,12 @@ export function example(name, source, expected, observed) {
       }
     }
     if (expected === staticError || typeof expected === 'string') {
-      assert.ok(['parse-project', 'check-project', 'lower'].includes(actual.stage),
+      // A rule about a caller's type can be decided only while the generic
+      // function is specialized. That is part of emission, so an unnamed
+      // rejection there could just as well be a missing feature.
+      const stages = ['parse-project', 'check-project', 'lower']
+      if (expected !== staticError) stages.push('emit')
+      assert.ok(stages.includes(actual.stage),
         'expected static rejection, got ' + JSON.stringify(actual))
       if (expected !== staticError) assert.equal(actual.code, expected)
     } else {

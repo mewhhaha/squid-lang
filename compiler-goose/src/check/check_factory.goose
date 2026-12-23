@@ -486,7 +486,7 @@ recursive fn seedRetainedScheme(self_:Engine&,core:const core::Module&,index:u32
   if goal.kind==types::ObligationKind.callee_use {identity.decl=mapped[identity.decl];}
   self_.obligations.push(types::Obligation{ty:ty,kind:goal.kind,source:origin,
    name:goal.name,result:result,other:other,signature:signature,operator:goal.operator,identity:identity,
-   explicit:goal.explicit,qualification_span:goal.qualification_span,qualification_unit:goal.qualification_unit,lent:goal.lent,..});
+   explicit:goal.explicit,qualification_span:goal.qualification_span,qualification_unit:goal.qualification_unit,..});
  }
  let principal=types::Scheme{root:root,variables:variables,row_variables:rows,closed_rows:closed,
   generative:generative,obligations:types::List{start,range.len,..},..};
@@ -575,7 +575,7 @@ fn sameRetainedPrincipal(self_:Engine&,core:const core::Module&,index:u32,copier
  for goal,i in core.obligations[old.obligations.start..old.obligations.start+old.obligations.len] {
   let other=self_.obligations[next.obligations.start+i];
   if goal.kind!=other.kind || goal.name!=other.name || goal.operator!=other.operator ||
-     goal.explicit!=other.explicit || goal.lent!=other.lent || goal.qualification_unit!=other.qualification_unit ||
+     goal.explicit!=other.explicit || goal.qualification_unit!=other.qualification_unit ||
      goal.qualification_span!=other.qualification_span {return false;}
   if goal.kind==types::ObligationKind.callee_use {
    let original=core.bindings[goal.identity.decl];

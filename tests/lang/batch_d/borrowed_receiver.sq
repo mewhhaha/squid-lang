@@ -22,6 +22,53 @@ func grow_by_length xs -> (ys: own _) =>
   let count = xs.length
   return ys.push count
 
+// What a method returned is a value of its own, and so are its parts.
+func pop_push xs =>
+  let (rest, last) = xs.copy.pop
+  return rest.push last
+
+func pop_push_later xs =>
+  let mine = xs.copy
+  let popped = mine.pop
+  let (rest, last) = popped
+  return rest.push last
+
+type Pair is data = $Pair { left: #[U32], right: #[U32] }
+
+func Pair.copies (pair: Pair): { left: #[U32], right: #[U32] } =>
+  return { left: pair.left.copy, right: pair.right.copy }
+
+func Pair.some_left (pair: Pair): Maybe #[U32] => $Just pair.left.copy
+
+func add_left pair =>
+  let { left, right } = pair.copies
+  return left.push right.length
+
+func add_some_left pair =>
+  return case pair.some_left of
+    $Just xs => xs.push 9u32
+    $Nothing => #[]
+
+type Count is data = $Count U32
+
+func Count.next (count: own Count): U32 =>
+  let $Count n = count
+  return n + 1
+
+// Without storage inside there is nothing that a caller could see change.
+func next_twice count => count.next + count.next
+
+@[test.suite]
+test "parts of a returned value can be given away":
+  let xs = #[1u32, 2u32]
+  use test.eq "popped" #[1u32, 2u32] (pop_push xs)
+  use test.eq "popped later" #[1u32, 2u32] (pop_push_later xs)
+  let pair = $Pair { left: xs, right: #[3u32] }
+  use test.eq "record part" #[1u32, 2u32, 1u32] (add_left pair)
+  use test.eq "payload" #[1u32, 2u32, 9u32] (add_some_left pair)
+  use test.eq "left is unchanged" #[1u32, 2u32] pair.left
+  use test.eq "no storage" 8u32 (next_twice ($Count 3))
+
 @[test.suite]
 test "a borrower changes a copy and leaves its argument alone":
   let xs = #[1u32, 2u32]

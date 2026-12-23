@@ -1,6 +1,6 @@
 // rejects: own_argument
 // `push` takes its receiver over, but `add` only borrows `xs`. The method is
-// known where `add` is called, so the call reports it.
+// known once a call gives `xs` a type.
 func add xs => xs.push 9u32
 
 io main (n: U32): U32 =>

@@ -29,6 +29,7 @@ import check.storage_ops;
 import check.typed_staging;
 import check.types;
 import check.uniqueness;
+import check.borrowed_receivers;
 import parse.ast;
 import parse.lexer;
 import parse.symbols;
@@ -517,7 +518,7 @@ fn wordContains(words:const u32[:],value:u32)->bool {for word in words {if word=
 fn projectSchemeLists(self_:Builder&,scheme:types::Scheme,local:bool,root:u32,variables:WordBuffer&,rows:WordBuffer&)->types::Scheme,Error {for id in self_.source.checked.types.list(scheme.variables) {let projected,error=self_.projectType(id,0);if error!=Error.none {return types::Scheme{..},error;}let tag=self_.tables.type_nodes[root].tag;if local && tag!=types::Tag.forall && tag!=types::Tag.existential {if self_.tables.type_nodes[projected].tag!=types::Tag.variable || wordContains(variables.items,projected) {continue;}}let error=builder::append(variables,projected);if error!=Error.none {return types::Scheme{..},error;}}var universal=root;var scopes:i64=0;while self_.tables.type_nodes[universal].tag==types::Tag.forall {if scopes==128 {return types::Scheme{..},Error.core_limit;}scopes+=1;let quantifier=self_.tables.type_nodes[universal];let error=builder::appendSlice(variables,self_.tables.type_extra[quantifier.b..quantifier.b+quantifier.c]);if error!=Error.none {return types::Scheme{..},error;}universal=quantifier.a;}let span,error=self_.saveTypes(variables.items);if error!=Error.none {return types::Scheme{..},error;}for variable in self_.source.checked.types.list(scheme.row_variables) {let projected,error=self_.projectRowVariable(variable);if error!=Error.none {return types::Scheme{..},error;}let error=builder::append(rows,projected);if error!=Error.none {return types::Scheme{..},error;}}let row_span,error=self_.saveTypes(rows.items);if error!=Error.none {return types::Scheme{..},error;}rows.clear();for variable in self_.source.checked.types.list(scheme.closed_rows) {let projected,error=self_.projectRowVariable(variable);if error!=Error.none {return types::Scheme{..},error;}let error=builder::append(rows,projected);if error!=Error.none {return types::Scheme{..},error;}}let closed_span,error=self_.saveTypes(rows.items);if error!=Error.none {return types::Scheme{..},error;}let start=self_.tables.obligations.len as u32;for value in self_.source.checked.obligations[scheme.obligations.start..scheme.obligations.start+scheme.obligations.len] {let error=self_.projectObligation(value);if error!=Error.none {return types::Scheme{..},error;}}let generative,error=self_.projectPublic(scheme.generative,false);if error!=Error.none {return types::Scheme{..},error;}return types::Scheme{ root:root, variables:span, row_variables:row_span, closed_rows:closed_span, obligations:types::List{start,(self_.tables.obligations.len-start) as u32, ..}, generative:generative, .. },Error.none;}
 fn projectObligation(self_:Builder&,value:types::Obligation)->Error {let ty,error=self_.projectType(value.ty,0);if error!=Error.none {return error;}let result,error=self_.projectType(value.result,0);if error!=Error.none {return error;}let other,error=self_.projectType(value.other,0);if error!=Error.none {return error;}let signature,error=self_.projectType(value.signature,0);if error!=Error.none {return error;}var identity=value.identity;
 if value.kind==types::ObligationKind.callee_use {identity.decl=self_.mappedBinding(identity.decl);}
-var diagnostic_name=core::Name{..};if value.explicit && value.name!=0 {let name,error=self_.saveName(self_.source.names.get(value.name));if error!=Error.none {return error;}diagnostic_name=name;}self_.tables.obligations.push(core::Obligation{ty:ty,kind:value.kind,span:self_.source.checked.diagnosticSpan(self_.source.tree,value.source),name:value.name,result:result,other:other,signature:signature,operator:value.operator,identity:identity,explicit:value.explicit,qualification_span:value.qualification_span,qualification_unit:value.qualification_unit,diagnostic_name:diagnostic_name,lent:value.lent, ..});return Error.none;}
+var diagnostic_name=core::Name{..};if value.explicit && value.name!=0 {let name,error=self_.saveName(self_.source.names.get(value.name));if error!=Error.none {return error;}diagnostic_name=name;}self_.tables.obligations.push(core::Obligation{ty:ty,kind:value.kind,span:self_.source.checked.diagnosticSpan(self_.source.tree,value.source),name:value.name,result:result,other:other,signature:signature,operator:value.operator,identity:identity,explicit:value.explicit,qualification_span:value.qualification_span,qualification_unit:value.qualification_unit,diagnostic_name:diagnostic_name, ..});return Error.none;}
 fn projectPublic(self_:Builder&,public:types::List,rows:bool)->types::List,Error {
  if public.len==0 {return self_.saveTypes([]);}
  if public.len<=8 {
@@ -1378,11 +1379,14 @@ fn ownedArguments(self_: const Builder&, binding: u32, count: i64) -> u32 {
 // The prelude's `try` only borrows its value, but the `.try` that the value's
 // type declares can take it over. Then the call gives that value away.
 fn adaptedArgument(self_: const Builder&, source: u32, binding: u32) -> u32 {
-    let tree .= self_.source.tree;
-    if tree.node(source).tag != ast::tag_apply { return 0; }
-    let callee = tree.node(source).a;
     let target = self_.source.checked.bindings[binding];
-    if tree.node(callee).tag != ast::tag_name || !target.external.present || self_.source.names.get(target.name) != "try" { return 0; }
+    if !target.external.present || self_.source.names.get(target.name) != "try" { return 0; }
+    let tree .= self_.source.tree;
+    let call = tree.node(source);
+    var callee: u32 = 0;
+    if call.tag == ast::tag_apply { callee = call.a; } else if call.tag == ast::tag_binary { callee = call.c; }
+    while tree.node(callee).tag == ast::tag_group { callee = tree.node(callee).a; }
+    if tree.node(callee).tag != ast::tag_name { return 0; }
     let selected = self_.source.checked.dispatch_signatures[callee];
     if selected == 0 { return 0; }
     let types_ .= self_.source.checked.types;
@@ -2469,7 +2473,7 @@ fn allBindings(self_:Builder&)->Error {
 fn projectedTypeList(self_:Builder&,source:types::List)->types::List,Error {var values=WordBuffer{..};for id in self_.source.checked.types.list(source) {let value,error=self_.projectType(id,0);if error!=Error.none {builder::deinit(values);return types::List{..},error;}let error=builder::append(values,value);if error!=Error.none {builder::deinit(values);return types::List{..},error;}}let result,error=self_.saveTypes(values.items);builder::deinit(values);return result,error;}
 fn projectedRows(self_:Builder&,source:types::List)->types::List,Error {var values=WordBuffer{..};for id in self_.source.checked.types.list(source) {let value,error=self_.projectRow(id,0);if error!=Error.none {builder::deinit(values);return types::List{..},error;}let error=builder::append(values,value);if error!=Error.none {builder::deinit(values);return types::List{..},error;}}let result,error=self_.saveTypes(values.items);builder::deinit(values);return result,error;}
 fn projectedRowVariables(self_:Builder&,source:types::List)->types::List,Error {var values=WordBuffer{..};for id in self_.source.checked.types.list(source) {let value,error=self_.projectRowVariable(id);if error!=Error.none {builder::deinit(values);return types::List{..},error;}let error=builder::append(values,value);if error!=Error.none {builder::deinit(values);return types::List{..},error;}}let result,error=self_.saveTypes(values.items);builder::deinit(values);return result,error;}
-fn catalogPredicate(self_:Builder&,value:types::Obligation,explicit:bool)->Error {let ty,error=self_.projectType(value.ty,0);if error!=Error.none {return error;}let result,error=self_.projectType(value.result,0);if error!=Error.none {return error;}let other,error=self_.projectType(value.other,0);if error!=Error.none {return error;}let signature,error=self_.projectType(value.signature,0);if error!=Error.none {return error;}self_.tables.obligations.push(core::Obligation{ty:ty,kind:value.kind,span:self_.source.checked.diagnosticSpan(self_.source.tree,value.source),name:value.name,result:result,other:other,signature:signature,operator:value.operator,identity:value.identity,explicit:explicit,qualification_span:value.qualification_span,qualification_unit:value.qualification_unit,lent:value.lent, ..});return Error.none;}
+fn catalogPredicate(self_:Builder&,value:types::Obligation,explicit:bool)->Error {let ty,error=self_.projectType(value.ty,0);if error!=Error.none {return error;}let result,error=self_.projectType(value.result,0);if error!=Error.none {return error;}let other,error=self_.projectType(value.other,0);if error!=Error.none {return error;}let signature,error=self_.projectType(value.signature,0);if error!=Error.none {return error;}self_.tables.obligations.push(core::Obligation{ty:ty,kind:value.kind,span:self_.source.checked.diagnosticSpan(self_.source.tree,value.source),name:value.name,result:result,other:other,signature:signature,operator:value.operator,identity:value.identity,explicit:explicit,qualification_span:value.qualification_span,qualification_unit:value.qualification_unit, ..});return Error.none;}
 fn projectConstructorScheme(self_:Builder&,constructor:check::Constructor)->types::Scheme,Error {
     if !constructor.deferred_result {return self_.projectScheme(constructor.scheme,false);}
     let argument,error=self_.projectType(constructor.scheme.root,0);
@@ -2960,7 +2964,7 @@ if error!=Error.none {return default<Module>(),error;
 if error!=Error.none {return default<Module>(),error;
 }var result=finished;
 result.unit=builder.source.checked.unit;
-if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];squid_check_uniqueness::check(result,rejected);if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
+if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];squid_check_uniqueness::check(result,rejected);if rejected.len==0 {squid_check_borrowed_receivers::mark(result);}if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
 if !declared_signatures_only {
 let error=squid_reuse_declaration_dependencies::capture(result,declarations,references,members);
 if error!=Error.none {return default<Module>(),error;
@@ -3284,5 +3288,6 @@ fn splice(self_:Builder&,owner:payload::Owner&,previous:const Module&,skip_root:
  var rejected:core::Diagnostic[>..<]=[];
  squid_check_uniqueness::checkSelected(result,edited[..],rejected);
  if rejected.len!=0 {return default<Module>(),Error.invalid_artifact;}
+ squid_check_borrowed_receivers::mark(result);
  return result,Error.none;
 }

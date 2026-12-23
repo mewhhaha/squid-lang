@@ -1130,11 +1130,6 @@
           "qualification_unit",
           "u32",
           "qualification_unit"
-        ],
-        [
-          "lent",
-          "bool",
-          "lent"
         ]
       ],
       "unwired": []
@@ -2911,11 +2906,6 @@
           "diagnostic_name",
           "check.core.Name",
           "diagnostic_name"
-        ],
-        [
-          "lent",
-          "bool",
-          "lent"
         ]
       ],
       "unwired": []
