@@ -81,6 +81,7 @@ struct CheckedGrow {
     entry: u32 = 0,
     depth: u32 = 0
 }
+let max_checked_views = 16;
 struct CheckedView {
     slot: u32 = 0xffffffff,
     generation: u32 = 0,
@@ -409,7 +410,7 @@ struct Fn {
     checked_arrays_len: i64 = 0,
     checked_grows: CheckedGrow[8] = [CheckedGrow {}; 8],
     checked_grows_len: i64 = 0,
-    checked_views: CheckedView[8] = [CheckedView {}; 8],
+    checked_views: CheckedView[max_checked_views] = [CheckedView {}; max_checked_views],
     checked_views_len: i64 = 0,
     // Statically known backing memory of Tag.view locals (by word-0 slot local):
     // 0 = guest memory 0, 1 = host read-only memory 1, 2 = dynamic (check slot == host_ro_view_slot).
@@ -1672,7 +1673,7 @@ fn findCheckedView(f: const Fn&, slot: u32, generation: u32, start: u32, length:
 }
 fn recordCheckedView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32, base: u32) {
     if findCheckedView(f, slot, generation, start, length) >= 0 { return; }
-    if f.checked_views_len >= 8 { return; }
+    if f.checked_views_len >= max_checked_views { return; }
     f.checked_views[f.checked_views_len] = CheckedView { slot: slot, generation: generation, start: start, length: length, base: base, depth: f.depth };
     f.checked_views_len += 1;
 }

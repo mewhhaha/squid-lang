@@ -3945,7 +3945,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 startsWithViewRead(g, tm, body.root, parameters[0].binding, 24);
             let v = g.s.vals[direct.start];
             if inline_reader && !mayFork(g, f) && viewMemKind(g, f, v) == 0 &&
-                findDirectArrayBySlot(f, w(g, v, 0)) < 0 && f.checked_views_len < 8 &&
+                findDirectArrayBySlot(f, w(g, v, 0)) < 0 && f.checked_views_len < max_checked_views &&
                 findCheckedView(f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3)) < 0 {
                 let elem, err = elementOf(g, f, v.ty, id);
                 if err != Error.none { return neverVal(), err; }

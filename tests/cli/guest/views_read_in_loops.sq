@@ -1,0 +1,61 @@
+// Loops that read a borrowed view through helpers check its owner once, before
+// the first pass. An empty view may have no owner, and must not trap.
+func byte (b: &[U8]) -> (i: U32): U32 => U8.to_u32 (b.at i)
+func pick (b: &[U8]) -> (i: U32): U32 =>
+  if i % 3 == 0: return 1
+  return byte b i
+
+func sum (b: &[U8]) -> (from: U32) -> (to: U32): U32 =>
+  let t = 0
+  let i = from
+  while i < to:
+    if i % 2 == 0: t := self * 31 + byte b i
+    if (t & 5) == 1: t := self ^ pick b (i / 2)
+    i := self + 1
+  return t
+func unread (b: &[U8]) -> (n: U32): U32 =>
+  let t = 0
+  for i in 0..n:
+    if i > 1000: t := self + byte b i
+    t := self + b.length
+  return t
+func split (b: &[U8]): U32 =>
+  let t = 0
+  for i in 0..b.length:
+    let front = b[0..i]
+    let back = b[i..b.length]
+    t := self * 3 + sum front 0 i + sum back 0 back.length
+  return t
+
+func words (b: &[U32]) -> (n: U32): U32 =>
+  let t = 0
+  for i in 0..n:
+    if b.at i > 9: t := self + b.at (n - 1 - i)
+  return t
+
+func make (n: U32): #[U8] => #[U32.to_u8 (i * 37 + 11) | i <- 0..n]
+
+io whole (n: U32): U32 =>
+  let xs = make n
+  return sum xs 0 n
+io past_the_end (n: U32): U32 =>
+  let xs = make n
+  return sum xs 0 (n + 2)
+io empty (n: U32): U32 =>
+  let xs = make n
+  let none: #[U8] = #[]
+  if n > xs.length: return 9
+  return unread none n + unread (xs[n..n]) n
+io parts (n: U32): U32 =>
+  let xs = make n
+  return split xs
+io grown (n: U32): U32 =>
+  let xs = make n
+  let t = 0
+  for i in 0..n:
+    t := self * 7 + sum xs i xs.length
+    xs := self.push (U32.to_u8 t)
+  return t
+io wide (n: U32): U32 =>
+  let xs = #[i * 3 | i <- 0..n]
+  return words xs n
