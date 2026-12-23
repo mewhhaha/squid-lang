@@ -151,7 +151,7 @@ io run (n: U32): U32 =>
             with self.subTest(method=name):
                 self.assertEqual(cli("run", self.module, name, "5"), result)
         # A fresh sequence header per pull used to exhaust the guest's live slots.
-        for n in (0, 1, 65536):
+        for n in (0, 1, 800_000):
             expected = (17 * n + 3 * n * (n - 1) // 2) & 0xFFFFFFFF
             for name in ("cursor", "walk", "gathered"):
                 with self.subTest(method=name, length=n):

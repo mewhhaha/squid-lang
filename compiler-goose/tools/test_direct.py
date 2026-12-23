@@ -22,7 +22,8 @@ overflow guard and Page-0 offset `772` `trap_site_offset` zeroing in `r.reset`;
 pages when it grows linear memory, and for Batch 1A (2-bit `entry_capacity`
 flags lifting single-array capacity to 1 GiB - 1 / 256M elements and
 `r.open_array` automatic stack-to-heap spill), and on 23 December 2026 for
-`r.check` testing only the generation (`runtime.expected` is 9362 bytes).
+`r.check` testing only the generation and for 4,096 owner directory entries
+(`runtime.expected` is 9377 bytes).
 The output must equal the record, and Goose must not warn.
 
 Usage: python3 compiler-goose/tools/test_direct.py [--goose EXE] [--stdlib DIR] [NAME ...]

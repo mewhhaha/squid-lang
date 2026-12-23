@@ -142,8 +142,10 @@ first entry, and `work` still runs to completion. When all consumers of a
 stream stop, its producer stops too.
 
 When a handler needs to consume an existing owned buffer, declare it with
-`let` and install it immediately using `return use @handle name body`.
-The compiler can then prove the buffer moves just once. See
+`let` and install it in the next statement with
+`use result <- @handle name body` or `return use @handle name body`.
+The compiler can then prove the buffer moves just once, provided the
+handler isn't named again. See
 [`log.with_consumer`](../../std/log.sq) for a consumer that owns its seed.
 
 ## Scoped state

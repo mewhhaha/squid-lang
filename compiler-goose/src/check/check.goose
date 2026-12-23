@@ -7064,7 +7064,74 @@ fn requiresPredicate(self_: const Engine&, value: types::Obligation) -> bool {
     return input.tag != ast::tag_name || input.b != field.c;
 }
 
-fn checkQualificationPending(self_:Engine&,boundary:Qualification,index:i64)->Error {let pending=self_.pending[index];if pending.scope!=boundary.scope || pending.declared || pending.covered || pending.solved || pending.local_scheme {return Error.none;}if pending.value.kind==types::ObligationKind.callee_use {self_.pending[index].solved=true;return self_.expandUse(pending,pending.expansion);}if !requiresPredicate(self_,pending.value) {return Error.none;}if pendingHasComptimeFieldVar(self_,pending.value) {return Error.none;}let open,err=self_.requirementOpen(pending.value);if err!=Error.none {return err;}if !open {if pending.method_member && !pending.value.explicit && pending.value.kind==types::ObligationKind.receiver && self_.types.node(self_.types.head(pending.value.other,0)).tag==types::Tag.unit && pending.owner!=0 && pending.scope==self_.bindings[pending.owner].declaration && self_.bindings[pending.owner].scheme.root==0 {let state .= self_.global_states.get(pending.owner);if state && state.state==State.complete {let receiver=self_.identityOf(pending.value.ty);if receiver.present {let scalar_lookup_74 .= self_.lookupMember(AssociatedMember{identity:receiver.value,member:pending.value.name, ..});if scalar_lookup_74 && self_.associated[scalar_lookup_74].binding==pending.owner {let member:u32=scalar_lookup_74;self_.pending[index].suspended=true;}}}}return Error.none;}var coverage=pending.value;if pending.method_member && !coverage.explicit && coverage.kind==types::ObligationKind.receiver && self_.types.node(self_.types.head(coverage.other,0)).tag==types::Tag.unit {coverage.kind=types::ObligationKind.field;coverage.other=0;}var matched=false;for clause in 0..boundary.clauses.len {let declared=self_.declared_obligations[boundary.clauses.start+clause];let equal,err=self_.unifyRequirement(coverage,declared);if err!=Error.none {return err;}if equal {if coverage.kind==types::ObligationKind.result_dispatch {let resolved,err=self_.types.resolve(declared.signature,0);if err!=Error.none {return err;}let carrier=self_.types.node(resolved);let signature,err=self_.types.functionWithEffects(coverage.ty,coverage.result,carrier.c);if err!=Error.none {return err;}self_.dispatch_signatures[coverage.source]=signature;}matched=true;break;}}if !matched {let err=self_.diagnostic(Code.missing_predicate,pending.value.source);if err!=Error.none {return err;}if pending.origin!=0 {self_.diagnostics[self_.diagnostics.len-1].span=self_.predicate_origins[pending.origin-1];}else {let ast_walk_28_count=self_.tree.operator_origins.items.len;for ast_walk_28_index in 0..ast_walk_28_count {let origin=self_.tree.operator_origins.items[ast_walk_28_index];if origin.node==pending.value.source && self_.tree.node(origin.node).tag==ast::tag_binary {self_.diagnostics[self_.diagnostics.len-1].span=origin.span;break;}}}}else {self_.covered_requirements.push(CoveredRequirement{scope:boundary.scope,value:pending.value, ..});self_.pending[index].covered=true;self_.pending[index].suspended=true;}return Error.none;}
+// An implementation supplies a compound requirement when the declared
+// clauses supply its prerequisites: `Eq a` is enough for `Eq #[a]`.
+// Every step peels one implementation head, and the depth is bounded.
+let max_derived_requirement_depth: u32 = 8;
+recursive fn derivedRequirement(self_: Engine&, boundary: Qualification, wanted: types::Obligation, depth: u32) -> bool, Error {
+    if depth >= max_derived_requirement_depth { return false, Error.none; }
+    let point = self_.types.mark();
+    let derived, err = derivedRequirementTrial(self_, boundary, wanted, depth);
+    // Only the answer survives; the instantiated head was scratch.
+    self_.types.rollback(point);
+    return derived, err;
+}
+recursive fn derivedRequirementTrial(self_: Engine&, boundary: Qualification, wanted: types::Obligation, depth: u32) -> bool, Error {
+    let application = self_.types.node(self_.types.head(wanted.ty, 0));
+    if application.tag != types::Tag.product { return false, Error.none; }
+    let arguments = types::List { application.a, application.b, .. };
+    var selected = opt::none<u32>();
+    for ordinal in self_.implementation_order {
+        let declaration = self_.implementations[ordinal];
+        if declaration.contract != wanted.identity { continue; }
+        if declaration.private && declaration.identity.unit != self_.unit { continue; }
+        let allowed, err = self_.associatedStep(wanted.source);
+        if err != Error.none || !allowed { return false, err; }
+        let matched, err = squid_check_trait_patterns::matchesRigid(self_.types, declaration, self_.types.list(arguments));
+        if err != Error.none { return false, err; }
+        if !matched { continue; }
+        if selected.present { return false, Error.none; }
+        selected = opt::some(ordinal);
+    }
+    if !selected.present { return false, Error.none; }
+    let declaration = self_.implementations[selected.value];
+    let variables = equation_type_ids.alloc_slice(declaration.variables.len);
+    let old = equation_type_ids.alloc_slice(variables.len);
+    let derived, err = derivedPrerequisites(self_, boundary, wanted, declaration, arguments, variables, old, depth);
+    equation_type_ids.free_slice(old);
+    equation_type_ids.free_slice(variables);
+    return derived, err;
+}
+recursive fn derivedPrerequisites(self_: Engine&, boundary: Qualification, wanted: types::Obligation, declaration: Implementation, arguments: types::List, variables: u32[:], old: u32[:], depth: u32) -> bool, Error {
+    let instance, err = squid_check_trait_patterns::instantiateInto(self_.types, declaration, variables);
+    if err != Error.none { return false, err; }
+    for ordinal in 0..(arguments.len as i64) {
+        let matched, err = requirementUnify(self_, self_.types.list(instance.head)[ordinal], self_.types.list(arguments)[ordinal]);
+        if err != Error.none || !matched { return false, err; }
+    }
+    let names = checkedTypeList(self_.types, declaration.variables);
+    for ordinal in 0..(names.len as i64) { old[ordinal] = self_.types.head(self_.types.list(names)[ordinal], 0); }
+    for ordinal in declaration.predicates.start..declaration.predicates.start + declaration.predicates.len {
+        if self_.implementation_predicates[ordinal].kind != types::ObligationKind.contract { return false, Error.none; }
+        let normalized, err = self_.resolvePredicate(self_.implementation_predicates[ordinal]);
+        if err != Error.none { return false, err; }
+        let predicate, err = self_.substitutePredicate(normalized, old, variables, [], []);
+        if err != Error.none { return false, err; }
+        predicate.source = wanted.source;
+        var supplied = false;
+        for clause in 0..boundary.clauses.len {
+            let equal, err = self_.unifyRequirement(predicate, self_.declared_obligations[boundary.clauses.start + clause]);
+            if err != Error.none { return false, err; }
+            if equal { supplied = true; break; }
+        }
+        if !supplied {
+            let derived, err = self_.derivedRequirement(boundary, predicate, depth + 1);
+            if err != Error.none || !derived { return false, err; }
+        }
+    }
+    return true, Error.none;
+}
+fn checkQualificationPending(self_:Engine&,boundary:Qualification,index:i64)->Error {let pending=self_.pending[index];if pending.scope!=boundary.scope || pending.declared || pending.covered || pending.solved || pending.local_scheme {return Error.none;}if pending.value.kind==types::ObligationKind.callee_use {self_.pending[index].solved=true;return self_.expandUse(pending,pending.expansion);}if !requiresPredicate(self_,pending.value) {return Error.none;}if pendingHasComptimeFieldVar(self_,pending.value) {return Error.none;}let open,err=self_.requirementOpen(pending.value);if err!=Error.none {return err;}if !open {if pending.method_member && !pending.value.explicit && pending.value.kind==types::ObligationKind.receiver && self_.types.node(self_.types.head(pending.value.other,0)).tag==types::Tag.unit && pending.owner!=0 && pending.scope==self_.bindings[pending.owner].declaration && self_.bindings[pending.owner].scheme.root==0 {let state .= self_.global_states.get(pending.owner);if state && state.state==State.complete {let receiver=self_.identityOf(pending.value.ty);if receiver.present {let scalar_lookup_74 .= self_.lookupMember(AssociatedMember{identity:receiver.value,member:pending.value.name, ..});if scalar_lookup_74 && self_.associated[scalar_lookup_74].binding==pending.owner {let member:u32=scalar_lookup_74;self_.pending[index].suspended=true;}}}}return Error.none;}var coverage=pending.value;if pending.method_member && !coverage.explicit && coverage.kind==types::ObligationKind.receiver && self_.types.node(self_.types.head(coverage.other,0)).tag==types::Tag.unit {coverage.kind=types::ObligationKind.field;coverage.other=0;}var matched=false;for clause in 0..boundary.clauses.len {let declared=self_.declared_obligations[boundary.clauses.start+clause];let equal,err=self_.unifyRequirement(coverage,declared);if err!=Error.none {return err;}if equal {if coverage.kind==types::ObligationKind.result_dispatch {let resolved,err=self_.types.resolve(declared.signature,0);if err!=Error.none {return err;}let carrier=self_.types.node(resolved);let signature,err=self_.types.functionWithEffects(coverage.ty,coverage.result,carrier.c);if err!=Error.none {return err;}self_.dispatch_signatures[coverage.source]=signature;}matched=true;break;}}if !matched && coverage.kind==types::ObligationKind.contract {let derived,err=self_.derivedRequirement(boundary,coverage,0);if err!=Error.none {return err;}matched=derived;}if !matched {let err=self_.diagnostic(Code.missing_predicate,pending.value.source);if err!=Error.none {return err;}if pending.origin!=0 {self_.diagnostics[self_.diagnostics.len-1].span=self_.predicate_origins[pending.origin-1];}else {let ast_walk_28_count=self_.tree.operator_origins.items.len;for ast_walk_28_index in 0..ast_walk_28_count {let origin=self_.tree.operator_origins.items[ast_walk_28_index];if origin.node==pending.value.source && self_.tree.node(origin.node).tag==ast::tag_binary {self_.diagnostics[self_.diagnostics.len-1].span=origin.span;break;}}}}else {self_.covered_requirements.push(CoveredRequirement{scope:boundary.scope,value:pending.value, ..});self_.pending[index].covered=true;self_.pending[index].suspended=true;}return Error.none;}
 fn targetRequirements(self_:Engine&,target:u32,limit:i64,visited:IdBuffer&,output:PredicateBuffer&)->Error {var work=IdBuffer{..};let result=targetRequirementWork(self_,target,limit,visited,output,work);work.deinit(equation_type_ids);return result;}
 fn targetRequirementWork(self_:Engine&,target:u32,limit:i64,visited:IdBuffer&,output:PredicateBuffer&,work:IdBuffer&)->Error {let err=work.append(target);if err!=Error.none {return err;}while work.items.len!=0 {let current=work.items[work.items.len-1];work.resize(work.items.len-1);let err=self_.inferenceTransition();if err!=Error.none {return err;}if inList(visited.items,current) {continue;}let err=visited.append(current);if err!=Error.none {return err;}let scope=self_.bindings[current].declaration;var qualified=false;for boundary in self_.qualifications {if boundary.scope==scope {for predicate in self_.declared_obligations[boundary.clauses.start..boundary.clauses.start+boundary.clauses.len] {let err=output.append(predicate);if err!=Error.none {return err;}}qualified=true;break;}}if qualified {continue;}for pending in self_.pending[..limit] {if pending.scope==scope && !pending.solved && !pending.declared && !pending.covered && !pending.local_scheme {let err=output.append(pending.value);if err!=Error.none {return err;}}}var index=self_.qualification_uses.len;while index!=0 {index-=1;let use=self_.qualification_uses[index];if use.scope==scope {let err=work.append(use.target);if err!=Error.none {return err;}}}}return Error.none;}
 fn prepareQualifications(self_:Engine&,group:const u32[:])->Error {var index:i64=0;while index<self_.pending.len {let pending=self_.pending[index];if pending.declared || pending.covered || pending.solved || pending.local_scheme || pending.value.kind!=types::ObligationKind.callee_use {index+=1;continue;}var qualified=false;for boundary in self_.qualifications {if boundary.scope==pending.scope && inList(group,boundary.owner) {qualified=true;break;}}if qualified {let err=self_.inferenceTransition();if err!=Error.none {return err;}self_.pending[index].solved=true;let err=self_.expandUse(pending,pending.expansion);if err!=Error.none {return err;}}index+=1;}return Error.none;}
@@ -7286,7 +7353,7 @@ fn appendInstance(self_:Engine&,span:types::List,substitution:types::Substitutio
     value.qualification_span=use.qualification_span;
     value.qualification_unit=use.qualification_unit;
  }
- let err=self_.appendPending(PendingObligation{ value:value, owner:self_.current, origin:origin, method_member:constraint.kind==types::ObligationKind.receiver && !constraint.explicit, suspended:constraint.explicit && constraint.kind!=types::ObligationKind.type_eq, expansion:expansion, .. });if err!=Error.none {return err;}}return Error.none;}
+ let err=self_.appendPending(PendingObligation{ value:value, owner:self_.current, origin:origin, method_member:constraint.kind==types::ObligationKind.receiver && !constraint.explicit, suspended:constraint.explicit && constraint.kind!=types::ObligationKind.type_eq && constraint.kind!=types::ObligationKind.field, expansion:expansion, .. });if err!=Error.none {return err;}}return Error.none;}
 fn shareScheme(self_:Engine&,binding:u32,source:u32)->u32,Error {let callee=self_.bindings[binding];let public_vars=equation_type_ids.alloc_slice(callee.summary.public_variables.len);let type_span_100=checkedTypeList(self_.types,callee.summary.public_variables);for index in 0..(type_span_100.len as i64) {let value=self_.types.list(type_span_100)[index];public_vars[index]=value;}let public_rows=equation_type_ids.alloc_slice(callee.summary.public_rows.len);let type_span_101=checkedTypeList(self_.types,callee.summary.public_rows);for index in 0..(type_span_101.len as i64) {let value=self_.types.list(type_span_101)[index];public_rows[index]=value;}if public_rows.len>0x7fffffffffffffff-public_vars.len {equation_type_ids.free_slice(public_rows);equation_type_ids.free_slice(public_vars);return 0,Error.type_limit;}let instance=equation_type_ids.alloc_slice(public_vars.len+public_rows.len);let rows=equation_type_ids.alloc_slice(public_rows.len);let result,err=shareSchemeInstance(self_,binding,source,callee,public_vars,public_rows,instance,rows);equation_type_ids.free_slice(rows);equation_type_ids.free_slice(instance);equation_type_ids.free_slice(public_rows);equation_type_ids.free_slice(public_vars);return result,err;}
 fn shareSchemeInstance(self_:Engine&,binding:u32,source:u32,callee:Binding,public_vars:const u32[:],public_rows:const u32[:],instance:u32[:],rows:u32[:])->u32,Error {for &variable in instance[..public_vars.len] {let root,err=self_.types.fresh();if err!=Error.none {return 0,err;}variable=root;}for &row,index in rows {let root,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}row=root;let carrier,err=self_.types.functionWithEffects(types::unit,types::unit,root);if err!=Error.none {return 0,err;}instance[public_vars.len+index]=carrier;}let value,err=self_.types.substituteWithRows(callee.scheme.root,public_vars,instance[..public_vars.len],public_rows,rows);if err!=Error.none {return 0,err;}let product,err=self_.types.product(instance);if err!=Error.none {return 0,err;}let err=self_.appendPending(PendingObligation{ value:types::Obligation{ty:product,kind:types::ObligationKind.callee_use,source:source,identity:Identity{unit:self_.unit,decl:binding, ..}, ..}, owner:self_.current, .. });if err!=Error.none {return 0,err;}self_.counters.shared_uses+=1;if self_.exact_argument_types {return value,Error.none;}return self_.types.openCovariant(value);}
 fn findId(values:const u32[:],wanted:u32)->opt::Option<i64> {for value,index in values {if value==wanted {return opt::some(index);}}return opt::none<i64>();}
@@ -12674,14 +12741,19 @@ recursive fn functionReturnStatement(self_:Engine&,id:u32)->Flow,Error {
    self_.function_exit_target=self_.function_result_expected;
   }
   if self_.pool.get(syntax.b)=="do" {
-   if self_.return_target!=0 {
-    let value,err=self_.contextualLambda(operand,self_.return_target);
-    if err!=Error.none {return flow,err;}
-    let cerr=self_.constrainValue(operand,value,self_.return_target,id);
-    return flow,cerr;
-   }
-   let ignored,err=self_.expression(operand);
-   return flow,err;
+   // The parser already bound exits from a local do. This one leaves the
+   // caller's block, so its value need not fit this function's result.
+   // Lowering checks it against the block it reaches. A literal or an
+   // empty collection still takes this function's result type if it can.
+   let value,err=self_.expression(operand);
+   if err!=Error.none || self_.return_target==0 {return flow,err;}
+   if self_.types.node(self_.types.head(self_.return_target,0)).tag==types::Tag.variable {return flow,Error.none;}
+   let point=self_.types.mark();
+   let fits,err=requirementUnify(self_,value,self_.return_target);
+   self_.types.rollback(point);
+   if err!=Error.none || !fits {return flow,err;}
+   let cerr=self_.constrainValue(operand,value,self_.return_target,id);
+   return flow,cerr;
   }
   let found .= self_.catalogs.globals.get(syntax.b);
   if !found {

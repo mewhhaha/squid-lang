@@ -1,0 +1,10 @@
+// rejects: aliased_update
+@[noinline]
+func sample (row: #[U32]): U32 => Maybe.unwrap_or 0 (row.get 0)
+io main (n: U32): U32 =>
+  let a: #[#[U32]] = #[#[n, 20], #[30, 40]]
+  let b = (&a[..]).to_array
+  if b.length < 1: return 0
+  if b[0].length < 1: return 0
+  b[0][0] := 100
+  return sample (b.at 0) * 1000 + sample (Maybe.unwrap_or #[] (a.get 0))
