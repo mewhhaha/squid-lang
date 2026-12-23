@@ -103,3 +103,84 @@ test "nested level filters preserve other effects":
     .run ()
   use test.eq "marks" 123u32 order
   use test.eq "warning" 1u32 n
+
+type Audit is effect = { note: U32 -> Unit }
+
+const audit: Audit = handler run:
+  let trace = 0u32
+  func note n =>
+    trace := self * 10 + n
+  try:
+    use value <- run ()
+    return (value, trace)
+
+// Record each outer policy query as 8 and each delivered entry as its level.
+const delivery: log.Log = handler:
+  func enabled level =>
+    use Audit.note 8
+    return level != $log.Warn
+  func log entry =>
+    return use Audit.note (log.level_rank entry.level)
+
+func interleaved (): U32 ! { log.Log, Audit } =>
+  use log.debug "app" "below the threshold"
+  use log.info "app" "first"
+  use Audit.note 9
+  use log.warn "app" "refused by the outer policy"
+  use log.error "app" "last"
+  return 7
+
+@[test.suite]
+test "with_min_level delivers entries in order with other effects":
+  let (value, trace) = (func () => return use log.with_min_level $log.Info interleaved).handle delivery
+    .handle audit
+    .run ()
+  use test.eq "result" 7u32 value
+  use test.eq "one query per accepted emit, then the entry" 829884u32 trace
+
+@[test.suite]
+test "nested thresholds keep the stricter level and the order":
+  let (_, trace) = (func () =>
+    return use log.with_min_level $log.Debug (func () =>
+      return use log.with_min_level $log.Error interleaved)
+  ).handle delivery
+    .handle audit
+    .run ()
+  use test.eq "only the error reaches the outer handler" 984u32 trace
+
+@[test.suite]
+test "a direct Log.log is forwarded without a policy query":
+  let (_, trace) = (func () =>
+    return use log.with_min_level $log.Info (func () =>
+      use log.Log.log ($log.LogEntry { level: $log.Warn, target: "app", message: "direct" })
+      use log.Log.log ($log.LogEntry { level: $log.Debug, target: "app", message: "too low" })
+      use Audit.note 9
+      return ())
+  ).handle delivery
+    .handle audit
+    .run ()
+  use test.eq "entry then mark" 39u32 trace
+
+type Stop is effect = { stop: Unit -> U32 }
+
+const stopping: Stop = handler run:
+  func stop () => abort 5u32
+  try:
+    return use run ()
+  catch code:
+    return code
+
+@[test.suite]
+test "an entry accepted before an abort is still delivered":
+  let (value, trace) = (func () =>
+    return use log.with_min_level $log.Info (func () =>
+      use log.info "app" "before"
+      use n <- Stop.stop ()
+      use log.info "app" "after"
+      return n)
+  ).handle stopping
+    .handle delivery
+    .handle audit
+    .run ()
+  use test.eq "abort result" 5u32 value
+  use test.eq "only the first entry" 82u32 trace

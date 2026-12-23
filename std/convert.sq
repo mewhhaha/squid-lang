@@ -145,13 +145,6 @@ func parse_bool_view (raw: &[U8]): Maybe Bool =>
     return $Just false
   return $Nothing
 
-func parse_f32_view (raw: &[U8]): Maybe F32 =>
-  let $Just number = bytes.parse_f64_view raw else:
-    return $Nothing
-  let narrowed = number.to_f32
-  // Infinity from rounding a finite F64 does not fit in F32.
-  return if narrowed.to_bits & 0x7f800000 == 0x7f800000 then $Nothing else $Just narrowed
-
 func parse_bool (value: Text): Maybe Bool =>
   if text.equal value "true":
     return $Just true
@@ -199,7 +192,7 @@ func parse_f64 (value: Text): Maybe F64 =>
 
 func parse_f32 (value: Text): Maybe F32 =>
   let input = bytes.from_text value
-  return parse_f32_view input
+  return bytes.parse_f32_view input
 
 pub const Bool.FromStr: FromStr Bool = { from_str: parse_bool }
 pub const U8.FromStr: FromStr U8 = { from_str: parse_u8 }
@@ -246,6 +239,6 @@ pub const U32.FromString: FromString U32 = { from_string: func s => bytes.parse_
 pub const I32.FromString: FromString I32 = { from_string: func s => bytes.parse_i32_view s.as_bytes }
 pub const U64.FromString: FromString U64 = { from_string: func s => bytes.parse_u64_view s.as_bytes }
 pub const I64.FromString: FromString I64 = { from_string: func s => bytes.parse_i64_view s.as_bytes }
-pub const F32.FromString: FromString F32 = { from_string: func s => parse_f32_view s.as_bytes }
+pub const F32.FromString: FromString F32 = { from_string: func s => bytes.parse_f32_view s.as_bytes }
 pub const F64.FromString: FromString F64 = { from_string: func s => bytes.parse_f64_view s.as_bytes }
 pub const String.FromString: FromString String = { from_string: func s => $Just s.copy }

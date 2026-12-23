@@ -139,3 +139,22 @@ func json_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_json (): test.Report => test.run json_checks
+
+func rewritten (source: String): String =>
+  let $Ok doc = json.parse_string source else: return "parse error"
+  return json.stringify_string doc
+
+// Finite numbers keep their value through JSON.
+func json_numbers_checks (): Unit ! { test.Test } =>
+  use test.eq_string "small" "[1e-13,-2.5e-9]" (rewritten "[1e-13,-2.5e-9]")
+  use test.eq_string "adjacent to 1" "[1.0000000000000002,0.9999999999999999]" (rewritten "[1.0000000000000002,0.9999999999999999]")
+  use test.eq_string "range limits" "[5e-324,1.7976931348623157e+308]" (rewritten "[5e-324,1.7976931348623157e308]")
+  use test.eq_string "plain decimals" "[1.125,0.1,42]" (rewritten "[1.125,0.1,42]")
+  use test.eq_string "negative zero is written as zero" "0" (rewritten "-0.0")
+  let $Ok doc = json.parse_string "1e-13" else: return use test.holds "parses" false
+  use test.eq_string "pretty" "1e-13" (json.stringify_pretty 2 doc)
+  use test.eq_bytes "direct" b"5e-324" (JsonEncode.write_json (F64.from_bits 1u64))
+  use test.eq_bytes "infinity" b"null" (JsonEncode.write_json (F64.div 1.0f64 0.0f64))
+  return ()
+
+io test_json_numbers (): test.Report => test.run json_numbers_checks

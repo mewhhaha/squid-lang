@@ -6,21 +6,21 @@ io pool_stress (n: U32): U64 =>
   let p: pool.Pool Particle = pool.with_capacity n
   let handles: #[pool.Handle Particle] = Array.with_capacity n
   for i in 0..n:
-    let (h, p2) = pool.alloc p { x: i, y: i * 2, vx: 1, vy: 2 }
+    let (p2, h) = pool.alloc p { x: i, y: i * 2, vx: 1, vy: 2 }
     p := p2
     handles := Array.push self h
   // Remove every even handle
   let removed_count: U32 = 0
   for i in 0..handles.length:
     if (i & 1) == 0:
-      let (ok, p2) = pool.remove p handles[i]
+      let (p2, ok) = pool.remove p handles[i]
       p := p2
       if ok:
         removed_count := self + 1
   // Reallocate half as many; verify old even handles remain dead (ABA safe)
   let new_handles: #[pool.Handle Particle] = #[]
   for i in 0..(removed_count / 2):
-    let (h, p2) = pool.alloc p { x: 100 + i, y: 200 + i, vx: 3, vy: 4 }
+    let (p2, h) = pool.alloc p { x: 100 + i, y: 200 + i, vx: 3, vy: 4 }
     p := p2
     new_handles := Array.push self h
   let stale_hits: U32 = 0

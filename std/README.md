@@ -870,7 +870,8 @@ let packed: %[U32] = collect #[3u32, 1u32, 2u32]
 for arrays, packed arrays, sequences, and `Maybe`. `TryFrom [target, source]`
 checks conversions between the fixed-width integers. `FromStr` parses complete
 boolean, decimal integer, or finite decimal float input. Failed conversions and
-parses return `$Nothing`. Integer parsing accepts a leading minus for signed
+parses return `$Nothing`, including floats too large for the target type.
+Integer parsing accepts a leading minus for signed
 types. The parsers reject leading and trailing whitespace.
 
 `collect` selects a builder from the expected result type. For example,

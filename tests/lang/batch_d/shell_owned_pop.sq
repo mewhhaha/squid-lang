@@ -70,7 +70,28 @@ func ring_pop_shell_owned_strings (items: #[String]): U32 =>
   let count = 0u32
   let total_bytes = 0u32
   for ever:
-    (let popped, r) := self.pop_front
+    (r, let popped) := self.pop_front
+    let $Just s = popped else: break
+    count := self + 1
+    total_bytes := self + s.length
+  return total_bytes * 10 + count
+
+func pop_result_first (r: own (ring.Ring a)): (Maybe a, ring.Ring a) =>
+  let $ring.Ring { buf, ring_mask, head, count, fill } = r
+  let slot = head & ring_mask
+  if count == 0 or slot >= buf.length:
+    return ($Nothing, $ring.Ring { buf, ring_mask, head, count, fill })
+  let item = buf[slot]
+  return ($Just item, $ring.Ring { buf, ring_mask, head: slot + 1, count: count - 1, fill })
+
+func result_first_pop_shell_owned_strings (items: #[String]): U32 =>
+  let r: ring.Ring String = $ring.Ring { buf: #["", "", "", ""], ring_mask: 3u32, head: 0u32, count: 0u32, fill: "" }
+  for item in items:
+    r := self.push_back item
+  let count = 0u32
+  let total_bytes = 0u32
+  for ever:
+    (let popped, r) := pop_result_first self
     let $Just s = popped else: break
     count := self + 1
     total_bytes := self + s.length
@@ -104,9 +125,13 @@ test "shell-owned min heap pop without copy":
   use test.eq "shell heap pop" 13u32 (heap_pop_shell_owned_strings #["ccc", "a", "bb"])
 
 @[test.suite]
-test "shell-owned ring pop_front (slot 1) without copy":
+test "shell-owned ring pop_front without copy":
   // Total bytes: 2 + 3 + 4 = 9, 3 items popped => 93
   use test.eq "shell ring pop" 93u32 (ring_pop_shell_owned_strings #["hi", "hey", "hola"])
+
+@[test.suite]
+test "shell-owned pair with the container in slot 1 without copy":
+  use test.eq "result-first pop" 93u32 (result_first_pop_shell_owned_strings #["hi", "hey", "hola"])
 
 @[test.suite]
 test "deep-owned deque pop still allows mutating popped array":
