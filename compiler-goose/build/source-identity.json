@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": null
   },
-  "digest": "1196801fbef480bc84eb0730193ac1155f50dc6f7ef478b10238585ff07ee7b6",
+  "digest": "4e9d460abb5c924889b6057716579ec64b1d24e89e483ffc5b1b4d5090de451b",
   "goose": null,
   "qualification": "unverified source and build inputs",
   "resource_roots": [],
@@ -105,9 +105,9 @@
       "sha256": "a0eb36ccd8ee98af79419568d91ccbbaad9ed5106bd6c8070b63e38469a72d1c"
     },
     {
-      "bytes": 13817,
+      "bytes": 13961,
       "path": "src/backend/simd_intrinsics.goose",
-      "sha256": "8a02fb0ad8599793c17801fb6602e2249446d0ed752216315896b8189b62abd4"
+      "sha256": "c5524bd0927a9f631341245790305657cf6dca2915e6398659a3ae28b183f2f0"
     },
     {
       "bytes": 1018,

@@ -295,6 +295,7 @@
   "recursive_scalar_call_preserves_length_but_an_edit_can_add_growth": [["run", "#[2, 4, 6]", "30"]],
   "references_views_and_links_stay_stable_across_growth": [["answer", "126"], ["resized", "9"], ["frozen", "42"], ["checked", "1", "!trap"], ["checked", "0", "42"]],
   "regions_release_around_arrays_in_a_result": [["record", "1", "0"], ["record", "50", "3801178162"], ["pair", "1", "4"], ["pair", "50", "369076302"], ["shapes", "1", "1"], ["shapes", "50", "2856213334"], ["wide", "1", "21"], ["wide", "50", "482046443"], ["maybe", "1", "1"], ["maybe", "50", "3846055505"], ["kept", "1", "0"], ["kept", "50", "3307389028"], ["kept", "4000", "1112121152"], ["early", "1", "1"], ["early", "50", "1715546605"], ["last_one", "1", "1"], ["last_one", "50", "1275"], ["last_one", "4000", "8002000"]],
+  "relaxed_bits_match_exact_bits_without_nan": [["fixed", "0", "3128950784"], ["fixed", "9", "3128950793"], ["fixed", "4194303", "3133145087"], ["relaxed", "0", "463598127"], ["relaxed", "9", "708096304"], ["relaxed", "4194303", "3083784930"], ["wide", "0", "3223191552"], ["wide", "9", "3007184897"], ["wide", "4194303", "843623085"], ["rounded", "0", "#[0, 0, 0, 0]"], ["rounded", "9", "#[4, 7, 9, 4294967287]"], ["rounded", "4194303", "#[2097152, 3145727, 4194303, 4290772993]"]],
   "relaxed_min_max_and_indirect_tail_calls": [["test_indirect_tco", "200", "777"]],
   "replacement_evaluates_arguments_before_bounds_and_preserves_borrows": [["borrowed", "#[6, 99]"]],
   "result_iteration_stops_on_errors_and_preserves_state_and_result_types": [["run", "800000", "800000"]],

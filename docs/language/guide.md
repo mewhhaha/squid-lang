@@ -3123,6 +3123,11 @@ and lane operands come last, so `lanes |> simd.u32_shl 13` pipelines.
   for bit.
 - Reinterpretation: `f32_bits lanes` gives the U32 bits of each lane and
   `f32_from_bits lanes` rebuilds F32 lanes, payloads included.
+- `f32_relaxed_bits lanes` and `f64_relaxed_bits lanes` skip the canonical NaN:
+  the bits of a NaN lane depend on the host. Reading exact bits can make every
+  float operation in the program canonicalize its NaNs. These never do, so use
+  them for lanes that hold no NaN, such as a float made to carry an integer in
+  its low bits.
 - `f32_relaxed_madd a b c` computes `a * b + c` fused or separately rounded
   using relaxed-SIMD and is never chosen implicitly.
 - Loads & stores (data-last & method style): `load`, `load_u8x16`, `load_u16x8`,

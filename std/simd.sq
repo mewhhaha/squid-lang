@@ -92,6 +92,9 @@ pub func u32_broadcast (lane: U32) -> value => @simd.u32x4.broadcast value lane
 // Bit reinterpretation keeps every bit, including NaN payloads.
 pub func f32_bits lanes => @simd.f32x4.bits lanes
 pub func f32_from_bits lanes => @simd.u32x4.from_bits lanes
+// Opt-in: like `f32_bits`, but the bits of a NaN lane depend on the host.
+// It never makes other float operations canonicalize their NaNs.
+pub func f32_relaxed_bits lanes => @simd.f32x4.relaxed_bits lanes
 
 // Opt-in fused or unfused `a * b + c` and `-(a * b) + c`. Their rounding
 // depends on the host; nothing else selects them implicitly.
@@ -167,6 +170,7 @@ pub func f64_select (mask: U64x2) -> (yes: F64x2) -> (no: F64x2): F64x2 => @simd
 pub func f64_shuffle (lanes: (U32, U32)) -> (left: F64x2) -> (right: F64x2): F64x2 => @simd.f64x2.shuffle lanes (left, right)
 pub func f64_bits (lanes: F64x2): U64x2 => @simd.f64x2.bits lanes
 pub func f64_from_bits (lanes: U64x2): F64x2 => @simd.u64x2.from_bits lanes
+pub func f64_relaxed_bits (lanes: F64x2): U64x2 => @simd.f64x2.relaxed_bits lanes
 pub func f64_relaxed_madd (a: F64x2) -> (b: F64x2) -> (c: F64x2): F64x2 => @simd.f64x2.relaxed_madd a (b, c)
 pub func f64_relaxed_nmadd (a: F64x2) -> (b: F64x2) -> (c: F64x2): F64x2 => @simd.f64x2.relaxed_nmadd a (b, c)
 pub func f64_sum (values: F64x2): F64 =>

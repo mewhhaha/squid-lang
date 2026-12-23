@@ -1217,6 +1217,11 @@ io wrap_{ty} (n: U32): U32 =>
         for n in ("0", "1", "63", "64", "65", "1025"):
             self.assertEqual(cli("run", wide, "mem64_workload", n), cli("run", narrow, "mem64_workload", n))
 
+    def test_relaxed_bits_keep_float_arithmetic_plain(self):
+        name = "guest/relaxed_bits_match_exact_bits_without_nan"
+        _, relaxed = self.build(name)
+        self.assertNotIn("v128.bitselect", relaxed)
+
     def test_growing_builder(self):
         module, _ = self.build("compiler/checked_grow_hoisting")
         seed = 17
