@@ -208,8 +208,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/iter.sq": {
-    "fmt": "50a6fd4ffcc129e7a797cda1cd1b5208d2cb2ca22518e0fb119d749f58e1a599",
-    "lint": "65fcf2aa26b0f00563d77dd2b03467a5964a57131db597ce35820daa18a7b6e0"
+    "fmt": "a31d5ada383eb64264ded7757694ec767d6bd77112d9336efca9e011a9adff05",
+    "lint": "d683b6e72011d403908bf7515d43a4c6245171ad0418f4523ccb68801630d0d4"
   },
   "std/json.sq": {
     "fmt": "e39230d5dd5d936234bf579662001922aa8cae8379f54cf76b77e3a2d8074a9e",
@@ -272,8 +272,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/regex.sq": {
-    "fmt": "c280e0f9df54cded49671e4104535923f90148a59de8bec977ca598300322b0f",
-    "lint": "9c3726f93fdd84fc47e5d303fc62bc660490c52cbda7d22db701765b0e4f2256"
+    "fmt": "7e55d6d2765e4d4f4940cb1d54de553dcd27a3ea464e75ed10c7058846e564de",
+    "lint": "002961cf49ee0ca003510b739c678153180cb44515244f89e04fcf1550e2932f"
   },
   "std/ring.sq": {
     "fmt": "e342aeeb9cd150129825bfe62d02618c1c8e924ecc0fe331162ee2f1872659a5",
@@ -1668,7 +1668,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/regex.sq": {
-    "fmt": "e85e9cb99c0130f38a9c9677bb277f7e02cd408dbd7b2bbd5cb4ae83b4b74fd1",
+    "fmt": "928f5f78b71cb622ca9879d313174ce6632847d15987529ed296c8784ef2272a",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/rejected/type_mismatch.sq": {

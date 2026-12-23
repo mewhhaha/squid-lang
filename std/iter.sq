@@ -398,12 +398,9 @@ func block_sizes (ranks: #[U32]) -> (n: U32): (U32, U32) =>
 
 @[inline]
 func append_local_positions (positions: own #[U16]) -> (word: U32) -> (bits: U64): #[U16] =>
-  let pending = bits
-  for ever:
-    if pending == 0: break
-    let pos = (word << 6) + pending.trailing_zeros
-    positions := @storage.push self pos.to_u16
-    pending := self & (self - 1)
+  for bit in bits.ones:
+    let pos = (word << 6) + bit
+    positions := self.push pos.to_u16
   return positions
 
 func compact_blocks (bitmap: own BitmapIndex a) -> (positions: own #[U16]) -> (sparse: U32): BlockIndex a =>
