@@ -2617,14 +2617,34 @@ recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:
  let payload=if forwarding {1 as u32} else {target};
  return 0,return_node(p,tokens,start,tag,value,payload);
 }
-// A local handler immediately installed by `return use @handle h body`
-// has one use and cannot escape. Bind the thunk before entering its block
-// so the installation can move an owned seed without capturing it in a
-// reusable closure. Leave aliases, layers and nontrivial arguments alone.
-fn immediate_handler(p:Parser&,items:const Id[:]) {
- if items.len<3 {return;}
- let i=items.len-3;
- let decl=p.tree.node(items[i]);
+// How often `name` is written from byte `start` up to the current token.
+// Interpolated strings count when they contain it, so this can only
+// overestimate the uses of a local.
+fn written_names(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,name:const u8[:])->i64 {
+ var count:i64=0;
+ var index=min(p.index,tokens.len);
+ while index>0&&tokens[index-1].start>=start {
+  index--;
+  let token=tokens[index];
+  let spelling=text(source,token);
+  if token.tag==t_template_string {
+   for at in 0..spelling.len-name.len+1 {if spelling[at..at+name.len]==name {count++;}}
+  } else if spelling==name||(spelling.len>name.len&&spelling[..name.len]==name&&spelling[name.len]=='.') {
+   count++;
+  }
+ }
+ return count;
+}
+// A local handler installed by the next statement, and never named again,
+// has one use and cannot escape. Install it in place, so it can move an
+// owned seed without capturing it in a reusable closure. The result can be
+// returned, named or unpacked. Leave aliases, layers and nontrivial
+// arguments alone.
+fn immediate_handlers(p:Parser&,source:const u8[:],tokens:const Token[:],items:const Id[:]) {
+ for i in 0..items.len-1 {immediate_handler(p,source,tokens,items[i],items[i+1]);}
+}
+fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,use_:Id) {
+ let decl=p.tree.node(let_);
  if decl.tag!=a_let_stmt {return;}
  let pattern=p.tree.node(decl.a);
  let record_=p.tree.node(decl.b);
@@ -2633,13 +2653,8 @@ fn immediate_handler(p:Parser&,items:const Id[:]) {
  if field.tag!=a_field||p.pool.get(field.a)!="$handler.install" {return;}
  let extra_=p.tree.extra.items;
  if extra_[decl.c+2]!=0||extra_[decl.c+3]!=0 {return;}
- let call=p.tree.node(items[i+1]);
- let ret=p.tree.node(items[i+2]);
- if call.tag!=a_use_stmt||call.a==0||ret.tag!=a_function_return_stmt||ret.b!=0 {return;}
- let tmp=p.pool.get(call.a);
- if tmp.len==0||tmp[0]!='$'||p.pool.get(pattern.a)=="_" {return;}
- let result=p.tree.node(ret.a);
- if result.tag!=a_name||result.a!=call.a {return;}
+ let call=p.tree.node(use_);
+ if call.tag!=a_use_stmt||p.pool.get(pattern.a)=="_" {return;}
  let outer=p.tree.node(call.b);
  if outer.tag!=a_apply {return;}
  let inner=p.tree.node(outer.a);
@@ -2650,16 +2665,28 @@ fn immediate_handler(p:Parser&,items:const Id[:]) {
  if op.tag!=a_intrinsic||p.pool.get(op.a)!="@handle"||arg.tag!=a_name||arg.a!=pattern.a {return;}
  if body.tag!=a_name||body.a==pattern.a {return;}
  for ch in p.pool.get(body.a) {if ch=='.' {return;}}
+ let start=p.tree.spans.items[use_].start;
+ if written_names(p,source,tokens,start,p.pool.get(pattern.a))!=1 {return;}
 
  // Only the synthetic return belongs to the installation. Nested
  // operation functions and try/catch suites retain their return targets.
+ // The thunk's name is local to the installation, so it goes inside the
+ // block. The declaration keeps the thunk until then.
  let install=p.tree.node(field.b);
  let block_=p.tree.children(install.b);
  let exit=block_[block_.len-1];
- let thunk=p.tree.node(install.a).a;
+ let thunk=collection_name(p,tokens,start);
+ var statements=ScratchIdBuffer {};
+ statements.push(collection_binding(p,tokens,p.tree.node(install.a).a,add(p,tokens,a_name,thunk,0,0,start),start));
+ for index in 0..block_.len {statements.push(p.tree.children(install.b)[index]);}
+ let range=list(p,tokens,statements.items);
+ statements.deinit();
+ if p.failure!=Error.none {return;}
+ p.tree.nodes.items[install.b].a=range.start;
+ p.tree.nodes.items[install.b].b=range.len;
  p.tree.nodes.items[decl.a].a=thunk;
- p.tree.nodes.items[items[i]].b=outer.b;
- p.tree.nodes.items[items[i+1]].b=install.b;
+ p.tree.nodes.items[let_].b=outer.b;
+ p.tree.nodes.items[use_].b=install.b;
  p.tree.nodes.items[exit].tag=a_return_stmt;
 }
 recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],unwrap_expr: bool,keep_block: bool,adapter_binding: Id=0) -> Id,bool {
@@ -2687,7 +2714,7 @@ recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],un
   let only=statements.items[0]; let only_tag=p.tree.node(only).tag;
   if !is_statement_tag(only_tag)&&(!keep_block||only_tag!=a_block) { { p.depth--; } statements.deinit(); return only,false; }
  }
- if p.failure==Error.none {immediate_handler(p,statements.items);}
+ if p.failure==Error.none {immediate_handlers(p,source,tokens,statements.items);}
  let block_id: Id = list_node(p,tokens,a_block,statements.items,start); { p.depth--; } statements.deinit(); return block_id,true;
 }
 recursive fn suite(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id { let node,ignored=suite_body(p,source,tokens,false,false); return node; }

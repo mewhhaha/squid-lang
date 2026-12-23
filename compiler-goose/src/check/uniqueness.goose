@@ -2893,9 +2893,19 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         }
         if m.dispatchSignature(id) != 0 {
             let member = calleeBinding(self_, m, id);
-            let lent = member != 0 && lentHere(self_, m, member, calleeType(m, id));
+            let loan = callLoan(self_, m, member, calleeType(m, id));
+            let lent = loan != deep;
             if member != 0 { reader(self_, m, member); }
             if trusted(self_, m, member) && self_.reader_arity[member] <= 1 {
+                if loan == shell {
+                    // `rows.to_array` gives a new outer array over the rows
+                    // it was lent, as the same call written with an
+                    // argument does. Its slots are the caller's to replace.
+                    let base = self_.captured.len;
+                    let value = lend(self_, m, n.a, true, lends_to, brief);
+                    giveBack(self_, base);
+                    return Value { fact: shell, exits: value.exits, weakened_site: id, .. };
+                }
                 // `value.member` with no further argument is the whole call.
                 let keeps = lends(self_, m, n.ty);
                 let ends = self_.briefs.len;
