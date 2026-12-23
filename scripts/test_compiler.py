@@ -135,6 +135,7 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
             Step("editor-corpus", ["python3", "tools/squid-cli-goose/compare.py"]),
             Step("cli-integration", ["python3", "-m", "unittest", "discover", "-s", "tests/cli"],
                  compiler=compiler),
+            Step("language-spec", ["node", "--test", "tests/spec/*.test.mjs"], compiler=compiler),
             guests("guest-rejections", ["tests/cli/rejected"]),
         ])
         if preflight:

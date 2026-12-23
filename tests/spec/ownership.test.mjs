@@ -1,0 +1,218 @@
+import { example, staticError } from './harness.mjs'
+
+// Keep the caller's old name live across the edit. At n = 7 a copy
+// gives 742, while an observable write through the old name gives 4242.
+function observeEdit(definition, argument) {
+  return `
+func edit ${definition}
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit ${argument}
+  return 100 * (x.at 0) + (y.at 0)
+`
+}
+
+example('§9.3 An inferred receiver cannot consume a borrowed parameter',
+  observeEdit('x => x.replace 0 42u32', 'x'), 'own_argument', 4242)
+
+example('§9.3 Qualifying the same method enforces its receiver mode',
+  observeEdit('x => Array.replace x 0 42u32', 'x'), 'own_argument')
+
+example('§9.3 Annotating the same borrower preserves its mode',
+  observeEdit('(x: #[U32]) => x.replace 0 42u32', 'x'), 'own_argument')
+
+example('§9.3 Copying at one call site cannot repair the helper body',
+  observeEdit('x => x.replace 0 42u32', 'x.copy'), 'own_argument', [42, 142, 242, 342, 742])
+
+example('§9.3 Reading after transfer to an inferred owner is forbidden',
+  observeEdit('(x: own _) => x.replace 0 42u32', 'x'), 'spent_value')
+
+example('§9.3 A binder mode also spends the source',
+  observeEdit('(own x) => x.replace 0 42u32', 'x'), 'spent_value')
+
+example('§9.3 Copying for a typed owner leaves the original intact', `
+func edit (xs: own #[U32]): #[U32] => xs.replace 0 42u32
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let ys = edit xs.copy
+  return 100 * (xs.at 0) + (ys.at 0)
+`, [42, 142, 242, 342, 742])
+
+example('§9.3 Copying for an inferred owner leaves the original intact', `
+func edit (xs: own _) => xs.replace 0 42u32
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let ys = edit xs.copy
+  return 100 * (xs.at 0) + (ys.at 0)
+`, [42, 142, 242, 342, 742])
+
+example('§9.3 A typed owner can return a successor through self', `
+func edit (xs: own #[U32]): #[U32] => xs.replace 0 42u32
+io run (n: U32): U32 =>
+  let xs = #[n]
+  xs := edit self
+  return xs.at 0
+`, 42)
+
+example('§9.3 An inferred owner can return a successor through self', `
+func edit (xs: own _) => xs.replace 0 42u32
+io run (n: U32): U32 =>
+  let xs = #[n]
+  xs := edit self
+  return xs.at 0
+`, 42)
+
+function pushLength(header, argument) {
+  return `
+func edit ${header} => x.push 9u32
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit ${argument}
+  return 10 * y.length + x.length
+`
+}
+
+example('§9.3 An inferred push cannot change the length through a borrower',
+  pushLength('x', 'x'), 'own_argument', 22)
+
+example('§9.3 A typed push cannot consume a borrowed array',
+  pushLength('(x: #[U32]): #[U32]', 'x'), 'own_argument')
+
+example('§9.3 A type variable does not grant ownership even on a copied input',
+  pushLength('(x: a): #[U32]', 'x.copy'), 'own_argument', 21)
+
+example('§9.3 An owner may push to a copy',
+  pushLength('(x: own #[U32]): #[U32]', 'x.copy'), 21)
+
+example('§9.3 The binder can mark the transfer', `
+func edit (own x: #[U32]): #[U32] => x.push 9u32
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit x
+  return y.length
+`, 2)
+
+example('§9.3 The annotation can mark the transfer', `
+func edit (x: own #[U32]): #[U32] => x.push 9u32
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit x
+  return y.length
+`, 2)
+
+example('§9.3 Marking the same transfer twice is an error', `
+func edit (own x: own #[U32]): #[U32] => x.push 9u32
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit x
+  return y.length
+`, staticError, 2)
+
+function callback(parameter, call) {
+  return `
+func edit (x: own #[U32]): #[U32] => x.push 9u32
+func run_edit ${parameter} -> (x: own #[U32]): #[U32] => ${call}
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = run_edit edit x
+  return y.length
+`
+}
+
+example('§9.3 A call-site mode constrains an unknown callback',
+  callback('f', 'f own x'), 2)
+
+example('§9.3 An unmarked callback input cannot consume the owner',
+  callback('f', 'f x'), 'type_mismatch')
+
+example('§9.3 An explicit transfer must agree with the known signature', `
+func read (x: #[U32]): U32 => x.length
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = read own x
+  return y + x.length
+`, 'type_mismatch')
+
+example('§9.3 An arrow mode attaches to its input',
+  callback('(f: own #[U32] -> #[U32])', 'f x'), 2)
+
+example('§9.3 Grouping the arrow preserves the input mode',
+  callback('(f: (own #[U32] -> #[U32]))', 'f x'), 2)
+
+example('§9.3 A callable and its argument can both be consumed',
+  callback('(f: own (own #[U32] -> #[U32]))', 'f x'), 2)
+
+example('§9.3 Consuming the callable does not consume its argument',
+  callback('(f: own (#[U32] -> #[U32]))', 'f x'), 'type_mismatch')
+
+example('§9.3 Partial application can leave a consuming input open', `
+import * as deque from "std/deque"
+io run (n: U32): U32 =>
+  let q: deque.Deque U32 = deque.empty ()
+  let add = deque.push_back n
+  q := add self
+  return q.length
+`, 1)
+
+example('§9.3 Partial application cannot capture a supplied owner', `
+import * as deque from "std/deque"
+io run (n: U32): U32 =>
+  let q: deque.Deque U32 = deque.empty ()
+  let add = q.push_back
+  let r = add n
+  return r.length
+`, 'own_function_value')
+
+function replaceRow(source) {
+  return `
+@[noinline]
+func sample (row: #[U32]): U32 => row.at 0
+io run (n: U32): U32 =>
+  let a: #[#[U32]] = #[#[n, 20], #[30, 40]]
+  let b: #[#[U32]] = ${source}
+  if b.length < 1: return 0
+  if b[0].length < 1: return 0
+  b[0] := #[100]
+  let readb = sample (b.at 0)
+  return readb + sample (a.at 0)
+`
+}
+
+example('§9.3 A view conversion owns its slots even when the elements are shared',
+  replaceRow('(&a[..]).to_array'), [100, 101, 102, 103, 107], { stage: 'lower', code: 'aliased_update' })
+
+example('§9.3 The equivalent comprehension owns the same slots',
+  replaceRow('#[value | value <- &a[..]]'), [100, 101, 102, 103, 107])
+
+example('§9.3 Write outside a live view and reuse its range after the last read', `
+io run (n: U32): U32 =>
+  let xs = #[10u32, 20, 30, 40]
+  if n >= 4 or n < 2: return 0
+  let view = &xs[..2]
+  xs[n] := 9
+  let old = view.at 0
+  xs[0] := 7
+  return old + xs[0] + xs[n]
+`, [0, 0, 26, 26, 0])
+
+example('§9.3 Reject a possible write inside a live view', `
+io run (n: U32): U32 =>
+  let xs = #[10u32, 20, 30, 40]
+  if n >= 4 or n < 1: return 0
+  let view = &xs[..2]
+  xs[n] := 9
+  let old = view.at 0
+  xs[0] := 7
+  return old + xs[0] + xs[n]
+`, 'aliased_update')
+
+example('§9.4 Leaving a fork restores both length and contents', `
+io run (n: U32): U32 =>
+  let xs: #[U32] = #[n, 88]
+  let trial = fork xs:
+    xs[0] := 9
+    for i in 0..n:
+      xs := self.push i
+    return xs.at 0 + xs.length
+  return trial * 100 + xs.at 0 + xs.length
+`, [1102, 1203, 1304, 1405, 1809])

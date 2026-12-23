@@ -1,13 +1,17 @@
 # Squid Language Specification (vNext)
 
-Revision 5 — 3 December 2026.
+Revision 6 — 23 December 2026.
 
-This document specifies the Squid vNext language: its lexical and syntactic
-grammar, static rules, ownership and sharing model, effects, traits, compile-time
-metaprogramming, and dynamic traps. It supersedes earlier competing drafts and
-is the single language target. [The executable guide](guide.md) continues to
-describe the current compiler while migration is in progress;
-[the compiler roadmap](../compiler/VNEXT_ROADMAP.md) tracks implementation.
+This document defines the Squid vNext language target. It specifies syntax,
+static rules, ownership, effects, traits, compile-time evaluation and dynamic
+traps. The [executable guide](guide.md) describes the current compiler.
+The [compiler roadmap](../compiler/VNEXT_ROADMAP.md) tracks implementation.
+
+Revision 6 specifies how inference preserves input modes (§9.3), how layout
+affects member selection (§8.4), which bindings an update replaces (§9.2),
+where control transfers (§9.5, §10.2) and when effects run (§9.7).
+The [conformance suite](../../tests/spec/README.md) records remaining
+implementation differences and migration examples.
 
 ---
 
@@ -23,27 +27,29 @@ WebAssembly. Every design rule below is an invariant:
 2. **Intrinsics are symbols; user types are names.** Built-in type constructors
    and modes use compact symbols (`#[T]`, `#[n; T]`, `*T`, `->`, `*(A -> B)`).
    User-defined and standard-library types use `PascalCase` names.
-3. **No borrow-checker lifetimes, no hidden copies.** Read borrows are lexical
-   and non-escaping. Ownership transfers explicitly via `own`. The compiler
-   reuses linear memory in place and never inserts an implicit `O(n)` copy:
-   diverging timelines explicitly choose `@copy`, `@freeze` (`*T`), or `fork`.
+3. **Transfers are visible.** A read keeps its source live through the last
+   use of the borrow. A consuming parameter declares `own`. The caller
+   chooses `@copy`, `@freeze` or `fork` when two versions must coexist.
+   The compiler cannot insert an implicit linear-time copy to satisfy a
+   consuming call.
 4. **A module parses without knowing any declaration.** Operator precedence and
    associativity are derived lexically, name casing decides syntactic class, and
    no declaration alters parsing.
-5. **A module's interface is known after parsing.** Every module-level
-   declaration writes its full name and type. Compile-time evaluation (`#run`)
-   and typed reflection (`#for` / `#if`) run inside bodies only and never
-   synthesize module-level names or types.
+5. **Declarations determine the module's names.** Parsing determines names,
+   arities, written modes, annotations and source locations. Checking resolves
+   inferred types, effects and member requirements. Reuse an interface only
+   once the facts it exposes are known. Compile-time evaluation and typed
+   reflection operate inside bodies and cannot add module-level names.
 6. **One meaning per program.** Every build tier preserves identical wrapping
    integers, IEEE 754 floats (with canonical positive quiet NaN `0x7fc00000`
    produced by all `F32` arithmetic and rounding operations `+`, `-`, `*`, `/`,
    `sqrt`, `floor`, `ceil`, and `trunc` across scalar Wasm, `@spark` SIMD,
    `std/simd`, and `#run`), trap behavior, and effect order.
-7. **Effects are visible.** Effectful calls appear only in `use` statements
-   (or `return use`). Everything between `use` lines is pure and freely
-   reorderable, shareable, or skippable when traps are preserved.
+7. **Effects are visible.** Calls with residual effects require `use`,
+   including deferred `use <~` and `return use` (Section 9.7).
 
-Terms:
+Terms
+
 - **Error**: static rejection during compilation (no Wasm emitted).
 - **Trap**: immediate termination of the current host invocation (uncatchable).
 - **Linear (owned)**: a value with exactly one live holder, eligible for
@@ -87,7 +93,8 @@ are no block comments.
   continues a data or `case` alternative. A line starting with `.name` continues
   the expression above it (Section 8.4).
 - **Brackets.** Line breaks inside `( )`, `[ ]`, and `{ }` are ignored except
-  inside a nested suite.
+  inside a nested suite. Physical line breaks still affect the receiver of a
+  leading dot (Section 8.4).
 
 ### 3.3 Names & Keywords
 
@@ -109,7 +116,7 @@ true  type  use  while
 
 Contextual keywords (ordinary names elsewhere): `opaque`, `trait` (after `is`);
 `pub`, `export` (start of module item); `from` (imports); `where` (after
-signature); `self` (RHS of `:=`); `own` (before parameter type); `handler`
+signature); `self` (RHS of `:=`); `own` (input mode); `handler`
 (before `<name>: <Effect> =>` at statement start). Bare `entry`, `kernel`,
 `process`, and `with` are ordinary names.
 
@@ -154,7 +161,7 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 | `.` | member / chain / field splice `.(f)` | type member / trait output | |
 | `..` | range (`start..end`) | | |
 | `...` | collection spread (`#[a, ...xs]`) | | collection rest (`[a, ...rest]`, `[a, ...]`) |
-| `[ ]` | indexing (`xs[i]`); stream comprehension (`[e \| x <- xs]`) | multi-arg types (`Result [a, b]`) | collection pattern (`[a, b]`, `[a, ...rest]`) |
+| `[ ]` | indexing (`xs[i]`); stream comprehension (`[e \| x <- xs]`) | traversal (`[a]`), type arguments (`Result [a, b]`) | collection pattern (`[a, b]`, `[a, ...rest]`) |
 | `:` | suite opener; annotation; field | annotation; field | field |
 | `=` | definition | definition; field default | |
 | `:=` | shadowing evolution | | |
@@ -162,34 +169,38 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 | `=>` | function / arm body | | arm body |
 | `<-` | comprehension generator; strict `use` bind | | |
 | `<~` | deferred independent `use` batch bind | | |
-| `$` | constructor (`$Just`) | | constructor |
+| `$` | constructor (`$Just`), application (`f $ x`) | | constructor |
 | `#[` | array literal / comprehension | array type (`#[T]`, `#[n; T]`) | |
 | `*` | multiplication | frozen / shared (`*T`, `*(A -> B)`) | |
 | `+` | addition | | |
 | `;` | | length separator (`#[n; T]`) | |
-| `&` | bitwise and | | |
+| `&` | bitwise AND, borrow | view (`&[T]`) | |
 | `^` | bitwise xor | | pin existing value (`^name`) |
 | `\|` | bitwise or; comprehension bar | data alternative | alternative |
 | `!` | | effect row (`! {Log}`, `! {Log \| e}`) | |
 | `#` | compile-time (`#run`, `#for`, `#if`, `#fields`, `#variants`) | | |
 | `@` | compiler intrinsic (`@copy`, `@freeze`) | tag (`@[expr]`) | |
-| `_` | typed hole | | wildcard |
+| `_` | typed hole | inferred input type | wildcard |
 
 ### 3.6 Significant Adjacency
 
 - `$` touches its constructor name (`$Just`).
 - `#[`, `%[`, and `~[` have no internal space.
-- `#` touches `run`, `for`, `if`, `else`, `fields`, `variants`; `@` touches its
+- `#` touches `run`, `for`, `if`, `else`, `fields`, `variants`. `@` touches its
   name or `[`.
 - `*` in type position touches its operand (`*#[U32]`, `*(U32 -> U32)`).
 - `[` touching the preceding expression is indexing (`rows[i]`).
 - `[label]` or `[target]` touching `for`, `while`, `break`, `continue`, or
   `return` with no space attaches a loop label or targeted return (`for[outer]`,
   `while[scan]`, `break[outer]`, `continue[outer]`, `return[find]`, `return[do]`).
-- `-` preceded by whitespace and followed immediately by an operand starts a
-  negated argument (`f -1.0` parses as `f (-1.0)`); `a - b` and `a-b` remain
-  subtraction.
-- A line starting with `.name` continues the expression above it.
+- After a complete operand, a minus token denotes subtraction regardless of
+  spacing. `7-1`, `7 -1` and `7 - 1` all yield 6. In operand position, `-`
+  denotes negation. Group a negative argument as in `twice (-1.0)`.
+- In an application, whitespace before `&` and an identifier touching its
+  right side start a borrowed argument. `size &xs[..]` means `size (&xs[..])`.
+  Both `a & b` and `a&b` use bitwise AND.
+- Adjacency and line breaks distinguish member access, selector arguments
+  and chained calls (Section 8.4).
 
 ---
 
@@ -205,6 +216,7 @@ Item        = Reexport
             | Tag* "pub"? (Declaration | EntryKernelDecl | EntryProcessDecl)
 Reexport    = "export" "{" ImportName,+ "}" "from" String
 Declaration = IoFuncDecl | "io"? (ConstDecl | LetDecl) | FuncDecl | TypeDecl
+            | HandlerBinding
 IoFuncDecl  = "io" ValuePath Param ("->" Param)* (":" Type ("!" EffectSet)?)?
               Where? "=>" Body
 CallablePath     = (LowerName ".")? (UpperName ".")* LowerName
@@ -237,19 +249,27 @@ EntryProcessDecl = "#process" "const" LowerName ":" Type "=" "{" "init" ":" Call
 ### 5.1 Functions
 
 ```
-FuncDecl  = "func" ValuePath Param ("->" Param)* ":" Type ("!" EffectSet)?
-            Where? "=>" Body
+FuncDecl  = "func" (ValuePath | "(" Operator ")") Param ("->" Param)*
+            Result? Where? "=>" Body
 ValuePath = (UpperName ".")* LowerName
 Param     = LambdaParam
-Body      = Expression | Suite
+Result    = ":" Type ("!" EffectSet)?
+Body      = Expression | ReturnStmt | Rebind | UseStmt | LazyUseStmt
+          | AbortStmt | Suite
 ```
 
-- Every module-level parameter and result type is written explicitly.
-- Parameters are separated by `->` (curried syntax: `func add (a: U32) -> (b: U32): U32 => a + b`).
-- `own` marks a parameter taken linearly (Section 9.3).
-- `=> expression` returns that expression directly. `=>` at end of line opens a
-  suite; `return value` leaves the function, and falling off the end returns
-  `()` (error if the declared result type is not `Unit`).
+- Parameter and result types may be inferred. An omitted annotation does
+  not grant permission to consume the argument (Section 9.3).
+- Each parameter binds one argument. Function application associates to
+  the left and arrow types to the right. `step n 2` supplies two arguments.
+  Both `pair(n, 2)` and `pair (n, 2)` supply one tuple. There is no implicit
+  conversion between these calling conventions.
+- A single expression supplies the result directly, even when written on
+  the next indented line. A single explicit `return` or `return use` may
+  also follow `=>`. An inline rebind or discarded `use` produces `Unit`.
+- In an indented statement suite, every path that completes the function
+  normally must return a result. This includes `return ()` for `Unit`.
+  A `do:` expression has its own fallthrough rule (Section 9.5).
 - `func Type.name ...` declares a member in `Type`'s namespace (defining module
   only).
 - Module-level functions may refer to one another in any order.
@@ -257,9 +277,9 @@ Body      = Expression | Suite
 ### 5.2 Constants and Module-Level `let`
 
 ```
-ConstDecl = "const" ConstPath ":" Type Where? "=" Expression
+ConstDecl = "const" ConstPath (":" Type)? Where? "=" Expression
 ConstPath = (UpperName ".")* Name
-LetDecl   = "let" LowerName ":" Type "=" Expression
+LetDecl   = "let" LowerName (":" Type)? "=" Expression
 ```
 
 - `const` evaluates purely at compile time under a bounded step budget and
@@ -358,6 +378,8 @@ type Log is effect = { write: Text -> Unit }
   `! {Log | e}` allows other effects. Repeating `e` relates the effects of
   separate arrows. For example, `std/array.iterate` forwards the effects of
   its step to its caller. Use independent tails for independent callbacks.
+  A label may name an operation, as in `! {Counter.next}`, or a
+  parameterized operation, as in `! {State.get U32 | e}`.
   An unannotated forwarding function can infer the effects of its calls.
   Storing a callback in a record does not perform its effects.
 - `Foreign` is the sole built-in effect. It marks host callbacks and
@@ -388,7 +410,7 @@ TypeApply   = TypePrefix (TypeArg OutputTypes?)?
 TypeArg     = TypePrefix | "[" Type,+ "]"
 TypePrefix  = "*" TypePrefix | TypeAtom
 TypeAtom    = TypePath
-            | ArrayType
+            | ArrayType | ViewType | StreamType
             | PackedType
             | SeqType
             | LowerName ("." LowerName)?
@@ -396,15 +418,24 @@ TypeAtom    = TypePath
             | "(" Type "," Type,+ ")"
             | RecordType
 ArrayType   = "#[" (LengthExpr ";")? Type "]"
+ViewType    = "&[" (LengthExpr ";")? Type "]"
+StreamType  = "[" Type "]"
 PackedType  = "%[" Type "]"
 SeqType     = "~[" Type "]"
 LengthExpr  = LowerName | Integer
 TypePath    = (LowerName ".")? UpperName ("." UpperName)*
 RecordType  = "{" FieldType,* "}"
 FieldType   = LowerName ":" Type
-EffectSet   = "{" EffectLabel,* "}"
-EffectLabel = TypePath TypeArg?
+EffectSet   = "{" EffectLabel,* ("|" LowerName)? "}"
+EffectLabel = TypePath ("." LowerName)? TypeArg?
 ```
+
+In argument position after a type constructor, brackets delimit type
+arguments. Elsewhere `[a]` denotes a single-use traversal (Section 8.2).
+For example, `Result [a, b]` has two type arguments. An `own` immediately
+before an arrow input belongs to that input, including in an annotated
+parameter. Parenthesize the entire arrow to consume the callable itself
+(Section 9.3).
 
 ### 6.1 Scalars, `String`, & `Text`
 
@@ -647,9 +678,9 @@ unique ownership (`own`) rather than separate grow/resize types:
   parameter or the length of a collection parameter. Direct wrappers
   can forward this relationship. A partial fill, an unknown return
   path or a change to the result requires a separate proof.
-- **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
-  (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
-  place with zero copy.
+- **Zero-copy freezing:** `@freeze`: `own T -> *T` converts an eligible linear value
+  into an immutable, `O(1)`-shareable `*T` in place. Section 9.3 specifies
+  the restrictions on array elements.
 - **Linked-length fields:** When a record binds a length variable `n` across
   multiple `#[n; ...]` fields, every parallel column is statically proved to
   have the same length.
@@ -756,39 +787,66 @@ ValueName    = (Name ".")* LowerName
 ## 8. Expressions
 
 ```
-Expression = Lambda | IfExpr | CaseExpr | ForkExpr | RunExpr | Operators
+Expression  = Lambda | IfExpr | CaseExpr | ForkExpr | RegionExpr | DoExpr
+            | ProduceExpr | ComptimeBuilder | RunExpr | Operators
+RunExpr     = "#run" Expression
+DoExpr      = "do" Application? ":" Suite
+ProduceExpr = "produce" LoopLabel? Application? ":" Suite
 ```
 
-Expressions are pure. Calls with effects appear only in `use` statements (or
-`return use`).
+`Operators` combines applications (Section 8.2) with the prefix and infix
+operators of Section 8.1. `Operator` denotes a symbolic operator token.
+Section 9.7 specifies where an expression may perform effects. Producer
+destinations and the eager `produce scoped` form are defined in Section 8.2.
 
 ### 8.1 Fixed Operator Table (Weakest to Strongest)
 
-| Level | Operators | Grouping |
-| --- | --- | --- |
-| 1 | `or` | right (short-circuit `Bool`) |
-| 2 | `and` | right (short-circuit `Bool`) |
-| 3 | `not` | prefix (`Bool`) |
-| 4 | `==` `!=` `<` `<=` `>` `>=` | non-associative |
-| 5 | `\|` | left |
-| 6 | `^` | left |
-| 7 | `&` | left |
-| 8 | `<<` `>>` `>>>` (left), `<<<` (right) | shifts & function composition |
-| 9 | `+` `-` | left |
-| 10 | `*` `/` `%` | left |
-| 11 | `-` | prefix |
-| 12 | application (`f a b`) | left |
-| 13 | `.name`, `.(field)`, `[index]` | postfix |
+Operator spelling determines precedence and associativity. Exact tokens
+take priority over families, then the longest matching prefix wins. A
+family includes the prefix itself when it is an operator.
 
-Custom fixity declarations do not exist; custom operators are ordinary
-parenthesized functions (`func (++) a -> b => ...`) with lexical precedence,
-and any 2-argument function can be used infix in backticks. Parenthesized
-operator sections partially apply either side of a binary operator or backtick
-infix call (`(== ',')`, `(+ 1)`, `(10 -)`, ``(`F32.min` 10.0)``); unary prefix
-forms `(-x)`, `(~x)`, attached `(&x)`, and attached `(^xs[i])` remain prefix
-expressions. Standard binary
-operators (`+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`) dispatch
-statically in order:
+| Level | Operators | Grouping |
+| ---: | --- | --- |
+| 0 | `$` (application) | right |
+| 5 | `\|>` family | left |
+| 5 | `<\|` family | right |
+| 10 | other operators starting with `$` | right |
+| 20 | `or` | right (short-circuit `Bool`) |
+| 25 | `and` | right (short-circuit `Bool`) |
+| 27 | `not` | prefix (`Bool`) |
+| 30 | `==` `!=` `<` `<=` `>` `>=` | non-associative |
+| 30 | `=` `!` `<` `>` families | left |
+| 40 | `\|` family | left |
+| 45 | `^` family | left |
+| 50 | `&` family | left |
+| 55 | `<<` `>>` `>>>` | left |
+| 55 | `<<<` | right |
+| 60 | `+` `-` `~` `?` families | left |
+| 70 | `*` `/` `%` families | left |
+| 75 | `**` family | right |
+| 80 | binary functions in backticks | left |
+
+At equal precedence, operators with different associativity require
+parentheses. A non-associative operator cannot chain with any operator
+at its level without parentheses. For example, `twice <| 3 |> inc` requires
+grouping. With doubling and increment, `twice $ 3 |> inc` yields 8 and
+`(twice $ 3) |> inc` yields 7. The form `f $ x` applies `f` to `x`.
+
+Above these levels, unary operators such as `-` bind less tightly than
+ordinary application (`f a b`, left-associative). Attached members and
+indices bind to their operand before application (Section 8.4). Borrow
+and link prefixes `&` and `^` take a single postfix operand.
+
+Custom operators are ordinary parenthesized functions
+(`func (++) a -> b => ...`). There are no custom fixity declarations.
+Parenthesized sections partially apply either side of a binary operator or
+backtick infix call (`(== ',')`, `(+ 1)`, `(10 -)`, ``(`F32.min` 10.0)``).
+Unary forms `(-x)`, `(~x)`, attached `(&x)` and attached `(^xs[i])` remain
+prefix expressions.
+
+Standard binary operators (`+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`,
+`>`, `>=`) dispatch statically in the following order.
+
 1. Left-operand associated member (`Vec2.mul`),
 2. Right-operand explicit reverse-operator member (`radd`/`rsub`/`rmul`/`rdiv`/`rrem`, e.g. `Vec2.rmul` for `2.0 * v`),
 3. Unique matching trait in scope (`std/ops` `Add`/`Sub`/`Mul`/`Div`/`Rem` with
@@ -826,13 +884,15 @@ or member name acquires no subtraction rule from that name.
 ### 8.2 Application & Primary Expressions
 
 ```
-Application = Postfix Postfix*
-Postfix     = Primary ("." Name | ".(" LowerName ")" | "[" Expression "]")*
-Primary     = Integer | Float | String | "true" | "false" | "()"
+Application = Postfix Argument*
+Argument    = Postfix | "." Name | "&" Postfix | OwnedArg
+OwnedArg    = "own" Postfix
+Postfix     = Primary ("." Name | ".(" LowerName ")" | "[" Expression "]" | Parens)*
+Parens      = "()" | "(" Expression ")" | "(" Expression "," Expression,+ ")"
+Primary     = Integer | Float | String | "true" | "false" | Parens | "." Name
             | LowerName | UpperName | "self" | "_"
             | "$" CtorPath
-            | "(" Expression ")"
-            | "(" Expression "," Expression,+ ")"
+            | "(" OwnedArg ")"
             | "{" Field,* "}"
             | "#[" Expression,* "]"
             | "#[" Expression "|" Qualifier,+ "]"
@@ -852,7 +912,11 @@ Generator   = Pattern "<-" (Range | Expression)
 Range       = Expression ".." Expression
 ```
 
-- Arguments evaluate eagerly left-to-right.
+- Arguments evaluate eagerly left-to-right. A postfix argument in parentheses
+  touches its callee. Grouping and tuple contents determine the argument as
+  in Section 5.1. The `"." Name` alternative of `Argument` denotes a chain
+  continuation only at a physical line break. Elsewhere a separate selector
+  is a primary. Apply Sections 3.6 and 8.4 before grouping the application.
 - `#[1, 2, 3]` builds `#[T]` (or `#[n; T]` when a fixed-length type is expected);
   `%[1, 2, 3]` builds packed sequential `%[T]` (`Packed T`); `~[1, 2, 3]` builds
   sequence `~[T]` (`Seq T`). Empty `#[]`, `%[]`, and `~[]` require an expected
@@ -984,7 +1048,8 @@ Range       = Expression ".." Expression
   targets. The source starts with `continue_with init`.
 - In a `let` statement, `produce scoped descriptor:` or the labeled form
   `produce[label] scoped descriptor:` runs an eager
-  builder. Evaluate the descriptor once to obtain a seed, a consumer
+  builder. With no descriptor, `produce scoped:` uses a builder named
+  `scoped`. Evaluate the descriptor once to obtain a seed, a consumer
   `own state -> item -> Step state` and a finalizer `own state -> result`.
   The block starts with `continue_with seed`. Fallthrough, `return ()` or
   a stop by its consumer passes the latest state to the finalizer exactly
@@ -1037,10 +1102,11 @@ Range       = Expression ".." Expression
 
 ```
 Lambda      = "func" LambdaParam ("->" LambdaParam)*
-              (":" Type ("!" EffectSet)?)? "=>" Body
+              Result? "=>" Body
 LambdaParam = LowerName | "_" | "(" ")" | "(" Pattern "," Pattern,+ ")"
             | "$" CtorPath PatternAtom? | "[" ArrayPatElem,* "]"
-            | "{" FieldPattern,* "}" | "(" "own"? Pattern (":" Type)? ")"
+            | "{" FieldPattern,* "}" | "(" "own"? Pattern (":" InputType)? ")"
+InputType   = Type | "own" TypeApply | "own" "_"
 ```
 
 Each parameter binds one argument. Tuple parameters such as `func (x, y) => x + y`
@@ -1054,14 +1120,43 @@ Lambdas follow the 2A/2B rules (Section 6.4).
 
 ### 8.4 Members and Chaining
 
-`value.name` resolves in order:
+Resolve `value.name` in the following order.
+
 1. A field of `value` (for multi-constructor data, every constructor must have
    the field).
 2. A function in `value`'s type namespace taking `value` as its first parameter.
 3. A member of a trait implemented for `value`'s type (in generic code, checked
    only against the function's `where` clause).
 
-A line starting with `.name` continues the expression above it:
+A resolved method call supplies the receiver as its first argument. It
+has the same ownership requirements as the qualified call (Section 9.3).
+
+An attached `.name` selects from the immediately preceding operand. A
+separate `.name` in argument position is a function that selects from its
+eventual input. At the start of a continuation line, `.name` selects from
+the completed application immediately preceding the break, before any
+surrounding infix operation. The result can take further arguments.
+
+```squid
+func inc (x: U32): U32 => x + 1
+func apply (f: U32 -> U32) -> (x: U32): U32 => f x
+io attached (): U32 => inc 7u32.count_ones
+io broken (): U32 =>
+  return inc 7u32
+    .count_ones
+io explicit (): U32 => (inc 7u32).count_ones
+io selector (): U32 => apply .count_ones 7
+```
+
+The four results are 4, 1, 1 and 3. The first call increments the count
+of set bits in 7. The next two count the set bits in 8. The last passes
+the selector to `apply`. A continuation after `1u32 + 7u32` applies to
+`7u32` alone. Group `(1u32 + 7u32)` to select from the sum.
+
+A formatter must preserve the receiver when wrapping a chain. Use
+`inc (7u32.count_ones)` to group the argument or `(.count_ones)` to keep
+a selector argument on a separate line.
+
 ```squid
 let reach = robots
   .filter (func r => r.charge > 0.2)
@@ -1073,13 +1168,16 @@ let reach = robots
 ```
 IfExpr     = "if" Expression "then" Expression "else" Expression
 CaseExpr   = "case" Expression,+ "of" NEWLINE INDENT Arm+ DEDENT
-Arm        = PatternRow ("|" PatternRow)* ("if" Expression)? "=>" (Expression | Suite)
+Arm        = PatternRow ("|" PatternRow)* ("if" Expression)? "=>"
+             (Expression | YieldStmt | Suite)
 ForkExpr   = "fork" LowerName,+ ":" Suite
 RegionExpr = "region" ":" Suite
 ```
 
 - `case` must be exhaustive; guards do not contribute to coverage. Value `case`
-  arms must be expressions of the same type; statement `case` arms may be suites.
+  arms must agree on their result type. A path that exits an enclosing
+  result scope supplies no local value. In a producer, a statement `case`
+  can yield or forward inline or from a suite (Section 8.2).
 - In a single-input `case` arm, `if let`, `else let`, or `let ... else:`, a
   template pattern such as `$"*{operand}"` or `$"{left}->{right}"` matches the
   whole value across `String`, `StringView`, `Text` (`#[U32]`), `&[U32]`,
@@ -1103,25 +1201,36 @@ RegionExpr = "region" ":" Suite
 ## 9. Statements, Shadowing, Ownership & Effects
 
 ```
-Statement    = LetStmt | UseStmt | Rebind | IfStmt | CaseExpr | ForStmt
-             | WhileStmt | HandlerStmt | ComptimeFor | ComptimeIf
-             | "return" ReturnTarget? "use"? Expression
-             | "break" LoopLabel?
-             | "continue" LoopLabel?
-             | Expression
-ReturnTarget = "[" (QualifiedName | "do") "]"  // adjacent to "return"
-LoopLabel    = "[" LowerName "]"               // adjacent to "for" / "while" / "break" / "continue"
+Statement     = LetStmt | UseStmt | LazyUseStmt | Rebind | IfStmt | CaseExpr
+              | ForStmt | WhileStmt | HandlerStmt | HandlerBinding | AbortStmt
+              | ComptimeFor | ComptimeIf | ReturnStmt | YieldStmt
+              | "break" LoopLabel? | "continue" LoopLabel? | Expression
+ReturnStmt    = "return" ReturnTarget? "use"? Expression
+              | "return" "$" Expression
+ReturnTarget  = "[" (ValuePath | "do") "]"
+LoopLabel     = "[" LowerName "]"
+YieldStmt     = "yield" LoopLabel? Expression
+              | LowerName ("." LowerName)* "yield" LoopLabel? Argument*
 InlineOrSuite = Statement | Suite
 ```
+
+Labels and targets must touch their keyword. The producer forms of
+`yield`, including forwarding, are scoped as in Section 8.2.
 
 ### 9.1 `let` (Always New Names)
 
 ```
-LetStmt = "let" Pattern (":" Type)? "=" Expression ("else" ":" Suite)?
+LetStmt = "let" Pattern (":" Type)? "=" (Expression | ScopedProducer)
+          ("else" ":" InlineOrSuite)?
+ScopedProducer = "produce" LoopLabel? "scoped" Application ":" Suite
 ```
 
-- `let` always introduces new names. Rebinding an already in-scope local or
-  parameter with `let` or `if let` is an error; use `:=` instead.
+- Every binder in a local pattern must be distinct. In the same function,
+  a new binding must not reuse a visible parameter or local, including
+  in `if let`, `while let` and tuple rebindings. A nested function starts
+  its own parameter scope. Use `:=` to replace an existing binding.
+  A closure formed before a rebind keeps the value it captured, subject
+  to the borrowing rules in Section 9.3.
 - With `else:`, a failed pattern runs the suite, which must exit (`return`,
   `break`, `continue`, or trap).
 - **Value restriction:** Only a `let` bound to a syntactic `func` generalizes.
@@ -1132,20 +1241,29 @@ LetStmt = "let" Pattern (":" Type)? "=" Expression ("else" ":" Suite)?
 ```
 Rebind     = Place ":=" Expression
            | "(" RebindSlot ("," RebindSlot)+ ","? ")" ":=" Expression
-RebindSlot = LowerName | "_" | "let" Pattern
-Place      = LowerName ("." LowerName | "[" Expression "]")*
+RebindSlot = FieldPath | "_" | "let" Pattern
+FieldPath  = LowerName ("." LowerName)*
+Place      = LowerName ("." LowerName | ".(" LowerName ")" | "[" Expression "]")*
 ```
 
 - `name := expr` consumes the old version of `name` (visible as `self` on the
   RHS) and shadows `name` with the new value for the rest of its scope.
-- `(slot1, slot2, ...) := expr` evaluates `expr` once to a tuple and updates
-  every slot simultaneously: a bare `LowerName` rebinds an existing local, `_`
-  discards an element, and `let Pattern` introduces new irrefutable bindings for
-  the rest of the suite (e.g., `(q, let popped) := self.pop_front`,
-  `(visited, let added) := self.insert_new k`, `(let plan, world) := step self dt`).
-  When there is **exactly one** rebound local across the tuple, `self` is bound
-  to that local's prior value on the RHS; when there are zero or two or more
-  rebound locals, `self` is not bound.
+- Tuple rebinding evaluates the right side once in the old environment.
+  It installs all successors and new bindings simultaneously. A field path
+  updates a named local or one of its fields. `_` discards the element and
+  `let Pattern` introduces fresh, irrefutable bindings for the remaining
+  suite. Only one existing target supplies `self`, bound to its old value.
+  With zero or multiple existing targets there is no `self`.
+- Targets must be disjoint. A target cannot be the parent of another
+  target. Indexed or computed paths are excluded from tuples. Duplicate
+  bindings report `duplicate_pattern_binding`, refutable patterns report
+  `non_exhaustive_match` and unknown targets report `unknown_rebinding`.
+- For example, `(p.a, p.b) := (p.b, p.a)` exchanges two owners.
+  In `(q, let popped) := self.pop_front` the old queue supplies `self`.
+  Even if a subsequent `let $Just value = popped else: break` exits the
+  loop, `q` already holds its successor. The same rule applies to
+  `(visited, let added) := self.insert_new k` and
+  `(let plan, world) := step self dt`.
 - `name.path := expr` builds the successor along `path` with `self` naming the
   old leaf value. The root and all index expressions evaluate once, left to
   right.
@@ -1162,11 +1280,20 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
 
 ### 9.3 Ownership, Borrowing, `own`, `@freeze`, and `@copy`
 
+A write produces a successor value. Storage may be reused only when no
+other live name can observe the write. Ownership is checked separately
+for a container and the storage reachable through its elements.
+
 1. **Inline values** (scalars, tuples, flat records/enums containing no heap
    arrays) copy implicitly in `O(1)`.
 2. **Linear ownership inside a function:**
-   - A local is linear when bound to an array literal, comprehension, `@copy`,
-     call result, or `own` parameter, and remains linear across its own `:=`.
+   - An array literal, eager comprehension or array copy supplies an owner
+     of its outer storage. A binding retains ownership across `:=` when the
+     successor is also owned. A read alias or a view remains borrowed.
+   - Replacing `rows[i]` with a fresh row requires exclusive access to that
+     slot. The old row may be shared. Its other readers keep their original
+     value. Writing `rows[i][j]` requires a writable path through the row to
+     that cell. Both operations preserve borrows along untouched paths.
    - Record fields are **independently linear along disjoint paths**: borrowing
      `world.terrain` does not prevent shadowing `world.robots.pos[i] := ...` in
      the same expression or statement.
@@ -1178,8 +1305,8 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      also preserves the selected field's ownership.
      The bodies of `if` and `case` arms are mutually exclusive. A guard may
      run even when its arm is skipped. A move in that guard spends the owner
-     for later arms whose patterns can also match. An early `if done: break xs`
-     in a `do` block and a later `break xs.push item` can each transfer `xs`.
+     for later arms whose patterns can also match. An early `if done: return xs`
+     in a `do` block and a later `return xs.push item` can each transfer `xs`.
      A read after the choice keeps the old binding live on every path reaching
      that read. Distinct owners can trade places on a loop backedge if each
      incoming path keeps them distinct.
@@ -1187,9 +1314,9 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      observations of its value. For example, `return (work, work.costs.length)`
      returns one owner and a number. The observation can use fields, indexed
      reads, scalar operations and pure read-only functions with flat results.
-     An explicit deep copy such as `return (work, @copy work)` also gives
-     independent results. A view, another move or a consuming call on the
-     same owner cannot take the place of an observation.
+     For a flat array, `return (xs, @copy xs)` also gives independent
+     results. A view, another move or a consuming call on the same owner
+     cannot take the place of an observation.
    - When `case` or `if let` matches a single deeply owned value, a
      constructor pattern such as `$Ok bytes` can transfer the payload to
      its direct binding. The input must be fresh or a local that can move
@@ -1259,13 +1386,35 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
    - An immediate projection of an independently owned field from a call,
      such as `let text = (page xs).line.text`, discards any temporary views
      in the rest of the result. Selecting a view keeps its borrow live.
-3. **Across calls (no cross-call inference; signatures decide):**
-   - Default parameter = **borrowed** (read-only; cannot be shadowed in place or
-     returned in an owning position). Lending an argument does not end the
-     caller's linearity.
-   - `own` parameter = **taken linearly**. The argument must be linear (or a
-     disjoint linear field of a linear local). The caller's name/field is spent
-     until shadowed again (`let (plan, w) = step world dt; world := w`).
+3. **Across calls**
+   - An unmarked parameter of a named function borrows its argument even
+     when its type is inferred. The callee cannot update borrowed storage
+     in place or return it as owned. The caller retains the owner. Single-use
+     streams still transfer their traversal (Section 8.2). A lambda checked
+     against a callback signature may take its modes from that signature.
+   - An `own` parameter takes a linear argument or a disjoint linear field.
+     The caller's name or field is spent until rebound. Write `(xs: own #[a])`
+     for a typed input or `(xs: own _)` to infer its type. Both `(own xs: T)`
+     and `(own xs)` also mark the parameter as consuming. Two markers for
+     the same transfer, as in `(own xs: own T)`, are an error.
+   - In an arrow type, `own` marks its immediate input. Thus `(f: own A -> B)`
+     and `(f: (own A -> B))` borrow a function that consumes its input.
+     `(f: own (A -> B))` takes the function itself. `(f: own (own A -> B))`
+     specifies both transfers.
+   - A known consuming parameter takes its argument without a call-site
+     marker. An explicit `f (own x)` or `f own x` requires a consuming input
+     even when the callable's type is still unknown. A conflicting signature
+     is an error.
+   - Check every argument mode, including the receiver, when the callee
+     is resolved. If selection depends on specialization, check the selected
+     method at specialization. For the same resolved function and argument
+     order, dot and qualified calls must agree on transfers, result ownership,
+     evaluation order and observable values. A unique argument at one call
+     site cannot make a borrowed parameter consumable.
+   - For example, `func edit x => x.replace 0 42u32` must be rejected for
+     `#[U32]` because `Array.replace` consumes its receiver. With
+     `func edit (x: own _) => x.replace 0 42u32`, use `xs := edit self` to
+     transfer the owner or `let ys = edit xs.copy` to retain the original.
    - A generic container operation can take a container with uniquely owned
      outer storage and shared elements when its signature preserves the
      container and the operation needs only outer ownership. Storing a
@@ -1290,13 +1439,15 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      (`lent_result_value`). A reusable callback can return state
      received through its own `own` parameter. It cannot repeatedly
      return the same captured state as a fresh result.
-   - Non-`io` call results are linear by default. When an operation takes a
+   - Non-`io` call results are linear by default. A returned container
+     preserves the ownership of its outer storage and the borrows of its
+     elements whether or not the call is inlined. When an operation takes a
      container with shared elements, direct destructuring of a pair of the
      container and an element preserves outer ownership of the container.
      The element may still be shared and requires an independent copy
      before an in-place update.
-   - Partial application cannot supply an `own` parameter unless the whole call
-     is saturated.
+   - A partial application may leave an `own` parameter unsupplied. It
+     cannot capture an argument already supplied to an `own` parameter.
    - A borrowed view `&xs[start..end]` uses an exclusive end. The omitted
      start in `&xs[..end]` is zero. The omitted end in `&xs[start..]` is the
      receiver length. `&xs[..]` selects the whole receiver. Each expression
@@ -1313,16 +1464,23 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      borrows the entire input and preserves the reader's effects. This
      conversion cannot transfer ownership or return a borrowed view.
 4. **Explicit `@copy` and `@freeze`:**
-   - `@copy x`: explicit independent linear clone (`O(n)`). Copying an array
-     copies its slots. Shared elements stay shared. To edit the inner
-     arrays of `rows`, use `#[row.copy | row <- rows]`. When `x` is already
-     linear at its last use, `@copy x` compiles to a zero-cost move.
+   - `@copy x` produces an independent owner. Copying an array copies its
+     slots in `O(n)`. Shared elements stay shared, including frozen
+     handles. To edit the inner arrays of `rows`, use
+     `#[row.copy | row <- rows]`. When `x` is already linear at its last use,
+     `@copy x` compiles to a zero-cost move.
    - `@freeze x`: `O(1)` linear transfer `own T -> *T` (same memory, zero copy).
      A generic `own #[a]` may be frozen when the concrete element is flat.
      Specializations containing borrows, storage or callables are rejected.
    - `view.is_empty` checks the visible length. `view.to_array` allocates
-     independent outer storage for that range. Nested views retain their
-     original lifetime. No implicit materialization takes place.
+     independent outer storage for that range. As in the equivalent
+     comprehension, the elements retain their original borrows. No implicit
+     materialization takes place.
+5. **Storage costs** are separate from the value rules. Account for moved,
+   borrowed and frozen inputs, storage retained by results and temporary
+   storage reclaimed on exit. The `O(1)` rewind in Section 8.5 applies only
+   to reclaiming scratch storage. It imposes no bound on the cost of
+   promoting an owned result out of the region.
 
 ### 9.4 Speculative Shadowing: `fork`
 
@@ -1350,6 +1508,17 @@ let score = fork world:
 
 ### 9.5 Conditionals, Loops, Leaving & Statements
 
+```
+IfStmt    = "if" Test ":" InlineOrSuite
+            ("else" ("if" Test | "let" Pattern "=" Expression) ":" InlineOrSuite)*
+            ("else" ":" InlineOrSuite)?
+Test      = Expression | "let" Pattern "=" Expression
+WhileStmt = "while" LoopLabel? Test ":" InlineOrSuite
+ForStmt   = "for" LoopLabel? ("ever" | Range | Iteration) ":" Suite
+          | "for" LoopLabel? Pattern ":=" "in" Place ":" InlineOrSuite
+Iteration = "let"? Pattern "in" (Range | Expression)
+```
+
 - **Conditionals & single-line clauses:**
   - `if cond:` / `if let pat = expr:` chain with `else if cond:`, `else let pat = expr:`, and
     `else:`.
@@ -1358,24 +1527,6 @@ let score = fork world:
     an indented `Suite` or a single `Statement` on the same line after `:`
     (e.g., `if n == 0: return 0`, `else if n < 4: break`, `while i < n: i := self + 1`,
     `while let $Just x = next_item i: i := self + x`, `for x := in xs: x := self + 1`).
-  - **Simultaneous tuple rebinding:** `(slot1, slot2, ...) := expr` evaluates
-    `expr` once and simultaneously processes two or more tuple slots: each slot
-    is an existing local, a named field path rooted at a local, `_` to discard,
-    or an irrefutable `let Pattern` that introduces bindings for the remaining
-    suite (e.g.,
-    `(a, b) := (b, a)`, `(q, let popped) := self.pop_front`,
-    `(visited, let added) := self.insert_new k`,
-    `(let plan, world) := step self dt`, or
-    `(c3, id3, c2, id2, c1, id1) := (c2, id2, c1, id1, v, id)`). When there is
-    exactly one non-wildcard rebound target, `self` is bound on the right-hand
-    side to that target's prior value; when there are zero or two or more
-    rebound targets, `self` is not bound. Refutable `let` slots are rejected
-    (`non_exhaustive_match`), duplicate names across rebind and `let` slots are
-    rejected (`duplicate_pattern_binding`), and unknown rebind targets are
-    rejected (`unknown_rebinding`). Field targets must be disjoint. A target
-    cannot be the parent of another target. Indexed and computed targets are
-    excluded. For example, `(p.a, p.b) := (p.b, p.a)` exchanges two owners.
-    The usual ownership and borrowing rules apply to the entire transfer.
 - **Loops & loop labels:**
   - `for[label]? ever:`, `for[label]? start..end:`,
     `for[label]? pat in source:`. The pattern binds names for matching
@@ -1438,8 +1589,8 @@ let score = fork world:
       `break[label]` for rebindings executed prior to the jump (leaving
       remaining elements untouched). Elements that do not match a refutable
       pattern (`for $Call fn_id := in code:`), wildcard positions, and omitted
-      record fields are preserved unchanged. Inner `let` bindings that shadow a
-      pattern name do not write back.
+      record fields are preserved unchanged. The binding rule of Section 9.1
+      also applies to names introduced by the loop pattern.
     - **Storage execution:** Runs zero-bounds-check contiguous updates on
       `#[T]` / `#[n; T]`; flat, bitpacked read-modify-write, column-selective
       SoA, direct single-variant split-stream, and lazy streaming rebuild on
@@ -1460,11 +1611,18 @@ let score = fork world:
   - Optional `[label]` must immediately follow `for` or `while` with no space
     (`for[outer]`, `while[scan]`, `while[scan] let ...`).
 - **Leaving & targeted jumps (`return`, `break`, `continue`):**
-  - A function evaluates its body expression to produce its result. An indented
-    function-body suite, `do:`, `fork`, or `region:` provides a result scope.
-    `return expr` supplies the nearest result scope in the current call;
-    `return use call` sequences the call and supplies its result. Falling
-    through an explicit `do:` produces `Unit`.
+  - `return expr` supplies the nearest result scope in the current call.
+    Function bodies, `do`, `fork`, `region` and each field of a reflected
+    builder (Section 10.2) provide result scopes. A loop, conditional or
+    ordinary `case` arm provides none. A lambda starts a new call.
+    `return use` supplies the result after any adapter (Section 9.7).
+    Falling through an explicit `do:` produces `Unit`. Section 8.2 defines
+    how a producer completes.
+  - In a local result scope, `return $ value` forwards an already wrapped
+    result. It cannot carry an explicit target or a `use` marker.
+  - Resolve all jumps before code emission. A missing or out-of-scope
+    target is a static error. Neither `break` nor `continue` accepts a
+    result value. A bare loop jump cannot cross a function boundary.
   - `return[name] value` (or `return[name] use call`) returns from the active
     enclosing function `name` in the same module. Inside that function the
     exit participates in result inference and may transfer an owner, even
@@ -1481,14 +1639,27 @@ let score = fork world:
   - `break` leaves the innermost loop and `continue` starts its next iteration;
     `break[label]` and `continue[label]` (no space before `[`) target the
     enclosing loop labeled `label`, carrying the latest rebound locals visible
-    at the jump site.
+    at the jump site. A labeled jump stays in the same function.
 - An expression used as a statement must have type `Unit`; discard non-`Unit`
   values explicitly with `let _ = expr`.
+
+For example, `run` below returns 13. Replacing the jump with
+`return 7u32` or `return[do] 7u32` finishes the block and yields 17 from
+the function. Using `return[run] 7u32` finishes the function and yields 7.
+
+```squid
+io run (n: U32): U32 =>
+  let x = do:
+    for ever:
+      break
+    return 3u32
+  return 10 + x
+```
 
 ### 9.6 Composable Scoped Effect Handlers: `handler`, `@handle`, `Layer`
 
 ```
-HandlerStmt = "handler" LowerName ":" TypeApp "=>" HandlerBody
+HandlerStmt = "handler" LowerName ":" TypeApply "=>" HandlerBody
 HandlerBody = IndentedArms | RecordLiteral | Lambda | CallableArm
 ```
 
@@ -1516,7 +1687,7 @@ let (value, lines) = run_game.handle log
     at module top level with `const env = layer a b`).
   - `type Handled [body, handler] is data = $Handled { body: body, handler: handler }`,
     `Function.handle`, `Handled.handle`, `Function.run`, and `.run value` to
-    peel effects one layer at a time (`eff.handle h1 .handle h2 .run value`) or
+    peel effects one layer at a time (`((eff.handle h1).handle h2).run value`) or
     install a handler/layer directly (`env.run thunk`).
 - A scoped `handler name: Effect =>` statement may:
   - capture outer locals (including `Foreign` host callbacks);
@@ -1530,9 +1701,9 @@ let (value, lines) = run_game.handle log
 #### Handler values and typed aborts
 
 ```
-HandlerBinding = ("const" | "let") LowerName ":" TypeApp "="
-                 "handler" [LowerName] ":" NEWLINE INDENT
-                 LetStmt* OperationFunc+ [Try] [Catch] [Finally] DEDENT
+HandlerBinding = ("const" | "let") LowerName ":" TypeApply "="
+                 "handler" LowerName? ":" NEWLINE INDENT
+                 LetStmt* FuncDecl+ Try? Catch? Finally? DEDENT
 Try            = "try" ":" Suite
 Catch          = "catch" LowerName ":" Suite
 Finally        = "finally" ":" Suite
@@ -1573,43 +1744,106 @@ UseStmt     = "use" (Pattern (":" Type)? "<-")? Expression
 LazyUseStmt = "use" (LowerName (":" Type)?)? "<~" Expression
 ```
 
-- Every call whose target has a non-empty effect set must appear in `use pat <- call`,
-  `use x <~ call`, `use call` / `use <~ call` (discarding the result), or `return use call`.
-- Strict `use <-` statements execute strictly in source order; pure code between them may
-  be reordered, shared, or eliminated while preserving traps.
-- Deferred independent `use <~` statements (`use x <~ expr`, `use x: T <~ expr`, `use <~ expr`)
-  accept both effectful and pure expressions and declare that sibling `<~` items in the same
-  batch are independent:
-  - **Static independence:** Referencing any still-unresolved `<~` binding inside a sibling `<~`
-    RHS (including inside nested blocks, branches, or closures) is rejected with `DEPENDENT_LAZY_USE`.
-    Ownership/uniqueness rules apply across the batch (e.g., two sibling `<~` items cannot both
-    move the same `own` value).
-  - **Demand-driven barrier:** Consecutive `<~` statements accumulate into a single Core
-    `Tag.use_batch` and resolve together immediately before the first demand barrier: any
-    statement reading a pending `<~` binding, a strict `use <-`, a rebind (`:=`), an intervening
-    `let` that touches a pending read/binding or complex block, or a branch, loop, handler,
-    return, or block exit. Independent pure `let` statements stay ahead of the batch so later
-    `<~` statements can join the same batch and read them.
-  - **Execution strategies:**
-    1. Pure, non-allocating batches of `>= 2` items with plain-word results and shareable
-       captures (`*T`, `&[T]`, scalars) dispatch concurrently across threads via `"squid:par"."dispatch"`
-       (with sequential `"squid:par_run"` fallback on single-threaded hosts).
-    2. Batches of `>= 2` host-backed `Sys` operations (`Sys.call`, `sys_wire.call`, `with_sys`-handled
-       capability operations in `std/fs`, `std/net`, `std/time`, `std/env`, `std/io`, `std/rand`,
-       `std/crypto`, and monomorphic thin 1-effect wrappers like `fs.read_string` / `net.http_get`)
-       fuse into a single concurrent `SSYS1` `OP_BATCH` (`0x0001`) round-trip dispatched via
-       scoped host threads on `SysHost`, automatically falling back at runtime for non-sys handlers
-       (e.g., `MemoryFs`) or custom `Sys` handlers that do not support `OP_BATCH`.
-    3. All other batches (including local or stateful handlers) fall back to deterministic source order.
+#### Effect visibility and strict evaluation
 
-A callable header in `do adapt:` (including `do try:`) applies `adapt` to each `use` and
-`use <~` operand in that block, including discarded results and `return use`. For `use <~`
-batches inside `do adapt:` / `do try:`, the raw operands resolve together in the batch first
-(preserving parallel / `OP_BATCH` concurrency) and the adapter then runs on the resolved values
-in deterministic source order so early failure (`$Nothing` / `$Err`) always reports the earliest
-failing binding. The header is selected before the suite runs. Nested `do` blocks and functions
-set their own rules for `use`. Ordinary bindings and returns retain their usual meaning. Effect
-providers still install their existing handlers.
+A function's effect row states which effects may escape the function. At
+each call, the **residual effects** are those still required after applying
+local handlers. Evaluating a call with residual effects requires `use`,
+`return use` or deferred `use <~`. These forms also accept pure operands.
+The marker covers eager evaluation of its operand in the current call.
+A new function or producer body must mark its own calls. Constructing a
+callable leaves its effects latent. Handler clauses, `abort` and `yield`
+retain their own rules.
+
+A `let` initializer, a rebind initializer, an ordinary result expression,
+a condition, a `case` subject and the expression that supplies a loop
+source must be pure after local handling. A fully handled computation is
+valid in these positions. Subsequent cursor pulls and producer steps may
+perform effects (Section 9.5). These contribute to the enclosing effect row.
+
+Strict `use` statements execute in source order. Each evaluates its operand
+once, then binds, discards or returns the result. Optimizations of intervening
+pure expressions must preserve observable values, effect order and traps.
+Here `Tick.read` receives 1 on the first call and 2 on the second.
+
+```squid
+type Tick is effect = { read: U32 -> U32 }
+
+func walk (n: U32): U32 ! {Tick} =>
+  use a <- Tick.read 1
+  use b <- Tick.read 2
+  return a * 10 + b
+```
+
+A single `return use (Tick.read 1) * 10 + (Tick.read 2)` also marks both
+calls. Omitting `use` from that expression is an error.
+
+#### Callable adapters
+
+A callable header in `do adapt:` selects the adapter before running the
+suite. Apply it once to each strict `use` result before binding, discarding
+or returning that result. Ordinary `let` and `return` bypass the adapter.
+For example, when `double` multiplies its input by two, `return 4` in
+`do double:` yields 4 and `return use 4` yields 8. Nested `do` blocks and
+functions establish their own rules. A provider header installs its handler
+as described in §9.6.
+
+In `do try:`, an inline `.try` adapter may return an owned success payload
+locally and exit the caller's block on failure via `return[do]` (§9.5).
+Check the success payload against the adapter result type and the failure
+value against the target block's result type. Matching the same owned input
+with `case` or with `let … else` must allow the same transfer.
+
+#### Deferred independent batches
+
+- **Independence.** A deferred operand must not reference another pending
+  result in its batch, even in a nested block, branch or closure
+  (`DEPENDENT_LAZY_USE`). Ownership applies across the batch. Two operands
+  cannot both move the same owner.
+- **Demand.** Pending items resolve together before the first read of a
+  pending result, strict `use`, rebind, branch, loop, handler, return or
+  block exit. A `let` that destructures a pending result is a read. An
+  independent pure `let` may run before resolution if it preserves ownership,
+  effects and traps. Later deferred operands can use that binding and join
+  the batch. A `let` containing a control-flow barrier ends the batch.
+- **Adaptation.** Resolve the raw operands before applying any adapter.
+  Apply the adapter in binding order, including for discarded results.
+  In `do try:` the earliest failing binding wins, even if a later operand
+  finished first. An adapter exit skips the remaining adaptations and
+  subsequent statements. It cannot undo work already performed by the batch.
+
+For example, both calls to `pair` below belong to the same batch. Moving
+the first destructuring `let` above the second call would force the first
+result before scheduling the second.
+
+```squid
+func pair (n: U32): Maybe (U32, U32) => if n == 0 then $Nothing else $Just (n, n + 1)
+
+func both (n: U32): Maybe U32 => do try:
+  use first <~ pair n
+  use second <~ pair (n + 10)
+  let (x, y) = first
+  let (u, v) = second
+  return $Just (x + y + u + v)
+```
+
+#### Execution strategies
+
+Sequential execution in source order is always permitted. The same demand
+and adapter rules apply under every strategy. The Core representation
+groups a batch as `Tag.use_batch`. Implementations may use either of the
+following optimizations for batches of two or more items.
+
+- Pure, non-allocating operations with plain-word results and shareable
+  captures (`*T`, `&[T]`, scalars) can dispatch via `"squid:par"."dispatch"`
+  with a sequential `"squid:par_run"` fallback.
+- Host-backed `Sys` operations can share a concurrent `SSYS1` `OP_BATCH`
+  (`0x0001`) round trip on `SysHost`. These include `Sys.call`,
+  `sys_wire.call`, `with_sys` capability operations in `std/fs`, `std/net`,
+  `std/time`, `std/env`, `std/io`, `std/rand`, `std/crypto` and monomorphic
+  single-effect wrappers such as `fs.read_string` and `net.http_get`.
+  Local or stateful handlers such as `MemoryFs` and custom `Sys` handlers
+  without batch support fall back to source order.
 
 ---
 
@@ -1625,21 +1859,25 @@ read module-level `let` bindings. Traps during `#run` are compile errors.
 ### 10.2 Typed Body-Only Reflection: `#for` and `#if`
 
 ```
-ComptimeFor = "#for" LowerName "in" ("#fields" | "#variants") TypeAtom ":" Suite
-ComptimeIf  = "#if" Expression ":" Suite ("#else" ":" Suite)?
-ComptimeTupleBuilder = "#for" LowerName "in" "#fields" TypeAtom "into" "tuple" ":" Suite
+ComptimeFor     = "#for" LowerName "in"
+                  (Range | ("#fields" | "#variants") TypeAtom) ":" Suite
+ComptimeIf      = "#if" Expression ":" Suite ("#else" ":" Suite)?
+ComptimeBuilder = "#for" LowerName "in" "#fields" TypeAtom ("into" "tuple")? ":" Suite
 ```
 
 ```squid
-func derive_encode (own out: #[U8]) -> (val: t): #[U8] =>
+func derive_encode (out: own #[U8]) -> (val: t): #[U8] =>
   #for field in #fields t:
     #if not (field.has_tag Codec.Skip):
       out := Encode.encode self val.(field)
   return out
 ```
 
-- `#for` and `#if` appear **only inside function or `const` bodies**, so module
-  interfaces remain 100% known after parsing.
+- `#for` and `#if` appear only inside function or `const` bodies. They cannot
+  introduce module-level declarations.
+- A statement `#for i in lo..hi:` unrolls over a half-open range of
+  compile-time `U32` bounds in ascending order. If `hi <= lo` the body
+  runs zero times. A return still targets the enclosing result scope.
 - During monomorphization for a concrete type `T`, `#for field in #fields T`
   unrolls its suite once per field of `T` (and `#variants T` once per data
   constructor), type-checking each unrolled iteration with ordinary Squid rules.
@@ -1647,8 +1885,12 @@ func derive_encode (own out: #[U8]) -> (val: t): #[U8] =>
   names are their decimal indices, and tuple fields have no tags or defaults.
   `Unit` has no fields.
 - A `#for field in #fields T into tuple:` expression takes a tuple type `T`.
-  Each `break value` supplies the output at the corresponding position. The
-  checker infers the relationship between input field and output types and
+  Each field introduces a result scope. Every path that completes the field
+  must supply one output with `return value`. Execution resumes after the
+  builder once every field is complete. A record builder using plain
+  `#fields` in expression position follows the same return rule. An ordinary
+  statement `#for` introduces no result scope.
+  The checker infers the relationship between input field and output types and
   specializes it independently at each position. The builder body needs a
   result type the checker can infer with an abstract input field. An
   overloaded operation can need an explicit type. The plain `#fields` builder
@@ -1662,8 +1904,9 @@ func derive_encode (own out: #[U8]) -> (val: t): #[U8] =>
   on its last use. The body must read the tuple only through that field,
   once, in straight-line code. Consecutive builders can split tuples of
   tuples by selecting distinct positions with a pattern such as
-  `let (_, next, _) = sinks.(field)`. Each builder must yield the selected
-  value or pass it to a unary function. The original owner cannot be reused.
+  `let (_, next, _) = sinks.(field)`. Each field must return the selected
+  value or the result of applying a unary function to it. The original
+  owner cannot be reused.
 - `val.(field)` projects the compile-time field from `val`; `field.name`,
   `field.has_tag`, `field.tag`, and `field.has_default` inspect field metadata
   and `@[...]` tags at compile time.
