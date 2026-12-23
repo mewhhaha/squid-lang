@@ -1048,6 +1048,8 @@ func encode_u32 (v: U32): #[U8] => bytes.append_u32 v (Array.with_capacity 10)
 func encode_i32 (v: I32): #[U8] => bytes.append_i32 v (Array.with_capacity 11)
 func encode_u64 (v: U64): #[U8] => bytes.append_u64 v (Array.with_capacity 20)
 func encode_i64 (v: I64): #[U8] => bytes.append_i64 v (Array.with_capacity 20)
+// Readers parse JSON numbers as F64, so write the digits of the F64 value.
+// The shorter F32 digits could round twice on the way back.
 func encode_f32 (v: F32): #[U8] => append_json_number (Array.with_capacity 20) v.to_f64
 func encode_f64 (v: F64): #[U8] => append_json_number (Array.with_capacity 24) v
 func encode_string (v: String): #[U8] =>

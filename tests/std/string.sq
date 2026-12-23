@@ -258,6 +258,12 @@ func rsplit_checks (): Unit ! { test.Test } =>
   use test.eq "UTF-8" #["", "é"] (string.rsplit "éé" "ééé")
   use test.eq "adjacent and at the ends" #["", "b", "", "a", ""] (string.rsplit "/" "/a//b/")
   use test.eq "no match" #["abc"] (string.rsplit "/" "abc")
+  // A long delimiter with repeated near misses uses the fallback search.
+  let row = "aaaaaaaaaaaaaaaaaaaa|aaaaaaaa-"
+  let parts = string.rsplit "aaaaaaaa-" (string.repeat 2000 row)
+  use test.eq "long delimiter parts" 2001u32 parts.length
+  let intact = #[p | p <- parts, if p == "aaaaaaaaaaaaaaaaaaaa|"]
+  use test.eq "long delimiter contents" 2000u32 intact.length
   use test.eq "empty delimiter" #["abc"] (string.rsplit "" "abc")
   use test.eq "empty input" #[""] (string.rsplit "/" "")
   let cases: #[(String, String)] = #[("aba", "ababa"), ("aa", "aaaa"), ("::", ":::"), ("éé", "aééé")]

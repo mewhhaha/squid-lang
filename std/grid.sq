@@ -200,6 +200,7 @@ func area (width: U32) -> (height: U32): U32 =>
     $Nothing => @panic "grid dimensions exceed U32 cells"
 
 // Cell count of an existing grid, whose fields a caller may have set directly.
+// Transforms call this first: skipping missing cells would shift the rest.
 func checked_area (g: Grid a): U32 =>
   let count = area g.width g.height
   if count != g.cells.length:
@@ -356,7 +357,8 @@ pub func find_all (target: a) -> (g: Grid a): #[(U32, U32)] where { Eq a } =>
         out := self.push (r, c)
   return out
 
-/// Transpose rows and columns (`height x width` -> `width x height`).
+/// Transpose rows and columns. Like the other transforms, this panics if the
+/// grid's dimensions do not match its cells (`height x width` -> `width x height`).
 pub func transpose (g: Grid a): Grid a =>
   let out: #[a] = Array.with_capacity (checked_area g)
   for c in 0..g.width:
@@ -397,7 +399,7 @@ pub func map (f: a -> b) -> (g: Grid a): Grid b =>
 
 /// Transform every cell with `f row col value`, preserving grid dimensions.
 pub func map_indexed (f: U32 -> U32 -> a -> b) -> (g: Grid a): Grid b =>
-  let out: #[b] = Array.with_capacity g.cells.length
+  let out: #[b] = Array.with_capacity (checked_area g)
   for r in 0..g.height:
     let base = r * g.width
     for c in 0..g.width:
@@ -427,7 +429,7 @@ pub func col (c: U32) -> (g: Grid a): #[a] =>
 
 /// Mirror the grid horizontally (reversing every row).
 pub func flip_h (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity g.cells.length
+  let out: #[a] = Array.with_capacity (checked_area g)
   for r in 0..g.height:
     let base = r * g.width
     for c_inv in 0..g.width:
@@ -438,7 +440,7 @@ pub func flip_h (g: Grid a): Grid a =>
 
 /// Mirror the grid vertically (reversing the order of rows).
 pub func flip_v (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity g.cells.length
+  let out: #[a] = Array.with_capacity (checked_area g)
   for r_inv in 0..g.height:
     let base = (g.height - 1 - r_inv) * g.width
     for c in 0..g.width:
@@ -451,6 +453,7 @@ pub func flip_v (g: Grid a): Grid a =>
 pub func subgrid (r0: U32) -> (c0: U32) -> (w: U32) -> (h: U32) -> (g: Grid a): Grid a =>
   if r0 > g.height or h > g.height - r0 or c0 > g.width or w > g.width - c0:
     @panic "grid.subgrid out of bounds"
+  let _ = checked_area g
   let out: #[a] = Array.with_capacity (w * h)
   for dr in 0..h:
     let base = (r0 + dr) * g.width + c0

@@ -188,8 +188,8 @@
     "lint": "b5fc0c9c5649568008a06437ff609017a5b1a830925cc400df6a43bcecbb3d3f"
   },
   "std/grid.sq": {
-    "fmt": "08acd3a5267114eebb7e8fcbbc0f1ef8439d1d1475057644ec923832af090444",
-    "lint": "e5cdf9cc318f643bde1ce132af92078ceefecbf5cb475f446e1fea57afb9ed57"
+    "fmt": "7bf3188cdb1a918a39a4075fdc0678acdb6c22cc738e145a5b15c0e77d2b511a",
+    "lint": "537e7e1bcb0d103767ab0547041a45637b83926daf69153365d0484a7eb97e1b"
   },
   "std/hash.sq": {
     "fmt": "883145335fad9facec05a5f5090edbe02896edcaa9723eb0d78d70a6dc6f1d94",
@@ -212,8 +212,8 @@
     "lint": "65fcf2aa26b0f00563d77dd2b03467a5964a57131db597ce35820daa18a7b6e0"
   },
   "std/json.sq": {
-    "fmt": "4b72b40c0fdaeff8d18b25a4ac75f09b0943483daf0a1a6776bf8a6458d27e3a",
-    "lint": "51e80ffdba672160b2c066c3ab6d3637c88d75d8c1bcfff4b0b3bcf912d1f76d"
+    "fmt": "e39230d5dd5d936234bf579662001922aa8cae8379f54cf76b77e3a2d8074a9e",
+    "lint": "c90a0d7ccdd4c003a8fe699dd926195db42c6222a0abba771daef9d66d325841"
   },
   "std/kernel.sq": {
     "fmt": "4e4ee974ad76b03ae03e029c0a93ba497bb499ae0afc1b8f6f9228910ba7a25a",
@@ -260,8 +260,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/prelude.sq": {
-    "fmt": "f1980e233f16063977eb25dca3c4b6e1ac38e52d57413e33b2469be91f2e13f2",
-    "lint": "0e2fa8977973d4cc14b02a94f2a004b64e6f919e57c6c66dea2975ce2d4f39b8"
+    "fmt": "b9be98523375bc819817ef0ac8167cd6aa6ed5d1c5c66761cfe205522fcbf862",
+    "lint": "5462817041120a96c6338fdb45791e66dc7e5703da475625cb4956450b5c5c50"
   },
   "std/process.sq": {
     "fmt": "3826dbe73bdf8ac77942ffd5eab6080a303ec4e07bf8296e84c3b2aa07250d3a",
@@ -1672,7 +1672,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/string.sq": {
-    "fmt": "b6966919c1b8c05ba45beb66378fa46e60d6315e0046cb7312dececa8f939892",
+    "fmt": "49cc3543810cd18c72fba76783bd172b372d4025d34ebda39a71f1fc6ed46d99",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/test_module.sq": {
