@@ -1283,6 +1283,14 @@ io wrap_{ty} (n: U32): U32 =>
         _, relaxed = self.build(name)
         self.assertNotIn("v128.bitselect", relaxed)
 
+    def test_loops_check_the_owner_of_a_view_once(self):
+        _, wat = self.build("guest/views_read_in_loops", "--no-cache")
+        before, loop = re.split(r"\bloop\b", named_body(wat, "sum"), maxsplit=1)
+        # The owner's generation is checked by a call or in line.
+        check = r"call \$runtime\.check|i32\.load offset=12"
+        self.assertRegex(before, check)
+        self.assertNotRegex(loop, check)
+
     def test_lanes_in_elements_move_as_vectors(self):
         _, text = self.build("guest/lanes_in_elements_keep_their_values")
         vectors = named_body(text, "vectors")
