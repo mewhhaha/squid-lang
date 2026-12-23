@@ -30,6 +30,7 @@ import reuse.principal_interface;
 import direct.writer;
 import direct.types;
 import direct.emit;
+import direct.fork_reach;
 import direct.runtime;
 import direct.map;
 import support.intmap;
@@ -352,6 +353,9 @@ struct SparkBuffer {
 }
 
 struct Fn {
+    // Whether a fork may be open, or open a journal, while this function
+    // runs. Helpers shared between instances keep the default.
+    may_fork: bool = true,
     exit_merge: ExitMerge = ExitMerge {},
     spark_buffer: SparkBuffer = SparkBuffer {},
     handler_state: Val = Val {},
@@ -2709,7 +2713,7 @@ fn writeWithCell(g: Generator&, f: Fn&, cell_addr: u32, elem_ty: Ty, value: Val,
     let bytes, berr = g.types.flatBytes(elem_ty);
     if berr != Error.none { return berr; }
     if bytes == 0 { return Error.none; }
-    if g.s.has_rt && g.s.rt.has_fork {
+    if g.s.has_rt && mayFork(g, f) {
         gget(g, g.s.rt.fork_depth);
         op(g, OP_if_);
         op(g, 0x40);
@@ -2783,7 +2787,7 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var value = neverVal();
     var has_grown = false;
     var has_direct = false;
-    if n.c < 2 && m.binding(n.a).scheme.variables.len == 0 && (!g.s.has_rt || !g.s.rt.has_fork) && f.direct_arrays_len < 192 && f.tco_inhibit == 0 && !bindingCaptured(g, f, n.a) {
+    if n.c < 2 && m.binding(n.a).scheme.variables.len == 0 && (!g.s.has_rt || !mayFork(g, f)) && f.direct_arrays_len < 192 && f.tco_inhibit == 0 && !bindingCaptured(g, f, n.a) {
         if rhs_tag == core::Tag.array ||
             (rhs_tag == core::Tag.array_op && m.arrayOperation(n.b) == squid_backend_collection_ops::Op.fill) ||
             rhs_tag == core::Tag.call {

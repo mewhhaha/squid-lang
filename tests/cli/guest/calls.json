@@ -1,4 +1,5 @@
 {
+  "a_fork_only_changes_functions_it_can_reach": [["carried", "4096", "4095"], ["shared", "5", "151916"], ["nested", "5", "1300914"], ["indirect", "5", "7622"], ["callback", "5", "22036"], ["method", "5", "58012"]],
   "a_guard_follows_a_returned_sibling_update_but_not_a_replacement": [["run", "#[]", "0"], ["run", "#[42]", "42"]],
   "a_helper_can_install_a_new_field_type_before_a_loop": [["run", "4", "13"]],
   "abi_8_source_exports_do_not_emit_legacy_multiplicity_or_rc_state": [["f", "42", "42"], ["f", "9", "9"]],

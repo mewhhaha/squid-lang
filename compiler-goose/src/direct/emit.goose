@@ -457,6 +457,9 @@ root struct State {
     has_rt: bool = false,
     rt_flags_known: bool = false,
     rt_has_fork: bool = false,
+    // Bindings and closures no fork can affect, when the program has a fork.
+    fork_free: U64Map = U64Map {},
+    fork_free_digest: u64 = 0,
     rt_has_persistent: bool = false,
     rt: Runtime = Runtime { layout: rt::Layout {} },
     // Host callback imports by (parameter, result) ABI kinds.

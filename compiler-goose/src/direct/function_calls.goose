@@ -681,7 +681,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     var unique_arg_mask: u32 = 0;
     var unique_boxed_mask: u32 = 0;
     var unique_boxed_pre_mask: u32 = 0;
-    if !g.runtime_().has_fork && peeled <= 8 && chain_len >= peeled {
+    if !mayFork(g, f) && peeled <= 8 && chain_len >= peeled {
         let cm .= g.units[f.unit - 1];
         var arg_bs: u32[8] = [0; 8];
         for pi in 0..peeled { arg_bs[pi] = localRef(cm, chain_args[chain_len - 1 - pi]); }
@@ -2511,7 +2511,7 @@ recursive fn linearAppend(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     lset(g, address);
     let noted = noteStoreToSlot(g, f, w(g, list, 0), value);
     if noted != Error.none { return neverVal(), false, noted; }
-    if g.runtime_().has_fork {
+    if mayFork(g, f) {
         recordBeforeWrite(g, f, w(g, list, 0), address, 0, step);
     }
     let written = writeElement(g, f, address, 0, value, id);
@@ -3873,7 +3873,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             inline_reader = canInlineBody(g, tm, body.root, target, budget) &&
                 startsWithViewRead(g, tm, body.root, parameters[0].binding, 24);
             let v = g.s.vals[direct.start];
-            if inline_reader && !g.runtime_().has_fork && viewMemKind(g, f, v) == 0 &&
+            if inline_reader && !mayFork(g, f) && viewMemKind(g, f, v) == 0 &&
                 findDirectArrayBySlot(f, w(g, v, 0)) < 0 && f.checked_views_len < 8 &&
                 findCheckedView(f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3)) < 0 {
                 let elem, err = elementOf(g, f, v.ty, id);
@@ -4221,7 +4221,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             let par_spec_blocked = resolved_parallel_spec &&
                 (call_spec.len != 0 || call_spec.constants_len != 0 || call_spec.effect_vars_len != 0 || call_spec.handlers_len != 0 ||
                  (call_spec.host_ro_mask == 0 && call_spec.guest_view_mask == 0));
-            if call_peer_idx < 0 && instance != f.instance_id && !par_spec_blocked && !(g.s.has_rt && g.s.rt.has_fork) && !g.s.instances[f.instance_id].inferring {
+            if call_peer_idx < 0 && instance != f.instance_id && !par_spec_blocked && !(g.s.has_rt && mayFork(g, f)) && !g.s.instances[f.instance_id].inferring {
                 let ext_spec, ext_peer = resolveWorkerSpec(g, instance, true);
                 if g.s.parallel_aborted { return neverVal(), Error.unsupported; }
                 if ext_spec >= 0 && ext_peer >= 0 {
@@ -4983,7 +4983,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                     if isUniqueOwned(g, f, ab) && ownedTotalUses(g, f, ab) == 1 {
                         unique_arg_mask |= ((1 as u32) << (ai as u32));
                     }
-                    if !g.runtime_().has_fork && isUniqueBoxed(g, f, ab) && uses(g, f, ab) == 1 {
+                    if !mayFork(g, f) && isUniqueBoxed(g, f, ab) && uses(g, f, ab) == 1 {
                         unique_boxed_mask |= ((1 as u32) << (ai as u32));
                         if isUniqueBoxedPreexisting(g, f, ab) {
                             unique_boxed_pre_mask |= ((1 as u32) << (ai as u32));

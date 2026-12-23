@@ -1176,9 +1176,8 @@ fn lengthOf(g: Generator&, f: Fn&, container: Val, id: u32) -> u32, Error {
 // When the module uses `fork`, journals `[address + offset .. + bytes]`
 // before mutating an owner opened before the active `fork` or a persistent owner.
 fn recordBeforeWrite(g: Generator&, f: Fn&, slot_local: u32, address: u32, offset: u32, bytes: u32) {
-    if !g.s.has_rt || !g.s.rt.has_fork || bytes == 0 { return; }
+    if !g.s.has_rt || !mayFork(g, f) || bytes == 0 { return; }
     let rt = g.runtime_();
-    if !rt.has_fork { return; }
     gget(g, rt.fork_depth);
     i32Const(g, 0);
     op(g, OP_i32_ne);
@@ -2848,7 +2847,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
     let step, sterr = stride(g, f, element, id);
     if sterr != Error.none { return neverVal(), sterr; }
     let rt = g.runtime_();
-    let fast_eligible = !rt.has_fork && step > 0 && step <= 65536 && tagOf(g, dst.ty) == wasmty::Tag.array;
+    let fast_eligible = !mayFork(g, f) && step > 0 && step <= 65536 && tagOf(g, dst.ty) == wasmty::Tag.array;
     var dst_entry: u32 = 0xffffffff;
     var dst_len: u32 = 0;
     if fast_eligible {
@@ -2887,7 +2886,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         loadI32(g, rt::entry_base);
         lset(g, dst_base);
         let dst_ptr = emitOffsetAddress(g, f, dst_base, dst_len, step);
-        if rt.has_fork {
+        if mayFork(g, f) {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
         }
         // The small-copy path embeds actual bytes. Workers can emit it directly
@@ -4654,7 +4653,7 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
         refine(g, f, cinfo.parameter.ty, wasmty::u32_);
         let result = peelStreamExpr(m, cinfo.body);
         let element = g.types.node(out_ty).a;
-        if result != 0 && !g.runtime_().has_fork && isScalarTag(tagOf(g, element)) {
+        if result != 0 && !mayFork(g, f) && isScalarTag(tagOf(g, element)) {
             let receiver, value = fullTraversal(g, f, m, count_node, cinfo.parameter.binding, result);
             if receiver != 0 && (tagOf(g, value.ty) == wasmty::Tag.array || tagOf(g, value.ty) == wasmty::Tag.view) &&
                 g.types.node(value.ty).a == element && findDirectArrayBySlot(f, w(g, value, 0)) < 0 {
@@ -4777,7 +4776,7 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
     let step, sterr = stride(g, f, element, id);
     if sterr != Error.none { return neverVal(), sterr; }
     let rt = g.runtime_();
-    let fast_eligible = !rt.has_fork && step > 0 && step <= 65536 && tagOf(g, dst.ty) == wasmty::Tag.array;
+    let fast_eligible = !mayFork(g, f) && step > 0 && step <= 65536 && tagOf(g, dst.ty) == wasmty::Tag.array;
     var dst_entry: u32 = 0xffffffff;
     var dst_len: u32 = 0;
     if fast_eligible {
@@ -4820,13 +4819,13 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
         lset(g, dst_base);
         let dst_ptr = emitOffsetAddress(g, f, dst_base, dst_len, step);
         let copy_bytes = emitScaledBytes(g, f, src_len, step);
-        if rt.has_fork {
+        if mayFork(g, f) {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
         }
         // A prelude wrapper resets the local loop depth when inlined.
         // Its caller may still be extending the array on every iteration.
-        var in_loop = nonempty || (f.loop_depth > 0 && !rt.has_fork);
-        if !in_loop && !rt.has_fork {
+        var in_loop = nonempty || (f.loop_depth > 0 && !mayFork(g, f));
+        if !in_loop && !mayFork(g, f) {
             for i in f.physical_labels_base..g.s.labels.len {
                 if g.s.labels[i].kind == emit::LabelKind.loop_ { in_loop = true; break; }
             }
@@ -4923,7 +4922,7 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
         op(g, OP_i32_add);
         ltee(g, f.append_length);
         storeI32(g, rt::entry_length);
-    } else if !g.runtime_().has_fork && step > 0 && step <= 65536 && ctag == wasmty::Tag.array {
+    } else if !mayFork(g, f) && step > 0 && step <= 65536 && ctag == wasmty::Tag.array {
         let wm = findWorkerM(f, w(g, container, 0), w(g, container, 1));
         var entry: u32 = 0;
         if append {
@@ -5017,7 +5016,7 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
     }
     let noted = noteStoreToSlot(g, f, w(g, container, 0), value);
     if noted != Error.none { return neverVal(), noted; }
-    if g.runtime_().has_fork {
+    if mayFork(g, f) {
         recordBeforeWrite(g, f, w(g, container, 0), address, 0, step);
     }
     let written = writeElement(g, f, address, 0, value, id);
@@ -5855,7 +5854,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             op(g, OP_i32_lt_u);
             trap(g, f);
             var entry: u32 = 0xffffffff;
-            if !rt.has_fork && step > 0 && step <= 65536 && tagOf(g, container.ty) == wasmty::Tag.array {
+            if !mayFork(g, f) && step > 0 && step <= 65536 && tagOf(g, container.ty) == wasmty::Tag.array {
                 entry = ensureCheckedGrow(g, f, container);
             }
             reserveArray(g, f, container, entry, cur_len, need_elems, step);

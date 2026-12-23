@@ -53,7 +53,7 @@ fn canReuseBoxedRoot(g: Generator&, f: Fn&, m: const Module&, info_root: u32, ro
     return false;
 }
 fn canDeferredReuseBoxed(g: Generator&, f: Fn&, m: const Module&, id: u32, value: Val, at: i64) -> bool {
-    if at != 0 || g.runtime_().has_fork || value.len != 1 { return false; }
+    if at != 0 || mayFork(g, f) || value.len != 1 { return false; }
     let info = m.updateInfo(id);
     let root_binding = localRef(m, info.root);
     if !canReuseBoxedRoot(g, f, m, info.root, root_binding) { return false; }
@@ -430,7 +430,7 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let prev_reuse_block = f.reuse_block;
     let prev_reuse_ty = f.reuse_ty;
     let prev_reuse_preexisting = f.reuse_preexisting;
-    if !(g.s.has_rt && g.s.rt.has_fork) {
+    if !(g.s.has_rt && mayFork(g, f)) {
         let root_binding = localRef(m, info.root);
         if canReuseBoxedRoot(g, f, m, info.root, root_binding) {
             let boxed, berr = isBoxed(g, f, root.ty, id);
@@ -686,7 +686,7 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
         if error != Error.none { return neverVal(), error; }
         target = recomputed;
     }
-    if g.runtime_().has_fork {
+    if mayFork(g, f) {
         let fb, berr = flatBytes(g, f, replacement.ty, id);
         if berr != Error.none { return neverVal(), berr; }
         recordBeforeWrite(g, f, w(g, container, 0), target, offset, fb);
@@ -694,7 +694,7 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     var written = Error.none;
     if whole_element {
         var stored = false;
-        if !g.runtime_().has_fork && rhs_safe && previous.len == replacement.len &&
+        if !mayFork(g, f) && rhs_safe && previous.len == replacement.len &&
             previous.ty == replacement.ty && previous.len > 1 {
             let plain, perr = g.types.isPlainMem(replacement.ty);
             var budget: i64 = 64;
@@ -703,7 +703,7 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
                 stored = true;
             }
         }
-        if !stored && !g.runtime_().has_fork && tagOf(g, container.ty) == wasmty::Tag.array &&
+        if !stored && !mayFork(g, f) && tagOf(g, container.ty) == wasmty::Tag.array &&
             tagOf(g, replacement.ty) == wasmty::Tag.nominal && replacement.len > 1 {
             let boxed_r, berr = isBoxed(g, f, replacement.ty, id);
             let plain_r, plerr = g.types.isPlainMem(replacement.ty);
@@ -942,7 +942,7 @@ recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Va
                 recordDirectArray(f, info.self_binding, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
             }
         }
-        if at == 0 && info.self_binding != 0 && !(g.s.has_rt && g.s.rt.has_fork) && !bindingCaptured(g, f, info.self_binding) {
+        if at == 0 && info.self_binding != 0 && !(g.s.has_rt && mayFork(g, f)) && !bindingCaptured(g, f, info.self_binding) {
             if f.reuse_block != 0 && value.len == 1 && f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id) {
                 let pre_flag: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
                 f.reuse_block = 0;

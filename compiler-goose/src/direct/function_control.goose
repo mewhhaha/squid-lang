@@ -902,7 +902,7 @@ fn matchBranchIndexedStore(
 // 5A: Branchless `select` (`cmov`) conversion for same-target scalar indexed updates:
 //   if cond: dst[k] := a; i += 1  else:  dst[k] := b; j += 1
 fn tryIfBranchlessStore(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
-    if g.runtime_().has_fork { return neverVal(), false, Error.none; }
+    if mayFork(g, f) { return neverVal(), false, Error.none; }
     var cond_id: u32 = 0;
     var dst_b: u32 = 0;
     var dst_root_node: u32 = 0;
@@ -3306,7 +3306,7 @@ fn isDirectRecordFieldArrayBinding(g: Generator&, f: const Fn&, m: const Module&
 }
 
 fn scanDeadFills(g: Generator&, f: Fn&, m: const Module&, children: const u32[:]) {
-    if g.runtime_().has_fork || f.tco_inhibit != 0 || children.len < 2 || f.skip_fill_len >= 8 { return; }
+    if mayFork(g, f) || f.tco_inhibit != 0 || children.len < 2 || f.skip_fill_len >= 8 { return; }
     for k in 0..(children.len - 1) {
         if f.skip_fill_len >= 8 { return; }
         let cn = m.node(children[k]);
@@ -3665,7 +3665,7 @@ recursive fn isBatchPushSafeExpr(g: const Generator&, unit: u32, id: u32, dest_b
 // stores + one `entry_length` store.
 fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> Val, i64, Error {
     let rt = g.runtime_();
-    if rt.has_fork || at + 1 >= children.len { return unitVal(), 0, Error.none; }
+    if mayFork(g, f) || at + 1 >= children.len { return unitVal(), 0, Error.none; }
     let m .= g.units[f.unit - 1];
     let dest_b, val0, bind0, ok0 = matchDirectPushStmt(m, children[at]);
     if !ok0 { return unitVal(), 0, Error.none; }
@@ -5699,7 +5699,7 @@ fn tryEmitVec3MaybeSimdUpdate(
     pos_inlined: BindingRef,
     pos_elem_ty: Ty,
 ) -> Val, bool, Error {
-    if g.runtime_().has_fork { return neverVal(), false, Error.none; }
+    if mayFork(g, f) { return neverVal(), false, Error.none; }
     var vm = Vec3MaybeMatch {};
     var matched = false;
     {
@@ -5780,7 +5780,7 @@ fn tryEmitVec3MaybeLoop4x(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var vm = Vec3MaybeMatch {};
@@ -6985,7 +6985,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var fbip_block: u32 = 0;
     var fbip_ty: Ty = 0;
     var fbip_preexisting: bool = false;
-    if split_input.len == 0 && !has_flat_input && inputs.len == 1 && !g.runtime_().has_fork {
+    if split_input.len == 0 && !has_flat_input && inputs.len == 1 && !mayFork(g, f) {
         let matched_binding = localRef(m, inputs[0]);
         if matched_binding != 0 && isUniqueBoxed(g, f, matched_binding) && uses(g, f, matched_binding) == 1 && !bindingCaptured(g, f, matched_binding) {
             let input_val = g.s.vals[values.start];
@@ -10502,7 +10502,7 @@ fn tryEmitArrayCopyRangeLoop(
     index: u32,
     end_local: u32,
 ) -> bool, Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return false, Error.none;
     }
     var dst_val = neverVal();
@@ -10925,7 +10925,7 @@ recursive fn tryEmitForeverSimdWindowLoop(
     range: CheckedRange,
     reciprocal_inputs: u32,
 ) -> bool, Error {
-    if g.runtime_().has_fork || f.in_specialized_loop || info.kind != core::LoopKind.forever {
+    if mayFork(g, f) || f.in_specialized_loop || info.kind != core::LoopKind.forever {
         return false, Error.none;
     }
     var x_loc: u32 = 0;
@@ -11198,7 +11198,7 @@ recursive fn tryEmitForeverEqBoundLoop(
     range: CheckedRange,
     reciprocal_inputs: u32,
 ) -> bool, Error {
-    if g.runtime_().has_fork || f.in_specialized_loop || f.spec_loop_depth > 0 || info.kind != core::LoopKind.forever {
+    if mayFork(g, f) || f.in_specialized_loop || f.spec_loop_depth > 0 || info.kind != core::LoopKind.forever {
         return false, Error.none;
     }
     var r_loc: u32 = 0;
@@ -12058,7 +12058,7 @@ recursive fn countBodyNodes(m: const Module&, id: u32, budget: i64&) -> bool {
 // constant arrays so `pool()` + `rt.check()` disappear and Cranelift can
 // constant-fold match dispatch on the iteration element.
 recursive fn tryUnrollConstArrayLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals, outgoing: Vals, slots: Words) -> bool, Error {
-    if g.runtime_().has_fork { return false, Error.none; }
+    if mayFork(g, f) { return false, Error.none; }
     if info.kind != core::LoopKind.array { return false, Error.none; }
     var target = BindingRef { 0, 0 };
     var elem_count: i64 = 0;
@@ -13432,7 +13432,7 @@ fn tryEmitAffineUnrollLoop(
             }
         }
         // Detect single associative accumulator `acc := acc (^|+) term(s_new)` for 16-wide v128 SIMD!
-        if !has_in_place && !g.runtime_().has_fork && carry_count == 2 && stmts_len == 2 {
+        if !has_in_place && !mayFork(g, f) && carry_count == 2 && stmts_len == 2 {
             let oc = 1 - affine_carry;
             let os = 1 - affine_stmt;
             let osn = m.node(stmts[os]);
@@ -13458,7 +13458,7 @@ fn tryEmitAffineUnrollLoop(
         // A masked slice of the next state can address an in-place array.
         // Generate keys in parallel, but keep the updates in source order:
         // two or more lanes may select the same element.
-        if has_in_place && !g.runtime_().has_fork && carry_count == 2 &&
+        if has_in_place && !mayFork(g, f) && carry_count == 2 &&
             stmts_len == 3 && affine_stmt == 0 {
             let key = m.node(stmts[1]);
             let last = m.node(stmts[2]);
@@ -15533,7 +15533,7 @@ fn tryEmitCopyTailLoop(
     iteration: Vals,
     carry_in_place: const bool[64]&,
 ) -> bool, Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return false, Error.none;
     }
     var i_ci: i64 = -1;
@@ -15955,7 +15955,7 @@ fn tryEmitByteScanLoop(
     iteration: Vals,
     carry_in_place: const bool[64]&,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return Error.none;
     }
     var idx_ci: i64 = -1;
@@ -16102,7 +16102,7 @@ fn tryEmitHalvingBinarySearchLoop(
     outgoing: Vals,
     carry_in_place: const bool[64]&,
 ) -> bool, Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return false, Error.none;
     }
     var base_ci: i64 = -1;
@@ -16483,7 +16483,7 @@ fn prepareLiteralScanSkip(
     info: core::LoopInfo,
     iteration: Vals,
 ) -> LiteralScanSkip {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return LiteralScanSkip {};
     }
     var idx_ci: i64 = -1;
@@ -16638,7 +16638,7 @@ fn tryEmitFastMergeLoop(
     range: CheckedRange,
     carry_in_place: const bool[64]&,
 ) -> bool, Error {
-    if g.runtime_().has_fork || f.in_specialized_loop || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || f.in_specialized_loop || info.kind != core::LoopKind.forever || info.body == 0 {
         return false, Error.none;
     }
     var i_ci: i64 = -1;
@@ -17076,7 +17076,7 @@ fn tryEmitStridedFillLoop(
     iteration: Vals,
     carry_in_place: const bool[64]&,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return Error.none;
     }
     var m_carry_idx: i64 = -1;
@@ -17631,7 +17631,7 @@ fn tryEmitStridedU32DotLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var acc_ci: i64 = -1;
@@ -17838,7 +17838,7 @@ fn tryEmitTiledU32MatmulColLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var a_b: u32 = 0;
@@ -18145,7 +18145,7 @@ fn tryEmitBlockedMatmulKLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var km = MatmulKMatch {};
@@ -18382,7 +18382,7 @@ fn tryEmitBlockedMatmulRowLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var km = MatmulKMatch {};
@@ -19923,7 +19923,7 @@ recursive fn emitLoopCore(
     if has_source && tagOf(g, source.ty) == wasmty::Tag.seq {
         return emitSeqLoopCore(g, f, id, info, iteration, outgoing, slots, index, source_base, source);
     }
-    if has_source && has_index && tagOf(g, source.ty) == wasmty::Tag.array && source_base == 0xffffffff && !g.runtime_().has_fork {
+    if has_source && has_index && tagOf(g, source.ty) == wasmty::Tag.array && source_base == 0xffffffff && !mayFork(g, f) {
         let fir_err = tryEmitForInArrayReduction(g, f, id, info, iteration, slots, index, end_loc, source);
         if fir_err != Error.none { return fir_err; }
     }
@@ -21467,7 +21467,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     // - `ensureCheckedGrow` for in-place carried arrays resized inside the loop, so
     //   every `push`/`extend`/`extend_view` inside the loop skips `runtime.check`.
     // - `ensureCheckedArray` for non-resized arrays read inside a `selective_resize` loop.
-    if !g.runtime_().has_fork {
+    if !mayFork(g, f) {
         for carry, ci in carries {
             if ci >= 64 || !carry_in_place[ci] { continue; }
             if findDirectArray(f, carry.incoming) >= 0 { continue; }
@@ -21900,7 +21900,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
     }
-    if !body_no_resize && selective_resize && info.kind == core::LoopKind.range && !g.runtime_().has_fork {
+    if !body_no_resize && selective_resize && info.kind == core::LoopKind.range && !mayFork(g, f) {
         let fp_err = tryEmitFastPushRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
@@ -21947,7 +21947,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if gcd_err != Error.none { return neverVal(), gcd_err; }
         }
     }
-    if !forever_emitted && info.kind == core::LoopKind.forever && !g.runtime_().has_fork {
+    if !forever_emitted && info.kind == core::LoopKind.forever && !mayFork(g, f) {
         let lu32_err = tryEmitLinesParseU32SimdLoop(g, f, id, info, iteration, slots, carry_in_place);
         if lu32_err != Error.none { return neverVal(), lu32_err; }
     }
@@ -21980,7 +21980,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
 
     // 4A: Deferred NaN canonicalization on pure-FP counted loops (`0..end-1` fast, final iter canonical).
     var emitted_loop = counted_done || forever_emitted;
-    if body_no_resize && !f.defer_f32_nan && !g.runtime_().has_fork && info.kind == core::LoopKind.range &&
+    if body_no_resize && !f.defer_f32_nan && !mayFork(g, f) && info.kind == core::LoopKind.range &&
         canDeferLoopF32Nan(g, f, g.units[f.unit - 1], id, info) {
         let end_loc = w(g, end, 0);
         let fast_end = local32(g, f);
@@ -22140,7 +22140,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     }
 
     // 4B-2: Pre-loop `CheckedLe` / masked / affine / converging-2ptr bounds hoisting.
-    if !emitted_loop && body_no_resize && !g.runtime_().has_fork && !f.in_specialized_loop && f.spec_loop_depth < 2 && !copy_tail_done {
+    if !emitted_loop && body_no_resize && !mayFork(g, f) && !f.in_specialized_loop && f.spec_loop_depth < 2 && !copy_tail_done {
         var le_a: u32[4] = [0; 4];
         var le_b: u32[4] = [0; 4];
         var le_count: i64 = 0;
@@ -22325,24 +22325,24 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         }
     }
 
-    if !emitted_loop && !u8_bitmask_done && !g.runtime_().has_fork &&
+    if !emitted_loop && !u8_bitmask_done && !mayFork(g, f) &&
         ((has_source && info.kind == core::LoopKind.array) || (has_index && !has_source && info.kind == core::LoopKind.range)) {
         let copied, err = tryEmitAppendSource(g, f, id, info, iteration, outgoing, source);
         if err != Error.none { return neverVal(), err; }
         emitted_loop = copied;
     }
-    if !emitted_loop && !body_no_resize && selective_resize && has_index && !has_source && info.kind == core::LoopKind.range && !g.runtime_().has_fork && !f.in_specialized_loop {
+    if !emitted_loop && !body_no_resize && selective_resize && has_index && !has_source && info.kind == core::LoopKind.range && !mayFork(g, f) && !f.in_specialized_loop {
         let append_done, append_err = tryEmitSingleAppendLoop(g, f, id, info, iteration, outgoing, slots, carry_in_place, index, w(g, end, 0), range, reciprocal_inputs);
         if append_err != Error.none { return neverVal(), append_err; }
         if append_done { emitted_loop = true; }
     }
 
-    if !emitted_loop && body_no_resize && !g.runtime_().has_fork && info.kind == core::LoopKind.forever && !copy_tail_done {
+    if !emitted_loop && body_no_resize && !mayFork(g, f) && info.kind == core::LoopKind.forever && !copy_tail_done {
         let sw_done, sw_err = tryEmitForeverSimdWindowLoop(g, f, id, info, iteration, outgoing, slots, carry_in_place, range, reciprocal_inputs);
         if sw_err != Error.none { return neverVal(), sw_err; }
         if sw_done { emitted_loop = true; }
     }
-    if !emitted_loop && body_no_resize && !g.runtime_().has_fork && info.kind == core::LoopKind.forever && !copy_tail_done {
+    if !emitted_loop && body_no_resize && !mayFork(g, f) && info.kind == core::LoopKind.forever && !copy_tail_done {
         let eq_done, eq_err = tryEmitForeverEqBoundLoop(g, f, id, info, iteration, outgoing, slots, carry_in_place, range, reciprocal_inputs);
         if eq_err != Error.none { return neverVal(), eq_err; }
         if eq_done { emitted_loop = true; }
@@ -22351,11 +22351,11 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         var end_loc: u32 = 0;
         if has_index { end_loc = w(g, end, 0); }
         var do_unroll2 = false;
-        if body_no_resize && !g.runtime_().has_fork && !f.in_specialized_loop && info.kind == core::LoopKind.forever && !has_index {
+        if body_no_resize && !mayFork(g, f) && !f.in_specialized_loop && info.kind == core::LoopKind.forever && !has_index {
             do_unroll2 = isPureScalarForeverBody(g, g.units[f.unit - 1], info.body);
         }
         var ramp_flag: u32 = 0xffffffff;
-        if body_no_resize && !g.runtime_().has_fork && !f.in_specialized_loop && info.kind == core::LoopKind.range {
+        if body_no_resize && !mayFork(g, f) && !f.in_specialized_loop && info.kind == core::LoopKind.range {
             ramp_flag = hoistSequenceRamp(g, f, m, id, info.body);
         }
         var ramp_if: u32 = 0;
@@ -23077,7 +23077,7 @@ fn buildFlatSumPayload(g: Generator&, f: Fn&, payload_ty: Ty, pat_bind_id: u32, 
 // forwards its handle unchanged, including the initial zero sentinel.
 recursive fn tryEmptySparkLoop(g: Generator&, f: Fn&, m: const Module&, seed: core::Node, loop_id: u32) -> Val, bool, Error {
     if m.node(seed.b).tag != core::Tag.array || m.children(seed.b).len != 0 ||
-        g.runtime_().has_fork || bindingCaptured(g, f, seed.a) ||
+        mayFork(g, f) || bindingCaptured(g, f, seed.a) ||
         ownedRefUses(g, f, seed.a) != 0 || ownedFlowUses(g, f, seed.a) != 1 { return neverVal(), false, Error.none; }
     let loop_info = m.loopInfo(loop_id);
     if loop_info.kind != core::LoopKind.range { return neverVal(), false, Error.none; }
@@ -23584,7 +23584,7 @@ fn overwrittenSparkCarry(g: Generator&, f: Fn&, m: const Module&, id: u32, out_t
 }
 
 fn findSparkReuseCandidate(g: Generator&, f: Fn&, m: const Module&, info: core::SparkInfo, out_ty: Ty, elem_ty: Ty) -> u32 {
-    if g.runtime_().has_fork { return 0; }
+    if mayFork(g, f) { return 0; }
     if tagOf(g, out_ty) != wasmty::Tag.array || !isScalarTag(tagOf(g, elem_ty)) { return 0; }
     if !info.is_range {
         let cand_b = localRef(m, info.source);
@@ -23931,7 +23931,7 @@ fn findParSparkReuseCandidate(
     out_ty: Ty,
     source_val: Val,
 ) -> u32 {
-    if g.runtime_().has_fork || info.is_range || info.init != 0 { return 0; }
+    if mayFork(g, f) || info.is_range || info.init != 0 { return 0; }
     let cand_b = localRef(m, info.source);
     if cand_b == 0 || !isUniqueOwned(g, f, cand_b) || bindingCaptured(g, f, cand_b) { return 0; }
     if ownedRefUses(g, f, cand_b) != 1 || ownedFlowUses(g, f, cand_b) != 0 { return 0; }
@@ -25128,7 +25128,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
 
     var reuse_cand: u32 = 0;
-    if info.is_range && !g.runtime_().has_fork && tagOf(g, out_ty) == wasmty::Tag.array && isScalarTag(tagOf(g, elem_ty)) {
+    if info.is_range && !mayFork(g, f) && tagOf(g, out_ty) == wasmty::Tag.array && isScalarTag(tagOf(g, elem_ty)) {
         reuse_cand = overwrittenSparkCarry(g, f, m, id, out_ty);
     }
     let overwrites = reuse_cand != 0;
