@@ -58,6 +58,40 @@ func Count.next (count: own Count): U32 =>
 // Without storage inside there is nothing that a caller could see change.
 func next_twice count => count.next + count.next
 
+// Only the part that holds the copy is given away.
+func push_field_beside x =>
+  let r = { count: 1u32, mine: x.copy, theirs: x }
+  return r.mine.push r.theirs.length
+
+func push_tuple_beside x =>
+  let pair = (x, x.copy)
+  let (_, mine) = pair
+  return mine.push 9u32
+
+func push_replaced_field x =>
+  let r = { items: x, count: 0u32 }
+  r.items := x.copy
+  r.count := 3
+  return r.items.push r.count
+
+func push_until xs -> limit =>
+  let mine = xs.copy
+  for i in 0u32..limit:
+    if i == 1u32:
+      mine := xs.copy
+      continue
+    if i == 3u32:
+      break
+    mine := mine.push i
+  return mine
+
+type Fresh is data = $Fresh { items: #[U32] }
+func Fresh.once (f: Fresh): #[U32] => f.items.copy
+func Fresh.again (f: Fresh): #[U32] => f.items.copy
+func push_either f -> first =>
+  let mine = if first then f.once else f.again
+  return mine.push 9u32
+
 @[test.suite]
 test "parts of a returned value can be given away":
   let xs = #[1u32, 2u32]
@@ -85,3 +119,13 @@ test "an untyped owner changes the value it was given":
   use test.eq "length of a borrower" #[1u32, 2u32, 2u32] (grow_by_length xs xs.copy)
   use test.eq "owning binder" #[1u32, 2u32, 9u32] (add_own_binder xs.copy)
   use test.eq "owned array" #[1u32, 2u32, 9u32] (add_owned xs)
+
+@[test.suite]
+test "a copy beside a borrowed value can be given away":
+  let xs = #[1u32, 2u32]
+  use test.eq "field" #[1u32, 2u32, 2u32] (push_field_beside xs)
+  use test.eq "tuple" #[1u32, 2u32, 9u32] (push_tuple_beside xs)
+  use test.eq "replaced field" #[1u32, 2u32, 3u32] (push_replaced_field xs)
+  use test.eq "loop" #[1u32, 2u32, 2u32] (push_until xs 6)
+  use test.eq "either method" #[1u32, 2u32, 9u32] (push_either ($Fresh { items: xs }) true)
+  use test.eq "argument is unchanged" #[1u32, 2u32] xs

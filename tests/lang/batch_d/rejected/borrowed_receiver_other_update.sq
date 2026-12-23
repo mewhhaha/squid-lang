@@ -1,0 +1,8 @@
+// rejects: own_argument
+func edit r -> k =>
+  r.n := k
+  return r.items.push 1u32
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit { items: x, n: 0u32 } n
+  return 100 * x.length + y.length

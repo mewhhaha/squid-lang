@@ -523,6 +523,7 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
         },
         project=>{
             if !sameCoreExpr(old_units,a,na.a,new_units,b,nb.a,locals,blocks,depth+1) { return false; }
+            if (na.c==core::is_borrowed)!=(nb.c==core::is_borrowed) || a.borrowedIf(na.c).len!=b.borrowedIf(nb.c).len { return false; }
             return sameProjection(a,na.b,b,nb.b);
         },
         update=>{

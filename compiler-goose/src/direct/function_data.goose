@@ -2379,13 +2379,12 @@ fn borrowsReceiver(g: Generator&, f: Fn&, m: const Module&, id: u32, target: Bin
     // Nobody can see a change to a value without storage.
     let held, error = g.holdsMemory(ty);
     if error != Error.none { g.dropFailure(); } else if !held { return false; }
-    var lender = m.node(id).c;
-    while lender >= core::borrowed_if_field {
-        let part = lender - core::borrowed_if_field;
-        if !selectsField(g, f, m, part) { return false; }
-        lender = m.node(part).c;
+    if m.node(id).c == core::is_borrowed { return true; }
+    var fields = true;
+    for part in m.borrowedIf(m.node(id).c) {
+        if part == 0 { if fields { return true; } fields = true; } else if fields { fields = selectsField(g, f, m, part); }
     }
-    return lender == core::is_borrowed;
+    return false;
 }
 fn selectsField(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     let n = m.node(id);

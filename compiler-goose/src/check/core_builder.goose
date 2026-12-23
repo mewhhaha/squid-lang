@@ -2986,7 +2986,7 @@ if error!=Error.none {return default<Module>(),error;
 if error!=Error.none {return default<Module>(),error;
 }var result=finished;
 result.unit=builder.source.checked.unit;
-if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];squid_check_uniqueness::check(result,rejected);if rejected.len==0 {squid_check_borrowed_receivers::mark(result);}if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
+if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];squid_check_uniqueness::check(result,rejected);if rejected.len==0 {let error=squid_check_borrowed_receivers::mark(owner,result);if error!=Error.none {return default<Module>(),error;}}if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
 if !declared_signatures_only {
 let error=squid_reuse_declaration_dependencies::capture(result,declarations,references,members);
 if error!=Error.none {return default<Module>(),error;
@@ -3310,6 +3310,7 @@ fn splice(self_:Builder&,owner:payload::Owner&,previous:const Module&,skip_root:
  var rejected:core::Diagnostic[>..<]=[];
  squid_check_uniqueness::checkSelected(result,edited[..],rejected);
  if rejected.len!=0 {return default<Module>(),Error.invalid_artifact;}
- squid_check_borrowed_receivers::mark(result);
+ let mark_error=squid_check_borrowed_receivers::mark(owner,result);
+ if mark_error!=Error.none {return default<Module>(),mark_error;}
  return result,Error.none;
 }
