@@ -13104,6 +13104,19 @@ recursive fn iteratorStatement(self_:Engine&,id:u32,kind:types::Tag)->Flow,Error
  let slot=if generic {ast::for_generic_body} else if push {ast::for_push_body} else {ast::for_cursor_body};
  let expansion=self_.tree.extra.items[syntax.c+slot];
  let saved=self_.push_input;
+ if push && self_.tree.node(expansion).tag==ast::tag_use_stmt {
+  // The initial array supplies the expected result type. Only the
+  // builder call is needed at runtime.
+  let builder=self_.tree.node(expansion);
+  let seed=self_.lookup(builder.a);
+  if !seed.present {return Flow{..},Error.core_limit;}
+  self_.push_input=PushInput{source:syntax.b};
+  let flow,err=self_.useStatement(expansion);
+  self_.push_input=saved;
+  if err!=Error.none {return flow,err;}
+  self_.iterator_bodies[self_.owner]=builder.b;
+  return flow,self_.constrain(self_.expr_types[builder.b],self_.bindings[seed.value].ty,builder.b);
+ }
  if push {
   // Both drivers begin with `use result <- source step seed`. The
   // source selected the protocol above. The seed contains carried

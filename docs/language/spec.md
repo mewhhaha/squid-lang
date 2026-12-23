@@ -1276,8 +1276,9 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      still be read through the result, the source of that row stays
      borrowed. This applies through a generic forwarding function and
      when a row is removed from the result. In `#[row | row <- rows]`
-     and `#[row | row <- rows.iter]` the borrow can end at the last
-     read of the result. Copy each row for an independent snapshot.
+     the borrow can end at the last read of the result whether `rows`
+     is an array, a cursor or a stream. Use `#[row.copy | row <- rows]`
+     for an independent snapshot of each row.
      For a method selected by
      result type, such as `collect`, its signature determines which parts
      may be shared. Determining the outer type selects the method even if

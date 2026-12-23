@@ -76,3 +76,13 @@ io remaining (n: U32): #[U32] =>
   if input.length < 2 or input[1].length == 0: return #[]
   input[1][0] := n
   return #[saved, input[1][0]]
+
+io streamed (n: U32): #[U32] =>
+  let input = #[#[11u32], #[17]]
+  let source = iter.from_iterable input
+  let result = #[row | row <- source]
+  if result.length < 2 or result[1].length == 0: return #[]
+  let saved = result[1][0]
+  if input.length < 2 or input[1].length == 0: return #[]
+  input[1][0] := n
+  return #[saved, input[1][0]]

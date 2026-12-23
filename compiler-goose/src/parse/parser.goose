@@ -2047,7 +2047,7 @@ fn push_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,body: Id,label:
  return add(p,tokens,a_for_stmt,pat,value,extra(p,tokens,[0 as u32,body,flags,expansion,label,suite_,mapping.start,mapping.len,after,generic]),start);
 }
 
-fn collection_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,end: Id,body: Id,explicit: bool,start: u32,label: Symbol=0,in_place: bool=false) -> Id {
+fn collection_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,end: Id,body: Id,explicit: bool,start: u32,label: Symbol=0,in_place: bool=false,collect: Symbol=0) -> Id {
  if p.failure!=Error.none { return 0; }
  var expansion: Id=0;
  let filters=!in_place && loop_pattern_can_fail(p.tree,pat);
@@ -2081,6 +2081,12 @@ fn collection_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,end: Id,b
   let iteration_body=list_node(p,tokens,a_block,statements.items,start); let iteration=add(p,tokens,a_forever_stmt,iteration_body,label,0,start); expansion=list_node(p,tokens,a_block,[initialize,iteration],start);
   statements.deinit(); }
  var explicit_flag: u32=0; if explicit { explicit_flag=1; } if in_place { explicit_flag=explicit_flag|2; }
+ if expansion!=0 && collect!=0 {
+  let name=add(p,tokens,a_string,intern(p,tokens,"collect"),0,0,start);
+  let rows=collection_intrinsic(p,tokens,"@type.result",[name,value],start);
+  let assign=add(p,tokens,a_use_stmt,collect,rows,0,start);
+  return add(p,tokens,a_for_stmt,pat,value,extra(p,tokens,[0 as u32,body,explicit_flag,expansion,label,assign,0,0,0,assign]),start);
+ }
  if expansion!=0 {return push_loop(p,tokens,native_pattern,value,native_body,label,expansion,explicit_flag,start);}
  return add(p,tokens,a_for_stmt,native_pattern,value,extra(p,tokens,[end,native_body,explicit_flag,expansion,label]),start);
 }
@@ -2344,12 +2350,12 @@ recursive fn comprehension_qualifiers(p: Parser&,source: const u8[:],tokens: con
  }
  expect(p,tokens,t_r_bracket);
 }
-fn wrap_comprehension(p: Parser&,tokens: const Token[:],qualifiers: const Qualifier[:],leaf: Id) -> Id {
+fn wrap_comprehension(p: Parser&,tokens: const Token[:],qualifiers: const Qualifier[:],leaf: Id,collect: Symbol=0) -> Id {
  var body=leaf;
  var index=qualifiers.len;
  while index!=0&&p.failure==Error.none {
   index--; let q=qualifiers[index]; var statement: Id=0;
-  if q.kind==0 { statement=collection_loop(p,tokens,q.pattern,q.value,q.end,body,false,q.start); }
+  if q.kind==0 { statement=collection_loop(p,tokens,q.pattern,q.value,q.end,body,false,q.start,0,false,collect); }
   else if q.kind==1 { statement=add(p,tokens,a_if_stmt,q.value,body,0,q.start); }
   else if q.kind==3 { statement=add(p,tokens,a_if_let_stmt,q.pattern,q.value,extra(p,tokens,[body,0 as u32]),q.start); }
   else { let binding=add(p,tokens,a_let_stmt,q.pattern,q.value,extra(p,tokens,[0 as u32,0,0,0,0]),q.start); var joined=ScratchIdBuffer {};  joined.append([binding]); for child in p.tree.children(body) { joined.push(child); } body=list_node(p,tokens,a_block,joined.items,q.start); joined.deinit(); continue; }
@@ -2368,7 +2374,15 @@ recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:]
  let appended=collection_intrinsic(p,tokens,"@storage.push",[receiver,result],start);
  let rebind=add(p,tokens,a_rebind_stmt,target,appended,0,start);
  let leaf=list_node(p,tokens,a_block,[rebind],start);
- let body=wrap_comprehension(p,tokens,qualifiers.items,leaf);
+ // An identity array comprehension over a push source can pass the
+ // source to the ordinary builder. Its generic step keeps row loans.
+ var collect: Symbol=0;
+ if p.failure==Error.none && collection_kind==0 && qualifiers.len==1 && p.tree.node(result).tag==a_name {
+  let q=qualifiers.items[0];
+  if q.kind==0 && q.end==0 && p.tree.node(q.pattern).tag==a_pattern_name &&
+      p.tree.node(q.pattern).a==p.tree.node(result).a {collect=accumulator;}
+ }
+ let body=wrap_comprehension(p,tokens,qualifiers.items,leaf,collect);
  let final=add(p,tokens,a_name,accumulator,0,0,start);
  let returned=add(p,tokens,a_return_stmt,final,0,0,start); if p.failure!=Error.none { let __cleanup_result_64_0: Id = 0; qualifiers.deinit(); return __cleanup_result_64_0; }
  var statements=ScratchIdBuffer {};  statements.append([initial]); for child in p.tree.children(body) { statements.push(child); } statements.push(returned); let __cleanup_result_65_0: Id = list_node(p,tokens,a_block,statements.items,start); statements.deinit(); qualifiers.deinit(); return __cleanup_result_65_0;

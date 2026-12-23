@@ -46,7 +46,7 @@ class OwnershipPaths(unittest.TestCase):
         for name, result in [("resume", "22"), ("edit", "7"), ("snapshots", "#[11, 5]"),
                              ("independent", "#[17, 5]"), ("appended", "9"),
                              ("comprehension", "#[11, 5]"), ("remaining", "#[17, 5]"),
-                             ("driven", "#[5, 5]")]:
+                             ("driven", "#[5, 5]"), ("streamed", "#[17, 5]")]:
             with self.subTest(method=name):
                 self.assertEqual(cli("run", self.module, name, "5"), result)
 
@@ -65,6 +65,7 @@ io run (n: U32): U32 =>
                        "rows.forwarded (iter.from_array input)",
                        "rows.append (iter.from_array input) #[]", "rows.append_view input #[]",
                        "#[row | row <- input]", "#[row | row <- input.iter]",
+                       "#[row | row <- (iter.from_iterable input)]",
                        "#[row | row <- #[r | r <- &input[..]]]"]:
             for action in [
                 "result[0][0] := n\n  return input[0][0]",

@@ -154,6 +154,7 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 for name, result in [
                     ("packed", values), ("queued", values), ("both", both),
                     ("effectful", [x + 7 for x in values]),
+                    ("materialized", [n, 2 * sum(values), sum(values), sum(values)]),
                 ]:
                     with self.subTest(export=name, n=n):
                         self.assertEqual(cli("run", self.wasm, name, str(n)), f"#{result}")
