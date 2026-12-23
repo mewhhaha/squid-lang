@@ -2618,24 +2618,7 @@ fn tryEmitVectorSpark(
     plan.byte_off_local = byte_off;
 
     // Pre-splat outer loop-invariant scalar captures and canonical NaN vector once before OP_loop.
-    for hi in 0..plan.hoisted_len {
-        let h = plan.hoisted[hi];
-        let vl = local(g, f, VT_v128);
-        if h.tag == wasmty::Tag.boolean {
-            i32Const(g, 0);
-            lget(g, h.scalar_local);
-            op(g, OP_i32_sub);
-            simdOp(g, SIMD_i32x4_splat);
-        } else if h.tag == wasmty::Tag.f32_ {
-            lget(g, h.scalar_local);
-            simdOp(g, SIMD_f32x4_splat);
-        } else {
-            lget(g, h.scalar_local);
-            simdOp(g, SIMD_i32x4_splat);
-        }
-        lset(g, vl);
-        plan.hoisted[hi].vlocal = vl;
-    }
+    emitHoistPlanScalars(g, f, plan);
     if plan.uses_f32_canon && !f.defer_f32_nan && g.s.float_bits_observable {
         let nl = local(g, f, VT_v128);
         v128Const4(g, 0x7fc00000);
@@ -3350,24 +3333,7 @@ fn tryEmitVectorSoaSparkChunkImpl(
     plan.locals_len = pre_check_locals;
 
     // Pre-splat hoisted outer scalars & evaluate call scalar arguments once before the loop.
-    for hi in 0..plan.hoisted_len {
-        let h = plan.hoisted[hi];
-        let vl = local(g, f, VT_v128);
-        if h.tag == wasmty::Tag.boolean {
-            i32Const(g, 0);
-            lget(g, h.scalar_local);
-            op(g, OP_i32_sub);
-            simdOp(g, SIMD_i32x4_splat);
-        } else if h.tag == wasmty::Tag.f32_ {
-            lget(g, h.scalar_local);
-            simdOp(g, SIMD_f32x4_splat);
-        } else {
-            lget(g, h.scalar_local);
-            simdOp(g, SIMD_i32x4_splat);
-        }
-        lset(g, vl);
-        plan.hoisted[hi].vlocal = vl;
-    }
+    emitHoistPlanScalars(g, f, plan);
     if plan.uses_f32_canon && !f.defer_f32_nan && g.s.float_bits_observable {
         let nl = local(g, f, VT_v128);
         v128Const4(g, 0x7fc00000);
@@ -4084,24 +4050,7 @@ fn tryEmitVectorForLoop(
     plan.byte_off_local = byte_off;
 
     // Pre-splat outer loop-invariant scalar captures and canonical NaN vector once before OP_loop.
-    for hi in 0..plan.hoisted_len {
-        let h = plan.hoisted[hi];
-        let vl = local(g, f, VT_v128);
-        if h.tag == wasmty::Tag.boolean {
-            i32Const(g, 0);
-            lget(g, h.scalar_local);
-            op(g, OP_i32_sub);
-            simdOp(g, SIMD_i32x4_splat);
-        } else if h.tag == wasmty::Tag.f32_ {
-            lget(g, h.scalar_local);
-            simdOp(g, SIMD_f32x4_splat);
-        } else {
-            lget(g, h.scalar_local);
-            simdOp(g, SIMD_i32x4_splat);
-        }
-        lset(g, vl);
-        plan.hoisted[hi].vlocal = vl;
-    }
+    emitHoistPlanScalars(g, f, plan);
     if plan.uses_f32_canon && !f.defer_f32_nan {
         let nl = local(g, f, VT_v128);
         v128Const4(g, 0x7fc00000);
@@ -7978,34 +7927,89 @@ fn finishStreamStep(g: Generator&, f: Fn&, state: Val, index: u32) {
     close(g, f);
 }
 
+fn splatScalar(g: Generator&, f: Fn&, tag: wasmty::Tag, scalar: u32) -> u32 {
+    let v = local(g, f, VT_v128);
+    if tag == wasmty::Tag.boolean { i32Const(g, 0); }
+    lget(g, scalar);
+    if tag == wasmty::Tag.boolean { op(g, OP_i32_sub); }
+    if tag == wasmty::Tag.f32_ { simdOp(g, SIMD_f32x4_splat); }
+    else { simdOp(g, SIMD_i32x4_splat); }
+    lset(g, v);
+    return v;
+}
+
 fn emitHoistPlanScalars(g: Generator&, f: Fn&, plan: SparkVecPlan&) {
     for hi in 0..plan.hoisted_len {
-        let hl = local(g, f, VT_v128);
-        if plan.hoisted[hi].tag == wasmty::Tag.boolean {
-            i32Const(g, 0);
-            lget(g, plan.hoisted[hi].scalar_local);
-            op(g, OP_i32_sub);
-            simdOp(g, SIMD_i32x4_splat);
-        } else if plan.hoisted[hi].tag == wasmty::Tag.f32_ {
-            lget(g, plan.hoisted[hi].scalar_local);
-            simdOp(g, SIMD_f32x4_splat);
-        } else {
-            lget(g, plan.hoisted[hi].scalar_local);
-            simdOp(g, SIMD_i32x4_splat);
-        }
-        lset(g, hl);
-        plan.hoisted[hi].vlocal = hl;
+        let h = plan.hoisted[hi];
+        plan.hoisted[hi].vlocal = splatScalar(g, f, h.tag, h.scalar_local);
     }
 }
 
-// Named functions and saved lambdas reach @array.generate as values.
-// Reuse the literal generator's vector loop for a known, capture-free body.
+// A materialized target is usable only with its original slot, exact
+// capture layout and type environment. An unrecognized arm stays scalar.
+fn generatorChoice(g: Generator&, f: const Fn&, source: Val, member: u32, kc: KnownClosure&) -> bool {
+    let unit = squid_direct_lambda_sets::lambdaUnit(g, member);
+    let node = squid_direct_lambda_sets::lambdaId(g, member);
+    let kind = squid_direct_lambda_sets::lambdaKind(g, member);
+    var key = InstanceKey { squid_direct_emit::InstanceKind.partial, unit, node, source.ty, 0, 0 };
+    kc = KnownClosure { fn_local: w(g, source, 0), env_local: w(g, source, 1), kind: 1, unit: unit, id: node };
+    var captures = Tys {};
+    if kind == squid_direct_lambda_sets::KIND_CLOSURE {
+        if !g.hasUnit(unit) || (squid_direct_lambda_sets::lambdaFlags(g, member) & squid_direct_lambda_sets::LAMBDA_UNSAFE) != 0 { return false; }
+        let m .= g.units[unit - 1];
+        let ids = m.closureCaptures(node);
+        if ids.len > 4 { return false; }
+        for binding, ci in ids {
+            let ty, err = g.types.lower(m, m.binding(binding).ty, Env {});
+            if err != Error.none { g.dropFailure(); return false; }
+            if !isSparkLaneTag(tagOf(g, ty)) { return false; }
+            kc.cap_tys[ci] = ty;
+            kc.cap_bindings[ci] = binding;
+        }
+        captures = g.saveTys(kc.cap_tys[..ids.len]);
+        kc.caps_from_env = true;
+        kc.cap_count = ids.len as u8;
+        kc.kind = 2;
+        key.kind = squid_direct_emit::InstanceKind.lambda;
+        key.parent = f.instance_id;
+        if squid_direct_lambda_sets::isCanonicalClosure(g, unit, node) { key.parent = 0xffffffff; }
+    } else if kind != squid_direct_lambda_sets::KIND_NAMED || squid_direct_lambda_sets::lambdaArity(g, member) != 0 {
+        return false;
+    }
+    let inst, found = g.findWithCaptures(key, captures);
+    if !found || (g.s.instances[inst].slot & squid_direct_emit::PAR_PROV_BIT) != 0 {
+        if g.s.parallel_readonly { g.s.parallel_aborted = true; }
+        return false;
+    }
+    if !g.s.instances[inst].closure { return false; }
+    kc.instance_id = inst;
+    kc.lambda_env = g.s.instances[inst].env;
+    return true;
+}
+
+// Reuse the literal generator's vector loop and its scalar tail. Limit
+// duplication to two choices, testing the table slot once per array.
 fn tryEmitKnownVectorGenerate(g: Generator&, f: Fn&, source: Val, count: u32, element: Ty, step: u32, index: u32, base: u32) -> Error {
-    if source.len != 2 || !isSparkLaneTag(tagOf(g, element)) { return Error.none; }
+    if source.len != 2 || !isSparkLaneTag(tagOf(g, element)) || g.runtime_().has_fork { return Error.none; }
     let known = findKnownClosure(f, w(g, source, 0), w(g, source, 1));
-    if known < 0 { return Error.none; }
-    let kc = f.known_closures[known];
-    if kc.cap_count != 0 || kc.wide_caps.len != 0 || !g.hasUnit(kc.unit) { return Error.none; }
+    if known >= 0 {
+        let kc = f.known_closures[known];
+        return vectorGenerator(g, f, kc, count, element, step, index, base);
+    }
+    if source.targets == 0 || g.s.replaying || squid_direct_lambda_sets::setLength(g, source.targets) != 2 { return Error.none; }
+    for i in 0..2 {
+        let member = squid_direct_lambda_sets::setMember(g, source.targets, i as u32);
+        var kc = KnownClosure {};
+        if !generatorChoice(g, f, source, member, kc) { continue; }
+        let target = g.s.instances[kc.instance_id].slot;
+        let err = vectorGenerator(g, f, kc, count, element, step, index, base, target);
+        if err != Error.none { return err; }
+    }
+    return Error.none;
+}
+
+fn vectorGenerator(g: Generator&, f: Fn&, kc: const KnownClosure&, count: u32, element: Ty, step: u32, index: u32, base: u32, target: u32 = 0xffffffff) -> Error {
+    if kc.cap_count > 4 || kc.wide_caps.len != 0 || !g.hasUnit(kc.unit) { return Error.none; }
     let m .= g.units[kc.unit - 1];
     if kc.kind == 1 {
         if squid_parse_ast::isNoInlineHint(m.binding(kc.id).capability_parameters.inline_hint) { return Error.none; }
@@ -8018,7 +8022,7 @@ fn tryEmitKnownVectorGenerate(g: Generator&, f: Fn&, source: Val, count: u32, el
     g.types.match_(m, m.typeOf(body), element, stage.env);
     let ptr = local32(g, f);
     lget(g, base); lset(g, ptr);
-    return tryEmitVectorGenerateLoop(g, f, count, stage, tagOf(g, element), step, index, ptr);
+    return tryEmitVectorGenerateLoop(g, f, count, stage, tagOf(g, element), step, index, ptr, kc, target);
 }
 
 // Generate groups of 16, then groups of four. The scalar loop starts
@@ -8032,6 +8036,8 @@ fn tryEmitVectorGenerateLoop(
     step: u32,
     index: u32,
     ptr: u32,
+    kc: const KnownClosure&,
+    target: u32 = 0xffffffff,
 ) -> Error {
     if g.runtime_().has_fork || !isSparkLaneTag(elem_tag) {
         return Error.none;
@@ -8051,6 +8057,23 @@ fn tryEmitVectorGenerateLoop(
         is_mask: false,
         invariant: false,
     };
+    for ci in 0..(kc.cap_count as i64) {
+        var ty = kc.cap_tys[ci];
+        var loc: u32 = 0xffffffff;
+        if !kc.caps_from_env {
+            let capture = kc.caps[ci];
+            if capture.len != 1 { return Error.none; }
+            ty = capture.ty;
+            loc = w(g, capture, 0);
+        }
+        let tag = tagOf(g, ty);
+        if !isSparkLaneTag(tag) { return Error.none; }
+        plan.locals[ci + 1] = SparkVecLocal {
+            unit: kc.unit, binding: kc.cap_bindings[ci], tag: tag,
+            is_mask: tag == wasmty::Tag.boolean, invariant: true, scalar_local: loc,
+        };
+        plan.locals_len += 1;
+    }
     if !checkVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, 0, 0, true) {
         return Error.none;
     }
@@ -8067,8 +8090,21 @@ fn tryEmitVectorGenerateLoop(
     lget(g, vec_end);
     i32Const(g, 0);
     op(g, OP_i32_gt_u);
+    if target != 0xffffffff {
+        lget(g, kc.fn_local); i32Const(g, target); op(g, OP_i32_eq); op(g, OP_i32_and);
+    }
     let guard_if = open(g, f, OP_if_);
 
+    // Only the active closure can read its environment.
+    if kc.caps_from_env && kc.cap_count != 0 {
+        var loaded = kc;
+        if !lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, kc.cap_count as i64, loaded) { return Error.unsupported; }
+        for ci in 0..(kc.cap_count as i64) { plan.locals[ci + 1].scalar_local = w(g, loaded.caps[ci], 0); }
+    }
+    for ci in 0..(kc.cap_count as i64) {
+        let item = plan.locals[ci + 1];
+        plan.locals[ci + 1].vlocal = splatScalar(g, f, item.tag, item.scalar_local);
+    }
     emitHoistPlanScalars(g, f, plan);
     if elem_tag == wasmty::Tag.f32_ && plan.uses_f32_canon && !f.defer_f32_nan {
         plan.nan_vlocal = local(g, f, VT_v128);
@@ -8083,108 +8119,35 @@ fn tryEmitVectorGenerateLoop(
     lset(g, vstep4);
     plan.locals[0].vlocal = vidx;
 
-    let vec_end16 = local32(g, f);
-    lget(g, count);
-    i32Const(g, 0xfffffff0);
-    op(g, OP_i32_and);
-    lset(g, vec_end16);
-
-    let exit16 = open(g, f, OP_block);
-    let top16 = open(g, f, OP_loop);
-    lget(g, index);
-    lget(g, vec_end16);
-    op(g, OP_i32_ge_u);
-    br(g, f, OP_br_if, exit16);
-    if elem_tag == wasmty::Tag.u8_ {
-        let v0 = local(g, f, VT_v128);
-        let v1 = local(g, f, VT_v128);
-        let v2 = local(g, f, VT_v128);
-        let v3 = local(g, f, VT_v128);
-        let vs: u32[4] = [v0, v1, v2, v3];
-        for ustep in 0..4 {
-            let eerr = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
-            if eerr != Error.none { return eerr; }
-            lset(g, vs[ustep]);
-            lget(g, vidx);
-            lget(g, vstep4);
-            simdOp(g, SIMD_i32x4_add);
-            lset(g, vidx);
+    for width in [16 as u32, 4] {
+        var end = vec_end;
+        if width == 16 {
+            end = local32(g, f);
+            lget(g, count); i32Const(g, 0xfffffff0); op(g, OP_i32_and); lset(g, end);
         }
-        emitStoreU8x16(g, f, ptr, v0, v1, v2, v3, 0, false);
-        lget(g, ptr);
-        i32Const(g, 16);
-        op(g, OP_i32_add);
-        lset(g, ptr);
-    } else if elem_tag == wasmty::Tag.boolean {
-        for ustep in 0..4 {
-            lget(g, ptr);
-            let eerr = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
-            if eerr != Error.none { return eerr; }
-            emitStoreBool4Mask(g, f, (ustep as u32) * 4);
-            lget(g, vidx);
-            lget(g, vstep4);
-            simdOp(g, SIMD_i32x4_add);
-            lset(g, vidx);
+        let exit = open(g, f, OP_block);
+        let top = open(g, f, OP_loop);
+        lget(g, index); lget(g, end); op(g, OP_i32_ge_u); br(g, f, OP_br_if, exit);
+        let pack = width == 16 && elem_tag == wasmty::Tag.u8_;
+        var bytes: u32[4] = [0; 4];
+        if pack { for at in 0..4 { bytes[at] = local(g, f, VT_v128); } }
+        for at in 0..(width / 4) {
+            if !pack { lget(g, ptr); }
+            let err = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
+            if err != Error.none { return err; }
+            if pack { lset(g, bytes[at]); }
+            else if elem_tag == wasmty::Tag.u8_ { emitStoreU8x4(g, f, 0, false); }
+            else if elem_tag == wasmty::Tag.boolean { emitStoreBool4Mask(g, f, (at as u32) * 4); }
+            else { simdMemOp(g, SIMD_v128_store, 2, (at as u32) * 16); }
+            lget(g, vidx); lget(g, vstep4); simdOp(g, SIMD_i32x4_add); lset(g, vidx);
         }
-        lget(g, ptr);
-        i32Const(g, 16);
-        op(g, OP_i32_add);
-        lset(g, ptr);
-    } else {
-        for ustep in 0..4 {
-            lget(g, ptr);
-            let eerr = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
-            if eerr != Error.none { return eerr; }
-            simdMemOp(g, SIMD_v128_store, 2, (ustep as u32) * 16);
-            lget(g, vidx);
-            lget(g, vstep4);
-            simdOp(g, SIMD_i32x4_add);
-            lset(g, vidx);
-        }
-        lget(g, ptr);
-        i32Const(g, 64);
-        op(g, OP_i32_add);
-        lset(g, ptr);
+        if pack { emitStoreU8x16(g, f, ptr, bytes[0], bytes[1], bytes[2], bytes[3], 0, false); }
+        lget(g, ptr); i32Const(g, step * width); op(g, OP_i32_add); lset(g, ptr);
+        lget(g, index); i32Const(g, width); op(g, OP_i32_add); lset(g, index);
+        br(g, f, OP_br, top);
+        close(g, f);
+        close(g, f);
     }
-    lget(g, index);
-    i32Const(g, 16);
-    op(g, OP_i32_add);
-    lset(g, index);
-    br(g, f, OP_br, top16);
-    close(g, f);
-    close(g, f);
-
-    let exit4 = open(g, f, OP_block);
-    let top4 = open(g, f, OP_loop);
-    lget(g, index);
-    lget(g, vec_end);
-    op(g, OP_i32_ge_u);
-    br(g, f, OP_br_if, exit4);
-    lget(g, ptr);
-    let eerr4 = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
-    if eerr4 != Error.none { return eerr4; }
-    if elem_tag == wasmty::Tag.u8_ {
-        emitStoreU8x4(g, f, 0, false);
-    } else if elem_tag == wasmty::Tag.boolean {
-        emitStoreBool4Mask(g, f, 0);
-    } else {
-        simdMemOp(g, SIMD_v128_store, 2, 0);
-    }
-    lget(g, ptr);
-    i32Const(g, step * 4);
-    op(g, OP_i32_add);
-    lset(g, ptr);
-    lget(g, vidx);
-    lget(g, vstep4);
-    simdOp(g, SIMD_i32x4_add);
-    lset(g, vidx);
-    lget(g, index);
-    i32Const(g, 4);
-    op(g, OP_i32_add);
-    lset(g, index);
-    br(g, f, OP_br, top4);
-    close(g, f);
-    close(g, f);
 
     popCheckedArraysAt(f, guard_if);
     close(g, f);
@@ -9566,19 +9529,7 @@ fn tryEmitVectorEscapeLoop(
     let limit_loc = w(g, lim_val, 0);
 
     // Pre-splat all loop-invariant outer scalars (e.g., `inv`, `ci`) ONCE before the SIMD loops!
-    for hi in 0..plan.hoisted_len {
-        let h = plan.hoisted[hi];
-        let vl = local(g, f, VT_v128);
-        if h.tag == wasmty::Tag.boolean {
-            i32Const(g, 0); lget(g, h.scalar_local); op(g, OP_i32_sub); simdOp(g, SIMD_i32x4_splat);
-        } else if h.tag == wasmty::Tag.f32_ {
-            lget(g, h.scalar_local); simdOp(g, SIMD_f32x4_splat);
-        } else {
-            lget(g, h.scalar_local); simdOp(g, SIMD_i32x4_splat);
-        }
-        lset(g, vl);
-        plan.hoisted[hi].vlocal = vl;
-    }
+    emitHoistPlanScalars(g, f, plan);
     // Pre-hoist loop-invariant v128 constants (e.g., `4.0f32`, `2.0f32`) out of the inner escape loop!
     {
         let m_c .= g.units[f.unit - 1];
@@ -10113,19 +10064,7 @@ fn tryEmitAffineInitLoop(
     }
     let run_if = open(g, f, OP_if_);
 
-    for hi in 0..plan.hoisted_len {
-        let h = plan.hoisted[hi];
-        let vl = local(g, f, VT_v128);
-        if h.tag == wasmty::Tag.boolean {
-            i32Const(g, 0); lget(g, h.scalar_local); op(g, OP_i32_sub); simdOp(g, SIMD_i32x4_splat);
-        } else if h.tag == wasmty::Tag.f32_ {
-            lget(g, h.scalar_local); simdOp(g, SIMD_f32x4_splat);
-        } else {
-            lget(g, h.scalar_local); simdOp(g, SIMD_i32x4_splat);
-        }
-        lset(g, vl);
-        plan.hoisted[hi].vlocal = vl;
-    }
+    emitHoistPlanScalars(g, f, plan);
     if plan.uses_f32_canon && !f.defer_f32_nan {
         let nl = local(g, f, VT_v128);
         v128Const4(g, 0x7fc00000);

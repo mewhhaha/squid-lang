@@ -4684,7 +4684,8 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
     lget(g, base);
     lset(g, ptr);
     let stage = StreamStage { unit: f.unit, param: param_binding, expr: body_node, env: f.env };
-    let vg_err = tryEmitVectorGenerateLoop(g, f, count, stage, tagOf(g, elem_ty), step, index, ptr);
+    let none = KnownClosure {};
+    let vg_err = tryEmitVectorGenerateLoop(g, f, count, stage, tagOf(g, elem_ty), step, index, ptr, none);
     if vg_err != Error.none { return neverVal(), false, vg_err; }
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);

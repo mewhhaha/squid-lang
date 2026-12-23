@@ -22,3 +22,58 @@ io checked (n: U32): #[U32] => array.generate n formulas.divide
 io rows (n: U32): #[U32] =>
   let items = array.generate n formulas.row
   return #[x | row <- items, x <- row]
+
+io selected (n: U32): #[U32] =>
+  let f = if n % 2 == 0 then formulas.mix else formulas.divide
+  return array.generate n f
+
+io selected_names (n: U32): #[U32] =>
+  let f = if n % 2 == 0 then formulas.mix else formulas.separate
+  return array.generate n f
+
+io snapshot (n: U32): #[U32] =>
+  let shift = n % 5
+  let offset = n + 4
+  let f = func (i: U32) => (i << shift) + offset
+  offset := self + 91
+  shift := self + 2
+  let xs = array.generate n f
+  return xs.push (offset + shift)
+
+io dynamic (n: U32): #[U32] =>
+  let low = 13 + n
+  let scale = n + 7
+  let high = 51 + n
+  let shift = n % 5
+  let f = if n % 2 == 0 then (func i => low + scale * i) else (func i => high - (i << shift))
+  return array.generate n f
+
+io mixed (n: U32): #[U32] =>
+  let flag = n % 3 == 1
+  let f = if n % 2 == 0 then formulas.mix else (func i => if flag then i + n else n - i)
+  return array.generate n f
+
+io repeated (n: U32): #[U32] =>
+  let out = #[]
+  for k in 0..3:
+    let bias = n + k
+    let f = func (i: U32) => i * k + bias
+    let xs = array.generate n f
+    out := self.extend xs
+  return out
+
+io floating (n: U32): #[F32] =>
+  let offset = if n % 3 == 1 then 11.5f32 else 2.5f32
+  let f = if n % 2 == 0 then (func i => offset * 3.0f32) else (func i => offset + 1.0f32)
+  return array.generate n f
+
+io booleans (n: U32): #[U32] =>
+  let flag = n % 3 == 1
+  let f = func i => (i < 9) == flag
+  let xs = array.generate n f
+  return #[if x then 1u32 else 0u32 | x <- xs]
+
+io bytes (n: U32): #[U8] =>
+  let offset = if n % 3 == 1 then 201u8 else 7u8
+  let f = func i => if i < 13 then offset else 254u8
+  return array.generate n f

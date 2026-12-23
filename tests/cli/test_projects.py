@@ -343,7 +343,69 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 self.wasm.write_bytes(edited.wasm)
                 for name in ("named", "raw", "forwarded"):
                     self.assertEqual(cli("run", self.wasm, name, "17"), "#" + str(expected))
+                for name in ("selected_names", "selected", "mixed"):
+                    self.assertEqual(cli("run", self.wasm, name, "16"), "#" + str(expected[:16]))
+                untouched = [(i * 73 + 19) & 255 for i in range(17)]
+                self.assertEqual(cli("run", self.wasm, "selected_names", "17"), "#" + str(untouched))
             self.assertEqual(edited.wasm, baseline.wasm)
+
+    def test_selected_generators_retain_scalar_captures(self):
+        for path in (ROOT / "compiler-goose/tests/fixtures/array_generators").glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+            for name in ("selected", "selected_names", "snapshot", "dynamic", "mixed",
+                         "repeated", "floating", "booleans", "bytes"):
+                body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
+                self.assertRegex(body, r"\b(i32|f32)x4\.", name)
+            # Exercise each branch, empty input, both vector loops and every tail.
+            for n in (0, 1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 16, 17, 18, 19, 32, 63, 64, 65):
+                mix = [(i * 73 + 19) & 255 for i in range(n)]
+                shift = n % 5
+                flag = n % 3 == 1
+                offset = 2.5
+                byte = 7
+                if flag:
+                    offset = 11.5
+                    byte = 201
+                if n % 2:
+                    cli("run", self.wasm, "selected", str(n), status=3)
+                    chosen = [(51 + n - (i << shift)) & 0xFFFFFFFF for i in range(n)]
+                    mixed = [n - i for i in range(n)]
+                    if flag:
+                        mixed = [n + i for i in range(n)]
+                    number = offset + 1
+                else:
+                    self.assertEqual(cli("run", self.wasm, "selected", str(n)), "#" + str(mix))
+                    chosen = [13 + n + (n + 7) * i for i in range(n)]
+                    mixed = mix
+                    number = offset * 3
+                for name, result in [
+                    ("selected_names", mix),
+                    ("snapshot", [(i << shift) + n + 4 for i in range(n)] + [n + shift + 97]),
+                    ("dynamic", chosen), ("mixed", mixed),
+                    ("repeated", [i * k + n + k for k in range(3) for i in range(n)]),
+                    ("floating", [number] * n),
+                    ("booleans", [int((i < 9) == flag) for i in range(n)]),
+                    ("bytes", [byte] * min(13, n) + [254] * max(n - 13, 0)),
+                ]:
+                    with self.subTest(name=name, n=n):
+                        self.assertEqual(cli("run", self.wasm, name, str(n)), "#" + str(result))
+
+            source = self.entry.read_text()
+            for bias in (27, 13):
+                edited = source.replace("low = 13", f"low = {bias}")
+                result = server.build(sources={self.entry: edited})
+                self.assertTrue(result.success, result.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(result.wasm, cold.build(sources={self.entry: edited}).wasm)
+                self.wasm.write_bytes(result.wasm)
+                expected = [bias + 18 + 25 * i for i in range(18)]
+                self.assertEqual(cli("run", self.wasm, "dynamic", "18"), "#" + str(expected))
+            self.assertEqual(result.wasm, baseline.wasm)
 
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"
