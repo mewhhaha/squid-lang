@@ -2353,7 +2353,7 @@
       "shared_uses": 0,
       "use_expansions": 0
      },
-     "core_nodes": 23155,
+     "core_nodes": 23234,
      "effect_rows": 90,
      "emitted_functions": 38,
      "filename": "direct/dispatch.sq",
@@ -2362,10 +2362,10 @@
      "kind": "compilation",
      "row_versions": 32,
      "shared_modules": 0,
-     "source_bytes": 261056,
+     "source_bytes": 261707,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 28103,
+     "syntax_nodes": 28234,
      "type_nodes": 650,
      "type_versions": 39,
      "wasm_bytes": 5533
@@ -8023,7 +8023,7 @@
       "shared_uses": 1,
       "use_expansions": 1
      },
-     "core_nodes": 27194,
+     "core_nodes": 27273,
      "effect_rows": 236,
      "emitted_functions": 48,
      "filename": "scoped-loop-refinement.sq",
@@ -8032,10 +8032,10 @@
      "kind": "compilation",
      "row_versions": 123,
      "shared_modules": 0,
-     "source_bytes": 302359,
+     "source_bytes": 303010,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34722,
+     "syntax_nodes": 34853,
      "type_nodes": 1489,
      "type_versions": 154,
      "wasm_bytes": 11119
