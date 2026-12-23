@@ -37,3 +37,27 @@ io fresh (n: U32): U32 =>
   let generate = func () => iter.range 0 n
   let sum = func () => iter.sum (generate ())
   return sum () + sum ()
+
+io separate (n: U32): U32 =>
+  let xs = #[n]
+  let ys = ~[n]
+  let a = xs.iter
+  let b = ys.iter
+  let combined = func () => iter.sum a + iter.sum b
+  let both = combined ()
+  if ys.length == 0: return 0
+  ys[0] := 42
+  let later = iter.sum a
+  if xs.length == 0: return 0
+  xs[0] := 71
+  return both + later + ys[0] + xs[0]
+
+io suffix (n: U32): U32 =>
+  let xs = #[#[11u32], #[17]]
+  let $Just (_, rest) = xs.iter.next else: return 0
+  let rows: #[#[U32]] = collect [row | row <- rest]
+  if rows.length == 0 or rows[0].length == 0: return 0
+  let saved = rows[0][0]
+  if xs.length < 2 or xs[1].length == 0: return 0
+  xs[1][0] := n
+  return saved + xs[1][0]

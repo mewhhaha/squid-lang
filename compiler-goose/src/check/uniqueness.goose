@@ -721,7 +721,9 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Di
     analyzer.changed_slot.resize(binding_count, -1);
     analyzer.fork_taint.resize(binding_count, 0);
     analyzer.non_freezable.resize(binding_count, false);
-    analyzer.last_read.resize(node_count, false);
+    // A closure can be the last reader of one capture but not its
+    // siblings. Give each capture in the extra table its own read site.
+    analyzer.last_read.resize(node_count + module.extra.len, false);
     analyzer.heads.resize(node_count, false);
     analyzer.inner.resize(node_count, false);
     analyzer.lent_arguments.resize(node_count, false);
@@ -2534,7 +2536,12 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         if target.unit != 0 && target.unit != m.unit { return Value { .. }; }
         if !local(self_, target.binding) { return Value { .. }; }
         read(self_, target.binding, id);
-        if !self_.dry && self_.last_read[id] && self_.loan_holds[target.binding] != 0 { setLoanEnded(self_, target.binding, true); }
+        // The last read inside a closure belongs to its invocation. A
+        // capture can still be read later by the enclosing function.
+        if !self_.dry && self_.last_read[id] && self_.loan_holds[target.binding] != 0 &&
+            self_.function_roots.len != 0 && self_.home[target.binding] == self_.function_roots[self_.function_roots.len - 1] {
+            setLoanEnded(self_, target.binding, true);
+        }
         if self_.facts[target.binding] == spent { rejectSubject(self_, m, id, core::Code.spent_value, target.binding); return Value { .. }; }
         // Read as a whole while a field of it is given away.
         if !based && !self_.dry && partSpent(self_, self_.facts[target.binding]) { rejectSubject(self_, m, id, core::Code.spent_value, target.binding); return Value { .. }; }
@@ -2694,7 +2701,12 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             (kind == core::Tag.call || kind == core::Tag.apply || kind == core::Tag.project || kind == core::Tag.reference) {
             holder = patternReader(self_, m, n.a, 0);
             if holder == 0 { self_.brief_node = n.b; }
-            else if holder != 0xffffffff { self_.let_node = n.b; self_.let_holder = holder; }
+            else if holder != 0xffffffff {
+                // A borrowed pattern binding still has a lexical home.
+                define(self_, holder, none);
+                self_.let_node = n.b;
+                self_.let_holder = holder;
+            }
         }
         var whole = visit(self_, m, n.b, target);
         self_.result_node = prior_result;
@@ -2778,8 +2790,8 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         let is_with_handler = self_.with_handler_node == id;
         let closure_holder: u32 = if !self_.dry && lends_to != 0 && local(self_, lends_to) { lends_to } else { 0 };
         let stream_mark = self_.children.len;
-        for captured in m.closureCaptures(id) {
-            read(self_, captured, id);
+        let sites = m.nodes.len + m.closure(id).captures.start;
+        for captured, i in m.closureCaptures(id) {
             if !self_.dry && local(self_, captured) && (self_.facts[captured] == once || pushSource(self_, m, m.binding(captured).ty)) {
                 // Capture transfers the traversal even if the body takes
                 // an early return. The body still has to check its reads.
@@ -2798,6 +2810,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             if carried {
                 self_.home[captured] = body;
             } else if closure_holder != 0 && local(self_, captured) && self_.facts[captured] != spent && !isWithCell(self_, captured) {
+                if self_.loan_holds[captured] != 0 && self_.last_read[sites + i] && !self_.flows[captured] && movableHere(self_, captured) {
+                    transferLoans(self_, captured, closure_holder, true);
+                }
                 var already_held = false;
                 for loan in self_.loans {
                     if loan.live && loan.holder == closure_holder && loan.source == captured && loan.len == 0 { already_held = true; break; }
@@ -2852,7 +2867,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         // read again whenever it runs, so those reads are never the last.
         if self_.dry {
             lastReads(self_, logged);
-            for captured in m.closureCaptures(id) { read(self_, captured, id); }
+            for captured, i in m.closureCaptures(id) { read(self_, captured, (sites + i) as! u32); }
         }
         if !value.exits { ownedResult(self_, m, body, value); }
         escape(self_, value);

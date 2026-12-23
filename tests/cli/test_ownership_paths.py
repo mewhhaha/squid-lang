@@ -261,7 +261,8 @@ io update (n: U32): U32 =>
         self.compile(source)
         for n in (0, 3, 5):
             answers = {"captured": n + 5, "choose": 6 + n, "partial": 7 + n,
-                       "tuple": 6 + n, "fresh": n * (n - 1)}
+                       "tuple": 6 + n, "fresh": n * (n - 1),
+                       "separate": 3 * n + 113, "suffix": 17 + n}
             for name, result in answers.items():
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", self.module, name, str(n)), str(result))
@@ -271,6 +272,26 @@ io update (n: U32): U32 =>
                 self.compile(source.replace("let total = run ()", f"let total = run () + {after}"), "spent_value")
         self.compile(source.replace("return add 1", "return add 1 + add 2"), "spent_value")
         self.compile(source.replace("read () + more", "read () + more + read ()"), "spent_value")
+
+    def test_captured_reader_is_still_live_in_the_caller(self):
+        source = """import * as iter from "std/iter"
+io run (n: U32): U32 =>
+  let xs = VALUES
+  let c = READER
+  let sum = func () => iter.sum c
+  let first = sum ()
+  xs[0] := 72
+  return first + iter.sum c
+"""
+        for values, reader in (("#[n]", "xs.iter"), ("~[n]", "xs.iter"), ("#[n]", "&xs[..]")):
+            guest = source.replace("VALUES", values).replace("READER", reader)
+            for use in ("iter.sum c", "sum ()"):
+                with self.subTest(values=values, reader=reader, use=use):
+                    self.compile(guest.replace("first + iter.sum c", "first + " + use), "aliased_update")
+        source = (FIXTURES / "stream_captures.sq").read_text()
+        self.compile(source.replace("ys[0] := 42", "xs[0] := 42"), "aliased_update")
+        self.compile(source.replace("let later = iter.sum a", "let later = iter.sum b"), "aliased_update")
+        self.compile(source.replace("saved + xs[1][0]", "saved + rows[0][0]"), "aliased_update")
 
     def test_a_reusable_callback_cannot_keep_a_stream(self):
         prefix = """import * as iter from "std/iter"

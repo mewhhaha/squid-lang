@@ -1247,6 +1247,9 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      surviving reader. Discarding the rest cursor and retaining only a
      scalar does not prolong the borrow. A retained array element can
      keep the input borrowed after the last use of the cursor.
+   - Capturing a reader in a closure keeps the input borrowed through
+     both the closure and any later use of the reader itself. Each
+     captured reader has its own last use in the enclosing function.
    - An immediate projection of an independently owned field from a call,
      such as `let text = (page xs).line.text`, discards any temporary views
      in the rest of the result. Selecting a view keeps its borrow live.
