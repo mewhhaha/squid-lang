@@ -1,0 +1,64 @@
+import * as iter from "std/iter"
+
+func shift (amount: U32) -> (x: U32): U32 => x + amount
+
+io selected (n: U32): U32 =>
+  return iter.range 0 n
+    |> iter.map (shift n)
+    |> iter.map (func x => x * 3)
+    |> iter.filter (func x => x % 2 == 0)
+    |> iter.filter (func x => x % 5 != 0)
+    |> iter.map (shift 1)
+    |> iter.sum
+
+io same (n: U32): Bool =>
+  return iter.range 0 n
+    |> iter.map (func i => (i * 73 + 19) & 65535)
+    |> iter.map (func i => i + 1 != n)
+    |> iter.all_equal
+
+type Visits is effect = { get: Unit -> U32, set: U32 -> Unit }
+const visits = @effect.state Visits.get Visits.set 0u32
+
+func record (x: U32): U32 ! { Visits.get, Visits.set } =>
+  use count <- Visits.get ()
+  use Visits.set (count + 1)
+  return x + count
+
+io trace (n: U32): #[U32] =>
+  let (count, sum) = do visits:
+    use total <- iter.range 0 n
+      |> iter.map record
+      |> iter.map (shift 3)
+      |> iter.skip 2
+      |> iter.take 3
+      |> iter.sum
+    break total
+  return #[count, sum]
+
+@[noinline]
+func divide (x: U32): U32 => 12 / x
+
+io demand (n: U32): U32 =>
+  return iter.range 0 4
+    |> iter.map (func i => n - i)
+    |> iter.map divide
+    |> iter.skip 1
+    |> iter.take 2
+    |> iter.sum
+
+@[inline]
+func run_raw (xs: (own U32 -> (U32 -> Step U32 ! { | e })) -> (own U32 -> Step U32 ! { | e })): U32 ! { | e } =>
+  use out <- xs (func (sum: own U32) -> x => return continue_with (sum + x)) 1
+  return out.value
+
+@[inline]
+func run_typed (xs: [U32]): U32 ! { | e } =>
+  use out <- xs (func (sum: own U32) -> x => return continue_with (sum + x)) 1
+  return out.value
+
+io raw (n: U32): U32 =>
+  return iter.range 0 n |> iter.map (func x => x * 3) |> run_raw
+
+io typed (n: U32): U32 =>
+  return iter.range 0 n |> iter.map (func x => x * 3) |> run_typed

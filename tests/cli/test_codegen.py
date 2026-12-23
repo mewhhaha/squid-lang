@@ -468,6 +468,56 @@ io run (n: U32): U32 =>
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
 
+    def test_stream_layers_preserve_demand_and_effects(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/stream_layers", "--no-cache")
+        for name in ("selected", "same", "demand"):
+            body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertIn("loop", body)
+            self.assertNotRegex(body, r"call \$named\.(?:map|filter)#|call_indirect")
+            if name == "demand":
+                self.assertIn("call $named.divide#", body)
+        # Specializing [U32] to an existing stream adds no adapter loop,
+        # call, or closure compared with a handwritten driver signature.
+        def instructions(name):
+            body, = re.findall(r"^  \(func \$named\." + name + r"#[^\n]*(.*?)(?=^  \()", wat, re.M | re.S)
+            return body
+
+        self.assertEqual(instructions("typed"), instructions("raw"))
+        for n in (0, 1, 2, 3, 5, 6, 20, 93, 511):
+            values = [3 * (i + n) for i in range(n)]
+            selected = sum(x + 1 for x in values if x % 2 == 0 and x % 5 != 0)
+            matches = {((i * 73 + 19) & 65535) + 1 != n for i in range(n)}
+            # Skip still invokes both mappers. Take stops after the fifth input.
+            trace = [min(n, 5), sum(2 * i + 3 for i in range(2, min(n, 5)))]
+            with self.subTest(n=n):
+                self.assertEqual(cli("run", module, "selected", str(n)), str(selected))
+                self.assertEqual(cli("run", module, "same", str(n)), str(len(matches) <= 1).lower())
+                self.assertEqual(cli("run", module, "trace", str(n)), f"#{trace}")
+                self.assertEqual(cli("run", module, "typed", str(n)), str(1 + 3 * sum(range(n))))
+        for n in (0, 1, 2):
+            cli("run", module, "demand", str(n), status=3)
+        self.assertEqual(cli("run", module, "demand", "3"), "18")
+
+    def test_deep_stream_pipeline_has_bounded_closure_code(self):
+        # The inlining limit leaves a chain of captured callbacks. Visiting
+        # each twice used to exceed the Wasm limit on locals at 16 stages.
+        stages = range(1, 17)
+        source = self.work / "layers.sq"
+        source.write_text(
+            'import * as iter from "std/iter"\n'
+            'io run (n: U32): U32 =>\n  return iter.range 0 n\n'
+            + "".join(f"    |> iter.map (func x => x * n + {i})\n" for i in stages)
+            + "    |> iter.sum\n")
+        module, _ = self.build(str(source.with_suffix("")), "--no-cache")
+        self.assertLess(module.stat().st_size, 24000)
+        subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))",
+                        module], check=True, timeout=30)
+        for n in (0, 1, 7, 37):
+            values = list(range(n))
+            for i in stages:
+                values = [(x * n + i) & 0xffffffff for x in values]
+            self.assertEqual(cli("run", module, "run", str(n)), str(sum(values) & 0xffffffff))
+
     def test_stream_inputs_open_only_when_demanded(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_inputs", "--no-cache")
         self.assertEqual(cli("run", module, "run", "0"), "7")

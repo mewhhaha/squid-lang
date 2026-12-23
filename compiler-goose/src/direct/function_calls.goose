@@ -3870,7 +3870,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             forwardsStreamDriver(g, target) {
             let step = g.s.vals[direct.start + 1];
             let seed = g.s.vals[direct.start + 2];
-            inline_consumer = knownStreamPipeline(g, f, step, seed, true);
+            inline_consumer = knownStreamPipeline(g, f, step, seed);
         }
         // For a small helper in a loop, expose a stateless fallback to
         // the caller without expanding arbitrary handler bodies.
@@ -4814,13 +4814,13 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if it >= f.inlining_targets_base { in_pipeline = true; }
     }
     // A repeated adapter can have a different continuation at each layer.
-    // Use the callback walk's own bound only when it proves a pending skip.
+    // Use the callback walk's bound for proven forwarding or a pending skip.
     // Keep the ordinary recursion limit across lambda boundaries.
     if in_pipeline {
         if direct.len < 2 || repetitions >= stream_pipeline_limit { return neverVal(), false, Error.none; }
         let seed = g.s.vals[direct.start + direct.len - 1];
         let step = g.s.vals[direct.start + direct.len - 2];
-        if !knownStreamPipeline(g, f, step, seed, repetitions >= 3) { return neverVal(), false, Error.none; }
+        if !knownStreamPipeline(g, f, step, seed, repetitions) { return neverVal(), false, Error.none; }
     } else if repetitions >= 3 { return neverVal(), false, Error.none; }
     if ast::isNoInlineHint(g.units[target.unit - 1].binding(target.binding).capability_parameters.inline_hint) {
         return neverVal(), false, Error.none;

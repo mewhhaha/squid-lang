@@ -5619,6 +5619,9 @@ fn streamFilter(g: Generator&, f: const Fn&, kc: const KnownClosure&, stmts: con
 // A selected range is still ordered. The filter has no accumulator
 // word, so remember where its input counters turn into match counters.
 struct StreamSelection {
+    // The adapter enters a different, known continuation. This alone
+    // permits bounded inlining, never skipping an item or a call.
+    forwards: bool = false,
     consecutive: bool = false,
     at: u32 = 0xffffffff,
     stride: u32 = 1,
@@ -6579,12 +6582,14 @@ fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u3
         if stmts.len == 3 {
             if m.node(stmts[1]).tag == core::Tag.if_stmt {
                 let pred, next = streamFilterTargets(g, f, kc, stmts, acc, x);
+                if next >= 0 && next < idx && pred >= 0 { selection.forwards = true; }
                 if next < 0 || !predictableFilter(g, f, pred, depth, selection) { return 0; }
                 idx = next;
                 continue;
             }
             selection.consecutive = false;
             let mapper, next = streamMapTargets(g, f, kc, stmts, acc, x);
+            if next >= 0 && next < idx && mapper >= 0 { selection.forwards = true; }
             if next < 0 || !pureStreamMapper(g, f, mapper, false) { return 0; }
             idx = next;
             continue;
@@ -6619,7 +6624,7 @@ fn hasStreamSkip(bounds: const StreamBound[8]&, depth: u32, start: u32 = 0) -> b
     return false;
 }
 
-fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val, require_skip: bool) -> bool {
+fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val, repetitions: u32 = 0) -> bool {
     if step.len != 2 || tagOf(g, step.ty) != wasmty::Tag.function { return false; }
     let first = findKnownClosure(f, w(g, step, 0), w(g, step, 1));
     var bounds: StreamBound[8] = [StreamBound.forward; 8];
@@ -6628,7 +6633,11 @@ fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val, require_skip
     // following until the loop can prove (or reject) consecutive values.
     var selection = StreamSelection { consecutive: true, .. };
     let array = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth, selection);
-    return (!require_skip && array != 0) || hasStreamSkip(bounds, depth);
+    if hasStreamSkip(bounds, depth) { return true; }
+    if repetitions == 0 { return false; }
+    // With a statically known map/filter continuation the next call
+    // consumes a different closure. The caller bounds this walk.
+    return selection.forwards || (repetitions < 3 && array != 0);
 }
 
 // Prove that the two operands are indexed reads. Generic zip dispatches
@@ -6862,6 +6871,23 @@ fn emitStreamSkip(g: Generator&, f: Fn&, state: Val, bounds: const StreamBound[8
     close(g, f);
 }
 
+// A [T] parameter adapts any Iterable by forwarding its drive_steps.
+// For an existing stream, reuse the captured function only if this
+// particular method really passes the step and seed straight through.
+fn forwardsCapturedDriver(g: Generator&, m: const Module&, id: u32, capture: u32, ty: Ty) -> bool {
+    let step, seed, body = binaryStreamBody(m, id);
+    if body == 0 { return false; }
+    let suite = peelStreamExpr(m, body);
+    if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { return false; }
+    let driver = forwardedDriver(m, m.children(suite), step, seed);
+    if !streamField(m, driver, capture, "drive_steps") { return false; }
+    let n = m.node(driver);
+    let target, known, _ = g.dispatchTargetForReceiver(m, m.typeOf(n.a), ty, m.projection(n.b).field, types::Operator.none);
+    if !known || !g.hasUnit(target.unit) || squid_parse_ast::isNoInlineHint(g.units[target.unit - 1].binding(target.binding).capability_parameters.inline_hint) { return false; }
+    g.recordInlined(target.unit, target.binding);
+    return forwardsStreamDriver(g, target);
+}
+
 // Both bound drivers and named helpers can forward source, step and seed.
 fn forwardsStreamDriver(g: Generator&, target: BindingRef) -> bool {
     if !g.hasUnit(target.unit) { return false; }
@@ -6881,7 +6907,7 @@ fn forwardedDriver(m: const Module&, stmts: const u32[:], step: u32, seed: u32) 
     if stmts.len != 2 { return 0; }
     let call = m.node(stmts[0]);
     let ret = m.node(stmts[1]);
-    if call.tag != core::Tag.bind || call.c >= 2 || ret.tag != core::Tag.return_ || localRef(m, ret.a) != call.a { return 0; }
+    if call.tag != core::Tag.bind || call.c >= 2 || ret.tag != core::Tag.return_ || ret.c != 0 || localRef(m, ret.a) != call.a { return 0; }
     let visit = m.node(call.b);
     if visit.tag != core::Tag.apply || localRef(m, visit.b) != seed { return 0; }
     let send = m.node(visit.a);

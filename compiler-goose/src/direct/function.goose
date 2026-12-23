@@ -4189,10 +4189,9 @@ recursive fn materializeKnownClosure(g: Generator&, f: Fn&, idx: i64) -> Error {
     let kc = f.known_closures[idx];
     if !kc.deferred || kc.materialized { return Error.none; }
     let cap_n = kc.cap_count as i64;
-    for ci in 0..cap_n {
-        let merr = materializeVal(g, f, knownCapture(g, kc, ci));
-        if merr != Error.none { return merr; }
-    }
+    // makeClosureInto materializes each capture before storing it.
+    // A closure emitted inside a branch may need to be emitted again
+    // elsewhere. Walking it twice here doubles work at every level.
     var instance = kc.instance_id;
     if instance == 0 {
         if kc.kind == 1 || kc.kind == 3 {
@@ -4564,6 +4563,12 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, E
             }
         }
         if defer_ok {
+            if capture_ids.len == 1 {
+                let input = g.s.vals[captures.start];
+                if input.ty == ty && isStreamType(g, ty) && forwardsCapturedDriver(g, m, id, capture_ids[0], ty) {
+                    return input, Error.none;
+                }
+            }
             let res, ferr = fresh(g, f, ty, id);
             if ferr != Error.none { return res, ferr; }
             var kc = KnownClosure {
