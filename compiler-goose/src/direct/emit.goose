@@ -227,6 +227,21 @@ struct Label {
     // and i32 local set to 1 on `break` before branching there.
     update_iter_end: u32 = 0,
     update_did_break: u32 = 0,
+    // Loops whose carried arrays can be replaced: how a backedge frees what
+    // earlier iterations left behind.
+    compaction: Compaction = Compaction {},
+}
+// Marks taken before the loop, the lowest slot any iteration escaped, and the
+// carried owners: three words per plain array (slot, generation, element
+// stride) and one slot per owner that has to predate the loop.
+struct Compaction {
+    possible: bool = false,
+    used: bool = false,
+    owner: u32 = 0,
+    stack: u32 = 0,
+    low: u32 = 0,
+    arrays: Words = Words {},
+    others: Words = Words {},
 }
 // A shadowed outer local cell owned by a `with` handler: restored into `outer`
 // on early `break`/`continue`/`return` out of the `with` suite.

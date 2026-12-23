@@ -20037,6 +20037,7 @@ recursive fn emitLoopCore(
         if count != 0 { seedExtrema(g, f, groups[0..count], index, end_loc); }
     }
     let loop_start = g.s.code.len;
+    let loop_allocations = f.allocations;
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
@@ -20197,6 +20198,14 @@ recursive fn emitLoopCore(
     let guards = Words { g.s.words.len as u32, (s.scratch.len - scratch_mark) as u32 };
     for at in scratch_mark..s.scratch.len { let slot = s.scratch[at]; g.s.words.push(slot); }
     s.scratch.resize(scratch_mark);
+    var compaction = emit::Compaction {};
+    if release {
+        let planned, error = planCompaction(g, f, iteration, carries.len, slots, id);
+        if error != Error.none { return error; }
+        compaction = planned;
+        // Storage opened ahead of the marks belongs to the loop itself.
+        if f.allocations != loop_allocations { compaction.possible = false; }
+    }
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     let saved_esc = local32(g, f);
@@ -20205,7 +20214,7 @@ recursive fn emitLoopCore(
     let stores = f.memory_stores;
     let unused = g.newSlot();
     let labels_mark = s.labels.len;
-    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards });
+    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards, compaction: compaction });
     let previous_range = f.checked_range;
     f.checked_range = range;
     if has_index && !has_source && range.index != 0xffffffff {
@@ -20344,6 +20353,7 @@ recursive fn emitLoopCore(
             if !present { f.loop_depth -= 1; s.labels.resize(labels_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return g.fail(m, id, "loop carry without a backedge value"); }
             g.s.vals[backedge.start + at] = value;
         }
+        let replaced = replacesCarry(g, backedge, iteration, slots);
         let assigned = assignCarries(g, f, backedge, iteration, slots, unchanged, owner_mark, stack_mark, id);
         if assigned != Error.none { f.loop_depth -= 1; s.labels.resize(labels_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return assigned; }
         if do_unroll2 {
@@ -20372,6 +20382,8 @@ recursive fn emitLoopCore(
                 if f.allocations != allocations && f.memory_stores == stores {
                     releaseIteration(g, f, label, iter_esc);
                 }
+                if replaced && f.allocations != allocations { compactCarries(g, f, labels_mark, iter_esc); }
+                else { noteIterationEscape(g, f, labels_mark, iter_esc); }
                 emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
             }
             if bottom_inc {
@@ -20397,6 +20409,15 @@ recursive fn emitLoopCore(
         prefix.push(OP_global_set);
         wasm::uleb(prefix, esc_global);
         insertLoopPrefix(g, f, mark_at, prefix[..]);
+        if label_final.compaction.used {
+            prefix.resize(0);
+            markInto(g, prefix, label_final.compaction.owner, label_final.compaction.stack);
+            prefix.push(OP_i32_const);
+            wasm::sleb(prefix, -1);
+            prefix.push(OP_local_set);
+            wasm::uleb(prefix, label_final.compaction.low);
+            insertLoopPrefix(g, f, loop_start, prefix[..]);
+        }
     }
     close(g, f);
     close(g, f);
@@ -22560,6 +22581,276 @@ fn releaseIteration(g: Generator&, f: Fn&, label: emit::Label, iter_esc: u32) {
     releaseTo(g, label.release_owner, label.release_stack);
     close(g, f);
 }
+// Garbage a loop may keep before a backedge frees it: bytes estimated from the
+// carried arrays, or owner slots.
+let compaction_bytes: u32 = 65536;
+let compaction_owners: u32 = 64;
+
+// A loop that replaces a carried array keeps its iterations' storage, because
+// the new array lives in it. Such a loop can still free the arrays that were
+// replaced: only the carries survive a backedge. This collects the carried
+// owners `compactCarries` has to move or test.
+fn planCompaction(g: Generator&, f: Fn&, iteration: Vals, count: i64, slots: Words, id: u32) -> emit::Compaction, Error {
+    let none = emit::Compaction {};
+    if mayFork(g, f) { return none, Error.none; }
+    let s .= g.s;
+    let mark = s.scratch.len;
+    let arrays = s.words.len;
+    for at in 0..count {
+        if g.s.words[slots.start + at] != 0 { continue; }
+        let value = g.s.vals[iteration.start + at];
+        if isShadowVal(g, value) { s.scratch.resize(mark); return none, Error.none; }
+        let error = compactedOwners(g, f, value.ty, value.start, id);
+        if error != Error.none { s.scratch.resize(mark); return none, error; }
+    }
+    let arrays_len = s.words.len - arrays;
+    let others = s.words.len;
+    for at in mark..s.scratch.len { let slot = s.scratch[at]; s.words.push(slot); }
+    s.scratch.resize(mark);
+    if arrays_len == 0 || arrays_len > 12 { return none, Error.none; }
+    return emit::Compaction {
+        possible: true,
+        owner: local32(g, f),
+        stack: local32(g, f),
+        low: local32(g, f),
+        arrays: Words { arrays as u32, arrays_len as u32 },
+        others: Words { others as u32, (s.words.len - others) as u32 },
+        ..
+    }, Error.none;
+}
+// Pushes the plain arrays in a carried value on the word pool and the slots of
+// its other owners on the scratch stack. `ownerSlots` accepted the type.
+recursive fn compactedOwners(g: Generator&, f: Fn&, ty: Ty, words: u32, id: u32) -> Error {
+    let holds, error = g.contentsHoldMemory(ty);
+    if error != Error.none { return error; }
+    if !holds { return Error.none; }
+    let n = g.types.node(ty);
+    match n.tag {
+        array => {
+            let step, error = stride(g, f, n.a, id);
+            if error != Error.none { return error; }
+            let slot = g.s.words[words];
+            let generation = g.s.words[words + 1];
+            g.s.words.push(slot);
+            g.s.words.push(generation);
+            g.s.words.push(step);
+            return Error.none;
+        },
+        tuple, record => {
+            var at: u32 = 0;
+            for index in 0..(n.b as i64) {
+                let item = if n.tag == wasmty::Tag.tuple { g.types.tupleItems(ty)[index] } else { g.types.recordField(ty, index).ty };
+                let layout, error = g.types.layout(item);
+                if error != Error.none { return error; }
+                let width = layout.len as u32;
+                let nested = compactedOwners(g, f, item, words + at, id);
+                if nested != Error.none { return nested; }
+                at += width;
+            }
+            return Error.none;
+        },
+        nominal => {
+            let cases, error = g.types.variants(ty);
+            if error != Error.none { return error; }
+            return compactedOwners(g, f, g.types.variant_payloads[cases.payloads], words, id);
+        },
+        _ => {
+            let slot = g.s.words[words];
+            g.s.scratch.push(slot);
+            return Error.none;
+        },
+    }
+}
+// Whether a backedge gives any carry a different value than it came in with.
+fn replacesCarry(g: const Generator&, values: Vals, targets: Vals, slots: Words) -> bool {
+    for at in 0..(values.len as i64) {
+        if g.s.words[slots.start + at] != 0 { continue; }
+        let value = g.s.vals[values.start + at];
+        let target = g.s.vals[targets.start + at];
+        if tagOf(g, target.ty) == wasmty::Tag.array || target.len > 1 {
+            for word in 0..(target.len as i64) {
+                if word >= (value.len as i64) || w(g, value, word) != w(g, target, word) { return true; }
+            }
+        }
+    }
+    return false;
+}
+// Folds one iteration's escapes into the loop's own mark.
+fn noteIterationEscape(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
+    let plan = g.s.labels[at].compaction;
+    if !plan.possible { return; }
+    lget(g, iter_esc);
+    lget(g, plan.low);
+    lget(g, iter_esc);
+    lget(g, plan.low);
+    op(g, OP_i32_lt_u);
+    op(g, OP_select);
+    lset(g, plan.low);
+    let unchanged = g.s.labels[at].unchanged;
+    if unchanged != 0xffffffff {
+        // A changed boxed carry may hold storage this pass can't move.
+        lget(g, plan.low);
+        i32Const(g, 0);
+        lget(g, unchanged);
+        op(g, OP_select);
+        lset(g, plan.low);
+    }
+}
+// Pushes whether the owner in local `slot` was opened inside the loop.
+fn openedInLoop(g: Generator&, plan: emit::Compaction, slot: u32) {
+    let split = g.runtime_().layout.persistent_split;
+    lget(g, slot);
+    lget(g, plan.owner);
+    op(g, OP_i32_sub);
+    i32Const(g, split);
+    lget(g, plan.owner);
+    op(g, OP_i32_sub);
+    op(g, OP_i32_lt_u);
+}
+// Frees everything the loop has allocated except its carried arrays, once
+// enough of it is garbage. Stack-backed arrays are copied to the heap, where
+// later passes keep them in place, so an array is copied at most once.
+fn compactCarries(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
+    noteIterationEscape(g, f, at, iter_esc);
+    let plan = g.s.labels[at].compaction;
+    if !plan.possible { return; }
+    g.s.labels[at].compaction.used = true;
+    let rt = g.runtime_();
+    let count = plan.arrays.len / 3;
+    let opened = local32(g, f);
+    let done = open(g, f, OP_block);
+    gget(g, rt.owner_top);
+    lget(g, plan.owner);
+    op(g, OP_i32_sub);
+    ltee(g, opened);
+    i32Const(g, 2);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, done);
+    lget(g, plan.low);
+    lget(g, plan.owner);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, done);
+    for index in 0..(plan.others.len as i64) {
+        openedInLoop(g, plan, g.s.words[plan.others.start + index]);
+        br(g, f, OP_br_if, done);
+    }
+    let live = local32(g, f);
+    i32Const(g, 0);
+    lset(g, live);
+    var entries: u32[4] = [0; 4];
+    for index in 0..(count as i64) {
+        let slot = g.s.words[plan.arrays.start + index * 3];
+        let step = g.s.words[plan.arrays.start + index * 3 + 2];
+        let entry = local32(g, f);
+        entries[index] = entry;
+        i32Const(g, 0);
+        lset(g, entry);
+        openedInLoop(g, plan, slot);
+        let inside = open(g, f, OP_if_);
+        for earlier in 0..index {
+            lget(g, slot);
+            lget(g, g.s.words[plan.arrays.start + earlier * 3]);
+            op(g, OP_i32_eq);
+            br(g, f, OP_br_if, done);
+        }
+        lget(g, emitPackedSubEntryAddr(g, f, slot));
+        ltee(g, entry);
+        loadI32(g, rt::entry_length);
+        i32Const(g, step);
+        op(g, OP_i32_mul);
+        lget(g, live);
+        op(g, OP_i32_add);
+        lset(g, live);
+        close(g, f);
+    }
+    lget(g, opened);
+    i32Const(g, compaction_owners);
+    op(g, OP_i32_lt_u);
+    lget(g, opened);
+    i32Const(g, 1);
+    op(g, OP_i32_sub);
+    op(g, OP_i64_extend_i32_u);
+    lget(g, live);
+    op(g, OP_i64_extend_i32_u);
+    op(g, OP_i64_mul);
+    i64Const(g, compaction_bytes);
+    op(g, OP_i64_lt_u);
+    op(g, OP_i32_and);
+    br(g, f, OP_br_if, done);
+    var bases: u32[4] = [0; 4];
+    var lengths: u32[4] = [0; 4];
+    var caps: u32[4] = [0; 4];
+    for index in 0..(count as i64) {
+        let step = g.s.words[plan.arrays.start + index * 3 + 2];
+        let entry = entries[index];
+        let base = local32(g, f);
+        let length = local32(g, f);
+        let cap = local32(g, f);
+        bases[index] = base;
+        lengths[index] = length;
+        caps[index] = cap;
+        lget(g, entry);
+        let inside = open(g, f, OP_if_);
+        lget(g, entry); loadI32(g, rt::entry_base); lset(g, base);
+        lget(g, entry); loadI32(g, rt::entry_length); lset(g, length);
+        lget(g, entry); loadI32(g, rt::entry_capacity);
+        ltee(g, cap);
+        i32Const(g, rt::flag_mask);
+        op(g, OP_i32_and);
+        i32Const(g, rt::state_stack);
+        op(g, OP_i32_eq);
+        let on_stack = open(g, f, OP_if_);
+        lget(g, length);
+        let nonempty = open(g, f, OP_if_);
+        let bytes = emitScaledBytes(g, f, length, step);
+        let source = local32(g, f);
+        lget(g, base);
+        lset(g, source);
+        lget(g, bytes);
+        callf(g, rt.heap_alloc);
+        i32Const(g, rt::state_heap);
+        op(g, OP_i32_or);
+        lset(g, cap);
+        ltee(g, base);
+        lget(g, source);
+        lget(g, bytes);
+        memoryCopyOp(g);
+        if f.spark_buffer.base != 0 && f.spark_buffer.serial == f.serial {
+            // A map that overwrites its carry keeps the address in a local.
+            lget(g, base);
+            lget(g, f.spark_buffer.base);
+            lget(g, source);
+            lget(g, f.spark_buffer.base);
+            op(g, OP_i32_eq);
+            op(g, OP_select);
+            lset(g, f.spark_buffer.base);
+        }
+        op(g, OP_else_);
+        i32Const(g, 16); lset(g, base);
+        i32Const(g, rt::state_stack); lset(g, cap);
+        close(g, f);
+        op(g, OP_else_);
+        // Detach heap storage so that the release leaves it alone.
+        lget(g, entry);
+        i32Const(g, 0);
+        storeI32(g, rt::entry_capacity);
+        close(g, f);
+        close(g, f);
+    }
+    releaseTo(g, plan.owner, plan.stack);
+    for index in 0..(count as i64) {
+        lget(g, entries[index]);
+        let inside = open(g, f, OP_if_);
+        lget(g, bases[index]);
+        lget(g, lengths[index]);
+        lget(g, caps[index]);
+        callf(g, rt.open);
+        lset(g, g.s.words[plan.arrays.start + index * 3 + 1]);
+        lset(g, g.s.words[plan.arrays.start + index * 3]);
+        close(g, f);
+    }
+    close(g, f);
+}
 // Pushes on the scratch stack the owner-slot locals of a carried value of
 // `ty` whose words start at `words` in the word pool, and returns whether
 // releasing around it can be made safe: plain values and owners of plain
@@ -22650,6 +22941,7 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
         if n.op == core::Op.continue_ {
+            let replaced = replacesCarry(g, values, label.iteration, label.slots);
             let assigned = assignCarries(g, f, values, label.iteration, label.slots, label.unchanged, label.release_owner, label.release_stack, id);
             if assigned != Error.none { return neverVal(), assigned; }
             if label.has_release {
@@ -22661,6 +22953,8 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if f.allocations != label.allocations {
                     releaseIteration(g, f, label, iter_esc);
                 }
+                if replaced && f.allocations != label.allocations { compactCarries(g, f, at, iter_esc); }
+                else { noteIterationEscape(g, f, at, iter_esc); }
                 emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
             }
             br(g, f, OP_br, if label.update_iter_end != 0 { label.update_iter_end } else { label.top });
