@@ -20416,7 +20416,16 @@ recursive fn emitLoopCore(
     f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark;
     let label_final = s.labels[labels_mark];
     s.labels.resize(labels_mark);
-    if release && (f.allocations != allocations || label_final.used) {
+    if release && f.allocations == allocations && label_final.used {
+        // No pass opens storage, so there is nothing to mark. The exits still
+        // merge the escape mark, which stays as it is with this one.
+        var prefix: u8[>..<] = [];
+        prefix.push(OP_i32_const);
+        wasm::sleb(prefix, -1);
+        prefix.push(OP_local_set);
+        wasm::uleb(prefix, saved_esc);
+        insertLoopPrefix(g, f, loop_start, prefix[..]);
+    } else if release && f.allocations != allocations {
         var prefix: u8[>..<] = [];
         markInto(g, prefix, owner_mark, stack_mark);
         let esc_global = g.runtime_().escape_min_slot;
