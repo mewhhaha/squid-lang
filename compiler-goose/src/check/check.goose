@@ -7396,7 +7396,7 @@ fn forwardsStep(self_: const Engine&, f: ast::Node) -> bool {
 }
 // Only a single push of the unmodified element transfers its ownership.
 // A stream consumer of the same type may repeat, replace or drop elements.
-fn collectorKind(self_: const Engine&, decl: ast::ValueDecl) -> u8 {
+fn ownershipOperator(self_: const Engine&, decl: ast::ValueDecl) -> u8 {
  let f = self_.tree.node(decl.body);
  if f.tag != ast::tag_lambda { return 0; }
  let call = self_.tree.node(f.b);
@@ -7405,6 +7405,9 @@ fn collectorKind(self_: const Engine&, decl: ast::ValueDecl) -> u8 {
  }
  if call.tag == ast::tag_apply && directParameter(self_, call.b, f.a) {
   let target = self_.tree.node(call.a);
+  if target.tag == ast::tag_intrinsic && self_.pool.get(target.a) == "@copy" {
+   return squid_check_capability_flow::direct_copy;
+  }
   if target.tag == ast::tag_name {
    let callee = self_.resolved[call.a];
    if callee != 0 && self_.bindings[callee].capability_parameters.direct_op == squid_check_capability_flow::collect_once {
@@ -7479,7 +7482,7 @@ recursive fn finishGlobal(self_:Engine&,frame:const GlobalFrame&,value:u32)->Err
  if dtag == ast::tag_value_decl && self_.bindings[binding].capability_parameters.direct_op == 0 {
   let definition = self_.tree.value_decl(id);
   var selector = selectorKind(self_, definition.body);
-  if selector == 0 && self_.diagnostics.len == frame.initializer_diagnostics { selector = collectorKind(self_, definition); }
+  if selector == 0 && self_.diagnostics.len == frame.initializer_diagnostics { selector = ownershipOperator(self_, definition); }
   if selector != 0 { self_.bindings[binding].capability_parameters.direct_op = selector; }
  }
  if self_.diagnostics.len==frame.initializer_diagnostics {

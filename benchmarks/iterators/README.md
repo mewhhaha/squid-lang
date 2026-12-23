@@ -20,6 +20,11 @@ Additional suites measure longer pipelines and short inner loops.
 nonzero start, windows, chunks, strides and chained streams.
 [Transformers](transformers.sq) covers 14 operations including enumeration,
 adjacent pairs, prefix sums, duplicate removal and nested streams.
+[Snapshots](snapshots.sq) builds four-word rows, copies them, edits the
+first word of every copy and sums both versions. Compare `rows.copy`
+with copying one row at a time from an array or a stream. The repeated
+case checks that two slots pointing at the same row become independent.
+The size counts words, rounded up to a whole row.
 [Slices](slices.sq) sums shifted views in groups of one to 256 elements
 and as one whole view. It also checks a map and filter pipeline and a
 running total. Short groups measure the cost of setting up each traversal.

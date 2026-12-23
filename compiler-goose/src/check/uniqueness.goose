@@ -1191,12 +1191,11 @@ fn snapshotInput(self_: Analyzer&, m: const Module&, id: u32) -> u32 {
     if !holds(self_, m, n.ty) { return id; }
     if n.tag == core::Tag.project {
         let fact, copied = memberCopy(self_, m, id);
-        if copied && fact == deep && !elementHolds(self_, m, n.ty) { return n.a; }
+        if copied && fact == deep { return n.a; }
     }
     if n.tag == core::Tag.storage {
         let op, error = ops::opFromCode(n.c);
-        if error == err::Error.none && op == ops::Op.copy && copyResultFact(self_, m, n.ty, 0) == deep &&
-            !copyHasUncopiedInner(self_, m, n.ty, [], [], 0) { return m.children(id)[0]; }
+        if error == err::Error.none && op == ops::Op.copy && copyResultFact(self_, m, n.ty, 0) == deep { return m.children(id)[0]; }
     }
     return 0;
 }
@@ -1962,93 +1961,32 @@ fn freshContainer(self_: Analyzer&, m: const Module&, ty: u32, elements_deep: bo
     return shell;
 }
 
-// Whether `ty` contains any inner storage handle that `@storage.copy` does NOT
-// copy (nested containers inside an array element, or view/ref/link handles).
-recursive fn copyHasUncopiedInner(self_: Analyzer&, m: const Module&, ty: u32, variables: const u32[:], arguments: const u32[:], depth: i64) -> bool {
-    if depth > 32 || ty == 0 || ty >= m.types.nodes.len { return true; }
-    for variable, at in variables {
-        if variable == ty {
-            return copyHasUncopiedInner(self_, m, arguments[at], [], [], depth + 1);
-        }
-    }
-    let n = m.types.node(ty);
-    match n.tag {
-        unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, never => { return false; },
-        usage => { return copyHasUncopiedInner(self_, m, n.a, variables, arguments, depth + 1); },
-        array => {
-            var elem = n.a;
-            for variable, at in variables { if variable == elem { elem = arguments[at]; break; } }
-            return holds(self_, m, elem);
-        },
-        product => {
-            for item in m.types.list(types::List { start: n.a, len: n.b }) {
-                if copyHasUncopiedInner(self_, m, item, variables, arguments, depth + 1) { return true; }
-            }
-            return false;
-        },
-        record => {
-            for index in 0..n.b {
-                if copyHasUncopiedInner(self_, m, m.types.recordField(n, index).ty, variables, arguments, depth + 1) { return true; }
-            }
-            return false;
-        },
-        nominal => {
-            if storage::isLengthLiteral(n.a, n.b) ||
-       storage::isLenOp(n.a, n.b) ||
-       storage::isDomainWord(n.a, n.b) ||
-       (n.a == 0xffffffff && (n.b == storage::int_domain || n.b == storage::str_domain || n.b == storage::domain_seg)) { return false; }
-            let sk = storage::identity(n.a, n.b);
-            if sk.present {
-                if sk.value == storage::shared { return false; }
-                if storage::isFixedOrShaped(sk.value) || sk.value == storage::min_length_array || sk.value == storage::packed || sk.value == storage::seq {
-                    let inner = element(self_, m, ty);
-                    if !inner.present { return true; }
-                    var elem = inner.value;
-                    for variable, at in variables { if variable == elem { elem = arguments[at]; break; } }
-                    return holds(self_, m, elem);
-                }
-                return true;
-            }
-            if n.a == 0xffffffff { return true; }
-            let index, found = nominalIndex(self_, m, n.a, n.b);
-            if !found { return true; }
-            let nom = m.nominal(index);
-            if isPreludeScalar(m, nom) || isPreludeString(m, nom) { return false; }
-            if nom.is_opaque { return true; }
-            let own = m.types.list(nom.variables);
-            let given = m.types.nominalArguments(n);
-            var matched: u32[16] = [0; 16];
-            if !matchNominalArgs(m, nom, given, matched) { return true; }
-            for at in 0..own.len {
-                if copyHasUncopiedInner(self_, m, matched[at], variables, arguments, depth + 1) { return true; }
-            }
-            for outer in self_.expanding {
-                if outer.unit == n.a && outer.decl == n.b { return false; }
-            }
-            self_.expanding.push(Expansion { unit: n.a, decl: n.b, len: 0, .. });
-            var result = false;
-            for constructor in m.nominalConstructors(index) {
-                let payload = m.constructor(constructor).payload;
-                if payload != 0 && copyHasUncopiedInner(self_, m, payload, own, matched[..own.len], depth + 1) { result = true; break; }
-            }
-            self_.expanding.resize(self_.expanding.len - 1);
-            return result;
-        },
-        variable, rigid, bound => { return true; },
-        _ => { return true; },
-    }
+// A copy recursively detaches owned arrays, including their elements.
+// A view or closure still refers to its input. For an open container
+// check the element, as generic collection operations do.
+fn copyKeepsLoan(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
+    if ty == 0 || ty >= m.types.nodes.len || lends(self_, m, ty) { return true; }
+    return openType(self_, m, ty) && elementHolds(self_, m, ty);
 }
 
-// Exact ownership fact produced by `@storage.copy` on a value of type `ty`,
-// matching `deepCopyValue` (shallow `copyContainer` on arrays, recursive on
-// records/tuples/ADTs, uncopied on views/refs/links/shared).
+recursive fn copyInput(self_: Analyzer&, m: const Module&, child: u32, ty: u32) -> Value {
+    let keeps = copyKeepsLoan(self_, m, ty);
+    let ends = self_.briefs.len;
+    if !keeps { self_.brief_node = child; }
+    let input = visit(self_, m, child);
+    self_.brief_node = 0;
+    if !keeps { endBriefs(self_, ends); }
+    else if input.fact != once && !storage::isShared(m.types, m.typeOf(child)) { escape(self_, input); }
+    return input;
+}
+
 recursive fn copyResultFact(self_: Analyzer&, m: const Module&, ty: u32, depth: i64) -> Fact {
     if depth > 16 || ty == 0 || ty >= m.types.nodes.len { return none; }
     let n = m.types.node(ty);
     match n.tag {
         unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, never => { return deep; },
         usage => { return copyResultFact(self_, m, n.a, depth + 1); },
-        array => { return freshContainer(self_, m, ty, false); },
+        array => { return freshContainer(self_, m, ty, !copyKeepsLoan(self_, m, ty)); },
         record => {
             let mark = self_.scratch.len;
             for index in 0..n.b {
@@ -2065,7 +2003,7 @@ recursive fn copyResultFact(self_: Analyzer&, m: const Module&, ty: u32, depth: 
             let sk = storage::identity(n.a, n.b);
             if sk.present {
                 if storage::isFixedOrShaped(sk.value) || sk.value == storage::min_length_array || sk.value == storage::packed || sk.value == storage::seq {
-                    return freshContainer(self_, m, ty, false);
+                    return freshContainer(self_, m, ty, !copyKeepsLoan(self_, m, ty));
                 }
                 return none;
             }
@@ -2083,11 +2021,11 @@ recursive fn copyResultFact(self_: Analyzer&, m: const Module&, ty: u32, depth: 
                     }
                 }
             }
-            if copyHasUncopiedInner(self_, m, ty, [], [], 0) { return none; }
+            if copyKeepsLoan(self_, m, ty) { return none; }
             return deep;
         },
         _ => {
-            if copyHasUncopiedInner(self_, m, ty, [], [], 0) { return none; }
+            if copyKeepsLoan(self_, m, ty) { return none; }
             return deep;
         },
     }
@@ -2948,9 +2886,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         }
         let copied, is_copy = memberCopy(self_, m, id);
         if is_copy {
-            // `values.copy` is the prelude's spelling of `@storage.copy`.
-            let value = visit(self_, m, n.a);
-            if elementHolds(self_, m, n.ty) { escape(self_, value); }
+            // `values.copy` is the prelude's spelling of `@copy values`.
+            let value = copyInput(self_, m, n.a, n.ty);
+            if value.fact == once { return value; }
             return Value { fact: copied, exits: value.exits, .. };
         }
         if m.dispatchSignature(id) != 0 {
@@ -3014,10 +2952,8 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         var exits = false;
         var first_shared: u32 = 0;
         for child in m.children(id) {
-            let value = visit(self_, m, child);
-            checkStoredStream(self_, m, child, value);
-            let fact = taken(self_, m, child, value);
-            exits = exits || value.exits;
+            let fact, ended = literalPart(self_, m, child, [], false, 0, brief);
+            exits = exits || ended;
             let child_deep = fact == deep || ownedAs(self_, m, fact, m.typeOf(child), 0);
             if !child_deep && first_shared == 0 { first_shared = child; }
             elements_deep = elements_deep && child_deep;
@@ -3039,7 +2975,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                 let part = m.pattern(m.patternChildren(unpack)[index]);
                 if part.tag == core::PatternTag.bind { target = part.a; }
             }
-            let fact, ended = literalPart(self_, m, child, m.children(id)[index + 1..], leaving, holder, target);
+            let fact, ended = literalPart(self_, m, child, m.children(id)[index + 1..], leaving, holder, brief, target);
             exits = exits || ended;
             parts_deep = parts_deep && fact != once && ownedAs(self_, m, fact, m.typeOf(child), 0);
         }
@@ -3047,12 +2983,12 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         if parts_deep { fact = deep; }
         return Value { fact: fact, exits: exits, .. };
     },
-    record => { return recordLiteral(self_, m, id, lends_to); },
+    record => { return recordLiteral(self_, m, id, lends_to, brief); },
     construct => {
         if id == self_.result_node { self_.result_node = n.b; }
         let literal = n.b != 0 && m.node(n.b).tag == core::Tag.record;
         let holder = viewHolder(self_, m, n.ty, lends_to);
-        let held, exits = literalPart(self_, m, n.b, [], false, holder);
+        let held, exits = literalPart(self_, m, n.b, [], false, holder, brief);
         var fact: Fact = none;
         if literal { fact = held; }
         // A constructor holds what its payload does: nothing without one,
@@ -3865,6 +3801,9 @@ fn calleeBinding(self_: Analyzer&, m: const Module&, node: u32) -> u32 {
 fn memberBinding(self_: Analyzer&, m: const Module&, ty: u32, name: u32) -> u32 {
     let identity, known = receiverIdentity(m, ty);
     if !known { return 0; }
+    return memberForIdentity(self_, m, identity, name);
+}
+fn memberForIdentity(self_: Analyzer&, m: const Module&, identity: types::NominalIdentity, name: u32) -> u32 {
     ensureMembers(self_, m);
     let id .= self_.identity_ids.get(((identity.unit as u64) << 32) | identity.decl);
     if !id { return 0; }
@@ -4331,6 +4270,9 @@ fn collectsOnce(self_: Analyzer&, m: const Module&, binding: u32, result: u32, p
     return false;
 }
 fn callLoanCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> Fact {
+    if m.binding(binding).capability_parameters.direct_op == squid_check_capability_flow::direct_copy &&
+        actual != 0 && m.types.node(actual).tag == types::Tag.function &&
+        !copyKeepsLoan(self_, m, m.types.node(actual).b) { return deep; }
     let result = declaredResult(self_, m, binding);
     if self_.reader_state[binding] == 2 && lentHereCompute(self_, m, binding, actual) { return loanFact(self_, m, result); }
     let scheme = m.bindings[binding].scheme;
@@ -4605,7 +4547,7 @@ recursive fn patternRetainsCollectionStorage(self_: Analyzer&, m: const Module&,
                     let rp = m.pattern(child);
                     if rp.tag == core::PatternTag.wildcard { continue; }
                     if storage::isOwnedSeq(m.types, rp.ty) {
-                        if !storage::isShared(m.types, shape.ty) && copyHasUncopiedInner(self_, m, rp.ty, [], [], 0) { return true; }
+                        if !storage::isShared(m.types, shape.ty) && elementHolds(self_, m, rp.ty) { return true; }
                         continue;
                     }
                     return true;
@@ -5520,17 +5462,24 @@ recursive fn ownedAs(self_: Analyzer&, m: const Module&, fact: Fact, ty: u32, de
     return true;
 }
 
-// The fresh fact of `values.copy` on an array, which only the prelude can
-// define; false for every other projection.
+// Only a wrapper around the actual copy primitive can detach a row.
+// A user-defined member with the same spelling may keep the original.
 fn memberCopy(self_: Analyzer&, m: const Module&, id: u32) -> Fact, bool {
     let n = m.node(id);
     let spelling = m.fieldSpelling(m.projection(n.b).field);
     if !spelling.present || spelling.value != "copy" { return none, false; }
-    let in_copy = storage::arrayElement(m.types, m.typeOf(n.a)).present || storage::packedElement(m.types, m.typeOf(n.a)).present || storage::seqElement(m.types, m.typeOf(n.a)).present || isPreludeStringTy(self_, m, m.typeOf(n.a));
-    let out_copy = storage::arrayElement(m.types, n.ty).present || storage::packedElement(m.types, n.ty).present || storage::seqElement(m.types, n.ty).present || isPreludeStringTy(self_, m, n.ty);
-    if !in_copy || !out_copy { return none, false; }
-    if isPreludeStringTy(self_, m, n.ty) { return deep, true; }
-    return freshContainer(self_, m, n.ty, false), true;
+    if isPreludeStringTy(self_, m, m.typeOf(n.a)) && isPreludeStringTy(self_, m, n.ty) { return deep, true; }
+    if m.dispatchSignature(id) == 0 { return none, false; }
+    // Mirror projectKnownField for a frozen receiver and for a sized
+    // array that uses the ordinary Array method.
+    let receiver = storage::unwrapShared(m.types, m.typeOf(n.a));
+    let name = m.projection(n.b).field;
+    var member = memberBinding(self_, m, receiver, name);
+    if member == 0 && storage::isArray(m.types, receiver) {
+        member = memberForIdentity(self_, m, types::NominalIdentity { unit: 0, decl: 0xffffffff }, name);
+    }
+    if member == 0 || m.binding(member).capability_parameters.direct_op != squid_check_capability_flow::direct_copy { return none, false; }
+    return copyResultFact(self_, m, n.ty, 0), true;
 }
 // An if whose first arm breaks out of this do block makes all remaining
 // statements the other path. The paths first meet after the block.
@@ -5748,10 +5697,14 @@ fn viewHolder(self_: Analyzer&, m: const Module&, ty: u32, holder: u32) -> u32 {
     return holder;
 }
 
-recursive fn literalPart(self_: Analyzer&, m: const Module&, child: u32, later: const u32[:], leaving: bool, holder: u32, target: u32 = 0) -> Fact, bool {
+recursive fn literalPart(self_: Analyzer&, m: const Module&, child: u32, later: const u32[:], leaving: bool, holder: u32, brief: bool, target: u32 = 0) -> Fact, bool {
     if leaving { self_.result_node = child; }
     let loan = holder != 0 && child != 0 && lends(self_, m, m.typeOf(child));
     if loan { self_.let_node = child; self_.let_holder = holder; }
+    // A temporary literal such as @copy #[row, row] holds both
+    // references only until the surrounding expression finishes.
+    let temporary = brief && !leaving && holder == 0 && target == 0;
+    if temporary { self_.brief_node = child; }
     let value = visit(self_, m, child);
     // A literal unpacked immediately gives each traversal to a
     // separate name. No tuple remains from which to take it again.
@@ -5762,15 +5715,15 @@ recursive fn literalPart(self_: Analyzer&, m: const Module&, child: u32, later: 
     }
     checkStoredStream(self_, m, child, value);
     if leaving { return takenPart(self_, m, child, value, later), value.exits; }
-    if loan && value.origin != 0 {
-        if bindReader(self_, m, child, value.origin, holder) { return none, value.exits; }
-        held(self_, m, child, value, holder, false);
+    if (temporary || loan) && value.origin != 0 {
+        if loan && bindReader(self_, m, child, value.origin, holder) { return none, value.exits; }
+        held(self_, m, child, value, holder, temporary);
         return none, value.exits;
     }
     return taken(self_, m, child, value), value.exits;
 }
 
-recursive fn recordLiteral(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) -> Value {
+recursive fn recordLiteral(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32, brief: bool) -> Value {
     let n = m.node(id);
     var shape = types::Node { tag: types::Tag.absent, .. };
     if n.ty != 0 && n.ty < m.types.nodes.len { shape = m.types.node(n.ty); }
@@ -5780,7 +5733,7 @@ recursive fn recordLiteral(self_: Analyzer&, m: const Module&, id: u32, lends_to
     let leaving = id == self_.result_node;
     let holder = viewHolder(self_, m, n.ty, lends_to);
     for child, index in m.children(id) {
-        let fact, ended = literalPart(self_, m, child, m.children(id)[index + 1..], leaving, holder);
+        let fact, ended = literalPart(self_, m, child, m.children(id)[index + 1..], leaving, holder, brief);
         exits = exits || ended;
         if !self_.dry && !self_.culprits.contains(id) && owns(self_, m, m.typeOf(child)) && !ownedAs(self_, m, fact, m.typeOf(child), 0) { self_.culprits.insert(id, child); }
         if !is_record { continue; }
@@ -6403,7 +6356,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let container = visit(self_, m, children[0]);
             var exits = container.exits;
             for child in children[1..] { let v = visitEscaping(self_, m, child); exits = exits || v.exits; }
-            if !storage::isShared(m.types, input_ty) && copyHasUncopiedInner(self_, m, n.ty, [], [], 0) { escape(self_, container); }
+            if !storage::isShared(m.types, input_ty) && elementHolds(self_, m, n.ty) { escape(self_, container); }
             return Value { fact: freshContainer(self_, m, n.ty, false), exits: exits, .. };
         }
         if operation == ops::Op.split {
@@ -6412,7 +6365,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let idx_val = visitEscaping(self_, m, children[1]);
             let exits = container.exits || idx_val.exits;
             let out_seq_ty = storage::unwrapShared(m.types, input_ty);
-            if !storage::isShared(m.types, input_ty) && copyHasUncopiedInner(self_, m, out_seq_ty, [], [], 0) { escape(self_, container); }
+            if !storage::isShared(m.types, input_ty) && elementHolds(self_, m, out_seq_ty) { escape(self_, container); }
             var fact: Fact = none;
             if !elementHolds(self_, m, out_seq_ty) { fact = deep; }
             return Value { fact: fact, exits: exits, .. };
@@ -6423,7 +6376,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let c0 = visit(self_, m, children[0]);
             let c1 = visit(self_, m, children[1]);
             let exits = c0.exits || c1.exits;
-            let uncopied = copyHasUncopiedInner(self_, m, n.ty, [], [], 0);
+            let uncopied = elementHolds(self_, m, n.ty);
             if !storage::isShared(m.types, ty0) && uncopied { escape(self_, c0); }
             if !storage::isShared(m.types, ty1) && uncopied { escape(self_, c1); }
             return Value { fact: freshContainer(self_, m, n.ty, false), exits: exits, .. };
@@ -6497,7 +6450,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             var elem_shared = false;
             if elementHolds(self_, m, dst_ty) {
                 let elem_opt = storage::iterableElement(m.types, dst_ty);
-                if elem_opt.present && copyHasUncopiedInner(self_, m, elem_opt.value, [], [], 0) {
+                if elem_opt.present && copyKeepsLoan(self_, m, elem_opt.value) {
                     elem_shared = true;
                     escape(self_, more);
                 }
@@ -6535,10 +6488,8 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             return Value { origin: container.origin, exits: exits, .. };
         }
         if operation == ops::Op.copy {
-            let input_ty = m.typeOf(children[0]);
-            let container = visit(self_, m, children[0]);
+            let container = copyInput(self_, m, children[0], n.ty);
             if container.fact == once { return container; }
-            if !storage::isShared(m.types, input_ty) && copyHasUncopiedInner(self_, m, n.ty, [], [], 0) { escape(self_, container); }
             var fact = copyResultFact(self_, m, n.ty, 0);
             let input = m.node(children[0]);
             if fact != deep && input.tag == core::Tag.comptime_meta && input.c == 0 {
@@ -7925,7 +7876,7 @@ recursive fn nodeTaint(self_: Analyzer&, m: const Module&, id: u32, depth: i64) 
     }
     if n.tag == core::Tag.project {
         let _, is_copy = memberCopy(self_, m, id);
-        if is_copy && !elementHolds(self_, m, n.ty) { return 0; }
+        if is_copy && !copyKeepsLoan(self_, m, n.ty) { return 0; }
         return nodeTaint(self_, m, n.a, depth + 1);
     }
     if n.tag == core::Tag.storage {
@@ -7952,7 +7903,7 @@ recursive fn nodeTaint(self_: Analyzer&, m: const Module&, id: u32, depth: i64) 
             return nodeTaint(self_, m, children[0], depth + 1);
         }
         if unknown == err::Error.none && op == ops::Op.copy {
-            if (!storage::arrayElement(m.types, n.ty).present && !storage::packedElement(m.types, n.ty).present && !storage::seqElement(m.types, n.ty).present) || !elementHolds(self_, m, n.ty) { return 0; }
+            if !element(self_, m, n.ty).present || !copyKeepsLoan(self_, m, n.ty) { return 0; }
         }
         if unknown == err::Error.none && (op == ops::Op.push || op == ops::Op.push_sized || op == ops::Op.push_front || (op == ops::Op.extend && elementHolds(self_, m, n.ty))) && children.len >= 2 {
             return maxU32(nodeTaint(self_, m, children[0], depth + 1), nodeTaint(self_, m, children[1], depth + 1));

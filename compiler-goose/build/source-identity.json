@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/stdlib"
   },
-  "digest": "ecd332540915f8ac54c81c0592241276a864971af8ea4d2db5d619d6c04354f0",
+  "digest": "2caec388d0f7f1896c1f3db47847fa0b1460bd00eedfa7ceacb1d46f1114a9a8",
   "goose": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -215,14 +215,14 @@
       "sha256": "8a02fb0ad8599793c17801fb6602e2249446d0ed752216315896b8189b62abd4"
     },
     {
-      "bytes": 992,
+      "bytes": 1018,
       "path": "src/check/capability_flow.goose",
-      "sha256": "f3343d4ae2f805f1a6f7a9e89150909ae3cb7e4849478a7e99fcbbaed117161b"
+      "sha256": "bff71d4504eaa764b987bbe23e2726e6b6ed2c4ee3cb48ffcfeb677ca6f7c3b1"
     },
     {
-      "bytes": 1325502,
+      "bytes": 1325645,
       "path": "src/check/check.goose",
-      "sha256": "50874bc6db2bf3fcc4a24bf442e7e2a18ce92264d47045a2ca82a9e9d8403924"
+      "sha256": "579a43b04abc0dc2a43ad31ae37277185f9e290022dc5c97c6151b0b8444d8ce"
     },
     {
       "bytes": 59009,
@@ -250,9 +250,9 @@
       "sha256": "20ad65ee429e0dacbd5bec6834a93a63cc9f7c3910d16f2233a5d4ffeb77f62d"
     },
     {
-      "bytes": 69087,
+      "bytes": 69077,
       "path": "src/check/core.goose",
-      "sha256": "6a5694c0243f1ea2789cae86d4d544765194b7ccd7ec8c8ded7df2ccd3159465"
+      "sha256": "ce9216a6052b0d840b7035b315ec07590b65b66dae711a6f007b79c95058d8d8"
     },
     {
       "bytes": 333944,
@@ -385,9 +385,9 @@
       "sha256": "d06a21f8d12b0be79d17574fbbd71692635fc43c486af6941373296c184ca282"
     },
     {
-      "bytes": 419202,
+      "bytes": 416349,
       "path": "src/check/uniqueness.goose",
-      "sha256": "e978ea74a3ecac9a943c15c9c27b4352d0f00287ed99b9c8e2636797a219874e"
+      "sha256": "42c547c9ff2791840a701962a54899064f7fa099f5f9482a137d1fe352060dbd"
     },
     {
       "bytes": 80361,
@@ -1045,9 +1045,9 @@
       "sha256": "f5256b72e5b0d4e0080c908489ee9ec9811d4e64fd3679c96f0f0ade2f2607dd"
     },
     {
-      "bytes": 69831,
+      "bytes": 69914,
       "path": "../std/prelude.sq",
-      "sha256": "74083122b3e36f76e92779ddca21bf856291a5ee7b4573f7c94a64207e040f23"
+      "sha256": "72626b0284273f7d0ab43f1f3c1620015a266eb7e4abffe5fbdecbb13a051431"
     }
   ]
 }
