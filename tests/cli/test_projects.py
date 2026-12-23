@@ -477,6 +477,27 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 self.wasm.write_bytes(build.wasm)
                 self.assertEqual(cli("run", self.wasm, "explicit", "#" + str(list(range(1, 21)))), str(expected))
 
+    def test_sequence_steps_follow_stop_and_operator_edits(self):
+        source = (ROOT / "compiler-goose/tests/fixtures/stream_sequences.sq").read_text()
+        self.entry.write_text(source)
+        xs = range(17, 17 + 3 * 37, 3)
+        bits = 31
+        for x in xs:
+            bits ^= x
+        with self.session() as server:
+            for edit, expected in [
+                (source, 31 + sum(xs)),
+                (source.replace("more: true", "more: false"), 48),
+                (source.replace("value: acc + x", "value: acc ^ x"), bits),
+                (source, 31 + sum(xs)),
+            ]:
+                build = server.build(sources={self.entry: edit})
+                self.assertTrue(build.success, build.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(build.wasm, cold.build(sources={self.entry: edit}).wasm)
+                self.wasm.write_bytes(build.wasm)
+                self.assertEqual(cli("run", self.wasm, "offset", "37"), str(expected))
+
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"
         for path in examples.glob("*.sq"):

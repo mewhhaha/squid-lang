@@ -3150,9 +3150,10 @@ recursive fn emitPackedLoopCore(
                 }
             }
             if cols_ok {
-                let acc_loc = w(g, g.s.vals[iteration.start + red.carry_idx], 0);
+                let acc_loc = red.acc;
                 lget(g, index); lget(g, end_loc); op(g, OP_i32_lt_u);
                 let run_if = open(g, f, OP_if_);
+                if red.more != 0xffffffff { i32Const(g, 1); lset(g, red.more); }
                 let count = local32(g, f);
                 lget(g, end_loc); lget(g, index); op(g, OP_i32_sub); lset(g, count);
                 let col_n = if plan.mode == PACKED_FLAT { 1 } else { red.field_count };

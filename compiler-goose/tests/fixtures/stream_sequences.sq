@@ -1,0 +1,47 @@
+import * as iter from "std/iter"
+
+func checksum (source: [U32]): U32 ! { | e } =>
+  let bits = 29u32
+  for x in source:
+    bits := self ^ x
+  return bits
+
+io ramp (n: U32): U32 => iter.sum (Seq.ramp 4294967283 7919 n)
+io repeated (n: U32): U32 => iter.sum (Seq.repeat n 4294967283u32)
+io parity (n: U32): U32 => checksum (Seq.repeat n 4294967283u32)
+
+io mixed (xs: #[U32]): #[U32] =>
+  let n = xs.length
+  let left = Seq.concat (Seq.ramp 17 3 n) (Seq.repeat n 9u32)
+  let span = Seq.from_frozen_array (@freeze xs.copy)
+  let right = Seq.concat (Seq.from_array xs) span
+  let all = Seq.concat left right
+  return #[iter.sum all, checksum all.reverse, iter.sum all.reverse]
+
+io packed (xs: #[U32]): #[U32] =>
+  let values = xs.to_packed
+  return #[iter.sum values, checksum values]
+
+io first (n: U32): U32 =>
+  let result = iter.from_seq (Seq.ramp 17 3 n) (func (acc: own U32) -> x =>
+    return $Step { more: false, value: acc + x }) 31
+  return result.value
+
+io offset (n: U32): U32 =>
+  let result = iter.from_seq (Seq.ramp 17 3 n) (func (acc: own U32) -> x =>
+    return $Step { more: true, value: acc + x }) 31
+  return result.value
+
+io mapped (n: U32): U32 =>
+  return Seq.ramp 17 3 n |> iter.map (func x => x * 7) |> iter.sum
+
+io skipped (n: U32): U32 =>
+  return Seq.ramp 17 3 n |> iter.filter (func x => x % 5 == 0) |> iter.sum
+
+io via_stream (xs: #[U32]): U32 => iter.sum xs
+
+io via_loop (xs: #[U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    total := self + x
+  return total

@@ -128,7 +128,19 @@ def buffers(size):
     return {case: result & 0xFFFFFFFF for case, result in sums.items()}
 
 
+def sequences(size):
+    total = sum(17 + 3 * i for i in range(size))
+    expected = dict.fromkeys(["sum", "explicit", "cursor", "walk", "direct", "read"], total)
+    expected["shifted"] = 7 * sum(17 + 3 * i for i in range(size - 1))
+    expected["repeated"] = expected["repeated_loop"] = 4294967283 * size
+    flat = sum(7919 * i + 4294967281 for i in range(size))
+    for case in ("frozen", "flat", "flat_loop", "packed", "packed_loop"):
+        expected[case] = flat
+    return {case: result & 0xFFFFFFFF for case, result in expected.items()}
+
+
 SUITES = {
+    "sequences": sequences,
     "pipelines": pipelines,
     "reductions": reductions,
     "transformers": transformers,

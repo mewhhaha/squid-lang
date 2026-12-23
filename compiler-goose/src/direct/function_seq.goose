@@ -4974,6 +4974,61 @@ recursive fn emitSeqLoopBodyTail(
     return Error.none;
 }
 
+// A U32 sequence has just four leaf representations. Wrapping addition
+// and XOR are independent of traversal order, even under nested reversals.
+fn emitSeqWordLeaf(g: Generator&, f: Fn&, plan: const ForInRedPlan&, ptr: u32, kind: u32, len: u32, next: u32) {
+    if plan.more != 0xffffffff { i32Const(g, 1); lset(g, plan.more); }
+    let acc = plan.acc;
+    lget(g, kind); i32Const(g, SEQ_KIND_REPEAT); op(g, OP_i32_eq);
+    let repeated = open(g, f, OP_if_);
+    lget(g, acc); lget(g, ptr); loadI32(g, SEQ_LEAF_DATA); lget(g, len);
+    if plan.is_xor {
+        // Equal pairs cancel.
+        i32Const(g, 1); op(g, OP_i32_and); op(g, OP_i32_mul); op(g, OP_i32_xor);
+    } else {
+        op(g, OP_i32_mul); op(g, OP_i32_add);
+    }
+    lset(g, acc); br(g, f, OP_br, next);
+    close(g, f);
+
+    lget(g, kind); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
+    let ramp = open(g, f, OP_if_);
+    if plan.is_xor {
+        let word = local32(g, f);
+        lget(g, ptr); loadI32(g, SEQ_RAMP_START); lset(g, word);
+        let stride = local32(g, f);
+        lget(g, ptr); loadI32(g, SEQ_RAMP_STEP); lset(g, stride);
+        let loop_top = open(g, f, OP_loop);
+        lget(g, acc); lget(g, word); op(g, OP_i32_xor); lset(g, acc);
+        lget(g, word); lget(g, stride); op(g, OP_i32_add); lset(g, word);
+        lget(g, len); i32Const(g, 1); op(g, OP_i32_sub); ltee(g, len);
+        br(g, f, OP_br_if, loop_top);
+        close(g, f);
+    } else {
+        // Compute n*(n-1)/2 in 64 bits before narrowing, including n > 65536.
+        lget(g, acc); lget(g, ptr); loadI32(g, SEQ_RAMP_START);
+        lget(g, len); op(g, OP_i32_mul); op(g, OP_i32_add);
+        lget(g, len); op(g, OP_i64_extend_i32_u);
+        lget(g, len); i32Const(g, 1); op(g, OP_i32_sub); op(g, OP_i64_extend_i32_u);
+        op(g, OP_i64_mul); i64Const(g, 1); op(g, OP_i64_shr_u); op(g, OP_i32_wrap_i64);
+        lget(g, ptr); loadI32(g, SEQ_RAMP_STEP);
+        op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, acc);
+    }
+    br(g, f, OP_br, next);
+    close(g, f);
+
+    let data = local32(g, f);
+    lget(g, kind); i32Const(g, SEQ_KIND_SPAN); op(g, OP_i32_eq);
+    let span = open(g, f, OP_if_, VT_i32);
+    lget(g, ptr); loadI32(g, SEQ_SPAN_PTR);
+    op(g, OP_else_);
+    lget(g, ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add);
+    close(g, f);
+    lset(g, data);
+    var column: u32[4] = [data, 0, 0, 0];
+    emitSimdColumnSum(g, f, column, 1, len, acc, false, plan.is_xor);
+}
+
 recursive fn emitSeqLoopCore(
     g: Generator&,
     f: Fn&,
@@ -5000,8 +5055,17 @@ recursive fn emitSeqLoopCore(
     if nerr != Error.none { return nerr; }
     let next_leaf_fn, nlerr = ensureSeqIterNextLeaf(g);
     if nlerr != Error.none { return nlerr; }
-    let leaf_get_fn, lgerr = ensureSeqLeafGet(g, sp);
-    if lgerr != Error.none { return lgerr; }
+    var seq_red = ForInRedPlan {};
+    if !g.runtime_().has_fork {
+        seq_red = analyzeForInRedPlan(g, f, id, info, iteration, slots, elem_ty);
+    }
+    let reduce_words = elem_ty == wasmty::u32_ && seq_red.matched && !seq_red.is_record;
+    var leaf_get_fn: u32 = 0;
+    if !reduce_words {
+        let getter, lgerr = ensureSeqLeafGet(g, sp);
+        if lgerr != Error.none { return lgerr; }
+        leaf_get_fn = getter;
+    }
 
     // Detect touched-column SoA / fused split-sum opportunities (reusing packed analyzers!).
     var row = squid_direct_emit::ProjectedRow { serial: f.serial, record: sp.packed.soa_inner_ty, nominal: sp.packed.soa_is_nominal, .. };
@@ -5077,10 +5141,6 @@ recursive fn emitSeqLoopCore(
     }
     var spec_budget: i64 = 96;
     let can_spec = !release && body_no_alloc && bodyNoAlloc(g, f.env, m, info.body, spec_budget);
-    var seq_red = ForInRedPlan {};
-    if can_spec && !g.runtime_().has_fork {
-        seq_red = analyzeForInRedPlan(g, f, id, info, iteration, slots, elem_ty);
-    }
     if split_hot.matched && split_hot.ci != 0 && can_spec {
         v_hot = local(g, f, VT_v128);
         i32Const(g, split_hot.ci);
@@ -5241,27 +5301,17 @@ recursive fn emitSeqLoopCore(
 
     // Unpack active leaf header; skip empty leaves
     lget(g, leaf_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, leaf_ptr);
-    lget(g, leaf_edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, leaf_rev);
+    if !reduce_words { lget(g, leaf_edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, leaf_rev); }
     lget(g, leaf_ptr); loadI32(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and); lset(g, leaf_kind);
     lget(g, leaf_ptr); loadI32(g, SEQ_LEAF_LEN); ltee(g, leaf_len);
     op(g, OP_i32_eqz); br(g, f, OP_br_if, leaf_top);
 
-    if elem_ty == wasmty::u32_ && seq_red.matched && !seq_red.is_record && !seq_red.is_xor {
-        // Wrapping addition is independent of traversal order. Compute the
-        // triangular factor in 64 bits before narrowing, including for n > 65536.
-        lget(g, leaf_kind); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
-        let ramp_sum = open(g, f, OP_if_);
-        let acc = w(g, g.s.vals[iteration.start + seq_red.carry_idx], 0);
-        lget(g, acc);
-        lget(g, leaf_ptr); loadI32(g, SEQ_RAMP_START);
-        lget(g, leaf_len); op(g, OP_i32_mul); op(g, OP_i32_add);
-        lget(g, leaf_len); op(g, OP_i64_extend_i32_u);
-        lget(g, leaf_len); i32Const(g, 1); op(g, OP_i32_sub); op(g, OP_i64_extend_i32_u);
-        op(g, OP_i64_mul); i64Const(g, 1); op(g, OP_i64_shr_u); op(g, OP_i32_wrap_i64);
-        lget(g, leaf_ptr); loadI32(g, SEQ_RAMP_STEP);
-        op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, acc);
+    if reduce_words {
+        emitSeqWordLeaf(g, f, seq_red, leaf_ptr, leaf_kind, leaf_len, leaf_top);
         br(g, f, OP_br, leaf_top);
         close(g, f);
+        close(g, f);
+        return Error.none;
     }
 
     // Save Fn fact caches when specializing fast vs fallback inner loops
@@ -5307,7 +5357,7 @@ recursive fn emitSeqLoopCore(
                     col_starts[fi] = cp;
                 }
                 if cols_ok {
-                    let acc_loc = w(g, g.s.vals[iteration.start + seq_red.carry_idx], 0);
+                    let acc_loc = seq_red.acc;
                     if seq_red.is_float {
                         emitFloatUnrolledColumnSum(g, f, col_starts, seq_red.field_count, leaf_len, acc_loc, seq_red.is_f64);
                     } else {
@@ -5675,7 +5725,7 @@ recursive fn emitSeqLoopCore(
             lget(g, leaf_ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, f_cur);
             close(g, f);
             if seq_red.matched && !seq_red.is_record {
-                let acc_loc = w(g, g.s.vals[iteration.start + seq_red.carry_idx], 0);
+                let acc_loc = seq_red.acc;
                 var cols: u32[4] = [f_cur, 0, 0, 0];
                 if seq_red.is_float {
                     emitFloatUnrolledColumnSum(g, f, cols, 1, leaf_len, acc_loc, seq_red.is_f64);

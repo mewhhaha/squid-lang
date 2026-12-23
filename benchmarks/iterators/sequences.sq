@@ -1,0 +1,55 @@
+import * as iter from "std/iter"
+
+io sum (n: U32): U32 => iter.sum (Seq.ramp 17 3 n)
+io explicit (n: U32): U32 => iter.from_seq (Seq.ramp 17 3 n) |> iter.sum
+io cursor (n: U32): U32 => iter.sum (Seq.ramp 17 3 n).iter
+
+io walk (n: U32): U32 =>
+  let total = 0u32
+  for x in (Seq.ramp 17 3 n).iter:
+    total := self + x
+  return total
+
+io direct (n: U32): U32 =>
+  let total = 0u32
+  for x in Seq.ramp 17 3 n:
+    total := self + x
+  return total
+
+io shifted (n: U32): U32 =>
+  let src = (Seq.ramp 17 3 n).reverse
+  return src |> iter.skip 1 |> iter.map (func x => x * 7) |> iter.sum
+
+io read (n: U32): U32 =>
+  let result: #[U32] = collect (Seq.ramp 17 3 n)
+  return iter.sum result
+
+io repeated (n: U32): U32 => iter.sum (Seq.repeat n 4294967283u32)
+
+io repeated_loop (n: U32): U32 =>
+  let total = 0u32
+  for x in Seq.repeat n 4294967283u32:
+    total := self + x
+  return total
+
+func input (n: U32): #[U32] => #[i * 7919 + 4294967281 | i <- 0..n]
+
+io frozen (n: U32): U32 =>
+  let values = Seq.from_frozen_array (@freeze (input n))
+  return iter.sum values
+
+io flat (n: U32): U32 => iter.sum (Seq.from_array (input n))
+
+io flat_loop (n: U32): U32 =>
+  let total = 0u32
+  for x in Seq.from_array (input n):
+    total := self + x
+  return total
+
+io packed (n: U32): U32 => iter.sum (Packed.from_array (input n))
+
+io packed_loop (n: U32): U32 =>
+  let total = 0u32
+  for x in Packed.from_array (input n):
+    total := self + x
+  return total

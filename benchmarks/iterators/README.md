@@ -27,6 +27,11 @@ Groups of 15, 16 and 17 expose the cost of the last partial vector.
 [Buffers](buffers.sq) reads a preloaded host buffer of 32-bit words. Its
 six checks cover sums, XOR, shifted slices, selection, running totals and
 early termination. Pass `--suite buffers --size 65536` for a 256 KiB input.
+[Sequences](sequences.sq) compares direct loops, stream reductions, explicit
+cursor walks and collection. A ramp and a repeated value use constant-size
+descriptors. Frozen spans, flat sequences and packed arrays exercise
+materialized storage. Use 8191 items when comparing older cursor builds
+that exhaust their allocation slots at 65536.
 [Choices](choices.sq) selects either an array or a range at run time, with
 opposite branches for even and odd sizes. It also compares passing a named
 generator, forwarding to it, writing a lambda inline and saving the lambda
@@ -94,6 +99,7 @@ python3 benchmarks/iterators/run.py --backend v8
 python3 benchmarks/iterators/run.py --suite reductions --size 16384
 python3 benchmarks/iterators/run.py --suite transformers --size 8191 --backend v8
 python3 benchmarks/iterators/run.py --suite slices --size 65536
+python3 benchmarks/iterators/run.py --suite sequences --size 8191
 python3 benchmarks/iterators/run.py --suite choices --size 16385
 ```
 
@@ -110,7 +116,7 @@ with the benchmark driver are outside the clock. Each invocation includes the
 ABI reset, solve and finish calls. Views use preloaded host memory. Owned
 arrays get a fresh input packet each time. Compare routes within a source type.
 
-The reductions, transformers, slices and choices suites take a U32 size.
+The reductions, transformers, slices, sequences and choices suites take a U32 size.
 Generating the values inside Squid
 is timed, including array construction when the benchmark uses arrays.
 Every call ends with `squid:finish_invocation`. Each batch checks the final

@@ -869,6 +869,55 @@ io run (n: U32): U32 =>
                     with self.subTest(export=export, n=n, flags=flags):
                         self.assertEqual(cli("run", *flags, program, export, str(n)), str(expected))
 
+    def test_packed_and_sequence_reductions_preserve_seeds_and_stops(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/stream_sequences", "--no-cache")
+        for name in ("ramp", "offset", "packed"):
+            body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertIn("i32x4.add", body)
+            if name != "packed":
+                self.assertIn("i64.mul", body)
+        # Four loads per 16 words. A second vector loop on the scalar
+        # remainder would duplicate the work of the array reduction pass.
+        for name in ("via_stream", "via_loop"):
+            body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertEqual(body.count("v128.load"), 4)
+        self.assertIn("v128.xor", wat)
+        mask = 0xffffffff
+        word = mask - 12
+        for n in (0, 1, 2, 15, 16, 17, 256, 257, 131077):
+            triangle = n * (n - 1) // 2
+            total = 17 * n + 3 * triangle
+            results = {
+                "ramp": word * n + 7919 * triangle,
+                "repeated": word * n,
+                "parity": 29 ^ (word * (n & 1)),
+                "offset": 31 + total,
+                "mapped": 7 * total,
+                "skipped": sum(x for x in range(17, 17 + 3 * n, 3) if x % 5 == 0),
+                "first": 31 + 17 * min(n, 1),
+            }
+            for export, expected in results.items():
+                with self.subTest(export=export, n=n):
+                    self.assertEqual(cli("run", module, export, str(n)), str(expected & mask))
+        # These descriptors fit in one leaf, even at the largest U32 length.
+        for export, expected in (("ramp", 2147491580), ("offset", 2147483665),
+                                 ("repeated", 13), ("parity", word ^ 29)):
+            self.assertEqual(cli("run", module, export, str(mask)), str(expected))
+        for n in (0, 1, 15, 16, 17, 257, 1061):
+            xs = [(7919 * i + word) & mask for i in range(n)]
+            for export in ("via_stream", "via_loop"):
+                self.assertEqual(cli("run", module, export, "#" + str(xs)), str(sum(xs) & mask))
+            mixed = [*range(17, 17 + 3 * n, 3), *([9] * n), *xs, *xs]
+            for export, items in (("mixed", mixed), ("packed", xs)):
+                bits = 29
+                for item in items:
+                    bits ^= item
+                expected = [sum(items) & mask, bits]
+                if export == "mixed":
+                    expected.append(expected[0])
+                with self.subTest(export=export, n=n):
+                    self.assertEqual(cli("run", module, export, "#" + str(xs)), "#" + str(expected))
+
     def test_view_reductions_respect_offsets_tails_and_early_stops(self):
         name = "../../compiler-goose/tests/fixtures/view_reductions"
         self.check_view_reductions(name, "v128.load ")

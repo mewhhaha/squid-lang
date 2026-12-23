@@ -11040,7 +11040,8 @@ fn tryEmitAosF32RecordLoop(
 
 struct ForInRedPlan {
     matched: bool = false,
-    carry_idx: i64 = -1,
+    acc: u32 = 0,
+    more: u32 = 0xffffffff,
     is_xor: bool = false,
     is_i64: bool = false,
     is_float: bool = false,
@@ -11210,25 +11211,40 @@ fn analyzeForInRedPlan(
     if carries.len == 0 || carries.len > 64 { return plan; }
 
     var red_ci: i64 = -1;
-    var acc_tag = wasmty::Tag.unit;
     for carry, ci in carries {
         if carry.backedge == carry.iteration { continue; }
         if red_ci >= 0 || carry.backedge == 0 { return plan; }
         if g.s.words[slots.start + ci] != 0 { return plan; }
-        let iv = g.s.vals[iteration.start + ci];
-        if iv.len != 1 { return plan; }
-        let t = tagOf(g, iv.ty);
-        if t != wasmty::Tag.u32_ && t != wasmty::Tag.i32_ &&
-            t != wasmty::Tag.u64_ && t != wasmty::Tag.i64_ &&
-            t != wasmty::Tag.f32_ && t != wasmty::Tag.f64_ {
-            return plan;
-        }
         red_ci = ci;
-        acc_tag = t;
     }
     if red_ci < 0 { return plan; }
     let carry_iter_b = carries[red_ci].iteration;
     let carry_back_b = carries[red_ci].backedge;
+    let state = g.s.vals[iteration.start + red_ci];
+    if state.len != 1 {
+        // The producer invokes a proven, always-continuing step on the
+        // element itself. Maps, guards and early exits stay on the general path.
+        if elem_ty != wasmty::u32_ || stepAccumulator(g, state) != wasmty::u32_ { return plan; }
+        let pat = m.pattern(info.pattern);
+        if pat.tag != core::PatternTag.bind { return plan; }
+        let rhs = streamStepCall(m, unwrapStreamBody(m, info.body), carry_back_b, loop_id);
+        if rhs == 0 { return plan; }
+        let ok, step, a, b = matchCurriedApply2(m, rhs);
+        if !ok || !streamField(m, a, carry_iter_b, "value") || localRef(m, b) != pat.a { return plan; }
+        var reduction = StreamReduction {};
+        if !matchStreamReduction(g, f, step, false, true, reduction) ||
+            reduction.count != 0 || reduction.divisor != 0 { return plan; }
+        plan.acc = w(g, state, 1);
+        plan.more = w(g, state, 0);
+        plan.matched = true;
+        plan.is_xor = reduction.is_xor;
+        return plan;
+    }
+    let acc_tag = tagOf(g, state.ty);
+    if acc_tag != wasmty::Tag.u32_ && acc_tag != wasmty::Tag.i32_ && acc_tag != wasmty::Tag.u64_ &&
+        acc_tag != wasmty::Tag.i64_ && acc_tag != wasmty::Tag.f32_ && acc_tag != wasmty::Tag.f64_ {
+        return plan;
+    }
     let is_i64 = acc_tag == wasmty::Tag.u64_ || acc_tag == wasmty::Tag.i64_;
     let is_float = acc_tag == wasmty::Tag.f32_ || acc_tag == wasmty::Tag.f64_;
     let is_f64 = acc_tag == wasmty::Tag.f64_;
@@ -11356,7 +11372,7 @@ fn analyzeForInRedPlan(
     }
 
     plan.matched = true;
-    plan.carry_idx = red_ci;
+    plan.acc = w(g, state, 0);
     plan.is_xor = want_op == core::Op.bit_xor;
     plan.is_i64 = is_i64;
     plan.is_float = is_float;
@@ -11560,6 +11576,8 @@ fn tryEmitForInArrayReduction(
     let is_pk, _, pk_err = g.types.packedBitfieldCarrier(elem_ty);
     if pk_err != Error.none { g.dropFailure(); return Error.none; }
     if is_pk { return Error.none; }
+    // Plain U32 arrays already passed through tryEmitArrayStreamVectorReduce.
+    if elem_ty == wasmty::u32_ { return Error.none; }
     let plan = analyzeForInRedPlan(g, f, loop_id, info, iteration, slots, elem_ty);
     if !plan.matched { return Error.none; }
     let ada = findDirectArrayBySlot(f, w(g, source, 0));
@@ -11588,7 +11606,7 @@ fn tryEmitForInArrayReduction(
     }
 
     let arr_base, arr_len = ensureCheckedArray(g, f, source);
-    let acc_loc = w(g, g.s.vals[iteration.start + plan.carry_idx], 0);
+    let acc_loc = plan.acc;
 
     lget(g, index); lget(g, end_loc); op(g, OP_i32_lt_u);
     lget(g, end_loc); lget(g, arr_len); op(g, OP_i32_le_u); op(g, OP_i32_and);
