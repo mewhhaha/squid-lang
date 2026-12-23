@@ -50,3 +50,18 @@ io materialized (n: U32): #[U32] =>
   let ys = gathered (iter.range 1 n)
   let zs = by_type (iter.range 1 n)
   return #[count, iter.sum xs, iter.sum ys, iter.sum zs]
+
+type Prefix is data = $Prefix U32
+
+func prefix_values (n: U32): #[U32] => #[i | i <- $Prefix n]
+
+io forward (n: U32): #[U32] =>
+  let total = 0u32
+  for i in $Prefix n:
+    total := self + i
+  return (prefix_values n).push total
+
+func Prefix.drive_steps (prefix: Prefix): [U32] => produce:
+  let $Prefix n = prefix
+  for i in 0..n:
+    yield i
