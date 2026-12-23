@@ -236,6 +236,43 @@ io run (n: U32): #[U32] =>
             self.assertEqual(cli("run", self.wasm, "run", "3"), "#[16, 376]")
             self.assertEqual(server.build(sources={prelude: original}).wasm, baseline.wasm)
 
+    def test_later_methods_generalize_before_independent_callers(self):
+        prefix = "type Number is data = $Number U32\n"
+        method = "func Number.identity (n: Number) -> x => x\n"
+        callers = """func Number.even (value: Number): Bool =>
+  let $Number n = value
+  if n == 0: return true
+  return ($Number (n - 1)).odd
+func Number.odd (value: Number): Bool =>
+  let $Number n = value
+  if n == 0: return false
+  return ($Number (n - 1)).even
+func flag (n: U32): Bool => ($Number n).identity ($Number n).even
+func number (n: U32): U32 => ($Number n).identity n
+io run (n: U32): U32 => if flag n then number n else 0
+"""
+        early = prefix + method + callers
+        late = prefix + callers + method
+        specific = late.replace("-> x", "-> (x: U32)")
+        self.entry.write_text(early)
+        with self.session() as server:
+            for source in (early, late, specific, late):
+                valid = source != specific
+                sources = {self.entry: source}
+                build = server.build(sources=sources)
+                self.assertEqual(build.success, valid, build.diagnostics)
+                with self.session() as fresh:
+                    cold = fresh.build(sources=sources)
+                    self.assertEqual(build.diagnostics, cold.diagnostics)
+                    if valid:
+                        self.assertEqual(build.wasm, cold.wasm)
+                if valid:
+                    self.wasm.write_bytes(build.wasm)
+                    self.assertEqual(cli("run", self.wasm, "run", "8"), "8")
+                    self.assertEqual(cli("run", self.wasm, "run", "7"), "0")
+                else:
+                    self.assertEqual(build.diagnostics[0]["code"], "type_mismatch")
+
     def test_collection_inference_follows_the_loop_seed(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/stream_seeds").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())
@@ -252,6 +289,7 @@ io run (n: U32): #[U32] =>
                     ("packed", values), ("queued", values), ("both", both),
                     ("effectful", [x + 7 for x in values]),
                     ("materialized", [n, 2 * sum(values), sum(values), sum(values)]),
+                    ("forward", values + [sum(values)]),
                 ]:
                     with self.subTest(export=name, n=n):
                         self.assertEqual(cli("run", self.wasm, name, str(n)), f"#{result}")

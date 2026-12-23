@@ -4,6 +4,18 @@ import * as test from "std/test"
 import * as text from "std/text"
 
 func regex_checks (): Unit ! { test.Test } =>
+  // Every earlier 'a' is a candidate. Only the run ending at 'b' matches.
+  for (pattern, width) in #[("aaaaaab|ddddddd", 7u32), ("a[bc]", 2u32)]:
+    let $Ok re = regex.compile pattern else: @panic "invalid test regex"
+    let hay = @array.fill 64 97u8
+    for last in 9..hay.length:
+      let end = last + 1
+      let start = end - width
+      hay[last] := 98u8
+      use test.eq "first match after rejected candidates" ($Just (start, end)) (regex.find re hay 3)
+      use test.eq "past the only match" $Nothing (regex.find re hay (start + 1))
+      use test.eq "last possible match" ($Just (start, end)) (regex.find_view re hay[..end] 3)
+      hay[last] := 97u8
   case regex.compile_string "a" of
     $Err msg =>
       use test.holds msg false

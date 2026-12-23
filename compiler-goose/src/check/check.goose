@@ -14096,7 +14096,20 @@ recursive fn binaryMemberSignature(self_:Engine&,index:u32)->u32[2],u32,Error {
     return [self_.types.head(first.a,0),self_.types.head(second.a,0)],self_.types.head(second.b,0),Error.none;
 }
 recursive fn solveFields(self_:Engine&)->Error {return self_.solveFieldsFrom(0);}
-recursive fn solveFieldsFrom(self_:Engine&,start:i64)->Error {var progress=true;while progress {progress=false;var cursor=start;loop {if self_.selected_globals.len!=0 {return Error.none;}let err=self_.syncPendingQueue();if squid_error::failed(err) {return err;}let selected=self_.pending_queue.take(cursor);if !selected.present {break;}let index=selected.value;cursor=index+1;let pending=self_.pending[index];if pending.solved {self_.pending_queue.complete(index);continue;}if pending.suspended {self_.pending_queue.requeue(index);continue;}if pending.wait_target!=0 {let state .= self_.global_states.get(pending.wait_target);assert(state);if state.state!=State.complete {self_.pending_queue.requeue(index);continue;}self_.pending[index].wait_target=0;}let made,err=self_.attemptPending(index,pending);if squid_error::failed(err) {return err;}progress=progress || made;let err=self_.syncPendingQueue();if squid_error::failed(err) {return err;}if index>=self_.pending.len {continue;}let after=self_.pending[index];if after.solved {self_.pending_queue.complete(index);}else if !after.suspended {
+recursive fn solveFieldsFrom(self_:Engine&,start:i64)->Error {var progress=true;while progress {progress=false;var cursor=start;loop {if self_.selected_globals.len!=0 {return Error.none;}let err=self_.syncPendingQueue();if squid_error::failed(err) {return err;}let selected=self_.pending_queue.take(cursor);if !selected.present {break;}let index=selected.value;cursor=index+1;let pending=self_.pending[index];if pending.solved {self_.pending_queue.complete(index);continue;}if pending.suspended {self_.pending_queue.requeue(index);continue;}
+ if pending.wait_target!=0 {
+  let state .= self_.global_states.get(pending.wait_target);
+  assert(state);
+  // A method body can be complete before its scheme is generalized.
+  // Only callers in the same recursive group may use it at that point.
+  if state.state!=State.complete || (state.on_stack &&
+      (!inList(self_.finishing_group,pending.owner) || !inList(self_.finishing_group,pending.wait_target))) {
+   self_.pending_queue.requeue(index);
+   continue;
+  }
+  self_.pending[index].wait_target=0;
+ }
+ let made,err=self_.attemptPending(index,pending);if squid_error::failed(err) {return err;}progress=progress || made;let err=self_.syncPendingQueue();if squid_error::failed(err) {return err;}if index>=self_.pending.len {continue;}let after=self_.pending[index];if after.solved {self_.pending_queue.complete(index);}else if !after.suspended {
     var watched=false;
     match after.value.kind {
         effect_operation=>{let err=self_.pending_queue.watch(self_.types,index,[after.value.other,after.value.signature],false,false);if squid_error::failed(err) {return err;}watched=true;},
