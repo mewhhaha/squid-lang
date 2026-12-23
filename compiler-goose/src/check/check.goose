@@ -6396,7 +6396,9 @@ recursive fn projectMethod(self_:Engine&,ty:u32,name:u32,source:u32,request:opt:
  if shape.tag==types::Tag.function {
   let first=self_.types.node(self_.types.head(shape.a,0));
   if first.tag==types::Tag.usage && first.b==types::usageCode(ast::usagekind_own) {
-   if request.present && request.value.inherited && request.value.value.lent {
+   // A call of the prelude's `try` gives the value away with it instead.
+   if request.present && request.value.inherited && request.value.value.lent &&
+      !isPreludeTryAdapter(self_,self_.resolved[source]) {
     let err=self_.diagnostic(Code.own_argument,source);
     if err!=Error.none {return 0,err;}
    }

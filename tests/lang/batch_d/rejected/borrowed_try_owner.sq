@@ -1,0 +1,19 @@
+// rejects: own_argument
+type Case a is data = $CaseYes a | $CaseNo
+
+@[inline]
+func Case.try (input: own (Case #[U32])): #[U32] =>
+  case input of
+    $CaseYes xs => xs
+    $CaseNo =>
+      return[do] $CaseNo
+
+// `use` takes the payload out of `v`, which this function only borrows.
+func grow (v: Case #[U32]): Case #[U32] => do try:
+  use xs <- v
+  return $CaseYes (xs.push 9)
+
+io main (n: U32): U32 =>
+  case grow ($CaseYes #[n]) of
+    $CaseYes xs => xs.length
+    $CaseNo => 0

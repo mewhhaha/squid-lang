@@ -1375,7 +1375,21 @@ fn ownedArguments(self_: const Builder&, binding: u32, count: i64) -> u32 {
     }
     return own;
 }
-fn typedNamedCall(self_:Builder&,source:u32,binding:u32,arguments:const u32[:],result:u32,callee_type:u32)->u32,Error {let index=self_.tables.calls.len as u32;self_.tables.calls.push(core::CallInfo{target:self_.target(binding),callee_type:callee_type,own:self_.ownedArguments(binding,arguments.len), ..});let values,error=self_.save(arguments);if error!=Error.none {return 0,error;}return self_.make(source,core::Node{tag:core::Tag.call,ty:result,a:index,b:values.start,c:values.len, ..});}
+// The prelude's `try` only borrows its value, but the `.try` that the value's
+// type declares can take it over. Then the call gives that value away.
+fn adaptedArgument(self_: const Builder&, source: u32, binding: u32) -> u32 {
+    let tree .= self_.source.tree;
+    if tree.node(source).tag != ast::tag_apply { return 0; }
+    let callee = tree.node(source).a;
+    let target = self_.source.checked.bindings[binding];
+    if tree.node(callee).tag != ast::tag_name || !target.external.present || self_.source.names.get(target.name) != "try" { return 0; }
+    let selected = self_.source.checked.dispatch_signatures[callee];
+    if selected == 0 { return 0; }
+    let types_ .= self_.source.checked.types;
+    let receiver = types_.node(types_.head(types_.node(types_.head(selected, 0)).a, 0));
+    return if receiver.tag == types::Tag.usage && receiver.b == types::usageCode(ast::usagekind_own) { 1 } else { 0 };
+}
+fn typedNamedCall(self_:Builder&,source:u32,binding:u32,arguments:const u32[:],result:u32,callee_type:u32)->u32,Error {let index=self_.tables.calls.len as u32;self_.tables.calls.push(core::CallInfo{target:self_.target(binding),callee_type:callee_type,own:self_.ownedArguments(binding,arguments.len)|self_.adaptedArgument(source,binding), ..});let values,error=self_.save(arguments);if error!=Error.none {return 0,error;}return self_.make(source,core::Node{tag:core::Tag.call,ty:result,a:index,b:values.start,c:values.len, ..});}
 fn literalLow(ty:u32,syntax:ast::Node)->u32 {
  if ty==types::f64_type {return syntax.b;}
  return syntax.a;

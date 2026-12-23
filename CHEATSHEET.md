@@ -107,6 +107,8 @@ func unwrap_or_zero (opt: Maybe U32): U32 =>
   - Fix: `let b = a.copy` (explicit snapshot) or finish reading `b` before updating `a`.
 - Passing `a` to an `own` parameter **moves** `a`; reading `a` afterward fails with `[SPENT_VALUE]`.
   - Fix: pass `a.copy` or use the returned value (`let a = append_one a 9`).
+- An untyped parameter borrows too. `func add xs => xs.push 9` called with an array fails with `[OWN_ARGUMENT]`, because `push` takes its receiver over.
+  - Fix: `func add (xs: own _) => xs.push 9`, or `xs.copy.push 9` to leave the caller's array alone.
 - Non-entry functions returning storage must return a fresh value, `.copy`, or an `own` parameter (`[RESULT_NOT_OWNED]`).
 - Module `const` arrays are deeply immutable; copy (`pool.copy`) before updating.
 

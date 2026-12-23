@@ -1,0 +1,40 @@
+import * as test from "std/test"
+
+// A method that takes its receiver over needs an owner. An untyped parameter
+// only borrows, whatever type its caller gives it.
+func add_copy xs => xs.copy.push 9u32
+
+func add_copy_later xs =>
+  let mine = xs.copy
+  return mine.push 9u32
+
+func add_field_copy r => r.items.copy.push 9u32
+
+func add_twice xs => (xs.copy.push 8u32).push 9u32
+
+func add_owned (xs: own _) => xs.push 9u32
+
+func add_own_binder (own xs) => xs.push 9u32
+
+func add_through xs => add_owned xs.copy
+
+func grow_by_length xs -> (ys: own _) =>
+  let count = xs.length
+  return ys.push count
+
+@[test.suite]
+test "a borrower changes a copy and leaves its argument alone":
+  let xs = #[1u32, 2u32]
+  use test.eq "copy" #[1u32, 2u32, 9u32] (add_copy xs)
+  use test.eq "copy later" #[1u32, 2u32, 9u32] (add_copy_later xs)
+  use test.eq "field copy" #[1u32, 2u32, 9u32] (add_field_copy { items: xs })
+  use test.eq "two pushes" #[1u32, 2u32, 8u32, 9u32] (add_twice xs)
+  use test.eq "through an owner" #[1u32, 2u32, 9u32] (add_through xs)
+  use test.eq "argument is unchanged" #[1u32, 2u32] xs
+
+@[test.suite]
+test "an untyped owner changes the value it was given":
+  let xs = #[1u32, 2u32]
+  use test.eq "length of a borrower" #[1u32, 2u32, 2u32] (grow_by_length xs xs.copy)
+  use test.eq "owning binder" #[1u32, 2u32, 9u32] (add_own_binder xs.copy)
+  use test.eq "owned array" #[1u32, 2u32, 9u32] (add_owned xs)

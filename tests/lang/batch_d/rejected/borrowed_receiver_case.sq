@@ -1,0 +1,9 @@
+// rejects: own_argument
+func add r =>
+  return case r of
+    { items: found } => found.push 9u32
+
+io main (n: U32): U32 =>
+  let xs = #[n]
+  let ys = add { items: xs }
+  return xs.length + ys.length
