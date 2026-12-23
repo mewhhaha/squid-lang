@@ -51,16 +51,16 @@ pub func from_iterable values => produce:
 
 /// Push every `U32` in `[start, end)`.
 @[inline]
-pub func range (start: U32) -> (end: U32): [U32] => [i | i <- start..end]
+pub func range (start: U32) -> (end: U32): [U32] => (start..end).drive_steps
 
 /// Push every `U32` in `[start, end)` in reverse order (`end - 1` down to `start`).
 @[inline]
-pub func range_rev (start: U32) -> (end: U32): [U32] => [i | i <- (start..end).rev]
+pub func range_rev (start: U32) -> (end: U32): [U32] => (start..end).rev.drive_steps
 
 /// Push `start, start + stride, ...` while `< end`. A zero stride produces no items.
 @[inline]
 pub func range_step (start: U32) -> (end: U32) -> (stride: U32): [U32] =>
-  [i | i <- (start..end).step stride]
+  ((start..end).step stride).drive_steps
 
 /// Push `value` `count` times.
 @[inline]
@@ -121,7 +121,7 @@ pub func rev (values: &[a]): [a] => [@copy values[i] | i <- (0..values.length).r
 
 /// Push every element of an owned array `#[a]` in order (bounds-check-free).
 @[inline]
-pub func from_array (values: #[a]): [a] => [value | value <- values]
+pub func from_array (values: #[a]): [a] => values.drive_steps
 
 /// Short alias for `from_view`: push every element of a view (or auto-borrowed array) in order.
 @[inline]
@@ -129,7 +129,7 @@ pub func items (values: &[a]): [a] => from_view values
 
 /// Push every element of a borrowed view `&[a]` in order (bounds-check-free).
 @[inline]
-pub func from_view (values: &[a]): [a] => [value | value <- values]
+pub func from_view (values: &[a]): [a] => values.drive_steps
 
 /// Push strided elements `values[start], values[start + stride], ...` while `< values.length` (bounds-check-free).
 /// A zero stride produces no items.
@@ -139,11 +139,11 @@ pub func from_view_step (start: U32) -> (stride: U32) -> (values: &[a]): [a] =>
 
 /// Push every element of a packed collection `%[a]` in order.
 @[inline]
-pub func from_packed (values: %[a]): [a] => [value | value <- values]
+pub func from_packed (values: %[a]): [a] => values.drive_steps
 
 /// Push every element of a sequence `~[a]` in order.
 @[inline]
-pub func from_seq (values: ~[a]): [a] => [value | value <- values]
+pub func from_seq (values: ~[a]): [a] => values.drive_steps
 
 /// Push paired elements `(left[i], right[i])` up to `min left.length right.length`.
 @[inline]
@@ -189,30 +189,24 @@ pub func windows (size: U32) -> (values: &[a]): [&[a]] => produce:
 /// Transform each element with `f`.
 @[inline]
 pub func map (f: a -> b ! { | e })
-  -> source
+  -> (source: [a])
   -> (step: own acc -> (b -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
-    let items: [a] = source.drive_steps
-    use out <- items (func (acc: own acc) -> x =>
+    return use source (func (acc: own acc) -> x =>
       use y <- f x
-      use next <- step acc y
-      return next) init
-    return out
+      return use step acc y) init
 
 /// Keep only elements satisfying `pred`.
 @[inline]
 pub func filter (pred: a -> Bool ! { | e })
-  -> source
+  -> (source: [a])
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
-    let items: [a] = source.drive_steps
-    use out <- items (func (acc: own acc) -> x =>
+    return use source (func (acc: own acc) -> x =>
       use keep <- pred x
       if keep:
-        use next <- step acc x
-        return next
+        return use step acc x
       return continue_with acc) init
-    return out
 
 /// A reusable selection in source order. The view borrows the original
 /// array and the index stores one U32 position per match.
@@ -604,13 +598,12 @@ pub func enumerate (source: [a]): [(U32, a)] => produce:
 /// Keep the first `limit` elements and stop the input at that point.
 @[inline]
 pub func take (limit: U32)
-  -> source
+  -> (source: [a])
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
     if limit == 0:
       return continue_with init
-    let items: [a] = source.drive_steps
-    use outcome <- items (func (state: own (U32, acc)) -> x =>
+    use outcome <- source (func (state: own (U32, acc)) -> x =>
       let (remaining, acc) = state
       use next <- step acc x
       if next.more:

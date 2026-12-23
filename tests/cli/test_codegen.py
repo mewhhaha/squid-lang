@@ -532,6 +532,29 @@ io run (n: U32): U32 =>
                     items.append(n)
                 self.assertEqual(cli("run", module, "through", str(n)), "#" + str(items))
 
+    def test_skip_counts_items_in_forward_reverse_and_stepped_ranges(self):
+        ranges = ROOT / "compiler-goose/tests/fixtures/stream_ranges.sq"
+        module = self.compile_with_decisions(ranges, stream_skip=7)
+        seek, _ = self.build("../../compiler-goose/tests/fixtures/stream_seek", "--no-cache")
+        for n in (0, 1, 3, 4, 6, 7, 8, 14, 15, 17, 0xffffffff):
+            with self.subTest(n=n):
+                for name, items in [("forward", range(3, 18)), ("reverse", range(17, 2, -1)),
+                                    ("stepped", range(3, 18, 4))]:
+                    self.assertEqual(cli("run", module, name, str(n)), "#" + str(list(items[n:])))
+                for name, items in [("words", range(3, 7)), ("sliced", range(4, 7)),
+                                    ("mapped", range(0, 24, 3))]:
+                    self.assertEqual(cli("run", module, name, str(n)), str(sum(items[n:])))
+                # The factory checks its actual open offset and traps if a
+                # downstream skip exhausted the take before the source opens.
+                expected = list(range(12, 54, 6))[n:]
+                self.assertEqual(cli("run", seek, "window", str(n)), "#" + str(expected))
+        for n in (0x7fff_fffe, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff):
+            expected = list(range(0, 0xffff_ffff, 2)[n:n + 2])
+            self.assertEqual(cli("run", module, "near_end", str(n)), "#" + str(expected))
+        # A method with the same spelling as a stored value may trap.
+        self.assertEqual(cli("run", module, "checked", "2"), "0")
+        cli("run", module, "checked", "0", status=3)
+
     def test_typed_inputs_preserve_skips_through_one_traversal(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_helpers", "--no-cache")
         # The opener checks the requested offset, including that it is

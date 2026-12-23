@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/stdlib"
   },
-  "digest": "6ded28e5a62c6e10c3c30225abe5a87555bb8c68b4f5d2a991a620fa0634c80e",
+  "digest": "baf2d2b4af23d2fc50dd10c1194794a182e89499505b6b4e74cfd554b99231b3",
   "goose": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -220,9 +220,9 @@
       "sha256": "f7d002bad7256ab6a385f8fd5c84326a09974db6a39d429dafa8b8751db18c80"
     },
     {
-      "bytes": 1317931,
+      "bytes": 1318993,
       "path": "src/check/check.goose",
-      "sha256": "89ce84cdbd1e31dcd7d23c0660f574693841df989964c96a8ec6e318590f55fc"
+      "sha256": "b60d19b3ed00e4b48d63beed762e3792be2d8a25ce6832ee4e0381003153279f"
     },
     {
       "bytes": 59009,
@@ -425,9 +425,9 @@
       "sha256": "09cb0a4587663a6d61c64f4da387b63fd522981ffb0a99d6eeafbfe7f6be3b3f"
     },
     {
-      "bytes": 303601,
+      "bytes": 303692,
       "path": "src/direct/function_calls.goose",
-      "sha256": "6ae5b165361893f97acb44d8ae2a971ee21378085901ef4583a04c0e21a11cf6"
+      "sha256": "196823f5a06da0873e9618de174746d4b5a64aac2884d6a2d91724b6ec882e00"
     },
     {
       "bytes": 1158535,
@@ -480,9 +480,9 @@
       "sha256": "5d4fba995dad073993f1906e98a0bea43cc57ecb7f5acef1afeaacc0e31792cc"
     },
     {
-      "bytes": 818201,
+      "bytes": 818641,
       "path": "src/direct/function_spark.goose",
-      "sha256": "ecade9657e52d3d44de12a3fd40263356bb46466f82b98f419e097c21b42c1f8"
+      "sha256": "37aed3a5548a36211fb22ee51f5cc11c98abc9b0b498204580592b54d7139008"
     },
     {
       "bytes": 108379,
@@ -1045,9 +1045,9 @@
       "sha256": "f5256b72e5b0d4e0080c908489ee9ec9811d4e64fd3679c96f0f0ade2f2607dd"
     },
     {
-      "bytes": 70685,
+      "bytes": 70555,
       "path": "../std/prelude.sq",
-      "sha256": "bb70ce18c36a5fee8f0a8a0494a3020f78a3b38222e787ed4376b72de07534a3"
+      "sha256": "5cc96f5dfd20ed8f3f7d6cd248b7ec100092056b701d56962744b57257201fe2"
     }
   ]
 }

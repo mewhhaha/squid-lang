@@ -19,7 +19,9 @@ CASES = [
     for route in ("generic", "typed", "custom", "direct")
 ] + [
     f"view_{source}"
-    for source in ("successors", "copy", "scalar", "unfold", "range", "stride", "step")
+    for source in (
+        "successors", "copy", "scalar", "unfold", "range", "unit", "ordinal", "stride", "step"
+    )
 ]
 
 
@@ -242,6 +244,7 @@ def main():
             hashes[label] = {
                 "compiler": digest(compiler),
                 "iter": digest(home / "std/iter.sq"),
+                "prelude": digest(home / "std/prelude.sq"),
                 "wasm": digest(folder / (args.suite + ".wasm")),
             }
             proc = stack.enter_context(

@@ -8,8 +8,11 @@ The second pair writes the loop in an ordinary generic function or directly
 in a typed export. The generic function uses no iterator library calls.
 
 The [source idioms audit](../evidence/measurements/2026-12-22-source-idioms/README.md)
-adds seven ways to generate the same indices and checks the cost of
-`yield @copy item` with a scalar item. Pass `--baseline-home DIR` to compare
+checks the cost of `yield @copy item` with a scalar item. `view_unit`
+tests a unit stride against the direct range. `view_ordinal` uses
+`iter.enumerate` to get the position of each item in a stepped range.
+Compare it with `view_stride` and `view_step`, which recover that position
+by dividing the generated index. Pass `--baseline-home DIR` to compare
 a second standard library in `DIR/std` with the same compiler and inputs.
 
 Additional suites measure longer pipelines and short inner loops.

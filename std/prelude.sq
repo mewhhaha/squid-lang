@@ -1158,7 +1158,7 @@ pub func U64.add_with_carry (left: U64) -> (right: U64) -> (carry_in: Bool): (U6
 // Composable integer ranges and bit-set iteration cursors.
 pub type Range is data = $Range { start: U32, end: U32 }
 pub type RevRange is data = $RevRange { start: U32, cur: U32 }
-pub type StepRange is data = $StepRange { cur: U32, end: U32, stride: U32 }
+pub type StepRange is data = $StepRange { cur: U32, left: U32, stride: U32 }
 pub type BitMask32 is data = $BitMask32 U32
 pub type BitMask64 is data = $BitMask64 U64
 
@@ -1173,7 +1173,11 @@ pub func Range.rev (r: Range): RevRange =>
   return $RevRange { start: r.start, cur: if r.end > r.start then r.end else r.start }
 @[inline]
 pub func Range.step (r: Range) -> (stride: U32): StepRange =>
-  return $StepRange { cur: r.start, end: r.end, stride }
+  // Count the first item separately so rounding up cannot overflow.
+  let left = 0u32
+  if stride > 0 and r.start < r.end:
+    left := 1 + (r.end - 1 - r.start) / stride
+  return $StepRange { cur: r.start, left, stride }
 @[inline]
 pub func Range.iter (r: Range): Range => r
 @[inline]
@@ -1192,14 +1196,22 @@ pub func RevRange.next (r: RevRange): Maybe (U32, RevRange) =>
   return $Just (next, $RevRange { start: r.start, cur: next })
 
 @[inline]
+pub func RevRange.length (r: RevRange): U32 => (r.start..r.cur).length
+
+@[inline]
+pub func StepRange.length (r: StepRange): U32 =>
+  if r.stride == 0: return 0
+  return r.left
+
+@[inline]
 pub func StepRange.iter (r: StepRange): StepRange => r
 @[inline]
 pub func StepRange.next (r: StepRange): Maybe (U32, StepRange) =>
-  if r.stride == 0 or r.cur >= r.end:
+  if r.length == 0:
     return $Nothing
-  let rem = r.end - r.cur
-  let next = if rem <= r.stride then r.end else r.cur + r.stride
-  return $Just (r.cur, $StepRange { cur: next, end: r.end, stride: r.stride })
+  // Only an exhausted cursor can advance past the last U32.
+  let next = $StepRange { cur: r.cur + r.stride, left: r.left - 1, stride: r.stride }
+  return $Just (r.cur, next)
 
 @[inline]
 pub func U32.ones (mask: U32): BitMask32 => $BitMask32 mask
@@ -1710,43 +1722,34 @@ pub func Function.drive_steps (source: (own acc -> (a -> Step acc ! { | e })) ->
     return use source step seed
 
 @[inline]
-pub func Array.drive_steps (values: #[a]) -> (step: own acc -> (a -> Step acc ! { | e })) -> (seed: own acc): Step acc ! { | e } =>
-  let state = continue_with seed
-  for x in values:
-    use next <- step state.value x
-    if not next.more: return next
-    state := next
-  return state
+pub func Range.drive_steps (r: Range): [U32] => [i | i <- r.start..r.end]
 
 @[inline]
-pub func Packed.drive_steps (values: %[a]) -> (step: own acc -> (a -> Step acc ! { | e })) -> (seed: own acc): Step acc ! { | e } =>
-  let state = continue_with seed
-  for x in values:
-    use next <- step state.value x
-    if not next.more: return next
-    state := next
-  return state
+pub func RevRange.drive_steps (r: RevRange): [U32] => [r.cur - 1 - i | i <- 0..r.length]
 
 @[inline]
-pub func View.drive_steps (values: &[a]) -> (step: own acc -> (a -> Step acc ! { | e })) -> (seed: own acc): Step acc ! { | e } =>
-  let state = continue_with seed
-  for x in values:
-    use next <- step state.value x
-    if not next.more: return next
-    state := next
-  return state
+pub func StepRange.drive_steps (r: StepRange): [U32] => [r.cur + i * r.stride | i <- 0..r.length]
 
 @[inline]
-pub func Iterable.drive_steps values -> (step: own acc -> (a -> Step acc ! { | e })) -> (seed: own acc): Step acc ! { | e } =>
+pub func Array.drive_steps (values: #[a]): [a] => [x | x <- values]
+
+@[inline]
+pub func Packed.drive_steps (values: %[a]): [a] => [x | x <- values]
+
+@[inline]
+pub func Seq.drive_steps (values: ~[a]): [a] => [x | x <- values]
+
+@[inline]
+pub func View.drive_steps (values: &[a]): [a] => [x | x <- values]
+
+@[inline]
+pub func Iterable.drive_steps values: [a] => produce:
   use cursor <- values.iter
-  let state = continue_with seed
   for ever:
     use pair <- cursor.next
     let $Just (item, rest) = pair else:
-      return state
-    use next <- step state.value item
-    if not next.more: return next
-    state := next
+      break
+    yield item
     cursor := rest
 
 /// Recoverable failure. The enclosing catch receives the typed payload.

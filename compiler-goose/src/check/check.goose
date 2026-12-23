@@ -1002,6 +1002,26 @@ fn prepareQualifiedName(pool:squid_parse_symbols::Pool&,namespace_:u32,owner:u32
 fn prepareGeneratedNames(pool:squid_parse_symbols::Pool&,tree:const ast::Tree&,catalogs:const ImportedCatalog[:])->Error {let result,err=pool.intern("result");if err!=Error.none {return err;}let effects,err=pool.intern("effects");if err!=Error.none {return err;}let ast_walk_1_count=tree.roots.items.len;for ast_walk_1_index in 0..ast_walk_1_count {let root=tree.roots.items[ast_walk_1_index];let node=tree.node(root);if node.tag==ast::tag_contract_decl {let ast_walk_3_source=node.b;let ast_walk_3_count=tree.children(ast_walk_3_source).len;for ast_walk_3_index in 0..ast_walk_3_count {let member=tree.children(ast_walk_3_source)[ast_walk_3_index];let err=prepareQualifiedName(pool,0,node.a,tree.node(member).a);if err!=Error.none {return err;}}}else if node.tag==ast::tag_value_decl {let decl=tree.value_decl(root);if !decl.runtime && decl.annotation!=0 && lastDot(pool.get(decl.name)).present {var body=decl.body;while body!=0 && tree.node(body).tag==ast::tag_group {body=tree.node(body).a;}if body!=0 && tree.node(body).tag==ast::tag_record && tree.node(body).a==0 {let fcount=tree.children(body).len;for fi in 0..fcount {let field=tree.children(body)[fi];let err=prepareQualifiedName(pool,0,decl.name,tree.node(field).a);if err!=Error.none {return err;}}}}}}
     for imported in catalogs {if imported.kind!=ImportedCatalog_kind.contract {continue;}let producer=imported.catalog();let contract=producer.contracts[imported.index];for member in producer.contract_members[contract.members.start..contract.members.start+contract.members.len] {if member.kind==iface::ContractMemberKind.value {let err=prepareQualifiedName(pool,imported.namespace_,imported.name,member.name);if err!=Error.none {return err;}}}}return Error.none;
 }
+// Other modules import these unshadowable producer names from the
+// prelude. While checking the prelude, their definitions are local.
+fn bindProducerNames(self_:Engine&) {
+    let step,found=self_.pool.lookup("Step");
+    let alias,used=self_.pool.lookup("Step$prelude");
+    if found && used {
+        let nominal .= self_.catalogs.nominal_names.get(Qualified{0,step});
+        if nominal {self_.catalogs.nominal_names.insert(Qualified{0,alias},nominal);}
+        let constructor .= self_.catalogs.constructor_names.get(Qualified{0,step});
+        if constructor {self_.catalogs.constructor_names.insert(Qualified{0,alias},constructor);}
+    }
+    for name in ["continue_with","stop_with"] {
+        let original,exists=self_.pool.lookup(name);
+        let internal,needed=self_.pool.lookup(str(name,"$prelude"));
+        if !exists || !needed {continue;}
+        let binding .= self_.catalogs.globals.get(original);
+        if binding {self_.catalogs.globals.insert(internal,binding);}
+    }
+}
+
 fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],allow_imports:bool)->Error {
     let tree .= self_.tree;let pool .= self_.pool;let unit=self_.unit;let err=self_.dataHeaders();if err!=Error.none {return err;}let err=self_.contractHeaders();if err!=Error.none {return err;}
     let ast_walk_4_count=tree.roots.items.len;for ast_walk_4_index in 0..ast_walk_4_count {let id=tree.roots.items[ast_walk_4_index];let tag=tree.node(id).tag;if tag==ast::tag_data_decl || tag==ast::tag_type_alias_decl || tag==ast::tag_contract_decl || tag==ast::tag_effect_decl || tag==ast::tag_effect_type_decl {continue;}if allow_imports && (tag==ast::tag_import_decl || tag==ast::tag_export_decl) {continue;}
@@ -1056,7 +1076,9 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
     }
     for imported in headers {let err=self_.importHeader(imported);if err!=Error.none {return err;}}let err=self_.effectHeaders();if err!=Error.none {return err;}
     {let err=self_.ownParameterHeaders();if err!=Error.none {return err;}}
-    let err=self_.dataBodies();if err!=Error.none {return err;}self_.prepareOpaqueStorage();for index in 0..self_.contracts.len {let err=self_.resolveContract(index as u32);if err!=Error.none {return err;}}
+    let err=self_.dataBodies();if err!=Error.none {return err;}
+    if self_.builtin_catalog {self_.bindProducerNames();}
+    self_.prepareOpaqueStorage();for index in 0..self_.contracts.len {let err=self_.resolveContract(index as u32);if err!=Error.none {return err;}}
     let contract_member_count=self_.contract_members.len;for index in 0..contract_member_count {let member=self_.contract_members[index];if member.contract.unit!=unit || member.root==0 {continue;}let source:u32={let scalar_lookup_1 .= self_.member_sources.get(index as u32);assert(scalar_lookup_1!=null);let scalar_value_1:u32=scalar_lookup_1;scalar_value_1};let normalized,err=self_.normalizeAssociated(member.root,source,false);if err!=Error.none {return err;}let err=self_.validateMemberRequirements(index as u32);if err!=Error.none {return err;}if member.kind==iface::ContractMemberKind.value {if self_.types.node(self_.types.head(normalized,0)).tag!=types::Tag.function {let err=self_.diagnostic(Code.annotation_kind_mismatch,source);if err!=Error.none {return err;}}else {self_.contract_members[index].root=normalized;}}}
     let ast_walk_5_count=tree.roots.items.len;for ast_walk_5_index in 0..ast_walk_5_count {let id=tree.roots.items[ast_walk_5_index];if tree.node(id).tag!=ast::tag_value_decl {continue;}let text=pool.get(tree.value_decl(id).name);var dot=opt::none<i64>();for character,index in text {if character=='.' as u8 {dot=opt::some(index);}}if !dot.present {continue;}let path=self_.textCatalogKey(text[..dot.value]);if !path.present {continue;}let contract_index:u32={let scalar_lookup_2 .= self_.catalogs.contract_names.get(path.value);if !scalar_lookup_2 {continue;}let scalar_value_2:u32=scalar_lookup_2;scalar_value_2};let member_name,present=pool.lookup(text[dot.value+1..]);if !present {continue;}if self_.memberIndex(self_.contracts[contract_index],member_name).present {let err=self_.diagnostic(Code.duplicate_name,id);if err!=Error.none {return err;}}}
     let err=self_.implementationHeaders();if err!=Error.none {return err;}let err=self_.implementationCoherence();if err!=Error.none {return err;}let err=self_.implementationBodies();if err!=Error.none {return err;}let err=self_.memberTemplates();if err!=Error.none {return err;}let err=self_.indexAssociated();if err!=Error.none {return err;}

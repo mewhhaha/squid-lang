@@ -436,6 +436,10 @@ structures and algorithms.
 
 - `for index in start..end:` uses `U32` bounds and excludes `end`. Reversed or
   equal bounds run zero iterations.
+- `for i in (start..end).step stride:` advances by `stride`. A zero
+  stride yields no items. Use `iter.enumerate` to get the position
+  alongside the index. For example, `iter.enumerate ((2..10).step 3)`
+  produces `(0, 2)`, `(1, 5)` and `(2, 8)`.
 - `for pattern in values:` runs the body only for elements that match the
   pattern; matches bind names in the body. Bounds or the iteration source
   evaluate once. `for let value in values:` spells the binding explicitly.
@@ -1747,7 +1751,8 @@ pairs and collects the remaining three. Swapping `take` and `skip` would
 leave two. Skipping more items than the source contains leaves an empty
 array. Taking zero items never starts the source.
 
-For a forward range or a scalar array or view, `iter.skip` can jump
+For a forward, reversed or stepped range, a scalar array or a view,
+`iter.skip` can jump
 directly to the first item you need. For example, this sum visits only
 the last eight values of a million-item range.
 

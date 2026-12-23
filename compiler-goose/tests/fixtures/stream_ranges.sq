@@ -1,0 +1,35 @@
+import * as iter from "std/iter"
+
+io forward (n: U32): #[U32] =>
+  return (3u32..18) |> iter.skip n |> iter.collect_array
+
+io reverse (n: U32): #[U32] =>
+  return (3u32..18).rev |> iter.skip n |> iter.collect_array
+
+io stepped (n: U32): #[U32] =>
+  return (3u32..18).step 4 |> iter.skip n |> iter.collect_array
+
+io near_end (n: U32): #[U32] =>
+  return (0..0xffff_ffffu32).step 2 |> iter.skip n |> iter.take 2 |> iter.collect_array
+
+io words (n: U32): U32 =>
+  let xs = #[3u32, 4, 5, 6]
+  return xs |> iter.skip n |> iter.sum
+
+io sliced (n: U32): U32 =>
+  let xs = #[3u32, 4, 5, 6]
+  return (&xs[1..]) |> iter.skip n |> iter.sum
+
+type Change is data = $Change { by: U32 }
+
+type Divisor is data = $Divisor U32
+
+func Divisor.by ($Divisor value): U32 => 12u32 / value
+
+io mapped (n: U32): U32 =>
+  let change = $Change { by: 3u32 }
+  return (0u32..8) |> iter.map (func x => change.by * x) |> iter.skip n |> iter.sum
+
+io checked (n: U32): U32 =>
+  let value = $Divisor n
+  return (0u32..8) |> iter.map (func x => value.by * x) |> iter.skip 8 |> iter.sum

@@ -700,3 +700,26 @@ test "skip uses the source traversal when no suffix method is supplied":
   use test.eq "effectful cursor" #[4u32] later
   use empty <- ($Meter 6u32) |> iter.skip 1 |> iter.take 0 |> iter.count
   use test.eq "no demand" 0u32 empty
+
+@[test.suite]
+test "stepped cursors count the last item without wrapping":
+  let top = 0xffff_ffffu32
+  let near = top - 4
+  let values = #[i | i <- (near..top).step 3]
+  use test.eq "uneven tail" #[near, top - 1] values
+  use test.eq "divisible span" #[near, top - 2] (iter.range_step near top 2 |> iter.collect_array)
+  use test.eq "full width" #[0u32, 1, 2] (iter.range_step 0 top 1 |> iter.take 3 |> iter.collect_array)
+  use test.eq "full width evens" #[0u32, 2, 4] (iter.range_step 0 top 2 |> iter.take 3 |> iter.collect_array)
+  use test.eq "reversed endpoints" #[] #[i | i <- (top..0).step top]
+  use test.eq "equal endpoints" #[] #[i | i <- (top..top).step 1]
+  use test.eq "one huge jump" #[3u32] #[i | i <- (3..top).step top]
+  let $Just (item, tail) = ((near..top).step top).next else:
+    use test.holds "one step fits" false
+    return ()
+  use test.eq "single item" near item
+  use test.is_nothing "cursor stays exhausted" tail.next
+  use test.eq "exhausted length" 0u32 tail.length
+  use test.eq "half the domain" 0x8000_0000u32 ((0..top).step 2).length
+  use test.eq "reversed length" 4u32 (near..top).rev.length
+  use test.eq "empty reverse" 0u32 (top..near).rev.length
+  use test.eq "reverse stream" #[top - 1, top - 2, top - 3, near] (iter.collect_array (near..top).rev)

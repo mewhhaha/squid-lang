@@ -1360,6 +1360,11 @@ let score = fork world:
   - `for[label]? ever:`, `for[label]? start..end:`,
     `for[label]? pat in source:`. The pattern binds names for matching
     elements. Nonmatching elements are skipped.
+  - `(start..end).step stride` visits `start`, `start + stride` and so
+    on below `end`. The inputs are `U32`. A zero stride or an empty range
+    yields nothing. Advancement never wraps into another item. The
+    `length` of a forward, reversed or stepped cursor counts remaining
+    items, including an uneven last step.
   - A source whose inferred type is a function must accept a consumer
     `own acc -> (item -> Step acc ! { | e })` and an owned initial
     accumulator and produce `Step acc`. The loop evaluates the source once
@@ -1374,9 +1379,10 @@ let score = fork world:
     type with `drive_steps` and no `iter` uses that push method. Other
     known iterables use `iter` and `next`. When the receiver type is unresolved,
     the loop constrains the consumer and seed together and selects
-    `drive_steps` at specialization. The prelude supplies function,
-    array and view implementations and a default that calls `iter` once
-    and `next` until exhaustion or a stop. When both `drive_steps` and
+    `drive_steps` at specialization. The prelude supplies implementations
+    for functions, arrays, views, packed arrays, sequences and forward,
+    reversed and stepped ranges. Its default calls `iter` once and `next`
+    until exhaustion or a stop. When both `drive_steps` and
     `iter` are absent, a `stream_from` method supplies traversal from
     offset zero. A cursor can perform effects
     on each pull. No pull is issued after a consumer stops.

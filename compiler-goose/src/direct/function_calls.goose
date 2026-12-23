@@ -3651,6 +3651,7 @@ recursive fn streamConstruction(g: Generator&, m: const Module&, body: const cor
     match n.tag {
         reference, constant => { return true; },
         closure => { return plainFactoryCaptures(g, m, body, direct, id, bound); },
+        project => { return streamConstruction(g, m, body, direct, n.a, bound, budget); },
         apply, scalar => {
             return streamConstruction(g, m, body, direct, n.a, bound, budget) &&
                 (n.b == 0 || streamConstruction(g, m, body, direct, n.b, bound, budget));

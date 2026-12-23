@@ -6822,16 +6822,22 @@ fn emitStreamSkip(g: Generator&, f: Fn&, state: Val, bounds: const StreamBound[8
     close(g, f);
 }
 
-// A [T] parameter adapts any Iterable by forwarding its drive_steps.
+// A [T] parameter binds a lazy forwarding closure.
+fn capturedDriver(m: const Module&, id: u32, capture: u32) -> u32 {
+    let step, seed, body = binaryStreamBody(m, id);
+    if body == 0 { return 0; }
+    let suite = peelStreamExpr(m, body);
+    if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { return 0; }
+    let driver = forwardedDriver(m, m.children(suite), step, seed);
+    if !streamField(m, driver, capture, "drive_steps") { return 0; }
+    return driver;
+}
+
 // For an existing stream, reuse the captured function only if this
 // particular method really passes the step and seed straight through.
 fn forwardsCapturedDriver(g: Generator&, m: const Module&, id: u32, capture: u32, ty: Ty) -> bool {
-    let step, seed, body = binaryStreamBody(m, id);
-    if body == 0 { return false; }
-    let suite = peelStreamExpr(m, body);
-    if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { return false; }
-    let driver = forwardedDriver(m, m.children(suite), step, seed);
-    if !streamField(m, driver, capture, "drive_steps") { return false; }
+    let driver = capturedDriver(m, id, capture);
+    if driver == 0 { return false; }
     let n = m.node(driver);
     let target, known, _ = g.dispatchTargetForReceiver(m, m.typeOf(n.a), ty, m.projection(n.b).field, types::Operator.none);
     if !known || !g.hasUnit(target.unit) || squid_parse_ast::isNoInlineHint(g.units[target.unit - 1].binding(target.binding).capability_parameters.inline_hint) { return false; }
@@ -6948,15 +6954,14 @@ fn wholeStreamSkips(g: Generator&, f: Fn&) -> u32 {
         // matchStreamPipeline checks the callbacks and their counter layout.
         let take = name == "take" && stmts.len == 5;
         if params.len != 4 || (!take && ((name != "map" && name != "filter") || stmts.len != 3)) { break; }
-        let pos = if take { 1 } else { 0 };
-        let items = m.node(stmts[pos]);
-        let out = m.node(stmts[pos + 1]);
-        if items.tag != core::Tag.bind || !streamField(m, items.b, params[1].binding, "drive_steps") ||
+        let items = m.node(stmts[0]);
+        let out = m.node(stmts[if take { 2 } else { 1 }]);
+        if items.tag != core::Tag.bind || capturedDriver(m, items.b, params[1].binding) == 0 ||
             out.tag != core::Tag.bind { break; }
         let ok, driver, cb, seed = matchCurriedApply2(m, out.b);
         if !ok || driver != items.a || m.node(cb).tag != core::Tag.closure { break; }
         if take {
-            if m.node(stmts[0]).tag != core::Tag.if_stmt || m.node(seed).tag != core::Tag.product { break; }
+            if m.node(stmts[1]).tag != core::Tag.if_stmt || m.node(seed).tag != core::Tag.product { break; }
             let pair = m.children(seed);
             if pair.len != 2 || localRef(m, pair[0]) != params[0].binding ||
                 localRef(m, pair[1]) != params[3].binding { break; }
@@ -11708,26 +11713,41 @@ recursive fn isPureNonTrappingPushExpr(
     let n = m.node(id);
     match n.tag {
         constant => { return true; },
-        reference => {
-            let b = localRef(m, id);
+        reference, project => {
+            var local = id;
+            if n.tag == core::Tag.project { local = n.a; }
+            let b = localRef(m, local);
             if b == 0 { return false; }
             if b == second || (iter_b != 0 && b == iter_b) {
+                if local != id { return false; }
                 uses_iter = true;
                 return true;
             }
-            // A mapper can belong to a different module. Resolve its
-            // captures in the closure, never by binding number in the caller.
+            // Resolve a mapper's captures in its own closure. Never use
+            // the binding numbers of an out-of-line helper in the caller.
             if helper_depth != 0 { return false; }
+            var value = neverVal();
             if closure >= 0 {
                 let kc .= f.known_closures[closure];
                 if kc.caps_from_env { return false; }
-                let value = capturedLocal(g, kc, b);
-                return value.len != 0 && isScalarTag(tagOf(g, value.ty));
+                value = capturedLocal(g, kc, b);
+            } else {
+                let _, is_cell = withCellType(g, f, b);
+                if is_cell { return false; }
+                let bound, found = bindGet(g, f, b);
+                if !found { return false; }
+                value = bound;
             }
-            let _, is_cell = withCellType(g, f, b);
-            if is_cell { return false; }
-            let bv, bok = bindGet(g, f, b);
-            return bok && isScalarTag(tagOf(g, bv.ty));
+            if value.len == 0 { return false; }
+            if local == id { return isScalarTag(tagOf(g, value.ty)); }
+            // Reading a scalar field of a plain captured value cannot
+            // invoke a method. Exclude boxed and multi-case layouts.
+            let boxed, err = g.types.boxed(value.ty);
+            if err != Error.none || boxed { return false; }
+            let field, found = projectionFieldId(g, m, n.b);
+            if !found { return false; }
+            let _, ty, _ = physicalField(g, value.ty, field);
+            return ty != 0 && isScalarTag(tagOf(g, ty));
         },
         call => {
             // Prove both the arguments and the named body. Never resolve a
@@ -18441,35 +18461,29 @@ fn u64ArrRefEqual(m: const Module&, a: const U64ArrRef&, b: const U64ArrRef&) ->
     return a.root_b == b.root_b && a.has_field == b.has_field && a.field_pos == b.field_pos && u8OffEqual(m, a.off_id, b.off_id);
 }
 
-// Resolves a record or 1-variant nominal binding + field spelling into field position & array element check (no code emitted!).
+// A record or the sole constructor of a nominal has a fixed layout.
+fn physicalField(g: Generator&, ty: Ty, field: u32) -> i64, Ty, u32 {
+    var record = ty;
+    var tag: u32 = 0;
+    if tagOf(g, ty) == wasmty::Tag.nominal {
+        let cases, err = g.types.variants(ty);
+        if err != Error.none || cases.len != 1 { return -1, 0, 0; }
+        record = g.types.variant_payloads[cases.payloads];
+        tag = g.types.variant_tags[cases.tags];
+    }
+    let pos = g.types.findField(record, field);
+    if pos < 0 { return -1, 0, 0; }
+    return pos, g.types.recordField(record, pos).ty, tag;
+}
+
 fn resolveU64FieldArrayMeta(g: Generator&, m: const Module&, root_val: Val, field_id: u32) -> bool, i64, bool, u32 {
     let sp = m.fieldSpelling(field_id);
     if !sp.present { return false, -1, false, 0; }
-    let fname = g.types.fieldName(sp.value);
-    let rtag = tagOf(g, root_val.ty);
-    if rtag == wasmty::Tag.record {
-        let pos = g.types.findField(root_val.ty, fname);
-        if pos < 0 { return false, -1, false, 0; }
-        let fty = g.types.recordField(root_val.ty, pos).ty;
-        if tagOf(g, fty) != wasmty::Tag.array || tagOf(g, g.types.node(fty).a) != wasmty::Tag.u64_ {
-            return false, -1, false, 0;
-        }
-        return true, pos, false, 0;
+    let pos, ty, tag = physicalField(g, root_val.ty, g.types.fieldName(sp.value));
+    if pos < 0 || tagOf(g, ty) != wasmty::Tag.array || tagOf(g, g.types.node(ty).a) != wasmty::Tag.u64_ {
+        return false, -1, false, 0;
     }
-    if rtag == wasmty::Tag.nominal {
-        let cases, cerr = g.types.variants(root_val.ty);
-        if cerr != Error.none || cases.len != 1 { return false, -1, false, 0; }
-        let pty = g.types.variant_payloads[cases.payloads];
-        if tagOf(g, pty) != wasmty::Tag.record { return false, -1, false, 0; }
-        let pos = g.types.findField(pty, fname);
-        if pos < 0 { return false, -1, false, 0; }
-        let fty = g.types.recordField(pty, pos).ty;
-        if tagOf(g, fty) != wasmty::Tag.array || tagOf(g, g.types.node(fty).a) != wasmty::Tag.u64_ {
-            return false, -1, false, 0;
-        }
-        return true, pos, true, g.types.variant_tags[cases.tags];
-    }
-    return false, -1, false, 0;
+    return true, pos, tagOf(g, root_val.ty) == wasmty::Tag.nominal, tag;
 }
 
 fn materializeU64ArrVal(g: Generator&, f: Fn&, r: const U64ArrRef&, id: u32) -> Val, bool, Error {

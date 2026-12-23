@@ -105,6 +105,20 @@ io view_unfold (s: &[U8]): U32 =>
 io view_range (s: &[U8]): U32 =>
   mixed_sum s (iter.range 0 s.length)
 
+io view_unit (s: &[U8]): U32 =>
+  let total = 0u32
+  for i in (0..s.length).step 1:
+    total := self + mix (s.at i)
+  return total
+
+// The position is already available. Compare with reconstructing it by
+// dividing the stepped index below. All benchmark sizes fit after scaling.
+io view_ordinal (s: &[U8]): U32 =>
+  iter.range_step 0 (3 * s.length) 3
+    |> iter.enumerate
+    |> iter.map (func (i, _) => i)
+    |> mixed_sum s
+
 io view_stride (s: &[U8]): U32 =>
   iter.range_step 0 (3 * s.length) 3
     |> iter.map (func i => i / 3)
