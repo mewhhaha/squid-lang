@@ -102,13 +102,16 @@ function Home() {
             <p>
               <a href={links.pen}>Pen</a> is the engine that goes with Squid. Save a file and the
               game you are playing carries on with the new code: same level, same health, same crab
-              about to bite you. Pause it, step it, or rewind and try that again.
+              about to bite you. If an edit changes the shape of what the game remembers, Pen
+              refuses it and the last good build plays on. Pause, step, or rewind a few seconds and
+              try that again.
             </p>
             <p>
               Your agent gets the same loop. It can pause the game, press the buttons, send it
               commands, and take a picture of a point, a region or a whole stretch of film. A
-              compile error comes back with its file and line. Maps are text files that you can also
-              edit from inside the game, and each keeps up with the other.
+              compile error comes back with its file and line. Keep your map in a Pen scene and it
+              is also a text file: edit the text or use your game’s own editor, and each keeps up
+              with the other while the game runs.
             </p>
             <p className="small">
               <a href={links.penAgents}>How an agent works with Pen</a>
@@ -118,7 +121,7 @@ function Home() {
             lang="shell"
             code={loop}
             label="Commands for running a game with Pen and steering it while it plays"
-            note="The last two names are examples. A game declares its own knobs and events."
+            note="pen live needs Pen 0.2.5. The last two names are examples: a game declares its own knobs and events."
           />
         </section>
 
