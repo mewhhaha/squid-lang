@@ -30,7 +30,7 @@ pub const poppy: U32 = 25
 pub const daisy: U32 = 26
 pub const brick: U32 = 27
 pub const sandstone: U32 = 28
-pub const tnt: U32 = 29
+pub const keg: U32 = 29
 pub const wool: U32 = 30
 pub const lava: U32 = 31
 pub const lamp: U32 = 32
@@ -244,7 +244,7 @@ pub func name (item: U32): #[U8] => case item of
   26 => b"DAISY"
   27 => b"BRICKS"
   28 => b"SANDSTONE"
-  29 => b"TNT"
+  29 => b"POWDER KEG"
   30 => b"WOOL"
   32 => b"LAMP"
   64 => b"STICK"
@@ -295,7 +295,7 @@ pub func recipes (): #[Recipe] =>
     $Recipe { across: 1, cells: #[coal, stick], makes: torch, count: 4 },
     $Recipe { across: 3, cells: #[cobble, cobble, cobble, cobble, 0, cobble, cobble, cobble, cobble], makes: furnace, count: 1 },
     $Recipe { across: 2, cells: #[sand, sand, sand, sand], makes: sandstone, count: 1 },
-    $Recipe { across: 3, cells: #[powder, sand, powder, sand, powder, sand, powder, sand, powder], makes: tnt, count: 1 },
+    $Recipe { across: 3, cells: #[powder, sand, powder, sand, powder, sand, powder, sand, powder], makes: keg, count: 1 },
     $Recipe { across: 3, cells: #[0, torch, 0, torch, gold, torch, 0, torch, 0], makes: lamp, count: 4 },
   ]
   let stuffs = #[planks, cobble, iron, gem]

@@ -176,10 +176,10 @@ func tool_name (tool: U32): #[U8] => case tool of
   _ => b"BOOM"
 
 func level_name (level: U32): #[U8] => case level of
-  0 => b"JUST DIG"
-  1 => b"MIND THE GAP"
-  2 => b"WRONG WAY"
-  _ => b"ALL HANDS"
+  0 => b"MIND YOUR HEADS"
+  1 => b"ONE PLANK SHORT"
+  2 => b"TURN THE TIDE"
+  _ => b"ALL ARMS ON DECK"
 
 func stock_for (level: U32): #[U32] => case level of
   0 => #[5, 0, 0, 0, 0, 0]

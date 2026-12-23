@@ -72,7 +72,7 @@ func begin (seed: U32): State =>
 
 // --- Keeping a world between visits ---
 
-const magic: U32 = 0x1b10c6
+const magic: U32 = 0x1b10c7
 
 func pack (game: rules.Game): #[U32] =>
   let out = #[
@@ -98,15 +98,22 @@ func pack (game: rules.Game): #[U32] =>
   out := self.push game.oven.done
   out := self.push (F32.to_bits game.oven.heat)
   out := self.push (F32.to_bits game.oven.baked)
+  // What lies on the ground, which after a death is everything.
+  out := self.push game.drops.length
+  for drop in game.drops:
+    out := self.push drop.item
+    out := self.push (F32.to_bits drop.body.x)
+    out := self.push (F32.to_bits drop.body.y)
+    out := self.push (F32.to_bits drop.body.z)
   for edit in game.land.edits:
     out := self.push edit.place
     out := self.push edit.block
   return out
 
-// The edits start at word 62, after a word for the message, ten for the player,
-// thirty-six pockets and fifteen for what is out of them.
+// A word for the message, ten for the player, thirty-six pockets, fifteen for
+// what is out of them, then the things on the ground and the edits.
 func unpack (state: own State) -> (input: #[U32]): State =>
-  if input.length < 62 or input[1] != magic or input[2] != state.game.land.seed:
+  if input.length < 63 or input[1] != magic or input[2] != state.game.land.seed:
     return state
   state.game.day := F32.from_bits input[3]
   state.game.me := life.body (F32.from_bits input[4]) (F32.from_bits input[5] + 0.1) (F32.from_bits input[6]) 0.3 1.8
@@ -128,10 +135,16 @@ func unpack (state: own State) -> (input: #[U32]): State =>
   state.game.oven.baked := number input 61
   // Nobody has a panel open yet, so what was in hand goes back in the pockets.
   state.game := rules.close self
-  for n in 0..(input.length - 62) / 2:
-    let at = 62 + n * 2
+  let lying = min 120 (bits input 62)
+  for n in 0..lying:
+    let at = 63 + n * 4
+    let thing = life.body (number input (at + 1)) (number input (at + 2)) (number input (at + 3)) 0.12 0.25
+    state.game.drops := self.push ($life.Drop { item: bits input at, body: thing, age: 0.0 })
+  let first = 63 + lying * 4
+  for n in 0..(max first input.length - first) / 2:
+    let at = first + n * 2
     if at + 1 < input.length:
-      state.game.land.edits := self.push ($world.Edit { place: input[at], block: input[at + 1] })
+      state.game.land.edits := self.push ($world.Edit { place: bits input at, block: bits input (at + 1) })
   state.awake := true
   return state
 
@@ -196,6 +209,10 @@ func step (state: own State) -> (input: #[U32]): (State, #[U32]) =>
   if bits input 0 == 1:
     state := unpack self input
     return (state, #[])
+  // The page is closing and asks for a copy to keep. Before the game starts there is none.
+  if bits input 0 == 2:
+    let copy = if state.game.phase.over then #[] else pack state.game
+    return (state, copy)
   if not state.awake:
     state.game := rules.overlook self
     state.awake := true

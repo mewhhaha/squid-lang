@@ -53,7 +53,7 @@ export const games: GameInfo[] = [
     name: "Inkblocks",
     after: "Minecraft, 2009",
     pitch:
-      "Punch a tree, craft a pickaxe, dig for iron, light a furnace and be indoors by dark. Four thousand blocks across, with caves, biomes, farm animals and two things you do not want to meet at night. Your world is kept in this browser.",
+      "Punch a tree, craft a pickaxe, dig for iron, light a furnace and be indoors by dark. Nearly four thousand blocks across, with caves, biomes, farm animals and two things you do not want to meet at night. Your world is kept in this browser.",
     alt: "A world made of blocks: hills, trees and water, seen through the eyes of somebody holding out a hand.",
     url: blocks,
     poster: blocksPoster,
@@ -68,6 +68,7 @@ export const games: GameInfo[] = [
       ["Shift", "sneak"],
       ["R", "run"],
       ["Q", "drop one"],
+      ["Finger", "look, pick a slot, rest on a stack to take half"],
       ["G", "survival or creative"],
     ],
     move: arrows(1, 4, 2, 8),
@@ -76,6 +77,8 @@ export const games: GameInfo[] = [
       { label: "Place", name: "Place or use", button: 2 << 24 },
       { label: "Jump", name: "Jump", button: 16 },
       { label: "Bag", name: "Pockets", button: 128 },
+      { label: "Run", name: "Run", button: 64 },
+      { label: "Drop", name: "Drop one", button: 256 },
     ],
   },
   {
@@ -154,14 +157,18 @@ export const games: GameInfo[] = [
       ["Enter", "start the level again"],
     ],
     move: pad,
-    act: [fire("Give job"), alt("Next job")],
+    act: [
+      fire("Give job"),
+      alt("Next job"),
+      { label: "Restart", name: "Start the level again", button: 64 },
+    ],
   },
   {
     id: "snack",
     name: "Cold Snack",
     after: "SkiFree, 1991",
     pitch:
-      "Ski. Jump off the rainbows, spin if you dare, go between the flags. After 900 metres something comes out of the snow, and it is faster than you.",
+      "Ski. Jump off the rainbows, spin if you dare, go between the flags. After 900 metres something comes out of the snow, and it only gets faster.",
     alt: "A pink squid on skis weaves between fir trees while a purple monster with tentacles comes down the slope after it.",
     url: snack,
     poster: snackPoster,

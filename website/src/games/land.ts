@@ -19,6 +19,11 @@ const HEADER = 32;
 const SLOTS = 1024;
 const SAVE = "squid-inkblocks";
 
+// A finger came down on the picture, which picks a slot at the foot of it.
+const TOUCH = 1 << 20;
+// A finger that rests this long on a stack takes half of it.
+const LONG_MS = 350;
+
 const KEYS: Record<string, number> = {
   KeyW: 1,
   ArrowUp: 1,
@@ -30,6 +35,7 @@ const KEYS: Record<string, number> = {
   ArrowRight: 8,
   Space: 16,
   ShiftLeft: 32,
+  ShiftRight: 32,
   KeyR: 64,
   KeyE: 128,
   KeyQ: 256,
@@ -181,6 +187,7 @@ function readSave(): Uint32Array | undefined {
 }
 
 function writeSave(words: Uint32Array): void {
+  if (forgotten || !words.length) return;
   try {
     const bytes = new Uint8Array(words.slice().buffer);
     let text = "";
@@ -192,7 +199,11 @@ function writeSave(words: Uint32Array): void {
   }
 }
 
+let forgotten = false;
+
+/** Throws the kept world away. The page has to load again before another is kept. */
 export function forgetLand(): void {
+  forgotten = true;
   try {
     localStorage.removeItem(SAVE);
   } catch {
@@ -432,6 +443,7 @@ export const startLand: Start = async (canvas, url, { seed, onRest }) => {
   let finger = -1;
   let fingerX = 0;
   let fingerY = 0;
+  let longPress = 0;
 
   on("pointerdown", (event) => {
     synth.wake();
@@ -443,7 +455,14 @@ export const startLand: Start = async (canvas, url, { seed, onRest }) => {
       finger = event.pointerId;
       fingerX = event.clientX;
       fingerY = event.clientY;
-      if (!wantsCapture) clicks |= 1;
+      if (wantsCapture) tapped |= TOUCH;
+      else {
+        clearTimeout(longPress);
+        longPress = window.setTimeout(() => {
+          longPress = 0;
+          clicks |= 2;
+        }, LONG_MS);
+      }
       return;
     }
     if (wantsCapture && !captured()) return capture();
@@ -467,8 +486,13 @@ export const startLand: Start = async (canvas, url, { seed, onRest }) => {
     }
   });
   const release = (event: PointerEvent) => {
-    if (event.pointerId === finger) finger = -1;
-    else buttons &= ~bit(event.button);
+    if (event.pointerId === finger) {
+      finger = -1;
+      if (!longPress) return;
+      clearTimeout(longPress);
+      longPress = 0;
+      clicks |= 1;
+    } else buttons &= ~bit(event.button);
   };
   on("pointerup", release);
   on("pointercancel", release);
@@ -540,6 +564,11 @@ export const startLand: Start = async (canvas, url, { seed, onRest }) => {
 
   const packet = new Uint32Array(14);
   const numbers = new Float32Array(packet.buffer);
+  // The game hands over a copy every few seconds. This one is for the last of them.
+  const keep = () => guest.step(new Uint32Array([2]), writeSave);
+  window.addEventListener("pagehide", keep, { signal });
+  document.addEventListener("visibilitychange", () => document.hidden && keep(), { signal });
+
   let running = false;
   let resting = true;
   let frame = 0;
@@ -568,7 +597,8 @@ export const startLand: Start = async (canvas, url, { seed, onRest }) => {
     packet[3] = tapped;
     numbers[4] = turn;
     numbers[5] = tip;
-    packet[6] = buttons;
+    // A tap can be over before a frame has seen it.
+    packet[6] = buttons | clicks;
     packet[7] = clicks;
     numbers[8] = wheel;
     numbers[9] = cursorX;
@@ -623,6 +653,8 @@ export const startLand: Start = async (canvas, url, { seed, onRest }) => {
     dispose() {
       running = false;
       cancelAnimationFrame(frame);
+      clearTimeout(longPress);
+      keep();
       events.abort();
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       synth.dispose();

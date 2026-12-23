@@ -66,13 +66,12 @@ function Home() {
       <div className="ink band">
         <section className="front">
           <h2>This is a Squid program.</h2>
-          <p>
-            The hills, the caves, the crafting, the cows and the thing behind you in the dark. If
-            you have played Minecraft, you know what to do.
-          </p>
+          <p>The hills, the caves, the crafting, the cows and the thing behind you in the dark.</p>
           <Game game={world} />
           <div className="orrery-foot">
-            <p className="hint">Click to walk in. Punch a tree. Be indoors by night.</p>
+            <p className="hint">
+              Click to walk in. Punch a tree. Be indoors by night. In the spirit of {world.after}.
+            </p>
             <Tally {...numbers.games.blocks} />
           </div>
         </section>
@@ -149,8 +148,8 @@ function Home() {
           <div className="feature-text">
             <h2>Five kinds of animal.</h2>
             <p>
-              A <code>case</code> has to answer for every one of them. Add a sixth and the compiler
-              lists each place that forgot it, before a player finds the first.
+              A <code>case</code> has to answer for every one of them. Add a sixth and this does not
+              compile until you say what it leaves behind.
             </p>
           </div>
           <Code

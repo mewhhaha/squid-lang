@@ -21,6 +21,7 @@ const KEYS: Record<string, number> = {
   Space: 16,
   KeyZ: 16,
   ShiftLeft: 32,
+  ShiftRight: 32,
   KeyX: 32,
   Enter: START,
 };

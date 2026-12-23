@@ -84,44 +84,44 @@ func goods (out: own #[U32]) -> (stack: U32) -> (x: F32) -> (y: F32) -> (s: F32)
     out := tally self (rules.count stack) (x + 17.0 * s) (y + 10.0 * s) s
   return out
 
-// A sunken square, dark above and light below.
-func well (out: own #[U32]) -> (x: F32) -> (y: F32) -> (s: F32): #[U32] =>
-  out := slab self (x - s) (y - s) (18.0 * s) (18.0 * s) 0xff373737
-  out := slab self x y (17.0 * s) (17.0 * s) 0xffffffff
-  return slab out x y (16.0 * s) (16.0 * s) 0xff8b8b8b
+const cream: U32 = 0xffc8f0ff
+const sea: U32 = 0xffa0dc2b
+
+// A dark square with a paler middle.
+func well (out: own #[U32]) -> (x: F32) -> (y: F32) -> (s: F32) -> (rim: U32): #[U32] =>
+  out := slab self (x - 1.5 * s) (y - 1.5 * s) (19.0 * s) (19.0 * s) rim
+  return slab out (x - 0.5 * s) (y - 0.5 * s) (17.0 * s) (17.0 * s) 0xff78485a
 
 func panel (out: own #[U32]) -> (game: rules.Game) -> (input: rules.Input): #[U32] =>
   let s = rules.gui input
   let x = floor (input.wide * 0.5) - rules.panel_w / 2.0 * s
   let y = floor (input.high * 0.5) - rules.panel_h / 2.0 * s
   out := slab self 0.0 0.0 input.wide input.high 0xa0140a0c
-  out := slab self (x - s) (y - s) ((rules.panel_w + 2.0) * s) ((rules.panel_h + 2.0) * s) 0xff000000
-  out := slab self x y (rules.panel_w * s) (rules.panel_h * s) 0xffc6c6c6
-  out := slab self x y (rules.panel_w * s) (2.0 * s) white
-  out := slab self x y (2.0 * s) (rules.panel_h * s) white
+  out := slab self (x - s) (y - s) ((rules.panel_w + 2.0) * s) ((rules.panel_h + 2.0) * s) sea
+  out := slab self x y (rules.panel_w * s) (rules.panel_h * s) 0xff522a3a
   let title: #[U8] = case game.panel of
-    $rules.Pockets => b"CRAFTING"
+    $rules.Pockets => b"POCKETS"
     $rules.Bench => b"WORKBENCH"
     $rules.Kiln => b"FURNACE"
     _ => b"ALL BLOCKS"
-  out := write self title (x + 8.0 * s) (y + 7.0 * s) s 0xff404040
+  out := write self title (x + 12.0 * s) (y + 7.0 * s) s cream
   for n in 0u32..110u32:
     if let $Just (sx, sy) = rules.slot_spot game.panel n:
-      out := well self (x + sx * s) (y + sy * s) s
+      out := well self (x + sx * s) (y + sy * s) s 0xff30121c
       out := goods self (rules.slot_stack game n) (x + sx * s) (y + sy * s) s
   let arrow = case game.panel of
     $rules.Pockets => 114.0
-    $rules.Bench => 94.0
-    $rules.Kiln => 84.0
+    $rules.Bench => 118.0
+    $rules.Kiln => 114.0
     _ => -1.0
   if arrow > 0.0:
-    out := write self b">" (x + (arrow + 4.0) * s) (y + 39.0 * s) (2.0 * s) 0xff555555
+    out := write self b">" (x + arrow * s) (y + 137.0 * s) (2.0 * s) cream
   case game.panel of
     $rules.Kiln =>
-      out := slab self (x + 80.0 * s) (y + 58.0 * s) (28.0 * s) (3.0 * s) 0xff555555
-      out := slab self (x + 80.0 * s) (y + 58.0 * s) (28.0 * s * saturate game.oven.baked) (3.0 * s) 0xff2a8af0
+      out := slab self (x + 80.0 * s) (y + 141.0 * s) (28.0 * s) (3.0 * s) 0xff30121c
+      out := slab self (x + 80.0 * s) (y + 141.0 * s) (28.0 * s * saturate game.oven.baked) (3.0 * s) 0xff2a8af0
       if game.oven.heat > 0.0:
-        out := stamp self (x + 58.0 * s) (y + 37.0 * s) (12.0 * s) (12.0 * s) 38 16 16 white
+        out := stamp self (x + 56.0 * s) (y + 142.0 * s) (8.0 * s) (8.0 * s) 38 16 16 white
     _ => ()
   let n = rules.under_cursor game input
   if n < 999:
@@ -138,34 +138,27 @@ func panel (out: own #[U32]) -> (game: rules.Game) -> (input: rules.Input): #[U3
 func meters (out: own #[U32]) -> (game: rules.Game) -> (input: rules.Input): #[U32] =>
   let s = rules.gui input
   let mid = floor (input.wide * 0.5)
-  let base = input.high - 22.0 * s
-  out := slab self (mid - 91.0 * s) base (182.0 * s) (22.0 * s) 0xb0101010
+  let base = rules.bar_y input
   for n in 0u32..9u32:
-    let x = mid - 88.0 * s + U32.to_f32 n * 20.0 * s
-    out := slab self (x - s) (base + 2.0 * s) (18.0 * s) (18.0 * s) 0x60ffffff
-    out := slab self x (base + 3.0 * s) (16.0 * s) (16.0 * s) 0xb0404040
-    if n == game.hand:
-      for side in 0u32..4u32:
-        let across = side < 2
-        let far = (side & 1) == 1
-        let hx = if across or not far then x - 3.0 * s else x + 17.0 * s
-        let hy = if not across or not far then base else base + 20.0 * s
-        out := slab self hx hy (if across then 22.0 * s else 2.0 * s) (if across then 2.0 * s else 22.0 * s) white
+    let x = rules.bar_x input n
+    let y = if n == game.hand then base - 2.0 * s else base
+    out := slab self (x - 1.5 * s) (y - 1.5 * s) (19.0 * s) (19.0 * s) (if n == game.hand then sea else 0xc030121c)
+    out := slab self (x - 0.5 * s) (y - 0.5 * s) (17.0 * s) (17.0 * s) (if n == game.hand then 0xff78485a else 0xa078485a)
     if n < game.bag.length:
-      out := goods self game.bag[n] x (base + 3.0 * s) s
+      out := goods self game.bag[n] x y s
   if not game.creative:
     for n in 0u32..10u32:
       let at = U32.to_f32 n * 2.0
       let shake = if game.hurt > 0.0 or game.health < 5.0 then floor (px.chance (n + F32.to_u32 (game.time * 14.0)) * 2.0) * s else 0.0
-      let heart = if game.health >= at + 2.0 then 0 else if game.health >= at + 1.0 then 1 else 2
-      out := stamp self (mid - 91.0 * s + U32.to_f32 n * 8.0 * s) (base - 11.0 * s + shake) (11.0 * s) (9.0 * s) (kinds.icons + heart) 11 9 white
+      let life_left = if game.health >= at + 2.0 then 0 else if game.health >= at + 1.0 then 1 else 2
+      out := stamp self (mid - 94.0 * s + U32.to_f32 n * 9.0 * s) (base - 14.0 * s + shake) (11.0 * s) (9.0 * s) (kinds.icons + life_left) 11 9 white
       let meal = if game.food >= at + 2.0 then 3 else if game.food >= at + 1.0 then 4 else 5
-      out := stamp self (mid + 80.0 * s - U32.to_f32 n * 8.0 * s) (base - 11.0 * s) (11.0 * s) (9.0 * s) (kinds.icons + meal) 11 9 white
+      out := stamp self (mid + 84.0 * s - U32.to_f32 n * 9.0 * s) (base - 14.0 * s) (11.0 * s) (9.0 * s) (kinds.icons + meal) 11 9 white
       if game.air < 10.0 and game.air > U32.to_f32 n:
-        out := stamp self (mid + 80.0 * s - U32.to_f32 n * 8.0 * s) (base - 21.0 * s) (9.0 * s) (9.0 * s) (kinds.icons + 6) 9 9 white
+        out := stamp self (mid + 84.0 * s - U32.to_f32 n * 9.0 * s) (base - 24.0 * s) (9.0 * s) (9.0 * s) (kinds.icons + 6) 9 9 white
   if game.named > 0.0:
     let text: #[U8] = if game.hand < game.bag.length and game.bag[game.hand] != 0 then kinds.name (rules.item game.bag[game.hand]) else if game.creative then b"CREATIVE" else b"SURVIVAL"
-    out := middled self text mid (base - 24.0 * s) s (tint 1.0 1.0 1.0 (game.named * 2.0))
+    out := middled self text mid (base - 28.0 * s) s (tint 1.0 1.0 1.0 (game.named * 2.0))
   // The sight.
   let cy = floor (input.high * 0.5)
   out := slab self (mid - 5.0 * s) (cy - s * 0.5) (10.0 * s) s 0xd0ffffff

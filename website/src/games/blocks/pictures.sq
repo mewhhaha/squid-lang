@@ -104,8 +104,15 @@ func skin (tile: U32) -> (x: U32) -> (y: U32): U32 =>
       let seam = y % 4 == 3 or (x + (row & 1) * 4) % 8 == 7
       break if seam then 0xb8aca0 else tones 0x9c4a38 0.24 (rough 33 (x / 3) row)
     34 => if y % 5 == 4 then 0xb9a469 else tones 0xdccb8d 0.14 n
-    35 => if y > 4 and y < 11 then (if letter_t x (y - 5) then 0x1a1a1a else 0xf0ece4) else if x % 4 == 3 then 0x8f2016 else tones 0xd9402e 0.16 n
-    36 => if x % 4 > 1 and y % 4 > 1 then 0x53483f else 0xc23a2a
+    // A powder keg: staves, two iron hoops and a spark to say what is inside.
+    35 => do:
+      let dx = if x > 7 then x - 8 else 7 - x
+      let dy = if y > 7 then y - 8 else 7 - y
+      break if y == 2 or y == 13 then 0x4a4e57 else if dx + dy < 2 then 0xfff0a8 else if dx + dy < 4 then 0xf0922c else if x % 4 == 3 then 0x5a3a1e else tones 0x9a6a3a 0.2 n
+    36 => do:
+      let dx = if x > 7 then x - 8 else 7 - x
+      let dy = if y > 7 then y - 8 else 7 - y
+      break if dx > 6 or dy > 6 then 0x4a4e57 else if dx + dy < 2 then 0xf0922c else if x % 4 == 3 then 0x5a3a1e else tones 0x9a6a3a 0.2 n
     37 => tones 0xe9ecec 0.14 (rough 37 (x / 2) (y / 2))
     38 => do:
       let heat = px.chance (x / 3 * 7 + y / 3 * 31) * 0.6 + n * 0.4
@@ -135,17 +142,6 @@ func skin (tile: U32) -> (x: U32) -> (y: U32): U32 =>
     76 => tones 0xe0a47c 0.1 n
     _ => 0xffffff
 
-func letter_t (x: U32) -> (y: U32): Bool =>
-  // "TNT", five pixels tall.
-  let column = (x + 15) % 16
-  let part = column / 5
-  let at = column % 5
-  if y == 0 or y > 5 or part > 2:
-    return false
-  if part == 1:
-    return at == 0 or at == 3 or at == y - 1
-  return (y == 1 and at < 3) or at == 1
-
 // --- Pictures with holes: 32 bits, alpha on top ---
 
 @[inline] func paint (rgb: U32): U32 => px.ink rgb
@@ -161,30 +157,33 @@ const glyphs: #[U32] = #[
   0x1151151, 0x1151084, 0x1f1111f, 0, 0, 0, 0, 0,
 ]
 
-const heart: #[U32] = #[0x1b0, 0x3f8, 0x3f8, 0x3f8, 0x1f0, 0x0e0, 0x040]
+// A small squid, one word a row.
+const squid: #[U32] = #[0x030, 0x078, 0x0fc, 0x0fc, 0x1fe, 0x17a, 0x132]
+
+@[inline] func in_squid (x: U32) -> (y: U32): Bool =>
+  return x < 10 and y < squid.length and ((squid[y] >> (9 - x)) & 1) == 1
 
 func icon (n: U32) -> (x: U32) -> (y: U32): U32 =>
-  // 0 to 2 hearts, 3 to 5 meals, 6 a bubble. Full, half, empty.
+  // 0 to 2 squid for health, 3 to 5 fish for food, 6 a bubble. Full, half, empty.
   if x > 10 or y > 8:
     return clear
-  let bit = 9 - min x 9
-  let row = y - 1
   if n < 3:
-    let inside = row < heart.length and ((heart[row] >> bit) & 1) == 1
-    let near = (y < heart.length and ((heart[y] >> bit) & 1) == 1) or (y > 1 and y - 2 < heart.length and ((heart[y - 2] >> bit) & 1) == 1) or (row < heart.length and ((heart[row] >> (bit + 1)) & 1) == 1) or (row < heart.length and bit > 0 and ((heart[row] >> (bit - 1)) & 1) == 1)
-    if inside:
+    // Below zero the numbers wrap, which is outside the squid as well.
+    if in_squid x (y - 1):
       let lit = n == 0 or (n == 1 and x < 5)
-      return if not lit then paint 0x3a2230 else if x == 3 and y == 2 then paint 0xffc2c2 else paint 0xe8262e
-    return if near then paint 0x120a10 else clear
+      return if not lit then paint 0x3a2a48 else if y == 4 and (x == 3 or x == 6) then paint 0x1a0c26 else paint 0xff7a9c
+    let near = in_squid x y or in_squid x (y - 2) or in_squid (x - 1) (y - 1) or in_squid (x + 1) (y - 1)
+    return if near then paint 0x140a1c else clear
   if n < 6:
-    let dx = U32.to_f32 x - 5.0
-    let dy = U32.to_f32 y - 3.5
+    let dx = (U32.to_f32 x - 3.8) / 4.0
+    let dy = (U32.to_f32 y - 4.0) / 2.9
     let far = dx * dx + dy * dy
-    let bone = x > 6 and y > 5 and x + 1 > y and y + 1 > x - 1
-    if far < 11.0:
+    let high = if y > 4 then y - 4 else 4 - y
+    let tail = x > 7 and high + 7 < x + 1
+    if far < 1.0 or tail:
       let lit = n == 3 or (n == 4 and x < 5)
-      return if not lit then paint 0x33241c else if far < 3.0 then paint 0xd08a4a else paint 0x9c5a28
-    return if bone then paint 0xe8dcc0 else if far < 17.0 then paint 0x140c08 else clear
+      return if not lit then paint 0x22303c else if x == 2 and y == 3 then paint 0x0a141c else if y > 4 then paint 0xc8e8f4 else paint 0x5fa8d0
+    return if far < 1.8 or (x > 6 and high + 7 < x + 2) then paint 0x0a141c else clear
   let dx = U32.to_f32 x - 4.0
   let dy = U32.to_f32 y - 4.0
   let far = dx * dx + dy * dy

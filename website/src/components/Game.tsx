@@ -103,7 +103,7 @@ export function Game({ game }: { game: GameInfo }) {
           ref={canvasRef}
           tabIndex={begun ? 0 : -1}
           // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a canvas is the picture here; there is no img to prefer
-          role="img"
+          role={begun ? "application" : "img"}
           aria-label={game.alt}
         />
         {waiting && status !== "failed" && (
@@ -123,18 +123,20 @@ export function Game({ game }: { game: GameInfo }) {
         <button type="button" aria-pressed={muted} onClick={() => mute(!muted)}>
           {muted ? "Sound is off" : "Sound is on"}
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            // All of the game, so that the buttons for thumbs come along.
-            gameRef.current
-              ?.requestFullscreen?.()
-              .then(() => begun && play())
-              .catch(() => {});
-          }}
-        >
-          Full screen
-        </button>
+        {document.fullscreenEnabled && (
+          <button
+            type="button"
+            onClick={() => {
+              // All of the game, so that the buttons for thumbs come along.
+              gameRef.current
+                ?.requestFullscreen?.()
+                .then(() => begun && play())
+                .catch(() => {});
+            }}
+          >
+            Full screen
+          </button>
+        )}
         {kind === "land" && (
           <button
             type="button"

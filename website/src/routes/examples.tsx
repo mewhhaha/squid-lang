@@ -19,11 +19,7 @@ export const Route = createFileRoute("/examples")({
 const quotes: Record<GameId, { what: string; note: ReactNode }> = {
   blocks: {
     what: "decides what an animal leaves behind",
-    note: (
-      <>
-        Add a sixth animal and the compiler lists every <code>case</code> that has not heard of it.
-      </>
-    ),
+    note: <>Add a sixth animal and this does not compile until you say what it leaves behind.</>,
   },
   bunker: {
     what: "draws the first floor of the bunker as text",
@@ -59,8 +55,9 @@ function Examples() {
         <h1>Examples.</h1>
         <p className="lede">
           Six games you may think you recognise, each written from scratch in Squid and running
-          right here. The page passes on your buttons and shows what comes back. Everything else,
-          down to the letters on the screen, is the game.
+          right here. The page passes on your buttons, shows the picture that comes back and plays
+          the sounds the game asks for. The rules, the art and the letters on the screen are the
+          game.
         </p>
         <nav className="contents" aria-label="The examples">
           <ul>
