@@ -761,7 +761,14 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Di
         // An `own` parameter arrives unique all the way down: every call
         // names this function and gives up an argument that was.
         let own = module.bindings[body.binding].capability_parameters.own;
+        var arrow = module.bindings[body.binding].scheme.root;
         for parameter, position in module.bodyParameters(body) {
+            if arrow != 0 && module.types.node(arrow).tag == types::Tag.function {
+                if exposesStreamState(analyzer, module, arrow) {
+                    rejectSubject(analyzer, module, body.root, core::Code.stream_state, parameter.binding);
+                }
+                arrow = module.types.node(arrow).b;
+            }
             if !local(analyzer, parameter.binding) { continue; }
             analyzer.home[parameter.binding] = body.root;
             if own != 0 && body.is_function && position < 32 && (own >> (position as! u32)) & 1 != 0 && !isNonUniqueStorage(module, module.binding(parameter.binding).ty) {
@@ -2222,6 +2229,18 @@ fn pushSource(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
     let origin = m.name(nominal.diagnostic_origin);
     return m.name(nominal.diagnostic_name) == "Step" && (origin == "prelude" || origin == "std/prelude" || (origin.len == 0 && nominal.identity.unit == m.unit));
 }
+// A stream's step may keep a borrowed item inside the state it gives
+// back. A driver that fixes the state to writable storage could edit
+// that item through the result, even if a generic consumer installed
+// the step. Keep that state abstract in the driver.
+fn exposesStreamState(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
+    if !pushSource(self_, m, ty) { return false; }
+    let step = m.types.node(m.types.node(ty).a);
+    let state = unwrapUsage(m, step.a);
+    let item = m.types.node(step.b).a;
+    return owns(self_, m, state) && partsIn(self_, m, state, Part.writable, [], [], 0) &&
+        partsIn(self_, m, item, Part.writable, [], [], 0);
+}
 recursive fn visitHandle(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let n = m.node(id);
     let mark = self_.with_cells.len;
@@ -2828,6 +2847,11 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             } else {
                 kill(self_, captured);
             }
+        }
+        // The compiler alone forwards the hidden step and seed of a
+        // producer, a stream comprehension or a typed stream input.
+        if !self_.dry && n.b == 0 && exposesStreamState(self_, m, n.ty) {
+            rejectSubject(self_, m, id, core::Code.stream_state, parameter);
         }
         if local(self_, parameter) {
             self_.home[parameter] = body;
@@ -4764,11 +4788,38 @@ recursive fn storedReader(self_: Analyzer&, m: const Module&, ty: u32, variable:
     }
     return false;
 }
+// A generic state stops being private if a second parameter can
+// inspect it. Check the concrete item and state at instantiation.
+fn checkDriverUse(self_: Analyzer&, m: const Module&, id: u32, root: u32, actual: u32) {
+    var ty = root;
+    var at = actual;
+    while ty != 0 && at != 0 && at < m.types.nodes.len {
+        let arrow = m.types.node(ty);
+        if arrow.tag != types::Tag.function || m.types.node(at).tag != types::Tag.function { return; }
+        if pushSource(self_, m, ty) {
+            if !exposesStreamState(self_, m, at) { return; }
+            let state = unwrapUsage(m, m.types.node(arrow.a).a);
+            var prior = root;
+            while prior != ty {
+                let input = m.types.node(prior).a;
+                if !pushSource(self_, m, input) && hasOwnCallback(m, input, 0) && occurs(m, state, input, false, 0) {
+                    reject(self_, m, id, core::Code.stream_state);
+                    return;
+                }
+                prior = m.types.node(prior).b;
+            }
+            return;
+        }
+        ty = arrow.b;
+        at = m.types.node(at).b;
+    }
+}
 fn checkCallbackResult(self_: Analyzer&, m: const Module&, id: u32, binding: u32, actual: u32) {
     if self_.dry || binding == 0 || binding >= m.bindings.len { return; }
     let scheme = m.bindings[binding].scheme;
     if scheme.variables.len == 0 { return; }
     let result = finalType(m, scheme.root);
+    if m.types.node(result).tag == types::Tag.nominal { checkDriverUse(self_, m, id, scheme.root, actual); }
     if !calls(self_, m, result) { return; }
     for variable in m.types.list(scheme.variables) {
         if !occurs(m, variable, result, false, 0) || !instanceOwns(self_, m, scheme.root, actual, variable, true) { continue; }

@@ -45,7 +45,8 @@ class OwnershipPaths(unittest.TestCase):
         self.compile((folder / "main.sq").read_text())
         for name, result in [("resume", "22"), ("edit", "7"), ("snapshots", "#[11, 5]"),
                              ("independent", "#[17, 5]"), ("appended", "9"),
-                             ("comprehension", "#[11, 5]"), ("remaining", "#[17, 5]")]:
+                             ("comprehension", "#[11, 5]"), ("remaining", "#[17, 5]"),
+                             ("driven", "#[5, 5]")]:
             with self.subTest(method=name):
                 self.assertEqual(cli("run", self.module, name, "5"), result)
 
@@ -122,6 +123,50 @@ io run (n: U32): U32 =>
   let $Just (item, _) = cursor.next else: return 0
   return item
 """, "aliased_update")
+
+    def test_stream_driver_leaves_the_consumers_state_private(self):
+        fixed = (ROOT / "tests/cli/rejected/stream_concrete_state.sq").read_text()
+        self.compile(fixed, "stream_state")
+        # A closure and a helper forwarding the step have the same contract.
+        self.compile(fixed.replace("(row: #[U32])\n  ->", "(row: #[U32]) => func")
+                          .replace(": Step #[#[U32]] =>", " =>"), "stream_state")
+        self.compile("func send (f: own s -> a -> Step s) -> (seed: own s) -> x => f seed x\n"
+                     + fixed.replace("step init row", "send step init row"), "stream_state")
+        self.compile("""import * as iter from "std/iter"
+func drive (row: #[U32]) -> (step: own (Maybe #[U32]) -> (#[U32] -> Step (Maybe #[U32])))
+  -> (init: own (Maybe #[U32])): Step (Maybe #[U32]) =>
+    let $Step {value, more: _} = step init row
+    let $Just result = value else: return stop_with $Nothing
+    if result.length > 0: result[0] := 72
+    return continue_with ($Just result)
+io run (n: U32): U32 =>
+  let row = #[n]
+  let $Just saved = iter.last (drive row) else: return 0
+  return row[0] + saved[0]
+""", "stream_state")
+
+    def test_stream_state_cannot_be_given_to_another_callback(self):
+        (self.work / "lib.sq").write_text("""pub func drive (edit: own s -> s) -> (row: a)
+  -> (step: own s -> (a -> Step s)) -> (init: own s): Step s =>
+    let $Step {value, more: _} = step init row
+    return continue_with (edit value)
+""")
+        self.compile("""import * as lib from "./lib"
+io run (n: U32): U32 =>
+  let row = #[n]
+  let source = lib.drive (func (x: own #[#[U32]]) =>
+    x[0][0] := 72
+    return x) row
+  let result: #[#[U32]] = collect source
+  return row[0] + result.length
+""", "stream_state")
+        self.compile("""import * as lib from "./lib"
+import * as iter from "std/iter"
+io run (n: U32): U32 =>
+  let source = lib.drive (func (x: own U32) => x + 1) n
+  return iter.sum source
+""")
+        self.assertEqual(cli("run", self.module, "run", "7"), "8")
 
     def test_stored_callbacks_keep_their_result_contract(self):
         folder = FIXTURES / "owned_callbacks"

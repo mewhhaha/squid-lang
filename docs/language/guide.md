@@ -1741,18 +1741,28 @@ func multiples (n: U32): #[U32] =>
   return iter.range 0 n |> scale 3 |> iter.collect_array
 ```
 
-When a stream yields arrays, collecting it gives you a new outer array.
-You can append and pop rows, but a row may still be shared with the
-input. Copy just the row you want to edit with `let draft = row.copy`.
-If every row needs to change, `#[row.copy | row <- source]` makes the
-copies in one traversal.
-
 Each input contributes one scalar, so the compiler can reserve space for
 `n` items once and skip the growth check on each push. The same optimization
 works for arrays and views, nested helpers and simple `iter.map` calls.
 It depends on the compiler seeing the source, each transformation and
 the collector together. Look for `reason=stream_collect` in the compiler's
 `--report-alloc` output. The stream still makes just one pass.
+
+When a stream yields arrays, collecting it gives you a new outer array.
+You can append and pop rows, but a row may still be shared with the
+input. Copy just the row you want to edit with `let draft = row.copy`.
+If every row needs to change, `#[row.copy | row <- source]` makes the
+copies in one traversal.
+
+Prefer `produce` when you supply the rows. The consumer chooses what to
+keep, and its state can contain a row you just lent it. A hand-written
+driver must leave that state private. For example, `give` can pass a row
+to either `iter.last` or `collect` because `s` is generic.
+
+```squid
+func give (row: #[U32]) -> (step: own s -> (#[U32] -> Step s)) -> (init: own s): Step s =>
+  return step init row
+```
 
 `iter.zip` stops at the shorter input. The compiler can use that length
 when collecting scalar pairs or mapping each pair to a scalar. It also

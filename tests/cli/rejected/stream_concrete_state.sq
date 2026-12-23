@@ -1,0 +1,13 @@
+// rejects: stream_state
+func drive (row: #[U32])
+  -> (step: own #[#[U32]] -> (#[U32] -> Step #[#[U32]]))
+  -> (init: own #[#[U32]]): Step #[#[U32]] =>
+    let $Step {value, more: _} = step init row
+    if value.length > 0 and value[0].length > 0:
+      value[0][0] := 72
+    return continue_with value
+
+io run (n: U32): U32 =>
+  let row = #[n]
+  let result: #[#[U32]] = collect (drive row)
+  return row[0] + result.length

@@ -2547,7 +2547,7 @@ fn stream_input(p: Parser&,tokens: const Token[:],input: Id,signature: Id,start:
 }
 
 fn stream_lambda(p: Parser&,tokens: const Token[:],step: Symbol,initial: Symbol,step_fn: Id,acc_type: Id,body: Id,start: u32) -> Id {
- let step_param=add(p,tokens,a_parameter,step,step_fn,extra(p,tokens,[0 as u32,0,0,0]),start);
+ let step_param=add(p,tokens,a_parameter,step,step_fn,extra(p,tokens,[ast::producer_step,0,0,0]),start);
  let seed_param=add(p,tokens,a_parameter,initial,acc_type,extra(p,tokens,[10 as u32,0,0,0]),start);
  let consume=add(p,tokens,a_lambda,seed_param,body,0,start);
  return add(p,tokens,a_lambda,step_param,consume,0,start);

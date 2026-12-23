@@ -1,6 +1,15 @@
 import * as iter from "std/iter"
 import * as rows from "./rows"
 
+// A producer may pass a row on without inspecting the consumer's state.
+io driven (n: U32): #[U32] =>
+  let row = #[n]
+  let a: #[#[U32]] = collect (rows.give row)
+  let b: #[#[U32]] = produce collect:
+    yield row
+  if a.length == 0 or a[0].length == 0 or b.length == 0 or b[0].length == 0: return #[]
+  return #[a[0][0], b[0][0]]
+
 // Reading the last item ends the loan of the input.
 io resume (n: U32): U32 =>
   let input = #[#[11u32], #[17]]

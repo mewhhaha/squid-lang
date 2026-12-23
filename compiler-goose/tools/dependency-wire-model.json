@@ -4456,6 +4456,11 @@
           "stream_escape",
           13,
           "stream_escape"
+        ],
+        [
+          "stream_state",
+          14,
+          "stream_state"
         ]
       ]
     },

@@ -446,7 +446,7 @@ struct ProcessDecl {
     reply_type: types::Id = 0,
     span: Span = Span { start: 0, end: 0, .. }
 }
-enum Code { unchecked, unsupported, unresolved_binding, invalid_call, complexity, aliased_update, spent_value, own_argument, own_function_value, result_not_owned, lent_result_value, kept_value, parallel_mutable_capture, stream_escape }
+enum Code { unchecked, unsupported, unresolved_binding, invalid_call, complexity, aliased_update, spent_value, own_argument, own_function_value, result_not_owned, lent_result_value, kept_value, parallel_mutable_capture, stream_escape, stream_state }
 struct Diagnostic {
     code: Code,
     span: Span
@@ -555,6 +555,7 @@ fn message(self_: Diagnostic) -> const u8[:] {
         lent_result_value => { return "This function value may return or keep a borrowed array. Call the reader directly, or provide a callback that copies the result or takes ownership of its input."; },
         kept_value => { return "What is stored here is kept by something this function does not own, so it must be a value nothing else holds: store values.copy of it, or take the parameter it comes from with `own`"; },
         own_function_value => { return "A function that takes over a parameter must be given all its arguments in one call; given only some, it would hold that value for any number of calls"; },
+        stream_state => { return "A consumer can keep borrowed items in the stream state. Use `produce` or keep the state type generic and pass it only to the consumer."; },
         stream_escape => { return "A stream or a function that captures it can run only once. Use it locally, collect the items, or create a fresh stream inside the callback."; },
         parallel_mutable_capture => { return "A parallel spark or par_reduce can only capture frozen (*T), borrowed view (&[T]), or scalar values, not mutable owners"; },
     }
@@ -1157,6 +1158,7 @@ fn codeCode(value: Code) -> u32 {
         kept_value => { return 11; },
         parallel_mutable_capture => { return 12; },
         stream_escape => { return 13; },
+        stream_state => { return 14; },
     }
 }
 

@@ -896,6 +896,12 @@ Range       = Expression ".." Expression
   producer, its consumer supplies the accumulator type. For example,
   `iter.sum source.open` can use an array or a producer returned by
   `open` without an intermediate binding.
+- The consumer may put borrowed items into its accumulator. When both
+  have writable storage, a hand-written driver must keep the accumulator
+  type abstract. Fixing it to a writable type in the driver or exposing
+  it to another callback that takes ownership reports `stream_state`.
+  The generated driver of `produce` and stream comprehensions forwards
+  the accumulator without exposing it to the producer body.
 - The initial values carried by a producer loop constrain the step's
   state before its body is checked. In collection comprehensions,
   `#[...]`, `%[...]` and `~[...]` choose the storage type even when the
