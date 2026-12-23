@@ -12237,6 +12237,19 @@ fn isConstScalarArrayRef(g: const Generator&, m: const Module&, id: u32) -> bool
     return true;
 }
 
+// A method and its fully applied function form perform the same access.
+// Only a direct load or store on parameters can skip the callee analysis.
+fn forwardsBufferAccess(m: const Module&, body: const core::Body&) -> bool {
+    let root = forwardingRoot(m, body.root);
+    if root == 0 || m.node(root).tag != core::Tag.array_op { return false; }
+    let op = m.arrayOperation(root);
+    if !isDirectArraySimdLoadOp(op) && !isDirectArraySimdStoreOp(op) { return false; }
+    for operand in m.children(root) {
+        if forwardedParameter(m, body, operand) < 0 { return false; }
+    }
+    return true;
+}
+
 // Conservative pre-check: true only when evaluating `id` cannot allocate any
 // scope memory or owners (allows skipping per-iteration release marks and
 // `escape_min_slot` churn on non-allocating loops).
@@ -12424,14 +12437,8 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                         if tbody.scheme.variables.len == 0 {
                             callee_ok = bodyNoAlloc(g, Env {}, tm, tbody.root, left, call_depth + 1);
                         } else {
-                            let inner = scratchReturned(tm, unwrapSingleBody(tm, tbody.root));
-                            if inner != 0 && tm.node(inner).tag == core::Tag.array_op {
-                                match tm.arrayOperation(inner) {
-                                    simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
-                                        callee_ok = true;
-                                    },
-                                    _ => {},
-                                }
+                            if forwardsBufferAccess(tm, tbody) {
+                                callee_ok = true;
                             } else if call.arguments.len > 0 && isCheckUnboxedSeq(g, env, m, m.typeOf(call.arguments[0])) &&
                                 isGenericSeqNoAllocWrapper(tm, tbody.root) {
                                 callee_ok = true;
@@ -12465,21 +12472,40 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
             return true;
         },
         apply => {
-            // Recognize unboxed receiver indexing `arr.at idx` (e.g. `values.at mid` in binary_search_u32).
-            let fn_node = m.node(n.a);
-            if fn_node.tag == core::Tag.project {
-                let sp = m.fieldSpelling(m.projection(fn_node.b).field);
-                if sp.present && sp.value == "at" && coreTypeUnboxed(g, env, m, m.typeOf(id)) {
-                    let rty, rerr = g.types.lower(m, m.typeOf(fn_node.a), env);
-                    if rerr != Error.none { g.dropFailure(); return false; }
-                    let rtag = tagOf(g, rty);
-                    if rtag == wasmty::Tag.array || rtag == wasmty::Tag.view || rtag == wasmty::Tag.packed {
-                        return bodyNoAlloc(g, env, m, fn_node.a, left, call_depth) &&
-                            bodyNoAlloc(g, env, m, n.b, left, call_depth);
-                    }
-                }
+            let callee = m.node(n.a);
+            var method = callee;
+            // A store takes an index and a value, a load just the index.
+            var index = n.b;
+            var value: u32 = 0;
+            if callee.tag == core::Tag.apply {
+                method = m.node(callee.a);
+                index = callee.b;
+                value = n.b;
             }
-            return false;
+            if method.tag != core::Tag.project || m.projectionVariants(method.b).len != 0 { return false; }
+            let ty = m.typeOf(method.a);
+            let receiver, error = g.types.lower(m, ty, env);
+            if error != Error.none { g.dropFailure(); return false; }
+            let tag = tagOf(g, receiver);
+            if tag != wasmty::Tag.array && tag != wasmty::Tag.view && tag != wasmty::Tag.packed { return false; }
+            let field = m.projection(method.b).field;
+            let name = m.fieldSpelling(field);
+            if value == 0 && name.present && name.value == "at" {
+                if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
+            } else {
+                let target, found, _ = g.dispatchTargetForReceiver(m, ty, receiver, field, types::Operator.none);
+                if !found || !g.hasUnit(target.unit) { return false; }
+                let tm .= g.units[target.unit - 1];
+                let body .= tm.body(target.binding);
+                if !body || !body.is_function || body.runtime || body.exported { return false; }
+                let arity = if value == 0 { 2 } else { 3 };
+                if tm.bodyParameters(body).len != arity { return false; }
+                g.recordInlined(target.unit, target.binding);
+                if !forwardsBufferAccess(tm, body) { return false; }
+            }
+            return bodyNoAlloc(g, env, m, method.a, left, call_depth) &&
+                bodyNoAlloc(g, env, m, index, left, call_depth) &&
+                bodyNoAlloc(g, env, m, value, left, call_depth);
         },
         array_op => {
             match m.arrayOperation(id) {
@@ -20297,17 +20323,9 @@ recursive fn emitLoopCore(
         s.labels.resize(labels_mark);
         f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error;
     }
-    let merge = f.exit_merge;
     if release && !boxed_carries && f.allocations == allocations && s.labels[labels_mark].used &&
-        merge.end > merge.start && merge.start >= mark_at && merge.end <= s.code.len && merge.saved == saved_esc {
-        // With no release, the outer escape minimum stays live throughout.
-        let bytes = merge.end - merge.start;
-        for i in merge.end..s.code.len { s.code[i - bytes] = s.code[i]; }
-        s.code.resize(s.code.len - bytes);
-        reloc::compactPending(f.sites_base, [merge.end], [bytes]);
-        if s.parallel_readonly { emit::compactParallelPatches([merge.end], [bytes]); }
+        removeExitMerges(g, f, saved_esc, mark_at) {
         s.labels[labels_mark].used = false;
-        f.exit_merge = ExitMerge {};
     }
     let do_unroll2 = unroll2 && !release && !has_index && body.ty != wasmty::never;
     if body.ty != wasmty::never {
@@ -20382,7 +20400,7 @@ recursive fn emitLoopCore(
 }
 
 fn insertLoopPrefix(g: Generator&, f: Fn&, at_start: i64, prefix: const u8[:]) {
-    if f.exit_merge.end > at_start { f.exit_merge = ExitMerge {}; }
+    if f.exit_merge.count > 0 && f.exit_merge.ends[f.exit_merge.count - 1] > at_start { f.exit_merge.count = 0; }
     let s .= g.s;
     reloc::insert(f.sites_base, at_start, prefix.len);
     if g.s.parallel_readonly { emit::shiftParallelPatches(at_start, prefix.len); }
@@ -21898,7 +21916,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if u8s_arr_err != Error.none { return neverVal(), u8s_arr_err; }
     }
     if !counted_done && info.kind == core::LoopKind.range {
-        let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+        let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, seed_flags, w(g, end, 0));
         if rvec_err != Error.none { return neverVal(), rvec_err; }
     }
     var copy_tail_done = false;
@@ -22347,7 +22365,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step)) ||
             prepareStreamCursor(g, f, id, cursor_state);
         let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
-        if collecting { f.append_slot = 0xffffffff; }
+        if collecting {
+            f.append_slot = 0xffffffff;
+            f.append_limit = 0xffffffff;
+        }
         if ramp_flag != 0xffffffff { close(g, f); }
         if cerr != Error.none { return neverVal(), cerr; }
     }
@@ -22409,15 +22430,52 @@ fn emitMergeEscapeMin(g: Generator&, f: Fn&, cur_esc: u32, saved_esc: u32) {
     op(g, OP_select);
     gset(g, rt.escape_min_slot);
 }
-// Remember one exit until we know whether the inlined loop actually
-// allocated. A second exit or insertion invalidates the recorded span.
+// Keep a short run of exits for one loop. Interleaved loop exits,
+// code insertions and additional exits keep the original cleanup.
 fn mergeLoopExit(g: Generator&, f: Fn&, at: i64) {
     let label = g.s.labels[at];
     let start = g.s.code.len;
     emitMergeEscapeMinCurrent(g, f, label.saved_esc);
     g.s.labels[at].used = true;
-    f.exit_merge = ExitMerge {};
-    if !label.used { f.exit_merge = ExitMerge { label.saved_esc, start, g.s.code.len }; }
+    let merge .= f.exit_merge;
+    if !label.used {
+        merge.saved = label.saved_esc;
+        merge.count = 0;
+    } else if merge.count == 0 || merge.saved != label.saved_esc || merge.count == merge.ends.len {
+        merge.count = 0;
+        return;
+    }
+    merge.starts[merge.count] = start;
+    merge.ends[merge.count] = g.s.code.len;
+    merge.count += 1;
+}
+
+// If the inlined body never allocated, the outer escape minimum can
+// stay live. Compact the bytecode and both kinds of offsets together.
+fn removeExitMerges(g: Generator&, f: Fn&, saved: u32, mark: i64) -> bool {
+    let merge .= f.exit_merge;
+    if merge.count == 0 || merge.saved != saved { return false; }
+    let code .= g.s.code;
+    var last = mark;
+    for i in 0..merge.count {
+        if merge.starts[i] < last || merge.ends[i] <= merge.starts[i] { return false; }
+        last = merge.ends[i];
+    }
+    if last > code.len { return false; }
+    var removed: i64[4] = [0; 4];
+    var bytes: i64 = 0;
+    for i in 0..merge.count {
+        bytes += merge.ends[i] - merge.starts[i];
+        removed[i] = bytes;
+        var stop = code.len;
+        if i + 1 < merge.count { stop = merge.starts[i + 1]; }
+        for at in merge.ends[i]..stop { code[at - bytes] = code[at]; }
+    }
+    code.resize(code.len - bytes);
+    reloc::compactPending(f.sites_base, merge.ends[..merge.count], removed[..merge.count]);
+    if g.s.parallel_readonly { emit::compactParallelPatches(merge.ends[..merge.count], removed[..merge.count]); }
+    merge.count = 0;
+    return true;
 }
 
 fn emitMergeEscapeMinCurrent(g: Generator&, f: Fn&, saved_esc: u32) {
@@ -22627,7 +22685,7 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let assigned = assignCarries(g, f, values, label.iteration, label.slots, label.unchanged, label.release_owner, label.release_stack, id);
             if assigned != Error.none { return neverVal(), assigned; }
             if label.has_release {
-                f.exit_merge = ExitMerge {};
+                f.exit_merge.count = 0;
                 g.s.labels[at].used = true;
                 let iter_esc = local32(g, f);
                 gget(g, g.runtime_().escape_min_slot);
@@ -25407,7 +25465,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             wasm::sleb(prefix, -1);
             prefix.push(OP_global_set);
             wasm::uleb(prefix, esc_global);
-            if f.exit_merge.end > mark_at { f.exit_merge = ExitMerge {}; }
+            if f.exit_merge.count > 0 && f.exit_merge.ends[f.exit_merge.count - 1] > mark_at { f.exit_merge.count = 0; }
             reloc::insert(f.sites_base, mark_at, prefix.len);
             if g.s.parallel_readonly { emit::shiftParallelPatches(mark_at, prefix.len); }
             let old_len = g.s.code.len;

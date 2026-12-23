@@ -102,3 +102,28 @@ io filtered (items: #[U32]): U32 =>
 
 io conditional (items: #[U32]): U32 =>
   return [x | x <- iter.from_array items, x % 3 == 0] |> iter.sum
+
+io zip_product (items: #[U32]): U32 =>
+  if items.is_empty: return 0
+  return iter.zip items (&items[1..]) |> transform pair.product |> iter.sum
+
+io chain (items: #[U32]): U32 =>
+  return iter.chain (iter.from_array items) (iter.from_array items) |> transform pair.square |> iter.sum
+
+io zip_forward (items: #[U32]): U32 =>
+  return iter.zip items items |> transform pair.product |> transform pair.square |> iter.sum
+
+io zip_stop (items: #[U32]): U32 =>
+  return iter.zip items items |> transform pair.product |> iter.take 2 |> iter.sum
+
+io zip_with (items: #[U32]): U32 =>
+  return iter.zip_with pair.multiply items items |> transform pair.square |> iter.sum
+
+io zip_separate (items: #[U32]): U32 =>
+  return iter.zip items items |> transform pair.separate |> iter.sum
+
+io zip_filtered (items: #[U32]): U32 =>
+  return iter.zip items items |> transform pair.product |> select (func x => x % 3 == 0) |> iter.sum
+
+io chain_filtered (items: #[U32]): U32 =>
+  return iter.chain (iter.from_array items) (iter.from_array items) |> select (func x => x % 3 == 0) |> iter.sum

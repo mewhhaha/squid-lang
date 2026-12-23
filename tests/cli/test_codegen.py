@@ -453,12 +453,51 @@ io run (n: U32): U32 =>
         return self.compile_with_decisions(source, grouped_steps=expected,
                                            always_continue_leaf=continuing, optional_extremum=extrema)
 
+    def test_buffer_methods_in_loops_with_multiple_exits(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/buffer_access", "--no-cache")
+
+        def body(name):
+            pattern = r"^  \(func \$named\." + name + r"#[^\n]*(.*?)(?=^  \()"
+            code, = re.findall(pattern, wat, re.M | re.S)
+            return code
+
+        self.assertEqual(body("method"), body("direct"))
+        for name in ("method", "wide", "blocks", "stored"):
+            loop = body(name).split("loop ", 1)[1].split("br 0 (", 1)[0]
+            self.assertNotIn("global.set", loop, name)
+        for size in (0, 3, 4, 8, 15, 16, 17, 33):
+            data = bytes(range(1, size + 1))
+            buf = "#" + str(list(data))
+            words = [int.from_bytes(data[i:i + 4], "little") for i in range(0, size - 3, 4)]
+            self.assertEqual(cli("run", module, "method", buf), str(sum(words) & 0xFFFFFFFF))
+            for name, step in (("wide", 8), ("blocks", 16)):
+                expected = 0
+                for i in range(0, size - size % step, 8):
+                    expected ^= int.from_bytes(data[i:i + 8], "little")
+                self.assertEqual(cli("run", module, name, buf), str(expected))
+            out = bytearray(size)
+            for i in range(0, min(16, size - 3), 4):
+                out[i] = i + 1
+            self.assertEqual(cli("run", module, "stored", str(size)), "#" + str(list(out)))
+        self.assertEqual(cli("run", module, "method", "#[1,0,0,0,0,0,0,0,2,0,0,0]"), "1")
+        # A fresh array in the receiver or index must still be released
+        # each time. This loop runs longer than the live owner table.
+        n = 66_000
+        for name, total in (("temporary", n * 0x01010101),
+                            ("argument", (n // 2) * (0x05040302 + 0x06050403))):
+            self.assertEqual(cli("run", module, name, str(n)), str(total & 0xFFFFFFFF))
+
     def test_open_ended_stream_push(self):
-        # The two delegated loops and the direct push always carry the same
-        # array. Cancellation, replacement and continue each need a fallback.
+        # Two delegated loops, a seeded push, triples and rows keep the
+        # same destination. Cancellation, replacement and continue fall back.
         fixture = ROOT / "compiler-goose/tests/fixtures/stream_cursor.sq"
-        module = self.compile_with_decisions(fixture, stream_push=3)
-        for n in (0, 1, 259):
+        module = self.compile_with_decisions(fixture, stream_push=5)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", module], text=True, timeout=30)
+        pushed, = re.findall(r"^  \(func \$named\.pushed#.*?(?=^  \()", wat, re.M | re.S)
+        loop = pushed.split("loop ", 1)[1].split("br 0 (", 1)[0]
+        self.assertIn("call $runtime.push", loop)
+        self.assertNotIn("global.set", loop)
+        for n in (0, 1, 5, 65, 259, 2049):
             items = list(range(n))
             replaced = [42, *items]
             if n > 3:
@@ -469,6 +508,8 @@ io run (n: U32): U32 =>
                 ("stopped", items[:2]),
                 ("replaced", replaced),
                 ("skipped", list(range(1, n + 1, 2))),
+                ("packed_words", [324, *(11 * i + 5 for i in items), 42]),
+                ("rows", [i + k for i in items for k in range(3)]),
             ]:
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
@@ -568,6 +609,24 @@ io run (n: U32): U32 =>
         # A method with the same spelling as a stored value may trap.
         self.assertEqual(cli("run", module, "checked", "2"), "0")
         cli("run", module, "checked", "0", status=3)
+
+    def test_skipping_through_a_producer_counts_matches(self):
+        source = ROOT / "compiler-goose/tests/fixtures/producer_seek.sq"
+        module = self.compile_with_decisions(source, stream_filter_seek=4, stream_seek=2)
+        matches = [i for i in range(4, 50) if i % 3 == 2]
+        for n in (0, 1, 3, 7, 8, 9, 15, 16, 32, 49, 0xffffffff):
+            page = [x + 1 for x in matches[:9][n:][1:]]
+            for name, result in [
+                ("custom", list(range(n, 8))),
+                ("mapped", [7 * i for i in range(n, 8)]),
+                ("selected", page), ("typed", page), ("direct", matches[n:]),
+                ("cutoff", [i for i in range(4, 50) if i >= n][2:7]),
+                ("logged", [10, sum(list(range(0, 10, 2))[n:])]),
+            ]:
+                with self.subTest(export=name, n=n):
+                    self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
+        cli("run", module, "modulo", "0", status=3)
+        self.assertEqual(cli("run", module, "modulo", "3"), "9")
 
     def test_typed_inputs_preserve_skips_through_one_traversal(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_helpers", "--no-cache")

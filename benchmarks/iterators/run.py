@@ -128,14 +128,38 @@ def buffers(size):
     return {case: result & 0xFFFFFFFF for case, result in sums.items()}
 
 
+def seeking(size):
+    total = sum(3 * i + 2 for i in range(size, size + 7))
+    expected = dict.fromkeys(["filter", "selected", "typed", "direct", "mapped", "two"], total)
+    expected["cutoff"] = sum(range(2 * size, 2 * size + 7))
+    return expected
+
+
 def producers(size):
     values = [(i * 73 + 19) & 255 for i in range(size)]
     mixed = sum((x * 3 + 5) ^ (x >> 2) for x in values)
     expected = dict.fromkeys(["map", "mapped", "direct", "pipe", "bare", "typed"], mixed)
     expected["identity"] = sum(values)
     expected["chained"] = 7 * mixed
+    expected["zip_map"] = expected["zip_produced"] = sum(x * x for x in values)
+    expected["chain_map"] = expected["chain_produced"] = 2 * mixed
+    even = sum(x for x in values if x % 2 == 0)
     for case in ("even", "filtered", "conditional", "selected"):
-        expected[case] = sum(x for x in values if x % 2 == 0)
+        expected[case] = even
+    return expected
+
+
+def compare(size):
+    expected = dict.fromkeys(["view_equal", "prefix", "suffix", "array_spans"], int(size >= 256))
+    expected["array_same"] = expected["array_range"] = 1
+    expected["first"] = int(size == 1)
+    return expected
+
+
+def builders(size):
+    values = [(i * 73 + 19) & 65535 for i in range(size)]
+    expected = dict.fromkeys(["owned", "delegated", "collected", "sized", "pushed"], sum(values))
+    expected["conditional"] = sum(x for x in values if x % 2 == 0)
     return expected
 
 
@@ -154,6 +178,9 @@ def sequences(size):
 
 
 SUITES = {
+    "compare": compare,
+    "builders": builders,
+    "seeking": seeking,
     "producers": producers,
     "sequences": sequences,
     "pipelines": pipelines,
@@ -266,10 +293,11 @@ def main():
             cmd = build(folder, compiler, args.backend, home, args.suite)
             if args.suite == "buffers":
                 cmd.append("--words")
-            elif args.suite != "pipelines":
+            elif args.suite not in {"pipelines", "compare"}:
                 cmd.append("--size-only")
             hashes[label] = {
                 "compiler": digest(compiler),
+                "bytes": digest(home / "std/bytes.sq"),
                 "iter": digest(home / "std/iter.sq"),
                 "prelude": digest(home / "std/prelude.sq"),
                 "wasm": digest(folder / (args.suite + ".wasm")),

@@ -43,7 +43,23 @@ reference result for each export.
 [Producers](producers.sq) compares `iter.map` and `iter.filter` with
 handwritten producers and stream comprehensions. All routes generate the
 same array before summing the emitted values. Use an odd size to exercise
-both the vector loop and the scalar remainder.
+both the vector loop and the scalar remainder. The `zip` cases square
+each element by pairing an array with itself. The `chain` cases process
+two consecutive traversals of that array.
+[Seeking](seeking.sq) skips the requested number of matches and sums
+the last seven. It compares a standard filter with conditional yields,
+a comparison against a captured limit, a map and a chained input.
+When the matching positions are known, the result can be as cheap as
+the fixed cost of an invocation.
+[Builders](builders.sq) collects a producer whose output count the
+compiler cannot predict. Compare an owned loop, a delegated producer,
+an inferred collection, an explicit initial capacity and a consumer that
+pushes each value. The conditional case keeps only even values. Each
+measurement includes summing the array to check its contents.
+[Compare](compare.sq) checks byte slices and array ranges. A shift of 256
+bytes preserves the input pattern and a shift of one byte produces a
+mismatch. Use `--suite compare --size 65536` for long equal ranges or
+`--size 271` for a 15-byte tail.
 
 ## Results
 
@@ -108,6 +124,7 @@ python3 benchmarks/iterators/run.py --suite slices --size 65536
 python3 benchmarks/iterators/run.py --suite sequences --size 8191
 python3 benchmarks/iterators/run.py --suite choices --size 16385
 python3 benchmarks/iterators/run.py --suite producers --size 16385
+python3 benchmarks/iterators/run.py --suite seeking --size 65536
 ```
 
 For paired measurements save the earlier `squidc-goose` binary before
@@ -123,7 +140,7 @@ with the benchmark driver are outside the clock. Each invocation includes the
 ABI reset, solve and finish calls. Views use preloaded host memory. Owned
 arrays get a fresh input packet each time. Compare routes within a source type.
 
-The reductions, transformers, slices, sequences, choices and producers suites take a U32 size.
+All suites except pipelines and buffers take a U32 size.
 Generating the values inside Squid
 is timed, including array construction when the benchmark uses arrays.
 Every call ends with `squid:finish_invocation`. Each batch checks the final

@@ -1,0 +1,58 @@
+import * as iter from "std/iter"
+
+func select (predicate: a -> Bool ! { | e }) -> (xs: [a]): [a] => produce:
+  for x in xs:
+    use keep <- predicate x
+    if keep:
+      yield x
+
+func transform (f: a -> b ! { | e }) -> (xs: [a]): [b] => produce:
+  for x in xs:
+    use y <- f x
+    yield y
+
+func thirds (xs: [U32]): [U32] => [x | x <- xs, x % 3 == 2]
+
+io custom (n: U32): #[U32] =>
+  let source = iter.seekable (func offset =>
+    if offset != n: @panic "predicate accepts every item"
+    return iter.range offset 8)
+  return source |> select (func _ => true) |> iter.skip n |> iter.collect_array
+
+io mapped (n: U32): #[U32] =>
+  let source = iter.seekable (func offset =>
+    if offset != n: @panic "one item per input"
+    return iter.range offset 8)
+  return source |> transform (func x => x * 7) |> iter.skip n |> iter.collect_array
+
+io selected (n: U32): #[U32] =>
+  return iter.range 4 50 |> select (func x => x % 3 == 2) |> iter.take 9
+    |> iter.skip n |> transform (func x => x + 1) |> iter.skip 1 |> iter.collect_array
+
+io typed (n: U32): #[U32] =>
+  return iter.range 4 50 |> thirds |> iter.take 9
+    |> iter.skip n |> iter.map (func x => x + 1) |> iter.skip 1 |> iter.collect_array
+
+io direct (n: U32): #[U32] =>
+  let ys = [i | i <- iter.range 4 50, i % 3 == 2]
+  return ys |> iter.skip n |> iter.collect_array
+
+io cutoff (n: U32): #[U32] =>
+  let ys = [i | i <- iter.range 4 50, i >= n]
+  return ys |> iter.skip 2 |> iter.take 5 |> iter.collect_array
+
+io logged (n: U32): #[U32] =>
+  let (seen, total) = @state.run 0u32 (func () =>
+    use result <- iter.range 0 10
+      |> select (func x =>
+        use count <- @state.get (func () => return 0u32)
+        use _ <- @state.set (count + 1)
+        return x % 2 == 0)
+      |> iter.skip n
+      |> iter.sum
+    return result)
+  return #[seen, total]
+
+io modulo (divisor: U32): U32 =>
+  return iter.range 0 10 |> select (func x => x % divisor == 0)
+    |> iter.skip 3 |> iter.sum

@@ -4899,7 +4899,7 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
     let append = f.append_slot != 0xffffffff &&
         (tagOf(g, container.ty) == wasmty::Tag.array || tagOf(g, container.ty) == wasmty::Tag.packed) &&
         w(g, container, 0) == f.append_slot && w(g, container, 1) == f.append_generation;
-    let fast_append = append && f.append_length != 0xffffffff;
+    let fast_append = append && f.append_limit == 0xffffffff;
     reportDecision(g, f, id, "capacity", if fast_append { "proven" } else { "checked" }, "push");
     if tagOf(g, container.ty) == wasmty::Tag.packed {
         return emitPackedPushVal(g, f, container, value, id, selective);
@@ -4913,7 +4913,13 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
     if error != Error.none { return neverVal(), error; }
     let address = local32(g, f);
     let ctag = tagOf(g, container.ty);
-    if fast_append {
+    if append {
+        var ready: u32 = 0;
+        if !fast_append {
+            lget(g, f.append_length); lget(g, f.append_limit);
+            op(g, OP_i32_lt_u);
+            ready = open(g, f, OP_if_);
+        }
         let fast_addr = emitOffsetAddress(g, f, f.append_base, f.append_length, step);
         lget(g, fast_addr);
         lset(g, address);
@@ -4923,22 +4929,25 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
         op(g, OP_i32_add);
         ltee(g, f.append_length);
         storeI32(g, rt::entry_length);
+        if !fast_append {
+            popCheckedArraysAt(f, ready);
+            op(g, OP_else_);
+            // The first push and each grow validate the handle and
+            // mutability. Reload the base after a possible relocation.
+            lget(g, f.append_slot); lget(g, f.append_generation);
+            i32Const(g, step); callf(g, g.runtime_().push); lset(g, address);
+            lget(g, f.append_slot); lget(g, f.append_generation);
+            callf(g, g.runtime_().check); ltee(g, f.append_entry);
+            loadI32(g, rt::entry_base); lset(g, f.append_base);
+            lget(g, f.append_entry); loadI32(g, rt::entry_length); lset(g, f.append_length);
+            lget(g, f.append_entry); loadI32(g, rt::entry_capacity);
+            i32Const(g, rt::capacity_mask); op(g, OP_i32_and);
+            i32Const(g, step); op(g, OP_i32_div_u); lset(g, f.append_limit);
+            close(g, f);
+        }
     } else if !g.runtime_().has_fork && step > 0 && step <= 65536 && ctag == wasmty::Tag.array {
         let wm = findWorkerM(f, w(g, container, 0), w(g, container, 1));
-        var entry: u32 = 0;
-        if append {
-            // Validate at the first push, including when a producer can
-            // exit without yielding. A zero entry means no push yet.
-            entry = f.append_entry;
-            lget(g, entry); op(g, OP_i32_eqz);
-            let first = open(g, f, OP_if_);
-            lget(g, f.append_slot); lget(g, f.append_generation);
-            callf(g, g.runtime_().check); lset(g, entry);
-            popCheckedArraysAt(f, first);
-            close(g, f);
-        } else {
-            entry = ensureCheckedGrow(g, f, container);
-        }
+        let entry = ensureCheckedGrow(g, f, container);
         let len = local32(g, f);
         let next_len = local32(g, f);
         lget(g, entry);

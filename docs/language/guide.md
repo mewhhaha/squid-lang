@@ -1827,6 +1827,18 @@ narrow the range for a comparison such as `i >= cutoff` or `i < limit`,
 and recognize low-bit tests such as `(i & 3) == 1`. Look for
 `reason=stream_filter_seek` in `--report-alloc`.
 
+The same rule applies to a guarded stream comprehension or a producer
+that calls a predicate once and yields the original item when it passes.
+For example, the following skips four matches and returns `#[17, 20, 23]`.
+
+```squid
+import * as iter from "std/iter"
+
+func page (): #[U32] =>
+  let matches = [i | i <- iter.range 5 35, i % 3 == 2]
+  return matches |> iter.skip 4 |> iter.take 3 |> iter.collect_array
+```
+
 A pure predicate can still need to read every item. For example, an
 array of scores can have any number of even values in its first ten
 slots. A map that changes the range values or a take before the filter

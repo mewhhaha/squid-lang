@@ -582,6 +582,52 @@ io run (n: U32): U32 =>
                     self.assertEqual(cli("run", self.wasm, name, "#" + str(xs)), str(total & 0xffffffff))
             self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_filter_edits_can_enable_or_disable_seeking(self):
+        for selection in ("[x | x <- xs, PRED]", "xs |> iter.filter (func x => PRED)"):
+            source = f'''import * as iter from "std/iter"
+func pick (xs: [U32]): [U32] => {selection}
+io run (n: U32): U32 =>
+  return iter.range 0 101 |> pick |> iter.skip n |> iter.sum
+'''
+            self.entry.write_text(source.replace("PRED", "x % 3 == 3"))
+            with self.session() as server:
+                for condition, matches in [
+                    ("x % 3 == 3", []), ("x % 3 == 2", range(2, 101, 3)),
+                    ("x % 3 == 3", []), ("x % 4 == 3", range(3, 101, 4)),
+                    ("(x & 8) == 1", []), ("(x & 7) == 1", range(1, 101, 8)),
+                ]:
+                    with self.subTest(selection=selection, condition=condition):
+                        edits = {self.entry: source.replace("PRED", condition)}
+                        result = server.build(sources=edits)
+                        self.assertTrue(result.success, result.diagnostics)
+                        with self.session() as cold:
+                            self.assertEqual(result.wasm, cold.build(sources=edits).wasm)
+                        self.wasm.write_bytes(result.wasm)
+                        self.assertEqual(cli("run", self.wasm, "run", "7"), str(sum(matches[7:])))
+
+    def test_producer_exits_keep_literal_offsets_after_edits(self):
+        source = """io run (n: U32): #[U32] =>
+  return produce collect:
+    let i = 0u32
+    while i < n:
+      if i == LIMIT: break
+      yield i + OFFSET
+      i := self + 1
+    yield LAST
+"""
+        self.entry.write_text(source.replace("LIMIT", "7").replace("OFFSET", "3").replace("LAST", "11"))
+        with self.session() as server:
+            for stop, offset, last in [(7, 3, 11), (7, 5, 11), (2, 5, 15), (0, 3, 17), (9, 3, 11)]:
+                text = source.replace("LIMIT", str(stop)).replace("OFFSET", str(offset)).replace("LAST", str(last))
+                edits = {self.entry: text}
+                build = server.build(sources=edits)
+                self.assertTrue(build.success, build.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(build.wasm, cold.build(sources=edits).wasm)
+                self.wasm.write_bytes(build.wasm)
+                expected = [*range(offset, offset + min(8, stop)), last]
+                self.assertEqual(cli("run", self.wasm, "run", "8"), "#" + str(expected))
+
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"
         for path in examples.glob("*.sq"):
@@ -594,22 +640,29 @@ io run (n: U32): U32 =>
             self.wasm.write_bytes(baseline.wasm)
             wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
             single_square = ("singles", "yielded", "wrapped", "forwarded", "view")
-            vector = ("dot", "combined", "squares", "nested", "masked", "filtered", "conditional", *single_square)
+            vector = ("dot", "combined", "squares", "nested", "masked", "filtered", "conditional",
+                      "chain", "chain_filtered", "zip_product", "zip_forward", "zip_with", "zip_filtered",
+                      *single_square)
             for name in (*vector, "stopped", "separate", "cutoff", "wider", "multiple", "observed",
-                         "checked", "stopped_before_zero"):
+                         "checked", "stopped_before_zero", "zip_stop", "zip_separate"):
                 body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
                 self.assertEqual("v128.load" in body, name in vector, name)
-                if name in vector and name not in ("filtered", "conditional"):
+                if name in vector and name not in ("filtered", "conditional", "chain_filtered"):
                     self.assertIn("i32x4.mul", body, name)
+                if name == "chain":
+                    self.assertEqual(sum("v128.load" in part for part in body.split("loop ")), 2)
             for n in (0, 1, 15, 16, 17, 18, 67):
                 xs = [(7919 * i + 0xfffffff0) & 0xffffffff for i in range(n)]
                 adjacent = sum(a * b for a, b in zip(xs, xs[1:]))
                 squares = [(x * x) & 0xffffffff for x in xs]
                 fourth = sum(x * x for x in squares)
                 selected = sum(x for x in xs if x % 3 == 0)
+                masked = sum(x for x in squares if x % 3 == 0)
                 expected = dict.fromkeys(single_square, sum(squares))
                 expected.update(dot=adjacent, combined=adjacent, squares=fourth, nested=fourth,
-                                masked=sum(x for x in squares if x % 3 == 0),
+                                masked=masked, zip_filtered=masked, zip_product=adjacent, zip_forward=fourth,
+                                zip_with=fourth, zip_stop=sum(squares[:2]), zip_separate=sum(squares),
+                                chain=2 * sum(squares), chain_filtered=2 * selected,
                                 filtered=selected, conditional=selected, multiple=sum(squares) + sum(xs),
                                 cutoff=sum(squares[:2]), separate=sum(squares), stopped=sum(squares[:2]))
                 for name, result in expected.items():
@@ -637,6 +690,7 @@ io run (n: U32): U32 =>
             self.wasm.write_bytes(edit.wasm)
             xs = list(range(34))
             self.assertEqual(cli("run", self.wasm, "dot", "#" + str(xs)), str(33 * 33))
+            self.assertEqual(cli("run", self.wasm, "zip_product", "#" + str(xs)), str(33 * 33))
             self.assertEqual(cli("run", self.wasm, "combined", "#" + str(xs)), str(33 * 33))
             for name in single_square:
                 self.assertEqual(cli("run", self.wasm, name, "#" + str(xs)), str(2 * sum(xs)))

@@ -1,0 +1,44 @@
+import * as iter from "std/iter"
+
+func select (predicate: a -> Bool ! { | e }) -> (xs: [a]): [a] => produce:
+  for x in xs:
+    use keep <- predicate x
+    if keep:
+      yield x
+
+func transform (f: a -> b ! { | e }) -> (xs: [a]): [b] => produce:
+  for x in xs:
+    use y <- f x
+    yield y
+
+func thirds (xs: [U32]): [U32] => [x | x <- xs, x % 3 == 2]
+
+io filter (n: U32): U32 =>
+  return iter.range 0 (3 * n + 21)
+    |> iter.filter (func i => i % 3 == 2)
+    |> iter.skip n |> iter.sum
+
+io selected (n: U32): U32 =>
+  return iter.range 0 (3 * n + 21)
+    |> select (func i => i % 3 == 2)
+    |> iter.skip n |> iter.sum
+
+io typed (n: U32): U32 =>
+  return iter.range 0 (3 * n + 21) |> thirds |> iter.skip n |> iter.sum
+
+io direct (n: U32): U32 =>
+  return [i | i <- iter.range 0 (3 * n + 21), i % 3 == 2]
+    |> iter.skip n |> iter.sum
+
+io cutoff (n: U32): U32 =>
+  return [i | i <- iter.range 0 (2 * n + 7), i >= n]
+    |> iter.skip n |> iter.sum
+
+io mapped (n: U32): U32 =>
+  return iter.range 0 (n + 7) |> transform (func i => i * 3 + 2)
+    |> iter.skip n |> iter.sum
+
+io two (n: U32): U32 =>
+  return iter.chain (iter.range 0 n) (iter.range n (3 * n + 21))
+    |> select (func i => i % 3 == 2)
+    |> iter.skip n |> iter.sum
