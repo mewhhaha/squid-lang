@@ -43,7 +43,7 @@ func heap_checks (): Unit ! { test.Test } =>
   use test.eq "pq prios order" #[10u32, 20, 30] prios
   use test.eq "pq labels order" #["high", "mid", "low"] labels
 
-  // push_pop, replace, merge, clear, iter, FromIterator, pq_from_array, MaxPriorityQueue
+  // push_pop, replace, merge, clear, iter, collect, pq_from_array, MaxPriorityQueue
   let h = heap.min_from_array #[10u32, 20, 30]
   let (h, pp1) = h.push_pop 5u32
   use test.eq "min_push_pop smaller" 5u32 pp1
@@ -58,7 +58,7 @@ func heap_checks (): Unit ! { test.Test } =>
   use test.eq "MinHeap.iter sum" 121u32 hsum
   use test.eq "MinHeap.merge sorted" #[1u32, 15, 25, 30, 50] (@copy h_merged).into_sorted_array
   let h_col: heap.MinHeap U32 = collect #[4u32, 2, 9]
-  use test.eq "MinHeap.FromIterator" #[2u32, 4, 9] h_col.into_sorted_array
+  use test.eq "MinHeap.collect" #[2u32, 4, 9] h_col.into_sorted_array
   let h_clr = (heap.min_from_array #[1u32, 2]).clear
   use test.holds "MinHeap.clear" h_clr.is_empty
 

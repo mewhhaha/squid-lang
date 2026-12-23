@@ -481,55 +481,29 @@ pub func ZipCursor.next (cursor: ZipCursor [sources, items]): Maybe (items, ZipC
   let value = @storage.zip_at cursor.values cursor.index
   return $Just (value, $ZipCursor { values: cursor.values, index: cursor.index + 1, length: cursor.length })
 
-pub type SeqCursor a is data = $SeqCursor { values: ~[a], index: U32 }
-pub func Seq.iter (values: ~[a]): SeqCursor a => $SeqCursor { values: Seq.copy values, index: 0 }
-pub func SeqCursor.iter (cursor: SeqCursor a): SeqCursor a => $SeqCursor { values: Seq.copy cursor.values, index: cursor.index }
+pub type SeqCursor a is opaque = (~[a], U32)
+@[inline]
+pub func Seq.iter (values: ~[a]): SeqCursor a => $SeqCursor (values, 0)
+@[inline]
+pub func SeqCursor.iter (cursor: SeqCursor a): SeqCursor a => cursor
+@[inline]
 pub func SeqCursor.next (cursor: SeqCursor a): Maybe (a, SeqCursor a) =>
-  if cursor.index < Seq.length cursor.values:
-    return $Just (@storage.read cursor.values cursor.index, $SeqCursor { values: Seq.copy cursor.values, index: cursor.index + 1 })
-  return $Nothing
+  let $SeqCursor (values, index) = cursor
+  if index >= Seq.length values: return $Nothing
+  return $Just (@storage.read values index, $SeqCursor (values, index + 1))
 
-// Build a collection from any iterable cursor using the expected result type.
-pub type FromIterator [collection, cursor, item] is trait = {
-  collect: cursor -> (cursor -> Maybe (item, cursor)) -> collection,
-}
+// Select a stream builder by the type of the result.
+@[inline]
+pub func collect source => @type.result "collect" source
 
-pub func collect source =>
-  return FromIterator.collect source.iter (func cursor => cursor.next)
-
-func collect_array (source: cursor) -> (next: cursor -> Maybe (a, cursor)): #[a] =>
-  let out: #[a] = #[]
-  let current = source
-  for ever:
-    let $Just (item, rest) = next current else:
-      break
-    out := @storage.push self item
-    current := rest
-  return out
-
-func collect_packed (source: cursor) -> (next: cursor -> Maybe (a, cursor)): %[a] =>
-  let out: %[a] = %[]
-  let current = source
-  for ever:
-    let $Just (item, rest) = next current else:
-      break
-    out := self.push item
-    current := rest
-  return out
-
-func collect_seq (source: cursor) -> (next: cursor -> Maybe (a, cursor)): ~[a] =>
-  let out: ~[a] = ~[]
-  let current = source
-  for ever:
-    let $Just (item, rest) = next current else:
-      break
-    out := self.push item
-    current := rest
-  return out
-
-pub const Array.FromIterator: FromIterator [#[a], cursor, a] = { collect: collect_array }
-pub const Packed.FromIterator: FromIterator [%[a], cursor, a] = { collect: collect_packed }
-pub const Seq.FromIterator: FromIterator [~[a], cursor, a] = { collect: collect_seq }
+@[inline]
+pub func Array.collect (source: [a]): #[a] ! { | e } =>
+  use out <- source (func (acc: own #[a]) -> x => return continue_with (@storage.push acc x)) #[]
+  return out.value
+@[inline]
+pub func Packed.collect (source: [a]): %[a] => %[x | x <- source]
+@[inline]
+pub func Seq.collect (source: [a]): ~[a] => ~[x | x <- source]
 
 // In-place update dispatch keeps the `own` parameter mode explicit in each signature.
 pub func Array.with_capacity (capacity: U32): #[a] => @storage.with_capacity capacity

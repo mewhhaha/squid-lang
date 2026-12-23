@@ -204,19 +204,11 @@ pub func Set.ne (left: Set a) -> (right: Set a): Bool where { Hash a, Eq a } =>
   not (Set.eq left right)
 pub const Set.Default: Default (Set a) = { default: empty }
 
-func collect_set (source: cursor) -> (next: cursor -> Maybe (a, cursor)): Set a where { Hash a, Eq a } =>
-  let values: Set a = empty ()
-  let current = source
-  for ever:
-    let $Just (value, rest) = next current else:
-      break
-    values := insert value self
-    current := rest
-  return values
-
-pub const Set.FromIterator: FromIterator [Set a, cursor, a] where { Hash a, Eq a } = {
-  collect: collect_set,
-}
+pub func Set.collect (source: [a]): Set a where { Hash a, Eq a } =>
+  let out: Set a = empty ()
+  for value in source:
+    out := insert value self
+  return out
 
 // Receiver methods for dot-call ergonomics (`s.contains x`, `s.insert x`, etc.).
 @[inline]

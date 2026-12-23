@@ -1,6 +1,5 @@
 import { default, Default } from "std/default"
 import { from_str, from_string, try_from, FromStr, FromString, TryFrom } from "std/convert"
-import { collect, FromIterator } from "std/iter"
 import { eq } from "std/equality"
 import { hash } from "std/hash"
 import { cmp } from "std/ord"
@@ -24,17 +23,11 @@ func Counter.next (source: Counter): Maybe (U32, Counter) =>
   let $Counter value = source
   return if value == 0 then $Nothing else $Just (value, $Counter (value - 1))
 
-func collect_count (source: cursor) -> (next: cursor -> Maybe (U32, cursor)): Count =>
-  let current = source
-  let count: U32 = 0
-  for ever:
-    let $Just (_, rest) = next current else:
-      break
-    current := rest
+func Count.collect (source: [U32]): Count =>
+  let count = 0u32
+  for _ in source:
     count := self + 1
   return $Count count
-
-const Count.FromIterator: FromIterator [Count, cursor, U32] = { collect: collect_count }
 
 test "default selects the expected type":
   let empty: #[U32] = default ()

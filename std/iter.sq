@@ -14,8 +14,8 @@ import { Consumer } from "./consume"
 import * as maps from "./map"
 import * as sets from "./set"
 
-// Re-export the prelude cursor collector and stream Step protocol.
-export { FromIterator, collect, Step, continue_with, stop_with } from "./prelude"
+// Re-export the prelude collector and stream Step protocol.
+export { collect, Step, continue_with, stop_with } from "./prelude"
 
 // ---------------------------------------------------------------------------
 // Sources
@@ -702,7 +702,7 @@ pub func flatten (source: [#[a]])
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
     return use source (func (acc: own acc) -> items =>
-      return use from_array items step acc) init
+      return use Array.drive_steps items step acc) init
 
 /// Insert a copy of `sep` between consecutive items.
 @[inline]
@@ -913,9 +913,7 @@ pub func find (pred: a -> Bool ! { | e })
 
 /// Materialize all elements of `source` into one owned `#[a]` array.
 @[inline]
-pub func collect_array (source: [a]): #[a] ! { | e } =>
-  use out <- source (func (acc: own #[a]) -> x => return continue_with (@storage.push acc x)) #[]
-  return out.value
+pub func collect_array source => Array.collect source
 
 /// Materialize all elements of `source` into a pre-sized owned `#[a]` array.
 @[inline]
@@ -926,29 +924,19 @@ pub func collect_array_with_capacity (capacity: U32)
 
 /// Materialize all elements of `source` into one owned packed `%[a]` collection.
 @[inline]
-pub func collect_packed (source: [a]): %[a] ! { | e } =>
-  return %[x | x <- source]
+pub func collect_packed source => Packed.collect source
 
 /// Materialize all elements of `source` into one owned `~[a]` sequence.
 @[inline]
-pub func collect_seq (source: [a]): ~[a] ! { | e } =>
-  return ~[x | x <- source]
+pub func collect_seq source => Seq.collect source
 
 /// Materialize all elements of `source` into one owned `Set a`.
 @[inline]
-pub func collect_set (source: [a]): sets.Set a ! { | e } where { Hash a, Eq a } =>
-  let out: sets.Set a = sets.empty ()
-  for x in source:
-    out := sets.insert x self
-  return out
+pub func collect_set source => sets.Set.collect source
 
 /// Materialize `(k, v)` pairs of `source` into one owned `Map [k, v]`.
 @[inline]
-pub func collect_map (source: [(k, v)]): maps.Map [k, v] ! { | e } where { Hash k, Eq k } =>
-  let out: maps.Map [k, v] = maps.empty ()
-  for (key, value) in source:
-    out := maps.insert key value self
-  return out
+pub func collect_map source => maps.Map.collect source
 
 /// Count element occurrences of `source` into one owned `Map [a, U32]`.
 @[inline]

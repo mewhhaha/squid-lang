@@ -1,0 +1,65 @@
+import * as iter from "std/iter"
+import * as builders from "./builders"
+
+type Visit is effect = { read: U32 -> U32 }
+
+io visited (n: U32): #[U32] =>
+  return do (@effect.provider Visit.read (func x => x + 7)):
+    use xs <- produce collect:
+      for i in 0..n:
+        use x <- Visit.read i
+        yield x
+    break xs
+
+io applied (n: U32): #[U32] =>
+  return do (@effect.provider Visit.read (func x => x + 7)):
+    let source = iter.range 0 n |> iter.map Visit.read
+    use xs <- collect source
+    break xs
+
+io derived (n: U32): #[U32] =>
+  let a: #[U32] = builders.generated (0..n)
+  let b: %[U32] = builders.mapped (&a[..])
+  let c: ~[U32] = builders.through b
+  return builders.array c
+
+io released (n: U32): U32 =>
+  let input = #[#[11u32], #[17]]
+  let rows: #[#[U32]] = builders.through input
+  if rows.length < 2 or rows[1].length == 0: return 0
+  let value = rows[1][0]
+  if input.length >= 2 and input[1].length > 0:
+    input[1][0] := n
+    return value + input[1][0]
+  return 0
+
+io cursor (n: U32): U32 =>
+  let c = (Seq.ramp 17 3 n).iter
+  let total = 0u32
+  for ever:
+    let $Just (item, rest) = c.next else: break
+    total := self + item
+    c := rest
+  return total
+
+io walk (n: U32): U32 => iter.sum (Seq.ramp 17 3 n).iter
+
+io gathered (n: U32): U32 =>
+  let xs: #[U32] = collect (Seq.ramp 17 3 n)
+  return iter.sum xs
+
+io reused (n: U32): U32 =>
+  let values = Seq.ramp 17 3 n
+  let c = values.iter
+  let $Just (first, rest) = c.next else: return 0
+  let $Just (again, _) = c.next else: return 0
+  let $Just (second, _) = rest.next else: return 0
+  return first + again + second
+
+io snapshot (n: U32): U32 =>
+  let values = Seq.ramp 17 3 2
+  let c = values.copy.iter
+  if values.length == 0: return 0
+  values[0] := n
+  let $Just (item, _) = c.next else: return 0
+  return item + values[0]

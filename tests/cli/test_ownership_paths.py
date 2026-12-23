@@ -73,6 +73,53 @@ io run (n: U32): U32 =>
                     self.compile(source.replace("SOURCE", method).replace("ACTION", action),
                                  "aliased_update")
 
+    def test_collect_selects_a_stream_builder_and_keeps_row_loans(self):
+        folder = FIXTURES / "collect_methods"
+        (self.work / "builders.sq").write_bytes((folder / "builders.sq").read_bytes())
+        self.compile((folder / "main.sq").read_text())
+        for name, result in [("visited", "#[7, 8, 9, 10, 11]"), ("applied", "#[7, 8, 9, 10, 11]"),
+                             ("derived", "#[0, 1, 2, 3, 4]"), ("released", "22"),
+                             ("reused", "54"), ("snapshot", "22")]:
+            with self.subTest(method=name):
+                self.assertEqual(cli("run", self.module, name, "5"), result)
+        # A fresh sequence header per pull used to exhaust the guest's live slots.
+        for n in (0, 1, 65536):
+            expected = (17 * n + 3 * n * (n - 1) // 2) & 0xFFFFFFFF
+            for name in ("cursor", "walk", "gathered"):
+                with self.subTest(method=name, length=n):
+                    self.assertEqual(cli("run", self.module, name, str(n)), str(expected))
+        source = """import * as builders from "./builders"
+io run (n: U32): U32 =>
+  let input = #[#[11u32], #[17]]
+  let result: #[#[U32]] = SOURCE
+  ACTION
+"""
+        for expr in ["collect input", "collect (&input[..])", "collect [x | x <- input]",
+                     "builders.gather input", "builders.through input", "builders.second n input",
+                     "builders.array input", "builders.generated input", "builders.mapped input"]:
+            for action in ["result[0][0] := n\n  return input[0][0]",
+                           "input[0][0] := n\n  return result[0][0]",
+                           "let (rest, row) = result.pop\n  input[1][0] := n\n  return row[0]"]:
+                with self.subTest(source=expr, action=action):
+                    self.compile(source.replace("SOURCE", expr).replace("ACTION", action),
+                                 "aliased_update")
+        for expr in ["collect", "builders.through"]:
+            self.compile(source.replace("let result:", f"let f = {expr}\n  let result:")
+                         .replace("SOURCE", "f input").replace("ACTION", "return result[0][0]"),
+                         "lent_result_value")
+        self.compile(source.replace("result: #[#[U32]] = SOURCE",
+                                    "(result, _): (#[#[U32]], U32) = builders.pair input")
+                     .replace("ACTION", "input[0][0] := n\n  return result[0][0]"), "aliased_update")
+
+    def test_sequence_cursor_borrows_its_values(self):
+        self.compile("""io run (n: U32): U32 =>
+  let values = Seq.ramp 17 3 n
+  let cursor = values.iter
+  values[0] := n
+  let $Just (item, _) = cursor.next else: return 0
+  return item
+""", "aliased_update")
+
     def test_stored_callbacks_keep_their_result_contract(self):
         folder = FIXTURES / "owned_callbacks"
         (self.work / "producers.sq").write_bytes((folder / "producers.sq").read_bytes())

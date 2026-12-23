@@ -1576,6 +1576,11 @@ well as `iter.from_iterable`. It does not depend on function names or an
 `next` behavior, even when it stores an array or view internally. Explicit
 cursor calls keep their ordinary meaning.
 
+An array or sequence cursor borrows its input. Use `let c = values.iter`
+for a read-only walk. Pulling `c.next` twice reads the same element. Use
+the returned cursor for the next position. If you need a snapshot of a
+sequence while you edit the original, use `let c = values.copy.iter`.
+
 ### Single-use streams
 
 A producer sends items with `yield`. A consumer decides when it has enough
@@ -1704,9 +1709,23 @@ func sums_of_three (xs: &[U32]): #[U32] =>
 Each window is a borrowed slice. Passing `iter.sum` to `iter.map` sums each
 one in place. For `#[2, 3, 5, 7]` the two sums are `#[10, 15]`.
 
-Use `iter.collect_array` when you need an owned array. The compiler can
-follow the input length through a typed helper, even when it captures
-a scalar such as `factor`.
+Give `collect` a destination type to choose a builder. The same producer
+can build an array, a packed array, a sequence or a user-defined collection.
+For example, the annotation here selects `Array.collect`.
+
+```squid
+func doubles (n: U32): #[U32] =>
+  return produce collect:
+    for i in 0..n:
+      yield i * 2
+```
+
+A type can define its own builder, such as `Count.collect (xs: [U32]): Count`.
+An effectful producer uses `use xs <- produce collect:` inside its handler.
+If the surrounding code leaves the destination open, call a specific
+builder such as `iter.collect_array`. The compiler can follow the input
+length through a typed helper, even when it captures a scalar such as
+`factor`.
 
 ```squid
 import * as iter from "std/iter"

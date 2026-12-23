@@ -648,6 +648,59 @@ pub func count (items: #[a]): U32 where { Allowed a } => items.length
 
         self.assertEqual(extra_imports(1), extra_imports(8))
 
+    def test_result_selected_stream_method_tracks_the_destination(self):
+        helper = self.tmp / "bag.sq"
+        source = """pub type Bag is data = $Bag U32
+pub func Bag.collect (items: [U32]): Bag =>
+  let total = 0u32
+  for item in items:
+    total := self + item
+  return $Bag total
+"""
+        helper.write_text(source)
+        entry = """import { Bag } from "./bag"
+io run (n: U32): U32 =>
+  let $Bag total: Bag = collect [x | x <- 0..n]
+  return total
+"""
+        self.entry.write_text(entry)
+        with self.session(frontend_workers=4) as server:
+            for delta in [0, 3, 0]:
+                edit = source.replace("0u32", f"{delta}u32")
+                built = server.build(sources={helper: edit})
+                self.assertTrue(built.success, built.diagnostics)
+                self.wasm.write_bytes(built.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "5"), str(10 + delta))
+                failed = server.build(sources={helper: edit.replace("Bag.collect", "Bag.gather")})
+                self.assertFalse(failed.success)
+                error, = failed.diagnostics
+                self.assertEqual(error["code"], "missing_associated")
+                self.assertEqual(error["explanation"]["member"], "collect")
+                self.assertIn("Bag", error["message"])
+                self.assertIn("collect", error["message"])
+                self.assertEqual(Path(error["filename"]), self.entry)
+                self.assertEqual(entry.encode()[error["start"]:error["end"]], b"collect")
+            self.assertEqual(server.build(sources={helper: source}).wasm, built.wasm)
+
+    def test_deferred_requirement_becomes_an_error_at_use(self):
+        source = (HERE / "guest/unused_missing.sq").read_text()
+        self.entry.write_text(source)
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            used = source + """
+io run (n: U32): U32 =>
+  let $Missing k = unused n
+  return k
+"""
+            failed = server.build(sources={self.entry: used})
+            self.assertFalse(failed.success)
+            error, = failed.diagnostics
+            self.assertEqual(error["code"], "missing_associated")
+            self.assertEqual(error["explanation"]["member"], "from")
+            self.assertEqual(used.encode()[error["start"]:error["end"]], b"unused")
+            self.assertEqual(server.build(sources={self.entry: source}).wasm, baseline.wasm)
+
     def test_conversion_error_does_not_blame_its_caller(self):
         # The second tuple field keeps this helper polymorphic. Its comparison
         # and conversion become separate obligations for the same unknown type.

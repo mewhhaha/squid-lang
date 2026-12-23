@@ -1262,7 +1262,10 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      Its rows may still alias the input or each other. While a row can
      still be read through the result, the source of that row stays
      borrowed. This applies through a generic forwarding function and
-     when a row is removed from the result.
+     when a row is removed from the result. For a method selected by
+     result type, such as `collect`, its signature determines which parts
+     may be shared. Determining the outer type selects the method even if
+     the types of its elements are still open.
    - A callback stored in an aggregate must meet the same result
      ownership contract as a standalone function value. A generic
      callback that could return or retain borrowed mutable storage
@@ -1386,6 +1389,9 @@ let score = fork world:
     `iter` are absent, a `stream_from` method supplies traversal from
     offset zero. A cursor can perform effects
     on each pull. No pull is issued after a consumer stops.
+    An explicit `Seq.iter` cursor borrows its sequence. Calling `next` twice on
+    the same cursor reads the same position. The returned cursor advances
+    by one element.
   - A push step takes ownership of its state. If a loop carries an
     unowned, non-scalar parameter, an unresolved source must support
     cursor traversal. For example, updating the count in a borrowed

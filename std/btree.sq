@@ -493,19 +493,11 @@ pub func BTreeMap.eq (left: BTreeMap [k, v]) -> (right: BTreeMap [k, v]): Bool w
 pub func BTreeMap.ne (left: BTreeMap [k, v]) -> (right: BTreeMap [k, v]): Bool where { Eq k, Eq v } => not (btreemap_eq left right)
 pub const BTreeMap.Default: Default (BTreeMap [k, v]) = { default: empty }
 
-func collect_btreemap (source: cursor) -> (next: cursor -> Maybe ((k, v), cursor)): BTreeMap [k, v] where { Ord k } =>
+pub func BTreeMap.collect (source: [(k, v)]): BTreeMap [k, v] where { Ord k } =>
   let out: BTreeMap [k, v] = empty ()
-  let current = source
-  for ever:
-    let $Just ((k, v), rest) = next current else:
-      break
-    out := insert k v self
-    current := rest
+  for (key, value) in source:
+    out := insert key value self
   return out
-
-pub const BTreeMap.FromIterator: FromIterator [BTreeMap [k, v], cursor, (k, v)] where { Ord k } = {
-  collect: collect_btreemap,
-}
 
 // Receiver methods for BTreeMap.
 @[inline]
@@ -672,19 +664,11 @@ pub func BTreeSet.eq (left: BTreeSet a) -> (right: BTreeSet a): Bool where { Eq 
 pub func BTreeSet.ne (left: BTreeSet a) -> (right: BTreeSet a): Bool where { Eq a } => not (btreeset_eq left right)
 pub const BTreeSet.Default: Default (BTreeSet a) = { default: set_empty }
 
-func collect_btreeset (source: cursor) -> (next: cursor -> Maybe (a, cursor)): BTreeSet a where { Ord a } =>
+pub func BTreeSet.collect (source: [a]): BTreeSet a where { Ord a } =>
   let out: BTreeSet a = set_empty ()
-  let current = source
-  for ever:
-    let $Just (v, rest) = next current else:
-      break
-    out := set_insert v self
-    current := rest
+  for value in source:
+    out := set_insert value self
   return out
-
-pub const BTreeSet.FromIterator: FromIterator [BTreeSet a, cursor, a] where { Ord a } = {
-  collect: collect_btreeset,
-}
 
 // Receiver methods for BTreeSet.
 @[inline]

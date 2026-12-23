@@ -2207,6 +2207,28 @@ recursive fn matchMethodParts(g: Generator&, caller: const Module&, wanted: u32,
     if err == Error.none { g.types.match_(caller, wanted, known, env); }
 }
 
+// A selected method can determine a conversion's input. When that input
+// is a producer the method's own obligations also fix its accumulator.
+recursive fn matchSelectedInput(g: Generator&, m: const Module&, goal: core::Obligation, env: Env&,
+    owner: const Module&, supplied: u32, partial: Env&, depth: u32) {
+    let destination, err = g.types.lower(m, goal.result, env);
+    if err != Error.none { return; }
+    let identity, ok = receiverIdentity(g, destination);
+    if !ok { return; }
+    let target, found = dispatchTarget(g, m, identity, goal.name, Operator.none);
+    if !found || !g.hasUnit(target.unit) { return; }
+    let tm .= g.units[target.unit - 1];
+    let selected = tm.binding(target.binding);
+    let method = tm.types.node(selected.ty);
+    if method.tag != types::Tag.function { return; }
+    var use_env = Env {};
+    g.types.match_(tm, method.b, destination, use_env);
+    if owner.types.node(supplied).tag == types::Tag.function {
+        matchFunctionUse(g, tm, selected.scheme.obligations, method.a, use_env, owner, supplied, partial, depth + 1);
+    }
+    matchMethodParts(g, owner, supplied, partial, tm, method.a, use_env, 0);
+}
+
 // A method may return a producer whose accumulator is chosen by its
 // consumer. Match the actual function member in both directions. The
 // producer fixes the item, and the consumer supplies the state.
@@ -2214,6 +2236,10 @@ recursive fn matchFunctionUse(g: Generator&, m: const Module&, span: types::List
     owner: const Module&, supplied: u32, partial: Env&, depth: u32 = 0) {
     if depth >= 32 { return; }
     for goal in m.obligations[span.start..span.start + span.len] {
+        if goal.kind == types::ObligationKind.result_dispatch && goal.ty == source {
+            matchSelectedInput(g, m, goal, env, owner, supplied, partial, depth);
+            continue;
+        }
         if goal.kind == types::ObligationKind.field && goal.ty == source && goal.result != 0 {
             let target, ok = dispatchTarget(g, m, function_receiver, goal.name, Operator.none);
             if !ok || !g.hasUnit(target.unit) { continue; }
@@ -2355,6 +2381,9 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types
                     let derived, derr = g.types.lower(m, pvar_ids[pi], cenv);
                     if derr == Error.none {
                         g.types.match_(m, arg_ids[pi], derived, env);
+                    } else if m.types.node(arg_ids[pi]).tag == types::Tag.function {
+                        matchFunctionUse(g, m, cb.scheme.obligations, pvar_ids[pi], cenv, m, arg_ids[pi], env);
+                        all_derived = false;
                     } else {
                         all_derived = false;
                     }
@@ -2446,23 +2475,8 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types
                 continue;
             }
             if goal.kind == types::ObligationKind.result_dispatch {
-                // A selected destination may require a particular input,
-                // e.g. when converting the result of another conversion.
                 let _, known = g.types.lower(m, goal.ty, env);
-                if known == Error.none { continue; }
-                let destination, err = g.types.lower(m, goal.result, env);
-                if err != Error.none { continue; }
-                let identity, ok = receiverIdentity(g, destination);
-                if !ok { continue; }
-                let target, found = dispatchTarget(g, m, identity, goal.name, Operator.none);
-                if !found || !g.hasUnit(target.unit) { continue; }
-                let tm .= g.units[target.unit - 1];
-                let method = tm.types.node(tm.binding(target.binding).ty);
-                if method.tag != types::Tag.function { continue; }
-                var tenv = Env {};
-                g.types.match_(tm, method.b, destination, tenv);
-                let input, ierr = g.types.lower(tm, method.a, tenv);
-                if ierr == Error.none { g.types.match_(m, goal.ty, input, env); }
+                if known != Error.none { matchSelectedInput(g, m, goal, env, m, goal.ty, env, 0); }
                 continue;
             }
             if goal.kind == types::ObligationKind.dispatch {

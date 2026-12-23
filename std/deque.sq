@@ -247,17 +247,11 @@ pub func Deque.eq (left: Deque a) -> (right: Deque a): Bool where { Eq a } => de
 pub func Deque.ne (left: Deque a) -> (right: Deque a): Bool where { Eq a } => not (deque_eq left right)
 pub const Deque.Default: Default (Deque a) = { default: empty }
 
-func collect_deque (source: cursor) -> (next: cursor -> Maybe (a, cursor)): Deque a =>
+pub func Deque.collect (source: [a]): Deque a =>
   let out: Deque a = empty ()
-  let current = source
-  for ever:
-    let $Just (value, rest) = next current else:
-      break
+  for value in source:
     out := push_back value self
-    current := rest
   return out
-
-pub const Deque.FromIterator: FromIterator [Deque a, cursor, a] = { collect: collect_deque }
 
 // Receiver methods for dot-call ergonomics (`dq.push_back x`, `dq.pop_front`, etc.).
 @[inline]

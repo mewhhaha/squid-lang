@@ -369,8 +369,8 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
             } else if at(row,1) == "{" && from >= 3 {
                 if !prelude && from > 3 && (path == "\"std/iter\"" || path == "\"./iter\"") {
                     var all = true;
-                    for item in row[2..from-1] { if !one_of(item.text,"collect FromIterator ,") { all = false; } }
-                    if all { emit(first.start,last,"PREFER_PRELUDE","`collect` and `FromIterator` are in `std/prelude`; this `std/iter` import is unnecessary",true); }
+                    for item in row[2..from-1] { if !one_of(item.text,"collect ,") { all = false; } }
+                    if all { emit(first.start,last,"PREFER_PRELUDE","`collect` is in `std/prelude`. Remove this `std/iter` import",true); }
                 }
                 if from == 3 { emit(first.start,last,"UNUSED_IMPORT",str("Empty import from ",path)); }
                 for j in 2..from-1 {

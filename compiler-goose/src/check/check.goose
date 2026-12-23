@@ -1980,11 +1980,20 @@ fn explainSelected(self_:Engine&,left:u32,member:u32,operator:types::Operator,si
     return err;
 }
 fn explainResult(self_:Engine&,destination:u32,member:u32)->Error {
-    if self_.types.node(destination).tag==types::Tag.variable && member!=0 {
+    if member!=0 {
         var detail:u8[>..<]=[];
-        detail.append("Cannot infer the result type of `");
-        detail.append(self_.pool.get(member));
-        detail.append("`. Add a type annotation where the result is bound.");
+        if self_.types.node(destination).tag==types::Tag.variable {
+            detail.append("Cannot infer the result type of `");
+            detail.append(self_.pool.get(member));
+            detail.append("`. Add a type annotation where the result is bound.");
+        }else{
+            detail.append("The result type `");
+            let err=squid_reuse_type_display::append(self_,detail,destination);
+            if err!=Error.none {return err;}
+            detail.append("` has no `");
+            detail.append(self_.pool.get(member));
+            detail.append("` method.");
+        }
         self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(detail[..]));
     }
     var builder=squid_reuse_dispatch_explanation::Builder{..};
@@ -14027,6 +14036,9 @@ recursive fn resolveUseWork(self_:Engine&,index:i64,use:PendingObligation,callee
     for output,ordinal in self_.types.list(callee.summary.public_outputs) {
         if output==0 {continue;}
         let actual=work.instance[ordinal];
+        // Dispatch needs the outer constructor. The selected member can
+        // determine the open element and accumulator types of #[a] or Map [k, v].
+        if self_.identityOf(actual).present {continue;}
         let closed,err=self_.types.equalClosed(actual,actual);
         if err!=Error.none {return false,err;}
         if !closed {return false,Error.none;}
@@ -14264,8 +14276,8 @@ fn finishDeferredLiterals(self_:Engine&)->Error {
 }
 fn finish(self_:Engine&)->Error {let derr=self_.checkDataTagsAndDefaults();if derr!=Error.none {return derr;}let err=self_.solveFields();if err!=Error.none {return err;}let lerr=self_.finishDeferredLiterals();if lerr!=Error.none {return lerr;}var lambda_rows:dictionary<u32,IdBuffer> = dictionary<u32,IdBuffer>{};let error=finishFacts(self_,lambda_rows);for &slot in lambda_rows.slots {if slot.tag!=0 {slot.val.deinit(equation_type_ids);}}return error;}
 fn finishFacts(self_:Engine&,lambda_rows:dictionary<u32,IdBuffer>&)->Error {for decision in self_.body_closed_rows {let scalar_lookup_93 .= self_.row_sources.get(decision.variable);if scalar_lookup_93 {let source:u32=scalar_lookup_93;let known .= lambda_rows.get(source);if !known {lambda_rows.insert(source,IdBuffer{..});}let list .= lambda_rows.get(source);assert(list);if !inList(list.items,decision.variable) {let err=list.append(decision.variable);if err!=Error.none {return err;}}}}for slot in lambda_rows.slots {if slot.tag!=0 {let list,err=self_.types.saveList(slot.val.items);if err!=Error.none {return err;}self_.lambda_closed_rows[slot.key]=list;}}let error=finishUnsolved(self_);if error!=Error.none {return error;}return finishNormalized(self_);}
-fn ambiguousResult(self_:Engine&,goal:types::Obligation,destination:u32,name:u32)->Error {
-    let err=self_.diagnostic(Code.ambiguous_associated,goal.source);
+fn resultIssue(self_:Engine&,goal:types::Obligation,destination:u32,name:u32,code:Code)->Error {
+    let err=self_.diagnostic(code,goal.source);
     if err!=Error.none {return err;}
     let unit=goal.qualification_unit;
     if goal.qualification_span.present && (unit==self_.unit ||
@@ -14286,13 +14298,25 @@ fn checkHiddenResult(self_:Engine&,pending:PendingObligation,reported:u32[>..]&)
     let decl=owner.declaration;
     if owner.kind!=iface::Kind.global || decl==0 || self_.tree.node(decl).tag!=ast::tag_value_decl {return Error.none;}
     if pending.suspended && !self_.tree.value_decl(decl).exported && !self_.tree.testMeta(decl).present {return Error.none;}
+    // A helper can defer a method requirement until someone uses it.
+    // A written predicate can also retain an already selected member.
+    if goal.kind==types::ObligationKind.result_dispatch {
+        let destination,err=self_.types.resolve(goal.result,0);
+        if err!=Error.none {return err;}
+        let identity=self_.identityOf(destination);
+        if identity.present && self_.hasMember(AssociatedMember{identity.value,goal.name, ..}) {return Error.none;}
+        let tag=self_.types.node(destination).tag;
+        if tag!=types::Tag.variable && tag!=types::Tag.projection && tag!=types::Tag.rigid && tag!=types::Tag.bound {
+            return self_.resultIssue(goal,destination,goal.name,Code.missing_associated);
+        }
+    }
     let output,err=self_.hiddenResult(goal,owner.ty);
     if err!=Error.none || output==0 {return err;}
     if inList(reported[..],output) {return Error.none;}
     reported.push(output);
     var name=goal.name;
     if goal.kind==types::ObligationKind.callee_use {name=self_.bindings[goal.identity.decl].name;}
-    return self_.ambiguousResult(goal,output,name);
+    return self_.resultIssue(goal,output,name,Code.ambiguous_associated);
 }
 fn finishUnsolved(self_:Engine&)->Error {
     // Most modules finish with no open variable obligations. Build the index
@@ -14329,13 +14353,11 @@ fn finishUnsolved(self_:Engine&)->Error {
             if self_.types.node(destination).tag==types::Tag.variable {
                 if inList(reported[..],destination) {continue;}
                 reported.push(destination);
-                let err=self_.ambiguousResult(pending.value,destination,pending.value.name);
+                let err=self_.resultIssue(pending.value,destination,pending.value.name,Code.ambiguous_associated);
                 if err!=Error.none {return err;}
                 continue;
             }
-            let err=self_.diagnostic(Code.missing_associated,pending.value.source);
-            if err!=Error.none {return err;}
-            let err=self_.explainResult(destination,pending.value.name);
+            let err=self_.resultIssue(pending.value,destination,pending.value.name,Code.missing_associated);
             if err!=Error.none {return err;}
             continue;
         }

@@ -87,7 +87,7 @@ func btree_checks (): Unit ! { test.Test } =>
   use test.eq "BTreeSet sym_diff" #[10u32, 20, 60] (s1.symmetric_difference s2).to_array
   use test.holds "BTreeSet is_subset" ((s1.intersection s2).is_subset s1)
   let s_col: btree.BTreeSet U32 = collect #[9u32, 3, 6, 3]
-  use test.eq "BTreeSet FromIterator" #[3u32, 6, 9] s_col.to_array
+  use test.eq "BTreeSet collect" #[3u32, 6, 9] s_col.to_array
   let s_sum = 0u32
   for x in s_col:
     s_sum := self + x

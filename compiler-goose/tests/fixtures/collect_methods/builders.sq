@@ -1,0 +1,9 @@
+import * as iter from "std/iter"
+
+pub func gather values => collect values
+pub func through values => gather values
+pub func second ignored -> values => collect values
+pub func pair values => (collect values, 1u32)
+pub func array (values: [a]): #[a] => collect values
+pub func generated values => collect [x | x <- values]
+pub func mapped values => collect (iter.map (func x => x) values)

@@ -94,15 +94,7 @@ pub func min_from_array (values: &[a]): MinHeap a where { Ord a } =>
   let items: #[a] = Array.with_capacity values.length
   for i in 0..values.length:
     items := @storage.push self (@copy values[i])
-  let n = items.length
-  if n <= 1:
-    return $MinHeap { items }
-  let i = n >> 1
-  for ever:
-    if i == 0:
-      return $MinHeap { items }
-    i := self - 1
-    items := min_sift_down self i
+  return min_heapify items
 
 /// Drain a min-heap into an ascending sorted array.
 pub func min_into_sorted_array (h: own MinHeap a): #[a] where { Ord a } =>
@@ -146,15 +138,7 @@ pub func min_merge (left: own MinHeap a) -> (right: MinHeap a): MinHeap a where 
   let $MinHeap { items } = left
   for i in 0..right.items.length:
     items := @storage.push self (@copy right.items[i])
-  let n = items.length
-  if n <= 1:
-    return $MinHeap { items }
-  let i = n >> 1
-  for ever:
-    if i == 0:
-      return $MinHeap { items }
-    i := self - 1
-    items := min_sift_down self i
+  return min_heapify items
 
 @[inline]
 pub func MinHeap.iter (h: MinHeap a): HeapCursor a =>
@@ -162,14 +146,7 @@ pub func MinHeap.iter (h: MinHeap a): HeapCursor a =>
 
 pub const MinHeap.Default: Default (MinHeap a) = { default: min_empty }
 
-func collect_min_heap (source: cursor) -> (next: cursor -> Maybe (a, cursor)): MinHeap a where { Ord a } =>
-  let items: #[a] = #[]
-  let current = source
-  for ever:
-    let $Just (value, rest) = next current else:
-      break
-    items := @storage.push self value
-    current := rest
+func min_heapify (items: own #[a]): MinHeap a where { Ord a } =>
   let n = items.length
   if n <= 1:
     return $MinHeap { items }
@@ -180,9 +157,8 @@ func collect_min_heap (source: cursor) -> (next: cursor -> Maybe (a, cursor)): M
     i := self - 1
     items := min_sift_down self i
 
-pub const MinHeap.FromIterator: FromIterator [MinHeap a, cursor, a] where { Ord a } = {
-  collect: collect_min_heap,
-}
+pub func MinHeap.collect (source: [a]): MinHeap a where { Ord a } =>
+  return min_heapify #[value | value <- source]
 
 // Receiver methods for MinHeap.
 @[inline]
@@ -280,15 +256,7 @@ pub func max_from_array (values: &[a]): MaxHeap a where { Ord a } =>
   let items: #[a] = Array.with_capacity values.length
   for i in 0..values.length:
     items := @storage.push self (@copy values[i])
-  let n = items.length
-  if n <= 1:
-    return $MaxHeap { items }
-  let i = n >> 1
-  for ever:
-    if i == 0:
-      return $MaxHeap { items }
-    i := self - 1
-    items := max_sift_down self i
+  return max_heapify items
 
 /// Drain a max-heap into a descending sorted array.
 pub func max_into_sorted_array (h: own MaxHeap a): #[a] where { Ord a } =>
@@ -332,15 +300,7 @@ pub func max_merge (left: own MaxHeap a) -> (right: MaxHeap a): MaxHeap a where 
   let $MaxHeap { items } = left
   for i in 0..right.items.length:
     items := @storage.push self (@copy right.items[i])
-  let n = items.length
-  if n <= 1:
-    return $MaxHeap { items }
-  let i = n >> 1
-  for ever:
-    if i == 0:
-      return $MaxHeap { items }
-    i := self - 1
-    items := max_sift_down self i
+  return max_heapify items
 
 @[inline]
 pub func MaxHeap.iter (h: MaxHeap a): HeapCursor a =>
@@ -348,14 +308,7 @@ pub func MaxHeap.iter (h: MaxHeap a): HeapCursor a =>
 
 pub const MaxHeap.Default: Default (MaxHeap a) = { default: max_empty }
 
-func collect_max_heap (source: cursor) -> (next: cursor -> Maybe (a, cursor)): MaxHeap a where { Ord a } =>
-  let items: #[a] = #[]
-  let current = source
-  for ever:
-    let $Just (value, rest) = next current else:
-      break
-    items := @storage.push self value
-    current := rest
+func max_heapify (items: own #[a]): MaxHeap a where { Ord a } =>
   let n = items.length
   if n <= 1:
     return $MaxHeap { items }
@@ -366,9 +319,8 @@ func collect_max_heap (source: cursor) -> (next: cursor -> Maybe (a, cursor)): M
     i := self - 1
     items := max_sift_down self i
 
-pub const MaxHeap.FromIterator: FromIterator [MaxHeap a, cursor, a] where { Ord a } = {
-  collect: collect_max_heap,
-}
+pub func MaxHeap.collect (source: [a]): MaxHeap a where { Ord a } =>
+  return max_heapify #[value | value <- source]
 
 // Receiver methods for MaxHeap.
 @[inline]
@@ -472,15 +424,7 @@ pub func pq_from_array (entries: &[(p, v)]): PriorityQueue [p, v] where { Ord p 
   for i in 0..entries.length:
     let (priority, value) = @copy entries[i]
     items := @storage.push self ($PQEntry { priority, value })
-  let n = items.length
-  if n <= 1:
-    return $PriorityQueue { items }
-  let i = n >> 1
-  for ever:
-    if i == 0:
-      return $PriorityQueue { items }
-    i := self - 1
-    items := pq_sift_down self i
+  return pq_heapify items
 
 /// Drain a min-priority queue into an array sorted by ascending priority.
 pub func pq_into_sorted_array (q: own PriorityQueue [p, v]): #[(p, v)] where { Ord p } =>
@@ -500,15 +444,7 @@ pub func pq_merge (left: own PriorityQueue [p, v]) -> (right: PriorityQueue [p, 
   let $PriorityQueue { items } = left
   for i in 0..right.items.length:
     items := @storage.push self (@copy right.items[i])
-  let n = items.length
-  if n <= 1:
-    return $PriorityQueue { items }
-  let i = n >> 1
-  for ever:
-    if i == 0:
-      return $PriorityQueue { items }
-    i := self - 1
-    items := pq_sift_down self i
+  return pq_heapify items
 
 pub type PQCursor [p, v] is data = $PQCursor { items: &[PQEntry [p, v]], index: U32 }
 
@@ -528,14 +464,7 @@ pub func PriorityQueue.iter (q: PriorityQueue [p, v]): PQCursor [p, v] =>
 
 pub const PriorityQueue.Default: Default (PriorityQueue [p, v]) = { default: pq_empty }
 
-func collect_pq (source: cursor) -> (next: cursor -> Maybe ((p, v), cursor)): PriorityQueue [p, v] where { Ord p } =>
-  let items: #[PQEntry [p, v]] = #[]
-  let current = source
-  for ever:
-    let $Just ((priority, value), rest) = next current else:
-      break
-    items := @storage.push self ($PQEntry { priority, value })
-    current := rest
+func pq_heapify (items: own #[PQEntry [p, v]]): PriorityQueue [p, v] where { Ord p } =>
   let n = items.length
   if n <= 1:
     return $PriorityQueue { items }
@@ -546,9 +475,8 @@ func collect_pq (source: cursor) -> (next: cursor -> Maybe ((p, v), cursor)): Pr
     i := self - 1
     items := pq_sift_down self i
 
-pub const PriorityQueue.FromIterator: FromIterator [PriorityQueue [p, v], cursor, (p, v)] where { Ord p } = {
-  collect: collect_pq,
-}
+pub func PriorityQueue.collect (source: [(p, v)]): PriorityQueue [p, v] where { Ord p } =>
+  return pq_heapify #[$PQEntry { priority, value } | (priority, value) <- source]
 
 // Receiver methods for PriorityQueue.
 @[inline]
@@ -647,15 +575,7 @@ pub func max_pq_from_array (entries: &[(p, v)]): MaxPriorityQueue [p, v] where {
   for i in 0..entries.length:
     let (priority, value) = @copy entries[i]
     items := @storage.push self ($PQEntry { priority, value })
-  let n = items.length
-  if n <= 1:
-    return $MaxPriorityQueue { items }
-  let i = n >> 1
-  for ever:
-    if i == 0:
-      return $MaxPriorityQueue { items }
-    i := self - 1
-    items := max_pq_sift_down self i
+  return max_pq_heapify items
 
 pub func max_pq_into_sorted_array (q: own MaxPriorityQueue [p, v]): #[(p, v)] where { Ord p } =>
   let out: #[(p, v)] = Array.with_capacity q.items.length
@@ -673,15 +593,7 @@ pub func max_pq_merge (left: own MaxPriorityQueue [p, v]) -> (right: MaxPriority
   let $MaxPriorityQueue { items } = left
   for i in 0..right.items.length:
     items := @storage.push self (@copy right.items[i])
-  let n = items.length
-  if n <= 1:
-    return $MaxPriorityQueue { items }
-  let i = n >> 1
-  for ever:
-    if i == 0:
-      return $MaxPriorityQueue { items }
-    i := self - 1
-    items := max_pq_sift_down self i
+  return max_pq_heapify items
 
 @[inline]
 pub func MaxPriorityQueue.iter (q: MaxPriorityQueue [p, v]): PQCursor [p, v] =>
@@ -689,14 +601,7 @@ pub func MaxPriorityQueue.iter (q: MaxPriorityQueue [p, v]): PQCursor [p, v] =>
 
 pub const MaxPriorityQueue.Default: Default (MaxPriorityQueue [p, v]) = { default: max_pq_empty }
 
-func collect_max_pq (source: cursor) -> (next: cursor -> Maybe ((p, v), cursor)): MaxPriorityQueue [p, v] where { Ord p } =>
-  let items: #[PQEntry [p, v]] = #[]
-  let current = source
-  for ever:
-    let $Just ((priority, value), rest) = next current else:
-      break
-    items := @storage.push self ($PQEntry { priority, value })
-    current := rest
+func max_pq_heapify (items: own #[PQEntry [p, v]]): MaxPriorityQueue [p, v] where { Ord p } =>
   let n = items.length
   if n <= 1:
     return $MaxPriorityQueue { items }
@@ -707,9 +612,8 @@ func collect_max_pq (source: cursor) -> (next: cursor -> Maybe ((p, v), cursor))
     i := self - 1
     items := max_pq_sift_down self i
 
-pub const MaxPriorityQueue.FromIterator: FromIterator [MaxPriorityQueue [p, v], cursor, (p, v)] where { Ord p } = {
-  collect: collect_max_pq,
-}
+pub func MaxPriorityQueue.collect (source: [(p, v)]): MaxPriorityQueue [p, v] where { Ord p } =>
+  return max_pq_heapify #[$PQEntry { priority, value } | (priority, value) <- source]
 
 @[inline]
 pub func MaxPriorityQueue.length (q: MaxPriorityQueue [p, v]): U32 => q.items.length

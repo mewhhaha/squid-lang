@@ -647,19 +647,11 @@ pub func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq
     #else:
       return bucket_remove_by hash eq key map
 
-func collect_map (source: cursor) -> (next: cursor -> Maybe ((k, v), cursor)): Map [k, v] where { Hash k, Eq k } =>
+pub func Map.collect (source: [(k, v)]): Map [k, v] where { Hash k, Eq k } =>
   let out: Map [k, v] = empty ()
-  let current = source
-  for ever:
-    let $Just ((key, value), rest) = next current else:
-      break
+  for (key, value) in source:
     out := insert key value self
-    current := rest
   return out
-
-pub const Map.FromIterator: FromIterator [Map [k, v], cursor, (k, v)] where { Hash k, Eq k } = {
-  collect: collect_map,
-}
 
 /// Remove `key`, returning the updated map and the removed value if present.
 pub func remove_entry (key: k) -> (map: own Map [k, v]): (Map [k, v], Maybe v) where { Hash k, Eq k } =>

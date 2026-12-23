@@ -285,7 +285,7 @@ root struct Analyzer {
     non_escaping_arity: u8[>..<] = [],
     members: dictionary<u64, u32> = dictionary<u64, u32> {},
     members_built: bool = false,
-    lent_cache: dictionary<u64, bool> = dictionary<u64, bool> {},
+    lent_cache: dictionary<u64, Fact> = dictionary<u64, Fact> {},
     lends_cache: u8[>..<] = [],
     calls_cache: u8[>..<] = [],
     // Generic inputs that cannot be captured in a returned callback.
@@ -3119,17 +3119,14 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             checkPartialFactory(self_, m, id, binding, used_at, count);
         }
         let lent_given = lentArgument(self_, m, id);
-        let reads = !lent_given && trusted(self_, m, binding) && reader(self_, m, binding) && count >= self_.reader_arity[binding] as i64 && lentHere(self_, m, binding, used_at);
-        // Only a concrete container in the declaration guarantees fresh
-        // outer storage. A bare type variable could alias the entire input.
-        var shared_items = false;
-        if reads {
-            var result = m.bindings[binding].scheme.root;
-            for _ in 0..self_.reader_arity[binding] { result = m.types.node(result).b; }
-            shared_items = element(self_, m, result).present && owns(self_, m, result);
+        var loan = deep;
+        if !lent_given && trusted(self_, m, binding) {
+            let at_call = callLoan(self_, m, binding, used_at);
+            if count >= self_.reader_arity[binding] as i64 { loan = at_call; }
         }
+        let shared_items = loan == shell;
         if shared_items && tag == core::Tag.apply { self_.lent_arguments[head] = true; }
-        if reads && !shared_items {
+        if loan == none {
             var shared = Value { .. };
             if tag == core::Tag.call {
                 for child in m.call(id).arguments { let value = visit(self_, m, child); sharedWith(self_, shared, value); }
@@ -3755,13 +3752,16 @@ fn calleeBinding(self_: Analyzer&, m: const Module&, node: u32) -> u32 {
         return bindingIndex(self_, target);
     }
     if n.tag != core::Tag.project || m.dispatchSignature(node) == 0 { return 0; }
-    let identity, known = receiverIdentity(m, m.typeOf(n.a));
+    return memberBinding(self_, m, m.typeOf(n.a), m.projection(n.b).field);
+}
+fn memberBinding(self_: Analyzer&, m: const Module&, ty: u32, name: u32) -> u32 {
+    let identity, known = receiverIdentity(m, ty);
     if !known { return 0; }
     ensureMembers(self_, m);
     let id .= self_.identity_ids.get(((identity.unit as u64) << 32) | identity.decl);
     if !id { return 0; }
     let identity_id: u32 = id;
-    let found .= self_.members.get(((identity_id as u64) << 32) | m.projection(n.b).field);
+    let found .= self_.members.get(((identity_id as u64) << 32) | name);
     if !found { return 0; }
     let index: u32 = found;
     return index;
@@ -4145,15 +4145,101 @@ fn lentHereCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32
     if lent_param_owns && result_var_owns && comptime { return true; }
     return false;
 }
-fn lentHere(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> bool {
-    if !reader(self_, m, binding) { return false; }
-    if self_.hidden_inputs.len != 0 { return lentHereCompute(self_, m, binding, actual); }
+// A declared container owns its outer storage even if it stores borrowed
+// items. A bare type variable can also stand for the input itself.
+fn loanFact(self_: Analyzer&, m: const Module&, result: u32) -> Fact {
+    if element(self_, m, result).present && owns(self_, m, result) { return shell; }
+    return none;
+}
+fn declaredResult(self_: const Analyzer&, m: const Module&, binding: u32) -> u32 {
+    var ty = m.bindings[binding].scheme.root;
+    for _ in 0..self_.reader_arity[binding] { ty = m.types.node(ty).b; }
+    return ty;
+}
+// A result-selected method can connect two otherwise independent variables.
+// Follow just the returned variable through shared instantiations, then ask
+// the selected method which of its result components can be borrowed.
+recursive fn selectedLoan(self_: Analyzer&, m: const Module&, binding: u32, variable: u32, target: u32, seen: dictionary<u64, bool>&, depth: u32) -> Fact {
+    if depth > 64 { return none; }
+    let key = ((binding as u64) << 32) | variable;
+    let known .= seen.get(key);
+    if known { return deep; }
+    seen.insert(key, true);
+    let obligations = m.bindings[binding].scheme.obligations;
+    var loan = deep;
+    for goal in m.obligations[obligations.start..obligations.start + obligations.len] {
+        if goal.kind == types::ObligationKind.result_dispatch && goal.result == variable {
+            if target == 0 { return none; }
+            let member = memberBinding(self_, m, target, goal.name);
+            if member == 0 { return none; }
+            if !reader(self_, m, member) { continue; }
+            let result = declaredResult(self_, m, member);
+            let own = readerOwnMask(m, member);
+            for item in m.types.list(m.bindings[member].scheme.variables) {
+                if instanceOwns(self_, m, result, target, item) && borrowedVariable(self_, m, member, item, own) {
+                    if loanFact(self_, m, result) == none { return none; }
+                    loan = shell;
+                }
+            }
+        }
+        if goal.kind != types::ObligationKind.callee_use { continue; }
+        let callee = goal.identity.decl;
+        if callee == 0 || callee >= m.bindings.len { continue; }
+        let product = m.types.node(goal.ty);
+        if product.tag != types::Tag.product { continue; }
+        let actual = m.types.list(types::List { product.a, product.b });
+        for item, i in m.types.list(m.binding(callee).public_variables) {
+            if i >= actual.len || !occurs(m, variable, actual[i], true, 0) { continue; }
+            var sub = target;
+            if actual[i] != variable { sub = 0; }
+            let linked = selectedLoan(self_, m, callee, item, sub, seen, depth + 1);
+            if linked < loan { loan = linked; }
+        }
+    }
+    return loan;
+}
+fn callLoanCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> Fact {
+    let result = declaredResult(self_, m, binding);
+    if self_.reader_state[binding] == 2 && lentHereCompute(self_, m, binding, actual) { return loanFact(self_, m, result); }
+    let scheme = m.bindings[binding].scheme;
+    if scheme.obligations.len == 0 || scheme.variables.len == 0 { return deep; }
+    var to = actual;
+    for _ in 0..self_.reader_arity[binding] {
+        if to == 0 || to >= m.types.nodes.len || m.types.node(to).tag != types::Tag.function { return deep; }
+        to = m.types.node(to).b;
+    }
+    if !holds(self_, m, to) { return deep; }
+    let vars = m.types.list(scheme.variables);
+    var out: u32[16] = [0; 16];
+    var bound: bool[16] = [false; 16];
+    if vars.len <= 16 { matchParamShape(m, vars, result, to, out, bound, 0); }
+    for variable, i in vars {
+        if !instanceOwns(self_, m, result, to, variable) { continue; }
+        var target: u32 = 0;
+        if result == variable { target = to; }
+        else if i < 16 && bound[i] { target = out[i]; }
+        var seen = dictionary<u64, bool> {};
+        let loan = selectedLoan(self_, m, binding, variable, target, seen, 0);
+        if loan == deep { continue; }
+        if result == variable { return loan; }
+        return none;
+    }
+    return deep;
+}
+fn callLoan(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> Fact {
+    if binding == 0 || binding >= self_.reader_state.len { return deep; }
+    reader(self_, m, binding);
+    if self_.reader_state[binding] != 2 && m.bindings[binding].scheme.obligations.len == 0 { return deep; }
+    if self_.hidden_inputs.len != 0 { return callLoanCompute(self_, m, binding, actual); }
     let key = ((binding as u64) << 32) | (actual as u64);
     let cached .= self_.lent_cache.get(key);
-    if cached { let answer: bool = cached; return answer; }
-    let answer = lentHereCompute(self_, m, binding, actual);
+    if cached { let answer: Fact = cached; return answer; }
+    let answer = callLoanCompute(self_, m, binding, actual);
     self_.lent_cache.insert(key, answer);
     return answer;
+}
+fn lentHere(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> bool {
+    return callLoan(self_, m, binding, actual) != deep;
 }
 // The function type a callee is used at: a reference's own type, or for
 // `value.member` the member's type with the value as its first parameter.
@@ -5027,7 +5113,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
             }
             if unwrapUsage(m, ty) < m.types.nodes.len && m.types.node(unwrapUsage(m, ty)).tag == types::Tag.function {
                 let cb_binding = calleeBinding(self_, m, child);
-                if cb_binding != 0 && reader(self_, m, cb_binding) && lentHere(self_, m, cb_binding, calleeType(m, child)) {
+                if cb_binding != 0 && lentHere(self_, m, cb_binding, calleeType(m, child)) {
                     weakened = true;
                     if weakened_site == 0 { weakened_site = child; }
                 }

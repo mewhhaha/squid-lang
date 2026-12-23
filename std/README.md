@@ -5,7 +5,7 @@ source compiler sessions. It covers generic functions, `Maybe`, `Result`,
 `Iteration`, type witnesses, `Bool`, `Char`, `Rune`, `String`, signed and
 unsigned integers (`I8`, `U8`, `I16`, `U16`, `I32`, `U32`, `I64`, `U64`),
 floating-point scalars (`F32`, `F64`), `Array` (`#[T]`), `Packed` (`%[T]`),
-`Seq` (`~[T]`), `FromIterator`/`collect`, and standard operators. Root
+`Seq` (`~[T]`), `collect`, and standard operators. Root
 declarations can shadow prelude names; the prelude keeps its own scope and
 nominal identities. Top-level bindings are public to other Squid modules.
 
@@ -637,7 +637,7 @@ still apply.
 
 | Module | Highlights |
 | --- | --- |
-| [prelude.sq](prelude.sq) | Implicit core: `Maybe`, `Result`, `Iteration`, `Bool`, `Char`, `Rune`, `String`, `I8`/`U8`..`I64`/`U64`, `F32`, `F64`, `Array`, `Packed`, `Seq`, `FromIterator`/`collect`, `Layer`/`Handled`, operators, and checked/saturating/bit-op primitives |
+| [prelude.sq](prelude.sq) | Implicit core: `Maybe`, `Result`, `Iteration`, `Bool`, `Char`, `Rune`, `String`, `I8`/`U8`..`I64`/`U64`, `F32`, `F64`, `Array`, `Packed`, `Seq`, `collect`, `Layer`/`Handled`, operators, and checked/saturating/bit-op primitives |
 | [equality.sq](equality.sq) | Structural `Eq` trait, `eq`/`ne`, and instances for scalars, `Char`, `Rune`, `String`, collections, `Maybe`, `Result`, tuples |
 | [ord.sq](ord.sq) | Unified total-ordering `Ord` (`cmp -> Ordering`: `$Less`, `$Equal`, `$Greater`), `min`, `max`, `clamp`, `cmp_struct`, and instances for all primitives, `Char`, `Rune`, `String`, arrays, `Maybe`, `Result`, tuples |
 | [hash.sq](hash.sq) | `Hash` trait, `hash`, `combine`, `hash_struct`, and instances across scalars, `Char`, `Rune`, `String`, collections, `Maybe`, `Result`, tuples |
@@ -667,11 +667,11 @@ still apply.
 | [array.sq](array.sq) | Full array & view suite: `map`, `filter`, `filter_map`, `fold_left`, `fold_right`, `scan`, `first`, `last`, `contains`, `index_of`, `last_index_of`, `rfind`, `rposition`, `starts_with`, `ends_with`, `split_at`, `split_by`, `insert`, `remove`, `swap_remove`, `retain`, `rotate_left`, `rotate_right`, `intersperse`, `zip_with`, `min_by`/`max_by`, `transpose`, `binary_search` |
 | [iter.sq](iter.sq) | Push streams & cursor adapters: `empty`, `once`, `unfold`, `successors`, `from_iterable`, `from_view`, `range`, `chain`, `cycle`, `rev`, `dedup`, `flatten`, `flat_map`, `intersperse`, `inspect`, `step_by`, `take`, `skip`, `windows`, `chunks`, `zip_with`, `partition`, `position`, `nth`, `last`, `min_by`/`max_by`, `fold_until`, `try_fold`, `group_by`, `reduce`, and `collect` |
 | [consume.sq](consume.sq) | Consumers for streams, scoped producers and logs (`array`, `first`, `last`, `ignore`, `count`, `sum`, `min`, `max`, `fold`, `all`, `filter`, `map`) |
-| [map.sq](map.sq) | Open-addressed `Map [k, v]` (with flat `U32`/`U64` fast paths), `iter`, `clear`, `retain`, `filter`, `extend`, `merge`, `upsert`, `remove_entry`, `get_or_else`, `Eq`/`Default`/`FromIterator`, plus unboxed `U32Map` and `U64Map` |
+| [map.sq](map.sq) | Open-addressed `Map [k, v]` (with flat `U32`/`U64` fast paths), `iter`, `clear`, `retain`, `filter`, `extend`, `merge`, `upsert`, `remove_entry`, `get_or_else`, `Eq`/`Default`/`collect`, plus unboxed `U32Map` and `U64Map` |
 | [set.sq](set.sq) | Hash `Set a` with set algebra (`union`, `intersection`, `difference`, `symmetric_difference`, subset/disjoint), `clear`, `retain`, `filter`, `from_view`, `Eq`/`Default`, plus unboxed `U32Set` and `U64Set` |
-| [btree.sq](btree.sq) | Arena-backed balanced AVL `BTreeMap [k, v]` and `BTreeSet a` with O(log n) lookup/insert/remove, `min`/`max`, `floor`/`ceiling`, pruned `range`, sorted iterators, `Eq`/`Default`/`FromIterator` |
+| [btree.sq](btree.sq) | Arena-backed balanced AVL `BTreeMap [k, v]` and `BTreeSet a` with O(log n) lookup/insert/remove, `min`/`max`, `floor`/`ceiling`, pruned `range`, sorted iterators, `Eq`/`Default`/`collect` |
 | [dsu.sq](dsu.sq) | Disjoint Set Union (Union-Find) with path halving, union by size, `find`, `same`, `union`, `component_size`, `component_count`, `groups` |
-| [deque.sq](deque.sq) | Circular-buffer `Deque a` (`push_front`/`back`, `pop_front`/`back`, `get`/`at`/`set`, `clear`, `reserve`, `extend`, `rotate_left`/`right`, `Eq`/`Default`/`FromIterator`) |
+| [deque.sq](deque.sq) | Circular-buffer `Deque a` (`push_front`/`back`, `pop_front`/`back`, `get`/`at`/`set`, `clear`, `reserve`, `extend`, `rotate_left`/`right`, `Eq`/`Default`/`collect`) |
 | [heap.sq](heap.sq) | `MinHeap a`, `MaxHeap a`, `PriorityQueue [p, v]`, and `MaxPriorityQueue [p, v]` (`push_pop`, `replace`, `merge`, `clear`, `pq_into_sorted_array`, iter cursors) |
 | [ring.sq](ring.sq) | Fixed-capacity power-of-two ring buffer (`push_front`/`back`, `pop_front`/`back`, `iter`, receiver methods) |
 | [pool.sq](pool.sq) | Generational arena `Pool a` with ABA-safe `Handle` (`Eq`/`Hash`/`Ord`/`Format`), `remove_value`, `clear`, `retain`, `iter`, `Default` |
@@ -873,11 +873,13 @@ boolean, decimal integer, or finite decimal float input. Failed conversions and
 parses return `$Nothing`. Integer parsing accepts a leading minus for signed
 types. The parsers reject leading and trailing whitespace.
 
-`collect` and `FromIterator` live in the bootstrap prelude (and are re-exported
-from `std/iter`). `collect` uses the ordinary `iter` and `next` protocol,
-preserving the cursor's order. Arrays, packed arrays, sequences, and `std/map`'s
-`Map` (from `(key, value)` pairs) have `FromIterator` instances. A custom
-instance receives the cursor and a function that advances it.
+`collect` selects a builder from the expected result type. For example,
+`let values: #[U32] = collect (0..n)` selects `Array.collect`. It accepts
+the same arrays, views, ranges, cursors and producers as a stream parameter.
+The prelude supplies arrays, packed arrays and sequences. The collection
+modules supply sets, maps, deques, heaps and priority queues. Maps take
+`(key, value)` pairs. Define `Count.collect (source: [U32]): Count` to add
+a builder for a local type. See [the executable example](../tests/std/traits.sq).
 
 Use `iter.from_iterable` to feed any iterable accepted by `for` into a push
 pipeline. Seeded `iter.adjacent_pairs_from` emits `(previous, current)` for each
