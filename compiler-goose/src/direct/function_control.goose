@@ -21623,8 +21623,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let fp_err = tryEmitFastPushRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
-    if info.kind == core::LoopKind.array && ptr_view_step == 0 {
-        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range, source_view_base, counted_done);
+    if info.kind == core::LoopKind.array && (ptr_view_step == 0 || ptr_view_step == 4) {
+        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range, source_view_base, ptr_view_step == 4, counted_done);
         if svec_err != Error.none { return neverVal(), svec_err; }
         if counted_done {
             let err = assign(g, f, iteration, outgoing, id);

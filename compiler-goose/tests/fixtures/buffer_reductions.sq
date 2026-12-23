@@ -1,0 +1,17 @@
+import * as iter from "std/iter"
+
+@[noinline]
+func total (values: &[U32]): U32 =>
+  let sum = 17u32
+  for x in values:
+    sum := self + x
+  return sum
+
+io borrowed (values: &[U32]): U32 =>
+  if values.is_empty: return 0
+  return iter.from_view (&values[1..]) |> iter.sum
+
+io selected (values: &[U32]): U32 =>
+  let guest = #[89u32, 4, 7, 11, 12, 19, 86]
+  let view = if values.length % 2 == 0 then values else &guest[1..6]
+  return total view

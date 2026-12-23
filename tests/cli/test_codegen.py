@@ -847,13 +847,21 @@ io run (n: U32): U32 =>
                         self.assertEqual(cli("run", *flags, program, export, str(n)), str(expected))
 
     def test_view_reductions_respect_offsets_tails_and_early_stops(self):
-        module, wat = self.build("../../compiler-goose/tests/fixtures/view_reductions", "--no-cache")
+        name = "../../compiler-goose/tests/fixtures/view_reductions"
+        self.check_view_reductions(name, "v128.load ")
+        # Run the same witnesses with input views backed by host memory.
+        source = self.work / "host.sq"
+        source.write_text((HERE / (name + ".sq")).read_text().replace("xs: #[U32]", "xs: &[U32]"))
+        self.check_view_reductions(str(source.with_suffix("")), "v128.load 1 ")
+
+    def check_view_reductions(self, fixture, load):
+        module, wat = self.build(fixture, "--no-cache")
         for name in ("total", "mapped", "scanned", "shifted", "fold_view", "separate", "limited"):
             body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
             if name == "limited":
                 self.assertNotIn("v128.load", body)
             else:
-                self.assertIn("v128.load", body)
+                self.assertIn(load, body)
                 self.assertIn("v128.xor" if name == "fold_view" else "i32x4.add", body)
         # Sentinels on both sides distinguish the selected extent from
         # its backing array. Exercise every scalar tail and prefix scan.
@@ -886,6 +894,21 @@ io run (n: U32): U32 =>
                              ("limited", 0), ("shifted", 3)]:
             self.assertEqual(cli("run", module, name, "#[0, 0]"), str(answer))
         self.assertEqual(cli("run", module, "separate", "#[]"), "31")
+
+    def test_buffer_reductions_follow_the_selected_memory(self):
+        name = "../../compiler-goose/tests/fixtures/buffer_reductions"
+        narrow, wat = self.build(name, "--no-cache")
+        wide, _ = self.build(name, "--memory64")
+        _, single = self.build(name, "--single-shot")
+        self.assertIn("v128.load 1 ", wat)
+        self.assertNotIn("v128.load 1 ", single)
+        for module in (narrow, wide):
+            for values, borrowed, selected in [
+                ([], 0, 17), ([2], 0, 70), ([3, 4, 5, 6], 15, 35), ([1, 2, 4, 7, 9], 22, 70),
+            ]:
+                with self.subTest(module=module, values=values):
+                    self.assertEqual(cli("run", module, "borrowed", f"#{values}"), str(borrowed))
+                    self.assertEqual(cli("run", module, "selected", f"#{values}"), str(selected))
 
     def test_integer_reduction_endpoints(self):
         # A singleton at either limit must give two present, equal results.

@@ -21,6 +21,9 @@ adjacent pairs, prefix sums, duplicate removal and nested streams.
 and as one whole view. It also checks a map and filter pipeline and a
 running total. Short groups measure the cost of setting up each traversal.
 Groups of 15, 16 and 17 expose the cost of the last partial vector.
+[Buffers](buffers.sq) reads a preloaded host buffer of 32-bit words. Its
+six checks cover sums, XOR, shifted slices, selection, running totals and
+early termination. Pass `--suite buffers --size 65536` for a 256 KiB input.
 [Choices](choices.sq) selects either an array or a range at run time, with
 opposite branches for even and odd sizes. It also compares passing a named
 generator, forwarding to it, writing a lambda inline and saving the lambda

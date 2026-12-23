@@ -22,23 +22,32 @@ static uint64_t now_ns(void) {
 
 int main(int argc, char **argv) {
     const int size_only = argc == 2 && !strcmp(argv[1], "--size-only");
-    uint8_t data[65536], trap = 0;
+    const int words = argc == 2 && !strcmp(argv[1], "--words");
+    const int pipelines = !size_only && !words;
+    uint32_t values[65536];
+    uint8_t *data = (uint8_t *)values, trap = 0;
     unsigned len;
-    if (scanf("%u", &len) != 1 || len > sizeof(data)) return 1;
-    for (unsigned i = 0; i < len; ++i) data[i] = (uint8_t)(i * 73 + 19);
+    if (scanf("%u", &len) != 1 || len > sizeof(values) / sizeof(values[0])) return 1;
+    unsigned bytes = len;
+    if (words) {
+        bytes *= sizeof(values[0]);
+        for (unsigned i = 0; i < len; ++i) values[i] = i * 7919u + 0xfffffff0u;
+    } else if (pipelines) {
+        for (unsigned i = 0; i < len; ++i) data[i] = (uint8_t)(i * 73 + 19);
+    }
     void *guest = wtime_aot_new(NULL, NULL, 0, &trap);
     if (!guest) return 1;
-    if (!size_only && wtime_aot_bind_ro_memory(guest, 1, data, len)) return 1;
+    if (!size_only && wtime_aot_bind_ro_memory(guest, 1, data, bytes)) return 1;
 
     char name[64];
     unsigned count;
     while (scanf("%63s%u", name, &count) == 2) {
-        const int owned = !size_only && strncmp(name, "array_", 6) == 0;
+        const int owned = pipelines && strncmp(name, "array_", 6) == 0;
         uint64_t result = 0;
         const uint64_t start = now_ns();
         for (unsigned i = 0; i < count; ++i) {
             uint64_t arg = len;
-            if (!size_only) invoke_guest(guest, "squid:reset", 0);
+            if (pipelines) invoke_guest(guest, "squid:reset", 0);
             if (owned) {
                 arg = invoke_guest(guest, "squid:allocate", (len + 7) & ~3u);
                 uint8_t *mem;

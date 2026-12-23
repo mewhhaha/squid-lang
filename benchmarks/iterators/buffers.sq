@@ -1,0 +1,32 @@
+import * as iter from "std/iter"
+
+io sum (values: &[U32]): U32 =>
+  let total = 31u32
+  for x in values:
+    total := self + x
+  return total
+
+io xor (values: &[U32]): U32 =>
+  let bits = 29u32
+  for x in values:
+    bits := self ^ x
+  return bits
+
+io shifted (values: &[U32]): U32 =>
+  if values.is_empty: return 0
+  return iter.from_view (&values[1..]) |> iter.sum
+
+io selected (values: &[U32]): U32 =>
+  return iter.from_view values
+    |> iter.map (func x => x * 3)
+    |> iter.filter (func x => x % 7 == 0)
+    |> iter.sum
+
+io running (values: &[U32]): U32 =>
+  if values.is_empty: return 0
+  return iter.from_view (&values[1..])
+    |> iter.scan_state 17 (func acc -> x => acc + x)
+    |> iter.sum
+
+io limited (values: &[U32]): U32 =>
+  return iter.from_view values |> iter.take 3 |> iter.sum

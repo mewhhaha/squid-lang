@@ -5327,6 +5327,7 @@ fn emitArrayScan16Reduce(
     index: u32,
     end_local: u32,
     arr_base: u32,
+    mem: u32,
     scan_is_xor: bool,
     is_xor: bool,
 ) {
@@ -5351,7 +5352,7 @@ fn emitArrayScan16Reduce(
     lget(g, rem); op(g, OP_i32_eqz); br(g, f, OP_br_if, r_exit);
     for ustep in 0..4 {
         let slot = 3 - ustep;
-        lget(g, ptr); simdMemOp(g, SIMD_v128_load, 2, (slot as u32) * 16); lset(g, vcur);
+        lget(g, ptr); simdMemOpMem(g, SIMD_v128_load, 2, (slot as u32) * 16, mem); lset(g, vcur);
         lget(g, vcur); lget(g, vzero); lget(g, vcur); emitI32x4Shuffle(g, 0, 4, 5, 6); simdOp(g, svop); lset(g, vcur);
         lget(g, vcur); lget(g, vzero); lget(g, vcur); emitI32x4Shuffle(g, 0, 1, 4, 5); simdOp(g, svop); lset(g, vcur);
         lget(g, vcur); lset(g, vlocs[5 + slot]);
@@ -7638,7 +7639,7 @@ fn plainViewReduction(reduction: const StreamReduction&, width: u32) -> bool {
 // Load in descending order and alternate two accumulators. The scalar tail
 // resumes at simd_n, bounded by both input lengths for a zipped reduction.
 fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: const StreamReduction&,
-    base_a: u32, base_b: u32, index: u32, simd_n: u32, cloc: u32, width: u32 = 16) -> Error {
+    base_a: u32, base_b: u32, index: u32, simd_n: u32, cloc: u32, width: u32 = 16, mem: u32 = 0) -> Error {
     let zipped = reduction.count > 0 && reduction.stages[0].second != 0;
     lget(g, simd_n);
     let guard_if = open(g, f, OP_if_);
@@ -7660,7 +7661,7 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
     // A single group of four words needs only a load and a horizontal
     // reduction. Seed the accumulator directly before entering the loop.
     if plain {
-        lget(g, ptr_a); simdMemOp(g, SIMD_v128_load, 2, 0); lset(g, vacc0);
+        lget(g, ptr_a); simdMemOpMem(g, SIMD_v128_load, 2, 0, mem); lset(g, vacc0);
         lget(g, ptr_a); i32Const(g, 16); op(g, OP_i32_add); lset(g, ptr_a);
         lget(g, rem); i32Const(g, 4); op(g, OP_i32_sub); ltee(g, rem);
         let more = open(g, f, OP_if_);
@@ -7670,7 +7671,7 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
     for ustep in 0..vectors {
         let slot = vectors - 1 - ustep;
         let off = (slot as u32) * 16;
-        lget(g, ptr_a); simdMemOp(g, SIMD_v128_load, 2, off);
+        lget(g, ptr_a); simdMemOpMem(g, SIMD_v128_load, 2, off, mem);
         for stage in reduction.stages[..reduction.count] {
             if stage.second != 0 {
                 lset(g, vla);
@@ -7739,15 +7740,20 @@ fn tryEmitArrayStreamVectorReduce(
     end_local: u32,
     range: const CheckedRange&,
     view_base: u32,
+    host_pointer: bool,
     complete: bool&,
 ) -> Error {
     plan = SparkVecPlan {};
     if g.runtime_().has_fork || info.pattern == 0 || info.body == 0 { return Error.none; }
     var arr_base = range.base;
+    var mem: u32 = 0;
     let kind = tagOf(g, source.ty);
     if kind == wasmty::Tag.view {
         if range.host_ro_mem != 0 { return Error.none; }
-        if !range.trusted_view {
+        if host_pointer {
+            arr_base = index;
+            mem = 1;
+        } else if !range.trusted_view {
             if view_base == 0xffffffff { return Error.none; }
             arr_base = view_base;
         }
@@ -7871,15 +7877,21 @@ fn tryEmitArrayStreamVectorReduce(
     // A speculative base of zero means the scalar path must validate
     // each read. This also preserves a zero-length view's empty traversal.
     var limit = end_local;
-    if kind == wasmty::Tag.view && !range.trusted_view {
+    var processed = index;
+    if host_pointer {
+        // A read-only host view uses byte addresses in its scalar loop.
+        // Count elements relative to the current address for SIMD.
+        limit = w(g, source, 3);
+        processed = constLocal(g, f, 0);
+    } else if kind == wasmty::Tag.view && !range.trusted_view {
         limit = local32(g, f);
         lget(g, end_local); i32Const(g, 0); lget(g, arr_base);
         op(g, OP_select); lset(g, limit);
     }
     if is_scan {
         let acc_loc = w(g, state, offset + 1);
-        emitArrayScan16Reduce(g, f, cloc, acc_loc, index, limit, arr_base, scan_is_xor, reduction.is_xor);
-        if pushes { finishStreamStep(g, f, state, index); }
+        emitArrayScan16Reduce(g, f, cloc, acc_loc, processed, limit, arr_base, mem, scan_is_xor, reduction.is_xor);
+        finishReduction(g, f, state, pushes, index, processed);
         return Error.none;
     }
     var width: u32 = 16;
@@ -7897,7 +7909,7 @@ fn tryEmitArrayStreamVectorReduce(
             let take = open(g, f, OP_if_);
             lget(g, cloc);
             for lane in 0..size {
-                lget(g, cursor); memoryOp(g, OP_i32_load, (lane * 4) as u32); op(g, scalar);
+                lget(g, cursor); op(g, OP_i32_load); emitMemArg(g, 2, (lane * 4) as u32, mem); op(g, scalar);
             }
             lset(g, cloc);
             lget(g, limit); i32Const(g, (size * 2) as u32); op(g, OP_i32_lt_u); br(g, f, OP_br_if, done);
@@ -7908,14 +7920,21 @@ fn tryEmitArrayStreamVectorReduce(
     }
     let simd_n = local32(g, f);
     lget(g, limit); i32Const(g, 0 - width); op(g, OP_i32_and); lset(g, simd_n);
-    let err = emitStreamReduction(g, f, plan, reduction, arr_base, 0, index, simd_n, cloc, width);
+    let err = emitStreamReduction(g, f, plan, reduction, arr_base, 0, processed, simd_n, cloc, width, mem);
     if plain_view {
         close(g, f);
-        lget(g, limit); lset(g, index);
-        complete = range.trusted_view;
+        lget(g, limit); lset(g, processed);
+        complete = range.trusted_view || host_pointer;
     }
-    if pushes && err == Error.none { finishStreamStep(g, f, state, index); }
+    if err == Error.none { finishReduction(g, f, state, pushes, index, processed); }
     return err;
+}
+
+fn finishReduction(g: Generator&, f: Fn&, state: Val, pushes: bool, index: u32, processed: u32) {
+    if pushes { finishStreamStep(g, f, state, processed); }
+    if processed != index {
+        lget(g, index); lget(g, processed); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, index);
+    }
 }
 
 // An empty stream preserves its incoming flag. Any completed vector block

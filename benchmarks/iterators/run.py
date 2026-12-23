@@ -109,11 +109,29 @@ def choices(size):
     return {case: result & 0xFFFFFFFF for case, result in sums.items()}
 
 
+def buffers(size):
+    values = [(i * 7919 + 0xfffffff0) & 0xFFFFFFFF for i in range(size)]
+    bits = 29
+    for value in values:
+        bits ^= value
+    tripled = [(value * 3) & 0xFFFFFFFF for value in values]
+    sums = {
+        "sum": 31 + sum(values),
+        "xor": bits,
+        "shifted": sum(values[1:]),
+        "selected": sum(x for x in tripled if x % 7 == 0),
+        "running": sum(accumulate(values[1:], initial=17)) - 17,
+        "limited": sum(values[:3]),
+    }
+    return {case: result & 0xFFFFFFFF for case, result in sums.items()}
+
+
 SUITES = {
     "pipelines": pipelines,
     "reductions": reductions,
     "transformers": transformers,
     "slices": slices,
+    "buffers": buffers,
     "choices": choices,
 }
 
@@ -217,7 +235,9 @@ def main():
                 continue
             folder = Path(tmp) / label
             cmd = build(folder, compiler, args.backend, home, args.suite)
-            if args.suite != "pipelines":
+            if args.suite == "buffers":
+                cmd.append("--words")
+            elif args.suite != "pipelines":
                 cmd.append("--size-only")
             hashes[label] = {
                 "compiler": digest(compiler),
