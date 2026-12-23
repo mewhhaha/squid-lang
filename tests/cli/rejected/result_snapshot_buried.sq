@@ -1,0 +1,7 @@
+// rejects: result_not_owned
+func duplicate (xs: own #[U32]) -> (ys: own #[U32]): (#[U32], Maybe (#[U32], #[U32]), U32) =>
+  return (xs, $Just (ys, xs), xs.length)
+
+io run (input: own #[U32]): U32 =>
+  let (_, _, size) = duplicate input #[]
+  return size

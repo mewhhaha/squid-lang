@@ -29,3 +29,13 @@ io run (input: own #[U32]): #[U32] =>
     next.costs[0] := 42
   let first = if backup.costs.length > 0 then backup.costs[0] else 0
   return #[row.first, row.total, n, size, saved.size, first, next.costs.length]
+
+func measure (xs: own #[U32]) -> (ys: own #[U32]): (#[U32], #[U32], Maybe (#[U32], #[U32]), U32) =>
+  return (xs, ys, $Just (#[xs.length], #[ys.length]), xs.length + ys.length)
+
+io independent (n: U32): #[U32] =>
+  let (xs, ys, lengths, total) = measure (@array.fill n 0u32) #[4, 5]
+  xs := self.push 1
+  ys := self.push 2
+  let $Just (left, right) = lengths else: @panic "lengths"
+  return (#[xs.length, ys.length, total].extend left).extend right
