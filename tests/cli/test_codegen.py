@@ -875,7 +875,7 @@ io run (n: U32): U32 =>
 
     def test_packed_and_sequence_reductions_preserve_seeds_and_stops(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/stream_sequences", "--no-cache")
-        for name in ("ramp", "offset", "packed"):
+        for name in ("ramp", "offset", "packed", "seq_tail"):
             body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
             self.assertIn("i32x4.add", body)
             if name != "packed":
@@ -885,6 +885,10 @@ io run (n: U32): U32 =>
         for name in ("via_stream", "via_loop"):
             body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
             self.assertEqual(body.count("v128.load"), 4)
+        for name in ("at", "array_tail"):
+            body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertIn("v128.load", body)
+            self.assertNotIn("call_indirect", body)
         self.assertIn("v128.xor", wat)
         mask = 0xffffffff
         word = mask - 12
@@ -899,6 +903,7 @@ io run (n: U32): U32 =>
                 "mapped": 7 * total,
                 "skipped": sum(x for x in range(17, 17 + 3 * n, 3) if x % 5 == 0),
                 "first": 31 + 17 * min(n, 1),
+                "seq_tail": total - 17 * min(n, 1),
             }
             for export, expected in results.items():
                 with self.subTest(export=export, n=n):
@@ -907,8 +912,20 @@ io run (n: U32): U32 =>
         for export, expected in (("ramp", 2147491580), ("offset", 2147483665),
                                  ("repeated", 13), ("parity", word ^ 29)):
             self.assertEqual(cli("run", module, export, str(mask)), str(expected))
+        # A visible PoolCursor can point beyond the end of its view.
+        for n in (0, 1, 2, 3, mask):
+            self.assertEqual(cli("run", module, "at", str(n)), str(sum([7, 11][n:])))
+        # Each retained row needs a live slot. The two temporary traversals
+        # in the same loop must not each consume another one.
+        self.assertEqual(cli("run", module, "saved", "41000"), "41259")
+        self.assertEqual(cli("run", module, "snapshot", "11"), "80")
+        for n, result in [(2, 31), (3, 54), (4, 80), (19, 80)]:
+            self.assertEqual(cli("run", module, "bounded", str(n)), str(result))
+        for n in (0, 1, 20, mask):
+            cli("run", module, "bounded", str(n), status=3)
         for n in (0, 1, 15, 16, 17, 257, 1061):
             xs = [(7919 * i + word) & mask for i in range(n)]
+            self.assertEqual(cli("run", module, "array_tail", "#" + str(xs)), str(sum(xs[1:]) & mask))
             for export in ("via_stream", "via_loop"):
                 self.assertEqual(cli("run", module, export, "#" + str(xs)), str(sum(xs) & mask))
             mixed = [*range(17, 17 + 3 * n, 3), *([9] * n), *xs, *xs]

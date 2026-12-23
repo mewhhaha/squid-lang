@@ -1714,7 +1714,17 @@ pub func Packed.drive_steps (values: %[a]): [a] => [x | x <- values]
 pub func Seq.drive_steps (values: ~[a]): [a] => [x | x <- values]
 
 @[inline]
+pub func SeqCursor.drive_steps (cursor: SeqCursor a): [a] => produce:
+  let $SeqCursor (values, index) = cursor
+  for item in Seq.slice values index (Seq.length values):
+    yield item
+
+@[inline]
 pub func View.drive_steps (values: &[a]): [a] => [x | x <- values]
+
+@[inline]
+pub func PoolCursor.drive_steps (cursor: PoolCursor a): [a] =>
+  [x | x <- &cursor.values[(min cursor.index cursor.values.length)..]]
 
 @[inline]
 pub func Iterable.drive_steps values: [a] => produce:

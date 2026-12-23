@@ -10426,31 +10426,66 @@ fn forwardsArrayOp(m: const Module&, body: const core::Body&, op: collections::O
     return args.len == 2 && localRef(m, args[0]) == params[0].binding && localRef(m, args[1]) == params[1].binding;
 }
 
-fn isTwoParamPushForwarder(tm: const Module&, body: const core::Body&) -> bool {
+fn forwardsStorageOp(tm: const Module&, body: const core::Body&, op: ops::Op, arity: i64) -> bool {
     if !body.is_function { return false; }
     let params = tm.bodyParameters(body);
-    if params.len != 2 { return false; }
+    if params.len != arity { return false; }
     let inner = scratchReturned(tm, unwrapSingleBody(tm, body.root));
-    if inner == 0 { return false; }
-    let n = tm.node(inner);
-    if n.tag != core::Tag.storage { return false; }
-    let op_kind, ok = ops::opFromCode(n.c);
-    if ok != err::Error.none || op_kind != ops::Op.push { return false; }
+    if inner == 0 || tm.node(inner).tag != core::Tag.storage { return false; }
+    let op_kind, ok = ops::opFromCode(tm.node(inner).c);
+    if ok != err::Error.none || op_kind != op { return false; }
     let ch = tm.children(inner);
-    return ch.len == 2 && localRef(tm, ch[0]) == params[0].binding && localRef(tm, ch[1]) == params[1].binding;
+    if ch.len != arity { return false; }
+    for p, i in params { if localRef(tm, ch[i]) != p.binding { return false; } }
+    return true;
 }
-fn isTwoParamPushFrontForwarder(tm: const Module&, body: const core::Body&) -> bool {
-    if !body.is_function { return false; }
-    let params = tm.bodyParameters(body);
-    if params.len != 2 { return false; }
-    let inner = scratchReturned(tm, unwrapSingleBody(tm, body.root));
-    if inner == 0 { return false; }
-    let n = tm.node(inner);
-    if n.tag != core::Tag.storage { return false; }
-    let op_kind, ok = ops::opFromCode(n.c);
-    if ok != err::Error.none || op_kind != ops::Op.push_front { return false; }
-    let ch = tm.children(inner);
-    return ch.len == 2 && localRef(tm, ch[0]) == params[0].binding && localRef(tm, ch[1]) == params[1].binding;
+
+// A loop consumes the split tree directly. Only a slice used as a value
+// needs a separate header and live slot, even through a plain forwarder.
+fn seqLoopSlice(g: Generator&, m: const Module&, id: u32) -> u32, u32, u32 {
+    let n = m.node(id);
+    if n.tag == core::Tag.storage {
+        if n.c != ops::opCode(ops::Op.slice) { return 0, 0, 0; }
+        let args = m.children(id);
+        return args[0], args[1], args[2];
+    }
+    if !storage::isSeq(m.types, m.typeOf(id)) { return 0, 0, 0; }
+    var target = BindingRef { unit: 0, binding: 0 };
+    var receiver: u32 = 0;
+    var start: u32 = 0;
+    var stop: u32 = 0;
+    if n.tag == core::Tag.call {
+        let call = m.call(id);
+        if call.arguments.len != 3 { return 0, 0, 0; }
+        target = g.resolve(m, call.target);
+        receiver = call.arguments[0];
+        start = call.arguments[1];
+        stop = call.arguments[2];
+    } else if n.tag == core::Tag.apply {
+        let first = m.node(n.a);
+        if first.tag != core::Tag.apply { return 0, 0, 0; }
+        let method = m.node(first.a);
+        if method.tag != core::Tag.project || m.projectionVariants(method.b).len != 0 { return 0, 0, 0; }
+        let ty = m.typeOf(method.a);
+        if !storage::isSeq(m.types, ty) { return 0, 0, 0; }
+        let identity = types::receiverIdentity(m.types.node(ty));
+        if !identity.present { return 0, 0, 0; }
+        let resolved, found = g.dispatchTarget(m, identity.value, m.projection(method.b).field, types::Operator.none);
+        if !found { return 0, 0, 0; }
+        target = resolved;
+        receiver = method.a;
+        start = first.b;
+        stop = n.b;
+    } else { return 0, 0, 0; }
+    if !g.hasUnit(target.unit) { return 0, 0, 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || body.exported { return 0, 0, 0; }
+    // An edit can turn an ordinary sequence function into a forwarder.
+    g.recordInlined(target.unit, target.binding);
+    if ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) ||
+        !forwardsStorageOp(tm, body, ops::Op.slice, 3) { return 0, 0, 0; }
+    return receiver, start, stop;
 }
 
 // Lowers `for i in start .. end: dst[i] := src[i]` on plain `#[T]` arrays to a
@@ -11657,7 +11692,7 @@ fn matchPushOnSet(
         if !has_target || !g.hasUnit(target.unit) { return false, 0; }
         let tm .= g.units[target.unit - 1];
         let tbody .= tm.body(target.binding);
-        if !tbody || !isTwoParamPushForwarder(tm, tbody) { return false, 0; }
+        if !tbody || !forwardsStorageOp(tm, tbody, ops::Op.push, 2) { return false, 0; }
         g.recordInlined(target.unit, target.binding);
         return true, n.b;
     }
@@ -11670,7 +11705,7 @@ fn matchPushOnSet(
         if !g.hasUnit(target.unit) { return false, 0; }
         let tm .= g.units[target.unit - 1];
         let tbody .= tm.body(target.binding);
-        if !tbody || !isTwoParamPushForwarder(tm, tbody) { return false, 0; }
+        if !tbody || !forwardsStorageOp(tm, tbody, ops::Op.push, 2) { return false, 0; }
         g.recordInlined(target.unit, target.binding);
         return true, cinfo.arguments[1];
     }
@@ -19844,7 +19879,7 @@ recursive fn emitLoopCore(
     end_loc: u32,
     has_source: bool,
     source: Val,
-    source_view_base: u32,
+    source_base: u32,
     range_in: CheckedRange,
     unroll2: bool,
     input_locals: u32 = 0,
@@ -19860,9 +19895,9 @@ recursive fn emitLoopCore(
         return emitPackedLoopCore(g, f, id, info, iteration, outgoing, slots, index, end_loc, source);
     }
     if has_source && tagOf(g, source.ty) == wasmty::Tag.seq {
-        return emitSeqLoopCore(g, f, id, info, iteration, outgoing, slots, index, end_loc, source);
+        return emitSeqLoopCore(g, f, id, info, iteration, outgoing, slots, index, source_base, source);
     }
-    if has_source && has_index && tagOf(g, source.ty) == wasmty::Tag.array && source_view_base == 0xffffffff && !g.runtime_().has_fork {
+    if has_source && has_index && tagOf(g, source.ty) == wasmty::Tag.array && source_base == 0xffffffff && !g.runtime_().has_fork {
         let fir_err = tryEmitForInArrayReduction(g, f, id, info, iteration, slots, index, end_loc, source);
         if fir_err != Error.none { return fir_err; }
     }
@@ -20052,15 +20087,15 @@ recursive fn emitLoopCore(
                     let loaded, lerr = loadElement(g, f, current, 0, element, id, 1);
                     if lerr != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
                     item = loaded;
-                } else if source_view_base != 0xffffffff {
+                } else if source_base != 0xffffffff {
                     let element, elem_err = elementOf(g, f, source.ty, id);
                     if elem_err != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
                     let step, step_err = stride(g, f, element, id);
                     if step_err != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return step_err; }
                     let addr = local32(g, f);
-                    lget(g, source_view_base);
+                    lget(g, source_base);
                     let fast = open(g, f, OP_if_);
-                    let fast_addr = emitOffsetAddress(g, f, source_view_base, current, step);
+                    let fast_addr = emitOffsetAddress(g, f, source_base, current, step);
                     lget(g, fast_addr);
                     lset(g, addr);
                     popCheckedArraysAt(f, fast);
@@ -21300,7 +21335,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     var end = neverVal();
     var has_source = false;
     var source = neverVal();
-    var source_view_base: u32 = 0xffffffff;
+    // A view can use a checked element pointer, a sequence slice its
+    // normalized tree root. Both must survive loop specialization.
+    var source_base: u32 = 0xffffffff;
     var ptr_view_step: u32 = 0;
     var zipped_views = Vals {};
     var zipped_starts = Words {};
@@ -21598,10 +21635,21 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         },
         array => {
-            let container, error = expr(g, f, info.first);
-            if error != Error.none { return container, error; }
             has_source = true;
-            source = container;
+            let receiver, lo, hi = seqLoopSlice(g, m, info.first);
+            if receiver != 0 {
+                let seq, start, stop, error = seqSliceInputs(g, f, info.first, receiver, lo, hi);
+                if error != Error.none { return neverVal(), error; }
+                let root, len, serr = emitSeqSliceRoot(g, f, seq, start, stop, seq.ty, info.first);
+                if serr != Error.none { return neverVal(), serr; }
+                source_base = root;
+                source = seq;
+                end = valOf1(g, wasmty::u32_, len);
+            } else {
+                let container, error = expr(g, f, info.first);
+                if error != Error.none { return container, error; }
+                source = container;
+            }
             has_index = true;
             var used_ptr_view = false;
             if tagOf(g, source.ty) == wasmty::Tag.view && !wasm::memory64Enabled() {
@@ -21643,7 +21691,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                     zipped_views = views;
                     zipped_starts = starts;
                     end = valOf1(g, wasmty::u32_, length);
-                } else {
+                } else if end.ty == wasmty::never {
                     let length, error = lengthOf(g, f, source, id);
                     if error != Error.none { return neverVal(), error; }
                     end = valOf1(g, wasmty::u32_, length);
@@ -21687,9 +21735,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                         } else {
                             var budget: i64 = 256;
                             let safe = noStorageResizeInFn(g, f, m, info.body, budget, cursor_push);
-                            source_view_base = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, !safe);
+                            source_base = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, !safe);
                             if safe && cursor_push != 0 {
-                                source_view_base = guardStreamView(g, f, id, vslot, source_view_base, cursor_state);
+                                source_base = guardStreamView(g, f, id, vslot, source_base, cursor_state);
                             }
                         }
                     } else {
@@ -21831,7 +21879,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
     if info.kind == core::LoopKind.array && (ptr_view_step == 0 || ptr_view_step == 4) {
-        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range, source_view_base, ptr_view_step == 4, counted_done);
+        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range, source_base, ptr_view_step == 4, counted_done);
         if svec_err != Error.none { return neverVal(), svec_err; }
         if counted_done {
             let err = assign(g, f, iteration, outgoing, id);
@@ -22037,23 +22085,23 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             f.indirect_bound_binding = ind_id_b;
             f.indirect_bound_len = min_len;
             f.indirect_bound_distinct_local = all_distinct;
-            let err1a = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, fast_end, has_source, source, source_view_base, range, false, reciprocal_inputs);
+            let err1a = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, fast_end, has_source, source, source_base, range, false, reciprocal_inputs);
             f.indirect_bound_binding = prev_ib;
             f.indirect_bound_len = prev_il;
             f.indirect_bound_distinct_local = prev_id_loc;
             if err1a != Error.none { f.in_specialized_loop = prev_spec; f.defer_f32_nan = false; return neverVal(), err1a; }
             popCheckedArraysAt(f, ind_if);
             op(g, OP_else_);
-            let err1b = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, fast_end, has_source, source, source_view_base, range, false, reciprocal_inputs);
+            let err1b = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, fast_end, has_source, source, source_base, range, false, reciprocal_inputs);
             f.in_specialized_loop = prev_spec;
             if err1b != Error.none { f.defer_f32_nan = false; return neverVal(), err1b; }
             close(g, f);
         } else {
-            let err1 = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, fast_end, has_source, source, source_view_base, range, false, reciprocal_inputs);
+            let err1 = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, fast_end, has_source, source, source_base, range, false, reciprocal_inputs);
             if err1 != Error.none { f.defer_f32_nan = false; return neverVal(), err1; }
         }
         f.defer_f32_nan = false;
-        let err2 = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs);
+        let err2 = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs);
         if err2 != Error.none { return neverVal(), err2; }
         emitted_loop = true;
     }
@@ -22238,20 +22286,18 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 wb_done = wd;
             }
             if !wb_done {
-                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done);
+                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done);
                 if ferr != Error.none { f.spec_loop_depth = prev_spec_depth; return neverVal(), ferr; }
             }
             popCheckedArraysAt(f, spec_if);
             op(g, OP_else_);
-            let serr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts);
+            let serr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts);
             f.spec_loop_depth = prev_spec_depth;
             if serr != Error.none { return neverVal(), serr; }
             close(g, f);
             emitted_loop = true;
         }
     }
-
-
 
     if !emitted_loop && !u8_bitmask_done && !g.runtime_().has_fork &&
         ((has_source && info.kind == core::LoopKind.array) || (has_index && !has_source && info.kind == core::LoopKind.range)) {
@@ -22290,7 +22336,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if ramp_flag != 0xffffffff {
             lget(g, ramp_flag);
             ramp_if = open(g, f, OP_if_);
-            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done);
+            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done);
             f.read_ramp_base = 0xffffffff;
             if fast_err != Error.none { return neverVal(), fast_err; }
             popCheckedArraysAt(f, ramp_if);
@@ -22300,7 +22346,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let collecting = (has_index && ramp_flag == 0xffffffff &&
             prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step)) ||
             prepareStreamCursor(g, f, id, cursor_state);
-        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
+        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
         if collecting { f.append_slot = 0xffffffff; }
         if ramp_flag != 0xffffffff { close(g, f); }
         if cerr != Error.none { return neverVal(), cerr; }

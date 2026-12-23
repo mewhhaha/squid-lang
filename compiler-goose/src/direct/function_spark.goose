@@ -12179,9 +12179,9 @@ fn analyzeFastPushRangeLoop(
         let tm .= g.units[target.unit - 1];
         let tbody .= tm.body(target.binding);
         if !tbody { return plan; }
-        if isTwoParamPushForwarder(tm, tbody) {
+        if forwardsStorageOp(tm, tbody, ops::Op.push, 2) {
             plan.is_push_front = false;
-        } else if plan.dtag == wasmty::Tag.seq && isTwoParamPushFrontForwarder(tm, tbody) {
+        } else if plan.dtag == wasmty::Tag.seq && forwardsStorageOp(tm, tbody, ops::Op.push_front, 2) {
             plan.is_push_front = true;
         } else {
             return plan;
@@ -12198,9 +12198,9 @@ fn analyzeFastPushRangeLoop(
         let tm .= g.units[target.unit - 1];
         let tbody .= tm.body(target.binding);
         if !tbody { return plan; }
-        if isTwoParamPushForwarder(tm, tbody) {
+        if forwardsStorageOp(tm, tbody, ops::Op.push, 2) {
             plan.is_push_front = false;
-        } else if plan.dtag == wasmty::Tag.seq && isTwoParamPushFrontForwarder(tm, tbody) {
+        } else if plan.dtag == wasmty::Tag.seq && forwardsStorageOp(tm, tbody, ops::Op.push_front, 2) {
             plan.is_push_front = true;
         } else {
             return plan;
@@ -12215,9 +12215,9 @@ fn analyzeFastPushRangeLoop(
         let tm .= g.units[target.unit - 1];
         let tbody .= tm.body(target.binding);
         if !tbody { return plan; }
-        if isTwoParamPushForwarder(tm, tbody) {
+        if forwardsStorageOp(tm, tbody, ops::Op.push, 2) {
             plan.is_push_front = false;
-        } else if plan.dtag == wasmty::Tag.seq && isTwoParamPushFrontForwarder(tm, tbody) {
+        } else if plan.dtag == wasmty::Tag.seq && forwardsStorageOp(tm, tbody, ops::Op.push_front, 2) {
             plan.is_push_front = true;
         } else {
             return plan;

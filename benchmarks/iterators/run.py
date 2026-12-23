@@ -131,6 +131,9 @@ def buffers(size):
 def sequences(size):
     total = sum(17 + 3 * i for i in range(size))
     expected = dict.fromkeys(["sum", "explicit", "cursor", "walk", "direct", "read"], total)
+    expected["array_cursor"] = total
+    expected["array_tail"] = expected["seq_tail"] = total - 17 * min(size, 1)
+    expected["array_five"] = expected["seq_five"] = sum(17 + 3 * i for i in range(1, min(size, 6)))
     expected["shifted"] = 7 * sum(17 + 3 * i for i in range(size - 1))
     expected["repeated"] = expected["repeated_loop"] = 4294967283 * size
     flat = sum(7919 * i + 4294967281 for i in range(size))

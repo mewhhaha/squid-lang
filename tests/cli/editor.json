@@ -260,7 +260,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/prelude.sq": {
-    "fmt": "666cdf3952bee4faa8e240cf15f8d5cc016a1cb0b880c732947c428e787fb01e",
+    "fmt": "f1980e233f16063977eb25dca3c4b6e1ac38e52d57413e33b2469be91f2e13f2",
     "lint": "0e2fa8977973d4cc14b02a94f2a004b64e6f919e57c6c66dea2975ce2d4f39b8"
   },
   "std/process.sq": {

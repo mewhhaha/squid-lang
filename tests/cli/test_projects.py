@@ -477,6 +477,32 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 self.wasm.write_bytes(build.wasm)
                 self.assertEqual(cli("run", self.wasm, "explicit", "#" + str(list(range(1, 21)))), str(expected))
 
+    def test_sequence_loop_follows_edits_to_the_slice_method(self):
+        helper = self.tmp / "rows.sq"
+        original = """pub func part (xs: ~[U32]) -> (lo: U32) -> (hi: U32): ~[U32] =>
+  return @storage.slice xs lo hi
+"""
+        helper.write_text(original)
+        self.entry.write_text("""import * as rows from "./rows"
+io run (n: U32): U32 =>
+  let total = 0u32
+  for x in rows.part (Seq.ramp 17 3 19) 1 n:
+    total := self + x
+  return total
+""")
+        with self.session() as server:
+            for edit, expected in [(original, 69),
+                                   (original.replace("xs lo hi", "xs 0 hi"), 86),
+                                   (original.replace("xs lo hi", "xs lo lo"), 0),
+                                   (original, 69)]:
+                sources = {helper: edit}
+                build = server.build(sources=sources)
+                self.assertTrue(build.success, build.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(build.wasm, cold.build(sources=sources).wasm)
+                self.wasm.write_bytes(build.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "4"), str(expected))
+
     def test_sequence_steps_follow_stop_and_operator_edits(self):
         source = (ROOT / "compiler-goose/tests/fixtures/stream_sequences.sq").read_text()
         self.entry.write_text(source)

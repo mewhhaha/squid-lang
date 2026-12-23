@@ -1,8 +1,29 @@
+import * as array from "std/array"
 import * as iter from "std/iter"
 
 io sum (n: U32): U32 => iter.sum (Seq.ramp 17 3 n)
 io explicit (n: U32): U32 => iter.from_seq (Seq.ramp 17 3 n) |> iter.sum
 io cursor (n: U32): U32 => iter.sum (Seq.ramp 17 3 n).iter
+
+io seq_tail (n: U32): U32 =>
+  let $Just (_, rest) = (Seq.ramp 17 3 n).iter.next else: return 0
+  return iter.sum rest
+
+io seq_five (n: U32): U32 =>
+  let $Just (_, rest) = (Seq.ramp 17 3 n).iter.next else: return 0
+  return rest |> iter.take 5 |> iter.sum
+
+func words (n: U32) => array.generate n (func i => i * 3 + 17)
+
+io array_cursor (n: U32): U32 => iter.sum (words n).iter
+
+io array_tail (n: U32): U32 =>
+  let $Just (_, rest) = (words n).iter.next else: return 0
+  return iter.sum rest
+
+io array_five (n: U32): U32 =>
+  let $Just (_, rest) = (words n).iter.next else: return 0
+  return rest |> iter.take 5 |> iter.sum
 
 io walk (n: U32): U32 =>
   let total = 0u32

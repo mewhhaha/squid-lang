@@ -4521,19 +4521,17 @@ fn emitSeqConcatVal(g: Generator&, f: Fn&, left: Val, right: Val, ty: Ty, id: u3
 }
 
 // O(log_16 m) non-destructive persistent slice (O(1) on SPAN / REPEAT / RAMP!)
-fn emitSeqSliceVal(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_idx: u32, ty: Ty, id: u32) -> Val, Error {
+fn emitSeqSliceRoot(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_idx: u32, ty: Ty, id: u32) -> u32, u32, Error {
     let elem_ty, eerr = elementOf(g, f, ty, id);
-    if eerr != Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return 0, 0, eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return 0, 0, sperr; }
     let ep_fn, eperr = ensureSeqNextEpoch(g);
-    if eperr != Error.none { return neverVal(), eperr; }
+    if eperr != Error.none { return 0, 0, eperr; }
     let norm_fn, nerr = ensureSeqNormalizedRoot(g, sp);
-    if nerr != Error.none { return neverVal(), nerr; }
+    if nerr != Error.none { return 0, 0, nerr; }
     let split_fn, serr = ensureSeqTreeSplit(g, sp);
-    if serr != Error.none { return neverVal(), serr; }
-    let open_fn, oerr = ensureSeqHdrOpen(g);
-    if oerr != Error.none { return neverVal(), oerr; }
+    if serr != Error.none { return 0, 0, serr; }
     noteAllocation(f);
     let rt = g.runtime_();
     let src_hdr = local32(g, f);
@@ -4560,6 +4558,16 @@ fn emitSeqSliceVal(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_id
     lset(g, right); op(g, OP_drop);
     lget(g, right); lget(g, slen); lget(g, ep); callf(g, split_fn);
     op(g, OP_drop); lset(g, mid);
+    return mid, slen, Error.none;
+}
+
+fn emitSeqSliceVal(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_idx: u32, ty: Ty, id: u32) -> Val, Error {
+    let mid, slen, err = emitSeqSliceRoot(g, f, container, start_idx, end_idx, ty, id);
+    if err != Error.none { return neverVal(), err; }
+    let ep_fn, eperr = ensureSeqNextEpoch(g);
+    if eperr != Error.none { return neverVal(), eperr; }
+    let open_fn, oerr = ensureSeqHdrOpen(g);
+    if oerr != Error.none { return neverVal(), oerr; }
     lget(g, mid); lget(g, slen); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
@@ -5029,6 +5037,45 @@ fn emitSeqWordLeaf(g: Generator&, f: Fn&, plan: const ForInRedPlan&, ptr: u32, k
     emitSimdColumnSum(g, f, column, 1, len, acc, false, plan.is_xor);
 }
 
+// Flush a mutable focus once so subsequent scans can use its root.
+fn seqLoopRoot(g: Generator&, f: Fn&, source: Val, ep_fn: u32, flush_fn: u32, norm_fn: u32) -> u32 {
+    let hdr_base, _ = ensureCheckedArray(g, f, source);
+    let norm_root = local32(g, f);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_FOCUS);
+    let has_foc_norm = open(g, f, OP_if_);
+    let hdr_ep = local32(g, f);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_EPOCH); ltee(g, hdr_ep);
+    gget(g, g.s.seq_min_mutable_epoch); op(g, OP_i32_ge_u);
+    let mut_flush = open(g, f, OP_if_);
+    lget(g, hdr_base); lget(g, hdr_ep); callf(g, flush_fn);
+    let fl_root = local32(g, f);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_ROOT); ltee(g, fl_root);
+    let nz_fl = open(g, f, OP_if_);
+    lget(g, fl_root);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_REV);
+    op(g, OP_i32_xor);
+    lset(g, norm_root);
+    op(g, OP_else_);
+    i32Const(g, 0); lset(g, norm_root);
+    close(g, f);
+    op(g, OP_else_);
+    lget(g, hdr_base); callf(g, ep_fn); callf(g, norm_fn); lset(g, norm_root);
+    close(g, f);
+    op(g, OP_else_);
+    let raw_root = local32(g, f);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_ROOT); ltee(g, raw_root);
+    let nz_root = open(g, f, OP_if_);
+    lget(g, raw_root);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_REV);
+    op(g, OP_i32_xor);
+    lset(g, norm_root);
+    op(g, OP_else_);
+    i32Const(g, 0); lset(g, norm_root);
+    close(g, f);
+    close(g, f);
+    return norm_root;
+}
+
 recursive fn emitSeqLoopCore(
     g: Generator&,
     f: Fn&,
@@ -5038,7 +5085,7 @@ recursive fn emitSeqLoopCore(
     outgoing: Vals,
     slots: Words,
     index: u32,
-    end_loc: u32,
+    seq_root: u32,
     source: Val,
 ) -> Error {
     let m .= g.units[f.unit - 1];
@@ -5148,44 +5195,12 @@ recursive fn emitSeqLoopCore(
         lset(g, v_hot);
     }
 
-    // Initialize 64-byte traversal stack & normalized root ONCE before outer leaf loop!
-    // If hdr.focus != 0 and hdr is exclusively mutable in the current epoch, flush once in place
-    // so repeated outer scan passes (e.g. `for _ in 0..80:`) never re-normalize!
+    // A sliced source already has a normalized root.
     let rt = g.runtime_();
-    let hdr_base, _ = ensureCheckedArray(g, f, source);
-    let norm_root = local32(g, f);
-    lget(g, hdr_base); loadI32(g, SEQ_HDR_FOCUS);
-    let has_foc_norm = open(g, f, OP_if_);
-    let hdr_ep = local32(g, f);
-    lget(g, hdr_base); loadI32(g, SEQ_HDR_EPOCH); ltee(g, hdr_ep);
-    gget(g, g.s.seq_min_mutable_epoch); op(g, OP_i32_ge_u);
-    let mut_flush = open(g, f, OP_if_);
-    lget(g, hdr_base); lget(g, hdr_ep); callf(g, flush_fn);
-    let fl_root = local32(g, f);
-    lget(g, hdr_base); loadI32(g, SEQ_HDR_ROOT); ltee(g, fl_root);
-    let nz_fl = open(g, f, OP_if_);
-    lget(g, fl_root);
-    lget(g, hdr_base); loadI32(g, SEQ_HDR_REV);
-    op(g, OP_i32_xor);
-    lset(g, norm_root);
-    op(g, OP_else_);
-    i32Const(g, 0); lset(g, norm_root);
-    close(g, f);
-    op(g, OP_else_);
-    lget(g, hdr_base); callf(g, ep_fn); callf(g, norm_fn); lset(g, norm_root);
-    close(g, f);
-    op(g, OP_else_);
-    let raw_root = local32(g, f);
-    lget(g, hdr_base); loadI32(g, SEQ_HDR_ROOT); ltee(g, raw_root);
-    let nz_root = open(g, f, OP_if_);
-    lget(g, raw_root);
-    lget(g, hdr_base); loadI32(g, SEQ_HDR_REV);
-    op(g, OP_i32_xor);
-    lset(g, norm_root);
-    op(g, OP_else_);
-    i32Const(g, 0); lset(g, norm_root);
-    close(g, f);
-    close(g, f);
+    var norm_root = seq_root;
+    if norm_root == 0xffffffff {
+        norm_root = seqLoopRoot(g, f, source, ep_fn, flush_fn, norm_fn);
+    }
 
     let stack_mem = local32(g, f);
     i32Const(g, 64); callf(g, rt.stack); lset(g, stack_mem);

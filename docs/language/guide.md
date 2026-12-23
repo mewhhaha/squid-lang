@@ -1584,6 +1584,12 @@ keeping the input read-only. If `x` is itself an array, its storage can
 still be shared with the input. For a sequence snapshot while editing
 the original, use `let c = values.copy.iter`.
 
+Pass the remaining cursor straight to a stream consumer. For example,
+after `let $Just (first, rest) = values.iter.next else: return 0`,
+`iter.sum rest` skips the first number. Reusing `rest` reads the same
+suffix again. When you need every item, use `for x in values:` or
+`iter.sum values`.
+
 ### Single-use streams
 
 A producer sends items with `yield`. A consumer decides when it has enough

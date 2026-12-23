@@ -5324,6 +5324,20 @@ fn emitTupleSequence(g: Generator&, f: Fn&, source: Val, ty: Ty, id: u32) -> Val
     return result, Error.none;
 }
 
+recursive fn seqSliceInputs(g: Generator&, f: Fn&, id: u32, receiver: u32, lo: u32, hi: u32) -> Val, u32, u32, Error {
+    let container, error = expr(g, f, receiver);
+    if error != Error.none { return neverVal(), 0, 0, error; }
+    let s_val, serr = expr(g, f, lo);
+    if serr != Error.none { return neverVal(), 0, 0, serr; }
+    let start_i, sierr = scalarLocal(g, f, s_val, id);
+    if sierr != Error.none { return neverVal(), 0, 0, sierr; }
+    let e_val, eerr = expr(g, f, hi);
+    if eerr != Error.none { return neverVal(), 0, 0, eerr; }
+    let end_i, eierr = scalarLocal(g, f, e_val, id);
+    if eierr != Error.none { return neverVal(), 0, 0, eierr; }
+    return container, start_i, end_i, Error.none;
+}
+
 recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
@@ -6111,16 +6125,8 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             return emitSeqConcatVal(g, f, left, right, ty, id);
         },
         slice => {
-            let container, error = expr(g, f, children[0]);
-            if error != Error.none { return container, error; }
-            let s_val, serr = expr(g, f, children[1]);
-            if serr != Error.none { return s_val, serr; }
-            let start_i, sierr = scalarLocal(g, f, s_val, id);
-            if sierr != Error.none { return neverVal(), sierr; }
-            let e_val, eerr = expr(g, f, children[2]);
-            if eerr != Error.none { return e_val, eerr; }
-            let end_i, eierr = scalarLocal(g, f, e_val, id);
-            if eierr != Error.none { return neverVal(), eierr; }
+            let container, start_i, end_i, error = seqSliceInputs(g, f, id, children[0], children[1], children[2]);
+            if error != Error.none { return neverVal(), error; }
             return emitSeqSliceVal(g, f, container, start_i, end_i, ty, id);
         },
         repeat => {

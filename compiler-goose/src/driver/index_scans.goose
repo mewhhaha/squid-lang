@@ -69,7 +69,7 @@ fn pushStep(units: const Module[:], m: const Module&, carry: core::LoopCarry, va
         if target.unit == 0 || target.unit > units.len || target.binding == 0 { return false; }
         let defining .= units[target.unit - 1];
         let body .= defining.body(target.binding);
-        if !body || !squid_direct_function::isTwoParamPushForwarder(defining, body) { return false; }
+        if !body || !squid_direct_function::forwardsStorageOp(defining, body, ops::Op.push, 2) { return false; }
     }
     return true;
 }

@@ -28,7 +28,9 @@ Groups of 15, 16 and 17 expose the cost of the last partial vector.
 six checks cover sums, XOR, shifted slices, selection, running totals and
 early termination. Pass `--suite buffers --size 65536` for a 256 KiB input.
 [Sequences](sequences.sq) compares direct loops, stream reductions, explicit
-cursor walks and collection. A ramp and a repeated value use constant-size
+cursor walks and collection. The tail cases pull one item and sum the
+remaining cursor. The five-item cases stop that cursor early. Array
+measurements include generation. A ramp and a repeated value use constant-size
 descriptors. Frozen spans, flat sequences and packed arrays exercise
 materialized storage. Use 8191 items when comparing older cursor builds
 that exhaust their allocation slots at 65536.

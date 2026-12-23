@@ -1387,8 +1387,10 @@ let score = fork world:
     known iterables use `iter` and `next`. When the receiver type is unresolved,
     the loop constrains the consumer and seed together and selects
     `drive_steps` at specialization. The prelude supplies implementations
-    for functions, arrays, views, packed arrays, sequences and forward,
-    reversed and stepped ranges. Its default calls `iter` once and `next`
+    for functions, arrays, views, packed arrays, sequences, array and
+    sequence cursors, and forward, reversed and stepped ranges. A cursor
+    streams only the remaining items. An array cursor at or beyond the
+    end of its view produces no items. The default calls `iter` once and `next`
     until exhaustion or a stop. When both `drive_steps` and
     `iter` are absent, a `stream_from` method supplies traversal from
     offset zero. A cursor can perform effects
