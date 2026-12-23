@@ -1,0 +1,46 @@
+import * as iter from "std/iter"
+
+func mix (i: U32) => (i * 73 + 19) & 65535
+
+func words (n: U32): [U32] => produce:
+  let i = 0u32
+  while i < n:
+    yield mix i
+    i := self + 1
+
+io owned (n: U32): U32 =>
+  let out = #[]
+  let i = 0u32
+  while i < n:
+    out := self.push (mix i)
+    i := self + 1
+  return iter.sum out
+
+io delegated (n: U32): U32 =>
+  let out: #[U32] = produce collect:
+    words yield n
+  return iter.sum out
+
+io collected (n: U32): U32 =>
+  let out: #[U32] = collect (words n)
+  return iter.sum out
+
+io sized (n: U32): U32 =>
+  let out = iter.collect_array_with_capacity n (words n)
+  return iter.sum out
+
+io pushed (n: U32): U32 =>
+  let out = #[]
+  for x in words n:
+    out := self.push x
+  return iter.sum out
+
+io conditional (n: U32): U32 =>
+  let out: #[U32] = produce collect:
+    let i = 0u32
+    while i < n:
+      let x = mix i
+      if x & 1 == 0:
+        yield x
+      i := self + 1
+  return iter.sum out

@@ -1069,7 +1069,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
         return container, Error.none;
     }
-    if plan.mode == PACKED_SOA && f.append_slot != 0xffffffff && f.append_length != 0xffffffff &&
+    if plan.mode == PACKED_SOA && f.append_slot != 0xffffffff && f.append_limit == 0xffffffff &&
         w(g, container, 0) == f.append_slot && w(g, container, 1) == f.append_generation {
         let err = emitPackedSoaStoreAt(g, f, plan, f.append_columns[..], f.append_length, value, id);
         if err != Error.none { return neverVal(), err; }

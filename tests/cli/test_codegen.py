@@ -488,11 +488,16 @@ io run (n: U32): U32 =>
             self.assertEqual(cli("run", module, name, str(n)), str(total & 0xFFFFFFFF))
 
     def test_open_ended_stream_push(self):
-        # The two delegated loops and the direct push always carry the same
-        # array. Cancellation, replacement and continue each need a fallback.
+        # Two delegated loops, a seeded push, triples and rows keep the
+        # same destination. Cancellation, replacement and continue fall back.
         fixture = ROOT / "compiler-goose/tests/fixtures/stream_cursor.sq"
-        module = self.compile_with_decisions(fixture, stream_push=3)
-        for n in (0, 1, 259):
+        module = self.compile_with_decisions(fixture, stream_push=5)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", module], text=True, timeout=30)
+        pushed, = re.findall(r"^  \(func \$named\.pushed#.*?(?=^  \()", wat, re.M | re.S)
+        loop = pushed.split("loop ", 1)[1].split("br 0 (", 1)[0]
+        self.assertIn("call $runtime.push", loop)
+        self.assertNotIn("global.set", loop)
+        for n in (0, 1, 5, 65, 259, 2049):
             items = list(range(n))
             replaced = [42, *items]
             if n > 3:
@@ -503,6 +508,8 @@ io run (n: U32): U32 =>
                 ("stopped", items[:2]),
                 ("replaced", replaced),
                 ("skipped", list(range(1, n + 1, 2))),
+                ("packed_words", [324, *(11 * i + 5 for i in items), 42]),
+                ("rows", [i + k for i in items for k in range(3)]),
             ]:
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))

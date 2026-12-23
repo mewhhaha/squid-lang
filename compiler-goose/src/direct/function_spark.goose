@@ -7348,8 +7348,8 @@ recursive fn cursorPush(m: const Module&, body: u32, state: u32, back: u32, dept
     return 0, 0;
 }
 
-// A producer with an unknown output count can cache the checked entry
-// on its first push. Length, capacity and data still change on each push.
+// Every backedge keeps the same array or appends to it through a
+// single known consumer. No other code can resize the carried array.
 fn streamCursor(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals) -> u32, Val {
     if info.kind == core::LoopKind.update_ || g.runtime_().has_fork || f.append_slot != 0xffffffff { return 0, neverVal(); }
     let m .= g.units[f.unit - 1];
@@ -7373,9 +7373,12 @@ fn prepareStreamCursor(g: Generator&, f: Fn&, id: u32, state: Val) -> bool {
     if state.ty == wasmty::never { return false; }
     f.append_slot = w(g, state, 1);
     f.append_generation = w(g, state, 2);
-    f.append_length = 0xffffffff;
+    f.append_base = local32(g, f);
     f.append_entry = local32(g, f);
-    i32Const(g, 0); lset(g, f.append_entry);
+    f.append_length = local32(g, f);
+    f.append_limit = local32(g, f);
+    // An empty cursor takes the normal checked push on its first yield.
+    i32Const(g, 0); ltee(g, f.append_length); lset(g, f.append_limit);
     reportDecision(g, f, id, "loop", "proven", "stream_push");
     return true;
 }

@@ -605,6 +605,29 @@ io run (n: U32): U32 =>
                         self.wasm.write_bytes(result.wasm)
                         self.assertEqual(cli("run", self.wasm, "run", "7"), str(sum(matches[7:])))
 
+    def test_producer_exits_keep_literal_offsets_after_edits(self):
+        source = """io run (n: U32): #[U32] =>
+  return produce collect:
+    let i = 0u32
+    while i < n:
+      if i == LIMIT: break
+      yield i + OFFSET
+      i := self + 1
+    yield LAST
+"""
+        self.entry.write_text(source.replace("LIMIT", "7").replace("OFFSET", "3").replace("LAST", "11"))
+        with self.session() as server:
+            for stop, offset, last in [(7, 3, 11), (7, 5, 11), (2, 5, 15), (0, 3, 17), (9, 3, 11)]:
+                text = source.replace("LIMIT", str(stop)).replace("OFFSET", str(offset)).replace("LAST", str(last))
+                edits = {self.entry: text}
+                build = server.build(sources=edits)
+                self.assertTrue(build.success, build.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(build.wasm, cold.build(sources=edits).wasm)
+                self.wasm.write_bytes(build.wasm)
+                expected = [*range(offset, offset + min(8, stop)), last]
+                self.assertEqual(cli("run", self.wasm, "run", "8"), "#" + str(expected))
+
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"
         for path in examples.glob("*.sq"):

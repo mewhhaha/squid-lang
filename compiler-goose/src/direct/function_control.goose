@@ -20323,17 +20323,9 @@ recursive fn emitLoopCore(
         s.labels.resize(labels_mark);
         f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error;
     }
-    let merge = f.exit_merge;
     if release && !boxed_carries && f.allocations == allocations && s.labels[labels_mark].used &&
-        merge.end > merge.start && merge.start >= mark_at && merge.end <= s.code.len && merge.saved == saved_esc {
-        // With no release, the outer escape minimum stays live throughout.
-        let bytes = merge.end - merge.start;
-        for i in merge.end..s.code.len { s.code[i - bytes] = s.code[i]; }
-        s.code.resize(s.code.len - bytes);
-        reloc::compactPending(f.sites_base, [merge.end], [bytes]);
-        if s.parallel_readonly { emit::compactParallelPatches([merge.end], [bytes]); }
+        removeExitMerges(g, f, saved_esc, mark_at) {
         s.labels[labels_mark].used = false;
-        f.exit_merge = ExitMerge {};
     }
     let do_unroll2 = unroll2 && !release && !has_index && body.ty != wasmty::never;
     if body.ty != wasmty::never {
@@ -20408,7 +20400,7 @@ recursive fn emitLoopCore(
 }
 
 fn insertLoopPrefix(g: Generator&, f: Fn&, at_start: i64, prefix: const u8[:]) {
-    if f.exit_merge.end > at_start { f.exit_merge = ExitMerge {}; }
+    if f.exit_merge.count > 0 && f.exit_merge.ends[f.exit_merge.count - 1] > at_start { f.exit_merge.count = 0; }
     let s .= g.s;
     reloc::insert(f.sites_base, at_start, prefix.len);
     if g.s.parallel_readonly { emit::shiftParallelPatches(at_start, prefix.len); }
@@ -22373,7 +22365,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step)) ||
             prepareStreamCursor(g, f, id, cursor_state);
         let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
-        if collecting { f.append_slot = 0xffffffff; }
+        if collecting {
+            f.append_slot = 0xffffffff;
+            f.append_limit = 0xffffffff;
+        }
         if ramp_flag != 0xffffffff { close(g, f); }
         if cerr != Error.none { return neverVal(), cerr; }
     }
@@ -22435,15 +22430,52 @@ fn emitMergeEscapeMin(g: Generator&, f: Fn&, cur_esc: u32, saved_esc: u32) {
     op(g, OP_select);
     gset(g, rt.escape_min_slot);
 }
-// Remember one exit until we know whether the inlined loop actually
-// allocated. A second exit or insertion invalidates the recorded span.
+// Keep a short run of exits for one loop. Interleaved loop exits,
+// code insertions and additional exits keep the original cleanup.
 fn mergeLoopExit(g: Generator&, f: Fn&, at: i64) {
     let label = g.s.labels[at];
     let start = g.s.code.len;
     emitMergeEscapeMinCurrent(g, f, label.saved_esc);
     g.s.labels[at].used = true;
-    f.exit_merge = ExitMerge {};
-    if !label.used { f.exit_merge = ExitMerge { label.saved_esc, start, g.s.code.len }; }
+    let merge .= f.exit_merge;
+    if !label.used {
+        merge.saved = label.saved_esc;
+        merge.count = 0;
+    } else if merge.count == 0 || merge.saved != label.saved_esc || merge.count == merge.ends.len {
+        merge.count = 0;
+        return;
+    }
+    merge.starts[merge.count] = start;
+    merge.ends[merge.count] = g.s.code.len;
+    merge.count += 1;
+}
+
+// If the inlined body never allocated, the outer escape minimum can
+// stay live. Compact the bytecode and both kinds of offsets together.
+fn removeExitMerges(g: Generator&, f: Fn&, saved: u32, mark: i64) -> bool {
+    let merge .= f.exit_merge;
+    if merge.count == 0 || merge.saved != saved { return false; }
+    let code .= g.s.code;
+    var last = mark;
+    for i in 0..merge.count {
+        if merge.starts[i] < last || merge.ends[i] <= merge.starts[i] { return false; }
+        last = merge.ends[i];
+    }
+    if last > code.len { return false; }
+    var removed: i64[4] = [0; 4];
+    var bytes: i64 = 0;
+    for i in 0..merge.count {
+        bytes += merge.ends[i] - merge.starts[i];
+        removed[i] = bytes;
+        var stop = code.len;
+        if i + 1 < merge.count { stop = merge.starts[i + 1]; }
+        for at in merge.ends[i]..stop { code[at - bytes] = code[at]; }
+    }
+    code.resize(code.len - bytes);
+    reloc::compactPending(f.sites_base, merge.ends[..merge.count], removed[..merge.count]);
+    if g.s.parallel_readonly { emit::compactParallelPatches(merge.ends[..merge.count], removed[..merge.count]); }
+    merge.count = 0;
+    return true;
 }
 
 fn emitMergeEscapeMinCurrent(g: Generator&, f: Fn&, saved_esc: u32) {
@@ -22653,7 +22685,7 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let assigned = assignCarries(g, f, values, label.iteration, label.slots, label.unchanged, label.release_owner, label.release_stack, id);
             if assigned != Error.none { return neverVal(), assigned; }
             if label.has_release {
-                f.exit_merge = ExitMerge {};
+                f.exit_merge.count = 0;
                 g.s.labels[at].used = true;
                 let iter_esc = local32(g, f);
                 gget(g, g.runtime_().escape_min_slot);
@@ -25433,7 +25465,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             wasm::sleb(prefix, -1);
             prefix.push(OP_global_set);
             wasm::uleb(prefix, esc_global);
-            if f.exit_merge.end > mark_at { f.exit_merge = ExitMerge {}; }
+            if f.exit_merge.count > 0 && f.exit_merge.ends[f.exit_merge.count - 1] > mark_at { f.exit_merge.count = 0; }
             reloc::insert(f.sites_base, mark_at, prefix.len);
             if g.s.parallel_readonly { emit::shiftParallelPatches(mark_at, prefix.len); }
             let old_len = g.s.code.len;

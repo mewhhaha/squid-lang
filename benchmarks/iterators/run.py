@@ -149,6 +149,13 @@ def producers(size):
     return expected
 
 
+def builders(size):
+    values = [(i * 73 + 19) & 65535 for i in range(size)]
+    expected = dict.fromkeys(["owned", "delegated", "collected", "sized", "pushed"], sum(values))
+    expected["conditional"] = sum(x for x in values if x % 2 == 0)
+    return expected
+
+
 def sequences(size):
     total = sum(17 + 3 * i for i in range(size))
     expected = dict.fromkeys(["sum", "explicit", "cursor", "walk", "direct", "read"], total)
@@ -164,6 +171,7 @@ def sequences(size):
 
 
 SUITES = {
+    "builders": builders,
     "seeking": seeking,
     "producers": producers,
     "sequences": sequences,
