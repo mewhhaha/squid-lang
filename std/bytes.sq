@@ -53,11 +53,23 @@ pub func equal_range (buf: Bytes) -> (start: U32) -> (end: U32) -> (other: Bytes
 pub func equal_spans (left: &[U8]) -> (left_start: U32) -> (right: &[U8]) -> (right_start: U32) -> (length: U32): Bool =>
   if left_start > left.length or length > left.length - left_start or right_start > right.length or length > right.length - right_start:
     return false
+  // Test four vectors per branch, then the remaining complete vectors.
   let offset = 0
+  let wide = length & 0xffffffc0
+  while offset < wide:
+    let i = left_start + offset
+    let j = right_start + offset
+    let c0 = simd.u8_xor (simd.load_u8x16 i left) (simd.load_u8x16 j right)
+    let c1 = simd.u8_xor (simd.load_u8x16 (i + 16) left) (simd.load_u8x16 (j + 16) right)
+    let c2 = simd.u8_xor (simd.load_u8x16 (i + 32) left) (simd.load_u8x16 (j + 32) right)
+    let c3 = simd.u8_xor (simd.load_u8x16 (i + 48) left) (simd.load_u8x16 (j + 48) right)
+    if simd.u8_any_true (simd.u8_or (simd.u8_or c0 c1) (simd.u8_or c2 c3)):
+      return false
+    offset := self + 64
   while length - offset >= 16:
     let a = simd.load_u8x16 (left_start + offset) left
     let b = simd.load_u8x16 (right_start + offset) right
-    if simd.u8_bitmask (simd.u8_eq a b) != 65535:
+    if simd.u8_any_true (simd.u8_xor a b):
       return false
     offset := self + 16
   if length - offset >= 4:
