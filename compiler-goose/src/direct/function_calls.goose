@@ -742,6 +742,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_owned_computed = f.owned_uses_computed;
     let saved_owned_uses = f.owned_uses;
     let saved_owned_flows = f.owned_flows;
+    let saved_owned_kept = f.owned_kept;
+    let saved_owned_last = f.owned_last;
     let saved_nan_computed = f.nan_elide_computed;
     let saved_nan_observed = f.nan_observed;
     let saved_finite_f32 = f.finite_f32;
@@ -801,6 +803,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.owned_uses_computed = false;
     f.owned_uses = intmap::Map {};
     f.owned_flows = intmap::Map {};
+    f.owned_kept = intmap::Map {};
+    f.owned_last = intmap::Map {};
     f.nan_elide_computed = false;
     f.nan_observed = intmap::Map {};
     f.finite_f32_len = 0;
@@ -964,6 +968,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.owned_uses_computed = saved_owned_computed;
     f.owned_uses = saved_owned_uses;
     f.owned_flows = saved_owned_flows;
+    f.owned_kept = saved_owned_kept;
+    f.owned_last = saved_owned_last;
     f.nan_elide_computed = saved_nan_computed;
     f.nan_observed = saved_nan_observed;
     f.finite_f32 = saved_finite_f32;
@@ -1138,6 +1144,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     let saved_owned_computed = f.owned_uses_computed;
     let saved_owned_uses = f.owned_uses;
     let saved_owned_flows = f.owned_flows;
+    let saved_owned_kept = f.owned_kept;
+    let saved_owned_last = f.owned_last;
     let saved_nan_computed = f.nan_elide_computed;
     let saved_nan_observed = f.nan_observed;
     let saved_finite_f32 = f.finite_f32;
@@ -1181,6 +1189,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.owned_uses_computed = false;
     f.owned_uses = intmap::Map {};
     f.owned_flows = intmap::Map {};
+    f.owned_kept = intmap::Map {};
+    f.owned_last = intmap::Map {};
     f.nan_elide_computed = false;
     f.nan_observed = intmap::Map {};
     f.finite_f32_len = 0;
@@ -1248,6 +1258,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.owned_uses_computed = saved_owned_computed;
     f.owned_uses = saved_owned_uses;
     f.owned_flows = saved_owned_flows;
+    f.owned_kept = saved_owned_kept;
+    f.owned_last = saved_owned_last;
     f.nan_elide_computed = saved_nan_computed;
     f.nan_observed = saved_nan_observed;
     f.finite_f32 = saved_finite_f32;
@@ -4980,7 +4992,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                         if aj != ai && arg_bs[aj] == ab { dup = true; break; }
                     }
                     if dup || bindingCaptured(g, f, ab) { continue; }
-                    if isUniqueOwned(g, f, ab) && ownedTotalUses(g, f, ab) == 1 {
+                    if isUniqueOwned(g, f, ab) && (ownedTotalUses(g, f, ab) == 1 || lastOwnedRead(g, f, ab, call_info.arguments[ai])) {
                         unique_arg_mask |= ((1 as u32) << (ai as u32));
                     }
                     if !mayFork(g, f) && isUniqueBoxed(g, f, ab) && uses(g, f, ab) == 1 {
@@ -5023,6 +5035,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_owned_computed = f.owned_uses_computed;
     let saved_owned_uses = f.owned_uses;
     let saved_owned_flows = f.owned_flows;
+    let saved_owned_kept = f.owned_kept;
+    let saved_owned_last = f.owned_last;
     let saved_nan_computed = f.nan_elide_computed;
     let saved_nan_observed = f.nan_observed;
     let saved_finite_f32 = f.finite_f32;
@@ -5227,6 +5241,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.owned_uses_computed = false;
     f.owned_uses = intmap::Map {};
     f.owned_flows = intmap::Map {};
+    f.owned_kept = intmap::Map {};
+    f.owned_last = intmap::Map {};
     f.nan_elide_computed = false;
     f.nan_observed = intmap::Map {};
     f.finite_f32_len = 0;
@@ -5457,6 +5473,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.owned_uses_computed = saved_owned_computed;
     f.owned_uses = saved_owned_uses;
     f.owned_flows = saved_owned_flows;
+    f.owned_kept = saved_owned_kept;
+    f.owned_last = saved_owned_last;
     f.nan_elide_computed = saved_nan_computed;
     f.nan_observed = saved_nan_observed;
     f.finite_f32 = saved_finite_f32;
@@ -5922,6 +5940,15 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
             },
             copy => {
                 if operand_count != 1 || tagOf(g, result) == wasmty::Tag.never { return neverVal(), false, Error.none; }
+                let caller .= g.units[f.unit - 1];
+                let site = caller.node(id);
+                var source: u32 = 0;
+                if site.tag == core::Tag.call && caller.call(id).arguments.len == 1 { source = caller.call(id).arguments[0]; }
+                if site.tag == core::Tag.project || (site.tag == core::Tag.associated && site.b == 0) { source = site.a; }
+                if source != 0 {
+                    let moved, done, error = moveCopied(g, f, source, g.s.vals[forwarded.start], result, id);
+                    if done || error != Error.none { return moved, true, error; }
+                }
                 let value, error = deepCopyValue(g, f, g.s.vals[forwarded.start], result, id, 0);
                 return value, true, error;
             },

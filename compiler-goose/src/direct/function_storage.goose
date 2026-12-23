@@ -5735,6 +5735,8 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         copy => {
             let value, error = expr(g, f, children[0]);
             if error != Error.none { return value, error; }
+            let moved, done, error = moveCopied(g, f, children[0], value, ty, id);
+            if done || error != Error.none { return moved, error; }
             return deepCopyValue(g, f, value, ty, id, 0);
         },
         with_capacity => {
@@ -6296,6 +6298,45 @@ recursive fn deepCopyNominalInline(g: Generator&, f: Fn&, value: Val, ty: Ty, id
     return result, Error.none;
 }
 
+// Copying a plain array that nothing else holds, at the last read of its name,
+// hands the array over. Storage that is not writable, such as a constant,
+// still needs the copy.
+fn moveCopied(g: Generator&, f: Fn&, source: u32, value: Val, ty: Ty, id: u32) -> Val, bool, Error {
+    if mayFork(g, f) || value.ty != ty || value.len != 2 || tagOf(g, ty) != wasmty::Tag.array || isShadowVal(g, value) {
+        return neverVal(), false, Error.none;
+    }
+    let holds, error = g.contentsHoldMemory(g.types.node(ty).a);
+    if error != Error.none { return neverVal(), false, error; }
+    if holds { return neverVal(), false, Error.none; }
+    let binding = localRef(g.units[f.unit - 1], source);
+    if binding == 0 || !isUniqueOwned(g, f, binding) || bindingCaptured(g, f, binding) || !lastOwnedRead(g, f, binding, source) {
+        return neverVal(), false, Error.none;
+    }
+    let _, is_cell = withCellType(g, f, binding);
+    if is_cell { return neverVal(), false, Error.none; }
+    if knownMutable(g, f, value) { return value, true, Error.none; }
+    let result, error = fresh(g, f, ty, id);
+    if error != Error.none { return neverVal(), false, error; }
+    lget(g, w(g, value, 0));
+    lget(g, w(g, value, 1));
+    callf(g, g.runtime_().check);
+    loadI32(g, rt::entry_capacity);
+    i32Const(g, 0);
+    op(g, OP_i32_lt_s);
+    let writable = open(g, f, OP_if_);
+    let kept = copy(g, f, value, result, id);
+    if kept != Error.none { return neverVal(), false, kept; }
+    popCheckedArraysAt(f, writable);
+    op(g, OP_else_);
+    let copied, error = deepCopyValue(g, f, value, ty, id, 0);
+    if error != Error.none { return neverVal(), false, error; }
+    let stored = copy(g, f, copied, result, id);
+    if stored != Error.none { return neverVal(), false, stored; }
+    popCheckedArraysAt(f, writable);
+    close(g, f);
+    recordMutable(g, f, result);
+    return result, true, Error.none;
+}
 recursive fn deepCopyValue(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, depth: i64) -> Val, Error {
     if value.ty == wasmty::never { return Val { ty, value.start, value.len }, Error.none; }
     if depth > 256 { return neverVal(), g.fail(g.units[f.unit - 1], id, "deep copy type nesting exceeds 256"); }

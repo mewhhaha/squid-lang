@@ -454,6 +454,11 @@ struct Fn {
     owned_uses_computed: bool = false,
     owned_uses: intmap::Map = intmap::Map {},
     owned_flows: intmap::Map = intmap::Map {},
+    // Reads that may keep the value past the expression they are in, and the
+    // node of the last read in evaluation order, lengths included.
+    owned_kept: intmap::Map = intmap::Map {},
+    owned_last: intmap::Map = intmap::Map {},
+    owned_passing: bool = false,
     reuse_nodes: u32[4] = [0; 4],
     reuse_nodes_len: i64 = 0,
     reuse_block: u32 = 0,
@@ -3088,6 +3093,34 @@ fn incOwnedMap(g: Generator&, map: intmap::Map&, b: u32) {
     if ok { next = prev + 1; }
     intmap::put(g.s.map_pool, map, b, next);
 }
+// Whether an operation is done with the arrays it reads once it has its
+// result: a scalar computed from names, literals and arithmetic on them.
+fn passesReads(m: const Module&, id: u32, children: const u32[:]) -> bool {
+    if !isCoreScalar(m, id) { return false; }
+    var budget: i64 = 32;
+    for child in children {
+        if !plainOperand(m, child, budget) { return false; }
+    }
+    return true;
+}
+recursive fn plainOperand(m: const Module&, id: u32, budget: i64&) -> bool {
+    budget -= 1;
+    if id == 0 || budget < 0 { return id == 0; }
+    let n = m.node(id);
+    match n.tag {
+        constant, reference => { return true; },
+        scalar => { return plainOperand(m, n.a, budget) && plainOperand(m, n.b, budget); },
+        _ => { return false; },
+    }
+}
+// Whether the read of `binding` at `node` is its last one and no earlier read
+// can still reach the value.
+fn lastOwnedRead(g: Generator&, f: Fn&, binding: u32, node: u32) -> bool {
+    if ownedFlowUses(g, f, binding) != 0 { return false; }
+    let kept, has_kept = intmap::get(g.s.map_pool, f.owned_kept, binding);
+    let last, has_last = intmap::get(g.s.map_pool, f.owned_last, binding);
+    return has_kept && kept == 1 && has_last && last == node;
+}
 recursive fn scanOwnedUses(
     g: Generator&,
     f: Fn&,
@@ -3101,12 +3134,18 @@ recursive fn scanOwnedUses(
     if left <= 0 { overflow = true; return; }
     left -= 1;
     let n = m.node(id);
+    let inherited = f.owned_passing;
+    if n.tag != core::Tag.reference { f.owned_passing = false; }
     match n.tag {
         constant, panic => {},
         reference => {
-            if !length_only {
-                let b = localRef(m, id);
-                if b != 0 { incOwnedMap(g, f.owned_uses, b); }
+            let b = localRef(m, id);
+            if b != 0 {
+                if !length_only {
+                    incOwnedMap(g, f.owned_uses, b);
+                    if !f.owned_passing { incOwnedMap(g, f.owned_kept, b); }
+                }
+                intmap::put(g.s.map_pool, f.owned_last, b, id);
             }
         },
         suite, use_batch, block_, product, record, array => {
@@ -3166,6 +3205,7 @@ recursive fn scanOwnedUses(
                 let sp = m.fieldSpelling(proj.field);
                 is_len = sp.present && sp.value == "length";
             }
+            f.owned_passing = inherited || isCoreScalar(m, id);
             scanOwnedUses(g, f, m, n.a, is_len, overflow, left);
         },
         construct => {
@@ -3174,13 +3214,15 @@ recursive fn scanOwnedUses(
         array_op => {
             let ch = m.children(id);
             let is_len = m.arrayOperation(id) == squid_backend_collection_ops::Op.length && ch.len == 1;
-            for child in ch { scanOwnedUses(g, f, m, child, is_len, overflow, left); }
+            let passing = passesReads(m, id, ch);
+            for child in ch { f.owned_passing = passing; scanOwnedUses(g, f, m, child, is_len, overflow, left); }
         },
         storage => {
             let ch = m.children(id);
             let op_kind, ok = ops::opFromCode(n.c);
             let is_len = ok == squid_error::Error.none && op_kind == ops::Op.length && ch.len == 1;
-            for child in ch { scanOwnedUses(g, f, m, child, is_len, overflow, left); }
+            let passing = passesReads(m, id, ch);
+            for child in ch { f.owned_passing = passing; scanOwnedUses(g, f, m, child, is_len, overflow, left); }
         },
         update => {
             let change = m.updateInfo(id);
@@ -3192,7 +3234,14 @@ recursive fn scanOwnedUses(
                 }
             }
         },
-        scalar, logical, apply => {
+        apply => {
+            // `xs.at i` applies a member to one argument at a time.
+            var budget: i64 = 32;
+            f.owned_passing = (inherited || isCoreScalar(m, id)) && plainOperand(m, n.b, budget);
+            scanOwnedUses(g, f, m, n.a, false, overflow, left);
+            scanOwnedUses(g, f, m, n.b, false, overflow, left);
+        },
+        scalar, logical => {
             scanOwnedUses(g, f, m, n.a, false, overflow, left);
             scanOwnedUses(g, f, m, n.b, false, overflow, left);
         },
@@ -3202,11 +3251,16 @@ recursive fn scanOwnedUses(
                 let sp = m.fieldSpelling(n.c);
                 is_len = sp.present && sp.value == "length";
             }
+            var budget: i64 = 32;
+            let passing = passesReads(m, id, [n.a, n.b]) || (inherited && plainOperand(m, n.b, budget));
+            f.owned_passing = passing;
             scanOwnedUses(g, f, m, n.a, is_len, overflow, left);
+            f.owned_passing = passing;
             scanOwnedUses(g, f, m, n.b, false, overflow, left);
         },
         call => {
-            for arg in m.call(id).arguments { scanOwnedUses(g, f, m, arg, false, overflow, left); }
+            let passing = passesReads(m, id, m.call(id).arguments);
+            for arg in m.call(id).arguments { f.owned_passing = passing; scanOwnedUses(g, f, m, arg, false, overflow, left); }
         },
         closure => {
             for cap in m.closureCaptures(id) { incOwnedMap(g, f.owned_flows, cap); }
