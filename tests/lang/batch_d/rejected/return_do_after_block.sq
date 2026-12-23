@@ -1,0 +1,7 @@
+// rejects: return_outside_block
+io main (n: U32): U32 =>
+  let x = do:
+    return n + 1u32
+  for i in 0u32..x:
+    return[do] i
+  return x

@@ -35,6 +35,10 @@ fn named(pool: const Pool&,symbol: Symbol) -> bool {
 struct Validator {
  issue: Issue=Issue {}, has_issue: bool=false,
  pattern_scope: i64=-1, record_constructor: Symbol=0, loops: i64=0,
+ // The next lambda is one of the entry point's own parameters.
+ entry_header: bool=false,
+ // Inside an entry point's own body, where no caller can have a `do` block.
+ entry_body: bool=false,
  failure: Error=Error.none
 }
 fn annotations_stopped<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&) -> bool { return self_.failure!=Error.none||context.source_annotations_stopped(); }
@@ -220,6 +224,7 @@ let c_unknown_modifier: Code=33;
 let c_nesting_limit: Code=34;
 // `own` marks ownership wherever it stands before a name, so it names nothing.
 let c_own_name: Code=35;
+let c_return_do_scope: Code=36;
 let a_invalid=ast::tag_invalid;
 let a_value_decl=ast::tag_value_decl;
 let a_import_decl=ast::tag_import_decl;
@@ -336,7 +341,12 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    if found { let value,err=context.source_operator_target_exists(constructor); self_.failure=err; exists=value; }
    if self_.failure==Error.none&&(!found||!exists) { self_.issue=Issue {code:c_unknown_value,node:id,point:tree.span(id).start,symbol:constructor,implicit_type_witness:!found}; self_.has_issue=true; }
   },
-  ast::tag_group, ast::tag_return_stmt, ast::tag_function_return_stmt => { walk(self_,tree,pool,context,locals,n.a,depth+1); },
+  ast::tag_function_return_stmt => {
+   // The parser resolves `return[do]` when a `do` block encloses it.
+   if self_.entry_body&&n.b!=0&&pool.get(n.b)=="do" { fail(self_,tree,pool,context,locals,c_return_do_scope,id,tree.span(id).start,0); return; }
+   walk(self_,tree,pool,context,locals,n.a,depth+1);
+  },
+  ast::tag_group, ast::tag_return_stmt => { walk(self_,tree,pool,context,locals,n.a,depth+1); },
   ast::tag_break_stmt => { if validate_controls(self_,tree,pool,context,locals)&&self_.loops==0 { fail(self_,tree,pool,context,locals,c_break_scope,id,tree.span(id).start,0); } },
   ast::tag_continue_stmt => { if validate_controls(self_,tree,pool,context,locals)&&self_.loops==0 { fail(self_,tree,pool,context,locals,c_continue_scope,id,tree.span(id).start,0); } },
   ast::tag_forever_stmt => { loop_scope(self_,tree,pool,context,locals,0,n.a,depth+1); },
@@ -394,22 +404,24 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    self_.failure=context.source_expression_annotations(id); if annotations_stopped(self_,tree,pool,context,locals) { return; }
    let saved_loops=self_.loops; self_.loops=0;
    if pool.get(tree.parameter(n.a).name)=="own" { fail(self_,tree,pool,context,locals,c_own_name,id,tree.span(id).start,0); return; }
+   let saved_entry=self_.entry_body; self_.entry_body=self_.entry_header; self_.entry_header=self_.entry_header&&tree.node(n.b).tag==ast::tag_lambda;
    let saved=locals.len; bind(self_,tree,pool,context,locals,tree.parameter(n.a).name); walk(self_,tree,pool,context,locals,n.b,depth+1);
-   locals.resize(saved); self_.loops=saved_loops;
+   locals.resize(saved); self_.loops=saved_loops; self_.entry_body=saved_entry;
   },
   ast::tag_block => {
    let saved=locals.len; suite(self_,tree,pool,context,locals,id,depth+1); locals.resize(saved); walk(self_,tree,pool,context,locals,n.c,depth+1);
   },
   ast::tag_region_expr => {
-   let saved=locals.len; let saved_loops=self_.loops; self_.loops=0; suite(self_,tree,pool,context,locals,id,depth+1); locals.resize(saved); self_.loops=saved_loops;
+   let saved=locals.len; let saved_loops=self_.loops; self_.loops=0; let saved_entry=self_.entry_body; self_.entry_body=false; suite(self_,tree,pool,context,locals,id,depth+1); locals.resize(saved); self_.loops=saved_loops; self_.entry_body=saved_entry;
   },
   ast::tag_fork_expr => {
    let entries=ast::List {n.a,n.b}; let count=tree.list(entries).len;
    for i in 0..count { let entry=tree.node(tree.list(entries)[i]); walk(self_,tree,pool,context,locals,entry.b,depth+1); if stopped(self_,tree,pool,context,locals) { return; } }
    let saved=locals.len; let saved_loops=self_.loops; self_.loops=0;
+   let saved_entry=self_.entry_body; self_.entry_body=false;
    for i in 0..count { let entry=tree.node(tree.list(entries)[i]); bind(self_,tree,pool,context,locals,entry.a); }
    walk(self_,tree,pool,context,locals,n.c,depth+1);
-   locals.resize(saved); self_.loops=saved_loops;
+   locals.resize(saved); self_.loops=saved_loops; self_.entry_body=saved_entry;
   },
   ast::tag_handler_stmt => {
    walk(self_,tree,pool,context,locals,n.c,depth+1);
@@ -620,6 +632,7 @@ fn validate<C>(tree: const Tree&,pool: const Pool&,context: C&,skip_root:const b
   let scope,err=context.source_binding_start(id); if err!=Error.none { let __cleanup_result_92_0: Issue = Issue {}; let __cleanup_result_92_1: bool = false; let __cleanup_result_92_2: Error = err; { locals.deinit(); validator_locals.free(locals_index); } return __cleanup_result_92_0, __cleanup_result_92_1, __cleanup_result_92_2; }
   validator.failure=context.source_binding_annotation(id);
   if !annotations_stopped(validator,tree,pool,context,locals) {
+   validator.entry_header=value.modifier!=0&&tree.node(value.body).tag==ast::tag_lambda;
    walk(validator,tree,pool,context,locals,value.body,0); let attributes=value.attributes;let ast_attributes_count=tree.list(attributes).len; var attribute_index=value.attributes.len;
    while attribute_index!=0 { attribute_index--; let attr_id=tree.list(attributes)[attribute_index]; if ast::compilerHintAttr(tree,pool,attr_id)==ast::compiler_hint_none { walk(validator,tree,pool,context,locals,tree.node(attr_id).a,0); } }
    if !validator.has_issue&&!annotations_stopped(validator,tree,pool,context,locals) { validator.failure=context.source_binding_finish(id); }

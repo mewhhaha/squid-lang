@@ -1128,7 +1128,8 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
        annotation=0;
       }
      }
-     if p.failure==Error.none&&p.tree.node(annotation).tag==a_type_usage&&p.tree.node(annotation).a==(ast::usagekind_own as u32) { own=true; annotation=p.tree.node(annotation).b; }
+     // The checker reports a second `own` that is left on the type.
+     if !own&&p.failure==Error.none&&p.tree.node(annotation).tag==a_type_usage&&p.tree.node(annotation).a==(ast::usagekind_own as u32) { own=true; annotation=p.tree.node(annotation).b; }
      constraints=where_clause(p,source,tokens);
     }
     expect(p,tokens,t_r_paren);

@@ -106,7 +106,7 @@ io run (n: U32): U32 =>
   let x = #[n]
   let y = edit x
   return y.length
-`, staticError, 2)
+`, 'own_parameter')
 
 function callback(parameter, call) {
   return `

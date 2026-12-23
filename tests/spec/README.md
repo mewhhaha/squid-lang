@@ -49,8 +49,8 @@ Several exercise the same rule.
 | --- | ---: | --- |
 | [Calls and grouping](syntax.test.mjs) | 0 | Parenthesize negative arguments and preserve the receiver when wrapping a chain. |
 | [Bindings](bindings.test.mjs) | 9 | Use `:=` to evolve a visible name. Choose a fresh name when both values must remain visible. |
-| [Ownership](ownership.test.mjs) | 5 | Check consuming receivers at specialization and reject repeated modes. |
-| [Control flow](control.test.mjs) | 5 | Resolve exit targets before emission. Implement per-field results before migrating builder bodies. |
+| [Ownership](ownership.test.mjs) | 4 | Check consuming receivers at specialization. |
+| [Control flow](control.test.mjs) | 4 | Implement per-field results before migrating builder bodies. |
 | [Effects](effects.test.mjs) | 5 | Mark residual calls with `use`. |
 
 ### Inferred receivers

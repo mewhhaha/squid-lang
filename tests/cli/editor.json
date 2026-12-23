@@ -1411,6 +1411,22 @@
     "fmt": "1d00f73a592e165113a44501ffa32c82a0572e5a64fc5e355ba45492b0b251b8",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/rejected/own_marked_twice.sq": {
+    "fmt": "e22c0fb65ed72c0479a09242358e7cc11e9e362e177fa9e42054f0a58851b21f",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/own_marked_twice_lambda.sq": {
+    "fmt": "154806f6261aef71b772ceb866e65f819f2bd7df405a4183eb67ff25d6922632",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/return_do_after_block.sq": {
+    "fmt": "6ad819334e569222fafb6411ff45d83c557dc09df7a08ba02f6be0db847ba1f5",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/return_do_in_entry.sq": {
+    "fmt": "68da409ce2d4c80d6e9fe86fe55b9448b7e44a6d58453827369ba76d9438a2f9",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/rejected/shell_pop_concrete_own_callee.sq": {
     "fmt": "90e8355ef4e23031c365f06b940de4fbcd19d1f2101afc9e2c2b173b531874c0",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"

@@ -1,0 +1,5 @@
+// rejects: return_outside_block
+io main (n: U32): U32 =>
+  if n == 1u32:
+    return[do] 7u32
+  return n
