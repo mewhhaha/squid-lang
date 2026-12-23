@@ -100,7 +100,7 @@ struct Value { fact: Fact = 0, origin: u32 = 0, exits: bool = false, shell_slot:
 // at `start` in the shared `carried` stack, plus the trail mark and outer-
 // weakening slice for non-carried locals aliased inside the loop body.
 struct LoopFrame { id: u32, start: i64, len: i64, trail_mark: i64 = 0, outer_start: i64 = 0, comptime_block: u32 = 0 }
-struct BlockFrame { id: u32, fact: Fact = 0xffffffff, broken: bool = false, weakened_site: u32 = 0 }
+struct BlockFrame { id: u32, fact: Fact = 0xffffffff, broken: bool = false, weakened_site: u32 = 0, source: u32 = 0 }
 struct Rejection {
     node: u32,
     span: core::Span,
@@ -2556,7 +2556,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         let exits = statements(self_, m, id);
         return Value { exits: exits, .. };
     },
-    block_ => { return block_(self_, m, id); },
+    block_ => { return block_(self_, m, id, lends_to, brief); },
     fork_ => { return forkNode(self_, m, id); },
     with_handle => { return visitHandle(self_, m, id); },
     bind => {
@@ -2593,10 +2593,17 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             (value.tag == core::Tag.call || value.tag == core::Tag.apply);
         if borrows || rebind_call { self_.let_node = n.b; self_.let_holder = n.a; }
         if n.c >= 2 { self_.rebinding_cell_slot = withCellSlot(self_, n.c - 2); } else { self_.rebinding_cell_slot = -1; }
+        let cursor = !borrows && value.tag == core::Tag.project && self_.blocks.len > 0 &&
+            self_.blocks[self_.blocks.len - 1].source == n.b;
+        if cursor { self_.brief_node = n.b; }
         var result = Value { .. };
         if value.tag == core::Tag.array_op { var to: u32 = 0; if borrows { to = n.a; } self_.let_node = 0; result = arrayOp(self_, m, n.b, true, false, to); } else if value.tag == core::Tag.storage { result = storageOp(self_, m, n.b, n.c != 0); } else { result = visit(self_, m, n.b); }
         self_.let_node = outer_node;
         self_.let_holder = outer_holder;
+        if cursor && result.origin != 0 {
+            held(self_, m, n.b, result, 0, true);
+            result.origin = 0;
+        }
         // Only a whole binding takes the field out of a last-use local.
         // In particular, an argument to an in-place update must leave the
         // rest of its parent available for the writeback.
@@ -5525,7 +5532,7 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
     self_.statement_tentative = outer_tentative;
     return exits;
 }
-recursive fn block_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
+recursive fn block_(self_: Analyzer&, m: const Module&, id: u32, holder: u32, brief: bool) -> Value {
     let bn = m.node(id);
     if bn.c == 1 {
         let outer_owned = self_.owned_result;
@@ -5546,10 +5553,23 @@ recursive fn block_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if holds(self_, m, bn.ty) && !isNonUniqueStorage(m, bn.ty) { fact = deep; }
         return Value { fact: fact, exits: bn.ty == types::never, .. };
     }
-    self_.blocks.push(BlockFrame { id: id, .. });
+    var source: u32 = 0;
+    if holder != 0 || brief { source = collectionSource(m, id); }
+    let mark = self_.briefs.len;
+    self_.blocks.push(BlockFrame { id: id, source: source, .. });
     let exits = statements(self_, m, id);
     let frame = self_.blocks[self_.blocks.len - 1];
     self_.blocks.resize(self_.blocks.len - 1);
+    // A comprehension used as an immediate input passes its temporary
+    // loans straight through to the surrounding expression.
+    if source != 0 && (holder != 0 || frame.fact == deep) {
+        while self_.briefs.len > mark {
+            let at = self_.briefs.len - 1;
+            let binding = self_.briefs[at].binding;
+            endBriefs(self_, at);
+            if frame.broken && frame.fact != deep { borrow(self_, m, holder, binding, source); }
+        }
+    }
     if frame.broken {
         var fact = frame.fact;
         if fact == top { fact = none; }
@@ -5580,8 +5600,11 @@ fn coversInput(self_: const Analyzer&, mark: i64, holder: u32, loan: Loan) -> bo
 }
 
 fn transferLoans(self_: Analyzer&, source: u32, holder: u32, move: bool) -> bool {
-    let mark = self_.statement_mark;
-    if mark < 0 || self_.tentative != self_.statement_tentative { return false; }
+    if self_.statement_mark < 0 || self_.tentative != self_.statement_tentative { return false; }
+    // A copy in a nested suite can borrow from a longer-lived reader.
+    // Moving the original requires both names to end in the same suite.
+    var mark = self_.statement_mark;
+    if !move { mark = 0; }
     var count: u32 = 0;
     for loan in self_.loans[mark..] { if loan.live && loan.holder == source { count += 1; } }
     if count != self_.loan_holds[source] { return false; }
@@ -7109,6 +7132,36 @@ fn updateWritebackWeakened(self_: Analyzer&, m: const Module&, info: core::LoopI
     }
     return false;
 }
+// A comprehension gives its accumulator to the surrounding name.
+// Keep the input of a direct loop or of its cursor expansion alive
+// with that name if elements of the input may have escaped.
+fn collectionSource(m: const Module&, block_id: u32) -> u32 {
+    let stmts = m.children(block_id);
+    if stmts.len != 3 { return 0; }
+    let initial = m.node(stmts[0]);
+    let result = m.node(stmts[2]);
+    if initial.tag != core::Tag.bind || m.node(initial.b).tag != core::Tag.array || m.children(initial.b).len != 0 ||
+        result.tag != core::Tag.return_ || result.b != block_id { return 0; }
+    var loop_id = stmts[1];
+    var cursor: u32 = 0;
+    if m.node(loop_id).tag == core::Tag.suite {
+        let suite = m.children(loop_id);
+        if suite.len != 2 || m.node(suite[0]).tag != core::Tag.bind { return 0; }
+        cursor = m.node(suite[0]).b;
+        if m.node(cursor).tag != core::Tag.project || m.dispatchSignature(cursor) == 0 { return 0; }
+        loop_id = suite[1];
+    }
+    if m.node(loop_id).tag != core::Tag.loop_ { return 0; }
+    let carries = m.loopCarries(loop_id);
+    for carry in carries {
+        if carry.incoming != initial.a || m.localBinding(result.a) != carry.outgoing { continue; }
+        if cursor != 0 && carries.len == 2 { return cursor; }
+        let info = m.loopInfo(loop_id);
+        if carries.len == 1 && info.kind == core::LoopKind.array { return info.first; }
+    }
+    return 0;
+}
+
 recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let info = m.loopInfo(id);
     let carries = m.loopCarries(id);
@@ -7425,11 +7478,12 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             set(self_, source_place.binding, replace(self_, current, source_place.fields[..source_place.len], source_fact));
         }
     }
-    if kept {
+    if !kept {
+        endBriefs(self_, ends);
+    } else if self_.blocks.len == 0 || info.kind != core::LoopKind.array || self_.blocks[self_.blocks.len - 1].source != info.first {
         for at in ends..self_.briefs.len { kill(self_, self_.briefs[at].binding); }
         self_.briefs.resize(ends);
     }
-    endBriefs(self_, ends);
     if indexed_update_has_root {
         var restore_b = indexed_update_root.binding;
         for carry, at in carries {

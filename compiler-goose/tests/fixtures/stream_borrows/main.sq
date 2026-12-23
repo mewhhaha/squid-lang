@@ -48,3 +48,22 @@ io appended (n: U32): U32 =>
   let first = rows.append (iter.from_array input) #[]
   let second = rows.append_view input #[]
   return first.length + second.length + n
+
+io comprehension (n: U32): #[U32] =>
+  let input = #[#[11u32], #[17]]
+  let rows = #[row | row <- #[r | r <- &input[..]], row.length > 0]
+  if rows.length == 0 or rows[0].length == 0: return #[]
+  let saved = rows[0][0]
+  if input.length == 0 or input[0].length == 0: return #[]
+  input[0][0] := n
+  return #[saved, input[0][0]]
+
+io remaining (n: U32): #[U32] =>
+  let input = ~[#[11u32], #[17]]
+  let $Just (_, tail) = input.iter.next else: return #[]
+  let rows = #[row | row <- tail]
+  if rows.length == 0 or rows[0].length == 0: return #[]
+  let saved = rows[0][0]
+  if input.length < 2 or input[1].length == 0: return #[]
+  input[1][0] := n
+  return #[saved, input[1][0]]

@@ -44,7 +44,8 @@ class OwnershipPaths(unittest.TestCase):
         (self.work / "rows.sq").write_bytes((folder / "rows.sq").read_bytes())
         self.compile((folder / "main.sq").read_text())
         for name, result in [("resume", "22"), ("edit", "7"), ("snapshots", "#[11, 5]"),
-                             ("independent", "#[17, 5]"), ("appended", "9")]:
+                             ("independent", "#[17, 5]"), ("appended", "9"),
+                             ("comprehension", "#[11, 5]"), ("remaining", "#[17, 5]")]:
             with self.subTest(method=name):
                 self.assertEqual(cli("run", self.module, name, "5"), result)
 
@@ -61,7 +62,9 @@ io run (n: U32): U32 =>
                        "iter.from_view (&input[..]) |> iter.collect_array_with_capacity 4",
                        "rows.collect input", "rows.gathered input",
                        "rows.forwarded (iter.from_array input)",
-                       "rows.append (iter.from_array input) #[]", "rows.append_view input #[]"]:
+                       "rows.append (iter.from_array input) #[]", "rows.append_view input #[]",
+                       "#[row | row <- input]", "#[row | row <- input.iter]",
+                       "#[row | row <- #[r | r <- &input[..]]]"]:
             for action in [
                 "result[0][0] := n\n  return input[0][0]",
                 "input[0][0] := n\n  return result[0][0]",
@@ -292,6 +295,28 @@ io run (n: U32): U32 =>
         self.compile(source.replace("ys[0] := 42", "xs[0] := 42"), "aliased_update")
         self.compile(source.replace("let later = iter.sum a", "let later = iter.sum b"), "aliased_update")
         self.compile(source.replace("saved + xs[1][0]", "saved + rows[0][0]"), "aliased_update")
+
+    def test_nested_callbacks_hold_each_reader_until_its_last_use(self):
+        source = """import * as iter from "std/iter"
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let ys = #[n + 1]
+  let a = xs.iter
+  let b = ys.iter
+  let total = func () =>
+    let combined = func () => iter.sum a + iter.sum b
+    return combined ()
+  let first = total ()
+  let later = iter.sum a
+  if xs.length == 0 or ys.length == 0: return 0
+  xs[0] := 72
+  ys[0] := 42
+  return first + later
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "22")
+        for reader in ("iter.sum a", "iter.sum b", "total ()"):
+            self.compile(source.replace("first + later", "first + " + reader), "aliased_update")
 
     def test_a_reusable_callback_cannot_keep_a_stream(self):
         prefix = """import * as iter from "std/iter"

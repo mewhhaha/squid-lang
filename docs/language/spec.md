@@ -1269,7 +1269,10 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      Its rows may still alias the input or each other. While a row can
      still be read through the result, the source of that row stays
      borrowed. This applies through a generic forwarding function and
-     when a row is removed from the result. For a method selected by
+     when a row is removed from the result. In `#[row | row <- rows]`
+     and `#[row | row <- rows.iter]` the borrow can end at the last
+     read of the result. Copy each row for an independent snapshot.
+     For a method selected by
      result type, such as `collect`, its signature determines which parts
      may be shared. Determining the outer type selects the method even if
      the types of its elements are still open.
