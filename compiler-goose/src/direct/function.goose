@@ -460,8 +460,9 @@ struct Fn {
     owned_uses_computed: bool = false,
     owned_uses: intmap::Map = intmap::Map {},
     owned_flows: intmap::Map = intmap::Map {},
-    // Reads that may keep the value past the expression they are in, and the
-    // node of the last read in evaluation order, lengths included.
+    // Reads that may keep the value past the expression they are in. The last
+    // read in evaluation order, lengths included: twice its node, plus one
+    // when it is among the kept ones.
     owned_kept: intmap::Map = intmap::Map {},
     owned_last: intmap::Map = intmap::Map {},
     owned_passing: bool = false,
@@ -3123,9 +3124,11 @@ recursive fn plainOperand(m: const Module&, id: u32, budget: i64&) -> bool {
 // can still reach the value.
 fn lastOwnedRead(g: Generator&, f: Fn&, binding: u32, node: u32) -> bool {
     if ownedFlowUses(g, f, binding) != 0 { return false; }
-    let kept, has_kept = intmap::get(g.s.map_pool, f.owned_kept, binding);
     let last, has_last = intmap::get(g.s.map_pool, f.owned_last, binding);
-    return has_kept && kept == 1 && has_last && last == node;
+    if !has_last || last >> 1 != node { return false; }
+    let kept, has_kept = intmap::get(g.s.map_pool, f.owned_kept, binding);
+    // The last read may count as a kept one itself.
+    return (if has_kept { kept } else { 0 as u32 }) == (last & 1);
 }
 recursive fn scanOwnedUses(
     g: Generator&,
@@ -3147,11 +3150,10 @@ recursive fn scanOwnedUses(
         reference => {
             let b = localRef(m, id);
             if b != 0 {
-                if !length_only {
-                    incOwnedMap(g, f.owned_uses, b);
-                    if !f.owned_passing { incOwnedMap(g, f.owned_kept, b); }
-                }
-                intmap::put(g.s.map_pool, f.owned_last, b, id);
+                let keeps = !length_only && !f.owned_passing;
+                if !length_only { incOwnedMap(g, f.owned_uses, b); }
+                if keeps { incOwnedMap(g, f.owned_kept, b); }
+                intmap::put(g.s.map_pool, f.owned_last, b, (id << 1) | (if keeps { 1 as u32 } else { 0 as u32 }));
             }
         },
         suite, use_batch, block_, product, record, array => {
@@ -3233,12 +3235,13 @@ recursive fn scanOwnedUses(
         update => {
             let change = m.updateInfo(id);
             scanOwnedUses(g, f, m, change.root, false, overflow, left);
-            scanOwnedUses(g, f, m, change.value, false, overflow, left);
             for sel in m.updateSelectors(id) {
                 if sel.kind == core::UpdateKind.index {
                     scanOwnedUses(g, f, m, sel.index, false, overflow, left);
                 }
             }
+            // The write evaluates its value after the place.
+            scanOwnedUses(g, f, m, change.value, false, overflow, left);
         },
         apply => {
             // `xs.at i` applies a member to one argument at a time.

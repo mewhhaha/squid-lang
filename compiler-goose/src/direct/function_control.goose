@@ -3898,7 +3898,8 @@ fn emitRegionRelease(g: Generator&, f: Fn&, id: u32, res_val: Val, owner_mark: u
         }
     }
     var budget: i64 = 64;
-    let fits, ferr = canTakeOut(g, res_val.ty, budget);
+    var arrays_left: i64 = 12;
+    let fits, ferr = canTakeOut(g, res_val.ty, budget, arrays_left);
     if ferr != Error.none { return neverVal(), ferr; }
     if fits && !mayFork(g, f) {
         let result, error = fresh(g, f, res_val.ty, id);
@@ -22656,7 +22657,9 @@ fn planCompaction(g: Generator&, f: Fn&, iteration: Vals, count: i64, slots: Wor
     let mark = s.scratch.len;
     let arrays = s.words.len;
     for at in 0..count {
-        if g.s.words[slots.start + at] != 0 { continue; }
+        // `unchanged` tells whether a boxed carry holds storage of this
+        // iteration, but not of an earlier one.
+        if g.s.words[slots.start + at] != 0 { s.scratch.resize(mark); return none, Error.none; }
         let value = g.s.vals[iteration.start + at];
         if isShadowVal(g, value) { s.scratch.resize(mark); return none, Error.none; }
         let error = compactedOwners(g, f, value.ty, value.start, id);
@@ -22745,15 +22748,6 @@ fn noteIterationEscape(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
     op(g, OP_i32_lt_u);
     op(g, OP_select);
     lset(g, plan.low);
-    let unchanged = g.s.labels[at].unchanged;
-    if unchanged != 0xffffffff {
-        // A changed boxed carry may hold storage this pass can't move.
-        lget(g, plan.low);
-        i32Const(g, 0);
-        lget(g, unchanged);
-        op(g, OP_select);
-        lset(g, plan.low);
-    }
 }
 // Pushes whether the owner in local `slot` was opened since `owner_mark`.
 fn openedSince(g: Generator&, owner_mark: u32, slot: u32) {
@@ -22921,8 +22915,8 @@ fn releaseAround(g: Generator&, f: Fn&, moves: ArrayMoves&, owner_mark: u32, sta
     }
 }
 // Whether a region can release around a value of `ty`: every owner in it is an
-// array of plain elements. `left` bounds the code this takes.
-recursive fn canTakeOut(g: Generator&, ty: Ty, left: i64&) -> bool, Error {
+// array of plain elements. `left` and `arrays` bound the parts it can have.
+recursive fn canTakeOut(g: Generator&, ty: Ty, left: i64&, arrays: i64&) -> bool, Error {
     left -= 1;
     if left < 0 { return false, Error.none; }
     let holds, error = g.holdsMemory(ty);
@@ -22932,13 +22926,13 @@ recursive fn canTakeOut(g: Generator&, ty: Ty, left: i64&) -> bool, Error {
     match n.tag {
         array => {
             let nested, error = g.holdsMemory(n.a);
-            left -= 4;
-            return !nested, error;
+            arrays -= 1;
+            return !nested && arrays >= 0, error;
         },
         tuple, record => {
             for index in 0..(n.b as i64) {
                 let item = if n.tag == wasmty::Tag.tuple { g.types.tupleItems(ty)[index] } else { g.types.recordField(ty, index).ty };
-                let fits, error = canTakeOut(g, item, left);
+                let fits, error = canTakeOut(g, item, left, arrays);
                 if error != Error.none || !fits { return false, error; }
             }
             return true, Error.none;
@@ -22952,7 +22946,7 @@ recursive fn canTakeOut(g: Generator&, ty: Ty, left: i64&) -> bool, Error {
             if error != Error.none { return false, error; }
             for at in 0..(cases.len as i64) {
                 let payload = g.types.variant_payloads[cases.payloads + at];
-                let fits, error = canTakeOut(g, payload, left);
+                let fits, error = canTakeOut(g, payload, left, arrays);
                 if error != Error.none || !fits { return false, error; }
             }
             return true, Error.none;

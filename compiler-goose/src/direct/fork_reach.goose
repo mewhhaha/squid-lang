@@ -116,6 +116,9 @@ fn scanBody(graph: Graph&, units: const Module[:], m: const Module&, root: u32, 
                     // A function used as a value can be called from anywhere.
                     link(graph, vertex, target);
                     link(graph, unknown, target);
+                } else if m.types.node(m.typeOf(id)).tag == types::Tag.function {
+                    // A callback in a local can go straight to a primitive.
+                    link(graph, vertex, unknown);
                 }
             },
             call => {

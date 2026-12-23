@@ -1,0 +1,61 @@
+// A copy keeps its source when a name, a view or a later step can still see it,
+// and a loop keeps the arrays that a boxed carry took over.
+@[noinline]
+func smash (xs: own #[U32]): U32 =>
+  let c = xs
+  if c.length < 1: return 0
+  c[0] := 23
+  return 0
+@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => xs.at i
+@[noinline]
+func keep (xs: &[U32]): U32 => xs.at 0
+func bump (xs: #[U32]): U32 =>
+  let c = xs.copy
+  if c.length < 1: return 0
+  c[0] := c[0] + 1
+  return c.at 0
+@[noinline]
+func make (n: U32) -> (seed: U32): #[U32] => #[(i * 7) + seed | i <- 0..n]
+type Wide is data = $Wide {
+  a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32,
+  i: U32, j: U32, k: U32, l: U32, m: U32, n: U32, o: U32, p: U32,
+  xs: #[U32],
+}
+@[noinline]
+func wide (xs: own #[U32]): Wide => $Wide { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10, k: 11, l: 12, m: 13, n: 14, o: 15, p: 16, xs: xs }
+
+io alias (n: U32): U32 =>
+  let base = @array.fill 8 n
+  let k = base
+  return (bump base) * 100 + k.at 0
+io viewed (n: U32): U32 =>
+  let out = @array.fill 8 n
+  let k = &out[..]
+  let a = (out.copy.replace 0 5).at 0
+  return a * 100 + keep k
+io pushed (n: U32): U32 =>
+  let out = @array.fill 8 n
+  let k = out
+  let a = (out.copy.push 5).at 8
+  return a * 100 + k.at 0
+io selector (n: U32): U32 =>
+  let base = @array.fill 8 n
+  let tbl = @array.fill 4 0u32
+  tbl[(smash base.copy) % 4] := read base 0
+  return tbl.at 0
+io boxed (n: U32): U32 =>
+  let a = make 400 1
+  let w = wide (make 1 0)
+  let s = 0u32
+  for i in 0..n:
+    let next = make 400 i
+    s := s + w.xs.at 0
+    w := wide a
+    a := next
+  return s * 1000 + w.xs.at 0
+io many (n: U32): U32 =>
+  let r: { a: #[U32], b: #[U32], c: #[U32], d: #[U32], e: #[U32], f: #[U32], g: #[U32], h: #[U32], i: #[U32], j: #[U32], k: #[U32], l: #[U32], m: #[U32] } = region:
+    let t = @array.fill 100 n
+    return { a: #[t.at 1], b: #[2], c: #[3], d: #[4], e: #[5], f: #[6], g: #[7], h: #[8], i: #[9], j: #[10], k: #[11], l: #[12], m: #[13] }
+  return (read r.a 0) * 100 + read r.m 0
