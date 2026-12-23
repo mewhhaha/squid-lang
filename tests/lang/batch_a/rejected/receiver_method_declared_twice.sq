@@ -1,0 +1,11 @@
+// rejects: duplicate_name
+type Box is data = $Box U32
+
+@[receiver(box)]
+func open (box: Box): U32 =>
+  let $Box value = box
+  return value
+
+func Box.open (box: Box): U32 => open box
+
+io main (): U32 => ($Box 1).open

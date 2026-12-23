@@ -1,8 +1,9 @@
-import { Hash } from "std/map"
+import { Hash, hash } from "std/hash"
 import { Eq, eq } from "std/equality"
 import { (<$>) } from "std/functor"
 import * as map from "std/map"
 import * as sort from "std/sort"
+import * as string from "std/string"
 import * as test from "std/test"
 
 func map_checks (): Unit ! { test.Test } =>
@@ -59,6 +60,59 @@ func hash_group (key: Key): U64 => (map.hash_u32 key.group).to_u64
 const Key.Eq: Eq Key = { eq: same_group }
 const Key.Hash: Hash Key = { hash: hash_group }
 
+// Key types that carry their own hash and equality.
+@[derive(Eq)]
+type Colliding is data = $Colliding U32
+
+func colliding_hash (_: Colliding): U64 => 0
+
+const Colliding.Hash: Hash Colliding = { hash: colliding_hash }
+
+type Caseless is data = $Caseless String
+
+func same_letters (left: Caseless) -> (right: Caseless): Bool =>
+  let ($Caseless a, $Caseless b) = (left, right)
+  return string.eq_ignore_ascii_case a b
+
+func caseless_hash (key: Caseless): U64 =>
+  let $Caseless name = key
+  return hash (string.to_ascii_lowercase name)
+
+const Caseless.Eq: Eq Caseless = { eq: same_letters }
+const Caseless.Hash: Hash Caseless = { hash: caseless_hash }
+
+func same_value (left: a) -> (right: a): Bool where { Eq a } => eq left right
+
+func wrapper_key_checks (): Unit ! { test.Test } =>
+  let crowded: map.Map [Colliding, U32] = map.empty ()
+  for i in 0..40:
+    crowded := map.insert ($Colliding i) (i * 11) self
+  crowded := map.remove ($Colliding 1) self
+  use test.eq "lookup probes past a removed key" ($Just 22) (map.get ($Colliding 2) crowded)
+  use test.holds_not "removed key absent" (map.contains ($Colliding 1) crowded)
+
+  let upper: map.Map [Caseless, U32] = map.empty ()
+  let lower: map.Map [Caseless, U32] = map.empty ()
+  for i in 0..40:
+    upper := map.insert ($Caseless $"KEY{i}") i self
+    lower := map.insert ($Caseless $"key{39 - i}") (39 - i) self
+  upper := map.insert ($Caseless "Key7") 7 self
+  use test.eq "keys that match share an entry" 40u32 (map.length upper)
+  use test.eq "lookup ignores case after growth" ($Just 31) (map.get ($Caseless "kEy31") upper)
+  use test.holds "equality is reflexive" (same_value upper upper)
+  use test.holds "equality is symmetric" (same_value upper lower and same_value lower upper)
+  let kept = map.filter (func _ -> _ => true) upper
+  use test.holds "a filter that keeps everything changes nothing" (same_value kept upper)
+  use test.eq "filtered lookup" ($Just 31) (map.get ($Caseless "key31") kept)
+  let doubled = map.map_values (func n => n * 2) upper
+  use test.eq "mapped values keep the key rule" ($Just 62) (map.get ($Caseless "kEy31") doubled)
+  upper := map.remove ($Caseless "kEY31") self
+  use test.holds_not "removal ignores case" (map.contains ($Caseless "KEY31") upper)
+  use test.holds_not "a missing entry makes the maps unequal" (same_value upper lower or same_value lower upper)
+  return ()
+
+io test_wrapper_keys (): test.Report => test.run wrapper_key_checks
+
 func trait_checks (): Unit ! { test.Test } =>
   let table: map.Map [Key, U32] = map.empty ()
   for group in 0..32:
@@ -84,13 +138,6 @@ func trait_checks (): Unit ! { test.Test } =>
   use test.eq "f64 NaNs have the same hash" (map.hash nan64) (map.hash other_nan64)
   use test.eq "f64 signed zeros have the same hash" (map.hash (-0.0f64)) (map.hash 0.0f64)
 
-  let custom: map.Map [U32, U32] = map.empty ()
-  let collide = func (_: U32) => 0u32
-  custom := map.insert_by collide U32.eq 1 11 self
-  custom := map.insert_by collide U32.eq 2 22 self
-  custom := map.remove_by collide U32.eq 1 self
-  use test.eq "custom collision policy probes past a tombstone" ($Just 22) (map.get_by collide U32.eq 2 custom)
-  use test.holds_not "custom policy removed the old key" (map.contains_by collide U32.eq 1 custom)
   return ()
 
 io test_traits (): test.Report => test.run trait_checks
@@ -132,19 +179,14 @@ func automatic_u32_checks (): Unit ! { test.Test } =>
   use test.holds "flat after growth" (table.buckets.length == 0)
   use test.holds "count after removal" (map.length table == 95)
   use test.holds "removed key absent" (map.get 3 table == $Nothing)
-  use test.holds "custom read of zero" (map.get_by map.hash_u32 U32.eq 0 table == $Just 1)
   use test.holds "entry count" ((map.entries table).length == 95)
 
   let mapped = (func (value: U32) => value + 4) <$> table
   use test.holds "same-width mapping stays flat" (mapped.buckets.length == 0)
   use test.holds "mapped zero" (map.get 0 mapped == $Just 5)
   use test.holds "mapped nonzero key" (map.get 285 mapped == $Just 99)
-  table := map.insert_by map.hash_u32 U32.eq 285 200 self
-  use test.holds "capacity survives custom mutation" (table.buckets.length >= 128)
-  use test.holds "zero survives conversion" (map.get 0 table == $Just 1)
-  use test.holds "custom update visible to default lookup" (map.get 285 table == $Just 200)
   table := map.insert 3 2 self
-  use test.holds "default insert after conversion" (map.get 3 table == $Just 2)
+  use test.holds "insert after removal" (map.get 3 table == $Just 2)
   return ()
 
 io test_automatic_u32 (): test.Report => test.run automatic_u32_checks
@@ -161,14 +203,13 @@ func automatic_u64_checks (): Unit ! { test.Test } =>
   use test.holds "U64 count after removal" (map.length table == 63)
   use test.holds "zero removed" (map.get 0 table == $Nothing)
   use test.holds "full-width updated value" (map.get (63 * step) table == $Just (63 + step * 2))
-  use test.holds "custom read of a wide key" (map.get_by map.hash_u64 U64.eq (17 * step) table == $Just (17 + step))
   use test.holds "U64 entry count" ((map.entries table).length == 63)
 
   let mapped = (func (value: U64) => value.to_u32) <$> table
   use test.holds "different-width map values" (map.get (63 * step) mapped == $Just 65)
   use test.holds "mapped U64 count" (map.length mapped == 63)
-  table := map.remove_by map.hash_u64 U64.eq (17 * step) self
-  use test.holds "custom removal visible to default lookup" (map.get (17 * step) table == $Nothing)
+  table := map.remove (17 * step) self
+  use test.holds "wide key removed" (map.get (17 * step) table == $Nothing)
   use test.holds "another wide key survives" (map.get (63 * step) table == $Just (63 + step * 2))
   return ()
 
@@ -341,14 +382,13 @@ func ergonomics_checks (): Unit ! { test.Test } =>
   use test.eq "upsert_own flat64 zero" ($Just 150u64) (f64_own.get 0u64)
   use test.eq "upsert_own flat64 nonzero" ($Just 225u64) (f64_own.get 9u64)
 
-  // upsert_own_by under hash collisions
-  let collide = func (_: U32) => 0u32
-  let col_own: map.Map [U32, #[U32]] = map.empty ()
-  col_own := map.upsert_own_by collide U32.eq 1u32 #[10u32] (func xs => xs.push 10u32) self
-  col_own := map.upsert_own_by collide U32.eq 2u32 #[20u32] (func xs => xs.push 20u32) self
-  col_own := map.upsert_own_by collide U32.eq 1u32 #[11u32] (func xs => xs.push 11u32) self
-  use test.eq "upsert_own_by collision 1" ($Just #[10u32, 11]) (map.get_by collide U32.eq 1u32 col_own)
-  use test.eq "upsert_own_by collision 2" ($Just #[20u32]) (map.get_by collide U32.eq 2u32 col_own)
+  // upsert_own under hash collisions
+  let col_own: map.Map [Colliding, #[U32]] = map.empty ()
+  col_own := self.upsert_own ($Colliding 1) #[10u32] (func xs => xs.push 10u32)
+  col_own := self.upsert_own ($Colliding 2) #[20u32] (func xs => xs.push 20u32)
+  col_own := self.upsert_own ($Colliding 1) #[11u32] (func xs => xs.push 11u32)
+  use test.eq "upsert_own collision 1" ($Just #[10u32, 11]) (col_own.get ($Colliding 1))
+  use test.eq "upsert_own collision 2" ($Just #[20u32]) (col_own.get ($Colliding 2))
 
   // Shell-owned map (inserted borrowed array) still supports further borrowed inserts & reads
   let shared = #[1u32, 2u32]

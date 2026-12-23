@@ -1,0 +1,88 @@
+// Helpers reached from a fork must journal their writes. The same work outside
+// a fork must give the same answer, whichever path reaches the helper.
+type Cell is data = $Cell { xs: #[U32] }
+
+func Cell.poke (cell: own Cell) -> (value: U32): Cell =>
+  cell.xs := poke_all self value
+  return cell
+
+type Step = U32 -> U32
+
+@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => xs.at i
+
+@[noinline]
+func poke_all (xs: own #[U32]) -> (value: U32): #[U32] =>
+  for i in 0..xs.length:
+    xs[i] := xs[i] + value
+  xs := self.push value
+  return xs
+
+@[noinline]
+func apply_each (step: Step) -> (xs: own #[U32]): #[U32] =>
+  for i in 0..xs.length:
+    xs[i] := step xs[i]
+  return xs
+
+@[noinline]
+func speculate (xs: own #[U32]) -> (value: U32): (#[U32], U32) =>
+  let score = fork xs:
+    xs := poke_all self value
+    xs := apply_each (func x => x * 2) self
+    return (xs.at 0) + xs.length
+  return (xs, score)
+
+// Never runs under a fork, so the replaced array is reused in place.
+io carried (n: U32): U32 =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    out := @spark #[i + j | j <- 0..1024]
+  if n == 0: return 0
+  return read out (n % 1024)
+
+io shared (n: U32): U32 =>
+  let ys = #[n, n + 1]
+  let score = fork ys:
+    ys := poke_all self 10
+    return (ys.at 0) * 100 + (ys.at 1) + ys.length
+  ys := poke_all self 1
+  return score * 100 + (ys.at 0) + (ys.at 1) + ys.length
+
+io nested (n: U32): U32 =>
+  let ys = #[n, 7]
+  let outer = fork ys:
+    ys := poke_all self 1
+    let inner = fork ys:
+      ys := poke_all self 100
+      for i in 0..20:
+        ys := self.push i
+      return (ys.at 0) + ys.length
+    return inner * 100 + (ys.at 0) + ys.length
+  return outer * 100 + (ys.at 0) + (ys.at 1) + ys.length
+
+// The fork is two calls below a loop that keeps the array it speculates on.
+io indirect (n: U32): U32 =>
+  let ys = #[n, 7]
+  let total = 0u32
+  for i in 0..4:
+    let (next, score) = speculate ys i
+    ys := next
+    total := self + score
+    ys := apply_each (func x => x + 1) self
+  return total * 100 + (ys.at 0) + (ys.at 1) + ys.length
+
+io callback (n: U32): U32 =>
+  let ys = #[n, 7]
+  let score = fork ys:
+    ys := apply_each (func x => x + n) self
+    return (ys.at 0) + (ys.at 1)
+  ys := apply_each (func x => x * 3) self
+  return score * 1000 + (ys.at 0) + (ys.at 1)
+
+io method (n: U32): U32 =>
+  let cell = $Cell { xs: #[n, 2] }
+  let score = fork cell:
+    cell := self.poke 50
+    return (cell.xs.at 0) + cell.xs.length
+  cell := self.poke 1
+  return score * 1000 + (cell.xs.at 0) + (cell.xs.at 1) + cell.xs.length

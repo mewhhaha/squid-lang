@@ -3668,7 +3668,7 @@ fn tryEmitVectorForLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -4371,7 +4371,7 @@ fn tryEmitVectorReductionLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var element_offset: u32 = 0;
@@ -6393,7 +6393,7 @@ recursive fn planGroup(g: Generator&, f: const Fn&, state: Val, callback: Val, i
 
 fn prepareGroupStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, flags: u32, plan: GroupStep[16]&) -> i64, u32 {
     let m .= g.units[f.unit - 1];
-    if g.s.replaying || g.runtime_().has_fork || info.pattern == 0 || m.node(info.body).tag != core::Tag.suite ||
+    if g.s.replaying || mayFork(g, f) || info.pattern == 0 || m.node(info.body).tag != core::Tag.suite ||
         m.pattern(info.pattern).tag != core::PatternTag.bind || isShadowVal(g, state) { return 0, 0; }
     // Only the canonical loop may overwrite the private iteration locals.
     // The remaining statements check demand and forward the new state.
@@ -7364,7 +7364,7 @@ recursive fn cursorPush(m: const Module&, body: u32, state: u32, back: u32, dept
 // Every backedge keeps the same array or appends to it through a
 // single known consumer. No other code can resize the carried array.
 fn streamCursor(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals) -> u32, Val {
-    if info.kind == core::LoopKind.update_ || g.runtime_().has_fork || f.append_slot != 0xffffffff { return 0, neverVal(); }
+    if info.kind == core::LoopKind.update_ || mayFork(g, f) || f.append_slot != 0xffffffff { return 0, neverVal(); }
     let m .= g.units[f.unit - 1];
     for carry, ci in m.loopCarries(id) {
         let state = g.s.vals[iteration.start + ci];
@@ -7400,7 +7400,7 @@ fn prepareStreamCursor(g: Generator&, f: Fn&, id: u32, state: Val) -> bool {
 // Seeking is independent of that cache and also works for other consumers.
 fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
     source: Val, index: u32, end: u32&, ptr_view_step: u32, range_step: u32&, allow_collect: bool = true) -> bool {
-    if g.runtime_().has_fork || f.append_slot != 0xffffffff || info.pattern == 0 ||
+    if mayFork(g, f) || f.append_slot != 0xffffffff || info.pattern == 0 ||
         (info.kind != core::LoopKind.range && info.kind != core::LoopKind.array) { return false; }
     if info.kind == core::LoopKind.array && tagOf(g, source.ty) != wasmty::Tag.array &&
         tagOf(g, source.ty) != wasmty::Tag.view { return false; }
@@ -7956,7 +7956,7 @@ fn tryEmitArrayStreamVectorReduce(
     complete: bool&,
 ) -> Error {
     plan = SparkVecPlan {};
-    if g.runtime_().has_fork || info.pattern == 0 || info.body == 0 { return Error.none; }
+    if mayFork(g, f) || info.pattern == 0 || info.body == 0 { return Error.none; }
     var arr_base = range.base;
     var mem: u32 = 0;
     let kind = tagOf(g, source.ty);
@@ -8254,7 +8254,7 @@ fn generatorChoice(g: Generator&, f: const Fn&, source: Val, member: u32, kc: Kn
 // Reuse the literal generator's vector loop and its scalar tail. Limit
 // duplication to two choices, testing the table slot once per array.
 fn tryEmitKnownVectorGenerate(g: Generator&, f: Fn&, source: Val, count: u32, element: Ty, step: u32, index: u32, base: u32) -> Error {
-    if source.len != 2 || !isSparkLaneTag(tagOf(g, element)) || g.runtime_().has_fork { return Error.none; }
+    if source.len != 2 || !isSparkLaneTag(tagOf(g, element)) || mayFork(g, f) { return Error.none; }
     let known = findKnownClosure(f, w(g, source, 0), w(g, source, 1));
     if known >= 0 {
         let kc = f.known_closures[known];
@@ -8303,7 +8303,7 @@ fn tryEmitVectorGenerateLoop(
     kc: const KnownClosure&,
     target: u32 = 0xffffffff,
 ) -> Error {
-    if g.runtime_().has_fork || !isSparkLaneTag(elem_tag) {
+    if mayFork(g, f) || !isSparkLaneTag(elem_tag) {
         return Error.none;
     }
     var plan = SparkVecPlan {};
@@ -8466,7 +8466,7 @@ fn tryEmitZippedStreamVectorReduceImpl(
     seed_flags: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var pushes = false;
@@ -8841,7 +8841,7 @@ fn tryEmitMaskedRangeU32ReduceImpl(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     let mr = matchMaskedRangeU32Reduce(g, f, loop_id, info, iteration, carry_in_place);
@@ -9238,7 +9238,7 @@ fn tryEmitVec3MaybeReductionLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var arr_b: u32 = 0;
@@ -9507,7 +9507,7 @@ fn tryEmitVectorEscapeLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
 
@@ -10191,7 +10191,7 @@ fn tryEmitAffineInitLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var s_ci: i64 = -1;
@@ -10813,7 +10813,7 @@ fn tryEmitAosF32RecordLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -12991,7 +12991,7 @@ recursive fn tryEmitFastPushRangeLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     let plan = analyzeFastPushRangeLoop(g, f, loop_id, info, iteration, carry_in_place);
@@ -13050,7 +13050,7 @@ fn tryEmitEuclideanGcdLoop(
     carry_in_place: const bool[64]&,
     done: bool&,
 ) -> Error {
-    if done || g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if done || mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return Error.none;
     }
     var a_ci: i64 = -1;
@@ -14531,7 +14531,7 @@ fn tryEmitU8ElementwiseForLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -14862,7 +14862,7 @@ fn tryEmitU8PopcntAndLoop(
     zipped_views: Vals = Vals {},
     ptr_view: bool = false,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     let is_array = info.kind == core::LoopKind.array;
     if (!is_array && info.kind != core::LoopKind.range) || info.pattern == 0 || info.body == 0 {
         return Error.none;
@@ -15159,7 +15159,7 @@ fn tryEmitU8CasePackU64Loop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || wasm::memory64Enabled() {
+    if mayFork(g, f) || wasm::memory64Enabled() {
         return Error.none;
     }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
@@ -15670,7 +15670,7 @@ fn tryEmitU8CaseAndAdjacentLoop(
     source: Val = neverVal(),
     ptr_view: bool = false,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     let is_array = info.kind == core::LoopKind.array;
     if (!is_array && info.kind != core::LoopKind.range) || info.pattern == 0 || info.body == 0 {
         return Error.none;
@@ -16742,7 +16742,7 @@ fn tryEmitU8EarlyExitLoop(
     zipped_views: Vals = Vals {},
     ptr_view: bool = false,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     let is_array = info.kind == core::LoopKind.array;
     if (!is_array && info.kind != core::LoopKind.range) || info.pattern == 0 || info.body == 0 {
         return Error.none;
@@ -16953,7 +16953,7 @@ fn tryEmitU8ViewStreamLoop(
     end_local: u32,
     ptr_view: bool,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.array || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -17716,7 +17716,7 @@ fn tryEmitU8BitmaskPackLoop(
     index: u32,
     end_local: u32,
 ) -> bool, bool, Error {
-    if g.runtime_().has_fork { return false, false, Error.none; }
+    if mayFork(g, f) { return false, false, Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return false, false, Error.none;
     }
@@ -18335,7 +18335,7 @@ fn prepareThresholdSkipLoop(
     end_loc: u32,
 ) -> ThresholdSkipPlan {
     var plan = ThresholdSkipPlan {};
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return plan;
     }
 
@@ -18978,7 +18978,7 @@ fn tryEmitU64BitwiseForLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -19326,7 +19326,7 @@ fn tryEmitLinesParseU32SimdLoop(
     slots: Words,
     carry_in_place: const bool[64]&,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return Error.none;
     }
 

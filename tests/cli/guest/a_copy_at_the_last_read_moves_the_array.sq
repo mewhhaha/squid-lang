@@ -1,0 +1,110 @@
+// Only a copy that nothing can compare with its source may hand the array over.
+@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => xs.at i
+@[noinline]
+func edit (xs: own #[U32]): #[U32] =>
+  let out = xs
+  if out.length > 0: out[0] := 23
+  return out
+@[noinline]
+func both (a: #[U32]) -> (b: own #[U32]): U32 =>
+  let c = b
+  if c.length < 1: return 0
+  c[0] := 5
+  return (a.at 0) * 100 + c.at 0
+@[noinline]
+func passed (xs: own #[U32]): #[U32] => @copy xs
+
+io last (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  let out = @copy base
+  if out.length < 1: return 0
+  out[0] := 23
+  return read out 0
+io method (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  if base.length < 1: return 0
+  let was = base.at 0
+  let out = base.copy
+  if out.length < 1: return 0
+  out[0] := 23
+  return (read out 0) + was
+io helper (n: U32): U32 =>
+  let out = passed (@array.fill n 17u32)
+  if out.length < 1: return 0
+  out[0] := 23
+  return read out 0
+io later (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  let out = @copy base
+  if out.length < 1: return 0
+  out[0] := 23
+  return (read out 0) * 100 + read base 0
+io grown (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  let out = @copy base
+  out := out.push 4
+  return out.length * 1000 + base.length
+io viewed (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  let view = &base[..]
+  let out = @copy base
+  if out.length < 1: return 0
+  out[0] := 23
+  return (read out 0) * 100 + view.at 0
+io borrowed (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  if base.length < 1: return 0
+  let sum = both base (@copy base)
+  return sum
+io branched (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  let out = if n > 9 then @copy base else edit (@copy base)
+  if out.length < 1: return 0
+  out[0] := out.at 0 + 1
+  return read out 0
+io repeated (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  let sum = 0u32
+  for i in 0..3:
+    let out = @copy base
+    if out.length < 1: return 0
+    out[0] := out.at 0 + 1
+    sum := sum + read out 0
+  return sum
+io constant (n: U32): U32 =>
+  let base = #[17u32, 18, 19]
+  let out = @copy base
+  if out.length < 1: return 0
+  out[0] := out.at 0 + n
+  return read out 0
+io speculated (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  let got = fork base:
+    let out = @copy base
+    if out.length < 1: return 0
+    out[0] := 23
+    return read out 0
+  return got * 100 + read base 0
+@[noinline]
+func keep (xs: &[U32]): U32 => xs.at 0
+type Box is data = $Box { xs: #[U32], n: U32 }
+io held (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  if base.length < 1: return 0
+  let f = base.at
+  let out = base.copy
+  if out.length < 1: return 0
+  out[0] := 23
+  return (out.at 0) * 100 + f 0
+io field (n: U32): U32 =>
+  let box = $Box { xs: @array.fill n 17u32, n: 3 }
+  let out = box.xs.copy
+  if out.length < 1: return 0
+  out[0] := 23
+  return (out.at 0) * 100 + keep &box.xs[..]
+io argument (n: U32): U32 =>
+  let base = @array.fill n 17u32
+  if base.length < 1: return 0
+  let twin = base.copy
+  return (base.at 0) + (keep &twin[..]) + keep &base[..]
