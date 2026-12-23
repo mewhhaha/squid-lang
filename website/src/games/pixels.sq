@@ -1,0 +1,232 @@
+// The screen every pixel game on the examples page draws on: 320 by 200,
+// like the machines the originals ran on. A screen is one array of pixels with
+// a last word that says which sounds to play. The page shows whatever it is
+// handed, so everything you see is drawn here or in the game itself.
+
+pub const width: U32 = 320
+pub const height: U32 = 200
+pub const area: U32 = 64000
+
+// --- Colour, written 0xRRGGBB as on the web ---
+
+// The canvas wants its bytes as red, green, blue, alpha.
+@[inline] pub func ink (rgb: U32): U32 =>
+  0xff000000 | ((rgb & 255) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 255)
+
+@[inline] func channel (a: U32) -> (b: U32) -> (k: U32): U32 => (a * (256 - k) + b * k) >> 8
+
+// Blends two colours. `k` runs from 0, all `a`, to 256, all `b`.
+pub func mix (a: U32) -> (b: U32) -> (k: U32): U32 =>
+  return (channel ((a >> 16) & 255) ((b >> 16) & 255) k << 16)
+    | (channel ((a >> 8) & 255) ((b >> 8) & 255) k << 8)
+    | channel (a & 255) (b & 255) k
+
+// --- Chance ---
+
+@[inline] pub func hash (x: U32): U32 =>
+  let a = (x ^ (x >> 16)) * 0x7feb352d
+  let b = (a ^ (a >> 15)) * 0x846ca68b
+  return b ^ (b >> 16)
+
+// A number from 0 up to 1, the same one every time for the same `x`.
+@[inline] pub func chance (x: U32): F32 => U32.to_f32 (hash x >> 8) / 16777216.0
+
+// --- Distance and direction ---
+
+@[inline] pub func apart (x: F32) -> (y: F32): F32 => sqrt (x * x + y * y)
+
+// The way (x, y) points: 0 is along x, a quarter turn is along y.
+pub func angle (x: F32) -> (y: F32): F32 =>
+  let ax = abs x
+  let ay = abs y
+  let t = min ax ay / max 0.000001 (max ax ay)
+  let s = t * t
+  let small = t * (0.99997726 + s * (-0.33262347 + s * (0.19354346 + s * (-0.11643287 + s * (0.05265332 - s * 0.01172120)))))
+  let quarter = if ay > ax then 1.5707964 - small else small
+  let half = if x < 0.0 then pi - quarter else quarter
+  return if y < 0.0 then 0.0 - half else half
+
+// --- Drawing. Everything off the edge of the screen is skipped. ---
+
+pub func blank (rgb: U32): #[U32] =>
+  let px: #[U32] = Array.create (area + 1) (ink rgb)
+  px[area] := 0
+  return px
+
+@[inline] pub func dot (px: own #[U32]) -> (x: I32) -> (y: I32) -> (rgb: U32): #[U32] =>
+  let cx = I32.to_u32 x
+  let cy = I32.to_u32 y
+  if cx < width and cy < height:
+    let i = cy * width + cx
+    if i < px.length:
+      px[i] := ink rgb
+  return px
+
+pub func rect (px: own #[U32]) -> (x: I32) -> (y: I32) -> (w: I32) -> (h: I32) -> (rgb: U32): #[U32] =>
+  let left = I32.to_u32 (max 0i32 x)
+  let right = I32.to_u32 (clamp 0i32 320i32 (x + w))
+  let top = I32.to_u32 (max 0i32 y)
+  let bottom = I32.to_u32 (clamp 0i32 200i32 (y + h))
+  let colour = ink rgb
+  for cy in top..bottom:
+    for i in (cy * width + left)..(cy * width + right):
+      if i < px.length:
+        px[i] := colour
+  return px
+
+pub func disc (px: own #[U32]) -> (x: F32) -> (y: F32) -> (radius: F32) -> (rgb: U32): #[U32] =>
+  let reach = F32.to_i32 (ceil radius)
+  let mx = F32.to_i32 (floor x)
+  let my = F32.to_i32 (floor y)
+  for row in 0..I32.to_u32 (reach * 2i32 + 1i32):
+    let dy = U32.to_i32 row - reach
+    let left = radius * radius - I32.to_f32 (dy * dy)
+    if left >= 0.0:
+      let half = F32.to_i32 (sqrt left)
+      px := rect self (mx - half) (my + dy) (half * 2i32 + 1i32) 1i32 rgb
+  return px
+
+pub func line (px: own #[U32]) -> (x0: F32) -> (y0: F32) -> (x1: F32) -> (y1: F32) -> (rgb: U32): #[U32] =>
+  let steps = max 1.0 (ceil (max (abs (x1 - x0)) (abs (y1 - y0))))
+  if steps > 2000.0:
+    return px
+  for i in 0..F32.to_u32 steps + 1:
+    let t = U32.to_f32 i / steps
+    px := dot self (F32.to_i32 (floor (x0 + (x1 - x0) * t))) (F32.to_i32 (floor (y0 + (y1 - y0) * t))) rgb
+  return px
+
+// --- Text: capitals, digits and a little punctuation, five pixels square ---
+
+const glyphs: #[U32] = #[
+  0, 0x0421004, 0, 0, 0, 0x1111111, 0, 0x0420000,
+  0x0221082, 0x0821088, 0x1577dd5, 0x0023880, 0x0000088, 0x0003800, 0x0000004, 0x0111110,
+  0x0e9d72e, 0x046108e, 0x1e0ba1f, 0x1e0b83e, 0x1297c42, 0x1f8783e, 0x0e87a2e, 0x1f08884,
+  0x0e8ba2e, 0x0e8bc2e, 0x0020080, 0, 0x0222082, 0x00701c0, 0x0820888, 0x0e09804,
+  0, 0x0e8fe31, 0x1e8fa3e, 0x0f8420f, 0x1e8c63e, 0x1f87a1f, 0x1f87a10, 0x0f84e2f,
+  0x118fe31, 0x0e2108e, 0x070862e, 0x1197251, 0x108421f, 0x11dd631, 0x11cd671, 0x0e8c62e,
+  0x1e8fa10, 0x0e8d64d, 0x1e8fa51, 0x0f8383e, 0x1f21084, 0x118c62e, 0x118c544, 0x118d6aa,
+  0x1151151, 0x1151084, 0x1f1111f, 0, 0, 0, 0, 0,
+]
+
+pub func letters (px: own #[U32]) -> (text: &[U8]) -> (x: I32) -> (y: I32) -> (size: I32) -> (rgb: U32): #[U32] =>
+  let at = x
+  for code in text:
+    let slot = U8.to_u32 code - 32
+    let glyph = if slot < glyphs.length then glyphs[slot] else 0
+    if glyph != 0:
+      for bit in 0u32..25u32:
+        if ((glyph >> (24 - bit)) & 1) == 1:
+          let column = U32.to_i32 (bit % 5)
+          let row = U32.to_i32 (bit / 5)
+          px := rect self (at + column * size) (y + row * size) size size rgb
+    at := self + 6i32 * size
+  return px
+
+pub func wide (text: &[U8]) -> (size: I32): I32 => U32.to_i32 text.length * 6i32 * size - size
+
+// Text with a dark edge, readable over anything.
+pub func label (px: own #[U32]) -> (text: &[U8]) -> (x: I32) -> (y: I32) -> (size: I32) -> (rgb: U32): #[U32] =>
+  px := letters self text (x + size) (y + size) size 0x0d0a24
+  return letters px text x y size rgb
+
+pub func centred (px: own #[U32]) -> (text: &[U8]) -> (y: I32) -> (size: I32) -> (rgb: U32): #[U32] =>
+  return label px text ((320i32 - wide text size) / 2i32) y size rgb
+
+// Decimal digits, right-aligned to end just before `x`.
+pub func number (px: own #[U32]) -> (value: U32) -> (x: I32) -> (y: I32) -> (size: I32) -> (rgb: U32): #[U32] =>
+  let left = value
+  let at = x
+  for ever:
+    at := self - 6i32 * size
+    let slot = left % 10 + 16
+    if slot < glyphs.length:
+      let glyph = glyphs[slot]
+      for shade in 0u32..2u32:
+        let shift = if shade == 0 then size else 0i32
+        let colour = if shade == 0 then 0x0d0a24 else rgb
+        for bit in 0u32..25u32:
+          if ((glyph >> (24 - bit)) & 1) == 1:
+            let column = U32.to_i32 (bit % 5)
+            let row = U32.to_i32 (bit / 5)
+            px := rect self (at + column * size + shift) (y + row * size + shift) size size colour
+    left := self / 10
+    if left == 0:
+      break
+  return px
+
+// --- Sprites: rows of palette letters, one string for the whole picture ---
+
+// Draws `art`, whose rows are `across` characters long. A space or a dot is
+// see-through. Any other character picks a colour: 'a' is the first in `inks`.
+pub func sprite (px: own #[U32])
+  -> (art: &[U8])
+  -> (across: U32)
+  -> (inks: #[U32])
+  -> (x: I32)
+  -> (y: I32)
+  -> (size: I32)
+  -> (flip: Bool): #[U32] =>
+    let count = art.length
+    for i in 0..count:
+      let pick = U8.to_u32 art[i] - 97
+      if pick < inks.length:
+        let column = i % max 1 across
+        let row = U32.to_i32 (i / max 1 across)
+        let cx = U32.to_i32 (if flip then across - 1 - column else column)
+        px := rect self (x + cx * size) (y + row * size) size size inks[pick]
+    return px
+
+// --- Sounds, one bit each. The page has a small synthesizer that knows these. ---
+
+pub const shoot: U32 = 1
+pub const boom: U32 = 2
+pub const pickup: U32 = 4
+pub const jump: U32 = 8
+pub const hurt: U32 = 16
+pub const win: U32 = 32
+pub const lose: U32 = 64
+pub const tick: U32 = 128
+pub const door: U32 = 256
+
+pub func play (px: own #[U32]) -> (sounds: U32): #[U32] =>
+  if area < px.length:
+    px[area] := self | sounds
+  return px
+
+// --- Input. The page sends the same eight numbers to every game. ---
+
+pub const left: U32 = 1
+pub const right: U32 = 2
+pub const up: U32 = 4
+pub const down: U32 = 8
+pub const fire: U32 = 16
+pub const alt: U32 = 32
+pub const start: U32 = 64
+
+pub type Pad is data = $Pad {
+  held: U32,
+  pressed: U32,
+  mouse_x: F32,
+  mouse_y: F32,
+  clicked: Bool,
+}
+
+pub func pad (input: #[F32]): Pad =>
+  if input.length < 5:
+    return $Pad { held: 0, pressed: 0, mouse_x: 0.0, mouse_y: 0.0, clicked: false }
+  return $Pad {
+    held: F32.to_u32 input[0],
+    pressed: F32.to_u32 input[1],
+    mouse_x: input[2],
+    mouse_y: input[3],
+    clicked: input[4] > 0.5,
+  }
+
+pub func Pad.holds (self: Pad) -> (button: U32): Bool => (self.held & button) != 0
+pub func Pad.hits (self: Pad) -> (button: U32): Bool => (self.pressed & button) != 0
+
+// -1, 0 or 1 from a pair of held buttons.
+pub func Pad.axis (self: Pad) -> (less: U32) -> (more: U32): F32 =>
+  let back = if self.holds less then 1.0 else 0.0
+  let forth = if self.holds more then 1.0 else 0.0
+  return forth - back

@@ -12,3 +12,9 @@ declare module "virtual:tour-samples" {
   >;
   export default samples;
 }
+
+/** The parts of the games the site quotes. Made by the `gamesExcerpts` plugin in vite.config.ts. */
+declare module "virtual:games-excerpts" {
+  const excerpts: Record<import("./games/catalogue").GameId, string>;
+  export default excerpts;
+}

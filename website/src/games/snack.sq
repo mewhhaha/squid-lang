@@ -1,0 +1,622 @@
+// Cold Snack: ski downhill, dodge the trees, and do not look back. In 1991
+// something came out of the snow and ate everybody. Here it has tentacles.
+
+import * as px from "./pixels"
+
+const dt: F32 = 0.016666668
+const patch: F32 = 38.0
+const lair: F32 = 9000.0
+
+const tree: U32 = 1
+const sapling: U32 = 2
+const rock: U32 = 3
+const stump: U32 = 4
+const ramp: U32 = 5
+const bump: U32 = 6
+const snowman: U32 = 7
+const flag: U32 = 8
+
+type Item is data = $Item { kind: U32, x: F32, y: F32 }
+
+type Fleck is data = $Fleck { x: F32, y: F32, dx: F32, dy: F32, age: F32, tone: U32 }
+
+type Mode is data = $Title | $Skiing | $Eaten
+
+type Game is data = $Game {
+  track: #[(F32, F32, F32)],
+  flecks: #[Fleck],
+  mode: Mode,
+  seed: U32,
+  time: F32,
+  since: F32,
+  x: F32,
+  y: F32,
+  lift: F32,
+  climb: F32,
+  spin: F32,
+  turn: F32,
+  speed: F32,
+  tumble: F32,
+  safe: F32,
+  camera: F32,
+  style: U32,
+  gates: U32,
+  best: U32,
+  beast_x: F32,
+  beast_y: F32,
+  hunting: Bool,
+  note: U32,
+  note_age: F32,
+  sounds: U32,
+}
+
+// --- The mountain. Nothing is stored: each patch of snow works out what stands on it. ---
+
+func item_at (seed: U32) -> (cx: I32) -> (cy: I32): Item =>
+  let luck = px.hash (seed ^ (I32.to_u32 cx * 73856093) ^ (I32.to_u32 cy * 19349663))
+  let x = (I32.to_f32 cx + 0.15 + px.chance (luck + 1) * 0.7) * patch
+  let y = (I32.to_f32 cy + 0.15 + px.chance (luck + 2) * 0.7) * patch
+  let roll = px.chance (luck + 3)
+  // Woods come and go in wide drifts.
+  let woods = 0.2 + 0.13 * (sin (x * 0.004 + y * 0.0021) + sin (y * 0.0033 - x * 0.0057))
+  let kind = if y < 170.0 and abs x < 90.0 then 0u32
+    else if roll < woods then (if px.chance (luck + 4) < 0.72 then tree else sapling)
+    else if roll < woods + 0.035 then rock
+    else if roll < woods + 0.055 then stump
+    else if roll < woods + 0.08 then ramp
+    else if roll < woods + 0.12 then bump
+    else if roll > 0.992 then snowman
+    else 0
+  return $Item { kind, x, y }
+
+// Slalom gates wander down the hill, one every 260 pixels.
+func gate_at (n: U32): (F32, F32) =>
+  let down = U32.to_f32 n * 260.0 + 300.0
+  return (sin (U32.to_f32 n * 0.7) * 120.0 + sin (U32.to_f32 n * 0.31) * 90.0, down)
+
+// Keeps the way through a gate clear.
+func on_course (x: F32) -> (y: F32): Bool =>
+  let n = F32.to_u32 (max 0.0 (floor ((y - 300.0) / 260.0 + 0.5)))
+  let (gx, gy) = gate_at n
+  return abs (x - gx) < 42.0 and abs (y - gy) < 48.0
+
+func nearby (seed: U32) -> (left: F32) -> (top: F32) -> (wide: F32) -> (high: F32): #[Item] =>
+  let all: #[Item] = #[]
+  let c0 = F32.to_i32 (floor (left / patch))
+  let r0 = F32.to_i32 (floor (top / patch))
+  let columns = F32.to_u32 (wide / patch) + 2
+  let rows = F32.to_u32 (high / patch) + 2
+  for r in 0..rows:
+    for c in 0..columns:
+      let it = item_at seed (c0 + U32.to_i32 c) (r0 + U32.to_i32 r)
+      if it.kind != 0 and not (on_course it.x it.y):
+        all := self.push it
+  return all
+
+// --- Drawing ---
+
+func snow (screen: own #[U32]) -> (left: F32) -> (top: F32): #[U32] =>
+  let ox = F32.to_i32 (floor left)
+  let oy = F32.to_i32 (floor top)
+  let white = px.ink 0xf6faff
+  let soft = px.ink 0xe6effc
+  let deep = px.ink 0xd3e2f7
+  for y in 0..px.height:
+    let wy = oy + U32.to_i32 y
+    let sway = sin (I32.to_f32 wy * 0.021) * 26.0
+    for x in 0..px.width:
+      let wx = ox + U32.to_i32 x
+      let speck = px.hash (I32.to_u32 wx * 7919 + I32.to_u32 wy * 104729)
+      let fall = sin ((I32.to_f32 wx + sway) * 0.045 + I32.to_f32 wy * 0.03) + (px.chance speck - 0.5) * 0.5
+      let i = y * px.width + x
+      if i < screen.length:
+        screen[i] := if speck % 211 == 0 then deep else if fall > 0.93 then soft else white
+  return screen
+
+func shadow (screen: own #[U32]) -> (x: F32) -> (y: F32) -> (w: F32) -> (h: F32): #[U32] =>
+  let rows = F32.to_u32 (h * 2.0) + 1
+  for r in 0..rows:
+    let dy = U32.to_f32 r - h
+    let half = w * sqrt (max 0.0 (1.0 - dy * dy / (h * h)))
+    screen := px.rect self (F32.to_i32 (x - half)) (F32.to_i32 (y + dy)) (F32.to_i32 (half * 2.0)) 1i32 0xb7cdee
+  return screen
+
+func fir (screen: own #[U32]) -> (x: F32) -> (y: F32) -> (size: F32) -> (lean: F32): #[U32] =>
+  screen := shadow self (x + size * 0.45) (y + 1.0) (size * 0.75) (size * 0.17)
+  screen := px.rect self (F32.to_i32 x - 2i32) (F32.to_i32 (y - size * 0.3)) 4i32 (F32.to_i32 (size * 0.3) + 1i32) 0x5a3a28
+  for tier in 0u32..3u32:
+    let base = y - size * (0.22 + U32.to_f32 tier * 0.42)
+    let tall = size * 0.62
+    let wide = size * (0.56 - U32.to_f32 tier * 0.12)
+    let rows = F32.to_u32 tall
+    for r in 0..rows:
+      let t = U32.to_f32 r / tall
+      let half = wide * t
+      let row = F32.to_i32 (base - tall + U32.to_f32 r)
+      let cx = x + lean * (1.0 - t) * U32.to_f32 (tier + 1)
+      let from = F32.to_i32 (cx - half)
+      let span = F32.to_i32 (half * 2.0) + 1i32
+      screen := px.rect self from row span 1i32 0x1f6b52
+      screen := px.rect self from row (span / 2i32) 1i32 0x2f8f62
+      // Snow lies on the side the wind comes from.
+      if t < 0.42 or (r + tier) % 5 == 0:
+        screen := px.rect self from row (span * 2i32 / 5i32 + 1i32) 1i32 0xffffff
+  return screen
+
+func prop (screen: own #[U32]) -> (it: Item) -> (x: F32) -> (y: F32) -> (time: F32): #[U32] =>
+  case it.kind of
+    1 =>
+      screen := fir self x y 34.0 (sin (time * 1.4 + it.x) * 1.2)
+    2 =>
+      screen := fir self x y 19.0 (sin (time * 1.9 + it.x) * 0.9)
+    3 =>
+      screen := shadow self (x + 5.0) (y + 1.0) 11.0 4.0
+      screen := px.disc self x (y - 4.0) 7.0 0x6d7690
+      screen := px.disc self (x + 5.0) (y - 2.0) 5.0 0x565e78
+      screen := px.disc self (x - 1.0) (y - 7.0) 4.5 0xffffff
+    4 =>
+      screen := shadow self (x + 3.0) (y + 1.0) 7.0 2.5
+      screen := px.rect self (F32.to_i32 x - 4i32) (F32.to_i32 y - 6i32) 8i32 7i32 0x6b4630
+      screen := px.rect self (F32.to_i32 x - 4i32) (F32.to_i32 y - 8i32) 8i32 3i32 0xffffff
+    5 =>
+      screen := shadow self (x + 3.0) (y + 2.0) 16.0 3.0
+      for r in 0u32..8u32:
+        let k = U32.to_i32 r
+        let tone = case r / 2 of
+          0 => 0xff5a5f
+          1 => 0xffc83a
+          2 => 0x4fd18b
+          _ => 0x5f8fff
+        screen := px.rect self (F32.to_i32 x - 13i32) (F32.to_i32 y - 7i32 + k) 26i32 1i32 tone
+    6 =>
+      for r in 0u32..5u32:
+        let k = U32.to_i32 r
+        screen := px.rect self (F32.to_i32 x - 5i32 - k * 2i32) (F32.to_i32 y - 5i32 + k) (10i32 + k * 4i32) 1i32 (if r < 2 then 0xffffff else 0xc6d8f2)
+    7 =>
+      screen := shadow self (x + 4.0) (y + 1.0) 10.0 3.0
+      screen := px.disc self x (y - 5.0) 6.0 0xd3e2f7
+      screen := px.disc self (x - 1.0) (y - 6.0) 5.0 0xffffff
+      screen := px.disc self x (y - 14.0) 4.0 0xffffff
+      screen := px.rect self (F32.to_i32 x - 3i32) (F32.to_i32 y - 15i32) 1i32 1i32 0x1a0c2c
+      screen := px.rect self (F32.to_i32 x + 1i32) (F32.to_i32 y - 15i32) 1i32 1i32 0x1a0c2c
+      screen := px.rect self (F32.to_i32 x - 1i32) (F32.to_i32 y - 13i32) 4i32 1i32 0xff8a2e
+      screen := px.rect self (F32.to_i32 x - 4i32) (F32.to_i32 y - 11i32) 8i32 2i32 0xff5a5f
+    _ =>
+      let red = it.x < 0.0
+      screen := shadow self (x + 2.0) (y + 1.0) 5.0 1.5
+      screen := px.rect self (F32.to_i32 x) (F32.to_i32 y - 17i32) 1i32 18i32 0x3a3048
+      let wave = F32.to_i32 (sin (time * 8.0 + y) * 1.5)
+      screen := px.rect self (F32.to_i32 x + 1i32) (F32.to_i32 y - 17i32) 9i32 6i32 (if red then 0xff5a5f else 0x5f8fff)
+      screen := px.rect self (F32.to_i32 x + 8i32) (F32.to_i32 y - 16i32 + wave) 3i32 5i32 (if red then 0xff5a5f else 0x5f8fff)
+  return screen
+
+// You: a small pink squid with a scarf and two skis.
+func skier (screen: own #[U32]) -> (game: Game) -> (x: F32) -> (ground: F32): #[U32] =>
+  let y = ground - game.lift
+  let small = max 3.0 (8.0 - game.lift * 0.08)
+  screen := shadow self (x + 2.0 + game.lift * 0.3) (ground + 2.0) small 2.4
+  if game.tumble > 0.0:
+    let (sine, cosine) = sin_cos (game.tumble * 14.0)
+    screen := px.line self (x - cosine * 12.0) (y - 5.0 - sine * 12.0) (x + cosine * 12.0) (y - 5.0 + sine * 12.0) 0x2a5fd8
+    screen := px.disc self x (y - 6.0) 6.0 0xff7fae
+    screen := px.disc self (x + sine * 3.0) (y - 6.0 + cosine * 3.0) 2.0 0xffffff
+    return px.disc screen (x + sine * 3.0) (y - 6.0 + cosine * 3.0) 1.0 0x1a0c2c
+  let way = game.turn + game.spin
+  let (sine, cosine) = sin_cos way
+  for ski in 0u32..2u32:
+    let off = if ski == 0 then -3.0 else 3.0
+    let sx = x + cosine * off
+    let sy = y - sine * off * 0.5
+    for thick in 0u32..2u32:
+      let t = U32.to_f32 thick
+      screen := px.line self (sx - sine * 8.0 + t) (sy - cosine * 5.0) (sx + sine * 9.0 + t) (sy + cosine * 7.0) (if thick == 0 then 0x2a5fd8 else 0x173a8a)
+  let lean = sine * 3.0
+  // A scarf, streaming out behind.
+  let flap = sin (game.time * 17.0) * 2.0
+  screen := px.line self (x + lean) (y - 6.0) (x + lean - sine * 11.0) (y - 13.0 - cosine * 4.0 + flap) 0xffc83a
+  screen := px.line self (x + lean) (y - 5.0) (x + lean - sine * 11.0) (y - 12.0 - cosine * 4.0 + flap) 0xe89a1a
+  screen := px.disc self (x + lean * 0.5) (y - 4.0) 4.0 0xe0608f
+  screen := px.disc self (x + lean) (y - 10.0) 5.4 0xb84a78
+  screen := px.disc self (x + lean) (y - 10.5) 4.6 0xff7fae
+  screen := px.disc self (x + lean) (y - 15.0) 2.6 0xff7fae
+  screen := px.disc self (x + lean - 1.0) (y - 15.0) 1.0 0xffc2d8
+  let look = F32.to_i32 (sine * 2.4)
+  let ex = F32.to_i32 (x + lean)
+  let ey = F32.to_i32 y - 11i32
+  screen := px.rect self (ex - 3i32 + look) ey 3i32 3i32 0xffffff
+  screen := px.rect self (ex + 1i32 + look) ey 3i32 3i32 0xffffff
+  screen := px.rect self (ex - 2i32 + look) (ey + 1i32) 1i32 2i32 0x1a0c2c
+  screen := px.rect self (ex + 2i32 + look) (ey + 1i32) 1i32 2i32 0x1a0c2c
+  return px.rect screen (ex - 4i32) (F32.to_i32 y - 6i32) 8i32 2i32 0xffc83a
+
+func beast (screen: own #[U32]) -> (game: Game) -> (x: F32) -> (y: F32) -> (fed: Bool): #[U32] =>
+  screen := shadow self (x + 6.0) (y + 3.0) 26.0 7.0
+  for arm in 0u32..7u32:
+    let side = U32.to_f32 arm - 3.0
+    let beat = sin (game.time * 13.0 + U32.to_f32 arm * 1.8)
+    let foot_x = x + side * 9.0 + beat * 4.0
+    let foot_y = y + 4.0 + abs beat * -6.0
+    let knee_x = x + side * 7.5
+    for thick in 0u32..4u32:
+      let t = U32.to_f32 thick
+      let tone = if thick == 0 then 0x9a5fe8 else if thick == 3 then 0x3a1a6a else 0x6b35b8
+      screen := px.line self (knee_x * 0.6 + x * 0.4 + t) (y - 13.0) (knee_x + t) (y - 5.0) tone
+      screen := px.line self (knee_x + t) (y - 5.0) (foot_x + t) foot_y tone
+  let gulp = if fed then abs (sin (game.time * 9.0)) * 3.0 else 0.0
+  screen := px.disc self x (y - 26.0) 17.5 0x3a1a6a
+  screen := px.disc self x (y - 38.0) 12.5 0x3a1a6a
+  screen := px.disc self x (y - 26.0) (16.0 + gulp) 0x6b35b8
+  screen := px.disc self x (y - 38.0) 11.0 0x6b35b8
+  screen := px.disc self (x - 4.0) (y - 40.0) 6.0 0x8a50d8
+  for spot in 0u32..3u32:
+    screen := px.disc self (x + 7.0 - U32.to_f32 spot * 6.0) (y - 45.0 + U32.to_f32 (spot % 2) * 4.0) 1.5 0xb58af5
+  // Two big eyes with cross brows.
+  for eye in 0u32..2u32:
+    let ex = if eye == 0 then x - 7.0 else x + 7.0
+    screen := px.disc self ex (y - 30.0) 5.5 0xffe27a
+    screen := px.disc self ex (y - 29.0) 2.4 0x14081e
+    let tilt = if eye == 0 then 1.0 else -1.0
+    for thick in 0u32..3u32:
+      let t = U32.to_f32 thick
+      screen := px.line self (ex - 6.0) (y - 35.0 - tilt * 2.5 + t) (ex + 6.0) (y - 35.0 + tilt * 2.5 + t) 0x3a1a6a
+  let gape = if fed then 2.0 + gulp else 5.0 + sin (game.time * 11.0) * 2.0
+  screen := px.rect self (F32.to_i32 x - 9i32) (F32.to_i32 y - 21i32) 18i32 (F32.to_i32 gape + 3i32) 0x14081e
+  for tooth in 0u32..4u32:
+    let tx = F32.to_i32 x - 8i32 + U32.to_i32 tooth * 5i32
+    screen := px.rect self tx (F32.to_i32 y - 21i32) 2i32 3i32 0xffffff
+    screen := px.rect self (tx + 1i32) (F32.to_i32 y - 20i32 + F32.to_i32 gape) 2i32 2i32 0xffffff
+  return screen
+
+func note_text (note: U32): #[U8] => case note of
+  1 => b"GATE"
+  2 => b"BIG AIR"
+  3 => b"FULL SPIN"
+  4 => b"DOUBLE SPIN"
+  5 => b"OUCH"
+  _ => b"SOMETHING IS COMING"
+
+func draw (game: Game): #[U32] =>
+  let screen = px.blank 0xf6faff
+  let left = floor (game.camera - 160.0)
+  let top = floor (game.y - 78.0)
+  screen := snow self left top
+  for i in 1..game.track.length:
+    let (x0, y0, w0) = game.track[i - 1]
+    let (x1, y1, w1) = game.track[i]
+    if w0 > 0.0 and w1 > 0.0:
+      screen := px.line self (x0 - 3.0 - left) (y0 - top) (x1 - 3.0 - left) (y1 - top) 0xbcd0ee
+      screen := px.line self (x0 + 3.0 - left) (y0 - top) (x1 + 3.0 - left) (y1 - top) 0xbcd0ee
+  // Everything that stands up, from the top of the hill to the bottom.
+  let items = nearby game.seed (left - 20.0) (top - 10.0) 360.0 262.0
+  let first = F32.to_u32 (max 0.0 ((top - 300.0) / 260.0))
+  for n in first..first + 3:
+    let (gx, gy) = gate_at n
+    items := self.push ($Item { kind: flag, x: gx - 27.0, y: gy })
+    items := self.push ($Item { kind: flag, x: gx + 27.0, y: gy })
+  let me_drawn = false
+  let beast_drawn = not game.hunting
+  let fed = case game.mode of
+    $Eaten => true
+    _ => false
+  while items.length > 0:
+    let pick = 0u32
+    let highest: F32 = 1.0e9
+    for i in 0..items.length:
+      if items[i].y < highest:
+        highest := items[i].y
+        pick := i
+    if not me_drawn and game.y < highest and game.lift < 14.0:
+      me_drawn := true
+      if not fed:
+        screen := skier self game (game.x - left) (game.y - top)
+    if not beast_drawn and game.beast_y < highest:
+      beast_drawn := true
+      screen := beast self game (game.beast_x - left) (game.beast_y - top) fed
+    if pick < items.length:
+      let it = @copy items[pick]
+      let shown = if it.kind == flag then $Item { kind: flag, x: (if it.x < game.camera then -1.0 else 1.0), y: it.y } else it
+      screen := prop self shown (it.x - left) (it.y - top) game.time
+    items := #[@copy items[i] | i <- 0..items.length, i != pick]
+  if not me_drawn and not fed:
+    screen := skier self game (game.x - left) (game.y - top)
+  if not beast_drawn:
+    screen := beast self game (game.beast_x - left) (game.beast_y - top) fed
+  for fleck in game.flecks:
+    screen := px.rect self (F32.to_i32 (fleck.x - left)) (F32.to_i32 (fleck.y - top)) 2i32 2i32 fleck.tone
+  // Snow in the air, near flakes falling faster than far ones.
+  for i in 0u32..70u32:
+    let near = 0.4 + px.chance (i * 5) * 1.2
+    let fx = wrap 330.0 (px.chance (i * 5 + 1) * 330.0 - left * near + sin (game.time + U32.to_f32 i) * 9.0) - 5.0
+    let fy = wrap 210.0 (px.chance (i * 5 + 2) * 210.0 - top * near + game.time * 34.0 * near) - 5.0
+    screen := px.rect self (F32.to_i32 fx) (F32.to_i32 fy) (if near > 1.1 then 2i32 else 1i32) (if near > 1.1 then 2i32 else 1i32) 0xa9c4ea
+  screen := px.rect self 0i32 0i32 320i32 15i32 0x1c2350
+  let metres = F32.to_u32 (max 0.0 (game.y / 10.0))
+  screen := px.letters self b"METRES" 6i32 5i32 1i32 0x8fa8e8
+  screen := px.number self metres 76i32 5i32 1i32 0xffffff
+  screen := px.letters self b"STYLE" 88i32 5i32 1i32 0x8fa8e8
+  screen := px.number self game.style 154i32 5i32 1i32 0xffffff
+  screen := px.letters self b"BEST" 166i32 5i32 1i32 0x8fa8e8
+  screen := px.number self game.best 226i32 5i32 1i32 0xffffff
+  screen := px.letters self b"SPEED" 238i32 5i32 1i32 0x8fa8e8
+  let fast = F32.to_i32 (clamp 0.0 44.0 (game.speed * 0.17))
+  screen := px.rect self 270i32 5i32 44i32 5i32 0x0d1233
+  screen := px.rect self 270i32 5i32 fast 5i32 (if game.speed > 215.0 then 0xff7a5a else 0x4fd18b)
+  if game.note_age < 1.3:
+    screen := px.centred self (note_text game.note) 32i32 1i32 (if game.note == 6 then 0xff7a5a else 0xffe27a)
+  return case game.mode of
+    $Title => do:
+      let words = px.centred screen b"COLD SNACK" 26i32 5i32 0x3f86f0
+      if wrap 1.0 game.time < 0.65:
+        words := px.centred self b"PRESS FIRE" 164i32 2i32 0xff6a5a
+      break words
+    $Skiing => screen
+    $Eaten => px.centred (px.centred screen b"DELICIOUS" 128i32 4i32 0xff7a5a) b"PRESS FIRE" 164i32 2i32 0xffd166
+
+// --- The rules ---
+
+func hear (game: own Game) -> (sound: U32): Game =>
+  game.sounds := self | sound
+  return game
+
+func say (game: own Game) -> (note: U32): Game =>
+  game.note := note
+  game.note_age := 0.0
+  return game
+
+func set_off (game: own Game): Game =>
+  game.seed := px.hash (self + F32.to_u32 (game.time * 60.0))
+  game.x := 0.0
+  game.y := 0.0
+  game.lift := 0.0
+  game.climb := 0.0
+  game.spin := 0.0
+  game.turn := 0.0
+  game.speed := 40.0
+  game.tumble := 0.0
+  game.safe := 0.0
+  game.camera := 0.0
+  game.style := 0
+  game.gates := 0
+  game.hunting := false
+  game.track := #[]
+  game.flecks := #[]
+  game.since := 0.0
+  return game
+
+func create (seed: U32): Game =>
+  let game = $Game {
+    mode: $Title,
+    seed: seed * 31 + 7,
+    time: 0.0,
+    since: 0.0,
+    x: 0.0,
+    y: 0.0,
+    lift: 0.0,
+    climb: 0.0,
+    spin: 0.0,
+    turn: 0.0,
+    speed: 0.0,
+    tumble: 0.0,
+    safe: 0.0,
+    camera: 0.0,
+    style: 0,
+    gates: 0,
+    best: 0,
+    beast_x: 0.0,
+    beast_y: 0.0,
+    hunting: false,
+    track: #[],
+    flecks: #[],
+    note: 0,
+    note_age: 9.0,
+    sounds: 0,
+  }
+  return set_off game
+
+func spray (game: own Game) -> (n: U32) -> (push: F32) -> (tone: U32): Game =>
+  for i in 0..n:
+    let luck = px.hash (F32.to_u32 (game.time * 60.0) * 131 + i * 7)
+    game.flecks := self.push ($Fleck {
+      x: game.x + (px.chance luck - 0.5) * 8.0,
+      y: game.y + 2.0,
+      dx: push + (px.chance (luck + 1) - 0.5) * 60.0,
+      dy: -30.0 - px.chance (luck + 2) * 60.0,
+      age: 0.0,
+      tone,
+    })
+  return game
+
+func hop (game: own Game) -> (climb: F32): Game =>
+  game.climb := climb
+  game.lift := 0.1
+  game.spin := 0.0
+  return hear game px.jump
+
+func landing (game: own Game): Game =>
+  let turns = abs game.spin / tau
+  let whole = floor (turns + 0.5)
+  if abs (turns - whole) > 0.2:
+    game.tumble := 1.1
+    game.speed := 0.0
+    game := say self 5
+    game := hear self px.hurt
+  else if whole >= 1.0:
+    game.style := self + 100 * F32.to_u32 (whole * whole)
+    game := say self (if whole >= 2.0 then 4 else 3)
+    game := hear self px.pickup
+  else if game.speed > 150.0:
+    game.style := self + 20
+  game.spin := 0.0
+  let push = 0.0
+  return spray game 12 push 0xc6d8f2
+
+func ski (game: own Game) -> (steer: F32) -> (tuck: Bool) -> (brake: Bool) -> (leap: Bool): Game =>
+  let was = game.y
+  game.safe := max 0.0 (self - dt)
+  if game.tumble > 0.0:
+    game.tumble := self - dt
+    game.y := self + 26.0 * dt
+    if game.tumble <= 0.0:
+      game.safe := 1.0
+      game.turn := 0.0
+  else if game.lift > 0.0:
+    // In the air, steering spins you round.
+    game.spin := self + steer * 9.5 * dt
+    game.climb := self - 190.0 * dt
+    game.lift := self + game.climb * dt
+    game.x := self + sin game.turn * game.speed * dt
+    game.y := self + cos game.turn * game.speed * dt
+    if game.lift <= 0.0:
+      game.lift := 0.0
+      game := landing self
+  else:
+    game.turn := clamp (-1.35) 1.35 (self + steer * 3.1 * dt)
+    if steer == 0.0:
+      game.turn := self * 0.97
+    let (sine, cosine) = sin_cos game.turn
+    let wanted = if brake then 45.0 else (if tuck then 262.0 else 196.0) * cosine
+    game.speed := self + (wanted - self) * (if wanted > self then 0.016 else 0.035)
+    game.x := self + sine * max 24.0 game.speed * dt
+    game.y := self + cosine * game.speed * dt
+    if leap:
+      game := hop self 62.0
+    if abs steer > 0.0 and game.speed > 90.0 and abs game.turn > 0.5 or brake and game.speed > 60.0:
+      let push = sine * 70.0
+      game := spray self 1 push 0xc6d8f2
+    let seed = game.seed
+    for it in nearby seed (game.x - 50.0) (game.y - 40.0) 100.0 80.0:
+      let dx = abs (it.x - game.x)
+      let dy = abs (it.y - game.y)
+      if it.kind == ramp and dx < 15.0 and dy < 5.0 and game.speed > 60.0:
+        game := hop self (60.0 + game.speed * 0.32)
+        game := say self 2
+      else if it.kind == bump and dx < 8.0 and dy < 4.0 and game.speed > 80.0:
+        game := hop self (24.0 + game.speed * 0.1)
+      else if game.safe <= 0.0 and it.kind != ramp and it.kind != bump and dx < 7.0 and dy < 4.0 and game.lift <= 0.0:
+        game.tumble := 1.3
+        game.speed := 0.0
+        game := say self 5
+        game := spray self 22 0.0 (if it.kind == snowman then 0xff8a2e else 0xc6d8f2)
+        game := hear self px.boom
+  // Through a gate, or past it.
+  let n = F32.to_u32 (max 0.0 ((game.y - 300.0) / 260.0))
+  let (gx, gy) = gate_at n
+  if was < gy and game.y >= gy and abs (game.x - gx) < 27.0:
+    game.gates := self + 1
+    game.style := self + 50
+    game := say self 1
+    game := hear self px.tick
+  game.camera := self + (game.x - self) * 0.09
+  game.track := self.push (game.x, game.y, (if game.lift > 0.0 or game.tumble > 0.0 then 0.0 else 1.0))
+  if game.track.length > 90:
+    game.track := #[game.track[i] | i <- 1..game.track.length]
+  return game
+
+func hunt (game: own Game) -> (from: F32): Game =>
+  if not game.hunting:
+    if game.y > from:
+      game.hunting := true
+      game.beast_x := game.x + 60.0
+      game.beast_y := game.y - 105.0
+      game := say self 6
+      game := hear self px.door
+    return game
+  let gx = game.x - game.beast_x
+  let gy = game.y - game.beast_y
+  let away = max 1.0 (px.apart gx gy)
+  // It gets hungrier the longer you last.
+  let pace = min 300.0 (212.0 + (game.y - from) * 0.0035)
+  game.beast_x := self + gx / away * pace * dt
+  game.beast_y := max (game.y - 135.0) (self + gy / away * pace * dt)
+  if away < 13.0 and game.lift < 24.0:
+    game.mode := $Eaten
+    game.since := 0.0
+    let result = F32.to_u32 (game.y / 10.0) + game.style
+    game.best := max self result
+    game := hear self px.lose
+  return game
+
+// Looks a little way down a few lines and takes the emptiest one.
+func instinct (game: Game): F32 =>
+  let ahead = nearby game.seed (game.x - 130.0) (game.y - 10.0) 260.0 190.0
+  let n = F32.to_u32 (max 0.0 ((game.y - 290.0) / 260.0 + 1.0))
+  let (gx, gy) = gate_at n
+  let wish = clamp (-0.9) 0.9 (px.angle (gy - game.y + 20.0) (gx - game.x))
+  let best: F32 = 1.0e9
+  let choice: F32 = 0.0
+  for k in 0u32..15u32:
+    let way = (U32.to_f32 k - 7.0) * 0.16
+    let (sine, cosine) = sin_cos way
+    let cost = abs (way - wish) * 14.0 + abs (way - game.turn) * 5.0
+    for it in ahead:
+      if it.kind != ramp and it.kind != bump:
+        let dx = it.x - game.x
+        let dy = it.y - game.y
+        let along = dx * sine + dy * cosine
+        let aside = abs (dx * cosine - dy * sine)
+        if along > 0.0 and along < 150.0 and aside < 13.0:
+          cost := self + (150.0 - along) * (1.3 - aside * 0.05)
+    if cost < best:
+      best := cost
+      choice := way
+  let off = choice - game.turn
+  return if off > 0.06 then 1.0 else if off < -0.06 then -1.0 else 0.0
+
+func drift (game: own Game): Game =>
+  let left: #[Fleck] = #[]
+  for i in 0..game.flecks.length:
+    let fleck = @copy game.flecks[i]
+    fleck.x := self + fleck.dx * dt
+    fleck.y := self + fleck.dy * dt
+    fleck.dy := self + 220.0 * dt
+    fleck.age := self + dt
+    if fleck.age < 0.5:
+      left := self.push fleck
+  game.flecks := left
+  return game
+
+func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
+  let pad = px.pad input
+  game.time := self + dt
+  game.since := self + dt
+  game.note_age := self + dt
+  game.sounds := 0
+  game := drift self
+  let go = game.since > 0.7 and (pad.hits px.fire or pad.hits px.start)
+  case game.mode of
+    $Skiing =>
+      let steer = pad.axis px.left px.right
+      game := ski self steer (pad.holds px.down) (pad.holds px.up) (pad.hits px.fire)
+      game := hunt self lair
+    $Title =>
+      let steer = if game.lift > 0.0 and game.climb > -60.0 and game.speed > 190.0 then 0.0 else instinct game
+      game := ski self steer (sin (game.time * 0.4) > 0.3) false false
+      game := hunt self 700.0
+      game.note_age := 9.0
+      game.sounds := 0
+      // Nobody gets eaten on the title screen. Not all the way.
+      case game.mode of
+        $Eaten =>
+          game := set_off self
+          game.best := 0
+          game.mode := $Title
+        _ => ()
+      if game.y > 7000.0:
+        game := set_off self
+      if pad.hits px.fire or pad.hits px.start:
+        game := set_off self
+        game.mode := $Skiing
+        game := hear self px.pickup
+    $Eaten =>
+      if go:
+        game := set_off self
+        game.mode := $Skiing
+        game := hear self px.pickup
+  let sounds = game.sounds
+  let screen = px.play (draw game) sounds
+  return (game, screen)
+
+#process const game: Process [U32, #[F32], #[U32]] = {
+  init: create,
+  step: step,
+}
