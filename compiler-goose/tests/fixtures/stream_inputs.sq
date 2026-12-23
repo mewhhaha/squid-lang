@@ -32,6 +32,8 @@ io run (n: U32): U32 => sum_if ($Gate n) (n != 0)
 
 io forced (n: U32): U32 => sum_if ($Gate n) true
 
+io dormant (n: U32): U32 => iter.from_iterable ($Gate n) |> iter.take n |> iter.sum
+
 io opened (n: U32): U32 => read ($Gate n)
 
 io through (n: U32): #[U32] =>

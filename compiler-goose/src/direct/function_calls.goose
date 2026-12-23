@@ -895,12 +895,29 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         f.lexical_len = 0;
         f.inline_operation_frame = operation_frame;
     }
-    let body_val, b_err = stmt(g, f, final_body);
+    // In flat_map, a callback often constructs a stream for each
+    // element. Its arguments are already in locals. A straight-line
+    // return can keep those locals until the inner traversal finishes.
+    var delivery = final_body;
+    var stream = false;
+    if operation_frame == 0xffffffff && peeled == (eval_args.len as i64) && isStreamType(g, after_ty) {
+        let lm .= g.units[kc.unit - 1];
+        let tail = peelStreamExpr(lm, final_body);
+        var budget: i64 = 32;
+        if streamConstruction(g, lm, [], Vals {}, tail, [], budget) {
+            stream = true;
+            delivery = tail;
+        }
+    }
+    let first_closure = f.known_closures_len;
+    let body_val, b_err = stmt(g, f, delivery);
     if threaded { f.loop_cell = saved_cell; }
     f.inline_operation_frame = saved_frame;
     f.lexical_len = saved_lexical;
     var final_err = b_err;
-    if final_err == Error.none {
+    if final_err == Error.none && stream && body_val.ty == after_ty && !s.slots[slot].present {
+        forwardFactoryResult(g, f, slot, exit, first_closure, body_val);
+    } else if final_err == Error.none {
         let derr = deliver(g, f, body_val, slot, final_body);
         if derr == Error.unsupported { g.recordFailure(g.units[kc.unit - 1], final_body); }
         else if derr != Error.none { final_err = derr; }
@@ -3371,7 +3388,7 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
         let children = tm.children(outer);
         let local = tm.node(children[0]);
         if local.tag != core::Tag.bind || local.c != 0 || tm.node(local.b).tag != core::Tag.closure { return 0; }
-        if !plainFactoryCaptures(g, tm, body, direct, local.b, []) { return 0; }
+        if !plainFactoryCaptures(g, tm, tm.bodyParameters(body), direct, local.b, []) { return 0; }
         bound = local.a;
         root = forwardingRoot(tm, children[1]);
     }
@@ -3397,7 +3414,7 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
         if !adapter || !adapter.is_function || am.bodyParameters(adapter).len <= supplied { return 0; }
         closure = adapter_head.b;
     }
-    if !plainFactoryCaptures(g, tm, body, direct, closure, [bound]) { return 0; }
+    if !plainFactoryCaptures(g, tm, tm.bodyParameters(body), direct, closure, [bound]) { return 0; }
     return outer;
 }
 
@@ -3615,12 +3632,22 @@ fn isStreamType(g: Generator&, ty: Ty) -> bool {
     return true;
 }
 
+// A single exit needs no join. Keep the concrete closures and their
+// captured locals available after the inlined block closes.
+fn forwardFactoryResult(g: Generator&, f: Fn&, slot: u32, exit: u32, start: i64, value: Val) {
+    for i in start..f.known_closures_len {
+        f.known_closures[i].depth = exit - 1;
+    }
+    g.s.slots[slot] = emit::Slot { true, value };
+}
+
 // A helper returning a push stream can hide a partial map/take/skip behind
 // a call boundary. Keep the actual result and captures of a straight-line
 // construction in the caller. This is not a purity proof: all calls still
 // run in order, and the callback walk separately proves what may be skipped.
 fn returnedStreamRoot(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals, after: Ty) -> u32 {
     if !isStreamType(g, after) { return 0; }
+    let params = m.bodyParameters(body);
     let root = forwardingRoot(m, body.root);
     let n = m.node(root);
     var tail = root;
@@ -3635,32 +3662,32 @@ fn returnedStreamRoot(g: Generator&, m: const Module&, body: const core::Body&, 
         for i in 0..(stmts.len - 1) {
             let local = m.node(stmts[i]);
             if local.tag != core::Tag.bind || local.c != 0 ||
-                !streamConstruction(g, m, body, direct, local.b, bound[0..count], budget) { return 0; }
+                !streamConstruction(g, m, params, direct, local.b, bound[0..count], budget) { return 0; }
             bound[count] = local.a;
             count += 1;
         }
         tail = forwardingRoot(m, stmts[stmts.len - 1]);
     }
-    if !streamConstruction(g, m, body, direct, tail, bound[0..count], budget) { return 0; }
+    if !streamConstruction(g, m, params, direct, tail, bound[0..count], budget) { return 0; }
     return root;
 }
 
-recursive fn streamConstruction(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals,
+recursive fn streamConstruction(g: Generator&, m: const Module&, params: const core::Parameter[:], direct: Vals,
     id: u32, bound: const u32[:], budget: i64&) -> bool {
     if id == 0 || budget <= 0 { return false; }
     budget -= 1;
     let n = m.node(id);
     match n.tag {
         reference, constant => { return true; },
-        closure => { return plainFactoryCaptures(g, m, body, direct, id, bound); },
-        project => { return streamConstruction(g, m, body, direct, n.a, bound, budget); },
+        closure => { return plainFactoryCaptures(g, m, params, direct, id, bound); },
+        project => { return streamConstruction(g, m, params, direct, n.a, bound, budget); },
         apply, scalar => {
-            return streamConstruction(g, m, body, direct, n.a, bound, budget) &&
-                (n.b == 0 || streamConstruction(g, m, body, direct, n.b, bound, budget));
+            return streamConstruction(g, m, params, direct, n.a, bound, budget) &&
+                (n.b == 0 || streamConstruction(g, m, params, direct, n.b, bound, budget));
         },
         call => {
             for arg in m.call(id).arguments {
-                if !streamConstruction(g, m, body, direct, arg, bound, budget) { return false; }
+                if !streamConstruction(g, m, params, direct, arg, bound, budget) { return false; }
             }
             return true;
         },
@@ -3668,10 +3695,9 @@ recursive fn streamConstruction(g: Generator&, m: const Module&, body: const cor
     }
 }
 
-fn plainFactoryCaptures(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals, closure: u32, bound: const u32[:]) -> bool {
+fn plainFactoryCaptures(g: Generator&, tm: const Module&, params: const core::Parameter[:], direct: Vals, closure: u32, bound: const u32[:]) -> bool {
     let captures = tm.closureCaptures(closure);
     if captures.len > 8 { return false; }
-    let params = tm.bodyParameters(body);
     for binding in captures {
         var found = false;
         for local in bound {
@@ -5358,13 +5384,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     var final_err = b_err;
     if final_err == Error.none {
         if factory != 0 && body_val.ty == after {
-            // Delivering through a join would materialize the partial and
-            // discard its captured lambda at close(). Keep the original
-            // locals and their concrete environments for this single exit.
-            for i in first_closure..f.known_closures_len {
-                f.known_closures[i].depth = exit - 1;
-            }
-            s.slots[slot] = emit::Slot { true, body_val, 0, Val {} };
+            forwardFactoryResult(g, f, slot, exit, first_closure, body_val);
         } else if use_flat_sum {
             if body_val.ty != wasmty::never {
                 if fallthrough_flat_used {

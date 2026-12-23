@@ -45,9 +45,7 @@ pub func Seekable.drive_steps (source: Seekable f)
 
 /// Push any iterable accepted by `for`, stopping as soon as the consumer does.
 @[inline]
-pub func from_iterable values => produce:
-  for value in values:
-    yield value
+pub func from_iterable (values: [a]): [a] => values
 
 /// Push every `U32` in `[start, end)`.
 @[inline]

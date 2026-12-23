@@ -1,0 +1,18 @@
+pub func transform (c: U8): U32 =>
+  let x = c.to_u32
+  for i in 0..5:
+    x := (self ^ (self >> 7)) * 0x7feb352du32 + i
+  return x + 17
+
+pub func checked (c: U8): U32 =>
+  let x = c.to_u32
+  for i in 0..5:
+    x := (x + i) / c.to_u32
+  return x
+
+pub func short (c: U8): U32 =>
+  let x = c.to_u32
+  for i in 0..5:
+    if x == 9: break
+    x := self + 1
+  return x

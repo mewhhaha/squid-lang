@@ -62,3 +62,21 @@ io raw (n: U32): U32 =>
 
 io typed (n: U32): U32 =>
   return iter.range 0 n |> iter.map (func x => x * 3) |> run_typed
+
+io expanded (n: U32): #[U32] =>
+  let (visits, sum) = do visits:
+    use total <- iter.range 0 8
+      |> iter.map record
+      |> iter.flat_map (func x => iter.range x (x + 3))
+      |> iter.take n
+      |> iter.sum
+    break total
+  return #[visits, sum]
+
+io choose (n: U32): #[U32] =>
+  return iter.range 0 n
+    |> iter.flat_map (func x =>
+      if x == 0: return iter.range 10 12
+      return iter.range x (x + 1))
+    |> iter.take 4
+    |> iter.collect_array

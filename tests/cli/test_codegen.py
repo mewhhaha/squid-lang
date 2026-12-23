@@ -57,7 +57,7 @@ class Codegen(unittest.TestCase):
 
     def test_stream_adapters_stay_in_the_producer_loop(self):
         module, wat = self.build("../../benchmarks/iterators/transformers", "--no-cache")
-        for name in ("enumerate", "adjacent_pairs", "flatten"):
+        for name in ("enumerate", "adjacent_pairs", "flatten", "flat_map"):
             body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
             self.assertIn("loop", body)
             self.assertNotIn("call_indirect", body)
@@ -73,6 +73,7 @@ class Codegen(unittest.TestCase):
             self.assertEqual(cli("run", module, "enumerate", str(n)), str(numbered))
             self.assertEqual(cli("run", module, "adjacent_pairs", str(n)), str(adjacent))
             self.assertEqual(cli("run", module, "flatten", str(n)), str(n * 21))
+            self.assertEqual(cli("run", module, "flat_map", str(n)), str(sum(2 * x + 1 for x in xs)))
 
     def test_conversion_in_discarded_validation_result(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/conversion/main", "--no-cache")
@@ -487,13 +488,21 @@ io run (n: U32): U32 =>
             return body
 
         self.assertEqual(instructions("typed"), instructions("raw"))
+        self.assertNotIn("call $runtime.stack", instructions("expanded").split("loop", 1)[1])
         for n in (0, 1, 2, 3, 5, 6, 20, 93, 511):
             values = [3 * (i + n) for i in range(n)]
             selected = sum(x + 1 for x in values if x % 2 == 0 and x % 5 != 0)
             matches = {((i * 73 + 19) & 65535) + 1 != n for i in range(n)}
             # Skip still invokes both mappers. Take stops after the fifth input.
             trace = [min(n, 5), sum(2 * i + 3 for i in range(2, min(n, 5)))]
+            expanded = [2 * i + j for i in range(8) for j in range(3)][:n]
+            visits = (len(expanded) + 2) // 3
+            choices = []
+            if n:
+                choices = [10, 11] + list(range(1, n))
             with self.subTest(n=n):
+                self.assertEqual(cli("run", module, "expanded", str(n)), f"#[{visits}, {sum(expanded)}]")
+                self.assertEqual(cli("run", module, "choose", str(n)), "#" + str(choices[:4]))
                 self.assertEqual(cli("run", module, "selected", str(n)), str(selected))
                 self.assertEqual(cli("run", module, "same", str(n)), str(len(matches) <= 1).lower())
                 self.assertEqual(cli("run", module, "trace", str(n)), f"#{trace}")
@@ -529,6 +538,7 @@ io run (n: U32): U32 =>
         for n in (0, 1, 5, 17):
             with self.subTest(n=n):
                 self.assertEqual(cli("run", module, "run", str(n)), str(n or 7))
+                self.assertEqual(cli("run", module, "dormant", str(n)), str(n))
                 self.assertEqual(cli("run", module, "opened", str(n)), str(2 * n + 1))
                 self.assertEqual(cli("run", module, "adjusted", str(n)), str(sum(range(2, n + 2))))
                 items = [3, 5, 10, 11]

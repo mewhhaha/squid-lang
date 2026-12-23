@@ -1,0 +1,32 @@
+import { transform, checked, short } from "./rounds"
+import * as iter from "std/iter"
+
+io direct (xs: #[U8]): U32 =>
+  let sum = 11u32
+  for c in xs:
+    sum := self + transform c
+  return sum
+
+io mapped (xs: #[U8]): U32 =>
+  return xs |> iter.map transform |> iter.sum
+
+io typed (xs: #[U8]): U32 =>
+  return iter.from_array xs |> iter.map transform |> iter.map (func x => x * 7) |> iter.sum
+
+io generic (xs: #[U8]): U32 =>
+  return iter.from_iterable xs |> iter.map transform |> iter.sum
+
+io converted (xs: #[U8]): U32 =>
+  let sum = 13u32
+  for c in xs:
+    sum := self ^ (c.to_u32 + 255)
+  return sum
+
+io guarded (xs: #[U8]): U32 =>
+  return xs |> iter.map checked |> iter.sum
+
+io stopped (xs: #[U8]): U32 =>
+  return xs |> iter.map checked |> iter.take 1 |> iter.sum
+
+io branched (xs: #[U8]): U32 =>
+  return xs |> iter.map short |> iter.sum

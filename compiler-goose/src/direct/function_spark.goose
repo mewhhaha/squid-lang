@@ -1070,6 +1070,32 @@ recursive fn checkVecCall(
     return ok;
 }
 
+// A short range inside a mapper carries one independent state per
+// lane. Every lane runs the same number of iterations. Only the exact
+// straight-line, total update is eligible.
+fn vectorUpdate(plan: const SparkVecPlan&, m: const Module&, id: u32) -> u32 {
+    let info = m.loopInfo(id);
+    let carries = m.loopCarries(id);
+    if plan.is_range || info.kind != core::LoopKind.range || info.pattern == 0 || info.can_exit || carries.len != 1 ||
+        m.pattern(info.pattern).tag != core::PatternTag.bind || plan.locals_len + 2 > 64 { return 0; }
+    let valid, count = matchSparkConstNonZeroU32(m, info.end);
+    if !valid || count > 16 || !isConstIntVal(m, info.first, 0) { return 0; }
+    let carry = carries[0];
+    let input = findVecLocal(plan, m.unit, carry.incoming);
+    if input < 0 || plan.locals[input].tag != wasmty::Tag.u32_ { return 0; }
+    if m.node(info.body).tag != core::Tag.suite { return 0; }
+    let stmts = m.children(info.body);
+    if stmts.len != 1 { return 0; }
+    let update = m.node(stmts[0]);
+    if update.tag != core::Tag.bind || update.c != 1 || update.a != carry.backedge { return 0; }
+    return update.b;
+}
+
+fn bindVecWord(plan: SparkVecPlan&, unit: u32, binding: u32, loc: u32 = 0) {
+    plan.locals[plan.locals_len] = SparkVecLocal { unit: unit, binding: binding, tag: wasmty::Tag.u32_, vlocal: loc };
+    plan.locals_len += 1;
+}
+
 // Recursive vectorizability validator & affine-stream collector.
 recursive fn checkVecExpr(
     g: Generator&,
@@ -1239,6 +1265,17 @@ recursive fn checkVecExpr(
                         invariant: inv,
                     };
                     plan.locals_len += 1;
+                } else if cn.tag == core::Tag.loop_ {
+                    let rhs = vectorUpdate(plan, m, child);
+                    if rhs == 0 { ok = false; break; }
+                    let carry = m.loopCarries(child)[0];
+                    let outer = plan.locals_len;
+                    bindVecWord(plan, m.unit, carry.iteration);
+                    bindVecWord(plan, m.unit, m.pattern(m.loopInfo(child).pattern).a);
+                    ok = checkVecExpr(g, f, plan, m, env, rhs, inline_depth, depth + 1, false);
+                    plan.locals_len = outer;
+                    if !ok { break; }
+                    bindVecWord(plan, m.unit, carry.outgoing);
                 } else if cn.tag == core::Tag.pattern_bind && cn.c == 0 {
                     let pat = m.pattern(cn.a);
                     if pat.tag != core::PatternTag.bind && pat.tag != core::PatternTag.wildcard { ok = false; break; }
@@ -2026,6 +2063,28 @@ recursive fn emitVecExpr(
                         scalar_local: sl,
                     };
                     plan.locals_len += 1;
+                } else if cn.tag == core::Tag.loop_ {
+                    let info = m.loopInfo(child);
+                    let carry = m.loopCarries(child)[0];
+                    let input = findVecLocal(plan, m.unit, carry.incoming);
+                    let state = local(g, f, VT_v128);
+                    lget(g, plan.locals[input].vlocal); lset(g, state);
+                    let index = constLocal(g, f, 0);
+                    let lane = local(g, f, VT_v128);
+                    let top = open(g, f, OP_loop);
+                    lget(g, index); simdOp(g, SIMD_i32x4_splat); lset(g, lane);
+                    let outer = plan.locals_len;
+                    bindVecWord(plan, m.unit, carry.iteration, state);
+                    bindVecWord(plan, m.unit, m.pattern(info.pattern).a, lane);
+                    let rhs = m.node(m.children(info.body)[0]).b;
+                    let err = emitVecExpr(g, f, plan, m, env, rhs, false);
+                    if err != Error.none { plan.locals_len = mark; return err; }
+                    lset(g, state);
+                    lget(g, index); i32Const(g, 1); op(g, OP_i32_add); ltee(g, index);
+                    i32Const(g, m.node(info.end).a); op(g, OP_i32_lt_u); br(g, f, OP_br_if, top);
+                    close(g, f);
+                    plan.locals_len = outer;
+                    bindVecWord(plan, m.unit, carry.outgoing, state);
                 } else {
                     let pat = m.pattern(cn.a);
                     let bty, _ = lowerInEnv(g, m, m.typeOf(cn.b), env);
@@ -7498,7 +7557,7 @@ fn binaryStreamStage(g: Generator&, f: Fn&, mapper: u32, reduction: StreamReduct
     return true;
 }
 
-fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes: bool, reduction: StreamReduction&) -> bool {
+fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes: bool, reduction: StreamReduction&, input: Ty = wasmty::u32_) -> bool {
     var kc_idx = streamClosure(g, f, step_b);
     // At most three unary maps, plus the optional pair map and the final reducer.
     let limit: i64 = if zipped { 5 } else { 4 };
@@ -7579,7 +7638,7 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
             if first == 0 { return false; }
             value = peelStreamExpr(fm, stmts[1]);
             if value == 0 { return false; }
-        } else if signature.a != wasmty::u32_ {
+        } else if signature.a != (if hop == 0 { input } else { wasmty::u32_ }) {
             return false;
         }
         if fk.kind == 1 {
@@ -7598,23 +7657,23 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
     return false;
 }
 
-fn bindStreamStage(plan: SparkVecPlan&, stage: StreamStage, first: u32, second: u32) {
+fn bindStreamStage(plan: SparkVecPlan&, stage: StreamStage, first: u32, second: u32, at: i64 = 0) {
     plan.spark_unit = stage.unit;
     plan.iter_binding = if stage.second == 0 { stage.param } else { 0 };
     plan.locals_len = if stage.second == 0 { 1 } else { 2 };
-    plan.locals[0] = SparkVecLocal { unit: stage.unit, binding: stage.param, tag: wasmty::Tag.u32_, vlocal: first };
+    plan.locals[0] = SparkVecLocal { unit: stage.unit, binding: stage.param, tag: if at == 0 { plan.iter_tag } else { wasmty::Tag.u32_ }, vlocal: first };
     if stage.second != 0 {
         plan.locals[1] = SparkVecLocal { unit: stage.unit, binding: stage.second, tag: wasmty::Tag.u32_, vlocal: second };
     }
 }
 
-fn checkStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: const StreamReduction&) -> bool {
+fn checkStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: const StreamReduction&, input: Ty = wasmty::u32_) -> bool {
     plan.is_range = false;
-    plan.iter_tag = wasmty::Tag.u32_;
+    plan.iter_tag = tagOf(g, input);
     plan.out_tag = wasmty::Tag.u32_;
     plan.budget = 256;
-    for stage in reduction.stages[..reduction.count] {
-        bindStreamStage(plan, stage, 0, 0);
+    for stage, at in reduction.stages[..reduction.count] {
+        bindStreamStage(plan, stage, 0, 0, at);
         if !checkVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, 0, 0, false) ||
             plan.streams_len != 0 || plan.hoisted_len != 0 { return false; }
     }
@@ -7639,6 +7698,7 @@ fn plainViewReduction(reduction: const StreamReduction&, width: u32) -> bool {
 fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: const StreamReduction&,
     base_a: u32, base_b: u32, index: u32, simd_n: u32, cloc: u32, width: u32 = 16, mem: u32 = 0) -> Error {
     let zipped = reduction.count > 0 && reduction.stages[0].second != 0;
+    let bytes = plan.iter_tag == wasmty::Tag.u8_;
     lget(g, simd_n);
     let guard_if = open(g, f, OP_if_);
     let ptr_a = local32(g, f); lget(g, base_a); lset(g, ptr_a);
@@ -7669,15 +7729,19 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
     for ustep in 0..vectors {
         let slot = vectors - 1 - ustep;
         let off = (slot as u32) * 16;
-        lget(g, ptr_a); simdMemOpMem(g, SIMD_v128_load, 2, off, mem);
-        for stage in reduction.stages[..reduction.count] {
+        if bytes {
+            emitLoadU8x4(g, ptr_a, 0xffffffff, (slot as u32) * 4);
+        } else {
+            lget(g, ptr_a); simdMemOpMem(g, SIMD_v128_load, 2, off, mem);
+        }
+        for stage, at in reduction.stages[..reduction.count] {
             if stage.second != 0 {
                 lset(g, vla);
                 lget(g, ptr_b); simdMemOp(g, SIMD_v128_load, 2, off); lset(g, vlb);
                 bindStreamStage(plan, stage, vla, vlb);
             } else {
                 lset(g, vcur);
-                bindStreamStage(plan, stage, vcur, 0);
+                bindStreamStage(plan, stage, vcur, 0, at);
             }
             let error = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
             if error != Error.none { return error; }
@@ -7697,7 +7761,8 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
         lset(g, target_acc);
     }
 
-    lget(g, ptr_a); i32Const(g, width * 4); op(g, OP_i32_add); lset(g, ptr_a);
+    let stride: u32 = if bytes { 1 } else { 4 };
+    lget(g, ptr_a); i32Const(g, width * stride); op(g, OP_i32_add); lset(g, ptr_a);
     if zipped { lget(g, ptr_b); i32Const(g, width * 4); op(g, OP_i32_add); lset(g, ptr_b); }
     lget(g, rem); i32Const(g, width); op(g, OP_i32_sub); ltee(g, rem);
     br(g, f, OP_br_if, r_top);
@@ -7759,7 +7824,10 @@ fn tryEmitArrayStreamVectorReduce(
         let ada = findDirectArrayBySlot(f, w(g, source, 0));
         if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
     } else { return Error.none; }
-    if tagOf(g, g.types.node(source.ty).a) != wasmty::Tag.u32_ { return Error.none; }
+    let elem = g.types.node(source.ty).a;
+    let bytes = elem == wasmty::u8_ && kind == wasmty::Tag.array;
+    if !bytes && tagOf(g, elem) != wasmty::Tag.u32_ { return Error.none; }
+    let input = if bytes { wasmty::u8_ } else { wasmty::u32_ };
 
     var acc_ci: i64 = -1;
     var pushes = false;
@@ -7863,15 +7931,15 @@ fn tryEmitArrayStreamVectorReduce(
                 reduction.is_xor = red == core::Op.bit_xor;
                 matched = scan != core::Op.none && red != core::Op.none;
             } else {
-                matched = matchStreamReduction(g, f, step, false, pushes, reduction);
+                matched = matchStreamReduction(g, f, step, false, pushes, reduction, input);
             }
         }
     }
-    if !matched { return Error.none; }
+    if !matched || (bytes && (is_scan || reduction.count == 0 || reduction.divisor != 0)) { return Error.none; }
     let state = g.s.vals[iteration.start + acc_ci];
     let offset: u32 = if pushes { 1 } else { 0 };
     let cloc = w(g, state, offset);
-    if !is_scan && !checkStreamReduction(g, f, plan, reduction) { return Error.none; }
+    if !is_scan && !checkStreamReduction(g, f, plan, reduction, input) { return Error.none; }
     // A speculative base of zero means the scalar path must validate
     // each read. This also preserves a zero-length view's empty traversal.
     var limit = end_local;
@@ -7893,7 +7961,7 @@ fn tryEmitArrayStreamVectorReduce(
         return Error.none;
     }
     var width: u32 = 16;
-    if kind == wasmty::Tag.view { width = 4; }
+    if kind == wasmty::Tag.view || bytes { width = 4; }
     // A plain wrapping sum or XOR can reduce the short prefix first.
     // Avoid a second loop with per-item dispatch for one to three words.
     let plain_view = plainViewReduction(reduction, width);

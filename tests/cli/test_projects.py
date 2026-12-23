@@ -524,6 +524,61 @@ io run (n: U32): U32 =>
                 self.wasm.write_bytes(build.wasm)
                 self.assertEqual(cli("run", self.wasm, "offset", "37"), str(expected))
 
+    def test_byte_stream_reductions_follow_mapper_edits(self):
+        examples = ROOT / "compiler-goose/tests/fixtures/byte_stream"
+        for path in examples.glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        mapper = self.tmp / "rounds.sq"
+        original = mapper.read_text()
+
+        def transform(x, rounds):
+            for i in range(rounds):
+                x = ((x ^ (x >> 7)) * 0x7feb352d + i) & 0xffffffff
+            return (x + 17) & 0xffffffff
+
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+            vector = ("direct", "mapped", "typed", "generic", "converted")
+            for name in (*vector, "guarded", "stopped", "branched"):
+                body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
+                self.assertEqual("v128.load32_zero" in body, name in vector, name)
+            for n in (0, 1, 3, 4, 5, 7, 15, 16, 17, 31, 32, 33, 67, 256):
+                xs = [(73 * i + 19) & 255 for i in range(n)]
+                total = sum(transform(x, 5) for x in xs)
+                converted = 13
+                branched = 0
+                for x in xs:
+                    converted ^= x + 255
+                    for _ in range(5):
+                        if x == 9:
+                            break
+                        x += 1
+                    branched += x
+                for name, result in [("direct", 11 + total), ("mapped", total), ("typed", 7 * total),
+                                     ("generic", total), ("converted", converted), ("branched", branched)]:
+                    with self.subTest(n=n, name=name):
+                        self.assertEqual(cli("run", self.wasm, name, "#" + str(xs)), str(result & 0xffffffff))
+
+            # The next item traps, so an early stop must not evaluate it.
+            zeros = "#" + str([1] + [0] * 31)
+            cli("run", self.wasm, "guarded", zeros, status=3)
+            self.assertEqual(cli("run", self.wasm, "stopped", zeros), "11")
+
+            for count in (3, 0, 16, 17):
+                changed = original.replace("0..5", f"0..{count}", 1)
+                edit = server.build(sources={mapper: changed})
+                self.assertTrue(edit.success, edit.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(edit.wasm, cold.build(sources={mapper: changed}).wasm)
+                self.wasm.write_bytes(edit.wasm)
+                xs = list(range(33))
+                total = sum(transform(x, count) for x in xs)
+                self.assertEqual(cli("run", self.wasm, "mapped", "#" + str(xs)), str(total & 0xffffffff))
+            self.assertEqual(server.build().wasm, baseline.wasm)
+
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"
         for path in examples.glob("*.sq"):
