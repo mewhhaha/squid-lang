@@ -77,12 +77,12 @@ void main() {
   uint tile = (b >> 10) & 255u;
   spot = vec2(b & 31u, (b >> 5) & 31u);
   corner = vec2(tile & 15u, tile >> 4) * 16.0;
-  float sky = curve(max(0.0, float((b >> 18) & 15u) - (1.0 - light) * 11.0));
+  float sky = curve(max(0.0, float((b >> 18) & 15u) - (1.0 - light) * 8.0));
   float lamp = curve(float((b >> 22) & 15u));
   vec3 day = sky * mix(vec3(0.62, 0.72, 1.0), vec3(1.0), light);
   vec3 fire = lamp * vec3(1.0, 0.86, 0.66);
   float shade = float(b >> 26) / 63.0;
-  tone = vec4((0.045 + 0.955 * max(day, fire)) * shade, 1.0);
+  tone = vec4((0.075 + 0.925 * max(day, fire)) * shade, 1.0);
   haze = smoothstep(reach * 0.55, reach, length(place.xz));
   gl_Position = view * vec4(place, 1.0);
 }`;
@@ -445,6 +445,8 @@ export const startLand: Start = async (canvas, url, { seed }) => {
       fingerX = event.clientX;
       fingerY = event.clientY;
     } else if (document.pointerLockElement === canvas) {
+      // Browsers can report one huge jump while they take hold of the mouse.
+      if (Math.hypot(event.movementX, event.movementY) > 400) return;
       turn += event.movementX * 0.0024;
       tip += event.movementY * 0.0024;
     }

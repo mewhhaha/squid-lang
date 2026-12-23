@@ -210,10 +210,10 @@ type Pose is data = $Pose { x: F32, y: F32, z: F32, sine: F32, cosine: F32, grey
 // How brightly the world lights a point.
 pub func gleam (land: world.World) -> (x: F32) -> (y: F32) -> (z: F32) -> (light: F32): F32 =>
   let lit = land.lit (life.spot x y z)
-  let sky = max 0.0 (U32.to_f32 (lit >> 4) - (1.0 - light) * 11.0)
+  let sky = max 0.0 (U32.to_f32 (lit >> 4) - (1.0 - light) * 8.0)
   let level = max sky (U32.to_f32 (lit & 15))
   let dim = 1.0 - level / 15.0
-  return 0.06 + 0.94 * (1.0 - dim) / (dim * 3.0 + 1.0)
+  return 0.09 + 0.91 * (1.0 - dim) / (dim * 3.0 + 1.0)
 
 func dimmed (grey: U32) -> (part: U32): U32 =>
   return (grey & 0xff000000)

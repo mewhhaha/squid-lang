@@ -676,7 +676,7 @@ func spawn (game: own Game) -> (light: F32) -> (dt: F32): Game =>
   if kinds.wet (game.land.look (life.spot x y z)):
     return game
   let lit = game.land.lit (life.spot x y z)
-  let bright = max (U32.to_f32 (lit >> 4) - (1.0 - light) * 11.0) (U32.to_f32 (lit & 15))
+  let bright = max (U32.to_f32 (lit >> 4) - (1.0 - light) * 10.0) (U32.to_f32 (lit & 15))
   let luck = game.luck
   if bright < 6.0 and wild < 12 and not game.creative:
     let breed = if pick < 0.65 then $life.Drifter else $life.Fizzer
