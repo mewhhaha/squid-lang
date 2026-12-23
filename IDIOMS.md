@@ -79,6 +79,9 @@ to the same loop with or without the copy. Arrays still need real storage.
 When collecting arrays, choose where to copy. `iter.collect_array` owns
 the outer array and can share rows with the input. Use `row.copy` before
 editing a single row, or `#[row.copy | row <- source]` to edit them all.
+When building rows from scratch, `yield #[i, i + 1]` inside
+[`produce collect:`](compiler-goose/tests/fixtures/producer_rows.sq) gives
+the caller a writable row without a second allocation.
 In a scoped consumer, a stored step must also be safe when called on its
 own. For writable rows use [a fold that copies each row](compiler-goose/tests/fixtures/owned_callbacks/main.sq).
 

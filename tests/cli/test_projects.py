@@ -178,6 +178,36 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
             self.assertEqual(mismatch.diagnostics[0]["code"], "type_mismatch", mismatch.diagnostics)
             self.assertEqual(server.build().wasm, original.wasm)
 
+    def test_owned_producer_rows_follow_collector_and_driver_edits(self):
+        self.entry.write_text("""func rows (n: U32): #[#[U32]] =>
+  return produce collect:
+    yield #[n]
+
+io size (n: U32): U32 => (rows n).length
+""")
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        push = "    out := @storage.push self x\n  return out\n"
+        run = "    return use source step seed\n"
+        repeat = """    let twice = func (state: own acc) -> x =>
+      use first <- step state x
+      return use step first.value x
+    return use source twice seed
+"""
+        with self.session() as server:
+            built = server.build()
+            self.assertTrue(built.success, built.diagnostics)
+            for before, after in [(push, "    out := @storage.push self x\n" + push), (run, repeat)]:
+                with self.subTest(edit=before):
+                    self.assertEqual(original.count(before), 1)
+                    sources = {prelude: original.replace(before, after)}
+                    edited = server.build(sources=sources)
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], "result_not_owned", edited.diagnostics)
+                    with self.session() as fresh:
+                        self.assertEqual(fresh.build(sources=sources).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build().wasm, built.wasm)
+
     def test_returned_callback_ownership_survives_edits(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/owned_callbacks").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())
@@ -604,6 +634,29 @@ io run (n: U32): U32 =>
                             self.assertEqual(result.wasm, cold.build(sources=edits).wasm)
                         self.wasm.write_bytes(result.wasm)
                         self.assertEqual(cli("run", self.wasm, "run", "7"), str(sum(matches[7:])))
+
+    def test_producer_exits_keep_literal_offsets_after_edits(self):
+        source = """io run (n: U32): #[U32] =>
+  return produce collect:
+    let i = 0u32
+    while i < n:
+      if i == LIMIT: break
+      yield i + OFFSET
+      i := self + 1
+    yield LAST
+"""
+        self.entry.write_text(source.replace("LIMIT", "7").replace("OFFSET", "3").replace("LAST", "11"))
+        with self.session() as server:
+            for stop, offset, last in [(7, 3, 11), (7, 5, 11), (2, 5, 15), (0, 3, 17), (9, 3, 11)]:
+                text = source.replace("LIMIT", str(stop)).replace("OFFSET", str(offset)).replace("LAST", str(last))
+                edits = {self.entry: text}
+                build = server.build(sources=edits)
+                self.assertTrue(build.success, build.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(build.wasm, cold.build(sources=edits).wasm)
+                self.wasm.write_bytes(build.wasm)
+                expected = [*range(offset, offset + min(8, stop)), last]
+                self.assertEqual(cli("run", self.wasm, "run", "8"), "#" + str(expected))
 
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"

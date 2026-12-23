@@ -39,6 +39,42 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_producer_rows_only_move_once(self):
+        self.compile((FIXTURES / "producer_rows.sq").read_text())
+        self.assertEqual(cli("run", self.module, "edit", "0"), "#[]")
+        for n in (2, 7, 129):
+            self.assertEqual(cli("run", self.module, "edit", str(n)), f"#[13, 1, 42, {n}, {n}, 61]")
+
+        source = """func supply (row: #[U32]): [#[U32]] => produce:
+  yield row
+
+func twice (source: [a]): #[a] =>
+  return produce collect:
+    for x in source:
+      yield x
+      yield x
+
+func rows (n: U32): #[#[U32]] =>
+  let base = #[n]
+  return produce BUILDER:
+    BODY
+
+io size (n: U32): U32 => (rows n).length
+"""
+        for builder, body in [
+            ("collect", "yield base"),
+            ("collect", "yield #[n]\n    yield base"),
+            ("collect", "yield base\n    yield #[n]"),
+            ("collect", "case n of\n      0 => yield #[n]\n      _ => yield base"),
+            ("collect", "let row = #[n]\n    yield row\n    yield row"),
+            ("collect", "let row = #[n]\n    for i in 0..n:\n      yield row"),
+            ("collect", "supply yield base"),
+            ("Array.collect", "for x in #[base]:\n      yield x"),
+            ("twice", "yield #[n]"),
+        ]:
+            with self.subTest(builder=builder, body=body):
+                self.compile(source.replace("BUILDER", builder).replace("BODY", body), "result_not_owned")
+
     def test_collected_rows_keep_their_input_borrow(self):
         folder = FIXTURES / "stream_borrows"
         (self.work / "rows.sq").write_bytes((folder / "rows.sq").read_bytes())

@@ -13,6 +13,12 @@ def stack_requests(wat):
     return [int(size) for size in re.findall(r"i32.const (\d+)\s+call \$runtime\.stack$", wat, re.M)]
 
 
+def named_body(wat, name):
+    pattern = rf"^  \(func \$named\.{re.escape(name)}#[^\n]*(.*?)(?=^  \()"
+    body, = re.findall(pattern, wat, re.M | re.S)
+    return body
+
+
 class Codegen(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -456,14 +462,9 @@ io run (n: U32): U32 =>
     def test_buffer_methods_in_loops_with_multiple_exits(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/buffer_access", "--no-cache")
 
-        def body(name):
-            pattern = r"^  \(func \$named\." + name + r"#[^\n]*(.*?)(?=^  \()"
-            code, = re.findall(pattern, wat, re.M | re.S)
-            return code
-
-        self.assertEqual(body("method"), body("direct"))
+        self.assertEqual(named_body(wat, "method"), named_body(wat, "direct"))
         for name in ("method", "wide", "blocks", "stored"):
-            loop = body(name).split("loop ", 1)[1].split("br 0 (", 1)[0]
+            loop = named_body(wat, name).split("loop ", 1)[1].split("br 0 (", 1)[0]
             self.assertNotIn("global.set", loop, name)
         for size in (0, 3, 4, 8, 15, 16, 17, 33):
             data = bytes(range(1, size + 1))
@@ -488,21 +489,32 @@ io run (n: U32): U32 =>
             self.assertEqual(cli("run", module, name, str(n)), str(total & 0xFFFFFFFF))
 
     def test_open_ended_stream_push(self):
-        # The two delegated loops and the direct push always carry the same
-        # array. Cancellation, replacement and continue each need a fallback.
+        # A single append keeps the same destination. Cancellation,
+        # replacement and continue fall back.
         fixture = ROOT / "compiler-goose/tests/fixtures/stream_cursor.sq"
-        module = self.compile_with_decisions(fixture, stream_push=3)
-        for n in (0, 1, 259):
+        module = self.compile_with_decisions(fixture, stream_push=7)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", module], text=True, timeout=30)
+        # Array.collect's for loop should cost the same as the explicit step.
+        self.assertEqual(named_body(wat, "loop_append"), named_body(wat, "step_append"))
+        pushed = named_body(wat, "pushed")
+        loop = pushed.split("loop ", 1)[1].split("br 0 (", 1)[0]
+        self.assertIn("call $runtime.push", loop)
+        self.assertNotIn("global.set", loop)
+        for n in (0, 1, 5, 65, 259, 2049):
             items = list(range(n))
             replaced = [42, *items]
             if n > 3:
                 replaced = items[3:]
             for name, result in [
+                ("loop_append", items),
+                ("step_append", items),
                 ("delegated", items * 2),
                 ("pushed", [42, *items]),
                 ("stopped", items[:2]),
                 ("replaced", replaced),
                 ("skipped", list(range(1, n + 1, 2))),
+                ("packed_words", [324, *(11 * i + 5 for i in items), 42]),
+                ("rows", [i + k for i in items for k in range(3)]),
             ]:
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
@@ -517,12 +529,8 @@ io run (n: U32): U32 =>
                 self.assertIn("call $named.divide#", body)
         # Specializing [U32] to an existing stream adds no adapter loop,
         # call, or closure compared with a handwritten driver signature.
-        def instructions(name):
-            body, = re.findall(r"^  \(func \$named\." + name + r"#[^\n]*(.*?)(?=^  \()", wat, re.M | re.S)
-            return body
-
-        self.assertEqual(instructions("typed"), instructions("raw"))
-        self.assertNotIn("call $runtime.stack", instructions("expanded").split("loop", 1)[1])
+        self.assertEqual(named_body(wat, "typed"), named_body(wat, "raw"))
+        self.assertNotIn("call $runtime.stack", named_body(wat, "expanded").split("loop", 1)[1])
         for n in (0, 1, 2, 3, 5, 6, 20, 93, 511):
             values = [3 * (i + n) for i in range(n)]
             selected = sum(x + 1 for x in values if x % 2 == 0 and x % 5 != 0)

@@ -343,7 +343,12 @@ struct HandlerStorage {
     body_at: i64 = 0,
     active: bool = false,
 }
-struct ExitMerge { saved: u32 = 0, start: i64 = 0, end: i64 = 0 }
+struct ExitMerge {
+    saved: u32 = 0,
+    count: i64 = 0,
+    starts: i64[4] = [0; 4],
+    ends: i64[4] = [0; 4],
+}
 
 struct SparkBuffer {
     serial: u32 = 0,
@@ -370,13 +375,14 @@ struct Fn {
     lexical_len: i64 = 0,
     inline_operation_frame: u32 = 0xffffffff,
     response_allocation: u32 = 0,
-    // Scoped to an append loop. An unknown length (0xffffffff)
-    // caches only the entry, leaving normal capacity checks in place.
+    // Scoped to an append loop. A proven reservation needs no limit
+    // local. Open-ended streams refill through runtime.push instead.
     append_slot: u32 = 0xffffffff,
     append_generation: u32 = 0xffffffff,
     append_entry: u32 = 0,
     append_base: u32 = 0,
     append_length: u32 = 0,
+    append_limit: u32 = 0xffffffff,
     append_columns: u32[16] = [0; 16],
 
     // Only stable value locals have facts. Loop-carried copies and mutable

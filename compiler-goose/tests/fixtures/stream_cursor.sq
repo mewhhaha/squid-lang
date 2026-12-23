@@ -41,3 +41,33 @@ io skipped (n: U32): #[U32] =>
       if i % 2 == 0:
         continue
       yield i
+
+// Three words leave unused bytes at the end of a power-of-two block.
+// The cursor must account for the prefix and reserve a complete element.
+func triples (n: U32): #[(U32, U32, U32)] =>
+  return produce collect:
+    yield (29, 30, 31)
+    let i = 0u32
+    while i < n:
+      yield (i, i + 1, i + 2)
+      i := self + 1
+    yield (3, 5, 6)
+
+io packed_words (n: U32): #[U32] =>
+  return #[a * 7 + b * 3 + c | (a, b, c) <- triples n]
+
+io rows (n: U32): #[U32] =>
+  let xs: #[#[U32]] = produce collect:
+    let i = 0u32
+    while i < n:
+      yield #[i, i + 1, i + 2]
+      i := self + 1
+  return iter.from_array xs |> iter.flatten |> iter.collect_array
+
+@[inline]
+func by_step (source: [a]): #[a] ! { | e } =>
+  use out <- source (func (acc: own #[a]) -> x => return continue_with (@storage.push acc x)) #[]
+  return out.value
+
+io loop_append (n: U32): #[U32] => Array.collect (cells n)
+io step_append (n: U32): #[U32] => by_step (cells n)

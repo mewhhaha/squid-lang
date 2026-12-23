@@ -51,6 +51,15 @@ the last seven. It compares a standard filter with conditional yields,
 a comparison against a captured limit, a map and a chained input.
 When the matching positions are known, the result can be as cheap as
 the fixed cost of an invocation.
+[Builders](builders.sq) collects a producer whose output count the
+compiler cannot predict. Compare an owned loop, a delegated producer,
+an inferred collection, an explicit initial capacity and a consumer that
+pushes each value. The conditional case keeps only even values. Each
+measurement includes summing the array to check its contents.
+[Compare](compare.sq) checks byte slices and array ranges. A shift of 256
+bytes preserves the input pattern and a shift of one byte produces a
+mismatch. Use `--suite compare --size 65536` for long equal ranges or
+`--size 271` for a 15-byte tail.
 
 ## Results
 

@@ -1,0 +1,32 @@
+// The runner repeats a 256-byte pattern. The shifted views agree at every
+// byte for a shift of 256 and differ at the first byte for a shift of one.
+import * as bytes from "std/bytes"
+
+func result (equal: Bool): U32 =>
+  if equal:
+    return 1
+  return 0
+
+io view_equal (a: &[U8]): U32 =>
+  if a.length < 256: return 0
+  return result (bytes.equal_view (&a[..a.length - 256]) (&a[256..]))
+
+io first (a: &[U8]): U32 =>
+  if a.is_empty: return 0
+  return result (bytes.equal_view (&a[..a.length - 1]) (&a[1..]))
+
+io prefix (a: &[U8]): U32 =>
+  if a.length < 256: return 0
+  return result (bytes.starts_with_view (&a[256..]) a)
+
+io suffix (a: &[U8]): U32 =>
+  if a.length < 256: return 0
+  return result (bytes.ends_with_view (&a[..a.length - 256]) a)
+
+io array_same (a: #[U8]): U32 => result (bytes.equal a a)
+
+io array_range (a: #[U8]): U32 => result (bytes.equal_range a 0 a.length a)
+
+io array_spans (a: #[U8]): U32 =>
+  if a.length < 256: return 0
+  return result (bytes.equal_spans a 0 a 256 (a.length - 256))

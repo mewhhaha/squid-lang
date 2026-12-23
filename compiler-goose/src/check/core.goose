@@ -551,7 +551,7 @@ fn message(self_: Diagnostic) -> const u8[:] {
         aliased_update => { return "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"; },
         spent_value => { return "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"; },
         own_argument => { return "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"; },
-        result_not_owned => { return "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"; },
+        result_not_owned => { return "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For shared rows, copy each row with `#[row.copy | row <- rows]`."; },
         lent_result_value => { return "This function value may return or keep a borrowed array. Call the reader directly, or provide a callback that copies the result or takes ownership of its input."; },
         kept_value => { return "What is stored here is kept by something this function does not own, so it must be a value nothing else holds: store values.copy of it, or take the parameter it comes from with `own`"; },
         own_function_value => { return "A function that takes over a parameter must be given all its arguments in one call; given only some, it would hold that value for any number of calls"; },
