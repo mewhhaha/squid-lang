@@ -1,0 +1,30 @@
+// Each entry holds more arrays at once than 65,536 handles allowed.
+import * as string from "std/string"
+
+func rows (n: U32): #[#[U32]] => #[#[i, i + 1] | i <- 0..n]
+
+io arrays (n: U32): U32 =>
+  let xs = rows n
+  let total: U32 = 0
+  for x in xs:
+    total := self + x.length
+  return total
+
+io strings (n: U32): U32 =>
+  let out: #[String] = #[]
+  for i in 0..n:
+    out := self.push (string.repeat (1 + i % 3) "a")
+  let total: U32 = 0
+  for s in out:
+    total := self + s.length
+  return total
+
+io parts (n: U32): U32 => (string.split "," (string.repeat n "a,")).length
+
+// The slots of the first arrays are reused after the loop drops them.
+io again (n: U32): U32 =>
+  let total: U32 = 0
+  for i in 0..4:
+    let xs = rows n
+    total := self + xs.length + i
+  return total

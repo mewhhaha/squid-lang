@@ -483,7 +483,7 @@ io run (n: U32): U32 =>
         self.assertEqual(cli("run", module, "method", "#[1,0,0,0,0,0,0,0,2,0,0,0]"), "1")
         # A fresh array in the receiver or index must still be released
         # each time. This loop runs longer than the live owner table.
-        n = 66_000
+        n = 800_000
         for name, total in (("temporary", n * 0x01010101),
                             ("argument", (n // 2) * (0x05040302 + 0x06050403))):
             self.assertEqual(cli("run", module, name, str(n)), str(total & 0xFFFFFFFF))
@@ -1199,8 +1199,8 @@ io wrap_{ty} (n: U32): U32 =>
         wasm, text = self.build("compiler/single_shot_zero_bss_elides_fill_and_folds_offsets", "--single-shot")
         body = re.search(r"^  \(func \$named\.test_bss#.*?(?=^  \()", text, re.S | re.M).group()
         self.assertNotIn("memory.fill", body)
-        self.assertIn("i32.load offset=2048", body)
-        self.assertIn("i32.store offset=2048", body)
+        self.assertIn("i32.load offset=17408", body)
+        self.assertIn("i32.store offset=17408", body)
         for index, result in [(17, 449), (64, 444)]:
             self.assertEqual(cli("run", wasm, "test_bss", str(index)), str(result))
         recursive, _ = self.build("compiler/single_shot_static_storage_recursion_and_native_divrem_2",
@@ -1212,8 +1212,8 @@ io wrap_{ty} (n: U32): U32 =>
         name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"
         narrow, original = self.build(name)
         wide, extended = self.build(name, "--memory64")
-        self.assertIn("(memory (;0;) 1 4213)", original)
-        self.assertIn("(memory (;0;) i64 1 4213)", extended)
+        self.assertIn("(memory (;0;) 1 4453)", original)
+        self.assertIn("(memory (;0;) i64 1 4453)", extended)
         for n in ("0", "1", "63", "64", "65", "1025"):
             self.assertEqual(cli("run", wide, "mem64_workload", n), cli("run", narrow, "mem64_workload", n))
 

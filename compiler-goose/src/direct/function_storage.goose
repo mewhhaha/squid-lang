@@ -919,7 +919,7 @@ fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32)
     lget(g, slot);
     i32Const(g, 6);
     op(g, OP_i32_shr_u);
-    i32Const(g, 1020);
+    i32Const(g, rt::owner_directory_mask);
     op(g, OP_i32_and);
     loadI32(g, rt.layout.owner_table);
     lget(g, slot);
