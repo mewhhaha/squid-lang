@@ -174,6 +174,47 @@ io run (n: U32): U32 => select (n == 0) (iter.range 1 11) |> iter.take 2 |> iter
                 self.assertIn("one accumulator type", issue["message"])
                 self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_nested_yields_follow_the_step_constructors(self):
+        # Sixteen nested producers cross the ordinary boxing threshold.
+        # Count visits before the maps so a missed cancellation is visible.
+        self.entry.write_text("""import * as iter from "std/iter"
+@[inline]
+func mapped (f: a -> b ! { | e }) -> (xs: [a]): [b] => produce:
+  for x in xs:
+    use y <- f x
+    yield y
+
+io run (n: U32): #[U32] =>
+  let (seen, total) = @state.run 0u32 (func () =>
+    use result <- iter.range 0 16
+      |> mapped (func x =>
+        use count <- @state.get (func () => return 0u32)
+        use _ <- @state.set (count + 1)
+        return x)
+""" + "      |> mapped (func x => x + 1)\n" * 16 + """      |> iter.take n
+      |> iter.sum
+    return result)
+  return #[seen, total]
+""")
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        stop = "return $Step { more: false, value }"
+        self.assertEqual(original.count(stop), 1)
+        sources = {prelude: original.replace(stop, stop.replace("false", "true"))}
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "0"), "#[0, 0]")
+            self.assertEqual(cli("run", self.wasm, "run", "3"), "#[3, 51]")
+            edited = server.build(sources=sources)
+            self.assertTrue(edited.success, edited.diagnostics)
+            with self.session() as fresh:
+                self.assertEqual(edited.wasm, fresh.build(sources=sources).wasm)
+            self.wasm.write_bytes(edited.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "3"), "#[16, 376]")
+            self.assertEqual(server.build(sources={prelude: original}).wasm, baseline.wasm)
+
     def test_collection_inference_follows_the_loop_seed(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/stream_seeds").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())
@@ -862,6 +903,42 @@ pub func count (items: #[a]): U32 where { Allowed a } => items.length
             return json.loads(output.splitlines()[-1])["checker"]["associated_steps"]
 
         self.assertLess(work(160), 3 * work(80))
+
+    def test_stream_callbacks_do_not_rescan_earlier_effects(self):
+        def cost(stages):
+            self.entry.write_text(
+                'import * as iter from "std/iter"\n'
+                'io run (n: U32): U32 =>\n  return iter.range 0 n\n'
+                + "".join(f"    |> iter.map (func x => x + {i})\n" for i in range(1, stages + 1))
+                + "    |> iter.sum\n")
+            output = subprocess.check_output(
+                [COMPILER, "build-project", self.entry, self.wasm, "--std-root", ROOT / "std",
+                 "--prelude", ROOT / "std/prelude.sq"], text=True, timeout=30)
+            expected = sum(range(7)) + 7 * sum(range(1, stages + 1))
+            self.assertEqual(cli("run", self.wasm, "run", "7"), str(expected))
+            return json.loads(output.splitlines()[-1])["checker"]["associated_steps"]
+
+        # Compare the incremental work to exclude the common import cost.
+        short, middle, long = (cost(n) for n in (16, 32, 64))
+        self.assertLess(long - middle, 2.2 * (middle - short))
+
+    def test_independent_streams_fit_the_default_inference_budget(self):
+        # Asking for a call's effects or its receiver used to rebuild
+        # both sides of the arrow, including all the nested stream types.
+        source = ['import * as iter from "std/iter"']
+        for offset in range(36):
+            source.append(f"io f{offset} (n: U32): U32 =>")
+            source.append("  return iter.range 0 n")
+            for i in range(1, 17):
+                source.append(f"    |> iter.map (func x => x + {offset + i})")
+            source.append("    |> iter.sum")
+        self.entry.write_text("\n".join(source) + "\n")
+        subprocess.run(
+            [COMPILER, "build-project", self.entry, self.wasm, "--std-root", ROOT / "std",
+             "--prelude", ROOT / "std/prelude.sq"], check=True, stdout=subprocess.PIPE, timeout=30)
+        for offset in (0, 17, 35):
+            expected = sum(range(7)) + 7 * sum(range(offset + 1, offset + 17))
+            self.assertEqual(cli("run", self.wasm, f"f{offset}", "7"), str(expected))
 
     def test_closed_conversion_cost_is_local(self):
         lanes = self.tmp / "lanes.sq"

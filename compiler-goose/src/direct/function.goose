@@ -488,6 +488,7 @@ struct Fn {
     // Nested forwarding / inlining resolutions in progress (bounded against cycles).
     forward_depth: u32 = 0,
     inline_depth: u32 = 0,
+    inline_steps: u32 = 0,
     inlined_proven_all: bool = false,
     const_tags: ConstTag[8] = [ConstTag {}; 8],
     const_tags_len: i64 = 0,
@@ -554,11 +555,13 @@ struct Fn {
     storage_facts_len: i64 = 0,
     // Non-zero while emitting an inlined lambda/const body root in `f.unit`.
     inlined_body_root: u32 = 0,
-    known_closures: KnownClosure[64] = [KnownClosure {}; 64],
+    // A pipeline may keep a named target, a mapper, a partial and
+    // a forwarding step live for each entry of inlining_targets.
+    known_closures: KnownClosure[128] = [KnownClosure {}; 128],
     known_closures_len: i64 = 0,
     has_deferred_closures: bool = false,
     // Active targets currently being inlined by `inlineSmall` (cycle guard for `@[inline]`).
-    inlining_targets: BindingRef[24] = [BindingRef { 0, 0 }; 24],
+    inlining_targets: BindingRef[32] = [BindingRef { 0, 0 }; 32],
     inlining_targets_len: i64 = 0,
     inlining_targets_base: i64 = 0,
     // A verified single traversal can pass a skip through a lambda without
@@ -1267,7 +1270,7 @@ fn knownCaptureBinding(g: const Generator&, kc: const KnownClosure&, at: i64) ->
     return kc.cap_bindings[at];
 }
 fn recordKnownClosure(f: Fn&, kc: KnownClosure) {
-    if f.known_closures_len >= 64 { return; }
+    if f.known_closures_len >= f.known_closures.len { return; }
     f.known_closures[f.known_closures_len] = kc;
     f.known_closures_len += 1;
 }
@@ -4453,7 +4456,7 @@ fn partial(g: Generator&, f: Fn&, kind: InstanceKind, target: BindingRef, ty: Ty
     if error != Error.none { return neverVal(), error; }
     if (kind == emit::InstanceKind.partial || kind == emit::InstanceKind.primitive) &&
         arguments.len <= 4 && f.evidence_context == 0 &&
-        !g.s.replaying && f.known_closures_len < 64 &&
+        !g.s.replaying && f.known_closures_len < f.known_closures.len &&
         g.types.concrete(full, 0) {
         var defer_ok = true;
         for at in 0..(arguments.len as i64) {
@@ -4635,7 +4638,7 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, E
         g.s.vals[captures.start + at] = value;
     }
     if capture_ids.len <= wasmty::box_words && !g.s.replaying &&
-        f.known_closures_len < 64 && g.types.concrete(ty, 0) {
+        f.known_closures_len < f.known_closures.len && g.types.concrete(ty, 0) {
         var defer_ok = true;
         for binding, at in capture_ids {
             let _, bound_here = bindGet(g, f, binding);

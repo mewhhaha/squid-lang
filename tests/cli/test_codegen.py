@@ -554,9 +554,9 @@ io run (n: U32): U32 =>
         self.assertEqual(cli("run", module, "demand", "3"), "18")
 
     def test_deep_stream_pipeline_has_bounded_closure_code(self):
-        # The inlining limit leaves a chain of captured callbacks. Visiting
-        # each twice used to exceed the Wasm limit on locals at 16 stages.
-        stages = range(1, 17)
+        # Visiting each captured callback twice used to exceed the Wasm
+        # limit on locals at 16 stages. Keep a longer fallback case too.
+        stages = range(1, 49)
         source = self.work / "layers.sq"
         source.write_text(
             'import * as iter from "std/iter"\n'
@@ -572,6 +572,30 @@ io run (n: U32): U32 =>
             for i in stages:
                 values = [(x * n + i) & 0xffffffff for x in values]
             self.assertEqual(cli("run", module, "run", str(n)), str(sum(values) & 0xffffffff))
+
+    def test_nested_steps_stay_in_the_driver_loop(self):
+        module, wat = self.build("../../benchmarks/iterators/layers", "--no-cache")
+        for kind in ("map", "filter", "mixed"):
+            for depth in (8, 12, 16):
+                names = [f"{kind}_{route}_{depth}" for route in ("iter", "produce")]
+                for name in names:
+                    body = named_body(wat, name)
+                    self.assertEqual(body.count("loop"), 1, name)
+                    self.assertEqual(body.count("call_indirect"), 0, name)
+                    self.assertEqual(body.count("call $"), 0, name)
+                for n in (0, 7, 37):
+                    total = 0
+                    for x in range(n):
+                        for i in range(1, depth + 1):
+                            if kind == "filter" or (kind == "mixed" and i % 2 == 0):
+                                if x % 127 == i:
+                                    break
+                            else:
+                                x = (x * n + i) & 65535
+                        else:
+                            total += x
+                    for name in names:
+                        self.assertEqual(cli("run", module, name, str(n)), str(total), name)
 
     def test_stream_inputs_open_only_when_demanded(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_inputs", "--no-cache")

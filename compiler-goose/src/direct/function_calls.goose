@@ -594,21 +594,43 @@ recursive fn bindingCapturedInBody(m: const Module&, id: u32, binding: u32, left
     }
 }
 
-// The single append in a for loop binds the state, item and update,
-// then returns continue_with. Deliver that expression to the inline
-// result slot directly, as for a hand-written step.
-recursive fn inlineLambdaBody(g: Generator&, f: Fn&, body: u32, kc: const KnownClosure&, args: Vals) -> Val, Error {
-    if args.len == 2 && kc.cap_count == 0 {
-        let m .= g.units[f.unit - 1];
-        let root = peelStreamExpr(m, body);
-        if root != 0 && m.node(root).tag == core::Tag.block_ && m.node(root).c == 0 &&
-            m.children(root).len == 4 && streamPush(g, kc, g.s.vals[args.start].ty) {
-            let stmts = m.children(root);
-            for id in stmts[..3] {
+// A push loop returns continue_with after an append. A final yield
+// returns stop_with state if the step stopped, continue_with state
+// otherwise. In that case the outer flag is just the inner flag.
+recursive fn inlineLambdaBody(g: Generator&, f: Fn&, body: u32, kc: const KnownClosure&, args: Vals, result: Ty) -> Val, Error {
+    if args.len != 2 { return stmt(g, f, body); }
+    let m .= g.units[f.unit - 1];
+    let root = peelStreamExpr(m, body);
+    if root == 0 || m.node(root).tag != core::Tag.block_ || m.node(root).c != 0 { return stmt(g, f, body); }
+    let stmts = m.children(root);
+    let seed = g.s.vals[args.start];
+    if stmts.len == 4 && kc.cap_count == 0 && streamPush(g, kc, seed.ty) {
+        for id in stmts[..3] {
+            let value, error = stmt(g, f, id);
+            if error != Error.none || value.ty == wasmty::never { return value, error; }
+        }
+        return stmt(g, f, m.node(stmts[3]).a);
+    }
+    if (stmts.len == 6 || (stmts.len == 7 && m.node(stmts[2]).tag == core::Tag.bind)) &&
+        seed.len >= 2 && g.types.stepPayload(result) == seed.ty && g.types.stepPayload(seed.ty) != 0 {
+        // A boxed Step is a single pointer, with no flag at word zero.
+        let words, err = g.types.layout(result);
+        if err != Error.none || (words.len as u32) != seed.len + 1 { return stmt(g, f, body); }
+        let acc, item, _ = binaryStreamBody(m, kc.id);
+        if acc == 0 || item == 0 { return stmt(g, f, body); }
+        let forward, _, _ = streamYield(g, m, stmts, acc, item);
+        if forward != 0 {
+            let point = stmts.len - 4;
+            for id in stmts[..point] {
                 let value, error = stmt(g, f, id);
                 if error != Error.none || value.ty == wasmty::never { return value, error; }
             }
-            return stmt(g, f, m.node(stmts[3]).a);
+            let state, error = stmt(g, f, m.node(stmts[point]).b);
+            if error != Error.none || state.ty == wasmty::never { return state, error; }
+            let start = g.s.words.len as u32;
+            g.s.words.push(w(g, state, 0));
+            for i in 0..state.len { g.s.words.push(w(g, state, i)); }
+            return Val { result, start, state.len + 1 }, Error.none;
         }
     }
     return stmt(g, f, body);
@@ -845,11 +867,18 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.tag_peel_active = false;
     f.tag_peel_in_progress = false;
     let saved_seek_base = f.stream_seek_base;
-    if peeled != 2 || !singleStreamTraversal(g, g.units[kc.unit - 1], final_body, param_bs[0], param_bs[1]) {
+    let traversal = peeled == 2 && singleStreamTraversal(g, g.units[kc.unit - 1], final_body, param_bs[0], param_bs[1]);
+    if !traversal {
         f.stream_seek_base = f.inlining_targets_len;
     }
     f.inlining_targets_base = f.inlining_targets_len;
-    f.inline_depth += 1;
+    // A chain of adapters first calls the drivers, then its steps in
+    // reverse order. A map or filter that forwards to an earlier known
+    // step gets a separate, bounded depth allowance.
+    let linear = f.inline_depth >= stream_pipeline_limit && f.inline_steps < f.inlining_targets.len && peeled == 2 &&
+        (traversal || forwardsStreamStep(g, f, kc, g.s.vals[eval_args.start]));
+    if linear { f.inline_steps += 1; }
+    else { f.inline_depth += 1; }
 
     if !is_partial_closure && peeled > 1 {
         let lm .= g.units[kc.unit - 1];
@@ -934,7 +963,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         }
     }
     let first_closure = f.known_closures_len;
-    let body_val, b_err = inlineLambdaBody(g, f, delivery, kc, eval_args);
+    let body_val, b_err = inlineLambdaBody(g, f, delivery, kc, eval_args, after_ty);
     if threaded { f.loop_cell = saved_cell; }
     f.inline_operation_frame = saved_frame;
     f.lexical_len = saved_lexical;
@@ -959,7 +988,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     }
 
     s.labels.resize(labels_mark);
-    f.inline_depth -= 1;
+    if linear { f.inline_steps -= 1; }
+    else { f.inline_depth -= 1; }
     f.stream_seek_base = saved_seek_base;
     f.inlining_targets_base = saved_inlining_targets_base;
     f.unit = saved_unit;
@@ -3660,7 +3690,7 @@ fn isStreamType(g: Generator&, ty: Ty) -> bool {
     let push = g.types.node(stream.a);
     let drive = g.types.node(stream.b);
     if push.a != drive.a || tagOf(g, push.b) != wasmty::Tag.function ||
-        g.types.node(push.b).b != drive.b || streamPayload(g, drive.b) != drive.a { return false; }
+        g.types.node(push.b).b != drive.b || g.types.stepPayload(drive.b) != drive.a { return false; }
     return true;
 }
 
@@ -4816,7 +4846,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         function => { fn_ret = true; },
         _ => {},
     }
-    if f.inlining_targets_len >= 24 {
+    if f.inlining_targets_len >= f.inlining_targets.len {
         return neverVal(), false, Error.none;
     }
     var repetitions: u32 = 0;
@@ -4828,10 +4858,17 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if it >= f.inlining_targets_base { in_pipeline = true; }
     }
     // A repeated adapter can have a different continuation at each layer.
-    // Use the callback walk's bound for proven forwarding or a pending skip.
+    // Only forwarding steps may repeat beyond the cursor analysis limit.
     // Keep the ordinary recursion limit across lambda boundaries.
+    var linear_driver = false;
     if in_pipeline {
-        if direct.len < 2 || repetitions >= stream_pipeline_limit { return neverVal(), false, Error.none; }
+        if direct.len < 2 { return neverVal(), false, Error.none; }
+        if repetitions >= stream_pipeline_limit {
+            let owner .= g.units[target.unit - 1];
+            let adapter .= owner.body(target.binding);
+            if !adapter || !singleStreamAdapter(owner, adapter, false) { return neverVal(), false, Error.none; }
+            linear_driver = true;
+        }
         let seed = g.s.vals[direct.start + direct.len - 1];
         let step = g.s.vals[direct.start + direct.len - 2];
         if !knownStreamPipeline(g, f, step, seed, repetitions) { return neverVal(), false, Error.none; }
@@ -5303,7 +5340,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.iter_carry_val = Val {};
     f.inlining_targets[f.inlining_targets_len] = target;
     f.inlining_targets_len += 1;
-    f.inline_depth += 1;
+    if !linear_driver { f.inline_depth += 1; }
     f.inlined_proven_all = saved_inlined_proven_all || call_proven;
 
     var own_param_mask: u32 = 0;
@@ -5463,7 +5500,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
 
     s.labels.resize(labels_mark);
-    f.inline_depth -= 1;
+    if !linear_driver { f.inline_depth -= 1; }
     f.inlined_proven_all = saved_inlined_proven_all;
     f.inlining_targets_base = saved_inlining_targets_base;
     f.inlining_targets_len -= 1;
