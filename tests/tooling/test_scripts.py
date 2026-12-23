@@ -260,7 +260,8 @@ class GatePlanTests(unittest.TestCase):
         by_name = {step.name: step.command for step in steps}
         self.assertEqual(by_name["cli-build"], ["python3", "scripts/build_goose_cli.py"])
         self.assertEqual(by_name["cli-test"], ["python3", "tools/squid-cli-goose/test.py"])
-        self.assertEqual(by_name["language-spec"], ["node", "--test", "tests/spec/*.test.mjs"])
+        self.assertEqual(by_name["language-spec"], ["node", "--test", *sorted(path.relative_to(ROOT).as_posix()
+                                                    for path in (ROOT / "tests/spec").glob("*.test.mjs"))])
         self.assertEqual(next(step.compiler for step in steps if step.name == "language-spec"),
                          build_compiler.RELEASE_COMPILER)
         self.assertEqual([[step.name for step in group] for group in test_compiler.group_steps(steps)],

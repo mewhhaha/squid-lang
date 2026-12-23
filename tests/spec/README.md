@@ -41,16 +41,16 @@ SQUID_SPEC_STRICT=1 node --test 'tests/spec/*.test.mjs'
 ## Baseline and migration
 
 At [e90b986](https://github.com/mewhhaha/squid-lang/commit/e90b98690c47f7741b6d26567c111aa4531deae2)
-the development compiler matched 89 of 109 examples. The 20 remaining
+the development compiler matched 89 of 113 examples. The 24 remaining
 examples include both existing inconsistencies and proposed changes.
 Several exercise the same rule.
 
 | Examples | Differences | Migration |
 | --- | ---: | --- |
 | [Calls and grouping](syntax.test.mjs) | 0 | Parenthesize negative arguments and preserve the receiver when wrapping a chain. |
-| [Bindings](bindings.test.mjs) | 6 | Use `:=` to evolve a visible name. Choose a fresh name when both values must remain visible. |
+| [Bindings](bindings.test.mjs) | 9 | Use `:=` to evolve a visible name. Choose a fresh name when both values must remain visible. |
 | [Ownership](ownership.test.mjs) | 5 | Check consuming receivers at specialization and reject repeated modes. |
-| [Control flow](control.test.mjs) | 4 | Resolve exit targets before emission. Implement per-field results before migrating builder bodies. |
+| [Control flow](control.test.mjs) | 5 | Resolve exit targets before emission. Implement per-field results before migrating builder bodies. |
 | [Effects](effects.test.mjs) | 5 | Mark residual calls with `use`. |
 
 ### Inferred receivers
@@ -77,6 +77,10 @@ A plain `break` still leaves a loop. A block result uses `return value`.
 The [tuple builders in consume.all](../../std/consume.sq) still require
 `break value` on this compiler. Switching them before the compiler supports
 per-field returns would break the standard library.
+
+A record builder has the same gap, and no example covers it because the
+baseline emits an invalid module: `return #for field in #fields t:` with
+`return r.(field) + 1` in its body. Add one with the per-field results.
 
 ## Optional syntax experiments
 

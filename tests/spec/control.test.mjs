@@ -101,6 +101,13 @@ example('§9.5 A targeted block return crosses a loop',
 example('§9.5 A targeted function return crosses a block',
   jump('return[run] 7u32'), 7)
 
+example('§9.5 A dollar return forwards an already wrapped result', `
+io run (n: U32): U32 =>
+  let x = do:
+    return $ (n + 1)
+  return x
+`, [1, 2, 3, 4, 8], { stage: 'check-project', code: 'resolver_required' })
+
 example('§9.5 Break does not take a block result',
   jump('break 7u32'), staticError, 17)
 

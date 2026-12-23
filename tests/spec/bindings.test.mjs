@@ -46,6 +46,30 @@ io run (n: U32): U32 =>
   return counter
 `, staticError, 0)
 
+example('§9.1 An if let pattern cannot reuse a visible name', `
+io run (n: U32): U32 =>
+  let x = n
+  if let $Just x = $Just (n + 1):
+    return x
+  return x
+`, staticError, [1, 2, 3, 4, 8])
+
+example('§9.1 A while let pattern cannot reuse a visible name', `
+io run (n: U32): U32 =>
+  let x = n
+  while let $Just x = $Just (n + 1):
+    return x
+  return x
+`, staticError, [1, 2, 3, 4, 8])
+
+example('§9.1 A new slot in a tuple rebinding cannot reuse a visible name', `
+io run (n: U32): U32 =>
+  let x = n
+  let y = 0u32
+  (y, let x) := (1, n + 2)
+  return x + y
+`, staticError, [3, 4, 5, 6, 10])
+
 example('§9.1 A branch can advance its existing counter', `
 io run (n: U32): U32 =>
   let counter = 0u32

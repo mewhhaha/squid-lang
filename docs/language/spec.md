@@ -10,8 +10,8 @@ The [compiler roadmap](../compiler/VNEXT_ROADMAP.md) tracks implementation.
 Revision 6 specifies how inference preserves input modes (§9.3), how layout
 affects member selection (§8.4), which bindings an update replaces (§9.2),
 where control transfers (§9.5, §10.2) and when effects run (§9.7).
-The [conformance suite](../../tests/spec/README.md) records remaining
-implementation differences and migration examples.
+The [conformance suite](../../tests/spec/README.md) records the known
+differences for a tested subset, with migration examples.
 
 ---
 
@@ -1315,8 +1315,9 @@ for a container and the storage reachable through its elements.
    arrays) copy implicitly in `O(1)`.
 2. **Linear ownership inside a function:**
    - An array literal, eager comprehension or array copy supplies an owner
-     of its outer storage. A binding retains ownership across `:=` when the
-     successor is also owned. A read alias or a view remains borrowed.
+     of its outer storage. `@copy` also gives it the nested storage. A binding
+     retains ownership across `:=` when the successor is also owned. A read
+     alias or a view remains borrowed.
    - Replacing `rows[i]` with a fresh row requires exclusive access to that
      slot. The old row may be shared. Its other readers keep their original
      value. Writing `rows[i][j]` requires a writable path through the row to
@@ -1850,7 +1851,7 @@ with `case` or with `let … else` must allow the same transfer.
 
 - **Independence.** A deferred operand must not reference another pending
   result in its batch, even in a nested block, branch or closure
-  (`DEPENDENT_LAZY_USE`). Ownership applies across the batch. Two operands
+  (`dependent_lazy_use`). Ownership applies across the batch. Two operands
   cannot both move the same owner.
 - **Demand.** Pending items resolve together before the first read of a
   pending result, strict `use`, rebind, branch, loop, handler, return or
