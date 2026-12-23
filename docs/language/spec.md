@@ -1243,6 +1243,10 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      `let codes = if back then &p.history[..] else &p.draft[..]` and
      `let line = codes`, both sources stay read-only until the last use of
      either name.
+   - Destructuring a cursor result keeps the input borrowed for any
+     surviving reader. Discarding the rest cursor and retaining only a
+     scalar does not prolong the borrow. A retained array element can
+     keep the input borrowed after the last use of the cursor.
    - An immediate projection of an independently owned field from a call,
      such as `let text = (page xs).line.text`, discards any temporary views
      in the rest of the result. Selecting a view keeps its borrow live.

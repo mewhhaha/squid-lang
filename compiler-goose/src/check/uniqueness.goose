@@ -936,7 +936,16 @@ fn coveringLoan(self_: const Analyzer&, source: u32, path: const u32[:]) -> i64 
     return best;
 }
 fn borrow(self_: Analyzer&, m: const Module&, holder: u32, source: u32, node: u32, direct: bool = false) {
-    if !local(self_, holder) || !local(self_, source) || self_.facts[source] == spent || self_.loan_holds[source] != 0 { kill(self_, source); return; }
+    if !local(self_, holder) || !local(self_, source) || source == holder || self_.facts[source] == spent { kill(self_, source); return; }
+    // A row read out of a collected array can outlive that array. Keep
+    // both the immediate owner and its outstanding input loans live.
+    if self_.loan_holds[source] != 0 {
+        // A record of views has no storage of its own to keep live.
+        let views = viewHolder(self_, m, m.binding(source).ty, holder) != 0;
+        let move = moves(self_, m, node, source) && !self_.flows[source];
+        if !transferLoans(self_, source, holder, move) { kill(self_, source); return; }
+        if views || move { return; }
+    }
     // Only the first access after a chain of plain projections can
     // separate indices. A nested index belongs to a different array.
     let mark = self_.loan_fields.len;
@@ -2563,15 +2572,19 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             return upd;
         }
         // A `let` may borrow: another name for what a local holds, or the
-        // result of a call that borrows its arguments. A name rebound with
-        // `:=` does not: its value goes on into later versions that no
-        // reference shows.
+        // result of a call that borrows its arguments. Never use a last
+        // read to end a loan on a name that flows into a later version.
         let borrows = !self_.dry && n.c == 0 && local(self_, n.a) && !self_.flows[n.a];
         let outer_node = self_.let_node;
         let outer_holder = self_.let_holder;
         let outer_rebind_slot = self_.rebinding_cell_slot;
         self_.let_node = 0;
-        if borrows { self_.let_node = n.b; self_.let_holder = n.a; }
+        // A straight-line update that consumes a container moves its input
+        // loans to the returned version. Loop and branch carries can outlive
+        // the last named read of that version.
+        let rebind_call = !self_.dry && n.c == 1 && local(self_, n.a) && !self_.flows[n.a] &&
+            (value.tag == core::Tag.call || value.tag == core::Tag.apply);
+        if borrows || rebind_call { self_.let_node = n.b; self_.let_holder = n.a; }
         if n.c >= 2 { self_.rebinding_cell_slot = withCellSlot(self_, n.c - 2); } else { self_.rebinding_cell_slot = -1; }
         var result = Value { .. };
         if value.tag == core::Tag.array_op { var to: u32 = 0; if borrows { to = n.a; } self_.let_node = 0; result = arrayOp(self_, m, n.b, true, false, to); } else if value.tag == core::Tag.storage { result = storageOp(self_, m, n.b, n.c != 0); } else { result = visit(self_, m, n.b); }
@@ -2600,6 +2613,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             if self_.in_fork != 0 { setForkTaint(self_, n.a, nodeTaint(self_, m, n.b, 0)); }
             if closureNonFreezable(self_, m, n.b) { setNonFreezable(self_, n.a, true); }
             return Value { exits: result.exits, .. };
+        }
+        if borrows && result.origin != 0 && self_.loan_holds[result.origin] != 0 && moves(self_, m, n.b, result.origin) {
+            transferLoans(self_, result.origin, n.a, true);
         }
         let fact = taken(self_, m, n.b, result);
         self_.rebinding_cell_slot = outer_rebind_slot;
@@ -2635,7 +2651,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         }
         if local(self_, n.a) {
             self_.blame[n.a] = n.b;
-            if borrows && !self_.ever_read[n.a] && self_.loan_holds[n.a] != 0 { setLoanEnded(self_, n.a, true); }
+            if (borrows || rebind_call) && !self_.ever_read[n.a] && self_.loan_holds[n.a] != 0 { setLoanEnded(self_, n.a, true); }
             if self_.in_fork != 0 { setForkTaint(self_, n.a, nodeTaint(self_, m, n.b, 0)); }
             if closureNonFreezable(self_, m, n.b) { setNonFreezable(self_, n.a, true); }
         }
@@ -2669,8 +2685,30 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         let pat_tag = m.pattern(n.a).tag;
         var target: u32 = 0;
         if pat_tag == core::PatternTag.product { target = n.a; }
-        let whole = visit(self_, m, n.b, target);
+        // A discarded rest cursor keeps nothing. If a single name keeps
+        // storage, that name determines how long the call's loans survive.
+        var holder: u32 = 0xffffffff;
+        let temporary = self_.briefs.len;
+        let kind = m.node(n.b).tag;
+        if !self_.dry && n.op != core::Op.field_rebind &&
+            (kind == core::Tag.call || kind == core::Tag.apply || kind == core::Tag.project || kind == core::Tag.reference) {
+            holder = patternReader(self_, m, n.a, 0);
+            if holder == 0 { self_.brief_node = n.b; }
+            else if holder != 0xffffffff { self_.let_node = n.b; self_.let_holder = holder; }
+        }
+        var whole = visit(self_, m, n.b, target);
         self_.result_node = prior_result;
+        if holder == 0 {
+            endBriefs(self_, temporary);
+            whole.origin = 0;
+        } else if holder != 0xffffffff && whole.origin != 0 {
+            if moves(self_, m, n.b, whole.origin) {
+                if self_.loan_holds[whole.origin] != 0 { transferLoans(self_, whole.origin, holder, true); }
+            } else {
+                held(self_, m, n.b, whole, holder, false);
+                whole.origin = 0;
+            }
+        }
         if pat_tag == core::PatternTag.collection {
             if patternRetainsCollectionStorage(self_, m, n.a, 0) { escape(self_, whole); }
         } else if pat_tag != core::PatternTag.wildcard {
@@ -2872,7 +2910,8 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                 // `value.member` with no further argument is the whole call.
                 let keeps = lends(self_, m, n.ty);
                 let ends = self_.briefs.len;
-                if !keeps && !lent { self_.brief_node = n.a; }
+                if brief || (!keeps && !lent) { self_.brief_node = n.a; }
+                else if lends_to != 0 { self_.let_node = n.a; self_.let_holder = lends_to; }
                 let value = visit(self_, m, n.a);
                 self_.brief_node = 0;
                 if lent { return Value { origin: value.origin, exits: value.exits, .. }; }
@@ -4425,6 +4464,32 @@ recursive fn ownPattern(self_: Analyzer&, m: const Module&, pattern: u32, depth:
     if shape.tag == core::PatternTag.product { for child in m.patternChildren(pattern) { ownPattern(self_, m, child, depth + 1); } return; }
     if shape.tag == core::PatternTag.constructor || shape.tag == core::PatternTag.record_payload { ownPattern(self_, m, shape.b, depth + 1); }
 }
+// 0 means no retained storage, 0xffffffff means no single reader.
+recursive fn patternReader(self_: Analyzer&, m: const Module&, pattern: u32, depth: i64) -> u32 {
+    if pattern == 0 || pattern >= m.patterns.len || depth > 64 { return 0xffffffff; }
+    let shape = m.pattern(pattern);
+    match shape.tag {
+        wildcard, constant, value => { return 0; },
+        bind => {
+            if !patternRetainsCollectionStorage(self_, m, pattern, depth) { return 0; }
+            if !local(self_, shape.a) || self_.flows[shape.a] { return 0xffffffff; }
+            if !self_.ever_read[shape.a] { return 0; }
+            return shape.a;
+        },
+        constructor, record_payload => { return patternReader(self_, m, shape.b, depth + 1); },
+        product => {
+            var result: u32 = 0;
+            for child in m.patternChildren(pattern) {
+                let one = patternReader(self_, m, child, depth + 1);
+                if one == 0 { continue; }
+                if result != 0 { return 0xffffffff; }
+                result = one;
+            }
+            return result;
+        },
+        _ => { return 0xffffffff; }
+    }
+}
 // Whether destructuring a collection with `pattern` retains a view or storage-holding
 // reference back into the scrutinee container.
 recursive fn patternRetainsCollectionStorage(self_: Analyzer&, m: const Module&, pattern: u32, depth: i64) -> bool {
@@ -5205,9 +5270,11 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
             rejectSubject(self_, m, child, core::Code.own_argument, subject, rej_wsite);
         }
         if accepted && named != 0 {
-            // The result of a pop can outlive the shell that lent its
-            // element. The last read of the shell cannot end that loan.
-            if (holder || allow_shell) && self_.loan_holds[named] != 0 { kill(self_, named); }
+            // A popped item can outlive the collection. Pass the loan to
+            // a known successor, or prevent early recovery of its input.
+            if (holder || allow_shell) && self_.loan_holds[named] != 0 {
+                if lends_to == 0 || !moves(self_, m, child, named) || !transferLoans(self_, named, lends_to, true) { kill(self_, named); }
+            }
             set(self_, named, spent);
             if self_.collect_origins { if call_node != 0 { self_.killer[named] = call_node; } else { self_.killer[named] = child; } }
         } else if accepted && part.len != 0 && value.origin == part.binding {
@@ -5489,6 +5556,14 @@ fn bindReader(self_: Analyzer&, m: const Module&, child: u32, source: u32, holde
     return transferLoans(self_, source, holder, self_.last_read[child]);
 }
 
+fn coversInput(self_: const Analyzer&, mark: i64, holder: u32, loan: Loan) -> bool {
+    for prior in self_.loans[mark..] {
+        if prior.live && prior.holder == holder && prior.source == loan.source && prior.access == 0 &&
+            prior.kills == loan.kills && pathPrefix(loanPath(self_, prior), loanPath(self_, loan)) { return true; }
+    }
+    return false;
+}
+
 fn transferLoans(self_: Analyzer&, source: u32, holder: u32, move: bool) -> bool {
     let mark = self_.statement_mark;
     if mark < 0 || self_.tentative != self_.statement_tentative { return false; }
@@ -5508,6 +5583,9 @@ fn transferLoans(self_: Analyzer&, source: u32, holder: u32, move: bool) -> bool
         for i in mark..end {
             var loan = self_.loans[i];
             if !loan.live || loan.holder != source { continue; }
+            // Projecting several fields of the same record can bring the
+            // same input here repeatedly. Keep one copy per borrowed path.
+            if self_.loan_holds[holder] != 0 && coversInput(self_, mark, holder, loan) { count -= 1; continue; }
             let start = self_.loan_fields.len;
             for j in 0..loan.len { self_.loan_fields.push(self_.loan_fields[loan.start + j]); }
             loan.start = start as! u32;
@@ -6487,19 +6565,26 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
 
 // A conditional view borrows the union of the possible sources. The
 // surrounding name keeps both loans until its final use.
+fn choiceHolder(self_: Analyzer&, m: const Module&, ty: u32, holder: u32) -> u32 {
+    if holder == 0 { return 0; }
+    let item = element(self_, m, ty);
+    if item.present && holds(self_, m, item.value) { return holder; }
+    return viewHolder(self_, m, ty, holder);
+}
+
 recursive fn choiceValue(self_: Analyzer&, m: const Module&, id: u32, holder: u32) -> Value {
     if holder == 0 { return visit(self_, m, id); }
     self_.let_node = id;
     self_.let_holder = holder;
     let value = visit(self_, m, id);
-    if value.origin == 0 { return value; }
+    if value.origin == 0 || (moves(self_, m, id, value.origin) && owns(self_, m, m.typeOf(id))) { return value; }
     held(self_, m, id, value, holder, false);
     return Value { exits: value.exits, .. };
 }
 
 recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32, defer_else: bool = false, lends_to: u32 = 0) -> Value {
     let n = m.node(id);
-    let holder = viewHolder(self_, m, n.ty, lends_to);
+    let holder = choiceHolder(self_, m, n.ty, lends_to);
     let condition = visitEscaping(self_, m, n.a);
     var join = joinInit(self_, m, id);
     self_.tentative += 1;
@@ -6631,7 +6716,7 @@ fn disjointArms(m: const Module&, left: core::MatchArm, right: core::MatchArm) -
 }
 
 recursive fn match_(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) -> Value {
-    let holder = viewHolder(self_, m, m.typeOf(id), lends_to);
+    let holder = choiceHolder(self_, m, m.typeOf(id), lends_to);
     let info = m.matchInfo(id);
     let inputs = m.matchInputs(id);
     // A guard may expose a binding before a different arm is selected.

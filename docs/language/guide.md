@@ -1578,8 +1578,11 @@ cursor calls keep their ordinary meaning.
 
 An array or sequence cursor borrows its input. Use `let c = values.iter`
 for a read-only walk. Pulling `c.next` twice reads the same element. Use
-the returned cursor for the next position. If you need a snapshot of a
-sequence while you edit the original, use `let c = values.copy.iter`.
+the returned cursor for the next position. If you only need a number,
+`let $Just (x, _) = values.iter.next else: return 0` leaves no cursor
+keeping the input read-only. If `x` is itself an array, its storage can
+still be shared with the input. For a sequence snapshot while editing
+the original, use `let c = values.copy.iter`.
 
 ### Single-use streams
 
@@ -1683,11 +1686,6 @@ It can run once. If a callback needs to run repeatedly, create the
 stream inside it. For example, `func () => iter.sum (iter.from_array input)`
 starts a new traversal on every call. Collect the items first when
 restarting the producer would repeat effects.
-
-A cursor keeps its own traversal position; copying a cursor does not advance the
-original. An Array cursor borrows its input owner while live rather than
-preserving an independent payload snapshot; uniqueness and borrow checks still
-apply. Copy the input first when traversal needs an independent version.
 
 The consumers in `std/iter` take a stream input. Pass a collection directly
 to `iter.sum` or `iter.count`. A stream comprehension like

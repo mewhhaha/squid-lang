@@ -26,8 +26,11 @@ io derived (n: U32): #[U32] =>
 io released (n: U32): U32 =>
   let input = #[#[11u32], #[17]]
   let rows: #[#[U32]] = builders.through input
-  if rows.length < 2 or rows[1].length == 0: return 0
-  let value = rows[1][0]
+  rows := self.push #[n]
+  if rows.length < 2: return 0
+  let row = rows[1]
+  if row.length == 0: return 0
+  let value = row[0]
   if input.length >= 2 and input[1].length > 0:
     input[1][0] := n
     return value + input[1][0]
@@ -54,7 +57,9 @@ io reused (n: U32): U32 =>
   let $Just (first, rest) = c.next else: return 0
   let $Just (again, _) = c.next else: return 0
   let $Just (second, _) = rest.next else: return 0
-  return first + again + second
+  if values.length == 0: return 0
+  values[0] := n
+  return first + again + second + values[0]
 
 io snapshot (n: U32): U32 =>
   let values = Seq.ramp 17 3 2

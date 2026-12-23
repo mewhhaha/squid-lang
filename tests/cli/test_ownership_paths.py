@@ -79,7 +79,7 @@ io run (n: U32): U32 =>
         self.compile((folder / "main.sq").read_text())
         for name, result in [("visited", "#[7, 8, 9, 10, 11]"), ("applied", "#[7, 8, 9, 10, 11]"),
                              ("derived", "#[0, 1, 2, 3, 4]"), ("released", "22"),
-                             ("reused", "54"), ("snapshot", "22")]:
+                             ("reused", "59"), ("snapshot", "22")]:
             with self.subTest(method=name):
                 self.assertEqual(cli("run", self.module, name, "5"), result)
         # A fresh sequence header per pull used to exhaust the guest's live slots.
@@ -605,6 +605,67 @@ io run (n: U32): #[U32] =>
         self.compile(GUARDS, "aliased_update", prelude)
         self.compile(GUARDS.replace("i == j", "@u32.eq i j"), prelude=prelude)
 
+    def test_cursor_loan_follows_the_retained_part(self):
+        source = """io run (n: U32): U32 =>
+  let xs = VALUES
+  let $Just (item, rest) = xs.iter.next else: return 0
+  if xs.length == 0: return 0
+  xs[0] := 72
+  return item + xs[0]
+"""
+        for values in ("#[n, n+1]", "~[n, n+1]"):
+            with self.subTest(values=values):
+                guest = source.replace("VALUES", values)
+                self.compile(guest)
+                self.assertEqual(cli("run", self.module, "run", "7"), "79")
+                self.compile(guest.replace("return item + xs[0]",
+                    "let $Just (other, _) = rest.next else: return 0\n  return other"),
+                    "aliased_update")
+                self.compile(guest.replace(values, values.replace("n, n+1", "#[n], #[n+1]"))
+                    .replace("xs[0] := 72", "xs[0][0] := 72")
+                    .replace("item + xs[0]", "item[0]"), "aliased_update")
+
+    def test_collected_row_stays_live_through_updates(self):
+        source = """io run (n: U32): U32 =>
+  let xs = #[#[n], #[n+1]]
+  let rows: #[#[U32]] = if n > 0 then collect xs else #[]
+  UPDATE
+  let row = rows[0]
+  xs[0][0] := 72
+  return row[0]
+"""
+        for action in ("rows := self.push #[2]", "let rows = rows.push #[2]",
+                       "let next = rows\n  let rows = next",
+                       "let (rows, item) = rows.pop",
+                       "if n > 0: rows := self.push #[1]",
+                       "for i in 0..n:\n    rows := self.push #[i]"):
+            with self.subTest(action=action):
+                self.compile(source.replace("UPDATE", action), "aliased_update")
+
+    def test_repeated_view_projections_keep_one_loan_per_path(self):
+        source = """io run (n: U32): U32 =>
+  let xs = #[n]
+  let ys = #[n+1]
+  let v0 = { a: &xs[..], b: &ys[..] }
+"""
+        for i in range(32):
+            source += f"  let v{i+1} = {{ a: v{i}.a, b: v{i}.b }}\n"
+        use = """  if v32.a.length == 0 or v32.b.length == 0: return 0
+  let total = v32.a[0] + v32.b[0]
+"""
+        check = "  if xs.length == 0 or ys.length == 0: return 0\n"
+        writes = "  xs[0] := 72\n  ys[0] := 73\n"
+        self.compile(source + use + check + writes + "  return total\n")
+        self.assertEqual(cli("run", self.module, "run", "7"), "15")
+        for write in writes.splitlines(keepends=True):
+            self.compile(source + check + write + use + "  return total\n", "aliased_update")
+
+    def test_second_reader_releases_when_dead(self):
+        for read in ("", "  let (held, _) = pair\n  let used = held.length\n"):
+            self.compile(SOURCE.replace("events[1] := self + 1",
+                                        f"let pair = (first, 3)\n{read}  events[1] := 4"))
+            self.assertEqual(cli("run", self.module, "run", "0"), "#[12, 2, 2, 6, 20, 21]")
+
     def test_disjoint_requires_evidence(self):
         for old, new in [
             ("i != j", "i <= j"),
@@ -619,7 +680,9 @@ io run (n: U32): #[U32] =>
             ("events[1] := self + 1", "events[0] := 9"),
             ("events[1] := self + 1", "events[n] := 9"),
             ("events[1] := self + 1", "events := self.push 4"),
-            ("events[1] := self + 1", "let pair = (first, 3)\n  events[1] := 4"),
+            ("events[1] := self + 1", "let pair = (first, 3)\n  events[1] := 4\n"
+                                      "  let (held, _) = pair\n  let used = held.length"),
+            ("events[1] := self + 1", "let pair = (first, 3)\n  events[0] := 4"),
             ("events[1] := self + 1", "let all = events\n  events[1] := 4\n  let other = all[1]"),
             ("grid[j][0] := self + 3", "let j = i\n    grid[j][0] := 9"),
             ("&events[0..1]", "&events[0..2]"),
