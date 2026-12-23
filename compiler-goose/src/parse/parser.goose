@@ -2666,6 +2666,8 @@ fn leaves_early(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,end
  var depth:i64=0;
  var index=min(p.index,tokens.len);
  while index>0&&tokens[index-1].start>=start {index--;}
+ // Layout tokens have no width, so those before the handler also start here.
+ while index<tokens.len&&(tokens[index].tag==t_newline||tokens[index].tag==t_indent||tokens[index].tag==t_dedent) {index++;}
  while index<tokens.len&&tokens[index].start<end {
   let token=tokens[index];
   index++;

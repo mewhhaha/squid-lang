@@ -62,6 +62,22 @@ func nested (start: Maybe U32) -> (body: Unit -> U32 ! { Log }): U32 =>
   use r <- @handle log body
   return r + 1000
 
+func after_block (start: Maybe U32) -> (body: Unit -> U32 ! { Log }): U32 =>
+  let bonus = do:
+    let unit = 1000u32
+    return unit
+  let log: Log = handler run:
+    let inner: Log = handler:
+      func write _ => ()
+    let $Just seed = start else: return 7
+    let total = seed
+    func write v => total := self + v
+    try:
+      use a <- run ()
+      return a + total
+  use r <- @handle log body
+  return r + bonus
+
 @[test.suite]
 test "a return in a handler's setup ends the installation, not the function":
   use test.eq "named" 1007u32 (named $Nothing work)
@@ -74,3 +90,5 @@ test "a return in a handler's setup ends the installation, not the function":
   use test.eq "its own result type, complete" 51u32 (pair ($Just 3) work)
   use test.eq "after a nested handler" 1007u32 (nested $Nothing work)
   use test.eq "after a nested handler, complete" 1047u32 (nested ($Just 3) work)
+  use test.eq "after an indented block" 1007u32 (after_block $Nothing work)
+  use test.eq "after an indented block, complete" 1047u32 (after_block ($Just 3) work)
