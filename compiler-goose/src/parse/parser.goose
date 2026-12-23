@@ -2980,9 +2980,9 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],pri
  if at(p,tokens,t_kw_if) { return if_statement(p,source,tokens); }
  // Only statement arms carry the producer's accumulator back out. The
  // scrutinee, guards and expression-valued arms still go through expression.
- if p.producer.step!=0 && at(p,tokens,t_kw_case) {
+ if at(p,tokens,t_kw_case) {
   if !enter(p,tokens) {return 0;}
-  let value=case_expression(p,source,tokens);
+  let value=case_expression(p,source,tokens,true);
   p.depth--;
   return value;
  }
@@ -4120,7 +4120,7 @@ fn lower_string_case(p: Parser&,tokens: const Token[:],value: Id,arms: const Id[
  return make_case(p,tokens,[value],[arm],start);
 }
 
-recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[:],statement_arm: bool=false) -> Id {
  let start=expect(p,tokens,t_kw_case).start;
  var values=ScratchIdBuffer {};
  values.push(expression(p,source,tokens));
@@ -4171,7 +4171,7 @@ recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[
   if at(p,tokens,t_newline) && peek(p,tokens,1)==t_indent {
    let parsed_arm,ignored=suite_body(p,source,tokens,true,false);
    body=parsed_arm;
-  } else if yield_ahead(p,source,tokens) {
+  } else if yield_ahead(p,source,tokens) || (statement_arm && assignment_operator(p,tokens)==t_colon_equal) {
    body=single_statement(p,source,tokens,current(p,tokens).start);
   } else { body=expression(p,source,tokens); }
   let range=list(p,tokens,rows.items);

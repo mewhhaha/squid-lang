@@ -1093,13 +1093,16 @@ let reach = robots
 ```
 IfExpr     = "if" Expression "then" Expression "else" Expression
 CaseExpr   = "case" Expression,+ "of" NEWLINE INDENT Arm+ DEDENT
-Arm        = PatternRow ("|" PatternRow)* ("if" Expression)? "=>" (Expression | Suite)
+Arm        = PatternRow ("|" PatternRow)* ("if" Expression)? "=>" (Expression | Suite | Rebind)
 ForkExpr   = "fork" LowerName,+ ":" Suite
 RegionExpr = "region" ":" Suite
 ```
 
-- `case` must be exhaustive; guards do not contribute to coverage. Value `case`
-  arms must be expressions of the same type; statement `case` arms may be suites.
+- `case` must be exhaustive. Guards do not contribute to coverage. Value
+  `case` arms must be expressions of the same type. A statement `case`
+  arm can also contain a suite or a single rebinding after `=>`, such as
+  `0 => state.hits := self + 1`. Inline and indented updates carry the same
+  bindings to subsequent statements.
 - In a single-input `case` arm, `if let`, `else let`, or `let ... else:`, a
   template pattern such as `$"*{operand}"` or `$"{left}->{right}"` matches the
   whole value across `String`, `StringView`, `Text` (`#[U32]`), `&[U32]`,
