@@ -1609,11 +1609,43 @@ fn invocationBinary(self_:Engine&,left:u32,right:u32,result:u32)->u32,Error {let
 recursive fn pureExpression(self_:Engine&,id:u32,required:u32)->u32,Error {let saved=self_.ambient;let ambient,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}self_.ambient=ambient;let result,err=pureExpressionBody(self_,id,required);self_.ambient=saved;return result,err;}
 recursive fn pureExpressionBody(self_:Engine&,id:u32,required:u32)->u32,Error {var result:u32=0;if required!=0 {let value,err=self_.contextualLambda(id,required);if err!=Error.none {return 0,err;}result=value;}else {let value,err=self_.expression(id);if err!=Error.none {return 0,err;}result=value;}let err=self_.types.unifyEffects(self_.ambient,0);if err==Error.effect_mismatch {let error=self_.diagnostic(Code.let_effect,id);return result,error;}if err==Error.infinite_effect {let error=self_.diagnostic(Code.infinite_effect,id);return result,error;}return result,err;}
 fn recordClosedRows(self_:Engine&,owner:u32,rows:types::List)->Error {for ordinal in 0..rows.len {let variable:u32=self_.types.list(rows)[ordinal];let key=ClosedRow{owner,variable, ..};if !self_.closed_row_keys.contains(key) {self_.closed_row_keys.insert(key,true);self_.body_closed_rows.push(key);}}return Error.none;}
-fn certifyLambda(self_:Engine&,source:u32,raw_type:u32,parent_row:u32)->Error {let result,err=self_.certifiedLambdaType(source,raw_type,parent_row);return err;}
-fn certifiedLambdaType(self_:Engine&,source:u32,raw_type:u32,parent_row:u32)->u32,Error {let resolved,err=self_.types.resolve(raw_type,0);if err!=Error.none {return 0,err;}let function=self_.types.node(resolved);let tail=self_.types.row(function.c).tail;var variable:u32=0;match tail {variable payload=>{variable=payload.value;},_=>{return raw_type,Error.none;},}
-    var protected:u32[>..<]=[];let environment,err=self_.environmentRows();if err!=Error.none {return 0,err;}protected.append(environment);equation_type_ids.free_slice(environment);let parent,err=self_.types.effects.freeVariables(parent_row);if err!=Error.none {return 0,types::effectError(err);}for variable in parent {if !inList(protected,variable) {protected.push(variable);}}
-    for pending in self_.pending[self_.pending_start..] {if pending.solved || pending.owner!=self_.current {continue;}for part in [pending.value.ty,pending.value.other,pending.value.result,pending.value.signature] {if part==0 {continue;}let free,err=self_.types.freeRowVariables(part);if err!=Error.none {return 0,err;}for variable in free {if !inList(protected,variable) {protected.push(variable);}}}}
-    let root,err=self_.types.resolve(raw_type,0);if err!=Error.none {return 0,err;}let decision,err=self_.types.closeCovariantCertified(root,[variable],protected);if err!=Error.none {return 0,err;}if decision.closed_rows.len==0 {return decision.root,Error.none;}self_.row_sources.insert(variable,source);let err=self_.recordClosedRows(self_.current,decision.closed_rows);return decision.root,err;
+fn certifyLambda(self_:Engine&,source:u32,raw_type:u32,parent_row:u32)->Error {
+ let root,err=self_.types.resolve(raw_type,0);
+ if err!=Error.none {return err;}
+ let tail=self_.types.row(self_.types.node(root).c).tail;
+ var variable:u32=0;
+ match tail {
+  variable payload=>{variable=payload.value;},
+  _=>{return Error.none;},
+ }
+ // Only this lambda's own effect variable is a candidate. Stop at
+ // its first external use. The argument being checked normally refers
+ // to the most recent obligation, even in a long chain of calls.
+ let environment,err=self_.environmentRows();
+ if err!=Error.none {return err;}
+ let captured=inList(environment,variable);
+ equation_type_ids.free_slice(environment);
+ if captured {return Error.none;}
+ let parent,err=self_.types.effects.freeVariables(parent_row);
+ if err!=Error.none {return types::effectError(err);}
+ if inList(parent,variable) {return Error.none;}
+ var at=self_.pending.len;
+ while at>self_.pending_start {
+  at-=1;
+  let pending=self_.pending[at];
+  if pending.solved || pending.owner!=self_.current {continue;}
+  let value=pending.value;
+  for part in [value.ty,value.other,value.result,value.signature] {
+   if part==0 {continue;}
+   let free,err=self_.types.freeRowVariables(part);
+   if err!=Error.none {return err;}
+   if inList(free,variable) {return Error.none;}
+  }
+ }
+ let decision,err=self_.types.closeCovariantCertified(root,[variable],[]);
+ if err!=Error.none || decision.closed_rows.len==0 {return err;}
+ self_.row_sources.insert(variable,source);
+ return self_.recordClosedRows(self_.current,decision.closed_rows);
 }
 fn addBinding(self_:Engine&,value:Binding)->u32,Error {let id=self_.bindings.len as u32;self_.bindings.push(value);return id,Error.none;}
 fn lookup(self_:const Engine&,name:u32)->opt::Option<u32> {var index=self_.env.len;while index!=0 {index-=1;if self_.env[index].name==name {return opt::some(self_.env[index].binding);}}return opt::none<u32>();}
