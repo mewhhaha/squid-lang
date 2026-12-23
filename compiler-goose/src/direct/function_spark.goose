@@ -5365,7 +5365,7 @@ fn peelStreamExpr(m: const Module&, id: u32) -> u32 {
         if cur == 0 { return 0; }
         let n = m.node(cur);
         if n.tag == core::Tag.return_ && n.c == 0 { cur = n.a; continue; }
-        if (n.tag == core::Tag.suite || n.tag == core::Tag.block_) && m.children(cur).len == 1 {
+        if (n.tag == core::Tag.suite || n.tag == core::Tag.block_) && n.c == 0 && m.children(cur).len == 1 {
             cur = m.children(cur)[0];
             continue;
         }

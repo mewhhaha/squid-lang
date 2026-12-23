@@ -63,3 +63,11 @@ io rows (n: U32): #[U32] =>
       yield #[i, i + 1, i + 2]
       i := self + 1
   return iter.from_array xs |> iter.flatten |> iter.collect_array
+
+@[inline]
+func by_step (source: [a]): #[a] ! { | e } =>
+  use out <- source (func (acc: own #[a]) -> x => return continue_with (@storage.push acc x)) #[]
+  return out.value
+
+io loop_append (n: U32): #[U32] => Array.collect (cells n)
+io step_append (n: U32): #[U32] => by_step (cells n)
