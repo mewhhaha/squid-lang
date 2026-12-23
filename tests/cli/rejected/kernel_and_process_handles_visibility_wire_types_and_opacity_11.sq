@@ -2,6 +2,7 @@
 type Boxed is data = $Boxed { rows: #[#[U32]] }
 const nested: #[#[U32]] = #[#[1, 2]]
 io bad (): U32 =>
-  let c = @copy ($Boxed { rows: nested })
+  let c = $Boxed { rows: #[row | row <- nested] }
+  if c.rows.length == 0 or c.rows[0].length == 0: return 0
   c.rows[0][0] := 99
   return nested[0][0]

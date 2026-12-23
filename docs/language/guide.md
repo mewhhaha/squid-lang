@@ -16,7 +16,7 @@ Examples are complete modules unless introduced as excerpts or project files.
   - `0..<n` / `Index n` (bounded indices) and integer domains (`0..=255`, `1..`, `0..`),
   - `&[T]` / `&[n; T]` (read-only borrowed views),
   - `%[T]` (packed non-indexable sequential storage: SoA record/tuple columns and split-stream sums, equivalent to `Packed T`),
-  - `~[T]` (reversible 16-way SIMD-RRB sequence with O(1) reverse/copy and O(log₁₆ m) split/concat/slice, equivalent to `Seq T`),
+  - `~[T]` (reversible 16-way SIMD-RRB sequence with O(1) reverse, O(1) copy for flat elements and O(log₁₆ m) split/concat/slice, equivalent to `Seq T`),
   - `*T` (shared immutable handle via `@freeze`),
   - `*(A -> B)` (frozen closure value).
   - Collection destructuring patterns `[a, b]`, `[head, ...rest]`, and `[..., last]` work uniformly across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) in `case`, `let`, `if let`, `while let`, and `for`.
@@ -1492,8 +1492,8 @@ readable inline focus gap and specialized leaves (flat buffers, split-stream
 packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, and
 `O(1)` `Seq.repeat` / `Seq.ramp` descriptors). They support indexing (`s[i]`),
 indexed updates (`s[i] := v`), `push`/`pop`/`push_front`/`pop_front`,
-`insert`/`remove`, `O(1)` `reverse`, `O(1)` `@freeze` (`*~[T]`) and `@copy`
-structural sharing (CoW), `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`,
+`insert`/`remove`, `O(1)` `reverse`, `O(1)` `@freeze` (`*~[T]`),
+`O(1)` `@copy` for flat elements through copy-on-write, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`,
 leaf-streaming `for` loops, `O(1)` `fork` rollback, comprehensions
 (`~[x * 2 | x <- xs]`), spreads (`~[a, ...xs, b]`), and module `const` values.
 Like `%[T]`, `~[T]` rejects contiguous views (`&s[a..b]`), refs (`&s[i]`),
@@ -1751,8 +1751,11 @@ the collector together. Look for `reason=stream_collect` in the compiler's
 When a stream yields arrays, collecting it gives you a new outer array.
 You can append and pop rows, but a row may still be shared with the
 input. Copy just the row you want to edit with `let draft = row.copy`.
-If every row needs to change, `#[row.copy | row <- source]` makes the
-copies in one traversal.
+If every row needs to change, use `rows.copy` on an existing array or
+`#[row.copy | row <- source]` to copy rows as a stream yields them.
+A copy detaches each writable row even if two positions held the same
+array. If the rows contain views, the views still read their original
+storage. Copying an array of views keeps those borrows alive.
 
 If you're building rows from scratch, yield them directly. The resulting
 array owns each new row, so the caller can edit it in place.
