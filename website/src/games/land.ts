@@ -404,9 +404,11 @@ export const startLand: Start = async (canvas, url, { seed, onRest }) => {
   let cursorX = 0;
   let cursorY = 0;
   let touching = false;
+  let focused = false;
   let ratio = 1;
 
-  const captured = () => document.pointerLockElement === canvas || (touching && wantsCapture);
+  const captured = () =>
+    document.pointerLockElement === canvas || (touching && focused && wantsCapture);
 
   function capture(): void {
     if (touching || captured()) return;
@@ -507,7 +509,11 @@ export const startLand: Start = async (canvas, url, { seed, onRest }) => {
   on("keyup", (event) => {
     down.delete(event.code);
   });
+  on("focus", () => {
+    focused = true;
+  });
   on("blur", () => {
+    focused = false;
     down.clear();
     buttons = 0;
   });
@@ -589,7 +595,8 @@ export const startLand: Start = async (canvas, url, { seed, onRest }) => {
     last = now;
     step(seconds);
     // Escape lets go of the mouse, and the game waits until somebody takes it back.
-    const waiting = wantsCapture && !captured();
+    // It waits as well when somebody turns to another part of the page.
+    const waiting = !focused || (wantsCapture && !captured());
     if (waiting !== resting) onRest?.((resting = waiting));
     frame = requestAnimationFrame(tick);
   }

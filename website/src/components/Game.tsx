@@ -10,6 +10,7 @@ type Status = "idle" | "loading" | "ready" | "failed";
  * of sight, and when somebody who was playing looks elsewhere.
  */
 export function Game({ game }: { game: GameInfo }) {
+  const gameRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sessionRef = useRef<Promise<Session> | undefined>(undefined);
@@ -91,7 +92,7 @@ export function Game({ game }: { game: GameInfo }) {
 
   const waiting = !begun || resting;
   return (
-    <div className="game" data-status={status} data-playing={!waiting || undefined}>
+    <div className="game" ref={gameRef} data-status={status} data-playing={!waiting || undefined}>
       <div
         className="game-stage"
         ref={stageRef}
@@ -125,7 +126,11 @@ export function Game({ game }: { game: GameInfo }) {
         <button
           type="button"
           onClick={() => {
-            stageRef.current?.requestFullscreen?.().catch(() => {});
+            // All of the game, so that the buttons for thumbs come along.
+            gameRef.current
+              ?.requestFullscreen?.()
+              .then(() => begun && play())
+              .catch(() => {});
           }}
         >
           Full screen

@@ -72,7 +72,7 @@ func begin (seed: U32): State =>
 
 // --- Keeping a world between visits ---
 
-const magic: U32 = 0x1b10c5
+const magic: U32 = 0x1b10c6
 
 func pack (game: rules.Game): #[U32] =>
   let out = #[
@@ -89,13 +89,24 @@ func pack (game: rules.Game): #[U32] =>
   ]
   for stack in game.bag:
     out := self.push stack
+  // What is in the player's hand, on the workbench and in the furnace.
+  out := self.push game.carried
+  for stack in game.craft:
+    out := self.push stack
+  out := self.push game.oven.raw
+  out := self.push game.oven.fuel
+  out := self.push game.oven.done
+  out := self.push (F32.to_bits game.oven.heat)
+  out := self.push (F32.to_bits game.oven.baked)
   for edit in game.land.edits:
     out := self.push edit.place
     out := self.push edit.block
   return out
 
+// The edits start at word 62, after a word for the message, ten for the player,
+// thirty-six pockets and fifteen for what is out of them.
 func unpack (state: own State) -> (input: #[U32]): State =>
-  if input.length < 47 or input[1] != magic or input[2] != state.game.land.seed:
+  if input.length < 62 or input[1] != magic or input[2] != state.game.land.seed:
     return state
   state.game.day := F32.from_bits input[3]
   state.game.me := life.body (F32.from_bits input[4]) (F32.from_bits input[5] + 0.1) (F32.from_bits input[6]) 0.3 1.8
@@ -106,9 +117,21 @@ func unpack (state: own State) -> (input: #[U32]): State =>
   for i in 0..36:
     if i < state.game.bag.length:
       state.game.bag[i] := input[11 + i]
-  for n in 0..(input.length - 47) / 2:
-    if 48 + n * 2 < input.length:
-      state.game.land.edits := self.push ($world.Edit { place: input[47 + n * 2], block: input[48 + n * 2] })
+  state.game.carried := bits input 47
+  for i in 0..9:
+    if i < state.game.craft.length:
+      state.game.craft[i] := bits input (48 + i)
+  state.game.oven.raw := bits input 57
+  state.game.oven.fuel := bits input 58
+  state.game.oven.done := bits input 59
+  state.game.oven.heat := number input 60
+  state.game.oven.baked := number input 61
+  // Nobody has a panel open yet, so what was in hand goes back in the pockets.
+  state.game := rules.close self
+  for n in 0..(input.length - 62) / 2:
+    let at = 62 + n * 2
+    if at + 1 < input.length:
+      state.game.land.edits := self.push ($world.Edit { place: input[at], block: input[at + 1] })
   state.awake := true
   return state
 

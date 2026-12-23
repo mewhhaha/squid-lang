@@ -940,7 +940,7 @@ func rummage (game: own Game) -> (input: Input): Game =>
   return set_slot game n mine
 
 // Closing a panel puts everything back in the player's pockets.
-func close (game: own Game): Game =>
+pub func close (game: own Game): Game =>
   game.panel := $None
   let loose = #[game.carried]
   game.carried := 0

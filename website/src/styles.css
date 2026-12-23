@@ -938,13 +938,35 @@
     outline-offset: 4px;
   }
 
-  .game-stage:fullscreen {
+  .game:fullscreen {
+    background: #000;
+  }
+
+  .game:fullscreen .game-stage {
     width: 100%;
+    height: 100%;
     border-radius: 0;
     background: #000;
   }
 
-  .game-stage:fullscreen:not([data-kind="land"]) canvas {
+  .game:fullscreen .game-bar {
+    display: none;
+  }
+
+  .game:fullscreen .pad {
+    position: absolute;
+    inset: auto 1rem max(1rem, env(safe-area-inset-bottom));
+    margin: 0;
+    /* Between the buttons a finger still reaches the game. */
+    pointer-events: none;
+  }
+
+  .game:fullscreen .pad button {
+    background: rgb(4 3 4 / 0.45);
+    pointer-events: auto;
+  }
+
+  .game:fullscreen:not(:has([data-kind="land"])) canvas {
     width: min(100vw, 160vh);
     height: min(100vh, 62.5vw);
     margin: auto;
