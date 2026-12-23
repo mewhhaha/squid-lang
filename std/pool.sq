@@ -109,7 +109,7 @@ pub func is_alive (p: Pool a) -> (h: Handle a): Bool =>
 
 // Allocates a slot (reusing a freed slot in O(1) if available) and appends
 // `value` to the dense storage array.
-pub func alloc (p: own Pool a) -> (value: a): (Handle a, Pool a) =>
+pub func alloc (p: own Pool a) -> (value: a): (Pool a, Handle a) =>
   let $Pool { values, dense_slot, sparse_dense, gens, free } = p
   let dense_idx = values.length
   if free.length > 0:
@@ -120,13 +120,13 @@ pub func alloc (p: own Pool a) -> (value: a): (Handle a, Pool a) =>
       dense_slot := Array.push self slot
       sparse_dense[slot] := dense_idx + 1
       let gen = gens[slot]
-      return ($Handle { slot, gen }, $Pool { values, dense_slot, sparse_dense, gens, free })
+      return ($Pool { values, dense_slot, sparse_dense, gens, free }, $Handle { slot, gen })
   let slot = sparse_dense.length
   values := Array.push self value
   dense_slot := Array.push self slot
   sparse_dense := Array.push self (dense_idx + 1)
   gens := Array.push self 1
-  return ($Handle { slot, gen: 1 }, $Pool { values, dense_slot, sparse_dense, gens, free })
+  return ($Pool { values, dense_slot, sparse_dense, gens, free }, $Handle { slot, gen: 1 })
 
 @[inline]
 pub func get (p: Pool a) -> (h: Handle a): Maybe a =>
@@ -168,17 +168,17 @@ pub func update (p: own Pool a) -> (h: Handle a) -> (f: a -> a): Pool a =>
 // O(1) swap-remove: moves the last dense element into the vacated dense slot,
 // bumps the removed handle's generation (wrapping past 0), and pushes its
 // sparse slot onto the free list.
-pub func remove (p: own Pool a) -> (h: Handle a): (Bool, Pool a) =>
+pub func remove (p: own Pool a) -> (h: Handle a): (Pool a, Bool) =>
   let $Pool { values, dense_slot, sparse_dense, gens, free } = p
   let $Handle { slot, gen } = h
   if slot >= sparse_dense.length or slot >= gens.length:
-    return (false, $Pool { values, dense_slot, sparse_dense, gens, free })
+    return ($Pool { values, dense_slot, sparse_dense, gens, free }, false)
   let encoded = sparse_dense[slot]
   if encoded == 0 or gens[slot] != gen:
-    return (false, $Pool { values, dense_slot, sparse_dense, gens, free })
+    return ($Pool { values, dense_slot, sparse_dense, gens, free }, false)
   let dense_idx = encoded - 1
   if dense_idx >= values.length or dense_idx >= dense_slot.length:
-    return (false, $Pool { values, dense_slot, sparse_dense, gens, free })
+    return ($Pool { values, dense_slot, sparse_dense, gens, free }, false)
   let last_idx = values.length - 1
   let (next_vals, last_val) = Array.pop values
   values := next_vals
@@ -193,7 +193,7 @@ pub func remove (p: own Pool a) -> (h: Handle a): (Bool, Pool a) =>
   let next_gen = gen + 1
   gens[slot] := if next_gen == 0 then 1 else next_gen
   free := Array.push self slot
-  return (true, $Pool { values, dense_slot, sparse_dense, gens, free })
+  return ($Pool { values, dense_slot, sparse_dense, gens, free }, true)
 
 // Tight hole-free dense update over all live elements in place.
 @[inline]
@@ -237,17 +237,17 @@ pub func live_handles (p: Pool a): #[Handle a] =>
   return out
 
 /// Remove and return the value associated with `h`, or `$Nothing` if stale/missing.
-pub func remove_value (p: own Pool a) -> (h: Handle a): (Maybe a, Pool a) =>
+pub func remove_value (p: own Pool a) -> (h: Handle a): (Pool a, Maybe a) =>
   let $Pool { values, dense_slot, sparse_dense, gens, free } = p
   let $Handle { slot, gen } = h
   if slot >= sparse_dense.length or slot >= gens.length:
-    return ($Nothing, $Pool { values, dense_slot, sparse_dense, gens, free })
+    return ($Pool { values, dense_slot, sparse_dense, gens, free }, $Nothing)
   let encoded = sparse_dense[slot]
   if encoded == 0 or gens[slot] != gen:
-    return ($Nothing, $Pool { values, dense_slot, sparse_dense, gens, free })
+    return ($Pool { values, dense_slot, sparse_dense, gens, free }, $Nothing)
   let dense_idx = encoded - 1
   if dense_idx >= values.length or dense_idx >= dense_slot.length:
-    return ($Nothing, $Pool { values, dense_slot, sparse_dense, gens, free })
+    return ($Pool { values, dense_slot, sparse_dense, gens, free }, $Nothing)
   let last_idx = values.length - 1
   let removed = @copy values[dense_idx]
   let (next_vals, last_val) = Array.pop values
@@ -263,7 +263,7 @@ pub func remove_value (p: own Pool a) -> (h: Handle a): (Maybe a, Pool a) =>
   let next_gen = gen + 1
   gens[slot] := if next_gen == 0 then 1 else next_gen
   free := Array.push self slot
-  return ($Just removed, $Pool { values, dense_slot, sparse_dense, gens, free })
+  return ($Pool { values, dense_slot, sparse_dense, gens, free }, $Just removed)
 
 /// Remove all live elements, bumping generations so all previously issued handles become invalid.
 pub func clear (p: own Pool a): Pool a =>
@@ -290,7 +290,7 @@ pub func retain (p: own Pool a) -> (keep: Handle a -> a -> Bool): Pool a =>
       if slot < cur.gens.length:
         let h = $Handle { slot, gen: cur.gens[slot] }
         if not (keep h cur.values[i]):
-          let (_, next) = remove cur h
+          let (next, _) = remove cur h
           cur := next
 
 pub type PoolCursor a is data = $PoolCursor {
@@ -330,14 +330,14 @@ pub func Pool.slot_count (p: Pool a): U32 => slot_count p
 pub func Pool.is_empty (p: Pool a): Bool => is_empty p
 @[inline]
 pub func Pool.is_alive (p: Pool a) -> (h: Handle a): Bool => is_alive p h
-pub func Pool.alloc (p: own Pool a) -> (value: a): (Handle a, Pool a) => alloc p value
+pub func Pool.alloc (p: own Pool a) -> (value: a): (Pool a, Handle a) => alloc p value
 @[inline]
 pub func Pool.get (p: Pool a) -> (h: Handle a): Maybe a => get p h
 pub func Pool.set (p: own Pool a) -> (h: Handle a) -> (value: a): Pool a => set p h value
 @[inline]
 pub func Pool.update (p: own Pool a) -> (h: Handle a) -> (f: a -> a): Pool a => update p h f
-pub func Pool.remove (p: own Pool a) -> (h: Handle a): (Bool, Pool a) => remove p h
-pub func Pool.remove_value (p: own Pool a) -> (h: Handle a): (Maybe a, Pool a) => remove_value p h
+pub func Pool.remove (p: own Pool a) -> (h: Handle a): (Pool a, Bool) => remove p h
+pub func Pool.remove_value (p: own Pool a) -> (h: Handle a): (Pool a, Maybe a) => remove_value p h
 pub func Pool.clear (p: own Pool a): Pool a => clear p
 pub func Pool.retain (p: own Pool a) -> (keep: Handle a -> a -> Bool): Pool a => retain p keep
 @[inline]

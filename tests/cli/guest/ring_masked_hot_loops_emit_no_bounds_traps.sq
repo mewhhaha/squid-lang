@@ -14,7 +14,7 @@ io ring_fifo (n: U32): U64 =>
   for i in 0..n:
     q := ring.push_back self (i + 1)
     if (i & 1) == 1:
-      let (item, q2) = ring.pop_front q
+      let (q2, item) = ring.pop_front q
       q := q2
       let v = case item of
         $Just x => x

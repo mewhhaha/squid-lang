@@ -30,7 +30,7 @@ func ring_queue_and_window (): Unit ! { test.Test } =>
   q := ring.push_back self 10
   q := ring.push_back self 20
   q := ring.push_back self 30
-  let (first, q1) = ring.pop_front q
+  let (q1, first) = ring.pop_front q
   q := q1
   let first_val = case first of
     $Just v => v
@@ -82,13 +82,20 @@ func ring_queue_and_window (): Unit ! { test.Test } =>
   use test.eq "ring receiver len after grow" 5u32 r.length
   let items = #[x | x <- r]
   use test.eq "Ring.iter order" #[5u32, 10, 20, 30, 40] items
-  let (popped_b, r2) = (@copy r).pop_back
+  let (r2, popped_b) = (@copy r).pop_back
   use test.eq "Ring.pop_back" ($Just 40u32) popped_b
-  let (popped_f, r3) = r2.pop_front
+  let (r3, popped_f) = r2.pop_front
   use test.eq "Ring.pop_front" ($Just 5u32) popped_f
   use test.eq "Ring.to_array" #[10u32, 20, 30] r3.to_array
   let r4 = r3.clear
   use test.holds "Ring.clear" r4.is_empty
+  // A failed pop still returns the ring first, ready for the next update.
+  (r4, let none_front) := self.pop_front
+  use test.is_nothing "pop_front on empty" none_front
+  (r4, let none_back) := self.pop_back
+  use test.is_nothing "pop_back on empty" none_back
+  r4 := self.push_back 7
+  use test.eq "usable after failed pops" #[7u32] r4.to_array
   return ()
 
 io test_pow2 (): test.Report => test.run pow2_proofs

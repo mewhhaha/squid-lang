@@ -7,24 +7,24 @@ func generational_pool (): Unit ! { test.Test } =>
   let p: pool.Pool Body = pool.with_capacity 8
   use test.holds "initially empty" (pool.is_empty p)
 
-  let (h1, p1) = pool.alloc p { x: 1, y: 2, vx: 10, vy: 20 }
-  let (h2, p2) = pool.alloc p1 { x: 3, y: 4, vx: 30, vy: 40 }
-  let (h3, p3) = pool.alloc p2 { x: 5, y: 6, vx: 50, vy: 60 }
+  let (p1, h1) = pool.alloc p { x: 1, y: 2, vx: 10, vy: 20 }
+  let (p2, h2) = pool.alloc p1 { x: 3, y: 4, vx: 30, vy: 40 }
+  let (p3, h3) = pool.alloc p2 { x: 5, y: 6, vx: 50, vy: 60 }
   p := p3
   use test.eq "live count 3" 3 (pool.length p)
   use test.holds "h2 alive" (pool.is_alive p h2)
 
   // Remove h2 and confirm ABA protection when its slot is reused.
-  let (removed, p4) = pool.remove p h2
+  let (p4, removed) = pool.remove p h2
   p := p4
   use test.holds "removed h2" removed
   use test.holds_not "h2 stale" (pool.is_alive p h2)
   use test.eq "live count 2" 2 (pool.length p)
-  let (removed_again, p5) = pool.remove p h2
+  let (p5, removed_again) = pool.remove p h2
   p := p5
   use test.holds_not "double remove false" removed_again
 
-  let (h4, p6) = pool.alloc p { x: 7, y: 8, vx: 70, vy: 80 }
+  let (p6, h4) = pool.alloc p { x: 7, y: 8, vx: 70, vy: 80 }
   p := p6
   use test.eq "reused slot" (pool.slot_of h2) (pool.slot_of h4)
   use test.eq "bumped gen" 2 (pool.gen_of h4)
@@ -60,20 +60,23 @@ func generational_pool (): Unit ! { test.Test } =>
 
   // Receiver methods, Pool.iter, remove_value, retain, clear, Handle traits
   let p2: pool.Pool U32 = pool.new ()
-  let (ha, p2) = p2.alloc 10u32
-  let (hb, p2) = p2.alloc 25u32
-  let (hc, p2) = p2.alloc 40u32
-  let (hd, p2) = p2.alloc 5u32
+  let (p2, ha) = p2.alloc 10u32
+  let (p2, hb) = p2.alloc 25u32
+  let (p2, hc) = p2.alloc 40u32
+  let (p2, hd) = p2.alloc 5u32
   use test.holds "Handle.Eq self" (ha == ha)
   use test.holds "Handle.Eq distinct" (ha != hb)
   let iter_sum = 0u32
   for (_, v) in p2:
     iter_sum := self + v
   use test.eq "Pool.iter sum" 80u32 iter_sum
-  let (rv, p3) = (@copy p2).remove_value hb
+  let (p3, rv) = (@copy p2).remove_value hb
   use test.eq "Pool.remove_value" ($Just 25u32) rv
-  let (rv_stale, p4) = p3.remove_value hb
+  let (p4, rv_stale) = p3.remove_value hb
   use test.is_nothing "Pool.remove_value stale" rv_stale
+  let (p4, removed_stale) = p4.remove hb
+  use test.holds_not "Pool.remove stale" removed_stale
+  use test.eq "stale removals keep every value" 3u32 p4.length
   let p5 = p4.retain (func _ -> v => v >= 10u32)
   use test.eq "Pool.retain len" 2u32 p5.length
   use test.holds "Pool.retain kept ha" (p5.is_alive ha)
