@@ -98,8 +98,8 @@
      "body_lowerings": 23,
      "check_occurs_steps": 323,
      "checker": {
-      "associated_steps": 7199,
-      "inference_steps": 8078,
+      "associated_steps": 6662,
+      "inference_steps": 7541,
       "instantiations": 130,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -111,7 +111,7 @@
       "use_expansions": 0
      },
      "core_nodes": 11545,
-     "effect_rows": 518,
+     "effect_rows": 481,
      "emitted_functions": 80,
      "filename": "array_generators/main.sq",
      "files": 9,
@@ -123,13 +123,13 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 11690,
-     "type_nodes": 1989,
+     "type_nodes": 1888,
      "type_versions": 200,
-     "wasm_bytes": 22441
+     "wasm_bytes": 22429
     }
    ],
-   "wasm_bytes": 22441,
-   "wasm_sha256": "c093f8703dded7813224a01ecfdd3f8c7992e1b7d5f27a688be5fd0117514534"
+   "wasm_bytes": 22429,
+   "wasm_sha256": "58248a6794d07ac757ae8c5f3de7bd58129b529705c76f7a381be059ec823ce2"
   },
   "bottom_bindings.sq": {
    "exit": 0,
@@ -221,8 +221,8 @@
      "body_lowerings": 3,
      "check_occurs_steps": 63,
      "checker": {
-      "associated_steps": 4768,
-      "inference_steps": 4913,
+      "associated_steps": 4631,
+      "inference_steps": 4776,
       "instantiations": 14,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -233,8 +233,8 @@
       "shared_uses": 0,
       "use_expansions": 0
      },
-     "core_nodes": 20259,
-     "effect_rows": 96,
+     "core_nodes": 20570,
+     "effect_rows": 90,
      "emitted_functions": 37,
      "filename": "buffer_reductions.sq",
      "files": 13,
@@ -242,11 +242,11 @@
      "kind": "compilation",
      "row_versions": 23,
      "shared_modules": 0,
-     "source_bytes": 232420,
+     "source_bytes": 237049,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33733,
-     "type_nodes": 1007,
+     "syntax_nodes": 34361,
+     "type_nodes": 988,
      "type_versions": 30,
      "wasm_bytes": 5730
     }
@@ -262,8 +262,8 @@
      "body_lowerings": 13,
      "check_occurs_steps": 720,
      "checker": {
-      "associated_steps": 17245,
-      "inference_steps": 17895,
+      "associated_steps": 15341,
+      "inference_steps": 15991,
       "instantiations": 99,
       "memo_declined": 0,
       "memo_hits": 2,
@@ -274,8 +274,8 @@
       "shared_uses": 9,
       "use_expansions": 9
      },
-     "core_nodes": 20477,
-     "effect_rows": 976,
+     "core_nodes": 20788,
+     "effect_rows": 905,
      "emitted_functions": 55,
      "filename": "byte_stream/main.sq",
      "files": 14,
@@ -283,11 +283,11 @@
      "kind": "compilation",
      "row_versions": 181,
      "shared_modules": 0,
-     "source_bytes": 233358,
+     "source_bytes": 237987,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34229,
-     "type_nodes": 3782,
+     "syntax_nodes": 34857,
+     "type_nodes": 3551,
      "type_versions": 227,
      "wasm_bytes": 11720
     }
@@ -590,7 +590,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 196,
-     "type_nodes": 410,
+     "type_nodes": 408,
      "type_versions": 54,
      "wasm_bytes": 0
     }
@@ -604,8 +604,8 @@
      "body_lowerings": 25,
      "check_occurs_steps": 345,
      "checker": {
-      "associated_steps": 11624,
-      "inference_steps": 12064,
+      "associated_steps": 10888,
+      "inference_steps": 11328,
       "instantiations": 69,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -616,8 +616,8 @@
       "shared_uses": 2,
       "use_expansions": 2
      },
-     "core_nodes": 20440,
-     "effect_rows": 562,
+     "core_nodes": 20751,
+     "effect_rows": 514,
      "emitted_functions": 70,
      "filename": "callback_traits/main.sq",
      "files": 14,
@@ -625,11 +625,11 @@
      "kind": "compilation",
      "row_versions": 138,
      "shared_modules": 0,
-     "source_bytes": 234461,
+     "source_bytes": 239090,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34046,
-     "type_nodes": 2534,
+     "syntax_nodes": 34674,
+     "type_nodes": 2406,
      "type_versions": 180,
      "wasm_bytes": 10581
     }
@@ -670,7 +670,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 75,
-     "type_nodes": 310,
+     "type_nodes": 302,
      "type_versions": 36,
      "wasm_bytes": 5168
     }
@@ -802,7 +802,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 68,
-     "type_nodes": 180,
+     "type_nodes": 179,
      "type_versions": 15,
      "wasm_bytes": 0
     }
@@ -841,7 +841,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 83,
-     "type_nodes": 200,
+     "type_nodes": 199,
      "type_versions": 18,
      "wasm_bytes": 4884
     }
@@ -882,7 +882,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 51,
-     "type_nodes": 170,
+     "type_nodes": 169,
      "type_versions": 13,
      "wasm_bytes": 4840
     }
@@ -1174,8 +1174,8 @@
      "body_lowerings": 7,
      "check_occurs_steps": 202,
      "checker": {
-      "associated_steps": 8966,
-      "inference_steps": 9187,
+      "associated_steps": 8384,
+      "inference_steps": 8605,
       "instantiations": 27,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1186,8 +1186,8 @@
       "shared_uses": 9,
       "use_expansions": 2
      },
-     "core_nodes": 20296,
-     "effect_rows": 232,
+     "core_nodes": 20607,
+     "effect_rows": 209,
      "emitted_functions": 0,
      "filename": "collect_methods/builders.sq",
      "files": 13,
@@ -1195,11 +1195,11 @@
      "kind": "compilation",
      "row_versions": 44,
      "shared_modules": 0,
-     "source_bytes": 232365,
+     "source_bytes": 236994,
      "stage": "build-project",
      "success": false,
-     "syntax_nodes": 33787,
-     "type_nodes": 1434,
+     "syntax_nodes": 34415,
+     "type_nodes": 1352,
      "type_versions": 66,
      "wasm_bytes": 0
     }
@@ -1213,8 +1213,8 @@
      "body_lowerings": 16,
      "check_occurs_steps": 718,
      "checker": {
-      "associated_steps": 23018,
-      "inference_steps": 23794,
+      "associated_steps": 21127,
+      "inference_steps": 21903,
       "instantiations": 140,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1225,8 +1225,8 @@
       "shared_uses": 25,
       "use_expansions": 25
      },
-     "core_nodes": 20597,
-     "effect_rows": 887,
+     "core_nodes": 20908,
+     "effect_rows": 821,
      "emitted_functions": 93,
      "filename": "collect_methods/main.sq",
      "files": 14,
@@ -1234,17 +1234,17 @@
      "kind": "compilation",
      "row_versions": 223,
      "shared_modules": 0,
-     "source_bytes": 234290,
+     "source_bytes": 238919,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34236,
-     "type_nodes": 4462,
+     "syntax_nodes": 34864,
+     "type_nodes": 4297,
      "type_versions": 310,
-     "wasm_bytes": 23378
+     "wasm_bytes": 23105
     }
    ],
-   "wasm_bytes": 23378,
-   "wasm_sha256": "13f43ade159ab264085cdf98ae9f52f7e94e8701eeb398392fdaec72dee2f834"
+   "wasm_bytes": 23105,
+   "wasm_sha256": "bb8398b4121a3ccb121b1f0379f5e3f8962aa21ee42a9835e6c5ee03f37563e1"
   },
   "complete_rows.sq": {
    "exit": 0,
@@ -1295,8 +1295,8 @@
      "body_lowerings": 12,
      "check_occurs_steps": 1143,
      "checker": {
-      "associated_steps": 36881,
-      "inference_steps": 37624,
+      "associated_steps": 27797,
+      "inference_steps": 28540,
       "instantiations": 131,
       "memo_declined": 0,
       "memo_hits": 1,
@@ -1307,8 +1307,8 @@
       "shared_uses": 4,
       "use_expansions": 4
      },
-     "core_nodes": 20561,
-     "effect_rows": 589,
+     "core_nodes": 20872,
+     "effect_rows": 535,
      "emitted_functions": 47,
      "filename": "consumer_accumulators.sq",
      "files": 13,
@@ -1316,11 +1316,11 @@
      "kind": "compilation",
      "row_versions": 255,
      "shared_modules": 0,
-     "source_bytes": 235538,
+     "source_bytes": 240167,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34228,
-     "type_nodes": 7857,
+     "syntax_nodes": 34856,
+     "type_nodes": 6297,
      "type_versions": 384,
      "wasm_bytes": 14641
     }
@@ -1336,8 +1336,8 @@
      "body_lowerings": 8,
      "check_occurs_steps": 1983,
      "checker": {
-      "associated_steps": 54619,
-      "inference_steps": 55623,
+      "associated_steps": 39873,
+      "inference_steps": 40877,
       "instantiations": 208,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1348,8 +1348,8 @@
       "shared_uses": 2,
       "use_expansions": 2
      },
-     "core_nodes": 20745,
-     "effect_rows": 918,
+     "core_nodes": 21056,
+     "effect_rows": 817,
      "emitted_functions": 84,
      "filename": "consumer_cancellation.sq",
      "files": 13,
@@ -1357,17 +1357,17 @@
      "kind": "compilation",
      "row_versions": 391,
      "shared_modules": 0,
-     "source_bytes": 236555,
+     "source_bytes": 241184,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34427,
-     "type_nodes": 11248,
+     "syntax_nodes": 35055,
+     "type_nodes": 8995,
      "type_versions": 557,
-     "wasm_bytes": 24513
+     "wasm_bytes": 24218
     }
    ],
-   "wasm_bytes": 24513,
-   "wasm_sha256": "50136357adcf4035e7b4a07d1ea7ef67dafd1568514fbd21a85fb16c16b0a8e0"
+   "wasm_bytes": 24218,
+   "wasm_sha256": "f580e9850c8dd4752d99f86643c76a9afb7eba155475626e19c48e896f5b25dd"
   },
   "consumer_extrema.sq": {
    "exit": 0,
@@ -1377,8 +1377,8 @@
      "body_lowerings": 8,
      "check_occurs_steps": 1670,
      "checker": {
-      "associated_steps": 48922,
-      "inference_steps": 49536,
+      "associated_steps": 35326,
+      "inference_steps": 35940,
       "instantiations": 132,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1389,8 +1389,8 @@
       "shared_uses": 3,
       "use_expansions": 3
      },
-     "core_nodes": 20510,
-     "effect_rows": 717,
+     "core_nodes": 20821,
+     "effect_rows": 612,
      "emitted_functions": 49,
      "filename": "consumer_extrema.sq",
      "files": 13,
@@ -1398,11 +1398,11 @@
      "kind": "compilation",
      "row_versions": 275,
      "shared_modules": 0,
-     "source_bytes": 234781,
+     "source_bytes": 239410,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34102,
-     "type_nodes": 9634,
+     "syntax_nodes": 34730,
+     "type_nodes": 7698,
      "type_versions": 399,
      "wasm_bytes": 14823
     }
@@ -1418,8 +1418,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 203,
      "checker": {
-      "associated_steps": 9950,
-      "inference_steps": 10012,
+      "associated_steps": 8214,
+      "inference_steps": 8276,
       "instantiations": 16,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1430,8 +1430,8 @@
       "shared_uses": 1,
       "use_expansions": 1
      },
-     "core_nodes": 20228,
-     "effect_rows": 120,
+     "core_nodes": 20539,
+     "effect_rows": 109,
      "emitted_functions": 34,
      "filename": "consumer_four.sq",
      "files": 13,
@@ -1439,11 +1439,11 @@
      "kind": "compilation",
      "row_versions": 37,
      "shared_modules": 0,
-     "source_bytes": 232277,
+     "source_bytes": 236906,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33634,
-     "type_nodes": 1946,
+     "syntax_nodes": 34262,
+     "type_nodes": 1700,
      "type_versions": 57,
      "wasm_bytes": 6060
     }
@@ -1459,8 +1459,8 @@
      "body_lowerings": 7,
      "check_occurs_steps": 1072,
      "checker": {
-      "associated_steps": 26953,
-      "inference_steps": 27699,
+      "associated_steps": 21681,
+      "inference_steps": 22427,
       "instantiations": 141,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1471,8 +1471,8 @@
       "shared_uses": 2,
       "use_expansions": 2
      },
-     "core_nodes": 20594,
-     "effect_rows": 662,
+     "core_nodes": 20905,
+     "effect_rows": 582,
      "emitted_functions": 70,
      "filename": "consumer_groups.sq",
      "files": 13,
@@ -1480,17 +1480,17 @@
      "kind": "compilation",
      "row_versions": 243,
      "shared_modules": 0,
-     "source_bytes": 235352,
+     "source_bytes": 239981,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34272,
-     "type_nodes": 5354,
+     "syntax_nodes": 34900,
+     "type_nodes": 4585,
      "type_versions": 345,
-     "wasm_bytes": 21591
+     "wasm_bytes": 21296
     }
    ],
-   "wasm_bytes": 21591,
-   "wasm_sha256": "a39f76e46f6d99fe1f8acbc23e3ada9dc90a134c2bf360f106204e35d808b3fd"
+   "wasm_bytes": 21296,
+   "wasm_sha256": "7fc0c554df2847b199471afefb7f2e180ab976f49eb1182285b185130ed4c19a"
   },
   "consumer_nested.sq": {
    "exit": 0,
@@ -1500,8 +1500,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 348,
      "checker": {
-      "associated_steps": 14211,
-      "inference_steps": 14283,
+      "associated_steps": 10845,
+      "inference_steps": 10917,
       "instantiations": 18,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1512,8 +1512,8 @@
       "shared_uses": 1,
       "use_expansions": 1
      },
-     "core_nodes": 20232,
-     "effect_rows": 136,
+     "core_nodes": 20543,
+     "effect_rows": 123,
      "emitted_functions": 34,
      "filename": "consumer_nested.sq",
      "files": 13,
@@ -1521,11 +1521,11 @@
      "kind": "compilation",
      "row_versions": 45,
      "shared_modules": 0,
-     "source_bytes": 232308,
+     "source_bytes": 236937,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33642,
-     "type_nodes": 2727,
+     "syntax_nodes": 34270,
+     "type_nodes": 2295,
      "type_versions": 73,
      "wasm_bytes": 6532
     }
@@ -1541,8 +1541,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 155,
      "checker": {
-      "associated_steps": 7579,
-      "inference_steps": 7622,
+      "associated_steps": 6539,
+      "inference_steps": 6582,
       "instantiations": 10,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1553,8 +1553,8 @@
       "shared_uses": 1,
       "use_expansions": 1
      },
-     "core_nodes": 20224,
-     "effect_rows": 113,
+     "core_nodes": 20535,
+     "effect_rows": 107,
      "emitted_functions": 34,
      "filename": "consumer_pair.sq",
      "files": 13,
@@ -1562,11 +1562,11 @@
      "kind": "compilation",
      "row_versions": 27,
      "shared_modules": 0,
-     "source_bytes": 232220,
+     "source_bytes": 236849,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33618,
-     "type_nodes": 1604,
+     "syntax_nodes": 34246,
+     "type_nodes": 1462,
      "type_versions": 37,
      "wasm_bytes": 5327
     }
@@ -1696,7 +1696,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 181,
-     "type_nodes": 858,
+     "type_nodes": 839,
      "type_versions": 112,
      "wasm_bytes": 5862
     }
@@ -1712,8 +1712,8 @@
      "body_lowerings": 8,
      "check_occurs_steps": 531,
      "checker": {
-      "associated_steps": 14854,
-      "inference_steps": 15494,
+      "associated_steps": 13476,
+      "inference_steps": 14116,
       "instantiations": 82,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1724,8 +1724,8 @@
       "shared_uses": 3,
       "use_expansions": 3
      },
-     "core_nodes": 20485,
-     "effect_rows": 647,
+     "core_nodes": 20796,
+     "effect_rows": 624,
      "emitted_functions": 39,
      "filename": "coordinate_stream.sq",
      "files": 13,
@@ -1733,11 +1733,11 @@
      "kind": "compilation",
      "row_versions": 147,
      "shared_modules": 0,
-     "source_bytes": 233310,
+     "source_bytes": 237939,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34145,
-     "type_nodes": 2558,
+     "syntax_nodes": 34773,
+     "type_nodes": 2449,
      "type_versions": 169,
      "wasm_bytes": 11533
     }
@@ -1753,8 +1753,8 @@
      "body_lowerings": 8,
      "check_occurs_steps": 245,
      "checker": {
-      "associated_steps": 6583,
-      "inference_steps": 7109,
+      "associated_steps": 6334,
+      "inference_steps": 6860,
       "instantiations": 113,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1765,8 +1765,8 @@
       "shared_uses": 1,
       "use_expansions": 2
      },
-     "core_nodes": 20592,
-     "effect_rows": 171,
+     "core_nodes": 20903,
+     "effect_rows": 168,
      "emitted_functions": 45,
      "filename": "copy_rows.sq",
      "files": 13,
@@ -1774,11 +1774,11 @@
      "kind": "compilation",
      "row_versions": 120,
      "shared_modules": 0,
-     "source_bytes": 233855,
+     "source_bytes": 238484,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34050,
-     "type_nodes": 1612,
+     "syntax_nodes": 34678,
+     "type_nodes": 1605,
      "type_versions": 215,
      "wasm_bytes": 13134
     }
@@ -1819,7 +1819,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 541,
-     "type_nodes": 484,
+     "type_nodes": 481,
      "type_versions": 78,
      "wasm_bytes": 8862
     }
@@ -1869,7 +1869,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 1870,
-     "type_nodes": 3959,
+     "type_nodes": 3949,
      "type_versions": 638,
      "wasm_bytes": 0
     }
@@ -1917,7 +1917,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 1870,
-     "type_nodes": 3959,
+     "type_nodes": 3949,
      "type_versions": 638,
      "wasm_bytes": 0
     }
@@ -2122,11 +2122,11 @@
      "syntax_nodes": 244,
      "type_nodes": 671,
      "type_versions": 112,
-     "wasm_bytes": 7268
+     "wasm_bytes": 6995
     }
    ],
-   "wasm_bytes": 7268,
-   "wasm_sha256": "73bae2acc6da017b485659f77258cc27341dec0b34bcd84ef973bc9c137078bd"
+   "wasm_bytes": 6995,
+   "wasm_sha256": "76560e627202de01496441c5ec86164331fba7846422f2af2ec9d04c1eae3075"
   },
   "direct/closures.sq": {
    "exit": 0,
@@ -2161,7 +2161,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 227,
-     "type_nodes": 711,
+     "type_nodes": 697,
      "type_versions": 91,
      "wasm_bytes": 5830
     }
@@ -2202,7 +2202,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 53,
-     "type_nodes": 192,
+     "type_nodes": 190,
      "type_versions": 18,
      "wasm_bytes": 4845
     }
@@ -2231,7 +2231,7 @@
       "use_expansions": 1
      },
      "core_nodes": 5922,
-     "effect_rows": 201,
+     "effect_rows": 199,
      "emitted_functions": 43,
      "filename": "direct/comprehensions.sq",
      "files": 2,
@@ -2243,13 +2243,13 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 720,
-     "type_nodes": 861,
+     "type_nodes": 848,
      "type_versions": 147,
-     "wasm_bytes": 8034
+     "wasm_bytes": 8022
     }
    ],
-   "wasm_bytes": 8034,
-   "wasm_sha256": "41f71265ad5521f0c5bce87360d734c97f96f49846282355bca44ad52607b50e"
+   "wasm_bytes": 8022,
+   "wasm_sha256": "b40cfe6e3f8cdfc05efdcd654a90bc56a4430687aacb26767e4031a2c5eb1c6c"
   },
   "direct/constants.sq": {
    "exit": 0,
@@ -2284,7 +2284,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 29,
-     "type_nodes": 191,
+     "type_nodes": 183,
      "type_versions": 19,
      "wasm_bytes": 5106
     }
@@ -2366,7 +2366,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 28103,
-     "type_nodes": 654,
+     "type_nodes": 650,
      "type_versions": 39,
      "wasm_bytes": 5469
     }
@@ -2382,8 +2382,8 @@
      "body_lowerings": 4,
      "check_occurs_steps": 71,
      "checker": {
-      "associated_steps": 2646,
-      "inference_steps": 2730,
+      "associated_steps": 2438,
+      "inference_steps": 2522,
       "instantiations": 16,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -2407,7 +2407,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 10933,
-     "type_nodes": 672,
+     "type_nodes": 650,
      "type_versions": 51,
      "wasm_bytes": 5993
     }
@@ -2464,8 +2464,8 @@
      "body_lowerings": 2,
      "check_occurs_steps": 68,
      "checker": {
-      "associated_steps": 2506,
-      "inference_steps": 2626,
+      "associated_steps": 2384,
+      "inference_steps": 2504,
       "instantiations": 32,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -2477,7 +2477,7 @@
       "use_expansions": 1
      },
      "core_nodes": 11260,
-     "effect_rows": 84,
+     "effect_rows": 80,
      "emitted_functions": 37,
      "filename": "direct/generated_from_filter.sq",
      "files": 8,
@@ -2489,7 +2489,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 10981,
-     "type_nodes": 683,
+     "type_nodes": 669,
      "type_versions": 49,
      "wasm_bytes": 5682
     }
@@ -2518,7 +2518,7 @@
       "use_expansions": 1
      },
      "core_nodes": 5832,
-     "effect_rows": 148,
+     "effect_rows": 144,
      "emitted_functions": 41,
      "filename": "direct/generic_comprehensions.sq",
      "files": 2,
@@ -2530,7 +2530,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 373,
-     "type_nodes": 815,
+     "type_nodes": 784,
      "type_versions": 95,
      "wasm_bytes": 7013
     }
@@ -2587,8 +2587,8 @@
      "body_lowerings": 4,
      "check_occurs_steps": 58,
      "checker": {
-      "associated_steps": 2324,
-      "inference_steps": 2497,
+      "associated_steps": 2223,
+      "inference_steps": 2396,
       "instantiations": 17,
       "memo_declined": 1,
       "memo_hits": 0,
@@ -2600,7 +2600,7 @@
       "use_expansions": 2
      },
      "core_nodes": 11236,
-     "effect_rows": 71,
+     "effect_rows": 70,
      "emitted_functions": 39,
      "filename": "direct/inferred_types.sq",
      "files": 8,
@@ -2612,7 +2612,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 11031,
-     "type_nodes": 618,
+     "type_nodes": 602,
      "type_versions": 42,
      "wasm_bytes": 5599
     }
@@ -2817,7 +2817,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 73,
-     "type_nodes": 284,
+     "type_nodes": 283,
      "type_versions": 28,
      "wasm_bytes": 5463
     }
@@ -2846,7 +2846,7 @@
       "use_expansions": 1
      },
      "core_nodes": 5688,
-     "effect_rows": 79,
+     "effect_rows": 78,
      "emitted_functions": 39,
      "filename": "direct/policy_record.sq",
      "files": 2,
@@ -2858,7 +2858,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 52,
-     "type_nodes": 284,
+     "type_nodes": 281,
      "type_versions": 23,
      "wasm_bytes": 5041
     }
@@ -3350,7 +3350,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 520,
-     "type_nodes": 502,
+     "type_nodes": 498,
      "type_versions": 93,
      "wasm_bytes": 8225
     }
@@ -4034,11 +4034,11 @@
      "syntax_nodes": 803,
      "type_nodes": 777,
      "type_versions": 132,
-     "wasm_bytes": 10684
+     "wasm_bytes": 10636
     }
    ],
-   "wasm_bytes": 10684,
-   "wasm_sha256": "da47caddc1dc9d6630acc316332e1b429b5e6669b0c8f1b60b2c2c10048b712c"
+   "wasm_bytes": 10636,
+   "wasm_sha256": "d858822de06d3190c04e9ec63e1c7455253ff579c84b3145aa3f807dbf7e8e4d"
   },
   "flow_limits.sq": {
    "exit": 0,
@@ -4155,7 +4155,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 493,
-     "type_nodes": 764,
+     "type_nodes": 762,
      "type_versions": 109,
      "wasm_bytes": 5865
     }
@@ -4301,8 +4301,8 @@
      "body_lowerings": 18,
      "check_occurs_steps": 394,
      "checker": {
-      "associated_steps": 10410,
-      "inference_steps": 11006,
+      "associated_steps": 9649,
+      "inference_steps": 10245,
       "instantiations": 96,
       "memo_declined": 0,
       "memo_hits": 2,
@@ -4313,8 +4313,8 @@
       "shared_uses": 8,
       "use_expansions": 9
      },
-     "core_nodes": 23557,
-     "effect_rows": 441,
+     "core_nodes": 23868,
+     "effect_rows": 421,
      "emitted_functions": 79,
      "filename": "generate_map.sq",
      "files": 15,
@@ -4322,11 +4322,11 @@
      "kind": "compilation",
      "row_versions": 171,
      "shared_modules": 0,
-     "source_bytes": 262403,
+     "source_bytes": 267032,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 38691,
-     "type_nodes": 2310,
+     "syntax_nodes": 39319,
+     "type_nodes": 2210,
      "type_versions": 253,
      "wasm_bytes": 16434
     }
@@ -4396,7 +4396,7 @@
       "use_expansions": 2
      },
      "core_nodes": 5739,
-     "effect_rows": 121,
+     "effect_rows": 119,
      "emitted_functions": 36,
      "filename": "generic_iteration.sq",
      "files": 2,
@@ -4408,7 +4408,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 136,
-     "type_nodes": 453,
+     "type_nodes": 440,
      "type_versions": 39,
      "wasm_bytes": 5879
     }
@@ -4449,7 +4449,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 54,
-     "type_nodes": 226,
+     "type_nodes": 224,
      "type_versions": 24,
      "wasm_bytes": 4858
     }
@@ -4820,7 +4820,7 @@
       "use_expansions": 2
      },
      "core_nodes": 5800,
-     "effect_rows": 136,
+     "effect_rows": 135,
      "emitted_functions": 40,
      "filename": "handler_lifecycle.sq",
      "files": 2,
@@ -4832,7 +4832,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 178,
-     "type_nodes": 368,
+     "type_nodes": 366,
      "type_versions": 42,
      "wasm_bytes": 5651
     }
@@ -4873,7 +4873,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 312,
-     "type_nodes": 502,
+     "type_nodes": 500,
      "type_versions": 68,
      "wasm_bytes": 6214
     }
@@ -4902,7 +4902,7 @@
       "use_expansions": 2
      },
      "core_nodes": 5825,
-     "effect_rows": 150,
+     "effect_rows": 149,
      "emitted_functions": 38,
      "filename": "handler_state_call.sq",
      "files": 2,
@@ -4914,7 +4914,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 198,
-     "type_nodes": 403,
+     "type_nodes": 401,
      "type_versions": 46,
      "wasm_bytes": 5308
     }
@@ -5085,7 +5085,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 228,
-     "type_nodes": 555,
+     "type_nodes": 547,
      "type_versions": 61,
      "wasm_bytes": 9098
     }
@@ -5135,7 +5135,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 131,
-     "type_nodes": 240,
+     "type_nodes": 238,
      "type_versions": 18,
      "wasm_bytes": 0
     }
@@ -5174,7 +5174,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 121,
-     "type_nodes": 362,
+     "type_nodes": 360,
      "type_versions": 34,
      "wasm_bytes": 5309
     }
@@ -5231,8 +5231,8 @@
      "body_lowerings": 12,
      "check_occurs_steps": 219,
      "checker": {
-      "associated_steps": 4841,
-      "inference_steps": 5480,
+      "associated_steps": 4620,
+      "inference_steps": 5259,
       "instantiations": 113,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -5244,7 +5244,7 @@
       "use_expansions": 2
      },
      "core_nodes": 11536,
-     "effect_rows": 297,
+     "effect_rows": 288,
      "emitted_functions": 35,
      "filename": "index_proof_paths.sq",
      "files": 8,
@@ -5256,7 +5256,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 11448,
-     "type_nodes": 1361,
+     "type_nodes": 1337,
      "type_versions": 174,
      "wasm_bytes": 7019
     }
@@ -5449,7 +5449,7 @@
       "use_expansions": 1
      },
      "core_nodes": 5847,
-     "effect_rows": 252,
+     "effect_rows": 244,
      "emitted_functions": 39,
      "filename": "iteration_ownership.sq",
      "files": 2,
@@ -5461,7 +5461,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 439,
-     "type_nodes": 1086,
+     "type_nodes": 1053,
      "type_versions": 107,
      "wasm_bytes": 7747
     }
@@ -5625,13 +5625,13 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 107,
-     "type_nodes": 334,
+     "type_nodes": 327,
      "type_versions": 37,
-     "wasm_bytes": 5482
+     "wasm_bytes": 5209
     }
    ],
-   "wasm_bytes": 5482,
-   "wasm_sha256": "0934eaf20beed33a6f889863956455abbb0cf932d44748822b2a839450cea132"
+   "wasm_bytes": 5209,
+   "wasm_sha256": "cc2d2474569f9f6897d38a12cc3b5cf2465fd92337b704dacc7b93d37eef7cbd"
   },
   "merged_index_runs.sq": {
    "exit": 0,
@@ -6128,7 +6128,7 @@
       "use_expansions": 1
      },
      "core_nodes": 0,
-     "effect_rows": 26,
+     "effect_rows": 24,
      "emitted_functions": 0,
      "filename": "nested_callback_ownership.sq",
      "files": 2,
@@ -6140,7 +6140,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 49,
-     "type_nodes": 235,
+     "type_nodes": 229,
      "type_versions": 18,
      "wasm_bytes": 0
     }
@@ -6179,7 +6179,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 76,
-     "type_nodes": 259,
+     "type_nodes": 256,
      "type_versions": 26,
      "wasm_bytes": 4860
     }
@@ -6268,7 +6268,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 68,
-     "type_nodes": 289,
+     "type_nodes": 286,
      "type_versions": 30,
      "wasm_bytes": 4952
     }
@@ -6309,7 +6309,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 30,
-     "type_nodes": 155,
+     "type_nodes": 151,
      "type_versions": 9,
      "wasm_bytes": 4654
     }
@@ -6350,7 +6350,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 92,
-     "type_nodes": 262,
+     "type_nodes": 261,
      "type_versions": 28,
      "wasm_bytes": 4979
     }
@@ -6525,7 +6525,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 4295,
-     "type_nodes": 521,
+     "type_nodes": 517,
      "type_versions": 67,
      "wasm_bytes": 5377
     }
@@ -6582,8 +6582,8 @@
      "body_lowerings": 9,
      "check_occurs_steps": 342,
      "checker": {
-      "associated_steps": 10069,
-      "inference_steps": 10442,
+      "associated_steps": 8615,
+      "inference_steps": 8988,
       "instantiations": 59,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -6594,8 +6594,8 @@
       "shared_uses": 2,
       "use_expansions": 2
      },
-     "core_nodes": 20426,
-     "effect_rows": 248,
+     "core_nodes": 20737,
+     "effect_rows": 228,
      "emitted_functions": 66,
      "filename": "owned_callbacks/main.sq",
      "files": 14,
@@ -6603,17 +6603,17 @@
      "kind": "compilation",
      "row_versions": 105,
      "shared_modules": 0,
-     "source_bytes": 233775,
+     "source_bytes": 238404,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33931,
-     "type_nodes": 2533,
+     "syntax_nodes": 34559,
+     "type_nodes": 2310,
      "type_versions": 153,
-     "wasm_bytes": 12559
+     "wasm_bytes": 12264
     }
    ],
-   "wasm_bytes": 12559,
-   "wasm_sha256": "2606ab200040cd886f952b3bf158c810793ce864a6b273039b451aeefeb6c04c"
+   "wasm_bytes": 12264,
+   "wasm_sha256": "45315d342083b0a11c3161efa15cc51d120abc2d1670747bdd0a85f717b86d7b"
   },
   "owned_callbacks/producers.sq": {
    "exit": 1,
@@ -6942,7 +6942,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 93,
-     "type_nodes": 320,
+     "type_nodes": 314,
      "type_versions": 36,
      "wasm_bytes": 5040
     }
@@ -7024,7 +7024,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 146,
-     "type_nodes": 395,
+     "type_nodes": 359,
      "type_versions": 59,
      "wasm_bytes": 5735
     }
@@ -7053,7 +7053,7 @@
       "use_expansions": 4
      },
      "core_nodes": 5887,
-     "effect_rows": 325,
+     "effect_rows": 319,
      "emitted_functions": 41,
      "filename": "packed_stream.sq",
      "files": 2,
@@ -7065,7 +7065,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 470,
-     "type_nodes": 1119,
+     "type_nodes": 1104,
      "type_versions": 113,
      "wasm_bytes": 8968
     }
@@ -7259,8 +7259,8 @@
      "body_lowerings": 2,
      "check_occurs_steps": 240,
      "checker": {
-      "associated_steps": 9239,
-      "inference_steps": 9433,
+      "associated_steps": 8458,
+      "inference_steps": 8652,
       "instantiations": 30,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -7271,8 +7271,8 @@
       "shared_uses": 3,
       "use_expansions": 3
      },
-     "core_nodes": 20312,
-     "effect_rows": 329,
+     "core_nodes": 20623,
+     "effect_rows": 310,
      "emitted_functions": 36,
      "filename": "producer_block.sq",
      "files": 13,
@@ -7280,11 +7280,11 @@
      "kind": "compilation",
      "row_versions": 58,
      "shared_modules": 0,
-     "source_bytes": 232556,
+     "source_bytes": 237185,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33733,
-     "type_nodes": 1877,
+     "syntax_nodes": 34361,
+     "type_nodes": 1782,
      "type_versions": 74,
      "wasm_bytes": 6403
     }
@@ -7300,8 +7300,8 @@
      "body_lowerings": 3,
      "check_occurs_steps": 261,
      "checker": {
-      "associated_steps": 8143,
-      "inference_steps": 8531,
+      "associated_steps": 7567,
+      "inference_steps": 7955,
       "instantiations": 76,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -7312,8 +7312,8 @@
       "shared_uses": 4,
       "use_expansions": 5
      },
-     "core_nodes": 20461,
-     "effect_rows": 240,
+     "core_nodes": 20772,
+     "effect_rows": 218,
      "emitted_functions": 36,
      "filename": "producer_rows.sq",
      "files": 13,
@@ -7321,11 +7321,11 @@
      "kind": "compilation",
      "row_versions": 81,
      "shared_modules": 0,
-     "source_bytes": 232870,
+     "source_bytes": 237499,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33921,
-     "type_nodes": 1726,
+     "syntax_nodes": 34549,
+     "type_nodes": 1674,
      "type_versions": 152,
      "wasm_bytes": 8473
     }
@@ -7341,8 +7341,8 @@
      "body_lowerings": 11,
      "check_occurs_steps": 1917,
      "checker": {
-      "associated_steps": 45235,
-      "inference_steps": 46414,
+      "associated_steps": 39917,
+      "inference_steps": 41096,
       "instantiations": 176,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -7353,8 +7353,8 @@
       "shared_uses": 27,
       "use_expansions": 43
      },
-     "core_nodes": 20831,
-     "effect_rows": 2244,
+     "core_nodes": 21142,
+     "effect_rows": 2136,
      "emitted_functions": 73,
      "filename": "producer_seek.sq",
      "files": 13,
@@ -7362,17 +7362,17 @@
      "kind": "compilation",
      "row_versions": 397,
      "shared_modules": 0,
-     "source_bytes": 233921,
+     "source_bytes": 238550,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34683,
-     "type_nodes": 8058,
+     "syntax_nodes": 35311,
+     "type_nodes": 7671,
      "type_versions": 459,
-     "wasm_bytes": 24254
+     "wasm_bytes": 23981
     }
    ],
-   "wasm_bytes": 24254,
-   "wasm_sha256": "a748c0592e146359b8cd11fd7a33e0f1f5399f2965ec236de690f0ed3fdd9299"
+   "wasm_bytes": 23981,
+   "wasm_sha256": "3a42dd48ce37394ca9de36e4386caa59545338d1fcd1e86df8b438cd759aaf60"
   },
   "push-consumer/helpers.sq": {
    "exit": 1,
@@ -7660,13 +7660,13 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 392,
-     "type_nodes": 669,
+     "type_nodes": 641,
      "type_versions": 93,
-     "wasm_bytes": 7813
+     "wasm_bytes": 7787
     }
    ],
-   "wasm_bytes": 7813,
-   "wasm_sha256": "341bbb8ed5969dcebf8a71d9aad2f0074ab7ff6b4fcf29286f42b27dcf6f10a7"
+   "wasm_bytes": 7787,
+   "wasm_sha256": "5935ce98e541ddb788fdfa34f8170a4e4392b4da33db3f479d979def87c2edb2"
   },
   "replaced_record_minimum.sq": {
    "exit": 0,
@@ -7701,7 +7701,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 136,
-     "type_nodes": 357,
+     "type_nodes": 356,
      "type_versions": 35,
      "wasm_bytes": 5193
     }
@@ -7742,7 +7742,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 125,
-     "type_nodes": 560,
+     "type_nodes": 536,
      "type_versions": 78,
      "wasm_bytes": 5443
     }
@@ -7890,8 +7890,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 48,
      "checker": {
-      "associated_steps": 4670,
-      "inference_steps": 4742,
+      "associated_steps": 4531,
+      "inference_steps": 4603,
       "instantiations": 12,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -7902,8 +7902,8 @@
       "shared_uses": 0,
       "use_expansions": 0
      },
-     "core_nodes": 20246,
-     "effect_rows": 63,
+     "core_nodes": 20557,
+     "effect_rows": 62,
      "emitted_functions": 0,
      "filename": "scoped-consumer/helper.sq",
      "files": 13,
@@ -7911,11 +7911,11 @@
      "kind": "compilation",
      "row_versions": 14,
      "shared_modules": 0,
-     "source_bytes": 232081,
+     "source_bytes": 236710,
      "stage": "build-project",
      "success": false,
-     "syntax_nodes": 33645,
-     "type_nodes": 935,
+     "syntax_nodes": 34273,
+     "type_nodes": 906,
      "type_versions": 19,
      "wasm_bytes": 0
     }
@@ -7929,8 +7929,8 @@
      "body_lowerings": 2,
      "check_occurs_steps": 234,
      "checker": {
-      "associated_steps": 12706,
-      "inference_steps": 12951,
+      "associated_steps": 11900,
+      "inference_steps": 12145,
       "instantiations": 44,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -7941,8 +7941,8 @@
       "shared_uses": 2,
       "use_expansions": 2
      },
-     "core_nodes": 20349,
-     "effect_rows": 316,
+     "core_nodes": 20660,
+     "effect_rows": 303,
      "emitted_functions": 34,
      "filename": "scoped-consumer/main.sq",
      "files": 14,
@@ -7950,11 +7950,11 @@
      "kind": "compilation",
      "row_versions": 65,
      "shared_modules": 0,
-     "source_bytes": 232569,
+     "source_bytes": 237198,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33788,
-     "type_nodes": 2602,
+     "syntax_nodes": 34416,
+     "type_nodes": 2477,
      "type_versions": 78,
      "wasm_bytes": 6234
     }
@@ -8011,8 +8011,8 @@
      "body_lowerings": 9,
      "check_occurs_steps": 194,
      "checker": {
-      "associated_steps": 6225,
-      "inference_steps": 6966,
+      "associated_steps": 5927,
+      "inference_steps": 6668,
       "instantiations": 90,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8024,7 +8024,7 @@
       "use_expansions": 1
      },
      "core_nodes": 27194,
-     "effect_rows": 266,
+     "effect_rows": 236,
      "emitted_functions": 48,
      "filename": "scoped-loop-refinement.sq",
      "files": 13,
@@ -8036,7 +8036,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 34722,
-     "type_nodes": 1549,
+     "type_nodes": 1489,
      "type_versions": 154,
      "wasm_bytes": 10976
     }
@@ -8257,11 +8257,11 @@
      "syntax_nodes": 194,
      "type_nodes": 382,
      "type_versions": 60,
-     "wasm_bytes": 9441
+     "wasm_bytes": 8316
     }
    ],
-   "wasm_bytes": 9441,
-   "wasm_sha256": "aa2505d542bbe33f4ec4f211f421b15678ac07157cd97fdbc0b7bd67f94d44aa"
+   "wasm_bytes": 8316,
+   "wasm_sha256": "d15f6244feb87f3683d4910bda437288eb188775635d5ba2ab348d1a709594b0"
   },
   "staged_catalog.sq": {
    "exit": 0,
@@ -8328,8 +8328,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 98,
      "checker": {
-      "associated_steps": 6214,
-      "inference_steps": 6280,
+      "associated_steps": 5955,
+      "inference_steps": 6021,
       "instantiations": 12,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8341,7 +8341,7 @@
       "use_expansions": 4
      },
      "core_nodes": 5702,
-     "effect_rows": 140,
+     "effect_rows": 131,
      "emitted_functions": 0,
      "filename": "stream_adaptive_borrow.sq",
      "files": 13,
@@ -8349,11 +8349,11 @@
      "kind": "compilation",
      "row_versions": 30,
      "shared_modules": 0,
-     "source_bytes": 232292,
+     "source_bytes": 236921,
      "stage": "build-project",
      "success": false,
-     "syntax_nodes": 33627,
-     "type_nodes": 1197,
+     "syntax_nodes": 34255,
+     "type_nodes": 1175,
      "type_versions": 36,
      "wasm_bytes": 0
     }
@@ -8367,8 +8367,8 @@
      "body_lowerings": 11,
      "check_occurs_steps": 461,
      "checker": {
-      "associated_steps": 12620,
-      "inference_steps": 13845,
+      "associated_steps": 11701,
+      "inference_steps": 12926,
       "instantiations": 107,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8379,8 +8379,8 @@
       "shared_uses": 6,
       "use_expansions": 11
      },
-     "core_nodes": 20602,
-     "effect_rows": 537,
+     "core_nodes": 20913,
+     "effect_rows": 497,
      "emitted_functions": 52,
      "filename": "stream_append.sq",
      "files": 13,
@@ -8388,11 +8388,11 @@
      "kind": "compilation",
      "row_versions": 156,
      "shared_modules": 0,
-     "source_bytes": 233695,
+     "source_bytes": 238324,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34855,
-     "type_nodes": 2583,
+     "syntax_nodes": 35483,
+     "type_nodes": 2507,
      "type_versions": 212,
      "wasm_bytes": 14663
     }
@@ -8424,8 +8424,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 94,
      "checker": {
-      "associated_steps": 6137,
-      "inference_steps": 6197,
+      "associated_steps": 5875,
+      "inference_steps": 5935,
       "instantiations": 12,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8437,7 +8437,7 @@
       "use_expansions": 4
      },
      "core_nodes": 5699,
-     "effect_rows": 143,
+     "effect_rows": 134,
      "emitted_functions": 0,
      "filename": "stream_bitmap_borrow.sq",
      "files": 13,
@@ -8445,11 +8445,11 @@
      "kind": "compilation",
      "row_versions": 29,
      "shared_modules": 0,
-     "source_bytes": 232293,
+     "source_bytes": 236922,
      "stage": "build-project",
      "success": false,
-     "syntax_nodes": 33620,
-     "type_nodes": 1188,
+     "syntax_nodes": 34248,
+     "type_nodes": 1161,
      "type_versions": 35,
      "wasm_bytes": 0
     }
@@ -8463,8 +8463,8 @@
      "body_lowerings": 15,
      "check_occurs_steps": 789,
      "checker": {
-      "associated_steps": 22973,
-      "inference_steps": 24456,
+      "associated_steps": 21077,
+      "inference_steps": 22560,
       "instantiations": 224,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8475,8 +8475,8 @@
       "shared_uses": 13,
       "use_expansions": 15
      },
-     "core_nodes": 20917,
-     "effect_rows": 692,
+     "core_nodes": 21228,
+     "effect_rows": 632,
      "emitted_functions": 75,
      "filename": "stream_borrows/main.sq",
      "files": 14,
@@ -8484,11 +8484,11 @@
      "kind": "compilation",
      "row_versions": 285,
      "shared_modules": 0,
-     "source_bytes": 235584,
+     "source_bytes": 240213,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34841,
-     "type_nodes": 4802,
+     "syntax_nodes": 35469,
+     "type_nodes": 4649,
      "type_versions": 426,
      "wasm_bytes": 23123
     }
@@ -8513,8 +8513,8 @@
      "body_lowerings": 6,
      "check_occurs_steps": 182,
      "checker": {
-      "associated_steps": 8622,
-      "inference_steps": 8931,
+      "associated_steps": 8257,
+      "inference_steps": 8566,
       "instantiations": 21,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8525,8 +8525,8 @@
       "shared_uses": 3,
       "use_expansions": 2
      },
-     "core_nodes": 20295,
-     "effect_rows": 191,
+     "core_nodes": 20606,
+     "effect_rows": 182,
      "emitted_functions": 0,
      "filename": "stream_borrows/rows.sq",
      "files": 13,
@@ -8534,11 +8534,11 @@
      "kind": "compilation",
      "row_versions": 43,
      "shared_modules": 0,
-     "source_bytes": 232527,
+     "source_bytes": 237156,
      "stage": "build-project",
      "success": false,
-     "syntax_nodes": 33916,
-     "type_nodes": 1409,
+     "syntax_nodes": 34544,
+     "type_nodes": 1374,
      "type_versions": 64,
      "wasm_bytes": 0
     }
@@ -8552,8 +8552,8 @@
      "body_lowerings": 17,
      "check_occurs_steps": 2949,
      "checker": {
-      "associated_steps": 62453,
-      "inference_steps": 63960,
+      "associated_steps": 54441,
+      "inference_steps": 55948,
       "instantiations": 267,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8564,8 +8564,8 @@
       "shared_uses": 49,
       "use_expansions": 76
      },
-     "core_nodes": 21065,
-     "effect_rows": 3308,
+     "core_nodes": 21376,
+     "effect_rows": 3185,
      "emitted_functions": 72,
      "filename": "stream_bounds.sq",
      "files": 13,
@@ -8573,11 +8573,11 @@
      "kind": "compilation",
      "row_versions": 616,
      "shared_modules": 0,
-     "source_bytes": 235677,
+     "source_bytes": 240306,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34806,
-     "type_nodes": 11744,
+     "syntax_nodes": 35434,
+     "type_nodes": 11240,
      "type_versions": 748,
      "wasm_bytes": 35637
     }
@@ -8593,8 +8593,8 @@
      "body_lowerings": 7,
      "check_occurs_steps": 478,
      "checker": {
-      "associated_steps": 14146,
-      "inference_steps": 14704,
+      "associated_steps": 12502,
+      "inference_steps": 13060,
       "instantiations": 115,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8605,8 +8605,8 @@
       "shared_uses": 2,
       "use_expansions": 2
      },
-     "core_nodes": 20527,
-     "effect_rows": 684,
+     "core_nodes": 20838,
+     "effect_rows": 590,
      "emitted_functions": 88,
      "filename": "stream_captures.sq",
      "files": 13,
@@ -8614,11 +8614,11 @@
      "kind": "compilation",
      "row_versions": 167,
      "shared_modules": 0,
-     "source_bytes": 233597,
+     "source_bytes": 238226,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34061,
-     "type_nodes": 2893,
+     "syntax_nodes": 34689,
+     "type_nodes": 2716,
      "type_versions": 208,
      "wasm_bytes": 20485
     }
@@ -8634,8 +8634,8 @@
      "body_lowerings": 15,
      "check_occurs_steps": 615,
      "checker": {
-      "associated_steps": 16639,
-      "inference_steps": 17223,
+      "associated_steps": 14725,
+      "inference_steps": 15309,
       "instantiations": 95,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8646,8 +8646,8 @@
       "shared_uses": 10,
       "use_expansions": 10
      },
-     "core_nodes": 23538,
-     "effect_rows": 896,
+     "core_nodes": 23849,
+     "effect_rows": 840,
      "emitted_functions": 87,
      "filename": "stream_choices.sq",
      "files": 15,
@@ -8655,11 +8655,11 @@
      "kind": "compilation",
      "row_versions": 199,
      "shared_modules": 0,
-     "source_bytes": 262551,
+     "source_bytes": 267180,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 38662,
-     "type_nodes": 3265,
+     "syntax_nodes": 39290,
+     "type_nodes": 3115,
      "type_versions": 193,
      "wasm_bytes": 16743
     }
@@ -8675,8 +8675,8 @@
      "body_lowerings": 14,
      "check_occurs_steps": 1420,
      "checker": {
-      "associated_steps": 35345,
-      "inference_steps": 36351,
+      "associated_steps": 31562,
+      "inference_steps": 32568,
       "instantiations": 145,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8687,8 +8687,8 @@
       "shared_uses": 24,
       "use_expansions": 32
      },
-     "core_nodes": 20740,
-     "effect_rows": 1651,
+     "core_nodes": 21051,
+     "effect_rows": 1563,
      "emitted_functions": 50,
      "filename": "stream_collect.sq",
      "files": 13,
@@ -8696,11 +8696,11 @@
      "kind": "compilation",
      "row_versions": 319,
      "shared_modules": 0,
-     "source_bytes": 233581,
+     "source_bytes": 238210,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34566,
-     "type_nodes": 6263,
+     "syntax_nodes": 35194,
+     "type_nodes": 5995,
      "type_versions": 402,
      "wasm_bytes": 16306
     }
@@ -8716,8 +8716,8 @@
      "body_lowerings": 11,
      "check_occurs_steps": 583,
      "checker": {
-      "associated_steps": 12341,
-      "inference_steps": 12795,
+      "associated_steps": 11219,
+      "inference_steps": 11673,
       "instantiations": 60,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8728,8 +8728,8 @@
       "shared_uses": 4,
       "use_expansions": 6
      },
-     "core_nodes": 20456,
-     "effect_rows": 702,
+     "core_nodes": 20767,
+     "effect_rows": 668,
      "emitted_functions": 42,
      "filename": "stream_constraints/main.sq",
      "files": 14,
@@ -8737,11 +8737,11 @@
      "kind": "compilation",
      "row_versions": 132,
      "shared_modules": 0,
-     "source_bytes": 232993,
+     "source_bytes": 237622,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34055,
-     "type_nodes": 3400,
+     "syntax_nodes": 34683,
+     "type_nodes": 3301,
      "type_versions": 180,
      "wasm_bytes": 8608
     }
@@ -8779,7 +8779,7 @@
       "use_expansions": 0
      },
      "core_nodes": 6154,
-     "effect_rows": 242,
+     "effect_rows": 234,
      "emitted_functions": 0,
      "filename": "stream_constraints/select.sq",
      "files": 3,
@@ -8791,7 +8791,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 1080,
-     "type_nodes": 1134,
+     "type_nodes": 1114,
      "type_versions": 89,
      "wasm_bytes": 0
     }
@@ -8805,8 +8805,8 @@
      "body_lowerings": 12,
      "check_occurs_steps": 702,
      "checker": {
-      "associated_steps": 18849,
-      "inference_steps": 19739,
+      "associated_steps": 16850,
+      "inference_steps": 17740,
       "instantiations": 138,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8817,8 +8817,8 @@
       "shared_uses": 12,
       "use_expansions": 16
      },
-     "core_nodes": 20669,
-     "effect_rows": 848,
+     "core_nodes": 20980,
+     "effect_rows": 792,
      "emitted_functions": 51,
      "filename": "stream_cursor.sq",
      "files": 13,
@@ -8826,17 +8826,17 @@
      "kind": "compilation",
      "row_versions": 211,
      "shared_modules": 0,
-     "source_bytes": 233733,
+     "source_bytes": 238362,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34403,
-     "type_nodes": 3641,
+     "syntax_nodes": 35031,
+     "type_nodes": 3466,
      "type_versions": 252,
-     "wasm_bytes": 13741
+     "wasm_bytes": 13444
     }
    ],
-   "wasm_bytes": 13741,
-   "wasm_sha256": "26a938561fd1a1f4deeb115b74d5f937919ecf2ab0ed6133baec44bbc2c941c9"
+   "wasm_bytes": 13444,
+   "wasm_sha256": "b85b9ff24ca8a54f4760df98450307ec02f41b67e11147f8c828a5b0f77f0117"
   },
   "stream_dormant.sq": {
    "exit": 0,
@@ -8846,8 +8846,8 @@
      "body_lowerings": 2,
      "check_occurs_steps": 261,
      "checker": {
-      "associated_steps": 10815,
-      "inference_steps": 11071,
+      "associated_steps": 9827,
+      "inference_steps": 10083,
       "instantiations": 34,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8858,8 +8858,8 @@
       "shared_uses": 2,
       "use_expansions": 2
      },
-     "core_nodes": 20332,
-     "effect_rows": 379,
+     "core_nodes": 20643,
+     "effect_rows": 344,
      "emitted_functions": 34,
      "filename": "stream_dormant.sq",
      "files": 13,
@@ -8867,11 +8867,11 @@
      "kind": "compilation",
      "row_versions": 62,
      "shared_modules": 0,
-     "source_bytes": 232442,
+     "source_bytes": 237071,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33831,
-     "type_nodes": 1918,
+     "syntax_nodes": 34459,
+     "type_nodes": 1789,
      "type_versions": 80,
      "wasm_bytes": 5333
     }
@@ -8887,8 +8887,8 @@
      "body_lowerings": 12,
      "check_occurs_steps": 1959,
      "checker": {
-      "associated_steps": 43895,
-      "inference_steps": 44653,
+      "associated_steps": 38239,
+      "inference_steps": 38997,
       "instantiations": 141,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8899,8 +8899,8 @@
       "shared_uses": 34,
       "use_expansions": 54
      },
-     "core_nodes": 20658,
-     "effect_rows": 2297,
+     "core_nodes": 20969,
+     "effect_rows": 2225,
      "emitted_functions": 82,
      "filename": "stream_filter_seek.sq",
      "files": 13,
@@ -8908,17 +8908,17 @@
      "kind": "compilation",
      "row_versions": 379,
      "shared_modules": 0,
-     "source_bytes": 234083,
+     "source_bytes": 238712,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34167,
-     "type_nodes": 8151,
+     "syntax_nodes": 34795,
+     "type_nodes": 7818,
      "type_versions": 441,
-     "wasm_bytes": 27133
+     "wasm_bytes": 26314
     }
    ],
-   "wasm_bytes": 27133,
-   "wasm_sha256": "f19ad64b9b2e9a30b6452c08e0711bc7895d17d7729ceded0f6db26e913e9863"
+   "wasm_bytes": 26314,
+   "wasm_sha256": "34ad877a9c0c9a2f5d936f21b618959bc9e946a4b51fd92a290a0c617980f495"
   },
   "stream_for.sq": {
    "exit": 0,
@@ -8928,8 +8928,8 @@
      "body_lowerings": 13,
      "check_occurs_steps": 456,
      "checker": {
-      "associated_steps": 15600,
-      "inference_steps": 16251,
+      "associated_steps": 14279,
+      "inference_steps": 14930,
       "instantiations": 83,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8940,8 +8940,8 @@
       "shared_uses": 9,
       "use_expansions": 9
      },
-     "core_nodes": 20505,
-     "effect_rows": 730,
+     "core_nodes": 20816,
+     "effect_rows": 692,
      "emitted_functions": 53,
      "filename": "stream_for.sq",
      "files": 13,
@@ -8949,11 +8949,11 @@
      "kind": "compilation",
      "row_versions": 178,
      "shared_modules": 0,
-     "source_bytes": 233220,
+     "source_bytes": 237849,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34304,
-     "type_nodes": 2887,
+     "syntax_nodes": 34932,
+     "type_nodes": 2730,
      "type_versions": 185,
      "wasm_bytes": 10016
     }
@@ -8969,8 +8969,8 @@
      "body_lowerings": 13,
      "check_occurs_steps": 1492,
      "checker": {
-      "associated_steps": 38194,
-      "inference_steps": 39086,
+      "associated_steps": 34372,
+      "inference_steps": 35264,
       "instantiations": 130,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8981,8 +8981,8 @@
       "shared_uses": 20,
       "use_expansions": 29
      },
-     "core_nodes": 20676,
-     "effect_rows": 1652,
+     "core_nodes": 20987,
+     "effect_rows": 1581,
      "emitted_functions": 91,
      "filename": "stream_helpers.sq",
      "files": 13,
@@ -8990,17 +8990,17 @@
      "kind": "compilation",
      "row_versions": 294,
      "shared_modules": 0,
-     "source_bytes": 233438,
+     "source_bytes": 238067,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34486,
-     "type_nodes": 6501,
+     "syntax_nodes": 35114,
+     "type_nodes": 6186,
      "type_versions": 354,
-     "wasm_bytes": 22686
+     "wasm_bytes": 21594
     }
    ],
-   "wasm_bytes": 22686,
-   "wasm_sha256": "a7e45da9c4405ca3904f99a51b541be87362680c86febb63ca6d895ca4742f58"
+   "wasm_bytes": 21594,
+   "wasm_sha256": "c77401680e6b977bc98c8b0fde35c0597b3989cdd567a8858c2c17368eb7a7e7"
   },
   "stream_index_borrow.sq": {
    "exit": 1,
@@ -9026,8 +9026,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 95,
      "checker": {
-      "associated_steps": 6046,
-      "inference_steps": 6105,
+      "associated_steps": 5784,
+      "inference_steps": 5843,
       "instantiations": 12,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9039,7 +9039,7 @@
       "use_expansions": 3
      },
      "core_nodes": 5699,
-     "effect_rows": 139,
+     "effect_rows": 130,
      "emitted_functions": 0,
      "filename": "stream_index_borrow.sq",
      "files": 13,
@@ -9047,11 +9047,11 @@
      "kind": "compilation",
      "row_versions": 29,
      "shared_modules": 0,
-     "source_bytes": 232288,
+     "source_bytes": 236917,
      "stage": "build-project",
      "success": false,
-     "syntax_nodes": 33620,
-     "type_nodes": 1185,
+     "syntax_nodes": 34248,
+     "type_nodes": 1158,
      "type_versions": 36,
      "wasm_bytes": 0
     }
@@ -9065,8 +9065,8 @@
      "body_lowerings": 11,
      "check_occurs_steps": 700,
      "checker": {
-      "associated_steps": 22151,
-      "inference_steps": 22706,
+      "associated_steps": 20046,
+      "inference_steps": 20601,
       "instantiations": 75,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9077,8 +9077,8 @@
       "shared_uses": 10,
       "use_expansions": 8
      },
-     "core_nodes": 20504,
-     "effect_rows": 954,
+     "core_nodes": 20815,
+     "effect_rows": 864,
      "emitted_functions": 72,
      "filename": "stream_inputs.sq",
      "files": 13,
@@ -9086,11 +9086,11 @@
      "kind": "compilation",
      "row_versions": 158,
      "shared_modules": 0,
-     "source_bytes": 233182,
+     "source_bytes": 237811,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34116,
-     "type_nodes": 3802,
+     "syntax_nodes": 34744,
+     "type_nodes": 3573,
      "type_versions": 216,
      "wasm_bytes": 12030
     }
@@ -9106,8 +9106,8 @@
      "body_lowerings": 14,
      "check_occurs_steps": 1643,
      "checker": {
-      "associated_steps": 37931,
-      "inference_steps": 38532,
+      "associated_steps": 32941,
+      "inference_steps": 33542,
       "instantiations": 114,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9118,8 +9118,8 @@
       "shared_uses": 24,
       "use_expansions": 27
      },
-     "core_nodes": 20540,
-     "effect_rows": 2149,
+     "core_nodes": 20851,
+     "effect_rows": 2043,
      "emitted_functions": 58,
      "filename": "stream_layers.sq",
      "files": 13,
@@ -9127,17 +9127,17 @@
      "kind": "compilation",
      "row_versions": 329,
      "shared_modules": 0,
-     "source_bytes": 234208,
+     "source_bytes": 238837,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34086,
-     "type_nodes": 7330,
+     "syntax_nodes": 34714,
+     "type_nodes": 6846,
      "type_versions": 384,
-     "wasm_bytes": 14723
+     "wasm_bytes": 14155
     }
    ],
-   "wasm_bytes": 14723,
-   "wasm_sha256": "9a83271083b7728707adf08a006bf596a3f19889d0b52670fa8cfe182d6e919c"
+   "wasm_bytes": 14155,
+   "wasm_sha256": "3db929e8a41fdee49fda465e9bec3964d3cad0c1d622f8ba9e4a9c11b578b938"
   },
   "stream_methods/items.sq": {
    "exit": 1,
@@ -9195,8 +9195,8 @@
      "body_lowerings": 10,
      "check_occurs_steps": 355,
      "checker": {
-      "associated_steps": 12210,
-      "inference_steps": 12549,
+      "associated_steps": 11315,
+      "inference_steps": 11654,
       "instantiations": 60,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9207,8 +9207,8 @@
       "shared_uses": 13,
       "use_expansions": 11
      },
-     "core_nodes": 20337,
-     "effect_rows": 550,
+     "core_nodes": 20648,
+     "effect_rows": 507,
      "emitted_functions": 75,
      "filename": "stream_methods/main.sq",
      "files": 14,
@@ -9216,11 +9216,11 @@
      "kind": "compilation",
      "row_versions": 93,
      "shared_modules": 0,
-     "source_bytes": 233079,
+     "source_bytes": 237708,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33814,
-     "type_nodes": 2353,
+     "syntax_nodes": 34442,
+     "type_nodes": 2260,
      "type_versions": 131,
      "wasm_bytes": 13222
     }
@@ -9236,8 +9236,8 @@
      "body_lowerings": 5,
      "check_occurs_steps": 233,
      "checker": {
-      "associated_steps": 9139,
-      "inference_steps": 9331,
+      "associated_steps": 8243,
+      "inference_steps": 8435,
       "instantiations": 34,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9248,8 +9248,8 @@
       "shared_uses": 1,
       "use_expansions": 0
      },
-     "core_nodes": 20303,
-     "effect_rows": 347,
+     "core_nodes": 20614,
+     "effect_rows": 294,
      "emitted_functions": 48,
      "filename": "stream_moves.sq",
      "files": 13,
@@ -9257,11 +9257,11 @@
      "kind": "compilation",
      "row_versions": 62,
      "shared_modules": 0,
-     "source_bytes": 232682,
+     "source_bytes": 237311,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33738,
-     "type_nodes": 1768,
+     "syntax_nodes": 34366,
+     "type_nodes": 1668,
      "type_versions": 72,
      "wasm_bytes": 8088
     }
@@ -9277,8 +9277,8 @@
      "body_lowerings": 9,
      "check_occurs_steps": 799,
      "checker": {
-      "associated_steps": 19439,
-      "inference_steps": 19745,
+      "associated_steps": 17493,
+      "inference_steps": 17799,
       "instantiations": 61,
       "memo_declined": 0,
       "memo_hits": 1,
@@ -9289,8 +9289,8 @@
       "shared_uses": 21,
       "use_expansions": 33
      },
-     "core_nodes": 20355,
-     "effect_rows": 998,
+     "core_nodes": 20666,
+     "effect_rows": 952,
      "emitted_functions": 49,
      "filename": "stream_ranges.sq",
      "files": 13,
@@ -9298,11 +9298,11 @@
      "kind": "compilation",
      "row_versions": 173,
      "shared_modules": 0,
-     "source_bytes": 233026,
+     "source_bytes": 237655,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 33812,
-     "type_nodes": 3722,
+     "syntax_nodes": 34440,
+     "type_nodes": 3632,
      "type_versions": 206,
      "wasm_bytes": 13343
     }
@@ -9318,8 +9318,8 @@
      "body_lowerings": 38,
      "check_occurs_steps": 3584,
      "checker": {
-      "associated_steps": 74621,
-      "inference_steps": 76949,
+      "associated_steps": 63878,
+      "inference_steps": 66206,
       "instantiations": 392,
       "memo_declined": 0,
       "memo_hits": 6,
@@ -9330,8 +9330,8 @@
       "shared_uses": 70,
       "use_expansions": 72
      },
-     "core_nodes": 21197,
-     "effect_rows": 4723,
+     "core_nodes": 21508,
+     "effect_rows": 4353,
      "emitted_functions": 99,
      "filename": "stream_reduction/main.sq",
      "files": 14,
@@ -9339,11 +9339,11 @@
      "kind": "compilation",
      "row_versions": 783,
      "shared_modules": 0,
-     "source_bytes": 236284,
+     "source_bytes": 240913,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 35633,
-     "type_nodes": 14596,
+     "syntax_nodes": 36261,
+     "type_nodes": 13414,
      "type_versions": 1106,
      "wasm_bytes": 34299
     }
@@ -9429,7 +9429,7 @@
       "use_expansions": 0
      },
      "core_nodes": 5839,
-     "effect_rows": 180,
+     "effect_rows": 174,
      "emitted_functions": 0,
      "filename": "stream_seeds/collect.sq",
      "files": 2,
@@ -9441,7 +9441,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 381,
-     "type_nodes": 876,
+     "type_nodes": 857,
      "type_versions": 65,
      "wasm_bytes": 0
     }
@@ -9455,8 +9455,8 @@
      "body_lowerings": 13,
      "check_occurs_steps": 859,
      "checker": {
-      "associated_steps": 17860,
-      "inference_steps": 19215,
+      "associated_steps": 15385,
+      "inference_steps": 16740,
       "instantiations": 138,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9467,8 +9467,8 @@
       "shared_uses": 12,
       "use_expansions": 12
      },
-     "core_nodes": 20630,
-     "effect_rows": 982,
+     "core_nodes": 20941,
+     "effect_rows": 878,
      "emitted_functions": 87,
      "filename": "stream_seeds/main.sq",
      "files": 14,
@@ -9476,11 +9476,11 @@
      "kind": "compilation",
      "row_versions": 231,
      "shared_modules": 0,
-     "source_bytes": 233867,
+     "source_bytes": 238496,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34748,
-     "type_nodes": 4423,
+     "syntax_nodes": 35376,
+     "type_nodes": 4213,
      "type_versions": 258,
      "wasm_bytes": 25120
     }
@@ -9496,8 +9496,8 @@
      "body_lowerings": 15,
      "check_occurs_steps": 2384,
      "checker": {
-      "associated_steps": 53911,
-      "inference_steps": 54899,
+      "associated_steps": 47185,
+      "inference_steps": 48173,
       "instantiations": 177,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9508,8 +9508,8 @@
       "shared_uses": 38,
       "use_expansions": 62
      },
-     "core_nodes": 20763,
-     "effect_rows": 2814,
+     "core_nodes": 21074,
+     "effect_rows": 2665,
      "emitted_functions": 125,
      "filename": "stream_seek.sq",
      "files": 13,
@@ -9517,17 +9517,17 @@
      "kind": "compilation",
      "row_versions": 462,
      "shared_modules": 0,
-     "source_bytes": 235012,
+     "source_bytes": 239641,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34406,
-     "type_nodes": 10307,
+     "syntax_nodes": 35034,
+     "type_nodes": 9642,
      "type_versions": 505,
-     "wasm_bytes": 32755
+     "wasm_bytes": 31641
     }
    ],
-   "wasm_bytes": 32755,
-   "wasm_sha256": "16d8751672d189278626ee5fa2676e55bba8bb988cb956103cd60a07b36eea33"
+   "wasm_bytes": 31641,
+   "wasm_sha256": "18fe4b133215700101436575f41e86cdae151816a52628383eb96d71fc2ae1d7"
   },
   "stream_selected.sq": {
    "exit": 0,
@@ -9537,8 +9537,8 @@
      "body_lowerings": 9,
      "check_occurs_steps": 453,
      "checker": {
-      "associated_steps": 12452,
-      "inference_steps": 12994,
+      "associated_steps": 11727,
+      "inference_steps": 12269,
       "instantiations": 67,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9549,8 +9549,8 @@
       "shared_uses": 6,
       "use_expansions": 11
      },
-     "core_nodes": 20449,
-     "effect_rows": 464,
+     "core_nodes": 20760,
+     "effect_rows": 454,
      "emitted_functions": 42,
      "filename": "stream_selected.sq",
      "files": 13,
@@ -9558,17 +9558,17 @@
      "kind": "compilation",
      "row_versions": 105,
      "shared_modules": 0,
-     "source_bytes": 233049,
+     "source_bytes": 237678,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34139,
-     "type_nodes": 2414,
+     "syntax_nodes": 34767,
+     "type_nodes": 2387,
      "type_versions": 153,
-     "wasm_bytes": 10570
+     "wasm_bytes": 10273
     }
    ],
-   "wasm_bytes": 10570,
-   "wasm_sha256": "81427901d24bf752dcaf080f89a3432066655a1151ddb38f8e56c3774848dc2c"
+   "wasm_bytes": 10273,
+   "wasm_sha256": "2b629908050d8ba16d2be920828c2ad20d49ed20e2b4e7efc46541738a259977"
   },
   "stream_sequences.sq": {
    "exit": 0,
@@ -9578,8 +9578,8 @@
      "body_lowerings": 18,
      "check_occurs_steps": 719,
      "checker": {
-      "associated_steps": 19025,
-      "inference_steps": 20053,
+      "associated_steps": 17019,
+      "inference_steps": 18047,
       "instantiations": 152,
       "memo_declined": 0,
       "memo_hits": 1,
@@ -9590,8 +9590,8 @@
       "shared_uses": 6,
       "use_expansions": 6
      },
-     "core_nodes": 20633,
-     "effect_rows": 1067,
+     "core_nodes": 20944,
+     "effect_rows": 963,
      "emitted_functions": 106,
      "filename": "stream_sequences.sq",
      "files": 13,
@@ -9599,11 +9599,11 @@
      "kind": "compilation",
      "row_versions": 267,
      "shared_modules": 0,
-     "source_bytes": 234699,
+     "source_bytes": 239328,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34559,
-     "type_nodes": 4053,
+     "syntax_nodes": 35187,
+     "type_nodes": 3774,
      "type_versions": 342,
      "wasm_bytes": 32217
     }
@@ -9632,7 +9632,7 @@
       "use_expansions": 1
      },
      "core_nodes": 5836,
-     "effect_rows": 206,
+     "effect_rows": 204,
      "emitted_functions": 34,
      "filename": "stream_summary.sq",
      "files": 2,
@@ -9644,7 +9644,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 293,
-     "type_nodes": 768,
+     "type_nodes": 763,
      "type_versions": 72,
      "wasm_bytes": 5905
     }
@@ -9947,8 +9947,8 @@
      "body_lowerings": 8,
      "check_occurs_steps": 448,
      "checker": {
-      "associated_steps": 13343,
-      "inference_steps": 13834,
+      "associated_steps": 12074,
+      "inference_steps": 12565,
       "instantiations": 68,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9959,8 +9959,8 @@
       "shared_uses": 4,
       "use_expansions": 4
      },
-     "core_nodes": 20418,
-     "effect_rows": 595,
+     "core_nodes": 20729,
+     "effect_rows": 566,
      "emitted_functions": 47,
      "filename": "view_reductions.sq",
      "files": 13,
@@ -9968,11 +9968,11 @@
      "kind": "compilation",
      "row_versions": 132,
      "shared_modules": 0,
-     "source_bytes": 233236,
+     "source_bytes": 237865,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 34071,
-     "type_nodes": 2695,
+     "syntax_nodes": 34699,
+     "type_nodes": 2540,
      "type_versions": 157,
      "wasm_bytes": 9657
     }
@@ -10138,11 +10138,11 @@
      "syntax_nodes": 412,
      "type_nodes": 587,
      "type_versions": 102,
-     "wasm_bytes": 7080
+     "wasm_bytes": 7052
     }
    ],
-   "wasm_bytes": 7080,
-   "wasm_sha256": "1300cb4a28822f6672056641d3adf40ab4e44b84741fae5b130eb685068acfd4"
+   "wasm_bytes": 7052,
+   "wasm_sha256": "650ffd34f6f7c6b0360bfe69cb1ae9e898d5ef31ade723da04b50df7f3ef4412"
   }
  }
 }

@@ -6281,7 +6281,32 @@ recursive fn projectKnownField(self_:Engine&,ty:u32,node:types::Node,name:u32,so
  let physical,err=projectPhysicalField(self_,effective_ty,effective_node,name,source,variants);if err!=Error.none {return FieldProjection{..},err;}if physical.early {return FieldProjection{physical.root,0, ..},Error.none;}var result=physical.root;var identity=physical.identity;if from_shared && result!=0 && !storage::isShared(self_.types,self_.types.head(result,0)) {let holds,err=self_.holdsStorage(result,0);if err!=Error.none {return FieldProjection{..},err;}if holds {let shared_res,err=storage::make(self_.types,storage::shared,result);if err!=Error.none {return FieldProjection{..},err;}result=shared_res;}}var method=opt::none<u32>();var method_ty=effective_ty;var from_array_fallback=false;if !writable {let receiver=self_.identityOf(effective_ty);if receiver.present {let scalar_lookup_62 .= self_.lookupMember(AssociatedMember{identity:receiver.value,member:name, ..},result==0);if scalar_lookup_62 {let index:u32=scalar_lookup_62;method=opt::some(index);}}if !method.present {let arr_elem=storage::arrayElement(self_.types,effective_ty);if arr_elem.present {let scalar_lookup_arr .= self_.lookupMember(AssociatedMember{identity:Identity{0,0xffffffff, ..},member:name, ..});if scalar_lookup_arr {let index:u32=scalar_lookup_arr;let arr_ty,err=self_.types.array(arr_elem.value);if err!=Error.none {return FieldProjection{..},err;}method=opt::some(index);method_ty=arr_ty;from_array_fallback=true;}}}else if method.present {let eff_info=storage::info(self_.types,effective_ty);if eff_info.present && storage::isMinArray(eff_info.value.kind) {let min_opt=storage::minLengthOf(self_.types,effective_ty);if min_opt.present && min_opt.value>1 {let mname=self_.pool.get(name);if mname=="first" || mname=="last" {let one,oerr=storage::makeLengthLiteral(self_.types,1);if oerr!=Error.none {return FieldProjection{..},oerr;}let m1,merr=storage::makeSized(self_.types,storage::min_length_array,one,eff_info.value.element);if merr!=Error.none {return FieldProjection{..},merr;}method_ty=m1;}}}}if method.present && (from_shared || from_array_fallback) {let binding,err=self_.associatedBinding(method.value);if err!=Error.none {return FieldProjection{..},err;}if (self_.bindings[binding].capability_parameters.own & 1)!=0 {method=opt::none<u32>();}}}if method.present {if result!=0 {let err=self_.diagnostic(Code.ambiguous_member,source);if err!=Error.none {return FieldProjection{..},err;}}else {let root,err=projectMethod(self_,method_ty,name,source,request,method.value);if err!=Error.none {return FieldProjection{..},err;}result=root;identity=Identity{0,0, ..};variants.clear();}}else if result==0 {if !writable {let trait_binding,trait_recv,trait_ambig,terr=self_.findTraitMethodBinding(ty,name,source);if terr!=Error.none {return FieldProjection{..},terr;}if trait_ambig {let fresh,ferr=self_.types.fresh();return FieldProjection{fresh,0, ..},ferr;}if trait_binding.present {return self_.projectTraitMethod(trait_recv,trait_binding.value,name,source);}}var code=Code.missing_member;if writable {code=Code.missing_field;}let err=self_.diagnostic(code,source);if err!=Error.none {return FieldProjection{..},err;}if !writable {let err=self_.explainReceiver(ty,name);if err!=Error.none {return FieldProjection{..},err;}}let root,err=self_.types.fresh();return FieldProjection{root,0, ..},err;}let projection=self_.projection_catalog.len as u32;let span,err=self_.types.saveList(variants.items);if err!=Error.none {return FieldProjection{..},err;}self_.projection_catalog.push(Projection{nominal:identity,field:name,variants:span, ..});return FieldProjection{result,projection, ..},Error.none;}
 recursive fn projectPhysicalField(self_:Engine&,ty:u32,node:types::Node,name:u32,source:u32,variants:IdBuffer&)->PhysicalField,Error {var result=PhysicalField{..};if node.tag==types::Tag.record {for index in 0..node.b {let field=self_.types.recordField(node,index);if field.name==name {result.root=field.ty;let err=variants.append(0);if err!=Error.none {return result,err;}let err=variants.append(index as u32);if err!=Error.none {return result,err;}break;}}}else if node.tag==types::Tag.nominal && !storage::identity(node.a,node.b).present {result.identity=Identity{node.a,node.b, ..};let index=self_.nominalIndex(result.identity);if !index.present {let root,err=self_.diagnosticFresh(Code.unknown_field,source);return PhysicalField{root:root,early:true, ..},err;}let definition=self_.nominals[index.value];if definition.is_opaque && definition.identity.unit!=self_.unit && !self_.hasMember(AssociatedMember{identity:result.identity,member:name, ..}) {let root,err=self_.diagnosticFresh(Code.private_access,source);return PhysicalField{root:root,early:true, ..},err;}let constructors=equation_type_ids.alloc_slice(definition.constructors.len);let type_span_74=checkedTypeList(self_.types,definition.constructors);for index in 0..(type_span_74.len as i64) {let value=self_.types.list(type_span_74)[index];constructors[index]=value;}let root,err=projectConstructorFields(self_,ty,name,source,constructors,variants);equation_type_ids.free_slice(constructors);if err!=Error.none {return result,err;}result.root=root;}return result,Error.none;}
 recursive fn projectConstructorFields(self_:Engine&,ty:u32,name:u32,source:u32,constructors:const u32[:],variants:IdBuffer&)->u32,Error {var result:u32=0;for constructor in constructors {let definition=self_.constructors[constructor];let use,err=self_.constructorStorageType(constructor);if err!=Error.none {return 0,err;}let function=self_.types.node(use);if function.tag!=types::Tag.function {result=0;break;}let err=self_.constrain(function.b,ty,source);if err!=Error.none {return 0,err;}let root,err=self_.types.resolve(function.a,0);if err!=Error.none {return 0,err;}let payload=self_.types.node(root);if payload.tag!=types::Tag.record {result=0;break;}var found:u32=0;for index in 0..payload.b {let field=self_.types.recordField(payload,index);if field.name==name {found=field.ty;let err=variants.append(definition.tag);if err!=Error.none {return 0,err;}let err=variants.append(index as u32);if err!=Error.none {return 0,err;}break;}}if found==0 {result=0;break;}if result==0 {result=found;}else {let err=self_.constrain(result,found,source);if err!=Error.none {return 0,err;}}}return result,Error.none;}
-recursive fn projectMethod(self_:Engine&,ty:u32,name:u32,source:u32,request:opt::Option<PendingObligation>,index:u32)->u32,Error {let binding,err=self_.associatedBinding(index);if err!=Error.none {return 0,err;}let state .= self_.global_states.get(binding);var active=false;if state {active=state.state==State.active;}var open_self=false;if !active && request.present {let pending=request.value;if pending.owner==binding && self_.bindings[binding].scheme.root==0 {let state .= self_.global_states.get(binding);if state && state.state==State.complete {var requirement=pending.value;requirement.kind=types::ObligationKind.receiver;requirement.other=types::unit;let open,err=self_.requirementOpen(requirement);if err!=Error.none {return 0,err;}open_self=open;}}}var waiting=false;if !active && !open_self {let prepared,err=self_.prepareSelectedGlobal(binding);if err!=Error.none {return 0,err;}waiting=!prepared;}let retained=!active && self_.retainsSelfMember(binding,self_.associated[index]);if active || open_self || retained || waiting {let result,err=self_.types.fresh();if err!=Error.none {return 0,err;}let function,err=self_.invocation(ty,result);if err!=Error.none {return 0,err;}self_.dispatch_signatures[source]=function;var deferred=PendingObligation{ value:types::Obligation{ ty:ty, kind:types::ObligationKind.receiver, source:source, name:name, result:result, other:types::unit, signature:function, .. }, owner:self_.current, scope:self_.qualification_scope, .. };if request.present {deferred=request.value;}deferred.value.ty=ty;deferred.value.kind=types::ObligationKind.receiver;if waiting {deferred.value.kind=types::ObligationKind.field;}deferred.value.name=name;deferred.value.other=types::unit;deferred.value.result=result;deferred.value.signature=function;deferred.value.source=source;deferred.method_member=!waiting;deferred.wait_target=0;if waiting {deferred.wait_target=binding;}if deferred.origin==0 {let origin,err=self_.projectionOrigin(source,name,true);if err!=Error.none {return 0,err;}deferred.origin=origin;}self_.pushPending(deferred);return result,Error.none;}let start=self_.pending.len;var function,err=self_.instantiate(binding,source);if err!=Error.none {return 0,err;}if self_.exact_argument_types {let resolved_fn,rerr=self_.types.resolve(function,0);if rerr!=Error.none {return 0,rerr;}let opened_fn,oerr=self_.types.openCovariant(resolved_fn);if oerr!=Error.none {return 0,oerr;}function=opened_fn;}var projected_origin=opt::none<u32>();for &pending in self_.pending[start..] {if pending.value.explicit || pending.value.kind!=types::ObligationKind.receiver || self_.types.node(self_.types.head(pending.value.other,0)).tag!=types::Tag.unit {continue;}if !projected_origin.present {if request.present && request.value.origin!=0 {projected_origin=opt::some(request.value.origin);}else {let origin,err=self_.projectionOrigin(source,name,true);if err!=Error.none {return 0,err;}projected_origin=opt::some(origin);}}if projected_origin.value!=0 {pending.origin=projected_origin.value;}}let result,err=self_.types.fresh();if err!=Error.none {return 0,err;}var receiver=ty;{let callee,err=self_.types.resolve(function,0);if err!=Error.none {return 0,err;}let shape=self_.types.node(callee);if shape.tag==types::Tag.function {let first=self_.types.node(self_.types.head(shape.a,0));if first.tag==types::Tag.usage && first.b==types::usageCode(ast::usagekind_own) {let wrapped,err=self_.types.usage(ty,ast::usagekind_own,0);if err!=Error.none {return 0,err;}receiver=wrapped;}}}let expected,err=self_.invocation(receiver,result);if err!=Error.none {return 0,err;}let err=self_.constrain(function,expected,source);if err!=Error.none {return 0,err;}self_.dispatch_signatures[source]=expected;return result,Error.none;}
+recursive fn projectMethod(self_:Engine&,ty:u32,name:u32,source:u32,request:opt::Option<PendingObligation>,index:u32)->u32,Error {let binding,err=self_.associatedBinding(index);if err!=Error.none {return 0,err;}let state .= self_.global_states.get(binding);var active=false;if state {active=state.state==State.active;}var open_self=false;if !active && request.present {let pending=request.value;if pending.owner==binding && self_.bindings[binding].scheme.root==0 {let state .= self_.global_states.get(binding);if state && state.state==State.complete {var requirement=pending.value;requirement.kind=types::ObligationKind.receiver;requirement.other=types::unit;let open,err=self_.requirementOpen(requirement);if err!=Error.none {return 0,err;}open_self=open;}}}var waiting=false;if !active && !open_self {let prepared,err=self_.prepareSelectedGlobal(binding);if err!=Error.none {return 0,err;}waiting=!prepared;}let retained=!active && self_.retainsSelfMember(binding,self_.associated[index]);if active || open_self || retained || waiting {let result,err=self_.types.fresh();if err!=Error.none {return 0,err;}let function,err=self_.invocation(ty,result);if err!=Error.none {return 0,err;}self_.dispatch_signatures[source]=function;var deferred=PendingObligation{ value:types::Obligation{ ty:ty, kind:types::ObligationKind.receiver, source:source, name:name, result:result, other:types::unit, signature:function, .. }, owner:self_.current, scope:self_.qualification_scope, .. };if request.present {deferred=request.value;}deferred.value.ty=ty;deferred.value.kind=types::ObligationKind.receiver;if waiting {deferred.value.kind=types::ObligationKind.field;}deferred.value.name=name;deferred.value.other=types::unit;deferred.value.result=result;deferred.value.signature=function;deferred.value.source=source;deferred.method_member=!waiting;deferred.wait_target=0;if waiting {deferred.wait_target=binding;}if deferred.origin==0 {let origin,err=self_.projectionOrigin(source,name,true);if err!=Error.none {return 0,err;}deferred.origin=origin;}self_.pushPending(deferred);return result,Error.none;}let start=self_.pending.len;var function,err=self_.instantiate(binding,source);if err!=Error.none {return 0,err;}if self_.exact_argument_types {let resolved_fn,rerr=self_.types.resolve(function,0);if rerr!=Error.none {return 0,rerr;}let opened_fn,oerr=self_.types.openCovariant(resolved_fn);if oerr!=Error.none {return 0,oerr;}function=opened_fn;}var projected_origin=opt::none<u32>();for &pending in self_.pending[start..] {if pending.value.explicit || pending.value.kind!=types::ObligationKind.receiver || self_.types.node(self_.types.head(pending.value.other,0)).tag!=types::Tag.unit {continue;}if !projected_origin.present {if request.present && request.value.origin!=0 {projected_origin=opt::some(request.value.origin);}else {let origin,err=self_.projectionOrigin(source,name,true);if err!=Error.none {return 0,err;}projected_origin=opt::some(origin);}}if projected_origin.value!=0 {pending.origin=projected_origin.value;}}
+ let result,err=self_.types.fresh();
+ if err!=Error.none {return 0,err;}
+ // Only the receiver's outer ownership marker matters here.
+ var receiver=ty;
+ var shape=self_.types.node(function);
+ if shape.tag!=types::Tag.function || self_.types.associated_equations.count!=0 {
+  let callee,err=self_.types.resolve(function,0);
+  if err!=Error.none {return 0,err;}
+  shape=self_.types.node(callee);
+ }
+ if shape.tag==types::Tag.function {
+  let first=self_.types.node(self_.types.head(shape.a,0));
+  if first.tag==types::Tag.usage && first.b==types::usageCode(ast::usagekind_own) {
+   let wrapped,err=self_.types.usage(ty,ast::usagekind_own,0);
+   if err!=Error.none {return 0,err;}
+   receiver=wrapped;
+  }
+ }
+ let expected,err=self_.invocation(receiver,result);
+ if err!=Error.none {return 0,err;}
+ let err=self_.constrain(function,expected,source);
+ if err!=Error.none {return 0,err;}
+ self_.dispatch_signatures[source]=expected;
+ return result,Error.none;
+}
 fn retainsSelfMember(self_:const Engine&,binding:u32,member:Associated)->bool {let declaration=self_.bindings[binding].declaration;let state .= self_.global_states.get(binding);if !state || state.state!=State.complete {return false;}let range=self_.pendingRange([binding]);for pending in self_.pending[range.start..range.end] {if pending.owner!=binding || pending.scope!=declaration || !pending.method_member || (!pending.suspended && !state.on_stack) || pending.solved || pending.covered || pending.declared {continue;}let requirement=pending.value;if requirement.explicit || requirement.kind!=types::ObligationKind.receiver || requirement.name!=member.member || self_.types.node(self_.types.head(requirement.other,0)).tag!=types::Tag.unit {continue;}let receiver=self_.identityOf(requirement.ty);if receiver.present && receiver.value==member.identity {return true;}}return false;}
 // Keep symbol identity across recursive work; symbol storage may grow.
 struct NameParts {name:u32,position:i64=0,finished:bool=false}
@@ -11796,22 +11821,24 @@ fn applicationFlow(self_:Engine&,id:u32,callee:u32,argument:u32,result:u32)->u32
     while self_.tree.node(head).tag==ast::tag_apply {count+=1;head=self_.tree.node(head).a;}
     var arity=opt::none<i64>();
     if self_.tree.node(head).tag==ast::tag_intrinsic {arity=intrinsicArity(self_.pool.get(self_.tree.node(head).a));}
-    // Intrinsics evaluate their collected arguments at saturation. Projected
-    // types also charge these visits to their observable inference budget.
-    var diverges=false;
-    if self_.types.has_projections || (arity.present && arity.value==count) {
-        var call=id;
-        while call!=head && !diverges {
-            let node=self_.tree.node(call);let value,err=self_.types.resolve(self_.expr_types[node.b],0);
-            if err!=Error.none {return 0,err;}
-            diverges=value==types::never;call=node.a;
-        }
-    }
     if arity.present && count<=arity.value {
-        if count==arity.value && diverges {return types::never,Error.none;}
+        // Only a saturated intrinsic needs to inspect its earlier arguments.
+        if count==arity.value {
+            var call=id;
+            while call!=head {
+                let node=self_.tree.node(call);
+                let value,err=self_.types.resolve(self_.expr_types[node.b],0);
+                if err!=Error.none {return 0,err;}
+                if value==types::never {return types::never,Error.none;}
+                call=node.a;
+            }
+        }
         return result,Error.none;
     }
-    if !self_.types.has_projections && self_.types.associated_equations.count==0 {
+    // A projection elsewhere does not require resolving the contents
+    // of a direct arrow just to tell whether this call can return.
+    if self_.types.associated_equations.count==0 &&
+        (!self_.types.has_projections || !types::isVar(self_.types.node(callee).tag)) {
         let resolved=self_.types.head(callee,0);
         let function=self_.types.node(resolved);
         if function.tag==types::Tag.never {return types::never,Error.none;}
@@ -14091,7 +14118,26 @@ recursive fn attemptPendingBody(self_:Engine&,index:i64,pending:PendingObligatio
   return false,Error.none;
  },
  update=>{let updated,err=self_.updatedFieldType(constraint.ty,constraint.name,constraint.other,constraint.source);if squid_error::failed(err) {return false,err;}if updated.present {let err=self_.constrain(constraint.result,updated.value,constraint.source);if squid_error::failed(err) {return false,err;}self_.pending[index].solved=true;return true,Error.none;}return false,Error.none;},
- field,writable_field,dispatch,result_dispatch=>{let saved=self_.ambient;if constraint.signature!=0 {let root,err=self_.types.resolve(constraint.signature,0);if squid_error::failed(err) {return false,err;}self_.ambient=self_.types.node(root).c;}let selected,error=pendingMemberSelection(self_,index,pending);self_.ambient=saved;return selected,error;},
+ field,writable_field,dispatch,result_dispatch=>{
+  let saved=self_.ambient;
+  if constraint.signature!=0 {
+   // A direct signature supplies its effects without rebuilding both
+   // sides of the arrow. Indirect types can carry a substitution cursor.
+   let signature=self_.types.node(constraint.signature);
+   if signature.tag==types::Tag.function && self_.types.associated_equations.count==0 {
+    let row,err=self_.types.resolveEffects(signature.c,0);
+    if err!=Error.none {return false,err;}
+    self_.ambient=row;
+   } else {
+    let root,err=self_.types.resolve(constraint.signature,0);
+    if err!=Error.none {return false,err;}
+    self_.ambient=self_.types.node(root).c;
+   }
+  }
+  let selected,error=pendingMemberSelection(self_,index,pending);
+  self_.ambient=saved;
+  return selected,error;
+ },
  _=>{return false,Error.none;},
 }}
 fn internPendingOperation(self_:Engine&,constraint:types::Obligation,arguments:const u32[:])->u32,u32,Error {let root,err=self_.types.resolve(constraint.signature,0);if err!=Error.none {return 0,0,err;}let signature=self_.types.node(root);if signature.tag!=types::Tag.function {return 0,0,Error.type_limit;}let label,error=self_.types.internOperation(constraint.identity,arguments);return label,signature.c,error;}

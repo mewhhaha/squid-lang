@@ -881,6 +881,24 @@ pub func count (items: #[a]): U32 where { Allowed a } => items.length
         short, middle, long = (cost(n) for n in (16, 32, 64))
         self.assertLess(long - middle, 2.2 * (middle - short))
 
+    def test_independent_streams_fit_the_default_inference_budget(self):
+        # Asking for a call's effects or its receiver used to rebuild
+        # both sides of the arrow, including all the nested stream types.
+        source = ['import * as iter from "std/iter"']
+        for offset in range(36):
+            source.append(f"io f{offset} (n: U32): U32 =>")
+            source.append("  return iter.range 0 n")
+            for i in range(1, 17):
+                source.append(f"    |> iter.map (func x => x + {offset + i})")
+            source.append("    |> iter.sum")
+        self.entry.write_text("\n".join(source) + "\n")
+        subprocess.run(
+            [COMPILER, "build-project", self.entry, self.wasm, "--std-root", ROOT / "std",
+             "--prelude", ROOT / "std/prelude.sq"], check=True, stdout=subprocess.PIPE, timeout=30)
+        for offset in (0, 17, 35):
+            expected = sum(range(7)) + 7 * sum(range(offset + 1, offset + 17))
+            self.assertEqual(cli("run", self.wasm, f"f{offset}", "7"), str(expected))
+
     def test_closed_conversion_cost_is_local(self):
         lanes = self.tmp / "lanes.sq"
         explicit = """pub func integer (x: F32) => func (limit: U32) =>
