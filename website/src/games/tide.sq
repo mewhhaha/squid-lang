@@ -1,0 +1,759 @@
+// Low Tide: four crabs, one beach, and a disagreement. Take turns lobbing things
+// at each other while the wind blows and the sand falls into the holes, the way
+// artillery games settled arguments in 1991.
+
+import * as px from "./pixels"
+
+const dt: F32 = 0.016666668
+const across: U32 = 320
+const deep: U32 = 184
+const grains: U32 = 58880
+const pull: F32 = 90.0
+
+type Crab is data = $Crab { x: F32, y: F32, angle: F32, power: F32, health: F32, fall: F32, shown: F32 }
+
+type Lob is data = $Lob { x: F32, y: F32, dx: F32, dy: F32, kind: U32 }
+
+type Blast is data = $Blast { x: F32, y: F32, size: F32, age: F32 }
+
+// A grain thrown up by a blast, only for show.
+type Fleck is data = $Fleck { x: F32, y: F32, dx: F32, dy: F32, age: F32, tone: U32 }
+
+type Word is data = $Word { x: F32, y: F32, value: U32, age: F32 }
+
+type Turn is data = $Aiming | $Flying | $Settling
+
+func Turn.aims (self: Turn): Bool => case self of
+  $Aiming => true
+  _ => false
+
+func Turn.settles (self: Turn): Bool => case self of
+  $Settling => true
+  _ => false
+
+type Mode is data = $Title | $Playing | $Won | $Lost
+
+func Mode.idle (self: Mode): Bool => case self of
+  $Title => true
+  _ => false
+
+type Game is data = $Game {
+  beach: #[U8],
+  crabs: #[Crab],
+  lobs: #[Lob],
+  blasts: #[Blast],
+  flecks: #[Fleck],
+  words: #[Word],
+  trail: #[(F32, F32)],
+  mode: Mode,
+  turn: Turn,
+  who: U32,
+  weapon: U32,
+  stock: #[U32],
+  wind: F32,
+  round: U32,
+  seed: U32,
+  time: F32,
+  since: F32,
+  calm: F32,
+  plan: (F32, F32),
+  shake: F32,
+  score: U32,
+  sounds: U32,
+}
+
+// --- Things to throw ---
+
+const pebble: U32 = 0
+const boulder: U32 = 1
+const urchins: U32 = 2
+const castle: U32 = 3
+const whale: U32 = 4
+const spine: U32 = 5
+const dropping: U32 = 6
+const weapons: U32 = 5
+
+func weapon_name (kind: U32): #[U8] => case kind of
+  0 => b"PEBBLE"
+  1 => b"BOULDER"
+  2 => b"URCHINS"
+  3 => b"SAND CASTLE"
+  _ => b"CALL A WHALE"
+
+func reach (kind: U32): F32 => case kind of
+  0 => 11.0
+  1 => 21.0
+  3 => 19.0
+  5 => 9.0
+  6 => 36.0
+  _ => 4.0
+
+func bite (kind: U32): F32 => case kind of
+  0 => 38.0
+  1 => 62.0
+  5 => 26.0
+  6 => 110.0
+  _ => 0.0
+
+func colour_of (i: U32): U32 => case i of
+  0 => 0x3fe0a8
+  1 => 0xff6a4a
+  2 => 0xffc83a
+  _ => 0xc07aff
+
+// --- The beach ---
+
+@[inline] func sandy (beach: #[U8]) -> (x: F32) -> (y: F32): Bool =>
+  let cx = I32.to_u32 (F32.to_i32 (floor x))
+  let cy = I32.to_u32 (F32.to_i32 (floor y))
+  let i = cy * across + cx
+  return if cy >= deep and y > 0.0 then true
+    else if cx < across and cy < deep and i < beach.length then beach[i] != 0
+    else false
+
+func swell (x: F32) -> (seed: U32): F32 =>
+  let a = px.chance (seed * 5 + 1) * tau
+  let b = px.chance (seed * 5 + 2) * tau
+  let c = px.chance (seed * 5 + 3) * tau
+  let steep = 16.0 + px.chance (seed * 5 + 4) * 22.0
+  return 122.0 - sin (x * 0.012 + a) * steep - sin (x * 0.031 + b) * steep * 0.55 - sin (x * 0.083 + c) * 3.5
+
+// Sand in layers. Each grain remembers its layer, so a landslide shows.
+func heap (seed: U32): #[U8] =>
+  let tops = #[clamp 62.0 168.0 (swell (U32.to_f32 x) seed) | x <- 0..across]
+  let beach: #[U8] = #[]
+  for y in 0..deep:
+    for x in 0..tops.length:
+      let down = U32.to_f32 y - tops[x]
+      let wavy = down + sin (U32.to_f32 x * 0.05) * 3.0
+      let layer = if down < 0.0 then 0u32 else 1 + min 6 (F32.to_u32 (max 0.0 wavy / 13.0))
+      beach := self.push (U32.to_u8 layer)
+  return beach
+
+func top_of (beach: #[U8]) -> (x: F32): F32 =>
+  let y: F32 = 0.0
+  while y < 183.0 and not (sandy beach x y):
+    y := self + 1.0
+  return y
+
+func carve (beach: own #[U8]) -> (x: F32) -> (y: F32) -> (r: F32) -> (fill: Bool): #[U8] =>
+  let side = F32.to_u32 (r * 2.0) + 2
+  for i in 0..side * side:
+    let gx = U32.to_f32 (i % side) - r
+    let gy = U32.to_f32 (i / side) - r
+    let cx = F32.to_i32 (floor (x + gx))
+    let cy = F32.to_i32 (floor (y + gy))
+    if gx * gx + gy * gy < r * r and cx >= 0i32 and cx < 320i32 and cy >= 20i32 and cy < 184i32:
+      let at = I32.to_u32 cy * across + I32.to_u32 cx
+      if at < beach.length:
+        if fill:
+          if beach[at] == 0:
+            beach[at] := 1
+        else:
+          beach[at] := 0
+  return beach
+
+// Lets every grain with nothing under it drop by one. True when something moved.
+func trickle (beach: own #[U8]): (#[U8], Bool) =>
+  let moved = false
+  for up in 1..deep:
+    let row = (deep - 1 - up) * across
+    for i in row..row + across:
+      let under = i + across
+      if i < beach.length and under < beach.length:
+        let grain = beach[i]
+        if grain != 0 and beach[under] == 0:
+          beach[under] := grain
+          beach[i] := 0
+          moved := true
+  return (beach, moved)
+
+// --- Setting up ---
+
+func land_crabs (beach: own #[U8]) -> (seed: U32) -> (keep: F32): (#[U8], #[Crab]) =>
+  let crabs: #[Crab] = #[]
+  for i in 0u32..4u32:
+    let x = floor (34.0 + U32.to_f32 i * 84.0 + (px.chance (seed * 9 + i) - 0.5) * 34.0)
+    let y = top_of beach x
+    // Everyone gets a flat bit to stand on.
+    for w in 0u32..15u32:
+      let cx = x - 7.0 + U32.to_f32 w
+      for h in 0u32..40u32:
+        let at = F32.to_u32 (max 0.0 (y - 1.0 - U32.to_f32 h)) * across + F32.to_u32 (max 0.0 cx)
+        if at < beach.length:
+          beach[at] := 0
+      for h in 0u32..12u32:
+        let at = F32.to_u32 (y + U32.to_f32 h) * across + F32.to_u32 (max 0.0 cx)
+        if at < beach.length:
+          if beach[at] == 0:
+            beach[at] := 1
+    crabs := self.push ($Crab {
+      x,
+      y,
+      angle: if i < 2 then 60.0 else 120.0,
+      power: 50.0,
+      health: if i == 0 then keep else 100.0,
+      fall: 0.0,
+      shown: 100.0,
+    })
+  return (beach, crabs)
+
+func breeze (seed: U32): F32 => floor ((px.chance (seed * 77 + 13) - 0.5) * 41.0)
+
+func deal (game: own Game) -> (round: U32): Game =>
+  game.seed := px.hash (self + round + F32.to_u32 (game.time * 60.0)) >> 8
+  let (beach, crabs) = land_crabs (heap game.seed) game.seed 100.0
+  game.beach := beach
+  game.crabs := crabs
+  game.lobs := #[]
+  game.trail := #[]
+  game.round := round
+  game.turn := $Aiming
+  game.who := 0
+  game.weapon := pebble
+  game.stock := #[99, 3, 2, 2, 1]
+  game.wind := breeze game.seed
+  game.since := 0.0
+  game.calm := 0.0
+  return game
+
+func create (seed: U32): Game =>
+  let game = $Game {
+    beach: #[],
+    crabs: #[],
+    lobs: #[],
+    blasts: #[],
+    flecks: #[],
+    words: #[],
+    trail: #[],
+    mode: $Title,
+    turn: $Aiming,
+    who: 0,
+    weapon: 0,
+    stock: #[],
+    wind: 0.0,
+    round: 0,
+    seed: seed * 7919 + 3,
+    time: 0.0,
+    since: 0.0,
+    calm: 0.0,
+    plan: (60.0, 50.0),
+    shake: 0.0,
+    score: 0,
+    sounds: 0,
+  }
+  return deal game 0
+
+// --- Drawing ---
+
+func sky_high (round: U32): U32 => case round % 4 of
+  0 => 0x2a1f6b
+  1 => 0x1a5fa8
+  2 => 0x0a0a2c
+  _ => 0x5a2a4a
+
+func sky_low (round: U32): U32 => case round % 4 of
+  0 => 0xff9a5c
+  1 => 0xd8f4ff
+  2 => 0x3a4fa0
+  _ => 0xffd87a
+
+func layer_tone (layer: U32): U32 => case layer of
+  1 => 0xf4d58a
+  2 => 0xe0b468
+  3 => 0xc98d50
+  4 => 0xa8683f
+  5 => 0x864a38
+  6 => 0x653433
+  _ => 0x4a2630
+
+func scenery (screen: own #[U32]) -> (game: Game): #[U32] =>
+  let high = sky_high game.round
+  let low = sky_low game.round
+  for y in 0..px.height:
+    // Bands of colour, dithered into each other, as if there were only a few to use.
+    let k = U32.to_f32 y * 1.7
+    let calm = px.ink (px.mix high low (min 256 (F32.to_u32 (floor (k / 16.0) * 16.0))))
+    let next = px.ink (px.mix high low (min 256 (F32.to_u32 (floor (k / 16.0) * 16.0 + 16.0))))
+    let share = F32.to_u32 (k - floor (k / 16.0) * 16.0)
+    for x in 0..px.width:
+      let i = y * px.width + x
+      if i < screen.length:
+        let threshold = ((x & 1) * 8 + ((x ^ y) & 1) * 4 + ((x >> 1) & 1) * 2 + (((x ^ y) >> 1) & 1))
+        screen[i] := if share > threshold then next else calm
+  if game.round % 4 == 2:
+    for star in 0u32..70u32:
+      let x = F32.to_i32 (px.chance (star * 3) * 320.0)
+      let y = F32.to_i32 (px.chance (star * 3 + 1) * 110.0)
+      if px.chance (star + F32.to_u32 (game.time * 3.0) * 100) > 0.08:
+        screen := px.dot self x y (if star % 3 == 0 then 0xffffff else 0x9fa8e8)
+  let sun = if game.round % 4 == 2 then 0xf0f4ff else 0xfff2c0
+  screen := px.disc self 236.0 (if game.round % 4 == 0 then 104.0 else 48.0) 17.0 sun
+  // The sea, with a path of light on it, and islands far off.
+  for x in 0u32..320u32:
+    let hill = 128.0 - max 0.0 (sin (U32.to_f32 x * 0.021 + 2.0) * 17.0 + sin (U32.to_f32 x * 0.067) * 5.0)
+    screen := px.rect self (U32.to_i32 x) (F32.to_i32 hill) 1i32 (128i32 - F32.to_i32 hill) (px.mix high low 120)
+  for y in 0u32..72u32:
+    let tone = px.mix (px.mix low 0x1f5f9a 150) 0x0f2f5a (min 256 (y * 5))
+    screen := px.rect self 0i32 (128i32 + U32.to_i32 y) 320i32 1i32 tone
+    for glint in 0u32..4u32:
+      let x = 236.0 + (px.chance (y * 9 + glint + F32.to_u32 (game.time * 4.0 + U32.to_f32 y * 0.3) * 131) - 0.5) * (30.0 + U32.to_f32 y)
+      screen := px.rect self (F32.to_i32 x) (128i32 + U32.to_i32 y) (3i32 + U32.to_i32 (y / 12)) 1i32 (px.mix tone sun 150)
+  for i in 0u32..3u32:
+    let x = wrap 380.0 (game.time * (2.0 + game.wind * 0.35) + U32.to_f32 i * 131.0) - 30.0
+    let y = 24.0 + U32.to_f32 i * 15.0
+    let puff = px.mix low 0xffffff 120
+    screen := px.disc self x y 6.0 puff
+    screen := px.disc self (x + 9.0) (y - 2.0) 8.0 puff
+    screen := px.disc self (x + 19.0) y 6.0 puff
+    screen := px.rect self (F32.to_i32 x - 5i32) (F32.to_i32 y + 3i32) 30i32 4i32 puff
+  return screen
+
+func sand (screen: own #[U32]) -> (beach: #[U8]): #[U32] =>
+  let tones = #[px.ink (layer_tone layer) | layer <- 0u32..8u32]
+  let bright = #[px.ink (px.mix (layer_tone layer) 0xffffff 70) | layer <- 0u32..8u32]
+  let dark = #[px.ink (px.mix (layer_tone layer) 0x2a1020 50) | layer <- 0u32..8u32]
+  for i in 0..beach.length:
+    let layer = U8.to_u32 beach[i]
+    if layer != 0 and i < screen.length:
+      let open = if i < across then true else if i - across < beach.length then beach[i - across] == 0 else true
+      let speck = px.hash i & 15
+      if layer < bright.length and layer < tones.length and layer < dark.length:
+        screen[i] := if open then bright[layer] else if speck == 0 then dark[layer] else if speck == 1 then bright[layer] else tones[layer]
+  return screen
+
+func crabs (screen: own #[U32]) -> (game: Game): #[U32] =>
+  for i in 0..game.crabs.length:
+    let crab = game.crabs[i]
+    if crab.health > 0.0:
+      let tone = colour_of i
+      let (sine, cosine) = sin_cos (crab.angle * pi / 180.0)
+      let x = floor crab.x
+      let y = floor crab.y
+      let muzzle_x = x + cosine * 9.0
+      let muzzle_y = y - 7.0 - sine * 9.0
+      for thick in 0u32..3u32:
+        let o = U32.to_f32 thick - 1.0
+        let shell = if thick == 1 then 0xc8d0e0 else 0x2a2040
+        screen := px.line self (x + o * abs sine) (y - 7.0 + o * abs cosine) (muzzle_x + o * abs sine) (muzzle_y + o * abs cosine) shell
+      screen := px.disc self x (y - 6.0) 4.2 0x2a2040
+      screen := px.disc self x (y - 6.0) 3.0 (px.mix tone 0xffffff 90)
+      screen := px.rect self (F32.to_i32 x - 8i32) (F32.to_i32 y - 5i32) 16i32 6i32 0x2a2040
+      screen := px.rect self (F32.to_i32 x - 7i32) (F32.to_i32 y - 5i32) 14i32 4i32 tone
+      screen := px.rect self (F32.to_i32 x - 10i32) (F32.to_i32 y - 7i32) 3i32 4i32 tone
+      screen := px.rect self (F32.to_i32 x + 7i32) (F32.to_i32 y - 7i32) 3i32 4i32 tone
+      screen := px.rect self (F32.to_i32 x - 4i32) (F32.to_i32 y - 4i32) 2i32 2i32 0xffffff
+      screen := px.rect self (F32.to_i32 x + 2i32) (F32.to_i32 y - 4i32) 2i32 2i32 0xffffff
+      for leg in 0u32..4u32:
+        screen := px.rect self (F32.to_i32 x - 7i32 + U32.to_i32 leg * 4i32) (F32.to_i32 y - 1i32) 1i32 2i32 tone
+      screen := px.rect self (F32.to_i32 x - 9i32) (F32.to_i32 y - 23i32) 18i32 4i32 0x1a1030
+      let fill = F32.to_i32 (ceil (crab.shown * 0.16))
+      screen := px.rect self (F32.to_i32 x - 8i32) (F32.to_i32 y - 22i32) fill 2i32 (if crab.shown > 40.0 then 0x4fd18b else 0xff5a36)
+      if i == game.who and game.turn.aims:
+        let bob = F32.to_i32 (sin (game.time * 7.0) * 2.0)
+        for row in 0u32..4u32:
+          let step = U32.to_i32 row
+          screen := px.rect self (F32.to_i32 x - 3i32 + step) (F32.to_i32 y - 33i32 + step + bob) (7i32 - step * 2i32) 1i32 0xffffff
+  return screen
+
+func whale_at (screen: own #[U32]) -> (x: F32) -> (y: F32): #[U32] =>
+  screen := px.disc self x y 13.0 0x2f5fa8
+  screen := px.disc self (x + 9.0) (y - 5.0) 10.0 0x2f5fa8
+  screen := px.disc self (x + 17.0) (y - 13.0) 5.0 0x2f5fa8
+  screen := px.disc self (x + 23.0) (y - 19.0) 4.0 0x2f5fa8
+  screen := px.disc self (x + 15.0) (y - 21.0) 4.0 0x2f5fa8
+  screen := px.disc self (x - 2.0) (y + 6.0) 8.0 0xd8e8ff
+  screen := px.disc self (x - 6.0) (y - 3.0) 2.0 0xffffff
+  return px.disc screen (x - 6.0) (y - 3.0) 1.0 0x0a0a20
+
+func action (screen: own #[U32]) -> (game: Game): #[U32] =>
+  for i in 0..game.trail.length:
+    let (x, y) = game.trail[i]
+    if i % 3 == 0:
+      screen := px.dot self (F32.to_i32 x) (F32.to_i32 y) 0xffffff
+  for lob in game.lobs:
+    if lob.kind == dropping:
+      screen := whale_at self lob.x lob.y
+    else:
+      let size = if lob.kind == boulder then 3.0 else if lob.kind == spine then 1.0 else 2.0
+      let tone = case lob.kind of
+        2 => 0x6a3aa8
+        3 => 0xf4d58a
+        4 => 0x5fb8ff
+        5 => 0x6a3aa8
+        _ => 0x6a6a80
+      screen := px.disc self lob.x lob.y (size + 1.0) 0x1a1030
+      screen := px.disc self lob.x lob.y size tone
+      if lob.y < 0.0:
+        screen := px.rect self (F32.to_i32 lob.x - 1i32) 2i32 3i32 3i32 0xffffff
+  for blast in game.blasts:
+    let grown = blast.size * min 1.0 (blast.age * 7.0)
+    let left = 1.0 - blast.age / 0.55
+    screen := px.disc self blast.x blast.y (grown * min 1.0 (left * 2.2)) 0xd8402a
+    screen := px.disc self blast.x blast.y (grown * 0.78 * min 1.0 (left * 1.8)) 0xff9a2e
+    screen := px.disc self blast.x blast.y (grown * 0.5 * left) 0xfff6c0
+  for fleck in game.flecks:
+    screen := px.rect self (F32.to_i32 fleck.x) (F32.to_i32 fleck.y) 2i32 2i32 fleck.tone
+  for word in game.words:
+    screen := px.number self word.value (F32.to_i32 word.x + 8i32) (F32.to_i32 (word.y - word.age * 16.0)) 1i32 0xffe27a
+  return screen
+
+func dials (screen: own #[U32]) -> (game: Game): #[U32] =>
+  screen := px.rect self 0i32 184i32 320i32 16i32 0x1b1730
+  screen := px.rect self 0i32 184i32 320i32 1i32 0x5b5280
+  if game.who < game.crabs.length:
+    let crab = game.crabs[game.who]
+    screen := px.rect self 5i32 189i32 6i32 6i32 (colour_of game.who)
+    screen := px.letters self b"ANGLE" 17i32 189i32 1i32 0xa49cc8
+    screen := px.number self (F32.to_u32 (crab.angle + 0.5)) 68i32 189i32 1i32 0xffffff
+    screen := px.letters self b"POWER" 78i32 189i32 1i32 0xa49cc8
+    screen := px.rect self 111i32 189i32 52i32 6i32 0x0d0a24
+    let much = F32.to_i32 (crab.power * 0.5)
+    screen := px.rect self 112i32 190i32 much 4i32 (px.mix 0x4fd18b 0xff5a36 (F32.to_u32 (crab.power * 2.5)))
+    if game.who == 0:
+      let name = weapon_name game.weapon
+      screen := px.letters self name 172i32 189i32 1i32 0xffd166
+      if game.weapon != pebble and game.weapon < game.stock.length:
+        screen := px.number self game.stock[game.weapon] 256i32 189i32 1i32 0xffffff
+  screen := px.letters self b"WIND" 264i32 189i32 1i32 0xa49cc8
+  let gust = F32.to_i32 (abs game.wind * 0.6)
+  if game.wind > 0.0:
+    screen := px.rect self 303i32 190i32 gust 3i32 0x8fe0ff
+  else:
+    screen := px.rect self (302i32 - gust) 190i32 gust 3i32 0x8fe0ff
+  return px.rect screen 302i32 188i32 1i32 8i32 0xffffff
+
+func quake (screen: own #[U32]) -> (by: F32): #[U32] =>
+  let drop = F32.to_u32 (abs by)
+  if drop == 0:
+    return screen
+  for i in 0..(176 - drop) * across:
+    let from = i + drop * across
+    if i < screen.length and from < screen.length:
+      screen[i] := screen[from]
+  return screen
+
+func draw (game: Game): #[U32] =>
+  let screen = px.blank 0
+  screen := scenery self game
+  screen := sand self game.beach
+  screen := crabs self game
+  screen := action self game
+  screen := quake self (sin (game.time * 70.0) * game.shake)
+  screen := dials self game
+  let blink = wrap 1.0 game.time < 0.65
+  return case game.mode of
+    $Title => do:
+      let words = px.centred screen b"LOW TIDE" 26i32 5i32 0xfff2a8
+      if blink:
+        words := px.centred self b"PRESS FIRE" 64i32 2i32 0xffffff
+      break words
+    $Playing => do:
+      let words = px.letters screen b"ROUND" 6i32 6i32 1i32 0xffffff
+      words := px.number self (game.round + 1) 52i32 6i32 1i32 0xffffff
+      words := px.number self game.score 314i32 6i32 1i32 0xffffff
+      if game.who == 0 and game.turn.aims and blink and game.round == 0 and game.score == 0:
+        words := px.centred self b"YOUR TURN: AIM WITH THE ARROWS" 40i32 1i32 0xfff2a8
+      break words
+    $Won => px.centred (px.centred screen b"LAST CRAB STANDING" 36i32 2i32 0xb8ffcf) b"THE TIDE TURNS" 58i32 1i32 0xffffff
+    $Lost => px.centred (px.centred screen b"WASHED UP" 30i32 4i32 0xff8a5c) b"PRESS FIRE" 64i32 2i32 0xffffff
+
+// --- The rules ---
+
+func hear (game: own Game) -> (sound: U32): Game =>
+  game.sounds := self | sound
+  return game
+
+func throw_from (crab: Crab) -> (angle: F32) -> (power: F32) -> (kind: U32): Lob =>
+  let (sine, cosine) = sin_cos (angle * pi / 180.0)
+  let speed = power * 2.1
+  return $Lob { x: crab.x + cosine * 11.0, y: crab.y - 7.0 - sine * 11.0, dx: cosine * speed, dy: 0.0 - sine * speed, kind }
+
+func alive (crabs: #[Crab]): U32 =>
+  let n = 0u32
+  for crab in crabs:
+    if crab.health > 0.0:
+      n := self + 1
+  return n
+
+// Where a throw would come down, worked out by throwing it.
+func lands (game: Game) -> (lob: Lob): F32 =>
+  let it = lob
+  let wide = 0.04
+  for _ in 0..180:
+    it.dx := self + game.wind * wide
+    it.dy := self + pull * wide
+    it.x := self + it.dx * wide
+    it.y := self + it.dy * wide
+    if it.x < -60.0 or it.x > 380.0:
+      return 9999.0
+    if it.y > 0.0 and sandy game.beach it.x it.y:
+      return it.x
+  return 9999.0
+
+// The other crabs think by trying a few hundred throws in their heads.
+// The later the round, the less they miss.
+func scheme (game: Game) -> (who: U32): (F32, F32) =>
+  if who >= game.crabs.length:
+    return (60.0, 50.0)
+  let me = game.crabs[who]
+  let luck = game.seed + F32.to_u32 (game.time * 60.0)
+  let target: F32 = 160.0
+  let best: F32 = 99999.0
+  for i in 0..game.crabs.length:
+    if i != who and game.crabs[i].health > 0.0:
+      let odds = abs (game.crabs[i].x - me.x) * (0.4 + px.chance (luck + i * 7))
+      if odds < best:
+        best := odds
+        target := game.crabs[i].x
+  let plan = (60.0, 50.0)
+  let miss: F32 = 9999.0
+  for a in 0u32..22u32:
+    for p in 0u32..17u32:
+      let angle = 25.0 + U32.to_f32 a * 6.2
+      let power = 24.0 + U32.to_f32 p * 4.6
+      let off = abs (lands game (throw_from me angle power pebble) - target)
+      if off < miss:
+        miss := off
+        plan := (angle, power)
+  let (angle, power) = plan
+  let sloppy = 13.0 / (1.0 + U32.to_f32 game.round * 0.7)
+  return (angle + (px.chance (luck + 91) - 0.5) * sloppy, clamp 5.0 100.0 (power + (px.chance (luck + 92) - 0.5) * sloppy))
+
+func fire (game: own Game) -> (kind: U32): Game =>
+  if game.who < game.crabs.length:
+    let crab = game.crabs[game.who]
+    game.lobs := #[throw_from crab crab.angle crab.power kind]
+  game.trail := #[]
+  game.turn := $Flying
+  game.shake := 1.0
+  return hear game px.shoot
+
+func burst (game: own Game) -> (lob: Lob): Game =>
+  let r = reach lob.kind
+  if lob.kind == whale:
+    game.lobs := self.push ($Lob { x: lob.x, y: -60.0, dx: 0.0, dy: 60.0, kind: dropping })
+    return hear game px.tick
+  game.beach := carve self lob.x lob.y r (lob.kind == castle)
+  if lob.kind == castle:
+    return hear game px.pickup
+  game := hear self px.boom
+  game.blasts := self.push ($Blast { x: lob.x, y: lob.y, size: r, age: 0.0 })
+  game.shake := max self (r * 0.18)
+  for i in 0..F32.to_u32 (r * 1.6):
+    let luck = px.hash (game.seed + i * 17 + F32.to_u32 (game.time * 60.0) * 101)
+    let (sine, cosine) = sin_cos (px.chance luck * pi)
+    let speed = 40.0 + px.chance (luck + 1) * r * 6.0
+    game.flecks := self.push ($Fleck { x: lob.x, y: lob.y, dx: cosine * speed, dy: 0.0 - sine * speed, age: 0.0, tone: layer_tone (1 + luck % 4) })
+  let words = game.words.copy
+  let earned = 0u32
+  for i in 0..game.crabs.length:
+    let crab = @copy game.crabs[i]
+    let away = px.apart (crab.x - lob.x) (crab.y - 4.0 - lob.y)
+    if crab.health > 0.0 and away < r + 7.0:
+      let harm = ceil (bite lob.kind * (1.0 - away / (r + 7.0) * 0.7))
+      crab.health := self - harm
+      words := self.push ($Word { x: crab.x, y: crab.y - 30.0, value: F32.to_u32 harm, age: 0.0 })
+      if game.who == 0 and i != 0:
+        earned := self + F32.to_u32 harm * 10 + (if crab.health <= 0.0 then 500 else 0)
+      if crab.health <= 0.0:
+        game.blasts := self.push ($Blast { x: crab.x, y: crab.y - 4.0, size: 16.0, age: 0.0 })
+      if i < game.crabs.length:
+        game.crabs[i] := crab
+  game.words := words
+  game.score := self + earned
+  return if earned > 0 then hear game px.hurt else game
+
+func soar (game: own Game): Game =>
+  let kept: #[Lob] = #[]
+  let lobs = game.lobs.copy
+  game.lobs := #[]
+  for old in lobs:
+    let lob = old
+    let rising = lob.dy < 0.0
+    lob.dx := self + (if lob.kind == dropping then 0.0 else game.wind * dt)
+    lob.dy := self + pull * dt
+    let speed = px.apart lob.dx lob.dy
+    let steps = F32.to_u32 (speed * dt) + 1
+    let landed = false
+    for _ in 0..steps:
+      if not landed:
+        lob.x := self + lob.dx * dt / U32.to_f32 steps
+        lob.y := self + lob.dy * dt / U32.to_f32 steps
+        if lob.y > 0.0 and sandy game.beach lob.x lob.y:
+          landed := true
+        for i in 0..game.crabs.length:
+          let crab = game.crabs[i]
+          if crab.health > 0.0 and px.apart (crab.x - lob.x) (crab.y - 5.0 - lob.y) < 7.0 and lob.kind != dropping:
+            landed := true
+    if game.trail.length < 900 and lob.kind < 5:
+      game.trail := self.push (lob.x, lob.y)
+    if landed:
+      game := burst self lob
+    else if lob.kind == urchins and rising and lob.dy >= 0.0:
+      for arm in 0u32..5u32:
+        kept := self.push ($Lob { x: lob.x, y: lob.y, dx: lob.dx + (U32.to_f32 arm - 2.0) * 13.0, dy: lob.dy, kind: spine })
+      game := hear self px.jump
+    else if lob.x > -80.0 and lob.x < 400.0 and lob.y < 220.0:
+      kept := self.push lob
+  for lob in game.lobs:
+    kept := self.push (@copy lob)
+  game.lobs := kept
+  return game
+
+// Everything that is not a decision: sand, falling crabs, sparks and numbers.
+func settle (game: own Game): Game =>
+  let still = true
+  for _ in 0..3:
+    let (beach, moved) = trickle game.beach
+    game.beach := beach
+    if moved:
+      still := false
+  for i in 0..game.crabs.length:
+    let crab = @copy game.crabs[i]
+    crab.shown := self + (max 0.0 crab.health - self) * 0.12
+    if crab.health > 0.0:
+      let held = sandy game.beach (crab.x - 4.0) crab.y or sandy game.beach crab.x crab.y or sandy game.beach (crab.x + 4.0) crab.y
+      if not held and crab.y < 184.0:
+        crab.y := self + 1.0
+        crab.fall := self + 1.0
+        still := false
+      else:
+        // Buried crabs dig themselves out.
+        if sandy game.beach crab.x (crab.y - 1.0) and sandy game.beach (crab.x - 4.0) (crab.y - 1.0):
+          crab.y := self - 1.0
+          still := false
+        if crab.fall > 14.0:
+          crab.health := self - floor (crab.fall * 0.5)
+        crab.fall := 0.0
+    if i < game.crabs.length:
+      game.crabs[i] := crab
+  game.blasts := #[$Blast { x, y, size, age: age + dt } | $Blast { x, y, size, age } <- game.blasts, age < 0.53]
+  game.words := #[$Word { x, y, value, age: age + dt } | $Word { x, y, value, age } <- game.words, age < 1.4]
+  game.flecks := #[$Fleck { x: x + dx * dt, y: y + dy * dt, dx, dy: dy + 260.0 * dt, age: age + dt, tone } | $Fleck { x, y, dx, dy, age, tone } <- game.flecks, age < 0.9, y < 183.0]
+  game.shake := self * 0.9
+  game.calm := if still then self + dt else 0.0
+  return game
+
+func next_crab (game: own Game): Game =>
+  for _ in 0..4:
+    game.who := (self + 1) % 4
+    if game.who < game.crabs.length:
+      if game.crabs[game.who].health > 0.0:
+        break
+  game.wind := clamp (-22.0) 22.0 (self + floor ((px.chance (game.seed + F32.to_u32 (game.time * 60.0)) - 0.5) * 15.0))
+  game.turn := $Aiming
+  game.since := 0.0
+  game.plan := scheme game game.who
+  return game
+
+func decide (game: own Game) -> (pad: px.Pad) -> (human: Bool): Game =>
+  if game.who >= game.crabs.length:
+    return game
+  let crab = @copy game.crabs[game.who]
+  if human:
+    // A tap nudges, holding sweeps.
+    let fast = if game.calm > 0.35 then 46.0 else 16.0
+    let turn = pad.axis px.right px.left
+    let push = pad.axis px.down px.up
+    crab.angle := clamp 0.0 180.0 (self + turn * fast * dt)
+    crab.power := clamp 5.0 100.0 (self + push * fast * dt)
+    if game.who < game.crabs.length:
+      game.crabs[game.who] := crab
+    if turn == 0.0 and push == 0.0:
+      game.calm := 0.0
+    if pad.hits px.alt:
+      for _ in 0u32..5u32:
+        game.weapon := (self + 1) % weapons
+        if game.weapon < game.stock.length:
+          if game.stock[game.weapon] > 0:
+            break
+      game := hear self px.tick
+    if pad.hits px.fire and game.since > 0.25:
+      let kind = game.weapon
+      if kind != pebble and kind < game.stock.length:
+        game.stock[kind] := self - 1
+        if game.stock[kind] == 0:
+          game.weapon := pebble
+      return fire game kind
+    return game
+  let (angle, power) = game.plan
+  crab.angle := self + clamp (-1.4) 1.4 (angle - self)
+  crab.power := self + clamp (-1.2) 1.2 (power - self)
+  let ready = abs (crab.angle - angle) < 0.1 and abs (crab.power - power) < 0.1
+  if game.who < game.crabs.length:
+    game.crabs[game.who] := crab
+  if ready and game.since > 0.9:
+    let luck = px.hash (game.seed + F32.to_u32 (game.time * 60.0)) % 10
+    let kind = if game.mode.idle and luck == 9 then whale else if luck < 5 then pebble else if luck < 8 then boulder else urchins
+    return fire game kind
+  return game
+
+func advance (game: own Game) -> (pad: px.Pad) -> (human: Bool): Game =>
+  let was = game.calm
+  game := settle self
+  case game.turn of
+    $Aiming =>
+      game.calm := was + dt
+      game := decide self pad human
+    $Flying =>
+      game := soar self
+      if game.lobs.length == 0:
+        game.turn := $Settling
+        game.calm := 0.0
+    $Settling =>
+      if game.calm > 0.5 and game.blasts.length == 0:
+        if alive game.crabs > 1:
+          game := next_crab self
+  return game
+
+func ended (game: Game): Bool => alive game.crabs < 2 and game.turn.settles and game.calm > 0.6
+
+func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
+  let pad = px.pad input
+  game.time := self + dt
+  game.since := self + dt
+  game.sounds := 0
+  let go = game.since > 0.6 and (pad.hits px.fire or pad.hits px.start)
+  case game.mode of
+    $Title =>
+      game := advance self pad false
+      game.sounds := 0
+      if ended game:
+        game := deal self (game.round + 1)
+      if pad.hits px.fire or pad.hits px.start:
+        game := deal self 0
+        game.score := 0
+        game.mode := $Playing
+        game := hear self px.pickup
+    $Playing =>
+      game := advance self pad (game.who == 0)
+      let mine = if game.crabs.length > 0 then game.crabs[0].health else 0.0
+      if mine <= 0.0 and game.turn.settles and game.calm > 0.4:
+        game.mode := $Lost
+        game.since := 0.0
+        game := hear self px.lose
+      else if ended game:
+        game.mode := $Won
+        game.score := self + 1000
+        game.since := 0.0
+        game := hear self px.win
+    $Won =>
+      game := settle self
+      if game.since > 2.6:
+        game := deal self (game.round + 1)
+        game.mode := $Playing
+    $Lost =>
+      game := settle self
+      if go:
+        game := deal self 0
+        game.score := 0
+        game.mode := $Playing
+  let sounds = game.sounds
+  let screen = px.play (draw game) sounds
+  return (game, screen)
+
+#process const game: Process [U32, #[F32], #[U32]] = {
+  init: create,
+  step: step,
+}

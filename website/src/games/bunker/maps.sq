@@ -1,0 +1,104 @@
+// The three floors of the bunker, 24 cells square. Edit a letter and you have
+// edited the level.
+//
+//   # stone   B brick   W wood   M mossy stone   F banner   O porthole
+//   D door    G gold door, wants the key          X the way out
+//   p you     c crab    e eel    z the admiral
+//   a ink     h snack   t pearl  k key            l lamp    o barrel
+
+pub const side: U32 = 24
+
+const cellar: #[#[U8]] = #[
+  b"######F###BBBBBOBBBBBBBB",
+  b"#..l..#t.hB......l...a.B",
+  b"#.p...#..cB...c........B",
+  b"#.....D...D............B",
+  b"#....o#..aB........c...B",
+  b"####D##F##B....l.......B",
+  b"#..l...c.#BBBBDBBBBOBBBB",
+  b"#........F#.......l....#",
+  b"#..c.....#..c.......c..#",
+  b"#o.......#.....WWWW....#",
+  b"####D#####..l..WtkW....#",
+  b"MM#..#MMM#.....WeaW.c..#",
+  b"M..l...hM#.....WDWW....#",
+  b"M..c....M#..o.......l..#",
+  b"M.......M####D##########",
+  b"M...l...M..............#",
+  b"M.......D...c......e...#",
+  b"M.a...t.M..l........l..#",
+  b"MMMMMMMMM########G######",
+  b"BBBBBBBBBBBBB#........#B",
+  b"BBBBBBBBBBBBB#..l..c..#B",
+  b"BBBBBBBBBBBBB#.c...e..XB",
+  b"BBBBBBBBBBBBB#....h...#B",
+  b"BBBBBBBBBBBBB####O#####B",
+]
+
+const galley: #[#[U8]] = #[
+  b"WWWWWWWWWWWWWWWWWWWWWWWW",
+  b"W.p..W..c...l...c..W.t.W",
+  b"W....W.............D..eW",
+  b"W.l..D....WWOWW....W.h.W",
+  b"W....W.c..W.k.W..c.WWWWW",
+  b"W.a..W....WeaeW....W.a.W",
+  b"WWDWWW....WWDWW....D..cW",
+  b"W....W.............W...W",
+  b"W.c..D..l...c...l..WWDWW",
+  b"W....W.............W...W",
+  b"W.h..WWWWWWDWWWWWWWW.l.W",
+  b"WWWWWWBBBBB.BBBBBBB....W",
+  b"B...l..e......c...D....W",
+  b"B.t..BBBBBBBBBBBBBBWWWWW",
+  b"B....B......l.........BB",
+  b"BBDBBB...c....c....e..BB",
+  b"B.l..G...oo....oo....hBB",
+  b"B.a..B...oo....oo....aBB",
+  b"B.c..B......l.........BB",
+  b"B....B..e....e....e...BB",
+  b"BBBBBBBBBBBBDBBBBBBBBBBB",
+  b"BBBBBBBBBBB...BBBBBBBBBB",
+  b"BBBBBBBBBBB.t.XBBBBBBBBB",
+  b"BBBBBBBBBBBBBBBBBBBBBBBB",
+]
+
+const quarters: #[#[U8]] = #[
+  b"MMMMMMMMMMMMMMMMMMMMMMMM",
+  b"M.p..M...l......l...M.aM",
+  b"M....M..............M.hM",
+  b"M.a..D..c...ee...c..D..M",
+  b"M.h..M..............M..M",
+  b"MMMMMM...l......l...MMMM",
+  b"MMMMMMMMMMMMDMMMMMMMMMMM",
+  b"F......................F",
+  b"#.l....o........o....l.#",
+  b"#......................#",
+  b"#...##............##...#",
+  b"#...##............##...#",
+  b"#......c...z....c......#",
+  b"#......................#",
+  b"#...##............##...#",
+  b"#.a.##............##.a.#",
+  b"#......................#",
+  b"#.l.h..o........o..h.l.#",
+  b"F......................F",
+  b"############G###########",
+  b"OOOOOOOOOOO...OOOOOOOOOO",
+  b"O..t.t.t.......t.t.t..XO",
+  b"OOOOOOOOOOOOOOOOOOOOOOOO",
+  b"OOOOOOOOOOOOOOOOOOOOOOOO",
+]
+
+pub const floors: U32 = 3
+
+// One floor as a flat list of letters, row after row.
+pub func plan (floor: U32): #[U8] =>
+  let rows = case floor of
+    0 => cellar
+    1 => galley
+    _ => quarters
+  let flat: #[U8] = #[]
+  for row in rows:
+    for letter in row:
+      flat := self.push letter
+  return flat

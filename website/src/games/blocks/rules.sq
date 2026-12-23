@@ -1,0 +1,1097 @@
+// The rules: what the player can do, and what the world does back.
+
+import * as px from "../pixels"
+import * as kinds from "./kinds"
+import * as life from "./life"
+import * as world from "./world"
+
+// --- State ---
+
+pub type Phase is data = $Title | $Playing | $Dead
+pub type Panel is data = $None | $Pockets | $Bench | $Kiln | $Catalogue
+
+pub type Oven is data = $Oven { raw: U32, fuel: U32, done: U32, heat: F32, baked: F32 }
+
+pub type Game is data = $Game {
+  land: world.World,
+  phase: Phase,
+  panel: Panel,
+  creative: Bool,
+  flying: Bool,
+  time: F32,
+  // The hour, from 0 at dawn through 0.5 at dusk.
+  day: F32,
+  me: life.Body,
+  yaw: F32,
+  pitch: F32,
+  fell: F32,
+  health: F32,
+  food: F32,
+  air: F32,
+  hurt: F32,
+  stride: F32,
+  sprint: Bool,
+  tapped: F32,
+  hopped: F32,
+  spent: F32,
+  hand: U32,
+  bag: #[U32],
+  craft: #[U32],
+  carried: U32,
+  oven: Oven,
+  digging: U32,
+  dug: F32,
+  swing: F32,
+  cool: F32,
+  eaten: F32,
+  mobs: #[life.Mob],
+  drops: #[life.Drop],
+  sparks: #[life.Spark],
+  bombs: #[life.Bomb],
+  recipes: #[kinds.Recipe],
+  luck: U32,
+  sounds: U32,
+  named: F32,
+  // Where the title screen's view hangs above, or nowhere for a kept world.
+  ground: F32,
+}
+
+pub const home: F32 = 2048.5
+const world_wide: F32 = 4096.0
+const shore: F32 = 168.0
+
+pub func create (seed: U32): Game => $Game {
+  land: world.create seed,
+  phase: $Title,
+  panel: $None,
+  creative: false,
+  flying: false,
+  time: 0.0,
+  day: 0.12,
+  me: life.body home 100.0 home 0.3 1.8,
+  yaw: 0.6,
+  pitch: -0.2,
+  fell: 0.0,
+  health: 20.0,
+  food: 20.0,
+  air: 10.0,
+  hurt: 0.0,
+  stride: 0.0,
+  sprint: false,
+  tapped: 0.0,
+  hopped: 0.0,
+  spent: 0.0,
+  hand: 0,
+  bag: Array.create 36 0,
+  craft: Array.create 9 0,
+  carried: 0,
+  oven: $Oven { raw: 0, fuel: 0, done: 0, heat: 0.0, baked: 0.0 },
+  digging: 0,
+  dug: 0.0,
+  swing: 0.0,
+  cool: 0.0,
+  eaten: 0.0,
+  mobs: #[],
+  drops: #[],
+  sparks: #[],
+  bombs: #[],
+  recipes: kinds.recipes (),
+  luck: seed * 71 + 3,
+  sounds: 0,
+  named: 0.0,
+  ground: 999.0,
+}
+
+// --- Input ---
+
+pub const forward: U32 = 1
+pub const back: U32 = 2
+pub const left: U32 = 4
+pub const right: U32 = 8
+pub const jump: U32 = 16
+pub const sneak: U32 = 32
+pub const run: U32 = 64
+pub const pockets: U32 = 128
+pub const toss: U32 = 256
+pub const mode: U32 = 512
+// A finger came down on the picture.
+pub const touch: U32 = 1048576
+
+pub type Input is data = $Input {
+  dt: F32,
+  held: U32,
+  pressed: U32,
+  turn: F32,
+  tip: F32,
+  buttons: U32,
+  clicks: U32,
+  wheel: F32,
+  cursor_x: F32,
+  cursor_y: F32,
+  wide: F32,
+  high: F32,
+  captured: Bool,
+}
+
+pub func Input.holds (self: Input) -> (key: U32): Bool => (self.held & key) != 0
+pub func Input.hits (self: Input) -> (key: U32): Bool => (self.pressed & key) != 0
+
+// --- Stacks: an item in the low byte, how many above it ---
+
+@[inline] pub func pack (item: U32) -> (count: U32): U32 => if count == 0 or item == 0 then 0 else item | (count << 8)
+@[inline] pub func item (stack: U32): U32 => stack & 255
+@[inline] pub func count (stack: U32): U32 => stack >> 8
+
+pub func less (stack: U32): U32 => pack (item stack) (count stack - 1)
+
+pub func in_hand (game: Game): U32 => if game.hand < game.bag.length then item game.bag[game.hand] else 0
+
+// Puts a stack away, topping up what is there first. Gives back what is left.
+func stow (bag: own #[U32]) -> (stack: U32): (#[U32], U32) =>
+  let what = item stack
+  let left_over = count stack
+  let most = kinds.stack what
+  for i in 0..bag.length:
+    if left_over > 0 and item bag[i] == what and count bag[i] < most:
+      let moved = min left_over (most - count bag[i])
+      bag[i] := pack what (count self + moved)
+      left_over := self - moved
+  for i in 0..bag.length:
+    if left_over > 0 and bag[i] == 0:
+      let moved = min left_over most
+      bag[i] := pack what moved
+      left_over := self - moved
+  return (bag, pack what left_over)
+
+// --- Dropping and sparks ---
+
+func roll (game: own Game): (Game, F32) =>
+  game.luck := px.hash (self + 0x9e3779b9)
+  let n = U32.to_f32 (game.luck >> 8) / 16777216.0
+  return (game, n)
+
+func spill (game: own Game) -> (stack: U32) -> (x: F32) -> (y: F32) -> (z: F32): Game =>
+  if stack == 0:
+    return game
+  let (next, a) = roll game
+  let (after, b) = roll next
+  game := after
+  let thing = life.body x y z 0.12 0.25
+  thing.vx := (a - 0.5) * 2.4
+  thing.vz := (b - 0.5) * 2.4
+  thing.vy := 2.6
+  if game.drops.length < 120:
+    game.drops := self.push ($life.Drop { item: stack, body: thing, age: 0.0 })
+  return game
+
+func shatter (game: own Game) -> (block: U32) -> (x: F32) -> (y: F32) -> (z: F32) -> (many: U32): Game =>
+  let seed = game.luck
+  for i in 0..many:
+    if game.sparks.length < 220:
+      let a = px.chance (seed + i * 5)
+      let b = px.chance (seed + i * 5 + 1)
+      let c = px.chance (seed + i * 5 + 2)
+      let bit = life.body (x + a * 0.8 - 0.4) (y + b * 0.8 - 0.4) (z + c * 0.8 - 0.4) 0.04 0.08
+      bit.vx := (a - 0.5) * 3.2
+      bit.vy := b * 3.4
+      bit.vz := (c - 0.5) * 3.2
+      game.sparks := self.push ($life.Spark { tile: kinds.tile block 0, corner: px.hash (seed + i) % 9, body: bit, life: 0.4 + px.chance (seed + i * 5 + 3) * 0.7 })
+  game.luck := px.hash (self + 1)
+  return game
+
+@[inline] func middle (n: U32): F32 => U32.to_f32 n + 0.5
+
+// --- Changing the world by hand ---
+
+// Sand and gravel drop into a gap below them; water runs in from the side;
+// flowers and torches come loose.
+func settle (game: own Game) -> (place: U32): Game =>
+  let queue = #[place]
+  let head = 0u32
+  while head < queue.length and head < 48:
+    let here = queue[head]
+    head := self + 1
+    let y = world.at_y here
+    if game.land.look here == kinds.air and y > 0 and y < 126:
+      let above = here + 1
+      let top = game.land.look above
+      let x = world.at_x here
+      let z = world.at_z here
+      if top == kinds.sand or top == kinds.gravel:
+        game.land := self.change here top
+        game.land := self.change above kinds.air
+        queue := self.push above
+        queue := self.push (here - 1)
+      else:
+        if kinds.card top:
+          game.land := self.change above kinds.air
+          game := spill self (pack (kinds.drop top 1.0) 1) (middle x) (middle y + 1.0) (middle z)
+        let flows = top == kinds.water
+          or game.land.look (world.at (x + 1) y z) == kinds.water
+          or game.land.look (world.at (x - 1) y z) == kinds.water
+          or game.land.look (world.at x y (z + 1)) == kinds.water
+          or game.land.look (world.at x y (z - 1)) == kinds.water
+        if flows:
+          game.land := self.change here kinds.water
+          queue := self.push (here - 1)
+          queue := self.push (world.at (x + 1) y z)
+          queue := self.push (world.at (x - 1) y z)
+          queue := self.push (world.at x y (z + 1))
+          queue := self.push (world.at x y (z - 1))
+  return game
+
+func smash (game: own Game) -> (place: U32): Game =>
+  let block = game.land.look place
+  let x = middle (world.at_x place)
+  let y = middle (world.at_y place)
+  let z = middle (world.at_z place)
+  let held = in_hand game
+  game := shatter self block x y z 26
+  game.land := self.change place kinds.air
+  if not game.creative and kinds.yields block held:
+    let (next, luck) = roll game
+    game := spill next (pack (kinds.drop block luck) 1) x (y - 0.2) z
+  game := settle self place
+  game.sounds := self | px.tick
+  return game
+
+func strike (game: own Game) -> (x: F32) -> (y: F32) -> (z: F32) -> (reach: F32) -> (power: F32) -> (self_too: Bool): Game =>
+  for i in 0..game.mobs.length:
+    if i < game.mobs.length:
+      let b = game.mobs[i].body
+      let dx = b.x - x
+      let dy = b.y + 0.8 - y
+      let dz = b.z - z
+      let far = F32.length3 dx dy dz
+      if far < reach:
+        let push = (1.0 - far / reach) * 14.0 / max 0.3 far
+        game.mobs[i].health := self - power * (1.0 - far / reach)
+        game.mobs[i].hurt := 0.5
+        game.mobs[i].body.vx := self + dx * push
+        game.mobs[i].body.vy := self + 6.0
+        game.mobs[i].body.vz := self + dz * push
+  let dx = game.me.x - x
+  let dy = game.me.y + 0.9 - y
+  let dz = game.me.z - z
+  let far = F32.length3 dx dy dz
+  if self_too and far < reach:
+    let push = (1.0 - far / reach) * 16.0 / max 0.3 far
+    game.me.vx := self + dx * push
+    game.me.vy := self + 7.0
+    game.me.vz := self + dz * push
+    game := wound self (power * (1.0 - far / reach))
+  return game
+
+pub func wound (game: own Game) -> (amount: F32): Game =>
+  if game.creative or amount <= 0.0 or game.phase.over:
+    return game
+  game.health := self - amount
+  game.hurt := 0.45
+  game.sounds := self | px.hurt
+  if game.health <= 0.0:
+    game.health := 0.0
+    game.phase := $Dead
+    game.panel := $None
+    game.sounds := self | px.lose
+    for i in 0..game.bag.length:
+      if i < game.bag.length:
+        let stack = game.bag[i]
+        game.bag[i] := 0
+        game := spill self stack game.me.x (game.me.y + 1.0) game.me.z
+  return game
+
+pub func Phase.dead (self: Phase): Bool => case self of
+  $Dead => true
+  _ => false
+
+pub func Phase.over (self: Phase): Bool => case self of
+  $Playing => false
+  _ => true
+
+func explode (game: own Game) -> (x: F32) -> (y: F32) -> (z: F32) -> (size: F32): Game =>
+  game.sounds := self | px.boom
+  let reach = F32.to_u32 size + 1
+  let cx = I32.to_u32 (life.whole x)
+  let cy = I32.to_u32 (life.whole y)
+  let cz = I32.to_u32 (life.whole z)
+  let edges: #[U32] = #[]
+  for dy in 0..reach * 2 + 1:
+    for dz in 0..reach * 2 + 1:
+      for dx in 0..reach * 2 + 1:
+        let ox = U32.to_f32 dx - U32.to_f32 reach
+        let oy = U32.to_f32 dy - U32.to_f32 reach
+        let oz = U32.to_f32 dz - U32.to_f32 reach
+        let by = cy + dy - reach
+        let ragged = px.chance (dx * 131 + dy * 17 + dz * 1031 + game.luck) * 1.2
+        if by > 0 and by < 127 and F32.length3 ox oy oz + ragged < size:
+          let place = world.at (cx + dx - reach) by (cz + dz - reach)
+          let block = game.land.look place
+          if block == kinds.keg:
+            game.land := self.change place kinds.air
+            let next = life.body (x + ox) (y + oy) (z + oz) 0.49 0.98
+            next.vy := 3.0
+            game.bombs := self.push ($life.Bomb { body: next, fuse: 0.3 + ragged * 0.5 })
+          else if block != kinds.air and block != kinds.bedrock and not (kinds.wet block):
+            game.land := self.change place kinds.air
+            edges := self.push place
+            if ragged < 0.12 and not game.creative:
+              game := spill self (pack (kinds.drop block 1.0) 1) (x + ox) (y + oy) (z + oz)
+  game := shatter self kinds.wool x y z 40
+  game := shatter self kinds.gravel x y z 40
+  // Let the rim fall in. A few places are enough to bring down loose sand.
+  for i in 0..min 60 edges.length:
+    if i < edges.length:
+      game := settle self edges[i]
+  return strike game x y z (size * 2.2) (size * 7.0) true
+
+// --- Eyes and hands ---
+
+pub func eye (game: Game): F32 => game.me.y + 1.62
+
+pub func gaze (game: Game): (F32, F32, F32) =>
+  let (sy, cy) = sin_cos game.yaw
+  let (sp, cp) = sin_cos game.pitch
+  return (sy * cp, sp, 0.0 - cy * cp)
+
+pub func aim (game: Game): Maybe life.Hit =>
+  let (dx, dy, dz) = gaze game
+  return life.cast game.land game.me.x (eye game) game.me.z dx dy dz (if game.creative then 6.0 else 4.6)
+
+// Which mob is under the sight, or a number past the end.
+func quarry (game: Game) -> (reach: F32): U32 =>
+  let (dx, dy, dz) = gaze game
+  let best = reach
+  let found = game.mobs.length
+  for i in 0..game.mobs.length:
+    let b = game.mobs[i].body
+    // Walk along the sight and see whether it enters the box.
+    for n in 1u32..24u32:
+      let t = U32.to_f32 n * 0.16
+      let x = game.me.x + dx * t
+      let y = eye game + dy * t
+      let z = game.me.z + dz * t
+      if t < best and abs (x - b.x) < b.half + 0.12 and abs (z - b.z) < b.half + 0.12 and y > b.y - 0.1 and y < b.y + b.tall + 0.1:
+        best := t
+        found := i
+  return found
+
+func fits (game: Game) -> (place: U32) -> (block: U32): Bool =>
+  let there = game.land.look place
+  if not (there == kinds.air or kinds.wet there or there == kinds.tuft):
+    return false
+  let under = if world.at_y place > 0 then game.land.look (place - 1) else kinds.air
+  if kinds.card block:
+    return kinds.solid under
+  let x = middle (world.at_x place)
+  let y = U32.to_f32 (world.at_y place)
+  let z = middle (world.at_z place)
+  if abs (x - game.me.x) < 0.8 and abs (z - game.me.z) < 0.8 and game.me.y < y + 1.0 and game.me.y + 1.8 > y:
+    return false
+  for m in game.mobs:
+    if abs (x - m.body.x) < 0.5 + m.body.half and abs (z - m.body.z) < 0.5 + m.body.half and m.body.y < y + 1.0 and m.body.y + m.body.tall > y:
+      return false
+  return true
+
+func hands (game: own Game) -> (input: Input): Game =>
+  let dt = input.dt
+  let seen = aim game
+  let held = in_hand game
+  // --- Left button: hit what is in front, or dig. ---
+  if (input.clicks & 1) != 0:
+    game.swing := 1.0
+    let prey = quarry game (case seen of
+      $Just hit => min 3.6 hit.far
+      $Nothing => 3.6)
+    if prey < game.mobs.length:
+      let dx = game.mobs[prey].body.x - game.me.x
+      let dz = game.mobs[prey].body.z - game.me.z
+      let r = max 0.2 (sqrt (dx * dx + dz * dz))
+      game.mobs[prey].health := self - kinds.damage held
+      game.mobs[prey].hurt := 0.5
+      game.mobs[prey].think := 3.0
+      game.mobs[prey].want := life.heading dx dz
+      game.mobs[prey].body.vx := dx / r * 7.0
+      game.mobs[prey].body.vz := dz / r * 7.0
+      game.mobs[prey].body.vy := 5.0
+      game.sounds := self | px.hurt
+      game.cool := 0.25
+  if (input.buttons & 1) != 0 and game.cool <= 0.0:
+    if let $Just hit = seen:
+      let block = game.land.look hit.place
+      if hit.place != game.digging:
+        game.digging := hit.place
+        game.dug := 0.0
+      let effort = kinds.effort block held
+      game.dug := self + (if game.creative then 1.0 else dt / max 0.05 effort)
+      if game.swing <= 0.0:
+        game.swing := 1.0
+        game.sounds := self | px.door
+        game := shatter self block (middle (world.at_x hit.place)) (middle (world.at_y hit.place)) (middle (world.at_z hit.place)) 3
+      if game.dug >= 1.0 and not (block == kinds.bedrock):
+        game := smash self hit.place
+        game.dug := 0.0
+        game.digging := 0
+        game.cool := if game.creative then 0.2 else 0.1
+        game.food := max 0.0 (self - 0.02)
+    else:
+      game.dug := 0.0
+  else:
+    game.dug := 0.0
+    game.digging := 0
+  // --- Right button: use, eat, or place. ---
+  if (input.buttons & 2) != 0 and game.cool <= 0.0:
+    let meal = kinds.food held
+    if meal > 0.0 and game.food < 20.0:
+      game.eaten := self + dt
+      if game.eaten > 0.9:
+        game.eaten := 0.0
+        game.food := min 20.0 (self + meal)
+        game.sounds := self | px.pickup
+        if game.hand < game.bag.length:
+          game.bag[game.hand] := less self
+    else if let $Just hit = seen:
+      let block = game.land.look hit.place
+      let fresh = (input.clicks & 2) != 0
+      if fresh and block == kinds.bench and not (input.holds sneak):
+        game.panel := $Bench
+        game.sounds := self | px.tick
+      else if fresh and block == kinds.furnace and not (input.holds sneak):
+        game.panel := $Kiln
+        game.sounds := self | px.tick
+      else if fresh and block == kinds.keg and not (input.holds sneak):
+        game.land := self.change hit.place kinds.air
+        let bomb = life.body (middle (world.at_x hit.place)) (U32.to_f32 (world.at_y hit.place)) (middle (world.at_z hit.place)) 0.49 0.98
+        bomb.vy := 3.0
+        game.bombs := self.push ($life.Bomb { body: bomb, fuse: 3.0 })
+        game.sounds := self | px.jump
+        game.cool := 0.3
+      else if held > 0 and held < 64:
+        let place = if block == kinds.tuft then hit.place else hit.before
+        if fits game place held:
+          game.land := self.change place held
+          if held == kinds.sand or held == kinds.gravel:
+            game := settle self (if world.at_y place > 0 then place - 1 else place)
+          if not game.creative and game.hand < game.bag.length:
+            game.bag[game.hand] := less self
+          game.swing := 1.0
+          game.cool := 0.22
+          game.sounds := self | px.tick
+  else:
+    game.eaten := 0.0
+  // --- Middle button: pick the block you are looking at. ---
+  if (input.clicks & 4) != 0 and game.creative and game.hand < game.bag.length:
+    if let $Just hit = seen:
+      game.bag[game.hand] := pack (game.land.look hit.place) 64
+      game.named := 2.0
+  return game
+
+// --- Walking, swimming, flying ---
+
+func walk (game: own Game) -> (input: Input): Game =>
+  let dt = input.dt
+  let ahead = (if input.holds forward then 1.0 else 0.0) - (if input.holds back then 1.0 else 0.0)
+  let aside = (if input.holds right then 1.0 else 0.0) - (if input.holds left then 1.0 else 0.0)
+  // Tap forward twice to run, jump twice to fly.
+  game.tapped := max 0.0 (self - dt)
+  game.hopped := max 0.0 (self - dt)
+  if input.hits forward:
+    if game.tapped > 0.0:
+      game.sprint := true
+    game.tapped := 0.3
+  if input.holds run:
+    game.sprint := true
+  if ahead <= 0.0 or game.food < 3.0 or input.holds sneak:
+    game.sprint := false
+  if input.hits jump and game.creative:
+    if game.hopped > 0.0:
+      game.flying := not self
+      game.me.vy := 0.0
+    game.hopped := 0.3
+  let slow = input.holds sneak and not game.flying
+  let pace = if game.flying then (if game.sprint then 21.0 else 11.0) else if slow then 1.4 else if game.sprint then 5.7 else 4.35
+  let (sine, cosine) = sin_cos game.yaw
+  let size = max 1.0 (sqrt (ahead * ahead + aside * aside))
+  let want_x = (sine * ahead + cosine * aside) / size * pace
+  let want_z = (sine * aside - cosine * ahead) / size * pace
+  let feet = game.land.look (life.spot game.me.x (game.me.y + 0.3) game.me.z)
+  let wet = kinds.wet feet
+  let grip = min 1.0 (dt * (if game.me.grounded or game.flying then 13.0 else if wet then 5.0 else 3.2))
+  let drag = if wet then 0.55 else 1.0
+  game.me.vx := self + (want_x * drag - self) * grip
+  game.me.vz := self + (want_z * drag - self) * grip
+  if game.flying:
+    let lift = (if input.holds jump then 9.0 else 0.0) - (if input.holds sneak then 9.0 else 0.0)
+    game.me.vy := self + (lift - self) * min 1.0 (dt * 10.0)
+  else if wet:
+    let rise = if input.holds jump then 4.0 else -2.2
+    game.me.vy := self + (rise - self) * min 1.0 (dt * 4.0)
+    if input.holds jump and game.me.bumped:
+      game.me.vy := 6.2
+  else:
+    game.me.vy := max (-60.0) (self - 30.0 * dt)
+    if input.holds jump and game.me.grounded:
+      game.me.vy := 8.9
+      game.food := max 0.0 (self - (if game.sprint then 0.05 else 0.012))
+  let was = game.me
+  let falling = was.vy
+  let moved = life.slide game.land was dt
+  // Sneaking feet never step off an edge.
+  if slow and was.grounded and not moved.grounded and moved.vy <= 0.0 and not (life.stuck game.land moved.x (was.y - 0.6) moved.z 0.3 0.5):
+    moved.x := was.x
+    moved.z := was.z
+    moved.y := was.y
+    moved.vy := 0.0
+    moved.grounded := true
+  game.me := moved
+  if moved.grounded and not wet and not game.flying:
+    if falling < (-14.5):
+      game := wound self (floor ((falling * falling) / 60.0 - 2.6))
+  if moved.grounded and game.flying:
+    game.flying := false
+  let gone = sqrt (moved.vx * moved.vx + moved.vz * moved.vz) * dt
+  if moved.grounded:
+    let before = game.stride
+    game.stride := self + gone
+    if floor (before / 2.2) != floor (game.stride / 2.2):
+      game.sounds := self | px.shoot
+    game.food := max 0.0 (self - gone * (if game.sprint then 0.004 else 0.0008))
+  return game
+
+func weather (game: own Game) -> (dt: F32): Game =>
+  // Hunger, breath and healing.
+  if game.creative:
+    game.food := 20.0
+    game.air := 10.0
+    return game
+  let head = game.land.look (life.spot game.me.x (eye game) game.me.z)
+  if head == kinds.water:
+    game.air := self - dt * 0.8
+  else:
+    game.air := min 10.0 (self + dt * 5.0)
+  game.spent := self + dt
+  if game.spent > 1.0:
+    game.spent := 0.0
+    if game.air <= 0.0:
+      game := wound self 2.0
+    let feet = game.land.look (life.spot game.me.x (game.me.y + 0.1) game.me.z)
+    if feet == kinds.lava or head == kinds.lava:
+      game := wound self 5.0
+    if game.food > 17.0 and game.health < 20.0 and game.phase.over == false:
+      game.health := min 20.0 (self + 1.0)
+      game.food := self - 0.3
+    if game.food <= 0.0 and game.health > 2.0:
+      game := wound self 1.0
+    // Cactus spines.
+    for way in 0u32..4u32:
+      let ox = if way == 0 then 0.36 else if way == 1 then -0.36 else 0.0
+      let oz = if way == 2 then 0.36 else if way == 3 then -0.36 else 0.0
+      if game.land.look (life.spot (game.me.x + ox) (game.me.y + 0.5) (game.me.z + oz)) == kinds.cactus:
+        game := wound self 1.0
+  return game
+
+// --- Everyone else ---
+
+pub func sunlight (day: F32): F32 =>
+  // Full through the day, a short dusk, and a dim moonlit night.
+  let height = sin (day * tau)
+  return clamp 0.0 1.0 (height * 3.2 + 0.35)
+
+func remains (breed: life.Breed): U32 => case breed of
+  $life.Pig => kinds.meat
+  $life.Sheep => kinds.wool
+  $life.Cow => kinds.meat
+  $life.Drifter => kinds.iron
+  $life.Fizzer => kinds.powder
+
+func herd (game: own Game) -> (dt: F32): Game =>
+  let light = sunlight game.day
+  let kept: #[life.Mob] = #[]
+  let hunted = not game.creative and not game.phase.over
+  let mobs = game.mobs.copy
+  for old in mobs:
+    let m = old.live game.land game.me.x game.me.y game.me.z hunted dt
+    let dx = game.me.x - m.body.x
+    let dy = game.me.y - m.body.y
+    let dz = game.me.z - m.body.z
+    let far = F32.length3 dx dy dz
+    let alive = m.health > 0.0
+    let here = game.land.lit (life.spot m.body.x (m.body.y + 1.0) m.body.z)
+    if m.breed.wild and light > 0.7 and (here >> 4) > 13 and alive:
+      // Monsters do not care for the sun.
+      m.health := self - dt * 4.0
+      if px.chance (game.luck + kept.length) < dt * 6.0:
+        game := shatter self kinds.lava m.body.x (m.body.y + 1.2) m.body.z 1
+    if hunted and alive and far < 1.6:
+      case m.breed of
+        $life.Drifter =>
+          if m.fuse <= 0.0:
+            m.fuse := 1.0
+            game.me.vx := self + dx / max 0.3 far * 6.0
+            game.me.vz := self + dz / max 0.3 far * 6.0
+            game.me.vy := max 4.0 self
+            game := wound self 3.0
+        _ => ()
+    let bursts = false
+    case m.breed of
+      $life.Drifter =>
+        m.fuse := max 0.0 (self - dt)
+      $life.Fizzer =>
+        m.fuse := if hunted and far < 3.2 then self + dt else max 0.0 (self - dt)
+        bursts := m.fuse > 1.5
+      _ => ()
+    if bursts and alive:
+      game := explode self m.body.x (m.body.y + 0.6) m.body.z 3.4
+    else if not alive:
+      game := shatter self kinds.wool m.body.x (m.body.y + 0.6) m.body.z 14
+      if not game.creative:
+        game := spill self (pack (remains m.breed) (1 + m.luck % 2)) m.body.x (m.body.y + 0.4) m.body.z
+    else if far < 90.0 and m.body.y > 1.0:
+      kept := self.push m
+  game.mobs := kept
+  return spawn game light dt
+
+func spawn (game: own Game) -> (light: F32) -> (dt: F32): Game =>
+  let (a, odds) = roll game
+  game := a
+  if odds > dt * 1.4 or game.mobs.length > 26:
+    return game
+  let (b, turn) = roll game
+  let (c, reach) = roll b
+  let (d, pick) = roll c
+  game := d
+  let (sine, cosine) = sin_cos (turn * tau)
+  let far = 20.0 + reach * 26.0
+  let x = floor (game.me.x + sine * far) + 0.5
+  let z = floor (game.me.z + cosine * far) + 0.5
+  if not (game.land.has (I32.to_u32 (life.whole x) >> 4) (I32.to_u32 (life.whole z) >> 4)):
+    return game
+  let wild = 0u32
+  for m in game.mobs:
+    if m.breed.wild:
+      wild := self + 1
+  // Start near the player's own height and look for a floor.
+  let y = min 125.0 (game.me.y + 14.0)
+  for _ in 0..34:
+    if y > 2.0 and not (kinds.blocks (game.land.look (life.spot x (y - 1.0) z))):
+      y := self - 1.0
+  let ground = game.land.look (life.spot x (y - 1.0) z)
+  if not (kinds.solid ground) or life.stuck game.land x (floor y) z 0.45 1.9:
+    return game
+  if kinds.wet (game.land.look (life.spot x y z)):
+    return game
+  let lit = game.land.lit (life.spot x y z)
+  let bright = max (U32.to_f32 (lit >> 4) - (1.0 - light) * 10.0) (U32.to_f32 (lit & 15))
+  let luck = game.luck
+  if bright < 6.0 and wild < 12 and not game.creative:
+    let breed = if pick < 0.65 then $life.Drifter else $life.Fizzer
+    game.mobs := self.push (life.mob breed x (floor y) z luck)
+  else if bright > 9.0 and (ground == kinds.grass or ground == kinds.snow) and game.mobs.length - wild < 12:
+    let breed = if pick < 0.34 then $life.Pig else if pick < 0.67 then $life.Sheep else $life.Cow
+    for i in 0u32..2u32 + luck % 2:
+      let nx = x + U32.to_f32 i * 1.3
+      if not (life.stuck game.land nx (floor y + 0.01) z 0.45 1.4):
+        game.mobs := self.push (life.mob breed nx (floor y + 0.01) z (luck + i))
+  return game
+
+func litter (game: own Game) -> (dt: F32): Game =>
+  let drops: #[life.Drop] = #[]
+  let old_drops = game.drops.copy
+  for old in old_drops:
+    let thing = old
+    thing.age := self + dt
+    let dx = game.me.x - thing.body.x
+    let dy = game.me.y + 0.8 - thing.body.y
+    let dz = game.me.z - thing.body.z
+    let far = F32.length3 dx dy dz
+    let ready = thing.age > 0.7 and not game.phase.over
+    if ready and far < 2.0:
+      thing.body.vx := dx / max 0.2 far * 7.0
+      thing.body.vy := dy / max 0.2 far * 7.0 + 0.4
+      thing.body.vz := dz / max 0.2 far * 7.0
+    let left_over = thing.item
+    if ready and far < 0.9:
+      let (bag, rest) = stow game.bag.copy thing.item
+      game.bag := bag
+      left_over := rest
+      if rest != thing.item:
+        game.sounds := self | px.pickup
+    if left_over != 0 and thing.age < 240.0:
+      thing.item := left_over
+      thing.body := life.fall game.land self dt
+      drops := self.push thing
+  game.drops := drops
+  let sparks: #[life.Spark] = #[]
+  for old in game.sparks:
+    if old.life > 0.0:
+      let bit = old
+      bit.life := self - dt
+      bit.body := life.fall game.land self dt
+      sparks := self.push bit
+  game.sparks := sparks
+  let bombs = game.bombs.copy
+  game.bombs := #[]
+  for old in bombs:
+    let bomb = old
+    bomb.fuse := self - dt
+    bomb.body := life.fall game.land self dt
+    if bomb.fuse <= 0.0:
+      game := explode self bomb.body.x (bomb.body.y + 0.5) bomb.body.z 4.3
+    else:
+      game.bombs := self.push bomb
+  return game
+
+func bake (oven: Oven) -> (dt: F32): Oven =>
+  let o = oven
+  let made = kinds.smelts (item o.raw)
+  let room = made != 0 and (o.done == 0 or (item o.done == made and count o.done < 64))
+  if o.heat <= 0.0 and room and kinds.burns (item o.fuel):
+    o.heat := if item o.fuel == kinds.coal then 24.0 else 5.0
+    o.fuel := less self
+  if o.heat > 0.0:
+    o.heat := self - dt
+    if room:
+      o.baked := self + dt / 3.0
+      if o.baked >= 1.0:
+        o.baked := 0.0
+        o.raw := less self
+        o.done := pack made (count self + 1)
+    else:
+      o.baked := 0.0
+  else:
+    o.baked := 0.0
+  return o
+
+// --- Panels: where each slot is, in units of the panel's own pixels ---
+
+pub const panel_w: F32 = 200.0
+pub const panel_h: F32 = 180.0
+
+pub const first_craft: U32 = 40
+pub const crafted: U32 = 49
+pub const oven_raw: U32 = 50
+pub const oven_fuel: U32 = 51
+pub const oven_done: U32 = 52
+pub const first_shown: U32 = 60
+
+pub func Panel.open (self: Panel): Bool => case self of
+  $None => false
+  _ => true
+
+// The row at the foot of the screen.
+pub func bar_x (input: Input) -> (n: U32): F32 => floor (input.wide * 0.5) + (U32.to_f32 n * 21.0 - 92.0) * gui input
+pub func bar_y (input: Input): F32 => input.high - 20.0 * gui input
+
+// Which slot of it a finger touched, or a number past the end.
+func bar_slot (input: Input): U32 =>
+  for n in 0u32..9u32:
+    let far = input.cursor_x - bar_x input n
+    if input.cursor_y > input.high - 28.0 * gui input and far >= -2.5 * gui input and far < 18.5 * gui input:
+      return n
+  return 9
+
+// Everything the catalogue offers.
+pub const shown: #[U32] = #[
+  1, 2, 3, 4, 5, 6, 7, 22, 8,
+  23, 9, 27, 28, 16, 30, 32, 17, 29,
+  18, 19, 20, 21, 24, 25, 26, 12, 13,
+  14, 15, 10, 31, 69, 71, 75, 79, 83,
+  87, 64, 65, 66, 67, 68, 88,
+]
+
+// Rows of nine, the pockets above and what is at hand below them.
+@[inline] func in_row (n: U32) -> (y: F32): Maybe (F32, F32) => $Just (12.0 + U32.to_f32 (n % 9) * 20.0, y + U32.to_f32 (n / 9) * 20.0)
+
+// Part of a square crafting grid, with its result beside it.
+func in_grid (n: U32) -> (wide: U32) -> (x: F32) -> (y: F32): Maybe (F32, F32) =>
+  if n == crafted:
+    return $Just (142.0, 134.0)
+  if n < first_craft or n > crafted:
+    return $Nothing
+  let c = (n - first_craft) % 3
+  let r = (n - first_craft) / 3
+  return if c < wide and r < wide then $Just (x + U32.to_f32 c * 20.0, y + U32.to_f32 r * 20.0) else $Nothing
+
+pub func slot_spot (panel: Panel) -> (n: U32): Maybe (F32, F32) =>
+  let catalogue = case panel of
+    $Catalogue => true
+    _ => false
+  if not panel.open:
+    return $Nothing
+  if n < 9:
+    return in_row n (if catalogue then 150.0 else 86.0)
+  if catalogue:
+    return if n >= first_shown and n < first_shown + shown.length then in_row (n - first_shown) 20.0 else $Nothing
+  if n < 36:
+    return in_row (n - 9) 20.0
+  return case panel of
+    $Pockets => in_grid n 2 62.0 124.0
+    $Bench => in_grid n 3 48.0 114.0
+    $Kiln => if n == oven_raw then $Just (52.0, 124.0) else if n == oven_fuel then $Just (52.0, 154.0) else if n == oven_done then $Just (142.0, 134.0) else $Nothing
+    _ => $Nothing
+
+pub func slot_stack (game: Game) -> (n: U32): U32 =>
+  if n < game.bag.length: return game.bag[n]
+  if n >= first_craft and n - first_craft < game.craft.length: return game.craft[n - first_craft]
+  if n == crafted: return offer game
+  if n == oven_raw: return game.oven.raw
+  if n == oven_fuel: return game.oven.fuel
+  if n == oven_done: return game.oven.done
+  if n >= first_shown and n - first_shown < shown.length: return pack shown[n - first_shown] 1
+  return 0
+
+func set_slot (game: own Game) -> (n: U32) -> (stack: U32): Game =>
+  if n < game.bag.length:
+    game.bag[n] := stack
+  else if n >= first_craft and n - first_craft < game.craft.length:
+    game.craft[n - first_craft] := stack
+  else if n == oven_raw:
+    game.oven.raw := stack
+  else if n == oven_fuel:
+    game.oven.fuel := stack
+  else if n == oven_done:
+    game.oven.done := stack
+  return game
+
+// What the crafting grid would make. The pattern may sit anywhere in it.
+pub func offer (game: Game): U32 =>
+  let grid = game.craft
+  let x0 = 3u32
+  let y0 = 3u32
+  let x1 = 0u32
+  let y1 = 0u32
+  for i in 0..grid.length:
+    if grid[i] != 0:
+      x0 := min self (i % 3)
+      y0 := min self (i / 3)
+      x1 := max self (i % 3 + 1)
+      y1 := max self (i / 3 + 1)
+  if x1 == 0:
+    return 0
+  let across = x1 - x0
+  let down = y1 - y0
+  for recipe in game.recipes:
+    if recipe.across == across and recipe.cells.length == across * down:
+      let same = true
+      let mirrored = true
+      for i in 0..recipe.cells.length:
+        let c = i % max 1 across
+        let r = i / max 1 across
+        let a = (y0 + r) * 3 + x0 + c
+        let b = (y0 + r) * 3 + x0 + across - 1 - c
+        if a >= grid.length or item grid[a] != recipe.cells[i]:
+          same := false
+        if b >= grid.length or item grid[b] != recipe.cells[i]:
+          mirrored := false
+      if same or mirrored:
+        return pack recipe.makes recipe.count
+  return 0
+
+pub func gui (input: Input): F32 => max 1.0 (floor (min (input.wide / 230.0) (input.high / 200.0)))
+
+pub func under_cursor (game: Game) -> (input: Input): U32 =>
+  let s = gui input
+  let x = (input.cursor_x - floor (input.wide * 0.5)) / s + panel_w / 2.0
+  let y = (input.cursor_y - floor (input.high * 0.5)) / s + panel_h / 2.0
+  for n in 0u32..110u32:
+    if let $Just (sx, sy) = slot_spot game.panel n:
+      if x >= sx - 1.0 and x < sx + 17.0 and y >= sy - 1.0 and y < sy + 17.0:
+        return n
+  return 999
+
+func rummage (game: own Game) -> (input: Input): Game =>
+  let clicked = (input.clicks & 1) != 0
+  let split = (input.clicks & 2) != 0
+  if not (clicked or split):
+    return game
+  let n = under_cursor game input
+  if n == 999:
+    return game
+  let there = slot_stack game n
+  let mine = game.carried
+  game.sounds := self | px.tick
+  if n >= first_shown:
+    game.carried := if mine == 0 then pack (item there) (kinds.stack (item there)) else 0
+    return game
+  if n == crafted:
+    let joins = mine == 0 or (item mine == item there and count mine + count there <= kinds.stack (item there))
+    if there != 0 and joins:
+      game.carried := pack (item there) (count mine + count there)
+      for i in 0..game.craft.length:
+        game.craft[i] := less self
+    return game
+  if n == oven_done:
+    if there != 0 and (mine == 0 or (item mine == item there and count mine + count there <= 64)):
+      game.carried := pack (item there) (count mine + count there)
+      game.oven.done := 0
+    return game
+  // Shift sends a stack straight between the hotbar and the pockets.
+  if clicked and input.holds sneak and there != 0 and mine == 0:
+    game := set_slot self n 0
+    let left_over = there
+    let from = if n < 9 then 9 else 0
+    let until = if n < 9 then 36 else 9
+    for i in from..until:
+      if i < game.bag.length and left_over != 0 and game.bag[i] == 0:
+        game.bag[i] := left_over
+        left_over := 0
+    return if left_over != 0 then set_slot game n left_over else game
+  if split:
+    if mine == 0:
+      let half = (count there + 1) / 2
+      game.carried := pack (item there) half
+      return set_slot game n (pack (item there) (count there - half))
+    if there == 0 or (item there == item mine and count there < kinds.stack (item mine)):
+      game.carried := less mine
+      return set_slot game n (pack (item mine) (count there + 1))
+    return game
+  if mine != 0 and item mine == item there:
+    let moved = min (count mine) (kinds.stack (item mine) - min (kinds.stack (item mine)) (count there))
+    game.carried := pack (item mine) (count mine - moved)
+    return set_slot game n (pack (item there) (count there + moved))
+  game.carried := there
+  return set_slot game n mine
+
+// Closing a panel puts everything back in the player's pockets.
+pub func close (game: own Game): Game =>
+  game.panel := $None
+  let loose = #[game.carried]
+  game.carried := 0
+  for i in 0..game.craft.length:
+    if i < game.craft.length:
+      loose := self.push game.craft[i]
+      game.craft[i] := 0
+  for stack in loose:
+    if stack != 0:
+      let (bag, rest) = stow game.bag.copy stack
+      game.bag := bag
+      game := spill self rest game.me.x (game.me.y + 1.2) game.me.z
+  return game
+
+// --- One moment ---
+
+// The first dry, open ground near the middle of the map.
+func landing (land: world.World): (F32, F32) =>
+  for ring in 0u32..60u32:
+    for turn in 0u32..8u32:
+      let (sine, cosine) = sin_cos (U32.to_f32 turn * 0.785)
+      let x = F32.to_u32 (2048.0 + sine * U32.to_f32 ring * 9.0)
+      let z = F32.to_u32 (2048.0 + cosine * U32.to_f32 ring * 9.0)
+      let top = world.surface land.seed x z
+      let open = case world.biome land.seed x z of
+        $world.Plains | $world.Forest => true
+        _ => false
+      let level = world.surface land.seed (x + 12) z
+      let gentle = level < top + 4 and level + 4 > top
+      if open and gentle and top > world.sea + 2 and top < 84:
+        return (U32.to_f32 x + 0.5, U32.to_f32 z + 0.5)
+  return (home, home)
+
+pub func find_home (game: own Game): Game =>
+  let (x, z) = landing game.land
+  let top = world.surface game.land.seed (F32.to_u32 x) (F32.to_u32 z)
+  game.me := life.body x (U32.to_f32 top + 2.0) z 0.3 1.8
+  return game
+
+// The title screen looks out from above the trees.
+pub func overlook (game: own Game): Game =>
+  game := find_home self
+  game.ground := game.me.y
+  game.me.y := self + 13.0
+  return game
+
+pub func live (game: own Game) -> (input: Input): Game =>
+  let dt = input.dt
+  game.time := self + dt
+  game.sounds := 0
+  game.hurt := max 0.0 (self - dt)
+  game.cool := max 0.0 (self - dt)
+  game.swing := max 0.0 (self - dt * 3.6)
+  game.named := max 0.0 (self - dt)
+  case game.phase of
+    $Title =>
+      // Drift slowly around until somebody clicks.
+      game.yaw := wrap tau (self + dt * 0.06)
+      if game.me.y > game.ground:
+        game.pitch := -0.22
+      if input.captured:
+        if game.me.y > game.ground:
+          game := find_home self
+        game.phase := $Playing
+        game.pitch := 0.0
+    $Dead =>
+      if (input.clicks & 1) != 0 and game.hurt <= 0.0:
+        game := find_home self
+        game.phase := $Playing
+        game.health := 20.0
+        game.food := 20.0
+        game.air := 10.0
+        game.fell := 0.0
+      game := herd self dt
+      game := litter self dt
+    $Playing =>
+      game.day := wrap 1.0 (self + dt / 600.0)
+      if input.hits mode:
+        game.creative := not self
+        game.flying := false
+        game.named := 2.0
+      if input.hits pockets:
+        if game.panel.open:
+          game := close self
+        else:
+          game.panel := if game.creative then $Catalogue else $Pockets
+      let idle = $Input {
+        dt,
+        held: 0,
+        pressed: 0,
+        turn: 0.0,
+        tip: 0.0,
+        buttons: 0,
+        clicks: 0,
+        wheel: 0.0,
+        cursor_x: input.cursor_x,
+        cursor_y: input.cursor_y,
+        wide: input.wide,
+        high: input.high,
+        captured: input.captured,
+      }
+      let playing = input.captured and not game.panel.open
+      if game.panel.open:
+        game := rummage self input
+      for n in 0u32..9u32:
+        if (input.pressed >> (n + 11)) & 1 == 1:
+          game.hand := n
+          game.named := 2.0
+      if playing and input.hits touch and bar_slot input < 9:
+        game.hand := bar_slot input
+        game.named := 2.0
+      if playing:
+        game.yaw := wrap tau (self + input.turn)
+        game.pitch := clamp (-1.55) 1.55 (self - input.tip)
+        if input.wheel > 0.0:
+          game.hand := (self + 1) % 9
+          game.named := 2.0
+        if input.wheel < 0.0:
+          game.hand := (self + 8) % 9
+          game.named := 2.0
+        if input.hits toss and game.hand < game.bag.length:
+          let stack = game.bag[game.hand]
+          if stack != 0:
+            let (dx, dy, dz) = gaze game
+            game.bag[game.hand] := less self
+            let thing = life.body game.me.x (game.me.y + 1.3) game.me.z 0.12 0.25
+            thing.vx := dx * 7.0
+            thing.vy := dy * 7.0 + 1.0
+            thing.vz := dz * 7.0
+            game.drops := self.push ($life.Drop { item: pack (item stack) 1, body: thing, age: -0.8 })
+        game := hands self input
+        game := walk self input
+      else:
+        game := walk self idle
+      // Stop while there is still land to see on every side.
+      game.me.x := clamp shore (world_wide - shore) self
+      game.me.z := clamp shore (world_wide - shore) self
+      game := weather self dt
+      game := herd self dt
+      game := litter self dt
+      game.oven := bake self dt
+  return game

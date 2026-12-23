@@ -2,17 +2,19 @@
 
 The product page for Squid, published at <https://mewhhaha.github.io/squid-lang/>.
 
-It is a small React app: TanStack Router for the two pages (`src/routes`),
+It is a small React app: TanStack Router for the pages (`src/routes`),
 TanStack Highlight for the code (`src/highlight`), three.js for the mascot
-(`src/squid`), and a Squid program for the planets (`src/planets`). Vite builds
+(`src/squid`), and Squid programs for the planets (`src/planets`) and the
+example games (`src/games`). Vite builds
 it, oxlint and oxfmt keep it tidy.
 
 ```sh
 pnpm install
 pnpm dev             # http://localhost:5173/squid-lang/
-pnpm check           # format, lint, types, the planets and build
+pnpm check           # format, lint, types, the planets, the games and build
 pnpm check:samples   # compile the tour's samples, each with its own language's compiler
 pnpm build:planets   # compile the planets with `squid build` and record the numbers
+pnpm build:games     # the same for the games, and take their posters
 ```
 
 The download and guide links use the repository's `VERSION` file. Publish the
@@ -49,9 +51,35 @@ than the highlighter ships. `labelled.ts` adjusts the bundled TypeScript grammar
 properties at the top of `src/styles.css`. Orange is kept for what Squid adds:
 `own`, `:=`, `self`, `spark` and the sigil of a collection's layout.
 
+## The games
+
+Every game on the examples page is one `#process` in `src/games`: `init` makes
+the state from a seed, and `step` takes an array of numbers and returns one. The
+state stays in the module, and the module imports nothing.
+
+- Five of them draw 320 by 200 pixels with `pixels.sq` and return the picture
+  with one more word for the sounds to play. `screen.ts` shows it. They read
+  the buttons, the pointer and nothing else, and count sixty steps a second.
+- Inkblocks (`blocks/`) returns parcels of vertices, which `land.ts` hands to
+  WebGL 2. The top of `blocks/main.sq` says what is in them. It keeps the
+  player's world in `localStorage`.
+
+To add a game, write its `#process const game`, list its files in
+`scripts/games.mjs`, quote a part of it in `src/games/excerpts.ts` and describe
+it in `src/games/catalogue.ts`. Let it play itself behind its title: that is
+what visitors see first, and where its poster comes from.
+
+After editing a game, run `pnpm build:games` and commit the module, the poster
+and `build.json` with the source. `pnpm check` fails if a module is stale.
+Inkblocks needs a graphics card for its poster, so take
+`src/games/posters/blocks.webp` (960 by 600) from a browser.
+
+The games recreate how the originals play. Keep the code, art, sounds and names
+our own.
+
 ## The planets
 
-The solar system on the home page is `src/planets/planets.sq`, compiled to
+The solar system on the examples page is `src/planets/planets.sq`, compiled to
 `src/planets/planets.wasm`. The page loads that module with the few lines in
 `src/planets/guest.ts`, hands it six numbers a frame and puts the pixels it
 returns on a canvas. Nothing else draws.

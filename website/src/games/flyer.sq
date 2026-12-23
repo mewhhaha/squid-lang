@@ -1,0 +1,453 @@
+// Low Flyer: skim the valleys and clear the sky of drones. The land is drawn
+// the way helicopter games did it in 1992: walk away from the camera over a
+// height map, one screen column at a time, and only paint what rises above
+// the land already painted in front of it.
+
+import * as px from "./pixels"
+
+const side: U32 = 1024
+const cells: U32 = 1048576
+const sea: F32 = 52.0
+const reach: F32 = 620.0
+const drones: U32 = 12
+
+type Drone is data = $Drone { x: F32, y: F32, high: F32, alive: Bool, phase: F32 }
+
+type Shot is data = $Shot { x: F32, y: F32, high: F32, dx: F32, dy: F32, dz: F32, life: F32 }
+
+type Puff is data = $Puff { x: F32, y: F32, high: F32, age: F32 }
+
+type Mode is data = $Title | $Flying | $Won | $Lost
+
+type Game is data = $Game {
+  ground: #[U8],
+  paint: #[U32],
+  mode: Mode,
+  since: F32,
+  time: F32,
+  x: F32,
+  y: F32,
+  high: F32,
+  turn: F32,
+  roll: F32,
+  pitch: F32,
+  speed: F32,
+  hull: F32,
+  clock: F32,
+  reload: F32,
+  drones: #[Drone],
+  shots: #[Shot],
+  puffs: #[Puff],
+}
+
+// --- The land. It repeats every `side` cells, so there is no edge to fly off. ---
+
+@[inline] func corner (x: U32) -> (y: U32) -> (cell: U32) -> (seed: U32): F32 =>
+  let wrapped = side / cell - 1
+  return px.chance (((x & wrapped) * 7919) ^ ((y & wrapped) * 104729) ^ (seed * 15485863))
+
+func swell (x: U32) -> (y: U32) -> (cell: U32) -> (seed: U32): F32 =>
+  let cx = x / cell
+  let cy = y / cell
+  let tx = smoothstep 0.0 1.0 (U32.to_f32 (x % cell) / U32.to_f32 cell)
+  let ty = smoothstep 0.0 1.0 (U32.to_f32 (y % cell) / U32.to_f32 cell)
+  return lerp
+    (lerp (corner cx cy cell seed) (corner (cx + 1) cy cell seed) tx)
+    (lerp (corner cx (cy + 1) cell seed) (corner (cx + 1) (cy + 1) cell seed) tx)
+    ty
+
+// Adds one layer of hills to the whole map. Each layer is finer than the last.
+func layer_on (land: own #[F32]) -> (cell: U32) -> (weight: F32) -> (seed: U32): #[F32] =>
+  for y in 0..side:
+    for x in 0..side:
+      let i = y * side + x
+      if i < land.length:
+        land[i] := self + weight * swell x y cell seed
+  return land
+
+func survey (seed: U32): #[U8] =>
+  let land: #[F32] = Array.create cells 0.0
+  land := layer_on self 256 1.0 seed
+  land := layer_on self 128 0.55 (seed + 1)
+  land := layer_on self 64 0.3 (seed + 2)
+  land := layer_on self 32 0.16 (seed + 3)
+  land := layer_on self 16 0.08 (seed + 4)
+  land := layer_on self 8 0.035 (seed + 5)
+  land := layer_on self 4 0.016 (seed + 6)
+  return #[F32.to_u8 (clamp 0.0 255.0 (square (n / 2.14) * 330.0 - 8.0)) | n <- land]
+
+@[inline] func cell (x: F32) -> (y: F32): U32 =>
+  let cx = I32.to_u32 (F32.to_i32 (floor x)) & 1023
+  let cy = I32.to_u32 (F32.to_i32 (floor y)) & 1023
+  return cy * side + cx
+
+@[inline] func height_at (ground: #[U8]) -> (x: F32) -> (y: F32): F32 =>
+  let i = cell x y
+  return if i < ground.length then max sea (U8.to_f32 ground[i]) else sea
+
+// Colours by height, lit from the west so that slopes read as slopes.
+func dye (ground: #[U8]) -> (i: U32): U32 =>
+  let here = if i < ground.length then U8.to_f32 ground[i] else 0.0
+  let j = (i & 0xffc00) | ((i + 2) & 1023)
+  let east = if j < ground.length then U8.to_f32 ground[j] else 0.0
+  let grain = px.chance (i * 31 + 5)
+  let light = clamp 0.35 1.25 (0.86 + (here - east) * 0.13 + (grain - 0.5) * 0.16)
+  let lift = here + (grain - 0.5) * 14.0
+  let base = if here <= sea then px.mix 0x12507a 0x2a86a8 (F32.to_u32 (clamp 0.0 256.0 ((here - 20.0) * 8.0)))
+    else if here < sea + 4.0 then 0xe0cd8c
+    else if lift < 92.0 then 0x5f9b3a
+    else if lift < 126.0 then 0x3f7a35
+    else if lift < 158.0 then 0x7d6a4c
+    else if lift < 182.0 then 0x8f8a86
+    else 0xf4f7ff
+  if here <= sea:
+    return base
+  return if light < 1.0 then px.mix 0x141030 base (F32.to_u32 (light * 256.0))
+    else px.mix base 0xffffff (F32.to_u32 ((light - 1.0) * 256.0))
+
+func hover (ground: #[U8]) -> (seed: U32) -> (i: U32): Drone =>
+  let x = px.chance (seed + i * 3) * 1024.0
+  let y = px.chance (seed + i * 3 + 1) * 1024.0
+  return $Drone {
+    x,
+    y,
+    high: height_at ground x y + 26.0 + 30.0 * px.chance (seed + i * 3 + 2),
+    alive: true,
+    phase: U32.to_f32 i,
+  }
+
+func launch (ground: #[U8]) -> (seed: U32): #[Drone] => #[hover ground seed i | i <- 0..drones]
+
+func begin (seed: U32): Game =>
+  let ground = survey seed
+  let paint = #[dye ground i | i <- 0..cells]
+  let targets = launch ground (seed * 97)
+  return $Game {
+    ground,
+    paint,
+    mode: $Title,
+    since: 1.0,  // The title takes a press at once.
+    time: 0.0,
+    x: 300.0,
+    y: 300.0,
+    high: 150.0,
+    turn: 0.6,
+    roll: 0.0,
+    pitch: 0.0,
+    speed: 70.0,
+    hull: 100.0,
+    clock: 120.0,
+    reload: 0.0,
+    drones: targets,
+    shots: #[],
+    puffs: #[],
+  }
+
+// --- Drawing ---
+
+const sky_top = 0x2b5fb8
+const haze = 0xf2c9a0
+
+func heavens (screen: own #[U32]) -> (game: Game) -> (horizon: F32): #[U32] =>
+  let sun_x = 160.0 + (lerp_angle 0.0 (wrap tau (2.2 - game.turn)) 1.0) * 200.0
+  for y in 0..px.height:
+    let fall = clamp 0.0 1.0 ((U32.to_f32 y - horizon + 150.0) / 150.0)
+    let tone = px.mix sky_top haze (F32.to_u32 (fall * fall * 256.0))
+    let colour = px.ink tone
+    for i in y * px.width..(y + 1) * px.width:
+      if i < screen.length:
+        screen[i] := colour
+  screen := px.disc self sun_x (horizon - 46.0) 15.0 0xffe9b8
+  return px.disc screen sun_x (horizon - 46.0) 12.0 0xfffbe6
+
+func land (screen: own #[U32]) -> (game: Game) -> (horizon: F32): #[U32] =>
+  let (sine, cosine) = sin_cos game.turn
+  let glint = F32.to_u32 (game.time * 7.0)
+  for column in 0..px.width:
+    let across = (U32.to_f32 column - 160.0) / 160.0
+    // Banking the aircraft slants the horizon, one column at a time.
+    let level = horizon + across * game.roll * 70.0
+    let dx = cosine - sine * across
+    let dy = sine + cosine * across
+    let lowest = px.height
+    let far: F32 = 2.0
+    let step: F32 = 0.7
+    while far < reach and lowest > 0:
+      let sx = game.x + dx * far
+      let sy = game.y + dy * far
+      let i = cell sx sy
+      if i < game.ground.length and i < game.paint.length:
+        let raw = U8.to_f32 game.ground[i]
+        let rise = max sea raw
+        let top = F32.to_u32 (max 0.0 ((game.high - rise) / far * 170.0 + level))
+        if top < lowest:
+          let wet = raw <= sea and (px.hash (i + glint) & 63) == 0
+          let base = if wet then 0xbfe6f2 else game.paint[i]
+          let fog = far / reach
+          let colour = px.ink (px.mix base haze (F32.to_u32 (fog * fog * 256.0)))
+          let at = top * px.width + column
+          for y in top..lowest:
+            if at < screen.length:
+              screen[at] := colour
+            at := self + px.width
+          lowest := top
+      far := self + step
+      step := self * 1.012
+  return screen
+
+// Where a point in the world lands on the screen, and how far off it is.
+// Nothing if it is behind the camera, too far, or hidden by a hill.
+func sight (game: Game) -> (horizon: F32) -> (x: F32) -> (y: F32) -> (high: F32): Maybe (F32, F32, F32) =>
+  let (sine, cosine) = sin_cos game.turn
+  let rx = wrap 1024.0 (x - game.x + 512.0) - 512.0
+  let ry = wrap 1024.0 (y - game.y + 512.0) - 512.0
+  let far = rx * cosine + ry * sine
+  if far < 3.0 or far > reach:
+    return $Nothing
+  let across = (ry * cosine - rx * sine) / far
+  if abs across > 1.2:
+    return $Nothing
+  for i in 1u32..20u32:
+    let t = U32.to_f32 i / 20.0
+    if height_at game.ground (game.x + rx * t) (game.y + ry * t) > lerp game.high high t + 1.0:
+      return $Nothing
+  let level = horizon + across * game.roll * 70.0
+  return $Just (160.0 + across * 160.0, (game.high - high) / far * 170.0 + level, far)
+
+func craft (screen: own #[U32]) -> (sx: F32) -> (sy: F32) -> (far: F32) -> (spin: F32): #[U32] =>
+  let size = 900.0 / far
+  if size < 1.6:
+    return px.rect screen (F32.to_i32 sx - 1i32) (F32.to_i32 sy - 1i32) 3i32 2i32 0x33203c
+  let blade = size * 1.5 * abs (sin (spin * 21.0))
+  screen := px.disc self sx sy (size * 0.62) 0x2a1a38
+  screen := px.disc self sx (sy - size * 0.1) (size * 0.5) 0xd8452e
+  screen := px.disc self (sx - size * 0.12) (sy - size * 0.22) (size * 0.2) 0xffc27a
+  screen := px.line self (sx - size * 1.1) (sy + size * 0.55) (sx + size * 1.1) (sy + size * 0.55) 0x2a1a38
+  return px.line screen (sx - blade) (sy - size * 0.75) (sx + blade) (sy - size * 0.75) 0x3a3048
+
+func things (screen: own #[U32]) -> (game: Game) -> (horizon: F32): #[U32] =>
+  for drone in game.drones:
+    if drone.alive:
+      let bob = sin (game.time * 1.7 + drone.phase) * 4.0
+      if let $Just (sx, sy, far) = sight game horizon drone.x drone.y (drone.high + bob):
+        screen := craft self sx sy far (game.time + drone.phase)
+        if far < 420.0:
+          let r = max 7.0 (1300.0 / far)
+          for corner_at in 0u32..4u32:
+            let gx = if (corner_at & 1) == 0 then 0.0 - r else r
+            let gy = if corner_at < 2 then 0.0 - r else r
+            screen := px.line self (sx + gx) (sy + gy) (sx + gx * 0.5) (sy + gy) 0xfff2a8
+            screen := px.line self (sx + gx) (sy + gy) (sx + gx) (sy + gy * 0.5) 0xfff2a8
+  for shot in game.shots:
+    if let $Just (sx, sy, far) = sight game horizon shot.x shot.y shot.high:
+      screen := px.disc self sx sy (clamp 1.0 7.0 (160.0 / far)) 0xffd166
+      screen := px.disc self sx sy (clamp 0.0 4.0 (90.0 / far)) 0xffffff
+  for puff in game.puffs:
+    if let $Just (sx, sy, far) = sight game horizon puff.x puff.y (puff.high + puff.age * 6.0):
+      let grown = (400.0 + puff.age * 2200.0) / far
+      let tone = if puff.age < 0.15 then 0xffffff else if puff.age < 0.4 then 0xffb732 else if puff.age < 0.7 then 0xd8452e else 0x5b5468
+      for lobe in 0u32..5u32:
+        let (ls, lc) = sin_cos (U32.to_f32 lobe * 1.256 + puff.x)
+        screen := px.disc self (sx + lc * grown * 0.6) (sy + ls * grown * 0.5) (grown * (0.75 - puff.age * 0.4)) tone
+  return screen
+
+func gauges (screen: own #[U32]) -> (game: Game): #[U32] =>
+  let left = game.drones.length
+  for drone in game.drones:
+    if not drone.alive:
+      left := self - 1
+  // The cockpit: a sight in the middle, a radar on the right.
+  for arm in 0u32..4u32:
+    let sx = if arm == 0 then -1.0 else if arm == 1 then 1.0 else 0.0
+    let sy = if arm == 2 then -1.0 else if arm == 3 then 1.0 else 0.0
+    screen := px.line self (160.0 + sx * 4.0) (100.0 + sy * 4.0) (160.0 + sx * 9.0) (100.0 + sy * 9.0) 0xb8ffcf
+  screen := px.rect self 0i32 178i32 320i32 22i32 0x1b1730
+  screen := px.rect self 0i32 178i32 320i32 1i32 0x5b5280
+  screen := px.label self b"HULL" 8i32 186i32 1i32 0xa49cc8
+  screen := px.rect self 36i32 185i32 62i32 7i32 0x0d0a24
+  let hull = F32.to_i32 (max 0.0 game.hull * 0.6)
+  screen := px.rect self 37i32 186i32 hull 5i32 (if game.hull > 35.0 then 0x4fd18b else 0xff5a36)
+  screen := px.label self b"DRONES" 112i32 186i32 1i32 0xa49cc8
+  screen := px.number self left 164i32 186i32 1i32 0xffd166
+  screen := px.label self b"TIME" 180i32 186i32 1i32 0xa49cc8
+  screen := px.number self (F32.to_u32 game.clock) 226i32 186i32 1i32 (if game.clock > 20.0 then 0xffffff else 0xff5a36)
+  screen := px.disc self 290.0 172.0 24.0 0x1b1730
+  screen := px.disc self 290.0 172.0 22.0 0x0f3a35
+  let (sine, cosine) = sin_cos game.turn
+  for drone in game.drones:
+    if drone.alive:
+      let rx = wrap 1024.0 (drone.x - game.x + 512.0) - 512.0
+      let ry = wrap 1024.0 (drone.y - game.y + 512.0) - 512.0
+      let ahead = (rx * cosine + ry * sine) / 512.0 * 20.0
+      let aside = (ry * cosine - rx * sine) / 512.0 * 20.0
+      if ahead * ahead + aside * aside < 420.0:
+        screen := px.rect self (F32.to_i32 (290.0 + aside)) (F32.to_i32 (172.0 - ahead)) 2i32 2i32 0xff8a5c
+  return px.rect screen 289i32 171i32 3i32 3i32 0xb8ffcf
+
+func draw (game: Game): #[U32] =>
+  let screen = px.blank sky_top
+  let horizon = 88.0 + game.pitch * 60.0
+  screen := heavens self game horizon
+  screen := land self game horizon
+  screen := things self game horizon
+  return case game.mode of
+    $Flying => gauges screen game
+    $Title => do:
+      let titled = px.centred screen b"LOW FLYER" 46i32 4i32 0xfff2a8
+      if wrap 1.0 game.time < 0.65:
+        titled := px.centred self b"PRESS FIRE" 96i32 2i32 0xffffff
+      break titled
+    $Won => px.centred (px.centred screen b"SKY CLEAR" 60i32 4i32 0xb8ffcf) b"PRESS FIRE" 110i32 2i32 0xffffff
+    $Lost => px.centred (px.centred screen b"GOING DOWN" 60i32 4i32 0xff8a5c) b"PRESS FIRE" 110i32 2i32 0xffffff
+
+// --- The rules ---
+
+const dt: F32 = 0.016666668
+
+func fly (game: own Game) -> (steer: F32) -> (climb: F32) -> (boost: Bool): Game =>
+  game.roll := self + (steer - self) * 0.07
+  game.pitch := self + (climb * 0.55 - self) * 0.07
+  game.turn := wrap tau (self + game.roll * 0.021)
+  let wanted = if boost then 135.0 else 82.0
+  game.speed := self + (wanted - self) * 0.03
+  let (sine, cosine) = sin_cos game.turn
+  game.x := wrap 1024.0 (self + cosine * game.speed * dt)
+  game.y := wrap 1024.0 (self + sine * game.speed * dt)
+  game.high := min 235.0 (self + game.pitch * game.speed * 0.9 * dt)
+  return game
+
+func age (game: own Game): (Game, U32) =>
+  let sounds = 0u32
+  let shots: #[Shot] = #[]
+  for shot in game.shots:
+    let next = $Shot {
+      x: wrap 1024.0 (shot.x + shot.dx * dt),
+      y: wrap 1024.0 (shot.y + shot.dy * dt),
+      high: shot.high + shot.dz * dt,
+      dx: shot.dx,
+      dy: shot.dy,
+      dz: shot.dz,
+      life: shot.life - dt,
+    }
+    let spent = next.life <= 0.0
+    for i in 0..game.drones.length:
+      let drone = game.drones[i]
+      let gx = wrap 1024.0 (drone.x - next.x + 512.0) - 512.0
+      let gy = wrap 1024.0 (drone.y - next.y + 512.0) - 512.0
+      if drone.alive and not spent and F32.length3 gx gy (drone.high - next.high) < 13.0:
+        game.drones[i].alive := false
+        game.puffs := self.push ($Puff { x: drone.x, y: drone.y, high: drone.high, age: 0.0 })
+        spent := true
+        sounds := self | px.boom
+    if not spent and height_at game.ground next.x next.y > next.high:
+      game.puffs := self.push ($Puff { x: next.x, y: next.y, high: next.high, age: 0.35 })
+      spent := true
+    if not spent:
+      shots := self.push next
+  game.shots := shots
+  game.puffs := #[$Puff { x, y, high, age: old + dt } | $Puff { x, y, high, age: old } <- game.puffs, old < 0.95]
+  return (game, sounds)
+
+// Aims the nose at a drone: the title screen flies itself.
+func autopilot (game: Game): F32 =>
+  let best: F32 = 9999.0
+  let steer: F32 = 0.0
+  for drone in game.drones:
+    let gx = wrap 1024.0 (drone.x - game.x + 512.0) - 512.0
+    let gy = wrap 1024.0 (drone.y - game.y + 512.0) - 512.0
+    let far = sqrt (gx * gx + gy * gy)
+    if far < best and far > 60.0:
+      let (sine, cosine) = sin_cos game.turn
+      best := far
+      steer := clamp (-0.8) 0.8 ((gy * cosine - gx * sine) / far * 1.5)
+  return steer
+
+// The way out of here with the lowest hills in it, so nobody takes off into a cliff.
+func open_air (ground: #[U8]) -> (x: F32) -> (y: F32): F32 =>
+  let best: F32 = 999.0
+  let way: F32 = 0.0
+  for i in 0u32..16u32:
+    let turn = U32.to_f32 i * tau / 16.0
+    let (sine, cosine) = sin_cos turn
+    let peak: F32 = 0.0
+    for k in 1u32..40u32:
+      let far = U32.to_f32 k * 9.0
+      peak := max self (height_at ground (x + cosine * far) (y + sine * far))
+    if peak < best:
+      best := peak
+      way := turn
+  return way
+
+func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
+  let pad = px.pad input
+  let sounds = 0u32
+  game.time := self + dt
+  game.since := self + dt
+  let floor_here = height_at game.ground game.x game.y
+  case game.mode of
+    $Flying =>
+      let steer = pad.axis px.left px.right
+      let climb = pad.axis px.down px.up
+      game := fly self steer climb (pad.holds px.alt)
+      game.clock := self - dt
+      game.reload := self - dt
+      if pad.holds px.fire and game.reload <= 0.0:
+        let (sine, cosine) = sin_cos game.turn
+        // Aim where the sight points: at the middle of the screen.
+        let rise = (game.pitch * 60.0 - 12.0) / 170.0
+        game.shots := self.push ($Shot {
+          x: game.x,
+          y: game.y,
+          high: game.high - 1.5,
+          dx: cosine * 420.0,
+          dy: sine * 420.0,
+          dz: rise * 420.0,
+          life: 1.5,
+        })
+        game.reload := 0.16
+        sounds := self | px.shoot
+      let (aged, heard) = age game
+      game := aged
+      sounds := self | heard
+      if game.high < floor_here + 7.0:
+        game.high := floor_here + 7.0
+        game.hull := self - 0.8
+        game.pitch := max 0.25 self
+        if F32.to_u32 (game.time * 60.0) % 8 == 0:
+          sounds := self | px.hurt
+      let left = 0u32
+      for drone in game.drones:
+        if drone.alive:
+          left := self + 1
+      if left == 0:
+        game.mode := $Won
+        game.since := 0.0
+        sounds := self | px.win
+      else if game.hull <= 0.0 or game.clock <= 0.0:
+        game.mode := $Lost
+        game.since := 0.0
+        sounds := self | px.lose
+    _ =>
+      let ahead = height_at game.ground (game.x + cos game.turn * 60.0) (game.y + sin game.turn * 60.0)
+      let climb = clamp (-0.6) 0.9 ((max floor_here ahead + 38.0 - game.high) * 0.03)
+      let steer = autopilot game
+      game := fly self steer climb false
+      game.high := max (floor_here + 8.0) self
+      if game.since > 0.6 and (pad.hits px.fire or pad.hits px.start):
+        let again = launch game.ground (F32.to_u32 (game.time * 1000.0))
+        game.drones := again
+        game.turn := open_air game.ground game.x game.y
+        game.high := height_at game.ground game.x game.y + 45.0
+        game.mode := $Flying
+        game.since := 0.0
+        game.hull := 100.0
+        game.clock := 120.0
+        game.shots := #[]
+        sounds := px.pickup
+  let screen = px.play (draw game) sounds
+  return (game, screen)
+
+#process const game: Process [U32, #[F32], #[U32]] = {
+  init: begin,
+  step: step,
+}
