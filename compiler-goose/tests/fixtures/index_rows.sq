@@ -1,0 +1,48 @@
+type Table is data = $Table { rows: #[#[U32]], other: #[#[U32]] }
+
+io edit (n: U32): U32 =>
+  let i = n / 2
+  let j = n % 2
+  let state = { page: { table: $Table {
+    rows: #[#[10, 11], #[20], #[]],
+    other: #[#[30]]
+  } } }
+  if i >= state.page.table.rows.length: return 90
+  if j >= state.page.table.rows[i].length: return 91
+  state.page.table.other := #[]
+  state.page.table.rows[i][j] := self + 1
+  return state.page.table.rows[i][j]
+
+io walk (n: U32): U32 =>
+  let state = { rows: #[#[n], #[], #[2, 3]] }
+  let sum = 0u32
+  for i in 0..state.rows.length:
+    for j in 0..state.rows[i].length:
+      state.rows[i][j] := self + 1
+      sum := self + state.rows[i][j]
+  return sum
+
+io last (n: U32): U32 =>
+  let state = { rows: #[#[n]] }
+  if state.rows.length == 0 or state.rows[0].length == 0: return 0
+  let value = @storage.pop state.rows[0]
+  if state.rows[0].length == 0: return value
+  return state.rows[0][0]
+
+func score (state: own { rows: #[U32], events: #[U32] }) -> (kind: U32) =>
+  for i in 0..state.rows.length:
+    let row = state.rows[i]
+    if i == 0: state.events := self.push 1
+    if row > 0:
+      case kind of
+        0 => state.events := self.push row
+        1 => state.events := self.push (row + 1)
+        _ =>
+          for j in 0..3:
+            state.events := self.push (row + j)
+    state.rows[i] := row + state.events.length
+  return state
+
+io branches (kind: U32): #[U32] =>
+  let state = score { rows: #[1, 0, 2], events: #[] } kind
+  return state.rows

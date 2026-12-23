@@ -1,0 +1,98 @@
+import * as test from "std/test"
+
+type Case a is data = $CaseYes a | $CaseNo
+type Else a is data = $ElseYes a | $ElseNo
+type If a is data = $IfYes a | $IfNo
+type Open a is data = $OpenYes a | $OpenNo
+
+@[inline]
+func Case.try (input: own (Case #[U32])): #[U32] =>
+  case input of
+    $CaseYes xs => xs
+    $CaseNo =>
+      return[do] $CaseNo
+
+@[inline]
+func Else.try (input: own (Else #[U32])): #[U32] =>
+  let $ElseYes xs = input else: return[do] $ElseNo
+  return xs
+
+@[inline]
+func If.try (input: own (If #[U32])): #[U32] =>
+  if let $IfYes xs = input: return xs
+  return[do] $IfNo
+
+@[inline]
+func Open.try (input: own (Open a)): a =>
+  let $OpenYes xs = input else: return[do] $OpenNo
+  return xs
+
+type Wide is data = $Narrow U32 | $Seven
+@[inline]
+func Wide.try (input: Wide): Maybe U64 =>
+  let $Narrow x = input else: return[do] ($Just 7)
+  return $Just (U64.from x)
+
+type Listed is data = $One U32 | $Empty
+@[inline]
+func Listed.try (input: Listed): #[U32] =>
+  let $One x = input else: return[do] #[]
+  return #[x]
+
+func widened (input: Wide): Maybe U64 => do try:
+  use found <- input
+  return found
+
+func listed (input: Listed): #[U32] => do try:
+  use xs <- input
+  return xs.push 1
+
+func by_case (v: own (Case #[U32])): Case #[U32] => do try:
+  use xs <- v
+  return $CaseYes (xs.push 9)
+
+func by_else (v: own (Else #[U32])): Else #[U32] => do try:
+  use xs <- v
+  return $ElseYes (xs.push 9)
+
+func by_if (v: own (If #[U32])): If #[U32] => do try:
+  use xs <- v
+  return $IfYes (xs.push 9)
+
+func by_open (v: own (Open #[U32])): Open #[U32] => do try:
+  use xs <- v
+  return $OpenYes (xs.push 9)
+
+func nested (v: own (Else #[U32])): U32 =>
+  let result = do try:
+    use xs <- v
+    return $ElseYes (xs.push 9)
+  return case result of
+    $ElseYes xs => xs.length
+    $ElseNo => 100
+
+@[test.suite]
+test "a try adapter with a concrete success type can fail its caller's block":
+  for n in 0u32..3:
+    let wanted = if n == 0 then 0u32 else 2
+    use test.eq "case" wanted (case by_case (if n == 0 then $CaseNo else $CaseYes #[n]) of
+      $CaseYes xs => xs.length
+      $CaseNo => 0)
+    use test.eq "let else" wanted (case by_else (if n == 0 then $ElseNo else $ElseYes #[n]) of
+      $ElseYes xs => xs.length
+      $ElseNo => 0)
+    use test.eq "if let" wanted (case by_if (if n == 0 then $IfNo else $IfYes #[n]) of
+      $IfYes xs => xs.length
+      $IfNo => 0)
+    use test.eq "generic" wanted (case by_open (if n == 0 then $OpenNo else $OpenYes #[n]) of
+      $OpenYes xs => xs.length
+      $OpenNo => 0)
+  use test.eq "the block keeps the exit" 100u32 (nested $ElseNo)
+  use test.eq "the block keeps the value" 2u32 (nested ($ElseYes #[1]))
+
+@[test.suite]
+test "a literal leaving the caller's block takes the adapter's result type":
+  use test.eq "wide" ($Just 7u64) (widened $Seven)
+  use test.eq "wide, complete" ($Just 3u64) (widened ($Narrow 3))
+  use test.eq "empty" 0u32 (listed $Empty).length
+  use test.eq "empty, complete" #[3u32, 1] (listed ($One 3))

@@ -1,0 +1,11 @@
+// rejects: loop_ownership
+type Summary rows is data = $Summary { rows: rows, mask: U32 }
+
+func observe items -> (summary: Summary rows) =>
+  for x in items:
+    summary.mask := self | (1u32 << x)
+  return summary
+
+io main (): U32 =>
+  let xs = #[3u32, 2]
+  return (observe xs ($Summary { rows: &xs[..], mask: 1u32 })).mask

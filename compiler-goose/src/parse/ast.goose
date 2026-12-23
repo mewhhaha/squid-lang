@@ -149,6 +149,7 @@ let code_string_pattern: Code = 19;
 let code_string_pattern_arm: Code = 20;
 let code_string_pattern_fallback: Code = 21;
 let code_handler_run: Code = 22;
+let code_receiver_parameter: Code = 23;
 
 struct Node { tag: Tag = 0, a: u32 = 0, b: u32 = 0, c: u32 = 0 }
 // Integer literal and integer pattern payloads contain a split u64 magnitude.
@@ -180,6 +181,7 @@ fn message(value: Diagnostic) -> const u8[:] {
  if value.code == code_invalid_literal { return "Invalid literal"; }
  if value.code == code_nesting_limit { return "Syntax nesting exceeds the parser limit"; }
  if value.code == code_table_limit { return "Syntax exceeds the 32-bit table limit"; }
+ if value.code == code_receiver_parameter { return "`@[receiver(name)]` must name a parameter whose type is written as an unqualified type name. The function needs an unqualified name, and its parameters need plain names that differ from it; `io` functions and `[a]` stream parameters are not supported"; }
  if value.code == code_private_marker { return "Private frontend markers are not source syntax"; }
  return "Unknown syntax diagnostic";
 }
@@ -591,6 +593,8 @@ fn implementation(tree: const Tree&, id: Id) -> ImplementationDecl {
 // This step belongs to a generated producer. Source code cannot name
 // its state or inspect what the consumer puts in it.
 let producer_step: u32 = 16;
+// The first local of this function is the generated [a] adapter.
+let stream_parameter: u32 = 32;
 fn parameter(tree: const Tree&, id: Id) -> Parameter {
  let n=node(tree,id); let x=tree.extra.items[n.c..n.c+4];
  return Parameter {n.a,n.b,(x[0]&1)!=0,(x[0]&2)!=0,(x[0]&4)!=0,List {x[1],x[2], ..},x[3],(x[0]&8)!=0};
@@ -617,6 +621,7 @@ fn code_name(code: Code) -> const u8[:] {
  if code==code_invalid_literal { return "invalid_literal"; }
  if code==code_nesting_limit { return "nesting_limit"; }
  if code==code_table_limit { return "table_limit"; }
+ if code==code_receiver_parameter { return "receiver_parameter"; }
  if code==code_private_marker { return "private_marker"; }
  if code==code_GPU_FRONTEND_SYNTAX_ERROR { return "GPU_FRONTEND_SYNTAX_ERROR"; }
  if code==code_function_return_required { return "function_return_required"; }
@@ -627,13 +632,33 @@ let compiler_hint_none: u8 = 0;
 let compiler_hint_inline: u8 = 1;
 let compiler_hint_cold: u8 = 2;
 let compiler_hint_noinline: u8 = 3;
+// Not a hint. `@[receiver(x)]` is spent by the parser, which adds the method.
+let compiler_hint_receiver: u8 = 4;
 
 fn isNoInlineHint(h: u8) -> bool {
  return h == compiler_hint_cold || h == compiler_hint_noinline;
 }
 
+// The parameter name in `@[receiver(name)]`, or zero for another attribute. A
+// malformed argument also gives zero, with `present` set.
+fn receiverAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> squid_parse_symbols::Symbol, bool {
+ if attr_id == 0 || node(tree, attr_id).tag != tag_attribute { return 0, false; }
+ let payload = node(tree, attr_id).a;
+ if payload == 0 { return 0, false; }
+ let applied = node(tree, payload);
+ if applied.tag != tag_apply || applied.a == 0 { return 0, false; }
+ let head = node(tree, applied.a);
+ if head.tag != tag_name || pool.get(head.a) != "receiver" { return 0, false; }
+ var arg = applied.b;
+ while arg != 0 && node(tree, arg).tag == tag_group { arg = node(tree, arg).a; }
+ if arg == 0 || node(tree, arg).tag != tag_name { return 0, true; }
+ return node(tree, arg).a, true;
+}
+
 fn compilerHintAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> u8 {
  if attr_id == 0 || node(tree, attr_id).tag != tag_attribute { return compiler_hint_none; }
+ let _, receiver = receiverAttr(tree, pool, attr_id);
+ if receiver { return compiler_hint_receiver; }
  let payload = node(tree, attr_id).a;
  if payload == 0 || node(tree, payload).tag != tag_name { return compiler_hint_none; }
  let text = pool.get(node(tree, payload).a);
@@ -655,7 +680,7 @@ fn declarationInlineHint(tree: const Tree&, pool: const squid_parse_symbols::Poo
  var conflict = false;
  for attr in list(tree, attrs) {
   let h = compilerHintAttr(tree, pool, attr);
-  if h == compiler_hint_none { continue; }
+  if h == compiler_hint_none || h == compiler_hint_receiver { continue; }
   if hint != compiler_hint_none && hint != h { conflict = true; }
   hint = h;
  }

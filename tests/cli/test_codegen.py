@@ -13,6 +13,12 @@ def stack_requests(wat):
     return [int(size) for size in re.findall(r"i32.const (\d+)\s+call \$runtime\.stack$", wat, re.M)]
 
 
+def named_body(wat, name):
+    pattern = rf"^  \(func \$named\.{re.escape(name)}#[^\n]*(.*?)(?=^  \()"
+    body, = re.findall(pattern, wat, re.M | re.S)
+    return body
+
+
 class Codegen(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -45,6 +51,9 @@ class Codegen(unittest.TestCase):
         ]:
             with self.subTest(values=values):
                 self.assertEqual(cli("run", module, "run", values), expected)
+        for n in (0, 1, 17):
+            expected = [n + 1, 3, n + 2, n, 2]
+            self.assertEqual(cli("run", module, "independent", str(n)), f"#{expected}")
 
     def test_producer_case_and_copied_scalar_loop(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/producer_block", "--no-cache")
@@ -456,14 +465,9 @@ io run (n: U32): U32 =>
     def test_buffer_methods_in_loops_with_multiple_exits(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/buffer_access", "--no-cache")
 
-        def body(name):
-            pattern = r"^  \(func \$named\." + name + r"#[^\n]*(.*?)(?=^  \()"
-            code, = re.findall(pattern, wat, re.M | re.S)
-            return code
-
-        self.assertEqual(body("method"), body("direct"))
+        self.assertEqual(named_body(wat, "method"), named_body(wat, "direct"))
         for name in ("method", "wide", "blocks", "stored"):
-            loop = body(name).split("loop ", 1)[1].split("br 0 (", 1)[0]
+            loop = named_body(wat, name).split("loop ", 1)[1].split("br 0 (", 1)[0]
             self.assertNotIn("global.set", loop, name)
         for size in (0, 3, 4, 8, 15, 16, 17, 33):
             data = bytes(range(1, size + 1))
@@ -482,18 +486,20 @@ io run (n: U32): U32 =>
         self.assertEqual(cli("run", module, "method", "#[1,0,0,0,0,0,0,0,2,0,0,0]"), "1")
         # A fresh array in the receiver or index must still be released
         # each time. This loop runs longer than the live owner table.
-        n = 66_000
+        n = 800_000
         for name, total in (("temporary", n * 0x01010101),
                             ("argument", (n // 2) * (0x05040302 + 0x06050403))):
             self.assertEqual(cli("run", module, name, str(n)), str(total & 0xFFFFFFFF))
 
     def test_open_ended_stream_push(self):
-        # Two delegated loops, a seeded push, triples and rows keep the
-        # same destination. Cancellation, replacement and continue fall back.
+        # A single append keeps the same destination. Cancellation,
+        # replacement and continue fall back.
         fixture = ROOT / "compiler-goose/tests/fixtures/stream_cursor.sq"
-        module = self.compile_with_decisions(fixture, stream_push=5)
+        module = self.compile_with_decisions(fixture, stream_push=7)
         wat = subprocess.check_output(["wasm2wat", "--enable-all", module], text=True, timeout=30)
-        pushed, = re.findall(r"^  \(func \$named\.pushed#.*?(?=^  \()", wat, re.M | re.S)
+        # Array.collect's for loop should cost the same as the explicit step.
+        self.assertEqual(named_body(wat, "loop_append"), named_body(wat, "step_append"))
+        pushed = named_body(wat, "pushed")
         loop = pushed.split("loop ", 1)[1].split("br 0 (", 1)[0]
         self.assertIn("call $runtime.push", loop)
         self.assertNotIn("global.set", loop)
@@ -503,6 +509,8 @@ io run (n: U32): U32 =>
             if n > 3:
                 replaced = items[3:]
             for name, result in [
+                ("loop_append", items),
+                ("step_append", items),
                 ("delegated", items * 2),
                 ("pushed", [42, *items]),
                 ("stopped", items[:2]),
@@ -524,12 +532,8 @@ io run (n: U32): U32 =>
                 self.assertIn("call $named.divide#", body)
         # Specializing [U32] to an existing stream adds no adapter loop,
         # call, or closure compared with a handwritten driver signature.
-        def instructions(name):
-            body, = re.findall(r"^  \(func \$named\." + name + r"#[^\n]*(.*?)(?=^  \()", wat, re.M | re.S)
-            return body
-
-        self.assertEqual(instructions("typed"), instructions("raw"))
-        self.assertNotIn("call $runtime.stack", instructions("expanded").split("loop", 1)[1])
+        self.assertEqual(named_body(wat, "typed"), named_body(wat, "raw"))
+        self.assertNotIn("call $runtime.stack", named_body(wat, "expanded").split("loop", 1)[1])
         for n in (0, 1, 2, 3, 5, 6, 20, 93, 511):
             values = [3 * (i + n) for i in range(n)]
             selected = sum(x + 1 for x in values if x % 2 == 0 and x % 5 != 0)
@@ -553,9 +557,9 @@ io run (n: U32): U32 =>
         self.assertEqual(cli("run", module, "demand", "3"), "18")
 
     def test_deep_stream_pipeline_has_bounded_closure_code(self):
-        # The inlining limit leaves a chain of captured callbacks. Visiting
-        # each twice used to exceed the Wasm limit on locals at 16 stages.
-        stages = range(1, 17)
+        # Visiting each captured callback twice used to exceed the Wasm
+        # limit on locals at 16 stages. Keep a longer fallback case too.
+        stages = range(1, 49)
         source = self.work / "layers.sq"
         source.write_text(
             'import * as iter from "std/iter"\n'
@@ -571,6 +575,30 @@ io run (n: U32): U32 =>
             for i in stages:
                 values = [(x * n + i) & 0xffffffff for x in values]
             self.assertEqual(cli("run", module, "run", str(n)), str(sum(values) & 0xffffffff))
+
+    def test_nested_steps_stay_in_the_driver_loop(self):
+        module, wat = self.build("../../benchmarks/iterators/layers", "--no-cache")
+        for kind in ("map", "filter", "mixed"):
+            for depth in (8, 12, 16):
+                names = [f"{kind}_{route}_{depth}" for route in ("iter", "produce")]
+                for name in names:
+                    body = named_body(wat, name)
+                    self.assertEqual(body.count("loop"), 1, name)
+                    self.assertEqual(body.count("call_indirect"), 0, name)
+                    self.assertEqual(body.count("call $"), 0, name)
+                for n in (0, 7, 37):
+                    total = 0
+                    for x in range(n):
+                        for i in range(1, depth + 1):
+                            if kind == "filter" or (kind == "mixed" and i % 2 == 0):
+                                if x % 127 == i:
+                                    break
+                            else:
+                                x = (x * n + i) & 65535
+                        else:
+                            total += x
+                    for name in names:
+                        self.assertEqual(cli("run", module, name, str(n)), str(total), name)
 
     def test_stream_inputs_open_only_when_demanded(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_inputs", "--no-cache")
@@ -764,6 +792,23 @@ io run (n: U32): U32 =>
         worker, = re.findall(r"^  \(func \$worker .*?(?=^  \()", wat, re.M | re.S)
         self.assertEqual(worker.count("memory.copy"), 3)
         self.assertEqual(cli("run", module, "test_own_call_invalidation", "0"), "#[90, 150, 10, 5]")
+
+    def test_bit_positions_keep_the_checked_window_fallback(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/while_windows", "--no-cache")
+        body = named_body(wat, "weighted")
+        _, fast, fast_bits, checked, checked_bits = re.split(r"\bloop\b", body)
+        for outer, inner in ((fast, fast_bits), (checked, checked_bits)):
+            self.assertEqual(outer.count("v128.load"), 2)
+            self.assertIn("i32.ctz", inner)
+            self.assertNotIn("global.set", outer + inner)
+        self.assertNotIn("unreachable", fast)
+        self.assertIn("unreachable", checked)
+        for n in (1, 31, 32, 63, 64, 128, 255):
+            for mask in (0, 0x80018001, 0xffffffff):
+                values = [n] + [128 * ((mask >> (i % 32)) & 1) for i in range(1, n)]
+                expected = sum(i for i in range(n // 32 * 32) if values[i] >= 128)
+                self.assertEqual(cli("run", module, "weighted", "#" + str(values)), str(expected))
+        cli("run", module, "weighted", "#[32]", status=3)
 
     def test_integer_while_windows_and_small_appends(self):
         fixture = "../../compiler-goose/tests/fixtures/while_windows"
@@ -1174,8 +1219,8 @@ io wrap_{ty} (n: U32): U32 =>
         wasm, text = self.build("compiler/single_shot_zero_bss_elides_fill_and_folds_offsets", "--single-shot")
         body = re.search(r"^  \(func \$named\.test_bss#.*?(?=^  \()", text, re.S | re.M).group()
         self.assertNotIn("memory.fill", body)
-        self.assertIn("i32.load offset=2048", body)
-        self.assertIn("i32.store offset=2048", body)
+        self.assertIn("i32.load offset=17408", body)
+        self.assertIn("i32.store offset=17408", body)
         for index, result in [(17, 449), (64, 444)]:
             self.assertEqual(cli("run", wasm, "test_bss", str(index)), str(result))
         recursive, _ = self.build("compiler/single_shot_static_storage_recursion_and_native_divrem_2",
@@ -1187,8 +1232,8 @@ io wrap_{ty} (n: U32): U32 =>
         name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"
         narrow, original = self.build(name)
         wide, extended = self.build(name, "--memory64")
-        self.assertIn("(memory (;0;) 1 4213)", original)
-        self.assertIn("(memory (;0;) i64 1 4213)", extended)
+        self.assertIn("(memory (;0;) 1 4453)", original)
+        self.assertIn("(memory (;0;) i64 1 4453)", extended)
         for n in ("0", "1", "63", "64", "65", "1025"):
             self.assertEqual(cli("run", wide, "mem64_workload", n), cli("run", narrow, "mem64_workload", n))
 

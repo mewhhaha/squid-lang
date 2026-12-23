@@ -73,27 +73,10 @@ pub func from_scalars (values: own #[U32]) : Maybe Text =>
       return $Nothing
   return $Just values
 pub func scalars (value: own Text) => value
+/// Encode as a String. Each element that is not a Unicode scalar becomes U+FFFD.
+/// `from_scalars` is the checked path that rejects such input.
 pub func to_string (value: Text): String =>
-  let out: #[U8] = Array.with_capacity value.length
-  for cp in value:
-    let s = if cp > 0x10ffff or (cp >= 0xd800 and cp <= 0xdfff) then 0xfffdu32 else cp
-    if s < 0x80:
-      out := @storage.push self s.to_u8
-    else:
-      if s < 0x800:
-        out := @storage.push self (0xc0 | (s >> 6)).to_u8
-        out := @storage.push self (0x80 | (s & 63)).to_u8
-      else:
-        if s < 0x10000:
-          out := @storage.push self (0xe0 | (s >> 12)).to_u8
-          out := @storage.push self (0x80 | ((s >> 6) & 63)).to_u8
-          out := @storage.push self (0x80 | (s & 63)).to_u8
-        else:
-          out := @storage.push self (0xf0 | (s >> 18)).to_u8
-          out := @storage.push self (0x80 | ((s >> 12) & 63)).to_u8
-          out := @storage.push self (0x80 | ((s >> 6) & 63)).to_u8
-          out := @storage.push self (0x80 | (s & 63)).to_u8
-  return case String.from_bytes_own out of
+  return case String.from_bytes_own (bytes.from_text value) of
     $Just str => str
     $Nothing => ""
 
@@ -346,10 +329,8 @@ pub func parse_f64 (value: Text): Maybe F64 =>
   return bytes.parse_f64_view raw
 
 pub func parse_f32 (value: Text): Maybe F32 =>
-  let $Just n = parse_f64 value else:
-    return $Nothing
-  let narrowed = n.to_f32
-  return if narrowed.to_bits & 0x7f800000 == 0x7f800000 then $Nothing else $Just narrowed
+  let raw = bytes.from_text value
+  return bytes.parse_f32_view raw
 
 // Append into an owned #[U32] builder; finishing returns the final Text with zero copy.
 pub type Builder = #[U32]

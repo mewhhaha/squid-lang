@@ -39,6 +39,69 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_producer_rows_only_move_once(self):
+        self.compile((FIXTURES / "producer_rows.sq").read_text())
+        self.assertEqual(cli("run", self.module, "edit", "0"), "#[]")
+        for n in (2, 7, 129):
+            self.assertEqual(cli("run", self.module, "edit", str(n)), f"#[13, 1, 42, {n}, {n}, 61]")
+
+        source = """func supply (row: #[U32]): [#[U32]] => produce:
+  yield row
+
+func twice (source: [a]): #[a] =>
+  return produce collect:
+    for x in source:
+      yield x
+      yield x
+
+func rows (n: U32): #[#[U32]] =>
+  let base = #[n]
+  return produce BUILDER:
+    BODY
+
+io size (n: U32): U32 => (rows n).length
+"""
+        for builder, body in [
+            ("collect", "yield base"),
+            ("collect", "yield #[n]\n    yield base"),
+            ("collect", "yield base\n    yield #[n]"),
+            ("collect", "case n of\n      0 => yield #[n]\n      _ => yield base"),
+            ("collect", "let row = #[n]\n    yield row\n    yield row"),
+            ("collect", "let row = #[n]\n    for i in 0..n:\n      yield row"),
+            ("collect", "supply yield base"),
+            ("Array.collect", "for x in #[base]:\n      yield x"),
+            ("twice", "yield #[n]"),
+        ]:
+            with self.subTest(builder=builder, body=body):
+                self.compile(source.replace("BUILDER", builder).replace("BODY", body), "result_not_owned")
+
+    def test_copies_detach_each_owned_row(self):
+        self.compile((FIXTURES / "copy_rows.sq").read_text())
+        for n in (0, 7, 0xFFFFFFFF):
+            for name, result in [
+                ("independent", [11, 12]),
+                ("repeated", [n, 42, n]),
+                ("collected", [13, n]),
+                ("temporary", [14, 15, n]),
+                ("packed", [n, n, 42]),
+                ("fixed", [n, 17]),
+            ]:
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
+
+    def test_copy_keeps_nested_views_borrowed(self):
+        source = """func save (values: #[a]): #[a] => @copy values
+io run (n: U32): U32 =>
+  let base = #[n]
+  let rows = #[{items: &base[..]}]
+  let saved = COPY
+  base[0] := 72
+  return saved[0].items[0]
+"""
+        for expr in ("@copy rows", "rows.copy", "Array.copy rows", "save rows"):
+            with self.subTest(expr=expr):
+                self.compile(source.replace("COPY", expr), "aliased_update")
+
     def test_collected_rows_keep_their_input_borrow(self):
         folder = FIXTURES / "stream_borrows"
         (self.work / "rows.sq").write_bytes((folder / "rows.sq").read_bytes())
@@ -88,7 +151,7 @@ io run (n: U32): U32 =>
             with self.subTest(method=name):
                 self.assertEqual(cli("run", self.module, name, "5"), result)
         # A fresh sequence header per pull used to exhaust the guest's live slots.
-        for n in (0, 1, 65536):
+        for n in (0, 1, 800_000):
             expected = (17 * n + 3 * n * (n - 1) // 2) & 0xFFFFFFFF
             for name in ("cursor", "walk", "gathered"):
                 with self.subTest(method=name, length=n):

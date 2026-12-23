@@ -163,6 +163,32 @@ def builders(size):
     return expected
 
 
+def layers(size):
+    expected = {}
+    for kind in ("map", "filter", "mixed"):
+        values = range(size)
+        for i in range(1, 17):
+            if kind == "filter" or (kind == "mixed" and i % 2 == 0):
+                values = [x for x in values if x % 127 != i]
+            else:
+                values = [(x * size + i) & 65535 for x in values]
+            if i in (8, 12, 16):
+                total = sum(values) & 0xFFFFFFFF
+                for route in ("iter", "produce"):
+                    expected[f"{kind}_{route}_{i}"] = total
+    return expected
+
+
+def snapshots(size):
+    rows = (size + 3) // 4
+    # Each row starts with a sum of 16*i. The edit adds one to the
+    # duplicate and the original contributes its unchanged sum.
+    total = sum(32 * i + 1 for i in range(rows))
+    expected = dict.fromkeys(["snapshot", "comprehension", "streamed"], total)
+    expected["repeated"] = rows * (2 * (size + 15) + 1)
+    return {case: result & 0xFFFFFFFF for case, result in expected.items()}
+
+
 def sequences(size):
     total = sum(17 + 3 * i for i in range(size))
     expected = dict.fromkeys(["sum", "explicit", "cursor", "walk", "direct", "read"], total)
@@ -180,12 +206,14 @@ def sequences(size):
 SUITES = {
     "compare": compare,
     "builders": builders,
+    "snapshots": snapshots,
     "seeking": seeking,
     "producers": producers,
     "sequences": sequences,
     "pipelines": pipelines,
     "reductions": reductions,
     "transformers": transformers,
+    "layers": layers,
     "slices": slices,
     "buffers": buffers,
     "choices": choices,

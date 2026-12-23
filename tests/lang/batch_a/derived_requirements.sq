@@ -1,0 +1,40 @@
+import * as test from "std/test"
+import { Eq, eq } from "std/equality"
+import { Ord, cmp } from "std/ord"
+import { Hash, hash } from "std/hash"
+import { Default } from "std/default"
+
+func same (xs: #[a]) -> (ys: #[a]): Bool where { Eq a } => eq xs ys
+
+func same_pair (x: (a, b)) -> (y: (a, b)): Bool where { Eq a, Eq b } => eq x y
+
+func same_nested (xs: #[Maybe #[a]]) -> (ys: #[Maybe #[a]]): Bool where { Eq a } =>
+  return eq xs ys
+
+func both (): (a, a) where { Default a } => Default.default ()
+
+@[derive(Eq, Ord, Hash)]
+type Row a is data = $Row #[a]
+
+@[derive(Eq)]
+type Entry a is data = $Entry (Maybe a, #[#[a]])
+
+@[test.suite]
+test "an element requirement supplies the requirement of its collection":
+  use test.holds "array" (same #[1u32, 2] #[1u32, 2])
+  use test.holds "array differs" (not (same #[1u32, 2] #[1u32, 3]))
+  use test.holds "pair" (same_pair (1u32, "a") (1u32, "a"))
+  use test.holds "pair differs" (not (same_pair (1u32, "a") (1u32, "b")))
+  use test.holds "nested" (same_nested #[$Just #[1u32], $Nothing] #[$Just #[1u32], $Nothing])
+  use test.holds "nested differs" (not (same_nested #[$Just #[1u32]] #[$Just #[2u32]]))
+  let (zero, empty): (U32, U32) = both ()
+  use test.eq "default" 0u32 (zero + empty)
+
+@[test.suite]
+test "a derive on a collection of a type parameter needs only the element":
+  use test.holds "eq" (eq ($Row #[1u32]) ($Row #[1u32]))
+  use test.holds "eq differs" (not (eq ($Row #[1u32]) ($Row #[2u32])))
+  use test.holds "ord" ((cmp ($Row #[1u32]) ($Row #[2u32])).is_less)
+  use test.holds "hash" (hash ($Row #[1u32]) == hash ($Row #[1u32]))
+  use test.holds "two fields" (eq ($Entry ($Just 1u32, #[#[1]])) ($Entry ($Just 1u32, #[#[1]])))
+  use test.holds "two fields differ" (not (eq ($Entry ($Just 1u32, #[#[1]])) ($Entry ($Just 1u32, #[#[2]]))))

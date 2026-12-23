@@ -40,8 +40,8 @@ SQUID_SPEC_STRICT=1 node --test 'tests/spec/*.test.mjs'
 
 ## Baseline and migration
 
-At [8a8132c](https://github.com/mewhhaha/squid-lang/commit/8a8132c3f3d7b4b21011a86958f015ca2cdcd3f6)
-the development compiler matched 86 of 108 examples. The 22 remaining
+At [e90b986](https://github.com/mewhhaha/squid-lang/commit/e90b98690c47f7741b6d26567c111aa4531deae2)
+the development compiler matched 89 of 109 examples. The 20 remaining
 examples include both existing inconsistencies and proposed changes.
 Several exercise the same rule.
 
@@ -49,9 +49,9 @@ Several exercise the same rule.
 | --- | ---: | --- |
 | [Calls and grouping](syntax.test.mjs) | 0 | Parenthesize negative arguments and preserve the receiver when wrapping a chain. |
 | [Bindings](bindings.test.mjs) | 6 | Use `:=` to evolve a visible name. Choose a fresh name when both values must remain visible. |
-| [Ownership](ownership.test.mjs) | 6 | Check consuming receivers at specialization, reject repeated modes and retain the ownership of fresh outer slots. |
+| [Ownership](ownership.test.mjs) | 5 | Check consuming receivers at specialization and reject repeated modes. |
 | [Control flow](control.test.mjs) | 4 | Resolve exit targets before emission. Implement per-field results before migrating builder bodies. |
-| [Effects](effects.test.mjs) | 6 | Mark residual calls with `use`. Permit the same owned adapter transfer with `case` and `let … else`. |
+| [Effects](effects.test.mjs) | 5 | Mark residual calls with `use`. |
 
 ### Inferred receivers
 

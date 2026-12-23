@@ -1,5 +1,22 @@
 const FIXED_SEQ: ~[U32] = ~[10, 20, 30, 40, 50]
 
+type Boxed is data = $Boxed { rows: #[#[U32]] }
+const NESTED: #[#[U32]] = #[#[1, 2]]
+
+io test_nested_copies (n: U32): #[U32] =>
+  let frozen = @freeze #[#[n, 2]]
+  let record = @copy { box: NESTED }
+  let rows = frozen.copy
+  let boxed = @copy ($Boxed { rows: NESTED })
+  if record.box.is_empty or rows.is_empty or boxed.rows.is_empty: return #[]
+  if record.box[0].is_empty or rows[0].is_empty or boxed.rows[0].is_empty: return #[]
+  record.box[0][0] := 11
+  rows[0][0] := 22
+  boxed.rows[0][0] := 33
+  if NESTED.length == 0 or frozen.length == 0: return #[]
+  if NESTED[0].length == 0 or frozen[0].length == 0: return #[]
+  return #[NESTED[0][0], frozen[0][0], record.box[0][0], rows[0][0], boxed.rows[0][0]]
+
 io test_const_and_freeze (): #[U32] =>
   let sum_c: U32 = 0
   for x in FIXED_SEQ:
@@ -27,16 +44,14 @@ io test_const_and_freeze (): #[U32] =>
   return #[sum_c, FIXED_SEQ[0], copy_c[0], rev_c0, f100, f_rev0, f_copy[100], f_still]
 
 io test_deep_copy_and_fork (): #[U32] =>
-  // Shallow container copy + explicit inner copy preserves outer isolation
+  // A sequence copy detaches each writable row.
   let nested: ~[#[U32]] = ~[#[1, 2], #[3, 4]]
   let nested_copy = nested.copy
   if nested.length == 0 or nested_copy.length == 0:
     return #[]
-  let inner_copy = nested_copy[0].copy
-  if inner_copy.length == 0:
+  if nested_copy[0].length == 0:
     return #[]
-  inner_copy[0] := 999
-  nested_copy[0] := inner_copy
+  nested_copy[0][0] := 999
   let orig_n = nested[0].at 0
   let copy_n = nested_copy[0].at 0
 

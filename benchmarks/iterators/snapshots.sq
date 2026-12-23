@@ -1,0 +1,36 @@
+import * as iter from "std/iter"
+
+// Use four words per row so the largest input and its copy can both
+// stay live. The first word of each copied row changes independently.
+func source (n: U32): #[#[U32]] => produce collect:
+  for i in 0..((n + 3) / 4):
+    yield #[i, i * 3, i * 5, i * 7]
+
+func checksum (rows: #[#[U32]]): U32 =>
+  let total = 0u32
+  for row in rows:
+    total := self + iter.sum row
+  return total
+
+func edit (rows: own #[#[U32]]): U32 =>
+  for row := in rows:
+    if row.length > 0:
+      row[0] := self + 1
+  return checksum rows
+
+io snapshot (n: U32): U32 =>
+  let rows = source n
+  return edit rows.copy + checksum rows
+
+io comprehension (n: U32): U32 =>
+  let rows = source n
+  return edit #[row.copy | row <- rows] + checksum rows
+
+io streamed (n: U32): U32 =>
+  let rows = source n
+  return edit #[row.copy | row <- (iter.from_array rows)] + checksum rows
+
+io repeated (n: U32): U32 =>
+  let row = #[n, 3u32, 5u32, 7u32]
+  let rows: #[#[U32]] = collect (iter.repeat ((n + 3) / 4) row)
+  return edit rows.copy + checksum rows

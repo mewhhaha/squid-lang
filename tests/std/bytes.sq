@@ -92,9 +92,9 @@ func bytes_checks (): Unit ! { test.Test } =>
 io test_bytes (): test.Report => test.run bytes_checks
 
 func span_checks (): Unit ! { test.Test } =>
-  let left: #[U8] = @array.fill 70 42u8
-  let right: #[U8] = @array.fill 70 42u8
-  for n in 0..65:
+  let left: #[U8] = @array.fill 264 42u8
+  let right: #[U8] = @array.fill 264 42u8
+  for n in 0..260:
     let a = &left[2..3 + n]
     use test.holds "unaligned spans ending at both view limits" (bytes.equal_spans a 1 (&right[..n + 5]) 5 n)
     use test.holds "cannot read past a shorter view" (not (bytes.equal_spans a 1 right 5 (n + 1)))
@@ -105,7 +105,7 @@ func span_checks (): Unit ! { test.Test } =>
   use test.holds "a longer prefix fails" (not (bytes.starts_with_view left (&right[1..])))
   use test.holds "a longer suffix fails" (not (bytes.ends_with_view left (&right[1..])))
   use test.holds "a reversed range fails" (not (bytes.equal_range left 7 6 #[]))
-  use test.holds "an empty range beyond the end fails" (not (bytes.equal_range left 71 71 #[]))
+  use test.holds "an empty range beyond the end fails" (not (bytes.equal_range left 265 265 #[]))
   return ()
 
 io test_byte_spans (): test.Report => test.run span_checks
@@ -601,3 +601,78 @@ func view_parse_and_split_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_view_parse_and_split (): test.Report => test.run view_parse_and_split_checks
+
+func shortest (value: F64): bytes.Bytes => bytes.append_f64 value (bytes.builder ())
+
+// F64 text is the shortest that reads back to the same bits.
+func shortest_f64_checks (): Unit ! { test.Test } =>
+  use test.eq_bytes "one ulp above 1" b"1.0000000000000002" (shortest (F64.from_bits 0x3ff0000000000001u64))
+  use test.eq_bytes "one ulp below 1" b"0.9999999999999999" (shortest (F64.from_bits 0x3fefffffffffffffu64))
+  use test.eq_bytes "smallest subnormal" b"5e-324" (shortest (F64.from_bits 1u64))
+  use test.eq_bytes "largest subnormal" b"2.225073858507201e-308" (shortest (F64.from_bits 0x000fffffffffffffu64))
+  use test.eq_bytes "smallest normal" b"2.2250738585072014e-308" (shortest (F64.from_bits 0x0010000000000000u64))
+  use test.eq_bytes "largest finite" b"1.7976931348623157e+308" (shortest (F64.from_bits 0x7fefffffffffffffu64))
+  use test.eq_bytes "positional lower limit" b"0.0001" (shortest 1e-4f64)
+  use test.eq_bytes "scientific below it" b"9.999e-5" (shortest 9.999e-5f64)
+  use test.eq_bytes "positional upper limit" b"999999999999999.9" (shortest 999999999999999.9f64)
+  use test.eq_bytes "scientific above it" b"1e+15" (shortest 1e15f64)
+  use test.eq_bytes "zeros inside a fraction" b"-12.00305" (shortest (-12.00305f64))
+  use test.eq_bytes "negative zero" b"-0" (shortest (F64.from_bits 0x8000000000000000u64))
+  use test.eq_bytes "one tenth as F32" b"0.1" (bytes.append_f32 0.1 (bytes.builder ()))
+  use test.eq_bytes "largest F32" b"3.4028235e+38" (bytes.append_f32 (F32.from_bits 0x7f7fffff) (bytes.builder ()))
+  // Both edges of every binary exponent, including each power of two.
+  let failures = 0u32
+  for field in 0..2047:
+    for fraction in &#[0u64, 1u64, 0x000fffffffffffffu64][..]:
+      let bits = (field.to_u64 << 52u64) | fraction
+      let $Just back = bytes.parse_f64_view (shortest (F64.from_bits bits)) else:
+        return use test.holds "a finite value parses" false
+      if back.to_bits != bits:
+        failures := self + 1
+  use test.eq "exponent edges round-trip" 0u32 failures
+  return ()
+
+io test_shortest_f64 (): test.Report => test.run shortest_f64_checks
+
+func f32_bits (token: &[U8]): Maybe U32 =>
+  let $Just value = bytes.parse_f32_view token else: return $Nothing
+  return $Just value.to_bits
+
+// Decimal F32 input rounds once.
+func parse_f32_checks (): Unit ! { test.Test } =>
+  use test.eq "midpoint goes to even" ($Just 0x3f800000u32) (f32_bits b"1.000000059604644775390625")
+  use test.eq "just above the midpoint" ($Just 0x3f800001u32) (f32_bits b"1.0000000596046448")
+  use test.eq "far digit above the midpoint" ($Just 0x3f800001u32) (f32_bits b"1.00000005960464477539062500000000000000000001")
+  use test.eq "just below the midpoint" ($Just 0x3f800000u32) (f32_bits b"1.0000000596046447")
+  use test.eq "midpoint above an odd value" ($Just 0x3f800002u32) (f32_bits b"1.000000178813934326171875")
+  use test.eq "just below it" ($Just 0x3f800001u32) (f32_bits b"1.0000001788139343")
+  use test.eq "negative, scientific" ($Just 0xbf800001u32) (f32_bits b"-10000000.596046448e-7")
+  use test.eq "half the smallest subnormal" ($Just 0u32) (f32_bits b"7.0064923216240853e-46")
+  use test.eq "just above half" ($Just 1u32) (f32_bits b"7.0064923216240854e-46")
+  use test.eq "negative zero" ($Just 0x80000000u32) (f32_bits b"-0")
+  use test.eq "largest finite" ($Just 0x7f7fffffu32) (f32_bits b"3.4028235e38")
+  use test.is_nothing "rounds past the largest" (f32_bits b"3.4028236e38")
+  use test.is_nothing "overflow" (f32_bits b"1e39")
+  use test.is_nothing "negative overflow" (f32_bits b"-1e39")
+  use test.is_nothing "malformed" (f32_bits b"1e")
+  return ()
+
+io test_parse_f32 (): test.Report => test.run parse_f32_checks
+
+// Encoding replaces elements that are not Unicode scalars.
+func invalid_scalars_checks (): Unit ! { test.Test } =>
+  for bad in &#[0xd800u32, 0xdfff, 0x110000, 0xffffffff][..]:
+    use test.eq "short input" ($Just #[65u32, 0xfffd, 66]) (bytes.to_text (bytes.from_text #[65, bad, 66]))
+    let long: Text = @array.fill 40 65u32
+    if long.length > 20:
+      long[20] := bad
+    let expected: Text = @array.fill 40 65u32
+    if expected.length > 20:
+      expected[20] := 0xfffd
+    use test.eq "long input" ($Just expected) (bytes.to_text (bytes.from_text long))
+  let edges: Text = #[0xd7ffu32, 0xe000, 0x10ffff]
+  use test.eq "valid neighbors" ($Just edges.copy) (bytes.to_text (bytes.from_text edges))
+  use test.eq "empty" 0u32 (bytes.from_text #[]).length
+  return ()
+
+io test_invalid_scalars (): test.Report => test.run invalid_scalars_checks

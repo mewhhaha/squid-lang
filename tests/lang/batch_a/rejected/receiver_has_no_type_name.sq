@@ -1,0 +1,5 @@
+// rejects: receiver_parameter
+@[receiver(items)]
+func size (items: #[U32]): U32 => items.length
+
+io main (): U32 => size #[1, 2]

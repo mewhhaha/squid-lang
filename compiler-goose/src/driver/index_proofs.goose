@@ -81,12 +81,39 @@ struct Fact {
 }
 
 fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_binding: u32, facts: const Fact[:]) -> i64 {
-    if owner_binding == 0 { return -1; }
+    return lastPathInvalidation(m, definitions, OwnerPath {binding: owner_binding, ..}, facts);
+}
+
+fn lastPathInvalidation(m: const Module&, definitions: const u32[:], path: OwnerPath, facts: const Fact[:]) -> i64 {
+    if path.binding == 0 { return -1; }
     var fi: i64 = facts.len;
     while fi > 0 {
         fi--;
         let inv = facts[fi].invalidated;
-        if inv != 0 && keepsLength(m, definitions, owner_binding, inv) { return fi; }
+        if inv == 0 { continue; }
+        let target = m.children(facts[fi].invalidated_by)[0];
+        if local(m, target) != 0 {
+            if keepsLength(m, definitions, path.binding, inv) { return fi; }
+            continue;
+        }
+        // Removing a cell changes a row length but leaves the number
+        // of rows intact. Different dynamic indices may name the same row.
+        let row = path.has_idx_const || path.idx_binding != 0;
+        var changed, indexed = mutationPath(m, target);
+        if indexed && !row && !path.open_fields &&
+            (path.field1 != 0 || storage::arrayElement(m.types, m.binding(path.binding).ty).present) { continue; }
+        if path.field1 != 0 || row {
+            var parent = path;
+            parent.binding = inv;
+            parent.has_idx_const = false;
+            parent.idx_binding = 0;
+            if !path.open_fields && !changed.open_fields && !sameOwnerPath(m, definitions, changed, parent) { continue; }
+            changed = path;
+            changed.binding = inv;
+        }
+        var current = changed;
+        current.binding = path.binding;
+        if sameOwnerPath(m, definitions, current, changed) { return fi; }
     }
     return -1;
 }
@@ -121,6 +148,7 @@ fn prependFields(m: const Module&, owner: OwnerPath, fields: FieldPath&) -> bool
 }
 
 fn matchesFields(units: const Module[:], m: const Module&, owner: OwnerPath, fields: const FieldRef[:]) -> bool {
+    if owner.has_idx_const || owner.idx_binding != 0 { return false; }
     var path = owner;
     var i = fields.len;
     while path.field1 != 0 {
@@ -254,7 +282,7 @@ fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32, array_arg
     return 0;
 }
 
-fn extractOwnerPath(m: const Module&, definitions: const u32[:], id: u32) -> OwnerPath {
+fn projectedOwner(m: const Module&, id: u32) -> OwnerPath {
     if id == 0 { return OwnerPath {..}; }
     let b = local(m, id);
     if b != 0 { return OwnerPath {binding: b, ..}; }
@@ -282,55 +310,64 @@ fn extractOwnerPath(m: const Module&, definitions: const u32[:], id: u32) -> Own
         if path.binding == 0 { return OwnerPath {..}; }
         return path;
     }
-    if n.tag == core::Tag.storage {
-        let op, err = ops::opFromCode(n.c);
-        if err == err::Error.none && op == ops::Op.read {
-            let args = m.children(id);
-            if args.len >= 2 {
-                let root_b = local(m, args[0]);
-                if root_b != 0 {
-                    let c, kc = sameConstU32(m, definitions, args[1]);
-                    if kc { return OwnerPath {binding: root_b, idx_const: c, has_idx_const: true, ..}; }
-                    let ib = local(m, args[1]);
-                    if ib != 0 { return OwnerPath {binding: root_b, idx_binding: ib, ..}; }
-                }
-            }
-        }
-    }
-    if n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.get {
-        let args = m.children(id);
-        if args.len >= 2 {
-            let root_b = local(m, args[0]);
-            if root_b != 0 {
-                let c, kc = sameConstU32(m, definitions, args[1]);
-                if kc { return OwnerPath {binding: root_b, idx_const: c, has_idx_const: true, ..}; }
-                let ib = local(m, args[1]);
-                if ib != 0 { return OwnerPath {binding: root_b, idx_binding: ib, ..}; }
-            }
-        }
-    }
     return OwnerPath {..};
+}
+
+// A row is identified by its array (possibly a field) and its index.
+// Use the same representation for a read and an update selector.
+fn indexedOwner(m: const Module&, definitions: const u32[:], owner: OwnerPath, index: u32) -> OwnerPath {
+    if owner.binding == 0 { return OwnerPath {..}; }
+    var path = owner;
+    let c, known = sameConstU32(m, definitions, index);
+    if known {
+        path.idx_const = c;
+        path.has_idx_const = true;
+    } else {
+        path.idx_binding = local(m, index);
+        if path.idx_binding == 0 { return OwnerPath {..}; }
+    }
+    return path;
+}
+
+fn readOperands(m: const Module&, id: u32) -> u32, u32 {
+    if id == 0 { return 0, 0; }
+    let n = m.node(id);
+    if (n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.get) ||
+        (n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.read)) {
+        let args = m.children(id);
+        if args.len == 2 { return args[0], args[1]; }
+    }
+    return 0, 0;
+}
+
+fn extractOwnerPath(m: const Module&, definitions: const u32[:], id: u32) -> OwnerPath {
+    let source, index = readOperands(m, id);
+    if source == 0 { return projectedOwner(m, id); }
+    return indexedOwner(m, definitions, projectedOwner(m, source), index);
+}
+
+// Even an expression index may select a row whose length was checked.
+fn mutationPath(m: const Module&, id: u32) -> OwnerPath, bool {
+    let source, _ = readOperands(m, id);
+    if source != 0 { return projectedOwner(m, source), true; }
+    return projectedOwner(m, id), false;
 }
 
 fn updatePrefixOwnerPath(m: const Module&, definitions: const u32[:], id: u32, ordinal: i64) -> OwnerPath {
     let binding = local(m, m.updateInfo(id).root);
     if binding == 0 || ordinal <= 0 { return OwnerPath {..}; }
     let steps = m.updateSelectors(id);
-    if ordinal == 1 && steps[0].kind == core::UpdateKind.index {
-        let c, known = sameConstU32(m, definitions, steps[0].index);
-        if known { return OwnerPath {binding: binding, idx_const: c, has_idx_const: true, ..}; }
-        let index = local(m, steps[0].index);
-        if index != 0 { return OwnerPath {binding: binding, idx_binding: index, ..}; }
-        return OwnerPath {..};
-    }
     var path = OwnerPath {binding: binding, ..};
     for step, i in steps[..ordinal] {
+        if i + 1 == ordinal && step.kind == core::UpdateKind.index {
+            return indexedOwner(m, definitions, path, step.index);
+        }
         if step.kind != core::UpdateKind.field { return OwnerPath {..}; }
         let field = projectionFieldSymbol(m, step.projection);
         if field == 0 { return OwnerPath {..}; }
         if i == 0 { path.field1 = field; }
         else if i == 1 { path.field2 = field; }
-        else { path.tail = id; path.extra++; path.selector_end = ordinal as u32; }
+        else { path.tail = id; path.extra++; path.selector_end = (i + 1) as u32; }
     }
     return path;
 }
@@ -361,10 +398,8 @@ fn popField(m: const Module&, path: OwnerPath&) -> u32 {
 // exact array preserves only its length. Replacing any prefix proves neither.
 fn updatePreservesPath(m: const Module&, value: u32, owner: OwnerPath, length_only: bool) -> bool {
     let steps = m.updateSelectors(value);
-    if owner.idx_binding != 0 || owner.has_idx_const {
-        return length_only && steps.len >= 2 && steps[0].kind == core::UpdateKind.index && steps[1].kind == core::UpdateKind.index;
-    }
-    if owner.field1 == 0 { return false; }
+    let row = owner.idx_binding != 0 || owner.has_idx_const;
+    if owner.field1 == 0 && !row { return false; }
     let plain = m.updatePath(value);
     var count = plain.len;
     if steps.len != 0 {
@@ -374,7 +409,8 @@ fn updatePreservesPath(m: const Module&, value: u32, owner: OwnerPath, length_on
             count++;
         }
     }
-    var depth: i64 = 1;
+    var depth: i64 = 0;
+    if owner.field1 != 0 { depth = 1; }
     if owner.field2 != 0 { depth = 2 + owner.extra; }
     let indexed = count == depth && count < steps.len && steps[count].kind == core::UpdateKind.index;
     var path = owner;
@@ -389,56 +425,10 @@ fn updatePreservesPath(m: const Module&, value: u32, owner: OwnerPath, length_on
         if written == 0 { return false; }
         if !sameFieldSymbol(m, symbol, written) { return true; }
     }
-    return length_only && indexed;
-}
-
-recursive fn keepsPathLengthWithin(m: const Module&, definitions: const u32[:], current: u32, old: u32, path: OwnerPath, budget: i64&) -> bool {
-    if current == 0 || old == 0 || budget <= 0 { return false; }
-    if current == old { return true; }
-    budget--;
-    let value = if (current as i64) < definitions.len { definitions[current] } else { 0 };
-    if value != 0 {
-        let vn = m.node(value);
-        if vn.tag == core::Tag.update && updatePreservesPath(m, value, path, true) {
-            return keepsPathLengthWithin(m, definitions, local(m, m.updateInfo(value).root), old, path, budget);
-        }
-        if vn.tag == core::Tag.project {
-            let sp = m.fieldSpelling(m.projection(vn.b).field);
-            if sp.present && sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(vn.a)).present {
-                return keepsPathLengthWithin(m, definitions, local(m, vn.a), old, path, budget);
-            }
-        }
-    }
-    for merge in m.merges {
-        if merge.result == current {
-            return keepsPathLengthWithin(m, definitions, merge.then_binding, old, path, budget) &&
-                keepsPathLengthWithin(m, definitions, merge.else_binding, old, path, budget);
-        }
-    }
-    for node, id in m.nodes {
-        // A #for introduces its own iteration and exit bindings. As with
-        // runtime loops, follow them only when every backedge keeps length.
-        if node.tag != core::Tag.loop_ && node.tag != core::Tag.comptime_for { continue; }
-        let carries = if node.tag == core::Tag.comptime_for {
-            let start = m.extra[node.c];
-            m.loop_carries[start..start + m.extra[node.c + 1]]
-        } else { m.loopCarries(id as u32) };
-        for carry, ordinal in carries {
-            if current != carry.iteration && current != carry.outgoing { continue; }
-            if !keepsPathLengthWithin(m, definitions, carry.incoming, old, path, budget) { return false; }
-            if !keepsPathLengthWithin(m, definitions, carry.backedge, carry.iteration, path, budget) { return false; }
-            let include_breaks = current == carry.outgoing;
-            for bnode, bidx in m.nodes {
-                if bnode.tag != core::Tag.break_ || bnode.a != (id as u32) || (!include_breaks && bnode.op != core::Op.continue_) { continue; }
-                let bvals = m.breakValues(bidx as u32);
-                if ordinal >= bvals.len || !keepsPathLengthWithin(m, definitions, local(m, bvals[ordinal]), carry.iteration, path, budget) {
-                    return false;
-                }
-            }
-            return true;
-        }
-    }
-    return false;
+    if !length_only || !indexed { return false; }
+    // A write to a cell preserves the row length. Replacing a whole
+    // row can change it, even when both selectors used the same index.
+    return !row || (count + 1 < steps.len && steps[count + 1].kind == core::UpdateKind.index);
 }
 
 fn sameOwnerPath(m: const Module&, definitions: const u32[:], cur: OwnerPath, old: OwnerPath) -> bool {
@@ -471,8 +461,8 @@ fn sameOwnerPath(m: const Module&, definitions: const u32[:], cur: OwnerPath, ol
     if cur.field1 == 0 && !cur_has_idx {
         return keepsLength(m, definitions, cur.binding, old.binding);
     }
-    var budget: i64 = 128;
-    return keepsPathLengthWithin(m, definitions, cur.binding, old.binding, cur, budget);
+    var proof = LengthProof { remaining: 128, path: cur, .. };
+    return keepsLengthWithin(m, definitions, cur.binding, old.binding, proof);
 }
 
 fn literalLengthFromType(m: const Module&, raw_ty: u32) -> u32, bool {
@@ -550,8 +540,10 @@ fn priorLengthPath(units: const Module[:], m: const Module&, definitions: const 
 fn provenPath(units: const Module[:], m: const Module&, definitions: const u32[:], target_path: OwnerPath, owner_ty: u32, index_node: u32, facts: const Fact[:]) -> bool {
     var path = target_path;
     for hop in 0..8 {
-        if path.binding == 0 || lastOwnerInvalidation(m, definitions, path.binding, facts) >= 0 { break; }
-        if provenPathHere(units, m, definitions, path, owner_ty, index_node, facts) { return true; }
+        if path.binding == 0 { break; }
+        let cut = lastPathInvalidation(m, definitions, path, facts);
+        if provenPathHere(units, m, definitions, path, owner_ty, index_node, facts[cut + 1..]) { return true; }
+        if cut >= 0 { break; }
         path = priorLengthPath(units, m, definitions, path, facts);
     }
     return false;
@@ -814,57 +806,90 @@ fn lengthPreservingStepRoot(m: const Module&, definitions: const u32[:], source:
     return source, false;
 }
 
+// Each branch may reach the same earlier join. Cache only completed
+// proofs for this one path, keyed by both bindings since loop backedges
+// compare to the iteration binding rather than the incoming one.
+struct ProvenLength {
+    current: u32,
+    old: u32,
+}
+struct LengthProof {
+    remaining: i64,
+    path: OwnerPath = OwnerPath {},
+    proven: ProvenLength[64] = [ProvenLength {..}; 64],
+}
+
 // An indexed update creates a new binding but preserves the length. Other
 // rebinding forms, including merges, require evidence of their own.
 fn keepsLength(m: const Module&, definitions: const u32[:], current: u32, old: u32) -> bool {
-    var budget: i64 = 256;
-    return keepsLengthWithin(m, definitions, current, old, budget);
+    var proof = LengthProof { remaining: 256, .. };
+    return keepsLengthWithin(m, definitions, current, old, proof);
 }
 
-recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], current: u32, old: u32, budget: i64&) -> bool {
-    if current == 0 || old == 0 || budget <= 0 { return false; }
+recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&) -> bool {
+    if current == 0 || old == 0 { return false; }
     if current == old { return true; }
-    let cur_len = squid_direct_function::collectionProofLength(m, m.binding(current).ty);
-    let old_len = squid_direct_function::collectionProofLength(m, m.binding(old).ty);
-    if cur_len != 0 && old_len != 0 && squid_direct_function::sameSizedLength(m, cur_len, old_len) { return true; }
-    budget--;
+    let slot = (current as i64) % proof.proven.len;
+    let known = proof.proven[slot];
+    if known.current == current {
+        if known.old == old { return true; }
+        // A loop may already have proved the same suffix back to its
+        // iteration binding and that binding back to the original owner.
+        let prior = proof.proven[(known.old as i64) % proof.proven.len];
+        if prior.current == known.old && prior.old == old { return true; }
+    }
+    if proof.remaining <= 0 { return false; }
+    proof.remaining--;
+    if !proveLength(m, definitions, current, old, proof) { return false; }
+    proof.proven[slot] = ProvenLength { current, old };
+    return true;
+}
+
+recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&) -> bool {
+    let projected = proof.path.binding != 0;
+    if !projected {
+        let cur_len = squid_direct_function::collectionProofLength(m, m.binding(current).ty);
+        let old_len = squid_direct_function::collectionProofLength(m, m.binding(old).ty);
+        if cur_len != 0 && old_len != 0 && squid_direct_function::sameSizedLength(m, cur_len, old_len) { return true; }
+    }
     let value = if (current as i64) < definitions.len { definitions[current] } else { 0 };
     if value != 0 {
         let vn = m.node(value);
-        if vn.tag == core::Tag.reference {
-            return keepsLengthWithin(m, definitions, local(m, value), old, budget);
+        if !projected && vn.tag == core::Tag.reference {
+            return keepsLengthWithin(m, definitions, local(m, value), old, proof);
         }
         if vn.tag == core::Tag.update {
             let path = m.updateSelectors(value);
-            if path.len != 0 && path[0].kind == core::UpdateKind.index {
-                return keepsLengthWithin(m, definitions, local(m, m.updateInfo(value).root), old, budget);
+            if (!projected && path.len != 0 && path[0].kind == core::UpdateKind.index) ||
+                (projected && updatePreservesPath(m, value, proof.path, true)) {
+                return keepsLengthWithin(m, definitions, local(m, m.updateInfo(value).root), old, proof);
             }
         }
-        if vn.tag == core::Tag.array_op && isLengthPreservingArrayOp(m.arrayOperation(value)) {
+        if !projected && vn.tag == core::Tag.array_op && isLengthPreservingArrayOp(m.arrayOperation(value)) {
             let ch = m.children(value);
             if ch.len >= 3 {
-                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, budget);
+                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof);
             }
         }
-        if vn.tag == core::Tag.apply {
+        if !projected && vn.tag == core::Tag.apply {
             var is_st = false;
             var recv: u32 = 0;
             var idx: u32 = 0;
             if matchMethodSimdApply(m, value, is_st, recv, idx) != 0 && is_st {
-                return keepsLengthWithin(m, definitions, local(m, recv), old, budget);
+                return keepsLengthWithin(m, definitions, local(m, recv), old, proof);
             }
         }
         if vn.tag == core::Tag.project {
             let sp = m.fieldSpelling(m.projection(vn.b).field);
             if sp.present && ((sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(vn.a)).present) || viewMaterialization(m, vn.a, sp.value)) {
-                return keepsLengthWithin(m, definitions, local(m, vn.a), old, budget);
+                return keepsLengthWithin(m, definitions, local(m, vn.a), old, proof);
             }
         }
     }
     for merge in m.merges {
         if merge.result == current {
-            return keepsLengthWithin(m, definitions, merge.then_binding, old, budget) &&
-                keepsLengthWithin(m, definitions, merge.else_binding, old, budget);
+            return keepsLengthWithin(m, definitions, merge.then_binding, old, proof) &&
+                keepsLengthWithin(m, definitions, merge.else_binding, old, proof);
         }
     }
     for node, id in m.nodes {
@@ -877,24 +902,24 @@ recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], curr
         } else { m.loopCarries(id as u32) };
         for carry, ordinal in carries {
             if current != carry.iteration && current != carry.outgoing { continue; }
-            return keepsLengthWithin(m, definitions, carry.incoming, old, budget) &&
-                loopKeepsLengthWithin(m, definitions, id as u32, carry, ordinal, current == carry.outgoing, budget);
+            return keepsLengthWithin(m, definitions, carry.incoming, old, proof) &&
+                loopKeepsLengthWithin(m, definitions, id as u32, carry, ordinal, current == carry.outgoing, proof);
         }
     }
     return false;
 }
 
 fn loopKeepsLength(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool) -> bool {
-    var budget: i64 = 256;
-    return loopKeepsLengthWithin(m, definitions, id, carry, ordinal, include_breaks, budget);
+    var proof = LengthProof { remaining: 256, .. };
+    return loopKeepsLengthWithin(m, definitions, id, carry, ordinal, include_breaks, proof);
 }
 
-recursive fn loopKeepsLengthWithin(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, budget: i64&) -> bool {
-    if !keepsLengthWithin(m, definitions, carry.backedge, carry.iteration, budget) { return false; }
+recursive fn loopKeepsLengthWithin(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, proof: LengthProof&) -> bool {
+    if !keepsLengthWithin(m, definitions, carry.backedge, carry.iteration, proof) { return false; }
     for node, index in m.nodes {
         if node.tag != core::Tag.break_ || node.a != id || (!include_breaks && node.op != core::Op.continue_) { continue; }
         let values = m.breakValues(index as u32);
-        if ordinal >= values.len || !keepsLengthWithin(m, definitions, local(m, values[ordinal]), carry.iteration, budget) {
+        if ordinal >= values.len || !keepsLengthWithin(m, definitions, local(m, values[ordinal]), carry.iteration, proof) {
             return false;
         }
     }
@@ -1508,7 +1533,6 @@ fn addMinimum(m: const Module&, definitions: const u32[:], owner: u32, length: u
     if binding != 0 {
         out[count] = Fact {owner: 0, index: 0, minimum_owner: binding, minimum: length, witness: owner, ..};
     } else {
-        if m.node(owner).tag != core::Tag.project { return false; }
         let path = extractOwnerPath(m, definitions, owner);
         if path.binding == 0 || path.open_fields { return false; }
         out[count] = Fact {owner: 0, index: 0, minimum_field: owner, minimum: length, ..};
@@ -3355,13 +3379,9 @@ fn directDefinition(m: const Module&, definitions: const u32[:], binding: u32) -
 }
 
 fn elementRead(m: const Module&, id: u32) -> u32, u32 {
-    let n = m.node(id);
-    if (n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.get) ||
-        (n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.read)) {
-        let args = m.children(id);
-        if args.len == 2 { return local(m, args[0]), args[1]; }
-    }
-    return 0, 0;
+    let array, index = readOperands(m, id);
+    if array == 0 { return 0, 0; }
+    return local(m, array), index;
 }
 
 // Follow scalar lets, but never look through a length-preserving change
@@ -3980,7 +4000,7 @@ fn viewAccess(units: const Module[:], m: const Module&, definitions: const u32[:
     if owner == 0 { return Failure {node, false, ..}; }
     let owner_binding = local(m, owner);
     let path = extractOwnerPath(m, definitions, owner);
-    let inv_pos = lastOwnerInvalidation(m, definitions, path.binding, facts);
+    let inv_pos = lastPathInvalidation(m, definitions, path, facts);
     let start_fi: i64 = if inv_pos >= 0 { inv_pos + 1 } else { 0 };
     let active = facts[start_fi..];
 
@@ -6109,7 +6129,7 @@ struct ProofPass {
     changes: Fact[>..<]&,
     observed: u32[>..<]&,
     epoch: u32 = 0,
-    has_pops: bool = false,
+    may_shrink: bool = false,
     caller: u32 = 0,
     start: i64 = 0,
     end: i64 = 0,
@@ -6267,9 +6287,9 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
     if !prependFields(m, path, next.fields) { return false; }
     for p, pi in m.bodyParameters(body) {
         if p.binding == 0 { continue; }
-        var budget: i64 = 48;
         if path.field1 != 0 {
-            if !keepsPathLengthWithin(m, definitions, path.binding, p.binding, path, budget) { continue; }
+            var proof = LengthProof { remaining: 48, path: path, .. };
+            if !keepsLengthWithin(m, definitions, path.binding, p.binding, proof) { continue; }
         } else if next.fields.start != next.fields.items.len {
             if path.binding != p.binding { continue; }
         } else if !keepsLength(m, definitions, path.binding, p.binding) { continue; }
@@ -7432,7 +7452,7 @@ fn invalidateLength(pass: ProofPass&, m: const Module&, facts: Fact[>..<]&, bind
 
 fn staleRead(pass: const ProofPass&, m: const Module&, definitions: const u32[:], facts: const Fact[:], ref: u32) -> bool {
     if ref == 0 || pass.epoch == 0 { return false; }
-    let at = lastOwnerInvalidation(m, definitions, local(m, ref), facts);
+    let at = lastPathInvalidation(m, definitions, extractOwnerPath(m, definitions, ref), facts);
     return at >= 0 && pass.observed[ref] < pass.observed[facts[at].invalidated_by];
 }
 
@@ -7450,6 +7470,7 @@ fn addEvidence(pass: const ProofPass&, m: const Module&, definitions: const u32[
     for &fact in evidence {
         if pass.epoch != 0 {
             if staleRead(pass, m, definitions, facts[..], fact.witness) ||
+                staleRead(pass, m, definitions, facts[..], fact.minimum_field) ||
                 staleLength(pass, m, definitions, facts[..], fact.left) ||
                 staleLength(pass, m, definitions, facts[..], fact.right) { continue; }
             // A common bound merged from different tests has no single read.
@@ -7573,28 +7594,29 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
     return Failure {..};
 }
 
-fn popsInPlace(node: core::Node) -> bool {
+fn shrinksInPlace(node: core::Node) -> bool {
     if node.tag != core::Tag.storage { return false; }
     let op, error = ops::opFromCode(node.c);
     if error != err::Error.none { return false; }
     match op {
-        pop, pop_sized, pop_front, remove => { return true; },
+        pop, pop_sized, pop_front, remove, truncate => { return true; },
         _ => { return false; },
     }
 }
 
-// A pop changes the same binding on the next iteration. Do not start a
+// A pop or truncation can shorten an array on the next iteration. Do not start a
 // new iteration with its original length. Locals initialized by the body
 // itself are fresh each time.
-recursive fn previousPops(pass: ProofPass&, graph: const Graph&, definitions: const u32[:], vertex: i64, facts: Fact[>..<]&, depth: u32) {
+recursive fn previousShrinks(pass: ProofPass&, graph: const Graph&, definitions: const u32[:], vertex: i64, facts: Fact[>..<]&, depth: u32) {
     if depth >= 1024 { return; }
     let m .= graph.m;
     let item = graph.item(vertex);
     if item.kind == Kind.node {
         let id = item.id as u32;
         if id == 0 { return; }
-        if popsInPlace(m.node(id)) {
-            let b = local(m, m.children(id)[0]);
+        if shrinksInPlace(m.node(id)) {
+            let owner, _ = mutationPath(m, m.children(id)[0]);
+            let b = owner.binding;
             if b != 0 && (definitions[b] == 0 || pass.observed[definitions[b]] != 0) {
                 invalidateLength(pass, m, facts, b, id);
             }
@@ -7604,7 +7626,7 @@ recursive fn previousPops(pass: ProofPass&, graph: const Graph&, definitions: co
     while true {
         let child = graph.edge(vertex, slot);
         if !child.present { break; }
-        previousPops(pass, graph, definitions, child.value, facts, depth + 1);
+        previousShrinks(pass, graph, definitions, child.value, facts, depth + 1);
         slot++;
     }
 }
@@ -7764,10 +7786,8 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                     if failed.node != 0 { return failed; }
                     let args = m.children(id);
                     if args.len != 0 {
-                        let b = local(m, args[0]);
-                        if b != 0 {
-                            invalidateLength(pass, m, facts, b, id);
-                        }
+                        let owner, _ = mutationPath(m, args[0]);
+                        if owner.binding != 0 { invalidateLength(pass, m, facts, owner.binding, id); }
                     }
                     return Failure {..};
                 }
@@ -7817,9 +7837,15 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             let mark = facts.len;
             let child = visitEdges(pass, units, graph, definitions, vertex, facts, depth);
             if child.node != 0 { return child; }
-            if complete && lastOwnerInvalidation(m, definitions, local(m, root), facts[mark..]) < 0 {
-                squid_direct_proven::markProven(m.unit, id);
+            // The one proof covers every selector. A pop of a nested
+            // array can invalidate the last selector alone.
+            for &fact in facts[mark..] {
+                if fact.invalidated != 0 && keepsLength(m, definitions, local(m, root), fact.invalidated) {
+                    complete = false;
+                    break;
+                }
             }
+            if complete { squid_direct_proven::markProven(m.unit, id); }
             return Failure {..};
         }
         if n.tag == core::Tag.logical {
@@ -7976,7 +8002,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 }
             }
             let saved = facts.len;
-            if pass.has_pops { previousPops(pass, graph, definitions, graph.vertex(Kind.node, loop_.body), facts, depth + 1); }
+            if pass.may_shrink { previousShrinks(pass, graph, definitions, graph.vertex(Kind.node, loop_.body), facts, depth + 1); }
             if loop_.kind == core::LoopKind.range && !staleLength(pass, m, definitions, facts[..], loop_.end) {
                 pushRangeLoopFacts(units, m, definitions, id, facts);
                 pairedCursorGuard(units, m, definitions, id, facts);
@@ -8044,10 +8070,10 @@ fn bindingDefinitions(m: const Module&, definitions: u32[>..<]&) {
 fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Failure, err::Error {
     pass.observed.resize(0, 0);
     pass.epoch = 0;
-    pass.has_pops = false;
+    pass.may_shrink = false;
     for node in m.nodes {
-        if popsInPlace(node) {
-            pass.has_pops = true;
+        if shrinksInPlace(node) {
+            pass.may_shrink = true;
             pass.observed.resize(m.nodes.len, 0);
             pass.epoch = 1;
             break;

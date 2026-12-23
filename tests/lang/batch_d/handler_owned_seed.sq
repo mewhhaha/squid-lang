@@ -11,6 +11,38 @@ func collect (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) 
       return (answer, entries)
   return use @handle log body
 
+func named (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  use pair <- @handle log body
+  return pair
+
+func unpacked (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  use (answer, entries) <- @handle log body
+  return (answer + 1, entries.push 4)
+
+func continued (seed: own #[U32]) -> (body: Unit -> U32 ! { Log }): (U32, #[U32]) =>
+  let log: Log = handler run:
+    let entries = seed
+    func write value => entries := self.push value
+    try:
+      use answer <- run ()
+      return (answer, entries)
+  use pair <- @handle log body
+  let run = 5u32
+  let (answer, entries) = pair
+  return (answer + run, entries)
+
 func work (): U32 ! { Log } =>
   use Log.write 2
   use Log.write 3
@@ -21,3 +53,15 @@ test "an immediately installed local handler can consume its seed":
   let (answer, entries) = collect #[1u32] work
   use test.eq "answer" 42u32 answer
   use test.eq "entries" #[1u32, 2u32, 3u32] entries
+
+@[test.suite]
+test "the result of the installation can be named or unpacked":
+  let (answer, entries) = named #[1u32] work
+  use test.eq "named answer" 42u32 answer
+  use test.eq "named entries" #[1u32, 2u32, 3u32] entries
+  let (next, more) = unpacked #[1u32] work
+  use test.eq "unpacked answer" 43u32 next
+  use test.eq "unpacked entries" #[1u32, 2u32, 3u32, 4u32] more
+  let (sum, kept) = continued #[1u32] work
+  use test.eq "later code keeps its own names" 47u32 sum
+  use test.eq "continued entries" #[1u32, 2u32, 3u32] kept

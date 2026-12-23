@@ -20,14 +20,12 @@ pub func bfs_reachable (start: n) -> (neighbors: n -> #[n] ! { | e }): set.Set n
     let q: deque.Deque n = deque.empty ()
     q := self.push_back start
     for ever:
-      let (next_q, popped) = q.pop_front
-      q := next_q
+      (q, let popped) := self.pop_front
       let $Just cur = popped else:
         return visited
       use nexts <- neighbors cur
       for nxt in nexts:
-        let (next_v, added) = set.insert_new (@copy nxt) visited
-        visited := next_v
+        (visited, let added) := set.insert_new (@copy nxt) self
         if added:
           q := self.push_back nxt
 
@@ -39,8 +37,7 @@ pub func bfs_distances (start: n) -> (neighbors: n -> #[n] ! { | e }): map.Map [
     let q: deque.Deque (n, U32) = deque.empty ()
     q := self.push_back (start, 0u32)
     for ever:
-      let (next_q, popped) = q.pop_front
-      q := next_q
+      (q, let popped) := self.pop_front
       let $Just (cur, d) = popped else:
         return dist
       use nexts <- neighbors cur
@@ -73,8 +70,7 @@ pub func bfs_shortest_path (start: n)
     let q: deque.Deque n = deque.empty ()
     q := self.push_back (@copy start)
     for ever:
-      let (next_q, popped) = q.pop_front
-      q := next_q
+      (q, let popped) := self.pop_front
       let $Just cur = popped else:
         return $Nothing
       use reached <- is_goal cur
@@ -82,8 +78,7 @@ pub func bfs_shortest_path (start: n)
         return $Just (reconstruct_path start cur parent)
       use nexts <- neighbors cur
       for nxt in nexts:
-        let (next_v, added) = set.insert_new (@copy nxt) visited
-        visited := next_v
+        (visited, let added) := set.insert_new (@copy nxt) self
         if added:
           parent := self.insert (@copy nxt) (@copy cur)
           q := self.push_back nxt
@@ -97,8 +92,7 @@ pub func dijkstra (start: n) -> (neighbors: n -> #[(n, U64)] ! { | e }): map.Map
     let pq: heap.PriorityQueue [U64, n] = heap.pq_empty ()
     pq := self.push 0u64 start
     for ever:
-      let (next_pq, popped) = pq.pop
-      pq := next_pq
+      (pq, let popped) := self.pop
       let $Just (d, cur) = popped else:
         return dist
       if let $Just best = dist.get cur:
@@ -126,8 +120,7 @@ pub func dijkstra_goal (start: n)
     let pq: heap.PriorityQueue [U64, n] = heap.pq_empty ()
     pq := self.push 0u64 (@copy start)
     for ever:
-      let (next_pq, popped) = pq.pop
-      pq := next_pq
+      (pq, let popped) := self.pop
       let $Just (d, cur) = popped else:
         return $Nothing
       if let $Just best = dist.get cur:
@@ -169,8 +162,7 @@ pub func toposort (nodes: &[n]) -> (edges: n -> #[n] ! { | e }): Maybe #[n] ! { 
         q := self.push_back u
     let order: #[n] = Array.with_capacity nodes.length
     for ever:
-      let (next_q, popped) = q.pop_front
-      q := next_q
+      (q, let popped) := self.pop_front
       let $Just u = popped else:
         break
       order := @storage.push self (@copy u)
@@ -199,10 +191,8 @@ pub func dfs_preorder (start: n) -> (neighbors: n -> #[n] ! { | e }): #[n] ! { |
     for ever:
       if stack.length == 0:
         return order
-      let (next_st, cur) = stack.pop
-      stack := next_st
-      let (next_v, added) = set.insert_new (@copy cur) visited
-      visited := next_v
+      (stack, let cur) := self.pop
+      (visited, let added) := set.insert_new (@copy cur) self
       if not added:
         continue
       order := @storage.push self (@copy cur)
@@ -225,13 +215,11 @@ pub func dfs_postorder (start: n) -> (neighbors: n -> #[n] ! { | e }): #[n] ! { 
     for ever:
       if stack.length == 0:
         return order
-      let (next_st, (cur, expanded)) = stack.pop
-      stack := next_st
+      (stack, let (cur, expanded)) := self.pop
       if expanded:
         order := @storage.push self cur
       else:
-        let (next_v, added) = set.insert_new (@copy cur) visited
-        visited := next_v
+        (visited, let added) := set.insert_new (@copy cur) self
         if not added:
           continue
         stack := @storage.push self (@copy cur, true)
@@ -253,8 +241,7 @@ pub func bfs_01 (start: n) -> (neighbors: n -> #[(n, U32)] ! { | e }): map.Map [
     let dq: deque.Deque (n, U32) = deque.empty ()
     dq := self.push_front (start, 0u32)
     for ever:
-      let (next_dq, popped) = dq.pop_front
-      dq := next_dq
+      (dq, let popped) := self.pop_front
       let $Just (cur, d) = popped else:
         return dist
       if let $Just best = dist.get cur:
@@ -287,8 +274,7 @@ pub func astar (start: n)
     use h0 <- heuristic start
     pq := self.push h0 (0u64, @copy start)
     for ever:
-      let (next_pq, popped) = pq.pop
-      pq := next_pq
+      (pq, let popped) := self.pop
       let $Just (_, (g, cur)) = popped else:
         return $Nothing
       if let $Just best = g_score.get cur:
@@ -418,13 +404,11 @@ pub func scc (nodes: &[n]) -> (edges: n -> #[n] ! { | e }): #[#[n]] ! { | e }
       for ever:
         if stack.length == 0:
           break
-        let (next_st, (cur, expanded)) = stack.pop
-        stack := next_st
+        (stack, let (cur, expanded)) := self.pop
         if expanded:
           finish := @storage.push self cur
         else:
-          let (next_v, added) = set.insert_new (@copy cur) visited
-          visited := next_v
+          (visited, let added) := set.insert_new (@copy cur) self
           if not added:
             continue
           stack := @storage.push self (@copy cur, true)
@@ -448,10 +432,8 @@ pub func scc (nodes: &[n]) -> (edges: n -> #[n] ! { | e }): #[#[n]] ! { | e }
       for ever:
         if stack.length == 0:
           break
-        let (next_st, cur) = stack.pop
-        stack := next_st
-        let (next_s, added) = set.insert_new (@copy cur) seen
-        seen := next_s
+        (stack, let cur) := self.pop
+        (seen, let added) := set.insert_new (@copy cur) self
         if not added:
           continue
         comp := @storage.push self (@copy cur)
@@ -476,15 +458,13 @@ pub func connected_components (nodes: &[n]) -> (neighbors: n -> #[n] ! { | e }):
       visited := v1
       q := self.push_back start
       for ever:
-        let (next_q, popped) = q.pop_front
-        q := next_q
+        (q, let popped) := self.pop_front
         let $Just cur = popped else:
           break
         comp := @storage.push self (@copy cur)
         use nexts <- neighbors cur
         for nxt in nexts:
-          let (next_v, added) = set.insert_new (@copy nxt) visited
-          visited := next_v
+          (visited, let added) := set.insert_new (@copy nxt) self
           if added:
             q := self.push_back nxt
       comps := @storage.push self comp
@@ -503,8 +483,7 @@ pub func mst_kruskal (n: U32) -> (edges: &[(U32, U32, U64)]): (U64, #[(U32, U32,
   for e in sorted:
     let (u, v, w) = e
     if u < n and v < n:
-      let (next_uf, merged) = uf.union u v
-      uf := next_uf
+      (uf, let merged) := self.union u v
       if merged:
         total := self + w
         chosen := @storage.push self (u, v, w)
@@ -523,8 +502,7 @@ pub func is_bipartite (nodes: &[n]) -> (neighbors: n -> #[n] ! { | e }): Maybe (
       let q: deque.Deque n = deque.empty ()
       q := self.push_back start
       for ever:
-        let (next_q, popped) = q.pop_front
-        q := next_q
+        (q, let popped) := self.pop_front
         let $Just cur = popped else:
           break
         let cur_c = color.get_or cur false

@@ -311,6 +311,17 @@ DataField   = Tag* LowerName ":" Type ("=" Expression)?
 - **Type members**: `type Pool.Id = U32` lives in `Pool`'s namespace.
 - **Packed bitfields (`@[packed]`):** A single-constructor `is data` record annotated with `@[packed]` or `@[packed(U8|U16|U32|U64)]` packs `Bool`, integer, flat enum, and range-typed (`0..=15`) fields bit-tightly into a single machine word with static width verification and zero runtime overhead.
 - **Structural derives (`@[derive(...)]`):** `@[derive(Eq, Hash, Ord, Codec)]` synthesizes standard trait implementations (`std/equality`, `std/hash`, `std/ord`, `std/codec`) for `is data` records and sums.
+- **Receiver methods (`@[receiver(p)]`):** On an unqualified `func` in a
+  module, `@[receiver(p)]` also declares the associated function `T.name`,
+  where `T` heads the declared type of parameter `p`. The method takes `p`
+  first and the remaining parameters in their written order, and calls the
+  function. It is inline and has the function's visibility, result, effects,
+  ownership and `where` clause. Every parameter needs a plain name that differs
+  from the function's, and `p` an annotation that starts with an unqualified
+  type name; `io` functions and `[a]` stream parameters are excluded.
+  Anything else is a `receiver_parameter` error. As with a method written by
+  hand, dot calls find `T.name` only when this module declares `T` itself, not
+  an alias or an import. A second declaration of `T.name` is a duplicate.
 - **Length variables in data**: A data record may share a length variable across
   fields (Section 6.2), proving equal length across parallel arrays:
   ```squid
@@ -354,6 +365,10 @@ func square (x: a): a where { Mul a { right: a, out: a } } => x * x
 - `where { T a }` is a compile-time hidden argument resolved statically at each
   concrete use. No runtime dictionaries exist unless passed explicitly as a
   normal record parameter.
+- A clause also supplies the requirements an implementation derives from it.
+  With `Eq a` declared, a body can compare `#[a]`, `(a, a)` or `Maybe #[a]`.
+  Exactly one implementation must match the compound type, and the declared
+  clauses must supply every trait it needs in turn, up to eight levels deep.
 - On a type variable `c` with `where { Collection c }`, `c.item` names the
   output type (qualify as `Collection.item c` if ambiguous).
 - **Sound read-only trait lifting:** Any trait parameter whose operations only
@@ -476,7 +491,7 @@ unique ownership (`own`) rather than separate grow/resize types:
 | `#[n; T]` | Fixed / length-linked | Statically fixed length with literal or symbolic linear length arithmetic (`n`, `n + 1`, `a + b`, `n - 1`); shares length across fields or parameters, proves equal length at zero runtime cost, accepts `0..<n` indices without bounds checks, stays zero-runtime (stack / static `.bss`) across `@[inline]` tuple returns and flat records / single-constructor structs, propagates element domains (`#[N; 0..M]`) to downstream indexing, and forbids length changes |
 | `#[k..; T]` | Minimum-length / non-empty | Contiguous array statically guaranteed to hold at least `k` elements (e.g. `#[1..; T]` non-empty array created via `Array.non_empty` or literals, permitting total `head` / `last` / `reduce` without `Maybe`) |
 | `%[T]` | Packed sequential (`Packed T`) | Non-indexable sequential array optimized for dense storage and streaming `for` loops. Lowers to split-stream storage for sum types (dense `U8` tag stream + per-variant contiguous payload streams, with fused `for`+`case` dispatch), Structure-of-Arrays (SoA) columns for multi-field records and tuples (loading only touched columns), and contiguous flat cursors for scalars. Supports `push` / `pop` / `reserve` / `extend` / `length` / `@copy` / `@freeze` (`*%[T]`) / `to_array`, while rejecting indexing (`p[i]`), slicing (`&p[a..b]`), and element links (`^p[i]`). |
-| `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`@freeze` (`*~[T]`)/`@copy` CoW, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
+| `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`@freeze` (`*~[T]`) and `O(1)` `@copy` for flat elements, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
 
 - **Read-only borrow coercion:** A borrowed (non-`own`) parameter of type `#[T]`
   accepts `#[T]`, `#[n; T]`, and `*#[T]`. Inside the callee the array cannot
@@ -502,6 +517,12 @@ unique ownership (`own`) rather than separate grow/resize types:
   requires new evidence. Every branch and loop path reaching the
   access must preserve the bound. A computed member can depend on
   other fields and does not establish an independent record path.
+- **Rows inside records** can use a separate local bound for each
+  dimension. A check against `state.rows[i].length` applies to that
+  row with the same index binding or constant. Writing a cell
+  preserves both lengths. Replacing a row, popping a cell or truncating
+  the row requires a fresh bound for the cells. Such edits preserve
+  the number of rows.
 - **Case guards** must prove their own indexed accesses. In a single
   pattern row, a match such as `[head, ..., last]` establishes a minimum
   length of two for the guard and its arm. An access guarded by
@@ -936,6 +957,9 @@ Range       = Expression ".." Expression
   as in `Result [a, b]`. The stream carries a fresh accumulator type and
   an effect row shared by the consumer step and the traversal. Its
   representation is `(own s -> (a -> Step s ! { | e })) -> (own s -> Step s ! { | e })`.
+  All uses of the same stream binding must agree on `s`, including
+  uses in mutually exclusive branches. A loop's accumulator includes
+  the values it carries between items.
   A named stream is consumed by a read, including transfer to another
   binding. The new name receives the remaining traversal and keeps any
   input loans live until its last use. The ordinary control-flow rules
@@ -1169,14 +1193,17 @@ let reach = robots
 IfExpr     = "if" Expression "then" Expression "else" Expression
 CaseExpr   = "case" Expression,+ "of" NEWLINE INDENT Arm+ DEDENT
 Arm        = PatternRow ("|" PatternRow)* ("if" Expression)? "=>"
-             (Expression | YieldStmt | Suite)
+             (Expression | YieldStmt | Suite | Rebind)
 ForkExpr   = "fork" LowerName,+ ":" Suite
 RegionExpr = "region" ":" Suite
 ```
 
-- `case` must be exhaustive; guards do not contribute to coverage. Value `case`
+- `case` must be exhaustive. Guards do not contribute to coverage. Value `case`
   arms must agree on their result type. A path that exits an enclosing
-  result scope supplies no local value. In a producer, a statement `case`
+  result scope supplies no local value. A statement `case` arm can also
+  contain a suite or a single rebinding after `=>`, such as
+  `0 => state.hits := self + 1`. Inline and indented updates carry the same
+  bindings to subsequent statements. In a producer, a statement `case`
   can yield or forward inline or from a suite (Section 8.2).
 - In a single-input `case` arm, `if let`, `else let`, or `let ... else:`, a
   template pattern such as `$"*{operand}"` or `$"{left}->{right}"` matches the
@@ -1312,11 +1339,14 @@ for a container and the storage reachable through its elements.
      incoming path keeps them distinct.
    - In a returned tuple or record, a local owner can move alongside later
      observations of its value. For example, `return (work, work.costs.length)`
-     returns one owner and a number. The observation can use fields, indexed
-     reads, scalar operations and pure read-only functions with flat results.
-     For a flat array, `return (xs, @copy xs)` also gives independent
-     results. A view, another move or a consuming call on the same owner
-     cannot take the place of an observation.
+     returns one owner and a number. Other owners may appear between the
+     move and the read, as in `return (xs, ys, xs.length + ys.length)`.
+     Each element of an intervening literal must be independent of the moved
+     storage. The observation can use fields, indexed reads, scalar operations
+     and pure read-only functions with flat results.
+     An explicit deep copy such as `return (work, @copy work)` also gives
+     independent results. A view, another move or a consuming call on the
+     same owner cannot take the place of an observation.
    - When `case` or `if let` matches a single deeply owned value, a
      constructor pattern such as `$Ok bytes` can transfer the payload to
      its direct binding. The input must be fresh or a local that can move
@@ -1426,10 +1456,15 @@ for a container and the storage reachable through its elements.
      borrowed. This applies through a generic forwarding function and
      when a row is removed from the result. In `#[row | row <- rows]`
      the borrow can end at the last read of the result whether `rows`
-     is an array, a cursor or a stream. Use `#[row.copy | row <- rows]`
-     for an independent snapshot of each row.
-     For a method selected by
-     result type, such as `collect`, its signature determines which parts
+     is an array, a cursor or a stream. Use `rows.copy` for an existing
+     array or `#[row.copy | row <- source]` for a stream of rows.
+   - In an array built directly by `produce collect:`, the producer
+     transfers ownership of its rows if each `yield` gives a fresh row or
+     moves a uniquely owned local on its last read. A local created outside
+     a loop cannot move into the array on each iteration. A forwarded
+     emitter or a collector that can store one item more than once keeps
+     the conservative sharing rule. This transfer inserts no copies.
+   - For a method selected by result type, such as `collect`, its signature determines which parts
      may be shared. Determining the outer type selects the method even if
      the types of its elements are still open.
    - A callback stored in an aggregate must meet the same result
@@ -1464,11 +1499,17 @@ for a container and the storage reachable through its elements.
      borrows the entire input and preserves the reader's effects. This
      conversion cannot transfer ownership or return a borrowed view.
 4. **Explicit `@copy` and `@freeze`:**
-   - `@copy x` produces an independent owner. Copying an array copies its
-     slots in `O(n)`. Shared elements stay shared, including frozen
-     handles. To edit the inner arrays of `rows`, use
-     `#[row.copy | row <- rows]`. When `x` is already linear at its last use,
-     `@copy x` compiles to a zero-cost move.
+   - `@copy x` copies owned storage recursively. If `rows` contains the
+     same mutable array twice, `rows.copy` gives each slot an independent
+     row. Both rows and the original can then be edited separately.
+     Copying a view, link or closure preserves its borrow, including when
+     it is an element of a copied array. A temporary input such as
+     `@copy (iter.collect_array source)` releases its loan when the copy
+     finishes if the result retains no borrowers.
+   - Copy cost depends on the total data copied. A sequence of flat
+     elements can share its tree until an edit, so copying it takes
+     `O(1)`. Copying a sequence of writable arrays also copies the rows.
+     An explicit copy may become a move at the last use of a unique value.
    - `@freeze x`: `O(1)` linear transfer `own T -> *T` (same memory, zero copy).
      A generic `own #[a]` may be frozen when the concrete element is flat.
      Specializations containing borrows, storage or callables are rejected.
@@ -1543,14 +1584,18 @@ Iteration = "let"? Pattern "in" (Range | Expression)
     travel in the accumulator. Fallthrough, a pattern miss and `continue`
     request another item. A local `break` stops this producer. A jump to
     an enclosing loop or an early function return stops each intervening
-    push traversal and resumes at its lexical destination. Producers must
-    propagate a consumer stop before producing another item.
+    push traversal and resumes at its lexical destination. The destination
+    supplies the expected result type for the return expression, including
+    literals and callbacks inside a tuple. Producers must propagate a
+    consumer stop before producing another item.
   - Ranges and known indexed storage retain direct traversal. Known
-    function sources receive the step and seed directly. A known nominal
-    type with `drive_steps` and no `iter` uses that push method. Other
-    known iterables use `iter` and `next`. When the receiver type is unresolved,
-    the loop constrains the consumer and seed together and selects
-    `drive_steps` at specialization. The prelude supplies implementations
+    function sources receive the step and seed directly. A type that declares
+    `drive_steps` uses that push method, whether or not it also declares
+    `iter`. Other iterables use `iter` and `next`. The choice is the same
+    when the receiver type is unresolved: the loop constrains the consumer
+    and seed together and selects `drive_steps` at specialization. The
+    prelude's own ranges and cursors yield the same items through both
+    protocols, and the compiler may use either for them. The prelude supplies implementations
     for functions, arrays, views, packed arrays, sequences, array and
     sequence cursors, and forward, reversed and stepped ranges. A cursor
     streams only the remaining items. An array cursor at or beyond the
@@ -1562,12 +1607,15 @@ Iteration = "let"? Pattern "in" (Range | Expression)
     An explicit `Seq.iter` cursor borrows its sequence. Calling `next` twice on
     the same cursor reads the same position. The returned cursor advances
     by one element.
-  - A push step takes ownership of its state. If a loop carries an
-    unowned, non-scalar parameter, an unresolved source must support
-    cursor traversal. For example, updating the count in a borrowed
-    record need not consume the record's other fields. To use a push
-    source here, carry just the scalar count and update the record
-    after the loop, or take ownership of the record.
+  - A push step takes ownership of its state. In a loop over a push source,
+    or a source whose type is unresolved, a borrowed parameter cannot carry
+    storage such as an array, a view, or a record holding one, even when the
+    loop changes just a scalar field of it. Such a loop is a
+    `loop_ownership` error. Carry the changed part in a local and rebuild the
+    value after the loop, or take the parameter with `own`. Values without
+    storage are copied and need no `own`. A loop over a known cursor or
+    indexed source can still update a scalar field of a borrowed record in
+    place.
   - `for[label]? pat := in place:` (value-semantic in-place element update;
     `for let pat := in` is rejected). `place` must denote a local variable or
     field/index place (`xs`, `state.tokens`, `grid[r]`) holding an owned
@@ -1714,10 +1762,14 @@ AbortStmt      = "abort" Expression
   installation function. Each installation evaluates its initializers afresh.
   Operation definitions use `func` and the effect's parameter and result types.
   Scoped handler statements can still update a caller's bindings.
-- A local handler value immediately followed by `return use @handle h body`
-  at the end of a function can consume an owned initializer. Here `h` names
-  that binding and `body` is a separate, unqualified thunk name. This
-  installation is single-use and executes in the enclosing frame. A handler
+- A local handler value can consume an owned initializer when the very next
+  statement installs it with `use result <- @handle h body` and `h` is not
+  named again. The result can also be unpacked by a pattern, discarded or
+  returned with `return use`. Here `h` names that binding and `body` is a
+  separate, unqualified thunk name. This installation is single-use and
+  executes in the enclosing frame. Unless it is returned directly, its setup
+  cannot use `return`, and its `try`, `catch` and `finally` suites cannot use
+  `break`, `continue` or a targeted return. A handler
   that escapes, is aliased or can run again cannot move a captured owner.
 - With no run binder, the body runs once and its value passes through.
   A run binder and `try` occur together. The first statement of `try` invokes

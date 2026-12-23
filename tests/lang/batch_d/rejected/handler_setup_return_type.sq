@@ -1,0 +1,16 @@
+// rejects: type_mismatch
+type Log is effect = { write: U32 -> Unit }
+func f (n: Maybe U32) -> (body: Unit -> U32 ! { Log }): String =>
+  let log: Log = handler run:
+    let $Just seed = n else: return "early"
+    let total = seed
+    func write v => total := self + v
+    try:
+      use a <- run ()
+      return a + total
+  use r <- @handle log body
+  return if r == 0 then "zero" else "other"
+func work (): U32 ! { Log } =>
+  use Log.write 2
+  return 42
+io main (): U32 => (f ($Just 1) work).length

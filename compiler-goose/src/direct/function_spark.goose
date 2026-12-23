@@ -80,6 +80,10 @@ let SIMD_v128_andnot: u32 = 79;
 let SIMD_v128_or: u32 = 80;
 let SIMD_v128_xor: u32 = 81;
 let SIMD_v128_bitselect: u32 = 82;
+let SIMD_f32x4_pmin: u32 = 234;
+let SIMD_f32x4_pmax: u32 = 235;
+let SIMD_f64x2_pmin: u32 = 246;
+let SIMD_f64x2_pmax: u32 = 247;
 let SIMD_v128_any_true: u32 = 83;
 let SIMD_v128_store32_lane: u32 = 90;
 let SIMD_v128_load32_zero: u32 = 92;
@@ -3668,7 +3672,7 @@ fn tryEmitVectorForLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -4371,7 +4375,7 @@ fn tryEmitVectorReductionLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var element_offset: u32 = 0;
@@ -5365,7 +5369,7 @@ fn peelStreamExpr(m: const Module&, id: u32) -> u32 {
         if cur == 0 { return 0; }
         let n = m.node(cur);
         if n.tag == core::Tag.return_ && n.c == 0 { cur = n.a; continue; }
-        if (n.tag == core::Tag.suite || n.tag == core::Tag.block_) && m.children(cur).len == 1 {
+        if (n.tag == core::Tag.suite || n.tag == core::Tag.block_) && n.c == 0 && m.children(cur).len == 1 {
             cur = m.children(cur)[0];
             continue;
         }
@@ -5471,25 +5475,13 @@ struct StreamReduction {
 
 // A push stream carries Step acc. Only optimize adapters whose structure
 // proves that every visited element continues, including rejected elements.
-fn streamPayload(g: Generator&, ty: Ty) -> Ty {
-    if tagOf(g, ty) != wasmty::Tag.nominal { return 0; }
-    let cases, err = g.types.variants(ty);
-    if err != Error.none || cases.len != 1 { return 0; }
-    let payload = g.types.variant_payloads[cases.payloads];
-    if tagOf(g, payload) != wasmty::Tag.record || g.types.node(payload).b != 2 ||
-        g.types.findField(payload, g.types.fieldName("more")) != 0 ||
-        g.types.findField(payload, g.types.fieldName("value")) != 1 ||
-        g.types.recordField(payload, 0).ty != wasmty::boolean { return 0; }
-    return g.types.recordField(payload, 1).ty;
-}
-
 // Every nested producer wraps the running step in another Step. Each
 // wrapper adds one Boolean before the single U32 accumulator.
 fn nestedSteps(g: Generator&, value: Val) -> u32 {
     if value.len < 3 || value.len > stream_pipeline_limit { return 0; }
     var ty = value.ty;
     for _ in 1..value.len {
-        ty = streamPayload(g, ty);
+        ty = g.types.stepPayload(ty);
         if ty == 0 { return 0; }
     }
     if ty != wasmty::u32_ { return 0; }
@@ -5498,7 +5490,7 @@ fn nestedSteps(g: Generator&, value: Val) -> u32 {
 
 fn stepAccumulator(g: Generator&, value: Val) -> Ty {
     if value.len != 2 && value.len != 3 { return 0; }
-    let acc = streamPayload(g, value.ty);
+    let acc = g.types.stepPayload(value.ty);
     if acc == 0 { return 0; }
     if value.len == 2 && acc == wasmty::u32_ { return acc; }
     if value.len == 3 && tagOf(g, acc) == wasmty::Tag.tuple {
@@ -5876,7 +5868,7 @@ fn streamPairBindings(m: const Module&, stmt: u32, param: u32) -> u32, u32 {
 // A direct continue_with constructor introduces a true flag and forwards
 // every word of its argument. Only fresh inline results can carry this fact.
 fn noteStepSeed(g: Generator&, f: Fn&, target: BindingRef, root: u32, param: u32, arg: Val, result: Val) {
-    if param == 0 || arg.len + 1 != result.len || streamPayload(g, result.ty) != arg.ty { return; }
+    if param == 0 || arg.len + 1 != result.len || g.types.stepPayload(result.ty) != arg.ty { return; }
     let m .= g.units[target.unit - 1];
     let flag, value = streamStepFields(m, forwardingRoot(m, root));
     if flag == 0 || !isConstIntVal(m, flag, 1) || localRef(m, value) != param { return; }
@@ -6357,7 +6349,7 @@ fn extremumCall(g: Generator&, kc: const KnownClosure&, id: u32, acc: u32, x: u3
 recursive fn planGroup(g: Generator&, f: const Fn&, state: Val, callback: Val, item: Ty, flags: u32,
     plan: GroupStep[16]&, count: i64&) -> bool {
     if state.len == 0 || callback.len != 2 || tagOf(g, callback.ty) != wasmty::Tag.function { return false; }
-    let payload = streamPayload(g, state.ty);
+    let payload = g.types.stepPayload(state.ty);
     let outer = g.types.node(callback.ty);
     if payload == 0 || outer.a != payload || tagOf(g, outer.b) != wasmty::Tag.function { return false; }
     let layout, err = g.types.layout(payload);
@@ -6405,7 +6397,7 @@ recursive fn planGroup(g: Generator&, f: const Fn&, state: Val, callback: Val, i
 
 fn prepareGroupStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, flags: u32, plan: GroupStep[16]&) -> i64, u32 {
     let m .= g.units[f.unit - 1];
-    if g.s.replaying || g.runtime_().has_fork || info.pattern == 0 || m.node(info.body).tag != core::Tag.suite ||
+    if g.s.replaying || mayFork(g, f) || info.pattern == 0 || m.node(info.body).tag != core::Tag.suite ||
         m.pattern(info.pattern).tag != core::PatternTag.bind || isShadowVal(g, state) { return 0, 0; }
     // Only the canonical loop may overwrite the private iteration locals.
     // The remaining statements check demand and forward the new state.
@@ -6438,7 +6430,7 @@ fn prepareGroupStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state:
         let child = streamYieldTarget(g, f, idx, tm.children(suite), acc, element, selection);
         if child < 0 || !selection.consecutive { return 0, 0; }
         callback = kc.caps[0];
-        root = Val { streamPayload(g, state.ty), state.start + 1, state.len - 1 };
+        root = Val { g.types.stepPayload(state.ty), state.start + 1, state.len - 1 };
         root_flags >>= 1;
     }
     // Each node owns a distinct flag in the bounded carry. A single
@@ -6647,10 +6639,11 @@ fn streamPush(g: Generator&, kc: const KnownClosure&, payload: Ty) -> bool {
 // prefix can skip input even if the remaining consumer is opaque. Only a
 // complete match ending in continue_with (push acc x) may cache the array.
 fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u32,
-    bounds: StreamBound[8]&, depth: u32&, selection: StreamSelection&) -> Ty {
+    bounds: StreamBound[8]&, depth: u32&, selection: StreamSelection&, first_only: bool = false) -> Ty {
     var idx = first;
     var ty = payload;
-    for _ in 0..stream_pipeline_limit {
+    for hop in 0..stream_pipeline_limit {
+        if first_only && hop != 0 { return 0; }
         if idx < 0 || ty == 0 { return 0; }
         let kc = f.known_closures[idx];
         if kc.cap_count == 0 {
@@ -6692,7 +6685,7 @@ fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u3
             ty = pair[1];
             idx = next;
         } else {
-            ty = streamPayload(g, ty);
+            ty = g.types.stepPayload(ty);
             if ty == 0 { return 0; }
             idx = streamYieldTarget(g, f, idx, stmts, acc, x, selection, depth);
             if idx < 0 { return 0; }
@@ -6710,6 +6703,17 @@ fn hasStreamSkip(bounds: const StreamBound[8]&, depth: u32, start: u32 = 0) -> b
     return false;
 }
 
+fn forwardsStreamStep(g: Generator&, f: Fn&, kc: const KnownClosure&, seed: Val) -> bool {
+    if kc.cap_count == 0 || !g.hasUnit(kc.unit) { return false; }
+    let first = findKnownClosure(f, kc.fn_local, kc.env_local);
+    if first < 1 { return false; }
+    var bounds: StreamBound[8] = [StreamBound.forward; 8];
+    var depth: u32 = 0;
+    var selection = StreamSelection { consecutive: true, .. };
+    let _ = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth, selection, true);
+    return selection.forwards;
+}
+
 fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val, repetitions: u32 = 0) -> bool {
     if step.len != 2 || tagOf(g, step.ty) != wasmty::Tag.function { return false; }
     let first = findKnownClosure(f, w(g, step, 0), w(g, step, 1));
@@ -6718,7 +6722,9 @@ fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val, repetitions:
     // This is an inlining decision only. A candidate filter is worth
     // following until the loop can prove (or reject) consecutive values.
     var selection = StreamSelection { consecutive: true, .. };
-    let array = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth, selection);
+    let extra = repetitions >= stream_pipeline_limit;
+    let array = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth, selection, extra);
+    if extra { return selection.forwards; }
     if hasStreamSkip(bounds, depth) { return true; }
     if repetitions == 0 { return false; }
     // With a statically known map/filter continuation the next call
@@ -7048,6 +7054,31 @@ fn singleStreamTraversal(g: Generator&, m: const Module&, root: u32, step: u32, 
         streamField(m, send.a, localRef(m, source.a), "drive_steps"));
 }
 
+// A map or filter binds a driver once, applies it to a new step and
+// the incoming seed, and returns its result. A take wraps the seed with
+// a remaining count. The callback walk checks the actual forwarding.
+fn singleStreamAdapter(m: const Module&, body: const core::Body&, take: bool) -> bool {
+    let params = m.bodyParameters(body);
+    if params.len != 4 { return false; }
+    let suite = unwrapStreamBody(m, body.root);
+    if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { return false; }
+    let stmts = m.children(suite);
+    if stmts.len != (if take { 5 } else { 3 }) { return false; }
+    let items = m.node(stmts[0]);
+    let out = m.node(stmts[if take { 2 } else { 1 }]);
+    if items.tag != core::Tag.bind || capturedDriver(m, items.b, params[1].binding) == 0 ||
+        out.tag != core::Tag.bind { return false; }
+    let ok, driver, cb, seed = matchCurriedApply2(m, out.b);
+    if !ok || driver != items.a || m.node(cb).tag != core::Tag.closure { return false; }
+    if !take {
+        let ret = m.node(stmts[2]);
+        return ret.tag == core::Tag.return_ && localRef(m, ret.a) == out.a && localRef(m, seed) == params[3].binding;
+    }
+    if m.node(stmts[1]).tag != core::Tag.if_stmt || m.node(seed).tag != core::Tag.product { return false; }
+    let pair = m.children(seed);
+    return pair.len == 2 && localRef(m, pair[0]) == params[0].binding && localRef(m, pair[1]) == params[3].binding;
+}
+
 // A suffix does not report how many items preceded it. Only move a
 // downstream skip across a single traversal. A chain or flat_map needs
 // the unspent count for later producers. Stop at opaque calls and lambdas.
@@ -7085,22 +7116,8 @@ fn wholeStreamSkips(g: Generator&, f: Fn&) -> u32 {
                 localRef(m, args[3]) != params[params.len - 1].binding { break; }
             continue;
         }
-        // map, filter and take each bind the input driver and call it just once.
-        // matchStreamPipeline checks the callbacks and their counter layout.
-        let take = name == "take" && stmts.len == 5;
-        if params.len != 4 || (!take && ((name != "map" && name != "filter") || stmts.len != 3)) { break; }
-        let items = m.node(stmts[0]);
-        let out = m.node(stmts[if take { 2 } else { 1 }]);
-        if items.tag != core::Tag.bind || capturedDriver(m, items.b, params[1].binding) == 0 ||
-            out.tag != core::Tag.bind { break; }
-        let ok, driver, cb, seed = matchCurriedApply2(m, out.b);
-        if !ok || driver != items.a || m.node(cb).tag != core::Tag.closure { break; }
-        if take {
-            if m.node(stmts[1]).tag != core::Tag.if_stmt || m.node(seed).tag != core::Tag.product { break; }
-            let pair = m.children(seed);
-            if pair.len != 2 || localRef(m, pair[0]) != params[0].binding ||
-                localRef(m, pair[1]) != params[3].binding { break; }
-        } else if localRef(m, seed) != params[3].binding { break; }
+        if name != "map" && name != "filter" && name != "take" { break; }
+        if !singleStreamAdapter(m, body, name == "take") { break; }
     }
     return count;
 }
@@ -7131,7 +7148,7 @@ fn prepareStreamSuffix(g: Generator&, f: Fn&, root: u32, params: const u32[16]&,
     if offset.ty != wasmty::u32_ || tagOf(g, source.ty) == wasmty::Tag.function ||
         !streamSuffixBridge(g.units[f.unit - 1], root, params) { return Error.none; }
     let seed, _ = bindGet(g, f, params[3]);
-    if seed.len == 0 || isShadowVal(g, seed) || streamPayload(g, after) != seed.ty { return Error.none; }
+    if seed.len == 0 || isShadowVal(g, seed) || g.types.stepPayload(after) != seed.ty { return Error.none; }
     var available = wholeStreamSkips(g, f);
     if available == 0 { return Error.none; }
     var bounds: StreamBound[8] = [StreamBound.forward; 8];
@@ -7268,7 +7285,7 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
     let stepped = tagOf(g, state.ty) == wasmty::Tag.nominal;
     if stepped {
         if state.len != 3 { return false, Error.none; }
-        let payload = streamPayload(g, state.ty);
+        let payload = g.types.stepPayload(state.ty);
         if payload == 0 || tagOf(g, payload) != wasmty::Tag.array { return false, Error.none; }
         let body = unwrapStreamBody(m, info.body);
         if body == 0 || (m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_) { return false, Error.none; }
@@ -7351,12 +7368,12 @@ recursive fn cursorPush(m: const Module&, body: u32, state: u32, back: u32, dept
 // Every backedge keeps the same array or appends to it through a
 // single known consumer. No other code can resize the carried array.
 fn streamCursor(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals) -> u32, Val {
-    if info.kind == core::LoopKind.update_ || g.runtime_().has_fork || f.append_slot != 0xffffffff { return 0, neverVal(); }
+    if info.kind == core::LoopKind.update_ || mayFork(g, f) || f.append_slot != 0xffffffff { return 0, neverVal(); }
     let m .= g.units[f.unit - 1];
     for carry, ci in m.loopCarries(id) {
         let state = g.s.vals[iteration.start + ci];
         if carry.backedge == 0 || state.len != 3 { continue; }
-        let payload = streamPayload(g, state.ty);
+        let payload = g.types.stepPayload(state.ty);
         if payload == 0 || tagOf(g, payload) != wasmty::Tag.array { continue; }
         let push, step = cursorPush(m, info.body, carry.iteration, carry.backedge, 0);
         if push == 0 { continue; }
@@ -7387,7 +7404,7 @@ fn prepareStreamCursor(g: Generator&, f: Fn&, id: u32, state: Val) -> bool {
 // Seeking is independent of that cache and also works for other consumers.
 fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
     source: Val, index: u32, end: u32&, ptr_view_step: u32, range_step: u32&, allow_collect: bool = true) -> bool {
-    if g.runtime_().has_fork || f.append_slot != 0xffffffff || info.pattern == 0 ||
+    if mayFork(g, f) || f.append_slot != 0xffffffff || info.pattern == 0 ||
         (info.kind != core::LoopKind.range && info.kind != core::LoopKind.array) { return false; }
     if info.kind == core::LoopKind.array && tagOf(g, source.ty) != wasmty::Tag.array &&
         tagOf(g, source.ty) != wasmty::Tag.view { return false; }
@@ -7396,7 +7413,7 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
     if carries.len != 1 || carries[0].backedge == 0 { return false; }
     let state = g.s.vals[iteration.start];
     if state.len < 2 { return false; }
-    let payload = streamPayload(g, state.ty);
+    let payload = g.types.stepPayload(state.ty);
     if payload == 0 { return false; }
     let pat = m.pattern(info.pattern);
     if pat.tag != core::PatternTag.bind { return false; }
@@ -7943,7 +7960,7 @@ fn tryEmitArrayStreamVectorReduce(
     complete: bool&,
 ) -> Error {
     plan = SparkVecPlan {};
-    if g.runtime_().has_fork || info.pattern == 0 || info.body == 0 { return Error.none; }
+    if mayFork(g, f) || info.pattern == 0 || info.body == 0 { return Error.none; }
     var arr_base = range.base;
     var mem: u32 = 0;
     let kind = tagOf(g, source.ty);
@@ -8241,7 +8258,7 @@ fn generatorChoice(g: Generator&, f: const Fn&, source: Val, member: u32, kc: Kn
 // Reuse the literal generator's vector loop and its scalar tail. Limit
 // duplication to two choices, testing the table slot once per array.
 fn tryEmitKnownVectorGenerate(g: Generator&, f: Fn&, source: Val, count: u32, element: Ty, step: u32, index: u32, base: u32) -> Error {
-    if source.len != 2 || !isSparkLaneTag(tagOf(g, element)) || g.runtime_().has_fork { return Error.none; }
+    if source.len != 2 || !isSparkLaneTag(tagOf(g, element)) || mayFork(g, f) { return Error.none; }
     let known = findKnownClosure(f, w(g, source, 0), w(g, source, 1));
     if known >= 0 {
         let kc = f.known_closures[known];
@@ -8290,7 +8307,7 @@ fn tryEmitVectorGenerateLoop(
     kc: const KnownClosure&,
     target: u32 = 0xffffffff,
 ) -> Error {
-    if g.runtime_().has_fork || !isSparkLaneTag(elem_tag) {
+    if mayFork(g, f) || !isSparkLaneTag(elem_tag) {
         return Error.none;
     }
     var plan = SparkVecPlan {};
@@ -8453,7 +8470,7 @@ fn tryEmitZippedStreamVectorReduceImpl(
     seed_flags: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var pushes = false;
@@ -8828,7 +8845,7 @@ fn tryEmitMaskedRangeU32ReduceImpl(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     let mr = matchMaskedRangeU32Reduce(g, f, loop_id, info, iteration, carry_in_place);
@@ -9225,7 +9242,7 @@ fn tryEmitVec3MaybeReductionLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var arr_b: u32 = 0;
@@ -9494,7 +9511,7 @@ fn tryEmitVectorEscapeLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
 
@@ -10178,7 +10195,7 @@ fn tryEmitAffineInitLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var s_ci: i64 = -1;
@@ -10800,7 +10817,7 @@ fn tryEmitAosF32RecordLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -12978,7 +12995,7 @@ recursive fn tryEmitFastPushRangeLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     let plan = analyzeFastPushRangeLoop(g, f, loop_id, info, iteration, carry_in_place);
@@ -13037,7 +13054,7 @@ fn tryEmitEuclideanGcdLoop(
     carry_in_place: const bool[64]&,
     done: bool&,
 ) -> Error {
-    if done || g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if done || mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return Error.none;
     }
     var a_ci: i64 = -1;
@@ -14518,7 +14535,7 @@ fn tryEmitU8ElementwiseForLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -14849,7 +14866,7 @@ fn tryEmitU8PopcntAndLoop(
     zipped_views: Vals = Vals {},
     ptr_view: bool = false,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     let is_array = info.kind == core::LoopKind.array;
     if (!is_array && info.kind != core::LoopKind.range) || info.pattern == 0 || info.body == 0 {
         return Error.none;
@@ -15146,7 +15163,7 @@ fn tryEmitU8CasePackU64Loop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || wasm::memory64Enabled() {
+    if mayFork(g, f) || wasm::memory64Enabled() {
         return Error.none;
     }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
@@ -15657,7 +15674,7 @@ fn tryEmitU8CaseAndAdjacentLoop(
     source: Val = neverVal(),
     ptr_view: bool = false,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     let is_array = info.kind == core::LoopKind.array;
     if (!is_array && info.kind != core::LoopKind.range) || info.pattern == 0 || info.body == 0 {
         return Error.none;
@@ -16729,7 +16746,7 @@ fn tryEmitU8EarlyExitLoop(
     zipped_views: Vals = Vals {},
     ptr_view: bool = false,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     let is_array = info.kind == core::LoopKind.array;
     if (!is_array && info.kind != core::LoopKind.range) || info.pattern == 0 || info.body == 0 {
         return Error.none;
@@ -16940,7 +16957,7 @@ fn tryEmitU8ViewStreamLoop(
     end_local: u32,
     ptr_view: bool,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.array || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -17703,7 +17720,7 @@ fn tryEmitU8BitmaskPackLoop(
     index: u32,
     end_local: u32,
 ) -> bool, bool, Error {
-    if g.runtime_().has_fork { return false, false, Error.none; }
+    if mayFork(g, f) { return false, false, Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return false, false, Error.none;
     }
@@ -18322,7 +18339,7 @@ fn prepareThresholdSkipLoop(
     end_loc: u32,
 ) -> ThresholdSkipPlan {
     var plan = ThresholdSkipPlan {};
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return plan;
     }
 
@@ -18965,7 +18982,7 @@ fn tryEmitU64BitwiseForLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork { return Error.none; }
+    if mayFork(g, f) { return Error.none; }
     if info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
@@ -19313,7 +19330,7 @@ fn tryEmitLinesParseU32SimdLoop(
     slots: Words,
     carry_in_place: const bool[64]&,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return Error.none;
     }
 

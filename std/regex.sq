@@ -1417,22 +1417,6 @@ func match_at (re: Regex) -> (hay: #[U8]) -> (start: U32): U32 =>
 
 // --- SIMD-accelerated unanchored search starting at `from` ---
 
-func ctz16 (mask: U32): U32 =>
-  let n: U32 = 0
-  let m = mask
-  if (m & 0xff) == 0:
-    n := self + 8
-    m := self >> 8
-  if (m & 0xf) == 0:
-    n := self + 4
-    m := self >> 4
-  if (m & 0x3) == 0:
-    n := self + 2
-    m := self >> 2
-  if (m & 0x1) == 0:
-    n := self + 1
-  return n
-
 func find_two_quads (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
   let $Regex { has_dfa, dfa_trans, dfa_accept, pf_bytes, pf_offs, pf_max_end } = re
   let n = hay.length
@@ -1466,12 +1450,7 @@ func find_two_quads (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32)
       mb := simd.u64_and self (simd.u8_eq (simd.load_u8x16 (i + ob + 3) hay) vb3)
     let mask = simd.u8_bitmask (simd.u64_or ma mb)
     if mask != 0:
-      let m = mask
-      for ever:
-        if m == 0:
-          break
-        let lane = ctz16 m
-        m := self & (self - 1)
+      for lane in mask.ones:
         let cand = i + lane
         let end = if has_dfa then match_at_dfa dfa_trans dfa_accept hay cand else match_at_nfa re hay cand
         if end != NO_STATE:
@@ -1512,12 +1491,7 @@ func find_byte_off (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) 
       acc := simd.u64_or self (simd.u8_eq (simd.load_u8x16 (i + o3) hay) v3)
     let mask = simd.u8_bitmask acc
     if mask != 0:
-      let m = mask
-      for ever:
-        if m == 0:
-          break
-        let lane = ctz16 m
-        m := self & (self - 1)
+      for lane in mask.ones:
         let cand = i + lane
         let end = if has_dfa then match_at_dfa dfa_trans dfa_accept hay cand else match_at_nfa re hay cand
         if end != NO_STATE:

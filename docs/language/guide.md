@@ -16,7 +16,7 @@ Examples are complete modules unless introduced as excerpts or project files.
   - `0..<n` / `Index n` (bounded indices) and integer domains (`0..=255`, `1..`, `0..`),
   - `&[T]` / `&[n; T]` (read-only borrowed views),
   - `%[T]` (packed non-indexable sequential storage: SoA record/tuple columns and split-stream sums, equivalent to `Packed T`),
-  - `~[T]` (reversible 16-way SIMD-RRB sequence with O(1) reverse/copy and O(log₁₆ m) split/concat/slice, equivalent to `Seq T`),
+  - `~[T]` (reversible 16-way SIMD-RRB sequence with O(1) reverse, O(1) copy for flat elements and O(log₁₆ m) split/concat/slice, equivalent to `Seq T`),
   - `*T` (shared immutable handle via `@freeze`),
   - `*(A -> B)` (frozen closure value).
   - Collection destructuring patterns `[a, b]`, `[head, ...rest]`, and `[..., last]` work uniformly across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) in `case`, `let`, `if let`, `while let`, and `for`.
@@ -350,8 +350,21 @@ brackets attach directly to `return` with no space; it supplies the target's
 result and skips the rest of the traversal.
 
 Branch-local bindings stay in their branch. Rebinding an existing outer name
-carries out through `if`, `if let`, and the `do:` arms of a statement
-`case`. A return directly in such an arm finishes the arm and discards its
+carries out through `if`, `if let`, and statement `case`. A single update
+can follow the arrow directly. Indent a block for several statements.
+
+```squid
+func count_events (events: #[U32]): (U32, U32) =>
+  let hits = 0u32
+  let misses = 0u32
+  for event in events:
+    case event of
+      0 => misses := self + 1
+      _ => hits := self + 1
+  return (hits, misses)
+```
+
+A return directly in a statement arm finishes the arm and discards its
 value. A nested return in an arm that rebinds an outer name currently reports
 `case_arm_return`. Use an expression `case` when you need the arms' values.
 
@@ -1008,6 +1021,27 @@ then `witness`. `tail.contains` is a bound function; `values.length` is
 lexical receiver shadows a same-named module namespace. Ordinary qualified names
 such as `Array.get` and `geometry.Point.add` still work.
 
+A pipeline or partial application reads best with the collection last, and a
+dot call needs it first. `@[receiver(name)]` gives one function both forms:
+
+```squid
+type Stack a is data = $Stack { items: #[a] }
+
+@[receiver(stack)]
+pub func push (value: a) -> (stack: own Stack a): Stack a =>
+  return $Stack { items: stack.items.push value }
+
+func push_twice (stack: own Stack U32): Stack U32 =>
+  stack := push 1 self
+  return stack.push 2
+```
+
+The attribute names a parameter whose type is a named type. It adds the method
+`Stack.push`, which takes that parameter first and the others in their written
+order, with the same visibility, effects and constraints. Writing the method by
+hand means the same thing, and is still the way to give it another name, order
+or signature.
+
 When dispatch fails, the diagnostic explains it. The client returns
 `diagnostic.explanation` (CLI JSON: `details.explanation`): the operator, the
 member looked up, and each candidate in the order dispatch considered it. A
@@ -1291,6 +1325,24 @@ A helper can return the record with a new sibling field or an updated
 array element and preserve a guard on the array's length. Replacing
 `table`, `left` or `values` needs a fresh proof.
 
+For a table with uneven rows, check the row first and then the column.
+The [nested row example](../../compiler-goose/tests/fixtures/index_rows.sq)
+also shows how to use the row's length as the limit of an inner loop.
+
+```squid
+io edit (n: U32): U32 =>
+  let state = { rows: #[#[10u32, 11], #[20], #[]] }
+  let i = n / 2
+  let j = n % 2
+  if i >= state.rows.length: return 0
+  if j >= state.rows[i].length: return 0
+  state.rows[i][j] := self + 1
+  return state.rows[i][j]
+```
+
+Editing a cell leaves the lengths unchanged. After removing a cell,
+check the row's current length before indexing it again.
+
 A proof that crosses a function call can track **32 named fields**.
 Count the full path, including any fields added by forwarding. At 33
 fields the compiler drops that proof. Strict mode reports
@@ -1388,7 +1440,7 @@ func require condition =>
     return @panic "invalid packet"
   return ()
 
-func exact (values: #[U32]) => func count => require (values.length == count)
+func exact (values: #[U32]) -> count => require (values.length == count)
 
 io decode (xs: #[U32]): U32 =>
   use exact xs 2
@@ -1492,8 +1544,8 @@ readable inline focus gap and specialized leaves (flat buffers, split-stream
 packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, and
 `O(1)` `Seq.repeat` / `Seq.ramp` descriptors). They support indexing (`s[i]`),
 indexed updates (`s[i] := v`), `push`/`pop`/`push_front`/`pop_front`,
-`insert`/`remove`, `O(1)` `reverse`, `O(1)` `@freeze` (`*~[T]`) and `@copy`
-structural sharing (CoW), `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`,
+`insert`/`remove`, `O(1)` `reverse`, `O(1)` `@freeze` (`*~[T]`),
+`O(1)` `@copy` for flat elements through copy-on-write, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`,
 leaf-streaming `for` loops, `O(1)` `fork` rollback, comprehensions
 (`~[x * 2 | x <- xs]`), spreads (`~[a, ...xs, b]`), and module `const` values.
 Like `%[T]`, `~[T]` rejects contiguous views (`&s[a..b]`), refs (`&s[i]`),
@@ -1572,9 +1624,42 @@ The compiler specializes a generic `for pattern in values` when the concrete
 source is an array or view. It uses the same indexed traversal as a loop with
 an explicit array or view type. This works inside user-defined functions as
 well as `iter.from_iterable`. It does not depend on function names or an
-`@[inline]` annotation. A user-defined iterable keeps its own `iter` and
-`next` behavior, even when it stores an array or view internally. Explicit
-cursor calls keep their ordinary meaning.
+`@[inline]` annotation. A user-defined iterable keeps its own traversal,
+even when it stores an array or view internally. Explicit cursor calls keep
+their ordinary meaning.
+
+A type can also define `drive_steps`, which pushes its items to the loop. A
+stream is the short way to write one:
+
+```squid
+type Countdown is data = $Countdown U32
+
+func Countdown.drive_steps (cursor: Countdown): [U32] => produce:
+  let $Countdown remaining = cursor
+  for i in 0..remaining:
+    yield remaining - i
+```
+
+When a type has `drive_steps`, every `for` loop and comprehension uses it. It
+makes no difference whether the function holding the loop knows the type or is
+generic. Keep `iter` and `next` as well if callers need to pull items by hand,
+and make both give the same items.
+
+A producer takes over the values a loop updates and hands them back at the
+end. A loop over a type with `drive_steps`, or over an unannotated input in a
+generic function, therefore can't update an array or view held by a borrowed
+parameter. The `loop_ownership` error reports this. Update a local copy of the
+part that changes and rebuild the value after the loop:
+
+```squid
+type Summary rows is data = $Summary { rows: rows, mask: U32 }
+
+func observe items -> (summary: Summary rows) =>
+  let mask = summary.mask
+  for x in items:
+    mask := self | (1u32 << x)
+  return $Summary { rows: summary.rows, mask }
+```
 
 An array or sequence cursor borrows its input. Use `let c = values.iter`
 for a read-only walk. Pulling `c.next` twice reads the same element. Use
@@ -1751,8 +1836,25 @@ the collector together. Look for `reason=stream_collect` in the compiler's
 When a stream yields arrays, collecting it gives you a new outer array.
 You can append and pop rows, but a row may still be shared with the
 input. Copy just the row you want to edit with `let draft = row.copy`.
-If every row needs to change, `#[row.copy | row <- source]` makes the
-copies in one traversal.
+If every row needs to change, use `rows.copy` on an existing array or
+`#[row.copy | row <- source]` to copy rows as a stream yields them.
+A copy detaches each writable row even if two positions held the same
+array. If the rows contain views, the views still read their original
+storage. Copying an array of views keeps those borrows alive.
+
+If you're building rows from scratch, yield them directly. The resulting
+array owns each new row, so the caller can edit it in place.
+
+```squid
+func table (n: U32): #[#[U32]] =>
+  return produce collect:
+    for i in 0..n:
+      yield #[i, i + 1]
+```
+
+You can also name a new row inside the loop and `yield row` on its last
+use. To keep using the same row for several iterations, `yield row.copy`
+gives each position an independent copy.
 
 Prefer `produce` when you supply the rows. The consumer chooses what to
 keep, and its state can contain a row you just lent it. A hand-written
@@ -2128,6 +2230,21 @@ the resulting state. An outer stop skips the inner finalizer. A regular
 `produce builder:` can defer execution, so its body gets a fresh
 destination. A plain `do:` opens a separate result scope. Keep emissions
 in statement suites, loops and conditionals.
+
+One stream has one accumulator type. The accumulator is the state a loop
+passes from one item to the next. If one branch forwards `xs` directly
+and another loops over `xs` with a counter, the two branches ask for
+different state. Move the choice inside the loop so both paths carry
+the same counter.
+
+```squid
+func select (every: Bool) -> (xs: [U32]): [U32] => produce:
+  let index = 0u32
+  for x in xs:
+    index := self + 1
+    if every or index % 2 == 0:
+      yield x
+```
 
 To share a source definition across consumers with different accumulator
 types, declare the step and the owned initial state as parameters of a named
@@ -3839,9 +3956,11 @@ Squid provides composable, compiler-verified concurrency and deterministic memor
    (`SQUID_THREADS=N`) and combine `@par_reduce` partials in fixed deterministic
    order, keeping even `F32`/`F64` reductions bit-exact across thread counts.
 3. **`region:`** — deterministic `O(1)` scratch arena scope. Any temporary
-   arrays created inside `region:` rewind automatically on exit (while an owned
-   returned array is promoted/detached cleanly), and escaping views, references,
-   closures, or frozen handles are statically rejected.
+   arrays created inside `region:` rewind automatically on exit, and escaping
+   views, references, closures, or frozen handles are statically rejected. Arrays
+   of plain elements survive as the result, alone or inside a tuple, record or
+   variant. A small one is copied out of the scratch once; one that grew onto the
+   heap keeps its storage.
 4. **Zero-copy host views (`&[T]`) & stdlib scaling structures** — `io` entries
    can accept read-only `&[U8]`..`&[F64]` views (or `(meta, &[T])`) mapped
    directly from host memory (`squid:host_ro`, memory 1) without packet copies.

@@ -250,3 +250,40 @@ func ergonomics_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_ergonomics (): test.Report => test.run ergonomics_checks
+
+// Rsplit chooses matches from the right like rsplit_once.
+func rsplit_checks (): Unit ! { test.Test } =>
+  use test.eq "overlapping" #["", "ab"] (string.rsplit "aba" "ababa")
+  use test.eq "repeated" #["", "a"] (string.rsplit "aa" "aaa")
+  use test.eq "UTF-8" #["", "é"] (string.rsplit "éé" "ééé")
+  use test.eq "adjacent and at the ends" #["", "b", "", "a", ""] (string.rsplit "/" "/a//b/")
+  use test.eq "no match" #["abc"] (string.rsplit "/" "abc")
+  // A long delimiter with repeated near misses uses the fallback search.
+  let row = "aaaaaaaaaaaaaaaaaaaa|aaaaaaaa-"
+  let parts = string.rsplit "aaaaaaaa-" (string.repeat 2000 row)
+  use test.eq "long delimiter parts" 2001u32 parts.length
+  let intact = #[p | p <- parts, if p == "aaaaaaaaaaaaaaaaaaaa|"]
+  use test.eq "long delimiter contents" 2000u32 intact.length
+  use test.eq "empty delimiter" #["abc"] (string.rsplit "" "abc")
+  use test.eq "empty input" #[""] (string.rsplit "/" "")
+  let cases: #[(String, String)] = #[("aba", "ababa"), ("aa", "aaaa"), ("::", ":::"), ("éé", "aééé")]
+  for (delim, value) in cases:
+    let parts = string.rsplit delim value
+    let $Just (_, suffix) = string.rsplit_once delim value else: return use test.holds "matches" false
+    use test.eq "same first separator" ($Just suffix) (if parts.length > 0 then $Just parts[0] else $Nothing)
+  return ()
+
+io test_rsplit (): test.Report => test.run rsplit_checks
+
+// Text and string conversions agree on invalid scalars.
+func text_conversion_checks (): Unit ! { test.Test } =>
+  let mixed: Text = #[65u32, 0xd800, 66]
+  use test.eq_string "from_text" "A�B" (string.from_text mixed)
+  use test.eq_string "to_string" "A�B" (text.to_string mixed)
+  use test.is_nothing "the checked path rejects it" (text.from_scalars mixed)
+  use test.eq_string "empty text" "" (string.from_text #[])
+  use test.is_nothing "text F32 overflow" (text.parse_f32 "1e39")
+  use test.is_nothing "string F32 overflow" (string.parse_f32 "1e39")
+  return ()
+
+io test_text_conversion (): test.Report => test.run text_conversion_checks

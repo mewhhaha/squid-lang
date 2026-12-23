@@ -1,0 +1,60 @@
+import * as iter from "std/iter"
+
+func snapshot (rows: #[a]): #[a] => @copy rows
+
+func split (n: U32): (#[#[U32]], #[#[U32]]) =>
+  let rows = #[#[n], #[n + 1]]
+  return (rows, rows.copy)
+
+io independent (n: U32): #[U32] =>
+  let (rows, saved) = split n
+  if rows.length == 0 or saved.length == 0: return #[]
+  if rows[0].length == 0 or saved[0].length == 0: return #[]
+  rows[0][0] := 11
+  saved[0][0] := 12
+  return #[rows[0][0], saved[0][0]]
+
+io repeated (n: U32): #[U32] =>
+  let row = #[n]
+  let rows = snapshot #[row, row]
+  if row.length == 0 or rows.length < 2: return #[]
+  if rows[0].length == 0 or rows[1].length == 0: return #[]
+  rows[0][0] := 42
+  return #[row[0], rows[0][0], rows[1][0]]
+
+io collected (n: U32): #[U32] =>
+  let input = #[#[n]]
+  let rows = (iter.collect_array input).copy
+  if input.length == 0 or rows.length == 0: return #[]
+  if input[0].length == 0 or rows[0].length == 0: return #[]
+  input[0][0] := 13
+  return #[input[0][0], rows[0][0]]
+
+io temporary (n: U32): #[U32] =>
+  let base = #[n]
+  let rows = @copy #[base, base]
+  if base.length == 0 or rows.length < 2: return #[]
+  if rows[0].length == 0 or rows[1].length == 0: return #[]
+  base[0] := 14
+  rows[0][0] := 15
+  return #[base[0], rows[0][0], rows[1][0]]
+
+io packed (n: U32): #[U32] =>
+  let base = #[n]
+  let rows = %[base, base]
+  let snap = rows.copy
+  if snap.length < 2: return #[]
+  (snap, let last) := self.pop
+  if snap.length == 0: return #[]
+  (snap, let first) := self.pop
+  if last.length == 0 or first.length == 0 or base.length == 0: return #[]
+  last[0] := 42
+  return #[base[0], first[0], last[0]]
+
+io fixed (n: U32): #[U32] =>
+  let input: #[2; #[U32]] = #[#[n], #[n + 1]]
+  let source = @freeze input
+  let rows = source.copy
+  if rows.length == 0 or source[0].length == 0 or rows[0].length == 0: return #[]
+  rows[0][0] := 17
+  return #[source[0][0], rows[0][0]]

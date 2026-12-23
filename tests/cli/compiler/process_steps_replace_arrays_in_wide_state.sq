@@ -1,0 +1,32 @@
+// More than sixteen words put the state in a block that each step owns and
+// updates in place.
+type Game is data = $Game {
+  a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32,
+  i: U32, j: U32, k: U32, l: U32, m: U32, n: U32, o: U32, p: U32,
+  list: #[U32], other: #[U32],
+}
+
+func create (seed: U32): Game => $Game {
+  a: seed, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0,
+  i: 0, j: 0, k: 0, l: 0, m: 0, n: 0, o: 0, p: 0,
+  list: #[1, 2, 3], other: #[],
+}
+
+func step (game: own Game) -> (input: #[U32]): (Game, #[U32]) =>
+  game.a := self + 1
+  let mode = if input.length > 0 then input[0] else 0
+  if mode == 1: game.list := game.list.copy
+  if mode == 2: game.list := #[x + 1 | x <- game.list]
+  if mode == 3: game.other := game.list.copy
+  if mode == 4: game.list := self.push game.a
+  let out = #[game.a]
+  for x in game.list:
+    out := self.push x
+  for x in game.other:
+    out := self.push x
+  return (game, out)
+
+#process const game: Process [U32, #[U32], #[U32]] = {
+  init: create,
+  step: step,
+}

@@ -1,0 +1,29 @@
+import * as iter from "std/iter"
+
+func table (n: U32): #[#[U32]] =>
+  return produce collect:
+    for i in 0..n:
+      case i of
+        0 => yield #[n]
+        _ =>
+          let row = #[i, n]
+          yield row
+
+func copies (base: #[U32]): #[#[U32]] =>
+  return produce iter.collect_array:
+    yield base.copy
+    yield base.copy
+
+io edit (n: U32): #[U32] =>
+  let rows = table n
+  let base = #[n]
+  let items: #[#[U32]] = produce Array.collect:
+    yield base.copy
+  let snapshot = copies base
+  if rows.length < 2 or rows[0].length == 0 or rows[1].length == 0 or base.length == 0: return #[]
+  if items.length == 0 or items[0].length == 0: return #[]
+  if snapshot.length < 2 or snapshot[0].length == 0 or snapshot[1].length == 0: return #[]
+  base[0] := 42
+  rows[0][0] := 13
+  snapshot[1][0] := 61
+  return #[rows[0][0], rows[1][0], base[0], items[0][0], snapshot[0][0], snapshot[1][0]]

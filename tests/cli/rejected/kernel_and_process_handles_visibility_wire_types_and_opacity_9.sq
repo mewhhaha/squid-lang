@@ -1,6 +1,7 @@
 // rejects: aliased_update
 const nested: #[#[U32]] = #[#[1, 2]]
 io bad (): U32 =>
-  let c = @copy { box: nested }
+  let c = { box: #[row | row <- nested] }
+  if c.box.length == 0 or c.box[0].length == 0: return 0
   c.box[0][0] := 99
   return nested[0][0]

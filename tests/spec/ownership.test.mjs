@@ -179,10 +179,20 @@ io run (n: U32): U32 =>
 }
 
 example('§9.3 A view conversion owns its slots even when the elements are shared',
-  replaceRow('(&a[..]).to_array'), [100, 101, 102, 103, 107], { stage: 'lower', code: 'aliased_update' })
+  replaceRow('(&a[..]).to_array'), [100, 101, 102, 103, 107])
 
 example('§9.3 The equivalent comprehension owns the same slots',
   replaceRow('#[value | value <- &a[..]]'), [100, 101, 102, 103, 107])
+
+example('§9.3 Copying an array of rows makes every row independent', `
+io run (n: U32): U32 =>
+  let row = #[n]
+  let rows: #[#[U32]] = #[row, row]
+  let copy = rows.copy
+  if copy.length < 2 or copy[0].length < 1: return 0
+  copy[0][0] := 9
+  return 100 * (rows.at 0).at 0 + 10 * (copy.at 1).at 0 + (copy.at 0).at 0
+`, [9, 119, 229, 339, 779])
 
 example('§9.3 Write outside a live view and reuse its range after the last read', `
 io run (n: U32): U32 =>

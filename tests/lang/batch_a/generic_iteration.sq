@@ -100,14 +100,173 @@ test "an invalid item can trap without duplicating an array owner":
 
 type Summary rows is data = $Summary { rows: rows, mask: U32 }
 
+// A generic source may be a producer, which takes ownership of the values a
+// loop updates. Carry the changed field on its own and rebuild the record.
 func observe items -> (summary: Summary rows) =>
+  let mask = summary.mask
   for x in items:
-    summary.mask := self | (1u32 << x)
-  return summary
+    mask := self | (1u32 << x)
+  return $Summary { rows: summary.rows, mask }
 
 @[test.suite]
-test "a scalar update in a generic loop preserves other borrowed fields":
+test "a generic loop updates one field of a borrowed record":
   let xs = #[3u32, 2]
   let summary = observe xs ($Summary { rows: &xs[..], mask: 1u32 })
   use test.eq "mask" 13u32 summary.mask
   use test.eq "borrow" 3u32 (summary.rows.at 0)
+
+// The two protocols disagree on purpose, so a result shows which one a loop
+// used. Every loop uses `drive_steps`; only an explicit pull uses `next`.
+type Span is data = $Span { first: U32, last: U32 }
+
+func Span.iter (span: Span): Span => span
+
+func Span.next (span: Span): Maybe (U32, Span) =>
+  if span.first == span.last: return $Nothing
+  return $Just (span.first + 100, $Span { first: span.first + 1, last: span.last })
+
+func Span.drive_steps (span: Span): [U32] => [i | i <- span.first..span.last]
+
+func known_sum (span: Span): U32 =>
+  let sum = 0u32
+  for x in span:
+    sum := self + x
+  return sum
+
+func generic_sum items: U32 =>
+  let sum = 0u32
+  for x in items:
+    sum := self + x
+  return sum
+
+func known_items (span: Span): #[U32] => #[x | x <- span]
+
+func generic_items items: #[U32] => #[x | x <- items]
+
+func known_until (stop: U32) -> (span: Span): #[U32] =>
+  let seen: #[U32] = #[]
+  for x in span:
+    if x == 1u32: continue
+    if x == stop: break
+    seen := Array.push self x
+  return seen
+
+func generic_until (stop: U32) -> items: #[U32] =>
+  let seen: #[U32] = #[]
+  for x in items:
+    if x == 1u32: continue
+    if x == stop: break
+    seen := Array.push self x
+  return seen
+
+@[test.suite]
+test "a type offering both protocols traverses the same way everywhere":
+  let span = $Span { first: 0, last: 5 }
+  use test.eq "known" 10u32 (known_sum span)
+  use test.eq "generic" 10u32 (generic_sum span)
+  use test.eq "known comprehension" #[0u32, 1, 2, 3, 4] (known_items span)
+  use test.eq "generic comprehension" #[0u32, 1, 2, 3, 4] (generic_items span)
+  use test.eq "known exits" #[0u32, 2] (known_until 3 span)
+  use test.eq "generic exits" #[0u32, 2] (generic_until 3 span)
+  let $Just (first, rest) = span.next else: return @panic "an item"
+  use test.eq "one pull" 100u32 first
+  use test.eq "the rest of a cursor" 10u32 (known_sum rest)
+
+func known_exits (span: Span): U32 =>
+  let out = 0u32
+  for[outer] a in span:
+    for b in span:
+      if b == 2u32: continue[outer]
+      if a == 3u32: break[outer]
+      out := self + a * 10 + b
+  return out
+
+func generic_exits span: U32 =>
+  let out = 0u32
+  for[outer] a in span:
+    for b in span:
+      if b == 2u32: continue[outer]
+      if a == 3u32: break[outer]
+      out := self + a * 10 + b
+  return out
+
+func known_last (span: Span) -> (found: Maybe U32): Maybe U32 =>
+  for x in span:
+    found := $Just x
+  return found
+
+func generic_last items -> (found: Maybe U32): Maybe U32 =>
+  for x in items:
+    found := $Just x
+  return found
+
+type Triples is data = $Triples U32
+
+func Triples.stream_from (triples: Triples) -> (offset: U32): [U32] =>
+  let $Triples count = triples
+  return [i * 3 | i <- offset..count]
+
+func known_triples (triples: Triples): U32 =>
+  let out = 0u32
+  for x in triples:
+    if x == 9u32: break
+    out := self + x
+  return out
+
+@[test.suite]
+test "exits, copied parameters and offset streams agree across loops":
+  let span = $Span { first: 0, last: 5 }
+  use test.eq "known labels" 63u32 (known_exits span)
+  use test.eq "generic labels" 63u32 (generic_exits span)
+  use test.eq "known update of a borrowed scalar value" ($Just 4u32) (known_last span $Nothing)
+  use test.eq "generic update of a borrowed scalar value" ($Just 4u32) (generic_last span $Nothing)
+  use test.eq "known offset stream" 9u32 (known_triples ($Triples 6))
+  use test.eq "generic offset stream" 45u32 (generic_sum ($Triples 6))
+
+type Trace is effect = { get: Unit -> U32, set: U32 -> Unit }
+
+const trace = @effect.state Trace.get Trace.set 0u32
+
+func note (digit: U32): Unit ! { Trace.get, Trace.set } =>
+  use seen <- Trace.get ()
+  use Trace.set (seen * 10 + digit)
+  return ()
+
+type Loud is data = $Loud U32
+
+func Loud.iter (loud: Loud): Loud => loud
+
+func Loud.next (loud: Loud): Maybe (U32, Loud) ! { Trace.get, Trace.set } =>
+  let $Loud left = loud
+  use note 1
+  if left == 0: return $Nothing
+  return $Just (left, $Loud (left - 1))
+
+func Loud.drive_steps (loud: Loud): [U32] => produce:
+  let $Loud left = loud
+  for i in 0..left:
+    use note 2
+    yield left - i
+
+func known_find (loud: Loud): U32 ! { Trace.get, Trace.set } =>
+  for x in loud:
+    if x == 3u32: return x
+    use note 5
+  return 0
+
+func generic_find loud: U32 ! { Trace.get, Trace.set } =>
+  for x in loud:
+    if x == 3u32: return x
+    use note 5
+  return 0
+
+@[test.suite]
+test "producer effects run in the same order and stop at an early return":
+  let known = do trace:
+    use found <- known_find ($Loud 5)
+    break found
+  let generic = do trace:
+    use found <- generic_find ($Loud 5)
+    break found
+  use test.eq "known" (25252u32, 3u32) known
+  use test.eq "generic" known generic

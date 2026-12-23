@@ -594,6 +594,48 @@ recursive fn bindingCapturedInBody(m: const Module&, id: u32, binding: u32, left
     }
 }
 
+// A push loop returns continue_with after an append. A final yield
+// returns stop_with state if the step stopped, continue_with state
+// otherwise. In that case the outer flag is just the inner flag.
+recursive fn inlineLambdaBody(g: Generator&, f: Fn&, body: u32, kc: const KnownClosure&, args: Vals, result: Ty) -> Val, Error {
+    if args.len != 2 { return stmt(g, f, body); }
+    let m .= g.units[f.unit - 1];
+    let root = peelStreamExpr(m, body);
+    if root == 0 || m.node(root).tag != core::Tag.block_ || m.node(root).c != 0 { return stmt(g, f, body); }
+    let stmts = m.children(root);
+    let seed = g.s.vals[args.start];
+    if stmts.len == 4 && kc.cap_count == 0 && streamPush(g, kc, seed.ty) {
+        for id in stmts[..3] {
+            let value, error = stmt(g, f, id);
+            if error != Error.none || value.ty == wasmty::never { return value, error; }
+        }
+        return stmt(g, f, m.node(stmts[3]).a);
+    }
+    if (stmts.len == 6 || (stmts.len == 7 && m.node(stmts[2]).tag == core::Tag.bind)) &&
+        seed.len >= 2 && g.types.stepPayload(result) == seed.ty && g.types.stepPayload(seed.ty) != 0 {
+        // A boxed Step is a single pointer, with no flag at word zero.
+        let words, err = g.types.layout(result);
+        if err != Error.none || (words.len as u32) != seed.len + 1 { return stmt(g, f, body); }
+        let acc, item, _ = binaryStreamBody(m, kc.id);
+        if acc == 0 || item == 0 { return stmt(g, f, body); }
+        let forward, _, _ = streamYield(g, m, stmts, acc, item);
+        if forward != 0 {
+            let point = stmts.len - 4;
+            for id in stmts[..point] {
+                let value, error = stmt(g, f, id);
+                if error != Error.none || value.ty == wasmty::never { return value, error; }
+            }
+            let state, error = stmt(g, f, m.node(stmts[point]).b);
+            if error != Error.none || state.ty == wasmty::never { return state, error; }
+            let start = g.s.words.len as u32;
+            g.s.words.push(w(g, state, 0));
+            for i in 0..state.len { g.s.words.push(w(g, state, i)); }
+            return Val { result, start, state.len + 1 }, Error.none;
+        }
+    }
+    return stmt(g, f, body);
+}
+
 recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, operation_frame: u32 = 0xffffffff) -> Val, bool, Error {
     if f.inline_depth >= 20 {
         return neverVal(), false, Error.none;
@@ -681,7 +723,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     var unique_arg_mask: u32 = 0;
     var unique_boxed_mask: u32 = 0;
     var unique_boxed_pre_mask: u32 = 0;
-    if !g.runtime_().has_fork && peeled <= 8 && chain_len >= peeled {
+    if !mayFork(g, f) && peeled <= 8 && chain_len >= peeled {
         let cm .= g.units[f.unit - 1];
         var arg_bs: u32[8] = [0; 8];
         for pi in 0..peeled { arg_bs[pi] = localRef(cm, chain_args[chain_len - 1 - pi]); }
@@ -742,6 +784,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_owned_computed = f.owned_uses_computed;
     let saved_owned_uses = f.owned_uses;
     let saved_owned_flows = f.owned_flows;
+    let saved_owned_kept = f.owned_kept;
+    let saved_owned_last = f.owned_last;
     let saved_nan_computed = f.nan_elide_computed;
     let saved_nan_observed = f.nan_observed;
     let saved_finite_f32 = f.finite_f32;
@@ -801,6 +845,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.owned_uses_computed = false;
     f.owned_uses = intmap::Map {};
     f.owned_flows = intmap::Map {};
+    f.owned_kept = intmap::Map {};
+    f.owned_last = intmap::Map {};
     f.nan_elide_computed = false;
     f.nan_observed = intmap::Map {};
     f.finite_f32_len = 0;
@@ -821,11 +867,18 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.tag_peel_active = false;
     f.tag_peel_in_progress = false;
     let saved_seek_base = f.stream_seek_base;
-    if peeled != 2 || !singleStreamTraversal(g, g.units[kc.unit - 1], final_body, param_bs[0], param_bs[1]) {
+    let traversal = peeled == 2 && singleStreamTraversal(g, g.units[kc.unit - 1], final_body, param_bs[0], param_bs[1]);
+    if !traversal {
         f.stream_seek_base = f.inlining_targets_len;
     }
     f.inlining_targets_base = f.inlining_targets_len;
-    f.inline_depth += 1;
+    // A chain of adapters first calls the drivers, then its steps in
+    // reverse order. A map or filter that forwards to an earlier known
+    // step gets a separate, bounded depth allowance.
+    let linear = f.inline_depth >= stream_pipeline_limit && f.inline_steps < f.inlining_targets.len && peeled == 2 &&
+        (traversal || forwardsStreamStep(g, f, kc, g.s.vals[eval_args.start]));
+    if linear { f.inline_steps += 1; }
+    else { f.inline_depth += 1; }
 
     if !is_partial_closure && peeled > 1 {
         let lm .= g.units[kc.unit - 1];
@@ -910,7 +963,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         }
     }
     let first_closure = f.known_closures_len;
-    let body_val, b_err = stmt(g, f, delivery);
+    let body_val, b_err = inlineLambdaBody(g, f, delivery, kc, eval_args, after_ty);
     if threaded { f.loop_cell = saved_cell; }
     f.inline_operation_frame = saved_frame;
     f.lexical_len = saved_lexical;
@@ -935,7 +988,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     }
 
     s.labels.resize(labels_mark);
-    f.inline_depth -= 1;
+    if linear { f.inline_steps -= 1; }
+    else { f.inline_depth -= 1; }
     f.stream_seek_base = saved_seek_base;
     f.inlining_targets_base = saved_inlining_targets_base;
     f.unit = saved_unit;
@@ -964,6 +1018,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.owned_uses_computed = saved_owned_computed;
     f.owned_uses = saved_owned_uses;
     f.owned_flows = saved_owned_flows;
+    f.owned_kept = saved_owned_kept;
+    f.owned_last = saved_owned_last;
     f.nan_elide_computed = saved_nan_computed;
     f.nan_observed = saved_nan_observed;
     f.finite_f32 = saved_finite_f32;
@@ -1138,6 +1194,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     let saved_owned_computed = f.owned_uses_computed;
     let saved_owned_uses = f.owned_uses;
     let saved_owned_flows = f.owned_flows;
+    let saved_owned_kept = f.owned_kept;
+    let saved_owned_last = f.owned_last;
     let saved_nan_computed = f.nan_elide_computed;
     let saved_nan_observed = f.nan_observed;
     let saved_finite_f32 = f.finite_f32;
@@ -1181,6 +1239,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.owned_uses_computed = false;
     f.owned_uses = intmap::Map {};
     f.owned_flows = intmap::Map {};
+    f.owned_kept = intmap::Map {};
+    f.owned_last = intmap::Map {};
     f.nan_elide_computed = false;
     f.nan_observed = intmap::Map {};
     f.finite_f32_len = 0;
@@ -1248,6 +1308,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.owned_uses_computed = saved_owned_computed;
     f.owned_uses = saved_owned_uses;
     f.owned_flows = saved_owned_flows;
+    f.owned_kept = saved_owned_kept;
+    f.owned_last = saved_owned_last;
     f.nan_elide_computed = saved_nan_computed;
     f.nan_observed = saved_nan_observed;
     f.finite_f32 = saved_finite_f32;
@@ -2511,7 +2573,7 @@ recursive fn linearAppend(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     lset(g, address);
     let noted = noteStoreToSlot(g, f, w(g, list, 0), value);
     if noted != Error.none { return neverVal(), false, noted; }
-    if g.runtime_().has_fork {
+    if mayFork(g, f) {
         recordBeforeWrite(g, f, w(g, list, 0), address, 0, step);
     }
     let written = writeElement(g, f, address, 0, value, id);
@@ -3628,7 +3690,7 @@ fn isStreamType(g: Generator&, ty: Ty) -> bool {
     let push = g.types.node(stream.a);
     let drive = g.types.node(stream.b);
     if push.a != drive.a || tagOf(g, push.b) != wasmty::Tag.function ||
-        g.types.node(push.b).b != drive.b || streamPayload(g, drive.b) != drive.a { return false; }
+        g.types.node(push.b).b != drive.b || g.types.stepPayload(drive.b) != drive.a { return false; }
     return true;
 }
 
@@ -3873,7 +3935,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             inline_reader = canInlineBody(g, tm, body.root, target, budget) &&
                 startsWithViewRead(g, tm, body.root, parameters[0].binding, 24);
             let v = g.s.vals[direct.start];
-            if inline_reader && !g.runtime_().has_fork && viewMemKind(g, f, v) == 0 &&
+            if inline_reader && !mayFork(g, f) && viewMemKind(g, f, v) == 0 &&
                 findDirectArrayBySlot(f, w(g, v, 0)) < 0 && f.checked_views_len < 8 &&
                 findCheckedView(f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3)) < 0 {
                 let elem, err = elementOf(g, f, v.ty, id);
@@ -4221,7 +4283,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             let par_spec_blocked = resolved_parallel_spec &&
                 (call_spec.len != 0 || call_spec.constants_len != 0 || call_spec.effect_vars_len != 0 || call_spec.handlers_len != 0 ||
                  (call_spec.host_ro_mask == 0 && call_spec.guest_view_mask == 0));
-            if call_peer_idx < 0 && instance != f.instance_id && !par_spec_blocked && !(g.s.has_rt && g.s.rt.has_fork) && !g.s.instances[f.instance_id].inferring {
+            if call_peer_idx < 0 && instance != f.instance_id && !par_spec_blocked && !(g.s.has_rt && mayFork(g, f)) && !g.s.instances[f.instance_id].inferring {
                 let ext_spec, ext_peer = resolveWorkerSpec(g, instance, true);
                 if g.s.parallel_aborted { return neverVal(), Error.unsupported; }
                 if ext_spec >= 0 && ext_peer >= 0 {
@@ -4784,7 +4846,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         function => { fn_ret = true; },
         _ => {},
     }
-    if f.inlining_targets_len >= 24 {
+    if f.inlining_targets_len >= f.inlining_targets.len {
         return neverVal(), false, Error.none;
     }
     var repetitions: u32 = 0;
@@ -4796,10 +4858,17 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if it >= f.inlining_targets_base { in_pipeline = true; }
     }
     // A repeated adapter can have a different continuation at each layer.
-    // Use the callback walk's bound for proven forwarding or a pending skip.
+    // Only forwarding steps may repeat beyond the cursor analysis limit.
     // Keep the ordinary recursion limit across lambda boundaries.
+    var linear_driver = false;
     if in_pipeline {
-        if direct.len < 2 || repetitions >= stream_pipeline_limit { return neverVal(), false, Error.none; }
+        if direct.len < 2 { return neverVal(), false, Error.none; }
+        if repetitions >= stream_pipeline_limit {
+            let owner .= g.units[target.unit - 1];
+            let adapter .= owner.body(target.binding);
+            if !adapter || !singleStreamAdapter(owner, adapter, false) { return neverVal(), false, Error.none; }
+            linear_driver = true;
+        }
         let seed = g.s.vals[direct.start + direct.len - 1];
         let step = g.s.vals[direct.start + direct.len - 2];
         if !knownStreamPipeline(g, f, step, seed, repetitions) { return neverVal(), false, Error.none; }
@@ -4980,10 +5049,10 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                         if aj != ai && arg_bs[aj] == ab { dup = true; break; }
                     }
                     if dup || bindingCaptured(g, f, ab) { continue; }
-                    if isUniqueOwned(g, f, ab) && ownedTotalUses(g, f, ab) == 1 {
+                    if isUniqueOwned(g, f, ab) && (ownedTotalUses(g, f, ab) == 1 || lastOwnedRead(g, f, ab, call_info.arguments[ai])) {
                         unique_arg_mask |= ((1 as u32) << (ai as u32));
                     }
-                    if !g.runtime_().has_fork && isUniqueBoxed(g, f, ab) && uses(g, f, ab) == 1 {
+                    if !mayFork(g, f) && isUniqueBoxed(g, f, ab) && uses(g, f, ab) == 1 {
                         unique_boxed_mask |= ((1 as u32) << (ai as u32));
                         if isUniqueBoxedPreexisting(g, f, ab) {
                             unique_boxed_pre_mask |= ((1 as u32) << (ai as u32));
@@ -5023,6 +5092,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_owned_computed = f.owned_uses_computed;
     let saved_owned_uses = f.owned_uses;
     let saved_owned_flows = f.owned_flows;
+    let saved_owned_kept = f.owned_kept;
+    let saved_owned_last = f.owned_last;
     let saved_nan_computed = f.nan_elide_computed;
     let saved_nan_observed = f.nan_observed;
     let saved_finite_f32 = f.finite_f32;
@@ -5227,6 +5298,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.owned_uses_computed = false;
     f.owned_uses = intmap::Map {};
     f.owned_flows = intmap::Map {};
+    f.owned_kept = intmap::Map {};
+    f.owned_last = intmap::Map {};
     f.nan_elide_computed = false;
     f.nan_observed = intmap::Map {};
     f.finite_f32_len = 0;
@@ -5267,7 +5340,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.iter_carry_val = Val {};
     f.inlining_targets[f.inlining_targets_len] = target;
     f.inlining_targets_len += 1;
-    f.inline_depth += 1;
+    if !linear_driver { f.inline_depth += 1; }
     f.inlined_proven_all = saved_inlined_proven_all || call_proven;
 
     var own_param_mask: u32 = 0;
@@ -5427,7 +5500,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
 
     s.labels.resize(labels_mark);
-    f.inline_depth -= 1;
+    if !linear_driver { f.inline_depth -= 1; }
     f.inlined_proven_all = saved_inlined_proven_all;
     f.inlining_targets_base = saved_inlining_targets_base;
     f.inlining_targets_len -= 1;
@@ -5457,6 +5530,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.owned_uses_computed = saved_owned_computed;
     f.owned_uses = saved_owned_uses;
     f.owned_flows = saved_owned_flows;
+    f.owned_kept = saved_owned_kept;
+    f.owned_last = saved_owned_last;
     f.nan_elide_computed = saved_nan_computed;
     f.nan_observed = saved_nan_observed;
     f.finite_f32 = saved_finite_f32;
@@ -5922,6 +5997,15 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
             },
             copy => {
                 if operand_count != 1 || tagOf(g, result) == wasmty::Tag.never { return neverVal(), false, Error.none; }
+                let caller .= g.units[f.unit - 1];
+                let site = caller.node(id);
+                var source: u32 = 0;
+                if site.tag == core::Tag.call && caller.call(id).arguments.len == 1 { source = caller.call(id).arguments[0]; }
+                if site.tag == core::Tag.project || (site.tag == core::Tag.associated && site.b == 0) { source = site.a; }
+                if source != 0 {
+                    let moved, done, error = moveCopied(g, f, source, g.s.vals[forwarded.start], result, id);
+                    if done || error != Error.none { return moved, true, error; }
+                }
                 let value, error = deepCopyValue(g, f, g.s.vals[forwarded.start], result, id, 0);
                 return value, true, error;
             },

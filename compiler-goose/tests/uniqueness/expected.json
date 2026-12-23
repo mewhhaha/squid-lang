@@ -22,7 +22,7 @@
    "result_not_owned",
    823,
    826,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
@@ -34,7 +34,7 @@
    "result_not_owned",
    916,
    920,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
@@ -46,7 +46,7 @@
    "result_not_owned",
    1673,
    1677,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
@@ -58,7 +58,7 @@
    "result_not_owned",
    1830,
    1833,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
@@ -70,7 +70,7 @@
    "result_not_owned",
    1975,
    1979,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
@@ -82,7 +82,7 @@
    "result_not_owned",
    2161,
    2167,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "b01_fresh": [],
@@ -114,7 +114,7 @@
    "result_not_owned",
    362,
    365,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "b06_parameter": [
@@ -128,7 +128,7 @@
    "result_not_owned",
    328,
    332,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "b07_returned_early": [],
@@ -146,7 +146,7 @@
    "result_not_owned",
    416,
    420,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "b12_element": [
@@ -160,7 +160,7 @@
    "result_not_owned",
    393,
    396,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "b13_shared_rows": [
@@ -174,7 +174,7 @@
    "result_not_owned",
    378,
    382,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "b14_record_root": [
@@ -188,7 +188,7 @@
    "result_not_owned",
    418,
    424,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "b15_nominal_root": [],
@@ -642,7 +642,7 @@
    "result_not_owned",
    523,
    528,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "e22_result_aliased": [
@@ -650,7 +650,7 @@
    "result_not_owned",
    540,
    544,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "e23_result_early": [],
@@ -659,7 +659,7 @@
    "result_not_owned",
    527,
    532,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "e25_result_record": [],
@@ -669,7 +669,7 @@
    "result_not_owned",
    510,
    517,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "f01_block_value_read_after": [
@@ -775,7 +775,7 @@
    "result_not_owned",
    177,
    178,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "foreach_borrowed": [
@@ -820,7 +820,7 @@
    "result_not_owned",
    509,
    513,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "g08_result_field_of_parameter": [
@@ -828,7 +828,7 @@
    "result_not_owned",
    511,
    523,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "g09_result_built": [],
@@ -837,7 +837,7 @@
    "result_not_owned",
    542,
    546,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "g11_result_tuple": [],
@@ -846,7 +846,7 @@
    "result_not_owned",
    527,
    532,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "g13_lent_function_value": [
@@ -863,7 +863,7 @@
    "result_not_owned",
    596,
    600,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "g16_result_of_call": [],
@@ -872,7 +872,7 @@
    "result_not_owned",
    327,
    330,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "h08_function_value_result_owned": [],
@@ -1163,13 +1163,13 @@
    "result_not_owned",
    123,
    133,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "result_not_owned",
    199,
    209,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "n08_arm_that_names_the_local_moves_it": [],
@@ -1194,7 +1194,7 @@
    "result_not_owned",
    438,
    443,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "o01_push_lent_param": [

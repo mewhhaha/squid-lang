@@ -533,6 +533,7 @@ let c_string_pattern_fallback=ast::code_string_pattern_fallback;
 let c_nesting_limit=ast::code_nesting_limit;
 let c_table_limit=ast::code_table_limit;
 let c_private_marker=ast::code_private_marker;
+let c_receiver_parameter=ast::code_receiver_parameter;
 let c_GPU_FRONTEND_SYNTAX_ERROR=ast::code_GPU_FRONTEND_SYNTAX_ERROR;
 let c_function_return_required=ast::code_function_return_required;
 fn type_declaration(p: Parser&,source: const u8[:],tokens: const Token[:],attrs: List,start: u32,is_opaque: bool&) -> Id {
@@ -1137,6 +1138,7 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
   } else { name=lower_identifier(p,source,tokens); }
   if pattern_parameter!=0 { name=collection_name(p,tokens,point); }
   var flags: u32=0; if unit { flags=1; } if own { flags|=8; }
+  if stream!=0 { flags|=ast::stream_parameter; }
   let input=if stream==0 {name} else {collection_name(p,tokens,point)};
   let parameter=add(p,tokens,a_parameter,input,annotation,extra(p,tokens,[flags,constraints.predicates.start,constraints.predicates.len,constraints.node]),point);
   if p.failure!=Error.none { let __cleanup_result_38_0: Id = 0; parameters.deinit(); return __cleanup_result_38_0; } if pattern_parameter!=0 { p.tree.extra.items[p.tree.node(parameter).c]|=4; }
@@ -2615,14 +2617,91 @@ recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:
  let payload=if forwarding {1 as u32} else {target};
  return 0,return_node(p,tokens,start,tag,value,payload);
 }
-// A local handler immediately installed by `return use @handle h body`
-// has one use and cannot escape. Bind the thunk before entering its block
-// so the installation can move an owned seed without capturing it in a
-// reusable closure. Leave aliases, layers and nontrivial arguments alone.
-fn immediate_handler(p:Parser&,items:const Id[:]) {
- if items.len<3 {return;}
- let i=items.len-3;
- let decl=p.tree.node(items[i]);
+// How often `name` is written from byte `start` up to the current token.
+// Interpolated strings count when they contain it, so this can only
+// overestimate the uses of a local.
+fn written_names(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,name:const u8[:])->i64 {
+ var count:i64=0;
+ var index=min(p.index,tokens.len);
+ while index>0&&tokens[index-1].start>=start {
+  index--;
+  let token=tokens[index];
+  let spelling=text(source,token);
+  if token.tag==t_template_string {
+   for at in 0..spelling.len-name.len+1 {if spelling[at..at+name.len]==name {count++;}}
+  } else if spelling==name||(spelling.len>name.len&&spelling[..name.len]==name&&spelling[name.len]=='.') {
+   count++;
+  }
+ }
+ return count;
+}
+// A local handler installed by the next statement, and never named again,
+// has one use and cannot escape. Install it in place, so it can move an
+// owned seed without capturing it in a reusable closure. The result can be
+// returned, named or unpacked. Leave aliases, layers and nontrivial
+// arguments alone.
+fn immediate_handlers(p:Parser&,source:const u8[:],tokens:const Token[:],items:const Id[:]) {
+ for i in 0..items.len-1 {
+  let use_=p.tree.node(items[i+1]);
+  var tail=false;
+  if i+3==items.len&&use_.tag==a_use_stmt {
+   // `return use @handle h body`: leaving the installation and leaving
+   // the function are the same here.
+   let ret=p.tree.node(items[i+2]);
+   tail=ret.tag==a_function_return_stmt&&ret.b==0&&use_.a!=0&&p.tree.node(ret.a).tag==a_name&&p.tree.node(ret.a).a==use_.a;
+  }
+  immediate_handler(p,source,tokens,items[i],items[i+1],tail);
+ }
+}
+// Whether the handler written between `start` and `end` can leave its
+// installation early. A `return` in its setup ends the installation, not
+// the function around it, so such a handler keeps its own function. Exits
+// inside the operations belong to the operations.
+fn leaves_early(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,end:u32)->bool {
+ var operations=false;
+ var setup=true;
+ var line=false;
+ // Only lines of this handler's own suite start its parts. A handler
+ // nested in its setup or in `try` is indented further.
+ var depth:i64=0;
+ var index=min(p.index,tokens.len);
+ while index>0&&tokens[index-1].start>=start {index--;}
+ // Layout tokens have no width, so those before the handler also start here.
+ while index<tokens.len&&(tokens[index].tag==t_newline||tokens[index].tag==t_indent||tokens[index].tag==t_dedent) {index++;}
+ while index<tokens.len&&tokens[index].start<end {
+  let token=tokens[index];
+  index++;
+  if token.tag==t_indent {depth++;}
+  if token.tag==t_dedent {depth--;}
+  if token.tag==t_newline||token.tag==t_indent||token.tag==t_dedent {line=depth==1;continue;}
+  if line {
+   if token.tag==t_kw_func {operations=true;setup=false;}
+   let spelling=text(source,token);
+   if spelling=="try"||spelling=="catch"||spelling=="finally" {operations=false;setup=false;}
+   line=false;
+  }
+  if token.tag==t_kw_return {
+   if setup||(index<tokens.len&&tokens[index].tag==t_l_bracket&&tokens[index].start==token.end) {return true;}
+  }
+  if !operations&&(token.tag==t_kw_break||token.tag==t_kw_continue) {return true;}
+ }
+ return false;
+}
+// Put the thunk's own binding first in an installation's block.
+fn bind_thunk(p:Parser&,tokens:const Token[:],install:Id,thunk:Id,start:u32) {
+ let owner=p.tree.node(install);
+ let first=collection_binding(p,tokens,p.tree.node(owner.a).a,add(p,tokens,a_name,thunk,0,0,start),start);
+ var statements=ScratchIdBuffer {};
+ statements.push(first);
+ let count=p.tree.children(owner.b).len;
+ for index in 0..count {statements.push(p.tree.children(owner.b)[index]);}
+ let range=list(p,tokens,statements.items);
+ statements.deinit();
+ p.tree.nodes.items[owner.b].a=range.start;
+ p.tree.nodes.items[owner.b].b=range.len;
+}
+fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,use_:Id,tail:bool) {
+ let decl=p.tree.node(let_);
  if decl.tag!=a_let_stmt {return;}
  let pattern=p.tree.node(decl.a);
  let record_=p.tree.node(decl.b);
@@ -2631,13 +2710,8 @@ fn immediate_handler(p:Parser&,items:const Id[:]) {
  if field.tag!=a_field||p.pool.get(field.a)!="$handler.install" {return;}
  let extra_=p.tree.extra.items;
  if extra_[decl.c+2]!=0||extra_[decl.c+3]!=0 {return;}
- let call=p.tree.node(items[i+1]);
- let ret=p.tree.node(items[i+2]);
- if call.tag!=a_use_stmt||call.a==0||ret.tag!=a_function_return_stmt||ret.b!=0 {return;}
- let tmp=p.pool.get(call.a);
- if tmp.len==0||tmp[0]!='$'||p.pool.get(pattern.a)=="_" {return;}
- let result=p.tree.node(ret.a);
- if result.tag!=a_name||result.a!=call.a {return;}
+ let call=p.tree.node(use_);
+ if call.tag!=a_use_stmt||p.pool.get(pattern.a)=="_" {return;}
  let outer=p.tree.node(call.b);
  if outer.tag!=a_apply {return;}
  let inner=p.tree.node(outer.a);
@@ -2648,16 +2722,23 @@ fn immediate_handler(p:Parser&,items:const Id[:]) {
  if op.tag!=a_intrinsic||p.pool.get(op.a)!="@handle"||arg.tag!=a_name||arg.a!=pattern.a {return;}
  if body.tag!=a_name||body.a==pattern.a {return;}
  for ch in p.pool.get(body.a) {if ch=='.' {return;}}
+ let start=p.tree.spans.items[use_].start;
+ if written_names(p,source,tokens,start,p.pool.get(pattern.a))!=1 {return;}
+ if !tail&&leaves_early(p,source,tokens,p.tree.spans.items[let_].start,start) {return;}
 
  // Only the synthetic return belongs to the installation. Nested
  // operation functions and try/catch suites retain their return targets.
+ // The thunk's name is local to the installation, so it goes inside the
+ // block. The declaration keeps the thunk until then.
  let install=p.tree.node(field.b);
  let block_=p.tree.children(install.b);
  let exit=block_[block_.len-1];
- let thunk=p.tree.node(install.a).a;
+ let thunk=collection_name(p,tokens,start);
+ bind_thunk(p,tokens,field.b,thunk,start);
+ if p.failure!=Error.none {return;}
  p.tree.nodes.items[decl.a].a=thunk;
- p.tree.nodes.items[items[i]].b=outer.b;
- p.tree.nodes.items[items[i+1]].b=install.b;
+ p.tree.nodes.items[let_].b=outer.b;
+ p.tree.nodes.items[use_].b=install.b;
  p.tree.nodes.items[exit].tag=a_return_stmt;
 }
 recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],unwrap_expr: bool,keep_block: bool,adapter_binding: Id=0) -> Id,bool {
@@ -2685,7 +2766,7 @@ recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],un
   let only=statements.items[0]; let only_tag=p.tree.node(only).tag;
   if !is_statement_tag(only_tag)&&(!keep_block||only_tag!=a_block) { { p.depth--; } statements.deinit(); return only,false; }
  }
- if p.failure==Error.none {immediate_handler(p,statements.items);}
+ if p.failure==Error.none {immediate_handlers(p,source,tokens,statements.items);}
  let block_id: Id = list_node(p,tokens,a_block,statements.items,start); { p.depth--; } statements.deinit(); return block_id,true;
 }
 recursive fn suite(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id { let node,ignored=suite_body(p,source,tokens,false,false); return node; }
@@ -2978,9 +3059,9 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],pri
  if at(p,tokens,t_kw_if) { return if_statement(p,source,tokens); }
  // Only statement arms carry the producer's accumulator back out. The
  // scrutinee, guards and expression-valued arms still go through expression.
- if p.producer.step!=0 && at(p,tokens,t_kw_case) {
+ if at(p,tokens,t_kw_case) {
   if !enter(p,tokens) {return 0;}
-  let value=case_expression(p,source,tokens);
+  let value=case_expression(p,source,tokens,true);
   p.depth--;
   return value;
  }
@@ -4118,7 +4199,7 @@ fn lower_string_case(p: Parser&,tokens: const Token[:],value: Id,arms: const Id[
  return make_case(p,tokens,[value],[arm],start);
 }
 
-recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[:],statement_arm: bool=false) -> Id {
  let start=expect(p,tokens,t_kw_case).start;
  var values=ScratchIdBuffer {};
  values.push(expression(p,source,tokens));
@@ -4169,7 +4250,7 @@ recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[
   if at(p,tokens,t_newline) && peek(p,tokens,1)==t_indent {
    let parsed_arm,ignored=suite_body(p,source,tokens,true,false);
    body=parsed_arm;
-  } else if yield_ahead(p,source,tokens) {
+  } else if yield_ahead(p,source,tokens) || (statement_arm && assignment_operator(p,tokens)==t_colon_equal) {
    body=single_statement(p,source,tokens,current(p,tokens).start);
   } else { body=expression(p,source,tokens); }
   let range=list(p,tokens,rows.items);
@@ -4869,6 +4950,137 @@ fn emit_derive_format(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squi
  append_u32_decimal(buf, root);
  buf.append(" }\n");
 }
+// Parse declarations written for one attribute. Every node takes the span of
+// the attribute, so a diagnostic points at the source that asked for it.
+fn add_generated_declarations(p: Parser&, pool: squid_parse_symbols::Pool&, tree: Tree&, text: const u8[:], publish: bool, attr_span: Span) -> Error {
+ var sub_tokens: Token[>..<] = [];
+ var sub_comments: Token[>..<] = [];
+ var sub_diags: squid_parse_lexer::Diagnostic[>..<] = [];
+ var lex_res = squid_parse_lexer::init(sub_tokens, sub_comments, sub_diags);
+ let lerr = squid_parse_lexer::lex(text, lex_res);
+ if lerr != Error.none || sub_diags.len != 0 { return lerr; }
+ var sub_p = parser_context(pool, tree, text.len as u32);
+ sub_p.recorded .= p.recorded;
+ let synth_node_start = tree.nodes.len;
+ while !at(sub_p, sub_tokens, t_eof) {
+  newlines(sub_p, sub_tokens);
+  if at(sub_p, sub_tokens, t_eof) { break; }
+  let first_node = tree.nodes.len as Id;
+  let decl_id = declaration(sub_p, text, sub_tokens, true, true);
+  if sub_p.failure != Error.none { return sub_p.failure; }
+  let generated_name=pool.get(tree.node(decl_id).a);
+  let internal=generated_name.len>=9&&generated_name[..9]=="__derive_";
+  let published=publish&&!internal;
+  if internal||published {
+   tree.declaration_traits.push(ast::DeclarationTraits{declaration:decl_id,private:internal,published:published,..});
+  }
+  tree.roots.push(decl_id);
+  tree.declaration_nodes.push(ast::DeclarationNodes { decl_id, first_node, tree.nodes.len as Id });
+  newlines(sub_p, sub_tokens);
+ }
+ for idx in synth_node_start..tree.spans.len {
+  tree.spans.items[idx] = attr_span;
+ }
+ return tree.failure();
+}
+fn invalid_receiver(tree: Tree&, span: Span) -> Error {
+ tree.diagnostics.push(ast::Diagnostic {code:c_receiver_parameter,start:span.start,end:span.end,has_declaration_origin:true,declaration_origin:span});
+ return Error.none;
+}
+// Whether a type is spelled by an unqualified name. Forms such as `#[a]` and
+// `*T` also have a named head, but no name in the source to declare under.
+fn writtenTypeName(source: const u8[:], pool: const squid_parse_symbols::Pool&, tree: const Tree&, head: Id) -> bool {
+ if tree.node(head).tag != a_type_name { return false; }
+ let name = pool.get(tree.node(head).a);
+ let start = tree.span(head).start as i64;
+ if name.len == 0 || name[0] < 'A' || name[0] > 'Z' || start + name.len > source.len { return false; }
+ for letter in name { if letter == '.' { return false; } }
+ return source[start..start + name.len] == name;
+}
+// `@[receiver(dq)] func push (value: a) -> (dq: own Deque a): Deque a` also
+// declares the method `Deque.push`. It takes `dq` first and the remaining
+// parameters in their written order, then calls the function. The method is
+// inline, so a dot call costs the same as calling the function.
+fn synthesize_receiver_method(p: Parser&, source: const u8[:], tokens: const Token[:], pool: squid_parse_symbols::Pool&, tree: Tree&, root: Id) -> Error {
+ if tree.node(root).tag != a_value_decl { return Error.none; }
+ let decl = tree.value_decl(root);
+ var receiver: Symbol = 0;
+ var attr_span = tree.span(root);
+ var present = false;
+ for attr in tree.list(decl.attributes) {
+  let name, found = ast::receiverAttr(tree, pool, attr);
+  if !found { continue; }
+  if present { return invalid_receiver(tree, tree.span(attr)); }
+  present = true; receiver = name; attr_span = tree.span(attr);
+ }
+ if !present { return Error.none; }
+ let name = pool.get(decl.name);
+ if receiver == 0 || !decl.function_declaration || decl.exported { return invalid_receiver(tree, attr_span); }
+ for letter in name { if letter == '.' { return invalid_receiver(tree, attr_span); } }
+ // A method needs the receiver's type name and a plain name for each
+ // parameter it passes on.
+ var parameters = ScratchIdBuffer {};
+ var chosen: Id = 0;
+ var valid = true;
+ var body = decl.body;
+ while body != 0 && tree.node(body).tag == a_lambda {
+  let id = tree.node(body).a;
+  let parameter = tree.parameter(id);
+  let flags = tree.extra.items[tree.node(id).c];
+  if parameter.is_unit || parameter.pattern_bound || (flags & ast::stream_parameter) != 0 { valid = false; }
+  // The method calls the function by name, so no parameter may hide it.
+  if parameter.name == decl.name || pool.get(parameter.name) == "_" { valid = false; }
+  if parameter.name == receiver { chosen = id; }
+  parameters.push(id);
+  body = tree.node(body).b;
+  if parameter.requires_return { break; }
+ }
+ var head: Id = 0;
+ if chosen != 0 { head = tree.parameter(chosen).annotation; }
+ while head != 0 && (tree.node(head).tag == a_group || tree.node(head).tag == a_type_apply) { head = tree.node(head).a; }
+ if !valid || head == 0 || !writtenTypeName(source, pool, tree, head) { parameters.deinit(); return invalid_receiver(tree, attr_span); }
+ let last = tree.span(parameters.items[parameters.len - 1]).end;
+ // Tokens are ordered, so search for the end of the parameters by halves.
+ var low: i64 = 0;
+ var high = tokens.len;
+ while low < high { let middle = (low + high) / 2; if tokens[middle].start < last { low = middle + 1; } else { high = middle; } }
+ var buf = Scratchu8Buffer {};
+ buf.append("@[inline]\nfunc "); buf.append(pool.get(tree.node(head).a)); buf.push('.'); buf.append(name); buf.push(' ');
+ let first = tree.span(chosen);
+ buf.append(source[first.start as i64..first.end as i64]);
+ for id in parameters.items {
+  if id == chosen { continue; }
+  let span = tree.span(id);
+  buf.append(" -> "); buf.append(source[span.start as i64..span.end as i64]);
+ }
+ // Copy the result and constraints token by token, which leaves out comments
+ // and line breaks.
+ var previous = last;
+ while low < tokens.len && tokens[low].tag != t_fat_arrow {
+  let token = tokens[low];
+  low++;
+  if token.end == token.start || token.tag == t_newline || token.tag == t_indent || token.tag == t_dedent { continue; }
+  if token.start != previous { buf.push(' '); }
+  buf.append(text(source, token));
+  previous = token.end;
+ }
+ buf.push(' ');
+ buf.append("=> "); buf.append(name);
+ for id in parameters.items { buf.push(' '); buf.append(pool.get(tree.parameter(id).name)); }
+ buf.push('\n');
+ parameters.deinit();
+ let reported = tree.diagnostics.len;
+ let err = add_generated_declarations(p, pool, tree, buf.items, ast::declaration_traits(tree, root).published, attr_span);
+ buf.deinit();
+ if err != Error.syntax { return err; }
+ // Keep a signature that cannot be copied an error at the attribute.
+ for index in reported..tree.diagnostics.len {
+  tree.diagnostics.items[index].start = attr_span.start;
+  tree.diagnostics.items[index].end = attr_span.end;
+  tree.diagnostics.items[index].declaration_origin = attr_span;
+ }
+ return if tree.diagnostics.len == reported { invalid_receiver(tree, attr_span) } else { Error.none };
+}
 fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tree: Tree&, root: Id) -> Error {
  let dn = tree.node(root);
  if dn.tag != a_data_decl { return Error.none; }
@@ -4923,36 +5135,10 @@ fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tre
  data_params.deinit();
  trait_syms.deinit();
  if buf.len == 0 { buf.deinit(); return Error.none; }
- var sub_tokens: Token[>..<] = [];
- var sub_comments: Token[>..<] = [];
- var sub_diags: squid_parse_lexer::Diagnostic[>..<] = [];
- var lex_res = squid_parse_lexer::init(sub_tokens, sub_comments, sub_diags);
- let lerr = squid_parse_lexer::lex(buf.items, lex_res);
- if lerr != Error.none || sub_diags.len != 0 { buf.deinit(); return lerr; }
- var sub_p = parser_context(pool, tree, buf.len as u32);
- sub_p.recorded .= p.recorded;
- let synth_node_start = tree.nodes.len;
- while !at(sub_p, sub_tokens, t_eof) {
-  newlines(sub_p, sub_tokens);
-  if at(sub_p, sub_tokens, t_eof) { break; }
-  let first_node = tree.nodes.len as Id;
-  let decl_id = declaration(sub_p, buf.items, sub_tokens, true, true);
-  if sub_p.failure != Error.none { buf.deinit(); return sub_p.failure; }
-  let generated_name=pool.get(tree.node(decl_id).a);
-  let internal=generated_name.len>=9&&generated_name[..9]=="__derive_";
-  let published=ast::declaration_traits(tree,root).published&&!internal;
-  if internal||published {
-   tree.declaration_traits.push(ast::DeclarationTraits{declaration:decl_id,private:internal,published:published,..});
-  }
-  tree.roots.push(decl_id);
-  tree.declaration_nodes.push(ast::DeclarationNodes { decl_id, first_node, tree.nodes.len as Id });
-  newlines(sub_p, sub_tokens);
- }
- for idx in synth_node_start..tree.spans.len {
-  tree.spans.items[idx] = attr_span;
- }
+ let published = ast::declaration_traits(tree, root).published;
+ let err = add_generated_declarations(p, pool, tree, buf.items, published, attr_span);
  buf.deinit();
- return tree.failure();
+ return err;
 }
 fn parse_work(source: const u8[:],tokens: const Token[:],pool: squid_parse_symbols::Pool&,tree: Tree&,recorded:ScratchIdBuffer?) -> Error {
  if tokens.len > 64 {
@@ -4971,6 +5157,8 @@ fn parse_work(source: const u8[:],tokens: const Token[:],pool: squid_parse_symbo
   tree.roots.push(root); tree.declaration_nodes.push(ast::DeclarationNodes {root,first_node,tree.nodes.len as Id});
   let derr=synthesize_derives_for_decl(p,pool,tree,root);
   if derr!=Error.none { return derr; }
+  let rerr=synthesize_receiver_method(p,source,tokens,pool,tree,root);
+  if rerr!=Error.none { return rerr; }
   let tag=tree.node(root).tag; if tag!=a_import_decl&&tag!=a_export_decl { declarations_seen=true; body_declarations_seen=true; }
   if !at(p,tokens,t_newline)&&!at(p,tokens,t_eof) { report(p,tokens,c_unexpected_token); recover(p,tokens,before); } newlines(p,tokens);
  }

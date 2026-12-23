@@ -79,13 +79,13 @@ fn beginReplay(previous:const BodySite[:],skip_fn:const u8[:],drop_unit:u32) {
         if record.site.offset==-1 {
             if drop_unit!=0 && record.site.unit==drop_unit { continue; }
             staged_flag=true;
-            let key=((record.site.unit as u64)<<32)|(record.site.node as u64);
+            let key=((record.site.unit as u64)<<32)|record.site.node;
             if !markStagedSeen(key) { continue; }
             sites.push(record.site);
             committed_bodies.push(record);
             continue;
         }
-        if (record.function as i64)<skip_fn.len && skip_fn[record.function]!=0 { continue; }
+        if record.function<skip_fn.len && skip_fn[record.function]!=0 { continue; }
         if drop_unit!=0 && record.site.unit==drop_unit { continue; }
         bodies.push(record);
     }
@@ -117,7 +117,7 @@ fn unpatchableOperand(unit:u32,node:u32) {
 fn stagedRead(unit:u32,node:u32) {
     if recording {
         staged_flag=true;
-        let key=((unit as u64)<<32)|(node as u64);
+        let key=((unit as u64)<<32)|node;
         if !markStagedSeen(key) { return; }
         sites.push(Site{unit,node,-1});
         committed_bodies.push(BodySite{Site{unit,node,-1},0,0});

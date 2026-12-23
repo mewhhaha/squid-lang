@@ -152,7 +152,7 @@ func append (v: own (Outcome #[U32])): Outcome #[U32] => do try:
 io run (n: U32): U32 => case append (if n == 0 then $No else $Yes #[n]) of
   $Yes xs => xs.length
   $No => 0
-`, [0, 2, 2, 2, 2], { stage: 'check-project', code: 'type_mismatch' })
+`, [0, 2, 2, 2, 2])
 
 function batch(bindings) {
   return `

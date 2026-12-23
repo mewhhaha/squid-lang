@@ -12,7 +12,7 @@ Squid puts memory layout in the type symbol so hot loops stay dense without chan
 | `#[n; T]` | `#[4; F32]` | Equal-length-checked fixed array family | Matrices, small fixed vectors, zero-bounds-check hot inner loops |
 | `&[T]` (`View T`) | `&xs[start..end]` | Zero-copy read-only borrowed slice | Passing read-only subranges without copying |
 | `%[T]` (`Packed T`) | `%[1, 2, 3]` | Non-indexable dense sequential storage: SoA columns for records/tuples, dense U8 tag + payload streams for sums | Event/command logs, particle SoA sweeps, sum-type streams scanned with `for` + `case` |
-| `~[T]` (`Seq T`) | `~[1, 2, 3]`, `Seq.ramp` | 16-way SIMD-RRB tree with focus gap & packed leaves; O(1) `.reverse`/`.copy`/`@freeze`, O(log16 m) `.split`/`.concat`/`.slice`/`.insert`/`.remove` | Rope/undo buffers, reversible sequences, front+back queues, structural sharing |
+| `~[T]` (`Seq T`) | `~[1, 2, 3]`, `Seq.ramp` | 16-way SIMD-RRB tree with focus gap & packed leaves; O(1) `.reverse`/`@freeze` and O(1) `.copy` for flat elements, O(log16 m) `.split`/`.concat`/`.slice`/`.insert`/`.remove` | Rope/undo buffers, reversible sequences, front+back queues, structural sharing |
 | `[T]` | `func squares (xs: [U32]): [U32] => [x * x \| x <- xs]` | Single-use traversal of a collection or producer | Stop early with `return` or `break`. For another pass, call the producer again or collect once with `iter.collect_array`. |
 | `[e \| x <- xs]` | `[x * 2 \| x <- 0..n, x % 2 == 0]` | Lazy push stream that stops when its consumer stops | Fused `std/iter` pipelines without intermediate buffers (`\|> iter.sum`, `\|> iter.collect_array`) |
 | `*T` | `@freeze x` | O(1) frozen shared handle | Immutable lookup tables, snapshots shared freely across scopes or closures |
@@ -77,8 +77,13 @@ For U32 the [pipeline benchmark](benchmarks/iterators/pipelines.sq) compiles
 to the same loop with or without the copy. Arrays still need real storage.
 
 When collecting arrays, choose where to copy. `iter.collect_array` owns
-the outer array and can share rows with the input. Use `row.copy` before
-editing a single row, or `#[row.copy | row <- source]` to edit them all.
+the outer array and can share rows with the input. Copy one row with
+`row.copy`, an existing array of rows with `rows.copy`, or a stream of
+rows with `#[row.copy | row <- source]`. Each copied row is independent.
+Views inside a row still borrow their original storage.
+When building rows from scratch, `yield #[i, i + 1]` inside
+[`produce collect:`](compiler-goose/tests/fixtures/producer_rows.sq) gives
+the caller a writable row without a second allocation.
 In a scoped consumer, a stored step must also be safe when called on its
 own. For writable rows use [a fold that copies each row](compiler-goose/tests/fixtures/owned_callbacks/main.sq).
 
@@ -86,8 +91,9 @@ own. For writable rows use [a fold that copies each row](compiler-goose/tests/fi
 
 - **Borrow by default.** An unannotated parameter (`func sum (xs: #[U32])`) borrows with zero copies and leaves ownership with the caller.
 - **Take `own` to update and return in place.** Use `xs: own #[T]` (or `state: own State` for records/structs holding fixed `#[N; T]` or dynamic arrays) and evolve in place with `:=` (`xs := self.push v`, `xs := self.store_u8x16 i v`, `xs[i] := self * factor`, `state.field := ...`) or simultaneous tuple rebinding (`(a, b) := (b, a)`, `(q, let popped) := self.pop_front`, `(visited, let added) := self.insert_new k` — with `self` bound whenever there is a single rebound target). Fixed-length `#[N; T]` and local `@array.fill N val` scratch buffers stay zero-runtime (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) alongside zero-copy `&CONST_LUT[..]` `.rodata` views (regardless of declaration order), local `&work[..]` views, flat records/single-constructor structs, and tuple returns `(#[N; T], U32)` from `@[inline]` helpers. Pass `--report-alloc` to inspect storage placement decisions.
+- **Return the updated owner first.** An operation that updates a collection and also reports something returns `(updated_owner, observation)`, as in `(q, let popped) := self.pop_front` or `(pool, let handle) := self.alloc value`. It returns the owner on failure too, so callers rebind first and check the observation next.
 - **Make timeline splits explicit.**
-  - `x.copy` — O(n) independent uniquely owned copy (O(1) for `~[T]`).
+  - `x.copy` copies owned storage recursively. For `~[T]` with flat elements, it shares the tree until an edit and costs O(1).
   - `@freeze x` — O(1) immutable `*T` shared across scopes and closures.
   - `fork x:` — O(edits) speculative update block that rolls back `x` automatically on exit (pure only; no `Foreign` effects inside `fork`).
   - `region:` — O(1) deterministic scratch arena block that rewinds all local scratch allocations on exit (and promotes/detaches an owned returned array), while statically rejecting escaping views, references, closures, or frozen handles.
@@ -355,7 +361,7 @@ io main (): U32 =>
 | `@[cold]` / `@[noinline]` + `--wasm-opt=O4` + `--report-alloc` | Letting rare fallback loops bloat hot functions or guessing `.bss` vs heap | Keeps cold paths out-of-line through Binaryen and verifies static `.bss` / `.rodata` views |
 | `let snap = xs.copy` only when needed | Defensive `.copy` on every call | Unannotated parameters already borrow zero-copy |
 | `%[Event]` for append-and-scan streams | `#[Event]` when random indexing is unused | Enables dense U8 tag streams, SoA columns, and SIMD tag-run skipping |
-| `~[T]` for frequent reverse/split/front ops | Copying `#[T]` on every front edit | O(1) `.reverse`/`.copy` and O(log16 m) `.split`/`.concat` |
+| `~[T]` for frequent reverse/split/front ops | Copying `#[T]` on every front edit | O(1) `.reverse` and O(log16 m) `.split`/`.concat` |
 | `@freeze table` (`*#[T]`) for shared read tables | Passing copies of static tables | O(1) immutable handle shared across scopes and `@par_spark` workers |
 | `region:` around loop-local temporary scratch | Letting per-iteration scratch accumulate | O(1) deterministic rewind with compile-time escape checking |
 | `@par_spark` / `@par_reduce` over `*T` / `&[T]` | Manual thread partitioning | Deterministic fixed-chunk parallel scaling with zero data races |

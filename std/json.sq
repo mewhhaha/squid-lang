@@ -711,27 +711,16 @@ pub func append_escaped_range (out: own #[U8]) -> (buf: #[U8]) -> (s: U32) -> (e
       out := self.push HEX_LOWER[(ch & 15u8).to_u32]
     i := stop + 1
 
+// Finite numbers read back to the same F64, except that negative zero is
+// written as 0. JSON has no NaN or infinity, so those become null.
 func append_json_number (out: own #[U8]) -> (v: F64): #[U8] =>
-  // Emit NaN/Inf as null per RFC 8259
   if v != v or v > 1.7976931348623157e308f64 or v < -1.7976931348623157e308f64:
     return bytes.extend b"null" out
   if v >= -9007199254740991.0f64 and v <= 9007199254740991.0f64:
     let i = F64.to_i64 v
     if i.to_f64 == v:
-      if v == 0.0f64:
-        return out.push '0'
       return bytes.append_i64 i out
-  // General floating point with up to 12 fractional digits, trimming trailing zeros
-  let start = out.length
-  out := bytes.append_f64_fixed 12 v self
-  let end = out.length
-  for ever:
-    if end <= start or out[end - 1] != '0':
-      break
-    end := self - 1
-  if end > start and out[end - 1] == '.':
-    end := self - 1
-  return Array.truncate out end
+  return bytes.append_f64 v out
 
 // Iterative serializer for any node in `doc`.
 pub func stringify_node_bytes (doc: JsonDoc) -> (start_node: U32): #[U8] =>
@@ -1059,6 +1048,8 @@ func encode_u32 (v: U32): #[U8] => bytes.append_u32 v (Array.with_capacity 10)
 func encode_i32 (v: I32): #[U8] => bytes.append_i32 v (Array.with_capacity 11)
 func encode_u64 (v: U64): #[U8] => bytes.append_u64 v (Array.with_capacity 20)
 func encode_i64 (v: I64): #[U8] => bytes.append_i64 v (Array.with_capacity 20)
+// Readers parse JSON numbers as F64, so write the digits of the F64 value.
+// The shorter F32 digits could round twice on the way back.
 func encode_f32 (v: F32): #[U8] => append_json_number (Array.with_capacity 20) v.to_f64
 func encode_f64 (v: F64): #[U8] => append_json_number (Array.with_capacity 24) v
 func encode_string (v: String): #[U8] =>

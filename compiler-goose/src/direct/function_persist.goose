@@ -475,6 +475,13 @@ fn emitStageRoot(
                     lget(g, old_ptr); loadI32(g, off + 4);
                     op(g, OP_i32_eq);
                     op(g, OP_i32_and);
+                    // The step owns the committed block and may have stored a
+                    // temporary array in it. Matching handles are committed
+                    // only if the array itself is persistent.
+                    lget(g, new_ptr); loadI32(g, off);
+                    i32Const(g, rt.layout.persistent_split);
+                    op(g, OP_i32_ge_u);
+                    op(g, OP_i32_and);
                     lset(g, fast_ok);
                 }
                 close(g, f);

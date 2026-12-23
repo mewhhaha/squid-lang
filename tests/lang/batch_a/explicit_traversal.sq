@@ -1,0 +1,78 @@
+import * as test from "std/test"
+import { Eq } from "std/equality"
+import { Hash } from "std/hash"
+import * as set from "std/set"
+import * as deque from "std/deque"
+
+func sum (f: U32 -> source) -> (n: U32): U32
+  where { field "drive_steps" source ([U32]) } =>
+    let acc = 0u32
+    let xs = f n
+    for x in xs:
+      acc := self + x
+    return acc
+
+func inferred (f: U32 -> source) -> (n: U32): U32 =>
+  let acc = 0u32
+  let xs = f n
+  for x in xs:
+    acc := self + x
+  return acc
+
+func total (xs: source): U32
+  where { field "drive_steps" source ([U32]) } =>
+    let acc = 0u32
+    for x in xs:
+      acc := self + x
+    return acc
+
+func stream (n: U32): [U32] => produce:
+  yield (n + 1)
+
+func array (n: U32): #[U32] => #[n + 1]
+
+// BFS with a generic result from the neighbor callback.
+func bfs_reachable (start: n) -> (neighbors: n -> source ! { | e }): set.Set n ! { | e }
+  where { Hash n, Eq n, field "drive_steps" source ([n]) } =>
+    let visited: set.Set n = set.singleton (@copy start)
+    let q: deque.Deque n = deque.empty ()
+    q := self.push_back start
+    for ever:
+      let (next_q, popped) = q.pop_front
+      q := next_q
+      let $Just cur = popped else:
+        return visited
+      use nexts <- neighbors cur
+      for nxt in nexts:
+        let (next_v, added) = set.insert_new (@copy nxt) visited
+        visited := next_v
+        if added:
+          q := self.push_back nxt
+
+
+type Count is effect = { visit: U32 -> Unit }
+
+func visited (n: U32): [U32] ! { Count } => produce:
+  use Count.visit n
+  if n < 3:
+    yield (n + 1)
+
+@[test.suite]
+test "a written traversal requirement accepts arrays and producers":
+  use test.eq "stream" 8u32 (sum stream 7)
+  use test.eq "array" 8u32 (sum array 7)
+  use test.eq "inferred stream" 8u32 (inferred stream 7)
+  use test.eq "stream value" 8u32 (total (stream 7))
+  use test.eq "array value" 8u32 (total (array 7))
+
+@[test.suite]
+test "a written traversal requirement keeps the loop's state":
+  let from_array = func (n: U32): #[U32] =>
+    if n < 3: return #[n + 1]
+    return #[]
+  let from_stream = func (n: U32): [U32] =>
+    return produce:
+      if n < 3:
+        yield (n + 1)
+  use test.eq "array" 3u32 (set.length (bfs_reachable 1 from_array))
+  use test.eq "stream" 3u32 (set.length (bfs_reachable 1 from_stream))

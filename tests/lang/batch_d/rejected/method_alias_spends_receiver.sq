@@ -1,0 +1,15 @@
+// rejects: spent_value
+type Bag is data = $Bag #[U32]
+func Bag.edit (bag: own Bag): Bag =>
+  let $Bag xs = bag
+  let out = xs
+  if out.length > 0: out[0] := 99
+  return $Bag out
+const Bag.again = Bag.edit
+func Bag.first (bag: Bag): U32 =>
+  let $Bag xs = bag
+  return Maybe.unwrap_or 0 (xs.get 0)
+io main (): U32 =>
+  let a = $Bag #[7]
+  let b = a.again
+  return 1000 * a.first + b.first

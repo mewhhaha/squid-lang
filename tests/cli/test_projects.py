@@ -139,6 +139,140 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 self.assertEqual(source[error["start"]:error["end"]], "count")
                 self.assertEqual(server.build().wasm, good.wasm)
 
+    def test_stream_branches_share_one_accumulator_type(self):
+        prefix = """import * as iter from "std/iter"
+func select (every: Bool) -> (xs: [U32]): [U32] => produce:
+"""
+        loop = """  let index = 0u32
+  for x in xs:
+    index := self + 1
+    if every or index % 2 == 0:
+      yield x
+"""
+        entry = """
+io run (n: U32): U32 => select (n == 0) (iter.range 1 11) |> iter.take 2 |> iter.sum
+"""
+        self.entry.write_text(prefix + loop + entry)
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "0"), "3")
+            self.assertEqual(cli("run", self.wasm, "run", "1"), "6")
+            for first, code in [("xs yield", "infinite_type"),
+                                ("for x in xs:\n      yield x", "type_mismatch")]:
+                counted = loop.replace("every or ", "")
+                second = "".join("  " + line for line in counted.splitlines(keepends=True))
+                source = prefix + f"  if every:\n    {first}\n  else:\n" + second + entry
+                bad = server.build(sources={self.entry: source})
+                self.assertFalse(bad.success)
+                self.assertEqual(len(bad.diagnostics), 1, bad.diagnostics)
+                issue = bad.diagnostics[0]
+                self.assertEqual(issue["code"], code)
+                self.assertEqual(issue["start"], source.rindex("xs"))
+                self.assertEqual(source[issue["start"]:issue["end"]], "xs")
+                self.assertIn("one accumulator type", issue["message"])
+                self.assertEqual(server.build().wasm, baseline.wasm)
+
+    def test_bit_cursor_edits_recheck_the_outer_loop(self):
+        fixture = ROOT / "compiler-goose/tests/fixtures/while_windows.sq"
+        self.entry.write_bytes(fixture.read_bytes())
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        result = "return $Just (bit, $BitMask32"
+        self.assertEqual(original.count(result), 1)
+        edited = original.replace(result, """let bits = #[bit]
+  bits := self.push bit
+  return $Just (bit ^ bits.length, $BitMask32""")
+        data = "#" + str([32, 128] + [0] * 30)
+        with self.session() as server:
+            for source, expected in ((original, 1), (edited, 3), (original, 1)):
+                sources = {prelude: source}
+                result = server.build(sources=sources)
+                self.assertTrue(result.success, result.diagnostics)
+                with self.session() as fresh:
+                    self.assertEqual(result.wasm, fresh.build(sources=sources).wasm)
+                self.wasm.write_bytes(result.wasm)
+                self.assertEqual(cli("run", self.wasm, "weighted", data), str(expected))
+
+    def test_nested_yields_follow_the_step_constructors(self):
+        # Sixteen nested producers cross the ordinary boxing threshold.
+        # Count visits before the maps so a missed cancellation is visible.
+        self.entry.write_text("""import * as iter from "std/iter"
+@[inline]
+func mapped (f: a -> b ! { | e }) -> (xs: [a]): [b] => produce:
+  for x in xs:
+    use y <- f x
+    yield y
+
+io run (n: U32): #[U32] =>
+  let (seen, total) = @state.run 0u32 (func () =>
+    use result <- iter.range 0 16
+      |> mapped (func x =>
+        use count <- @state.get (func () => return 0u32)
+        use _ <- @state.set (count + 1)
+        return x)
+""" + "      |> mapped (func x => x + 1)\n" * 16 + """      |> iter.take n
+      |> iter.sum
+    return result)
+  return #[seen, total]
+""")
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        stop = "return $Step { more: false, value }"
+        self.assertEqual(original.count(stop), 1)
+        sources = {prelude: original.replace(stop, stop.replace("false", "true"))}
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "0"), "#[0, 0]")
+            self.assertEqual(cli("run", self.wasm, "run", "3"), "#[3, 51]")
+            edited = server.build(sources=sources)
+            self.assertTrue(edited.success, edited.diagnostics)
+            with self.session() as fresh:
+                self.assertEqual(edited.wasm, fresh.build(sources=sources).wasm)
+            self.wasm.write_bytes(edited.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "3"), "#[16, 376]")
+            self.assertEqual(server.build(sources={prelude: original}).wasm, baseline.wasm)
+
+    def test_later_methods_generalize_before_independent_callers(self):
+        prefix = "type Number is data = $Number U32\n"
+        method = "func Number.identity (n: Number) -> x => x\n"
+        callers = """func Number.even (value: Number): Bool =>
+  let $Number n = value
+  if n == 0: return true
+  return ($Number (n - 1)).odd
+func Number.odd (value: Number): Bool =>
+  let $Number n = value
+  if n == 0: return false
+  return ($Number (n - 1)).even
+func flag (n: U32): Bool => ($Number n).identity ($Number n).even
+func number (n: U32): U32 => ($Number n).identity n
+io run (n: U32): U32 => if flag n then number n else 0
+"""
+        early = prefix + method + callers
+        late = prefix + callers + method
+        specific = late.replace("-> x", "-> (x: U32)")
+        self.entry.write_text(early)
+        with self.session() as server:
+            for source in (early, late, specific, late):
+                valid = source != specific
+                sources = {self.entry: source}
+                build = server.build(sources=sources)
+                self.assertEqual(build.success, valid, build.diagnostics)
+                with self.session() as fresh:
+                    cold = fresh.build(sources=sources)
+                    self.assertEqual(build.diagnostics, cold.diagnostics)
+                    if valid:
+                        self.assertEqual(build.wasm, cold.wasm)
+                if valid:
+                    self.wasm.write_bytes(build.wasm)
+                    self.assertEqual(cli("run", self.wasm, "run", "8"), "8")
+                    self.assertEqual(cli("run", self.wasm, "run", "7"), "0")
+                else:
+                    self.assertEqual(build.diagnostics[0]["code"], "type_mismatch")
+
     def test_collection_inference_follows_the_loop_seed(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/stream_seeds").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())
@@ -155,6 +289,8 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                     ("packed", values), ("queued", values), ("both", both),
                     ("effectful", [x + 7 for x in values]),
                     ("materialized", [n, 2 * sum(values), sum(values), sum(values)]),
+                    ("forward", values + [sum(values)]),
+                    ("early", [0, 0, 7, 0] if n > 1 else [2, 1, 3, 5]),
                 ]:
                     with self.subTest(export=name, n=n):
                         self.assertEqual(cli("run", self.wasm, name, str(n)), f"#{result}")
@@ -176,7 +312,75 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
             mismatch = server.build(sources={library: bad})
             self.assertFalse(mismatch.success)
             self.assertEqual(mismatch.diagnostics[0]["code"], "type_mismatch", mismatch.diagnostics)
+            # The nested consumer must use the declared result type of
+            # first, including its fixed array and its returned function.
+            entry = self.entry.read_text()
+            for old, new, code in (
+                ("#[0, 7]", "#[0, 256]", "integer_range"),
+                ("func _ => EMPTY", "func _ => false", "type_mismatch"),
+            ):
+                sources = {self.entry: entry.replace(old, new)}
+                rejected = server.build(sources=sources)
+                self.assertFalse(rejected.success)
+                self.assertEqual(rejected.diagnostics[0]["code"], code, rejected.diagnostics)
+                with self.session() as fresh:
+                    self.assertEqual(rejected.diagnostics, fresh.build(sources=sources).diagnostics)
             self.assertEqual(server.build().wasm, original.wasm)
+
+    def test_copy_ownership_follows_the_method_body(self):
+        self.entry.write_text("""io run (n: U32): U32 =>
+  let input = #[#[n]]
+  let rows = input.copy
+  rows[0][0] := 42
+  return input[0][0]
+""")
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        line = "pub func Array.copy (values: #[a]): #[a] => @copy values"
+        self.assertEqual(original.count(line), 1)
+        shallow = line.replace("@copy values", "#[row | row <- values]")
+        sources = {prelude: original.replace(line, shallow)}
+        with self.session(runtime_index_checks=True) as server:
+            built = server.build()
+            self.assertTrue(built.success, built.diagnostics)
+            self.wasm.write_bytes(built.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), "7")
+            edited = server.build(sources=sources)
+            self.assertFalse(edited.success)
+            self.assertEqual(edited.diagnostics[0]["code"], "aliased_update", edited.diagnostics)
+            with self.session(runtime_index_checks=True) as fresh:
+                self.assertEqual(fresh.build(sources=sources).diagnostics, edited.diagnostics)
+            self.assertEqual(server.build(sources={prelude: original}).wasm, built.wasm)
+
+    def test_owned_producer_rows_follow_collector_and_driver_edits(self):
+        self.entry.write_text("""func rows (n: U32): #[#[U32]] =>
+  return produce collect:
+    yield #[n]
+
+io size (n: U32): U32 => (rows n).length
+""")
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        push = "    out := @storage.push self x\n  return out\n"
+        run = "    return use source step seed\n"
+        repeat = """    let twice = func (state: own acc) -> x =>
+      use first <- step state x
+      return use step first.value x
+    return use source twice seed
+"""
+        with self.session() as server:
+            built = server.build()
+            self.assertTrue(built.success, built.diagnostics)
+            for before, after in [(push, "    out := @storage.push self x\n" + push), (run, repeat)]:
+                with self.subTest(edit=before):
+                    self.assertEqual(original.count(before), 1)
+                    sources = {prelude: original.replace(before, after)}
+                    edited = server.build(sources=sources)
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], "result_not_owned", edited.diagnostics)
+                    with self.session() as fresh:
+                        self.assertEqual(fresh.build(sources=sources).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build().wasm, built.wasm)
 
     def test_returned_callback_ownership_survives_edits(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/owned_callbacks").glob("*.sq"):
@@ -772,6 +976,42 @@ pub func count (items: #[a]): U32 where { Allowed a } => items.length
             return json.loads(output.splitlines()[-1])["checker"]["associated_steps"]
 
         self.assertLess(work(160), 3 * work(80))
+
+    def test_stream_callbacks_do_not_rescan_earlier_effects(self):
+        def cost(stages):
+            self.entry.write_text(
+                'import * as iter from "std/iter"\n'
+                'io run (n: U32): U32 =>\n  return iter.range 0 n\n'
+                + "".join(f"    |> iter.map (func x => x + {i})\n" for i in range(1, stages + 1))
+                + "    |> iter.sum\n")
+            output = subprocess.check_output(
+                [COMPILER, "build-project", self.entry, self.wasm, "--std-root", ROOT / "std",
+                 "--prelude", ROOT / "std/prelude.sq"], text=True, timeout=30)
+            expected = sum(range(7)) + 7 * sum(range(1, stages + 1))
+            self.assertEqual(cli("run", self.wasm, "run", "7"), str(expected))
+            return json.loads(output.splitlines()[-1])["checker"]["associated_steps"]
+
+        # Compare the incremental work to exclude the common import cost.
+        short, middle, long = (cost(n) for n in (16, 32, 64))
+        self.assertLess(long - middle, 2.2 * (middle - short))
+
+    def test_independent_streams_fit_the_default_inference_budget(self):
+        # Asking for a call's effects or its receiver used to rebuild
+        # both sides of the arrow, including all the nested stream types.
+        source = ['import * as iter from "std/iter"']
+        for offset in range(36):
+            source.append(f"io f{offset} (n: U32): U32 =>")
+            source.append("  return iter.range 0 n")
+            for i in range(1, 17):
+                source.append(f"    |> iter.map (func x => x + {offset + i})")
+            source.append("    |> iter.sum")
+        self.entry.write_text("\n".join(source) + "\n")
+        subprocess.run(
+            [COMPILER, "build-project", self.entry, self.wasm, "--std-root", ROOT / "std",
+             "--prelude", ROOT / "std/prelude.sq"], check=True, stdout=subprocess.PIPE, timeout=30)
+        for offset in (0, 17, 35):
+            expected = sum(range(7)) + 7 * sum(range(offset + 1, offset + 17))
+            self.assertEqual(cli("run", self.wasm, f"f{offset}", "7"), str(expected))
 
     def test_closed_conversion_cost_is_local(self):
         lanes = self.tmp / "lanes.sq"

@@ -23,7 +23,7 @@ export const cuts = {
 } satisfies Record<string, Cut[]>;
 
 /** Cuts the runs out of the source, sets each against the left margin, and joins them with a gap mark. */
-export function excerpt(source: string, runs: Cut[]): string {
+export function excerpt(source: string, runs: Cut[], name = "planets.sq"): string {
   const lines = source.split("\n");
   return runs
     .map(({ from, until }) => {
@@ -31,8 +31,7 @@ export function excerpt(source: string, runs: Cut[]): string {
       const end = lines.findIndex(
         (line, index) => index > start && line.trimStart().startsWith(until),
       );
-      if (start < 0 || end < 0)
-        throw new Error(`planets.sq has no run from "${from}" to "${until}"`);
+      if (start < 0 || end < 0) throw new Error(`${name} has no run from "${from}" to "${until}"`);
       const run = lines.slice(start, end);
       while (run.at(-1)?.trim() === "") run.pop();
       const margin = Math.min(
