@@ -3100,6 +3100,14 @@ fn incOwnedMap(g: Generator&, map: intmap::Map&, b: u32) {
     if ok { next = prev + 1; }
     intmap::put(g.s.map_pool, map, b, next);
 }
+// Whether the scan has already met a use of `b` other than its length.
+fn ownedUsed(g: Generator&, f: Fn&, b: u32) -> bool {
+    for map in [f.owned_uses, f.owned_flows] {
+        let count, known = intmap::get(g.s.map_pool, map, b);
+        if known && count != 0 { return true; }
+    }
+    return false;
+}
 // Whether an operation is done with the arrays it reads once it has its
 // result: a scalar computed from names, literals and arithmetic on them.
 fn passesReads(m: const Module&, id: u32, children: const u32[:]) -> bool {
@@ -3151,7 +3159,9 @@ recursive fn scanOwnedUses(
             let b = localRef(m, id);
             if b != 0 {
                 let keeps = !length_only && !f.owned_passing;
-                if !length_only { incOwnedMap(g, f.owned_uses, b); }
+                // A length read ahead of the only use costs nothing. One after it
+                // still sees the array, so it counts as another use.
+                if !length_only || ownedUsed(g, f, b) { incOwnedMap(g, f.owned_uses, b); }
                 if keeps { incOwnedMap(g, f.owned_kept, b); }
                 intmap::put(g.s.map_pool, f.owned_last, b, (id << 1) | (if keeps { 1 as u32 } else { 0 as u32 }));
             }
@@ -3194,11 +3204,9 @@ recursive fn scanOwnedUses(
             let linfo = m.loopInfo(id);
             scanOwnedUses(g, f, m, linfo.first, false, overflow, left);
             scanOwnedUses(g, f, m, linfo.end, false, overflow, left);
-            for carry in m.loopCarries(id) {
-                incOwnedMap(g, f.owned_flows, carry.incoming);
-                incOwnedMap(g, f.owned_flows, carry.backedge);
-            }
+            for carry in m.loopCarries(id) { incOwnedMap(g, f.owned_flows, carry.incoming); }
             scanOwnedUses(g, f, m, linfo.body, false, overflow, left);
+            for carry in m.loopCarries(id) { incOwnedMap(g, f.owned_flows, carry.backedge); }
         },
         break_ => {
             for child in m.breakValues(id) { scanOwnedUses(g, f, m, child, false, overflow, left); }
