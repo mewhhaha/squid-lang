@@ -79,6 +79,8 @@ fn linkMember(graph: Graph&, m: const Module&, from: u32, field: u32) {
     else { link(graph, from, unknown); }
 }
 
+fn holdsFunction(m: const Module&, id: u32) -> bool { return m.types.node(m.typeOf(id)).tag == types::Tag.function; }
+
 // Whether the scan links the function an application starts from.
 fn namedCallee(m: const Module&, callee: u32) -> bool {
     var id = callee;
@@ -108,7 +110,7 @@ fn scanBody(graph: Graph&, units: const Module[:], m: const Module&, root: u32, 
         match n.tag {
             constant, primitive_function, constructor_function, type_same, type_constructor, panic,
             scalar, logical, if_value, block_, suite, bind, return_, if_stmt, product, record, construct,
-            match_, pattern_bind, update, array, array_op, loop_, break_, storage, spark, trace => {},
+            match_, pattern_bind, update, array, loop_, break_, storage, spark, trace => {},
             reference => {
                 let ref = m.reference(id);
                 let target, known = vertexOf(graph, units, m.unit, ref);
@@ -116,8 +118,9 @@ fn scanBody(graph: Graph&, units: const Module[:], m: const Module&, root: u32, 
                     // A function used as a value can be called from anywhere.
                     link(graph, vertex, target);
                     link(graph, unknown, target);
-                } else if m.types.node(m.typeOf(id)).tag == types::Tag.function {
-                    // A callback in a local can go straight to a primitive.
+                } else if holdsFunction(m, id) {
+                    // A callback in a local, a field or an array can go straight
+                    // to a primitive.
                     link(graph, vertex, unknown);
                 }
             },
@@ -128,7 +131,9 @@ fn scanBody(graph: Graph&, units: const Module[:], m: const Module&, root: u32, 
             project => {
                 let receiver = m.types.node(m.typeOf(n.a)).tag;
                 if receiver != types::Tag.record && receiver != types::Tag.product { linkMember(graph, m, vertex, m.projection(n.b).field); }
+                else if holdsFunction(m, id) { link(graph, vertex, unknown); }
             },
+            array_op => { if holdsFunction(m, id) { link(graph, vertex, unknown); } },
             associated => { if n.c != 0 { linkMember(graph, m, vertex, n.c); } },
             apply => { if !namedCallee(m, n.a) { link(graph, vertex, unknown); } },
             closure => {
