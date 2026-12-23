@@ -163,6 +163,16 @@ def builders(size):
     return expected
 
 
+def snapshots(size):
+    rows = (size + 3) // 4
+    # Each row starts with a sum of 16*i. The edit adds one to the
+    # duplicate and the original contributes its unchanged sum.
+    total = sum(32 * i + 1 for i in range(rows))
+    expected = dict.fromkeys(["snapshot", "comprehension", "streamed"], total)
+    expected["repeated"] = rows * (2 * (size + 15) + 1)
+    return {case: result & 0xFFFFFFFF for case, result in expected.items()}
+
+
 def sequences(size):
     total = sum(17 + 3 * i for i in range(size))
     expected = dict.fromkeys(["sum", "explicit", "cursor", "walk", "direct", "read"], total)
@@ -180,6 +190,7 @@ def sequences(size):
 SUITES = {
     "compare": compare,
     "builders": builders,
+    "snapshots": snapshots,
     "seeking": seeking,
     "producers": producers,
     "sequences": sequences,

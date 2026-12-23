@@ -445,7 +445,7 @@ unique ownership (`own`) rather than separate grow/resize types:
 | `#[n; T]` | Fixed / length-linked | Statically fixed length with literal or symbolic linear length arithmetic (`n`, `n + 1`, `a + b`, `n - 1`); shares length across fields or parameters, proves equal length at zero runtime cost, accepts `0..<n` indices without bounds checks, stays zero-runtime (stack / static `.bss`) across `@[inline]` tuple returns and flat records / single-constructor structs, propagates element domains (`#[N; 0..M]`) to downstream indexing, and forbids length changes |
 | `#[k..; T]` | Minimum-length / non-empty | Contiguous array statically guaranteed to hold at least `k` elements (e.g. `#[1..; T]` non-empty array created via `Array.non_empty` or literals, permitting total `head` / `last` / `reduce` without `Maybe`) |
 | `%[T]` | Packed sequential (`Packed T`) | Non-indexable sequential array optimized for dense storage and streaming `for` loops. Lowers to split-stream storage for sum types (dense `U8` tag stream + per-variant contiguous payload streams, with fused `for`+`case` dispatch), Structure-of-Arrays (SoA) columns for multi-field records and tuples (loading only touched columns), and contiguous flat cursors for scalars. Supports `push` / `pop` / `reserve` / `extend` / `length` / `@copy` / `@freeze` (`*%[T]`) / `to_array`, while rejecting indexing (`p[i]`), slicing (`&p[a..b]`), and element links (`^p[i]`). |
-| `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`@freeze` (`*~[T]`)/`@copy` CoW, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
+| `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`@freeze` (`*~[T]`) and `O(1)` `@copy` for flat elements, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
 
 - **Read-only borrow coercion:** A borrowed (non-`own`) parameter of type `#[T]`
   accepts `#[T]`, `#[n; T]`, and `*#[T]`. Inside the callee the array cannot
@@ -1277,8 +1277,8 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      borrowed. This applies through a generic forwarding function and
      when a row is removed from the result. In `#[row | row <- rows]`
      the borrow can end at the last read of the result whether `rows`
-     is an array, a cursor or a stream. Use `#[row.copy | row <- rows]`
-     for an independent snapshot of each row.
+     is an array, a cursor or a stream. Use `rows.copy` for an existing
+     array or `#[row.copy | row <- source]` for a stream of rows.
    - In an array built directly by `produce collect:`, the producer
      transfers ownership of its rows if each `yield` gives a fresh row or
      moves a uniquely owned local on its last read. A local created outside
@@ -1318,10 +1318,17 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      borrows the entire input and preserves the reader's effects. This
      conversion cannot transfer ownership or return a borrowed view.
 4. **Explicit `@copy` and `@freeze`:**
-   - `@copy x`: explicit independent linear clone (`O(n)`). Copying an array
-     copies its slots. Shared elements stay shared. To edit the inner
-     arrays of `rows`, use `#[row.copy | row <- rows]`. When `x` is already
-     linear at its last use, `@copy x` compiles to a zero-cost move.
+   - `@copy x` copies owned storage recursively. If `rows` contains the
+     same mutable array twice, `rows.copy` gives each slot an independent
+     row. Both rows and the original can then be edited separately.
+     Copying a view, link or closure preserves its borrow, including when
+     it is an element of a copied array. A temporary input such as
+     `@copy (iter.collect_array source)` releases its loan when the copy
+     finishes if the result retains no borrowers.
+   - Copy cost depends on the total data copied. A sequence of flat
+     elements can share its tree until an edit, so copying it takes
+     `O(1)`. Copying a sequence of writable arrays also copies the rows.
+     An explicit copy may become a move at the last use of a unique value.
    - `@freeze x`: `O(1)` linear transfer `own T -> *T` (same memory, zero copy).
      A generic `own #[a]` may be frozen when the concrete element is flat.
      Specializations containing borrows, storage or callables are rejected.

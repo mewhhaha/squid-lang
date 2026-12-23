@@ -178,6 +178,31 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
             self.assertEqual(mismatch.diagnostics[0]["code"], "type_mismatch", mismatch.diagnostics)
             self.assertEqual(server.build().wasm, original.wasm)
 
+    def test_copy_ownership_follows_the_method_body(self):
+        self.entry.write_text("""io run (n: U32): U32 =>
+  let input = #[#[n]]
+  let rows = input.copy
+  rows[0][0] := 42
+  return input[0][0]
+""")
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        line = "pub func Array.copy (values: #[a]): #[a] => @copy values"
+        self.assertEqual(original.count(line), 1)
+        shallow = line.replace("@copy values", "#[row | row <- values]")
+        sources = {prelude: original.replace(line, shallow)}
+        with self.session(runtime_index_checks=True) as server:
+            built = server.build()
+            self.assertTrue(built.success, built.diagnostics)
+            self.wasm.write_bytes(built.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), "7")
+            edited = server.build(sources=sources)
+            self.assertFalse(edited.success)
+            self.assertEqual(edited.diagnostics[0]["code"], "aliased_update", edited.diagnostics)
+            with self.session(runtime_index_checks=True) as fresh:
+                self.assertEqual(fresh.build(sources=sources).diagnostics, edited.diagnostics)
+            self.assertEqual(server.build(sources={prelude: original}).wasm, built.wasm)
+
     def test_owned_producer_rows_follow_collector_and_driver_edits(self):
         self.entry.write_text("""func rows (n: U32): #[#[U32]] =>
   return produce collect:
