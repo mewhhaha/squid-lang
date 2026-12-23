@@ -43,7 +43,9 @@ reference result for each export.
 [Producers](producers.sq) compares `iter.map` and `iter.filter` with
 handwritten producers and stream comprehensions. All routes generate the
 same array before summing the emitted values. Use an odd size to exercise
-both the vector loop and the scalar remainder.
+both the vector loop and the scalar remainder. The `zip` cases square
+each element by pairing an array with itself. The `chain` cases process
+two consecutive traversals of that array.
 
 ## Results
 

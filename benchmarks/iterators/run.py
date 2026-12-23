@@ -134,8 +134,11 @@ def producers(size):
     expected = dict.fromkeys(["map", "mapped", "direct", "pipe", "bare", "typed"], mixed)
     expected["identity"] = sum(values)
     expected["chained"] = 7 * mixed
+    expected["zip_map"] = expected["zip_produced"] = sum(x * x for x in values)
+    expected["chain_map"] = expected["chain_produced"] = 2 * mixed
+    even = sum(x for x in values if x % 2 == 0)
     for case in ("even", "filtered", "conditional", "selected"):
-        expected[case] = sum(x for x in values if x % 2 == 0)
+        expected[case] = even
     return expected
 
 

@@ -5483,6 +5483,19 @@ fn streamPayload(g: Generator&, ty: Ty) -> Ty {
     return g.types.recordField(payload, 1).ty;
 }
 
+// Every nested producer wraps the running step in another Step. Each
+// wrapper adds one Boolean before the single U32 accumulator.
+fn nestedSteps(g: Generator&, value: Val) -> u32 {
+    if value.len < 3 || value.len > stream_pipeline_limit { return 0; }
+    var ty = value.ty;
+    for _ in 1..value.len {
+        ty = streamPayload(g, ty);
+        if ty == 0 { return 0; }
+    }
+    if ty != wasmty::u32_ { return 0; }
+    return value.len - 2;
+}
+
 fn stepAccumulator(g: Generator&, value: Val) -> Ty {
     if value.len != 2 && value.len != 3 { return 0; }
     let acc = streamPayload(g, value.ty);
@@ -7646,12 +7659,17 @@ fn streamExpression(g: Generator&, stage: StreamStage, reduction: StreamReductio
 // The parser can bind a callback result before the yield or its guard.
 // Accept exactly that one application, with the original item as input.
 fn producerStage(g: Generator&, f: Fn&, kc: const KnownClosure&, stmts: const u32[:],
-    acc: u32, x: u32, input: Ty, reduction: StreamReduction&) -> i64 {
+    acc: u32, x: u32, pair: bool, input: Ty, reduction: StreamReduction&) -> i64 {
     let m .= g.units[kc.unit - 1];
     let forward, item, value = streamYield(g, m, stmts, acc, x);
     if forward == 0 { return -1; }
     let next = lookupCapKC(g, f, kc, forward);
     if next < 0 { return -1; }
+    // A zipped pair must enter the binary mapper before any scalar stage.
+    if pair && stmts.len != 7 {
+        if stmts.len == 6 && localRef(m, value) == item { return next; }
+        return -1;
+    }
     // With no callback binding the body either forwards the item under
     // a guard or yields the expression unconditionally.
     if stmts.len == 4 {
@@ -7675,7 +7693,7 @@ fn producerStage(g: Generator&, f: Fn&, kc: const KnownClosure&, stmts: const u3
         if localRef(m, m.node(stmts[3]).a) != bind.a || localRef(m, value) != item { return -1; }
         reduction.divisor = streamDivisor(g, f, mapper);
         if reduction.divisor == 0 { return -1; }
-    } else if localRef(m, value) != bind.a || !streamMapStage(g, f, mapper, false, input, reduction) {
+    } else if localRef(m, value) != bind.a || !streamMapStage(g, f, mapper, pair, input, reduction) {
         return -1;
     }
     return next;
@@ -7730,7 +7748,7 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
         if kch.len != 3 {
             if nested == 0 { return false; }
             nested -= 1;
-            kc_idx = producerStage(g, f, kc, kch, p_acc, p_x, input, reduction);
+            kc_idx = producerStage(g, f, kc, kch, p_acc, p_x, pair, input, reduction);
         } else if pushes && !pair && km.node(kch[1]).tag == core::Tag.if_stmt {
             let pred, next = streamFilterTargets(g, f, kc, kch, p_acc, p_x);
             reduction.divisor = streamDivisor(g, f, pred);
@@ -7943,17 +7961,9 @@ fn tryEmitArrayStreamVectorReduce(
                 pushes = true;
                 acc_ci = ci;
                 is_scan = iv.len == 3;
-            } else if iv.len >= 3 && iv.len <= stream_pipeline_limit && tagOf(g, iv.ty) == wasmty::Tag.nominal {
-                // A producer inside another push loop carries a Step for each
-                // enclosing loop. Require an initial continue flag for each
-                // inner step, and match one forwarding yield per layer.
-                var ty = streamPayload(g, iv.ty);
-                for i in 1..(iv.len - 1) {
-                    if ty == 0 || (seed_flags & (1 << i)) == 0 { return Error.none; }
-                    ty = streamPayload(g, ty);
-                    wrappers += 1;
-                }
-                if ty != wasmty::u32_ { return Error.none; }
+            } else if iv.len >= 3 {
+                wrappers = nestedSteps(g, iv);
+                if wrappers == 0 { return Error.none; }
                 pushes = true;
                 acc_ci = ci;
             } else if iv.len == 1 && tagOf(g, iv.ty) == wasmty::Tag.u32_ {
@@ -8052,6 +8062,7 @@ fn tryEmitArrayStreamVectorReduce(
         }
     }
     if !matched || (bytes && (is_scan || reduction.count == 0 || reduction.divisor != 0)) { return Error.none; }
+    if !continuingSteps(reduction, wrappers, seed_flags) { return Error.none; }
     let state = g.s.vals[iteration.start + acc_ci];
     let offset: u32 = if pushes { 1 + wrappers } else { 0 };
     let cloc = w(g, state, offset);
@@ -8073,7 +8084,7 @@ fn tryEmitArrayStreamVectorReduce(
     if is_scan {
         let acc_loc = w(g, state, offset + 1);
         emitArrayScan16Reduce(g, f, cloc, acc_loc, processed, limit, arr_base, mem, scan_is_xor, reduction.is_xor);
-        finishReduction(g, f, state, pushes, index, processed);
+        finishReduction(g, f, state, offset, index, processed);
         return Error.none;
     }
     var width: u32 = 16;
@@ -8108,12 +8119,20 @@ fn tryEmitArrayStreamVectorReduce(
         lget(g, limit); lset(g, processed);
         complete = range.trusted_view || host_pointer;
     }
-    if err == Error.none { finishReduction(g, f, state, pushes, index, processed); }
+    if err == Error.none { finishReduction(g, f, state, offset, index, processed); }
     return err;
 }
 
-fn finishReduction(g: Generator&, f: Fn&, state: Val, pushes: bool, index: u32, processed: u32) {
-    if pushes { finishStreamStep(g, f, state, processed); }
+// A filter can reject the entire block. In that case the inner steps
+// keep their incoming flags. Without a filter every step was called.
+fn continuingSteps(reduction: const StreamReduction&, wrappers: u32, seed_flags: u32) -> bool {
+    if wrappers == 0 || reduction.divisor == 0 { return true; }
+    let inner: u32 = (2 << wrappers) - 2;
+    return (seed_flags & inner) == inner;
+}
+
+fn finishReduction(g: Generator&, f: Fn&, state: Val, flags: u32, index: u32, processed: u32) {
+    if flags != 0 { finishStreamStep(g, f, state, processed, flags); }
     if processed != index {
         lget(g, index); lget(g, processed); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, index);
     }
@@ -8121,10 +8140,12 @@ fn finishReduction(g: Generator&, f: Fn&, state: Val, pushes: bool, index: u32, 
 
 // An empty stream preserves its incoming flag. Any completed vector block
 // leaves a continuing Step for the scalar tail or the final result.
-fn finishStreamStep(g: Generator&, f: Fn&, state: Val, index: u32) {
+fn finishStreamStep(g: Generator&, f: Fn&, state: Val, index: u32, flags: u32) {
     lget(g, index);
     let guard_node = open(g, f, OP_if_);
-    i32Const(g, 1); lset(g, w(g, state, 0));
+    for i in 0..flags {
+        i32Const(g, 1); lset(g, w(g, state, i));
+    }
     close(g, f);
 }
 
@@ -8400,6 +8421,7 @@ fn tryEmitZippedStreamVectorReduceImpl(
     iteration: Vals,
     carry_in_place: const bool[64]&,
     index: u32,
+    seed_flags: u32,
     end_local: u32,
 ) -> Error {
     if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
@@ -8407,6 +8429,7 @@ fn tryEmitZippedStreamVectorReduceImpl(
     }
     var pushes = false;
     var acc_ci: i64 = -1;
+    var wrappers: u32 = 0;
     var va = neverVal();
     var vb = neverVal();
     var reduction = StreamReduction {};
@@ -8425,7 +8448,8 @@ fn tryEmitZippedStreamVectorReduceImpl(
             if carry_in_place[ci] { continue; }
             if acc_ci >= 0 || carry.backedge == 0 { return Error.none; }
             let iv = g.s.vals[iteration.start + ci];
-            pushes = stepAccumulator(g, iv) == wasmty::u32_;
+            wrappers = nestedSteps(g, iv);
+            pushes = wrappers > 0 || stepAccumulator(g, iv) == wasmty::u32_;
             if !pushes && (iv.len != 1 || tagOf(g, iv.ty) != wasmty::Tag.u32_) { return Error.none; }
             acc_ci = ci;
         }
@@ -8513,7 +8537,8 @@ fn tryEmitZippedStreamVectorReduceImpl(
             return Error.none;
         }
 
-        if !matchStreamReduction(g, f, step_b, true, pushes, reduction) { return Error.none; }
+        if !matchStreamReduction(g, f, step_b, true, pushes, reduction, wasmty::u32_, wrappers) ||
+            !continuingSteps(reduction, wrappers, seed_flags) { return Error.none; }
     }
     if !checkStreamReduction(g, f, plan, reduction) { return Error.none; }
     reloc::unpatchableOperand(g.units[f.unit - 1].unit, info.first);
@@ -8531,9 +8556,10 @@ fn tryEmitZippedStreamVectorReduceImpl(
     lset(g, simd_n);
 
     let state = g.s.vals[iteration.start + acc_ci];
-    let cloc = w(g, state, if pushes { 1 } else { 0 });
+    let offset: u32 = if pushes { 1 + wrappers } else { 0 };
+    let cloc = w(g, state, offset);
     let err = emitStreamReduction(g, f, plan, reduction, base_a, base_b, index, simd_n, cloc);
-    if pushes && err == Error.none { finishStreamStep(g, f, state, index); }
+    if pushes && err == Error.none { finishStreamStep(g, f, state, index, offset); }
     return err;
 }
 
@@ -9012,10 +9038,11 @@ fn tryEmitRangeStreamOrMaskedReduce(
     iteration: Vals,
     carry_in_place: const bool[64]&,
     index: u32,
+    seed_flags: u32,
     end_local: u32,
 ) -> Error {
     plan = SparkVecPlan {};
-    let zerr = tryEmitZippedStreamVectorReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, index, end_local);
+    let zerr = tryEmitZippedStreamVectorReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, index, seed_flags, end_local);
     if zerr != Error.none { return zerr; }
     plan = SparkVecPlan {};
     return tryEmitMaskedRangeU32ReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, index, end_local);

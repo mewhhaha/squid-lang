@@ -60,3 +60,21 @@ io conditional (n: U32): U32 =>
 io selected (n: U32): U32 =>
   let xs = input n
   return [x | x <- iter.from_array xs, x % 2 == 0] |> iter.sum
+
+func multiply (x, y) => x * y
+
+io zip_map (n: U32): U32 =>
+  let xs = input n
+  return iter.zip xs xs |> iter.map multiply |> iter.sum
+
+io zip_produced (n: U32): U32 =>
+  let xs = input n
+  return iter.zip xs xs |> transform multiply |> iter.sum
+
+io chain_map (n: U32): U32 =>
+  let xs = input n
+  return iter.chain (iter.from_array xs) (iter.from_array xs) |> iter.map mix |> iter.sum
+
+io chain_produced (n: U32): U32 =>
+  let xs = input n
+  return iter.chain (iter.from_array xs) (iter.from_array xs) |> transform mix |> iter.sum

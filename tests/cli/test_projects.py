@@ -594,22 +594,29 @@ io run (n: U32): U32 =>
             self.wasm.write_bytes(baseline.wasm)
             wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
             single_square = ("singles", "yielded", "wrapped", "forwarded", "view")
-            vector = ("dot", "combined", "squares", "nested", "masked", "filtered", "conditional", *single_square)
+            vector = ("dot", "combined", "squares", "nested", "masked", "filtered", "conditional",
+                      "chain", "chain_filtered", "zip_product", "zip_forward", "zip_with", "zip_filtered",
+                      *single_square)
             for name in (*vector, "stopped", "separate", "cutoff", "wider", "multiple", "observed",
-                         "checked", "stopped_before_zero"):
+                         "checked", "stopped_before_zero", "zip_stop", "zip_separate"):
                 body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
                 self.assertEqual("v128.load" in body, name in vector, name)
-                if name in vector and name not in ("filtered", "conditional"):
+                if name in vector and name not in ("filtered", "conditional", "chain_filtered"):
                     self.assertIn("i32x4.mul", body, name)
+                if name == "chain":
+                    self.assertEqual(sum("v128.load" in part for part in body.split("loop ")), 2)
             for n in (0, 1, 15, 16, 17, 18, 67):
                 xs = [(7919 * i + 0xfffffff0) & 0xffffffff for i in range(n)]
                 adjacent = sum(a * b for a, b in zip(xs, xs[1:]))
                 squares = [(x * x) & 0xffffffff for x in xs]
                 fourth = sum(x * x for x in squares)
                 selected = sum(x for x in xs if x % 3 == 0)
+                masked = sum(x for x in squares if x % 3 == 0)
                 expected = dict.fromkeys(single_square, sum(squares))
                 expected.update(dot=adjacent, combined=adjacent, squares=fourth, nested=fourth,
-                                masked=sum(x for x in squares if x % 3 == 0),
+                                masked=masked, zip_filtered=masked, zip_product=adjacent, zip_forward=fourth,
+                                zip_with=fourth, zip_stop=sum(squares[:2]), zip_separate=sum(squares),
+                                chain=2 * sum(squares), chain_filtered=2 * selected,
                                 filtered=selected, conditional=selected, multiple=sum(squares) + sum(xs),
                                 cutoff=sum(squares[:2]), separate=sum(squares), stopped=sum(squares[:2]))
                 for name, result in expected.items():
@@ -637,6 +644,7 @@ io run (n: U32): U32 =>
             self.wasm.write_bytes(edit.wasm)
             xs = list(range(34))
             self.assertEqual(cli("run", self.wasm, "dot", "#" + str(xs)), str(33 * 33))
+            self.assertEqual(cli("run", self.wasm, "zip_product", "#" + str(xs)), str(33 * 33))
             self.assertEqual(cli("run", self.wasm, "combined", "#" + str(xs)), str(33 * 33))
             for name in single_square:
                 self.assertEqual(cli("run", self.wasm, name, "#" + str(xs)), str(2 * sum(xs)))

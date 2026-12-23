@@ -21898,7 +21898,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if u8s_arr_err != Error.none { return neverVal(), u8s_arr_err; }
     }
     if !counted_done && info.kind == core::LoopKind.range {
-        let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+        let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, seed_flags, w(g, end, 0));
         if rvec_err != Error.none { return neverVal(), rvec_err; }
     }
     var copy_tail_done = false;
