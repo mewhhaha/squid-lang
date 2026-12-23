@@ -40,7 +40,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 LAWS = ROOT / "tests/direct"
-GOOSEW_VERSION = os.environ.get("GOOSEW_VERSION", "v2026.6-20")
+GOOSEW_VERSION = os.environ.get("GOOSEW_VERSION", "v2026.6-21")
 
 
 def default_goose() -> Path | None:

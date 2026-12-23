@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GOOSEW_VERSION: v2026.6-20
+  GOOSEW_VERSION: v2026.6-21
 
 jobs:
   build-linux:
@@ -168,9 +168,9 @@ jobs:
           $url = "https://github.com/mewhhaha/goose-to-wasm/releases/download/$ver/$zip"
           $zipPath = Join-Path $env:TEMP $zip
           Invoke-WebRequest -Uri $url -OutFile $zipPath
-          if ($ver -eq "v2026.6-20") {
+          if ($ver -eq "v2026.6-21") {
             $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
-            if ($hash -ne "7ab5b6c50bd72fd3915e5d1a878495be4dfb0a47b21bbb4f0365504cffe29a06") {
+            if ($hash -ne "53d151d58dced9e195cd359f8671fab77f0aebc309989758ed21cf07812b6ccd") {
               throw "SHA-256 mismatch for ${zip}: $hash"
             }
           }
@@ -270,11 +270,40 @@ jobs:
 
           **Ownership and indexing.** Squid checks writes against every live borrow and can prove that a write falls outside a borrowed slice. Use `squid check app.sq --explain-proofs` to see which bounds still need proof.
 
-          ### What's new since 0.20.2
+          ### What's new since 0.20.3
 
-          - **Upstream `wtime __WTIME__` on all targets.** Faster bit-exact x64 AOT compilation (`v0.18.38`) plus structured-loop idle GP pin reuse, bit-exact `minss`/`maxss` strict float select fusion, XMM-resident scalar float selects, 128-bit VEX scalar ops, deduplicated `v128` rodata with signed/unsigned capped SIMD truncation folding, and implicit `memory32` guards in frameless leaves (`v0.18.39`).
-          - **Kernel separation, bounds hoisting, loop LICM, and traversal fix (`#153`).** Keeps large call-bearing loop kernels separate from caller register files and bounds single-caller `-O4` expansion while letting pure call-free leaf loop helpers inline cleanly into inner loops (fixing an `id == 0` traversal bug in `bodyContainsCall`/`bodyContainsLoop`). Adds widened cursor guards with checked fallback, non-wrapping adjacent bounds, short-circuited compound branches, and loop-invariant scalar hoisting.
-          - **Faster streams, vector reductions, and tighter borrow lifetimes.** Vectorizes `U32` reductions and borrowed host-word reads, specializes ordinary reductions and sequence leaves without duplicate loops, drives collections/ranges directly with prelude streams, and ends cursor/row borrows at the last surviving read.
+          **Memory**
+
+          - Programs can hold about 786,000 arrays at once. The limit was about 49,000 (#191).
+          - Loops free the arrays they replace, and regions free their scratch memory when the result holds arrays. One `fork` no longer turns off memory reuse in the whole program (#186).
+
+          **Speed**
+
+          - Loops that read borrowed views (`&[T]`) ran 2 to 3 times faster in our Node tests (#195).
+          - Vectors such as `simd.F32x4` inside records and arrays load and store in one step. A pass over `#[F32x4]` takes about half the time (#193).
+          - Array handle checks are shorter (#190), and more streams compile to plain loops.
+          - Squid's own compiler takes about 14% less time on a large project (#190).
+          - `wtime __WTIME__` compiled three of our Squid games to native x64 7 to 25% faster than `v0.18.39`, with 3 to 11% smaller output.
+
+          **New**
+
+          - `@[receiver(name)]` declares a function that also works as a dot call (#189).
+          - `simd.f32_relaxed_bits` and `simd.f64_relaxed_bits` read float bits without cleaning up NaNs across the whole program (#193).
+          - The checker accepts more valid code: collections compared under an `Eq a` clause, `return[do]` in `.try` adapters, and explicit `drive_steps` clauses (#192). `.copy` on an array of arrays gives rows that you can change separately.
+
+          **Fixed wrong results**
+
+          - `for { b, a } := in xs:` could write to the wrong field when the pattern named fields in another order than the type (#193).
+          - An alias of a function with `own` parameters could change a value that the caller still used. That is now an error (#192).
+          - Floats print the shortest text that reads back exactly, so `1e-13` no longer prints as `0` and some numbers are longer. JSON numbers beyond 2^53 use scientific form (#183).
+          - F32 parsing returns `$Nothing` on overflow instead of infinity. `rsplit` matches from right to left. `log.with_min_level` forwards entries as they occur. Grids with too many cells panic (#183).
+
+          **Update your code**
+
+          - `Ring.pop_front`, `Ring.pop_back`, `Pool.alloc`, `Pool.remove` and `Pool.remove_value` return the collection first, then the result (#185).
+          - `get_by`, `contains_by`, `upsert_by`, `upsert_own_by`, `insert_by` and `remove_by` are gone from `std/map`. Wrap the key in a type with its own `Eq` and `Hash`. The [standard library guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/std/README.md) has an example (#188).
+          - `for` uses `drive_steps` whenever a type has it, then `iter` and `next`. A loop over such a type, or over an unannotated input in a generic function, can't update a borrowed parameter that holds arrays, and reports `loop_ownership`. Carry the changed part in a local (#187).
+          - A stream driver written by hand that passes on borrowed rows must keep the consumer's state type generic (`own s`). A concrete type that holds arrays now reports `stream_state`. Prefer `produce`.
 
           ### Inside the archive
 
