@@ -1855,11 +1855,11 @@
      "syntax_nodes": 720,
      "type_nodes": 902,
      "type_versions": 147,
-     "wasm_bytes": 8318
+     "wasm_bytes": 8291
     }
    ],
-   "wasm_bytes": 8318,
-   "wasm_sha256": "eabe74d9444f12353c19f3b4d0e76057431b308c2ba5e607b9c1b68fdb9b65db"
+   "wasm_bytes": 8291,
+   "wasm_sha256": "076484602c9574589b1822110a5b6a41d8d9bb0f1e19aff898b82959ba9c3329"
   },
   "direct/constants.sq": {
    "exit": 0,
@@ -2962,11 +2962,11 @@
      "syntax_nodes": 520,
      "type_nodes": 543,
      "type_versions": 93,
-     "wasm_bytes": 8378
+     "wasm_bytes": 8494
     }
    ],
-   "wasm_bytes": 8378,
-   "wasm_sha256": "7ebe15cf677d858d579667dbc0ff769cffffb86b6ec77b66798dbfdc953512d0"
+   "wasm_bytes": 8494,
+   "wasm_sha256": "8a041a297cfb36f3d4c79c1bc3adb055e942863d614b0bc9069c8f2c3f70525c"
   },
   "direct/terminal_scratch_reads.sq": {
    "exit": 0,
@@ -3126,11 +3126,11 @@
      "syntax_nodes": 269,
      "type_nodes": 491,
      "type_versions": 53,
-     "wasm_bytes": 6846
+     "wasm_bytes": 6815
     }
    ],
-   "wasm_bytes": 6846,
-   "wasm_sha256": "39935e1b054b1da4f8c272e8b8a06297d68a019e7ae7f99d22b7cec89f0f2300"
+   "wasm_bytes": 6815,
+   "wasm_sha256": "af34cafb47c1b6e70321762b9da202536d0190f98bb6f64f58e155b30efd9b30"
   },
   "discard-fixtures/deferred-alias.sq": {
    "exit": 0,
@@ -4697,11 +4697,11 @@
      "syntax_nodes": 228,
      "type_nodes": 637,
      "type_versions": 61,
-     "wasm_bytes": 7485
+     "wasm_bytes": 9098
     }
    ],
-   "wasm_bytes": 7485,
-   "wasm_sha256": "d8b8bb33b0c086b95fb6b8e984cd19328ef96e0aa9ac6f9ad1a80aadc78adbd9"
+   "wasm_bytes": 9098,
+   "wasm_sha256": "12b62fc8ad0796deccda4a18417ca2180b9c9d984240d7a62524b26a40489942"
   },
   "implicit_views/readers.sq": {
    "exit": 1,
@@ -6513,11 +6513,11 @@
      "syntax_nodes": 301,
      "type_nodes": 643,
      "type_versions": 73,
-     "wasm_bytes": 7716
+     "wasm_bytes": 8562
     }
    ],
-   "wasm_bytes": 7716,
-   "wasm_sha256": "0d90d7567b7e7d8fbb93bb8287dfb5f6e6db9d3cf20041ce8871fd4d1b3adf50"
+   "wasm_bytes": 8562,
+   "wasm_sha256": "419db3f78b302c4b2d0f58927709c0d33744e9716e5570a80a9c26948ad6f0fa"
   },
   "packed_input_oom.sq": {
    "exit": 0,
@@ -8066,11 +8066,11 @@
      "syntax_nodes": 34932,
      "type_nodes": 1745,
      "type_versions": 70,
-     "wasm_bytes": 8774
+     "wasm_bytes": 8763
     }
    ],
-   "wasm_bytes": 8774,
-   "wasm_sha256": "be2c709267b9807633af9319adfcd633ead40725e7d00cc0cf30579ca49b9e07"
+   "wasm_bytes": 8763,
+   "wasm_sha256": "911062e593e0d64ce7531bb14e7963a58e6570bba84dd96e5d8ea484bead7495"
   },
   "stream_collect.sq": {
    "exit": 0,
@@ -8538,11 +8538,11 @@
      "syntax_nodes": 34887,
      "type_nodes": 1545,
      "type_versions": 56,
-     "wasm_bytes": 8032
+     "wasm_bytes": 8021
     }
    ],
-   "wasm_bytes": 8032,
-   "wasm_sha256": "8f2d8df9ff1218c62c2224d092b09db2de84576b88dd7ee717111587db6ed72f"
+   "wasm_bytes": 8021,
+   "wasm_sha256": "6216ffb485b731bc5351e4a4b083384866f899171b6b8693e72715e14c4efd93"
   },
   "stream_reduction/main.sq": {
    "exit": 0,
@@ -8579,11 +8579,11 @@
      "syntax_nodes": 35073,
      "type_nodes": 4498,
      "type_versions": 317,
-     "wasm_bytes": 12246
+     "wasm_bytes": 12202
     }
    ],
-   "wasm_bytes": 12246,
-   "wasm_sha256": "7d7125d8c863623ffc2e2fce353200f9302be4f86d1814304d329866a581462b"
+   "wasm_bytes": 12202,
+   "wasm_sha256": "260342c50f1f0826e5421fbfc91800c3b40e15df92b9f958d2662ea2dd65ea3b"
   },
   "stream_reduction/pair.sq": {
    "exit": 1,
@@ -9131,6 +9131,47 @@
    ],
    "wasm_bytes": 5608,
    "wasm_sha256": "c8f29bf06b90e594567a6cd23fa2e6cfcc29948f1af4998175d3e60e9b8ac542"
+  },
+  "view_reductions.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 8,
+     "body_lowerings": 9,
+     "check_occurs_steps": 360,
+     "checker": {
+      "associated_steps": 13131,
+      "inference_steps": 13615,
+      "instantiations": 64,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 20,
+      "pending_peak": 20,
+      "projection_memo_hits": 0,
+      "shared_uses": 4,
+      "use_expansions": 4
+     },
+     "core_nodes": 20048,
+     "effect_rows": 490,
+     "emitted_functions": 47,
+     "filename": "view_reductions.sq",
+     "files": 13,
+     "imported_schemes": 25,
+     "kind": "compilation",
+     "row_versions": 120,
+     "shared_modules": 0,
+     "source_bytes": 243441,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 35220,
+     "type_nodes": 2383,
+     "type_versions": 141,
+     "wasm_bytes": 9673
+    }
+   ],
+   "wasm_bytes": 9673,
+   "wasm_sha256": "42f5440badfb8b504e533ee2152a161048fb550112176d687c19e949f08bfc4d"
   },
   "view_through_index.sq": {
    "exit": 0,

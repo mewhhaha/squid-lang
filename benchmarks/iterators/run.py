@@ -72,7 +72,23 @@ def transformers(size):
     return {case: result & 0xFFFFFFFF for case, result in sums.items()}
 
 
-SUITES = {"pipelines": pipelines, "reductions": reductions, "transformers": transformers}
+def slices(size):
+    xs = [(73 * i + 19) & 255 for i in range(1, size + 1)]
+    sums = dict.fromkeys(
+        [f"width_{n}" for n in (1, 2, 3, 4, 8, 15, 16, 17, 31, 32, 64, 256)] + ["whole"],
+        sum(xs),
+    )
+    sums["cascade"] = sum(x * 3 for x in xs if x * 3 % 7 == 0)
+    sums["prefix"] = sum(list(accumulate(xs, initial=17))[1:])
+    return {case: result & 0xFFFFFFFF for case, result in sums.items()}
+
+
+SUITES = {
+    "pipelines": pipelines,
+    "reductions": reductions,
+    "transformers": transformers,
+    "slices": slices,
+}
 
 
 def digest(path):

@@ -7682,30 +7682,44 @@ fn streamSource(g: Generator&, f: Fn&, value: Val, loop_id: u32) -> u32, u32 {
     return emitOffsetAddress(g, f, base, start, 4), len;
 }
 
+fn plainViewReduction(reduction: const StreamReduction&, width: u32) -> bool {
+    return width == 4 && reduction.count == 0 && reduction.divisor == 0;
+}
+
 // Load in descending order and alternate two accumulators. The scalar tail
 // resumes at simd_n, bounded by both input lengths for a zipped reduction.
 fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: const StreamReduction&,
-    base_a: u32, base_b: u32, index: u32, simd_n: u32, cloc: u32) -> Error {
+    base_a: u32, base_b: u32, index: u32, simd_n: u32, cloc: u32, width: u32 = 16) -> Error {
     let zipped = reduction.count > 0 && reduction.stages[0].second != 0;
-    lget(g, simd_n); i32Const(g, 0); op(g, OP_i32_gt_u);
+    lget(g, simd_n);
     let guard_if = open(g, f, OP_if_);
     let ptr_a = local32(g, f); lget(g, base_a); lset(g, ptr_a);
     var ptr_b: u32 = 0;
     if zipped { ptr_b = local32(g, f); lget(g, base_b); lset(g, ptr_b); }
     let rem = local32(g, f); lget(g, simd_n); lset(g, rem);
-    let vacc0 = local(g, f, VT_v128); v128Const4(g, 0); lset(g, vacc0);
-    let vacc1 = local(g, f, VT_v128); v128Const4(g, 0); lset(g, vacc1);
+    let vacc0 = local(g, f, VT_v128);
+    let plain = plainViewReduction(reduction, width);
+    if !plain { v128Const4(g, 0); lset(g, vacc0); }
+    var vacc1: u32 = 0;
+    if width > 4 { vacc1 = local(g, f, VT_v128); v128Const4(g, 0); lset(g, vacc1); }
     var vla: u32 = 0;
     var vlb: u32 = 0;
     if zipped { vla = local(g, f, VT_v128); vlb = local(g, f, VT_v128); }
     let vcur = local(g, f, VT_v128);
     let vop = if reduction.is_xor { SIMD_v128_xor } else { SIMD_i32x4_add };
     let sop = if reduction.is_xor { OP_i32_xor } else { OP_i32_add };
-    let r_exit = open(g, f, OP_block);
+    // A single group of four words needs only a load and a horizontal
+    // reduction. Seed the accumulator directly before entering the loop.
+    if plain {
+        lget(g, ptr_a); simdMemOp(g, SIMD_v128_load, 2, 0); lset(g, vacc0);
+        lget(g, ptr_a); i32Const(g, 16); op(g, OP_i32_add); lset(g, ptr_a);
+        lget(g, rem); i32Const(g, 4); op(g, OP_i32_sub); ltee(g, rem);
+        let more = open(g, f, OP_if_);
+    }
     let r_top = open(g, f, OP_loop);
-    lget(g, rem); op(g, OP_i32_eqz); br(g, f, OP_br_if, r_exit);
-    for ustep in 0..4 {
-        let slot = 3 - ustep;
+    let vectors = width / 4;
+    for ustep in 0..vectors {
+        let slot = vectors - 1 - ustep;
         let off = (slot as u32) * 16;
         lget(g, ptr_a); simdMemOp(g, SIMD_v128_load, 2, off);
         for stage in reduction.stages[..reduction.count] {
@@ -7735,15 +7749,15 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
         lset(g, target_acc);
     }
 
-    lget(g, ptr_a); i32Const(g, 64); op(g, OP_i32_add); lset(g, ptr_a);
-    if zipped { lget(g, ptr_b); i32Const(g, 64); op(g, OP_i32_add); lset(g, ptr_b); }
-    lget(g, rem); i32Const(g, 16); op(g, OP_i32_sub); lset(g, rem);
-    br(g, f, OP_br, r_top);
-    close(g, f);
+    lget(g, ptr_a); i32Const(g, width * 4); op(g, OP_i32_add); lset(g, ptr_a);
+    if zipped { lget(g, ptr_b); i32Const(g, width * 4); op(g, OP_i32_add); lset(g, ptr_b); }
+    lget(g, rem); i32Const(g, width); op(g, OP_i32_sub); ltee(g, rem);
+    br(g, f, OP_br_if, r_top);
     close(g, f);
 
-    let vtot = local(g, f, VT_v128);
-    lget(g, vacc0); lget(g, vacc1); simdOp(g, vop); lset(g, vtot);
+    if plain { close(g, f); }
+    let vtot = vacc0;
+    if width > 4 { lget(g, vacc0); lget(g, vacc1); simdOp(g, vop); lset(g, vtot); }
     lget(g, cloc);
     for lane in 0..4 {
         lget(g, vtot);
@@ -7761,11 +7775,9 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
     return Error.none;
 }
 
-// 16-wide `i32x4` SIMD vectorization for `LoopKind.array` (`for value in arr:`)
-// reductions over `#[U32]`, both direct (`acc := self (+|^) expr(value)`) and through
-// inlined `std/iter` `KnownClosure` push streams (`iter.from_array |> [iter.map f]* |> iter.sum`,
-// and `iter.scan_state` prefix-sum reductions).
-fn tryEmitArrayStreamVectorReduceImpl(
+// Array and view reductions, both direct and through inlined push streams.
+// The scalar loop handles leftovers and any view whose base needs rechecking.
+fn tryEmitArrayStreamVectorReduce(
     plan: SparkVecPlan&,
     g: Generator&,
     f: Fn&,
@@ -7776,16 +7788,25 @@ fn tryEmitArrayStreamVectorReduceImpl(
     source: Val,
     index: u32,
     end_local: u32,
-    arr_base: u32,
+    range: const CheckedRange&,
+    view_base: u32,
+    complete: bool&,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.array || info.pattern == 0 || info.body == 0 {
-        return Error.none;
-    }
-    if tagOf(g, source.ty) != wasmty::Tag.array || tagOf(g, g.types.node(source.ty).a) != wasmty::Tag.u32_ {
-        return Error.none;
-    }
-    let ada = findDirectArrayBySlot(f, w(g, source, 0));
-    if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
+    plan = SparkVecPlan {};
+    if g.runtime_().has_fork || info.pattern == 0 || info.body == 0 { return Error.none; }
+    var arr_base = range.base;
+    let kind = tagOf(g, source.ty);
+    if kind == wasmty::Tag.view {
+        if range.host_ro_mem != 0 { return Error.none; }
+        if !range.trusted_view {
+            if view_base == 0xffffffff { return Error.none; }
+            arr_base = view_base;
+        }
+    } else if kind == wasmty::Tag.array {
+        let ada = findDirectArrayBySlot(f, w(g, source, 0));
+        if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
+    } else { return Error.none; }
+    if tagOf(g, g.types.node(source.ty).a) != wasmty::Tag.u32_ { return Error.none; }
 
     var acc_ci: i64 = -1;
     var pushes = false;
@@ -7869,8 +7890,10 @@ fn tryEmitArrayStreamVectorReduceImpl(
                 else if lb == acc_iter || lb == self_acc_b { rhs = rn.a; }
                 if rhs != 0 {
                     reduction.is_xor = case_a_op == core::Op.bit_xor;
-                    reduction.stages[0] = StreamStage { unit: f.unit, param: val_b, expr: rhs, env: f.env };
-                    reduction.count = 1;
+                    if localRef(m, rhs) != val_b {
+                        reduction.stages[0] = StreamStage { unit: f.unit, param: val_b, expr: rhs, env: f.env };
+                        reduction.count = 1;
+                    }
                     matched = true;
                 }
             }
@@ -7895,16 +7918,53 @@ fn tryEmitArrayStreamVectorReduceImpl(
     let state = g.s.vals[iteration.start + acc_ci];
     let offset: u32 = if pushes { 1 } else { 0 };
     let cloc = w(g, state, offset);
+    if !is_scan && !checkStreamReduction(g, f, plan, reduction) { return Error.none; }
+    // A speculative base of zero means the scalar path must validate
+    // each read. This also preserves a zero-length view's empty traversal.
+    var limit = end_local;
+    if kind == wasmty::Tag.view && !range.trusted_view {
+        limit = local32(g, f);
+        lget(g, end_local); i32Const(g, 0); lget(g, arr_base);
+        op(g, OP_select); lset(g, limit);
+    }
     if is_scan {
         let acc_loc = w(g, state, offset + 1);
-        emitArrayScan16Reduce(g, f, cloc, acc_loc, index, end_local, arr_base, scan_is_xor, reduction.is_xor);
+        emitArrayScan16Reduce(g, f, cloc, acc_loc, index, limit, arr_base, scan_is_xor, reduction.is_xor);
         if pushes { finishStreamStep(g, f, state, index); }
         return Error.none;
     }
-    if !checkStreamReduction(g, f, plan, reduction) { return Error.none; }
+    var width: u32 = 16;
+    if kind == wasmty::Tag.view { width = 4; }
+    // A plain wrapping sum or XOR can reduce the short prefix first.
+    // Avoid a second loop with per-item dispatch for one to three words.
+    let plain_view = plainViewReduction(reduction, width);
+    if plain_view {
+        let scalar = if reduction.is_xor { OP_i32_xor } else { OP_i32_add };
+        let cursor = local32(g, f);
+        lget(g, arr_base); lset(g, cursor);
+        let done = open(g, f, OP_block);
+        for size in 1..3 {
+            lget(g, limit); i32Const(g, size as u32); op(g, OP_i32_and);
+            let take = open(g, f, OP_if_);
+            lget(g, cloc);
+            for lane in 0..size {
+                lget(g, cursor); memoryOp(g, OP_i32_load, (lane * 4) as u32); op(g, scalar);
+            }
+            lset(g, cloc);
+            lget(g, limit); i32Const(g, (size * 2) as u32); op(g, OP_i32_lt_u); br(g, f, OP_br_if, done);
+            lget(g, cursor); i32Const(g, (size * 4) as u32); op(g, OP_i32_add); lset(g, cursor);
+            close(g, f);
+        }
+        arr_base = cursor;
+    }
     let simd_n = local32(g, f);
-    lget(g, end_local); i32Const(g, 0xfffffff0); op(g, OP_i32_and); lset(g, simd_n);
-    let err = emitStreamReduction(g, f, plan, reduction, arr_base, 0, index, simd_n, cloc);
+    lget(g, limit); i32Const(g, 0 - width); op(g, OP_i32_and); lset(g, simd_n);
+    let err = emitStreamReduction(g, f, plan, reduction, arr_base, 0, index, simd_n, cloc, width);
+    if plain_view {
+        close(g, f);
+        lget(g, limit); lset(g, index);
+        complete = range.trusted_view;
+    }
     if pushes && err == Error.none { finishStreamStep(g, f, state, index); }
     return err;
 }
@@ -7916,23 +7976,6 @@ fn finishStreamStep(g: Generator&, f: Fn&, state: Val, index: u32) {
     let guard_node = open(g, f, OP_if_);
     i32Const(g, 1); lset(g, w(g, state, 0));
     close(g, f);
-}
-
-fn tryEmitArrayStreamVectorReduce(
-    plan: SparkVecPlan&,
-    g: Generator&,
-    f: Fn&,
-    loop_id: u32,
-    info: core::LoopInfo,
-    iteration: Vals,
-    carry_in_place: const bool[64]&,
-    source: Val,
-    index: u32,
-    end_local: u32,
-    arr_base: u32,
-) -> Error {
-    plan = SparkVecPlan {};
-    return tryEmitArrayStreamVectorReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, source, index, end_local, arr_base);
 }
 
 fn emitHoistPlanScalars(g: Generator&, f: Fn&, plan: SparkVecPlan&) {

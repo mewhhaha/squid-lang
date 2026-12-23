@@ -1,0 +1,45 @@
+import * as iter from "std/iter"
+import * as array from "std/array"
+
+func input (n: U32) => array.generate (n + 1) (func i => (i * 73 + 19) & 255)
+
+// Start at one so accidental reads of the backing array's prefix change
+// the result. Check the last partial group in the same pass.
+@[inline]
+func sum_groups (width: U32) -> (n: U32): U32 =>
+  let xs = input n
+  let sum = 0u32
+  for start in (1u32..xs.length).step width:
+    let end = min (start + width) xs.length
+    if start <= end:
+      sum := self + (iter.from_view (&xs[start..end]) |> iter.sum)
+  return sum
+
+io width_1 (n: U32): U32 => sum_groups 1 n
+io width_2 (n: U32): U32 => sum_groups 2 n
+io width_3 (n: U32): U32 => sum_groups 3 n
+io width_4 (n: U32): U32 => sum_groups 4 n
+io width_8 (n: U32): U32 => sum_groups 8 n
+io width_15 (n: U32): U32 => sum_groups 15 n
+io width_16 (n: U32): U32 => sum_groups 16 n
+io width_17 (n: U32): U32 => sum_groups 17 n
+io width_31 (n: U32): U32 => sum_groups 31 n
+io width_32 (n: U32): U32 => sum_groups 32 n
+io width_64 (n: U32): U32 => sum_groups 64 n
+io width_256 (n: U32): U32 => sum_groups 256 n
+io whole (n: U32): U32 => sum_groups n n
+
+io cascade (n: U32): U32 =>
+  let xs = input n
+  if xs.is_empty: return 0
+  return iter.from_view (&xs[1..])
+    |> iter.map (func x => x * 3)
+    |> iter.filter (func x => x % 7 == 0)
+    |> iter.sum
+
+io prefix (n: U32): U32 =>
+  let xs = input n
+  if xs.is_empty: return 0
+  return iter.from_view (&xs[1..])
+    |> iter.scan_state 17 (func acc -> x => acc + x)
+    |> iter.sum

@@ -846,6 +846,47 @@ io run (n: U32): U32 =>
                     with self.subTest(export=export, n=n, flags=flags):
                         self.assertEqual(cli("run", *flags, program, export, str(n)), str(expected))
 
+    def test_view_reductions_respect_offsets_tails_and_early_stops(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/view_reductions", "--no-cache")
+        for name in ("total", "mapped", "scanned", "shifted", "fold_view", "separate", "limited"):
+            body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+            if name == "limited":
+                self.assertNotIn("v128.load", body)
+            else:
+                self.assertIn("v128.load", body)
+                self.assertIn("v128.xor" if name == "fold_view" else "i32x4.add", body)
+        # Sentinels on both sides distinguish the selected extent from
+        # its backing array. Exercise every scalar tail and prefix scan.
+        for n in [*range(19), 31, 32, 33, 63, 64, 65, 257]:
+            middle = [(7919 * i + 0xfffffff0) & 0xffffffff for i in range(n)]
+            data = [2 + n % 7, max(n - 2, 0), *middle, 91]
+            values = data[1:-1]
+            prefix = 17
+            scan = 0
+            bits = 29
+            selected = 0
+            for value in values:
+                prefix += value
+                scan += prefix
+                bits ^= value
+                tripled = (3 * value) & 0xffffffff
+                if tripled % 7 == 0:
+                    selected += tripled
+            shifted = 0
+            if data[0] <= data[1]:
+                shifted = 3 + sum(data[data[0]:data[1]])
+            for name, result in [
+                ("total", sum(values)), ("mapped", selected), ("scanned", scan),
+                ("limited", sum(values[:3])), ("shifted", shifted),
+                ("checksum", bits), ("separate", 31 + sum(data)),
+            ]:
+                with self.subTest(export=name, n=n):
+                    self.assertEqual(cli("run", module, name, f"#{data}"), str(result & 0xffffffff))
+        for name, answer in [("total", 0), ("scanned", 0), ("checksum", 29),
+                             ("limited", 0), ("shifted", 3)]:
+            self.assertEqual(cli("run", module, name, "#[0, 0]"), str(answer))
+        self.assertEqual(cli("run", module, "separate", "#[]"), "31")
+
     def test_integer_reduction_endpoints(self):
         # A singleton at either limit must give two present, equal results.
         source = self.work / "endpoints.sq"

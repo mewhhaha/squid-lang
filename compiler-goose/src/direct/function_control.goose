@@ -21560,7 +21560,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
     }
-    var copy_range_done = false;
+    var counted_done = false;
     var u8_bitmask_done = false;
     var loop_plan = SparkVecPlan {};
     if body_no_resize && info.kind == core::LoopKind.range {
@@ -21578,8 +21578,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if aos_err != Error.none { return neverVal(), aos_err; }
         let cp_done, cp_err = tryEmitArrayCopyRangeLoop(g, f, id, info, iteration, outgoing, carry_in_place, index, w(g, end, 0));
         if cp_err != Error.none { return neverVal(), cp_err; }
-        copy_range_done = cp_done;
-        if !copy_range_done {
+        counted_done = cp_done;
+        if !counted_done {
             let vec_err = tryEmitVectorForLoop(loop_plan, g, f, id, info, carry_in_place, index, w(g, end, 0));
             if vec_err != Error.none { return neverVal(), vec_err; }
             let u64b_err = tryEmitU64BitwiseForLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
@@ -21600,7 +21600,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if u8bm_err != Error.none { return neverVal(), u8bm_err; }
             u8_bitmask_done = u8bm_done;
             if u8bm_complete {
-                copy_range_done = true;
+                counted_done = true;
             } else {
                 let u8x_err = tryEmitU8EarlyExitLoop(g, f, id, info, index, w(g, end, 0));
                 if u8x_err != Error.none { return neverVal(), u8x_err; }
@@ -21623,11 +21623,15 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let fp_err = tryEmitFastPushRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
-    if info.kind == core::LoopKind.array && tagOf(g, source.ty) == wasmty::Tag.array {
-        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range.base);
+    if info.kind == core::LoopKind.array && ptr_view_step == 0 {
+        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range, source_view_base, counted_done);
         if svec_err != Error.none { return neverVal(), svec_err; }
+        if counted_done {
+            let err = assign(g, f, iteration, outgoing, id);
+            if err != Error.none { return neverVal(), err; }
+        }
     }
-    if body_no_resize && info.kind == core::LoopKind.array {
+    if !counted_done && body_no_resize && info.kind == core::LoopKind.array {
         let is_ptr_u8 = ptr_view_step == 1;
         let u8p_arr_err = tryEmitU8PopcntAndLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0), source, zipped_views, is_ptr_u8);
         if u8p_arr_err != Error.none { return neverVal(), u8p_arr_err; }
@@ -21638,7 +21642,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let u8s_arr_err = tryEmitU8ViewStreamLoop(g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), is_ptr_u8);
         if u8s_arr_err != Error.none { return neverVal(), u8s_arr_err; }
     }
-    if !copy_range_done && info.kind == core::LoopKind.range {
+    if !counted_done && info.kind == core::LoopKind.range {
         let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if rvec_err != Error.none { return neverVal(), rvec_err; }
     }
@@ -21694,7 +21698,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     }
 
     // 4A: Deferred NaN canonicalization on pure-FP counted loops (`0..end-1` fast, final iter canonical).
-    var emitted_loop = copy_range_done || forever_emitted;
+    var emitted_loop = counted_done || forever_emitted;
     if body_no_resize && !f.defer_f32_nan && !g.runtime_().has_fork && info.kind == core::LoopKind.range &&
         canDeferLoopF32Nan(g, f, g.units[f.unit - 1], id, info) {
         let end_loc = w(g, end, 0);

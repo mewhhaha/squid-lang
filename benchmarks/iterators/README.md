@@ -12,12 +12,16 @@ adds seven ways to generate the same indices and checks the cost of
 `yield @copy item` with a scalar item. Pass `--baseline-home DIR` to compare
 a second standard library in `DIR/std` with the same compiler and inputs.
 
-Two more suites check the cost of building longer pipelines.
+Three more suites measure longer pipelines and short inner loops.
 [Reductions](reductions.sq) covers zipped products, including views with a
 nonzero start, windows, chunks, strides and chained streams.
 [Transformers](transformers.sq) covers 14 operations including enumeration,
-adjacent pairs, prefix sums, duplicate removal and nested streams. The
-Python runner computes a reference result for each export.
+adjacent pairs, prefix sums, duplicate removal and nested streams.
+[Slices](slices.sq) sums shifted views in groups of one to 256 elements
+and as one whole view. It also checks a map and filter pipeline and a
+running total. Short groups measure the cost of setting up each traversal.
+Groups of 15, 16 and 17 expose the cost of the last partial vector.
+The Python runner computes a reference result for each export.
 
 ## Results
 
@@ -78,6 +82,7 @@ python3 benchmarks/iterators/run.py
 python3 benchmarks/iterators/run.py --backend v8
 python3 benchmarks/iterators/run.py --suite reductions --size 16384
 python3 benchmarks/iterators/run.py --suite transformers --size 8191 --backend v8
+python3 benchmarks/iterators/run.py --suite slices --size 65536
 ```
 
 For paired measurements save the earlier `squidc-goose` binary before
@@ -93,7 +98,7 @@ with the benchmark driver are outside the clock. Each invocation includes the
 ABI reset, solve and finish calls. Views use preloaded host memory. Owned
 arrays get a fresh input packet each time. Compare routes within a source type.
 
-The other two suites take a U32 size. Generating the values inside Squid
+The other three suites take a U32 size. Generating the values inside Squid
 is timed, including array construction when the benchmark uses arrays.
 Every call ends with `squid:finish_invocation`. Each batch checks the final
 result against Python, including wrapping arithmetic and incomplete tails.
