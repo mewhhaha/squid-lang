@@ -353,6 +353,28 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
         with ProjectClient(**options, runtime_index_checks=True) as server:
             self.assertNotEqual(server.compiler_identity, identity)
 
+    def test_callback_inference_cost_tracks_each_argument(self):
+        (self.tmp / "choose.sq").write_text("""pub type Allowed a is trait = { ok: a -> Bool }
+pub type Pure = U32 -> U32
+pub const Pure.Allowed: Allowed Pure = { ok: func _ => true }
+pub func count (items: #[a]): U32 where { Allowed a } => items.length
+""")
+
+        def work(count):
+            # Each closure closes its own effect row. Earlier functions
+            # contribute no information to the next argument's type.
+            self.entry.write_text(
+                'import { count } from "./choose"\n'
+                + "".join(f"func f{i} n => count #[func (x: U32) => n + x]\n" for i in range(count))
+                + "io run (n: U32): U32 => count #[func (x: U32) => x + n]\n")
+            output = subprocess.check_output(
+                [COMPILER, "build-project", self.entry, self.wasm, "--std-root", ROOT / "std",
+                 "--prelude", ROOT / "std/prelude.sq"], text=True, timeout=30)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), "1")
+            return json.loads(output.splitlines()[-1])["checker"]["associated_steps"]
+
+        self.assertLess(work(160), 3 * work(80))
+
     def test_closed_conversion_cost_is_local(self):
         lanes = self.tmp / "lanes.sq"
         explicit = """pub func integer (x: F32) => func (limit: U32) =>

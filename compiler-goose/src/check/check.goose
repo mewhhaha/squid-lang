@@ -11700,12 +11700,27 @@ recursive fn checkArgument(self_: Engine&, id: u32, expected: u32 = 0) -> u32, E
     let actual,err=self_.contextualLambda(id,expected);
     if err!=Error.none {return 0,err;}
     if !self_.exact_argument_types {return actual,Error.none;}
-    var certified=IdBuffer{..};
-    let result,error=checkArgumentRows(self_,id,actual,certified);
-    certified.deinit(equation_type_ids);
-    return result,error;
+    let resolved,err=self_.types.resolve(actual,0);
+    if err!=Error.none {return 0,err;}
+    if self_.body_closed_rows.len==0 {return resolved,Error.none;}
+
+    // Only variables free in this argument can change its effect row.
+    // Look up their certificates in this body instead of scanning all
+    // earlier declarations for each argument that selects an instance.
+    let rows,err=self_.types.freeRowVariables(resolved);
+    if err!=Error.none {return 0,err;}
+    var certified: u32[>..] = [];
+    for variable in rows {
+        let step,err=self_.associatedStep(id);
+        if err!=Error.none {return 0,err;}
+        if !step {return actual,Error.none;}
+        if self_.closed_row_keys.contains(ClosedRow{self_.current,variable,..}) {
+            certified.push(variable);
+        }
+    }
+    if certified.len==0 {return resolved,Error.none;}
+    return self_.types.closeCovariant(resolved,certified,[]);
 }
-fn checkArgumentRows(self_:Engine&,id:u32,actual:u32,certified:IdBuffer&)->u32,Error {for decision in self_.body_closed_rows {let step,err=self_.associatedStep(id);if err!=Error.none {return 0,err;}if !step {return actual,Error.none;}if decision.owner==self_.current {let err=certified.append(decision.variable);if err!=Error.none {return 0,err;}}}let resolved,err=self_.types.resolve(actual,0);if err!=Error.none {return 0,err;}return self_.types.closeCovariant(resolved,certified.items,[]);}
 fn reverseOperatorMethodName(op:types::Operator)->const u8[:] {
     match op {
         add=>{return "radd";},sub=>{return "rsub";},mul=>{return "rmul";},div=>{return "rdiv";},rem=>{return "rrem";},

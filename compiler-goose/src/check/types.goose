@@ -1238,7 +1238,10 @@ recursive fn resolveDepth(self_: Store&, root: Id, at: Cursor, depth: i64) -> Id
         }
     }
     if ((self_.has_projections && depth != 0) || (self_.use_closed_graphs && depth >= 4)) && self_.use_resolution_cache && root > never {
-        if height != 0 || self_.mutation_epoch == 0xffffffffffffffff || self_.effects.mutation_epoch == 0xffffffffffffffff {
+        // A variable with no substitutions is already a leaf. Resolve its
+        // position directly instead of caching a separate key per depth.
+        let leaf = isVar(raw.tag) && self_.variables.items[raw.a].first == none;
+        if leaf || height != 0 || self_.mutation_epoch == 0xffffffffffffffff || self_.effects.mutation_epoch == 0xffffffffffffffff {
             if chased_non_var { return resolveChased(self_, resolved_id, chased_value, resolved_pos, depth); }
             return resolveNode(self_, root, at, depth, height);
         }
