@@ -291,6 +291,14 @@ DataField   = Tag* LowerName ":" Type ("=" Expression)?
 - **Type members**: `type Pool.Id = U32` lives in `Pool`'s namespace.
 - **Packed bitfields (`@[packed]`):** A single-constructor `is data` record annotated with `@[packed]` or `@[packed(U8|U16|U32|U64)]` packs `Bool`, integer, flat enum, and range-typed (`0..=15`) fields bit-tightly into a single machine word with static width verification and zero runtime overhead.
 - **Structural derives (`@[derive(...)]`):** `@[derive(Eq, Hash, Ord, Codec)]` synthesizes standard trait implementations (`std/equality`, `std/hash`, `std/ord`, `std/codec`) for `is data` records and sums.
+- **Receiver methods (`@[receiver(p)]`):** On an unqualified `func` in a
+  module, `@[receiver(p)]` also declares the associated function `T.name`,
+  where `T` heads the declared type of parameter `p`. The method takes `p`
+  first and the remaining parameters in their written order, and calls the
+  function. It is inline and has the function's visibility, result, effects,
+  ownership and `where` clause. Every parameter needs a plain name, and `p` an
+  annotation headed by a named type; otherwise the declaration is a
+  `receiver_parameter` error. A second declaration of `T.name` is a duplicate.
 - **Length variables in data**: A data record may share a length variable across
   fields (Section 6.2), proving equal length across parallel arrays:
   ```squid

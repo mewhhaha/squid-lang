@@ -1008,6 +1008,27 @@ then `witness`. `tail.contains` is a bound function; `values.length` is
 lexical receiver shadows a same-named module namespace. Ordinary qualified names
 such as `Array.get` and `geometry.Point.add` still work.
 
+A pipeline or partial application reads best with the collection last, and a
+dot call needs it first. `@[receiver(name)]` gives one function both forms:
+
+```squid
+type Stack a is data = $Stack { items: #[a] }
+
+@[receiver(stack)]
+pub func push (value: a) -> (stack: own Stack a): Stack a =>
+  return $Stack { items: stack.items.push value }
+
+func push_twice (stack: own Stack U32): Stack U32 =>
+  stack := push 1 self
+  return stack.push 2
+```
+
+The attribute names a parameter whose type is a named type. It adds the method
+`Stack.push`, which takes that parameter first and the others in their written
+order, with the same visibility, effects and constraints. Writing the method by
+hand means the same thing, and is still the way to give it another name, order
+or signature.
+
 When dispatch fails, the diagnostic explains it. The client returns
 `diagnostic.explanation` (CLI JSON: `details.explanation`): the operator, the
 member looked up, and each candidate in the order dispatch considered it. A

@@ -506,6 +506,9 @@ Receiver members are ordinary receiver-first associated functions. For example,
 `values.get` is `Array.get values`, a function awaiting its index. Record fields
 use the same dot syntax and preserve their values during functional updates.
 
+`std/deque` and `std/map` mark the collection parameter with `@[receiver(...)]`,
+so one declaration serves both `push_back 3 jobs` and `jobs.push_back 3`.
+
 Import [array.sq](array.sq) for additional collection functions:
 
 ```squid

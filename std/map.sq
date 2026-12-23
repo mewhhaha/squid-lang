@@ -354,6 +354,7 @@ func flat_entries (keys: #[w]) -> (values: #[w]) -> (zero: w) -> (has_zero: Bool
   return out
 
 /// Return occupied entries in unspecified order.
+@[receiver(map)]
 pub func entries (map: Map [k, v]): #[(k, v)] =>
   let key_type = :(func (value: k) => return value)
   let value_type = :(func (value: v) => return value)
@@ -371,6 +372,7 @@ pub func entries (map: Map [k, v]): #[(k, v)] =>
       out := self.push (key, value)
   return out
 
+@[receiver(map)]
 pub func get (key: k) -> (map: Map [k, v]): Maybe v where { Hash k, Eq k } =>
   let value_type = :(func (value: v) => return value)
   #if :key == U32 and value_type == :word32:
@@ -389,6 +391,7 @@ pub func get (key: k) -> (map: Map [k, v]): Maybe v where { Hash k, Eq k } =>
       return $Just (@flat.scalar value)
   return bucket_get_by hash eq key map
 
+@[receiver(map)]
 pub func contains (key: k) -> (map: Map [k, v]): Bool where { Hash k, Eq k } =>
   case get key map of
     $Just _ => true
@@ -406,6 +409,7 @@ pub func get_or_else (fallback: Unit -> v ! {| e}) -> (key: k) -> (map: Map [k, 
     $Nothing =>
       return use fallback ()
 
+@[receiver(map)]
 pub func clear (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, mask, flat32, flat64 } = map
   if buckets.length != 0:
@@ -427,6 +431,7 @@ pub func clear (map: own Map [k, v]): Map [k, v] =>
     flat64: $Flat64 { keys: k64, values: v64, zero: 0u64 },
   }
 
+@[receiver(map)]
 pub func keys (map: Map [k, v]): #[k] =>
   let pairs = entries map
   let out: #[k] = Array.with_capacity pairs.length
@@ -434,6 +439,7 @@ pub func keys (map: Map [k, v]): #[k] =>
     out := self.push k
   return out
 
+@[receiver(map)]
 pub func values (map: Map [k, v]): #[v] =>
   let pairs = entries map
   let out: #[v] = Array.with_capacity pairs.length
@@ -455,6 +461,7 @@ func bucket_map (buckets: own #[Bucket [k, v]]) -> (count: U32) -> (mask: U32): 
   return $Map { buckets, count, mask, has_zero: false, flat32: $Flat32 { keys: #[], values: #[], zero: 0 }, flat64: $Flat64 { keys: #[], values: #[], zero: 0 } }
 
 /// Insert the initial value on a miss or update the old value on a hit.
+@[receiver(map)]
 pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   let value_type = :(func (value: v) => return value)
   #if :key == U32 and value_type == :word32:
@@ -478,6 +485,7 @@ pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k
       return bucket_upsert_by hash eq key initial update map
 
 /// Insert the owned initial value on a miss or move the existing value into `update` in place on a hit.
+@[receiver(map)]
 pub func upsert_own (key: k) -> (initial: own v) -> (update: own v -> v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   let value_type = :(func (value: v) => return value)
   #if :key == U32 and value_type == :word32:
@@ -501,6 +509,7 @@ pub func upsert_own (key: k) -> (initial: own v) -> (update: own v -> v) -> (map
       return bucket_upsert_own_by hash eq key initial update map
 
 @[inline]
+@[receiver(map)]
 pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   let value_type = :(func (item: v) => return item)
   #if :key == U32 and value_type == :word32:
@@ -541,6 +550,7 @@ func flat_map_values (keys: #[w]) -> (values: #[w]) -> (zero: w) -> (has_zero: B
   return (mapped, zero_value)
 
 /// Transform each value while retaining the keys and their hashes.
+@[receiver(table)]
 pub func map_values (transform: a -> b) -> (table: Map [k, a]): Map [k, b] =>
   let key_type = :(func (value: k) => return value)
   let value_type = :(func (value: a) => return value)
@@ -571,6 +581,7 @@ pub func map_values (transform: a -> b) -> (table: Map [k, a]): Map [k, b] =>
 
 pub const Map.Functor: Functor [Map [k, a], a, b] { output: Map [k, b] } = { map: map_values }
 
+@[receiver(map)]
 pub func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   let value_type = :(func (value: v) => return value)
   #if :key == U32 and value_type == :word32:
@@ -598,6 +609,7 @@ pub func Map.collect (source: [(k, v)]): Map [k, v] where { Hash k, Eq k } =>
   return out
 
 /// Remove `key`, returning the updated map and the removed value if present.
+@[receiver(map)]
 pub func remove_entry (key: k) -> (map: own Map [k, v]): (Map [k, v], Maybe v) where { Hash k, Eq k } =>
   let found = get key map
   case found of
@@ -667,6 +679,7 @@ pub func MapCursor.next (cursor: MapCursor [k, v]): Maybe ((k, v), MapCursor [k,
   return $Nothing
 
 /// Insert every entry from `source` into `destination`, overwriting existing keys.
+@[receiver(destination)]
 pub func extend (destination: own Map [k, v]) -> (source: Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   let out = destination
   for (k, v) in source:
@@ -680,6 +693,7 @@ pub func merge (left: Map [k, v]) -> (right: Map [k, v]): Map [k, v] where { Has
   return extend out right
 
 /// Return a map containing only entries satisfying `keep key value`.
+@[receiver(map)]
 pub func filter (keep: k -> v -> Bool) -> (map: Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   let out: Map [k, v] = empty ()
   for (k, v) in map:
@@ -688,6 +702,7 @@ pub func filter (keep: k -> v -> Bool) -> (map: Map [k, v]): Map [k, v] where { 
   return out
 
 /// Retain only entries satisfying `keep key value`.
+@[receiver(map)]
 pub func retain (keep: k -> v -> Bool) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   return filter keep map
 
@@ -714,32 +729,9 @@ pub func Map.length (m: Map [k, v]): U32 => m.count
 @[inline]
 pub func Map.is_empty (m: Map [k, v]): Bool => m.count == 0
 @[inline]
-pub func Map.get (m: Map [k, v]) -> (key: k): Maybe v where { Hash k, Eq k } => get key m
-@[inline]
 pub func Map.get_or (m: Map [k, v]) -> (key: k) -> (fallback: v): v where { Hash k, Eq k } => get_or fallback key m
 @[inline]
 pub func Map.get_or_else (m: Map [k, v]) -> (key: k) -> (fallback: Unit -> v ! {| e}): v ! {| e} where { Hash k, Eq k } => get_or_else fallback key m
-@[inline]
-pub func Map.contains (m: Map [k, v]) -> (key: k): Bool where { Hash k, Eq k } => contains key m
-@[inline]
-pub func Map.insert (m: own Map [k, v]) -> (key: k) -> (value: v): Map [k, v] where { Hash k, Eq k } => insert key value m
-@[inline]
-pub func Map.upsert (m: own Map [k, v]) -> (key: k) -> (initial: v) -> (update: v -> v): Map [k, v] where { Hash k, Eq k } => upsert key initial update m
-@[inline]
-pub func Map.upsert_own (m: own Map [k, v]) -> (key: k) -> (initial: own v) -> (update: own v -> v): Map [k, v] where { Hash k, Eq k } => upsert_own key initial update m
-@[inline]
-pub func Map.remove (m: own Map [k, v]) -> (key: k): Map [k, v] where { Hash k, Eq k } => remove key m
-@[inline]
-pub func Map.remove_entry (m: own Map [k, v]) -> (key: k): (Map [k, v], Maybe v) where { Hash k, Eq k } => remove_entry key m
-@[inline]
-pub func Map.clear (m: own Map [k, v]): Map [k, v] => clear m
-pub func Map.extend (m: own Map [k, v]) -> (source: Map [k, v]): Map [k, v] where { Hash k, Eq k } => extend m source
-pub func Map.filter (m: Map [k, v]) -> (keep: k -> v -> Bool): Map [k, v] where { Hash k, Eq k } => filter keep m
-pub func Map.retain (m: own Map [k, v]) -> (keep: k -> v -> Bool): Map [k, v] where { Hash k, Eq k } => retain keep m
-pub func Map.map_values (m: Map [k, a]) -> (transform: a -> b): Map [k, b] => map_values transform m
-pub func Map.entries (m: Map [k, v]): #[(k, v)] => entries m
-pub func Map.keys (m: Map [k, v]): #[k] => keys m
-pub func Map.values (m: Map [k, v]): #[v] => values m
 
 // Zero is the empty key marker. Its own binding lives in the map header.
 pub type U32Map is data = $U32Map {
