@@ -1,0 +1,518 @@
+// What reaches the page: triangles. The land is meshed as it changes; the
+// sky, the creatures and the panels are drawn afresh every frame. A corner
+// here is five words: a position, a spot in the atlas and a tint.
+
+import * as px from "../pixels"
+import * as kinds from "./kinds"
+import * as life from "./life"
+import * as rules from "./rules"
+import * as world from "./world"
+
+@[inline] func word (f: F32): U32 => F32.to_bits f
+
+@[inline] pub func tint (r: F32) -> (g: F32) -> (b: F32) -> (a: F32): U32 =>
+  return F32.to_u32 (saturate r * 255.0) | (F32.to_u32 (saturate g * 255.0) << 8) | (F32.to_u32 (saturate b * 255.0) << 16) | (F32.to_u32 (saturate a * 255.0) << 24)
+
+const white: U32 = 0xffffffff
+
+@[inline] func point (out: own #[U32]) -> (x: F32) -> (y: F32) -> (z: F32) -> (u: U32) -> (v: U32) -> (tile: U32) -> (colour: U32): #[U32] =>
+  out := self.push (word x)
+  out := self.push (word y)
+  out := self.push (word z)
+  out := self.push (u | (v << 5) | (tile << 10))
+  out := self.push colour
+  return out
+
+// --- Flat drawing, in screen pixels ---
+
+func stamp (out: own #[U32]) -> (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (tile: U32) -> (u: U32) -> (v: U32) -> (colour: U32): #[U32] =>
+  out := point self x (y + h) 0.0 0 v tile colour
+  out := point self (x + w) (y + h) 0.0 u v tile colour
+  out := point self (x + w) y 0.0 u 0 tile colour
+  return point out x y 0.0 0 0 tile colour
+
+func slab (out: own #[U32]) -> (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (colour: U32): #[U32] =>
+  return stamp out x y w h kinds.plain 16 16 colour
+
+pub func write (out: own #[U32]) -> (text: &[U8]) -> (x: F32) -> (y: F32) -> (s: F32) -> (colour: U32): #[U32] =>
+  let at = x
+  let dark = (colour & 0xff000000) | 0x241418
+  for code in text:
+    let slot = U8.to_u32 code - 32
+    if slot > 0 and slot < 64:
+      // Dark letters sit on light panels and need no shadow.
+      if (colour & 255) > 100:
+        out := stamp self (at + s) (y + s) (5.0 * s) (5.0 * s) (kinds.letters + slot) 5 5 dark
+      out := stamp self at y (5.0 * s) (5.0 * s) (kinds.letters + slot) 5 5 colour
+    at := self + 6.0 * s
+  return out
+
+func middled (out: own #[U32]) -> (text: &[U8]) -> (x: F32) -> (y: F32) -> (s: F32) -> (colour: U32): #[U32] =>
+  return write out text (floor (x - (U32.to_f32 text.length * 6.0 - 1.0) * s / 2.0)) y s colour
+
+func tally (out: own #[U32]) -> (n: U32) -> (x: F32) -> (y: F32) -> (s: F32): #[U32] =>
+  let left = n
+  let at = x
+  while left > 0:
+    at := self - 6.0 * s
+    let tile = kinds.letters + 16 + left % 10
+    out := stamp self (at + s) (y + s) (5.0 * s) (5.0 * s) tile 5 5 0xff241418
+    out := stamp self at y (5.0 * s) (5.0 * s) tile 5 5 white
+    left := self / 10
+  return out
+
+func cornered (out: own #[U32]) -> (x: F32) -> (y: F32) -> (s: F32) -> (spots: #[F32]) -> (tile: U32) -> (colour: U32): #[U32] =>
+  if spots.length < 8:
+    return out
+  out := point self (x + spots[0] * s) (y + spots[1] * s) 0.0 0 16 tile colour
+  out := point self (x + spots[2] * s) (y + spots[3] * s) 0.0 16 16 tile colour
+  out := point self (x + spots[4] * s) (y + spots[5] * s) 0.0 16 0 tile colour
+  return point out (x + spots[6] * s) (y + spots[7] * s) 0.0 0 0 tile colour
+
+// An item in a slot: a little cube for blocks, a flat picture for the rest.
+func goods (out: own #[U32]) -> (stack: U32) -> (x: F32) -> (y: F32) -> (s: F32): #[U32] =>
+  let what = rules.item stack
+  if what == 0:
+    return out
+  if what < 64 and not (kinds.card what) and what != kinds.glass:
+    out := cornered self x y s #[1.0, 4.0, 8.0, 7.5, 15.0, 4.0, 8.0, 0.5] (kinds.tile what 3) 0xffffffff
+    out := cornered self x y s #[1.0, 12.0, 8.0, 15.5, 8.0, 7.5, 1.0, 4.0] (kinds.tile what 5) 0xffcccccc
+    out := cornered self x y s #[8.0, 15.5, 15.0, 12.0, 15.0, 4.0, 8.0, 7.5] (kinds.tile what 1) 0xff999999
+  else:
+    out := stamp self x y (16.0 * s) (16.0 * s) (kinds.tile what 5) 16 16 white
+  if rules.count stack > 1:
+    out := tally self (rules.count stack) (x + 17.0 * s) (y + 10.0 * s) s
+  return out
+
+// A sunken square, dark above and light below.
+func well (out: own #[U32]) -> (x: F32) -> (y: F32) -> (s: F32): #[U32] =>
+  out := slab self (x - s) (y - s) (18.0 * s) (18.0 * s) 0xff373737
+  out := slab self x y (17.0 * s) (17.0 * s) 0xffffffff
+  return slab out x y (16.0 * s) (16.0 * s) 0xff8b8b8b
+
+func panel (out: own #[U32]) -> (game: rules.Game) -> (input: rules.Input): #[U32] =>
+  let s = rules.gui input
+  let x = floor (input.wide * 0.5) - rules.panel_w / 2.0 * s
+  let y = floor (input.high * 0.5) - rules.panel_h / 2.0 * s
+  out := slab self 0.0 0.0 input.wide input.high 0xa0140a0c
+  out := slab self (x - s) (y - s) ((rules.panel_w + 2.0) * s) ((rules.panel_h + 2.0) * s) 0xff000000
+  out := slab self x y (rules.panel_w * s) (rules.panel_h * s) 0xffc6c6c6
+  out := slab self x y (rules.panel_w * s) (2.0 * s) white
+  out := slab self x y (2.0 * s) (rules.panel_h * s) white
+  let title: #[U8] = case game.panel of
+    $rules.Pockets => b"CRAFTING"
+    $rules.Bench => b"WORKBENCH"
+    $rules.Kiln => b"FURNACE"
+    _ => b"ALL BLOCKS"
+  out := write self title (x + 8.0 * s) (y + 7.0 * s) s 0xff404040
+  for n in 0u32..110u32:
+    if let $Just (sx, sy) = rules.slot_spot game.panel n:
+      out := well self (x + sx * s) (y + sy * s) s
+      out := goods self (rules.slot_stack game n) (x + sx * s) (y + sy * s) s
+  let arrow = case game.panel of
+    $rules.Pockets => 114.0
+    $rules.Bench => 94.0
+    $rules.Kiln => 84.0
+    _ => -1.0
+  if arrow > 0.0:
+    out := write self b">" (x + (arrow + 4.0) * s) (y + 39.0 * s) (2.0 * s) 0xff555555
+  case game.panel of
+    $rules.Kiln =>
+      out := slab self (x + 80.0 * s) (y + 58.0 * s) (28.0 * s) (3.0 * s) 0xff555555
+      out := slab self (x + 80.0 * s) (y + 58.0 * s) (28.0 * s * saturate game.oven.baked) (3.0 * s) 0xff2a8af0
+      if game.oven.heat > 0.0:
+        out := stamp self (x + 58.0 * s) (y + 37.0 * s) (12.0 * s) (12.0 * s) 38 16 16 white
+    _ => ()
+  let n = rules.under_cursor game input
+  if n < 999:
+    if let $Just (sx, sy) = rules.slot_spot game.panel n:
+      out := slab self (x + sx * s) (y + sy * s) (16.0 * s) (16.0 * s) 0x60ffffff
+    let name = kinds.name (rules.item (rules.slot_stack game n))
+    if name.length > 0 and game.carried == 0:
+      let tx = input.cursor_x + 8.0 * s
+      let ty = input.cursor_y - 12.0 * s
+      out := slab self (tx - 3.0 * s) (ty - 3.0 * s) ((U32.to_f32 name.length * 6.0 + 5.0) * s) (11.0 * s) 0xf0280410
+      out := write self name tx ty s white
+  return goods out game.carried (input.cursor_x - 8.0 * s) (input.cursor_y - 8.0 * s) s
+
+func meters (out: own #[U32]) -> (game: rules.Game) -> (input: rules.Input): #[U32] =>
+  let s = rules.gui input
+  let mid = floor (input.wide * 0.5)
+  let base = input.high - 22.0 * s
+  out := slab self (mid - 91.0 * s) base (182.0 * s) (22.0 * s) 0xb0101010
+  for n in 0u32..9u32:
+    let x = mid - 88.0 * s + U32.to_f32 n * 20.0 * s
+    out := slab self (x - s) (base + 2.0 * s) (18.0 * s) (18.0 * s) 0x60ffffff
+    out := slab self x (base + 3.0 * s) (16.0 * s) (16.0 * s) 0xb0404040
+    if n == game.hand:
+      for side in 0u32..4u32:
+        let across = side < 2
+        let far = (side & 1) == 1
+        let hx = if across or not far then x - 3.0 * s else x + 17.0 * s
+        let hy = if not across or not far then base else base + 20.0 * s
+        out := slab self hx hy (if across then 22.0 * s else 2.0 * s) (if across then 2.0 * s else 22.0 * s) white
+    if n < game.bag.length:
+      out := goods self game.bag[n] x (base + 3.0 * s) s
+  if not game.creative:
+    for n in 0u32..10u32:
+      let at = U32.to_f32 n * 2.0
+      let shake = if game.hurt > 0.0 or game.health < 5.0 then floor (px.chance (n + F32.to_u32 (game.time * 14.0)) * 2.0) * s else 0.0
+      let heart = if game.health >= at + 2.0 then 0 else if game.health >= at + 1.0 then 1 else 2
+      out := stamp self (mid - 91.0 * s + U32.to_f32 n * 8.0 * s) (base - 11.0 * s + shake) (11.0 * s) (9.0 * s) (kinds.icons + heart) 11 9 white
+      let meal = if game.food >= at + 2.0 then 3 else if game.food >= at + 1.0 then 4 else 5
+      out := stamp self (mid + 80.0 * s - U32.to_f32 n * 8.0 * s) (base - 11.0 * s) (11.0 * s) (9.0 * s) (kinds.icons + meal) 11 9 white
+      if game.air < 10.0 and game.air > U32.to_f32 n:
+        out := stamp self (mid + 80.0 * s - U32.to_f32 n * 8.0 * s) (base - 21.0 * s) (9.0 * s) (9.0 * s) (kinds.icons + 6) 9 9 white
+  if game.named > 0.0:
+    let text: #[U8] = if game.hand < game.bag.length and game.bag[game.hand] != 0 then kinds.name (rules.item game.bag[game.hand]) else if game.creative then b"CREATIVE" else b"SURVIVAL"
+    out := middled self text mid (base - 24.0 * s) s (tint 1.0 1.0 1.0 (game.named * 2.0))
+  // The sight.
+  let cy = floor (input.high * 0.5)
+  out := slab self (mid - 5.0 * s) (cy - s * 0.5) (10.0 * s) s 0xd0ffffff
+  return slab out (mid - s * 0.5) (cy - 5.0 * s) s (10.0 * s) 0xd0ffffff
+
+pub func hud (game: rules.Game) -> (input: rules.Input): #[U32] =>
+  let out: #[U32] = Array.with_capacity 8000
+  let s = rules.gui input
+  let mid = floor (input.wide * 0.5)
+  let head = game.land.look (life.spot game.me.x (rules.eye game) game.me.z)
+  if head == kinds.water:
+    out := slab self 0.0 0.0 input.wide input.high 0x60a04010
+  if head == kinds.lava:
+    out := slab self 0.0 0.0 input.wide input.high 0xc01050f0
+  if game.hurt > 0.0:
+    out := slab self 0.0 0.0 input.wide input.high (tint 0.9 0.1 0.05 (game.hurt * 0.7))
+  case game.phase of
+    $rules.Title =>
+      let bob = floor (sin (game.time * 2.0) * 1.5) * s
+      out := middled self b"INKBLOCKS" mid (floor (input.high * 0.26)) (s * 4.0) white
+      out := middled self b"DIG. BUILD. SURVIVE THE NIGHT." mid (floor (input.high * 0.26) + 28.0 * s) s 0xff7ae0ff
+      out := middled self b"CLICK TO PLAY" mid (floor (input.high * 0.66) + bob) (s * 2.0) white
+    $rules.Dead =>
+      out := slab self 0.0 0.0 input.wide input.high 0x80101060
+      out := middled self b"YOU SLEEP WITH THE FISHES" mid (floor (input.high * 0.34)) (s * 2.0) white
+      out := middled self b"CLICK TO TRY AGAIN" mid (floor (input.high * 0.56)) s 0xff7ae0ff
+    $rules.Playing =>
+      if game.panel.open:
+        out := panel self game input
+      else:
+        out := meters self game input
+        if not input.captured:
+          out := slab self 0.0 0.0 input.wide input.high 0x90140a0c
+          out := middled self b"PAUSED" mid (floor (input.high * 0.36)) (s * 3.0) white
+          out := middled self b"CLICK TO GO ON" mid (floor (input.high * 0.36) + 26.0 * s) s 0xff7ae0ff
+  return out
+
+// --- Standing things, in the world, measured from the eye ---
+
+type Pose is data = $Pose { x: F32, y: F32, z: F32, sine: F32, cosine: F32, grey: U32 }
+
+// How brightly the world lights a point.
+pub func gleam (land: world.World) -> (x: F32) -> (y: F32) -> (z: F32) -> (light: F32): F32 =>
+  let lit = land.lit (life.spot x y z)
+  let sky = max 0.0 (U32.to_f32 (lit >> 4) - (1.0 - light) * 11.0)
+  let level = max sky (U32.to_f32 (lit & 15))
+  let dim = 1.0 - level / 15.0
+  return 0.06 + 0.94 * (1.0 - dim) / (dim * 3.0 + 1.0)
+
+func dimmed (grey: U32) -> (part: U32): U32 =>
+  return (grey & 0xff000000)
+    | ((((grey >> 16) & 255) * part / 100) << 16)
+    | ((((grey >> 8) & 255) * part / 100) << 8)
+    | ((grey & 255) * part / 100)
+
+// A box with its joint at (jx, jy, jz), swung about that joint and then turned
+// with the body. (ox, oy, oz) is its low corner measured from the joint.
+func limb (out: own #[U32])
+  -> (pose: Pose)
+  -> (jx: F32) -> (jy: F32) -> (jz: F32)
+  -> (ox: F32) -> (oy: F32) -> (oz: F32)
+  -> (w: F32) -> (h: F32) -> (d: F32)
+  -> (swing: F32)
+  -> (tile: U32)
+  -> (face_tile: U32): #[U32] =>
+    let (ss, sc) = sin_cos swing
+    for face in 0u32..6u32:
+      let shade = if face == 3 then 100 else if face == 2 then 55 else if face < 2 then 72 else 86
+      let colour = dimmed pose.grey shade
+      let which = if face == 4 then face_tile else tile
+      for corner in 0u32..4u32:
+        let r = corner == 1 or corner == 2
+        let u = corner > 1
+        // Corners go round each face the same way as in the land's meshes.
+        let (fx, fy, fz) = case face of
+          0 => (false, u, r)
+          1 => (true, u, not r)
+          2 => (r, false, u)
+          3 => (r, true, not u)
+          4 => (not r, u, false)
+          _ => (r, u, true)
+        let lx = ox + (if fx then w else 0.0)
+        let ly = oy + (if fy then h else 0.0)
+        let lz = oz + (if fz then d else 0.0)
+        let ty = ly * sc - lz * ss + jy
+        let tz = ly * ss + lz * sc + jz
+        let tx = lx + jx
+        let x = pose.x + tx * pose.cosine - tz * pose.sine
+        let z = pose.z + tx * pose.sine + tz * pose.cosine
+        out := point self x (pose.y + ty) z (if r then 16 else 0) (if u then 0 else 16) which colour
+    return out
+
+func creature (out: own #[U32]) -> (m: life.Mob) -> (pose: Pose): #[U32] =>
+  let step = sin m.stride * (if m.walking or m.hurt > 0.0 then 0.7 else 0.0)
+  case m.breed of
+    $life.Drifter =>
+      out := limb self pose 0.0 1.4 0.0 (-0.25) 0.0 (-0.25) 0.5 0.5 0.5 0.0 73 71
+      out := limb self pose 0.0 0.7 0.0 (-0.25) 0.0 (-0.125) 0.5 0.7 0.25 0.0 70 70
+      out := limb self pose (-0.125) 0.7 0.0 (-0.12) (-0.7) (-0.12) 0.24 0.7 0.24 step 72 72
+      out := limb self pose 0.125 0.7 0.0 (-0.12) (-0.7) (-0.12) 0.24 0.7 0.24 (0.0 - step) 72 72
+      // Arms held out in front.
+      out := limb self pose (-0.37) 1.32 0.0 (-0.12) (-0.7) (-0.12) 0.24 0.7 0.24 (1.45 + step * 0.15) 73 73
+      out := limb self pose 0.37 1.32 0.0 (-0.12) (-0.7) (-0.12) 0.24 0.7 0.24 (1.45 - step * 0.15) 73 73
+    $life.Fizzer =>
+      let swell = 1.0 + m.fuse * 0.16 + (if m.fuse > 0.0 then sin (m.fuse * 40.0) * 0.03 else 0.0)
+      out := limb self pose 0.0 0.95 0.0 (-0.34 * swell) 0.0 (-0.34 * swell) (0.68 * swell) (0.66 * swell) (0.68 * swell) 0.0 74 75
+      // Four dangling arms, as a jellyfish would have.
+      for n in 0u32..4u32:
+        let side = if (n & 1) == 0 then -0.18 else 0.18
+        let depth = if n < 2 then -0.18 else 0.18
+        let wave = if n == 0 or n == 3 then step else 0.0 - step
+        out := limb self pose side 0.95 depth (-0.08) (-0.95) (-0.08) 0.16 0.95 0.16 (wave * 0.6) 74 74
+    _ =>
+      let (tile, face, wide, high, long, leg) = case m.breed of
+        $life.Pig => (64, 65, 0.62, 0.5, 0.95, 0.36)
+        $life.Sheep => (66, 67, 0.62, 0.62, 0.95, 0.6)
+        _ => (68, 69, 0.74, 0.68, 1.1, 0.68)
+      out := limb self pose 0.0 leg 0.0 (0.0 - wide / 2.0) 0.0 (0.0 - long / 2.0) wide high long 0.0 tile tile
+      let size = if tile == 64 then 0.5 else 0.44
+      let boot = if tile == 66 then 76 else tile
+      out := limb self pose 0.0 (leg + high * 0.55) (0.0 - long / 2.0) (0.0 - size / 2.0) (-0.12) (0.12 - size) size size size 0.0 tile face
+      for n in 0u32..4u32:
+        let side = if (n & 1) == 0 then 0.15 - wide / 2.0 else wide / 2.0 - 0.15
+        let depth = if n < 2 then 0.16 - long / 2.0 else long / 2.0 - 0.16
+        let swing = if n == 0 or n == 3 then step else 0.0 - step
+        out := limb self pose side leg depth (-0.11) (0.0 - leg) (-0.11) 0.22 leg 0.22 swing boot boot
+  return out
+
+// A card that always faces the eye.
+func card (out: own #[U32]) -> (x: F32) -> (y: F32) -> (z: F32) -> (w: F32) -> (sine: F32) -> (cosine: F32) -> (tile: U32) -> (colour: U32): #[U32] =>
+  out := point self (x - cosine * w) y (z - sine * w) 0 16 tile colour
+  out := point self (x + cosine * w) y (z + sine * w) 16 16 tile colour
+  out := point self (x + cosine * w) (y + w * 2.0) (z + sine * w) 16 0 tile colour
+  return point out (x - cosine * w) (y + w * 2.0) (z - sine * w) 0 0 tile colour
+
+pub func scene (game: rules.Game) -> (input: rules.Input) -> (light: F32): #[U32] =>
+  let out: #[U32] = Array.with_capacity 12000
+  let ex = game.me.x
+  let ey = rules.eye game
+  let ez = game.me.z
+  let (sine, cosine) = sin_cos game.yaw
+  for m in game.mobs:
+    let b = m.body
+    let bright = gleam game.land b.x (b.y + 0.8) b.z light
+    let flash = m.fuse > 0.0 and m.breed.wild and sin (m.fuse * 30.0) > 0.3 and (case m.breed of
+      $life.Fizzer => true
+      _ => false)
+    let grey = if flash then white else if m.hurt > 0.2 then tint bright (bright * 0.4) (bright * 0.4) 1.0 else tint bright bright bright 1.0
+    let (ms, mc) = sin_cos m.yaw
+    out := creature self m ($Pose { x: b.x - ex, y: b.y - ey, z: b.z - ez, sine: ms, cosine: mc, grey })
+  for d in game.drops:
+    let b = d.body
+    let bright = gleam game.land b.x (b.y + 0.2) b.z light
+    let grey = tint bright bright bright 1.0
+    let what = rules.item d.item
+    let lift = 0.08 + sin (d.age * 2.6) * 0.06
+    if what < 64 and not (kinds.card what):
+      let (ds, dc) = sin_cos (d.age * 1.4)
+      out := limb self ($Pose { x: b.x - ex, y: b.y - ey + lift, z: b.z - ez, sine: ds, cosine: dc, grey }) 0.0 0.0 0.0 (-0.13) 0.0 (-0.13) 0.26 0.26 0.26 0.0 (kinds.tile what 0) (kinds.tile what 4)
+    else:
+      out := card self (b.x - ex) (b.y - ey + lift) (b.z - ez) 0.2 sine cosine (kinds.tile what 5) grey
+  for bomb in game.bombs:
+    let b = bomb.body
+    let blink = sin (bomb.fuse * 16.0) > 0.0
+    let bright = gleam game.land b.x (b.y + 0.5) b.z light
+    let grey = if blink then white else tint bright bright bright 1.0
+    out := limb self ($Pose { x: b.x - ex, y: b.y - ey, z: b.z - ez, sine: 0.0, cosine: 1.0, grey }) 0.0 0.0 0.0 (-0.49) 0.0 (-0.49) 0.98 0.98 0.98 0.0 (if blink then kinds.plain else 35) (if blink then kinds.plain else 35)
+  for spark in game.sparks:
+    let b = spark.body
+    let bright = gleam game.land b.x (b.y + 0.1) b.z light
+    let u = (spark.corner % 3) * 4
+    let v = (spark.corner / 3) * 4
+    let grey = tint (bright * 0.8) (bright * 0.8) (bright * 0.8) 1.0
+    let w = 0.06
+    let x = b.x - ex
+    let y = b.y - ey
+    let z = b.z - ez
+    out := point self (x - cosine * w) y (z - sine * w) u (v + 4) spark.tile grey
+    out := point self (x + cosine * w) y (z + sine * w) (u + 4) (v + 4) spark.tile grey
+    out := point self (x + cosine * w) (y + w * 2.0) (z + sine * w) (u + 4) v spark.tile grey
+    out := point self (x - cosine * w) (y + w * 2.0) (z - sine * w) u v spark.tile grey
+  // The outline of the block in reach, and the cracks spreading over it.
+  let active = input.captured and not game.panel.open and not game.phase.over
+  if active:
+    if let $Just hit = rules.aim game:
+      let x = U32.to_f32 (world.at_x hit.place) - ex
+      let y = U32.to_f32 (world.at_y hit.place) - ey
+      let z = U32.to_f32 (world.at_z hit.place) - ez
+      let pose = $Pose { x, y, z, sine: 0.0, cosine: 1.0, grey: white }
+      if game.dug > 0.0 and hit.place == game.digging:
+        let stage = min 7 (F32.to_u32 (game.dug * 8.0))
+        out := limb self pose 0.0 0.0 0.0 (-0.004) (-0.004) (-0.004) 1.008 1.008 1.008 0.0 (kinds.cracks + stage) (kinds.cracks + stage)
+      let line = $Pose { x, y, z, sine: 0.0, cosine: 1.0, grey: 0xff000000 }
+      let t = 0.012
+      let a = -0.006
+      for n in 0u32..4u32:
+        let p = if (n & 1) == 0 then a else 1.0 - t + 0.006
+        let q = if n < 2 then a else 1.0 - t + 0.006
+        out := limb self line 0.0 0.0 0.0 p q a t t 1.012 0.0 kinds.plain kinds.plain
+        out := limb self line 0.0 0.0 0.0 p a q t 1.012 t 0.0 kinds.plain kinds.plain
+        out := limb self line 0.0 0.0 0.0 a p q 1.012 t t 0.0 kinds.plain kinds.plain
+  // Clouds: whole blocks of white, drifting west.
+  let drift = game.time * 1.1
+  let cloud = tint (0.25 + light * 0.75) (0.25 + light * 0.75) (0.3 + light * 0.7) 0.78
+  let cx = floor ((ex + drift) / 12.0)
+  let cz = floor (ez / 12.0)
+  let level = 108.0 - ey
+  for dz in 0u32..28u32:
+    for dx in 0u32..28u32:
+      let gx = cx + U32.to_f32 dx - 14.0
+      let gz = cz + U32.to_f32 dz - 14.0
+      let ux = I32.to_u32 (F32.to_i32 gx)
+      let uz = I32.to_u32 (F32.to_i32 gz)
+      let thick = px.chance ((ux >> 2) * 7919 + (uz >> 1) * 104729) * 0.65 + px.chance (ux * 31 + uz * 1009) * 0.35
+      if thick > 0.6:
+        let x = gx * 12.0 - drift - ex
+        let z = gz * 12.0 - ez
+        out := point self x level z 0 0 kinds.plain cloud
+        out := point self (x + 12.0) level z 16 0 kinds.plain cloud
+        out := point self (x + 12.0) level (z + 12.0) 16 16 kinds.plain cloud
+        out := point self x level (z + 12.0) 0 16 kinds.plain cloud
+  return out
+
+// --- The hand, and whatever is in it ---
+
+pub func hand (game: rules.Game) -> (light: F32): #[U32] =>
+  let out: #[U32] = #[]
+  if game.phase.over:
+    return out
+  let bright = gleam game.land game.me.x (rules.eye game) game.me.z light
+  let grey = tint bright bright bright 1.0
+  let what = rules.in_hand game
+  let (sy, cy) = sin_cos game.yaw
+  let (sp, cp) = sin_cos game.pitch
+  let arc = sin (game.swing * pi)
+  let sway = sin (game.stride * 1.45) * 0.022
+  let heave = abs (cos (game.stride * 1.45)) * 0.02
+  let bite = if game.eaten > 0.0 then sin (game.time * 26.0) * 0.03 else 0.0
+  // Built in the space of the eye: right, up, ahead.
+  let local: #[U32] = #[]
+  if what == 0:
+    local := limb self ($Pose { x: 0.42 + sway - arc * 0.2, y: -0.62 + heave + arc * 0.16, z: -0.62 - arc * 0.2, sine: -0.35, cosine: 0.936, grey }) 0.0 0.0 0.0 (-0.09) (-0.25) (-0.09) 0.18 0.75 0.18 (-1.05 - arc * 0.5) 76 76
+  else if what < 64 and not (kinds.card what):
+    let pose = $Pose { x: 0.46 + sway - arc * 0.2, y: -0.5 + heave - arc * 0.05 + bite, z: -0.75 - arc * 0.15, sine: 0.69, cosine: 0.72, grey }
+    local := limb self pose 0.0 0.0 0.0 (-0.17) (-0.17) (-0.17) 0.34 0.34 0.34 (0.0 - arc * 0.6) (kinds.tile what 0) (kinds.tile what 0)
+    let top = dimmed grey 100
+    let r = 0.1705
+    for corner in 0u32..4u32:
+      let right = corner == 1 or corner == 2
+      let up = corner > 1
+      let lx = if right then r else 0.0 - r
+      let lz = if up then 0.0 - r else r
+      let (as_, ac) = sin_cos (0.0 - arc * 0.6)
+      let ty = r * ac - lz * as_
+      let tz = r * as_ + lz * ac
+      local := point self (pose.x + lx * pose.cosine - tz * pose.sine) (pose.y + ty) (pose.z + lx * pose.sine + tz * pose.cosine) (if right then 16 else 0) (if up then 0 else 16) (kinds.tile what 3) top
+  else:
+    // Flat things are held up edge on, a few cards thick.
+    let (ts, tc) = sin_cos (0.35 + arc * 1.1)
+    for layer in 0u32..6u32:
+      let depth = U32.to_f32 layer * 0.008
+      let shade = dimmed grey (if layer == 5 then 100 else 62)
+      for corner in 0u32..4u32:
+        let right = corner == 1 or corner == 2
+        let up = corner > 1
+        let lx = if right then 0.0 else -0.62
+        let ly = if up then 0.62 else 0.0
+        let rx = lx * tc - ly * ts
+        let ry = lx * ts + ly * tc
+        local := point self (0.74 + sway + rx * 0.62 - arc * 0.25 + depth) (-0.68 + heave + ry + bite - arc * 0.08) (-0.92 + rx * 0.62 + depth - arc * 0.2) (if right then 0 else 16) (if up then 0 else 16) (kinds.tile what 5) shade
+  // Turn it all to face where the player looks.
+  for n in 0..local.length / 5:
+    let i = n * 5
+    let x = F32.from_bits local[i]
+    let y = F32.from_bits local[i + 1]
+    let z = 0.0 - F32.from_bits local[i + 2]
+    let wx = cy * x - sy * sp * y + sy * cp * z
+    let wy = cp * y + sp * z
+    let wz = sy * x + cy * sp * y - cy * cp * z
+    out := self.push (word wx)
+    out := self.push (word wy)
+    out := self.push (word wz)
+    out := self.push local[i + 3]
+    out := self.push local[i + 4]
+  return out
+
+// --- The sky ---
+
+pub type Sky is data = $Sky { low: (F32, F32, F32), high: (F32, F32, F32), light: F32 }
+
+func blend (a: (F32, F32, F32)) -> (b: (F32, F32, F32)) -> (t: F32): (F32, F32, F32) =>
+  let (ar, ag, ab) = a
+  let (br, bg, bb) = b
+  return (lerp ar br t, lerp ag bg t, lerp ab bb t)
+
+pub func sky (game: rules.Game): Sky =>
+  let light = rules.sunlight game.day
+  let height = sin (game.day * tau)
+  let dusk = saturate (1.0 - abs (height + 0.02) * 4.5)
+  let low = blend (0.02, 0.03, 0.07) (0.72, 0.84, 1.0) light
+  let high = blend (0.005, 0.008, 0.03) (0.36, 0.58, 0.98) light
+  return $Sky { low: blend low (0.98, 0.56, 0.32) (dusk * 0.6), high: blend high (0.36, 0.3, 0.55) (dusk * 0.5), light }
+
+pub func heavens (game: rules.Game) -> (sky: Sky): #[U32] =>
+  let out: #[U32] = Array.with_capacity 6000
+  let (lr, lg, lb) = sky.low
+  let (hr, hg, hb) = sky.high
+  let horizon = tint lr lg lb 1.0
+  let zenith = tint hr hg hb 1.0
+  // A drum of colour around the eye, lighter towards the horizon.
+  for n in 0u32..12u32:
+    let (s0, c0) = sin_cos (U32.to_f32 n * tau / 12.0)
+    let (s1, c1) = sin_cos (U32.to_f32 (n + 1) * tau / 12.0)
+    out := point self (s0 * 90.0) 2.0 (c0 * 90.0) 8 8 kinds.plain horizon
+    out := point self (s1 * 90.0) 2.0 (c1 * 90.0) 8 8 kinds.plain horizon
+    out := point self (s1 * 80.0) 42.0 (c1 * 80.0) 8 8 kinds.plain zenith
+    out := point self (s0 * 80.0) 42.0 (c0 * 80.0) 8 8 kinds.plain zenith
+    out := point self (s0 * 80.0) 42.0 (c0 * 80.0) 8 8 kinds.plain zenith
+    out := point self (s1 * 80.0) 42.0 (c1 * 80.0) 8 8 kinds.plain zenith
+    out := point self 0.0 70.0 0.0 8 8 kinds.plain zenith
+    out := point self 0.0 70.0 0.0 8 8 kinds.plain zenith
+  let (sine, cosine) = sin_cos (game.day * tau)
+  // Stars turn with the sky.
+  let faint = saturate (1.0 - sky.light * 1.6)
+  if faint > 0.02:
+    for n in 0u32..260u32:
+      let a = px.chance (n * 3 + 900) * tau
+      let h = px.chance (n * 3 + 901) * 2.0 - 1.0
+      let r = sqrt (1.0 - h * h)
+      let (ss, sc) = sin_cos a
+      let x0 = sc * r
+      let y0 = ss * r
+      let x = x0 * cosine - y0 * sine
+      let y = x0 * sine + y0 * cosine
+      if y > 0.03:
+        let size = 0.14 + px.chance (n * 3 + 902) * 0.22
+        out := glint self x y h 80.0 size kinds.plain (tint 0.9 0.94 1.0 (faint * (0.4 + px.chance n * 0.6)))
+  // The sun comes up in the east.
+  out := glint self cosine sine 0.12 80.0 7.0 48 white
+  return glint out (0.0 - cosine) (0.0 - sine) (-0.12) 80.0 5.0 49 white
+
+// A square in the sky, facing the eye.
+func glint (out: own #[U32]) -> (x: F32) -> (y: F32) -> (z: F32) -> (far: F32) -> (size: F32) -> (tile: U32) -> (colour: U32): #[U32] =>
+  let flat = max 0.0001 (sqrt (x * x + y * y))
+  let ax = 0.0 - y / flat * size
+  let ay = x / flat * size
+  out := point self (x * far - ax) (y * far - ay) (z * far - size) 0 16 tile colour
+  out := point self (x * far - ax) (y * far - ay) (z * far + size) 16 16 tile colour
+  out := point self (x * far + ax) (y * far + ay) (z * far + size) 16 0 tile colour
+  return point out (x * far + ax) (y * far + ay) (z * far - size) 0 0 tile colour

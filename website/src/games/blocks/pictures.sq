@@ -1,0 +1,300 @@
+// Every picture in the game, worked out from a few rules when it starts:
+// 256 tiles of 16 by 16 pixels. There are no image files.
+
+import * as px from "../pixels"
+import * as kinds from "./kinds"
+
+const clear: U32 = 0
+
+@[inline] func rough (tile: U32) -> (x: U32) -> (y: U32): F32 => px.chance (tile * 7919 + y * 131 + x * 17)
+
+// Speckle: the colour nudged lighter or darker, pixel by pixel.
+@[inline] func speck (rgb: U32) -> (spread: F32) -> (n: F32): U32 =>
+  let nudge = (n - 0.5) * spread
+  return if nudge < 0.0 then px.mix rgb 0x000000 (F32.to_u32 (0.0 - nudge * 256.0))
+    else px.mix rgb 0xffffff (F32.to_u32 (nudge * 256.0))
+
+// Picks among four tones of a colour, which reads as pixel art rather than noise.
+@[inline] func tones (rgb: U32) -> (spread: F32) -> (n: F32): U32 =>
+  return speck rgb spread ((floor (n * 4.0) + 0.5) / 4.0)
+
+// Rounded stones: the distance to the nearest of a few scattered points.
+func pebbles (tile: U32) -> (x: U32) -> (y: U32): (F32, F32) =>
+  let first: F32 = 99.0
+  let second: F32 = 99.0
+  let shade: F32 = 0.0
+  for i in 0u32..9u32:
+    let cx = U32.to_f32 (i % 3) * 5.33 + px.chance (tile * 91 + i) * 4.5
+    let cy = U32.to_f32 (i / 3) * 5.33 + px.chance (tile * 57 + i + 40) * 4.5
+    let dx = abs (U32.to_f32 x - cx)
+    let dy = abs (U32.to_f32 y - cy)
+    let wx = min dx (16.0 - dx)
+    let wy = min dy (16.0 - dy)
+    let far = sqrt (wx * wx + wy * wy)
+    if far < first:
+      second := first
+      first := far
+      shade := px.chance (tile + i * 77)
+    else if far < second:
+      second := far
+  return (second - first, shade)
+
+func ore (tile: U32) -> (rgb: U32) -> (x: U32) -> (y: U32): U32 =>
+  let base = tones 0x7f7f7f 0.24 (rough 3 (x / 2 * 2 + y) y)
+  for i in 0u32..6u32:
+    let cx = 2 + px.hash (tile * 13 + i) % 11
+    let cy = 2 + px.hash (tile * 29 + i) % 11
+    let dx = if x > cx then x - cx else cx - x
+    let dy = if y > cy then y - cy else cy - y
+    if dx + dy < 2 or (dx + dy == 2 and rough tile x y > 0.5):
+      return if x + y < cx + cy then px.mix rgb 0xffffff 110 else if dx + dy == 2 then px.mix rgb 0x000000 90 else rgb
+  return base
+
+func eyes (x: U32) -> (y: U32) -> (row: U32) -> (white: U32) -> (dark: U32) -> (skin: U32): U32 =>
+  if y == row or y == row + 1:
+    if x == 2 or x == 3 or x == 12 or x == 13: return white
+    if x == 4 or x == 5 or x == 10 or x == 11: return dark
+  return skin
+
+// Colours for tiles that are solid all over.
+func skin (tile: U32) -> (x: U32) -> (y: U32): U32 =>
+  let n = rough tile x y
+  let (gap, stone_shade) = pebbles tile x y
+  return case tile of
+    0 => tones 0x6aa84a 0.34 n
+    1 | 23 => do:
+      let fringe = 3 + px.hash (x * 3 + 1) % 3
+      let turf = if tile == 1 then 0x6aa84a else 0xf2f7ff
+      break if y < fringe then tones turf 0.3 n else tones 0x866043 0.34 n
+    2 => if n > 0.95 then 0x9a9a92 else tones 0x866043 0.34 n
+    3 => tones 0x7f7f7f 0.24 (rough 3 (x / 2 * 2 + y) y)
+    4 => if gap < 1.0 then 0x4b4b4b else speck 0x8a8a8a 0.3 (stone_shade * 0.7 + n * 0.3)
+    5 => tones 0xdccf9b 0.16 n
+    6 => if gap < 0.7 then 0x5f5753 else speck 0x8d8480 0.5 (stone_shade * 0.6 + n * 0.4)
+    7 => if (x % 4 == 0 and n > 0.15) or n > 0.93 then 0x4a3820 else tones 0x6b5231 0.22 n
+    8 | 28 => do:
+      let ring = max (max x (15 - x)) (max y (15 - y))
+      let bark = if tile == 8 then 0x5f4728 else 0xdedcd2
+      break if ring == 15 then bark else if ring % 2 == 0 then 0xa8864f else 0xc09c61
+    10 => do:
+      let seam = y % 4 == 3 or (x == (y / 4 * 5 + 3) % 16)
+      break if seam then 0x7a5f37 else tones 0xa98a55 0.16 (rough 10 (x / 4) y)
+    12 => tones 0x575757 0.9 (rough 12 (x / 2) (y / 2))
+    13 => ore 13 0x26262a x y
+    14 => ore 14 0xd8af93 x y
+    15 => ore 15 0xf5d742 x y
+    16 => ore 16 0x59e6e0 x y
+    19 => if x == 0 or y == 0 or x == 15 or y == 15 then 0x5c4426 else if x % 5 == 0 or y % 5 == 0 then 0x7a5a30 else tones 0xb98f55 0.14 n
+    20 => do:
+      let frame = y < 3 or x < 2 or x > 13
+      let saw = y > 5 and y < 9 and x > 3 and x < 9
+      let hammer = (y > 9 and y < 12 and x > 8 and x < 13) or (x == 10 and y > 11)
+      break if saw then 0xb9bcc2 else if hammer then 0x55585e else if frame then 0x6b4d2a else tones 0xa98a55 0.14 n
+    21 | 22 | 51 => do:
+      let rim = x == 0 or y == 0 or x == 15 or y == 15
+      let mouth = tile == 21 and x > 2 and x < 13 and y > 7 and y < 14
+      let coals = mouth and y > 11
+      break if coals then (if n > 0.4 then 0xf58a1f else 0xffd166) else if mouth then 0x1f1c1c else if rim then 0x4f4f4f else tones 0x767676 0.24 n
+    24 => tones 0xf4f8ff 0.09 n
+    25 => if x % 5 == 2 and y % 3 == 1 then 0xe8f0c8 else if x % 5 == 0 then 0x0d5a1c else tones 0x178a30 0.2 n
+    26 => if x == 0 or y == 0 or x == 15 or y == 15 then 0x0d5a1c else tones 0x3aa64c 0.2 n
+    27 => if (px.hash (x / 5 + y * 13) % 7 == 0) then 0x2f2f2c else tones 0xe2e0d6 0.12 n
+    33 => do:
+      let row = y / 4
+      let seam = y % 4 == 3 or (x + (row & 1) * 4) % 8 == 7
+      break if seam then 0xb8aca0 else tones 0x9c4a38 0.24 (rough 33 (x / 3) row)
+    34 => if y % 5 == 4 then 0xb9a469 else tones 0xdccb8d 0.14 n
+    35 => if y > 4 and y < 11 then (if letter_t x (y - 5) then 0x1a1a1a else 0xf0ece4) else if x % 4 == 3 then 0x8f2016 else tones 0xd9402e 0.16 n
+    36 => if x % 4 > 1 and y % 4 > 1 then 0x53483f else 0xc23a2a
+    37 => tones 0xe9ecec 0.14 (rough 37 (x / 2) (y / 2))
+    38 => do:
+      let heat = px.chance (x / 3 * 7 + y / 3 * 31) * 0.6 + n * 0.4
+      break if heat > 0.62 then 0xffd34a else if heat > 0.36 then 0xf07a18 else 0xc4420c
+    39 => do:
+      let frame = x == 0 or y == 0 or x == 15 or y == 15
+      break if frame then 0x9a6a2c else if gap < 1.2 then 0xe8a63c else 0xfff0a8
+    64 => tones 0xefa3a0 0.14 n
+    65 => do:
+      let nose = x > 4 and x < 11 and y > 8 and y < 13
+      let hole = nose and y == 10 and (x == 6 or x == 9)
+      break if hole then 0x8f4a4a else if nose then 0xd98583 else eyes x y 5 0xffffff 0x1a1a1a (tones 0xefa3a0 0.1 n)
+    66 => tones 0xe6e4dc 0.2 (rough 66 (x / 2) (y / 2))
+    67 => if y < 4 then 0xe6e4dc else if y > 11 and x > 5 and x < 10 then 0xc98f7e else eyes x y 6 0xffffff 0x1a1a1a (tones 0xcfae93 0.1 n)
+    68 => if px.chance (x / 4 * 5 + y / 4 * 11) > 0.62 then 0xe8e4dc else tones 0x4a3424 0.2 n
+    69 => if y > 9 and x > 3 and x < 12 then (if y == 11 and (x == 5 or x == 10) then 0x5a4a44 else 0xd8c0b4) else if x > 6 and x < 9 and y < 6 then 0xe8e4dc else eyes x y 5 0xffffff 0x1a1a1a (tones 0x4a3424 0.14 n)
+    70 => if px.chance (x / 3 * 7 + y / 3 * 5) > 0.86 then 0x7f93a8 else tones 0x7a4f3a 0.24 n
+    71 => if y > 10 and y < 13 and x > 3 and x < 12 then (if (x + y) % 2 == 0 then 0xe8e4d0 else 0x26303a) else if (y == 6 or y == 7) and ((x > 2 and x < 6) or (x > 9 and x < 13)) then 0xf5e04a else tones 0x7f93a8 0.2 n
+    72 => tones 0x3f3b34 0.2 n
+    73 => tones 0x7f93a8 0.2 n
+    74 => if px.chance (x / 3 * 11 + y / 3 * 17) > 0.8 then 0xf08a3c else tones 0x6b3fa0 0.4 (rough 74 (x / 2) (y / 2))
+    75 => do:
+      let eye = y > 3 and y < 8 and ((x > 1 and x < 7) or (x > 8 and x < 14))
+      let pupil = y > 4 and y < 7 and ((x > 3 and x < 6) or (x > 9 and x < 12))
+      let fuse = y == 11 and x > 2 and x < 13
+      break if pupil then 0x1a0c26 else if eye then 0xffc83c else if fuse then (if x % 2 == 0 then 0xffffff else 0x1a0c26) else tones 0x6b3fa0 0.3 (rough 74 (x / 2) (y / 2))
+    76 => tones 0xe0a47c 0.1 n
+    _ => 0xffffff
+
+func letter_t (x: U32) -> (y: U32): Bool =>
+  // "TNT", five pixels tall.
+  let column = (x + 15) % 16
+  let part = column / 5
+  let at = column % 5
+  if y == 0 or y > 5 or part > 2:
+    return false
+  if part == 1:
+    return at == 0 or at == 3 or at == y - 1
+  return (y == 1 and at < 3) or at == 1
+
+// --- Pictures with holes: 32 bits, alpha on top ---
+
+@[inline] func paint (rgb: U32): U32 => px.ink rgb
+
+const glyphs: #[U32] = #[
+  0, 0x0421004, 0, 0, 0, 0x1111111, 0, 0x0420000,
+  0x0221082, 0x0821088, 0x1577dd5, 0x0023880, 0x0000088, 0x0003800, 0x0000004, 0x0111110,
+  0x0e9d72e, 0x046108e, 0x1e0ba1f, 0x1e0b83e, 0x1297c42, 0x1f8783e, 0x0e87a2e, 0x1f08884,
+  0x0e8ba2e, 0x0e8bc2e, 0x0020080, 0, 0x0222082, 0x00701c0, 0x0820888, 0x0e09804,
+  0, 0x0e8fe31, 0x1e8fa3e, 0x0f8420f, 0x1e8c63e, 0x1f87a1f, 0x1f87a10, 0x0f84e2f,
+  0x118fe31, 0x0e2108e, 0x070862e, 0x1197251, 0x108421f, 0x11dd631, 0x11cd671, 0x0e8c62e,
+  0x1e8fa10, 0x0e8d64d, 0x1e8fa51, 0x0f8383e, 0x1f21084, 0x118c62e, 0x118c544, 0x118d771,
+  0x1151151, 0x1151084, 0x1f1111f, 0, 0, 0, 0, 0,
+]
+
+const heart: #[U32] = #[0x1b0, 0x3f8, 0x3f8, 0x3f8, 0x1f0, 0x0e0, 0x040]
+
+func icon (n: U32) -> (x: U32) -> (y: U32): U32 =>
+  // 0 to 2 hearts, 3 to 5 meals, 6 a bubble. Full, half, empty.
+  if x > 10 or y > 8:
+    return clear
+  let bit = 9 - min x 9
+  let row = y - 1
+  if n < 3:
+    let inside = row < heart.length and ((heart[row] >> bit) & 1) == 1
+    let near = (y < heart.length and ((heart[y] >> bit) & 1) == 1) or (y > 1 and y - 2 < heart.length and ((heart[y - 2] >> bit) & 1) == 1) or (row < heart.length and ((heart[row] >> (bit + 1)) & 1) == 1) or (row < heart.length and bit > 0 and ((heart[row] >> (bit - 1)) & 1) == 1)
+    if inside:
+      let lit = n == 0 or (n == 1 and x < 5)
+      return if not lit then paint 0x3a2230 else if x == 3 and y == 2 then paint 0xffc2c2 else paint 0xe8262e
+    return if near then paint 0x120a10 else clear
+  if n < 6:
+    let dx = U32.to_f32 x - 5.0
+    let dy = U32.to_f32 y - 3.5
+    let far = dx * dx + dy * dy
+    let bone = x > 6 and y > 5 and x + 1 > y and y + 1 > x - 1
+    if far < 11.0:
+      let lit = n == 3 or (n == 4 and x < 5)
+      return if not lit then paint 0x33241c else if far < 3.0 then paint 0xd08a4a else paint 0x9c5a28
+    return if bone then paint 0xe8dcc0 else if far < 17.0 then paint 0x140c08 else clear
+  let dx = U32.to_f32 x - 4.0
+  let dy = U32.to_f32 y - 4.0
+  let far = dx * dx + dy * dy
+  return if far < 16.0 and far > 8.0 then paint 0x8fd4ff else if far < 2.0 then paint 0xe0f6ff else clear
+
+// Tools share one outline: a handle from the bottom left, a head at the top right.
+func tool (shape: U32) -> (level: U32) -> (x: U32) -> (y: U32): U32 =>
+  let metal = case level of
+    0 => 0x9a7440
+    1 => 0x8f8f8f
+    2 => 0xe2e2e2
+    _ => 0x4fe0d4
+  let up = 15 - y
+  let gap = if x > up then x - up else up - x
+  let along = x + up
+  let edge = px.mix metal 0x000000 110
+  let handle = gap < 2 and along > 3 and along < 23
+  let head = case shape of
+    0 => (y == 2 and x > 4 and x < 12) or (y == 3 and x > 3 and x < 14) or (x == 13 and y > 3 and y < 12) or (x == 12 and y > 2 and y < 10) or (y == 4 and x == 11)
+    1 => x > 6 and x < 14 and y > 1 and y < 9 and x + 1 > y + 5 and not (x > 11 and y > 5)
+    2 => x > 9 and y < 7 and x + up > 18 and x < 15 and y > 0
+    _ => gap < 2 and along > 11
+  if head:
+    let shine = case shape of
+      3 => x > up
+      _ => y < 3 or x > 12
+    return paint (if shine then metal else px.mix metal edge 128)
+  let guard = shape == 3 and along > 8 and along < 12 and gap < 5
+  if guard:
+    return paint edge
+  if handle and (shape != 3 or along < 11):
+    return paint (if x > up then 0x6e4f26 else 0x8d6a38)
+  return clear
+
+func lump (rgb: U32) -> (n: U32) -> (x: U32) -> (y: U32) -> (tall: F32): U32 =>
+  let dx = (U32.to_f32 x - 7.5) / 6.0
+  let dy = (U32.to_f32 y - 8.5) / tall
+  let far = dx * dx + dy * dy + (rough n (x / 2) (y / 2) - 0.5) * 0.3
+  if far > 1.0: return clear
+  return paint (if far > 0.75 then px.mix rgb 0x000000 120 else if dx + dy < (-0.4) then px.mix rgb 0xffffff 120 else tones rgb 0.2 (rough n x y))
+
+func thing (n: U32) -> (x: U32) -> (y: U32): U32 =>
+  let up = 15 - y
+  let gap = if x > up then x - up else up - x
+  if n >= 8 and n < 24:
+    return tool ((n - 8) / 4) (n % 4) x y
+  return case n of
+    0 => if gap < 2 and x > 2 and x < 13 then paint (if x > up then 0x6e4f26 else 0x8d6a38) else clear
+    1 => lump 0x2c2c33 65 x y 5.0
+    2 | 3 => do:
+      let metal = if n == 2 then 0xe0dcd8 else 0xf7d23e
+      let slab = y > 5 and y < 12 and x + y > 9 and x + y < 23
+      break if not slab then clear else if y < 8 then paint (px.mix metal 0xffffff 120) else if x > 11 then paint (px.mix metal 0x000000 110) else paint metal
+    4 => do:
+      let dx = if x > 7 then x - 7 else 8 - x
+      let cut = if y < 6 then dx < y + 2 and y > 2 else dx + y < 14
+      break if not cut then clear else if (x + y) % 5 == 0 then paint 0xe8fffd else if x > 8 then paint 0x2fb8b0 else paint 0x5fe8e0
+    5 => if x > 7 and x < 10 and y < 5 and y > 1 then paint 0x5a3d1e else if y > 3 then lump 0xe0302a 69 x y 5.5 else clear
+    6 => lump 0xf09a98 70 x y 4.6
+    7 => lump 0x9a5a2c 71 x y 4.6
+    24 => if y > 9 and rough 88 x y > 0.3 and x + 2 > 15 - y and x < y + 3 then paint (tones 0x5a5a60 0.5 (rough 89 x y)) else clear
+    _ => clear
+
+func leafy (rgb: U32) -> (tile: U32) -> (x: U32) -> (y: U32): U32 =>
+  let n = rough tile x y
+  return if n < 0.2 then clear else paint (tones rgb 0.6 ((n - 0.2) * 1.25))
+
+func flower (petal: U32) -> (heart_of: U32) -> (x: U32) -> (y: U32): U32 =>
+  let dx = if x > 7 then x - 7 else 7 - x
+  let dy = if y > 6 then y - 6 else 6 - y
+  if dx + dy == 0: return paint heart_of
+  if dx + dy < 3 and dx < 3: return paint (if dx + dy == 1 then petal else px.mix petal 0x000000 50)
+  if x == 7 and y > 8: return paint 0x3c7a2c
+  if (x == 6 and y == 12) or (x == 8 and y == 11) or (x == 9 and y == 10): return paint 0x4f9a3a
+  return clear
+
+func texel (tile: U32) -> (x: U32) -> (y: U32): U32 =>
+  if tile >= kinds.letters and tile < kinds.letters + 64:
+    let slot = tile - kinds.letters
+    let glyph = if slot < glyphs.length then glyphs[slot] else 0
+    return if x < 5 and y < 5 and ((glyph >> (24 - y * 5 - x)) & 1) == 1 then 0xffffffff else clear
+  if tile >= kinds.things and tile < kinds.icons:
+    return thing (tile - kinds.things) x y
+  if tile >= kinds.icons and tile < kinds.icons + 7:
+    return icon (tile - kinds.icons) x y
+  if tile >= kinds.cracks and tile < kinds.cracks + 8:
+    // Cracks spread as the block weakens.
+    let stage = tile - kinds.cracks + 1
+    let (gap, _) = pebbles 90 x y
+    let reach = max (if x > 7 then x - 7 else 7 - x) (if y > 7 then y - 7 else 7 - y)
+    return if gap < 0.75 and reach < stage + 1 then 0xc0101010 else clear
+  return case tile of
+    9 => leafy 0x3f8a2e 9 x y
+    29 => leafy 0x2a5c3a 29 x y
+    11 => (px.ink (tones 0x3a6fd8 0.2 (rough 11 (x / 4 + y) (y / 2))) & 0xffffff) | 0xb4000000
+    17 => do:
+      let rim = x == 0 or y == 0 or x == 15 or y == 15
+      let shine = (x + y == 9 or x + y == 10) and x > 1 and y > 1 and x < 8
+      break if rim then paint 0xd4ecf0 else if shine then paint 0xf4ffff else clear
+    18 => do:
+      let stem = (x == 7 or x == 8) and y > 5
+      break if stem and y < 8 then paint (if y == 6 then 0xfff6b0 else 0xffb732) else if stem then paint (if x == 7 then 0x8d6a38 else 0x6e4f26) else clear
+    30 => do:
+      let blade = 3 + px.hash (x * 7 + 3) % 10
+      break if 15 - y < blade and px.hash (x * 5) % 4 != 0 then paint (tones 0x5f9f42 0.4 (rough 30 x y)) else clear
+    31 => flower 0xe0322e 0x2a1a1a x y
+    32 => flower 0xffffff 0xf7d23e x y
+    48 => paint (if x < 1 or y < 1 or x > 14 or y > 14 then 0xffe9a0 else 0xfffbe6)
+    49 => paint (tones 0xdfe6f2 0.2 (rough 49 (x / 3) (y / 3)))
+    _ => paint (skin tile x y)
+
+pub func atlas (): #[U32] =>
+  return #[texel ((i >> 12) * 16 + ((i >> 4) & 15)) (i & 15) ((i >> 8) & 15) | i <- 0u32..65536u32]

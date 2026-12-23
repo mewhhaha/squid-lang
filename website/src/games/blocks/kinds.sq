@@ -1,0 +1,305 @@
+// What every block and item is: how it looks, how hard it is, what it leaves
+// behind. The rest of the game asks here and never lists blocks itself.
+
+pub const air: U32 = 0
+pub const grass: U32 = 1
+pub const dirt: U32 = 2
+pub const stone: U32 = 3
+pub const cobble: U32 = 4
+pub const sand: U32 = 5
+pub const gravel: U32 = 6
+pub const oak: U32 = 7
+pub const leaves: U32 = 8
+pub const planks: U32 = 9
+pub const water: U32 = 10
+pub const bedrock: U32 = 11
+pub const coal_ore: U32 = 12
+pub const iron_ore: U32 = 13
+pub const gold_ore: U32 = 14
+pub const gem_ore: U32 = 15
+pub const glass: U32 = 16
+pub const torch: U32 = 17
+pub const bench: U32 = 18
+pub const furnace: U32 = 19
+pub const snow: U32 = 20
+pub const cactus: U32 = 21
+pub const birch: U32 = 22
+pub const needles: U32 = 23
+pub const tuft: U32 = 24
+pub const poppy: U32 = 25
+pub const daisy: U32 = 26
+pub const brick: U32 = 27
+pub const sandstone: U32 = 28
+pub const tnt: U32 = 29
+pub const wool: U32 = 30
+pub const lava: U32 = 31
+pub const lamp: U32 = 32
+
+// Items that are not blocks start here.
+pub const stick: U32 = 64
+pub const coal: U32 = 65
+pub const iron: U32 = 66
+pub const gold: U32 = 67
+pub const gem: U32 = 68
+pub const apple: U32 = 69
+pub const meat: U32 = 70
+pub const steak: U32 = 71
+pub const picks: U32 = 72
+pub const axes: U32 = 76
+pub const shovels: U32 = 80
+pub const swords: U32 = 84
+pub const powder: U32 = 88
+
+// --- Light and shape ---
+
+// How much light a block swallows, from 0 for air to 15 for stone.
+@[inline] pub func shade (b: U32): U32 =>
+  if b == air: return 0
+  if b == leaves or b == needles: return 1
+  if b == water: return 2
+  if b == glass or b == torch or (b >= tuft and b <= daisy) or b == cactus: return 0
+  return 15
+
+// Hides the face of whatever stands behind it.
+@[inline] pub func solid (b: U32): Bool => shade b == 15 and b != lava
+
+// Stops anyone walking into it.
+@[inline] pub func blocks (b: U32): Bool =>
+  return not (b == air or b == water or b == lava or b == torch or (b >= tuft and b <= daisy))
+
+// Drawn as two crossed cards instead of a cube.
+@[inline] pub func card (b: U32): Bool => b == torch or (b >= tuft and b <= daisy)
+
+@[inline] pub func wet (b: U32): Bool => b == water or b == lava
+
+@[inline] pub func glow (b: U32): U32 =>
+  if b == torch: return 14
+  if b == lava or b == lamp: return 15
+  return 0
+
+// --- Looks: which picture of the atlas goes on which face ---
+
+pub const cracks: U32 = 40
+pub const plain: U32 = 50
+pub const letters: U32 = 96
+pub const things: U32 = 160
+pub const icons: U32 = 192
+
+// Faces: 0 west, 1 east, 2 down, 3 up, 4 north, 5 south.
+pub func tile (b: U32) -> (face: U32): U32 =>
+  let ends = face == 2 or face == 3
+  return case b of
+    1 => if face == 3 then 0 else if face == 2 then 2 else 1
+    2 => 2
+    3 => 3
+    4 => 4
+    5 => 5
+    6 => 6
+    7 => if ends then 8 else 7
+    8 => 9
+    9 => 10
+    10 => 11
+    11 => 12
+    12 => 13
+    13 => 14
+    14 => 15
+    15 => 16
+    16 => 17
+    17 => 18
+    18 => if face == 3 then 19 else if face == 2 then 10 else 20
+    19 => if ends then 51 else if face == 5 then 21 else 22
+    20 => if face == 3 then 24 else if face == 2 then 2 else 23
+    21 => if ends then 26 else 25
+    22 => if ends then 28 else 27
+    23 => 29
+    24 => 30
+    25 => 31
+    26 => 32
+    27 => 33
+    28 => 34
+    29 => if ends then 36 else 35
+    30 => 37
+    31 => 38
+    32 => 39
+    _ => if b >= 64 then things + b - 64 else 50
+
+// --- Mining ---
+
+type Tool is data = $Hand | $Pick | $Axe | $Shovel
+
+func tool_for (b: U32): Tool => case b of
+  3 | 4 | 12 | 13 | 14 | 15 | 19 | 27 | 28 => $Pick
+  7 | 9 | 18 | 22 => $Axe
+  1 | 2 | 5 | 6 | 20 => $Shovel
+  _ => $Hand
+
+func hardness (b: U32): F32 => case b of
+  1 | 20 => 0.6
+  2 | 5 => 0.5
+  6 => 0.6
+  3 => 1.5
+  4 | 27 => 2.0
+  28 => 0.8
+  7 | 9 | 22 => 2.0
+  18 => 2.5
+  19 => 3.5
+  12 | 13 | 14 | 15 => 3.0
+  8 | 23 => 0.2
+  16 | 32 => 0.3
+  21 => 0.4
+  30 => 0.8
+  11 => 100000.0
+  _ => 0.0
+
+// The rank of tool an ore wants before it gives anything up: wood, stone, iron.
+func rank_for (b: U32): U32 => case b of
+  3 | 4 | 12 | 19 | 27 | 28 => 1
+  13 => 2
+  14 | 15 => 3
+  _ => 0
+
+func rank (held: U32) -> (tool: Tool): U32 =>
+  let first = case tool of
+    $Pick => picks
+    $Axe => axes
+    $Shovel => shovels
+    $Hand => 9999
+  return if held >= first and held < first + 4 then held - first + 1 else 0
+
+pub func yields (b: U32) -> (held: U32): Bool => rank held (tool_for b) >= rank_for b
+
+// Seconds of digging before the block gives way.
+pub func effort (b: U32) -> (held: U32): F32 =>
+  let level = rank held (tool_for b)
+  let speed = case level of
+    0 => 1.0
+    1 => 2.0
+    2 => 4.0
+    3 => 6.0
+    _ => 8.0
+  return hardness b * (if yields b held then 1.5 else 5.0) / speed
+
+// What a broken block leaves on the ground. Zero is nothing.
+pub func drop (b: U32) -> (luck: F32): U32 => case b of
+  1 | 20 => dirt
+  3 => cobble
+  12 => coal
+  15 => gem
+  8 => if luck < 0.06 then apple else if luck < 0.12 then stick else 0
+  23 => if luck < 0.1 then stick else 0
+  10 | 11 | 16 | 24 | 31 => 0
+  _ => b
+
+pub func damage (held: U32): F32 =>
+  if held >= swords and held < swords + 4: return U32.to_f32 (held - swords) + 4.0
+  if held >= axes and held < axes + 4: return U32.to_f32 (held - axes) + 3.0
+  return 1.0
+
+pub func food (held: U32): F32 => case held of
+  69 => 4.0
+  70 => 3.0
+  71 => 8.0
+  _ => 0.0
+
+pub func stack (item: U32): U32 => if item >= picks and item < powder then 1 else 64
+
+pub func smelts (item: U32): U32 => case item of
+  4 => stone
+  5 => glass
+  7 | 22 => coal
+  13 => iron
+  14 => gold
+  70 => steak
+  2 => brick
+  _ => 0
+
+pub func burns (item: U32): Bool => case item of
+  7 | 9 | 18 | 22 | 64 | 65 => true
+  _ => false
+
+pub func name (item: U32): #[U8] => case item of
+  1 => b"GRASS"
+  2 => b"DIRT"
+  3 => b"STONE"
+  4 => b"COBBLESTONE"
+  5 => b"SAND"
+  6 => b"GRAVEL"
+  7 => b"OAK LOG"
+  8 => b"LEAVES"
+  9 => b"PLANKS"
+  12 => b"COAL ORE"
+  13 => b"IRON ORE"
+  14 => b"GOLD ORE"
+  15 => b"DIAMOND ORE"
+  16 => b"GLASS"
+  17 => b"TORCH"
+  18 => b"WORKBENCH"
+  19 => b"FURNACE"
+  20 => b"SNOWY GRASS"
+  21 => b"CACTUS"
+  22 => b"BIRCH LOG"
+  23 => b"PINE NEEDLES"
+  24 => b"TALL GRASS"
+  25 => b"POPPY"
+  26 => b"DAISY"
+  27 => b"BRICKS"
+  28 => b"SANDSTONE"
+  29 => b"TNT"
+  30 => b"WOOL"
+  32 => b"LAMP"
+  64 => b"STICK"
+  65 => b"COAL"
+  66 => b"IRON INGOT"
+  67 => b"GOLD INGOT"
+  68 => b"DIAMOND"
+  69 => b"APPLE"
+  70 => b"RAW MEAT"
+  71 => b"STEAK"
+  72 => b"WOODEN PICKAXE"
+  73 => b"STONE PICKAXE"
+  74 => b"IRON PICKAXE"
+  75 => b"DIAMOND PICKAXE"
+  76 => b"WOODEN AXE"
+  77 => b"STONE AXE"
+  78 => b"IRON AXE"
+  79 => b"DIAMOND AXE"
+  80 => b"WOODEN SHOVEL"
+  81 => b"STONE SHOVEL"
+  82 => b"IRON SHOVEL"
+  83 => b"DIAMOND SHOVEL"
+  84 => b"WOODEN SWORD"
+  85 => b"STONE SWORD"
+  86 => b"IRON SWORD"
+  87 => b"DIAMOND SWORD"
+  88 => b"GUNPOWDER"
+  _ => b""
+
+// --- Recipes ---
+
+pub type Recipe is data = $Recipe { across: U32, cells: #[U32], makes: U32, count: U32 }
+
+// `w` below stands for any plank or, on its own, any log.
+func tools (stuff: U32) -> (level: U32): #[Recipe] => #[
+  $Recipe { across: 3, cells: #[stuff, stuff, stuff, 0, stick, 0, 0, stick, 0], makes: picks + level, count: 1 },
+  $Recipe { across: 2, cells: #[stuff, stuff, stuff, stick, 0, stick], makes: axes + level, count: 1 },
+  $Recipe { across: 1, cells: #[stuff, stick, stick], makes: shovels + level, count: 1 },
+  $Recipe { across: 1, cells: #[stuff, stuff, stick], makes: swords + level, count: 1 },
+]
+
+pub func recipes (): #[Recipe] =>
+  let all = #[
+    $Recipe { across: 1, cells: #[oak], makes: planks, count: 4 },
+    $Recipe { across: 1, cells: #[birch], makes: planks, count: 4 },
+    $Recipe { across: 1, cells: #[planks, planks], makes: stick, count: 4 },
+    $Recipe { across: 2, cells: #[planks, planks, planks, planks], makes: bench, count: 1 },
+    $Recipe { across: 1, cells: #[coal, stick], makes: torch, count: 4 },
+    $Recipe { across: 3, cells: #[cobble, cobble, cobble, cobble, 0, cobble, cobble, cobble, cobble], makes: furnace, count: 1 },
+    $Recipe { across: 2, cells: #[sand, sand, sand, sand], makes: sandstone, count: 1 },
+    $Recipe { across: 3, cells: #[powder, sand, powder, sand, powder, sand, powder, sand, powder], makes: tnt, count: 1 },
+    $Recipe { across: 3, cells: #[0, torch, 0, torch, gold, torch, 0, torch, 0], makes: lamp, count: 4 },
+  ]
+  let stuffs = #[planks, cobble, iron, gem]
+  for level in 0..stuffs.length:
+    for recipe in tools stuffs[level] level:
+      all := self.push (@copy recipe)
+  return all

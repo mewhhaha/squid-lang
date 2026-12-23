@@ -1,0 +1,236 @@
+// Everything that moves: the player, animals, monsters, loose items, sparks
+// and lit fuses. All of them fall, slide and stop by the same rules.
+
+import * as px from "../pixels"
+import * as kinds from "./kinds"
+import * as world from "./world"
+
+// --- Bodies ---
+
+pub type Body is data = $Body {
+  x: F32,
+  y: F32,
+  z: F32,
+  vx: F32,
+  vy: F32,
+  vz: F32,
+  half: F32,
+  tall: F32,
+  grounded: Bool,
+  bumped: Bool,
+}
+
+pub func body (x: F32) -> (y: F32) -> (z: F32) -> (half: F32) -> (tall: F32): Body => $Body {
+  x, y, z, vx: 0.0, vy: 0.0, vz: 0.0, half, tall, grounded: false, bumped: false,
+}
+
+@[inline] pub func whole (v: F32): I32 => F32.to_i32 (floor v)
+
+pub func spot (x: F32) -> (y: F32) -> (z: F32): U32 =>
+  return world.at (I32.to_u32 (whole x)) (I32.to_u32 (clamp 0i32 127i32 (whole y))) (I32.to_u32 (whole z))
+
+// Whether a box standing at this point touches anything solid.
+pub func stuck (land: world.World) -> (x: F32) -> (y: F32) -> (z: F32) -> (half: F32) -> (tall: F32): Bool =>
+  let x0 = whole (x - half)
+  let y0 = whole y
+  let z0 = whole (z - half)
+  let nx = I32.to_u32 (whole (x + half) - x0) + 1
+  let ny = I32.to_u32 (whole (y + tall) - y0) + 1
+  let nz = I32.to_u32 (whole (z + half) - z0) + 1
+  for dy in 0..ny:
+    for dz in 0..nz:
+      for dx in 0..nx:
+        if kinds.blocks (land.block (x0 + U32.to_i32 dx) (y0 + U32.to_i32 dy) (z0 + U32.to_i32 dz)):
+          return true
+  return false
+
+// Moves a body for a moment, one axis at a time, stopping at walls.
+pub func slide (land: world.World) -> (start: Body) -> (dt: F32): Body =>
+  let b = start
+  let farthest = max (abs b.vx) (max (abs b.vy) (abs b.vz)) * dt
+  let steps = F32.to_u32 (clamp 1.0 12.0 (ceil (farthest / 0.4)))
+  let t = dt / U32.to_f32 steps
+  b.grounded := false
+  b.bumped := false
+  for _ in 0..steps:
+    let ny = b.y + b.vy * t
+    if stuck land b.x ny b.z b.half b.tall:
+      if b.vy < 0.0:
+        b.grounded := true
+        let rest = floor ny + 1.0
+        if not (stuck land b.x rest b.z b.half b.tall):
+          b.y := rest
+      b.vy := 0.0
+    else:
+      b.y := ny
+    let nx = b.x + b.vx * t
+    if stuck land nx (b.y + 0.001) b.z b.half b.tall:
+      b.vx := 0.0
+      b.bumped := true
+    else:
+      b.x := nx
+    let nz = b.z + b.vz * t
+    if stuck land b.x (b.y + 0.001) nz b.half b.tall:
+      b.vz := 0.0
+      b.bumped := true
+    else:
+      b.z := nz
+  return b
+
+// --- Looking along a line ---
+
+pub type Hit is data = $Hit { place: U32, before: U32, far: F32 }
+
+// Steps from block to block along a ray until one is in the way.
+pub func cast (land: world.World) -> (x: F32) -> (y: F32) -> (z: F32) -> (dx: F32) -> (dy: F32) -> (dz: F32) -> (reach: F32): Maybe Hit =>
+  let cx = whole x
+  let cy = whole y
+  let cz = whole z
+  let step_x = if dx < 0.0 then -1i32 else 1i32
+  let step_y = if dy < 0.0 then -1i32 else 1i32
+  let step_z = if dz < 0.0 then -1i32 else 1i32
+  let each_x = 1.0 / max 0.00001 (abs dx)
+  let each_y = 1.0 / max 0.00001 (abs dy)
+  let each_z = 1.0 / max 0.00001 (abs dz)
+  let next_x = (if dx < 0.0 then x - floor x else 1.0 - (x - floor x)) * each_x
+  let next_y = (if dy < 0.0 then y - floor y else 1.0 - (y - floor y)) * each_y
+  let next_z = (if dz < 0.0 then z - floor z else 1.0 - (z - floor z)) * each_z
+  let before = spot x y z
+  let far: F32 = 0.0
+  for _ in 0..24:
+    let block = land.block cx cy cz
+    let place = world.at (I32.to_u32 cx) (I32.to_u32 (clamp 0i32 127i32 cy)) (I32.to_u32 cz)
+    // Whoever stands in the grass looks past it.
+    let around = far == 0.0 and kinds.card block
+    if block != kinds.air and not (kinds.wet block) and not around:
+      return $Just ($Hit { place, before, far })
+    before := place
+    if next_x < next_y and next_x < next_z:
+      far := next_x
+      next_x := self + each_x
+      cx := self + step_x
+    else if next_y < next_z:
+      far := next_y
+      next_y := self + each_y
+      cy := self + step_y
+    else:
+      far := next_z
+      next_z := self + each_z
+      cz := self + step_z
+    if far > reach:
+      return $Nothing
+  return $Nothing
+
+// --- Animals and monsters ---
+
+pub type Breed is data = $Pig | $Sheep | $Cow | $Drifter | $Fizzer
+
+pub func Breed.wild (self: Breed): Bool => case self of
+  $Drifter | $Fizzer => true
+  _ => false
+
+pub type Mob is data = $Mob {
+  breed: Breed,
+  body: Body,
+  yaw: F32,
+  want: F32,
+  walking: Bool,
+  stride: F32,
+  health: F32,
+  hurt: F32,
+  think: F32,
+  fuse: F32,
+  luck: U32,
+}
+
+pub func mob (breed: Breed) -> (x: F32) -> (y: F32) -> (z: F32) -> (luck: U32): Mob =>
+  let (half, tall, health) = case breed of
+    $Pig => (0.42, 0.9, 10.0)
+    $Sheep => (0.42, 1.25, 8.0)
+    $Cow => (0.44, 1.35, 10.0)
+    $Drifter => (0.3, 1.85, 20.0)
+    $Fizzer => (0.3, 1.6, 20.0)
+  return $Mob {
+    breed,
+    body: body x y z half tall,
+    yaw: px.chance luck * tau,
+    want: px.chance luck * tau,
+    walking: false,
+    stride: 0.0,
+    health,
+    hurt: 0.0,
+    think: px.chance (luck + 1) * 4.0,
+    fuse: 0.0,
+    luck,
+  }
+
+// One moment in the life of a mob. The player is at (tx, ty, tz); `hunted`
+// says whether monsters may go for them.
+pub func Mob.live (self: Mob) -> (land: world.World) -> (tx: F32) -> (ty: F32) -> (tz: F32) -> (hunted: Bool) -> (dt: F32): Mob =>
+  let m = self
+  let gx = tx - m.body.x
+  let gz = tz - m.body.z
+  let far = sqrt (gx * gx + gz * gz)
+  let chasing = m.breed.wild and hunted and far < 18.0 and abs (ty - m.body.y) < 8.0
+  m.think := self - dt
+  m.hurt := max 0.0 (self - dt)
+  if chasing:
+    m.want := heading gx gz
+    m.walking := far > (case m.breed of
+      $Fizzer => 1.9
+      _ => 0.9)
+  else if m.think <= 0.0:
+    m.luck := px.hash (self + 1)
+    m.think := 1.5 + px.chance m.luck * 5.0
+    m.walking := px.chance (m.luck + 7) > 0.45
+    m.want := px.chance (m.luck + 9) * tau
+  m.yaw := wrap tau (lerp_angle self m.want (min 1.0 (dt * 6.0)))
+  let pace = if m.hurt > 0.0 and not m.breed.wild then 3.4 else if chasing then 2.7 else 1.1
+  let drive = if m.walking or (m.hurt > 0.0 and not m.breed.wild) then pace else 0.0
+  let (sine, cosine) = sin_cos m.yaw
+  let grip = min 1.0 (dt * (if m.hurt > 0.25 then 1.5 else 10.0))
+  m.body.vx := self + (sine * drive - self) * grip
+  m.body.vz := self + (0.0 - cosine * drive - self) * grip
+  let swims = kinds.wet (land.look (spot m.body.x (m.body.y + 0.4) m.body.z))
+  if swims:
+    m.body.vy := min 2.2 (self + 14.0 * dt)
+  else:
+    m.body.vy := max (-40.0) (self - 28.0 * dt)
+  let bold = m.body.grounded and m.body.bumped and drive > 0.0
+  if bold:
+    m.body.vy := 8.2
+  let moved = slide land m.body dt
+  if bold:
+    // Leave the ground still remembering the wall, so the jump carries over it.
+    moved.bumped := true
+  m.body := moved
+  m.stride := self + sqrt (moved.vx * moved.vx + moved.vz * moved.vz) * dt * 3.2
+  return m
+
+// The yaw that faces along (dx, dz).
+pub func heading (dx: F32) -> (dz: F32): F32 =>
+  let r = max 0.0001 (sqrt (dx * dx + dz * dz))
+  let turn = arc (abs dx / r)
+  let front = if dz < 0.0 then turn else pi - turn
+  return if dx < 0.0 then wrap tau (0.0 - front) else front
+
+// The angle whose sine is `s`, for s from 0 to 1.
+func arc (s: F32): F32 =>
+  let c = sqrt (max 0.0 (1.0 - s))
+  return pi / 2.0 - c * (1.5707288 + s * (0.0 - 0.2121144 + s * (0.074261 - s * 0.0187293)))
+
+// --- Loose things ---
+
+pub type Drop is data = $Drop { item: U32, body: Body, age: F32 }
+pub type Spark is data = $Spark { tile: U32, corner: U32, body: Body, life: F32 }
+pub type Bomb is data = $Bomb { body: Body, fuse: F32 }
+
+pub func fall (land: world.World) -> (start: Body) -> (dt: F32): Body =>
+  let b = start
+  let wet = kinds.wet (land.look (spot b.x (b.y + 0.2) b.z))
+  b.vy := if wet then min 1.0 (self + 6.0 * dt) else self - 20.0 * dt
+  let moved = slide land b dt
+  let drag = if moved.grounded then max 0.0 (1.0 - 9.0 * dt) else max 0.0 (1.0 - 1.2 * dt)
+  moved.vx := self * drag
+  moved.vz := self * drag
+  return moved
