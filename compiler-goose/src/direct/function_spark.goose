@@ -7998,16 +7998,36 @@ fn emitHoistPlanScalars(g: Generator&, f: Fn&, plan: SparkVecPlan&) {
     }
 }
 
-// 16-wide (4x unrolled) + 4-wide Wasm SIMD auto-vectorization for
-// `array.generate count (func index => body)` over U32, F32, U8, and Bool.
-// Advances `index` and `ptr` past all 4-wide chunks; the caller's scalar tail
-// loop finishes the remaining 0..3 elements.
+// Named functions and saved lambdas reach @array.generate as values.
+// Reuse the literal generator's vector loop for a known, capture-free body.
+fn tryEmitKnownVectorGenerate(g: Generator&, f: Fn&, source: Val, count: u32, element: Ty, step: u32, index: u32, base: u32) -> Error {
+    if source.len != 2 || !isSparkLaneTag(tagOf(g, element)) { return Error.none; }
+    let known = findKnownClosure(f, w(g, source, 0), w(g, source, 1));
+    if known < 0 { return Error.none; }
+    let kc = f.known_closures[known];
+    if kc.cap_count != 0 || kc.wide_caps.len != 0 || !g.hasUnit(kc.unit) { return Error.none; }
+    let m .= g.units[kc.unit - 1];
+    if kc.kind == 1 {
+        if squid_parse_ast::isNoInlineHint(m.binding(kc.id).capability_parameters.inline_hint) { return Error.none; }
+        g.recordInlined(kc.unit, kc.id);
+    }
+    let param, body, input = unaryClosureBody(m, kc);
+    if param == 0 || body == 0 { return Error.none; }
+    var stage = StreamStage { unit: kc.unit, param: param, expr: body, env: kc.lambda_env };
+    g.types.match_(m, input, wasmty::u32_, stage.env);
+    g.types.match_(m, m.typeOf(body), element, stage.env);
+    let ptr = local32(g, f);
+    lget(g, base); lset(g, ptr);
+    return tryEmitVectorGenerateLoop(g, f, count, stage, tagOf(g, element), step, index, ptr);
+}
+
+// Generate groups of 16, then groups of four. The scalar loop starts
+// at the updated index and handles the final zero to three elements.
 fn tryEmitVectorGenerateLoop(
     g: Generator&,
     f: Fn&,
     count: u32,
-    param_binding: u32,
-    body_node: u32,
+    stage: const StreamStage&,
     elem_tag: wasmty::Tag,
     step: u32,
     index: u32,
@@ -8017,21 +8037,21 @@ fn tryEmitVectorGenerateLoop(
         return Error.none;
     }
     var plan = SparkVecPlan {};
-    plan.spark_unit = f.unit;
+    plan.spark_unit = stage.unit;
     plan.is_range = true;
-    plan.iter_binding = param_binding;
+    plan.iter_binding = stage.param;
     plan.iter_tag = wasmty::Tag.u32_;
     plan.out_tag = elem_tag;
     plan.budget = 256;
     plan.locals_len = 1;
     plan.locals[0] = SparkVecLocal {
-        unit: f.unit,
-        binding: param_binding,
+        unit: stage.unit,
+        binding: stage.param,
         tag: wasmty::Tag.u32_,
         is_mask: false,
         invariant: false,
     };
-    if !checkVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, 0, 0, true) {
+    if !checkVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, 0, 0, true) {
         return Error.none;
     }
     if plan.streams_len != 0 {
@@ -8082,7 +8102,7 @@ fn tryEmitVectorGenerateLoop(
         let v3 = local(g, f, VT_v128);
         let vs: u32[4] = [v0, v1, v2, v3];
         for ustep in 0..4 {
-            let eerr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, false);
+            let eerr = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
             if eerr != Error.none { return eerr; }
             lset(g, vs[ustep]);
             lget(g, vidx);
@@ -8098,7 +8118,7 @@ fn tryEmitVectorGenerateLoop(
     } else if elem_tag == wasmty::Tag.boolean {
         for ustep in 0..4 {
             lget(g, ptr);
-            let eerr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, false);
+            let eerr = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
             if eerr != Error.none { return eerr; }
             emitStoreBool4Mask(g, f, (ustep as u32) * 4);
             lget(g, vidx);
@@ -8113,7 +8133,7 @@ fn tryEmitVectorGenerateLoop(
     } else {
         for ustep in 0..4 {
             lget(g, ptr);
-            let eerr = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, false);
+            let eerr = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
             if eerr != Error.none { return eerr; }
             simdMemOp(g, SIMD_v128_store, 2, (ustep as u32) * 16);
             lget(g, vidx);
@@ -8141,7 +8161,7 @@ fn tryEmitVectorGenerateLoop(
     op(g, OP_i32_ge_u);
     br(g, f, OP_br_if, exit4);
     lget(g, ptr);
-    let eerr4 = emitVecExpr(g, f, plan, g.units[f.unit - 1], f.env, body_node, false);
+    let eerr4 = emitVecExpr(g, f, plan, g.units[stage.unit - 1], stage.env, stage.expr, false);
     if eerr4 != Error.none { return eerr4; }
     if elem_tag == wasmty::Tag.u8_ {
         emitStoreU8x4(g, f, 0, false);

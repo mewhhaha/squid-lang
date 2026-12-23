@@ -350,71 +350,7 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
             if aerr != Error.none { return arg_val, aerr; }
             g.s.vals[eval_args.start + step] = arg_val;
         }
-        if kc.kind == 1 {
-            let cap_n = kc.cap_count as i64;
-            let rest, rerr = restType(g, f, kc.full_ty, cap_n + chain_len, id);
-            if rerr == Error.none {
-                var caps_ok = true;
-                if kc.caps_from_env && cap_n > 0 {
-                    caps_ok = lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, cap_n, kc);
-                }
-                if caps_ok {
-                    let all_args = g.reserveVals(cap_n + chain_len);
-                    for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
-                    for si in 0..chain_len { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
-                    if is_tail { f.tail_call_node = id; }
-                    let res_v, res_err = callTarget(g, f, BindingRef { kc.unit, kc.id }, all_args, kc.full_ty, rest, id);
-                    f.tail_call_node = 0;
-                    return res_v, res_err;
-                }
-            } else {
-                g.dropFailure();
-            }
-        } else if kc.kind == 3 {
-            let cap_n = kc.cap_count as i64;
-            let rest, rerr = restType(g, f, kc.full_ty, cap_n + chain_len, id);
-            if rerr == Error.none {
-                let tm .= g.units[kc.unit - 1];
-                var primitive = core::Primitive { kind: core::PrimitiveKind.scalar, arity: 0 };
-                var has_prim = false;
-                if (kc.id & primitive_node_bit) != 0 {
-                    primitive = tm.primitive(kc.id & 0x7fffffff);
-                    has_prim = true;
-                } else {
-                    let alias, has_alias = primitiveAlias(tm, kc.id);
-                    if has_alias { primitive = tm.primitive(alias); has_prim = true; }
-                }
-                if has_prim && primitive.kind == core::PrimitiveKind.scalar && ((cap_n + chain_len) as u32) <= primitive.arity {
-                    var caps_ok = true;
-                    if kc.caps_from_env && cap_n > 0 {
-                        caps_ok = lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, cap_n, kc);
-                    }
-                    if caps_ok {
-                        let all_args = g.reserveVals(cap_n + chain_len);
-                        for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
-                        for si in 0..chain_len { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
-                        return applyPrimitive(g, f, primitive, all_args, kc.full_ty, rest, BindingRef { kc.unit, kc.id }, id);
-                    }
-                }
-            } else {
-                g.dropFailure();
-            }
-        } else if kc.kind == 2 {
-            let inlined, did_inline, ierr = tryInlineKnownLambda(g, f, kc, eval_args, chain_args, chain_len, id, is_tail);
-            if ierr != Error.none { return neverVal(), ierr; }
-            if did_inline { return inlined, Error.none; }
-            let direct_v, did_direct, derr = tryDirectCallKnownClosure(g, f, head_val, kc, eval_args, id, is_tail);
-            if derr != Error.none { return neverVal(), derr; }
-            if did_direct { return direct_v, Error.none; }
-        }
-        // Fallback: arguments are already evaluated; apply them via closure dispatch.
-        var cur = head_val;
-        for step in 0..chain_len {
-            let applied, aerr = applyClosure(g, f, cur, g.s.vals[eval_args.start + step], id, is_tail && step + 1 == chain_len);
-            if aerr != Error.none { return applied, aerr; }
-            cur = applied;
-        }
-        return cur, Error.none;
+        return applyKnownArguments(g, f, kc, head_val, eval_args, chain_args, chain_len, id, is_tail);
     }
     if head_node != 0 && head_val.len == 2 && tagOf(g, head_val.ty) == wasmty::Tag.function &&
         squid_direct_lambda_sets::active(g) && !g.s.replaying {
@@ -477,11 +413,58 @@ recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args
     } else { -1 };
     if kc_idx >= 0 {
         var kc = f.known_closures[kc_idx];
-        let arg_n = eval_args.len as i64;
-        if kc.kind == 1 {
-            let cap_n = kc.cap_count as i64;
-            let rest, rerr = restType(g, f, kc.full_ty, cap_n + arg_n, id);
-            if rerr == Error.none {
+        let empty_chain: u32[8] = [0; 8];
+        return applyKnownArguments(g, f, kc, head_val, eval_args, empty_chain, 0, id, is_tail);
+    } else if set_len >= 2 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
+        let dispatched, did_dispatch, derr = tryDispatchLambdaSet(g, f, head_val, eval_args, set_off, set_len, id, is_tail);
+        if derr != Error.none { return neverVal(), derr; }
+        if did_dispatch { return dispatched, Error.none; }
+    }
+    return applyIndirectArguments(g, f, head_val, eval_args, id, is_tail);
+}
+
+// Both ordinary calls and generated loops may know the exact function.
+// Only ordinary calls have source nodes for matching the arguments.
+recursive fn applyKnownArguments(
+    g: Generator&, f: Fn&, kc: KnownClosure&, head_val: Val, eval_args: Vals,
+    chain_args: const u32[8]&, node_count: i64, id: u32, is_tail: bool,
+) -> Val, Error {
+    let arg_n = eval_args.len as i64;
+    if kc.kind == 1 {
+        let cap_n = kc.cap_count as i64;
+        let rest, rerr = restType(g, f, kc.full_ty, cap_n + arg_n, id);
+        if rerr == Error.none {
+            var caps_ok = true;
+            if kc.caps_from_env && cap_n > 0 {
+                caps_ok = lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, cap_n, kc);
+            }
+            if caps_ok {
+                let all_args = g.reserveVals(cap_n + arg_n);
+                for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
+                for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
+                if is_tail { f.tail_call_node = id; }
+                let res_v, res_err = callTarget(g, f, BindingRef { kc.unit, kc.id }, all_args, kc.full_ty, rest, id);
+                f.tail_call_node = 0;
+                return res_v, res_err;
+            }
+        } else {
+            g.dropFailure();
+        }
+    } else if kc.kind == 3 {
+        let cap_n = kc.cap_count as i64;
+        let rest, rerr = restType(g, f, kc.full_ty, cap_n + arg_n, id);
+        if rerr == Error.none {
+            let tm .= g.units[kc.unit - 1];
+            var primitive = core::Primitive { kind: core::PrimitiveKind.scalar, arity: 0 };
+            var has_prim = false;
+            if (kc.id & primitive_node_bit) != 0 {
+                primitive = tm.primitive(kc.id & 0x7fffffff);
+                has_prim = true;
+            } else {
+                let alias, has_alias = primitiveAlias(tm, kc.id);
+                if has_alias { primitive = tm.primitive(alias); has_prim = true; }
+            }
+            if has_prim && primitive.kind == core::PrimitiveKind.scalar && ((cap_n + arg_n) as u32) <= primitive.arity {
                 var caps_ok = true;
                 if kc.caps_from_env && cap_n > 0 {
                     caps_ok = lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, cap_n, kc);
@@ -490,57 +473,24 @@ recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args
                     let all_args = g.reserveVals(cap_n + arg_n);
                     for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
                     for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
-                    if is_tail { f.tail_call_node = id; }
-                    let res_v, res_err = callTarget(g, f, BindingRef { kc.unit, kc.id }, all_args, kc.full_ty, rest, id);
-                    f.tail_call_node = 0;
-                    return res_v, res_err;
+                    return applyPrimitive(g, f, primitive, all_args, kc.full_ty, rest, BindingRef { kc.unit, kc.id }, id);
                 }
-            } else {
-                g.dropFailure();
             }
-        } else if kc.kind == 3 {
-            let cap_n = kc.cap_count as i64;
-            let rest, rerr = restType(g, f, kc.full_ty, cap_n + arg_n, id);
-            if rerr == Error.none {
-                let tm .= g.units[kc.unit - 1];
-                var primitive = core::Primitive { kind: core::PrimitiveKind.scalar, arity: 0 };
-                var has_prim = false;
-                if (kc.id & primitive_node_bit) != 0 {
-                    primitive = tm.primitive(kc.id & 0x7fffffff);
-                    has_prim = true;
-                } else {
-                    let alias, has_alias = primitiveAlias(tm, kc.id);
-                    if has_alias { primitive = tm.primitive(alias); has_prim = true; }
-                }
-                if has_prim && primitive.kind == core::PrimitiveKind.scalar && ((cap_n + arg_n) as u32) <= primitive.arity {
-                    var caps_ok = true;
-                    if kc.caps_from_env && cap_n > 0 {
-                        caps_ok = lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, cap_n, kc);
-                    }
-                    if caps_ok {
-                        let all_args = g.reserveVals(cap_n + arg_n);
-                        for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
-                        for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
-                        return applyPrimitive(g, f, primitive, all_args, kc.full_ty, rest, BindingRef { kc.unit, kc.id }, id);
-                    }
-                }
-            } else {
-                g.dropFailure();
-            }
-        } else if kc.kind == 2 {
-            let empty_chain: u32[8] = [0; 8];
-            let inlined, did_inline, ierr = tryInlineKnownLambda(g, f, kc, eval_args, empty_chain, 0, id, is_tail);
-            if ierr != Error.none { return neverVal(), ierr; }
-            if did_inline { return inlined, Error.none; }
-            let direct_v, did_direct, derr = tryDirectCallKnownClosure(g, f, head_val, kc, eval_args, id, is_tail);
-            if derr != Error.none { return neverVal(), derr; }
-            if did_direct { return direct_v, Error.none; }
+        } else {
+            g.dropFailure();
         }
-    } else if set_len >= 2 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
-        let dispatched, did_dispatch, derr = tryDispatchLambdaSet(g, f, head_val, eval_args, set_off, set_len, id, is_tail);
+    } else if kc.kind == 2 {
+        let inlined, did_inline, ierr = tryInlineKnownLambda(g, f, kc, eval_args, chain_args, node_count, id, is_tail);
+        if ierr != Error.none { return neverVal(), ierr; }
+        if did_inline { return inlined, Error.none; }
+        let direct_v, did_direct, derr = tryDirectCallKnownClosure(g, f, head_val, kc, eval_args, id, is_tail);
         if derr != Error.none { return neverVal(), derr; }
-        if did_dispatch { return dispatched, Error.none; }
+        if did_direct { return direct_v, Error.none; }
     }
+    return applyIndirectArguments(g, f, head_val, eval_args, id, is_tail);
+}
+
+fn applyIndirectArguments(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, id: u32, is_tail: bool) -> Val, Error {
     var cur = head_val;
     for step in 0..(eval_args.len as i64) {
         let applied, aerr = applyClosure(g, f, cur, g.s.vals[eval_args.start + step], id, is_tail && step + 1 == (eval_args.len as i64));

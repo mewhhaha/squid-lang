@@ -257,6 +257,46 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
             self.assertEqual(bad.diagnostics[0]["code"], "missing_member")
             self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_array_generators_follow_function_edits(self):
+        for path in (ROOT / "compiler-goose/tests/fixtures/array_generators").glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        mapper = self.tmp / "formulas.sq"
+        original = mapper.read_text()
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+            vector = ("named", "forwarded", "literal", "saved", "raw")
+            for name in (*vector, "separate", "captured"):
+                body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
+                self.assertNotIn("call_indirect", body, name)
+                self.assertEqual("i32x4.mul" in body, name in vector, name)
+                for n in (0, 3, 4, 5, 15, 16, 17, 69):
+                    expected = [(i * 73 + 19) & 255 for i in range(n)]
+                    if name == "captured":
+                        expected = list(range(n, 2 * n))
+                    with self.subTest(name=name, n=n):
+                        self.assertEqual(cli("run", self.wasm, name, str(n)), "#" + str(expected))
+
+            self.assertEqual(cli("run", self.wasm, "checked", "0"), "#[]")
+            cli("run", self.wasm, "checked", "1", status=3)
+            self.assertEqual(cli("run", self.wasm, "rows", "3"), "#[0, 1, 1, 2, 2, 3]")
+            for expr, expected in [
+                ("i + 11", [11 + i for i in range(17)]),
+                ("42 / (i + 1)", [42 // (i + 1) for i in range(17)]),
+                ("i * 73 + 19", [(i * 73 + 19) & 255 for i in range(17)]),
+            ]:
+                text = original.replace("i * 73 + 19", expr, 1)
+                edited = server.build(sources={mapper: text})
+                self.assertTrue(edited.success, edited.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(edited.wasm, cold.build(sources={mapper: text}).wasm)
+                self.wasm.write_bytes(edited.wasm)
+                for name in ("named", "raw", "forwarded"):
+                    self.assertEqual(cli("run", self.wasm, name, "17"), "#" + str(expected))
+            self.assertEqual(edited.wasm, baseline.wasm)
+
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"
         for path in examples.glob("*.sq"):
@@ -1108,6 +1148,23 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
                                 check=True, capture_output=True, text=True, timeout=60)
         self.assertEqual(self.wasm.read_bytes(), serial)
         return result.stderr
+
+    def test_unused_closure_arm_still_has_a_table(self):
+        # The closure signature (env -> U32) already exists as main's type.
+        # Only the worker bodies refer to table 0 and none allocates a slot.
+        lines = ["type Item is data = $Plain U32 | $Lazy (Unit -> U32)"]
+        calls = []
+        for i in range(68):
+            lines.extend(["@[noinline]", f"func read{i} (value: Item): U32 =>",
+                          "  return case value of", f"    $Plain n => n + {i}",
+                          "    $Lazy f => f ()"])
+            calls.append(f"(read{i} item)")
+        lines.extend(["io main (n: U32): U32 =>", "  let item = $Plain n",
+                      "  return " + " + ".join(calls)])
+        trace = self.compare_medium_emission(lines)
+        if sys.platform == "linux":
+            self.assertIn("applied=68 fallback=0 ", trace)
+        self.assertEqual(cli("run", self.wasm, "main", "3"), str(sum(range(3, 71))))
 
     def test_parallel_emit_specialized_array_functions(self):
         for count in (55, 80):

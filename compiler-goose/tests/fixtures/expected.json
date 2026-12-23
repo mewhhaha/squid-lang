@@ -42,6 +42,95 @@
    "wasm_bytes": 33839,
    "wasm_sha256": "f8c25878f6a1a2b9367a1127f721bc115497441938642a95ea14e4e3455a9a70"
   },
+  "array_generators/formulas.sq": {
+   "exit": 1,
+   "records": [
+    {
+     "code": "no_entry",
+     "end": 0,
+     "filename": "array_generators/formulas.sq",
+     "kind": "diagnostic",
+     "message": "A build requires at least one io, #kernel, or #process declaration",
+     "stage": "emit",
+     "start": 0
+    },
+    {
+     "body_elaborations": 5,
+     "body_lowerings": 5,
+     "check_occurs_steps": 27,
+     "checker": {
+      "associated_steps": 33,
+      "inference_steps": 95,
+      "instantiations": 9,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5250,
+     "effect_rows": 57,
+     "emitted_functions": 0,
+     "filename": "array_generators/formulas.sq",
+     "files": 2,
+     "imported_schemes": 8,
+     "kind": "compilation",
+     "row_versions": 23,
+     "shared_modules": 0,
+     "source_bytes": 70644,
+     "stage": "build-project",
+     "success": false,
+     "syntax_nodes": 59,
+     "type_nodes": 299,
+     "type_versions": 20,
+     "wasm_bytes": 0
+    }
+   ]
+  },
+  "array_generators/main.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 14,
+     "body_lowerings": 14,
+     "check_occurs_steps": 139,
+     "checker": {
+      "associated_steps": 3270,
+      "inference_steps": 3647,
+      "instantiations": 36,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 10838,
+     "effect_rows": 207,
+     "emitted_functions": 52,
+     "filename": "array_generators/main.sq",
+     "files": 9,
+     "imported_schemes": 20,
+     "kind": "compilation",
+     "row_versions": 79,
+     "shared_modules": 0,
+     "source_bytes": 140282,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 11246,
+     "type_nodes": 1164,
+     "type_versions": 77,
+     "wasm_bytes": 11503
+    }
+   ],
+   "wasm_bytes": 11503,
+   "wasm_sha256": "98775466c0f470415525d2afacc2a3213a16d3fdbe764235f007cef6c274c6c8"
+  },
   "bottom_bindings.sq": {
    "exit": 0,
    "records": [

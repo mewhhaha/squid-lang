@@ -1,0 +1,24 @@
+import * as array from "std/array"
+import * as formulas from "./formulas"
+
+io named (n: U32): #[U32] => array.generate n formulas.mix
+
+io forwarded (n: U32): #[U32] => array.generate n (func i => formulas.mix i)
+
+io literal (n: U32): #[U32] => array.generate n (func i => (i * 73 + 19) & 255)
+
+io saved (n: U32): #[U32] =>
+  let f = func (i: U32) => (i * 73 + 19) & 255
+  return array.generate n f
+
+io raw (n: U32): #[U32] => @array.generate n formulas.mix
+
+io separate (n: U32): #[U32] => array.generate n formulas.separate
+
+io captured (n: U32): #[U32] => array.generate n (formulas.shifted n)
+
+io checked (n: U32): #[U32] => array.generate n formulas.divide
+
+io rows (n: U32): #[U32] =>
+  let items = array.generate n formulas.row
+  return #[x | row <- items, x <- row]

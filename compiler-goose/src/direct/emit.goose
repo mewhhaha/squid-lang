@@ -1301,6 +1301,7 @@ fn findNamedDispatchTarget(g: Generator&, m: const Module&, identity: NominalIde
 // `(env, parameter words) -> result words`, the call_indirect type of every
 // closure of type `parameter -> result`.
 fn closureSignature(g: Generator&, parameter: Ty, result: Ty) -> u32, Error {
+    if !g.s.parallel_readonly { g.module.needs_table = true; }
     let parameter_words, error = g.types.layout(parameter);
     if error != Error.none { return 0, error; }
     let result_words, error = g.types.layout(result);
@@ -3092,7 +3093,9 @@ fn sameBytes(a: const u8[:], b: const u8[:]) -> bool {
 
 fn recordParallelSig(g: Generator&, params: const ValType[:], results: const ValType[:]) -> u32 {
     let existing, found = g.module.findSignature(params, results);
-    if found { return existing; }
+    // A direct call may already have registered this type. Replay the first
+    // closure use as well so the coordinator knows it must emit table 0.
+    if found && g.module.needs_table { return existing; }
     for i in par_job_sig_base..par_prov_sigs.len {
         let s = par_prov_sigs[i];
         let ps = par_prov_sig_bytes[(s.pstart as i64)..(s.pstart as i64) + (s.plen as i64)];
@@ -4877,6 +4880,7 @@ fn replayParallelEvents(
             ev_vals.push(g.s.instances[real_id].function);
             ev_insts.push(real_id);
         } else if tag == PAR_EV_SIG {
+            g.module.needs_table = true;
             if pos + 4 > ev_slice.len { return false, Error.none; }
             let plen = squid_bytes::get_u32(ev_slice, pos) as i64;
             pos += 4;

@@ -412,6 +412,8 @@ root struct Module {
     exports: Export[>..] = [],
     // Function indices (import-relative) stored in table 0, slot = position.
     table: u32[>..] = [],
+    // A branch can call a closure even when no constructor puts one in the table.
+    needs_table: bool = false,
     // Externref slots for host callbacks (table 1); zero when unused.
     host_slots: u32 = 0,
     has_memory: bool = false,
@@ -793,7 +795,7 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
     for function in module.functions { uleb(payload, function.signature); }
     section(out, 3, payload);
     // 4: tables (0: closures, 1: host callbacks)
-    if module.table.len != 0 || module.host_slots != 0 {
+    if module.needs_table || module.table.len != 0 || module.host_slots != 0 {
         uleb(payload, 2);
         byte(payload, VT_funcref);
         byte(payload, 1);

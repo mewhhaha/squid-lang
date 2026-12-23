@@ -4577,13 +4577,18 @@ fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: 
         return handle, Error.none;
     }
     let index = constLocal(g, f, 0);
+    if tagOf(g, ty_) == wasmty::Tag.array {
+        let v_err = tryEmitKnownVectorGenerate(g, f, source, count, element, step, index, base);
+        if v_err != Error.none { return neverVal(), v_err; }
+    }
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     lget(g, index);
     lget(g, count);
     op(g, OP_i32_ge_u);
     br(g, f, OP_br_if, exit);
-    let applied, error = applyClosure(g, f, source, valOf1(g, wasmty::u32_, index), id);
+    let args = g.saveVals([valOf1(g, wasmty::u32_, index)]);
+    let applied, error = applyEvaluatedChain(g, f, source, args, id, false);
     if error != Error.none { return applied, error; }
     let address = emitOffsetAddress(g, f, base, index, step);
     let written = writeElement(g, f, address, 0, applied, id);
@@ -4678,7 +4683,8 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
     let ptr = local32(g, f);
     lget(g, base);
     lset(g, ptr);
-    let vg_err = tryEmitVectorGenerateLoop(g, f, count, param_binding, body_node, tagOf(g, elem_ty), step, index, ptr);
+    let stage = StreamStage { unit: f.unit, param: param_binding, expr: body_node, env: f.env };
+    let vg_err = tryEmitVectorGenerateLoop(g, f, count, stage, tagOf(g, elem_ty), step, index, ptr);
     if vg_err != Error.none { return neverVal(), false, vg_err; }
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);

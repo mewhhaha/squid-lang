@@ -1,0 +1,10 @@
+pub func mix (i: U32): U32 => (i * 73 + 19) & 255
+
+@[noinline]
+pub func separate (i: U32): U32 => (i * 73 + 19) & 255
+
+pub func shifted (bias: U32) -> (i: U32): U32 => i + bias
+
+pub func divide (i: U32): U32 => 42 / i
+
+pub func row (i: U32): #[U32] => #[i, i + 1]
