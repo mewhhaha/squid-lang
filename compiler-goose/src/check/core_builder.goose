@@ -1717,29 +1717,17 @@ fn lowerCarries(self_: Builder&, checked: const check::LoopCarry[:]) -> List, Er
     return List { start: start as u32, len: checked.len as u32 }, Error.none;
 }
 
-// The bindings of a lowered pattern in the order the backend visits them, and
-// their count, or -1 when there are more than 32.
-fn patternBindings(self_:const Builder&,root:u32,found:u32[32]&)->i64 {
- var pending:u32[128]=[0;128];
- var left:i64=1;
- pending[0]=root;
- var count:i64=0;
- while left>0 {
-  left-=1;
-  let value=self_.tables.patterns[pending[left]];
-  match value.tag {
-   bind=>{if count==32 {return -1;}found[count]=value.a;count+=1;},
-   product=>{
-    let children=self_.tables.extra[value.a..value.a+value.b];
-    if left+children.len>pending.len {return -1;}
-    for index in 0..children.len {pending[left+index]=children[children.len-1-index];}
-    left+=children.len;
-   },
-   constructor,record_payload=>{if value.b!=0 {pending[left]=value.b;left+=1;}},
-   _=>{},
-  }
+// Appends the bindings of a lowered pattern in the order the backend visits
+// them. False when there are more than 32.
+recursive fn patternBindings(self_:const Builder&,pattern:u32,found:u32[32]&,count:i64&)->bool {
+ let value=self_.tables.patterns[pattern];
+ match value.tag {
+  bind=>{if count==32 {return false;}found[count]=value.a;count+=1;},
+  product=>{for child in self_.tables.extra[value.a..value.a+value.b] {if !patternBindings(self_,child,found,count) {return false;}}},
+  constructor,record_payload=>{if value.b!=0 {return patternBindings(self_,value.b,found,count);}},
+  _=>{},
  }
- return count;
+ return true;
 }
 recursive fn inPlaceLoopStatement(self_:Builder&,source:u32,checked_carries:const check::LoopCarry[:],depth:i64)->u32,Error {
  let syntax=self_.source.tree.node(source);
@@ -1859,7 +1847,8 @@ recursive fn inPlaceLoopStatement(self_:Builder&,source:u32,checked_carries:cons
  if pat_count>0 {
   // The pairs follow the source, where record fields can stand in any order.
   var order:u32[32]=[0;32];
-  if patternBindings(self_,info.pattern,order)!=pat_count {builder::deinit(wb_refs);builder::deinit(setup_stmts);return 0,Error.core_limit;}
+  var found:i64=0;
+  if !patternBindings(self_,info.pattern,order,found) || found!=pat_count {builder::deinit(wb_refs);builder::deinit(setup_stmts);return 0,Error.core_limit;}
   for slot in 0..pat_count {
    var at:i64=0;
    while at<pat_count && self_.mappedBinding(pat_pairs[at*2])!=order[slot] {at+=1;}

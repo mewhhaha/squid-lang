@@ -4856,7 +4856,7 @@ fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
     if !g.s.slots[slot].present {
         if isShadowVal(g, value) {
-            let made = freshV128Shadow(g, f, value.ty, 0);
+            let made = freshShadowLike(g, f, value, 0);
             g.s.slots[slot] = emit::Slot { true, made, 0, Val {} };
         } else {
             let made, error = fresh(g, f, value.ty, id);
@@ -8132,7 +8132,7 @@ fn assign(g: Generator&, f: Fn&, values: Vals, targets: Vals, id: u32) -> Error 
                 if hasWord(g, value, g.s.words[other.start + word_at]) {
                     var made = Val {};
                     if isShadowVal(g, target) {
-                        made = freshV128Shadow(g, f, target.ty);
+                        made = freshShadowLike(g, f, target);
                     } else {
                         let mval, error = fresh(g, f, target.ty, id);
                         if error != Error.none { return error; }
