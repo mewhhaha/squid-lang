@@ -1208,8 +1208,11 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      incoming path keeps them distinct.
    - In a returned tuple or record, a local owner can move alongside later
      observations of its value. For example, `return (work, work.costs.length)`
-     returns one owner and a number. The observation can use fields, indexed
-     reads, scalar operations and pure read-only functions with flat results.
+     returns one owner and a number. Other owners may appear between the
+     move and the read, as in `return (xs, ys, xs.length + ys.length)`.
+     Each element of an intervening literal must be independent of the moved
+     storage. The observation can use fields, indexed reads, scalar operations
+     and pure read-only functions with flat results.
      An explicit deep copy such as `return (work, @copy work)` also gives
      independent results. A view, another move or a consuming call on the
      same owner cannot take the place of an observation.
