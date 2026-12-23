@@ -404,8 +404,8 @@
     "lint": "f2efecec918636ee8619fa189bbb784e43dcd401ca7ba0433321124746307098"
   },
   "tests/lang/batch_a/receiver_methods.sq": {
-    "fmt": "b8fd4f1051f1ce6f9a89b47170ee26885d3cfddb14f475135b3ba55821b28892",
-    "lint": "45c896aa2dd3f03a9763e8ff82b3dd1a2a90a2c8f8fb6b77d3113f06215e4e0b"
+    "fmt": "9d060ad57100cedc59d5de776dfd018dcb406e9eb4c115b366901c8b45799bfb",
+    "lint": "ba1e1b16b4669866aaea823eacf85658e170ad0b258970f84393c29abbc9cc5c"
   },
   "tests/lang/batch_a/reductions_ownership_execution.sq": {
     "fmt": "e9c7296e4cba75407b9a807d1c9e5e622511cebb4d46cc54fd688868166f64c3",
@@ -489,6 +489,10 @@
   },
   "tests/lang/batch_a/rejected/push_source_function.sq": {
     "fmt": "d0b74312b98d64a91aa69c5e3fe5bf675f0590189f9e070f826458eddffedd9a",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_a/rejected/receiver_has_no_type_name.sq": {
+    "fmt": "bd2c21d4607cfd1e6dd72c089eaa4972a012b3669d3a411e31b64e4ef682c89f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_a/rejected/receiver_method_declared_twice.sq": {

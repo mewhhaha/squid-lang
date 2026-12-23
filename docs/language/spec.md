@@ -296,9 +296,12 @@ DataField   = Tag* LowerName ":" Type ("=" Expression)?
   where `T` heads the declared type of parameter `p`. The method takes `p`
   first and the remaining parameters in their written order, and calls the
   function. It is inline and has the function's visibility, result, effects,
-  ownership and `where` clause. Every parameter needs a plain name, and `p` an
-  annotation headed by a named type; otherwise the declaration is a
-  `receiver_parameter` error. A second declaration of `T.name` is a duplicate.
+  ownership and `where` clause. Every parameter needs a plain name that differs
+  from the function's, and `p` an annotation that starts with an unqualified
+  type name; `io` functions and `[a]` stream parameters are excluded.
+  Anything else is a `receiver_parameter` error. As with a method written by
+  hand, dot calls find `T.name` only when this module declares `T` itself, not
+  an alias or an import. A second declaration of `T.name` is a duplicate.
 - **Length variables in data**: A data record may share a length variable across
   fields (Section 6.2), proving equal length across parallel arrays:
   ```squid

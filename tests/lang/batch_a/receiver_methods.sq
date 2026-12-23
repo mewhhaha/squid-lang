@@ -44,3 +44,15 @@ test "a method can be passed around like any other":
   let holds_value = stack.holds
   use test.eq "bound method" #[true, false] #[holds_value 8, holds_value 9]
   use test.eq "named method" true (Stack.holds stack 7)
+
+// A comment or a line break in the signature does not reach the method.
+@[receiver(stack)]
+func summary (extra: U32) -> (stack: Stack U32): (
+  U32,  // The number of pushes.
+  U32
+) => (stack.pushes, stack.items.length + extra)
+
+@[test.suite]
+test "a signature can span lines and hold comments":
+  let stack: Stack U32 = $Stack { items: #[7, 8], pushes: 2 }
+  use test.eq "summary" (2u32, 5u32) (stack.summary 3)

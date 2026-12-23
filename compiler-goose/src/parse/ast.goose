@@ -181,7 +181,7 @@ fn message(value: Diagnostic) -> const u8[:] {
  if value.code == code_invalid_literal { return "Invalid literal"; }
  if value.code == code_nesting_limit { return "Syntax nesting exceeds the parser limit"; }
  if value.code == code_table_limit { return "Syntax exceeds the 32-bit table limit"; }
- if value.code == code_receiver_parameter { return "`@[receiver(name)]` must name a parameter whose type is a named type, on an unqualified function whose parameters all have plain names"; }
+ if value.code == code_receiver_parameter { return "`@[receiver(name)]` must name a parameter whose type is written as an unqualified type name. The function needs an unqualified name, and its parameters need plain names that differ from it; `io` functions and `[a]` stream parameters are not supported"; }
  if value.code == code_private_marker { return "Private frontend markers are not source syntax"; }
  return "Unknown syntax diagnostic";
 }

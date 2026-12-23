@@ -4908,6 +4908,16 @@ fn invalid_receiver(tree: Tree&, span: Span) -> Error {
  tree.diagnostics.push(ast::Diagnostic {code:c_receiver_parameter,start:span.start,end:span.end,has_declaration_origin:true,declaration_origin:span});
  return Error.none;
 }
+// Whether a type is spelled by an unqualified name. Forms such as `#[a]` and
+// `*T` also have a named head, but no name in the source to declare under.
+fn writtenTypeName(source: const u8[:], pool: const squid_parse_symbols::Pool&, tree: const Tree&, head: Id) -> bool {
+ if tree.node(head).tag != a_type_name { return false; }
+ let name = pool.get(tree.node(head).a);
+ let start = tree.span(head).start as i64;
+ if name.len == 0 || name[0] < 'A' || name[0] > 'Z' || start + name.len > source.len { return false; }
+ for letter in name { if letter == '.' { return false; } }
+ return source[start..start + name.len] == name;
+}
 // `@[receiver(dq)] func push (value: a) -> (dq: own Deque a): Deque a` also
 // declares the method `Deque.push`. It takes `dq` first and the remaining
 // parameters in their written order, then calls the function. The method is
@@ -4939,6 +4949,8 @@ fn synthesize_receiver_method(p: Parser&, source: const u8[:], tokens: const Tok
   let parameter = tree.parameter(id);
   let flags = tree.extra.items[tree.node(id).c];
   if parameter.is_unit || parameter.pattern_bound || (flags & ast::stream_parameter) != 0 { valid = false; }
+  // The method calls the function by name, so no parameter may hide it.
+  if parameter.name == decl.name || pool.get(parameter.name) == "_" { valid = false; }
   if parameter.name == receiver { chosen = id; }
   parameters.push(id);
   body = tree.node(body).b;
@@ -4947,14 +4959,12 @@ fn synthesize_receiver_method(p: Parser&, source: const u8[:], tokens: const Tok
  var head: Id = 0;
  if chosen != 0 { head = tree.parameter(chosen).annotation; }
  while head != 0 && (tree.node(head).tag == a_group || tree.node(head).tag == a_type_apply) { head = tree.node(head).a; }
- if !valid || head == 0 || tree.node(head).tag != a_type_name { parameters.deinit(); return invalid_receiver(tree, attr_span); }
+ if !valid || head == 0 || !writtenTypeName(source, pool, tree, head) { parameters.deinit(); return invalid_receiver(tree, attr_span); }
  let last = tree.span(parameters.items[parameters.len - 1]).end;
  // Tokens are ordered, so search for the end of the parameters by halves.
  var low: i64 = 0;
  var high = tokens.len;
  while low < high { let middle = (low + high) / 2; if tokens[middle].start < last { low = middle + 1; } else { high = middle; } }
- while low < tokens.len && tokens[low].tag != t_fat_arrow { low++; }
- let signature_end = tokens[low].start;
  var buf = Scratchu8Buffer {};
  buf.append("@[inline]\nfunc "); buf.append(pool.get(tree.node(head).a)); buf.push('.'); buf.append(name); buf.push(' ');
  let first = tree.span(chosen);
@@ -4964,14 +4974,33 @@ fn synthesize_receiver_method(p: Parser&, source: const u8[:], tokens: const Tok
   let span = tree.span(id);
   buf.append(" -> "); buf.append(source[span.start as i64..span.end as i64]);
  }
- for byte in source[last as i64..signature_end as i64] { buf.push(if byte == '\n' {' '} else {byte}); }
+ // Copy the result and constraints token by token, which leaves out comments
+ // and line breaks.
+ var previous = last;
+ while low < tokens.len && tokens[low].tag != t_fat_arrow {
+  let token = tokens[low];
+  low++;
+  if token.end == token.start || token.tag == t_newline || token.tag == t_indent || token.tag == t_dedent { continue; }
+  if token.start != previous { buf.push(' '); }
+  buf.append(text(source, token));
+  previous = token.end;
+ }
+ buf.push(' ');
  buf.append("=> "); buf.append(name);
  for id in parameters.items { buf.push(' '); buf.append(pool.get(tree.parameter(id).name)); }
  buf.push('\n');
  parameters.deinit();
+ let reported = tree.diagnostics.len;
  let err = add_generated_declarations(p, pool, tree, buf.items, ast::declaration_traits(tree, root).published, attr_span);
  buf.deinit();
- return err;
+ if err != Error.syntax { return err; }
+ // Keep a signature that cannot be copied an error at the attribute.
+ for index in reported..tree.diagnostics.len {
+  tree.diagnostics.items[index].start = attr_span.start;
+  tree.diagnostics.items[index].end = attr_span.end;
+  tree.diagnostics.items[index].declaration_origin = attr_span;
+ }
+ return if tree.diagnostics.len == reported { invalid_receiver(tree, attr_span) } else { Error.none };
 }
 fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tree: Tree&, root: Id) -> Error {
  let dn = tree.node(root);

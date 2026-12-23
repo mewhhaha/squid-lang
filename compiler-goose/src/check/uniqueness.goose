@@ -5334,7 +5334,8 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
                 }
             }
             // A pushed loop passes its step and its state, both generated from
-            // the loop, so they share a span. Written arguments never do.
+            // the loop, so they share a span. Written arguments never do, and
+            // a `@[receiver(p)]` forward only passes on what its caller owns.
             var code = core::Code.own_argument;
             if position > 0 {
                 let own = m.span(child);
