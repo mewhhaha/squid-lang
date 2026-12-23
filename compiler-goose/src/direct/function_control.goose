@@ -11986,7 +11986,7 @@ recursive fn tryEmitSingleAppendLoop(
     // descriptors still take the ordinary path, preserving lazy checks.
     var view = neverVal();
     var view_base: u32 = 0;
-    if filtered && f.checked_views_len < 8 {
+    if filtered && f.checked_views_len < max_checked_views {
         var ids: u32[16] = [0; 16];
         var len: i64 = 0;
         var budget: i64 = 256;
@@ -21857,6 +21857,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         var hoist_len: i64 = 0;
         var hoist_budget: i64 = 2048;
         collectLoopArrayUses(m, info.body, hoist_ids, hoist_len, hoist_budget);
+        // Leave room for the views that inner loops read.
+        let view_limit = min(max_checked_views, f.checked_views_len + 8);
         for hi in 0..hoist_len {
             let b = hoist_ids[hi];
             var mutating_carry = false;
@@ -21870,7 +21872,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let val, found = bindGet(g, f, b);
             if !found { continue; }
             if tagOf(g, val.ty) == wasmty::Tag.view {
-                if body_no_resize && f.checked_views_len < 8 && viewMemKind(g, f, val) == 0 {
+                if body_no_resize && f.checked_views_len < view_limit && viewMemKind(g, f, val) == 0 {
                     let vslot = w(g, val, 0);
                     let vgen = w(g, val, 1);
                     let vstart = w(g, val, 2);
