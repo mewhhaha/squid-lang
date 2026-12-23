@@ -23,38 +23,16 @@ pub func write_byte_at (out: own Bytes) -> (pos: U32) -> (byte: U8): (Bytes, U32
   return (out, pos + 1)
 
 pub func equal (left: Bytes) -> (right: Bytes): Bool =>
-  if left.length != right.length:
-    return false
-  for i in 0..left.length:
-    if left[i] != right[i]:
-      return false
-  return true
+  equal_view left right
 
 pub func equal_view (left: &[U8]) -> (right: &[U8]): Bool =>
-  if left.length != right.length:
-    return false
-  for i in 0..left.length:
-    if left[i] != right[i]:
-      return false
-  return true
+  left.length == right.length and equal_spans left 0 right 0 left.length
 
 pub func starts_with_view (prefix: &[U8]) -> (buf: &[U8]): Bool =>
-  if prefix.length > buf.length:
-    return false
-  for i in 0..prefix.length:
-    if i >= buf.length or buf[i] != prefix[i]:
-      return false
-  return true
+  equal_spans prefix 0 buf 0 prefix.length
 
 pub func ends_with_view (suffix: &[U8]) -> (buf: &[U8]): Bool =>
-  if suffix.length > buf.length:
-    return false
-  let offset = buf.length - suffix.length
-  for i in 0..suffix.length:
-    let idx = offset + i
-    if idx >= buf.length or buf[idx] != suffix[i]:
-      return false
-  return true
+  suffix.length <= buf.length and equal_spans suffix 0 buf (buf.length - suffix.length) suffix.length
 
 pub func strip_prefix_view (prefix: &[U8]) -> (buf: &[U8]): Maybe &[U8] =>
   if starts_with_view prefix buf:
@@ -67,28 +45,29 @@ pub func strip_suffix_view (suffix: &[U8]) -> (buf: &[U8]): Maybe &[U8] =>
   return $Nothing
 
 pub func equal_range (buf: Bytes) -> (start: U32) -> (end: U32) -> (other: Bytes): Bool =>
-  if start > buf.length or end < start:
-    return false
-  let n = end - start
-  if n > buf.length - start or n != other.length:
-    return false
-  for i in 0..n:
-    if buf[start + i] != other[i]:
-      return false
-  return true
+  start <= end and end - start == other.length and equal_spans buf start other 0 other.length
 
-// Compare equal-length intervals in two byte arrays without copying either.
-// An interval outside its array does not match.
-pub func equal_spans (left: Bytes) -> (left_start: U32) -> (right: Bytes) -> (right_start: U32) -> (length: U32): Bool =>
+// Compare two intervals without copying either input.
+// An interval outside its view does not match.
+@[inline]
+pub func equal_spans (left: &[U8]) -> (left_start: U32) -> (right: &[U8]) -> (right_start: U32) -> (length: U32): Bool =>
   if left_start > left.length or length > left.length - left_start or right_start > right.length or length > right.length - right_start:
     return false
   let offset = 0
-  for 0 .. (length >> 4):
+  while length - offset >= 16:
     let a = simd.load_u8x16 (left_start + offset) left
     let b = simd.load_u8x16 (right_start + offset) right
     if simd.u8_bitmask (simd.u8_eq a b) != 65535:
       return false
     offset := self + 16
+  if length - offset >= 4:
+    // The final word may overlap the previous one. Both stay within the span.
+    let last = length - 4
+    while offset < last:
+      if left.load_u32_le (left_start + offset) != right.load_u32_le (right_start + offset):
+        return false
+      offset := self + 4
+    return left.load_u32_le (left_start + last) == right.load_u32_le (right_start + last)
   for i in offset .. length:
     if left[left_start + i] != right[right_start + i]:
       return false

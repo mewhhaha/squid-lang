@@ -91,6 +91,25 @@ func bytes_checks (): Unit ! { test.Test } =>
 
 io test_bytes (): test.Report => test.run bytes_checks
 
+func span_checks (): Unit ! { test.Test } =>
+  let left: #[U8] = @array.fill 70 42u8
+  let right: #[U8] = @array.fill 70 42u8
+  for n in 0..65:
+    let a = &left[2..3 + n]
+    use test.holds "unaligned spans ending at both view limits" (bytes.equal_spans a 1 (&right[..n + 5]) 5 n)
+    use test.holds "cannot read past a shorter view" (not (bytes.equal_spans a 1 right 5 (n + 1)))
+    for i in 0..n:
+      right[5 + i] := 7u8
+      use test.holds "every byte contributes to equality" (not (bytes.equal_spans a 1 (&right[3..n + 5]) 2 n))
+      right[5 + i] := 42u8
+  use test.holds "a longer prefix fails" (not (bytes.starts_with_view left (&right[1..])))
+  use test.holds "a longer suffix fails" (not (bytes.ends_with_view left (&right[1..])))
+  use test.holds "a reversed range fails" (not (bytes.equal_range left 7 6 #[]))
+  use test.holds "an empty range beyond the end fails" (not (bytes.equal_range left 71 71 #[]))
+  return ()
+
+io test_byte_spans (): test.Report => test.run span_checks
+
 func byte_view_checks (): Unit ! { test.Test } =>
   let ascii = #[0u8, 0x7fu8]
   let $Just chars = bytes.to_chars (&ascii[..]) else:
