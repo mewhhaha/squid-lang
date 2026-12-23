@@ -12610,6 +12610,12 @@ fn addLoopArrayCandidate(out: u32[16]&, len: i64&, b: u32) {
     out[len] = b;
     len += 1;
 }
+fn isViewType(m: const Module&, ty: TId) -> bool {
+    let n = m.types.node(ty);
+    if n.tag != types::Tag.nominal { return false; }
+    let kind = storage::identity(n.a, n.b);
+    return kind.present && (kind.value == storage::view || kind.value == storage::sized_view);
+}
 recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len: i64&, left: i64&) {
     if id == 0 || left <= 0 || len >= 16 { return; }
     left -= 1;
@@ -12687,7 +12693,7 @@ recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len:
         call => {
             for arg in m.call(id).arguments {
                 let atag = m.types.node(m.typeOf(arg)).tag;
-                if atag == types::Tag.array || atag == types::Tag.usage {
+                if atag == types::Tag.array || atag == types::Tag.usage || isViewType(m, m.typeOf(arg)) {
                     addLoopArrayCandidate(out, len, localRef(m, arg));
                 }
                 collectLoopArrayUses(m, arg, out, len, left);
@@ -12698,7 +12704,7 @@ recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len:
                 let proj_n = m.node(n.a);
                 let sp = m.fieldSpelling(m.projection(proj_n.b).field);
                 if sp.present && (sp.value == "at" || sp.value == "push" || sp.value == "pop" || sp.value == "truncate" || sp.value == "reserve" || sp.value == "extend") &&
-                    m.types.node(m.typeOf(proj_n.a)).tag == types::Tag.array {
+                    (m.types.node(m.typeOf(proj_n.a)).tag == types::Tag.array || isViewType(m, m.typeOf(proj_n.a))) {
                     addLoopArrayCandidate(out, len, localRef(m, proj_n.a));
                 }
             }
@@ -21874,9 +21880,16 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                         if elem_err == Error.none {
                             let step, step_err = stride(g, f, elem_ty, id);
                             if step_err == Error.none {
+                                // An empty view need not have an owner, and every
+                                // read of it fails its bounds check.
+                                let view_base = constLocal(g, f, 0);
+                                lget(g, vlen);
+                                let filled = open(g, f, OP_if_);
                                 let arr_base, arr_len = ensureCheckedArray(g, f, val);
                                 checkViewExtent(g, f, vstart, vlen, arr_len, id);
-                                let view_base = emitOffsetAddress(g, f, arr_base, vstart, step);
+                                lget(g, emitOffsetAddress(g, f, arr_base, vstart, step));
+                                lset(g, view_base);
+                                close(g, f);
                                 recordCheckedView(f, vslot, vgen, vstart, vlen, view_base);
                             }
                         }
