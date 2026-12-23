@@ -1397,8 +1397,15 @@ fn scalarPayload(g: Generator&, value: Val) -> Val, bool {
 fn shadowV128(g: Generator&, f: const Fn&, ty: Ty, vloc: u32, depth: u32 = 0xffffffff) -> Val {
     let n = g.types.node(ty);
     let elem = g.types.words[n.a];
-    let is_wide = n.b == 2;
-    let is_float = elem == wasmty::f32_ || elem == wasmty::f64_;
+    return shadowOf(g, f, ty, vloc, elem == wasmty::f32_ || elem == wasmty::f64_, n.b == 2, depth);
+}
+// A new shadow for a copy of `source`, itself one shadow. Its lanes come from
+// that shadow, because the type can be a record around the lanes.
+fn freshShadowLike(g: Generator&, f: const Fn&, source: Val, depth: u32 = 0xffffffff) -> Val {
+    let shadow = g.s.v128_shadows[shadowIndex(w(g, source, 0))];
+    return shadowOf(g, f, source.ty, local(g, f, VT_v128), shadow.is_float, shadow.is_wide, depth);
+}
+fn shadowOf(g: Generator&, f: const Fn&, ty: Ty, vloc: u32, is_float: bool, is_wide: bool, depth: u32) -> Val {
     var kind = VT_i32;
     if is_wide {
         kind = if is_float { VT_f64 } else { VT_i64 };

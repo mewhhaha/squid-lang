@@ -292,7 +292,7 @@
     "lint": "9c506fd7c39331f2b9c98596699d934b200e7c4c215577876bc1dcc6a23fbaab"
   },
   "std/simd.sq": {
-    "fmt": "13fba9a021309cf1c6d714c6701ddb9b2fb6f5c18763f6aa7fcdb2e376bf8108",
+    "fmt": "426a82f2bcbc0d969acadc3d691636c45e313bdd92281282953d72cb2b165a9b",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/sort.sq": {

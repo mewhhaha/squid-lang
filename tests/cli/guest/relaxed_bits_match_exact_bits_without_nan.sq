@@ -1,0 +1,25 @@
+// Relaxed bits equal the exact bits of every lane that isn't NaN.
+import * as simd from "std/simd"
+
+type Lanes = (U32, U32, U32, U32)
+
+func mixed (n: U32): simd.F32x4 =>
+  let x = simd.f32_splat (@u32.to_f32 n)
+  return simd.f32_mul (simd.f32_sub x (1.5, 0.0, 1000000.0, 0.25)) (-1.0, 0.0, 0.5, 1e38)
+
+func sum4 ((a, b, c, d): Lanes): U32 => a + b * 3 + c * 5 + d * 7
+
+const staged = simd.f32_relaxed_bits (1.0, -0.0, 0.5, 2.0)
+
+io fixed (n: U32): U32 => sum4 staged + n
+io relaxed (n: U32): U32 => sum4 (simd.f32_relaxed_bits (mixed n))
+io wide (n: U32): U32 =>
+  let x = simd.f64_mul (@u32.to_f64 n, -2.5) (0.1, 3.0)
+  let (a, b) = simd.f64_relaxed_bits x
+  return @u64.to_u32 (a ^ (a >> 32)) + @u64.to_u32 (b >> 32)
+
+// Adding 1.5 * 2^23 leaves the rounded integer in the low mantissa bits.
+io rounded (n: U32): #[U32] =>
+  let x = simd.f32_mul (simd.f32_splat (@u32.to_f32 n)) (0.5, 0.75, 1.0, -1.0)
+  let (a, b, c, d) = simd.f32_relaxed_bits (simd.f32_add x (simd.f32_splat 12582912.0))
+  return #[a - 0x4b400000, b - 0x4b400000, c - 0x4b400000, d - 0x4b400000]
