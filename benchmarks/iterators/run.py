@@ -149,6 +149,13 @@ def producers(size):
     return expected
 
 
+def compare(size):
+    expected = dict.fromkeys(["view_equal", "prefix", "suffix", "array_spans"], int(size >= 256))
+    expected["array_same"] = expected["array_range"] = 1
+    expected["first"] = int(size == 1)
+    return expected
+
+
 def builders(size):
     values = [(i * 73 + 19) & 65535 for i in range(size)]
     expected = dict.fromkeys(["owned", "delegated", "collected", "sized", "pushed"], sum(values))
@@ -171,6 +178,7 @@ def sequences(size):
 
 
 SUITES = {
+    "compare": compare,
     "builders": builders,
     "seeking": seeking,
     "producers": producers,
@@ -285,10 +293,11 @@ def main():
             cmd = build(folder, compiler, args.backend, home, args.suite)
             if args.suite == "buffers":
                 cmd.append("--words")
-            elif args.suite != "pipelines":
+            elif args.suite not in {"pipelines", "compare"}:
                 cmd.append("--size-only")
             hashes[label] = {
                 "compiler": digest(compiler),
+                "bytes": digest(home / "std/bytes.sq"),
                 "iter": digest(home / "std/iter.sq"),
                 "prelude": digest(home / "std/prelude.sq"),
                 "wasm": digest(folder / (args.suite + ".wasm")),
