@@ -2376,15 +2376,41 @@ fn borrowsReceiver(g: Generator&, f: Fn&, m: const Module&, id: u32, target: Bin
         takes = first.tag == types::Tag.usage && first.b == types::usageCode(squid_parse_ast::usagekind_own);
     }
     if !takes { return false; }
-    // Nobody can see a change to a value without storage.
-    let held, error = g.holdsMemory(ty);
-    if error != Error.none { g.dropFailure(); } else if !held { return false; }
+    var walked: Ty[>..<] = [];
+    if !ownsArray(g, ty, walked) { return false; }
     if m.node(id).c == core::is_borrowed { return true; }
     var fields = true;
     for part in m.borrowedIf(m.node(id).c) {
         if part == 0 { if fields { return true; } fields = true; } else if fields { fields = selectsField(g, f, m, part); }
     }
     return false;
+}
+// Whether a value of `ty` holds an array of its own, which a caller could see
+// change. Functions, views and frozen arrays are shared but never written,
+// as in `owns` of check/uniqueness.goose.
+recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
+    let n = g.types.node(ty);
+    match n.tag {
+        array => { return n.b != 1; },
+        packed, seq => { return true; },
+        tuple => {
+            for at in 0..(n.b as i64) { if ownsArray(g, g.types.words[n.a + at], walked) { return true; } }
+            return false;
+        },
+        record => {
+            for index in 0..(n.b as i64) { if ownsArray(g, g.types.recordField(ty, index).ty, walked) { return true; } }
+            return false;
+        },
+        nominal => {
+            for earlier in walked { if earlier == ty { return false; } }
+            walked.push(ty);
+            let cases, error = g.types.variants(ty);
+            if error != Error.none { g.dropFailure(); return true; }
+            for at in 0..(cases.len as i64) { if ownsArray(g, g.types.variant_payloads[cases.payloads + at], walked) { return true; } }
+            return false;
+        },
+        _ => { return false; },
+    }
 }
 fn selectsField(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     let n = m.node(id);

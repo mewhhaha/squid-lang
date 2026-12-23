@@ -55,8 +55,23 @@ func Count.next (count: own Count): U32 =>
   let $Count n = count
   return n + 1
 
-// Without storage inside there is nothing that a caller could see change.
+// Without an array of its own there is nothing that a caller could see change.
 func next_twice count => count.next + count.next
+
+type Step is data = $Step { from: U32, by: U32 -> U32 }
+func Step.next (step: own Step): U32 => step.by step.from
+
+type Chain is data = $Link (U32, Chain) | $End
+func Chain.next (chain: own Chain): U32 =>
+  return case chain of
+    $Link (n, _) => n
+    $End => 0
+
+type Window is data = $Window { items: &[U32] }
+func Window.next (window: own Window): U32 => window.items.length
+
+type Table is data = $Table { items: *#[U32] }
+func Table.next (table: own Table): U32 => table.items.length
 
 // Only the part that holds the copy is given away.
 func push_field_beside x =>
@@ -101,7 +116,11 @@ test "parts of a returned value can be given away":
   use test.eq "record part" #[1u32, 2u32, 1u32] (add_left pair)
   use test.eq "payload" #[1u32, 2u32, 9u32] (add_some_left pair)
   use test.eq "left is unchanged" #[1u32, 2u32] pair.left
-  use test.eq "no storage" 8u32 (next_twice ($Count 3))
+  use test.eq "number" 8u32 (next_twice ($Count 3))
+  use test.eq "function" 8u32 (next_twice ($Step { from: 3, by: func n => n + 1 }))
+  use test.eq "recursive" 10u32 (next_twice ($Link (5, $End)))
+  use test.eq "view" 4u32 (next_twice ($Window { items: &xs[..] }))
+  use test.eq "frozen array" 2u32 (next_twice ($Table { items: @freeze #[7u32] }))
 
 @[test.suite]
 test "a borrower changes a copy and leaves its argument alone":

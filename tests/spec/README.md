@@ -74,9 +74,11 @@ Write `func edit (x: own _) => x.replace 0 42u32` and use `edit x.copy` to
 keep the input. This yields 742. Use `x := edit self` if only the successor
 is needed.
 
-One inferred form still slips through: the receiver is what another function
-or method returned, and that result is a part of the parameter. An example is
-`func edit x => (x.at 0).push 9u32`. The typed version is rejected.
+Two inferred forms still slip through. In the first, the receiver is what
+another function or method returned, and that result is or contains the
+parameter. An example is `func edit x => (x.at 0).push 9u32`. In the second, a
+part of the parameter goes to an untyped `own` parameter, as in `eat r.items`
+with `func eat (own v) => v.push 1u32`. The typed versions are rejected.
 
 ### Result scopes
 

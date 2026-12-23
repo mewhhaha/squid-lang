@@ -1012,7 +1012,7 @@
     "lint": "04ac2c3daffccd532e399524f0c9d69f85eb8c8fa1e6ffa1d75ce00000161ec7"
   },
   "tests/lang/batch_d/borrowed_receiver.sq": {
-    "fmt": "79bfe73d1f886808560c8e8144d9e4d444d9532ca6b595db4a947763d549bc89",
+    "fmt": "1bd9a6c5f4388fc20308a8813662c495d8dd98b858f24214746a42810696c363",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/closure_execution_constructors.sq": {
