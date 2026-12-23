@@ -169,16 +169,16 @@ pub func push_back (r: own Ring a) -> (value: a): Ring a =>
   buf[tail] := value
   return $Ring { buf, ring_mask, head, count: count + 1, fill }
 
-pub func pop_front (r: own Ring a): (Maybe a, Ring a) =>
+pub func pop_front (r: own Ring a): (Ring a, Maybe a) =>
   let $Ring { buf, ring_mask, head, count, fill } = r
   let len = buf.length
   if count == 0 or len == 0:
-    return ($Nothing, $Ring { buf, ring_mask, head, count, fill })
+    return ($Ring { buf, ring_mask, head, count, fill }, $Nothing)
   let m = len - 1
   let slot = head & m
   let item = buf[slot]
   let next_head = (head + 1) & m
-  return ($Just item, $Ring { buf, ring_mask, head: next_head, count: count - 1, fill })
+  return ($Ring { buf, ring_mask, head: next_head, count: count - 1, fill }, $Just item)
 
 // Amortized O(1) push to front; doubles power-of-two capacity when full.
 pub func push_front (r: own Ring a) -> (value: a): Ring a =>
@@ -192,15 +192,15 @@ pub func push_front (r: own Ring a) -> (value: a): Ring a =>
   buf[next_head] := value
   return $Ring { buf, ring_mask, head: next_head, count: count + 1, fill }
 
-pub func pop_back (r: own Ring a): (Maybe a, Ring a) =>
+pub func pop_back (r: own Ring a): (Ring a, Maybe a) =>
   let $Ring { buf, ring_mask, head, count, fill } = r
   let len = buf.length
   if count == 0 or len == 0:
-    return ($Nothing, $Ring { buf, ring_mask, head, count, fill })
+    return ($Ring { buf, ring_mask, head, count, fill }, $Nothing)
   let m = len - 1
   let tail = (head + count - 1) & m
   let item = buf[tail]
-  return ($Just item, $Ring { buf, ring_mask, head, count: count - 1, fill })
+  return ($Ring { buf, ring_mask, head, count: count - 1, fill }, $Just item)
 
 pub func clear (r: own Ring a): Ring a =>
   let $Ring { buf, ring_mask, head: _, count: _, fill } = r
@@ -275,8 +275,8 @@ pub func Ring.peek_back (r: Ring a): Maybe a => peek_back r
 pub func Ring.push_overwrite (r: own Ring a) -> (value: a): Ring a => push_overwrite r value
 pub func Ring.push_back (r: own Ring a) -> (value: a): Ring a => push_back r value
 pub func Ring.push_front (r: own Ring a) -> (value: a): Ring a => push_front r value
-pub func Ring.pop_front (r: own Ring a): (Maybe a, Ring a) => pop_front r
-pub func Ring.pop_back (r: own Ring a): (Maybe a, Ring a) => pop_back r
+pub func Ring.pop_front (r: own Ring a): (Ring a, Maybe a) => pop_front r
+pub func Ring.pop_back (r: own Ring a): (Ring a, Maybe a) => pop_back r
 pub func Ring.clear (r: own Ring a): Ring a => clear r
 pub func Ring.to_array (r: Ring a): #[a] => to_array r
 @[inline]

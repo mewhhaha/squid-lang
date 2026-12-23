@@ -101,3 +101,23 @@ func grid_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_grid (): test.Report => test.run grid_checks
+
+// Every in-bounds cell survives transpose and rotation.
+func transforms_checks (): Unit ! { test.Test } =>
+  for height in 0..4:
+    for width in 0..4:
+      let g = grid.from_fn width height (func row -> col => row * 10 + col)
+      use test.eq "cell count" (width * height) g.cells.length
+      let turned = g.rotate_cw
+      let back = g.rotate_ccw
+      let flipped = g.transpose
+      use test.eq "turned width" height turned.width
+      for row in 0..height:
+        for col in 0..width:
+          let value = row * 10 + col
+          use test.eq "transpose" value (flipped.at col row)
+          use test.eq "clockwise" value (turned.at col (height - 1 - row))
+          use test.eq "counter-clockwise" value (back.at (width - 1 - col) row)
+  return ()
+
+io test_transforms (): test.Report => test.run transforms_checks
