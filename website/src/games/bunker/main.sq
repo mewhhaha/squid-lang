@@ -1,0 +1,867 @@
+// Brine Bunker: crabs have taken the undersea bunker, and you have an ink pump.
+// One ray for every column of the screen finds a wall to draw, which is how the
+// shooters of 1992 made a flat map look like a place.
+
+import * as px from "../pixels"
+import * as art from "./art"
+import * as maps from "./maps"
+
+const dt: F32 = 0.016666668
+const side: U32 = maps.side
+const cells: U32 = 576
+const tall: U32 = 168
+const horizon: F32 = 84.0
+// How much of the world a screen shows: the wall height and column spread at distance 1.
+const zoom: F32 = 236.0
+const spread: F32 = 0.68
+
+type Foe is data = $Foe {
+  kind: U32,
+  x: F32,
+  y: F32,
+  health: F32,
+  awake: Bool,
+  stun: F32,
+  reload: F32,
+  dead: F32,
+  walk: F32,
+}
+
+type Thing is data = $Thing { kind: U32, x: F32, y: F32 }
+
+type Shot is data = $Shot { x: F32, y: F32, dx: F32, dy: F32, hurt: F32, life: F32 }
+
+type Puff is data = $Puff { x: F32, y: F32, lift: F32, age: F32 }
+
+type Mode is data = $Title | $Playing | $Cleared | $Lost | $Won
+
+type Game is data = $Game {
+  walls: #[U32],
+  cast: #[U32],
+  map: #[U8],
+  light: #[F32],
+  doors: #[F32],
+  foes: #[Foe],
+  things: #[Thing],
+  shots: #[Shot],
+  puffs: #[Puff],
+  mode: Mode,
+  floor: U32,
+  since: F32,
+  time: F32,
+  x: F32,
+  y: F32,
+  turn: F32,
+  health: F32,
+  ink: F32,
+  score: U32,
+  key: Bool,
+  flash: F32,
+  sting: F32,
+  glow: F32,
+  stride: F32,
+  reload: F32,
+  sounds: U32,
+}
+
+// --- The map ---
+
+@[inline] func whole (n: F32): U32 => I32.to_u32 (F32.to_i32 (floor n))
+
+@[inline] func at (map: #[U8]) -> (x: U32) -> (y: U32): U32 =>
+  let i = y * side + x
+  return if x < side and i < map.length then U8.to_u32 map[i] else 35
+
+// A cell a ray stops at, doors aside: # B W M F O X.
+@[inline] func walled (c: U32): Bool => c == 35 or c == 66 or c == 87 or c == 77 or c == 70 or c == 79 or c == 88
+
+@[inline] func gate (c: U32): Bool => c == 68 or c == 71
+
+func face (c: U32): U32 => case c of
+  66 => art.brick
+  87 => art.wood
+  77 => art.moss
+  70 => art.banner
+  79 => art.porthole
+  88 => art.lever
+  68 => art.door
+  71 => art.vault
+  _ => art.stone
+
+func open (doors: #[F32]) -> (x: U32) -> (y: U32): F32 =>
+  let i = y * side + x
+  return if i < doors.length then doors[i] else 0.0
+
+func shut (game: Game) -> (x: F32) -> (y: F32): Bool =>
+  let cx = whole x
+  let cy = whole y
+  let c = at game.map cx cy
+  return walled c or c == 111 or (gate c and open game.doors cx cy < 0.8)
+
+func bumps (game: Game) -> (x: F32) -> (y: F32) -> (r: F32): Bool =>
+  return shut game (x - r) (y - r) or shut game (x + r) (y - r) or shut game (x - r) (y + r) or shut game (x + r) (y + r)
+
+// Moves along each axis on its own, so that walls are something to slide along.
+func stroll (game: Game) -> (x: F32) -> (y: F32) -> (dx: F32) -> (dy: F32) -> (r: F32): (F32, F32) =>
+  let nx = if bumps game (x + dx) y r then x else x + dx
+  let ny = if bumps game nx (y + dy) r then y else y + dy
+  return (nx, ny)
+
+func sees (map: #[U8]) -> (doors: #[F32]) -> (x0: F32) -> (y0: F32) -> (x1: F32) -> (y1: F32): Bool =>
+  let far = px.apart (x1 - x0) (y1 - y0)
+  let steps = F32.to_u32 (far * 8.0) + 1
+  for i in 1..steps:
+    let t = U32.to_f32 i / U32.to_f32 steps
+    let cx = whole (lerp x0 x1 t)
+    let cy = whole (lerp y0 y1 t)
+    let c = at map cx cy
+    if walled c or (gate c and open doors cx cy < 0.6):
+      return false
+  return true
+
+// How many steps every cell is from one cell. Crabs walk down these numbers to
+// reach you, and the title screen walks down them to reach the crabs.
+func steps_to (map: #[U8]) -> (key: Bool) -> (goal: U32): #[U32] =>
+  let far: #[U32] = Array.create cells 9999
+  let queue: #[U32] = #[goal]
+  if goal < far.length:
+    far[goal] := 0
+  let next = 0u32
+  while next < queue.length and next < cells:
+    let here = queue[next]
+    next := self + 1
+    let reached = if here < far.length then far[here] else 9999
+    for way in 0u32..4u32:
+      let there = case way of
+        0 => here + 1
+        1 => here - 1
+        2 => here + side
+        _ => here - side
+      if there < far.length and there < map.length:
+        let c = U8.to_u32 map[there]
+        if far[there] == 9999 and not (walled c) and c != 111 and (c != 71 or key):
+          far[there] := reached + 1
+          queue := self.push there
+  return far
+
+// The direction of the neighbouring cell that is one step nearer.
+func downhill (far: #[U32]) -> (x: F32) -> (y: F32): (F32, F32) =>
+  let here = whole y * side + whole x
+  let best = if here < far.length then far[here] else 9999
+  let gx = floor x + 0.5
+  let gy = floor y + 0.5
+  for way in 0u32..4u32:
+    let there = case way of
+      0 => here + 1
+      1 => here - 1
+      2 => here + side
+      _ => here - side
+    if there < far.length:
+      if far[there] < best:
+        best := far[there]
+        gx := U32.to_f32 (there % side) + 0.5
+        gy := U32.to_f32 (there / side) + 0.5
+  let away = max 0.001 (px.apart (gx - x) (gy - y))
+  return ((gx - x) / away, (gy - y) / away)
+
+// Lamps shine on four by four spots in every cell, but not through walls.
+func kindle (map: #[U8]) -> (doors: #[F32]) -> (lamps: #[Thing]): #[F32] =>
+  let fine = side * 4
+  let light: #[F32] = Array.create (fine * fine) 0.56
+  for spot in 0..fine * fine:
+    let x = (U32.to_f32 (spot % fine) + 0.5) / 4.0
+    let y = (U32.to_f32 (spot / fine) + 0.5) / 4.0
+    if spot < light.length and not (walled (at map (spot % fine / 4) (spot / fine / 4))):
+      for lamp_at in lamps:
+        let away = px.apart (lamp_at.x - x) (lamp_at.y - y)
+        if away < 7.5 and sees map doors lamp_at.x lamp_at.y x y:
+          light[spot] := self + square (1.0 - away / 7.5) * 0.95
+  return light
+
+@[inline] func lit (light: #[F32]) -> (x: F32) -> (y: F32): F32 =>
+  let i = whole (y * 4.0) * (side * 4) + whole (x * 4.0)
+  return if i < light.length then light[i] else 0.3
+
+// --- Setting up a floor ---
+
+func hatch (kind: U32) -> (x: F32) -> (y: F32): Foe =>
+  let health = if kind == art.crab then 2.0 else if kind == art.eel then 4.0 else 34.0
+  return $Foe { kind, x, y, health, awake: false, stun: 0.0, reload: 1.0, dead: -1.0, walk: x * 3.0 }
+
+func enter (game: own Game) -> (floor: U32): Game =>
+  let letters = maps.plan floor
+  let map: #[U8] = #[]
+  game.foes := #[]
+  game.things := #[]
+  let lamps: #[Thing] = #[]
+  for i in 0..letters.length:
+    let c = U8.to_u32 letters[i]
+    let x = U32.to_f32 (i % side) + 0.5
+    let y = U32.to_f32 (i / side) + 0.5
+    // Capitals are walls and doors. Small letters stand on open floor.
+    map := self.push (if c >= 97 and c != 111 then 46 else letters[i])
+    case c of
+      112 =>
+        game.x := x
+        game.y := y
+      99 =>
+        game.foes := self.push (hatch art.crab x y)
+      101 =>
+        game.foes := self.push (hatch art.eel x y)
+      122 =>
+        game.foes := self.push (hatch art.admiral x y)
+      97 =>
+        game.things := self.push ($Thing { kind: art.bottle, x, y })
+      104 =>
+        game.things := self.push ($Thing { kind: art.snack, x, y })
+      116 =>
+        game.things := self.push ($Thing { kind: art.pearl, x, y })
+      107 =>
+        game.things := self.push ($Thing { kind: art.key, x, y })
+      111 =>
+        game.things := self.push ($Thing { kind: art.barrel, x, y })
+      108 =>
+        game.things := self.push ($Thing { kind: art.lamp, x, y })
+        lamps := self.push ($Thing { kind: art.lamp, x, y })
+      _ => ()
+  let doors: #[F32] = Array.create cells 0.0
+  game.light := kindle map doors lamps
+  game.map := map
+  game.doors := doors
+  game.shots := #[]
+  game.puffs := #[]
+  game.floor := floor
+  game.key := false
+  game.turn := 0.0
+  game.since := 0.0
+  return game
+
+func create (seed: U32): Game =>
+  let game = $Game {
+    walls: art.paint 0,
+    cast: art.cast_list 0,
+    map: #[],
+    light: #[],
+    doors: #[],
+    foes: #[],
+    things: #[],
+    shots: #[],
+    puffs: #[],
+    mode: $Title,
+    floor: 0,
+    since: 0.0,
+    time: U32.to_f32 (seed % 64),
+    x: 2.5,
+    y: 2.5,
+    turn: 0.0,
+    health: 100.0,
+    ink: 30.0,
+    score: 0,
+    key: false,
+    flash: 0.0,
+    sting: 0.0,
+    glow: 0.0,
+    stride: 0.0,
+    reload: 0.0,
+    sounds: 0,
+  }
+  return enter game 0
+
+// --- Drawing the walls, the floor and the ceiling ---
+
+// Darkens a colour that is already in the canvas's own order.
+@[inline] func dim (colour: U32) -> (k: U32): U32 =>
+  return 0xff000000
+    | (((colour & 0xff00ff) * k >> 8) & 0xff00ff)
+    | (((colour & 0xff00) * k >> 8) & 0xff00)
+
+@[inline] func shade (light: F32) -> (far: F32) -> (flash: F32): U32 =>
+  return F32.to_u32 (clamp 16.0 255.0 ((light + flash / (0.6 + far * 0.5)) * (1.0 - min 0.8 (far * 0.045)) * 256.0))
+
+func ground (screen: own #[U32]) -> (game: Game): #[U32] =>
+  let (sine, cosine) = sin_cos game.turn
+  for row in 0u32..84u32:
+    let far = zoom * 0.5 / (U32.to_f32 row + 0.5)
+    if far < 26.0:
+      let x = game.x + (cosine + sine * spread) * far
+      let y = game.y + (sine - cosine * spread) * far
+      let step = far * spread / 160.0
+      let sx = 0.0 - sine * step
+      let sy = cosine * step
+      let low = (84 + row) * px.width
+      let high = (83 - row) * px.width
+      for column in 0..px.width:
+        let tx = F32.to_u32 (max 0.0 x * 64.0) & 63
+        let ty = F32.to_u32 (max 0.0 y * 64.0) & 63
+        let k = shade (lit game.light x y) far game.flash
+        let spot = ty * 64 + tx
+        let under = art.slab * 4096 + spot
+        let over = art.roof * 4096 + spot
+        if under < game.walls.length and low + column < screen.length:
+          screen[low + column] := dim game.walls[under] k
+        if over < game.walls.length and high + column < screen.length:
+          screen[high + column] := dim game.walls[over] (k * 3 / 4)
+        x := self + sx
+        y := self + sy
+  return screen
+
+// What one ray hit: how far off, which picture, where along it, and its light.
+func cast_ray (game: Game) -> (dx: F32) -> (dy: F32): (F32, U32, F32, F32) =>
+  let cx = floor game.x
+  let cy = floor game.y
+  let ax = 1.0 / max 0.00001 (abs dx)
+  let ay = 1.0 / max 0.00001 (abs dy)
+  let sx = if dx < 0.0 then -1.0 else 1.0
+  let sy = if dy < 0.0 then -1.0 else 1.0
+  let tx = (if dx < 0.0 then game.x - cx else cx + 1.0 - game.x) * ax
+  let ty = (if dy < 0.0 then game.y - cy else cy + 1.0 - game.y) * ay
+  let far: F32 = 0.0
+  let across = false
+  for _ in 0..64:
+    if tx < ty:
+      far := tx
+      tx := self + ax
+      cx := self + sx
+      across := true
+    else:
+      far := ty
+      ty := self + ay
+      cy := self + sy
+      across := false
+    let ux = I32.to_u32 (F32.to_i32 cx)
+    let uy = I32.to_u32 (F32.to_i32 cy)
+    let c = at game.map ux uy
+    if walled c:
+      let along = if across then game.y + dy * far else game.x + dx * far
+      let light = lit game.light (game.x + dx * (far - 0.06)) (game.y + dy * (far - 0.06))
+      return (far, face c, along - floor along, if across then light else light * 0.74)
+    if gate c:
+      // A door is a thin sheet halfway into its cell, sliding into the wall.
+      let sideways = walled (at game.map ux (uy - 1))
+      let t = if sideways then (cx + 0.5 - game.x) / (if abs dx < 0.00001 then 0.00001 else dx)
+        else (cy + 0.5 - game.y) / (if abs dy < 0.00001 then 0.00001 else dy)
+      let along = if sideways then game.y + dy * t - cy else game.x + dx * t - cx
+      let gap = open game.doors ux uy
+      if t > 0.0 and along > gap and along < 1.0:
+        let light = lit game.light (game.x + dx * (t - 0.2)) (game.y + dy * (t - 0.2))
+        return (t, face c, along - gap, light)
+  return (64.0, art.stone, 0.0, 0.0)
+
+func walls (screen: own #[U32]) -> (game: Game): (#[U32], #[F32]) =>
+  let (sine, cosine) = sin_cos game.turn
+  let depth: #[F32] = #[]
+  for column in 0..px.width:
+    let aside = (U32.to_f32 column - 159.5) / 160.0 * spread
+    let (far, picture, along, light) = cast_ray game (cosine - sine * aside) (sine + cosine * aside)
+    let near = max 0.05 far
+    depth := self.push near
+    let high = zoom / near
+    let top = horizon - high * 0.5
+    let from = F32.to_u32 (max 0.0 (ceil top))
+    let to = min tall (F32.to_u32 (max 0.0 (ceil (top + high))))
+    let k = shade light near game.flash
+    let texture = picture * 4096 + (F32.to_u32 (along * 64.0) & 63)
+    let step = 64.0 / high
+    let ty = (U32.to_f32 from - top) * step
+    let spot = from * px.width + column
+    for _ in from..to:
+      let i = texture + (F32.to_u32 ty & 63) * 64
+      if i < game.walls.length and spot < screen.length:
+        screen[spot] := dim game.walls[i] k
+      ty := self + step
+      spot := self + px.width
+  return (screen, depth)
+
+// --- Drawing whoever is standing about ---
+
+type Show is data = $Show { far: F32, across: F32, slot: U32, size: F32, squash: F32, lift: F32, sway: F32, pale: Bool, light: F32 }
+
+func show (game: Game) -> (slot: U32) -> (x: F32) -> (y: F32) -> (size: F32): Show =>
+  let (sine, cosine) = sin_cos game.turn
+  let rx = x - game.x
+  let ry = y - game.y
+  let far = rx * cosine + ry * sine
+  return $Show {
+    far,
+    across: (ry * cosine - rx * sine) / max 0.01 far,
+    slot,
+    size,
+    squash: 1.0,
+    lift: 0.0,
+    sway: 0.0,
+    pale: false,
+    light: max 0.45 (lit game.light x y),
+  }
+
+func crowd (game: Game): #[Show] =>
+  let all: #[Show] = #[]
+  for thing in game.things:
+    let it = show game thing.kind thing.x thing.y (if thing.kind == art.barrel then 1.15 else 1.0)
+    if thing.kind == art.lamp:
+      it.light := 1.3
+    else if thing.kind != art.barrel:
+      it.lift := 0.04 + sin (game.time * 3.0 + thing.x) * 0.03
+      it.light := 1.0
+    all := self.push it
+  for foe in game.foes:
+    let it = show game foe.kind foe.x foe.y (if foe.kind == art.admiral then 1.5 else 1.0)
+    if foe.dead >= 0.0:
+      it.squash := max 0.22 (1.0 - foe.dead * 2.6)
+    else:
+      it.sway := sin (foe.walk * 9.0) * 1.6
+      it.lift := abs (sin (foe.walk * 9.0)) * 0.03
+    it.pale := foe.stun > 0.12
+    all := self.push it
+  for shot in game.shots:
+    let it = show game art.bubble shot.x shot.y 0.8
+    it.light := 1.2
+    all := self.push it
+  for puff in game.puffs:
+    let it = show game art.splat puff.x puff.y (0.5 + puff.age * 2.0)
+    it.lift := puff.lift
+    it.light := 1.2
+    all := self.push it
+  return #[one | one <- all, one.far > 0.25, abs one.across < 1.1 + 0.6 / one.far]
+
+func one_of (screen: own #[U32]) -> (game: Game) -> (depth: #[F32]) -> (it: Show): #[U32] =>
+  let high = zoom / it.far * it.size
+  let tallness = high * it.squash
+  let middle = 160.0 + it.across / spread * 160.0
+  let foot = horizon + zoom * 0.5 / it.far - it.lift * zoom / it.far
+  // Lamps hang from the ceiling, puffs float at the height they were made.
+  let top = if it.slot == art.lamp then horizon - zoom * 0.5 / it.far
+    else if it.slot == art.splat then horizon - it.lift * zoom / it.far - high * 0.5
+    else foot - tallness
+  let from = F32.to_u32 (max 0.0 (ceil top))
+  let to = F32.to_u32 (clamp 0.0 (U32.to_f32 tall) (ceil (top + tallness)))
+  let first = F32.to_u32 (max 0.0 (ceil (middle - high * 0.5)))
+  let last = F32.to_u32 (clamp 0.0 320.0 (ceil (middle + high * 0.5)))
+  let k = shade it.light it.far game.flash
+  for y in from..to:
+    let row = min 31 (F32.to_u32 ((U32.to_f32 y - top) / tallness * 32.0))
+    // Legs swing: the lower rows of the picture lean from side to side.
+    let lean = if row > 26 then it.sway * U32.to_f32 (row - 26) * 0.3 else 0.0
+    for x in first..last:
+      if x < depth.length:
+        if depth[x] > it.far:
+          let u = (U32.to_f32 x - middle) / high * 32.0 + 16.0 + lean
+          let i = it.slot * 1024 + row * 32 + F32.to_u32 (max 0.0 u)
+          if u >= 0.0 and u < 32.0 and i < game.cast.length:
+            let colour = game.cast[i]
+            let spot = y * px.width + x
+            if colour != 0 and spot < screen.length:
+              screen[spot] := if it.pale then dim 0xffffffff k else dim colour k
+  return screen
+
+func figures (screen: own #[U32]) -> (game: Game) -> (depth: #[F32]): #[U32] =>
+  let left = crowd game
+  // Farthest first, so that whoever is near covers whoever is behind.
+  while left.length > 0:
+    let pick = 0u32
+    let far = -1.0
+    for i in 0..left.length:
+      if left[i].far > far:
+        far := left[i].far
+        pick := i
+    if pick < left.length:
+      screen := one_of self game depth left[pick]
+    left := #[left[i] | i <- 0..left.length, i != pick]
+  return screen
+
+// --- The hand, the bar at the bottom, and the words ---
+
+func wash (screen: own #[U32]) -> (rgb: U32) -> (k: U32): #[U32] =>
+  let over = px.ink rgb
+  for i in 0..tall * px.width:
+    if i < screen.length:
+      screen[i] := 0xff000000 | (px.mix (self & 0xffffff) (over & 0xffffff) k)
+  return screen
+
+func pump (screen: own #[U32]) -> (game: Game): #[U32] =>
+  let sway = F32.to_i32 (sin (game.stride * 4.5) * 7.0)
+  let dip = F32.to_i32 (abs (cos (game.stride * 4.5)) * 5.0 + max 0.0 (game.reload * 60.0))
+  let x = 123i32 + sway
+  let y = 98i32 + dip
+  if game.flash > 0.3:
+    screen := px.disc self (I32.to_f32 x + 38.0) (I32.to_f32 y + 1.0) 13.0 0x4a35d8
+    screen := px.disc self (I32.to_f32 x + 38.0) (I32.to_f32 y) 8.0 0x9a8bff
+    screen := px.disc self (I32.to_f32 x + 38.0) (I32.to_f32 y - 1.0) 4.0 0xffffff
+  screen := px.sprite self art.pump_art 10 art.pump_inks x y 4i32 false
+  return px.sprite screen art.pump_art 10 art.pump_inks (x + 40i32) y 4i32 true
+
+func bar (screen: own #[U32]) -> (game: Game): #[U32] =>
+  screen := px.rect self 0i32 168i32 320i32 32i32 0x1c2f5a
+  screen := px.rect self 0i32 168i32 320i32 1i32 0x5f8fd8
+  screen := px.rect self 0i32 199i32 320i32 1i32 0x0c1630
+  screen := px.rect self 139i32 169i32 42i32 30i32 0x0c1630
+  screen := px.letters self b"FLOOR" 8i32 173i32 1i32 0x8fb4e8
+  screen := px.number self (game.floor + 1) 30i32 183i32 2i32 0xffffff
+  screen := px.letters self b"SCORE" 58i32 173i32 1i32 0x8fb4e8
+  screen := px.number self game.score 124i32 183i32 2i32 0xffffff
+  let look = if game.health < 45.0 or game.sting > 0.3 then art.sore_art else art.calm_art
+  let nudge = if game.health < 45.0 then 0i32 else F32.to_i32 (sin (game.time * 0.9) * 2.4)
+  screen := px.sprite self look 6 art.face_inks (148i32 + nudge) 171i32 2i32 false
+  screen := px.sprite self look 6 art.face_inks (160i32 + nudge) 171i32 2i32 true
+  screen := px.letters self b"HEALTH" 192i32 173i32 1i32 0x8fb4e8
+  screen := px.number self (F32.to_u32 (ceil (max 0.0 game.health))) 228i32 183i32 2i32 (if game.health < 35.0 then 0xff8a5c else 0xffffff)
+  screen := px.letters self b"INK" 252i32 173i32 1i32 0x8fb4e8
+  screen := px.number self (F32.to_u32 game.ink) 272i32 183i32 2i32 (if game.ink < 6.0 then 0xff8a5c else 0xffffff)
+  if game.key:
+    screen := px.disc self 300.0 178.0 5.0 0xffd166
+    screen := px.disc self 300.0 178.0 2.0 0x1c2f5a
+    screen := px.rect self 299i32 183i32 3i32 12i32 0xffd166
+    screen := px.rect self 302i32 187i32 3i32 2i32 0xffd166
+    screen := px.rect self 302i32 192i32 3i32 2i32 0xffd166
+  return screen
+
+func draw (game: Game): #[U32] =>
+  let screen = px.blank 0x05030f
+  screen := ground self game
+  let (drawn, depth) = walls screen game
+  screen := figures drawn game depth
+  if game.sting > 0.0:
+    screen := wash self 0xd8202a (F32.to_u32 (min 150.0 (game.sting * 300.0)))
+  if game.glow > 0.0:
+    screen := wash self 0xffd166 (F32.to_u32 (min 90.0 (game.glow * 300.0)))
+  let standing = case game.mode of
+    $Lost => false
+    _ => true
+  if standing:
+    screen := pump self game
+  screen := bar self game
+  let blink = wrap 1.0 game.time < 0.65
+  return case game.mode of
+    $Playing => do:
+      let words = screen
+      if game.since < 2.4:
+        words := px.centred self (floor_name game.floor) 34i32 2i32 0xfff2a8
+      else if barred game:
+        words := px.centred self b"THE GOLD DOOR WANTS A KEY" 34i32 1i32 0xffd166
+      break words
+    $Title => do:
+      let words = px.centred screen b"BRINE BUNKER" 12i32 4i32 0xffd166
+      if blink:
+        words := px.centred self b"PRESS FIRE" 42i32 2i32 0xffffff
+      break words
+    $Cleared => px.centred (px.centred screen b"FLOOR CLEAR" 40i32 3i32 0xb8ffcf) b"GOING DOWN" 70i32 2i32 0xffffff
+    $Lost => px.centred (px.centred (wash screen 0x4a35d8 110) b"INKED OUT" 48i32 4i32 0xff8a5c) b"PRESS FIRE" 92i32 2i32 0xffffff
+    $Won => px.centred (px.centred screen b"BUNKER RETAKEN" 40i32 3i32 0xffd166) b"PRESS FIRE" 74i32 2i32 0xffffff
+
+// Standing at the gold door with empty hands.
+func barred (game: Game): Bool =>
+  if game.key:
+    return false
+  for i in 0..game.map.length:
+    if U8.to_u32 game.map[i] == 71:
+      let x = U32.to_f32 (i % side) + 0.5
+      let y = U32.to_f32 (i / side) + 0.5
+      return px.apart (game.x - x) (game.y - y) < 1.7
+  return false
+
+func floor_name (floor: U32): #[U8] => case floor of
+  0 => b"THE CELLAR"
+  1 => b"THE GALLEY"
+  _ => b"THE ADMIRAL"
+
+// --- The rules ---
+
+func hear (game: own Game) -> (sound: U32): Game =>
+  game.sounds := self | sound
+  return game
+
+// Doors slide open for whoever stands near and shut again behind them.
+func swing (game: own Game): Game =>
+  let map = game.map.copy
+  for i in 0..map.length:
+    let c = U8.to_u32 map[i]
+    if gate c and i < game.doors.length:
+      let x = U32.to_f32 (i % side) + 0.5
+      let y = U32.to_f32 (i / side) + 0.5
+      let near = px.apart (game.x - x) (game.y - y) < 1.7 and (c == 68 or game.key)
+      if c == 68:
+        for foe in game.foes:
+          if foe.awake and foe.dead < 0.0 and px.apart (foe.x - x) (foe.y - y) < 1.2:
+            near := true
+      let was = game.doors[i]
+      if near and was == 0.0:
+        game := hear self px.door
+      if i < game.doors.length:
+        game.doors[i] := if near then min 1.0 (was + dt * 2.6) else max 0.0 (was - dt * 1.4)
+  return game
+
+func strike (game: own Game) -> (hurt: F32): Game =>
+  game.health := self - hurt
+  game.sting := 0.5
+  return hear game px.hurt
+
+func shoot (game: own Game): Game =>
+  let (sine, cosine) = sin_cos game.turn
+  game.ink := self - 1.0
+  game.reload := 0.2
+  game.flash := 0.9
+  game := hear self px.shoot
+  let best: F32 = 99.0
+  let hit = 9999u32
+  for i in 0..game.foes.length:
+    let foe = game.foes[i]
+    let rx = foe.x - game.x
+    let ry = foe.y - game.y
+    let far = rx * cosine + ry * sine
+    let aside = abs (ry * cosine - rx * sine)
+    let girth = if foe.kind == art.admiral then 0.62 else 0.42
+    if foe.dead < 0.0 and far > 0.1 and far < best and aside < girth and sees game.map game.doors game.x game.y foe.x foe.y:
+      best := far
+      hit := i
+  if hit < game.foes.length:
+    let foe = @copy game.foes[hit]
+    foe.health := self - 1.0
+    foe.awake := true
+    foe.stun := if foe.kind == art.admiral then 0.14 else 0.3
+    game.puffs := self.push ($Puff { x: foe.x - cosine * 0.2, y: foe.y - sine * 0.2, lift: 0.0, age: 0.0 })
+    if foe.health <= 0.0:
+      foe.dead := 0.0
+      foe.stun := 0.0
+      game.score := self + (if foe.kind == art.crab then 100 else if foe.kind == art.eel then 250 else 5000)
+      game := hear self px.boom
+      let gift = if foe.kind == art.admiral then art.key else art.bottle
+      if foe.kind != art.crab or px.chance (F32.to_u32 (foe.x * 91.0) + hit * 7 + game.score) < 0.6:
+        game.things := self.push ($Thing { kind: gift, x: foe.x, y: foe.y })
+    if hit < game.foes.length:
+      game.foes[hit] := foe
+  else:
+    let (far, _, _, _) = cast_ray game cosine sine
+    let there = max 0.2 (far - 0.12)
+    game.puffs := self.push ($Puff { x: game.x + cosine * there, y: game.y + sine * there, lift: 0.0, age: 0.0 })
+  // Everyone near enough hears a shot.
+  for i in 0..game.foes.length:
+    if px.apart (game.foes[i].x - game.x) (game.foes[i].y - game.y) < 5.0:
+      game.foes[i].awake := true
+  return game
+
+func spit (game: own Game) -> (foe: Foe) -> (angle: F32) -> (hurt: F32): Game =>
+  let (sine, cosine) = sin_cos angle
+  let speed = if foe.kind == art.crab then 3.4 else 4.6
+  game.shots := self.push ($Shot { x: foe.x + cosine * 0.4, y: foe.y + sine * 0.4, dx: cosine * speed, dy: sine * speed, hurt, life: 5.0 })
+  return game
+
+func scuttle (game: own Game): Game =>
+  let far = steps_to game.map false (whole game.y * side + whole game.x)
+  let foes = game.foes.copy
+  for i in 0..foes.length:
+    let foe = foes[i]
+    if foe.dead >= 0.0:
+      foe.dead := self + dt
+    else:
+      let gx = game.x - foe.x
+      let gy = game.y - foe.y
+      let away = max 0.01 (px.apart gx gy)
+      let seen = away < 11.0 and sees game.map game.doors foe.x foe.y game.x game.y
+      if seen and not foe.awake:
+        foe.awake := true
+        foe.reload := 0.5 + px.chance (i * 31 + F32.to_u32 (game.time * 60.0)) * 0.6
+        game := hear self px.tick
+      foe.stun := max 0.0 (self - dt)
+      foe.reload := self - dt
+      if foe.awake and foe.stun <= 0.0:
+        let speed = if foe.kind == art.crab then 1.5 else if foe.kind == art.eel then 2.1 else 1.3
+        // Crabs in sight come sideways, which is only right.
+        let strafe = sin (game.time * 1.3 + U32.to_f32 i * 2.0)
+        let (hx, hy) = if seen and away < 3.0 then (0.0 - gy / away * strafe, gx / away * strafe) else downhill far foe.x foe.y
+        let (nx, ny) = stroll game foe.x foe.y (hx * speed * dt) (hy * speed * dt) 0.28
+        foe.x := nx
+        foe.y := ny
+        foe.walk := self + speed * dt * 0.6
+        if seen and foe.reload <= 0.0:
+          let aim = px.angle gx gy
+          case foe.kind of
+            0 =>
+              game := spit self foe aim 8.0
+              foe.reload := 1.7
+            1 =>
+              game := spit self foe aim 11.0
+              foe.reload := 1.0
+            _ =>
+              for arm in 0u32..5u32:
+                game := spit self foe (aim + (U32.to_f32 arm - 2.0) * 0.17) 12.0
+              foe.reload := 1.3
+    if i < game.foes.length:
+      game.foes[i] := foe
+  return game
+
+func fly (game: own Game): Game =>
+  let kept: #[Shot] = #[]
+  let shots = game.shots.copy
+  for old in shots:
+    let shot = old
+    shot.x := self + shot.dx * dt
+    shot.y := self + shot.dy * dt
+    shot.life := self - dt
+    if px.apart (shot.x - game.x) (shot.y - game.y) < 0.35:
+      game := strike self shot.hurt
+    else if shut game shot.x shot.y or shot.life < 0.0:
+      game.puffs := self.push ($Puff { x: shot.x - shot.dx * 0.04, y: shot.y - shot.dy * 0.04, lift: 0.0, age: 0.1 })
+    else:
+      kept := self.push shot
+  game.shots := kept
+  game.puffs := #[$Puff { x, y, lift: lift - dt * 0.6, age: age + dt } | $Puff { x, y, lift, age } <- game.puffs, age < 0.3]
+  return game
+
+func gather (game: own Game): Game =>
+  let left: #[Thing] = #[]
+  let things = game.things.copy
+  for thing in things:
+    let near = px.apart (thing.x - game.x) (thing.y - game.y) < 0.6
+    let taken = near and case thing.kind of
+      3 => game.ink < 99.0
+      4 => game.health < 100.0
+      5 => true
+      6 => true
+      _ => false
+    if taken:
+      game.glow := 0.25
+      game := hear self px.pickup
+      case thing.kind of
+        3 =>
+          game.ink := min 99.0 (self + 10.0)
+        4 =>
+          game.health := min 100.0 (self + 25.0)
+        5 =>
+          game.score := self + 500
+        _ =>
+          game.key := true
+    else:
+      left := self.push thing
+  game.things := left
+  return game
+
+// Whether the lever that ends the floor is within reach.
+func leaving (game: Game): Bool =>
+  for way in 0u32..4u32:
+    let dx = if way == 0 then 0.6 else if way == 1 then -0.6 else 0.0
+    let dy = if way == 2 then 0.6 else if way == 3 then -0.6 else 0.0
+    if at game.map (whole (game.x + dx)) (whole (game.y + dy)) == 88:
+      return true
+  return false
+
+func play (game: own Game) -> (held: U32): Game =>
+  let holds = func (button: U32): F32 => if (held & button) != 0 then 1.0 else 0.0
+  let steer = holds px.right - holds px.left
+  let strafe = if (held & px.alt) != 0 then steer else 0.0
+  if strafe == 0.0:
+    game.turn := wrap tau (self + steer * 2.5 * dt)
+  let ahead = holds px.up - holds px.down
+  let (sine, cosine) = sin_cos game.turn
+  let speed = 3.3 * dt
+  let (nx, ny) = stroll game game.x game.y ((cosine * ahead - sine * strafe) * speed) ((sine * ahead + cosine * strafe) * speed) 0.24
+  game.stride := self + px.apart (nx - game.x) (ny - game.y)
+  game.x := nx
+  game.y := ny
+  game.reload := max 0.0 (self - dt)
+  if (held & px.fire) != 0 and game.reload <= 0.0:
+    if game.ink >= 1.0:
+      game := shoot self
+    else:
+      game := hear self px.tick
+      game.reload := 0.3
+  game := swing self
+  game := scuttle self
+  game := fly self
+  return gather game
+
+// Plays the game by itself behind the title: walk to the nearest trouble, face it, fire.
+func robot (game: Game): U32 =>
+  let far = steps_to game.map game.key (whole game.y * side + whole game.x)
+  let goal = 9999u32
+  let nearest = 9998u32
+  let aim: F32 = 0.0
+  let seen = false
+  let close: F32 = 7.0
+  for foe in game.foes:
+    if foe.dead < 0.0:
+      let cell = whole foe.y * side + whole foe.x
+      if cell < far.length:
+        if far[cell] < nearest:
+          nearest := far[cell]
+          goal := cell
+      let away = px.apart (foe.x - game.x) (foe.y - game.y)
+      if away < close and sees game.map game.doors game.x game.y foe.x foe.y:
+        close := away
+        aim := px.angle (foe.x - game.x) (foe.y - game.y)
+        seen := true
+  if goal == 9999:
+    for thing in game.things:
+      if thing.kind == art.key and not game.key:
+        goal := whole thing.y * side + whole thing.x
+  if goal == 9999:
+    for i in 0..game.map.length:
+      if U8.to_u32 game.map[i] == 88:
+        goal := i
+  let (hx, hy) = downhill (steps_to game.map game.key goal) game.x game.y
+  let heading = if seen then aim else px.angle hx hy
+  let off = wrap tau (heading - game.turn + pi) - pi
+  let buttons = if off > 0.05 then px.right else if off < -0.05 then px.left else 0
+  if seen:
+    if abs off < 0.1:
+      buttons := self | px.fire
+    if close > 3.5 and abs off < 0.5:
+      buttons := self | px.up
+  else if abs off < 0.3:
+    buttons := self | px.up
+  return buttons
+
+func restart (game: own Game) -> (floor: U32): Game =>
+  game := enter self floor
+  game.mode := $Playing
+  game.health := 100.0
+  game.ink := 30.0
+  game.score := 0
+  return hear game px.pickup
+
+func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
+  let pad = px.pad input
+  game.time := self + dt
+  game.since := self + dt
+  game.flash := max 0.0 (self - dt * 7.0)
+  game.sting := max 0.0 (self - dt)
+  game.glow := max 0.0 (self - dt)
+  game.sounds := 0
+  let go = game.since > 0.6 and (pad.hits px.fire or pad.hits px.start)
+  case game.mode of
+    $Playing =>
+      game := play self pad.held
+      if game.health <= 0.0:
+        game.mode := $Lost
+        game.since := 0.0
+        game := hear self px.lose
+      else if leaving game:
+        game.score := self + 1000
+        game.mode := if game.floor + 1 < maps.floors then $Cleared else $Won
+        game.since := 0.0
+        game := hear self px.win
+    $Cleared =>
+      if game.since > 2.2:
+        game := enter self (game.floor + 1)
+        game.mode := $Playing
+    $Lost =>
+      if go:
+        game := restart self game.floor
+    $Won =>
+      if go:
+        game := restart self 0
+    $Title =>
+      game := play self (robot game)
+      game.health := 100.0
+      game.ink := 60.0
+      game.sounds := 0
+      if game.since > 90.0 or leaving game:
+        game := enter self ((game.floor + 1) % maps.floors)
+      if go:
+        game := restart self 0
+  let sounds = game.sounds
+  let screen = px.play (draw game) sounds
+  return (game, screen)
+
+#process const game: Process [U32, #[F32], #[U32]] = {
+  init: create,
+  step: step,
+}

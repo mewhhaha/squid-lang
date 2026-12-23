@@ -31,6 +31,21 @@ pub func mix (a: U32) -> (b: U32) -> (k: U32): U32 =>
 // A number from 0 up to 1, the same one every time for the same `x`.
 @[inline] pub func chance (x: U32): F32 => U32.to_f32 (hash x >> 8) / 16777216.0
 
+// --- Distance and direction ---
+
+@[inline] pub func apart (x: F32) -> (y: F32): F32 => sqrt (x * x + y * y)
+
+// The way (x, y) points: 0 is along x, a quarter turn is along y.
+pub func angle (x: F32) -> (y: F32): F32 =>
+  let ax = abs x
+  let ay = abs y
+  let t = min ax ay / max 0.000001 (max ax ay)
+  let s = t * t
+  let small = t * (0.99997726 + s * (-0.33262347 + s * (0.19354346 + s * (-0.11643287 + s * (0.05265332 - s * 0.01172120)))))
+  let quarter = if ay > ax then 1.5707964 - small else small
+  let half = if x < 0.0 then pi - quarter else quarter
+  return if y < 0.0 then 0.0 - half else half
+
 // --- Drawing. Everything off the edge of the screen is skipped. ---
 
 pub func blank (rgb: U32): #[U32] =>
