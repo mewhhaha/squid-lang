@@ -582,6 +582,29 @@ io run (n: U32): U32 =>
                     self.assertEqual(cli("run", self.wasm, name, "#" + str(xs)), str(total & 0xffffffff))
             self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_filter_edits_can_enable_or_disable_seeking(self):
+        for selection in ("[x | x <- xs, PRED]", "xs |> iter.filter (func x => PRED)"):
+            source = f'''import * as iter from "std/iter"
+func pick (xs: [U32]): [U32] => {selection}
+io run (n: U32): U32 =>
+  return iter.range 0 101 |> pick |> iter.skip n |> iter.sum
+'''
+            self.entry.write_text(source.replace("PRED", "x % 3 == 3"))
+            with self.session() as server:
+                for condition, matches in [
+                    ("x % 3 == 3", []), ("x % 3 == 2", range(2, 101, 3)),
+                    ("x % 3 == 3", []), ("x % 4 == 3", range(3, 101, 4)),
+                    ("(x & 8) == 1", []), ("(x & 7) == 1", range(1, 101, 8)),
+                ]:
+                    with self.subTest(selection=selection, condition=condition):
+                        edits = {self.entry: source.replace("PRED", condition)}
+                        result = server.build(sources=edits)
+                        self.assertTrue(result.success, result.diagnostics)
+                        with self.session() as cold:
+                            self.assertEqual(result.wasm, cold.build(sources=edits).wasm)
+                        self.wasm.write_bytes(result.wasm)
+                        self.assertEqual(cli("run", self.wasm, "run", "7"), str(sum(matches[7:])))
+
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"
         for path in examples.glob("*.sq"):

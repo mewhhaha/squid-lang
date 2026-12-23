@@ -569,6 +569,24 @@ io run (n: U32): U32 =>
         self.assertEqual(cli("run", module, "checked", "2"), "0")
         cli("run", module, "checked", "0", status=3)
 
+    def test_skipping_through_a_producer_counts_matches(self):
+        source = ROOT / "compiler-goose/tests/fixtures/producer_seek.sq"
+        module = self.compile_with_decisions(source, stream_filter_seek=4, stream_seek=2)
+        matches = [i for i in range(4, 50) if i % 3 == 2]
+        for n in (0, 1, 3, 7, 8, 9, 15, 16, 32, 49, 0xffffffff):
+            page = [x + 1 for x in matches[:9][n:][1:]]
+            for name, result in [
+                ("custom", list(range(n, 8))),
+                ("mapped", [7 * i for i in range(n, 8)]),
+                ("selected", page), ("typed", page), ("direct", matches[n:]),
+                ("cutoff", [i for i in range(4, 50) if i >= n][2:7]),
+                ("logged", [10, sum(list(range(0, 10, 2))[n:])]),
+            ]:
+                with self.subTest(export=name, n=n):
+                    self.assertEqual(cli("run", module, name, str(n)), "#" + str(result))
+        cli("run", module, "modulo", "0", status=3)
+        self.assertEqual(cli("run", module, "modulo", "3"), "9")
+
     def test_typed_inputs_preserve_skips_through_one_traversal(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_helpers", "--no-cache")
         # The opener checks the requested offset, including that it is

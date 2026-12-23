@@ -5688,6 +5688,13 @@ fn predictableFilter(g: Generator&, f: const Fn&, idx: i64, depth: u32, selectio
     let m .= g.units[kc.unit - 1];
     let param, id, _ = unaryClosureBody(m, kc);
     if id == 0 { return false; }
+    if kc.kind == 1 { g.recordInlined(kc.unit, kc.id); }
+    return predictableCondition(g, kc, param, id, depth, selection);
+}
+
+fn predictableCondition(g: Generator&, kc: const KnownClosure&, param: u32, id: u32,
+    depth: u32, selection: StreamSelection&) -> bool {
+    let m .= g.units[kc.unit - 1];
     let cmp = m.node(id);
     let literal, value = loopLiteral(m, id);
     if !literal || value != 1 {
@@ -5698,10 +5705,9 @@ fn predictableFilter(g: Generator&, f: const Fn&, idx: i64, depth: u32, selectio
         else if localRef(m, cmp.a) == param {
             if cmp.op != core::Op.less && cmp.op != core::Op.less_equal &&
                 cmp.op != core::Op.greater && cmp.op != core::Op.greater_equal && cmp.op != core::Op.equal { return false; }
-            let rhs = m.node(cmp.b);
-            if rhs.tag == core::Tag.constant && rhs.b == 0 {
-                reloc::unpatchableOperand(kc.unit, cmp.b);
-                selection.threshold = rhs.a;
+            let fixed, cutoff = loopLiteral(m, cmp.b);
+            if fixed {
+                selection.threshold = cutoff;
             } else {
                 let binding = localRef(m, cmp.b);
                 if binding == 0 || kc.caps_from_env { return false; }
@@ -5714,24 +5720,21 @@ fn predictableFilter(g: Generator&, f: const Fn&, idx: i64, depth: u32, selectio
         } else {
             if cmp.op != core::Op.equal && cmp.op != core::Op.not_equal { return false; }
             let rem = m.node(cmp.a);
-            let rhs = m.node(cmp.b);
-            if rem.tag != core::Tag.scalar || localRef(m, rem.a) != param || rem.b == 0 ||
-                rhs.tag != core::Tag.constant || rhs.b != 0 { return false; }
-            let amount = m.node(rem.b);
-            if amount.tag != core::Tag.constant || amount.b != 0 { return false; }
-            var divisor = amount.a;
+            if rem.tag != core::Tag.scalar || localRef(m, rem.a) != param || rem.b == 0 { return false; }
+            // Editing an impossible residue can enable seeking. Record
+            // both literals even when this version needs a scalar loop.
+            let fixed, residue = loopLiteral(m, cmp.b);
+            var known, divisor = loopLiteral(m, rem.b);
+            if !fixed || !known { return false; }
             if rem.op == core::Op.bit_and && divisor != 0xffffffff && (divisor & (divisor + 1)) == 0 {
                 divisor += 1;
             } else if rem.op != core::Op.rem || divisor == 0 { return false; }
-            if rhs.a >= divisor || (cmp.op == core::Op.not_equal && divisor != 2) { return false; }
-            reloc::unpatchableOperand(kc.unit, rem.b);
-            reloc::unpatchableOperand(kc.unit, cmp.b);
+            if residue >= divisor || (cmp.op == core::Op.not_equal && divisor != 2) { return false; }
             selection.stride = divisor;
-            selection.residue = if cmp.op == core::Op.not_equal { 1 - rhs.a } else { rhs.a };
+            selection.residue = if cmp.op == core::Op.not_equal { 1 - residue } else { residue };
         }
         selection.at = depth;
     }
-    if kc.kind == 1 { g.recordInlined(kc.unit, kc.id); }
     return true;
 }
 
@@ -5808,19 +5811,49 @@ fn streamYield(g: Generator&, m: const Module&, stmts: const u32[:], acc: u32, x
     return forward, item.a, b;
 }
 
+// A single use binding supplies the filter condition or the emitted
+// value. Check the original argument before following the captured function.
+fn streamYieldMapper(g: const Generator&, f: const Fn&, kc: const KnownClosure&, stmts: const u32[:],
+    item: u32, value: u32) -> i64 {
+    let m .= g.units[kc.unit - 1];
+    let bind = m.node(stmts[2]);
+    if bind.tag != core::Tag.bind || bind.c >= 2 || bind.a == 0 { return -1; }
+    if stmts.len == 5 {
+        if localRef(m, m.node(stmts[3]).a) != bind.a || localRef(m, value) != item { return -1; }
+    } else if stmts.len != 7 || localRef(m, value) != bind.a { return -1; }
+    let call = m.node(bind.b);
+    if call.tag != core::Tag.apply || localRef(m, call.b) != item { return -1; }
+    return lookupCapKC(g, f, kc, localRef(m, call.a));
+}
+
 fn streamYieldTarget(g: Generator&, f: Fn&, idx: i64, stmts: const u32[:], acc: u32, x: u32,
-    selection: StreamSelection&) -> i64 {
+    selection: StreamSelection&, depth: u32 = 0) -> i64 {
     let kc .= f.known_closures[idx];
     let m .= g.units[kc.unit - 1];
-    if stmts.len != 6 { return -1; }
-    let forward, item, b = streamYield(g, m, stmts, acc, x);
+    let forward, item, value = streamYield(g, m, stmts, acc, x);
     if forward == 0 { return -1; }
-    var used = false;
-    var budget: i64 = 128;
-    if !isPureNonTrappingPushExpr(g, f, m, b, item, used, budget, idx) { return -1; }
-    // A typed stream parameter inserts a yield of the original item.
-    if localRef(m, b) != item { selection.consecutive = false; }
-    return lookupCapKC(g, f, kc, forward);
+    let next = lookupCapKC(g, f, kc, forward);
+    if next < 0 { return -1; }
+    if stmts.len == 6 {
+        var used = false;
+        var budget: i64 = 128;
+        if !isPureNonTrappingPushExpr(g, f, m, value, item, used, budget, idx) { return -1; }
+        if localRef(m, value) != item { selection.consecutive = false; }
+    } else if stmts.len == 4 {
+        if localRef(m, value) != item || !predictableCondition(g, kc, item, m.node(stmts[2]).a, depth, selection) {
+            return -1;
+        }
+    } else {
+        let mapper = streamYieldMapper(g, f, kc, stmts, item, value);
+        if next < idx && mapper >= 0 { selection.forwards = true; }
+        if stmts.len == 5 {
+            if !predictableFilter(g, f, mapper, depth, selection) { return -1; }
+        } else {
+            if !pureStreamMapper(g, f, mapper, false) { return -1; }
+            selection.consecutive = false;
+        }
+    }
+    return next;
 }
 
 // A wrapper occupies one word before the downstream accumulator, either
@@ -6658,13 +6691,13 @@ fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u3
             bounds[depth] = kind;
             ty = pair[1];
             idx = next;
-        } else if stmts.len == 6 {
+        } else {
             ty = streamPayload(g, ty);
             if ty == 0 { return 0; }
-            idx = streamYieldTarget(g, f, idx, stmts, acc, x, selection);
+            idx = streamYieldTarget(g, f, idx, stmts, acc, x, selection, depth);
             if idx < 0 { return 0; }
             bounds[depth] = StreamBound.forward;
-        } else { return 0; }
+        }
         depth += 1;
     }
     return 0;
@@ -7684,18 +7717,11 @@ fn producerStage(g: Generator&, f: Fn&, kc: const KnownClosure&, stmts: const u3
         if !streamExpression(g, stage, reduction) { return -1; }
         return next;
     }
-    let bind = m.node(stmts[2]);
-    if bind.tag != core::Tag.bind || bind.c >= 2 || bind.a == 0 { return -1; }
-    let call = m.node(bind.b);
-    if call.tag != core::Tag.apply || localRef(m, call.b) != item { return -1; }
-    let mapper = lookupCapKC(g, f, kc, localRef(m, call.a));
+    let mapper = streamYieldMapper(g, f, kc, stmts, item, value);
     if stmts.len == 5 {
-        if localRef(m, m.node(stmts[3]).a) != bind.a || localRef(m, value) != item { return -1; }
         reduction.divisor = streamDivisor(g, f, mapper);
         if reduction.divisor == 0 { return -1; }
-    } else if localRef(m, value) != bind.a || !streamMapStage(g, f, mapper, pair, input, reduction) {
-        return -1;
-    }
+    } else if !streamMapStage(g, f, mapper, pair, input, reduction) { return -1; }
     return next;
 }
 

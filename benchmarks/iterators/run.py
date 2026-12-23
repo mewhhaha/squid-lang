@@ -128,6 +128,13 @@ def buffers(size):
     return {case: result & 0xFFFFFFFF for case, result in sums.items()}
 
 
+def seeking(size):
+    total = sum(3 * i + 2 for i in range(size, size + 7))
+    expected = dict.fromkeys(["filter", "selected", "typed", "direct", "mapped", "two"], total)
+    expected["cutoff"] = sum(range(2 * size, 2 * size + 7))
+    return expected
+
+
 def producers(size):
     values = [(i * 73 + 19) & 255 for i in range(size)]
     mixed = sum((x * 3 + 5) ^ (x >> 2) for x in values)
@@ -157,6 +164,7 @@ def sequences(size):
 
 
 SUITES = {
+    "seeking": seeking,
     "producers": producers,
     "sequences": sequences,
     "pipelines": pipelines,
