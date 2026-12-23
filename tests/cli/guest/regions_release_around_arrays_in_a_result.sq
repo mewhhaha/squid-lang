@@ -1,0 +1,107 @@
+// A region frees its scratch when the arrays in its result are plain ones.
+@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => xs.at i
+@[noinline]
+func scratch (n: U32): U32 => (@array.fill 4096 n).at (n % 4096)
+type Shape is data = $None | $One (U32, #[U32]) | $Two (#[U32], U32) | $Flag U32
+type Wide is data = $Wide {
+  a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32,
+  i: U32, j: U32, k: U32, l: U32, m: U32, n: U32, o: U32, p: U32,
+  xs: #[U32], ys: #[F32],
+}
+@[noinline]
+func weigh (s: Shape): U32 =>
+  case s of
+    $None => 1
+    $One (k, xs) => k + read xs 0
+    $Two (xs, k) => 100 + (read xs 1) * k
+    $Flag k => 1000 + k
+
+io record (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0..n:
+    let out: { xs: #[U32], extra: U32 } = region:
+      let tmp = @array.fill 4096 i
+      return { xs: #[read tmp (i % 4096)], extra: tmp.at 3 }
+    sum := (sum * 31) + (read out.xs 0) + out.extra
+  return sum
+
+io pair (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0..n:
+    let both: (#[U32], #[U32]) = region:
+      let tmp = @array.fill 4096 i
+      let big = @array.fill (i % 40) i
+      let grown: #[U32] = #[]
+      for j in 0..(i % 70):
+        grown := grown.push (j + tmp.at 1)
+      return (big.push 3, grown)
+    let (a, b) = both
+    sum := (sum * 31) + a.length + b.length + a.at (a.length - 1)
+    if b.length > 2: sum := sum + b.at 2
+  return sum
+
+io shapes (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0..n:
+    let out: Shape = region:
+      let tmp = @array.fill 4096 i
+      if (i % 4) == 0: return $None
+      if (i % 4) == 1: return $One (10, #[tmp.at 5])
+      if (i % 4) == 2: return $Two (#[1, tmp.at 9], 3)
+      return $Flag (tmp.at 0)
+    sum := (sum * 31) + weigh out
+  return sum
+
+io wide (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0..n:
+    let out: Wide = region:
+      let tmp = @array.fill 4096 i
+      return $Wide { a: i, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8, j: 9, k: 10, l: 11, m: 12, n: 13, o: 14, p: tmp.at 2, xs: #[tmp.at 1, 7], ys: #[1.5] }
+    sum := (sum * 31) + out.a + out.p + out.o + (read out.xs 0) + read out.xs 1
+    if out.ys.at 0 != 1.5: return 0
+  return sum
+
+io maybe (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0..n:
+    let out: Maybe #[U32] = region:
+      let tmp = @array.fill 4096 i
+      if (i % 3) == 0: return $Nothing
+      return $Just #[tmp.at 1, i]
+    sum := case out of
+      $Just xs => (sum * 31) + (xs.at 0) + xs.at 1
+      $Nothing => sum + 1
+  return sum
+
+io kept (n: U32): U32 =>
+  let rows: #[{ xs: #[U32], id: U32 }] = Array.with_capacity n
+  for i in 0..n:
+    let out: { xs: #[U32], id: U32 } = region:
+      let tmp = @array.fill 4096 i
+      return { xs: #[tmp.at 1, i * 2], id: i }
+    rows := rows.push out
+  let sum = 0u32
+  for row in rows:
+    sum := (sum * 31) + (read row.xs 0) + (read row.xs 1) + row.id
+  return sum
+
+io early (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0..n:
+    let outside = #[i, i + 1]
+    let out: { xs: #[U32], id: U32 } = region:
+      let tmp = @array.fill 4096 i
+      if i % 2 == 0: return { xs: @copy outside, id: tmp.at 0 }
+      return { xs: #[4, 5], id: 1 }
+    sum := (sum * 31) + (read out.xs 1) + out.id
+  return sum
+
+io last_one (n: U32): U32 =>
+  let state: { xs: #[U32], id: U32 } = { xs: #[1], id: 0 }
+  for i in 0..n:
+    state := region:
+      let tmp = @array.fill 4096 i
+      return { xs: #[tmp.at 1 + state.xs.at 0], id: i }
+  return (read state.xs 0) + state.id

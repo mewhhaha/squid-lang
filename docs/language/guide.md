@@ -3928,9 +3928,11 @@ Squid provides composable, compiler-verified concurrency and deterministic memor
    (`SQUID_THREADS=N`) and combine `@par_reduce` partials in fixed deterministic
    order, keeping even `F32`/`F64` reductions bit-exact across thread counts.
 3. **`region:`** — deterministic `O(1)` scratch arena scope. Any temporary
-   arrays created inside `region:` rewind automatically on exit (while an owned
-   returned array is promoted/detached cleanly), and escaping views, references,
-   closures, or frozen handles are statically rejected.
+   arrays created inside `region:` rewind automatically on exit, and escaping
+   views, references, closures, or frozen handles are statically rejected. Arrays
+   of plain elements survive as the result, alone or inside a tuple, record or
+   variant. A small one is copied out of the scratch once; one that grew onto the
+   heap keeps its storage.
 4. **Zero-copy host views (`&[T]`) & stdlib scaling structures** — `io` entries
    can accept read-only `&[U8]`..`&[F64]` views (or `(meta, &[T])`) mapped
    directly from host memory (`squid:host_ro`, memory 1) without packet copies.

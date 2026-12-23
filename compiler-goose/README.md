@@ -71,7 +71,10 @@ are declined as stale.
   regenerates `src/source_identity.goose`. Standard development and release
   builds reuse object files by C content, native headers, compiler digest,
   compiler flags and platform. They still refresh the embedded prelude and
-  link the executable. Custom `--cflag` builds use temporary objects because
+  link the executable. Development builds split the C into one unit per CPU
+  and compile the units side by side. `--units N` picks the count for any
+  build, `--pgo` included. Release builds keep one unit, which takes longer
+  to compile and lets Clang inline across the whole program. Custom `--cflag` builds use temporary objects because
   their options can reference external inputs such as a training profile.
 
 For a local profile-guided build, use `sh compiler-goose/build.sh --pgo`.

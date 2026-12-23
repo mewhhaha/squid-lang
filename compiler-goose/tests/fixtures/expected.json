@@ -125,11 +125,11 @@
      "syntax_nodes": 11690,
      "type_nodes": 1989,
      "type_versions": 200,
-     "wasm_bytes": 22429
+     "wasm_bytes": 22441
     }
    ],
-   "wasm_bytes": 22429,
-   "wasm_sha256": "58248a6794d07ac757ae8c5f3de7bd58129b529705c76f7a381be059ec823ce2"
+   "wasm_bytes": 22441,
+   "wasm_sha256": "c093f8703dded7813224a01ecfdd3f8c7992e1b7d5f27a688be5fd0117514534"
   },
   "bottom_bindings.sq": {
    "exit": 0,
@@ -1240,11 +1240,11 @@
      "syntax_nodes": 34236,
      "type_nodes": 4462,
      "type_versions": 310,
-     "wasm_bytes": 23105
+     "wasm_bytes": 23378
     }
    ],
-   "wasm_bytes": 23105,
-   "wasm_sha256": "bb8398b4121a3ccb121b1f0379f5e3f8962aa21ee42a9835e6c5ee03f37563e1"
+   "wasm_bytes": 23378,
+   "wasm_sha256": "13f43ade159ab264085cdf98ae9f52f7e94e8701eeb398392fdaec72dee2f834"
   },
   "complete_rows.sq": {
    "exit": 0,
@@ -1363,11 +1363,11 @@
      "syntax_nodes": 34427,
      "type_nodes": 11248,
      "type_versions": 557,
-     "wasm_bytes": 24218
+     "wasm_bytes": 24513
     }
    ],
-   "wasm_bytes": 24218,
-   "wasm_sha256": "f580e9850c8dd4752d99f86643c76a9afb7eba155475626e19c48e896f5b25dd"
+   "wasm_bytes": 24513,
+   "wasm_sha256": "50136357adcf4035e7b4a07d1ea7ef67dafd1568514fbd21a85fb16c16b0a8e0"
   },
   "consumer_extrema.sq": {
    "exit": 0,
@@ -1486,11 +1486,11 @@
      "syntax_nodes": 34272,
      "type_nodes": 5354,
      "type_versions": 345,
-     "wasm_bytes": 21296
+     "wasm_bytes": 21591
     }
    ],
-   "wasm_bytes": 21296,
-   "wasm_sha256": "7fc0c554df2847b199471afefb7f2e180ab976f49eb1182285b185130ed4c19a"
+   "wasm_bytes": 21591,
+   "wasm_sha256": "a39f76e46f6d99fe1f8acbc23e3ada9dc90a134c2bf360f106204e35d808b3fd"
   },
   "consumer_nested.sq": {
    "exit": 0,
@@ -2122,11 +2122,11 @@
      "syntax_nodes": 244,
      "type_nodes": 671,
      "type_versions": 112,
-     "wasm_bytes": 6995
+     "wasm_bytes": 7268
     }
    ],
-   "wasm_bytes": 6995,
-   "wasm_sha256": "76560e627202de01496441c5ec86164331fba7846422f2af2ec9d04c1eae3075"
+   "wasm_bytes": 7268,
+   "wasm_sha256": "73bae2acc6da017b485659f77258cc27341dec0b34bcd84ef973bc9c137078bd"
   },
   "direct/closures.sq": {
    "exit": 0,
@@ -2245,11 +2245,11 @@
      "syntax_nodes": 720,
      "type_nodes": 861,
      "type_versions": 147,
-     "wasm_bytes": 8022
+     "wasm_bytes": 8034
     }
    ],
-   "wasm_bytes": 8022,
-   "wasm_sha256": "b40cfe6e3f8cdfc05efdcd654a90bc56a4430687aacb26767e4031a2c5eb1c6c"
+   "wasm_bytes": 8034,
+   "wasm_sha256": "41f71265ad5521f0c5bce87360d734c97f96f49846282355bca44ad52607b50e"
   },
   "direct/constants.sq": {
    "exit": 0,
@@ -4034,11 +4034,11 @@
      "syntax_nodes": 803,
      "type_nodes": 777,
      "type_versions": 132,
-     "wasm_bytes": 10636
+     "wasm_bytes": 10684
     }
    ],
-   "wasm_bytes": 10636,
-   "wasm_sha256": "d858822de06d3190c04e9ec63e1c7455253ff579c84b3145aa3f807dbf7e8e4d"
+   "wasm_bytes": 10684,
+   "wasm_sha256": "da47caddc1dc9d6630acc316332e1b429b5e6669b0c8f1b60b2c2c10048b712c"
   },
   "flow_limits.sq": {
    "exit": 0,
@@ -5627,11 +5627,11 @@
      "syntax_nodes": 107,
      "type_nodes": 334,
      "type_versions": 37,
-     "wasm_bytes": 5209
+     "wasm_bytes": 5482
     }
    ],
-   "wasm_bytes": 5209,
-   "wasm_sha256": "cc2d2474569f9f6897d38a12cc3b5cf2465fd92337b704dacc7b93d37eef7cbd"
+   "wasm_bytes": 5482,
+   "wasm_sha256": "0934eaf20beed33a6f889863956455abbb0cf932d44748822b2a839450cea132"
   },
   "merged_index_runs.sq": {
    "exit": 0,
@@ -6609,11 +6609,11 @@
      "syntax_nodes": 33931,
      "type_nodes": 2533,
      "type_versions": 153,
-     "wasm_bytes": 12264
+     "wasm_bytes": 12559
     }
    ],
-   "wasm_bytes": 12264,
-   "wasm_sha256": "45315d342083b0a11c3161efa15cc51d120abc2d1670747bdd0a85f717b86d7b"
+   "wasm_bytes": 12559,
+   "wasm_sha256": "2606ab200040cd886f952b3bf158c810793ce864a6b273039b451aeefeb6c04c"
   },
   "owned_callbacks/producers.sq": {
    "exit": 1,
@@ -7368,11 +7368,11 @@
      "syntax_nodes": 34683,
      "type_nodes": 8144,
      "type_versions": 459,
-     "wasm_bytes": 23981
+     "wasm_bytes": 24254
     }
    ],
-   "wasm_bytes": 23981,
-   "wasm_sha256": "3a42dd48ce37394ca9de36e4386caa59545338d1fcd1e86df8b438cd759aaf60"
+   "wasm_bytes": 24254,
+   "wasm_sha256": "a748c0592e146359b8cd11fd7a33e0f1f5399f2965ec236de690f0ed3fdd9299"
   },
   "push-consumer/helpers.sq": {
    "exit": 1,
@@ -7662,11 +7662,11 @@
      "syntax_nodes": 392,
      "type_nodes": 669,
      "type_versions": 93,
-     "wasm_bytes": 7787
+     "wasm_bytes": 7813
     }
    ],
-   "wasm_bytes": 7787,
-   "wasm_sha256": "5935ce98e541ddb788fdfa34f8170a4e4392b4da33db3f479d979def87c2edb2"
+   "wasm_bytes": 7813,
+   "wasm_sha256": "341bbb8ed5969dcebf8a71d9aad2f0074ab7ff6b4fcf29286f42b27dcf6f10a7"
   },
   "replaced_record_minimum.sq": {
    "exit": 0,
@@ -8257,11 +8257,11 @@
      "syntax_nodes": 194,
      "type_nodes": 382,
      "type_versions": 60,
-     "wasm_bytes": 8316
+     "wasm_bytes": 9441
     }
    ],
-   "wasm_bytes": 8316,
-   "wasm_sha256": "d15f6244feb87f3683d4910bda437288eb188775635d5ba2ab348d1a709594b0"
+   "wasm_bytes": 9441,
+   "wasm_sha256": "aa2505d542bbe33f4ec4f211f421b15678ac07157cd97fdbc0b7bd67f94d44aa"
   },
   "staged_catalog.sq": {
    "exit": 0,
@@ -8832,11 +8832,11 @@
      "syntax_nodes": 34403,
      "type_nodes": 3683,
      "type_versions": 252,
-     "wasm_bytes": 13444
+     "wasm_bytes": 13741
     }
    ],
-   "wasm_bytes": 13444,
-   "wasm_sha256": "b85b9ff24ca8a54f4760df98450307ec02f41b67e11147f8c828a5b0f77f0117"
+   "wasm_bytes": 13741,
+   "wasm_sha256": "26a938561fd1a1f4deeb115b74d5f937919ecf2ab0ed6133baec44bbc2c941c9"
   },
   "stream_dormant.sq": {
    "exit": 0,
@@ -8914,11 +8914,11 @@
      "syntax_nodes": 34167,
      "type_nodes": 8151,
      "type_versions": 441,
-     "wasm_bytes": 26314
+     "wasm_bytes": 27133
     }
    ],
-   "wasm_bytes": 26314,
-   "wasm_sha256": "34ad877a9c0c9a2f5d936f21b618959bc9e946a4b51fd92a290a0c617980f495"
+   "wasm_bytes": 27133,
+   "wasm_sha256": "f19ad64b9b2e9a30b6452c08e0711bc7895d17d7729ceded0f6db26e913e9863"
   },
   "stream_for.sq": {
    "exit": 0,
@@ -8996,11 +8996,11 @@
      "syntax_nodes": 34486,
      "type_nodes": 6543,
      "type_versions": 354,
-     "wasm_bytes": 21594
+     "wasm_bytes": 22686
     }
    ],
-   "wasm_bytes": 21594,
-   "wasm_sha256": "c77401680e6b977bc98c8b0fde35c0597b3989cdd567a8858c2c17368eb7a7e7"
+   "wasm_bytes": 22686,
+   "wasm_sha256": "a7e45da9c4405ca3904f99a51b541be87362680c86febb63ca6d895ca4742f58"
   },
   "stream_index_borrow.sq": {
    "exit": 1,
@@ -9133,11 +9133,11 @@
      "syntax_nodes": 34086,
      "type_nodes": 7330,
      "type_versions": 384,
-     "wasm_bytes": 14155
+     "wasm_bytes": 14723
     }
    ],
-   "wasm_bytes": 14155,
-   "wasm_sha256": "3db929e8a41fdee49fda465e9bec3964d3cad0c1d622f8ba9e4a9c11b578b938"
+   "wasm_bytes": 14723,
+   "wasm_sha256": "9a83271083b7728707adf08a006bf596a3f19889d0b52670fa8cfe182d6e919c"
   },
   "stream_methods/items.sq": {
    "exit": 1,
@@ -9523,11 +9523,11 @@
      "syntax_nodes": 34406,
      "type_nodes": 10307,
      "type_versions": 505,
-     "wasm_bytes": 31641
+     "wasm_bytes": 32755
     }
    ],
-   "wasm_bytes": 31641,
-   "wasm_sha256": "18fe4b133215700101436575f41e86cdae151816a52628383eb96d71fc2ae1d7"
+   "wasm_bytes": 32755,
+   "wasm_sha256": "16d8751672d189278626ee5fa2676e55bba8bb988cb956103cd60a07b36eea33"
   },
   "stream_selected.sq": {
    "exit": 0,
@@ -9564,11 +9564,11 @@
      "syntax_nodes": 34139,
      "type_nodes": 2414,
      "type_versions": 153,
-     "wasm_bytes": 10273
+     "wasm_bytes": 10570
     }
    ],
-   "wasm_bytes": 10273,
-   "wasm_sha256": "2b629908050d8ba16d2be920828c2ad20d49ed20e2b4e7efc46541738a259977"
+   "wasm_bytes": 10570,
+   "wasm_sha256": "81427901d24bf752dcaf080f89a3432066655a1151ddb38f8e56c3774848dc2c"
   },
   "stream_sequences.sq": {
    "exit": 0,
@@ -10138,11 +10138,11 @@
      "syntax_nodes": 412,
      "type_nodes": 581,
      "type_versions": 102,
-     "wasm_bytes": 7052
+     "wasm_bytes": 7080
     }
    ],
-   "wasm_bytes": 7052,
-   "wasm_sha256": "650ffd34f6f7c6b0360bfe69cb1ae9e898d5ef31ade723da04b50df7f3ef4412"
+   "wasm_bytes": 7080,
+   "wasm_sha256": "1300cb4a28822f6672056641d3adf40ab4e44b84741fae5b130eb685068acfd4"
   }
  }
 }
