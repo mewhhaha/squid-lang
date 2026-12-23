@@ -133,7 +133,7 @@ fn scanBody(graph: Graph&, units: const Module[:], m: const Module&, root: u32, 
             project => {
                 let receiver = m.types.node(m.typeOf(n.a)).tag;
                 if receiver != types::Tag.record && receiver != types::Tag.product { linkMember(graph, m, vertex, m.projection(n.b).field); }
-                else if holdsFunction(m, id) { link(graph, vertex, unknown); }
+                if holdsFunction(m, id) { link(graph, vertex, unknown); }
             },
             array_op => { if holdsFunction(m, id) { link(graph, vertex, unknown); } },
             associated => { if n.c != 0 { linkMember(graph, m, vertex, n.c); } },

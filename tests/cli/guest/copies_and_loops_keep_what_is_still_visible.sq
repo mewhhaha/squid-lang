@@ -67,3 +67,26 @@ io paired (n: U32): U32 =>
   c[0] := 5
   let (size, kept) = held
   return c.at 0 * 100 + size * 10 + kept.at 0
+func grown (xs: #[U32]): #[U32] => xs.copy.push 5
+io length_after_call (n: U32): U32 =>
+  let base = @array.fill 8 n
+  let a = grown base
+  return a.length * 100 + base.length
+io length_after_alias (n: U32): U32 =>
+  let base = @array.fill 8 n
+  let k = base
+  let c = k.copy
+  c := c.push 5
+  return c.length * 100 + base.length
+io length_after_closure (n: U32): U32 =>
+  let base = @array.fill 8 n
+  let f = func (xs: #[U32]) => (xs.copy.push 5).length
+  let a = f base
+  return a * 100 + base.length
+io length_as_bound (n: U32): U32 =>
+  let base = @array.fill 8 n
+  let a = grown base
+  let steps = 0u32
+  for i in 0..base.length:
+    steps := steps + 1
+  return a.length * 100 + steps
