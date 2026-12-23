@@ -188,8 +188,8 @@
     "lint": "b5fc0c9c5649568008a06437ff609017a5b1a830925cc400df6a43bcecbb3d3f"
   },
   "std/grid.sq": {
-    "fmt": "7bf3188cdb1a918a39a4075fdc0678acdb6c22cc738e145a5b15c0e77d2b511a",
-    "lint": "537e7e1bcb0d103767ab0547041a45637b83926daf69153365d0484a7eb97e1b"
+    "fmt": "6f4ccb0ef5b5a2284a5babc07bbfc571113f39bacd780fd0d757222e265579a8",
+    "lint": "467bec667682a03af2d1e9e9982648f1d54e006c066c5e376cb56a8a8df077c9"
   },
   "std/hash.sq": {
     "fmt": "883145335fad9facec05a5f5090edbe02896edcaa9723eb0d78d70a6dc6f1d94",

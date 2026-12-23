@@ -12,6 +12,6 @@ io flipped (cells: U32): U32 =>
   let g = $grid.Grid { cells: @array.fill cells 1u32, width: 2, height: 3 }
   return g.flip_h.cells.length + g.flip_v.cells.length + (g.subgrid 0 0 2 3).cells.length
 
-pub io mapped cells =>
-  let g = $Grid { cells: @array.fill cells 3u32, width: 2u32, height: 3u32 }
-  return (grid.map (fn x => x + 1) g).cells.length
+io mapped (cells: U32): U32 =>
+  let g = $grid.Grid { cells: @array.fill cells 1u32, width: 2, height: 3 }
+  return (g.map (func x => x + 1)).cells.length
