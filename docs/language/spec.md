@@ -1407,11 +1407,13 @@ let score = fork world:
     push traversal and resumes at its lexical destination. Producers must
     propagate a consumer stop before producing another item.
   - Ranges and known indexed storage retain direct traversal. Known
-    function sources receive the step and seed directly. A known nominal
-    type with `drive_steps` and no `iter` uses that push method. Other
-    known iterables use `iter` and `next`. When the receiver type is unresolved,
-    the loop constrains the consumer and seed together and selects
-    `drive_steps` at specialization. The prelude supplies implementations
+    function sources receive the step and seed directly. A type that declares
+    `drive_steps` uses that push method, whether or not it also declares
+    `iter`. Other iterables use `iter` and `next`. The choice is the same
+    when the receiver type is unresolved: the loop constrains the consumer
+    and seed together and selects `drive_steps` at specialization. The
+    prelude's own ranges and cursors yield the same items through both
+    protocols, and the compiler may use either for them. The prelude supplies implementations
     for functions, arrays, views, packed arrays, sequences, array and
     sequence cursors, and forward, reversed and stepped ranges. A cursor
     streams only the remaining items. An array cursor at or beyond the
@@ -1423,12 +1425,15 @@ let score = fork world:
     An explicit `Seq.iter` cursor borrows its sequence. Calling `next` twice on
     the same cursor reads the same position. The returned cursor advances
     by one element.
-  - A push step takes ownership of its state. If a loop carries an
-    unowned, non-scalar parameter, an unresolved source must support
-    cursor traversal. For example, updating the count in a borrowed
-    record need not consume the record's other fields. To use a push
-    source here, carry just the scalar count and update the record
-    after the loop, or take ownership of the record.
+  - A push step takes ownership of its state. In a loop over a push source,
+    or a source whose type is unresolved, a borrowed parameter cannot carry
+    storage such as an array, a view, or a record holding one, even when the
+    loop changes just a scalar field of it. Such a loop is a
+    `loop_ownership` error. Carry the changed part in a local and rebuild the
+    value after the loop, or take the parameter with `own`. Values without
+    storage are copied and need no `own`. A loop over a known cursor or
+    indexed source can still update a scalar field of a borrowed record in
+    place.
   - `for[label]? pat := in place:` (value-semantic in-place element update;
     `for let pat := in` is rejected). `place` must denote a local variable or
     field/index place (`xs`, `state.tokens`, `grid[r]`) holding an owned

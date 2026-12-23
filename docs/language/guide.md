@@ -1572,9 +1572,38 @@ The compiler specializes a generic `for pattern in values` when the concrete
 source is an array or view. It uses the same indexed traversal as a loop with
 an explicit array or view type. This works inside user-defined functions as
 well as `iter.from_iterable`. It does not depend on function names or an
-`@[inline]` annotation. A user-defined iterable keeps its own `iter` and
-`next` behavior, even when it stores an array or view internally. Explicit
-cursor calls keep their ordinary meaning.
+`@[inline]` annotation. A user-defined iterable keeps its own traversal,
+even when it stores an array or view internally. Explicit cursor calls keep
+their ordinary meaning.
+
+A type can also define `drive_steps`, which pushes its items to the loop. A
+stream is the short way to write one:
+
+```squid
+func Countdown.drive_steps (cursor: Countdown): [U32] => produce:
+  let $Countdown remaining = cursor
+  for i in 0..remaining:
+    yield remaining - i
+```
+
+When a type has `drive_steps`, every `for` loop and comprehension uses it. It
+makes no difference whether the function holding the loop knows the type or is
+generic. Keep `iter` and `next` as well if callers need to pull items by hand,
+and make both give the same items.
+
+A producer takes over the values a loop updates and hands them back at the
+end. A loop over a type with `drive_steps`, or over an unannotated input in a
+generic function, therefore can't update an array or view held by a borrowed
+parameter. The `loop_ownership` error reports this. Update a local copy of the
+part that changes and rebuild the value after the loop:
+
+```squid
+func observe items -> (summary: Summary): Summary =>
+  let mask = summary.mask
+  for x in items:
+    mask := self | (1u32 << x)
+  return $Summary { rows: summary.rows, mask }
+```
 
 An array or sequence cursor borrows its input. Use `let c = values.iter`
 for a read-only walk. Pulling `c.next` twice reads the same element. Use
