@@ -24,7 +24,7 @@ The scalar example prints `42`. The last command checks the process
 protocol, uses WABT's `wat2wasm` for isolation tests and runs the Squid suites.
 
 Rebuild the host with `just build-goose-host`. The build verifies and caches
-upstream [wtime 0.18.34](https://github.com/mewhhaha/wtime/commit/2d9c4bdbc5f46ac35841c64487cf5dcbef3fd982)
+upstream [wtime 0.18.43](https://github.com/mewhhaha/wtime/commit/40357db162daed02528e1d9611f1e582b33ed5c6)
 directly with no local patch. The interpreter keeps values in registers through
 nested blocks, conditions and loops, including common 128-bit vector
 operations. Ordinary runs use a short dispatch loop with a 512-slot
@@ -46,7 +46,7 @@ Consecutive F32 field copies preserve their bits and use the same memory
 checks as single accesses. Metered execution retains instruction accounting.
 
 On all supported targets, `python3 scripts/goose_wtime.py` installs the
-upstream `v0.18.34` `wtime-cli` and `wtime-aot` binaries directly.
+upstream `v0.18.43` `wtime-cli` and `wtime-aot` binaries directly.
 
 Set `WTIME_ROOT` to test a local Goose wtime checkout.
 `GOOSEW_BIN` and `CC` override the build tools. To install standalone Goose wtime tools for
