@@ -6,7 +6,7 @@ specific check from the repository root after building, use the commands below.
 | Command | What it checks |
 | --- | --- |
 | `build/squid test tests/cli/rejected` | Each of 418 invalid programs must produce the diagnostic named in its first line. |
-| `python3 tests/cli/test_guests.py` | Check 1081 calls, including 89 expected traps. Compare retained and fresh Wasm from 332 programs with different worker counts. |
+| `python3 tests/cli/test_guests.py` | Check 1091 calls, including 94 expected traps. Compare retained and fresh Wasm from 332 programs with different worker counts. |
 | `python3 -m unittest discover -s tests/cli -p test_codegen.py` | Inspect instructions with WABT and exercise callbacks, memory, SIMD and trap recovery on live Node.js 24 Wasm instances. |
 | `python3 -m unittest discover -s tests/cli -p test_assets.py` | Check native asset readers, overlays, manifest contents, diagnostics and rollback. |
 | `python3 -m unittest discover -s tests/cli -p test_projects.py` | Check retained edits, specialization, cache recovery, compiler work budgets and Ink render streams. |
