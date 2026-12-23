@@ -1,0 +1,118 @@
+// Four stages at a time let the same code cross the inlining boundary.
+// Both versions apply the same callbacks to the same lazy range.
+import * as iter from "std/iter"
+
+@[inline]
+func mapped (f: a -> b ! { | e }) -> (source: [a]): [b] => produce:
+  for x in source:
+    use y <- f x
+    yield y
+
+@[inline]
+func filtered (pred: a -> Bool ! { | e }) -> (source: [a]): [a] => produce:
+  for x in source:
+    use keep <- pred x
+    if keep:
+      yield x
+
+@[inline]
+func map_iter n -> offset -> (source: [U32]): [U32] =>
+  return source
+    |> iter.map (func x => (x * n + offset + 1) & 65535)
+    |> iter.map (func x => (x * n + offset + 2) & 65535)
+    |> iter.map (func x => (x * n + offset + 3) & 65535)
+    |> iter.map (func x => (x * n + offset + 4) & 65535)
+
+io map_iter_8 (n: U32): U32 =>
+  iter.range 0 n |> map_iter n 0 |> map_iter n 4 |> iter.sum
+
+io map_iter_12 (n: U32): U32 =>
+  iter.range 0 n |> map_iter n 0 |> map_iter n 4 |> map_iter n 8 |> iter.sum
+
+io map_iter_16 (n: U32): U32 =>
+  iter.range 0 n |> map_iter n 0 |> map_iter n 4 |> map_iter n 8 |> map_iter n 12 |> iter.sum
+
+@[inline]
+func map_produce n -> offset -> (source: [U32]): [U32] =>
+  return source
+    |> mapped (func x => (x * n + offset + 1) & 65535)
+    |> mapped (func x => (x * n + offset + 2) & 65535)
+    |> mapped (func x => (x * n + offset + 3) & 65535)
+    |> mapped (func x => (x * n + offset + 4) & 65535)
+
+io map_produce_8 (n: U32): U32 =>
+  iter.range 0 n |> map_produce n 0 |> map_produce n 4 |> iter.sum
+
+io map_produce_12 (n: U32): U32 =>
+  iter.range 0 n |> map_produce n 0 |> map_produce n 4 |> map_produce n 8 |> iter.sum
+
+io map_produce_16 (n: U32): U32 =>
+  iter.range 0 n |> map_produce n 0 |> map_produce n 4 |> map_produce n 8 |> map_produce n 12 |> iter.sum
+
+@[inline]
+func filter_iter offset -> (source: [U32]): [U32] =>
+  return source
+    |> iter.filter (func x => x % 127 != offset + 1)
+    |> iter.filter (func x => x % 127 != offset + 2)
+    |> iter.filter (func x => x % 127 != offset + 3)
+    |> iter.filter (func x => x % 127 != offset + 4)
+
+io filter_iter_8 (n: U32): U32 =>
+  iter.range 0 n |> filter_iter 0 |> filter_iter 4 |> iter.sum
+
+io filter_iter_12 (n: U32): U32 =>
+  iter.range 0 n |> filter_iter 0 |> filter_iter 4 |> filter_iter 8 |> iter.sum
+
+io filter_iter_16 (n: U32): U32 =>
+  iter.range 0 n |> filter_iter 0 |> filter_iter 4 |> filter_iter 8 |> filter_iter 12 |> iter.sum
+
+@[inline]
+func filter_produce offset -> (source: [U32]): [U32] =>
+  return source
+    |> filtered (func x => x % 127 != offset + 1)
+    |> filtered (func x => x % 127 != offset + 2)
+    |> filtered (func x => x % 127 != offset + 3)
+    |> filtered (func x => x % 127 != offset + 4)
+
+io filter_produce_8 (n: U32): U32 =>
+  iter.range 0 n |> filter_produce 0 |> filter_produce 4 |> iter.sum
+
+io filter_produce_12 (n: U32): U32 =>
+  iter.range 0 n |> filter_produce 0 |> filter_produce 4 |> filter_produce 8 |> iter.sum
+
+io filter_produce_16 (n: U32): U32 =>
+  iter.range 0 n |> filter_produce 0 |> filter_produce 4 |> filter_produce 8 |> filter_produce 12 |> iter.sum
+
+@[inline]
+func mixed_iter n -> offset -> (source: [U32]): [U32] =>
+  return source
+    |> iter.map (func x => (x * n + offset + 1) & 65535)
+    |> iter.filter (func x => x % 127 != offset + 2)
+    |> iter.map (func x => (x * n + offset + 3) & 65535)
+    |> iter.filter (func x => x % 127 != offset + 4)
+
+io mixed_iter_8 (n: U32): U32 =>
+  iter.range 0 n |> mixed_iter n 0 |> mixed_iter n 4 |> iter.sum
+
+io mixed_iter_12 (n: U32): U32 =>
+  iter.range 0 n |> mixed_iter n 0 |> mixed_iter n 4 |> mixed_iter n 8 |> iter.sum
+
+io mixed_iter_16 (n: U32): U32 =>
+  iter.range 0 n |> mixed_iter n 0 |> mixed_iter n 4 |> mixed_iter n 8 |> mixed_iter n 12 |> iter.sum
+
+@[inline]
+func mixed_produce n -> offset -> (source: [U32]): [U32] =>
+  return source
+    |> mapped (func x => (x * n + offset + 1) & 65535)
+    |> filtered (func x => x % 127 != offset + 2)
+    |> mapped (func x => (x * n + offset + 3) & 65535)
+    |> filtered (func x => x % 127 != offset + 4)
+
+io mixed_produce_8 (n: U32): U32 =>
+  iter.range 0 n |> mixed_produce n 0 |> mixed_produce n 4 |> iter.sum
+
+io mixed_produce_12 (n: U32): U32 =>
+  iter.range 0 n |> mixed_produce n 0 |> mixed_produce n 4 |> mixed_produce n 8 |> iter.sum
+
+io mixed_produce_16 (n: U32): U32 =>
+  iter.range 0 n |> mixed_produce n 0 |> mixed_produce n 4 |> mixed_produce n 8 |> mixed_produce n 12 |> iter.sum

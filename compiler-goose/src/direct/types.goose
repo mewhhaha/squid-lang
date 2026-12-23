@@ -1776,12 +1776,28 @@ fn nominalOrdinal(self_: Types&, owner: const Module&, identity: types::NominalI
 // Values wider than this many words are passed and held as a pointer to an
 // immutable copy (decision 5: one fixed layout per type).
 let box_words: i64 = 16;
+let accumulator_words: u32 = 32;
 fn layoutSlice(self_: const Types&, slot: Slot) -> const ValType[:] { return self_.layout_words[slot.start..slot.start + slot.len]; }
 fn onePointer(self_: const Types&) -> const ValType[:] { return self_.layout_words[0..1]; }
-// A producer threads its owned tuple through a Step record at each
-// yield. Keep the handle and scalar locals flat through the wrappers.
-// Limit the exception to one owner and a bounded register footprint.
-fn ownerAccumulator(self_: Types&, ty: Ty) -> bool {
+fn stepRecord(self_: const Types&, ty: Ty) -> bool {
+    let n = self_.node(ty);
+    if n.tag != Tag.record || n.b != 2 { return false; }
+    let more = self_.recordField(ty, 0);
+    return more.ty == boolean && self_.spelling(more.name) == "more" &&
+        self_.spelling(self_.recordField(ty, 1).name) == "value";
+}
+fn stepPayload(self_: Types&, ty: Ty) -> Ty {
+    if self_.node(ty).tag != Tag.nominal { return 0; }
+    let cases, err = variants(self_, ty);
+    if err != Error.none || cases.len != 1 { return 0; }
+    let record = self_.variant_payloads[cases.payloads];
+    if !self_.stepRecord(record) { return 0; }
+    return self_.recordField(record, 1).ty;
+}
+
+// A producer threads a Step through each yield. Keep a bounded
+// number of scalar locals and at most one owner in registers.
+fn flatAccumulator(self_: Types&, ty: Ty) -> bool {
     var payload = ty;
     if self_.node(payload).tag == Tag.nominal {
         let cases, err = variants(self_, payload);
@@ -1790,7 +1806,21 @@ fn ownerAccumulator(self_: Types&, ty: Ty) -> bool {
     }
     let n = self_.node(payload);
     if n.tag == Tag.record && n.b == 2 && self_.recordField(payload, 0).ty == boolean {
+        let wrapper = payload;
         payload = self_.recordField(payload, 1).ty;
+        // Nested producers add a stop flag per layer. Spilling these
+        // scalar flags to a fresh box on every item defeats inlining.
+        if self_.node(payload).tag == Tag.nominal && self_.stepRecord(wrapper) {
+            for _ in 1..accumulator_words {
+                payload = self_.stepPayload(payload);
+                if payload == 0 { return false; }
+                if self_.node(payload).tag != Tag.nominal { break; }
+            }
+            match self_.node(payload).tag {
+                array, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_ => { return true; },
+                _ => {},
+            }
+        }
     }
     if self_.node(payload).tag != Tag.tuple { return false; }
     var owner = false;
@@ -1819,7 +1849,7 @@ fn boxed(self_: Types&, ty: Ty) -> bool, Error {
     let slot, error = flatSlot(self_, ty);
     if error != Error.none { return false, error; }
     let is_b = self_.meta[ty].recursive_.present ||
-        ((slot.len as i64) > box_words && (slot.len > 32 || !ownerAccumulator(self_, ty)));
+        ((slot.len as i64) > box_words && (slot.len > accumulator_words || !flatAccumulator(self_, ty)));
     if is_b {
         self_.meta[ty].boxed = 2;
         self_.meta[ty].reg_layout = Slot { true, 0, 1 };
