@@ -963,6 +963,8 @@ fn resolve(g: const Generator&, m: const Module&, target: BindingRef) -> Binding
     return current;
 }
 
+let function_receiver: NominalIdentity = NominalIdentity { 0, 0xfffffffc };
+
 // The associated-function family of a concrete receiver type.
 fn receiverIdentity(g: const Generator&, ty: Ty) -> NominalIdentity, bool {
     let n = g.types.node(g.types.carrier(ty));
@@ -983,7 +985,7 @@ fn receiverIdentity(g: const Generator&, ty: Ty) -> NominalIdentity, bool {
         array => { return NominalIdentity { 0, 0xffffffff }, true; },
         packed => { return NominalIdentity { 0xffffffff, storage::packed }, true; },
         seq => { return NominalIdentity { 0xffffffff, storage::seq }, true; },
-        function => { return NominalIdentity { 0, 0xfffffffc }, true; },
+        function => { return function_receiver, true; },
         // Storage capabilities are compiler-owned nominal identities.
         ref => { return NominalIdentity { 0xffffffff, storage::ref }, true; },
         view => { return NominalIdentity { 0xffffffff, storage::view }, true; },
@@ -1256,13 +1258,20 @@ fn findDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity
     let target, ok = lookupAssocGlobal(g, m.unit, id_u, id_d, kp, false);
     if !ok && member != 0 {
         let name = m.fieldSpelling(member);
-        if name.present && name.value == "drive_steps" {
-            // Match the checker's cursor-first default for drive_steps.
+        if name.present && (name.value == "drive_steps" || name.value == "stream_from") {
+            // Look up declared members only. Defaults must never supply
+            // the evidence for one another.
             let _, cursor = findNamedDispatchTarget(g, m, identity, "iter");
             if !cursor {
-                let _, seekable = findNamedDispatchTarget(g, m, identity, "stream_from");
-                let suffix, has_suffix = g.types.findName("drive_suffix");
-                if has_suffix && seekable { kp = suffix; }
+                if name.value == "drive_steps" {
+                    let _, seekable = findNamedDispatchTarget(g, m, identity, "stream_from");
+                    let suffix, has_suffix = g.types.findName("drive_suffix");
+                    if !has_suffix || !seekable { return target, false; }
+                    kp = suffix;
+                } else {
+                    let _, driver = findNamedDispatchTarget(g, m, identity, "drive_steps");
+                    if !driver { return target, false; }
+                }
             }
             return lookupAssocGlobal(g, m.unit, 0, types::iterable_receiver, kp, false);
         }
@@ -2198,6 +2207,49 @@ recursive fn matchMethodParts(g: Generator&, caller: const Module&, wanted: u32,
     if err == Error.none { g.types.match_(caller, wanted, known, env); }
 }
 
+// A method may return a producer whose accumulator is chosen by its
+// consumer. Match the actual function member in both directions. The
+// producer fixes the item, and the consumer supplies the state.
+recursive fn matchFunctionUse(g: Generator&, m: const Module&, span: types::List, source: u32, env: Env&,
+    owner: const Module&, supplied: u32, partial: Env&, depth: u32 = 0) {
+    if depth >= 32 { return; }
+    for goal in m.obligations[span.start..span.start + span.len] {
+        if goal.kind == types::ObligationKind.field && goal.ty == source && goal.result != 0 {
+            let target, ok = dispatchTarget(g, m, function_receiver, goal.name, Operator.none);
+            if !ok || !g.hasUnit(target.unit) { continue; }
+            let tm .= g.units[target.unit - 1];
+            let method = tm.types.node(tm.binding(target.binding).ty);
+            if method.tag != types::Tag.function || tm.types.node(method.a).tag != types::Tag.function { continue; }
+            var use_env = Env {};
+            matchMethodParts(g, tm, method.a, use_env, owner, supplied, partial, 0);
+            if goal.result != source && m.types.node(goal.result).tag == types::Tag.variable && tm.types.node(method.b).tag == types::Tag.function {
+                matchFunctionUse(g, m, span, goal.result, env, tm, method.b, use_env, depth + 1);
+            }
+            matchMethodParts(g, tm, method.b, use_env, m, goal.result, env, 0);
+            matchMethodParts(g, owner, supplied, partial, tm, method.a, use_env, 0);
+            continue;
+        }
+        if goal.kind != types::ObligationKind.callee_use { continue; }
+        let decl = goal.identity.decl;
+        if decl == 0 || decl >= m.bindings.len { continue; }
+        let signature = m.binding(decl);
+        let product = m.types.node(goal.ty);
+        if product.tag != types::Tag.product { continue; }
+        let args = m.types.list(types::List { product.a, product.b });
+        let vars = m.types.list(signature.public_variables);
+        for variable, i in vars {
+            if i >= args.len || args[i] != source { continue; }
+            var use_env = Env {};
+            for arg, j in args {
+                if j >= vars.len { break; }
+                let actual, err = g.types.lower(m, arg, env);
+                if err == Error.none { g.types.match_(m, vars[j], actual, use_env); }
+            }
+            matchFunctionUse(g, m, signature.scheme.obligations, variable, use_env, owner, supplied, partial, depth + 1);
+        }
+    }
+}
+
 // A conversion can appear directly or through a shared scheme (e.g. from).
 // Its output can stay local to the function, absent from its public type.
 recursive fn resultSelected(m: const Module&, span: types::List, output: u32, depth: u32 = 0) -> bool {
@@ -2483,7 +2535,8 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types
             if !has_identity || !has_target { continue; }
             g.s.solve_depth += 1;
             var partial = Env {};
-            let wants_function = m.types.node(goal.result).tag == types::Tag.function;
+            let result_tag = m.types.node(goal.result).tag;
+            let wants_function = result_tag == types::Tag.function || result_tag == types::Tag.variable;
             let callee, error = inferCallee(g, target, saveTys(g, [receiver]), m, 0, 0, partial, wants_function);
             g.s.solve_depth -= 1;
             if error != Error.none {
@@ -2493,6 +2546,9 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types
                         let owner .= g.units[target.unit - 1];
                         let method = owner.types.node(owner.binding(target.binding).ty);
                         if method.tag == types::Tag.function {
+                            if result_tag == types::Tag.variable && owner.types.node(method.b).tag == types::Tag.function {
+                                matchFunctionUse(g, m, goals_span, goal.result, env, owner, method.b, partial);
+                            }
                             matchMethodParts(g, m, goal.result, env, owner, method.b, partial, 0);
                         }
                     }

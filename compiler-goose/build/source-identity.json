@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/stdlib"
   },
-  "digest": "6d3984590cf424b13b60f36fa5f53baf90437d444a00ef10ec7b570067f26933",
+  "digest": "6ded28e5a62c6e10c3c30225abe5a87555bb8c68b4f5d2a991a620fa0634c80e",
   "goose": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-11/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -220,9 +220,9 @@
       "sha256": "f7d002bad7256ab6a385f8fd5c84326a09974db6a39d429dafa8b8751db18c80"
     },
     {
-      "bytes": 1318043,
+      "bytes": 1317931,
       "path": "src/check/check.goose",
-      "sha256": "64d002c491b601c05d3df177a8e1d81a6648b7bd335d0d832f72b55603140987"
+      "sha256": "89ce84cdbd1e31dcd7d23c0660f574693841df989964c96a8ec6e318590f55fc"
     },
     {
       "bytes": 59009,
@@ -410,9 +410,9 @@
       "sha256": "73ea601c9db035d8ec28fefff49123e88a20408b4e3962da26ee5f1bcee99aac"
     },
     {
-      "bytes": 236129,
+      "bytes": 239415,
       "path": "src/direct/emit.goose",
-      "sha256": "cf8c4a411c203d01c8de5d677dddfc7c64eb293499d21ec3cc71cff7ed5b984c"
+      "sha256": "52a67b27e5b64be6b1c8d134f2e87733de7325059ce2bc6a66e3081ded6e3a09"
     },
     {
       "bytes": 199565,
@@ -480,9 +480,9 @@
       "sha256": "5d4fba995dad073993f1906e98a0bea43cc57ecb7f5acef1afeaacc0e31792cc"
     },
     {
-      "bytes": 818941,
+      "bytes": 818201,
       "path": "src/direct/function_spark.goose",
-      "sha256": "fcf086d7d43405d460a4c97ebba99e63ddcdb96dbc4a2ba33771603d97a974ec"
+      "sha256": "ecade9657e52d3d44de12a3fd40263356bb46466f82b98f419e097c21b42c1f8"
     },
     {
       "bytes": 108379,
@@ -1045,9 +1045,9 @@
       "sha256": "f5256b72e5b0d4e0080c908489ee9ec9811d4e64fd3679c96f0f0ade2f2607dd"
     },
     {
-      "bytes": 70380,
+      "bytes": 70685,
       "path": "../std/prelude.sq",
-      "sha256": "8919f79b4717ce9e95505ca833f55817b0bb7d0f4d5d8ff991b713a7ecbd7629"
+      "sha256": "bb70ce18c36a5fee8f0a8a0494a3020f78a3b38222e787ed4376b72de07534a3"
     }
   ]
 }

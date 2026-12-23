@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -406,6 +407,75 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 expected = [bias + 18 + 25 * i for i in range(18)]
                 self.assertEqual(cli("run", self.wasm, "dynamic", "18"), "#" + str(expected))
             self.assertEqual(result.wasm, baseline.wasm)
+
+    def test_inferred_stream_methods_follow_the_consumer(self):
+        examples = ROOT / "compiler-goose/tests/fixtures/stream_methods"
+        for path in examples.glob("*.sq"):
+            (self.tmp / path.name).write_bytes(path.read_bytes())
+        items = self.tmp / "items.sq"
+        source = items.read_text()
+        with self.session() as server:
+            for delta in (2, 4, 2):
+                edit = source.replace("yield n + 2", f"yield n + {delta}")
+                build = server.build(sources={items: edit})
+                self.assertTrue(build.success, build.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(build.wasm, cold.build(sources={items: edit}).wasm)
+                self.wasm.write_bytes(build.wasm)
+                summed = 22 + delta
+                expected = [summed, 24, 3 * summed, 72, 2, 2, 11 + delta, 13, summed, 24]
+                self.assertEqual(cli("run", self.wasm, "run", "11"), "#" + str(expected))
+                self.assertEqual(cli("run", self.wasm, "collected", "11"), f"#[11, {11 + delta}]")
+
+            invalid = source.replace(": [U32]", ": [Bool]").replace(
+                "yield n + 2", "yield false").replace("yield n", "yield true")
+            failed = server.build(sources={items: invalid})
+            self.assertFalse(failed.success)
+            error, = failed.diagnostics
+            self.assertEqual(error["code"], "missing_associated")
+            self.assertEqual(error["explanation"]["operation"], "*")
+            self.assertEqual(error["explanation"]["candidates"][0]["operand"], "Bool")
+            self.assertEqual(server.build(sources={items: source}).wasm, build.wasm)
+
+    def test_for_reductions_keep_the_seed_and_stop_condition(self):
+        source = (ROOT / "compiler-goose/tests/fixtures/stream_for.sq").read_text()
+        self.entry.write_text(source)
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+            for name in ("tally", "mapped", "checksum", "weighted", "scan", "explicit", "early", "difference"):
+                body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+                self.assertEqual("v128.load" in body, name not in ("early", "difference"), name)
+
+            for n in (0, 1, 7, 15, 16, 17, 31, 32, 33, 257):
+                xs = [i if i < 8 else 0xffffffff - i for i in range(n)]
+                bits = scanned = 29
+                running = 5
+                diff = 17
+                for x in xs:
+                    bits ^= x
+                    running += x
+                    scanned ^= running
+                    diff = x - diff
+                for name, result in [
+                    ("all", 31 + sum(xs)), ("explicit", 31 + sum(xs)), ("mapped", 31 + 3 * sum(xs)),
+                    ("weight", 17 + 7 * sum(xs)), ("bits", bits), ("scan", scanned),
+                    ("limited", 13 + sum(xs[:7])), ("diff", diff),
+                ]:
+                    with self.subTest(n=n, name=name):
+                        self.assertEqual(cli("run", self.wasm, name, "#" + str(xs)), str(result & 0xffffffff))
+
+            # A literal edit can turn a vector reduction into a one-item read.
+            stop = source.replace("more: true", "more: false")
+            for edit, expected in ((stop, 32), (source, 241)):
+                build = server.build(sources={self.entry: edit})
+                self.assertTrue(build.success, build.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(build.wasm, cold.build(sources={self.entry: edit}).wasm)
+                self.wasm.write_bytes(build.wasm)
+                self.assertEqual(cli("run", self.wasm, "explicit", "#" + str(list(range(1, 21)))), str(expected))
 
     def test_named_stream_reductions_follow_mapper_edits(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_reduction"

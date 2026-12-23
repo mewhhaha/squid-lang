@@ -778,11 +778,24 @@ fn resolveSparkScalarOp(
     return core::Op.none, target, true;
 }
 
-fn matchSparkConstNonZeroU32(m: const Module&, id: u32) -> bool, u32 {
+// Even a failed match can change the loop chosen after a literal edit.
+// Track the original operand before testing its value.
+fn loopLiteral(m: const Module&, id: u32) -> bool, u32 {
     if id == 0 { return false, 0; }
     let n = m.node(id);
-    if n.tag != core::Tag.constant || n.a == 0 { return false, 0; }
-    return true, n.a;
+    if n.tag != core::Tag.constant { return false, 0; }
+    reloc::unpatchableOperand(m.unit, id);
+    return n.b == 0, n.a;
+}
+
+fn isConstIntVal(m: const Module&, id: u32, want: u32) -> bool {
+    let literal, value = loopLiteral(m, id);
+    return literal && value == want;
+}
+
+fn matchSparkConstNonZeroU32(m: const Module&, id: u32) -> bool, u32 {
+    let literal, value = loopLiteral(m, id);
+    return literal && value != 0, value;
 }
 // Expects [vx] (`i32x4`) on stack; leaves exact unsigned [vx / d] or [vx % d] (`i32x4`)
 // for any non-zero compile-time constant U32 divisor `d`, using Granlund-Montgomery
@@ -1498,7 +1511,6 @@ recursive fn emitVecCall(
             (prim.op == core::Op.div || prim.op == core::Op.rem) {
             let dok, dv = matchSparkConstNonZeroU32(m, arg_ids.ids[1]);
             if dok {
-                reloc::unpatchableOperand(m.unit, arg_ids.ids[1]);
                 let err0 = emitVecExpr(g, f, plan, m, env, arg_ids.ids[0], false);
                 if err0 != Error.none { return err0; }
                 emitSimdU32ConstDivRem(g, f, dv, prim.op == core::Op.rem);
@@ -1923,7 +1935,6 @@ recursive fn emitVecExpr(
                 (machine == core::Op.div || machine == core::Op.rem) {
                 let dok, dv = matchSparkConstNonZeroU32(m, n.b);
                 if dok {
-                    reloc::unpatchableOperand(m.unit, n.b);
                     let lerr = emitVecExpr(g, f, plan, m, env, n.a, child_elide);
                     if lerr != Error.none { return lerr; }
                     emitSimdU32ConstDivRem(g, f, dv, machine == core::Op.rem);
@@ -5479,7 +5490,6 @@ fn streamAdapter(g: Generator&, m: const Module&, id: u32, kind: StreamAdapter) 
         // prove that the helper forwards its input.
         if params[0].binding == 0 || localRef(unit, value) != params[0].binding ||
             !isConstIntVal(unit, more, if kind == StreamAdapter.stop { 0 } else { 1 }) { return 0, 0; }
-        reloc::unpatchableOperand(target.unit, more);
     }
     g.recordInlined(target.unit, target.binding);
     return call.arguments[0], if keep { call.arguments[1] } else { 0 };
@@ -5561,8 +5571,6 @@ fn streamFilter(g: Generator&, f: const Fn&, kc: const KnownClosure&, stmts: con
     if rem.tag != core::Tag.scalar || rem.op != core::Op.rem || localRef(pm, rem.a) != cb.parameter.binding { return 0, -1; }
     let valid, divisor = matchSparkConstNonZeroU32(pm, rem.b);
     if !valid { return 0, -1; }
-    reloc::unpatchableOperand(pk.unit, cmp.b);
-    reloc::unpatchableOperand(pk.unit, rem.b);
     return divisor, next;
 }
 
@@ -5606,12 +5614,10 @@ fn predictableFilter(g: Generator&, f: const Fn&, idx: i64, depth: u32, selectio
     let param, id, _ = unaryClosureBody(m, kc);
     if id == 0 { return false; }
     let cmp = m.node(id);
-    if isConstIntVal(m, id, 1) {
-        reloc::unpatchableOperand(kc.unit, id);
-    } else {
+    let literal, value = loopLiteral(m, id);
+    if !literal || value != 1 {
         if !selection.consecutive || selection.at != 0xffffffff { return false; }
-        if isConstIntVal(m, id, 0) {
-            reloc::unpatchableOperand(kc.unit, id);
+        if literal && value == 0 {
             selection.comparison = core::Op.less;
         } else if cmp.tag != core::Tag.scalar || cmp.b == 0 { return false; }
         else if localRef(m, cmp.a) == param {
@@ -5901,7 +5907,6 @@ fn mappedCallbacks(g: Generator&, kc: const KnownClosure&, m: const Module&, stm
         callbacks[i] = Val { field, captured.start + 2 * (i as u32), 2 };
     }
     if !guardedField(g, m, applied.b, loop_node.a, acc, knownCaptureBinding(g, kc, 0), item) { return false; }
-    reloc::unpatchableOperand(kc.unit, start.b);
     return true;
 }
 
@@ -5983,7 +5988,6 @@ fn continuingPayload(g: Generator&, m: const Module&, id: u32) -> u32 {
     let more, value = streamStepFields(m, id);
     if more != 0 {
         if !isConstIntVal(m, more, 1) { return 0; }
-        reloc::unpatchableOperand(m.unit, more);
         return value;
     }
     let arg, _ = streamAdapter(g, m, id, StreamAdapter.forward);
@@ -6024,7 +6028,6 @@ fn liveAddition(g: Generator&, m: const Module&, root: u32, acc: u32, x: u32, st
     if alias.binding != 0 { g.recordInlined(alias.unit, alias.binding); }
     if x != 0 && item == state && localRef(m, n.b) == x { return LiveAdd.item; }
     if state == wasmty::u32_ && isConstIntVal(m, n.b, 1) {
-        reloc::unpatchableOperand(m.unit, n.b);
         return LiveAdd.one;
     }
     return LiveAdd.none;
@@ -6402,7 +6405,6 @@ fn streamCounterOp(m: const Module&, id: u32, op_: core::Op, counter: u32, liter
     let n = m.node(id);
     if n.tag != core::Tag.scalar || n.op != op_ || localRef(m, n.a) != counter ||
         !isConstIntVal(m, n.b, literal) { return false; }
-    reloc::unpatchableOperand(m.unit, n.b);
     return true;
 }
 
@@ -6421,7 +6423,6 @@ fn streamSkipStep(g: Generator&, m: const Module&, guard_id: u32, ret: u32, coun
         !streamCounterOp(m, items[0], core::Op.sub, counter, 1) { return false; }
     let zero, result = streamAdapter(g, m, ret, StreamAdapter.keep);
     if !isConstIntVal(m, zero, 0) || localRef(m, result) != next { return false; }
-    reloc::unpatchableOperand(m.unit, zero);
     return true;
 }
 
@@ -6469,37 +6470,37 @@ fn streamCounterTarget(g: Generator&, f: Fn&, kc: const KnownClosure&, stmts: co
 // Bound the closure walk, including the terminal collector.
 let stream_pipeline_limit: u32 = 8;
 
-// collect_array pushes its arguments directly. A for loop first binds
-// them to local names, rebinds the accumulator and returns its new value.
+// A consumer can return continue_with (update acc x) directly. A for
+// loop binds both inputs to local names before updating its accumulator.
+fn streamUpdate(g: Generator&, m: const Module&, body: u32, acc: u32&, item: u32&, pushes: bool) -> u32 {
+    let expr = peelStreamExpr(m, body);
+    if expr == 0 || acc == 0 || item == 0 { return 0; }
+    if !pushes { return expr; }
+    if m.node(expr).tag != core::Tag.block_ && m.node(expr).tag != core::Tag.suite {
+        return continuingPayload(g, m, expr);
+    }
+    let stmts = m.children(expr);
+    if stmts.len != 4 { return 0; }
+    let state = m.node(stmts[0]);
+    let value = m.node(stmts[1]);
+    let updated = m.node(stmts[2]);
+    let ret = m.node(stmts[3]);
+    if state.tag != core::Tag.bind || value.tag != core::Tag.bind || updated.tag != core::Tag.bind ||
+        state.c >= 2 || value.c >= 2 || updated.c >= 2 || ret.tag != core::Tag.return_ || ret.c != 0 ||
+        state.a == 0 || value.a == 0 ||
+        localRef(m, state.b) != acc || localRef(m, value.b) != item ||
+        updated.a == 0 || localRef(m, continuingPayload(g, m, ret.a)) != updated.a { return 0; }
+    acc = state.a;
+    item = value.a;
+    return updated.b;
+}
+
 fn streamPush(g: Generator&, kc: const KnownClosure&, payload: Ty) -> bool {
     if kc.kind != 2 || kc.cap_count != 0 || !g.hasUnit(kc.unit) { return false; }
     let m .= g.units[kc.unit - 1];
-    let acc, item, body = binaryStreamBody(m, kc.id);
-    if acc == 0 || item == 0 || body == 0 { return false; }
-    let expr = peelStreamExpr(m, body);
-    if expr == 0 { return false; }
-    var dst = acc;
-    var x = item;
-    var push: u32 = 0;
-    if m.node(expr).tag == core::Tag.block_ || m.node(expr).tag == core::Tag.suite {
-        let stmts = m.children(expr);
-        if stmts.len != 4 { return false; }
-        let container = m.node(stmts[0]);
-        let value = m.node(stmts[1]);
-        let updated = m.node(stmts[2]);
-        if container.tag != core::Tag.bind || value.tag != core::Tag.bind || updated.tag != core::Tag.bind ||
-            container.c >= 2 || value.c >= 2 || updated.c >= 2 || m.node(stmts[3]).tag != core::Tag.return_ ||
-            localRef(m, container.b) != acc || localRef(m, value.b) != item { return false; }
-        let out, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[3]), StreamAdapter.forward);
-        if updated.a == 0 || localRef(m, out) != updated.a { return false; }
-        dst = container.a;
-        x = value.a;
-        push = updated.b;
-    } else {
-        let pushed, _ = streamAdapter(g, m, expr, StreamAdapter.forward);
-        push = pushed;
-    }
-    if push == 0 || dst == 0 || x == 0 { return false; }
+    var dst, x, body = binaryStreamBody(m, kc.id);
+    let push = streamUpdate(g, m, body, dst, x, true);
+    if push == 0 { return false; }
     var set: u32[64] = [0; 64];
     set[0] = dst;
     let matched, operand = matchPushOnSet(g, m, payload, push, set, 1);
@@ -7156,9 +7157,6 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
         if m.node(info.first).tag != core::Tag.constant { return false, Error.none; }
         let node, value = fullTraversal(g, f, m, info.end, pat.a, item);
         if node == 0 { return false, Error.none; }
-        // Editing the start from zero to one or back changes the loop
-        // shape. Re-emit its body even when the current start is nonzero.
-        reloc::unpatchableOperand(m.unit, info.first);
         if !isConstIntVal(m, info.first, 0) { return false, Error.none; }
         receiver = node;
         source = value;
@@ -7378,8 +7376,10 @@ fn streamOp(g: Generator&, m: const Module&, id: u32) -> core::Op {
     if n.tag == core::Tag.scalar { return n.op; }
     if n.tag != core::Tag.associated { return core::Op.none; }
     if n.op != core::Op.none { return n.op; }
-    let op_, _, ok = resolveSparkScalarOp(g, m, n.op, n.c, true, wasmty::u32_);
-    return if ok { op_ } else { core::Op.none };
+    let op_, alias, ok = resolveSparkScalarOp(g, m, n.op, n.c, true, wasmty::u32_);
+    if !ok { return core::Op.none; }
+    if alias.binding != 0 { g.recordInlined(alias.unit, alias.binding); }
+    return op_;
 }
 
 // Peel at most one iter.fold adapter forwarding both arguments unchanged.
@@ -7410,13 +7410,8 @@ fn scanOp(g: Generator&, f: const Fn&, index: i64, pushes: bool = false) -> core
     let kc .= f.known_closures[index];
     if kc.kind != 2 || kc.cap_count != 0 || !g.hasUnit(kc.unit) { return core::Op.none; }
     let m .= g.units[kc.unit - 1];
-    let a, b, body = binaryStreamBody(m, kc.id);
-    if body == 0 { return core::Op.none; }
-    var expr = peelStreamExpr(m, body);
-    if pushes {
-        let next, _ = streamAdapter(g, m, expr, StreamAdapter.forward);
-        expr = next;
-    }
+    var a, b, body = binaryStreamBody(m, kc.id);
+    let expr = streamUpdate(g, m, body, a, b, pushes);
     if expr == 0 { return core::Op.none; }
     let op_ = streamOp(g, m, expr);
     if op_ != core::Op.add && op_ != core::Op.bit_xor { return core::Op.none; }
@@ -7511,24 +7506,22 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
         let p_acc, p_x, body_id = binaryStreamBody(km, kc.id);
         if body_id == 0 { return false; }
         if !pair {
-            var term_id = peelStreamExpr(km, body_id);
-            if pushes {
-                let arg, _ = streamAdapter(g, km, term_id, StreamAdapter.forward);
-                term_id = arg;
-            }
+            var acc = p_acc;
+            var x = p_x;
+            let term_id = streamUpdate(g, km, body_id, acc, x, pushes);
             if term_id != 0 {
                 let tn = km.node(term_id);
                 let term_op = streamOp(g, km, term_id);
                 if (term_op == core::Op.add || term_op == core::Op.bit_xor) && kc.cap_count == 0 {
                     var trhs: u32 = 0;
-                    if localRef(km, tn.a) == p_acc { trhs = tn.b; }
-                    else if localRef(km, tn.b) == p_acc { trhs = tn.a; }
+                    if localRef(km, tn.a) == acc { trhs = tn.b; }
+                    else if localRef(km, tn.b) == acc { trhs = tn.a; }
                     if trhs != 0 {
                         reduction.is_xor = term_op == core::Op.bit_xor;
-                        if localRef(km, trhs) != p_x {
+                        if localRef(km, trhs) != x {
                             if reduction.divisor != 0 { return false; }
                             reduction.stages[hop] = StreamStage {
-                                unit: kc.unit, param: p_x, expr: trhs, env: kc.lambda_env,
+                                unit: kc.unit, param: x, expr: trhs, env: kc.lambda_env,
                             };
                             reduction.count += 1;
                         }
@@ -17287,12 +17280,6 @@ fn isPackIterShift(g: const Generator&, m: const Module&, env: const Env&, id_in
         }
     }
     return false;
-}
-
-fn isConstIntVal(m: const Module&, id: u32, want: u32) -> bool {
-    if id == 0 { return false; }
-    let n = m.node(id);
-    return n.tag == core::Tag.constant && n.b == 0 && n.a == want;
 }
 
 fn unwrapIntWidening(g: const Generator&, m: const Module&, env: const Env&, id_in: u32) -> u32 {

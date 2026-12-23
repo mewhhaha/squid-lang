@@ -30,11 +30,11 @@ io zip_with (n: U32): U32 =>
 
 io chunks (n: U32): U32 =>
   let xs = input n
-  return iter.chunks 8 xs |> iter.map (func part => iter.sum_of part) |> iter.sum
+  return iter.chunks 8 xs |> iter.map (func part => iter.from_view part |> iter.sum) |> iter.sum
 
 io windows (n: U32): U32 =>
   let xs = input n
-  return iter.windows 3 xs |> iter.map (func part => iter.sum_of part) |> iter.sum
+  return iter.windows 3 xs |> iter.map (func part => iter.from_view part |> iter.sum) |> iter.sum
 
 io every_third (n: U32): U32 =>
   let xs = input n

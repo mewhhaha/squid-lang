@@ -1,0 +1,25 @@
+import * as iter from "std/iter"
+import * as items from "./items"
+
+func total source: U32 => iter.sum source.open
+func weighted source => source.open |> iter.map (func x => x * 3u32) |> iter.sum
+func count source: U32 =>
+  let xs = source.open
+  return iter.count xs
+func suffix source: U32 => source.open |> iter.skip 1 |> iter.sum
+func materialized source: #[U32] => iter.collect_array source.open
+func transferred source: U32 => iter.sum source.open.drive_steps
+
+io run (n: U32): #[U32] =>
+  let source = $items.Source n
+  let batch = $items.Batch n
+  return #[
+    total source, total batch,
+    weighted source, weighted batch,
+    count source, count batch,
+    suffix source, suffix batch,
+    transferred source, transferred batch,
+  ]
+
+io collected (n: U32): #[U32] =>
+  return materialized ($items.Source n)

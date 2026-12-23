@@ -198,7 +198,7 @@ test "composable ranges, bit masks, and cursor index proofs":
   use test.eq "run match lut" 100u32 (MATCH_LUT.at 0 + MATCH_LUT.at 1 + MATCH_LUT.at 2 + MATCH_LUT.at 3)
 
 @[test.suite]
-test "batch D stream collectors, filters, windows, chunks, zip_with, sum_of":
+test "stream collectors, filters, windows, chunks and zip_with":
   let xs = #[1u32, 2, 2, 3, 4, 5, 1]
   let uniq_arr = iter.from_array xs |> iter.unique |> iter.collect_array
   use test.eq "iter.unique" #[1u32, 2, 3, 4, 5] uniq_arr
@@ -220,17 +220,17 @@ test "batch D stream collectors, filters, windows, chunks, zip_with, sum_of":
   let sw = iter.from_array #[1u32, 2, 5, 2, 1] |> iter.skip_while (func x => x < 4) |> iter.collect_array
   use test.eq "iter.skip_while" #[5u32, 2, 1] sw
 
-  let win_sums = iter.windows 3 #[1u32, 2, 3, 4, 5] |> iter.map (func w => iter.sum_of w) |> iter.collect_array
-  use test.eq "iter.windows + sum_of" #[6u32, 9, 12] win_sums
+  let win_sums = iter.windows 3 #[1u32, 2, 3, 4, 5] |> iter.map iter.sum |> iter.collect_array
+  use test.eq "iter.windows + sum" #[6u32, 9, 12] win_sums
 
-  let ch_sums = iter.chunks 2 #[1u32, 2, 3, 4, 5] |> iter.map (func c => iter.sum_of c) |> iter.collect_array
-  use test.eq "iter.chunks + sum_of" #[3u32, 7, 5] ch_sums
+  let ch_sums = iter.chunks 2 #[1u32, 2, 3, 4, 5] |> iter.map iter.sum |> iter.collect_array
+  use test.eq "iter.chunks + sum" #[3u32, 7, 5] ch_sums
 
   let zw = iter.zip_with (func a -> b => a * 10 + b) #[1u32, 2, 3] #[4u32, 5, 6] |> iter.collect_array
   use test.eq "iter.zip_with" #[14u32, 25, 36] zw
 
-  use test.eq "iter.sum_of array" 18u32 (iter.sum_of xs)
-  use test.eq "iter.sum_of range" 10u32 (iter.sum_of (1u32..5u32))
+  use test.eq "iter.sum array" 18u32 (iter.sum xs)
+  use test.eq "iter.sum range" 10u32 (iter.sum (1u32..5u32))
 
 @[test.suite]
 test "stream sources preserve bounds, owned items and the last demanded effect":
@@ -569,9 +569,9 @@ test "borrowed chunks, windows and strides honor the visible range":
   let input = #[99u32, 3, 4, 5, 6, 7, 99]
   let xs = &input[1..6]
   let upper = 4294967295u32
-  use test.eq "partial chunk" #[7u32, 11, 7] (iter.chunks 2 xs |> iter.map (func part => iter.sum_of part) |> iter.collect_array)
-  use test.eq "maximum chunk" #[25u32] (iter.chunks upper xs |> iter.map (func part => iter.sum_of part) |> iter.collect_array)
-  use test.eq "whole window" #[25u32] (iter.windows xs.length xs |> iter.map (func part => iter.sum_of part) |> iter.collect_array)
+  use test.eq "partial chunk" #[7u32, 11, 7] (iter.chunks 2 xs |> iter.map iter.sum |> iter.collect_array)
+  use test.eq "maximum chunk" #[25u32] (iter.chunks upper xs |> iter.map iter.sum |> iter.collect_array)
+  use test.eq "whole window" #[25u32] (iter.windows xs.length xs |> iter.map iter.sum |> iter.collect_array)
   use test.eq "no chunks" 0u32 (iter.chunks 0 xs |> iter.count)
   use test.eq "empty input" 0u32 (iter.chunks 1 (&xs[..0]) |> iter.count)
   use test.eq "empty windows" 0u32 (iter.windows 0 xs |> iter.count)
@@ -583,11 +583,11 @@ test "borrowed chunks, windows and strides honor the visible range":
 @[test.suite]
 test "direct sums use the element type and preserve source effects":
   let xs: #[F32] = #[1.5, 0.25, 2.0]
-  use test.eq "fraction" 3.75f32 (iter.sum_of xs)
-  use test.eq "empty" 0.0f32 (iter.sum_of (&xs[..0]))
-  use test.eq "wrapping" 2u32 (iter.sum_of #[4294967295u32, 3])
-  use test.eq "wide" 4294967297u64 (iter.sum_of #[4294967295u64, 2])
-  use total <- iter.sum_of (iter.range 1 4 |> iter.map (func x =>
+  use test.eq "fraction" 3.75f32 (iter.sum xs)
+  use test.eq "empty" 0.0f32 (iter.sum (&xs[..0]))
+  use test.eq "wrapping" 2u32 (iter.sum #[4294967295u32, 3])
+  use test.eq "wide" 4294967297u64 (iter.sum #[4294967295u64, 2])
+  use total <- iter.sum (iter.range 1 4 |> iter.map (func x =>
     use test.holds "effect before adding each item" (x > 0)
     return x))
   use test.eq "effectful source" 6u32 total
@@ -662,3 +662,41 @@ test "a separator snapshot stays independent of the next one":
     out[1][0] := 72
   use test.eq "untouched argument" #[91u32] sep
   use test.eq "only the first separator changed" #[#[1u32], #[72], #[2], #[91], #[3]] out
+
+@[test.suite]
+test "consumers take collections and borrowed slices directly":
+  let xs = #[3u32, 4, 5]
+  use test.eq "array" 12u32 (iter.sum xs)
+  use test.eq "shifted view" 9u32 (iter.sum (&xs[1..]))
+  use test.eq "packed" 60u32 (iter.product %[3u32, 4, 5])
+  use test.eq "queue" 3u32 (iter.count ~[1u32, 2, 3])
+  use test.eq "selected" 2u32 (iter.count_where (func x => x > 3) xs)
+  use test.eq "first different" false (iter.all_equal xs)
+  use test.eq "copy" xs (iter.collect_array (&xs[..]))
+  let queued = iter.collect_seq xs
+  let packed = iter.collect_packed queued
+  use test.eq "round trip" xs (iter.collect_array packed)
+  use test.eq "fold" 19u32 (iter.fold (func a -> x => a + x) 7u32 xs)
+  use test.eq "owned state" #[1u32, 3, 4, 5] (iter.fold_own
+    (func (out: own #[U32]) -> x => out.push x) #[1u32] xs)
+  use stopped <- iter.find (func x =>
+    use test.holds "the last item stays dormant" (x < 5)
+    return x == 4u32) xs
+  use test.eq "short circuit" ($Just 4u32) stopped
+  xs := self.push 6
+  use test.eq "source owner" 18u32 (iter.sum xs)
+
+@[test.suite]
+test "skip uses the source traversal when no suffix method is supplied":
+  let xs = #[3u32, 4, 5, 6]
+  use test.eq "array" #[5u32, 6] (xs |> iter.skip 2 |> iter.collect_array)
+  use test.eq "shifted view" 11u32 ((&xs[1..]) |> iter.skip 1 |> iter.sum)
+  use test.eq "packed" 5u32 (%[3u32, 4, 5] |> iter.skip 2 |> iter.sum)
+  use test.eq "queue" 9u32 (~[3u32, 4, 5] |> iter.skip 1 |> iter.sum)
+  use test.eq "range" 18u32 ((1u32..9) |> iter.skip 2 |> iter.take 4 |> iter.sum)
+  use test.eq "empty suffix" 0u32 (xs |> iter.skip 0xffff_ffff |> iter.count)
+  use test.eq "zero offset" 18u32 (xs |> iter.skip 0 |> iter.sum)
+  use later <- ($Meter 3u32) |> iter.skip 1 |> iter.take 1 |> iter.collect_array
+  use test.eq "effectful cursor" #[4u32] later
+  use empty <- ($Meter 6u32) |> iter.skip 1 |> iter.take 0 |> iter.count
+  use test.eq "no demand" 0u32 empty

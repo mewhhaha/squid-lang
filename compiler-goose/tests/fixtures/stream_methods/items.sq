@@ -1,0 +1,12 @@
+pub type Source is data = $Source U32
+pub type Batch is data = $Batch U32
+
+pub func Source.open (source: Source): [U32] =>
+  let $Source n = source
+  return produce:
+    yield n
+    yield n + 2
+
+pub func Batch.open (batch: Batch): #[U32] =>
+  let $Batch n = batch
+  return #[n, n + 2]

@@ -748,29 +748,29 @@ pub func step_by (stride: U32) -> (source: [a]): [a] => produce:
 @[inline]
 pub func fold_until (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc)
-  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e })): acc ! { | e } =>
+  -> (source: [a]): acc ! { | e } =>
     use out <- source step init
     return out.value
 
 /// Fold all elements of `source` left-to-right starting from `init`.
 @[inline]
 pub func fold (step: acc -> (a -> acc ! { | e }))
-  -> (init: own acc)
-  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e })): acc ! { | e } =>
-    use out <- source (func (acc: own acc) -> x =>
-      use next <- step acc x
-      return continue_with next) init
-    return out.value
+  -> (init: own acc) -> (source: [a]): acc ! { | e } =>
+    let state = init
+    for item in source:
+      use next <- step state item
+      state := next
+    return state
 
 /// Fold all elements into an owned accumulator `own acc` without copying.
 @[inline]
 pub func fold_own (step: own acc -> (a -> acc ! { | e }))
-  -> (init: own acc)
-  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e })): acc ! { | e } =>
-    use out <- source (func (acc: own acc) -> x =>
-      use next <- step acc x
-      return continue_with next) init
-    return out.value
+  -> (init: own acc) -> (source: [a]): acc ! { | e } =>
+    let state = init
+    for item in source:
+      use next <- step state item
+      state := next
+    return state
 
 /// Run a consumer until it stops or the stream ends, then finish once.
 @[inline]
@@ -816,82 +816,68 @@ pub func fold_adjacent_pairs (step: (acc, (a, a)) -> acc ! { | e })
 @[inline]
 pub func fold_adjacent_pairs_from (first: a)
   -> (step: (acc, (a, a)) -> acc ! { | e })
-  -> (initial: acc)
-  -> (source: (own (a, acc) -> (a -> Step (a, acc) ! { | e })) -> (own (a, acc) -> Step (a, acc) ! { | e })): acc ! { | e } =>
-    use pair <- source (func (state: own (a, acc)) -> current =>
-      let (previous, acc) = state
-      use next <- step (acc, (previous, current))
-      return continue_with (current, next)) (first, initial)
-    return (Step.drop_state pair).value
-
-// Keep trait lookup outside the loop helper so the backend can inline the stream callback.
-@[inline]
-func sum_from (initial: own a)
-  -> (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! { | e })): a ! { | e }
-  where { associated "add" a a a } =>
-    use out <- source (func (acc: own a) -> (x: a) => return continue_with (acc + x)) initial
-    return out.value
+  -> (initial: acc) -> (source: [a]): acc ! { | e } =>
+    let previous = first
+    let state = initial
+    for item in source:
+      use next <- step (state, (previous, item))
+      state := next
+      previous := item
+    return state
 
 /// Add elements left to right using the element type's `add` member and `Zero`.
 /// Fixed-width integer addition wraps.
 @[inline]
-pub func sum (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! { | e })): a ! { | e }
+pub func sum (source: [a]): a ! { | e }
   where { Zero a, associated "add" a a a } =>
-    return sum_from (Zero.zero ()) source
-
-/// Sum all elements of any `Iterable` directly without calling `from_iterable`.
-@[inline]
-pub func sum_of values =>
-  let total = Zero.zero ()
-  for value in values:
-    total := self + value
-  return total
-
-@[inline]
-func product_from (initial: own a)
-  -> (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! { | e })): a ! { | e }
-  where { associated "mul" a a a } =>
-    use out <- source (func (acc: own a) -> (x: a) => return continue_with (acc * x)) initial
-    return out.value
+    let total = Zero.zero ()
+    for value in source:
+      total := self + value
+    return total
 
 /// Multiply elements left to right using the element type's `mul` member and `One`.
 /// Fixed-width integer multiplication wraps.
 @[inline]
-pub func product (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! { | e })): a ! { | e }
+pub func product (source: [a]): a ! { | e }
   where { One a, associated "mul" a a a } =>
-    return product_from (One.one ()) source
+    let total = One.one ()
+    for value in source:
+      total := self * value
+    return total
 
 /// Count the elements produced by `source`.
 @[inline]
-pub func count (source: (own U32 -> (a -> Step U32 ! { | e })) -> (own U32 -> Step U32 ! { | e })): U32 ! { | e } =>
-  use out <- source (func (acc: own U32) -> _ => return continue_with (acc + 1)) 0
-  return out.value
+pub func count (source: [a]): U32 ! { | e } =>
+  let total = 0u32
+  for _ in source:
+    total := self + 1
+  return total
 
 /// Count the elements of `source` satisfying `pred`.
 @[inline]
-pub func count_where (pred: a -> Bool ! { | e })
-  -> (source: (own U32 -> (a -> Step U32 ! { | e })) -> (own U32 -> Step U32 ! { | e })): U32 ! { | e } =>
-    use out <- source (func (acc: own U32) -> x =>
-      use hit <- pred x
-      return continue_with (if hit then acc + 1 else acc)) 0
-    return out.value
+pub func count_where (pred: a -> Bool ! { | e }) -> (source: [a]): U32 ! { | e } =>
+  let total = 0u32
+  for item in source:
+    use hit <- pred item
+    if hit: total := self + 1
+  return total
 
 /// Return true iff all elements of `source` are equal (true for 0 or 1 elements),
 /// stopping on the first mismatch.
 @[inline]
-pub func all_equal (source: (own (Bool, Maybe a) -> (a -> Step (Bool, Maybe a) ! { | e })) -> (own (Bool, Maybe a) -> Step (Bool, Maybe a) ! { | e })): Bool ! { | e }
-  where { Eq a } =>
-    use out <- source (func (acc: own (Bool, Maybe a)) -> x =>
-      let (_, seen) = acc
-      return case seen of
-        $Nothing => continue_with (true, $Just x)
-        $Just first => if Eq.eq first x then continue_with (true, $Just first) else stop_with (false, $Just first)) (true, $Nothing)
-    let (ok, _) = out.value
-    return ok
+pub func all_equal (source: [a]): Bool ! { | e } where { Eq a } =>
+  let first = $Nothing
+  for item in source:
+    case first of
+      $Nothing =>
+        first := $Just item
+      $Just value =>
+        if not Eq.eq value item: return false
+  return true
 
 /// Return the least element according to `Ord`, or `$Nothing` if empty.
 @[inline]
-pub func min (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e }
+pub func min (source: [a]): Maybe a ! { | e }
   where { Ord a } =>
     return fold (func acc -> value => case acc of
       $Nothing => $Just value
@@ -899,7 +885,7 @@ pub func min (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own
 
 /// Return the greatest element according to `Ord`, or `$Nothing` if empty.
 @[inline]
-pub func max (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e }
+pub func max (source: [a]): Maybe a ! { | e }
   where { Ord a } =>
     return fold (func acc -> value => case acc of
       $Nothing => $Just value
@@ -908,7 +894,7 @@ pub func max (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own
 /// Stop on the first element satisfying `pred`.
 @[inline]
 pub func any (pred: a -> Bool ! { | e })
-  -> (source: (own Bool -> (a -> Step Bool ! { | e })) -> (own Bool -> Step Bool ! { | e })): Bool ! { | e } =>
+  -> (source: [a]): Bool ! { | e } =>
     use out <- source (func (_: own Bool) -> x =>
       use hit <- pred x
       return $Step { more: not hit, value: hit }) false
@@ -917,7 +903,7 @@ pub func any (pred: a -> Bool ! { | e })
 /// Stop on the first element that fails `pred`.
 @[inline]
 pub func all (pred: a -> Bool ! { | e })
-  -> (source: (own Bool -> (a -> Step Bool ! { | e })) -> (own Bool -> Step Bool ! { | e })): Bool ! { | e } =>
+  -> (source: [a]): Bool ! { | e } =>
     use out <- source (func (_: own Bool) -> x =>
       use ok <- pred x
       return $Step { more: ok, value: ok }) true
@@ -926,7 +912,7 @@ pub func all (pred: a -> Bool ! { | e })
 /// Return the first element satisfying `pred`, or `$Nothing` if there is none.
 @[inline]
 pub func find (pred: a -> Bool ! { | e })
-  -> (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e } =>
+  -> (source: [a]): Maybe a ! { | e } =>
     use out <- source (func (_: own (Maybe a)) -> x =>
       use found <- pred x
       return $Step { more: not found, value: if found then $Just x else $Nothing }) $Nothing
@@ -934,66 +920,62 @@ pub func find (pred: a -> Bool ! { | e })
 
 /// Materialize all elements of `source` into one owned `#[a]` array.
 @[inline]
-pub func collect_array (source: (own #[a] -> (a -> Step #[a] ! { | e })) -> (own #[a] -> Step #[a] ! { | e })): #[a] ! { | e } =>
+pub func collect_array (source: [a]): #[a] ! { | e } =>
   use out <- source (func (acc: own #[a]) -> x => return continue_with (@storage.push acc x)) #[]
   return out.value
 
 /// Materialize all elements of `source` into a pre-sized owned `#[a]` array.
 @[inline]
 pub func collect_array_with_capacity (capacity: U32)
-  -> (source: (own #[a] -> (a -> Step #[a] ! { | e })) -> (own #[a] -> Step #[a] ! { | e })): #[a] ! { | e } =>
+  -> (source: [a]): #[a] ! { | e } =>
     use out <- source (func (acc: own #[a]) -> x => return continue_with (@storage.push acc x)) (Array.with_capacity capacity)
     return out.value
 
 /// Materialize all elements of `source` into one owned packed `%[a]` collection.
 @[inline]
-pub func collect_packed (source: (own %[a] -> (a -> Step %[a] ! { | e })) -> (own %[a] -> Step %[a] ! { | e })): %[a] ! { | e } =>
-  use out <- source (func (acc: own %[a]) -> x => return continue_with (@storage.push acc x)) %[]
-  return out.value
+pub func collect_packed (source: [a]): %[a] ! { | e } =>
+  return %[x | x <- source]
 
 /// Materialize all elements of `source` into one owned `~[a]` sequence.
 @[inline]
-pub func collect_seq (source: (own ~[a] -> (a -> Step ~[a] ! { | e })) -> (own ~[a] -> Step ~[a] ! { | e })): ~[a] ! { | e } =>
-  use out <- source (func (acc: own ~[a]) -> x => return continue_with (@storage.push acc x)) ~[]
-  return out.value
+pub func collect_seq (source: [a]): ~[a] ! { | e } =>
+  return ~[x | x <- source]
 
 /// Materialize all elements of `source` into one owned `Set a`.
 @[inline]
-pub func collect_set (source: (own (sets.Set a) -> (a -> Step (sets.Set a) ! { | e })) -> (own (sets.Set a) -> Step (sets.Set a) ! { | e })): sets.Set a ! { | e }
-  where { Hash a, Eq a } =>
-    let empty_set: sets.Set a = sets.empty ()
-    use out <- source (func (acc: own (sets.Set a)) -> x => return continue_with (sets.insert x acc)) empty_set
-    return out.value
+pub func collect_set (source: [a]): sets.Set a ! { | e } where { Hash a, Eq a } =>
+  let out: sets.Set a = sets.empty ()
+  for x in source:
+    out := sets.insert x self
+  return out
 
 /// Materialize `(k, v)` pairs of `source` into one owned `Map [k, v]`.
 @[inline]
-pub func collect_map (source: (own (maps.Map [k, v]) -> ((k, v) -> Step (maps.Map [k, v]) ! { | e })) -> (own (maps.Map [k, v]) -> Step (maps.Map [k, v]) ! { | e })): maps.Map [k, v] ! { | e }
-  where { Hash k, Eq k } =>
-    let empty_map: maps.Map [k, v] = maps.empty ()
-    use out <- source (func (acc: own (maps.Map [k, v])) -> (k, v) => return continue_with (maps.insert k v acc)) empty_map
-    return out.value
+pub func collect_map (source: [(k, v)]): maps.Map [k, v] ! { | e } where { Hash k, Eq k } =>
+  let out: maps.Map [k, v] = maps.empty ()
+  for (key, value) in source:
+    out := maps.insert key value self
+  return out
 
 /// Count element occurrences of `source` into one owned `Map [a, U32]`.
 @[inline]
-pub func frequencies (source: (own (maps.Map [a, U32]) -> (a -> Step (maps.Map [a, U32]) ! { | e })) -> (own (maps.Map [a, U32]) -> Step (maps.Map [a, U32]) ! { | e })): maps.Map [a, U32] ! { | e }
-  where { Hash a, Eq a } =>
-    let empty_map: maps.Map [a, U32] = maps.empty ()
-    use out <- source (func (acc: own (maps.Map [a, U32])) -> x => return continue_with (maps.upsert x 1u32 (func c => c + 1) acc)) empty_map
-    return out.value
+pub func frequencies (source: [a]): maps.Map [a, U32] ! { | e } where { Hash a, Eq a } =>
+  let counts: maps.Map [a, U32] = maps.empty ()
+  for item in source:
+    counts := maps.upsert item 1u32 (func count => count + 1) self
+  return counts
 
 /// Run `action` on each element of `source` for its effects.
 @[inline]
-pub func for_each (action: a -> Unit ! { | e })
-  -> (source: (own Unit -> (a -> Step Unit ! { | e })) -> (own Unit -> Step Unit ! { | e })): Unit ! { | e } =>
-    use _ <- source (func (_: own Unit) -> x =>
-      use _ <- action x
-      return continue_with ()) ()
-    return ()
+pub func for_each (action: a -> Unit ! { | e }) -> (source: [a]): Unit ! { | e } =>
+  for item in source:
+    use _ <- action item
+  return ()
 
 /// Partition elements into `(matching, non_matching)` preserving order.
 @[inline]
 pub func partition (pred: a -> Bool ! { | e })
-  -> (source: (own (#[a], #[a]) -> (a -> Step (#[a], #[a]) ! { | e })) -> (own (#[a], #[a]) -> Step (#[a], #[a]) ! { | e })): (#[a], #[a]) ! { | e } =>
+  -> (source: [a]): (#[a], #[a]) ! { | e } =>
     let empty_yes: #[a] = #[]
     let empty_no: #[a] = #[]
     use out <- source (func (acc: own (#[a], #[a])) -> x =>
@@ -1007,7 +989,7 @@ pub func partition (pred: a -> Bool ! { | e })
 /// Return the zero-based index of the first element satisfying `pred`, or `$Nothing`.
 @[inline]
 pub func position (pred: a -> Bool ! { | e })
-  -> (source: (own (U32, Maybe U32) -> (a -> Step (U32, Maybe U32) ! { | e })) -> (own (U32, Maybe U32) -> Step (U32, Maybe U32) ! { | e })): Maybe U32 ! { | e } =>
+  -> (source: [a]): Maybe U32 ! { | e } =>
     use out <- source (func (state: own (U32, Maybe U32)) -> x =>
       let (idx, _) = state
       use hit <- pred x
@@ -1020,7 +1002,7 @@ pub func position (pred: a -> Bool ! { | e })
 /// Return the `index`-th element (0-based), stopping early once reached, or `$Nothing`.
 @[inline]
 pub func nth (index: U32)
-  -> (source: (own (U32, Maybe a) -> (a -> Step (U32, Maybe a) ! { | e })) -> (own (U32, Maybe a) -> Step (U32, Maybe a) ! { | e })): Maybe a ! { | e } =>
+  -> (source: [a]): Maybe a ! { | e } =>
     use out <- source (func (state: own (U32, Maybe a)) -> x =>
       let (rem, _) = state
       if rem == 0:
@@ -1032,14 +1014,14 @@ pub func nth (index: U32)
 /// Consume the stream and return its final element, or `$Nothing` if empty.
 @[inline]
 pub func last
-  (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e } =>
+  (source: [a]): Maybe a ! { | e } =>
     use out <- source (func (_: own (Maybe a)) -> x => return continue_with ($Just x)) $Nothing
     return out.value
 
 /// Return the least element according to comparator `cmp`, or `$Nothing` if empty.
 @[inline]
 pub func min_by (cmp: a -> a -> order.Ordering)
-  -> (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e } =>
+  -> (source: [a]): Maybe a ! { | e } =>
     return fold (func acc -> value => case acc of
       $Nothing => $Just value
       $Just best => if (cmp value best).is_less then $Just value else $Just best) $Nothing source
@@ -1047,7 +1029,7 @@ pub func min_by (cmp: a -> a -> order.Ordering)
 /// Return the greatest element according to comparator `cmp`, or `$Nothing` if empty.
 @[inline]
 pub func max_by (cmp: a -> a -> order.Ordering)
-  -> (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e } =>
+  -> (source: [a]): Maybe a ! { | e } =>
     return fold (func acc -> value => case acc of
       $Nothing => $Just value
       $Just best => if (cmp value best).is_greater then $Just value else $Just best) $Nothing source
@@ -1055,7 +1037,7 @@ pub func max_by (cmp: a -> a -> order.Ordering)
 /// Return the element minimizing `key_fn`, or `$Nothing` if empty.
 @[inline]
 pub func min_by_key (key_fn: a -> k)
-  -> (source: (own (Maybe (k, a)) -> (a -> Step (Maybe (k, a)) ! { | e })) -> (own (Maybe (k, a)) -> Step (Maybe (k, a)) ! { | e })): Maybe a ! { | e } where { Ord k } =>
+  -> (source: [a]): Maybe a ! { | e } where { Ord k } =>
     use out <- fold (func acc -> value =>
       let k = key_fn value
       return case acc of
@@ -1068,7 +1050,7 @@ pub func min_by_key (key_fn: a -> k)
 /// Return the element maximizing `key_fn`, or `$Nothing` if empty.
 @[inline]
 pub func max_by_key (key_fn: a -> k)
-  -> (source: (own (Maybe (k, a)) -> (a -> Step (Maybe (k, a)) ! { | e })) -> (own (Maybe (k, a)) -> Step (Maybe (k, a)) ! { | e })): Maybe a ! { | e } where { Ord k } =>
+  -> (source: [a]): Maybe a ! { | e } where { Ord k } =>
     use out <- fold (func acc -> value =>
       let k = key_fn value
       return case acc of
@@ -1082,7 +1064,7 @@ pub func max_by_key (key_fn: a -> k)
 @[inline]
 pub func try_fold (step: acc -> (a -> Result [acc, err] ! { | e }))
   -> (init: own acc)
-  -> (source: (own (Result [acc, err]) -> (a -> Step (Result [acc, err]) ! { | e })) -> (own (Result [acc, err]) -> Step (Result [acc, err]) ! { | e })): Result [acc, err] ! { | e } =>
+  -> (source: [a]): Result [acc, err] ! { | e } =>
     use out <- source (func (state: own (Result [acc, err])) -> x =>
       case state of
         $Ok acc =>
@@ -1096,12 +1078,11 @@ pub func try_fold (step: acc -> (a -> Result [acc, err] ! { | e }))
 
 /// Group elements into a `Map [k, #[a]]` by `key_fn`, preserving element order within each bucket.
 @[inline]
-pub func group_by (key_fn: a -> k ! { | e })
-  -> (source: (own (maps.Map [k, #[a]]) -> (a -> Step (maps.Map [k, #[a]]) ! { | e })) -> (own (maps.Map [k, #[a]]) -> Step (maps.Map [k, #[a]]) ! { | e })): maps.Map [k, #[a]] ! { | e }
+pub func group_by (key_fn: a -> k ! { | e }) -> (source: [a]): maps.Map [k, #[a]] ! { | e }
   where { Hash k, Eq k } =>
-    let empty_map: maps.Map [k, #[a]] = maps.empty ()
-    use out <- source (func (acc: own (maps.Map [k, #[a]])) -> x =>
-      use k <- key_fn x
-      let item = @copy x
-      return continue_with (maps.upsert_own k #[x] (func existing => existing.push (@copy item)) acc)) empty_map
-    return out.value
+    let groups: maps.Map [k, #[a]] = maps.empty ()
+    for item in source:
+      use key <- key_fn item
+      let value = @copy item
+      groups := maps.upsert_own key #[item] (func bucket => bucket.push (@copy value)) self
+    return groups

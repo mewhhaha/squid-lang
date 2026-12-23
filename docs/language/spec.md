@@ -892,7 +892,10 @@ Range       = Expression ".." Expression
   array or view leaves its owner available after the last use. The
   annotation supplies the traversal requirement in a function with
   an explicit `where` clause. The checker still verifies the actual
-  driver's item type and effects at the call.
+  driver's item type and effects at the call. If a method returns a
+  producer, its consumer supplies the accumulator type. For example,
+  `iter.sum source.open` can use an array or a producer returned by
+  `open` without an intermediate binding.
 - The initial values carried by a producer loop constrain the step's
   state before its body is checked. In collection comprehensions,
   `#[...]`, `%[...]` and `~[...]` choose the storage type even when the
@@ -905,6 +908,9 @@ Range       = Expression ".." Expression
   source. Opening a suffix and omitting the prefix must be safe even if
   the factory is called at a later offset or an empty traversal never
   opens it. The wrapper drives an ordinary loop from offset zero.
+  With no explicit `stream_from`, a collection, cursor or push driver
+  traverses the skipped prefix in order. It runs the effects of those
+  steps and stops as soon as the downstream consumer stops.
 - `iter.map`, `iter.filter` and `iter.take` accept a seekable input directly.
   The result of each adapter, including `iter.skip`, is a push stream. A traversal
   may combine successive offsets through one-to-one maps proven pure and

@@ -63,6 +63,9 @@ io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
   spent after one traversal. Renaming it or capturing it moves that one
   traversal. Build a fresh stream inside a reusable callback. A collection
   passed as a stream stays usable.
+- Pass the input directly to a consumer. `iter.sum xs` works for an array,
+  a borrowed slice, a range or a producer. To sum the borrowed windows of
+  an array, write `iter.windows 3 xs |> iter.map iter.sum`.
 - Keep a direct loop when the loop itself is the only consumer and it
   updates several related fields. Use an effect when a caller must supply
   policy, such as what to do on a failed operation.

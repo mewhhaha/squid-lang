@@ -1679,6 +1679,13 @@ pub func Iterable.drive_suffix source
   -> (seed: own acc): Step acc ! { | e } =>
     return use Step.drive_from 0u32 source step seed
 
+// A cursor or driver with no direct seek visits the skipped prefix once.
+@[inline]
+pub func Iterable.stream_from source -> (offset: U32)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    return use Function.stream_from source.drive_steps offset step init
+
 // Ordinary push functions must visit skipped items unless the compiler
 // proves the prefix pure and seekable. Preserve the downstream stop.
 @[inline]

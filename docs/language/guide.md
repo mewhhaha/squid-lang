@@ -1680,11 +1680,11 @@ original. An Array cursor borrows its input owner while live rather than
 preserving an independent payload snapshot; uniqueness and borrow checks still
 apply. Copy the input first when traversal needs an independent version.
 
-Use a stream comprehension as a zero-allocation source for the consumers in
-`std/iter` (or collect it into `#[...]`, `%[...]`, or `~[...]`). Write it
-directly with bare brackets `[expr | x <- source, guard]` (or explicitly as
-`iter.stream [expr | ...]`). It supports the same patterns, ranges, and guards
-as an array comprehension. Traversal starts when the consumer runs, and a
+The consumers in `std/iter` take a stream input. Pass a collection directly
+to `iter.sum` or `iter.count`. A stream comprehension like
+`[expr | x <- source, guard]` selects or transforms items without building
+an intermediate array. It supports the same patterns, ranges and guards as
+an array comprehension. Traversal starts when the consumer runs, and a
 short-circuiting consumer stops all the generators.
 
 ```squid
@@ -1692,7 +1692,13 @@ import * as iter from "std/iter"
 
 func sum_squares (n: U32): U32 =>
   return [x * x | x <- 0u32..n] |> iter.sum
+
+func sums_of_three (xs: &[U32]): #[U32] =>
+  return iter.windows 3 xs |> iter.map iter.sum |> iter.collect_array
 ```
+
+Each window is a borrowed slice. Passing `iter.sum` to `iter.map` sums each
+one in place. For `#[2, 3, 5, 7]` the two sums are `#[10, 15]`.
 
 Use `iter.collect_array` when you need an owned array. The compiler can
 follow the input length through a typed helper, even when it captures

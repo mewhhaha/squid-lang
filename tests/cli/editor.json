@@ -208,7 +208,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/iter.sq": {
-    "fmt": "d3dcbb642370a67ccde5547894bc66b881cd19e74ee3d8db72a46dd54bb69965",
+    "fmt": "f41089d133ab5dd5d2c1304624e96f79c06b726ea11232cfe54247d724a662cb",
     "lint": "d3a92bc5ce79b124ad3fd80b6a8bb845145701294b1df3e036f2c22e95ed0fb4"
   },
   "std/json.sq": {
@@ -260,7 +260,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/prelude.sq": {
-    "fmt": "46fdae7671eeb250b22e8d772f57f41563a14d262ccdc2954546400d4db0ca4a",
+    "fmt": "b963a7705a534ed46d820b14a0793428cb7c7d2952e455d8bd29f2d929f53434",
     "lint": "e6a085443c019ef1265a7995b9fe5d24af734d99be889d65d27201d960340411"
   },
   "std/process.sq": {
@@ -1596,8 +1596,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/iter.sq": {
-    "fmt": "6bc7b51b7af3234a11bf2fac8ebc31140e9dec7185695a1d2ebefeb10dbbf701",
-    "lint": "3cb318f6a7491bcef72581dc13b28503730f317241df7eb6c6de8309a0d6de83"
+    "fmt": "8f6ad0d122d2d11a72c0a6c32c54128aa3d7ffef2ea9ebe6a99889116d201230",
+    "lint": "c49ae111019abee141f93db25e22fb91616d36f603f6a6e661b49e988716519d"
   },
   "tests/std/json.sq": {
     "fmt": "ec898a71581464e186ab01c8caf4d90a8f95131f527c2b02191c6a678655e79f",

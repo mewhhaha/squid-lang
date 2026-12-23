@@ -55,7 +55,9 @@ io run (n: U32): U32 =>
   let result = SOURCE
   ACTION
 """
-        for method in ["iter.from_array input |> iter.collect_array",
+        for method in ["iter.collect_array input", "iter.collect_array (&input[..])",
+                       "iter.collect_array_with_capacity 4 input",
+                       "iter.from_array input |> iter.collect_array",
                        "iter.from_view (&input[..]) |> iter.collect_array_with_capacity 4",
                        "rows.collect input", "rows.gathered input",
                        "rows.forwarded (iter.from_array input)",

@@ -1,0 +1,45 @@
+import * as iter from "std/iter"
+
+func tally (items: [U32]): U32 ! { | e } =>
+  let total = 31u32
+  for value in items:
+    total := self + value
+  return total
+
+func checksum (items: [U32]): U32 ! { | e } =>
+  let bits = 29u32
+  for value in items:
+    bits := self ^ value
+  return bits
+
+func weighted (items: [U32]): U32 ! { | e } =>
+  let total = 17u32
+  for value in items:
+    total := self + value * 7
+  return total
+
+func difference (items: [U32]): U32 ! { | e } =>
+  let total = 17u32
+  for value in items:
+    total := value - self
+  return total
+
+func early (items: [U32]): U32 ! { | e } =>
+  let total = 13u32
+  for value in items:
+    if value == 7: break
+    total := self + value
+  return total
+
+io all (xs: #[U32]): U32 => tally xs
+io mapped (xs: #[U32]): U32 => xs |> iter.map (func x => x * 3) |> tally
+io bits (xs: #[U32]): U32 => checksum xs
+io weight (xs: #[U32]): U32 => weighted xs
+io scan (xs: #[U32]): U32 => xs |> iter.scan_state 5 (func s -> x => s + x) |> checksum
+io limited (xs: #[U32]): U32 => early xs
+io diff (xs: #[U32]): U32 => difference xs
+
+io explicit (xs: #[U32]): U32 =>
+  let next = iter.from_array xs (func (acc: own U32) -> x =>
+    return $Step { more: true, value: acc + x }) 31
+  return next.value
