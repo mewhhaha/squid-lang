@@ -54,6 +54,8 @@ fn resolveBoundLocal(g: Generator&, f: const Fn&, m: const Module&, node_id: u32
                 if da_i >= 0 {
                     return f.direct_arrays[da_i].len_local, true;
                 }
+                let worker = findWorkerR(f, w(g, hv, 0), w(g, hv, 1));
+                if worker >= 0 { return f.worker_r[worker].length, true; }
                 let ca = findCheckedArray(f, w(g, hv, 0), w(g, hv, 1));
                 if ca >= 0 {
                     return f.checked_arrays[ca].length, true;
@@ -80,7 +82,29 @@ fn recordTighterConstMask(f: Fn&, loc: u32, max_const: u32) {
     }
     recordCheckedMask(f, loc, 0xffffffff, max_const, true);
 }
-fn recordCondSpanLe(g: Generator&, f: Fn&, m: const Module&, lo_node: u32, hi_node: u32) {
+// A strict test includes the endpoint itself. A prior i < len rules
+// out wrap for i + 1 only. Larger offsets need a stronger upper bound.
+fn recordOffsetBound(f: Fn&, m: const Module&, index: u32, offset: u32, sum: u32, has_sum: bool,
+    length: u32, has_length: bool, upper: u32, bounded: bool, strict: bool) {
+    let k, literal = condConstU32(m, offset);
+    if !literal || k == 0 || k > 0x3fffffff { return; }
+    let cm = findCheckedMask(f, index);
+    let no_wrap = (has_length && k == 1 && findCheckedBound(f, index, length) >= 0) ||
+        (has_sum && findCheckedLe(f, index, sum) >= 0) ||
+        (cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= 0xffffffff - k) ||
+        (has_length && bounded && upper <= 0xffffffff - k && findCheckedLe(f, index, length) >= 0);
+    if !no_wrap { return; }
+    reloc::unpatchableOperand(m.unit, offset);
+    var width = k;
+    if strict { width += 1; }
+    if has_length {
+        recordCheckedBound(f, index, length);
+        recordCheckedSimdWindow(f, 0xffffffff, length, 0xffffffff, index, 0, width as i32);
+    }
+    if bounded && upper >= k { recordTighterConstMask(f, index, upper - k); }
+}
+
+fn recordCondSpanLe(g: Generator&, f: Fn&, m: const Module&, lo_node: u32, hi_node: u32, strict: bool = false) {
     let lo_loc, ok_lo = resolveBoundLocal(g, f, m, lo_node);
     let hi_loc, ok_hi = resolveBoundLocal(g, f, m, hi_node);
     if ok_lo && ok_hi {
@@ -120,16 +144,21 @@ fn recordCondSpanLe(g: Generator&, f: Fn&, m: const Module&, lo_node: u32, hi_no
             }
             if is_klo && klo >= 1 && klo <= 0x3fffffff && ok_len && ok_base &&
                 (base_loc == len_loc || findCheckedLe(f, base_loc, len_loc) >= 0 || findCheckedBound(f, base_loc, len_loc) >= 0) {
+                // A nonempty span also covers a scalar at its base.
+                reloc::unpatchableOperand(m.unit, lo_node);
+                recordCheckedBound(f, base_loc, len_loc);
                 recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, base_loc, 0, klo as i32);
             }
             let khsub, is_khsub = condConstU32(m, hn.b);
             if ok_lo && ok_len && is_khsub && khsub >= 1 && khsub <= 0x3fffffff {
                 let clen, klen = constU32(f, len_loc);
-                if klen && clen.value >= khsub {
-                    useConstU32(clen);
-                    recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, lo_loc, 0, khsub as i32);
-                } else if findCheckedGeConst(f, len_loc, khsub) {
-                    recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, lo_loc, 0, khsub as i32);
+                if (klen && clen.value >= khsub) || findCheckedGeConst(f, len_loc, khsub) {
+                    if klen { useConstU32(clen); }
+                    reloc::unpatchableOperand(m.unit, hn.b);
+                    var width = khsub;
+                    if strict { width += 1; }
+                    recordCheckedBound(f, lo_loc, len_loc);
+                    recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, lo_loc, 0, width as i32);
                 }
             }
         }
@@ -160,28 +189,8 @@ fn recordCondSpanLe(g: Generator&, f: Fn&, m: const Module&, lo_node: u32, hi_no
                 recordCheckedAffine(f, a_loc, b_loc, 0, hi_loc);
                 recordCheckedAffine(f, b_loc, a_loc, 0, hi_loc);
             }
-            let kc_b, is_kcb = condConstU32(m, ln.b);
-            if ok_a && is_kcb && kc_b >= 1 && kc_b <= 0x3fffffff {
-                let cm = findCheckedMask(f, a_loc);
-                let no_wrap = (ok_lo && findCheckedLe(f, a_loc, lo_loc) >= 0) ||
-                    (cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= 0xffffffff - kc_b) ||
-                    (ok_hi && is_khi && khi <= 0xffffffff - kc_b && findCheckedLe(f, a_loc, hi_loc) >= 0);
-                if no_wrap {
-                    if ok_hi { recordCheckedSimdWindow(f, 0xffffffff, hi_loc, 0xffffffff, a_loc, 0, kc_b as i32); }
-                    if is_khi && khi >= kc_b { recordTighterConstMask(f, a_loc, khi - kc_b); }
-                }
-            }
-            let kc_a, is_kca = condConstU32(m, ln.a);
-            if ok_b && is_kca && kc_a >= 1 && kc_a <= 0x3fffffff {
-                let cm = findCheckedMask(f, b_loc);
-                let no_wrap = (ok_lo && findCheckedLe(f, b_loc, lo_loc) >= 0) ||
-                    (cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= 0xffffffff - kc_a) ||
-                    (ok_hi && is_khi && khi <= 0xffffffff - kc_a && findCheckedLe(f, b_loc, hi_loc) >= 0);
-                if no_wrap {
-                    if ok_hi { recordCheckedSimdWindow(f, 0xffffffff, hi_loc, 0xffffffff, b_loc, 0, kc_a as i32); }
-                    if is_khi && khi >= kc_a { recordTighterConstMask(f, b_loc, khi - kc_a); }
-                }
-            }
+            if ok_a { recordOffsetBound(f, m, a_loc, ln.b, lo_loc, ok_lo, hi_loc, ok_hi, khi, is_khi, strict); }
+            if ok_b { recordOffsetBound(f, m, b_loc, ln.a, lo_loc, ok_lo, hi_loc, ok_hi, khi, is_khi, strict); }
         } else if ok_hi && ok_lo {
             let prev = findCheckedAdd(f, lo_loc);
             if prev >= 0 && !f.checked_adds[prev].neg && f.checked_adds[prev].c == 0 && f.checked_adds[prev].base != 0xffffffff {
@@ -263,7 +272,7 @@ recursive fn recordCondBounds(g: Generator&, f: Fn&, m: const Module&, cond_id: 
         } else {
             return;
         }
-        recordCondSpanLe(g, f, m, idx_node, bnd_node);
+        recordCondSpanLe(g, f, m, idx_node, bnd_node, true);
         let bnd_loc, bok = resolveBoundLocal(g, f, m, bnd_node);
         if bok {
             recordCheckedBound(f, 0xfffffffe, bnd_loc);
@@ -562,6 +571,27 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
         }
     }
     if !eligible { return neverVal(), false, Error.none; }
+    // Two immutable scalar arms can go straight on the stack, followed
+    // by the comparison. Preserve operand order for NaNs and signed zero.
+    if !is_stmt {
+        let m .= g.units[f.unit - 1];
+        let cmp = m.node(cond_id);
+        let a = localRef(m, then_id);
+        let b = localRef(m, else_id);
+        if a != 0 && b != 0 && cmp.tag == core::Tag.scalar && isComparisonOp(cmp.op) &&
+            localRef(m, cmp.a) == a && localRef(m, cmp.b) == b {
+            let av, aok = bindGet(g, f, a);
+            let bv, bok = bindGet(g, f, b);
+            if aok && bok && av.ty == wasmty::f32_ && bv.ty == av.ty {
+                push(g, av); push(g, bv);
+                let _, error = pushCondition(g, f, cond_id);
+                if error != Error.none { return neverVal(), true, error; }
+                op(g, OP_select);
+                let result, err = pop(g, f, av.ty, id);
+                return result, true, err;
+            }
+        }
+    }
     let condition, cerr = expr(g, f, cond_id);
     if cerr != Error.none { return condition, true, cerr; }
     if is_stmt {
@@ -997,10 +1027,35 @@ fn tryIfBranchlessStore(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     return unitVal(), true, Error.none;
 }
 
+// i < len && i + 1 < len is exactly (u64)i + 1 < (u64)len.
+// The first comparison rules out the sole wrapping input. This also
+// handles empty arrays without subtracting from an unsigned length.
+fn adjacentGuard(g: Generator&, f: Fn&, m: const Module&, n: core::Node) -> bool {
+    if n.op != core::Op.and_ { return false; }
+    let left = m.node(n.a);
+    let right = m.node(n.b);
+    if left.tag != core::Tag.scalar || right.tag != core::Tag.scalar ||
+        left.op != core::Op.less || right.op != core::Op.less { return false; }
+    let i = localRef(m, left.a);
+    if i == 0 || !isAdd1OfBinding(m, right.a, i) || m.typeOf(right.a) != types::u32_type { return false; }
+    let pos, known = resolveBoundLocal(g, f, m, left.a);
+    let len, ok = resolveBoundLocal(g, f, m, left.b);
+    let other, same = resolveBoundLocal(g, f, m, right.b);
+    if !known || !ok || !same || len != other { return false; }
+    let add = m.node(right.a);
+    reloc::unpatchableOperand(m.unit, if localRef(m, add.a) == i { add.b } else { add.a });
+    lget(g, pos); op(g, OP_i64_extend_i32_u);
+    i64Const(g, 1); op(g, wasm::OP_i64_add);
+    lget(g, len); op(g, OP_i64_extend_i32_u);
+    op(g, wasm::OP_i64_lt_u);
+    return true;
+}
+
 recursive fn pushCondition(g: Generator&, f: Fn&, id: u32, may_diverge: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     if n.tag == core::Tag.logical {
+        if adjacentGuard(g, f, m, n) { return Val { ty: wasmty::boolean }, Error.none; }
         return logical(g, f, id, true);
     }
     if n.tag == core::Tag.scalar && isComparisonOp(n.op) &&
@@ -10723,6 +10778,101 @@ recursive fn stmtAlwaysBreaks(m: const Module&, id: u32) -> bool {
     return false;
 }
 
+// For a cursor advancing by S on every backedge, a single widened test
+// start + trips*S <= length covers [cursor, cursor+S) on each iteration.
+// Access discovery only affects profitability. The guard proves the whole
+// interval even when a load/store is conditional or the loop exits early.
+struct CursorWindow {
+    cursor: u32,
+    step: u32,
+    length: u32,
+}
+
+recursive fn collectCursorWindows(g: Generator&, f: Fn&, m: const Module&, id: u32,
+    binding: u32, cursor: u32, step: u32, inputs: u32, windows: CursorWindow[4]&, count: i64&, fuel: i64&) {
+    if id == 0 || count == 4 || fuel <= 0 { return; }
+    fuel -= 1;
+    let n = m.node(id);
+    if n.tag == core::Tag.suite || n.tag == core::Tag.block_ {
+        for child in m.children(id) {
+            collectCursorWindows(g, f, m, child, binding, cursor, step, inputs, windows, count, fuel);
+        }
+        return;
+    }
+    if n.tag == core::Tag.if_stmt {
+        collectCursorWindows(g, f, m, n.b, binding, cursor, step, inputs, windows, count, fuel);
+        collectCursorWindows(g, f, m, n.c, binding, cursor, step, inputs, windows, count, fuel);
+        return;
+    }
+    if n.tag != core::Tag.bind { return; }
+    var is_simd, array, idx, lanes = extractSimdOpArgs(g, m, n.b);
+    if !is_simd {
+        var store = false;
+        var value: u32 = 0;
+        if !matchDirectArrayMethodApply(m, n.b, store, array, idx, value) { return; }
+    }
+    if lanes > step || localRef(m, idx) != binding { return; }
+    let b = localRef(m, array);
+    if b == 0 { return; }
+    let _, cell = withCellType(g, f, b);
+    let av, ok = bindGet(g, f, b);
+    if cell || !ok { return; }
+    var length: u32 = 0;
+    if tagOf(g, av.ty) == wasmty::Tag.view {
+        length = w(g, av, 3);
+        if length >= inputs { return; }
+    } else if tagOf(g, av.ty) == wasmty::Tag.array {
+        let da = findDirectArray(f, b);
+        if da >= 0 {
+            length = f.direct_arrays[da].len_local;
+        } else {
+            let ca = findCheckedArray(f, w(g, av, 0), w(g, av, 1));
+            if ca < 0 { return; }
+            length = f.checked_arrays[ca].length;
+        }
+    } else { return; }
+    for i in 0..count {
+        if windows[i].cursor == cursor && windows[i].length == length { return; }
+    }
+    windows[count] = CursorWindow { cursor, step, length };
+    count += 1;
+}
+
+fn rangeCursorWindows(g: Generator&, f: Fn&, m: const Module&, id: u32, info: core::LoopInfo,
+    iteration: Vals, inputs: u32, windows: CursorWindow[4]&) -> i64 {
+    if info.kind != core::LoopKind.range { return 0; }
+    let first, literal = condConstU32(m, info.first);
+    if !literal || first != 0 { return 0; }
+    let body = m.node(info.body);
+    if body.tag != core::Tag.block_ && body.tag != core::Tag.suite { return 0; }
+    let carries = m.loopCarries(id);
+    if carries.len == 0 || carries.len > 16 { return 0; }
+    var count: i64 = 0;
+    var fuel: i64 = 128;
+    for stmt_id in m.children(info.body) {
+        let stmt = m.node(stmt_id);
+        if stmt.tag != core::Tag.bind || stmt.c >= 2 { continue; }
+        let add = m.node(stmt.b);
+        if add.tag != core::Tag.scalar || add.op != core::Op.add || add.ty != types::u32_type { continue; }
+        let step, known = condConstU32(m, add.b);
+        if !known || step < 2 || step > simd_window_max_delta { continue; }
+        for carry, ci in carries {
+            if stmt.a != carry.backedge || localRef(m, add.a) != carry.iteration { continue; }
+            let v = g.s.vals[iteration.start + ci];
+            if v.ty != wasmty::u32_ { continue; }
+            let before = count;
+            collectCursorWindows(g, f, m, info.body, carry.iteration, w(g, v, 0), step, inputs, windows, count, fuel);
+            if count > before { reloc::unpatchableOperand(m.unit, add.b); }
+        }
+    }
+    if count > 0 {
+        var budget: i64 = 320;
+        if bodyHasContinueForLoop(m, info.body, id, budget) { return 0; }
+        reloc::unpatchableOperand(m.unit, info.first);
+    }
+    return count;
+}
+
 // Pre-loop speculative specialization for `for ever:` SIMD loops of the form:
 //   if x + C > limit: break
 //   ... simd_load/store(base + x + delta, arr) ...
@@ -19124,15 +19274,62 @@ recursive fn calleeUsesParamAsU64Divisor(m: const Module&, id: u32, param_b: u32
     }
 }
 
+// Only speculate total primitive arithmetic on pre-loop locals. The local
+// watermark excludes induction variables and loop-carried replacements.
+// Record projections must be actual flat fields, never method calls.
+recursive fn invariantScalar(g: Generator&, f: const Fn&, m: const Module&, id: u32, inputs: u32, fuel: i64&) -> bool {
+    if id == 0 || fuel <= 0 { return false; }
+    fuel -= 1;
+    let n = m.node(id);
+    let ty = m.typeOf(id);
+    let fp = ty == types::f32_type || ty == types::f64_type;
+    if !fp && ty != types::u32_type && ty != types::i32_type { return false; }
+    if n.tag == core::Tag.constant { return true; }
+    if n.tag == core::Tag.scalar {
+        if n.op != core::Op.add && n.op != core::Op.sub && n.op != core::Op.mul &&
+            !(fp && n.op == core::Op.div) { return false; }
+        return invariantScalar(g, f, m, n.a, inputs, fuel) && invariantScalar(g, f, m, n.b, inputs, fuel);
+    }
+    let field = n.tag == core::Tag.project;
+    let b = localRef(m, if field { n.a } else { id });
+    if b == 0 { return false; }
+    let _, cell = withCellType(g, f, b);
+    let v, ok = bindGet(g, f, b);
+    if cell || !ok || v.len == 0 || isShadowVal(g, v) { return false; }
+    for i in 0..(v.len as i64) {
+        if w(g, v, i) >= inputs { return false; }
+    }
+    if !field { return v.len == 1 && isScalarTag(tagOf(g, v.ty)); }
+    var record = v.ty;
+    if tagOf(g, record) == wasmty::Tag.nominal {
+        let cases, err = g.types.variants(record);
+        if err != Error.none || cases.len != 1 { return false; }
+        record = g.types.variant_payloads[cases.payloads];
+    }
+    if tagOf(g, record) != wasmty::Tag.record { return false; }
+    let boxed, error = g.types.boxed(v.ty);
+    if boxed || error != Error.none { return false; }
+    let name, found = g.types.fieldNameOf(m, m.projection(n.b).field, true);
+    return found && g.types.findField(record, name) >= 0;
+}
+
 // Bindings in the body, the iterator and changing carries have no stable
 // local at the preheader. Nested loops scan their own scope.
-recursive fn collectLoopReciprocals(g: Generator&, f: Fn&, id: u32, input_locals: u32, mandatory: u32, index: u32, end: u32, budget: i64&) {
+recursive fn collectLoopInvariants(g: Generator&, f: Fn&, id: u32, input_locals: u32, mandatory: u32, index: u32, end: u32, budget: i64&) {
     if id == 0 || budget <= 0 || (f.loop_reciprocals_len >= 8 && f.loop_reciprocals_u64_len >= 8) { return; }
     budget -= 1;
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     match n.tag {
         scalar, associated, logical => {
+            if n.tag == core::Tag.scalar && f.invariants_len < 8 {
+                var fuel: i64 = 16;
+                if invariantScalar(g, f, m, id, input_locals, fuel) {
+                    f.invariants[f.invariants_len] = LoopInvariant { bindings_end: g.s.vals.len as u32, serial: f.serial, node: id, .. };
+                    f.invariants_len += 1;
+                    return;
+                }
+            }
             let divisor = invariantDivisor(g, f, m, id, input_locals);
             if divisor != 0xffffffff { emitLoopReciprocal(g, f, divisor, divisor == mandatory, index, end, invariantDivisorNonZero(g, f, m, id)); }
             if (n.tag == core::Tag.scalar || (n.tag == core::Tag.associated && n.op != core::Op.none)) &&
@@ -19141,18 +19338,18 @@ recursive fn collectLoopReciprocals(g: Generator&, f: Fn&, id: u32, input_locals
                 let u64_div, from_u32 = invariantU64DivisorExpr(g, f, m, n.b, input_locals);
                 if u64_div != 0xffffffff { emitLoopReciprocalU64(g, f, u64_div, from_u32, invariantDivisorNonZero(g, f, m, id)); }
             }
-            collectLoopReciprocals(g, f, n.a, input_locals, mandatory, index, end, budget);
-            collectLoopReciprocals(g, f, n.b, input_locals, mandatory, index, end, budget);
+            collectLoopInvariants(g, f, n.a, input_locals, mandatory, index, end, budget);
+            collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget);
         },
         suite, block_, product, record, array, array_op, storage, break_ => {
-            for child in m.children(id) { collectLoopReciprocals(g, f, child, input_locals, mandatory, index, end, budget); }
+            for child in m.children(id) { collectLoopInvariants(g, f, child, input_locals, mandatory, index, end, budget); }
         },
-        bind, construct => { collectLoopReciprocals(g, f, n.b, input_locals, mandatory, index, end, budget); },
-        return_, project => { collectLoopReciprocals(g, f, n.a, input_locals, mandatory, index, end, budget); },
+        bind, construct => { collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget); },
+        return_, project => { collectLoopInvariants(g, f, n.a, input_locals, mandatory, index, end, budget); },
         if_stmt, if_value, pattern_bind => {
-            if n.tag != core::Tag.pattern_bind { collectLoopReciprocals(g, f, n.a, input_locals, mandatory, index, end, budget); }
-            collectLoopReciprocals(g, f, n.b, input_locals, mandatory, index, end, budget);
-            collectLoopReciprocals(g, f, n.c, input_locals, mandatory, index, end, budget);
+            if n.tag != core::Tag.pattern_bind { collectLoopInvariants(g, f, n.a, input_locals, mandatory, index, end, budget); }
+            collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget);
+            collectLoopInvariants(g, f, n.c, input_locals, mandatory, index, end, budget);
         },
         call => {
             let divisor = invariantDivisor(g, f, m, id, input_locals);
@@ -19174,24 +19371,24 @@ recursive fn collectLoopReciprocals(g: Generator&, f: Fn&, id: u32, input_locals
                     }
                 }
             }
-            for arg in ci.arguments { collectLoopReciprocals(g, f, arg, input_locals, mandatory, index, end, budget); }
+            for arg in ci.arguments { collectLoopInvariants(g, f, arg, input_locals, mandatory, index, end, budget); }
         },
         match_ => {
-            for input in m.matchInputs(id) { collectLoopReciprocals(g, f, input, input_locals, mandatory, index, end, budget); }
+            for input in m.matchInputs(id) { collectLoopInvariants(g, f, input, input_locals, mandatory, index, end, budget); }
             for arm in m.matchArms(id) {
-                collectLoopReciprocals(g, f, arm.guard_, input_locals, mandatory, index, end, budget);
-                collectLoopReciprocals(g, f, arm.body, input_locals, mandatory, index, end, budget);
+                collectLoopInvariants(g, f, arm.guard_, input_locals, mandatory, index, end, budget);
+                collectLoopInvariants(g, f, arm.body, input_locals, mandatory, index, end, budget);
             }
         },
         update => {
             let info = m.updateInfo(id);
-            collectLoopReciprocals(g, f, info.root, input_locals, mandatory, index, end, budget);
+            collectLoopInvariants(g, f, info.root, input_locals, mandatory, index, end, budget);
             for selector in m.updateSelectors(id) {
                 if selector.kind == core::UpdateKind.index {
-                    collectLoopReciprocals(g, f, selector.index, input_locals, mandatory, index, end, budget);
+                    collectLoopInvariants(g, f, selector.index, input_locals, mandatory, index, end, budget);
                 }
             }
-            collectLoopReciprocals(g, f, info.value, input_locals, mandatory, index, end, budget);
+            collectLoopInvariants(g, f, info.value, input_locals, mandatory, index, end, budget);
         },
         _ => {},
     }
@@ -19672,6 +19869,7 @@ recursive fn emitLoopCore(
     let carries = m.loopCarries(id);
     var range = range_in;
     if has_index && ptr_view_step == 0 { range.end_local = end_loc; }
+    let invariant_mark = f.invariants_len;
     let reciprocal_mark = f.loop_reciprocals_len;
     let reciprocal_u64_mark = f.loop_reciprocals_u64_len;
     var iv_rem_carries: u32[8] = [0xffffffff; 8];
@@ -19688,7 +19886,15 @@ recursive fn emitLoopCore(
             }
         }
         var budget: i64 = 256;
-        collectLoopReciprocals(g, f, info.body, input_locals, mandatory, if has_index { index } else { 0xffffffff }, end_loc, budget);
+        collectLoopInvariants(g, f, info.body, input_locals, mandatory, if has_index { index } else { 0xffffffff }, end_loc, budget);
+        let count = f.invariants_len;
+        f.invariants_len = invariant_mark;
+        for at in invariant_mark..count {
+            let value, err = expr(g, f, f.invariants[at].node);
+            if err != Error.none { return err; }
+            f.invariants[at].value = value;
+            f.invariants_len += 1;
+        }
         if has_index && info.pattern != 0 && m.pattern(info.pattern).tag == core::PatternTag.bind {
             let iv_binding = m.pattern(info.pattern).a;
             for at in reciprocal_mark..f.loop_reciprocals_len {
@@ -20049,6 +20255,7 @@ recursive fn emitLoopCore(
     f.inplace_carry_val = saved_ic_val;
     f.iter_carry_pat_bind = saved_iter_pat;
     f.iter_carry_val = saved_iter_val;
+    f.invariants_len = invariant_mark;
     f.checked_range = previous_range;
     if error != Error.none {
         f.loop_depth -= 1;
@@ -21933,7 +22140,12 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
             lt_count = kept_lt;
         }
-        if le_count > 0 || lt_count > 0 || aff_count > 0 {
+        var windows: CursorWindow[4] = [CursorWindow { 0, 0, 0 }; 4];
+        var window_count: i64 = 0;
+        if has_index && !has_source && ptr_view_step == 0 {
+            window_count = rangeCursorWindows(g, f, m, id, info, iteration, input_locals, windows);
+        }
+        if le_count > 0 || lt_count > 0 || aff_count > 0 || window_count > 0 {
             // Both versions of a read-only loop start at the same offset.
             // Keep the length proofs valid by leaving storage untouched.
             if has_index {
@@ -21942,6 +22154,15 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 let _ = prepareStreamLoop(g, f, id, info, iteration, source, index, limit, ptr_view_step, step, false);
             }
             var cond_emitted = false;
+            for wi in 0..window_count {
+                let win = windows[wi];
+                lget(g, w(g, end, 0)); op(g, OP_i64_extend_i32_u);
+                i64Const(g, win.step as i64); op(g, wasm::OP_i64_mul);
+                lget(g, win.cursor); op(g, OP_i64_extend_i32_u); op(g, wasm::OP_i64_add);
+                lget(g, win.length); op(g, OP_i64_extend_i32_u); op(g, wasm::OP_i64_le_u);
+                if cond_emitted { op(g, OP_i32_and); }
+                cond_emitted = true;
+            }
             for li in 0..le_count {
                 lget(g, le_a[li]);
                 lget(g, le_b[li]);
@@ -22002,6 +22223,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             var end_loc: u32 = 0;
             if has_index { end_loc = w(g, end, 0); }
             let spec_if = open(g, f, OP_if_);
+            for wi in 0..window_count {
+                let win = windows[wi];
+                recordCheckedSimdWindow(f, 0xffffffff, win.length, 0xffffffff, win.cursor, 0, win.step as i32);
+            }
             for li in 0..le_count { recordCheckedLe(f, le_a[li], le_b[li]); }
             for li in 0..lt_count { recordCheckedBound(f, lt_a[li], lt_b[li]); }
             for ei in 0..extra_bnd_count { recordCheckedBound(f, extra_bnd_a[ei], extra_bnd_b[ei]); }

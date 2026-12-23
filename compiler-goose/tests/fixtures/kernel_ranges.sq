@@ -1,0 +1,74 @@
+import * as simd from "std/simd"
+
+type Point = { x: F32, y: F32 }
+
+func transform (a: Point) -> (b: Point) -> (steps: F32): F32 =>
+  let sum = 0.0
+  for i in 1..(F32.to_u32 steps):
+    let t = U32.to_f32 i / steps
+    let x = t * (2.0 * (b.x - a.x) + t * a.y)
+    let y = t * (2.0 * (b.y - a.y) + t * a.x)
+    let dx = x - a.x
+    let dy = y - a.y
+    sum := self + dx * dx + dy * dy
+  return sum
+
+io curves (n: U32): F32 =>
+  let a = { x: 1.0, y: 1.0 }
+  let b = { x: 2.0, y: 3.0 }
+  let steps = U32.to_f32 n
+  return transform a b steps + transform b a steps
+
+io adjacent (a: #[U32]): U32 =>
+  if a.length == 0: return 0
+  let i = a[0]
+  if i < a.length and i + 1 < a.length:
+    return a[i] + a[i + 1]
+  return 0
+
+io offset (a: #[U32]): U32 =>
+  if a.length == 0: return 0
+  let i = a[0]
+  if a.length >= 3 and i < a.length - 3:
+    return a[i + 3]
+  return 0
+
+io blocks (n: U32): #[U8] =>
+  let a = Array.create 16 1.0
+  let dst = Array.create 16 0u8
+  let i = 0
+  let j = 0
+  for _ in 0..n:
+    let l = simd.load i a
+    let r = simd.load (i + 4) a
+    let bits = simd.u32_or (simd.f32_bits l) (simd.f32_bits r)
+    if simd.any_true bits:
+      dst := self.store_u64_le j 3u64
+      a := simd.store i (simd.f32_splat 0.0) self
+      a := simd.store (i + 4) (simd.f32_splat 0.0) self
+    i := self + 8
+    j := self + 8
+  return dst
+
+io short (n: U32): Bool =>
+  if n == 0 or 10 / n > 1: return true
+  return false
+
+io scan (a: #[U32]): U32 =>
+  let i = 0
+  while i < a.length and a[i] != 0:
+    i := self + 1
+  return i
+
+io guarded (a: #[U32]): U32 =>
+  if a.length == 0: return 0
+  let n = a[0]
+  if n > a.length: return 0
+  let sum = 0
+  for i in 0..n:
+    sum := self + a[i]
+  return sum
+
+io select_min (x: F32): F32 =>
+  let y = 0.0
+  return if x < y then x else y

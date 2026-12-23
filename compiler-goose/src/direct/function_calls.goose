@@ -3078,11 +3078,12 @@ fn lowers(g: Generator&, f: const Fn&, ty: TId) -> bool {
     return error == Error.none;
 }
 recursive fn bodyContainsCall(m: const Module&, id: u32, left: i64&) -> bool {
-    if id == 0 || left <= 0 { return true; }
+    if id == 0 { return false; }
+    if left <= 0 { return true; }
     left -= 1;
     let n = m.node(id);
     match n.tag {
-        call, apply, contract_method => { return true; },
+        call, apply, contract_method, spark => { return true; },
         suite, use_batch, block_, product, record, array, array_op, storage => {
             for child in m.children(id) {
                 if bodyContainsCall(m, child, left) { return true; }
@@ -3192,7 +3193,8 @@ recursive fn bodyUsesComptimeU32(m: const Module&, id: u32, left: i64&, target_b
 }
 
 recursive fn bodyContainsLoop(m: const Module&, id: u32, left: i64&, range_end: u32 = 0) -> bool {
-    if id == 0 || left <= 0 { return range_end == 0; }
+    if id == 0 { return false; }
+    if left <= 0 { return range_end == 0; }
     left -= 1;
     let n = m.node(id);
     match n.tag {
@@ -4720,8 +4722,17 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_ca
             let refs = bindingUses(g, tm, target.binding) as i64;
             let extra = min(3, max(0, refs - 1));
             if canInlineBodyMargin(g, tm, body.root, InlineCandidate { target, extra }, b240, margin) {
-                mask |= 1;
                 let slack = min(b240, margin);
+                // Keep substantial call-bearing loop bodies out of the caller's
+                // register allocation, while allowing pure call-free leaf loop
+                // helpers that fit the inline budget to keep inner loops call-free.
+                var scan: i64 = 240;
+                var cscan: i64 = 240;
+                if extra > 0 && slack < 176 && bodyContainsLoop(tm, body.root, scan) && bodyContainsCall(tm, body.root, cscan) {
+                    g.s.inline_ok_vals[slot] = mask;
+                    return false;
+                }
+                mask |= 1;
                 if slack >= 16 { mask |= 2; }
                 if slack >= 208 {
                     mask |= 4;
