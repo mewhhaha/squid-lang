@@ -324,6 +324,34 @@ fn emitOwnerEntryFromBlock(h: H&, block_local: u32, slot_local: u32) {
     op(h, wasm::OP_i32_shl);
     op(h, wasm::OP_i32_add);
 }
+// Leaves the table entry of the owner in parameters 0 (slot) and 1 (generation).
+// Closing an owner changes its generation, so a match also means that the slot
+// is open. Handles only come from `open`, so the slot is in range and its block
+// exists.
+fn emitCheck(h: H&, r: const Runtime&) {
+    let entry = temp(h);
+    get(h, 0);
+    k(h, 6);
+    op(h, wasm::OP_i32_shr_u);
+    k(h, 1020);
+    op(h, wasm::OP_i32_and);
+    load(h, r.layout.owner_table);
+    get(h, 0);
+    k(h, 255);
+    op(h, wasm::OP_i32_and);
+    k(h, 4);
+    op(h, wasm::OP_i32_shl);
+    op(h, wasm::OP_i32_add);
+    tee(h, entry);
+    load(h, entry_generation);
+    get(h, 1);
+    op(h, wasm::OP_i32_ne);
+    get(h, 1);
+    op(h, wasm::OP_i32_eqz);
+    op(h, wasm::OP_i32_or);
+    trapIf(h);
+    get(h, entry);
+}
 // Emits `(fork_depth != 0) && ((slot < fork_owner_mark) || (slot >= persistent_split))`.
 fn emitMustUndo(h: H&, r: const Runtime&, slot_local: u32) {
     gget(h, r.fork_depth);
@@ -1056,42 +1084,10 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         finish(h, module, r.release);
     }
 
-    // check(slot, generation) -> entry; requires valid bounds, non-null block, live_flag, and non-zero matching generation.
+    // check(slot, generation) -> entry
     {
         var h = H { parameters: 2, locals: 2, .. };
-        let blk = temp(h);
-        let entry = temp(h);
-        get(h, 0);
-        k(h, 1);
-        op(h, wasm::OP_i32_sub);
-        k(h, layout.owner_capacity - 1);
-        op(h, wasm::OP_i32_ge_u);
-        get(h, 1);
-        op(h, wasm::OP_i32_eqz);
-        op(h, wasm::OP_i32_or);
-        trapIf(h);
-        get(h, 0);
-        k(h, 8);
-        op(h, wasm::OP_i32_shr_u);
-        k(h, 2);
-        op(h, wasm::OP_i32_shl);
-        load(h, ot);
-        tee(h, blk);
-        op(h, wasm::OP_i32_eqz);
-        trapIf(h);
-        emitOwnerEntryFromBlock(h, blk, 0);
-        tee(h, entry);
-        load(h, entry_capacity);
-        k(h, flag_mask);
-        op(h, wasm::OP_i32_and);
-        op(h, wasm::OP_i32_eqz);
-        get(h, entry);
-        load(h, entry_generation);
-        get(h, 1);
-        op(h, wasm::OP_i32_ne);
-        op(h, wasm::OP_i32_or);
-        trapIf(h);
-        get(h, entry);
+        emitCheck(h, r);
         finish(h, module, r.check);
     }
 
@@ -1668,9 +1664,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     // length(slot, generation)
     {
         var h = H { parameters: 2, locals: 2, .. };
-        get(h, 0);
-        get(h, 1);
-        call(h, r.check);
+        emitCheck(h, r);
         load(h, entry_length);
         finish(h, module, r.length);
     }
@@ -1867,9 +1861,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         let capacity = temp(h);
         let length = temp(h);
         let need = temp(h);
-        get(h, 0);
-        get(h, 1);
-        call(h, r.check);
+        emitCheck(h, r);
         tee(h, entry);
         load(h, entry_capacity);
         tee(h, capacity);
@@ -1932,9 +1924,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         var h = H { parameters: 3, locals: 3, .. };
         let entry = temp(h);
         let length = temp(h);
-        get(h, 0);
-        get(h, 1);
-        call(h, r.check);
+        emitCheck(h, r);
         tee(h, entry);
         load(h, entry_capacity);
         k(h, mutable_flag);

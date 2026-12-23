@@ -188,6 +188,7 @@
   "loop_and_early_return_uses_read_their_instance": [["main", "7", "31"]],
   "loop_local_slice_builders_release_scratch_and_preserve_escaping_stores": [["main", "#[1, 11, 3, 13]"]],
   "loops_free_the_arrays_they_replace": [["conditional", "2000", "635638464"], ["skipping", "2000", "3721529088"], ["swapped", "2000", "1089510128"], ["snapshots", "2000", "7192092"], ["pairs", "2000", "1395004242"], ["pushed", "2000", "3862307660"], ["emptied", "2000", "3103305075"], ["nested", "2000", "3097951194"], ["nested", "20000", "3097951194"], ["mapped", "2000", "1605351032"], ["filled", "2000", "3427449132"], ["counted", "2000", "3876219692"]],
+  "loops_read_arrays_of_their_caller": [["summed", "0", "0"], ["summed", "3", "21"], ["floats", "0", "0"], ["floats", "3", "1086324736"]],
   "masked_and_affine_bounds": [["sum_affine", "10", "165"], ["sum_masked", "512", "65280"], ["sum_affine_oob", "10", "!trap"], ["sum_masked_oob", "31", "!trap"]],
   "masked_and_converging_loops_preserve_bounds_behavior": [["hash_test", "16", "350"], ["rev_empty_high", "10", "0"], ["rev_prefix", "4", "#[5, 4, 3, 2, 1, 6]"], ["rev_prefix", "0", "#[1, 2, 3, 4, 5, 6]"]],
   "member_lookup_finishes_dependency": [["answer", "82"]],

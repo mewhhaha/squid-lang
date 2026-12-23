@@ -905,6 +905,39 @@ fn emitScaledBytes(g: Generator&, f: const Fn&, count: u32, step: u32) -> u32 {
     lset(g, bytes);
     return bytes;
 }
+// Leaves the table entry of an owner on the stack and in `entry`, like a call
+// of `runtime.check`. Inside a loop the few instructions of the check go inline.
+fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32) {
+    let rt = g.runtime_();
+    if f.loop_depth == 0 {
+        lget(g, slot);
+        lget(g, generation);
+        callf(g, rt.check);
+        ltee(g, entry);
+        return;
+    }
+    lget(g, slot);
+    i32Const(g, 6);
+    op(g, OP_i32_shr_u);
+    i32Const(g, 1020);
+    op(g, OP_i32_and);
+    loadI32(g, rt.layout.owner_table);
+    lget(g, slot);
+    i32Const(g, 255);
+    op(g, OP_i32_and);
+    i32Const(g, 4);
+    op(g, OP_i32_shl);
+    op(g, OP_i32_add);
+    ltee(g, entry);
+    loadI32(g, rt::entry_generation);
+    lget(g, generation);
+    op(g, OP_i32_ne);
+    lget(g, generation);
+    op(g, OP_i32_eqz);
+    op(g, OP_i32_or);
+    trap(g, f);
+    lget(g, entry);
+}
 fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
     let slot = w(g, container, 0);
     let da_idx = findDirectArrayBySlot(f, slot);
@@ -932,10 +965,7 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
         lget(g, entry);
     } else {
         entry = local32(g, f);
-        lget(g, slot);
-        lget(g, generation);
-        callf(g, g.runtime_().check);
-        ltee(g, entry);
+        emitOwnerEntry(g, f, slot, generation, entry);
         recordCheckedGrow(f, slot, generation, entry);
     }
     let base = local32(g, f);
@@ -1117,10 +1147,8 @@ fn ensureCheckedGrow(g: Generator&, f: Fn&, container: Val) -> u32 {
     let cached = findCheckedGrow(f, slot, generation);
     if cached >= 0 { return f.checked_grows[cached].entry; }
     let entry = local32(g, f);
-    lget(g, slot);
-    lget(g, generation);
-    callf(g, g.runtime_().check);
-    lset(g, entry);
+    emitOwnerEntry(g, f, slot, generation, entry);
+    op(g, OP_drop);
     recordCheckedGrow(f, slot, generation, entry);
     return entry;
 }
