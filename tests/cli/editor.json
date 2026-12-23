@@ -68,7 +68,7 @@
     "lint": "b62fba3d363adeeee0f4e0db0a985fe85a456d657faf36a8e95ef51b5fb8b1ec"
   },
   "examples/tags.sq": {
-    "fmt": "718b72873907c232d19bf03b085da3816cb6f3f2b9259f8985e6952bd151efcf",
+    "fmt": "4f46a6c3fde605fb8674de02f2c2d185a832a9c9129fa08643a33643ab8f8b9e",
     "lint": "aec52c5967cf19def656dc1753a02de9edb9952faa04cc6f146c6758153976e9"
   },
   "std/_summary_tree.sq": {

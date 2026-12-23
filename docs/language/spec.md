@@ -471,6 +471,12 @@ unique ownership (`own`) rather than separate grow/resize types:
   requires new evidence. Every branch and loop path reaching the
   access must preserve the bound. A computed member can depend on
   other fields and does not establish an independent record path.
+- **Rows inside records** can use a separate local bound for each
+  dimension. A check against `state.rows[i].length` applies to that
+  row with the same index binding or constant. Writing a cell
+  preserves both lengths. Replacing a row, popping a cell or truncating
+  the row requires a fresh bound for the cells. Such edits preserve
+  the number of rows.
 - **Case guards** must prove their own indexed accesses. In a single
   pattern row, a match such as `[head, ..., last]` establishes a minimum
   length of two for the guard and its arm. An access guarded by
