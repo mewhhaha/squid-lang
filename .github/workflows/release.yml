@@ -274,22 +274,22 @@ jobs:
 
           **Memory**
 
-          - Programs can hold about 786,000 arrays at once. The limit was 65,536 (#191).
+          - Programs can hold about 786,000 arrays at once. The limit was about 49,000 (#191).
           - Loops free the arrays they replace, and regions free their scratch memory when the result holds arrays. One `fork` no longer turns off memory reuse in the whole program (#186).
 
           **Speed**
 
           - Loops that read borrowed views (`&[T]`) ran 2 to 3 times faster in our Node tests (#195).
           - Vectors such as `simd.F32x4` inside records and arrays load and store in one step. A pass over `#[F32x4]` takes about half the time (#193).
-          - Array handle checks are shorter, and more streams compile to plain loops (#190).
-          - Squid's own compiler takes about 14% less time on a large project.
-          - `wtime __WTIME__` compiles native x64 programs up to 4 times faster than `v0.18.39`, with smaller output.
+          - Array handle checks are shorter (#190), and more streams compile to plain loops.
+          - Squid's own compiler takes about 14% less time on a large project (#190).
+          - `wtime __WTIME__` compiled three of our Squid games to native x64 7 to 25% faster than `v0.18.39`, with 3 to 11% smaller output.
 
           **New**
 
           - `@[receiver(name)]` declares a function that also works as a dot call (#189).
           - `simd.f32_relaxed_bits` and `simd.f64_relaxed_bits` read float bits without cleaning up NaNs across the whole program (#193).
-          - The checker accepts more valid code: collections compared under an `Eq a` clause, `return[do]` in `.try` adapters, and explicit `drive_steps` clauses (#192).
+          - The checker accepts more valid code: collections compared under an `Eq a` clause, `return[do]` in `.try` adapters, and explicit `drive_steps` clauses (#192). `.copy` on an array of arrays gives rows that you can change separately.
 
           **Fixed wrong results**
 
@@ -302,7 +302,8 @@ jobs:
 
           - `Ring.pop_front`, `Ring.pop_back`, `Pool.alloc`, `Pool.remove` and `Pool.remove_value` return the collection first, then the result (#185).
           - `get_by`, `contains_by`, `upsert_by`, `upsert_own_by`, `insert_by` and `remove_by` are gone from `std/map`. Wrap the key in a type with its own `Eq` and `Hash`. The [standard library guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/std/README.md) has an example (#188).
-          - `for` uses `drive_steps` whenever a type has it, then `iter` and `next`. Such a loop can't update a borrowed parameter that holds arrays, and reports `loop_ownership`. Carry the changed part in a local (#187).
+          - `for` uses `drive_steps` whenever a type has it, then `iter` and `next`. A loop over such a type, or over an unannotated input in a generic function, can't update a borrowed parameter that holds arrays, and reports `loop_ownership`. Carry the changed part in a local (#187).
+          - A stream driver written by hand that passes on borrowed rows must keep the consumer's state type generic (`own s`). A concrete type that holds arrays now reports `stream_state`. Prefer `produce`.
 
           ### Inside the archive
 
