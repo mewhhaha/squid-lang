@@ -563,7 +563,7 @@ struct FlowNarrow {
     iv_hi: u64 = 0,
 }
 // Source and initial state are checked before the generated step.
-struct PushInput { source: u32 = 0, step: u32 = 0, seed: u32 = 0 }
+struct PushInput { source: u32 = 0, step: u32 = 0, seed: u32 = 0, return_stmt: u32 = 0 }
 struct Engine {
     push_input: PushInput = PushInput {},
     completed_projection_steps:i64=0,completed_projection_limit:i64=0,completed_projection_exhausted:bool=false,
@@ -8908,7 +8908,10 @@ recursive fn lambdaExpressionBody(self_:Engine&,id:u32,saved:LambdaContext&)->u3
  }
  saved.loops=global_loop_runs.alloc_slice(self_.loop_stack.len);for loop_,index in self_.loop_stack {saved.loops[index]=canonicalLoop(loop_);}self_.loop_stack.clear();self_.owner=id;self_.return_target=0;self_.function_exit_allowed=true;self_.function_exit_target=0;saved.body_started=true;
  if parameter.name!=0 {let binding,err=self_.addBinding(Binding{name:parameter.name,declaration:node.a,owner:id,kind:iface::Kind.parameter,ty:element_ty, ..});if err!=Error.none {return 0,err;}self_.resolved[node.a]=binding;self_.env.push(Entry{parameter.name,binding, ..});}self_.expr_types[node.a]=element_ty;var result_annotation=node.c;if node.c!=0 && self_.tree.node(node.c).tag==ast::tag_type_effect {result_annotation=self_.tree.node(node.c).a;}var required:u32=0;if result_annotation!=0 {let written,err=self_.annotation(result_annotation);if err!=Error.none {return 0,err;}required=written;}self_.function_result_expected=0;if required!=0 {self_.function_result_expected=required;}else if contextual {self_.function_result_expected=required_arrow.b;}if node.c!=0 && self_.tree.node(node.c).tag==ast::tag_type_effect {let row,err=self_.annotationEffects(self_.tree.node(node.c).b);if err!=Error.none {return 0,err;}let err=self_.constrainEffects(latent,row,id);if err!=Error.none {return 0,err;}}
- self_.function_body=node.b;var result:u32=0;if required!=0 {let value,err=self_.contextualLambda(node.b,required);if err!=Error.none {return 0,err;}result=value;}else if contextual {let value,err=self_.contextualLambda(node.b,required_arrow.b);if err!=Error.none {return 0,err;}result=value;}else {let value,err=self_.expression(node.b);if err!=Error.none {return 0,err;}result=value;}
+ self_.function_body=node.b;
+ let initial,err=self_.returnOperand(node.b,self_.function_result_expected);
+ if err!=Error.none {return 0,err;}
+ var result=initial;
  if parameter.requires_return {var written=node.b;if parameter.pattern_bound {written=self_.tree.node(self_.tree.children(node.b)[1]).a;}let root,err=self_.types.resolve(self_.expr_types[written],0);if err!=Error.none {return 0,err;}let allow_unit_handler=with_handler_len!=0 && self_.function_exit_target==0 && root==types::unit;if !allow_unit_handler && (self_.function_exit_target==0 || root!=types::never) {let err=self_.diagnostic(Code.function_return_required,id);if err!=Error.none {return 0,err;}}}if self_.function_exit_target!=0 {self_.function_exit_lambdas.push(id);let resolved,err=self_.types.resolve(result,0);if err!=Error.none {return 0,err;}if resolved!=types::never {let err=self_.constrain(self_.function_exit_target,result,id);if err!=Error.none {return 0,err;}}result=self_.function_exit_target;}
  if required!=0 {
   let err=self_.constrainValue(node.b,result,required,id);
@@ -11937,8 +11940,15 @@ recursive fn evidenceCall(self_:Engine&,source:u32,depth:i64)->bool,Error {if se
 recursive fn evidenceScheme(self_:Engine&,binding:u32,depth:i64)->bool,Error {if depth>=256 {return false,Error.type_limit;}let step,err=self_.associatedStep(self_.bindings[binding].declaration);if err!=Error.none {return false,err;}if !step {return false,Error.type_limit;}if self_.bindings[binding].summary.shareable {return false,Error.none;}let principal=self_.bindings[binding].scheme;for predicate in self_.obligations[principal.obligations.start..principal.obligations.start+principal.obligations.len] {if predicate.kind==types::ObligationKind.contract || predicate.kind==types::ObligationKind.type_eq {return true,Error.none;}if predicate.kind==types::ObligationKind.callee_use && predicate.identity.unit==self_.unit {let evidence,err=self_.evidenceScheme(predicate.identity.decl,depth+1);if err!=Error.none {return false,err;}if evidence {return true,Error.none;}}}return false,Error.none;}
 // A contextual argument can contain lambdas too. Use their certified
 // rows when picking a contract implementation, just as for a bare lambda.
+recursive fn argumentValue(self_: Engine&, id: u32, expected: u32) -> u32, Error {
+    let jump=self_.push_input.return_stmt;
+    if jump!=0 && self_.expr_types[jump]!=0 && self_.tree.node(jump).a==id {
+        return self_.returnOperand(id,self_.expr_types[jump]);
+    }
+    return self_.contextualLambda(id,expected);
+}
 recursive fn checkArgument(self_: Engine&, id: u32, expected: u32 = 0) -> u32, Error {
-    let actual,err=self_.contextualLambda(id,expected);
+    let actual,err=self_.argumentValue(id,expected);
     if err!=Error.none {return 0,err;}
     if !self_.exact_argument_types {return actual,Error.none;}
     let resolved,err=self_.types.resolve(actual,0);
@@ -12782,17 +12792,15 @@ recursive fn functionReturnStatement(self_:Engine&,id:u32)->Flow,Error {
  }
  return self_.localFunctionReturn(id,operand);
 }
+recursive fn returnOperand(self_:Engine&,operand:u32,expected:u32)->u32,Error {
+ let value,err=self_.contextualLambda(operand,expected);
+ if err!=Error.none {return 0,err;}
+ if self_.tryDomainWiden(operand,value,expected) {return expected,Error.none;}
+ return value,Error.none;
+}
 recursive fn localFunctionReturn(self_:Engine&,id:u32,operand:u32)->Flow,Error {
- var value:u32=0;
- if self_.function_result_expected!=0 {
-  let ty,err=self_.contextualLambda(operand,self_.function_result_expected);
-  if err!=Error.none {return Flow{..},err;}
-  value=ty;
- }else {
-  let ty,err=self_.expression(operand);
-  if err!=Error.none {return Flow{..},err;}
-  value=ty;
- }
+ let value,err=self_.returnOperand(operand,self_.function_result_expected);
+ if err!=Error.none {return Flow{..},err;}
  if !self_.function_exit_allowed {
   let err=self_.diagnostic(Code.return_outside_function,id);
   if err!=Error.none {return Flow{..},err;}
@@ -12801,9 +12809,6 @@ recursive fn localFunctionReturn(self_:Engine&,id:u32,operand:u32)->Flow,Error {
    let fresh,err=self_.types.fresh();
    if err!=Error.none {return Flow{..},err;}
    self_.function_exit_target=fresh;
-  }
-  if self_.function_result_expected!=0 && self_.tryDomainWiden(operand,value,self_.function_result_expected) {
-   value=self_.function_result_expected;
   }
   let err=self_.constrainValue(operand,value,self_.function_exit_target,id);
   if err!=Error.none {return Flow{..},err;}
@@ -13135,7 +13140,13 @@ recursive fn comptimeForStatement(self_:Engine&,id:u32)->Flow,Error {
 }
 recursive fn statement(self_:Engine&,id:u32)->Flow,Error {
  if self_.iterator_bodies[id]!=0 && self_.tree.node(id).tag!=ast::tag_for_stmt {
+  let saved=self_.push_input.return_stmt;
+  let original=self_.tree.node(id);
+  if original.tag==ast::tag_function_return_stmt || original.tag==ast::tag_return_stmt {
+   self_.push_input.return_stmt=id;
+  }
   let flow,err=self_.statement(self_.iterator_bodies[id]);
+  self_.push_input.return_stmt=saved;
   self_.expr_types[id]=types::never;
   return flow,err;
  }
@@ -13363,7 +13374,15 @@ recursive fn iteratorStatement(self_:Engine&,id:u32,kind:types::Tag)->Flow,Error
   // Its post-call jumps are already mapped to the outer continuation.
   for offset in 0..length/2 {
    let pair=start+offset*2;
-   self_.iterator_bodies[self_.tree.extra.items[pair]]=self_.tree.extra.items[pair+1];
+   let jump=self_.tree.extra.items[pair];
+   // A return inside the step is packed into $Just. Keep its lexical
+   // result type when a nested consumer takes over the same jump.
+   if self_.iterator_bodies[jump]==0 {
+    let exit=self_.tree.node(jump);
+    if exit.tag==ast::tag_function_return_stmt && exit.c==0 {self_.expr_types[jump]=self_.function_result_expected;}
+    if exit.tag==ast::tag_return_stmt {self_.expr_types[jump]=self_.return_target;}
+   }
+   self_.iterator_bodies[jump]=self_.tree.extra.items[pair+1];
   }
  }
  let base=global_entry_runs.alloc_slice(self_.env.len);

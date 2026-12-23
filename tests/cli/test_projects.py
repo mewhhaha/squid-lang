@@ -290,6 +290,7 @@ io run (n: U32): U32 => if flag n then number n else 0
                     ("effectful", [x + 7 for x in values]),
                     ("materialized", [n, 2 * sum(values), sum(values), sum(values)]),
                     ("forward", values + [sum(values)]),
+                    ("early", [0, 0, 7, 0] if n > 1 else [2, 1, 3, 5]),
                 ]:
                     with self.subTest(export=name, n=n):
                         self.assertEqual(cli("run", self.wasm, name, str(n)), f"#{result}")
@@ -311,6 +312,19 @@ io run (n: U32): U32 => if flag n then number n else 0
             mismatch = server.build(sources={library: bad})
             self.assertFalse(mismatch.success)
             self.assertEqual(mismatch.diagnostics[0]["code"], "type_mismatch", mismatch.diagnostics)
+            # The nested consumer must use the declared result type of
+            # first, including its fixed array and its returned function.
+            entry = self.entry.read_text()
+            for old, new, code in (
+                ("#[0, 7]", "#[0, 256]", "integer_range"),
+                ("func _ => EMPTY", "func _ => false", "type_mismatch"),
+            ):
+                sources = {self.entry: entry.replace(old, new)}
+                rejected = server.build(sources=sources)
+                self.assertFalse(rejected.success)
+                self.assertEqual(rejected.diagnostics[0]["code"], code, rejected.diagnostics)
+                with self.session() as fresh:
+                    self.assertEqual(rejected.diagnostics, fresh.build(sources=sources).diagnostics)
             self.assertEqual(server.build().wasm, original.wasm)
 
     def test_copy_ownership_follows_the_method_body(self):

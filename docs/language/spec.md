@@ -1431,8 +1431,10 @@ let score = fork world:
     travel in the accumulator. Fallthrough, a pattern miss and `continue`
     request another item. A local `break` stops this producer. A jump to
     an enclosing loop or an early function return stops each intervening
-    push traversal and resumes at its lexical destination. Producers must
-    propagate a consumer stop before producing another item.
+    push traversal and resumes at its lexical destination. The destination
+    supplies the expected result type for the return expression, including
+    literals and callbacks inside a tuple. Producers must propagate a
+    consumer stop before producing another item.
   - Ranges and known indexed storage retain direct traversal. Known
     function sources receive the step and seed directly. A type that declares
     `drive_steps` uses that push method, whether or not it also declares
