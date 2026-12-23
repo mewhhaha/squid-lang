@@ -392,7 +392,8 @@ pub func rotate_ccw (g: Grid a): Grid a =>
 
 /// Transform every cell with `f`, preserving grid dimensions.
 pub func map (f: a -> b) -> (g: Grid a): Grid b =>
-  let out: #[b] = Array.with_capacity g.cells.length
+  let count = checked_area g
+  let out: #[b] = Array.with_capacity count
   for i in 0..g.cells.length:
     out := @storage.push self (f g.cells[i])
   return $Grid { cells: out, width: g.width, height: g.height }
