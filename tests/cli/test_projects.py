@@ -174,6 +174,27 @@ io run (n: U32): U32 => select (n == 0) (iter.range 1 11) |> iter.take 2 |> iter
                 self.assertIn("one accumulator type", issue["message"])
                 self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_bit_cursor_edits_recheck_the_outer_loop(self):
+        fixture = ROOT / "compiler-goose/tests/fixtures/while_windows.sq"
+        self.entry.write_bytes(fixture.read_bytes())
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        result = "return $Just (bit, $BitMask32"
+        self.assertEqual(original.count(result), 1)
+        edited = original.replace(result, """let bits = #[bit]
+  bits := self.push bit
+  return $Just (bit ^ bits.length, $BitMask32""")
+        data = "#" + str([32, 128] + [0] * 30)
+        with self.session() as server:
+            for source, expected in ((original, 1), (edited, 3), (original, 1)):
+                sources = {prelude: source}
+                result = server.build(sources=sources)
+                self.assertTrue(result.success, result.diagnostics)
+                with self.session() as fresh:
+                    self.assertEqual(result.wasm, fresh.build(sources=sources).wasm)
+                self.wasm.write_bytes(result.wasm)
+                self.assertEqual(cli("run", self.wasm, "weighted", data), str(expected))
+
     def test_nested_yields_follow_the_step_constructors(self):
         # Sixteen nested producers cross the ordinary boxing threshold.
         # Count visits before the maps so a missed cancellation is visible.

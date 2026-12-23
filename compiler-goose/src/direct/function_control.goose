@@ -8865,6 +8865,24 @@ fn resolveKnownClosureArg(
     return findKnownClosure(f, w(g, val, 0), w(g, val, 1));
 }
 
+// Follow concrete unary methods such as BitMask32.next. Both loop
+// analyses depend on the inspected body, even when the proof fails.
+fn loopMethod(g: const Generator&, m: const Module&, receiver: types::Node, field: u32) -> u32, u32 {
+    if receiver.tag == types::Tag.nominal {
+        if !g.hasUnit(receiver.a) { return 0, 0; }
+    } else if !types::isNumeric(receiver.tag) && receiver.tag != types::Tag.boolean { return 0, 0; }
+    let identity = types::receiverIdentity(receiver);
+    if !identity.present { return 0, 0; }
+    let target, ok = g.dispatchTarget(m, identity.value, field, types::Operator.none);
+    if !ok || !g.hasUnit(target.unit) { return 0, 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    g.recordInlined(target.unit, target.binding);
+    if !body || !body.is_function || body.runtime || body.exported ||
+        body.scheme.variables.len != 0 || tm.bodyParameters(body).len != 1 { return 0, 0; }
+    return target.unit, body.root;
+}
+
 // Prove that evaluation cannot resize a view's backing owner. The enclosing
 // emitter lets the same walk also resolve known function values.
 recursive fn resizeFree(
@@ -8964,19 +8982,12 @@ recursive fn resizeFree(
             if receiver_ty == types::Tag.record || receiver_ty == types::Tag.product {
                 return child(n.a);
             }
-            if f && (types::isNumeric(receiver_ty) || receiver_ty == types::Tag.boolean) && kc_depth < 8 {
-                let ident = types::receiverIdentity(receiver_node);
-                if ident.present {
-                    let target, has_target = g.dispatchTarget(m, ident.value, proj.field, types::Operator.none);
-                    if has_target && g.hasUnit(target.unit) {
-                        let tm .= g.units[target.unit - 1];
-                        let body .= tm.body(target.binding);
-                        if body && body.is_function && !body.exported && tm.bodyParameters(body).len == 1 {
-                            if !child(n.a) { return false; }
-                            let empty = ResizeClosureBindings {};
-                            return resizeFree(g, enclosing, tm, body.root, left, kc_depth + 1, empty);
-                        }
-                    }
+            if f && kc_depth < 8 {
+                let unit, root = loopMethod(g, m, receiver_node, proj.field);
+                if root != 0 {
+                    if !child(n.a) { return false; }
+                    let empty = ResizeClosureBindings {};
+                    return resizeFree(g, enclosing, g.units[unit - 1], root, left, kc_depth + 1, empty);
                 }
             }
             let receiver_local = localRef(m, n.a);
@@ -12406,19 +12417,10 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                 }
                 return bodyNoAlloc(g, env, m, n.a, left, call_depth);
             }
-            if (types::isNumeric(receiver_ty) || receiver_ty == types::Tag.boolean) && call_depth < 3 {
-                let ident = types::receiverIdentity(receiver_node);
-                if ident.present {
-                    let target, has_target = g.dispatchTarget(m, ident.value, proj.field, types::Operator.none);
-                    if has_target && g.hasUnit(target.unit) {
-                        let tm .= g.units[target.unit - 1];
-                        let tbody .= tm.body(target.binding);
-                        if tbody && tbody.is_function && !tbody.exported && tbody.scheme.variables.len == 0 &&
-                            tm.bodyParameters(tbody).len == 1 &&
-                            bodyNoAlloc(g, Env {}, tm, tbody.root, left, call_depth + 1) {
-                            return bodyNoAlloc(g, env, m, n.a, left, call_depth);
-                        }
-                    }
+            if call_depth < 3 {
+                let unit, root = loopMethod(g, m, receiver_node, proj.field);
+                if root != 0 && bodyNoAlloc(g, Env {}, g.units[unit - 1], root, left, call_depth + 1) {
+                    return bodyNoAlloc(g, env, m, n.a, left, call_depth);
                 }
             }
             let receiver_local = localRef(m, n.a);

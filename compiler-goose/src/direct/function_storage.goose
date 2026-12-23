@@ -253,7 +253,9 @@ recursive fn holdsLanes(g: const Generator&, ty: Ty, depth: i64) -> bool {
 // `loadPlainWords`, with groups of lanes left in vectors. Pushes the words.
 recursive fn loadLaneWords(g: Generator&, f: Fn&, address: u32, at: u32&, ty: Ty, id: u32, mem_idx: u32) -> Error {
     if isSimdTupleType(g, ty) {
-        let value = freshV128Shadow(g, f, ty);
+        // Like the locals of a plain load, the vector may be read after the
+        // block of a pattern test closes.
+        let value = freshV128Shadow(g, f, ty, 0);
         lget(g, address);
         simdMemOpMem(g, SIMD_v128_load, 2, at, mem_idx);
         lset(g, g.s.v128_shadows[shadowIndex(w(g, value, 0))].vloc);

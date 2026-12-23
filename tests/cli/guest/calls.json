@@ -143,6 +143,7 @@
   "immediately_consumed_calls_preserve_eager_order": [["direct", "1", "7"], ["choice", "0", "5"], ["choice", "1", "6"], ["direct", "0", "!trap"]],
   "impossible_variant_arms": [["answer", "42"]],
   "in_place_iterator_carries": [["fib_iter", "0", "0"], ["fib_iter", "1", "1"], ["fib_iter", "6", "20"], ["manual_read_old", "3", "164"], ["refutable_item", "5", "5004"], ["refutable_item", "0", "0"]],
+  "in_place_loops_update_the_named_field": [["two", "0", "0"], ["two", "1", "107"], ["two", "2", "207101"], ["two", "5", "511001368"], ["two", "9", "450250404"], ["declared", "0", "0"], ["declared", "1", "107"], ["declared", "2", "207101"], ["declared", "5", "511001368"], ["declared", "9", "450250404"], ["partial", "0", "0"], ["partial", "1", "7"], ["partial", "2", "25"], ["partial", "5", "868"], ["partial", "9", "72235"], ["both", "0", "0"], ["both", "1", "100"], ["both", "2", "300103"], ["both", "5", "2025077176"], ["both", "9", "44742820"], ["nested", "0", "0"], ["nested", "1", "1201"], ["nested", "2", "13778"], ["nested", "5", "5399237"], ["nested", "9", "89821585"]],
   "in_place_tuple_carries": [["top3_sum", "#[5, 12, 3, 12, 7, 1, 9]", "121209"], ["top3_sum", "#[4]", "40000"], ["top3_sum", "#[8, 8, 8, 8]", "80808"], ["test_cycles", "0", "12350"], ["test_cycles", "1", "23140"], ["test_cycles", "2", "31240"], ["test_cycles", "3", "12350"]],
   "inactive_generic_variant_binders": [["answer", "true", "7"], ["answer", "false", "45"]],
   "independent_bounds_survive_unrelated_modules_but_not_guard_edits": [["run", "#[3]", "0"]],
