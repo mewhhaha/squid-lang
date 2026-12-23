@@ -1,0 +1,13 @@
+// rejects: own_function_value
+type Bag is data = $Bag #[U32]
+func Bag.put (bag: own Bag) -> (x: U32): Bag =>
+  let $Bag xs = bag
+  return $Bag (xs.push x)
+const Bag.put_alias = Bag.put
+func Bag.size (bag: Bag): U32 =>
+  let $Bag xs = bag
+  return xs.length
+io main (): U32 =>
+  let a = $Bag #[1]
+  let put = a.put_alias
+  return (put 5).size + (put 6).size

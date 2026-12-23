@@ -33,3 +33,28 @@ test "the result of a second name for a function is the caller's own":
   let joined = extend (map.from_entries #[(1u32, 1u32)]) (map.from_entries #[(5u32, 4u32), (1, 10), (6, 2)])
   let changed = joined.retain (func _ -> v => v >= 4u32)
   use test.eq "named" 2u32 changed.length
+
+type Bag is data = $Bag #[U32]
+
+func Bag.first (bag: Bag): U32 =>
+  let $Bag xs = bag
+  return Maybe.unwrap_or 0 (xs.get 0)
+
+func Bag.adder (bag: own Bag): U32 -> U32 =>
+  let start = bag.first
+  return func x => x + start
+const Bag.adder_alias = Bag.adder
+
+func Bag.put (bag: own Bag) -> (x: U32): Bag =>
+  let $Bag xs = bag
+  return $Bag (xs.push x)
+const Bag.put_alias = Bag.put
+const Bag.put_again = Bag.put_alias
+
+@[test.suite]
+test "a method alias takes its receiver and gives back what the method does":
+  let a = $Bag #[4]
+  let add_to = a.adder_alias
+  use test.eq "returned function" 9u32 (add_to 5)
+  let $Bag xs = ($Bag #[1]).put_again 2
+  use test.eq "alias of an alias" #[1u32, 2] xs

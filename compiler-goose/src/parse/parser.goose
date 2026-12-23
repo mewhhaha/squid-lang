@@ -2661,12 +2661,17 @@ fn leaves_early(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,end
  var operations=false;
  var setup=true;
  var line=false;
+ // Only lines of this handler's own suite start its parts. A handler
+ // nested in its setup or in `try` is indented further.
+ var depth:i64=0;
  var index=min(p.index,tokens.len);
  while index>0&&tokens[index-1].start>=start {index--;}
  while index<tokens.len&&tokens[index].start<end {
   let token=tokens[index];
   index++;
-  if token.tag==t_newline||token.tag==t_indent||token.tag==t_dedent {line=true;continue;}
+  if token.tag==t_indent {depth++;}
+  if token.tag==t_dedent {depth--;}
+  if token.tag==t_newline||token.tag==t_indent||token.tag==t_dedent {line=depth==1;continue;}
   if line {
    if token.tag==t_kw_func {operations=true;setup=false;}
    let spelling=text(source,token);

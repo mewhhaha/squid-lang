@@ -2858,7 +2858,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         if m.dispatchSignature(id) != 0 {
             let named = calleeBinding(self_, m, id);
             var taking: u64 = 0;
-            taking = memberTaking(m, named, m.dispatchSignature(id));
+            taking = memberTaking(self_, m, named, m.dispatchSignature(id));
             let own_mask = taking as! u32;
             let own_arity = (taking >> 32) as i64;
             if own_mask != 0 {
@@ -3047,7 +3047,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                     // signature the checker wrote for the use need not.
                     let named = calleeBinding(self_, m, callee);
                     checkCallbackResult(self_, m, id, named, m.dispatchSignature(callee));
-                    taking = memberTaking(m, named, m.dispatchSignature(callee));
+                    taking = memberTaking(self_, m, named, m.dispatchSignature(callee));
                 } else {
                     taking = typeTaking(m, m.typeOf(callee));
                 }
@@ -3381,18 +3381,22 @@ fn trusted(self_: const Analyzer&, m: const Module&, binding: u32) -> bool {
     for step in 0..8 {
         if current == 0 || current >= m.bindings.len { return false; }
         if m.bindings[current].capability_parameters.owned_results || self_.member_kind[current] != 0 { return true; }
-        // `const replace = array.replace` names the same function.
-        if m.bindings[current].kind != iface::Kind.global { return false; }
-        var made = m.bindings[current].initializer;
-        let body = m.bindings[current].body_id;
-        if made == 0 && body != 0 && body < m.bodies.len && !m.bodies[body].is_function { made = m.bodies[body].root; }
-        if made != 0 && made < m.nodes.len && m.node(made).tag == core::Tag.return_ { made = m.node(made).a; }
-        if made == 0 || made >= m.nodes.len || m.node(made).tag != core::Tag.reference { return false; }
-        let target = m.reference(made);
-        current = bindingIndex(self_, target);
+        current = aliased(self_, m, current);
         if current == 0 { return false; }
     }
     return false;
+}
+// The function a constant such as `const replace = array.replace` names,
+// or 0 when the constant is anything else.
+fn aliased(self_: const Analyzer&, m: const Module&, binding: u32) -> u32 {
+    let alias = m.bindings[binding];
+    if alias.kind != iface::Kind.global { return 0; }
+    var made = alias.initializer;
+    let body = alias.body_id;
+    if made == 0 && body != 0 && body < m.bodies.len && !m.bodies[body].is_function { made = m.bodies[body].root; }
+    if made != 0 && made < m.nodes.len && m.node(made).tag == core::Tag.return_ { made = m.node(made).a; }
+    if made == 0 || made >= m.nodes.len || m.node(made).tag != core::Tag.reference { return 0; }
+    return bindingIndex(self_, m.reference(made));
 }
 // Whether the storage `node` names is a local's own: nothing else holds
 // it, so writing it in place is the local's business alone.
@@ -4853,14 +4857,20 @@ fn typeTaking(m: const Module&, ty: u32) -> u64 {
     }
     return (arity << 32) | mask;
 }
-// What a member takes over. A function declaration records it, a constant
-// such as `const Bag.again = Bag.grow` has only its type to say so, and the
-// signature the checker wrote for the use covers members with no binding.
-fn memberTaking(m: const Module&, named: u32, signature: u32) -> u64 {
-    if named != 0 {
-        let member = m.bindings[named];
+// What a member takes over. A function declaration records it, also for
+// constants such as `const Bag.again = Bag.grow` that name one. Any other
+// constant has only its type to say so, and the signature the checker
+// wrote for the use covers members with no binding.
+fn memberTaking(self_: const Analyzer&, m: const Module&, named: u32, signature: u32) -> u64 {
+    var current = named;
+    for step in 0..8 {
+        if current == 0 || current >= m.bindings.len { break; }
+        let member = m.bindings[current];
         if member.capability_parameters.own != 0 { return ((member.capability_parameters.own_count as u64) << 32) | member.capability_parameters.own; }
-        let taking = typeTaking(m, member.scheme.root);
+        current = aliased(self_, m, current);
+    }
+    if named != 0 {
+        let taking = typeTaking(m, m.bindings[named].scheme.root);
         if (taking as! u32) != 0 { return taking; }
     }
     return typeTaking(m, signature);
