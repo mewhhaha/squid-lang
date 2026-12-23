@@ -6,18 +6,16 @@ const NESTED: #[#[U32]] = #[#[1, 2]]
 io test_nested_copies (n: U32): #[U32] =>
   let frozen = @freeze #[#[n, 2]]
   let record = @copy { box: NESTED }
-  let b: #[#[U32]] = @copy frozen
+  let rows = frozen.copy
   let boxed = @copy ($Boxed { rows: NESTED })
-  let a = record.box
-  let c = boxed.rows
-  if a.length == 0 or b.length == 0 or c.length == 0: return #[]
-  if a[0].length == 0 or b[0].length == 0 or c[0].length == 0: return #[]
-  a[0][0] := 11
-  b[0][0] := 22
-  c[0][0] := 33
+  if record.box.is_empty or rows.is_empty or boxed.rows.is_empty: return #[]
+  if record.box[0].is_empty or rows[0].is_empty or boxed.rows[0].is_empty: return #[]
+  record.box[0][0] := 11
+  rows[0][0] := 22
+  boxed.rows[0][0] := 33
   if NESTED.length == 0 or frozen.length == 0: return #[]
   if NESTED[0].length == 0 or frozen[0].length == 0: return #[]
-  return #[NESTED[0][0], frozen[0][0], a[0][0], b[0][0], c[0][0]]
+  return #[NESTED[0][0], frozen[0][0], record.box[0][0], rows[0][0], boxed.rows[0][0]]
 
 io test_const_and_freeze (): #[U32] =>
   let sum_c: U32 = 0

@@ -659,6 +659,76 @@ io run (n: U32): U32 =>
                     rejection = "array_bounds"
                 self.compile(source, rejection=rejection)
 
+    def test_rows_in_record_fields(self):
+        source = (FIXTURES / "index_rows.sq").read_text()
+        for runtime in [False, True]:
+            self.assertIn("index_dynamic=0 ", self.compile(source, runtime=runtime))
+            for n, value in enumerate([11, 12, 21, 91, 91, 91, 90]):
+                self.assertEqual(cli("run", self.module, "edit", str(n)), str(value))
+            for n in (0, 7, 0xFFFFFFFF):
+                self.assertEqual(cli("run", self.module, "walk", str(n)), str((n + 8) & 0xFFFFFFFF))
+                self.assertEqual(cli("run", self.module, "last", str(n)), str(n))
+
+        for change in [
+            "i := 1",
+            "j := 2",
+            "state.page.table.rows[i] := #[]",
+            "state.page.table.rows := #[]",
+            "state.page.table := $Table { rows: #[], other: #[] }",
+            "if i == 0: state.page.table.rows[0] := #[]",
+            "for k in 0..1:\n    state.page.table.rows[i] := #[]",
+        ]:
+            with self.subTest(change=change):
+                edited = source.replace("state.page.table.other := #[]", change)
+                self.compile(edited, rejection="index_proof_required")
+        for guard in ["rows[0].length", "other[i].length", "rows.length"]:
+            with self.subTest(guard=guard):
+                edited = source.replace("rows[i].length: return 91", guard + ": return 91")
+                self.compile(edited, rejection="index_proof_required")
+
+    def test_row_width_cannot_prove_the_number_of_rows_at_a_call(self):
+        source = """type Group is data = $Group { rows: #[#[U32]] }
+func second (g: Group): U32 => g.rows[1].length
+io run (n: U32): U32 =>
+  let g = $Group { rows: #[#[i, i] | i <- 0..n] }
+  if g.rows.length == 0: return 0
+  if g.rows[0].length < 2: return 0
+  return second g
+"""
+        self.compile(source, rejection="index_proof_required")
+        self.compile(source, runtime=True)
+        cli("run", self.module, "run", "1", status=3)
+        self.compile(source.replace("rows[0].length", "rows.length"))
+        for n, result in [(0, "0"), (1, "0"), (2, "2")]:
+            self.assertEqual(cli("run", self.module, "run", str(n)), result)
+
+    def test_pop_invalidates_the_selected_row(self):
+        for owner, row in [("#[#[n]]", "state[0]"), ("{rows: #[#[n]]}", "state.rows[0]"),
+                           ("{rows: #[n]}", "state.rows")]:
+            head = f"io run (n: U32): U32 =>\n  let state = {owner}\n  "
+            if row.endswith("[0]"):
+                head += f"if {row[:-3]}.length == 0: return 0\n  "
+            guard = f"if {row}.length == 0: return 0"
+            pop = f"let removed = @storage.pop {row}"
+            read = f"return {row}[0]"
+            for body in [
+                f"{guard}\n  {pop}\n  {read}",
+                f"{guard}\n  if n == 1:\n    {pop}\n  {read}",
+                f"let size = {row}.length\n  {pop}\n  if size > 0: {read}\n  return removed",
+                f"{guard}\n  {pop}\n  let part = &{row}[..1]\n  return part.length",
+                f"{guard}\n  {pop}\n  {row}[0] := n\n  return n",
+            ]:
+                with self.subTest(body=body):
+                    self.compile(head + body + "\n", rejection="index_proof_required")
+                    self.compile(head + body + "\n", runtime=True)
+                    cli("run", self.module, "run", "1", status=3)
+            for shrink in [pop, f"let short = @storage.truncate {row} 0"]:
+                loop = f"for i in 0..n:\n    let x = {row}[0]\n    {shrink}"
+                self.compile(head + f"{guard}\n  {loop}\n  return n\n", rejection="index_proof_required")
+            for runtime in [False, True]:
+                self.compile(head + f"{guard}\n  {row}[0] := do:\n    {pop}\n    break 42\n  return n\n", runtime=runtime)
+                cli("run", self.module, "run", "1", status=3)
+
     def test_nested_length_survives_only_preserving_paths(self):
         prefix = NESTED.split("  if n >=")[0]
         check = "  if n >= state.table.left.xs.length: return 0\n"
