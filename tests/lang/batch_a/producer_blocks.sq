@@ -20,6 +20,18 @@ test "statement case arms forward yields and stop the whole producer":
   use test.eq "arm and outer updates" #[1u32, 0, 2, 3, 0, 4] digits
 
 @[test.suite]
+test "inline case arms can update the next yielded value":
+  let digits = produce iter.collect_array:
+    let offset = 0u32
+    let next = 9u32
+    for x in #[0u32, 3, 1, 5, 0, 4]:
+      case x of
+        0 => offset := self + 2
+        1 => (next, offset) := (offset, next)
+        _ => yield (x + offset)
+  use test.eq "carry both locals" #[5u32, 14, 15] digits
+
+@[test.suite]
 test "a labeled jump keeps the owned accumulator and skips the group tail":
   let digits = produce[results] collect:
     for[group] g in 1u32..4:

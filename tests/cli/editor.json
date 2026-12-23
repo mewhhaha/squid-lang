@@ -396,8 +396,8 @@
     "lint": "d58b6eb9238d611d9f44cf830aa31abfcb67841b4f6d81df36b5b1438bc1caf9"
   },
   "tests/lang/batch_a/producer_blocks.sq": {
-    "fmt": "d5b409b228d7fcd12a9fb3bafaf98c1b5042cfd16cd7361de1e5df08def9f4ad",
-    "lint": "ccd13cd327ad28f3b156b4aa4f34a896541a87059d6a184aeb2efd093b952493"
+    "fmt": "1a0ba649c53ca6d67804bd6e53ab5fd3037e5cb554f9483a3aec2ae54722f4fd",
+    "lint": "8b2c6a1a76fd21e126c0052ddfd0e0b9920a10df794c9cb6c8a9dc123d6442d6"
   },
   "tests/lang/batch_a/push_iteration.sq": {
     "fmt": "9c2d752d4a337d728f7638da574485ccbe83d14b01dd572dc2c171a4e5eabd05",

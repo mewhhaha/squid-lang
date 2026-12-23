@@ -686,6 +686,33 @@ io run (n: U32): U32 =>
                 edited = source.replace("rows[i].length: return 91", guard + ": return 91")
                 self.compile(edited, rejection="index_proof_required")
 
+    def test_branches_reuse_completed_length_proofs(self):
+        source = (FIXTURES / "index_rows.sq").read_text()
+        for runtime in [False, True]:
+            self.assertIn("index_dynamic=0 ", self.compile(source, runtime=runtime))
+            for n, result in [(0, "#[3, 2, 5]"), (1, "#[3, 2, 5]"), (2, "#[5, 4, 9]")]:
+                self.assertEqual(cli("run", self.module, "branches", str(n)), result)
+        inline = self.module.read_bytes()
+        indented = source.replace("=> state.events", "=>\n          state.events")
+        self.compile(indented, runtime=True)
+        self.assertEqual(self.module.read_bytes(), inline)
+        for old in ("state.events := self.push 1", "state.events := self.push row",
+                    "state.events := self.push (row + 1)", "state.events := self.push (row + j)"):
+            with self.subTest(branch=old):
+                self.compile(source.replace(old, "state.rows := #[]"), rejection="index_proof_required")
+
+        # Each new conditional joins two paths through all previous ones.
+        # Check both ordinary arrays and repeated visits to the same loop.
+        source = """io run (xs: own #[U32]): #[U32] =>
+  for i in 0..xs.length:
+""" + "".join(f"    if i != {k}: xs[i] := self + 1\n" for k in range(16)) + """  return xs
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "#[1, 2, 9]"), "#[16, 17, 24]")
+        for k in (0, 7, 15):
+            edit = source.replace(f"if i != {k}: xs[i] := self + 1", f"if i != {k}: xs := #[]")
+            self.compile(edit, rejection="index_proof_required")
+
     def test_row_width_cannot_prove_the_number_of_rows_at_a_call(self):
         source = """type Group is data = $Group { rows: #[#[U32]] }
 func second (g: Group): U32 => g.rows[1].length
