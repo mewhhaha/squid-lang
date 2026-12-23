@@ -298,7 +298,8 @@
     text-decoration: underline;
   }
 
-  @media (width < 34rem) {
+  /* The footer links to GitHub too. */
+  @media (width < 37rem) {
     .nav-wide {
       display: none;
     }
@@ -776,6 +777,336 @@
 
   .terms dd {
     color: var(--fog);
+  }
+
+  /* The example games */
+
+  .front > p,
+  .shelf > p {
+    margin-bottom: clamp(1.5rem, 4vw, 2.5rem);
+  }
+
+  .front .orrery-foot {
+    margin-top: 1.5rem;
+    padding-inline: 0;
+  }
+
+  .shelf,
+  .shelf + .feature,
+  .front + .feature {
+    margin-top: clamp(4.5rem, 11vw, 10rem);
+  }
+
+  .shelf ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: clamp(1rem, 2vw, 1.5rem);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .shelf a {
+    display: grid;
+    text-decoration: none;
+  }
+
+  .shelf img {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin-bottom: 0.7rem;
+    border-radius: 0.9rem;
+    image-rendering: pixelated;
+    transition: translate 0.14s;
+  }
+
+  .shelf a:hover img {
+    translate: 0 -0.35rem;
+  }
+
+  .shelf a:hover strong {
+    color: var(--sea);
+  }
+
+  .shelf strong {
+    --casl: 1;
+    font-size: 1.25em;
+    font-weight: 900;
+  }
+
+  .shelf span {
+    color: var(--fog);
+    font-size: 0.875em;
+  }
+
+  .cabinet + .cabinet {
+    margin-top: clamp(4.5rem, 11vw, 10rem);
+  }
+
+  .cabinet {
+    scroll-margin-top: 1.5rem;
+  }
+
+  .cabinet > header {
+    /* As wide as the screen below it. */
+    width: min(100%, calc((100svh - 11rem) * 1.6));
+    margin-inline: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 2rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .cabinet h2 {
+    margin: 0;
+  }
+
+  .after {
+    --casl: 1;
+    --slnt: -10;
+    font-weight: 650;
+  }
+
+  .cabinet-foot {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(1.75rem, 5vw, 5rem);
+    align-items: start;
+    margin-top: clamp(1.5rem, 3vw, 2.5rem);
+  }
+
+  .cabinet-text {
+    display: grid;
+    gap: 1.5rem;
+  }
+
+  .keys {
+    display: grid;
+    gap: 0.35rem;
+  }
+
+  .keys > div {
+    display: grid;
+    grid-template-columns: minmax(8.5rem, 2fr) 3fr;
+    gap: 1rem;
+    font-size: 0.9375em;
+  }
+
+  .keys dt {
+    font-weight: 800;
+  }
+
+  .keys dd {
+    color: var(--fog);
+  }
+
+  .game-stage {
+    position: relative;
+    aspect-ratio: 8 / 5;
+    /* The whole screen has to fit a window, or you could not play on it. */
+    width: min(100%, calc((100svh - 11rem) * 1.6));
+    margin-inline: auto;
+    overflow: clip;
+    border-radius: 1.1rem;
+    background: var(--poster) center / cover #0b0820;
+    image-rendering: pixelated;
+  }
+
+  .game-stage[data-kind="land"],
+  .game-stage[data-kind="land"] canvas {
+    image-rendering: auto;
+  }
+
+  .game-stage canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    outline: none;
+    opacity: 0;
+    touch-action: none;
+  }
+
+  .game[data-status="ready"] canvas {
+    opacity: 1;
+  }
+
+  .game-stage:has(canvas:focus-visible) {
+    outline: 3px solid var(--sea);
+    outline-offset: 4px;
+  }
+
+  .game:fullscreen {
+    background: #000;
+  }
+
+  .game:fullscreen .game-stage {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    background: #000;
+  }
+
+  .game:fullscreen .game-bar {
+    display: none;
+  }
+
+  .game:fullscreen .pad {
+    position: absolute;
+    inset: auto 1rem max(1rem, env(safe-area-inset-bottom));
+    margin: 0;
+    /* Between the buttons a finger still reaches the game. */
+    pointer-events: none;
+  }
+
+  .game:fullscreen .pad button {
+    background: rgb(4 3 4 / 0.45);
+    pointer-events: auto;
+  }
+
+  .game:fullscreen:not(:has([data-kind="land"])) canvas {
+    width: min(100vw, 160vh);
+    height: min(100vh, 62.5vw);
+    margin: auto;
+    position: absolute;
+    inset: 0;
+  }
+
+  /* The whole screen is the button. What it says sits at the foot of it. */
+  .game-play {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    align-items: end;
+    justify-items: center;
+    padding: clamp(0.8rem, 3vw, 2rem);
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+    outline-offset: -6px;
+  }
+
+  .game-play span {
+    padding: 0.55rem 1.4rem;
+    border: 3px solid var(--ink);
+    border-radius: 999px;
+    background: var(--sea);
+    font-weight: 850;
+    transition: background-color 0.14s;
+  }
+
+  .game-play:hover span {
+    background: var(--bang);
+  }
+
+  .game-dry {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    max-width: none;
+    background: rgb(4 3 4 / 0.8);
+    text-align: center;
+  }
+
+  .game-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+    margin-top: 0.8rem;
+  }
+
+  .game-bar button,
+  .pad button {
+    min-height: 2.5rem;
+    padding: 0.3rem 1rem;
+    border: 2px solid var(--fog);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--paper);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .game-bar button:hover {
+    border-color: var(--sea);
+    color: var(--sea);
+  }
+
+  .pad {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 1rem;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .pad button {
+    min-width: 3.4rem;
+    min-height: 3.4rem;
+    border-radius: 1rem;
+    touch-action: none;
+  }
+
+  .pad button:active {
+    background: var(--sea);
+    color: var(--ink);
+  }
+
+  .pad-move {
+    display: grid;
+    grid-template-areas: ". up ." "left down right";
+    gap: 0.35rem;
+  }
+
+  .pad-move button:nth-child(1) {
+    grid-area: up;
+  }
+
+  .pad-move button:nth-child(2) {
+    grid-area: left;
+  }
+
+  .pad-move button:nth-child(3) {
+    grid-area: down;
+  }
+
+  .pad-move button:nth-child(4) {
+    grid-area: right;
+  }
+
+  .pad-act {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: end;
+    gap: 0.35rem;
+  }
+
+  @media (pointer: coarse) {
+    .pad {
+      display: flex;
+    }
+  }
+
+  .fineprint {
+    max-width: 48rem;
+    margin-top: clamp(3rem, 7vw, 6rem);
+  }
+
+  @media (width < 54rem) {
+    .cabinet-foot {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   /* Code, on a sheet of paper */

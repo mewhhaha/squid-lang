@@ -1008,6 +1008,27 @@ then `witness`. `tail.contains` is a bound function; `values.length` is
 lexical receiver shadows a same-named module namespace. Ordinary qualified names
 such as `Array.get` and `geometry.Point.add` still work.
 
+A pipeline or partial application reads best with the collection last, and a
+dot call needs it first. `@[receiver(name)]` gives one function both forms:
+
+```squid
+type Stack a is data = $Stack { items: #[a] }
+
+@[receiver(stack)]
+pub func push (value: a) -> (stack: own Stack a): Stack a =>
+  return $Stack { items: stack.items.push value }
+
+func push_twice (stack: own Stack U32): Stack U32 =>
+  stack := push 1 self
+  return stack.push 2
+```
+
+The attribute names a parameter whose type is a named type. It adds the method
+`Stack.push`, which takes that parameter first and the others in their written
+order, with the same visibility, effects and constraints. Writing the method by
+hand means the same thing, and is still the way to give it another name, order
+or signature.
+
 When dispatch fails, the diagnostic explains it. The client returns
 `diagnostic.explanation` (CLI JSON: `details.explanation`): the operator, the
 member looked up, and each candidate in the order dispatch considered it. A
@@ -1590,9 +1611,42 @@ The compiler specializes a generic `for pattern in values` when the concrete
 source is an array or view. It uses the same indexed traversal as a loop with
 an explicit array or view type. This works inside user-defined functions as
 well as `iter.from_iterable`. It does not depend on function names or an
-`@[inline]` annotation. A user-defined iterable keeps its own `iter` and
-`next` behavior, even when it stores an array or view internally. Explicit
-cursor calls keep their ordinary meaning.
+`@[inline]` annotation. A user-defined iterable keeps its own traversal,
+even when it stores an array or view internally. Explicit cursor calls keep
+their ordinary meaning.
+
+A type can also define `drive_steps`, which pushes its items to the loop. A
+stream is the short way to write one:
+
+```squid
+type Countdown is data = $Countdown U32
+
+func Countdown.drive_steps (cursor: Countdown): [U32] => produce:
+  let $Countdown remaining = cursor
+  for i in 0..remaining:
+    yield remaining - i
+```
+
+When a type has `drive_steps`, every `for` loop and comprehension uses it. It
+makes no difference whether the function holding the loop knows the type or is
+generic. Keep `iter` and `next` as well if callers need to pull items by hand,
+and make both give the same items.
+
+A producer takes over the values a loop updates and hands them back at the
+end. A loop over a type with `drive_steps`, or over an unannotated input in a
+generic function, therefore can't update an array or view held by a borrowed
+parameter. The `loop_ownership` error reports this. Update a local copy of the
+part that changes and rebuild the value after the loop:
+
+```squid
+type Summary rows is data = $Summary { rows: rows, mask: U32 }
+
+func observe items -> (summary: Summary rows) =>
+  let mask = summary.mask
+  for x in items:
+    mask := self | (1u32 << x)
+  return $Summary { rows: summary.rows, mask }
+```
 
 An array or sequence cursor borrows its input. Use `let c = values.iter`
 for a read-only walk. Pulling `c.next` twice reads the same element. Use
@@ -2163,6 +2217,21 @@ the resulting state. An outer stop skips the inner finalizer. A regular
 `produce builder:` can defer execution, so its body gets a fresh
 destination. A plain `do:` opens a separate result scope. Keep emissions
 in statement suites, loops and conditionals.
+
+One stream has one accumulator type. The accumulator is the state a loop
+passes from one item to the next. If one branch forwards `xs` directly
+and another loops over `xs` with a counter, the two branches ask for
+different state. Move the choice inside the loop so both paths carry
+the same counter.
+
+```squid
+func select (every: Bool) -> (xs: [U32]): [U32] => produce:
+  let index = 0u32
+  for x in xs:
+    index := self + 1
+    if every or index % 2 == 0:
+      yield x
+```
 
 To share a source definition across consumers with different accumulator
 types, declare the step and the owned initial state as parameters of a named

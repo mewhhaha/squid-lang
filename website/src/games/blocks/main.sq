@@ -1,0 +1,337 @@
+// Inkblocks, a block world in the browser. The page sends what the player
+// did as one array of words and gets one back: which way the eye faces, then
+// parcels of triangles, each with a number that says what to do with them.
+// Making the land, lighting it, meshing it, the rules, the creatures, the
+// pictures and the panels all happen on this side.
+
+import * as life from "./life"
+import * as mesh from "./mesh"
+import * as pictures from "./pictures"
+import * as rules from "./rules"
+import * as show from "./show"
+import * as world from "./world"
+
+// How far you can see, in columns of sixteen blocks.
+const reach: U32 = 9
+
+// Parcels.
+const pictures_of: U32 = 1
+const firm_land: U32 = 2
+const wet_land: U32 = 3
+const in_view: U32 = 4
+const sky_quads: U32 = 5
+const world_quads: U32 = 6
+const hand_quads: U32 = 7
+const flat_quads: U32 = 8
+const keepsake: U32 = 9
+
+type Ring is data = $Ring { dx: U32, dz: U32 }
+
+type State is data = $State {
+  game: rules.Game,
+  // Columns by distance from the middle, nearest first.
+  ring: #[Ring],
+  inner: U32,
+  // Which column each slot's mesh on the page belongs to.
+  drawn: #[U32],
+  sent: Bool,
+  awake: Bool,
+  saved: F32,
+}
+
+func rings (): (#[Ring], U32) =>
+  let ring: #[Ring] = #[]
+  let inner = 0u32
+  let wide = reach + 2
+  for far in 0..wide * wide:
+    if far == reach * reach + 1:
+      inner := ring.length
+    for z in 0..wide * 2 + 1:
+      for x in 0..wide * 2 + 1:
+        let ax = if x > wide then x - wide else wide - x
+        let az = if z > wide then z - wide else wide - z
+        if ax * ax + az * az == far:
+          // Offsets wrap: adding one that stands for -1 goes back a column.
+          ring := self.push ($Ring { dx: x - wide, dz: z - wide })
+  return (ring, inner)
+
+func begin (seed: U32): State =>
+  let (ring, inner) = rings ()
+  return $State {
+    game: rules.create seed,
+    ring,
+    inner,
+    drawn: Array.create world.slots 0,
+    sent: false,
+    awake: false,
+    saved: 0.0,
+  }
+
+@[inline] func number (input: #[U32]) -> (i: U32): F32 => if i < input.length then F32.from_bits input[i] else 0.0
+@[inline] func bits (input: #[U32]) -> (i: U32): U32 => if i < input.length then input[i] else 0
+
+// --- Keeping a world between visits ---
+
+const magic: U32 = 0x1b10c7
+
+func pack (game: rules.Game): #[U32] =>
+  let out = #[
+    magic,
+    game.land.seed,
+    F32.to_bits game.day,
+    F32.to_bits game.me.x,
+    F32.to_bits game.me.y,
+    F32.to_bits game.me.z,
+    F32.to_bits game.yaw,
+    F32.to_bits game.health,
+    F32.to_bits game.food,
+    if game.creative then 1 else 0,
+  ]
+  for stack in game.bag:
+    out := self.push stack
+  // What is in the player's hand, on the workbench and in the furnace.
+  out := self.push game.carried
+  for stack in game.craft:
+    out := self.push stack
+  out := self.push game.oven.raw
+  out := self.push game.oven.fuel
+  out := self.push game.oven.done
+  out := self.push (F32.to_bits game.oven.heat)
+  out := self.push (F32.to_bits game.oven.baked)
+  // What lies on the ground, which after a death is everything.
+  out := self.push game.drops.length
+  for drop in game.drops:
+    out := self.push drop.item
+    out := self.push (F32.to_bits drop.body.x)
+    out := self.push (F32.to_bits drop.body.y)
+    out := self.push (F32.to_bits drop.body.z)
+  for edit in game.land.edits:
+    out := self.push edit.place
+    out := self.push edit.block
+  return out
+
+// A word for the message, ten for the player, thirty-six pockets, fifteen for
+// what is out of them, then the things on the ground and the edits.
+func unpack (state: own State) -> (input: #[U32]): State =>
+  if input.length < 63 or input[1] != magic or input[2] != state.game.land.seed:
+    return state
+  state.game.day := F32.from_bits input[3]
+  state.game.me := life.body (F32.from_bits input[4]) (F32.from_bits input[5] + 0.1) (F32.from_bits input[6]) 0.3 1.8
+  state.game.yaw := F32.from_bits input[7]
+  state.game.health := max 1.0 (F32.from_bits input[8])
+  state.game.food := F32.from_bits input[9]
+  state.game.creative := input[10] == 1
+  for i in 0..36:
+    if i < state.game.bag.length:
+      state.game.bag[i] := input[11 + i]
+  state.game.carried := bits input 47
+  for i in 0..9:
+    if i < state.game.craft.length:
+      state.game.craft[i] := bits input (48 + i)
+  state.game.oven.raw := bits input 57
+  state.game.oven.fuel := bits input 58
+  state.game.oven.done := bits input 59
+  state.game.oven.heat := number input 60
+  state.game.oven.baked := number input 61
+  // Nobody has a panel open yet, so what was in hand goes back in the pockets.
+  state.game := rules.close self
+  let lying = min 120 (bits input 62)
+  for n in 0..lying:
+    let at = 63 + n * 4
+    let thing = life.body (number input (at + 1)) (number input (at + 2)) (number input (at + 3)) 0.12 0.25
+    state.game.drops := self.push ($life.Drop { item: bits input at, body: thing, age: 0.0 })
+  let first = 63 + lying * 4
+  for n in 0..(max first input.length - first) / 2:
+    let at = first + n * 2
+    if at + 1 < input.length:
+      state.game.land.edits := self.push ($world.Edit { place: bits input at, block: bits input (at + 1) })
+  state.awake := true
+  return state
+
+// --- The eye ---
+
+type Eye is data = $Eye { matrix: #[F32], planes: #[F32] }
+
+func look (yaw: F32) -> (pitch: F32) -> (shape: F32) -> (zoom: F32): Eye =>
+  let (sy, cy) = sin_cos yaw
+  let (sp, cp) = sin_cos pitch
+  let near = 0.06
+  let far = 420.0
+  let a = zoom / shape
+  let d = (far + near) / (near - far)
+  // Rows of the turn: right, up, and back towards the viewer.
+  let ux = 0.0 - sy * sp
+  let uz = cy * sp
+  let bx = 0.0 - sy * cp
+  let by = 0.0 - sp
+  let bz = cy * cp
+  let matrix = #[
+    cy * a, ux * zoom, bx * d, 0.0 - bx,
+    0.0, cp * zoom, by * d, 0.0 - by,
+    sy * a, uz * zoom, bz * d, 0.0 - bz,
+    0.0, 0.0, 2.0 * far * near / (near - far), 0.0,
+  ]
+  // The four sides of the view, each pointing inwards.
+  let planes = #[
+    cy * a - bx, 0.0 - by, sy * a - bz,
+    0.0 - cy * a - bx, 0.0 - by, 0.0 - sy * a - bz,
+    ux * zoom - bx, cp * zoom - by, uz * zoom - bz,
+    0.0 - ux * zoom - bx, 0.0 - cp * zoom - by, 0.0 - uz * zoom - bz,
+  ]
+  return $Eye { matrix, planes }
+
+func seen (planes: #[F32]) -> (x: F32) -> (y: F32) -> (z: F32): Bool =>
+  for n in 0..planes.length / 3:
+    let a = planes[n * 3]
+    let b = planes[n * 3 + 1]
+    let c = planes[n * 3 + 2]
+    let far = a * (if a > 0.0 then x + 16.0 else x) + b * (if b > 0.0 then y + 128.0 else y) + c * (if c > 0.0 then z + 16.0 else z)
+    if far < 0.0:
+      return false
+  return true
+
+// --- One frame ---
+
+func parcel (out: own #[U32]) -> (kind: U32) -> (words: #[U32]): #[U32] =>
+  out := self.push kind
+  out := self.push words.length
+  out := self.extend words
+  return out
+
+func ready (land: world.World) -> (cx: U32) -> (cz: U32): Bool =>
+  for dz in 0u32..3u32:
+    for dx in 0u32..3u32:
+      if not (land.has (cx + dx - 1) (cz + dz - 1)):
+        return false
+  return true
+
+func step (state: own State) -> (input: #[U32]): (State, #[U32]) =>
+  if bits input 0 == 1:
+    state := unpack self input
+    return (state, #[])
+  // The page is closing and asks for a copy to keep. Before the game starts there is none.
+  if bits input 0 == 2:
+    let copy = if state.game.phase.over then #[] else pack state.game
+    return (state, copy)
+  if not state.awake:
+    state.game := rules.overlook self
+    state.awake := true
+  let told = $rules.Input {
+    dt: clamp 0.001 0.05 (number input 1),
+    held: bits input 2,
+    pressed: bits input 3,
+    turn: number input 4,
+    tip: number input 5,
+    buttons: bits input 6,
+    clicks: bits input 7,
+    wheel: number input 8,
+    cursor_x: number input 9,
+    cursor_y: number input 10,
+    wide: max 64.0 (number input 11),
+    high: max 64.0 (number input 12),
+    captured: bits input 13 == 1,
+  }
+  // Make the nearest missing columns, more of them while the world is new.
+  let cx = I32.to_u32 (life.whole state.game.me.x) >> 4
+  let cz = I32.to_u32 (life.whole state.game.me.z) >> 4
+  let made = 0u32
+  let eager = state.game.time < 0.5 or not (ready state.game.land cx cz)
+  let budget = if eager then 6 else 2
+  for n in 0..state.ring.length:
+    if made < budget and n < state.ring.length:
+      let x = cx + state.ring[n].dx
+      let z = cz + state.ring[n].dz
+      if not (state.game.land.has x z):
+        state.game.land := self.make x z
+        made := self + 1
+  if ready state.game.land cx cz:
+    state.game := rules.live self told
+  else:
+    state.game.time := self + told.dt
+
+  let out: #[U32] = Array.with_capacity 60000
+  for _ in 0..32:
+    out := self.push 0
+  if not state.sent:
+    out := parcel self pictures_of (pictures.atlas ())
+    state.sent := true
+
+  // Mesh what has changed or come into range, nearest first.
+  let ex = state.game.me.x
+  let ey = rules.eye state.game
+  let ez = state.game.me.z
+  let running = state.game.sprint and not state.game.me.bumped
+  let eye = look state.game.yaw state.game.pitch (told.wide / told.high) (if running then 1.28 else 1.4)
+  let visible: #[U32] = #[]
+  let meshed = 0u32
+  let limit = if eager then 5 else 2
+  for n in 0..state.inner:
+    if n < state.ring.length:
+      let x = cx + state.ring[n].dx
+      let z = cz + state.ring[n].dz
+      let s = world.slot x z
+      let mark = world.key x z
+      if s < state.drawn.length and s < state.game.land.stale.length:
+        let fresh = state.drawn[s] == mark
+        // The nine columns around the player never wait their turn.
+        let urgent = n < 9 and state.game.land.stale[s] == 1
+        if (not fresh or state.game.land.stale[s] == 1) and (meshed < limit or urgent) and ready state.game.land x z:
+          let (firm, wet) = mesh.column state.game.land x z
+          state.game.land.stale[s] := 0
+          state.drawn[s] := mark
+          meshed := self + 1
+          out := self.push firm_land
+          out := self.push (firm.length + 3)
+          out := self.push s
+          out := self.push (x * 16)
+          out := self.push (z * 16)
+          out := self.extend firm
+          out := self.push wet_land
+          out := self.push (wet.length + 3)
+          out := self.push s
+          out := self.push (x * 16)
+          out := self.push (z * 16)
+          out := self.extend wet
+        if state.drawn[s] == mark:
+          if seen eye.planes (U32.to_f32 (x * 16) - ex) (0.0 - ey) (U32.to_f32 (z * 16) - ez):
+            visible := self.push s
+
+  let sky = show.sky state.game
+  out := parcel self in_view visible
+  out := parcel self sky_quads (show.heavens state.game sky)
+  out := parcel self world_quads (show.scene state.game told sky.light)
+  out := parcel self hand_quads (show.hand state.game sky.light)
+  out := parcel self flat_quads (show.hud state.game told)
+
+  // Every few seconds, if anything was built, hand the page a copy to keep.
+  state.saved := self + told.dt
+  if state.saved > 5.0 and not state.game.phase.over:
+    state.saved := 0.0
+    out := parcel self keepsake (pack state.game)
+
+  let (r, g, b) = sky.low
+  let head = #[
+    state.game.sounds,
+    if state.game.panel.open or state.game.phase.dead then 0 else 1,
+    F32.to_bits ex,
+    F32.to_bits ey,
+    F32.to_bits ez,
+    F32.to_bits r,
+    F32.to_bits g,
+    F32.to_bits b,
+    F32.to_bits sky.light,
+    F32.to_bits (U32.to_f32 reach * 16.0 - 14.0),
+  ]
+  if out.length >= 32:
+    for i in 0..head.length:
+      if i < out.length:
+        out[i] := head[i]
+    for i in 0..eye.matrix.length:
+      if 16 + i < out.length:
+        out[16 + i] := F32.to_bits eye.matrix[i]
+  return (state, out)
+
+#process const game: Process [U32, #[U32], #[U32]] = {
+  init: begin,
+  step: step,
+}

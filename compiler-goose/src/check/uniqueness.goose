@@ -5341,7 +5341,16 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
                     rej_wsite = self_.weakened_at[part.binding];
                 }
             }
-            rejectSubject(self_, m, child, core::Code.own_argument, subject, rej_wsite);
+            // A pushed loop passes its step and its state, both generated from
+            // the loop, so they share a span. Written arguments never do, and
+            // a `@[receiver(p)]` forward only passes on what its caller owns.
+            var code = core::Code.own_argument;
+            if position > 0 {
+                let own = m.span(child);
+                let previous = m.span(arguments[position - 1]);
+                if own.start == previous.start && own.end == previous.end { code = core::Code.loop_ownership; }
+            }
+            rejectSubject(self_, m, child, code, subject, rej_wsite);
         }
         if accepted && named != 0 {
             // A popped item can outlive the collection. Pass the loan to

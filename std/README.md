@@ -506,6 +506,9 @@ Receiver members are ordinary receiver-first associated functions. For example,
 `values.get` is `Array.get values`, a function awaiting its index. Record fields
 use the same dot syntax and preserve their values during functional updates.
 
+`std/deque` and `std/map` mark the collection parameter with `@[receiver(...)]`,
+so one declaration serves both `push_back 3 jobs` and `jobs.push_back 3`.
+
 Import [array.sq](array.sq) for additional collection functions:
 
 ```squid
@@ -824,7 +827,35 @@ their contents support both traits.
 
 The float instances treat all NaNs as equivalent and the two signed zeros as
 equivalent, matching `Ord`. Use `@f32.eq` or `@f64.eq` for IEEE equality.
-The `*_by` map operations take an explicit hash and equality function. Use the same policy for each operation on a map.
+
+To compare keys another way, wrap the key in its own type and define `Eq` and
+`Hash` there. The rule is then part of the map's type, so lookup, growth,
+`filter`, and map equality all follow it:
+
+```squid
+import * as map from "std/map"
+import * as string from "std/string"
+import { Eq } from "std/equality"
+import { Hash, hash } from "std/hash"
+
+type Caseless is data = $Caseless String
+
+func same (left: Caseless) -> (right: Caseless): Bool =>
+  let ($Caseless a, $Caseless b) = (left, right)
+  return string.eq_ignore_ascii_case a b
+
+func caseless_hash (key: Caseless): U64 =>
+  let $Caseless name = key
+  return hash (string.to_ascii_lowercase name)
+
+const Caseless.Eq: Eq Caseless = { eq: same }
+const Caseless.Hash: Hash Caseless = { hash: caseless_hash }
+
+func age_of_ada (): U32 =>
+  let ages = map.insert ($Caseless "Ada") 36 (map.empty ())
+  let $Just age = map.get ($Caseless "ADA") ages else: return 0
+  return age
+```
 
 ### Sets
 

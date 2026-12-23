@@ -13153,34 +13153,32 @@ fn publishCarries(self_: Engine&, id: u32, work: const LoopWork&, start: i64, co
 }
 
 fn saveLoopBase(self_:Engine&,work:LoopWork&) {work.base=global_entry_runs.alloc_slice(self_.env.len);for entry,index in self_.env {work.base[index]=entry;}}
+// A stream's first argument is its step. The step owns the accumulator.
+// A generic drive_steps call supplies this information later, at the lambda.
+fn streamAccumulator(self_:Engine&,source:u32)->u32 {
+ let driver=self_.types.node(self_.types.head(self_.expr_types[source],0));
+ if driver.tag!=types::Tag.function {return 0;}
+ let step=self_.types.node(self_.types.head(driver.a,0));
+ if step.tag!=types::Tag.function {return 0;}
+ let state=self_.types.node(self_.types.head(step.a,0));
+ if state.tag!=types::Tag.usage || state.b!=ast::usagekind_own {return 0;}
+ return state.a;
+}
 recursive fn iteratorStatement(self_:Engine&,id:u32,kind:types::Tag)->Flow,Error {
  let syntax=self_.tree.node(id);
  var generic=kind==types::Tag.variable;
- if generic {
-  // A push step takes its entire state by ownership. Preserve the cursor
-  // protocol when a loop updates part of a borrowed parameter whose
-  // other fields need not be owned. Scalar carries are always by value.
-  var work=LoopWork{..};
-  let err=self_.collectLoopCarries(syntax.a,self_.tree.extra.items[syntax.c+1],work);
-  if err!=Error.none {work.deinit();return Flow{..},err;}
-  for entry in work.carries.items {
-   let binding=self_.bindings[entry.binding];
-   if binding.kind!=iface::Kind.parameter || self_.tree.node(binding.declaration).tag!=ast::tag_parameter {continue;}
-   if self_.tree.parameter(binding.declaration).own {continue;}
-   let tag=self_.types.node(self_.types.head(binding.ty,0)).tag;
-   if !types::isNumeric(tag) && tag!=types::Tag.boolean {generic=false;break;}
-  }
-  work.deinit();
- }
- // A concrete push-only producer can use the same drive_steps protocol
- // as a generic input. Keep cursor traversal for types offering both.
+ // A nominal type traverses the same way whether or not its type is known
+ // here. Its own `drive_steps` comes first, then `iter` and `next`, then
+ // a push traversal derived from `stream_from`. The prelude's ranges and
+ // cursors yield the same items either way, so loops over them keep the
+ // cursor form that carries their index bounds.
  if kind==types::Tag.nominal {
   let receiver=self_.identityOf(self_.expr_types[syntax.b]);
-  let drive,has_drive=self_.pool.lookup("drive_steps");
-  let iter,has_iter=self_.pool.lookup("iter");
-  generic=receiver.present && has_drive &&
-      (!has_iter || !self_.hasMember(AssociatedMember{receiver.value,iter})) &&
-      self_.hasMember(AssociatedMember{receiver.value,drive});
+  if receiver.present {
+   let cursor=self_.declares(receiver.value,"iter");
+   generic=(self_.declares(receiver.value,"drive_steps") && (!cursor || receiver.value.unit!=self_.prelude_unit)) ||
+       (!cursor && self_.declares(receiver.value,"stream_from"));
+  }
  }
  let push=generic||kind==types::Tag.function;
  let slot=if generic {ast::for_generic_body} else if push {ast::for_push_body} else {ast::for_cursor_body};
@@ -13206,9 +13204,27 @@ recursive fn iteratorStatement(self_:Engine&,id:u32,kind:types::Tag)->Flow,Error
   // packed or queued accumulator keeps its storage representation.
   let binding=self_.tree.node(self_.tree.children(expansion)[0]);
   let call=self_.tree.node(binding.b);
-  let _,e=self_.expression(call.b);
+  let seed,e=self_.expression(call.b);
   if e!=Error.none {return Flow{..},e;}
-  self_.push_input=PushInput{source:syntax.b,step:self_.tree.node(call.a).b,seed:call.b};
+  var step=self_.tree.node(call.a).b;
+  let state=self_.streamAccumulator(syntax.b);
+  if state!=0 {
+   // Report a conflict once at the source, before the generated step
+   // and the extraction of its result can report it again.
+   let before=self_.diagnostics.len;
+   let err=self_.constrain(state,seed,syntax.b);
+   if err!=Error.none {return Flow{..},err;}
+   if self_.diagnostics.len>before {
+    let issue .= self_.diagnostics[before];
+    if issue.code==Code.infinite_type || issue.code==Code.type_mismatch {
+     replaceDiagnosticDetail(issue,"This loop carries different state than the stream expects. A stream has one accumulator type across branches. Try moving the choice inside a single loop.");
+    }
+    self_.expr_types[id]=types::unit;
+    return Flow{..},Error.none;
+   }
+   step=0;
+  }
+  self_.push_input=PushInput{source:syntax.b,step:step,seed:call.b};
   let map=syntax.c+ast::for_push_map;
   let start=self_.tree.extra.items[map];
   let length=self_.tree.extra.items[map+1];

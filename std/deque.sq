@@ -43,6 +43,7 @@ func grow (dq: own Deque a): Deque a =>
   return $Deque { buf: next, head: 0, count, mask: new_cap - 1 }
 
 /// Append `value` to the back of the deque in O(1) amortized time.
+@[receiver(dq)]
 pub func push_back (value: a) -> (dq: own Deque a): Deque a =>
   let cur = if dq.count == dq.mask + 1 then grow dq else dq
   let $Deque { buf, head, count, mask } = cur
@@ -52,6 +53,7 @@ pub func push_back (value: a) -> (dq: own Deque a): Deque a =>
   return $Deque { buf, head, count: count + 1, mask }
 
 /// Prepend `value` to the front of the deque in O(1) amortized time.
+@[receiver(dq)]
 pub func push_front (value: a) -> (dq: own Deque a): Deque a =>
   let cur = if dq.count == dq.mask + 1 then grow dq else dq
   let $Deque { buf, head, count, mask } = cur
@@ -61,6 +63,7 @@ pub func push_front (value: a) -> (dq: own Deque a): Deque a =>
   return $Deque { buf, head: next_head, count: count + 1, mask }
 
 /// Remove and return the front element, or `$Nothing` if empty.
+@[receiver(dq)]
 pub func pop_front (dq: own Deque a): (Deque a, Maybe a) =>
   let $Deque { buf, head, count, mask } = dq
   if count == 0:
@@ -72,6 +75,7 @@ pub func pop_front (dq: own Deque a): (Deque a, Maybe a) =>
   return ($Deque { buf, head: next_head, count: count - 1, mask }, item)
 
 /// Remove and return the back element, or `$Nothing` if empty.
+@[receiver(dq)]
 pub func pop_back (dq: own Deque a): (Deque a, Maybe a) =>
   let $Deque { buf, head, count, mask } = dq
   if count == 0:
@@ -83,12 +87,14 @@ pub func pop_back (dq: own Deque a): (Deque a, Maybe a) =>
   return ($Deque { buf, head, count: count - 1, mask }, item)
 
 /// Inspect the front element without removing it.
+@[receiver(dq)]
 pub func peek_front (dq: Deque a): Maybe a =>
   if dq.count == 0 or dq.head >= dq.buf.length:
     return $Nothing
   return @copy dq.buf[dq.head]
 
 /// Inspect the back element without removing it.
+@[receiver(dq)]
 pub func peek_back (dq: Deque a): Maybe a =>
   if dq.count == 0:
     return $Nothing
@@ -98,6 +104,7 @@ pub func peek_back (dq: Deque a): Maybe a =>
   return @copy dq.buf[tail]
 
 /// Return the element at logical `index` (`0 <= index < length dq`), or `$Nothing` if out of bounds.
+@[receiver(dq)]
 pub func get (index: U32) -> (dq: Deque a): Maybe a =>
   if index >= dq.count:
     return $Nothing
@@ -107,12 +114,14 @@ pub func get (index: U32) -> (dq: Deque a): Maybe a =>
   return @copy dq.buf[slot]
 
 /// Return the element at logical `index`, panicking if out of bounds.
+@[receiver(dq)]
 pub func at (index: U32) -> (dq: Deque a): a =>
   case get index dq of
     $Just v => v
     $Nothing => @panic "deque index out of bounds"
 
 /// Replace the element at logical `index`, panicking if out of bounds.
+@[receiver(dq)]
 pub func set (index: U32) -> (value: a) -> (dq: own Deque a): Deque a =>
   if index >= dq.count:
     @panic "deque index out of bounds"
@@ -123,6 +132,7 @@ pub func set (index: U32) -> (value: a) -> (dq: own Deque a): Deque a =>
   return $Deque { buf, head, count, mask }
 
 /// Clear all elements in place while keeping allocated capacity.
+@[receiver(dq)]
 pub func clear (dq: own Deque a): Deque a =>
   let $Deque { buf, head, count, mask } = dq
   for i in 0..count:
@@ -132,6 +142,7 @@ pub func clear (dq: own Deque a): Deque a =>
   return $Deque { buf, head: 0, count: 0, mask }
 
 /// Ensure the deque has room for at least `additional` more elements without reallocating.
+@[receiver(dq)]
 pub func reserve (additional: U32) -> (dq: own Deque a): Deque a =>
   let needed = dq.count + additional
   if needed <= dq.mask + 1:
@@ -146,6 +157,7 @@ pub func reserve (additional: U32) -> (dq: own Deque a): Deque a =>
   return $Deque { buf: next, head: 0, count, mask: new_cap - 1 }
 
 /// Push every element of `items` to the back of `dq`.
+@[receiver(dq)]
 pub func extend (dq: own Deque a) -> (items: &[a]): Deque a =>
   let out = reserve items.length dq
   for i in 0..items.length:
@@ -153,6 +165,7 @@ pub func extend (dq: own Deque a) -> (items: &[a]): Deque a =>
   return out
 
 /// Rotate elements left by `k` positions (front moves to back).
+@[receiver(dq)]
 pub func rotate_left (k: U32) -> (dq: own Deque a): Deque a =>
   let n = dq.count
   if n <= 1:
@@ -167,6 +180,7 @@ pub func rotate_left (k: U32) -> (dq: own Deque a): Deque a =>
   return cur
 
 /// Rotate elements right by `k` positions (back moves to front).
+@[receiver(dq)]
 pub func rotate_right (k: U32) -> (dq: own Deque a): Deque a =>
   let n = dq.count
   if n <= 1:
@@ -188,6 +202,7 @@ pub func from_array (items: &[a]): Deque a =>
   return dq
 
 /// Copy the elements of `dq` into a fresh array in front-to-back order.
+@[receiver(dq)]
 pub func to_array (dq: Deque a): #[a] =>
   let out: #[a] = Array.with_capacity dq.count
   for i in 0..dq.count:
@@ -258,27 +273,3 @@ pub func Deque.collect (source: [a]): Deque a =>
 pub func Deque.length (dq: Deque a): U32 => dq.count
 @[inline]
 pub func Deque.is_empty (dq: Deque a): Bool => dq.count == 0
-@[inline]
-pub func Deque.push_back (dq: own Deque a) -> (value: a): Deque a => push_back value dq
-@[inline]
-pub func Deque.push_front (dq: own Deque a) -> (value: a): Deque a => push_front value dq
-@[inline]
-pub func Deque.pop_front (dq: own Deque a): (Deque a, Maybe a) => pop_front dq
-@[inline]
-pub func Deque.pop_back (dq: own Deque a): (Deque a, Maybe a) => pop_back dq
-@[inline]
-pub func Deque.peek_front (dq: Deque a): Maybe a => peek_front dq
-@[inline]
-pub func Deque.peek_back (dq: Deque a): Maybe a => peek_back dq
-@[inline]
-pub func Deque.get (dq: Deque a) -> (index: U32): Maybe a => get index dq
-@[inline]
-pub func Deque.at (dq: Deque a) -> (index: U32): a => at index dq
-@[inline]
-pub func Deque.set (dq: own Deque a) -> (index: U32) -> (value: a): Deque a => set index value dq
-pub func Deque.clear (dq: own Deque a): Deque a => clear dq
-pub func Deque.reserve (dq: own Deque a) -> (additional: U32): Deque a => reserve additional dq
-pub func Deque.extend (dq: own Deque a) -> (items: &[a]): Deque a => extend dq items
-pub func Deque.rotate_left (dq: own Deque a) -> (k: U32): Deque a => rotate_left k dq
-pub func Deque.rotate_right (dq: own Deque a) -> (k: U32): Deque a => rotate_right k dq
-pub func Deque.to_array (dq: Deque a): #[a] => to_array dq

@@ -533,6 +533,7 @@ let c_string_pattern_fallback=ast::code_string_pattern_fallback;
 let c_nesting_limit=ast::code_nesting_limit;
 let c_table_limit=ast::code_table_limit;
 let c_private_marker=ast::code_private_marker;
+let c_receiver_parameter=ast::code_receiver_parameter;
 let c_GPU_FRONTEND_SYNTAX_ERROR=ast::code_GPU_FRONTEND_SYNTAX_ERROR;
 let c_function_return_required=ast::code_function_return_required;
 fn type_declaration(p: Parser&,source: const u8[:],tokens: const Token[:],attrs: List,start: u32,is_opaque: bool&) -> Id {
@@ -4870,6 +4871,137 @@ fn emit_derive_format(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squi
  append_u32_decimal(buf, root);
  buf.append(" }\n");
 }
+// Parse declarations written for one attribute. Every node takes the span of
+// the attribute, so a diagnostic points at the source that asked for it.
+fn add_generated_declarations(p: Parser&, pool: squid_parse_symbols::Pool&, tree: Tree&, text: const u8[:], publish: bool, attr_span: Span) -> Error {
+ var sub_tokens: Token[>..<] = [];
+ var sub_comments: Token[>..<] = [];
+ var sub_diags: squid_parse_lexer::Diagnostic[>..<] = [];
+ var lex_res = squid_parse_lexer::init(sub_tokens, sub_comments, sub_diags);
+ let lerr = squid_parse_lexer::lex(text, lex_res);
+ if lerr != Error.none || sub_diags.len != 0 { return lerr; }
+ var sub_p = parser_context(pool, tree, text.len as u32);
+ sub_p.recorded .= p.recorded;
+ let synth_node_start = tree.nodes.len;
+ while !at(sub_p, sub_tokens, t_eof) {
+  newlines(sub_p, sub_tokens);
+  if at(sub_p, sub_tokens, t_eof) { break; }
+  let first_node = tree.nodes.len as Id;
+  let decl_id = declaration(sub_p, text, sub_tokens, true, true);
+  if sub_p.failure != Error.none { return sub_p.failure; }
+  let generated_name=pool.get(tree.node(decl_id).a);
+  let internal=generated_name.len>=9&&generated_name[..9]=="__derive_";
+  let published=publish&&!internal;
+  if internal||published {
+   tree.declaration_traits.push(ast::DeclarationTraits{declaration:decl_id,private:internal,published:published,..});
+  }
+  tree.roots.push(decl_id);
+  tree.declaration_nodes.push(ast::DeclarationNodes { decl_id, first_node, tree.nodes.len as Id });
+  newlines(sub_p, sub_tokens);
+ }
+ for idx in synth_node_start..tree.spans.len {
+  tree.spans.items[idx] = attr_span;
+ }
+ return tree.failure();
+}
+fn invalid_receiver(tree: Tree&, span: Span) -> Error {
+ tree.diagnostics.push(ast::Diagnostic {code:c_receiver_parameter,start:span.start,end:span.end,has_declaration_origin:true,declaration_origin:span});
+ return Error.none;
+}
+// Whether a type is spelled by an unqualified name. Forms such as `#[a]` and
+// `*T` also have a named head, but no name in the source to declare under.
+fn writtenTypeName(source: const u8[:], pool: const squid_parse_symbols::Pool&, tree: const Tree&, head: Id) -> bool {
+ if tree.node(head).tag != a_type_name { return false; }
+ let name = pool.get(tree.node(head).a);
+ let start = tree.span(head).start as i64;
+ if name.len == 0 || name[0] < 'A' || name[0] > 'Z' || start + name.len > source.len { return false; }
+ for letter in name { if letter == '.' { return false; } }
+ return source[start..start + name.len] == name;
+}
+// `@[receiver(dq)] func push (value: a) -> (dq: own Deque a): Deque a` also
+// declares the method `Deque.push`. It takes `dq` first and the remaining
+// parameters in their written order, then calls the function. The method is
+// inline, so a dot call costs the same as calling the function.
+fn synthesize_receiver_method(p: Parser&, source: const u8[:], tokens: const Token[:], pool: squid_parse_symbols::Pool&, tree: Tree&, root: Id) -> Error {
+ if tree.node(root).tag != a_value_decl { return Error.none; }
+ let decl = tree.value_decl(root);
+ var receiver: Symbol = 0;
+ var attr_span = tree.span(root);
+ var present = false;
+ for attr in tree.list(decl.attributes) {
+  let name, found = ast::receiverAttr(tree, pool, attr);
+  if !found { continue; }
+  if present { return invalid_receiver(tree, tree.span(attr)); }
+  present = true; receiver = name; attr_span = tree.span(attr);
+ }
+ if !present { return Error.none; }
+ let name = pool.get(decl.name);
+ if receiver == 0 || !decl.function_declaration || decl.exported { return invalid_receiver(tree, attr_span); }
+ for letter in name { if letter == '.' { return invalid_receiver(tree, attr_span); } }
+ // A method needs the receiver's type name and a plain name for each
+ // parameter it passes on.
+ var parameters = ScratchIdBuffer {};
+ var chosen: Id = 0;
+ var valid = true;
+ var body = decl.body;
+ while body != 0 && tree.node(body).tag == a_lambda {
+  let id = tree.node(body).a;
+  let parameter = tree.parameter(id);
+  let flags = tree.extra.items[tree.node(id).c];
+  if parameter.is_unit || parameter.pattern_bound || (flags & ast::stream_parameter) != 0 { valid = false; }
+  // The method calls the function by name, so no parameter may hide it.
+  if parameter.name == decl.name || pool.get(parameter.name) == "_" { valid = false; }
+  if parameter.name == receiver { chosen = id; }
+  parameters.push(id);
+  body = tree.node(body).b;
+  if parameter.requires_return { break; }
+ }
+ var head: Id = 0;
+ if chosen != 0 { head = tree.parameter(chosen).annotation; }
+ while head != 0 && (tree.node(head).tag == a_group || tree.node(head).tag == a_type_apply) { head = tree.node(head).a; }
+ if !valid || head == 0 || !writtenTypeName(source, pool, tree, head) { parameters.deinit(); return invalid_receiver(tree, attr_span); }
+ let last = tree.span(parameters.items[parameters.len - 1]).end;
+ // Tokens are ordered, so search for the end of the parameters by halves.
+ var low: i64 = 0;
+ var high = tokens.len;
+ while low < high { let middle = (low + high) / 2; if tokens[middle].start < last { low = middle + 1; } else { high = middle; } }
+ var buf = Scratchu8Buffer {};
+ buf.append("@[inline]\nfunc "); buf.append(pool.get(tree.node(head).a)); buf.push('.'); buf.append(name); buf.push(' ');
+ let first = tree.span(chosen);
+ buf.append(source[first.start as i64..first.end as i64]);
+ for id in parameters.items {
+  if id == chosen { continue; }
+  let span = tree.span(id);
+  buf.append(" -> "); buf.append(source[span.start as i64..span.end as i64]);
+ }
+ // Copy the result and constraints token by token, which leaves out comments
+ // and line breaks.
+ var previous = last;
+ while low < tokens.len && tokens[low].tag != t_fat_arrow {
+  let token = tokens[low];
+  low++;
+  if token.end == token.start || token.tag == t_newline || token.tag == t_indent || token.tag == t_dedent { continue; }
+  if token.start != previous { buf.push(' '); }
+  buf.append(text(source, token));
+  previous = token.end;
+ }
+ buf.push(' ');
+ buf.append("=> "); buf.append(name);
+ for id in parameters.items { buf.push(' '); buf.append(pool.get(tree.parameter(id).name)); }
+ buf.push('\n');
+ parameters.deinit();
+ let reported = tree.diagnostics.len;
+ let err = add_generated_declarations(p, pool, tree, buf.items, ast::declaration_traits(tree, root).published, attr_span);
+ buf.deinit();
+ if err != Error.syntax { return err; }
+ // Keep a signature that cannot be copied an error at the attribute.
+ for index in reported..tree.diagnostics.len {
+  tree.diagnostics.items[index].start = attr_span.start;
+  tree.diagnostics.items[index].end = attr_span.end;
+  tree.diagnostics.items[index].declaration_origin = attr_span;
+ }
+ return if tree.diagnostics.len == reported { invalid_receiver(tree, attr_span) } else { Error.none };
+}
 fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tree: Tree&, root: Id) -> Error {
  let dn = tree.node(root);
  if dn.tag != a_data_decl { return Error.none; }
@@ -4924,36 +5056,10 @@ fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tre
  data_params.deinit();
  trait_syms.deinit();
  if buf.len == 0 { buf.deinit(); return Error.none; }
- var sub_tokens: Token[>..<] = [];
- var sub_comments: Token[>..<] = [];
- var sub_diags: squid_parse_lexer::Diagnostic[>..<] = [];
- var lex_res = squid_parse_lexer::init(sub_tokens, sub_comments, sub_diags);
- let lerr = squid_parse_lexer::lex(buf.items, lex_res);
- if lerr != Error.none || sub_diags.len != 0 { buf.deinit(); return lerr; }
- var sub_p = parser_context(pool, tree, buf.len as u32);
- sub_p.recorded .= p.recorded;
- let synth_node_start = tree.nodes.len;
- while !at(sub_p, sub_tokens, t_eof) {
-  newlines(sub_p, sub_tokens);
-  if at(sub_p, sub_tokens, t_eof) { break; }
-  let first_node = tree.nodes.len as Id;
-  let decl_id = declaration(sub_p, buf.items, sub_tokens, true, true);
-  if sub_p.failure != Error.none { buf.deinit(); return sub_p.failure; }
-  let generated_name=pool.get(tree.node(decl_id).a);
-  let internal=generated_name.len>=9&&generated_name[..9]=="__derive_";
-  let published=ast::declaration_traits(tree,root).published&&!internal;
-  if internal||published {
-   tree.declaration_traits.push(ast::DeclarationTraits{declaration:decl_id,private:internal,published:published,..});
-  }
-  tree.roots.push(decl_id);
-  tree.declaration_nodes.push(ast::DeclarationNodes { decl_id, first_node, tree.nodes.len as Id });
-  newlines(sub_p, sub_tokens);
- }
- for idx in synth_node_start..tree.spans.len {
-  tree.spans.items[idx] = attr_span;
- }
+ let published = ast::declaration_traits(tree, root).published;
+ let err = add_generated_declarations(p, pool, tree, buf.items, published, attr_span);
  buf.deinit();
- return tree.failure();
+ return err;
 }
 fn parse_work(source: const u8[:],tokens: const Token[:],pool: squid_parse_symbols::Pool&,tree: Tree&,recorded:ScratchIdBuffer?) -> Error {
  if tokens.len > 64 {
@@ -4972,6 +5078,8 @@ fn parse_work(source: const u8[:],tokens: const Token[:],pool: squid_parse_symbo
   tree.roots.push(root); tree.declaration_nodes.push(ast::DeclarationNodes {root,first_node,tree.nodes.len as Id});
   let derr=synthesize_derives_for_decl(p,pool,tree,root);
   if derr!=Error.none { return derr; }
+  let rerr=synthesize_receiver_method(p,source,tokens,pool,tree,root);
+  if rerr!=Error.none { return rerr; }
   let tag=tree.node(root).tag; if tag!=a_import_decl&&tag!=a_export_decl { declarations_seen=true; body_declarations_seen=true; }
   if !at(p,tokens,t_newline)&&!at(p,tokens,t_eof) { report(p,tokens,c_unexpected_token); recover(p,tokens,before); } newlines(p,tokens);
  }

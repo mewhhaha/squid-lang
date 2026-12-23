@@ -1,0 +1,150 @@
+// Turns a column of blocks into the faces you can see. Each corner is two
+// words: where it is, and how it looks. Light is smoothed over the four
+// blocks that meet at a corner, which also darkens the creases.
+
+import * as kinds from "./kinds"
+import * as world from "./world"
+
+// The outward, right and up directions of each face, as seen from outside.
+const outward: #[I32] = #[-1i32, 0i32, 0i32, 1i32, 0i32, 0i32, 0i32, -1i32, 0i32, 0i32, 1i32, 0i32, 0i32, 0i32, -1i32, 0i32, 0i32, 1i32]
+const right: #[I32] = #[0i32, 0i32, 1i32, 0i32, 0i32, -1i32, 1i32, 0i32, 0i32, 1i32, 0i32, 0i32, -1i32, 0i32, 0i32, 1i32, 0i32, 0i32]
+const up: #[I32] = #[0i32, 1i32, 0i32, 0i32, 1i32, 0i32, 0i32, 0i32, 1i32, 0i32, 0i32, -1i32, 0i32, 1i32, 0i32, 0i32, 1i32, 0i32]
+
+@[inline] func part (table: #[I32]) -> (face: U32) -> (axis: U32): I32 =>
+  let i = face * 3 + axis
+  return if i < table.length then table[i] else 0i32
+
+func facing (face: U32): U32 => case face of
+  0 | 1 => 38
+  2 => 32
+  3 => 63
+  _ => 50
+
+@[inline] func place_word (x: I32) -> (y: I32) -> (z: I32): U32 => I32.to_u32 x | (I32.to_u32 z << 9) | (I32.to_u32 y << 18)
+
+@[inline] func look_word (u: U32) -> (v: U32) -> (tile: U32) -> (sky: U32) -> (lamp: U32) -> (shade: U32): U32 =>
+  return u | (v << 5) | (tile << 10) | (sky << 18) | (lamp << 22) | (shade << 26)
+
+func hides (there: U32) -> (here: U32): Bool =>
+  return kinds.solid there or (there == here and (here == kinds.glass or here == kinds.leaves or here == kinds.needles or kinds.wet here)) or (here == kinds.water and there == kinds.lava)
+
+// Two crossed cards, visible from both sides.
+func cards (out: own #[U32]) -> (x: I32) -> (y: I32) -> (z: I32) -> (tile: U32) -> (light: U32): #[U32] =>
+  let sky = light >> 4
+  let lamp = light & 15
+  for side in 0u32..4u32:
+    let ax = if side == 0 or side == 2 then 2i32 else 14i32
+    let az = if side < 2 then 2i32 else 14i32
+    let bx = 16i32 - ax
+    let bz = 16i32 - az
+    out := self.push (place_word (x + ax) y (z + az))
+    out := self.push (look_word 0 16 tile sky lamp 60)
+    out := self.push (place_word (x + bx) y (z + bz))
+    out := self.push (look_word 16 16 tile sky lamp 60)
+    out := self.push (place_word (x + bx) (y + 16i32) (z + bz))
+    out := self.push (look_word 16 0 tile sky lamp 60)
+    out := self.push (place_word (x + ax) (y + 16i32) (z + az))
+    out := self.push (look_word 0 0 tile sky lamp 60)
+  return out
+
+// A torch is four cards standing close together, and a small lid.
+func post (out: own #[U32]) -> (x: I32) -> (y: I32) -> (z: I32) -> (tile: U32) -> (sky: U32): #[U32] =>
+  for face in #[0u32, 1u32, 4u32, 5u32, 3u32]:
+    let nx = part outward face 0
+    let nz = part outward face 2
+    let rx = part right face 0
+    let rz = part right face 2
+    for corner in 0u32..4u32:
+      let r = if corner == 1 or corner == 2 then 1i32 else -1i32
+      let u = if corner > 1 then 1i32 else -1i32
+      if face == 3:
+        out := self.push (place_word (x + 8i32 + r) (y + 10i32) (z + 8i32 - u))
+        out := self.push (look_word (if r > 0i32 then 9 else 7) (if u > 0i32 then 6 else 8) tile sky 15 63)
+      else:
+        out := self.push (place_word (x + 8i32 + nx + rx * r * 8i32) (y + 8i32 + u * 8i32) (z + 8i32 + nz + rz * r * 8i32))
+        out := self.push (look_word (if r > 0i32 then 16 else 0) (if u > 0i32 then 0 else 16) tile sky 15 63)
+  return out
+
+pub func column (land: world.World) -> (cx: U32) -> (cz: U32): (#[U32], #[U32]) =>
+  let firm: #[U32] = Array.with_capacity 24000
+  let wet: #[U32] = #[]
+  let left = U32.to_i32 (cx * 16)
+  let near = U32.to_i32 (cz * 16)
+  for face in 0u32..6u32:
+    let nx = part outward face 0
+    let ny = part outward face 1
+    let nz = part outward face 2
+    let rx = part right face 0
+    let ry = part right face 1
+    let rz = part right face 2
+    let ux = part up face 0
+    let uy = part up face 1
+    let uz = part up face 2
+    let base = facing face
+    for south in 0..16:
+      let iz = U32.to_i32 south
+      for east in 0..16:
+        let ix = U32.to_i32 east
+        let wx = left + ix
+        let wz = near + iz
+        for height in 1..127:
+          let y = U32.to_i32 height
+          let here = land.look (world.at (I32.to_u32 wx) (I32.to_u32 y) (I32.to_u32 wz))
+          if here != kinds.air:
+            let x = ix * 16i32
+            let z = iz * 16i32
+            if kinds.card here:
+              if face == 0:
+                let light = land.lit (world.at (I32.to_u32 wx) (I32.to_u32 y) (I32.to_u32 wz))
+                if here == kinds.torch:
+                  firm := post self x (y * 16i32) z (kinds.tile here 0) (light >> 4)
+                else:
+                  firm := cards self x (y * 16i32) z (kinds.tile here 0) light
+            else:
+              let ox = wx + nx
+              let oy = y + ny
+              let oz = wz + nz
+              let there = land.look (world.at (I32.to_u32 ox) (I32.to_u32 oy) (I32.to_u32 oz))
+              if not (hides there here):
+                let light = land.lit (world.at (I32.to_u32 ox) (I32.to_u32 oy) (I32.to_u32 oz))
+                let tile = kinds.tile here face
+                let low = kinds.wet here and land.look (world.at (I32.to_u32 wx) (I32.to_u32 (y + 1i32)) (I32.to_u32 wz)) != here
+                let bright = kinds.glow here > 0
+                // How open each corner is: 3 in the clear, 0 in a crease.
+                let opens: #[4; U32] = #[0, 0, 0, 0]
+                let skies: #[4; U32] = #[0, 0, 0, 0]
+                let lamps: #[4; U32] = #[0, 0, 0, 0]
+                for corner in 0u32..4u32:
+                  let r = if corner == 1 or corner == 2 then 1i32 else -1i32
+                  let u = if corner > 1 then 1i32 else -1i32
+                  let a = world.at (I32.to_u32 (ox + rx * r)) (I32.to_u32 (oy + ry * r)) (I32.to_u32 (oz + rz * r))
+                  let b = world.at (I32.to_u32 (ox + ux * u)) (I32.to_u32 (oy + uy * u)) (I32.to_u32 (oz + uz * u))
+                  let c = world.at (I32.to_u32 (ox + rx * r + ux * u)) (I32.to_u32 (oy + ry * r + uy * u)) (I32.to_u32 (oz + rz * r + uz * u))
+                  let shut_a = kinds.solid (land.look a)
+                  let shut_b = kinds.solid (land.look b)
+                  let shut_c = (shut_a and shut_b) or kinds.solid (land.look c)
+                  let la = if shut_a then light else land.lit a
+                  let lb = if shut_b then light else land.lit b
+                  let lc = if shut_c then light else land.lit c
+                  opens[corner] := (if shut_a then 0 else 1) + (if shut_b then 0 else 1) + (if shut_c then 0 else 1)
+                  skies[corner] := ((light >> 4) + (la >> 4) + (lb >> 4) + (lc >> 4) + 2) / 4
+                  lamps[corner] := ((light & 15) + (la & 15) + (lb & 15) + (lc & 15) + 2) / 4
+                // Split the square along the diagonal that keeps the shading smooth.
+                let turn = if opens[0] + opens[2] < opens[1] + opens[3] then 1 else 0
+                for n in 0u32..4u32:
+                  let corner = (n + turn) & 3
+                  let r = if corner == 1 or corner == 2 then 1i32 else -1i32
+                  let u = if corner > 1 then 1i32 else -1i32
+                  let py = y * 16i32 + 8i32 + (ny + ry * r + uy * u) * 8i32
+                  let drop = if low and py == y * 16i32 + 16i32 then 2i32 else 0i32
+                  let inset = if here == kinds.cactus and face != 2 and face != 3 then 1i32 else 0i32
+                  let position = place_word (x + 8i32 + (nx + rx * r + ux * u) * 8i32 - nx * inset) (py - drop) (z + 8i32 + (nz + rz * r + uz * u) * 8i32 - nz * inset)
+                  let shade = if bright then 63 else base * (7 + opens[corner] * 3) / 16
+                  let look = look_word (if r > 0i32 then 16 else 0) (if u > 0i32 then 0 else 16) tile skies[corner] (if bright then 15 else lamps[corner]) shade
+                  if here == kinds.water:
+                    wet := self.push position
+                    wet := self.push look
+                  else:
+                    firm := self.push position
+                    firm := self.push look
+  return (firm, wet)

@@ -4461,6 +4461,11 @@
           "stream_state",
           14,
           "stream_state"
+        ],
+        [
+          "loop_ownership",
+          15,
+          "loop_ownership"
         ]
       ]
     },
