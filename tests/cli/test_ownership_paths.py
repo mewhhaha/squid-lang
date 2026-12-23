@@ -42,7 +42,9 @@ class OwnershipPaths(unittest.TestCase):
     def test_producer_rows_only_move_once(self):
         self.compile((FIXTURES / "producer_rows.sq").read_text())
         self.assertEqual(cli("run", self.module, "edit", "0"), "#[]")
+        self.assertEqual(cli("run", self.module, "named", "0"), "#[]")
         for n in (2, 7, 129):
+            self.assertEqual(cli("run", self.module, "named", str(n)), f"#[23, 24, {n}, 25, {n}, 26, {n + 1}]")
             self.assertEqual(cli("run", self.module, "edit", str(n)), f"#[13, 1, 42, {n}, {n}, 61]")
 
         source = """func supply (row: #[U32]): [#[U32]] => produce:
@@ -74,6 +76,33 @@ io size (n: U32): U32 => (rows n).length
         ]:
             with self.subTest(builder=builder, body=body):
                 self.compile(source.replace("BUILDER", builder).replace("BODY", body), "result_not_owned")
+
+    def test_named_producers_do_not_turn_shared_rows_into_owners(self):
+        source = """func make (base: #[U32]): #[#[U32]] =>
+  CONSUME
+
+func rows (base: #[U32]): [#[U32]] => produce:
+  BODY
+
+io size (n: U32): U32 => (make #[n]).length
+"""
+        for consume in (
+            "return collect (rows base)",
+            "let input = rows base\n  return Array.collect input",
+            "return produce collect:\n    rows yield base",
+            "let input = rows base\n  return produce collect:\n    input yield",
+            "let input = produce:\n    BODY\n  return collect input",
+        ):
+            for body in (
+                "yield base",
+                "yield base.copy\nyield base",
+                "let row = base.copy\nyield row\nyield row",
+                "let row = base.copy\nfor i in 0..3:\n  yield row",
+            ):
+                with self.subTest(consume=consume, body=body):
+                    code = source.replace("CONSUME", consume)
+                    code = code.replace("    BODY", textwrap.indent(body, "    "))
+                    self.compile(code.replace("  BODY", textwrap.indent(body, "  ")), "result_not_owned")
 
     def test_copies_detach_each_owned_row(self):
         self.compile((FIXTURES / "copy_rows.sq").read_text())

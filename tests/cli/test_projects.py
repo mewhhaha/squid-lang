@@ -375,6 +375,30 @@ io run (n: U32): U32 => (edit (l.box 1u32 #[n])).at 0
                     self.assertEqual(edited.diagnostics[0]["code"], "own_argument", edited.diagnostics)
                     self.assertEqual(server.build().wasm, original.wasm)
 
+    def test_returned_stream_follows_ownership_edits(self):
+        source = """func table (base: #[U32]): #[#[U32]] =>
+  let source = rows base
+  return collect source
+
+func rows (base: #[U32]): [#[U32]] => produce:
+  yield base.copy
+
+io size (n: U32): U32 => (table #[n]).length
+"""
+        self.entry.write_text(source)
+        with self.session() as server:
+            built = server.build()
+            self.assertTrue(built.success, built.diagnostics)
+            for unsafe in ("yield base", "let row = base.copy\n  yield row\n  yield row"):
+                with self.subTest(unsafe=unsafe):
+                    sources = {self.entry: source.replace("yield base.copy", unsafe)}
+                    edited = server.build(sources=sources)
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], "result_not_owned")
+                    with self.session() as fresh:
+                        self.assertEqual(fresh.build(sources=sources).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build(sources={self.entry: source}).wasm, built.wasm)
+
     def test_owned_producer_rows_follow_collector_and_driver_edits(self):
         self.entry.write_text("""func rows (n: U32): #[#[U32]] =>
   return produce collect:
