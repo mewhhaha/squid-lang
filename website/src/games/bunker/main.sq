@@ -825,7 +825,9 @@ func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
   game.sting := max 0.0 (self - dt)
   game.glow := max 0.0 (self - dt)
   game.sounds := 0
-  let go = game.since > 0.6 and (pad.hits px.fire or pad.hits px.start)
+  let asked = pad.hits px.fire or pad.hits px.start
+  // A result stays up long enough to be read, whatever was still held down.
+  let go = game.since > 0.6 and asked
   case game.mode of
     $Playing =>
       game := play self pad.held
@@ -855,7 +857,7 @@ func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
       game.sounds := 0
       if game.since > 90.0 or leaving game:
         game := enter self ((game.floor + 1) % maps.floors)
-      if go:
+      if asked:
         game := restart self 0
   let sounds = game.sounds
   let screen = px.play (draw game) sounds

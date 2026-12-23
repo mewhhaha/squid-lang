@@ -5,6 +5,8 @@ const WIDTH = 320;
 const HEIGHT = 200;
 const AREA = WIDTH * HEIGHT;
 const STEP_MS = 1000 / 60;
+const FIRE = 16;
+const START = 64;
 
 /** The buttons of the pad, and the keys that press them. */
 const KEYS: Record<string, number> = {
@@ -20,14 +22,14 @@ const KEYS: Record<string, number> = {
   KeyZ: 16,
   ShiftLeft: 32,
   KeyX: 32,
-  Enter: 64,
+  Enter: START,
 };
 
 /**
  * Runs a game that draws 320 by 200 pixels. Sixty times a second it is told
  * which buttons are down and where the pointer is, and answers with a picture.
  */
-export const startScreen: Start = async (canvas, url, { seed }) => {
+export const startScreen: Start = async (canvas, url, { seed, onRest }) => {
   const context = canvas.getContext("2d");
   if (!context) throw new Error("no 2D canvas");
   const guest = await loadGuest(url, seed);
@@ -62,6 +64,7 @@ export const startScreen: Start = async (canvas, url, { seed }) => {
     });
   }
 
+  let begun = false;
   let running = false;
   let frame = 0;
   let due = 0;
@@ -96,9 +99,11 @@ export const startScreen: Start = async (canvas, url, { seed }) => {
       place(event);
       synth.wake();
       clicked = true;
+      if (event.pointerType === "mouse") press("mouse", FIRE);
     },
     { signal },
   );
+  window.addEventListener("pointerup", () => down.delete("mouse"), { signal });
   canvas.addEventListener(
     "keydown",
     (event) => {
@@ -111,7 +116,15 @@ export const startScreen: Start = async (canvas, url, { seed }) => {
     { signal },
   );
   canvas.addEventListener("keyup", (event) => down.delete(event.code), { signal });
-  canvas.addEventListener("blur", () => down.clear(), { signal });
+  canvas.addEventListener("focus", () => onRest?.(false), { signal });
+  canvas.addEventListener(
+    "blur",
+    () => {
+      down.clear();
+      onRest?.(true);
+    },
+    { signal },
+  );
   // The page's touch buttons speak for themselves.
   canvas.addEventListener(
     "pad",
@@ -128,6 +141,13 @@ export const startScreen: Start = async (canvas, url, { seed }) => {
   context.putImageData(image, 0, 0);
 
   return {
+    play() {
+      synth.wake();
+      canvas.focus({ preventScroll: true });
+      // Every game shows itself off until somebody presses start.
+      if (!begun) tapped |= START;
+      begun = true;
+    },
     setRunning(next) {
       if (running === next) return;
       running = next;

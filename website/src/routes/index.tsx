@@ -1,15 +1,16 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import gameExcerpts from "virtual:games-excerpts";
 import excerpts from "virtual:planets-excerpts";
 import { Code } from "../components/Code";
+import { Game, Tally } from "../components/Game";
 import { InkEdge } from "../components/InkEdge";
-import { Planets } from "../components/Planets";
 import { Race } from "../components/Race";
 import { SquidStage } from "../components/SquidStage";
-import { install } from "../content/samples";
+import { install, loop } from "../content/samples";
+import { games, numbers, totals } from "../games/catalogue";
 import { jolt } from "../jolt";
 import measurements from "../measurements.json";
-import build from "../planets/build.json";
 import { VERSION, links } from "../site";
 
 export const Route = createFileRoute("/")({ component: Home });
@@ -26,6 +27,9 @@ const SPECS: Array<[name: string, value: string]> = [
   ["Cost", "Free"],
 ];
 
+const world = games[0]!;
+const retro = games.slice(1);
+
 function Home() {
   const [shaken, setShaken] = useState(false);
 
@@ -36,21 +40,19 @@ function Home() {
         <SquidStage onPoke={() => jolt() && setShaken(true)} />
         <div className="hero-copy">
           <p className="lede">
-            A language for games that compiles straight to WebAssembly. Squid built a{" "}
-            {measurements.modules}-module game in {measurements.coldMs} ms.
+            A language for making games. It compiles to WebAssembly before you can blink, catches
+            your mistakes before your players do, and never stops to collect garbage.
           </p>
           <div className="actions">
             <Link to="/" hash="get" className="button">
               Get Squid
             </Link>
-            <Link to="/tour" className="button button-quiet">
-              Take the tour
+            <Link to="/examples" className="button button-quiet">
+              Play the examples
             </Link>
           </div>
           <p className="small">
-            <Link to="/tour" hash="streams">
-              Follow a hit from stream to score
-            </Link>
+            <Link to="/tour">Or take the tour of the language</Link>
           </p>
           <p className="hero-hint" aria-live="polite">
             {shaken
@@ -62,6 +64,65 @@ function Home() {
 
       <InkEdge kind="cloud" />
       <div className="ink band">
+        <section className="front">
+          <h2>This is a Squid program.</h2>
+          <p>
+            The hills, the caves, the crafting, the cows and the thing behind you in the dark. If
+            you have played Minecraft, you know what to do.
+          </p>
+          <Game game={world} />
+          <div className="orrery-foot">
+            <p className="hint">Click to walk in. Punch a tree. Be indoors by night.</p>
+            <Tally {...numbers.games.blocks} />
+          </div>
+        </section>
+
+        <section className="shelf">
+          <h2>And so are these.</h2>
+          <p>
+            Five more games from the years when they came on floppy disks, rebuilt from nothing. All
+            six together are {totals.lines.toLocaleString("en")} lines of Squid and{" "}
+            {Math.round(totals.bytes / 1024)} KiB of WebAssembly. A floppy would have room to spare.
+          </p>
+          <ul>
+            {retro.map((game) => (
+              <li key={game.id}>
+                <Link to="/examples" hash={game.id}>
+                  <img src={game.poster} alt={game.alt} width={320} height={200} loading="lazy" />
+                  <strong>{game.name}</strong>
+                  <span>In the spirit of {game.after}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="feature feature-compare">
+          <div className="feature-text">
+            <h2>Change it while it runs.</h2>
+            <p>
+              <a href={links.pen}>Pen</a> is the engine that goes with Squid. Save a file and the
+              game you are playing carries on with the new code: same level, same health, same crab
+              about to bite you. Pause it, step it, or rewind and try that again.
+            </p>
+            <p>
+              Your agent gets the same loop. It can pause the game, press the buttons, send it
+              commands, and take a picture of a point, a region or a whole stretch of film. A
+              compile error comes back with its file and line. Maps are text files that you can also
+              edit from inside the game, and each keeps up with the other.
+            </p>
+            <p className="small">
+              <a href={links.penAgents}>How an agent works with Pen</a>
+            </p>
+          </div>
+          <Code
+            lang="shell"
+            code={loop}
+            label="Commands for running a game with Pen and steering it while it plays"
+            note="The last two names are examples. A game declares its own knobs and events."
+          />
+        </section>
+
         <section className="feature">
           <div className="feature-text">
             <h2>Done before you look up.</h2>
@@ -84,72 +145,19 @@ function Home() {
           <Race />
         </section>
 
-        <section className="orrery">
-          <div className="orrery-text">
-            <h2>This is a Squid program.</h2>
-            <p>
-              Every pixel of it: the orbits, the seas, the clouds, the rings. The page hands it six
-              numbers and gets a picture back, up to sixty times a second.
-            </p>
-          </div>
-          <Planets />
-          <div className="orrery-foot">
-            <p className="hint">Drag to turn it. Poke it to deal a new one.</p>
-            <dl className="tally">
-              <div>
-                <dt>{build.lines}</dt>
-                <dd>lines of Squid</dd>
-              </div>
-              <div>
-                <dt>{build.buildMs} ms</dt>
-                <dd>to compile them</dd>
-              </div>
-              <div>
-                <dt>{Math.round(build.bytes / 1024)} KiB</dt>
-                <dd>of WebAssembly</dd>
-              </div>
-            </dl>
-          </div>
-          <p className="orrery-note small">
-            Median time for <code>squid build</code> on a {build.cpu.replace(/^AMD /, "")}.
-          </p>
-        </section>
-
         <section className="feature feature-quote">
           <div className="feature-text">
-            <h2>Chance is an effect.</h2>
+            <h2>Five kinds of animal.</h2>
             <p>
-              <code>scatter</code> asks <code>Dice.roll</code> where to put each planet. The handler
-              starts from a seed, so the same seed always gives you the same sky. A click changes
-              just that one number.
-            </p>
-            <p>
-              <Link to="/tour" hash="effects">
-                See how a handler adds up five rolls
-              </Link>
+              A <code>case</code> has to answer for every one of them. Add a sixth and the compiler
+              lists each place that forgot it, before a player finds the first.
             </p>
           </div>
           <Code
             lang="squid"
-            code={excerpts.dice}
+            code={gameExcerpts.blocks}
             dense
-            label="The part of the planets program that rolls its dice through an effect"
-          />
-        </section>
-
-        <section className="feature feature-quote">
-          <div className="feature-text">
-            <h2>Four kinds of body.</h2>
-            <p>
-              A body is a world, a giant, a moon or the sun, and a <code>case</code> has to answer
-              for all four. Add a fifth and the compiler lists every place that forgot it.
-            </p>
-          </div>
-          <Code
-            lang="squid"
-            code={excerpts.kinds}
-            dense
-            label="The part of the planets program that colours each kind of body"
+            label="The part of Inkblocks that decides what an animal leaves behind"
           />
         </section>
 
@@ -157,16 +165,16 @@ function Home() {
           <div className="feature-text">
             <h2>One owner.</h2>
             <p>
-              <code>plot</code> takes ownership of the canvas, writes one pixel and hands the canvas
-              back. The <code>if</code> rules out indices past either array, so the compiler knows
-              the writes are in bounds.
+              <code>trickle</code> takes ownership of the beach in Low Tide, moves the sand where it
+              lies and hands the beach back. No copy, no collector. The <code>if</code> rules out
+              indices past the end, so the compiler knows every write is in bounds.
             </p>
           </div>
           <Code
             lang="squid"
-            code={excerpts.owner}
+            code={gameExcerpts.tide}
             dense
-            label="The part of the planets program that writes one pixel"
+            label="The part of Low Tide that lets the sand fall"
           />
         </section>
 
@@ -174,11 +182,13 @@ function Home() {
           <div className="feature-text">
             <h2>Four pixels at a time.</h2>
             <p>
-              Each pixel of the night sky can be drawn independently. With <code>@spark</code>,
-              Squid uses WebAssembly SIMD to calculate four pixels at once.
+              Each pixel of the night sky behind the planets can be drawn independently. With{" "}
+              <code>@spark</code>, Squid uses WebAssembly SIMD to calculate four pixels at once.
             </p>
             <p className="small">
-              <a href={links.planets}>Read all {build.lines} lines</a>.
+              <Link to="/examples" hash="planets">
+                See the sky it draws
+              </Link>
             </p>
           </div>
           <Code

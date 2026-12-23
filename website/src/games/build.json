@@ -1,0 +1,49 @@
+{
+  "squid": "0.20.3",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "games": {
+    "blocks": {
+      "lines": 3587,
+      "bytes": 359469,
+      "buildMs": 8,
+      "source": "763032cf0caf476a67de1930aa8fbeff1b422d8861653a3d5e5a8e33ee9c17e1",
+      "wasm": "b134e27cbf4c8360640b9666e88387018f34cefc29fe8d2facbe68a40b3cb9ac"
+    },
+    "bunker": {
+      "lines": 1492,
+      "bytes": 159071,
+      "buildMs": 8,
+      "source": "79ddc8b3d126c48c2deb2998834540874a8294c5fe86dca4307b76a93e52482c",
+      "wasm": "1f9397e27ac3c856bc9a94c890b45c40a06587a255da592eb9a4e9c083e912db"
+    },
+    "flyer": {
+      "lines": 685,
+      "bytes": 65724,
+      "buildMs": 7,
+      "source": "f8bdec9328c8fd8db093a1eca44e5185a991380ce3348066079bd547d3b64ca1",
+      "wasm": "0ebbdb199cae8e71f746f76b60f8fb30a53a097027a80a5e84637ef86f1752fe"
+    },
+    "tide": {
+      "lines": 991,
+      "bytes": 82442,
+      "buildMs": 7,
+      "source": "78db7a2454031fe2261dc8ddac5eb1b5e715f1b4750bb6f842df0c6fc5629e08",
+      "wasm": "f404fc135d12da79fe23c6d2944f8b063e41df158b1ca584f6794eb8cb89b156"
+    },
+    "squidlings": {
+      "lines": 1120,
+      "bytes": 114456,
+      "buildMs": 8,
+      "source": "d35c42fd16f836553226aeb71bac6b3bef50aad11d673998c4ec2004cb69ba9a",
+      "wasm": "d4488acead4f9a08c9bc0329e57453fa47ccc99819d448440ef75f6fdc4b76af"
+    },
+    "snack": {
+      "lines": 854,
+      "bytes": 67012,
+      "buildMs": 8,
+      "source": "def3796e5299be9ea4eeded4d44648e46e90f4921e0bc31e85e5454e542bd255",
+      "wasm": "30ecd7df7ad91a5f4fb5a943d5ce0499d0474072d8ae4c8d4aa5d62f5550d95d"
+    }
+  },
+  "lines": 7569
+}

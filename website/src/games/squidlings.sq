@@ -839,7 +839,9 @@ func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
   game.time := self + dt
   game.since := self + dt
   game.sounds := 0
-  let go = game.since > 0.6 and (pad.hits px.fire or pad.hits px.start or pad.clicked)
+  let asked = pad.hits px.fire or pad.hits px.start or pad.clicked
+  // A result stays up long enough to be read, whatever was still held down.
+  let go = game.since > 0.6 and asked
   case game.mode of
     $Title =>
       game := tend self
@@ -847,7 +849,7 @@ func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
       game.sounds := 0
       if game.frame > 700 and afoot game == 0:
         game := enter self ((game.level + 1) % levels)
-      if go:
+      if asked:
         game := enter self 0
         game.mode := $Playing
         game := hear self px.pickup

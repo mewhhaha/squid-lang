@@ -145,8 +145,8 @@ const stops: Array<Stop> = [
       <>
         <p>
           What if the scoreboard needs the first hit and the total damage? A consumer tells{" "}
-          <code>iter.reduce</code> what to keep as each item arrives. <code>consume.all</code>{" "}
-          feeds both consumers from one stream.
+          <code>iter.reduce</code> what to keep as each item arrives. <code>consume.all</code> feeds
+          both consumers from one stream.
         </p>
         <p>
           With <code>#[0, 7, 9]</code>, the first consumer stops at 7. The sum keeps going through

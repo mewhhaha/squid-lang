@@ -6,13 +6,14 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { languages, tourIds } from "./src/content/tour.ts";
+import { cuts as gameCuts } from "./src/games/excerpts.ts";
 import { cuts, excerpt } from "./src/planets/excerpts.ts";
 
 // GitHub Pages serves the project site from /<repo>/.
 const base = process.env.BASE_PATH ?? "/squid-lang/";
 
 // Routes that should answer with a real 200 on a static host.
-const staticRoutes = ["tour"];
+const staticRoutes = ["tour", "examples"];
 
 /** Preload the one variable font file every page needs for its first paint. */
 function preloadFont(): Plugin {
@@ -86,6 +87,24 @@ function planetsExcerpts(): Plugin {
   };
 }
 
+/** The parts of the games the site quotes, cut out the same way. */
+function gamesExcerpts(): Plugin {
+  const id = "virtual:games-excerpts";
+  const folder = fileURLToPath(new URL("./src/games/", import.meta.url));
+  return {
+    name: "squid:games-excerpts",
+    resolveId: (source) => (source === id ? `\0${id}` : undefined),
+    load(resolved) {
+      if (resolved !== `\0${id}`) return undefined;
+      const quoted = Object.entries(gameCuts).map(([name, { file, runs }]) => {
+        this.addWatchFile(join(folder, file));
+        return [name, excerpt(readFileSync(join(folder, file), "utf8"), runs, file)];
+      });
+      return `export default ${JSON.stringify(Object.fromEntries(quoted))};`;
+    },
+  };
+}
+
 /**
  * The tour's code, one file per section and language, read from samples/tour
  * when the site is built. A section without all of its files fails the build.
@@ -120,6 +139,7 @@ export default defineConfig({
     react(),
     preloadFont(),
     planetsExcerpts(),
+    gamesExcerpts(),
     tourSamples(),
     staticShells(),
   ],

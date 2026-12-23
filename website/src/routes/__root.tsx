@@ -22,11 +22,14 @@ function Root() {
           <span>Squid</span>
         </Link>
         <nav className="site-nav" aria-label="Site">
+          <Link to="/examples">Examples</Link>
           <Link to="/tour">Tour</Link>
           <Link to="/" hash="specs" className="nav-wide">
             Specs
           </Link>
-          <a href={links.repo}>GitHub</a>
+          <a href={links.repo} className="nav-wide">
+            GitHub
+          </a>
           <Link to="/" hash="get" className="button button-small">
             Get Squid
           </Link>

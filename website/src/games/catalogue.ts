@@ -1,0 +1,186 @@
+import build from "./build.json";
+import blocks from "./wasm/blocks.wasm?url";
+import bunker from "./wasm/bunker.wasm?url";
+import flyer from "./wasm/flyer.wasm?url";
+import snack from "./wasm/snack.wasm?url";
+import squidlings from "./wasm/squidlings.wasm?url";
+import tide from "./wasm/tide.wasm?url";
+import blocksPoster from "./posters/blocks.webp";
+import bunkerPoster from "./posters/bunker.png";
+import flyerPoster from "./posters/flyer.png";
+import snackPoster from "./posters/snack.png";
+import squidlingsPoster from "./posters/squidlings.png";
+import tidePoster from "./posters/tide.png";
+
+export type GameId = keyof typeof build.games;
+
+/** A button for thumbs, and the bits it holds down. */
+export type PadButton = { label: string; name: string; button: number };
+
+export type GameInfo = {
+  id: GameId;
+  name: string;
+  /** The game it takes after. */
+  after: string;
+  pitch: string;
+  /** What the picture shows, for people who cannot see it. */
+  alt: string;
+  url: string;
+  poster: string;
+  /** A screen of pixels, or a land drawn with WebGL. */
+  kind: "screen" | "land";
+  /** Where to start reading, from the root of the repository. */
+  source: string;
+  keys: Array<[keys: string, action: string]>;
+  move: PadButton[];
+  act: PadButton[];
+};
+
+const arrows = (up: number, left: number, down: number, right: number): PadButton[] => [
+  { label: "↑", name: "Up", button: up },
+  { label: "←", name: "Left", button: left },
+  { label: "↓", name: "Down", button: down },
+  { label: "→", name: "Right", button: right },
+];
+
+const pad = arrows(4, 1, 8, 2);
+const fire = (label: string): PadButton => ({ label, name: label, button: 16 });
+const alt = (label: string): PadButton => ({ label, name: label, button: 32 });
+
+export const games: GameInfo[] = [
+  {
+    id: "blocks",
+    name: "Inkblocks",
+    after: "Minecraft, 2009",
+    pitch:
+      "Punch a tree, craft a pickaxe, dig for iron, light a furnace and be indoors by dark. Four thousand blocks across, with caves, biomes, farm animals and two things you do not want to meet at night. Your world is kept in this browser.",
+    alt: "A world made of blocks: hills, trees and water, seen through the eyes of somebody holding out a hand.",
+    url: blocks,
+    poster: blocksPoster,
+    kind: "land",
+    source: "website/src/games/blocks",
+    keys: [
+      ["WASD", "walk"],
+      ["Mouse", "look, dig, place"],
+      ["Space", "jump, twice to fly in creative"],
+      ["E", "pockets and crafting"],
+      ["1 to 9", "pick a slot"],
+      ["Shift", "sneak"],
+      ["R", "run"],
+      ["Q", "drop one"],
+      ["G", "survival or creative"],
+    ],
+    move: arrows(1, 4, 2, 8),
+    act: [
+      { label: "Dig", name: "Dig", button: 1 << 24 },
+      { label: "Place", name: "Place or use", button: 2 << 24 },
+      { label: "Jump", name: "Jump", button: 16 },
+      { label: "Bag", name: "Pockets", button: 128 },
+    ],
+  },
+  {
+    id: "bunker",
+    name: "Brine Bunker",
+    after: "Wolfenstein 3D, 1992",
+    pitch:
+      "Crabs hold an undersea bunker. You have an ink pump. Three floors, gold doors and an admiral with a very large hat.",
+    alt: "A stone corridor in a first-person shooter. A crab scuttles closer and a squid's face looks out from the bar at the bottom.",
+    url: bunker,
+    poster: bunkerPoster,
+    kind: "screen",
+    source: "website/src/games/bunker",
+    keys: [
+      ["Arrows or WASD", "walk and turn"],
+      ["Space or click", "fire"],
+      ["Shift", "sidestep"],
+    ],
+    move: pad,
+    act: [fire("Fire"), alt("Sidestep")],
+  },
+  {
+    id: "flyer",
+    name: "Low Flyer",
+    after: "Comanche, 1992",
+    pitch:
+      "Skim the valleys and clear twelve drones out of the sky in two minutes. The hills are a height map, painted one column of the screen at a time.",
+    alt: "Green valleys and snowy peaks from a helicopter, with a radar, a hull gauge and a drone in the sights.",
+    url: flyer,
+    poster: flyerPoster,
+    kind: "screen",
+    source: "website/src/games/flyer.sq",
+    keys: [
+      ["Arrows or WASD", "bank, climb and dive"],
+      ["Space or click", "fire"],
+      ["Shift", "full throttle"],
+    ],
+    move: pad,
+    act: [fire("Fire"), alt("Throttle")],
+  },
+  {
+    id: "tide",
+    name: "Low Tide",
+    after: "Scorched Earth, 1991",
+    pitch:
+      "Four crabs, one beach and a disagreement. Mind the wind, watch the sand fall into the holes, and save the whale for somebody special.",
+    alt: "Four crabs with cannons on a striped sand dune at sunset. A shot arcs across the sky.",
+    url: tide,
+    poster: tidePoster,
+    kind: "screen",
+    source: "website/src/games/tide.sq",
+    keys: [
+      ["Left and right", "aim"],
+      ["Up and down", "power"],
+      ["Space", "throw"],
+      ["Shift", "next weapon"],
+    ],
+    move: pad,
+    act: [fire("Throw"), alt("Weapon")],
+  },
+  {
+    id: "squidlings",
+    name: "Save the Squidlings",
+    after: "Lemmings, 1991",
+    pitch:
+      "Twelve small squid walk straight ahead, whatever is in front of them. Hand out jobs and get them home. The title screen solves all four levels, if you can bear to watch.",
+    alt: "A row of small pink squid walks over a bridge one of them is still building, towards a glowing shell.",
+    url: squidlings,
+    poster: squidlingsPoster,
+    kind: "screen",
+    source: "website/src/games/squidlings.sq",
+    keys: [
+      ["Mouse", "point at a squid and click"],
+      ["Arrows and space", "the same without a mouse"],
+      ["Shift", "next job"],
+      ["Enter", "start the level again"],
+    ],
+    move: pad,
+    act: [fire("Give job"), alt("Next job")],
+  },
+  {
+    id: "snack",
+    name: "Cold Snack",
+    after: "SkiFree, 1991",
+    pitch:
+      "Ski. Jump off the rainbows, spin if you dare, go between the flags. After 900 metres something comes out of the snow, and it is faster than you.",
+    alt: "A pink squid on skis weaves between fir trees while a purple monster with tentacles comes down the slope after it.",
+    url: snack,
+    poster: snackPoster,
+    kind: "screen",
+    source: "website/src/games/snack.sq",
+    keys: [
+      ["Left and right", "steer, or spin in the air"],
+      ["Down", "tuck and go faster"],
+      ["Up", "brake"],
+      ["Space", "hop"],
+    ],
+    move: pad,
+    act: [fire("Hop")],
+  },
+];
+
+export const numbers = build;
+
+export const totals = {
+  lines: build.lines,
+  bytes: Object.values(build.games).reduce((sum, game) => sum + game.bytes, 0),
+};

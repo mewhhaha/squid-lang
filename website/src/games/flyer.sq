@@ -126,7 +126,7 @@ func begin (seed: U32): Game =>
     ground,
     paint,
     mode: $Title,
-    since: 0.0,
+    since: 1.0,  // The title takes a press at once.
     time: 0.0,
     x: 300.0,
     y: 300.0,
@@ -362,6 +362,22 @@ func autopilot (game: Game): F32 =>
       steer := clamp (-0.8) 0.8 ((gy * cosine - gx * sine) / far * 1.5)
   return steer
 
+// The way out of here with the lowest hills in it, so nobody takes off into a cliff.
+func open_air (ground: #[U8]) -> (x: F32) -> (y: F32): F32 =>
+  let best: F32 = 999.0
+  let way: F32 = 0.0
+  for i in 0u32..16u32:
+    let turn = U32.to_f32 i * tau / 16.0
+    let (sine, cosine) = sin_cos turn
+    let peak: F32 = 0.0
+    for k in 1u32..40u32:
+      let far = U32.to_f32 k * 9.0
+      peak := max self (height_at ground (x + cosine * far) (y + sine * far))
+    if peak < best:
+      best := peak
+      way := turn
+  return way
+
 func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
   let pad = px.pad input
   let sounds = 0u32
@@ -420,6 +436,8 @@ func step (game: own Game) -> (input: #[F32]): (Game, #[U32]) =>
       if game.since > 0.6 and (pad.hits px.fire or pad.hits px.start):
         let again = launch game.ground (F32.to_u32 (game.time * 1000.0))
         game.drones := again
+        game.turn := open_air game.ground game.x game.y
+        game.high := height_at game.ground game.x game.y + 45.0
         game.mode := $Flying
         game.since := 0.0
         game.hull := 100.0

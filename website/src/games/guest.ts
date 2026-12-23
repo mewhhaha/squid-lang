@@ -54,6 +54,8 @@ export async function loadGuest(url: string, seed: number): Promise<Guest> {
 
 /** A game on a canvas, as the page sees it. */
 export type Session = {
+  /** The person asked to play: take the controls, and start the game if it has not begun. */
+  play(): void;
   setRunning(running: boolean): void;
   setMuted(muted: boolean): void;
   dispose(): void;
@@ -62,5 +64,9 @@ export type Session = {
 export type Start = (
   canvas: HTMLCanvasElement,
   url: string,
-  options: { seed: number },
+  options: {
+    seed: number;
+    /** Told whenever the game stops or starts listening to the person. */
+    onRest?: (resting: boolean) => void;
+  },
 ) => Promise<Session>;

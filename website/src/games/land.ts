@@ -200,8 +200,14 @@ export function forgetLand(): void {
   }
 }
 
-export const startLand: Start = async (canvas, url, { seed }) => {
-  const context = canvas.getContext("webgl2", { antialias: false, powerPreference: "high-performance" });
+// A mouse button is a bit; the page numbers them left, middle, right and the game left, right, middle.
+const bit = (button: number) => (button === 0 ? 1 : button === 2 ? 2 : 4);
+
+export const startLand: Start = async (canvas, url, { seed, onRest }) => {
+  const context = canvas.getContext("webgl2", {
+    antialias: false,
+    powerPreference: "high-performance",
+  });
   if (!context) throw new Error("no WebGL2");
   const gl = context;
 
@@ -298,11 +304,20 @@ export const startLand: Start = async (canvas, url, { seed }) => {
     gl.drawElements(gl.TRIANGLES, quads * 6, gl.UNSIGNED_INT, 0);
   }
 
-  function drawLand(store: Array<Mesh | undefined>, slots: Iterable<number>, eye: Float32Array): void {
+  function drawLand(
+    store: Array<Mesh | undefined>,
+    slots: Iterable<number>,
+    eye: Float32Array,
+  ): void {
     for (const slot of slots) {
       const mesh = store[slot];
       if (!mesh?.quads) continue;
-      gl.uniform3f(land.at("origin"), mesh.x - (eye[0] ?? 0), -(eye[1] ?? 0), mesh.z - (eye[2] ?? 0));
+      gl.uniform3f(
+        land.at("origin"),
+        mesh.x - (eye[0] ?? 0),
+        -(eye[1] ?? 0),
+        mesh.z - (eye[2] ?? 0),
+      );
       gl.bindVertexArray(mesh.array);
       gl.drawElements(gl.TRIANGLES, mesh.quads * 6, gl.UNSIGNED_INT, 0);
     }
@@ -321,7 +336,7 @@ export const startLand: Start = async (canvas, url, { seed }) => {
     const view = head.subarray(16, 32);
 
     const parcels = new Map<number, Uint32Array>();
-    for (let at = HEADER; at < reply.length; ) {
+    for (let at = HEADER; at < reply.length;) {
       const kind = reply[at] ?? 0;
       const length = reply[at + 1] ?? 0;
       const body = reply.subarray(at + 2, at + 2 + length);
@@ -412,8 +427,6 @@ export const startLand: Start = async (canvas, url, { seed }) => {
     cursorY = (event.clientY - box.top) * ratio;
   };
 
-  // A mouse button is a bit; the page numbers them left, middle, right and the game left, right, middle.
-  const bit = (button: number) => (button === 0 ? 1 : button === 2 ? 2 : 4);
   let finger = -1;
   let fingerX = 0;
   let fingerY = 0;
@@ -522,6 +535,7 @@ export const startLand: Start = async (canvas, url, { seed }) => {
   const packet = new Uint32Array(14);
   const numbers = new Float32Array(packet.buffer);
   let running = false;
+  let resting = true;
   let frame = 0;
   let last = 0;
 
@@ -574,10 +588,20 @@ export const startLand: Start = async (canvas, url, { seed }) => {
     const seconds = Math.min((now - last) / 1000, 0.05);
     last = now;
     step(seconds);
+    // Escape lets go of the mouse, and the game waits until somebody takes it back.
+    const waiting = wantsCapture && !captured();
+    if (waiting !== resting) onRest?.((resting = waiting));
     frame = requestAnimationFrame(tick);
   }
 
   return {
+    play() {
+      synth.wake();
+      canvas.focus({ preventScroll: true });
+      // A phone has no mouse to take hold of: a finger looks around instead.
+      if (matchMedia("(pointer: coarse)").matches) touching = true;
+      else capture();
+    },
     setRunning(next) {
       if (running === next) return;
       running = next;
