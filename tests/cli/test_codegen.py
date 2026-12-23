@@ -556,6 +556,47 @@ io run (n: U32): U32 =>
             cli("run", module, "demand", str(n), status=3)
         self.assertEqual(cli("run", module, "demand", "3"), "18")
 
+    def test_large_producer_keeps_a_known_step(self):
+        # A substantial producer with three yield sites, like the vector
+        # and tail scans in std/regex. Both consumers should stay direct.
+        source = self.work / "visits.sq"
+        rounds = range(1, 25)
+        source.write_text("""func visits (n: U32): [U32] => produce:
+  if n == 0:
+    return ()
+  yield n
+  for i in 0..n:
+    let x = i
+""" + "".join(f"    x := (self * 73 + {i}) ^ (self >> 3)\n" for i in rounds) + """    yield x
+  yield 42
+
+io total (n: U32): U32 =>
+  let sum = 0u32
+  for x in visits n:
+    sum := self + x
+  return sum
+
+io until (n: U32): U32 =>
+  for x in visits n:
+    if x > n:
+      return x
+  return 0
+""")
+        module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+        self.assertNotIn("call_indirect", wat)
+        for n in (0, 1, 7, 128):
+            values = []
+            if n:
+                values.append(n)
+                for x in range(n):
+                    for i in rounds:
+                        x = ((x * 73 + i) ^ (x >> 3)) & 0xFFFFFFFF
+                    values.append(x)
+                values.append(42)
+            first = next((x for x in values if x > n), 0)
+            self.assertEqual(cli("run", module, "until", str(n)), str(first))
+            self.assertEqual(cli("run", module, "total", str(n)), str(sum(values) & 0xFFFFFFFF))
+
     def test_deep_stream_pipeline_has_bounded_closure_code(self):
         # Visiting each captured callback twice used to exceed the Wasm
         # limit on locals at 16 stages. Keep a longer fallback case too.

@@ -688,6 +688,15 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             if !smallHandlerBody(lm, final_body, budget, promote_cell, g) { return neverVal(), false, Error.none; }
         } else {
             var budget: i64 = 256;
+            // Keep a known consumer inside a larger producer loop. Limit
+            // the number of sites that can duplicate the step's body.
+            if peeled == 2 && lm.node(kc.id).b != 0 && f.inline_depth < stream_pipeline_limit &&
+                isStreamType(g, kc.full_ty) && bindingUses(g, lm, param_bs[0]) <= 4 {
+                let step = g.s.vals[eval_args.start];
+                if step.len == 2 && findKnownClosure(f, w(g, step, 0), w(g, step, 1)) >= 0 {
+                    budget = 512;
+                }
+            }
             // Inline the installation around the run thunk. Its body can
             // then use the same lexical targets as a scoped handler.
             let installation = isHandlerInstallation(g.units[f.unit - 1], id);

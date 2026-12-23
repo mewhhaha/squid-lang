@@ -135,6 +135,11 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
             Step("editor-corpus", ["python3", "tools/squid-cli-goose/compare.py"]),
             Step("cli-integration", ["python3", "-m", "unittest", "discover", "-s", "tests/cli"],
                  compiler=compiler),
+            # Named one by one: `node --test` passes when a pattern matches no file.
+            Step("language-spec", ["node", "--test",
+                                   *(f"tests/spec/{name}.test.mjs" for name in
+                                     ("bindings", "control", "effects", "ownership", "syntax"))],
+                 compiler=compiler),
             guests("guest-rejections", ["tests/cli/rejected"]),
         ])
         if preflight:
