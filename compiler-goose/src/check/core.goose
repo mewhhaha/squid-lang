@@ -274,7 +274,8 @@ struct Obligation {
     explicit: bool = false,
     qualification_span: squid_support::Option<Span>   = squid_support::Option<Span> { false, default<Span>() , ..},
     qualification_unit: u32 = 0,
-    diagnostic_name: Name = Name {..}
+    diagnostic_name: Name = Name {..},
+    lent: bool = false
 }
 struct Associated {
     identity: types::NominalIdentity,
