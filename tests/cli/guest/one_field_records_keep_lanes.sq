@@ -1,0 +1,58 @@
+// A record whose only field holds lanes keeps them through `if` values, tuples,
+// loop variables and updates of a nested field.
+import * as simd from "std/simd"
+
+type F = { f: simd.F32x4 }
+type G = { inner: F, k: U32 }
+type U = { u: simd.U64x2 }
+type D = { d: simd.F64x2 }
+type V = { r: U, z: U32 }
+
+func mk (i: U32): F => { f: (i.to_f32, 5.0, 1.0, 2.0) }
+func first ((a, _, _, _): simd.F32x4): U32 => a.to_u32
+
+io element (n: U32): U32 =>
+  let xs: #[F] = #[mk (i + 5) | i <- 0..n]
+  let t: U32 = 0
+  for p in xs:
+    let q = if first p.f > 5 then p else mk 40
+    t := self * 100 + first (simd.f32_add q.f q.f)
+  return t
+io field (n: U32): U32 =>
+  let xs: #[G] = #[{ inner: mk (i + 5), k: i } | i <- 0..n]
+  let t: U32 = 0
+  for { inner, k } in xs:
+    let q = if k > 0 then inner else mk 40
+    t := self * 100 + first (simd.f32_add q.f q.f)
+  return t
+io pair (n: U32): U32 =>
+  let xs: #[(F, U32)] = #[(mk (i + 5), i) | i <- 0..n]
+  let t: U32 = 0
+  for (a, k) in xs:
+    let q = if k > 0 then a else mk 40
+    t := self * 100 + first (simd.f32_add q.f q.f)
+  return t
+io integers (n: U32): U32 =>
+  let xs: #[U] = #[{ u: (i.to_u64, 5u64) } | i <- 0..n]
+  let best: U = { u: (1u64, 5u64) }
+  for p in xs:
+    let q = if (@product.get p.u 0).to_u32 % 2 == 0 then p else { u: simd.u64_add p.u p.u }
+    best := { u: simd.u64_add q.u q.u }
+  return (@product.get best.u 0).to_u32
+io doubles (n: U32): U32 =>
+  let xs: #[D] = #[{ d: (i.to_f64, 5.0f64) } | i <- 0..n]
+  let best: D = { d: (1.0f64, 5.0f64) }
+  for p in xs:
+    let q = if (@product.get p.d 0).to_u32 % 2 == 0 then p else { d: simd.f64_add p.d p.d }
+    best := { d: simd.f64_add q.d q.d }
+  return (@product.get best.d 0).to_u32
+io nested (n: U32): U32 =>
+  let xs: #[V] = #[{ r: { u: (i.to_u64, 5u64) }, z: i } | i <- 0..n]
+  let k: U32 = 0
+  for { r } := in xs:
+    k := self + 1
+    if k % 2 == 0: r.u := simd.u64_add self (7u64, 8u64)
+  let t: U32 = 0
+  for p in xs:
+    t := self * 3 + (@product.get p.r.u 0).to_u32 + (@product.get p.r.u 1).to_u32 * 10
+  return t

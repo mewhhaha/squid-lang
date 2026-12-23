@@ -3280,6 +3280,7 @@ recursive fn scanOwnedUses(
         },
         call => {
             let passing = passesReads(m, id, m.call(id).arguments);
+            if callsLaneOperation(g, m, id) { intmap::put(g.s.map_pool, f.owned_flows, lane_calls_key, 1); }
             for arg in m.call(id).arguments { f.owned_passing = passing; scanOwnedUses(g, f, m, arg, false, overflow, left); }
         },
         closure => {
@@ -3322,6 +3323,31 @@ fn ensureOwnedUses(g: Generator&, f: Fn&) -> bool {
     }
     let bad, present = intmap::get(g.s.map_pool, f.owned_flows, 0xffffffff);
     return !(present && bad != 0);
+}
+// Not a binding: records in `owned_flows` that the body works on lanes.
+let lane_calls_key: u32 = 0xfffffffe;
+// Whether the call is a std/simd wrapper around one operation on lanes.
+fn callsLaneOperation(g: Generator&, m: const Module&, id: u32) -> bool {
+    let arguments = m.call(id).arguments;
+    if arguments.len == 0 || forwardedLaneOp(g, m, id) == core::Op.none { return false; }
+    for arg in arguments {
+        let ty = m.types.node(m.typeOf(arg));
+        if ty.tag != types::Tag.product || (ty.b != 2 && ty.b != 4) { continue; }
+        let first = m.types.extra[ty.a];
+        let tag = m.types.node(first).tag;
+        let wide = tag == types::Tag.floating64 || tag == types::Tag.unsigned64;
+        if !wide && tag != types::Tag.floating32 && tag != types::Tag.unsigned32 { continue; }
+        if ty.b != (if wide { 2 } else { 4 }) { continue; }
+        var same = true;
+        for lane in 1..(ty.b as i64) { if m.types.extra[ty.a + lane] != first { same = false; } }
+        if same { return true; }
+    }
+    return false;
+}
+fn bodyUsesLanes(g: Generator&, f: Fn&) -> bool {
+    if !ensureOwnedUses(g, f) { return false; }
+    let _, found = intmap::get(g.s.map_pool, f.owned_flows, lane_calls_key);
+    return found;
 }
 fn ownedRefUses(g: Generator&, f: Fn&, binding: u32) -> u32 {
     if !ensureOwnedUses(g, f) { return 0xffffffff; }

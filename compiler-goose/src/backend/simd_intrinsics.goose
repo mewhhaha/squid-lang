@@ -42,6 +42,7 @@ let floating_only = [
     Entry { "sqrt", core::Op.sqrt, Shape.unary , ..},
     Entry { "to_u32", core::Op.convert_f32_u32, Shape.convert , ..},
     Entry { "bits", core::Op.bits, Shape.convert , ..},
+    Entry { "relaxed_bits", core::Op.v128_bitcast, Shape.convert , ..},
     Entry { "relaxed_madd", core::Op.relaxed_madd, Shape.madd , ..},
     Entry { "relaxed_nmadd", core::Op.relaxed_nmadd, Shape.madd , ..},
     Entry { "to_u32_signed", core::Op.convert_f32_i32, Shape.convert , ..},
@@ -90,6 +91,7 @@ let f64x2_ops = [
     Entry { "select", core::Op.select, Shape.select , ..},
     Entry { "shuffle", core::Op.shuffle, Shape.shuffle , ..},
     Entry { "bits", core::Op.bits, Shape.convert , ..},
+    Entry { "relaxed_bits", core::Op.v128_bitcast, Shape.convert , ..},
     Entry { "relaxed_madd", core::Op.relaxed_madd, Shape.madd , ..},
     Entry { "relaxed_nmadd", core::Op.relaxed_nmadd, Shape.madd , ..},
 ];

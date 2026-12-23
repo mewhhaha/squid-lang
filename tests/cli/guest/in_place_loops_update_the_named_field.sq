@@ -1,0 +1,49 @@
+// A loop that takes elements apart and updates a field must write that field,
+// whatever order the pattern names the fields in.
+type P = { zed: U32, at: U32 }
+type Q = { a: F32, b: (U32, U32), c: U32 }
+type N = { x: U32, inner: { k: U32, j: U32 }, a: U32 }
+
+io two (n: U32): U32 =>
+  let xs: #[P] = #[{ at: i + 100, zed: i } | i <- 0..n]
+  for { at, zed } := in xs:
+    if zed % 3 == 0: at := self + 7
+  let t: U32 = 0
+  for p in xs:
+    t := self * 1000 + p.at + p.zed * 100000
+  return t
+io declared (n: U32): U32 =>
+  let xs: #[P] = #[{ at: i + 100, zed: i } | i <- 0..n]
+  for { zed, at } := in xs:
+    if zed % 3 == 0: at := self + 7
+  let t: U32 = 0
+  for p in xs:
+    t := self * 1000 + p.at + p.zed * 100000
+  return t
+io partial (n: U32): U32 =>
+  let xs: #[Q] = #[{ a: i.to_f32, b: (i, i + 1), c: i } | i <- 0..n]
+  for { c, a } := in xs:
+    if a.to_u32 % 3 == 0: c := self + 7
+  let t: U32 = 0
+  for p in xs:
+    let (x, y) = p.b
+    t := self * 3 + p.c + x * y + p.a.to_u32
+  return t
+io both (n: U32): U32 =>
+  let xs: #[P] = #[{ at: i + 100, zed: i } | i <- 0..n]
+  for { at, zed } := in xs:
+    zed := self * 2
+    at := self + zed
+  let t: U32 = 0
+  for p in xs:
+    t := self * 1000 + p.at + p.zed * 100000
+  return t
+io nested (n: U32): U32 =>
+  let xs: #[N] = #[{ x: i, inner: { k: i * 2, j: i * 3 }, a: i * 5 } | i <- 0..n]
+  for { x, inner: { k, j }, a } := in xs:
+    if x % 2 == 0: j := self + 1
+    if a % 3 == 0: k := self + 100
+  let t: U32 = 0
+  for p in xs:
+    t := self * 7 + p.x + p.inner.k * 11 + p.inner.j * 101 + p.a * 1009
+  return t

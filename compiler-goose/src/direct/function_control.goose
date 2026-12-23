@@ -4856,7 +4856,7 @@ fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
     if !g.s.slots[slot].present {
         if isShadowVal(g, value) {
-            let made = freshV128Shadow(g, f, value.ty, 0);
+            let made = freshShadowLike(g, f, value, 0);
             g.s.slots[slot] = emit::Slot { true, made, 0, Val {} };
         } else {
             let made, error = fresh(g, f, value.ty, id);
@@ -8132,7 +8132,7 @@ fn assign(g: Generator&, f: Fn&, values: Vals, targets: Vals, id: u32) -> Error 
                 if hasWord(g, value, g.s.words[other.start + word_at]) {
                     var made = Val {};
                     if isShadowVal(g, target) {
-                        made = freshV128Shadow(g, f, target.ty);
+                        made = freshShadowLike(g, f, target);
                     } else {
                         let mval, error = fresh(g, f, target.ty, id);
                         if error != Error.none { return error; }
@@ -20141,7 +20141,7 @@ recursive fn emitLoopCore(
                 if ptr_view_step != 0 {
                     let element, elem_err = elementOf(g, f, source.ty, id);
                     if elem_err != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
-                    let loaded, lerr = loadElement(g, f, current, 0, element, id, 1);
+                    let loaded, lerr = readElementAt(g, f, current, 0, element, id, 1);
                     if lerr != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
                     item = loaded;
                 } else if source_base != 0xffffffff {
@@ -20162,7 +20162,7 @@ recursive fn emitLoopCore(
                     lget(g, slow_addr);
                     lset(g, addr);
                     close(g, f);
-                    let loaded, lerr = loadElement(g, f, addr, 0, element, id);
+                    let loaded, lerr = readElementAt(g, f, addr, 0, element, id);
                     if lerr != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return lerr; }
                     item = loaded;
                 } else {
@@ -21045,7 +21045,7 @@ recursive fn emitArrayUpdateLoop(
         if step != 0 {
             lget(g, cur_ptr); i32Const(g, step); op(g, OP_i32_add); lset(g, cur_ptr);
         }
-        let item, lerr = loadElement(g, f, elem_ptr, 0, elem_ty, id);
+        let item, lerr = readElementAt(g, f, elem_ptr, 0, elem_ty, id);
         if lerr != Error.none { return lerr; }
         if info.pattern != 0 {
             let terr = test_(g, f, info.pattern, item, true, top, id);

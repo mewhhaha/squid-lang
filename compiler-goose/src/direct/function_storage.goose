@@ -222,6 +222,60 @@ fn loadElement(g: Generator&, f: Fn&, address: u32, offset: u32, ty: Ty, id: u32
     if lerr == Error.none { recordDomainMask(g, f, loaded); }
     return loaded, lerr;
 }
+// An element that an expression reads. In a body that works on lanes, a group
+// of lanes in the element loads as one vector.
+fn readElementAt(g: Generator&, f: Fn&, address: u32, offset: u32, ty: Ty, id: u32, mem_idx: u32 = 0) -> Val, Error {
+    if holdsLanes(g, ty, 0) {
+        let boxed, error = isBoxed(g, f, ty, id);
+        if error != Error.none { return neverVal(), error; }
+        let plain, error = g.types.isPlainMem(ty);
+        if error != Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
+        if !boxed && plain && bodyUsesLanes(g, f) {
+            let start = g.s.words.len as u32;
+            var at = offset;
+            let error = loadLaneWords(g, f, address, at, ty, id, mem_idx);
+            if error != Error.none { return neverVal(), error; }
+            return Val { ty, start, (g.s.words.len as u32) - start }, Error.none;
+        }
+    }
+    return loadElement(g, f, address, offset, ty, id, mem_idx);
+}
+recursive fn holdsLanes(g: const Generator&, ty: Ty, depth: i64) -> bool {
+    if isSimdTupleType(g, ty) { return true; }
+    let n = g.types.node(ty);
+    if depth == 4 || (n.tag != wasmty::Tag.tuple && n.tag != wasmty::Tag.record) { return false; }
+    for index in 0..(n.b as i64) {
+        let item = if n.tag == wasmty::Tag.tuple { g.types.words[n.a + index] } else { g.types.recordField(ty, index).ty };
+        if holdsLanes(g, item, depth + 1) { return true; }
+    }
+    return false;
+}
+// `loadPlainWords`, with groups of lanes left in vectors. Pushes the words.
+recursive fn loadLaneWords(g: Generator&, f: Fn&, address: u32, at: u32&, ty: Ty, id: u32, mem_idx: u32) -> Error {
+    if isSimdTupleType(g, ty) {
+        // Like the locals of a plain load, the vector may be read after the
+        // block of a pattern test closes.
+        let value = freshV128Shadow(g, f, ty, 0);
+        lget(g, address);
+        simdMemOpMem(g, SIMD_v128_load, 2, at, mem_idx);
+        lset(g, g.s.v128_shadows[shadowIndex(w(g, value, 0))].vloc);
+        at += 16;
+        return Error.none;
+    }
+    let n = g.types.node(ty);
+    if holdsLanes(g, ty, 0) {
+        for index in 0..(n.b as i64) {
+            let item = if n.tag == wasmty::Tag.tuple { g.types.words[n.a + index] } else { g.types.recordField(ty, index).ty };
+            let error = loadLaneWords(g, f, address, at, item, id, mem_idx);
+            if error != Error.none { return error; }
+        }
+        return Error.none;
+    }
+    let value, error = loadPlainWords(g, f, address, at, ty, id, mem_idx);
+    if error != Error.none { return error; }
+    for index in 0..(value.len as i64) { at += wasm::wordBytes(localType(g, f, w(g, value, index))); }
+    return Error.none;
+}
 fn isProvenAccess(f: const Fn&, id: u32) -> bool {
     return f.inlined_proven_all || squid_direct_proven::isProven(f.unit, id);
 }
@@ -280,13 +334,35 @@ fn stride(g: Generator&, f: const Fn&, element: Ty, id: u32) -> u32, Error {
     if bytes == 0 { return 4, Error.none; }
     return bytes, Error.none;
 }
+// How many words from `index` on are the lanes of one vector, or 0.
+fn shadowLanes(g: const Generator&, value: Val, index: i64) -> i64 {
+    for width in [4, 2] {
+        if index + width > (value.len as i64) { continue; }
+        let word = g.s.words[value.start + index];
+        if !isShadowWord(word) || g.s.v128_shadows[shadowIndex(word)].is_wide != (width == 2) { continue; }
+        if isShadowVal(g, Val { value.ty, value.start + (index as u32), width as u32 }) { return width; }
+    }
+    return 0;
+}
 fn storePlainWords(g: Generator&, f: const Fn&, address: u32, offset: u32, value: Val, previous: Val = neverVal()) {
     var at = offset;
+    var vector_end: i64 = 0;
     for index in 0..(value.len as i64) {
+        if index < vector_end { continue; }
         let word = g.s.words[value.start + index];
         let kind = localType(g, f, word);
         if index < previous.len && word == w(g, previous, index) {
             at += wasm::wordBytes(kind);
+            continue;
+        }
+        let lanes = shadowLanes(g, value, index);
+        if lanes != 0 {
+            // The lanes are still together in one vector.
+            lget(g, address);
+            lget(g, g.s.v128_shadows[shadowIndex(word)].vloc);
+            simdMemOp(g, SIMD_v128_store, 2, at);
+            at += 16;
+            vector_end = index + lanes;
             continue;
         }
         lget(g, address);
@@ -1848,7 +1924,7 @@ fn readElement(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, conta
     }
     let address, error = elementAddress(g, f, container, index, id, container_core_ty, cache_elem, proven_index);
     if error != Error.none { return neverVal(), error; }
-    let loaded, lerr = loadElement(g, f, address, 0, element, id);
+    let loaded, lerr = readElementAt(g, f, address, 0, element, id);
     if lerr != Error.none { return neverVal(), lerr; }
     if cache_elem && tagOf(g, container.ty) == wasmty::Tag.array && isScalarTag(tagOf(g, element)) && loaded.len == 1 {
         recordCheckedElemVal(f, w(g, container, 0), w(g, container, 1), index, step, w(g, loaded, 0), element);
@@ -1926,7 +2002,7 @@ fn readZippedElement(g: Generator&, f: Fn&, view: Val, base: u32, index: u32, id
     let step, err = stride(g, f, element, id);
     if err != Error.none { return neverVal(), err; }
     let address = emitOffsetAddress(g, f, base, index, step);
-    return loadElement(g, f, address, 0, element, id);
+    return readElementAt(g, f, address, 0, element, id);
 }
 
 fn constLocal(g: Generator&, f: const Fn&, value: u32) -> u32 {
@@ -2194,7 +2270,7 @@ fn emitDirectArraySimdStore(
 fn emitDirectArrayRead(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32, proven: bool = false) -> Val, Error {
     if !da.scalar_packed {
         let addr, off = directArrayAddrOffset(g, f, da, index, id, proven);
-        return loadElement(g, f, addr, off, da.elem_ty, id);
+        return readElementAt(g, f, addr, off, da.elem_ty, id);
     }
     emitDirectArrayBoundsCheck(g, f, da, index, id, proven);
     let out_loc = local32(g, f);
@@ -2799,7 +2875,7 @@ fn emitRodataRead(g: Generator&, f: Fn&, rd: emit::RodataEntry, idx_node: u32, i
         trapBounds(g, f, id);
     }
     let scaled = if rd.step == 1 { index } else { emitScaledBytes(g, f, index, rd.step) };
-    return loadElement(g, f, scaled, rd.addr, rd.elem_ty, id);
+    return readElementAt(g, f, scaled, rd.addr, rd.elem_ty, id);
 }
 
 // Growth can relocate the payload. Keep only the entry across the
@@ -6065,7 +6141,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             i32Const(g, step);
             callf(g, g.runtime_().address);
             lset(g, address);
-            return loadElement(g, f, address, 0, element, id);
+            return readElementAt(g, f, address, 0, element, id);
         },
         ref => {
             let value, error = expr(g, f, children[0]);
