@@ -3289,6 +3289,8 @@ recursive fn scanOwnedUses(
         },
         _ => { overflow = true; },
     }
+    // The next operand must not inherit what this one set.
+    f.owned_passing = inherited;
 }
 fn ensureOwnedUses(g: Generator&, f: Fn&) -> bool {
     if !f.owned_uses_computed {

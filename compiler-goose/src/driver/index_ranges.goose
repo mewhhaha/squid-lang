@@ -1483,7 +1483,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         }
 
         let path = extractOwnerPath(m, definitions, owner);
-        if !sp.present || m.projectionVariants(n.b).len == 0 || lastOwnerInvalidation(m, definitions, path.binding, facts) >= 0 { return unknown; }
+        if !sp.present || m.projectionVariants(n.b).len == 0 || lastPathInvalidation(m, definitions, path, facts) >= 0 { return unknown; }
         let selected = [FieldRef {m.unit, projection.field}];
         var result = fieldLengthRange(units, m, definitions, n.a, selected[..], facts, budget);
         if path.binding == 0 { return result; }

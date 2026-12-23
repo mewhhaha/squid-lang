@@ -90,8 +90,10 @@ fn namedCallee(m: const Module&, callee: u32) -> bool {
         closure, primitive_function, constructor_function => { return true; },
         reference => {
             let ref = m.reference(id);
+            // The binding of an imported function is an index in its own module.
+            if ref.unit != 0 { return true; }
             let kind = m.binding(ref.binding).kind;
-            return ref.unit != 0 || (kind != iface::Kind.local && kind != iface::Kind.parameter);
+            return kind != iface::Kind.local && kind != iface::Kind.parameter;
         },
         // Without a dispatch signature this reads a field that holds a function.
         project => { return m.dispatchSignature(id) != 0; },
