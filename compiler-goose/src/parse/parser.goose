@@ -2641,7 +2641,44 @@ fn written_names(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,na
 // returned, named or unpacked. Leave aliases, layers and nontrivial
 // arguments alone.
 fn immediate_handlers(p:Parser&,source:const u8[:],tokens:const Token[:],items:const Id[:]) {
- for i in 0..items.len-1 {immediate_handler(p,source,tokens,items[i],items[i+1]);}
+ for i in 0..items.len-1 {
+  let use_=p.tree.node(items[i+1]);
+  var tail=false;
+  if i+3==items.len&&use_.tag==a_use_stmt {
+   // `return use @handle h body`: leaving the installation and leaving
+   // the function are the same here.
+   let ret=p.tree.node(items[i+2]);
+   tail=ret.tag==a_function_return_stmt&&ret.b==0&&use_.a!=0&&p.tree.node(ret.a).tag==a_name&&p.tree.node(ret.a).a==use_.a;
+  }
+  immediate_handler(p,source,tokens,items[i],items[i+1],tail);
+ }
+}
+// Whether the handler written between `start` and `end` can leave its
+// installation early. A `return` in its setup ends the installation, not
+// the function around it, so such a handler keeps its own function. Exits
+// inside the operations belong to the operations.
+fn leaves_early(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,end:u32)->bool {
+ var operations=false;
+ var setup=true;
+ var line=false;
+ var index=min(p.index,tokens.len);
+ while index>0&&tokens[index-1].start>=start {index--;}
+ while index<tokens.len&&tokens[index].start<end {
+  let token=tokens[index];
+  index++;
+  if token.tag==t_newline||token.tag==t_indent||token.tag==t_dedent {line=true;continue;}
+  if line {
+   if token.tag==t_kw_func {operations=true;setup=false;}
+   let spelling=text(source,token);
+   if spelling=="try"||spelling=="catch"||spelling=="finally" {operations=false;setup=false;}
+   line=false;
+  }
+  if token.tag==t_kw_return {
+   if setup||(index<tokens.len&&tokens[index].tag==t_l_bracket&&tokens[index].start==token.end) {return true;}
+  }
+  if !operations&&(token.tag==t_kw_break||token.tag==t_kw_continue) {return true;}
+ }
+ return false;
 }
 // Put the thunk's own binding first in an installation's block.
 fn bind_thunk(p:Parser&,tokens:const Token[:],install:Id,thunk:Id,start:u32) {
@@ -2656,7 +2693,7 @@ fn bind_thunk(p:Parser&,tokens:const Token[:],install:Id,thunk:Id,start:u32) {
  p.tree.nodes.items[owner.b].a=range.start;
  p.tree.nodes.items[owner.b].b=range.len;
 }
-fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,use_:Id) {
+fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,use_:Id,tail:bool) {
  let decl=p.tree.node(let_);
  if decl.tag!=a_let_stmt {return;}
  let pattern=p.tree.node(decl.a);
@@ -2680,6 +2717,7 @@ fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,
  for ch in p.pool.get(body.a) {if ch=='.' {return;}}
  let start=p.tree.spans.items[use_].start;
  if written_names(p,source,tokens,start,p.pool.get(pattern.a))!=1 {return;}
+ if !tail&&leaves_early(p,source,tokens,p.tree.spans.items[let_].start,start) {return;}
 
  // Only the synthetic return belongs to the installation. Nested
  // operation functions and try/catch suites retain their return targets.

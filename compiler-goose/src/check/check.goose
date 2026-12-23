@@ -12732,10 +12732,18 @@ recursive fn functionReturnStatement(self_:Engine&,id:u32)->Flow,Error {
   }
   if self_.pool.get(syntax.b)=="do" {
    // The parser already bound exits from a local do. This one leaves the
-   // caller's block, so its value says nothing about this function's
-   // result. Lowering checks it against the block it reaches.
-   let ignored,err=self_.expression(operand);
-   return flow,err;
+   // caller's block, so its value need not fit this function's result.
+   // Lowering checks it against the block it reaches. A literal or an
+   // empty collection still takes this function's result type if it can.
+   let value,err=self_.expression(operand);
+   if err!=Error.none || self_.return_target==0 {return flow,err;}
+   if self_.types.node(self_.types.head(self_.return_target,0)).tag==types::Tag.variable {return flow,Error.none;}
+   let point=self_.types.mark();
+   let fits,err=requirementUnify(self_,value,self_.return_target);
+   self_.types.rollback(point);
+   if err!=Error.none || !fits {return flow,err;}
+   let cerr=self_.constrainValue(operand,value,self_.return_target,id);
+   return flow,cerr;
   }
   let found .= self_.catalogs.globals.get(syntax.b);
   if !found {

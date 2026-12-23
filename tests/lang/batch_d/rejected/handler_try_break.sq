@@ -1,0 +1,19 @@
+// rejects: break_scope
+type Log is effect = { write: U32 -> Unit }
+func f (body: Unit -> U32 ! { Log }): U32 =>
+  let sum = 0u32
+  for ever:
+    let log: Log = handler run:
+      let total = 1u32
+      func write v => total := self + v
+      try:
+        use a <- run ()
+        if a > 1: break
+        return a + total
+    use r <- @handle log body
+    sum := self + r
+  return sum
+func work (): U32 ! { Log } =>
+  use Log.write 2
+  return 42
+io main (): U32 => f work

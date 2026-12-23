@@ -2858,11 +2858,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         if m.dispatchSignature(id) != 0 {
             let named = calleeBinding(self_, m, id);
             var taking: u64 = 0;
-            if named != 0 && m.bindings[named].capability_parameters.own != 0 {
-                taking = ((m.bindings[named].capability_parameters.own_count as u64) << 32) | m.bindings[named].capability_parameters.own;
-            } else {
-                taking = typeTaking(m, m.dispatchSignature(id));
-            }
+            taking = memberTaking(m, named, m.dispatchSignature(id));
             let own_mask = taking as! u32;
             let own_arity = (taking >> 32) as i64;
             if own_mask != 0 {
@@ -3051,11 +3047,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                     // signature the checker wrote for the use need not.
                     let named = calleeBinding(self_, m, callee);
                     checkCallbackResult(self_, m, id, named, m.dispatchSignature(callee));
-                    if named != 0 && m.bindings[named].capability_parameters.own != 0 {
-                        taking = ((m.bindings[named].capability_parameters.own_count as u64) << 32) | m.bindings[named].capability_parameters.own;
-                    } else {
-                        taking = typeTaking(m, m.dispatchSignature(callee));
-                    }
+                    taking = memberTaking(m, named, m.dispatchSignature(callee));
                 } else {
                     taking = typeTaking(m, m.typeOf(callee));
                 }
@@ -4860,6 +4852,18 @@ fn typeTaking(m: const Module&, ty: u32) -> u64 {
         cursor = m.types.node(cursor).b;
     }
     return (arity << 32) | mask;
+}
+// What a member takes over. A function declaration records it, a constant
+// such as `const Bag.again = Bag.grow` has only its type to say so, and the
+// signature the checker wrote for the use covers members with no binding.
+fn memberTaking(m: const Module&, named: u32, signature: u32) -> u64 {
+    if named != 0 {
+        let member = m.bindings[named];
+        if member.capability_parameters.own != 0 { return ((member.capability_parameters.own_count as u64) << 32) | member.capability_parameters.own; }
+        let taking = typeTaking(m, member.scheme.root);
+        if (taking as! u32) != 0 { return taking; }
+    }
+    return typeTaking(m, signature);
 }
 // Whether `ty` contains a function type with an `own` parameter.
 recursive fn hasOwnCallback(m: const Module&, ty: u32, depth: i64) -> bool {

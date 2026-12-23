@@ -1,0 +1,61 @@
+import * as test from "std/test"
+
+type Log is effect = { write: U32 -> Unit }
+
+func work (): U32 ! { Log } =>
+  use Log.write 2
+  return 42
+
+func named (start: Maybe U32) -> (body: Unit -> U32 ! { Log }): U32 =>
+  let log: Log = handler run:
+    let $Just seed = start else: return 7
+    let total = seed
+    func write v => total := self + v
+    try:
+      use a <- run ()
+      return a + total
+  use r <- @handle log body
+  return r + 1000
+
+func discarded (start: Maybe U32) -> (body: Unit -> U32 ! { Log }): U32 =>
+  let log: Log = handler run:
+    let $Just seed = start else: return 7
+    let total = seed
+    func write v => total := self + v
+    try:
+      use a <- run ()
+      return a + total
+  use @handle log body
+  return 1000
+
+func returned (start: Maybe U32) -> (body: Unit -> U32 ! { Log }): U32 =>
+  let log: Log = handler run:
+    let $Just seed = start else: return 7
+    let total = seed
+    func write v => total := self + v
+    try:
+      use a <- run ()
+      return a + total
+  return use @handle log body
+
+func pair (start: Maybe U32) -> (body: Unit -> U32 ! { Log }): U32 =>
+  let log: Log = handler run:
+    let $Just seed = start else: return (7, "none")
+    let total = seed
+    func write v => total := self + v
+    try:
+      use a <- run ()
+      return (a + total, "some")
+  use (r, label) <- @handle log body
+  return r + label.length
+
+@[test.suite]
+test "a return in a handler's setup ends the installation, not the function":
+  use test.eq "named" 1007u32 (named $Nothing work)
+  use test.eq "named, complete" 1047u32 (named ($Just 3) work)
+  use test.eq "discarded" 1000u32 (discarded $Nothing work)
+  use test.eq "discarded, complete" 1000u32 (discarded ($Just 3) work)
+  use test.eq "returned" 7u32 (returned $Nothing work)
+  use test.eq "returned, complete" 47u32 (returned ($Just 3) work)
+  use test.eq "its own result type" 11u32 (pair $Nothing work)
+  use test.eq "its own result type, complete" 51u32 (pair ($Just 3) work)

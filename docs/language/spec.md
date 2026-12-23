@@ -1592,7 +1592,9 @@ AbortStmt      = "abort" Expression
   named again. The result can also be unpacked by a pattern, discarded or
   returned with `return use`. Here `h` names that binding and `body` is a
   separate, unqualified thunk name. This installation is single-use and
-  executes in the enclosing frame. A handler
+  executes in the enclosing frame. Unless it is returned directly, its setup
+  cannot use `return`, and its `try`, `catch` and `finally` suites cannot use
+  `break`, `continue` or a targeted return. A handler
   that escapes, is aliased or can run again cannot move a captured owner.
 - With no run binder, the body runs once and its value passes through.
   A run binder and `try` occur together. The first statement of `try` invokes
