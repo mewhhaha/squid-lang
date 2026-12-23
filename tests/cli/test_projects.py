@@ -863,6 +863,24 @@ pub func count (items: #[a]): U32 where { Allowed a } => items.length
 
         self.assertLess(work(160), 3 * work(80))
 
+    def test_stream_callbacks_do_not_rescan_earlier_effects(self):
+        def cost(stages):
+            self.entry.write_text(
+                'import * as iter from "std/iter"\n'
+                'io run (n: U32): U32 =>\n  return iter.range 0 n\n'
+                + "".join(f"    |> iter.map (func x => x + {i})\n" for i in range(1, stages + 1))
+                + "    |> iter.sum\n")
+            output = subprocess.check_output(
+                [COMPILER, "build-project", self.entry, self.wasm, "--std-root", ROOT / "std",
+                 "--prelude", ROOT / "std/prelude.sq"], text=True, timeout=30)
+            expected = sum(range(7)) + 7 * sum(range(1, stages + 1))
+            self.assertEqual(cli("run", self.wasm, "run", "7"), str(expected))
+            return json.loads(output.splitlines()[-1])["checker"]["associated_steps"]
+
+        # Compare the incremental work to exclude the common import cost.
+        short, middle, long = (cost(n) for n in (16, 32, 64))
+        self.assertLess(long - middle, 2.2 * (middle - short))
+
     def test_closed_conversion_cost_is_local(self):
         lanes = self.tmp / "lanes.sq"
         explicit = """pub func integer (x: F32) => func (limit: U32) =>
