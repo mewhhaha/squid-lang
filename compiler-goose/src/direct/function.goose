@@ -171,6 +171,12 @@ struct MutableOwner {
     slot: u32 = 0,
     generation: u32 = 0,
 }
+struct LoopInvariant {
+    bindings_end: u32 = 0,
+    serial: u32 = 0,
+    node: u32 = 0,
+    value: Val = Val {},
+}
 struct LoopReciprocal {
     divisor: u32 = 0,
     multiplier: u32 = 0,
@@ -379,6 +385,8 @@ struct Fn {
     ext_u32_u64_len: i64 = 0,
     known_mutable: MutableOwner[32] = [MutableOwner {}; 32],
     known_mutable_len: i64 = 0,
+    invariants: LoopInvariant[8] = [LoopInvariant {}; 8],
+    invariants_len: i64 = 0,
     loop_reciprocals: LoopReciprocal[8] = [LoopReciprocal {}; 8],
     loop_reciprocals_len: i64 = 0,
     loop_reciprocals_u64: LoopReciprocalU64[8] = [LoopReciprocalU64 {}; 8],

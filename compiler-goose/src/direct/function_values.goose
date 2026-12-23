@@ -876,9 +876,44 @@ fn recordFoldedU64(g: const Generator&, f: Fn&, machine: Op, left_id: u32, left:
     if la_c && ra_c { recordConstU64(f, out_local, 0, 0xffffffff, 0); }
 }
 
+// A scalar at i+k occupies one lane. Derive the bound at the add,
+// while its literal origins are still available to the patcher.
+fn recordWindowOffset(f: Fn&, result: u32, index: u32, offset: ConstU32) {
+    for at in 0..f.checked_simd_len {
+        let span = f.checked_simd[at];
+        if span.idx_local != index { continue; }
+        useConstU32(offset);
+        if span.slot == 0xffffffff && span.base_local == 0xffffffff &&
+            span.min_delta <= 0 && (offset.value as i32) < span.max_end_delta {
+            recordCheckedBound(f, result, span.generation);
+        }
+    }
+}
+
+// A second emission of a nested loop can still see bindings from the
+// first copy during discovery. bindPut appends a fresh value on rebind.
+// Only reuse the precomputed result if every leaf still predates it.
+recursive fn sameInvariantInputs(g: const Generator&, f: const Fn&, m: const Module&, id: u32, limit: u32) -> bool {
+    let n = m.node(id);
+    if n.tag == core::Tag.constant { return true; }
+    if n.tag == core::Tag.scalar {
+        return sameInvariantInputs(g, f, m, n.a, limit) && sameInvariantInputs(g, f, m, n.b, limit);
+    }
+    let b = localRef(m, if n.tag == core::Tag.project { n.a } else { id });
+    let at, found = squid_support_intmap::get(g.s.map_pool, f.bindings, b);
+    return found && at < limit;
+}
+
 recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, stack_result: bool = false, elide_narrow: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
+    if !stack_result {
+        for at in 0..f.invariants_len {
+            let item = f.invariants[at];
+            if item.node == id && item.serial == f.serial &&
+                sameInvariantInputs(g, f, m, id, item.bindings_end) { return item.value, Error.none; }
+        }
+    }
     // Peephole-elide NaN canonicalization on direct F32/F64 operands ONLY when this
     // operation itself canonicalizes or ignores NaN payloads (arithmetic/rounding,
     // float comparisons, float->int trunc_sat / float->float conversions).
@@ -1227,6 +1262,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
             if matched_affine {
             } else if rk && rc.value >= 1 && rc.value <= max_addend && left.len == 1 {
                 let ll = w(g, left, 0);
+                recordWindowOffset(f, w(g, popped, 0), ll, rc);
                 // Prefer a window anchored at the exact index, even when
                 // the caller formed it from an earlier base plus a constant.
                 let prev = findCheckedAdd(f, ll);
@@ -1237,6 +1273,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
                 }
             } else if lk && lc.value >= 1 && lc.value <= max_addend && right.len == 1 {
                 let rl = w(g, right, 0);
+                recordWindowOffset(f, w(g, popped, 0), rl, lc);
                 let prev = findCheckedAdd(f, rl);
                 if prev >= 0 && !hasCheckedSimdIdx(f, rl) && !f.checked_adds[prev].neg && f.checked_adds[prev].c + lc.value <= max_addend {
                     recordCheckedAdd(f, w(g, popped, 0), f.checked_adds[prev].base, f.checked_adds[prev].idx, f.checked_adds[prev].c + lc.value, false);
@@ -2213,7 +2250,10 @@ recursive fn logical(g: Generator&, f: Fn&, id: u32, stack_result: bool = false)
     var branchless = false;
     {
         let m .= g.units[f.unit - 1];
-        branchless = isPureBranchlessLogicalRhs(g, f, m, n.b);
+        // Keep cheap tests branchless. In control flow, skip a compound
+        // RHS completely when the first test decides the branch.
+        branchless = isPureBranchlessLogicalRhs(g, f, m, n.b) &&
+            (!stack_result || isPureLogicalAtom(g, f, m, n.b));
     }
     if branchless {
         let left, lerr = pushCondition(g, f, n.a);

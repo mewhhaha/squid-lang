@@ -71,6 +71,28 @@ class Projects(unittest.TestCase):
             cli("build", src, "--wasm-opt=invalid", status=2)
             self.assertEqual(wasm.read_bytes(), original)
 
+    @unittest.skipUnless(shutil.which("wasm-opt") and shutil.which("wasm2wat"),
+                         "requires Binaryen and WABT")
+    def test_o4_preserves_large_single_caller_loop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "kernel.sq"
+            wasm = src.with_suffix(".wasm")
+            # Enough dependent operations to exceed Binaryen’s small-body
+            # budget even after local coalescing and constant folding.
+            steps = "".join(f"    x := (self * {2*i+3}) ^ n\n" for i in range(100))
+            src.write_text("func mix (n: U32): U32 =>\n"
+                           "  let x = 1\n  for _ in 0..n:\n" + steps +
+                           "  return x\n"
+                           "io run (n: U32): U32 =>\n"
+                           "  let y = 0\n  for i in 0..n:\n"
+                           "    y := self + mix i\n  return y\n")
+            cli("build", src, wasm, "--no-cache", "--wasm-opt=O4")
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True)
+            kernels = [body for body in wat.split("\n  (func ") if body.count("i32.mul") >= 90]
+            self.assertEqual(len(kernels), 1)
+            self.assertEqual(kernels[0].count("loop "), 1)
+            self.assertEqual(cli("run", wasm, "run", "1"), "1\n")
+
     @unittest.skipUnless(os.name == "posix", "uses shell stubs for wasm-opt")
     def test_guest_optimizer_rejects_lost_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:

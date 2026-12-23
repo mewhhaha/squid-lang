@@ -205,6 +205,12 @@ fn optimize(bytes: Code&, opts: WasmBuild, cold: const i64[:], args: u8[:][:], e
     if !opts.wasi { cmd.append("--enable-multimemory\0"); }
     let before = bytes.len;
     if cold.len > 0 { cmd.append("--no-inline=__squid_cold_*\0"); }
+    if level == "O4" && !opts.wasi {
+        // Bound single-use kernels, but give small, call-free, loop-free
+        // helpers more room to inline into the remaining hot loops.
+        cmd.append("--one-caller-inline-max-function-size=384\0");
+        cmd.append("--flexible-inline-max-function-size=32\0");
+    }
     format(cmd,"-",level,"\0");
     let smaller = one_of(level,"Os Oz");
     if smaller { cmd.append("--converge\0"); }
