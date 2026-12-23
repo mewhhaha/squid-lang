@@ -86,9 +86,12 @@ emission, next to `squid_check_wire_schema::analyze`.
   value restriction.
 - **Escapes.** Values that reach forms the pass does not model (host
   calls, exports, effect handlers, staging, unmodeled storage ops,
-  unresolved dynamic dispatch) are marked `top`. A lambda in a `top` class
-  has unknown callers, so its parameters become `top` as well. Exported,
-  test, kernel/process, and unresolved-dispatch targets start `top`.
+  unresolved method arguments) are marked `top`. A lambda in a `top` class
+  has unknown callers, so its parameters become `top` as well. An unresolved
+  method can invoke its receiver with arbitrary arguments. The receiver
+  retains its own identity, and all its children (parameters, results and
+  fields) become `top`. Exported, test, kernel/process, and unresolved
+  dispatch targets start `top`.
 - **Result.** For each node, global constant, function return, and
   function-bearing composite field, the union of its class's set over every
   instantiation (copies are merged across `unify` via a circular ring), or
@@ -124,7 +127,11 @@ Lambda sets supply facts the backend could not derive locally:
   runs first, with a direct-call fallback (`call` to a canonical
   `parent = 0xffffffff` lambda instance) when a closure body declines to
   inline.
-- **Small sets (`2..=8`).** `tryDispatchLambdaSet` in `applyChain` /
+- **Small sets (`2..=8`).** A function value carries a compiler-local offset
+  into the inferred sets through aliases and captured locals. For example,
+  a driver selected between an array and a range keeps those two choices
+  inside an inlined consumer. Fresh locals at a join use the merged facts.
+  `tryDispatchLambdaSet` in `applyChain` /
   `applyEvaluatedChain` (and `callTarget` for function-valued module
   constants and over-applied calls) emits a defunctionalized `if / else if
   / else` chain comparing `fn_local` against each member's deterministic

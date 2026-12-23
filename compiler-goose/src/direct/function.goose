@@ -2461,7 +2461,7 @@ recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = f
     let labels = s.labels.len;
     let before = f.abort_sources;
     var abort_checked = false;
-    let value, error = exprInner(g, f, id, first_statement_done, abort_checked);
+    var value, error = exprInner(g, f, id, first_statement_done, abort_checked);
     if error != Error.none {
         if error == Error.unsupported { g.recordFailure(m, id); }
         // The rest is unreachable; close what the operand left open.

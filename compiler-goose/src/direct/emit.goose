@@ -58,7 +58,14 @@ struct Failure { unit: u32 = 0, span: Span = Span { 0, 0 }, message: Text = Text
 
 // A value: one Wasm local per word of its type's layout. The locals are
 // `len` words at `start` in State.words.
-struct Val { ty: Ty = 0, start: u32 = 0, len: u32 = 0 }
+struct Val {
+    ty: Ty = 0,
+    start: u32 = 0,
+    len: u32 = 0,
+    // A closed set of possible functions on this value. This follows
+    // captures and aliases, never fresh locals at control-flow joins.
+    targets: u32 = 0,
+}
 // Values in State.vals, types in State.tys, words in State.words.
 struct Vals { start: u32 = 0, len: u32 = 0 }
 // Fields captured on entry to a record iteration, scoped to the emitting

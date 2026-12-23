@@ -83,11 +83,38 @@ def slices(size):
     return {case: result & 0xFFFFFFFF for case, result in sums.items()}
 
 
+def choices(size):
+    indices = range(size)
+    values = [(i * 73 + 19) & 255 for i in indices]
+    first, second = indices, values
+    scale, offset = 73, 19
+    if size % 2:
+        first, second = values, indices
+        scale, offset = 91, 7
+    total = sum(first)
+    sums = {
+        "range_or_array": total,
+        "array_or_range": sum(second),
+        "consumer": 5 + total,
+        "captured": 5 + total,
+        "mapped": sum((i * 73 + 19) & 255 for i in first),
+        "early": sum(first[:size // 2]),
+    }
+    for case in ("named", "forwarded", "literal", "bound"):
+        sums[case] = sum(values)
+    alternate = sum((i * scale + offset) & 255 for i in indices)
+    for case in ("outside", "chosen", "chosen_literal"):
+        sums[case] = alternate
+    sums["chosen_capture"] = sum((i * scale + size) & 255 for i in indices)
+    return {case: result & 0xFFFFFFFF for case, result in sums.items()}
+
+
 SUITES = {
     "pipelines": pipelines,
     "reductions": reductions,
     "transformers": transformers,
     "slices": slices,
+    "choices": choices,
 }
 
 

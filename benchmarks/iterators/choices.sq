@@ -1,0 +1,63 @@
+import * as iter from "std/iter"
+import * as array from "std/array"
+
+func value (i: U32) => (i * 73 + 19) & 255
+func other (i: U32) => (i * 91 + 7) & 255
+
+@[inline]
+func total (items: [U32]): U32 =>
+  let sum = 5u32
+  for x in items:
+    sum := self + x
+  return sum
+
+io range_or_array (n: U32): U32 =>
+  let xs = if n % 2 == 0 then iter.range 0 n else iter.from_array (array.generate n value)
+  return iter.sum xs
+
+io array_or_range (n: U32): U32 =>
+  let xs = if n % 2 == 0 then iter.from_array (array.generate n value) else iter.range 0 n
+  return iter.sum xs
+
+io consumer (n: U32): U32 =>
+  let xs = if n % 2 == 0 then iter.range 0 n else iter.from_array (array.generate n value)
+  return total xs
+
+io captured (n: U32): U32 =>
+  let xs = if n % 2 == 0 then iter.range 0 n else iter.from_array (array.generate n value)
+  let read = func () => total xs
+  return read ()
+
+io mapped (n: U32): U32 =>
+  let xs = if n % 2 == 0 then iter.range 0 n else iter.from_array (array.generate n value)
+  return xs |> iter.map value |> iter.sum
+
+io early (n: U32): U32 =>
+  let xs = if n % 2 == 0 then iter.range 0 n else iter.from_array (array.generate n value)
+  return xs |> iter.take (n / 2) |> iter.sum
+
+io named (n: U32): U32 => iter.from_array (array.generate n value) |> iter.sum
+
+io forwarded (n: U32): U32 => iter.from_array (array.generate n (func i => value i)) |> iter.sum
+
+io literal (n: U32): U32 => iter.from_array (array.generate n (func i => (i * 73 + 19) & 255)) |> iter.sum
+
+io bound (n: U32): U32 =>
+  let f = func i => (i * 73 + 19) & 255
+  return iter.from_array (array.generate n f) |> iter.sum
+
+io outside (n: U32): U32 =>
+  let xs = if n % 2 == 0 then array.generate n value else array.generate n other
+  return iter.from_array xs |> iter.sum
+
+io chosen (n: U32): U32 =>
+  let f = if n % 2 == 0 then value else other
+  return iter.from_array (array.generate n f) |> iter.sum
+
+io chosen_literal (n: U32): U32 =>
+  let f = if n % 2 == 0 then (func i => (i * 73 + 19) & 255) else (func i => (i * 91 + 7) & 255)
+  return iter.from_array (array.generate n f) |> iter.sum
+
+io chosen_capture (n: U32): U32 =>
+  let f = if n % 2 == 0 then (func i => (i * 73 + n) & 255) else (func i => (i * 91 + n) & 255)
+  return iter.from_array (array.generate n f) |> iter.sum

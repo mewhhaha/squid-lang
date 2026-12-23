@@ -50,6 +50,7 @@ let SEL_RESULT: u32 = 0x50000000;
 
 let FLAG_TOP: u8 = 1;
 let FLAG_GLOBAL: u8 = 2;
+let FLAG_RECEIVER: u8 = 4;
 
 let KIND_CLOSURE: u8 = 1;
 let KIND_NAMED: u8 = 2;
@@ -279,7 +280,8 @@ inline fn setOfMap(g: const Generator&, map: const U64Map&, k: u64) -> u32, u32 
     let at = (code - 1) as i64;
     return (at + 1) as u32, g.s.ls_sets[at];
 }
-inline fn setOf(g: const Generator&, unit: u32, node: u32) -> u32, u32 {
+inline fn setOf(g: const Generator&, unit: u32, node: u32, known: u32 = 0) -> u32, u32 {
+    if known != 0 { return known, setLength(g, known); }
     return setOfMap(g, g.s.ls_nodes, key(unit, node));
 }
 inline fn setOfGlobal(g: const Generator&, unit: u32, binding: u32) -> u32, u32 {
@@ -287,6 +289,9 @@ inline fn setOfGlobal(g: const Generator&, unit: u32, binding: u32) -> u32, u32 
 }
 inline fn setOfGlobalResult(g: const Generator&, unit: u32, binding: u32) -> u32, u32 {
     return setOfMap(g, g.s.ls_global_results, key(unit, binding));
+}
+inline fn setLength(g: const Generator&, offset: u32) -> u32 {
+    return g.s.ls_sets[offset - 1];
 }
 inline fn setMember(g: const Generator&, offset: u32, index: u32) -> u32 {
     return g.s.ls_sets[(offset + index) as i64];
@@ -547,7 +552,7 @@ fn instantiate(a: Analyzer&, vertex: u32) -> u32 {
 }
 fn copyVertex(a: Analyzer&, root: u32) -> u32 {
     let c = newVertex(a);
-    a.verts[c as i64].flags = a.verts[root as i64].flags & FLAG_TOP;
+    a.verts[c as i64].flags = a.verts[root as i64].flags & (FLAG_TOP | FLAG_RECEIVER);
     addCopy(a, root, c);
     a.verts[root as i64].epoch = a.epoch;
     a.verts[root as i64].copy = c;
@@ -1316,7 +1321,12 @@ recursive fn projectNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want: 
         }
     }
     noteUnresolvedMember(a, g, m, field);
-    escape(a, receiver);
+    // A dynamic method can call a function receiver with unknown
+    // arguments. Keep its known identity. All children still escape.
+    if receiver != 0 {
+        let v = find(a, receiver);
+        a.verts[v as i64].flags = a.verts[v as i64].flags | FLAG_RECEIVER;
+    }
     if want { return result(a, m, id, topVertex(a)); }
     return 0;
 }
@@ -3075,7 +3085,7 @@ fn markUnknownCallers(a: Analyzer&, g: Generator&, entry: u32) {
 fn propagateTop(a: Analyzer&) {
     a.work.clear();
     for v in 1..a.verts.len {
-        if a.verts[v].parent == (v as u32) && (a.verts[v].flags & FLAG_TOP) != 0 { a.work.push(v as u32); }
+        if a.verts[v].parent == (v as u32) && (a.verts[v].flags & (FLAG_TOP | FLAG_RECEIVER)) != 0 { a.work.push(v as u32); }
     }
     while a.work.len > 0 {
         let r = find(a, a.work.pop());

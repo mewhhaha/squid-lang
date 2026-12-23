@@ -529,18 +529,25 @@ fn noteCallbackElement(g: Generator&, f: Fn&, source: u32, item: Val, id: u32) {
     }
 }
 
-// Records singleton (or type-filtered singleton) lambda-set facts for `value`
-// of node `id` (both direct function values and functions embedded in unboxed
-// records/tuples/single-ctor nominals like `Codec`). Emits ZERO Wasm.
-fn noteLambdaSet(g: Generator&, f: Fn&, id: u32, value: Val) {
-    if g.s.replaying || f.known_closures_len >= 64 || value.len < 2 { return; }
+// Keep a small set with the actual value across aliases and captures.
+// The caller can know more than the body of a shared consumer.
+fn recordTargets(g: Generator&, f: Fn&, value: Val&, id: u32, offset: u32, count: u32) {
+    if count == 0 || value.targets != 0 { return; }
+    if count > 1 && count <= squid_direct_lambda_sets::DISPATCH_LIMIT {
+        value.targets = offset;
+    }
+    recordFilteredSingleton(g, f, offset, count, w(g, value, 0), w(g, value, 1), value.ty, id);
+}
+
+// Record direct function values and singleton fields of unboxed products.
+fn noteLambdaSet(g: Generator&, f: Fn&, id: u32, value: Val&) {
+    if g.s.replaying || value.len < 2 { return; }
     if value.len == 2 && tagOf(g, value.ty) == wasmty::Tag.function {
-        let set_off, set_len = squid_direct_lambda_sets::setOf(g, f.unit, id);
-        if set_len > 0 {
-            recordFilteredSingleton(g, f, set_off, set_len, w(g, value, 0), w(g, value, 1), value.ty, id);
-        }
+        let off, len = squid_direct_lambda_sets::setOf(g, f.unit, id);
+        recordTargets(g, f, value, id, off, len);
         return;
     }
+    if f.known_closures_len >= 64 { return; }
     if value.len > 16 { return; }
     let f_off, f_count = squid_direct_lambda_sets::nodeFieldsOf(g, f.unit, id);
     if f_count == 0 { return; }

@@ -1,0 +1,70 @@
+import * as array from "std/array"
+import * as iter from "std/iter"
+
+@[inline]
+func total (items: [U32]): U32 =>
+  let sum = 5u32
+  for x in items:
+    sum := self + x
+  return sum
+
+io choice (n: U32): U32 =>
+  let xs = if n % 2 == 0 then iter.range 0 n else iter.from_array #[8u32, n]
+  return total xs
+
+io captured (n: U32): U32 =>
+  let xs = case n of
+    0 => iter.range 0 n
+    1 => iter.from_array #[3u32, n]
+    _ => iter.range 2 n
+  let read = func () => total xs
+  return read ()
+
+io mapped (n: U32): U32 =>
+  let xs = if n % 2 == 0 then iter.range 0 n else iter.from_array #[8u32, n]
+  return xs |> iter.map (func x => x * 7) |> total
+
+io limited (n: U32): U32 =>
+  let xs = if n % 2 == 0 then iter.range 0 n else iter.from_array #[8u32, n]
+  return xs |> iter.map (func x => 32 / (n - x)) |> iter.take 1 |> total
+
+type Visits is effect = { get: Unit -> U32, set: U32 -> Unit }
+const visits = @effect.state Visits.get Visits.set 0u32
+
+func check (n: U32): Bool ! { Visits.get, Visits.set } =>
+  use count <- Visits.get ()
+  use Visits.set (count + 1)
+  return n % 2 == 0
+
+io observed (n: U32): #[U32] =>
+  let (count, value) = do visits:
+    let xs = iter.range n (2 * n)
+    use condition <- check n
+    let selected = if condition then xs else xs
+    break total selected
+  return #[count, value]
+
+func plus (x: U32): U32 => x + 17
+func times (x: U32): U32 => x * 3
+
+io generated (n: U32): U32 =>
+  let f = if n % 2 == 0 then plus else times
+  return total (array.generate n f)
+
+@[noinline]
+func invoke (f: U32 -> U32): U32 => f 5
+
+func via receiver -> arg => receiver.run arg
+
+// An unknown method can still supply an arbitrary function argument.
+io indirect (n: U32): U32 =>
+  let f = if n == 0 then plus else times
+  return invoke plus + via invoke f
+
+io changed (n: U32): U32 =>
+  let f = if n % 2 == 0 then plus else times
+  let result = f n
+  for i in 0..n:
+    f := func x => x + 2
+    result := self + f i
+  return result

@@ -257,6 +257,54 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
             self.assertEqual(bad.diagnostics[0]["code"], "missing_member")
             self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_stream_choices_retain_each_actual_driver(self):
+        path = ROOT / "compiler-goose/tests/fixtures/stream_choices.sq"
+        source = path.read_text()
+        self.entry.write_text(source)
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+            for name in ("choice", "captured", "mapped", "limited", "observed", "generated"):
+                body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
+                self.assertNotIn("call_indirect", body, name)
+            for n in (0, 1, 2, 3, 7, 16, 23, 255):
+                xs = range(n)
+                initial = n + 17
+                generated = sum(range(17, 17 + n))
+                if n % 2:
+                    xs = [8, n]
+                    initial = 3 * n
+                    generated = 3 * sum(range(n))
+                chosen = range(2, n)
+                if n == 1:
+                    chosen = [3, n]
+                # The second value of an odd input would divide by zero.
+                first = sum(32 // ((n - x) & 0xFFFFFFFF) for x in xs[:1])
+                indirect = 37
+                if n == 0:
+                    indirect = 44
+                for name, result in [
+                    ("choice", 5 + sum(xs)), ("captured", 5 + sum(chosen)),
+                    ("mapped", 5 + sum(xs) * 7), ("limited", 5 + first),
+                    ("changed", initial + sum(range(n)) + 2 * n),
+                    ("indirect", indirect), ("generated", 5 + generated),
+                    ("observed", f"#[1, {5 + sum(range(n, 2 * n))}]"),
+                ]:
+                    with self.subTest(name=name, n=n):
+                        self.assertEqual(cli("run", self.wasm, name, str(n)), str(result))
+
+            changed = source.replace("iter.from_array #[8u32, n]", "iter.range 2 n")
+            for text, expected in [(changed, "25"), (source, "20")]:
+                edit = server.build(sources={self.entry: text})
+                self.assertTrue(edit.success, edit.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(edit.wasm, cold.build(sources={self.entry: text}).wasm)
+                self.wasm.write_bytes(edit.wasm)
+                self.assertEqual(cli("run", self.wasm, "choice", "7"), expected)
+            self.assertEqual(edit.wasm, baseline.wasm)
+
     def test_array_generators_follow_function_edits(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/array_generators").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())

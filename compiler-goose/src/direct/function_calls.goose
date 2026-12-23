@@ -354,7 +354,7 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
     }
     if head_node != 0 && head_val.len == 2 && tagOf(g, head_val.ty) == wasmty::Tag.function &&
         squid_direct_lambda_sets::active(g) && !g.s.replaying {
-        let set_off, set_len = squid_direct_lambda_sets::setOf(g, f.unit, head_node);
+        let set_off, set_len = squid_direct_lambda_sets::setOf(g, f.unit, head_node, head_val.targets);
         if set_len > squid_direct_lambda_sets::DISPATCH_LIMIT {
             // Fall through to ordinary curried evaluation. Retaining a
             // large set must not evaluate later arguments any earlier.
@@ -407,7 +407,7 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
 
 // Applies an evaluated function value `head_val` to already-evaluated arguments,
 // dispatching statically known closures without `call_indirect`.
-recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, id: u32, is_tail: bool, set_off: u32 = 0, set_len: u32 = 0) -> Val, Error {
+recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, id: u32, is_tail: bool) -> Val, Error {
     let kc_idx = if head_val.len == 2 && tagOf(g, head_val.ty) == wasmty::Tag.function {
         findKnownClosure(f, w(g, head_val, 0), w(g, head_val, 1))
     } else { -1 };
@@ -415,8 +415,10 @@ recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args
         var kc = f.known_closures[kc_idx];
         let empty_chain: u32[8] = [0; 8];
         return applyKnownArguments(g, f, kc, head_val, eval_args, empty_chain, 0, id, is_tail);
-    } else if set_len >= 2 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
-        let dispatched, did_dispatch, derr = tryDispatchLambdaSet(g, f, head_val, eval_args, set_off, set_len, id, is_tail);
+    }
+    if head_val.targets != 0 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
+        let count = squid_direct_lambda_sets::setLength(g, head_val.targets);
+        let dispatched, did_dispatch, derr = tryDispatchLambdaSet(g, f, head_val, eval_args, head_val.targets, count, id, is_tail);
         if derr != Error.none { return neverVal(), derr; }
         if did_dispatch { return dispatched, Error.none; }
     }
@@ -4329,15 +4331,11 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         }
         if param_count < (arguments.len as i64) {
             let rem_args = Vals { arguments.start + (param_count as u32), ((arguments.len as i64) - param_count) as u32 };
-            var set_off: u32 = 0;
-            var set_len: u32 = 0;
             if value.len == 2 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
-                set_off, set_len = squid_direct_lambda_sets::setOfGlobalResult(g, target.unit, target.binding);
-                if set_len > 0 {
-                    recordFilteredSingleton(g, f, set_off, set_len, w(g, value, 0), w(g, value, 1), value.ty, id);
-                }
+                let off, len = squid_direct_lambda_sets::setOfGlobalResult(g, target.unit, target.binding);
+                recordTargets(g, f, value, id, off, len);
             }
-            let applied, error = applyEvaluatedChain(g, f, value, rem_args, id, tail_here, set_off, set_len);
+            let applied, error = applyEvaluatedChain(g, f, value, rem_args, id, tail_here);
             if error != Error.none { return applied, error; }
             value = applied;
         }
@@ -4365,15 +4363,11 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
     // A constant holding a function value: apply via known closures / lambda sets.
     var value, error = namedValue(g, f, target, callee, id);
     if error != Error.none { return value, error; }
-    var set_off: u32 = 0;
-    var set_len: u32 = 0;
     if value.len == 2 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
-        set_off, set_len = squid_direct_lambda_sets::setOfGlobal(g, target.unit, target.binding);
-        if set_len > 0 {
-            recordFilteredSingleton(g, f, set_off, set_len, w(g, value, 0), w(g, value, 1), value.ty, id);
-        }
+        let off, len = squid_direct_lambda_sets::setOfGlobal(g, target.unit, target.binding);
+        recordTargets(g, f, value, id, off, len);
     }
-    return applyEvaluatedChain(g, f, value, arguments, id, tail_const, set_off, set_len);
+    return applyEvaluatedChain(g, f, value, arguments, id, tail_const);
 }
 fn namedValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Error {
     let instance, error = g.namedWith(target, ty, false, g.units[f.unit - 1], id, evidenceContext(g, f, target, id));
