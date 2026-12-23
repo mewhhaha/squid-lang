@@ -902,7 +902,7 @@ fn matchBranchIndexedStore(
 // 5A: Branchless `select` (`cmov`) conversion for same-target scalar indexed updates:
 //   if cond: dst[k] := a; i += 1  else:  dst[k] := b; j += 1
 fn tryIfBranchlessStore(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
-    if g.runtime_().has_fork { return neverVal(), false, Error.none; }
+    if mayFork(g, f) { return neverVal(), false, Error.none; }
     var cond_id: u32 = 0;
     var dst_b: u32 = 0;
     var dst_root_node: u32 = 0;
@@ -3306,7 +3306,7 @@ fn isDirectRecordFieldArrayBinding(g: Generator&, f: const Fn&, m: const Module&
 }
 
 fn scanDeadFills(g: Generator&, f: Fn&, m: const Module&, children: const u32[:]) {
-    if g.runtime_().has_fork || f.tco_inhibit != 0 || children.len < 2 || f.skip_fill_len >= 8 { return; }
+    if mayFork(g, f) || f.tco_inhibit != 0 || children.len < 2 || f.skip_fill_len >= 8 { return; }
     for k in 0..(children.len - 1) {
         if f.skip_fill_len >= 8 { return; }
         let cn = m.node(children[k]);
@@ -3665,7 +3665,7 @@ recursive fn isBatchPushSafeExpr(g: const Generator&, unit: u32, id: u32, dest_b
 // stores + one `entry_length` store.
 fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> Val, i64, Error {
     let rt = g.runtime_();
-    if rt.has_fork || at + 1 >= children.len { return unitVal(), 0, Error.none; }
+    if mayFork(g, f) || at + 1 >= children.len { return unitVal(), 0, Error.none; }
     let m .= g.units[f.unit - 1];
     let dest_b, val0, bind0, ok0 = matchDirectPushStmt(m, children[at]);
     if !ok0 { return unitVal(), 0, Error.none; }
@@ -3896,6 +3896,34 @@ fn emitRegionRelease(g: Generator&, f: Fn&, id: u32, res_val: Val, owner_mark: u
             g.s.words.push(out_gen);
             return Val { ty: res_val.ty, start: start, len: 2 }, Error.none;
         }
+    }
+    var budget: i64 = 64;
+    var arrays_left: i64 = 12;
+    let fits, ferr = canTakeOut(g, res_val.ty, budget, arrays_left);
+    if ferr != Error.none { return neverVal(), ferr; }
+    if fits && !mayFork(g, f) {
+        let result, error = fresh(g, f, res_val.ty, id);
+        if error != Error.none { return neverVal(), error; }
+        lget(g, cur_esc);
+        lget(g, owner_mark);
+        op(g, OP_i32_ge_u);
+        let contained = open(g, f, OP_if_);
+        var parts = TakenParts {};
+        let taken = takeOut(g, f, res_val, parts, id);
+        if taken != Error.none { return neverVal(), taken; }
+        let _ = openedArrays(g, f, parts.arrays, owner_mark);
+        releaseAround(g, f, parts.arrays, owner_mark, stack_mark);
+        let rebuilt, error = putBack(g, f, res_val.ty, parts, id);
+        if error != Error.none { return neverVal(), error; }
+        let moved = copy(g, f, rebuilt, result, id);
+        if moved != Error.none { return neverVal(), moved; }
+        popCheckedArraysAt(f, contained);
+        op(g, OP_else_);
+        let kept = copy(g, f, res_val, result, id);
+        if kept != Error.none { return neverVal(), kept; }
+        close(g, f);
+        emitMergeEscapeMin(g, f, cur_esc, saved_esc);
+        return result, Error.none;
     }
     emitMergeEscapeMin(g, f, cur_esc, saved_esc);
     return res_val, Error.none;
@@ -5699,7 +5727,7 @@ fn tryEmitVec3MaybeSimdUpdate(
     pos_inlined: BindingRef,
     pos_elem_ty: Ty,
 ) -> Val, bool, Error {
-    if g.runtime_().has_fork { return neverVal(), false, Error.none; }
+    if mayFork(g, f) { return neverVal(), false, Error.none; }
     var vm = Vec3MaybeMatch {};
     var matched = false;
     {
@@ -5780,7 +5808,7 @@ fn tryEmitVec3MaybeLoop4x(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var vm = Vec3MaybeMatch {};
@@ -6985,7 +7013,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var fbip_block: u32 = 0;
     var fbip_ty: Ty = 0;
     var fbip_preexisting: bool = false;
-    if split_input.len == 0 && !has_flat_input && inputs.len == 1 && !g.runtime_().has_fork {
+    if split_input.len == 0 && !has_flat_input && inputs.len == 1 && !mayFork(g, f) {
         let matched_binding = localRef(m, inputs[0]);
         if matched_binding != 0 && isUniqueBoxed(g, f, matched_binding) && uses(g, f, matched_binding) == 1 && !bindingCaptured(g, f, matched_binding) {
             let input_val = g.s.vals[values.start];
@@ -10502,7 +10530,7 @@ fn tryEmitArrayCopyRangeLoop(
     index: u32,
     end_local: u32,
 ) -> bool, Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return false, Error.none;
     }
     var dst_val = neverVal();
@@ -10925,7 +10953,7 @@ recursive fn tryEmitForeverSimdWindowLoop(
     range: CheckedRange,
     reciprocal_inputs: u32,
 ) -> bool, Error {
-    if g.runtime_().has_fork || f.in_specialized_loop || info.kind != core::LoopKind.forever {
+    if mayFork(g, f) || f.in_specialized_loop || info.kind != core::LoopKind.forever {
         return false, Error.none;
     }
     var x_loc: u32 = 0;
@@ -11198,7 +11226,7 @@ recursive fn tryEmitForeverEqBoundLoop(
     range: CheckedRange,
     reciprocal_inputs: u32,
 ) -> bool, Error {
-    if g.runtime_().has_fork || f.in_specialized_loop || f.spec_loop_depth > 0 || info.kind != core::LoopKind.forever {
+    if mayFork(g, f) || f.in_specialized_loop || f.spec_loop_depth > 0 || info.kind != core::LoopKind.forever {
         return false, Error.none;
     }
     var r_loc: u32 = 0;
@@ -12058,7 +12086,7 @@ recursive fn countBodyNodes(m: const Module&, id: u32, budget: i64&) -> bool {
 // constant arrays so `pool()` + `rt.check()` disappear and Cranelift can
 // constant-fold match dispatch on the iteration element.
 recursive fn tryUnrollConstArrayLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals, outgoing: Vals, slots: Words) -> bool, Error {
-    if g.runtime_().has_fork { return false, Error.none; }
+    if mayFork(g, f) { return false, Error.none; }
     if info.kind != core::LoopKind.array { return false, Error.none; }
     var target = BindingRef { 0, 0 };
     var elem_count: i64 = 0;
@@ -13432,7 +13460,7 @@ fn tryEmitAffineUnrollLoop(
             }
         }
         // Detect single associative accumulator `acc := acc (^|+) term(s_new)` for 16-wide v128 SIMD!
-        if !has_in_place && !g.runtime_().has_fork && carry_count == 2 && stmts_len == 2 {
+        if !has_in_place && !mayFork(g, f) && carry_count == 2 && stmts_len == 2 {
             let oc = 1 - affine_carry;
             let os = 1 - affine_stmt;
             let osn = m.node(stmts[os]);
@@ -13458,7 +13486,7 @@ fn tryEmitAffineUnrollLoop(
         // A masked slice of the next state can address an in-place array.
         // Generate keys in parallel, but keep the updates in source order:
         // two or more lanes may select the same element.
-        if has_in_place && !g.runtime_().has_fork && carry_count == 2 &&
+        if has_in_place && !mayFork(g, f) && carry_count == 2 &&
             stmts_len == 3 && affine_stmt == 0 {
             let key = m.node(stmts[1]);
             let last = m.node(stmts[2]);
@@ -15533,7 +15561,7 @@ fn tryEmitCopyTailLoop(
     iteration: Vals,
     carry_in_place: const bool[64]&,
 ) -> bool, Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return false, Error.none;
     }
     var i_ci: i64 = -1;
@@ -15955,7 +15983,7 @@ fn tryEmitByteScanLoop(
     iteration: Vals,
     carry_in_place: const bool[64]&,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return Error.none;
     }
     var idx_ci: i64 = -1;
@@ -16102,7 +16130,7 @@ fn tryEmitHalvingBinarySearchLoop(
     outgoing: Vals,
     carry_in_place: const bool[64]&,
 ) -> bool, Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return false, Error.none;
     }
     var base_ci: i64 = -1;
@@ -16483,7 +16511,7 @@ fn prepareLiteralScanSkip(
     info: core::LoopInfo,
     iteration: Vals,
 ) -> LiteralScanSkip {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return LiteralScanSkip {};
     }
     var idx_ci: i64 = -1;
@@ -16638,7 +16666,7 @@ fn tryEmitFastMergeLoop(
     range: CheckedRange,
     carry_in_place: const bool[64]&,
 ) -> bool, Error {
-    if g.runtime_().has_fork || f.in_specialized_loop || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || f.in_specialized_loop || info.kind != core::LoopKind.forever || info.body == 0 {
         return false, Error.none;
     }
     var i_ci: i64 = -1;
@@ -17076,7 +17104,7 @@ fn tryEmitStridedFillLoop(
     iteration: Vals,
     carry_in_place: const bool[64]&,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.forever || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.forever || info.body == 0 {
         return Error.none;
     }
     var m_carry_idx: i64 = -1;
@@ -17631,7 +17659,7 @@ fn tryEmitStridedU32DotLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var acc_ci: i64 = -1;
@@ -17838,7 +17866,7 @@ fn tryEmitTiledU32MatmulColLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var a_b: u32 = 0;
@@ -18145,7 +18173,7 @@ fn tryEmitBlockedMatmulKLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var km = MatmulKMatch {};
@@ -18382,7 +18410,7 @@ fn tryEmitBlockedMatmulRowLoop(
     index: u32,
     end_local: u32,
 ) -> Error {
-    if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
+    if mayFork(g, f) || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
     var km = MatmulKMatch {};
@@ -19923,7 +19951,7 @@ recursive fn emitLoopCore(
     if has_source && tagOf(g, source.ty) == wasmty::Tag.seq {
         return emitSeqLoopCore(g, f, id, info, iteration, outgoing, slots, index, source_base, source);
     }
-    if has_source && has_index && tagOf(g, source.ty) == wasmty::Tag.array && source_base == 0xffffffff && !g.runtime_().has_fork {
+    if has_source && has_index && tagOf(g, source.ty) == wasmty::Tag.array && source_base == 0xffffffff && !mayFork(g, f) {
         let fir_err = tryEmitForInArrayReduction(g, f, id, info, iteration, slots, index, end_loc, source);
         if fir_err != Error.none { return fir_err; }
     }
@@ -20037,6 +20065,7 @@ recursive fn emitLoopCore(
         if count != 0 { seedExtrema(g, f, groups[0..count], index, end_loc); }
     }
     let loop_start = g.s.code.len;
+    let loop_allocations = f.allocations;
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
@@ -20197,6 +20226,14 @@ recursive fn emitLoopCore(
     let guards = Words { g.s.words.len as u32, (s.scratch.len - scratch_mark) as u32 };
     for at in scratch_mark..s.scratch.len { let slot = s.scratch[at]; g.s.words.push(slot); }
     s.scratch.resize(scratch_mark);
+    var compaction = emit::Compaction {};
+    if release {
+        let planned, error = planCompaction(g, f, iteration, carries.len, slots, id);
+        if error != Error.none { return error; }
+        compaction = planned;
+        // Storage opened ahead of the marks belongs to the loop itself.
+        if f.allocations != loop_allocations { compaction.possible = false; }
+    }
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     let saved_esc = local32(g, f);
@@ -20205,7 +20242,7 @@ recursive fn emitLoopCore(
     let stores = f.memory_stores;
     let unused = g.newSlot();
     let labels_mark = s.labels.len;
-    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards });
+    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards, compaction: compaction });
     let previous_range = f.checked_range;
     f.checked_range = range;
     if has_index && !has_source && range.index != 0xffffffff {
@@ -20336,6 +20373,7 @@ recursive fn emitLoopCore(
             if !present { f.loop_depth -= 1; s.labels.resize(labels_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return g.fail(m, id, "loop carry without a backedge value"); }
             g.s.vals[backedge.start + at] = value;
         }
+        let replaced = replacesCarry(g, backedge, iteration, slots);
         let assigned = assignCarries(g, f, backedge, iteration, slots, unchanged, owner_mark, stack_mark, id);
         if assigned != Error.none { f.loop_depth -= 1; s.labels.resize(labels_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return assigned; }
         if do_unroll2 {
@@ -20364,6 +20402,8 @@ recursive fn emitLoopCore(
                 if f.allocations != allocations && f.memory_stores == stores {
                     releaseIteration(g, f, label, iter_esc);
                 }
+                if replaced && f.allocations != allocations { compactCarries(g, f, labels_mark, iter_esc); }
+                else { noteIterationEscape(g, f, labels_mark, iter_esc); }
                 emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
             }
             if bottom_inc {
@@ -20389,6 +20429,15 @@ recursive fn emitLoopCore(
         prefix.push(OP_global_set);
         wasm::uleb(prefix, esc_global);
         insertLoopPrefix(g, f, mark_at, prefix[..]);
+        if label_final.compaction.used {
+            prefix.resize(0);
+            markInto(g, prefix, label_final.compaction.owner, label_final.compaction.stack);
+            prefix.push(OP_i32_const);
+            wasm::sleb(prefix, -1);
+            prefix.push(OP_local_set);
+            wasm::uleb(prefix, label_final.compaction.low);
+            insertLoopPrefix(g, f, loop_start, prefix[..]);
+        }
     }
     close(g, f);
     close(g, f);
@@ -21459,7 +21508,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     // - `ensureCheckedGrow` for in-place carried arrays resized inside the loop, so
     //   every `push`/`extend`/`extend_view` inside the loop skips `runtime.check`.
     // - `ensureCheckedArray` for non-resized arrays read inside a `selective_resize` loop.
-    if !g.runtime_().has_fork {
+    if !mayFork(g, f) {
         for carry, ci in carries {
             if ci >= 64 || !carry_in_place[ci] { continue; }
             if findDirectArray(f, carry.incoming) >= 0 { continue; }
@@ -21892,7 +21941,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
     }
-    if !body_no_resize && selective_resize && info.kind == core::LoopKind.range && !g.runtime_().has_fork {
+    if !body_no_resize && selective_resize && info.kind == core::LoopKind.range && !mayFork(g, f) {
         let fp_err = tryEmitFastPushRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
@@ -21939,7 +21988,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if gcd_err != Error.none { return neverVal(), gcd_err; }
         }
     }
-    if !forever_emitted && info.kind == core::LoopKind.forever && !g.runtime_().has_fork {
+    if !forever_emitted && info.kind == core::LoopKind.forever && !mayFork(g, f) {
         let lu32_err = tryEmitLinesParseU32SimdLoop(g, f, id, info, iteration, slots, carry_in_place);
         if lu32_err != Error.none { return neverVal(), lu32_err; }
     }
@@ -21972,7 +22021,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
 
     // 4A: Deferred NaN canonicalization on pure-FP counted loops (`0..end-1` fast, final iter canonical).
     var emitted_loop = counted_done || forever_emitted;
-    if body_no_resize && !f.defer_f32_nan && !g.runtime_().has_fork && info.kind == core::LoopKind.range &&
+    if body_no_resize && !f.defer_f32_nan && !mayFork(g, f) && info.kind == core::LoopKind.range &&
         canDeferLoopF32Nan(g, f, g.units[f.unit - 1], id, info) {
         let end_loc = w(g, end, 0);
         let fast_end = local32(g, f);
@@ -22132,7 +22181,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     }
 
     // 4B-2: Pre-loop `CheckedLe` / masked / affine / converging-2ptr bounds hoisting.
-    if !emitted_loop && body_no_resize && !g.runtime_().has_fork && !f.in_specialized_loop && f.spec_loop_depth < 2 && !copy_tail_done {
+    if !emitted_loop && body_no_resize && !mayFork(g, f) && !f.in_specialized_loop && f.spec_loop_depth < 2 && !copy_tail_done {
         var le_a: u32[4] = [0; 4];
         var le_b: u32[4] = [0; 4];
         var le_count: i64 = 0;
@@ -22317,24 +22366,24 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         }
     }
 
-    if !emitted_loop && !u8_bitmask_done && !g.runtime_().has_fork &&
+    if !emitted_loop && !u8_bitmask_done && !mayFork(g, f) &&
         ((has_source && info.kind == core::LoopKind.array) || (has_index && !has_source && info.kind == core::LoopKind.range)) {
         let copied, err = tryEmitAppendSource(g, f, id, info, iteration, outgoing, source);
         if err != Error.none { return neverVal(), err; }
         emitted_loop = copied;
     }
-    if !emitted_loop && !body_no_resize && selective_resize && has_index && !has_source && info.kind == core::LoopKind.range && !g.runtime_().has_fork && !f.in_specialized_loop {
+    if !emitted_loop && !body_no_resize && selective_resize && has_index && !has_source && info.kind == core::LoopKind.range && !mayFork(g, f) && !f.in_specialized_loop {
         let append_done, append_err = tryEmitSingleAppendLoop(g, f, id, info, iteration, outgoing, slots, carry_in_place, index, w(g, end, 0), range, reciprocal_inputs);
         if append_err != Error.none { return neverVal(), append_err; }
         if append_done { emitted_loop = true; }
     }
 
-    if !emitted_loop && body_no_resize && !g.runtime_().has_fork && info.kind == core::LoopKind.forever && !copy_tail_done {
+    if !emitted_loop && body_no_resize && !mayFork(g, f) && info.kind == core::LoopKind.forever && !copy_tail_done {
         let sw_done, sw_err = tryEmitForeverSimdWindowLoop(g, f, id, info, iteration, outgoing, slots, carry_in_place, range, reciprocal_inputs);
         if sw_err != Error.none { return neverVal(), sw_err; }
         if sw_done { emitted_loop = true; }
     }
-    if !emitted_loop && body_no_resize && !g.runtime_().has_fork && info.kind == core::LoopKind.forever && !copy_tail_done {
+    if !emitted_loop && body_no_resize && !mayFork(g, f) && info.kind == core::LoopKind.forever && !copy_tail_done {
         let eq_done, eq_err = tryEmitForeverEqBoundLoop(g, f, id, info, iteration, outgoing, slots, carry_in_place, range, reciprocal_inputs);
         if eq_err != Error.none { return neverVal(), eq_err; }
         if eq_done { emitted_loop = true; }
@@ -22343,11 +22392,11 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         var end_loc: u32 = 0;
         if has_index { end_loc = w(g, end, 0); }
         var do_unroll2 = false;
-        if body_no_resize && !g.runtime_().has_fork && !f.in_specialized_loop && info.kind == core::LoopKind.forever && !has_index {
+        if body_no_resize && !mayFork(g, f) && !f.in_specialized_loop && info.kind == core::LoopKind.forever && !has_index {
             do_unroll2 = isPureScalarForeverBody(g, g.units[f.unit - 1], info.body);
         }
         var ramp_flag: u32 = 0xffffffff;
-        if body_no_resize && !g.runtime_().has_fork && !f.in_specialized_loop && info.kind == core::LoopKind.range {
+        if body_no_resize && !mayFork(g, f) && !f.in_specialized_loop && info.kind == core::LoopKind.range {
             ramp_flag = hoistSequenceRamp(g, f, m, id, info.body);
         }
         var ramp_if: u32 = 0;
@@ -22592,6 +22641,518 @@ fn releaseIteration(g: Generator&, f: Fn&, label: emit::Label, iter_esc: u32) {
     releaseTo(g, label.release_owner, label.release_stack);
     close(g, f);
 }
+// Garbage a loop may keep before a backedge frees it: bytes estimated from the
+// carried arrays, or owner slots.
+let compaction_bytes: u32 = 65536;
+let compaction_owners: u32 = 64;
+
+// A loop that replaces a carried array keeps its iterations' storage, because
+// the new array lives in it. Such a loop can still free the arrays that were
+// replaced: only the carries survive a backedge. This collects the carried
+// owners `compactCarries` has to move or test.
+fn planCompaction(g: Generator&, f: Fn&, iteration: Vals, count: i64, slots: Words, id: u32) -> emit::Compaction, Error {
+    let none = emit::Compaction {};
+    if mayFork(g, f) { return none, Error.none; }
+    let s .= g.s;
+    let mark = s.scratch.len;
+    let arrays = s.words.len;
+    for at in 0..count {
+        // `unchanged` tells whether a boxed carry holds storage of this
+        // iteration, but not of an earlier one.
+        if g.s.words[slots.start + at] != 0 { s.scratch.resize(mark); return none, Error.none; }
+        let value = g.s.vals[iteration.start + at];
+        if isShadowVal(g, value) { s.scratch.resize(mark); return none, Error.none; }
+        let error = compactedOwners(g, f, value.ty, value.start, id);
+        if error != Error.none { s.scratch.resize(mark); return none, error; }
+    }
+    let arrays_len = s.words.len - arrays;
+    let others = s.words.len;
+    for at in mark..s.scratch.len { let slot = s.scratch[at]; s.words.push(slot); }
+    s.scratch.resize(mark);
+    if arrays_len == 0 || arrays_len > 12 { return none, Error.none; }
+    return emit::Compaction {
+        possible: true,
+        owner: local32(g, f),
+        stack: local32(g, f),
+        low: local32(g, f),
+        arrays: Words { arrays as u32, arrays_len as u32 },
+        others: Words { others as u32, (s.words.len - others) as u32 },
+        ..
+    }, Error.none;
+}
+// Pushes the plain arrays in a carried value on the word pool and the slots of
+// its other owners on the scratch stack. `ownerSlots` accepted the type.
+recursive fn compactedOwners(g: Generator&, f: Fn&, ty: Ty, words: u32, id: u32) -> Error {
+    let holds, error = g.contentsHoldMemory(ty);
+    if error != Error.none { return error; }
+    if !holds { return Error.none; }
+    let n = g.types.node(ty);
+    match n.tag {
+        array => {
+            let step, error = stride(g, f, n.a, id);
+            if error != Error.none { return error; }
+            let slot = g.s.words[words];
+            let generation = g.s.words[words + 1];
+            g.s.words.push(slot);
+            g.s.words.push(generation);
+            g.s.words.push(step);
+            return Error.none;
+        },
+        tuple, record => {
+            var at: u32 = 0;
+            for index in 0..(n.b as i64) {
+                let item = if n.tag == wasmty::Tag.tuple { g.types.tupleItems(ty)[index] } else { g.types.recordField(ty, index).ty };
+                let layout, error = g.types.layout(item);
+                if error != Error.none { return error; }
+                let width = layout.len as u32;
+                let nested = compactedOwners(g, f, item, words + at, id);
+                if nested != Error.none { return nested; }
+                at += width;
+            }
+            return Error.none;
+        },
+        nominal => {
+            let cases, error = g.types.variants(ty);
+            if error != Error.none { return error; }
+            return compactedOwners(g, f, g.types.variant_payloads[cases.payloads], words, id);
+        },
+        _ => {
+            let slot = g.s.words[words];
+            g.s.scratch.push(slot);
+            return Error.none;
+        },
+    }
+}
+// Whether a backedge gives any carry a different value than it came in with.
+fn replacesCarry(g: const Generator&, values: Vals, targets: Vals, slots: Words) -> bool {
+    for at in 0..(values.len as i64) {
+        if g.s.words[slots.start + at] != 0 { continue; }
+        let value = g.s.vals[values.start + at];
+        let target = g.s.vals[targets.start + at];
+        if tagOf(g, target.ty) == wasmty::Tag.array || target.len > 1 {
+            for word in 0..(target.len as i64) {
+                if word >= (value.len as i64) || w(g, value, word) != w(g, target, word) { return true; }
+            }
+        }
+    }
+    return false;
+}
+// Folds one iteration's escapes into the loop's own mark.
+fn noteIterationEscape(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
+    let plan = g.s.labels[at].compaction;
+    if !plan.possible { return; }
+    lget(g, iter_esc);
+    lget(g, plan.low);
+    lget(g, iter_esc);
+    lget(g, plan.low);
+    op(g, OP_i32_lt_u);
+    op(g, OP_select);
+    lset(g, plan.low);
+}
+// Pushes whether the owner in local `slot` was opened since `owner_mark`.
+fn openedSince(g: Generator&, owner_mark: u32, slot: u32) {
+    let split = g.runtime_().layout.persistent_split;
+    lget(g, slot);
+    lget(g, owner_mark);
+    op(g, OP_i32_sub);
+    i32Const(g, split);
+    lget(g, owner_mark);
+    op(g, OP_i32_sub);
+    op(g, OP_i32_lt_u);
+}
+// A plain array that outlives a release: the locals of its handle and, while the
+// release runs, of its owner entry (0 when it stays where it is), its storage
+// and the earlier array in the list with the same handle (counted from 1).
+struct ArrayMove {
+    slot: u32,
+    generation: u32,
+    step: u32,
+    entry: u32 = 0,
+    twin: u32 = 0,
+    base: u32 = 0,
+    length: u32 = 0,
+    cap: u32 = 0,
+}
+struct ArrayMoves { items: ArrayMove[12] = [ArrayMove { 0, 0, 0, .. }; 12], len: i64 = 0 }
+fn addMove(moves: ArrayMoves&, slot: u32, generation: u32, step: u32) {
+    moves.items[moves.len] = ArrayMove { slot: slot, generation: generation, step: step, .. };
+    moves.len += 1;
+}
+// The parts `takeOut` reads, in order. `canTakeOut` bounds both lists.
+struct TakenParts { values: Val[64] = [Val {}; 64], len: i64 = 0, next: i64 = 0, arrays: ArrayMoves = ArrayMoves {} }
+fn addPart(parts: TakenParts&, value: Val) {
+    parts.values[parts.len] = value;
+    parts.len += 1;
+}
+// Finds the arrays that a release to `owner_mark` would free. Returns a local
+// with their size in bytes.
+fn openedArrays(g: Generator&, f: Fn&, moves: ArrayMoves&, owner_mark: u32) -> u32 {
+    let live = local32(g, f);
+    i32Const(g, 0);
+    lset(g, live);
+    for index in 0..moves.len {
+        let slot = moves.items[index].slot;
+        let entry = local32(g, f);
+        moves.items[index].entry = entry;
+        i32Const(g, 0);
+        lset(g, entry);
+        if index > 0 {
+            let twin = local32(g, f);
+            moves.items[index].twin = twin;
+            i32Const(g, 0);
+            lset(g, twin);
+        }
+        openedSince(g, owner_mark, slot);
+        let inside = open(g, f, OP_if_);
+        for earlier in 0..index {
+            i32Const(g, (earlier + 1) as! u32);
+            lget(g, moves.items[index].twin);
+            lget(g, slot);
+            lget(g, moves.items[earlier].slot);
+            op(g, OP_i32_eq);
+            op(g, OP_select);
+            lset(g, moves.items[index].twin);
+        }
+        if index > 0 {
+            lget(g, moves.items[index].twin);
+            op(g, OP_i32_eqz);
+            let _ = open(g, f, OP_if_);
+        }
+        lget(g, emitPackedSubEntryAddr(g, f, slot));
+        ltee(g, entry);
+        loadI32(g, rt::entry_length);
+        i32Const(g, moves.items[index].step);
+        op(g, OP_i32_mul);
+        lget(g, live);
+        op(g, OP_i32_add);
+        lset(g, live);
+        if index > 0 { close(g, f); }
+        close(g, f);
+    }
+    return live;
+}
+// Releases to the marks around the arrays `openedArrays` found. A stack-backed
+// array is copied to the heap first. Heap storage changes owner without a copy.
+fn releaseAround(g: Generator&, f: Fn&, moves: ArrayMoves&, owner_mark: u32, stack_mark: u32) {
+    let rt = g.runtime_();
+    for index in 0..moves.len {
+        let entry = moves.items[index].entry;
+        let base = local32(g, f);
+        let length = local32(g, f);
+        let cap = local32(g, f);
+        moves.items[index].base = base;
+        moves.items[index].length = length;
+        moves.items[index].cap = cap;
+        lget(g, entry);
+        let inside = open(g, f, OP_if_);
+        lget(g, entry); loadI32(g, rt::entry_base); lset(g, base);
+        lget(g, entry); loadI32(g, rt::entry_length); lset(g, length);
+        lget(g, entry); loadI32(g, rt::entry_capacity);
+        ltee(g, cap);
+        i32Const(g, rt::flag_mask);
+        op(g, OP_i32_and);
+        i32Const(g, rt::state_stack);
+        op(g, OP_i32_eq);
+        let on_stack = open(g, f, OP_if_);
+        lget(g, length);
+        let nonempty = open(g, f, OP_if_);
+        let bytes = emitScaledBytes(g, f, length, moves.items[index].step);
+        let source = local32(g, f);
+        lget(g, base);
+        lset(g, source);
+        lget(g, bytes);
+        callf(g, rt.heap_alloc);
+        i32Const(g, rt::state_heap);
+        op(g, OP_i32_or);
+        lset(g, cap);
+        ltee(g, base);
+        lget(g, source);
+        lget(g, bytes);
+        memoryCopyOp(g);
+        if f.spark_buffer.base != 0 && f.spark_buffer.serial == f.serial {
+            // A map that overwrites its carry keeps the address in a local.
+            lget(g, base);
+            lget(g, f.spark_buffer.base);
+            lget(g, source);
+            lget(g, f.spark_buffer.base);
+            op(g, OP_i32_eq);
+            op(g, OP_select);
+            lset(g, f.spark_buffer.base);
+        }
+        op(g, OP_else_);
+        i32Const(g, 16); lset(g, base);
+        i32Const(g, rt::state_stack); lset(g, cap);
+        close(g, f);
+        op(g, OP_else_);
+        // Detach heap storage so that the release leaves it alone.
+        lget(g, entry);
+        i32Const(g, 0);
+        storeI32(g, rt::entry_capacity);
+        close(g, f);
+        close(g, f);
+    }
+    releaseTo(g, owner_mark, stack_mark);
+    for index in 0..moves.len {
+        let moved = moves.items[index];
+        lget(g, moved.entry);
+        let inside = open(g, f, OP_if_);
+        lget(g, moved.base);
+        lget(g, moved.length);
+        lget(g, moved.cap);
+        callf(g, rt.open);
+        lset(g, moved.generation);
+        lset(g, moved.slot);
+        close(g, f);
+        for earlier in 0..index {
+            lget(g, moved.twin);
+            i32Const(g, (earlier + 1) as! u32);
+            op(g, OP_i32_eq);
+            let shared = open(g, f, OP_if_);
+            lget(g, moves.items[earlier].slot); lset(g, moved.slot);
+            lget(g, moves.items[earlier].generation); lset(g, moved.generation);
+            close(g, f);
+        }
+    }
+}
+// Whether a region can release around a value of `ty`: every owner in it is an
+// array of plain elements. `left` and `arrays` bound the parts it can have.
+recursive fn canTakeOut(g: Generator&, ty: Ty, left: i64&, arrays: i64&) -> bool, Error {
+    left -= 1;
+    if left < 0 { return false, Error.none; }
+    let holds, error = g.holdsMemory(ty);
+    if error != Error.none { return false, error; }
+    if !holds { return true, Error.none; }
+    let n = g.types.node(ty);
+    match n.tag {
+        array => {
+            let nested, error = g.holdsMemory(n.a);
+            arrays -= 1;
+            return !nested && arrays >= 0, error;
+        },
+        tuple, record => {
+            for index in 0..(n.b as i64) {
+                let item = if n.tag == wasmty::Tag.tuple { g.types.tupleItems(ty)[index] } else { g.types.recordField(ty, index).ty };
+                let fits, error = canTakeOut(g, item, left, arrays);
+                if error != Error.none || !fits { return false, error; }
+            }
+            return true, Error.none;
+        },
+        nominal => {
+            let is_recursive, error = g.types.isRecursive(ty);
+            if error != Error.none || is_recursive { return false, error; }
+            let is_packed, _, error = g.types.packedBitfieldCarrier(ty);
+            if error != Error.none || is_packed { return false, error; }
+            let cases, error = g.types.variants(ty);
+            if error != Error.none { return false, error; }
+            for at in 0..(cases.len as i64) {
+                let payload = g.types.variant_payloads[cases.payloads + at];
+                let fits, error = canTakeOut(g, payload, left, arrays);
+                if error != Error.none || !fits { return false, error; }
+            }
+            return true, Error.none;
+        },
+        _ => { return false, Error.none; },
+    }
+}
+// Reads a value into locals, so that its blocks can go: `parts` lists what
+// it is made of. The handle of an array
+// in an inactive alternative is zero, which no release moves.
+recursive fn takeOut(g: Generator&, f: Fn&, value: Val, parts: TakenParts&, id: u32) -> Error {
+    let ty = value.ty;
+    let holds, error = g.holdsMemory(ty);
+    if error != Error.none { return error; }
+    if !holds { addPart(parts, value); return Error.none; }
+    let n = g.types.node(ty);
+    if n.tag == wasmty::Tag.array {
+        let step, error = stride(g, f, n.a, id);
+        if error != Error.none { return error; }
+        let handle, error = fresh(g, f, ty, id);
+        if error != Error.none { return error; }
+        let copied = copy(g, f, value, handle, id);
+        if copied != Error.none { return copied; }
+        addMove(parts.arrays, w(g, handle, 0), w(g, handle, 1), step);
+        addPart(parts, handle);
+        return Error.none;
+    }
+    if n.tag == wasmty::Tag.tuple || n.tag == wasmty::Tag.record {
+        for index in 0..(n.b as i64) {
+            var part = neverVal();
+            if n.tag == wasmty::Tag.tuple {
+                let item, error = tupleItem(g, f, value, index, id);
+                if error != Error.none { return error; }
+                part = item;
+            } else {
+                let field, error = recordField(g, f, value, index, id);
+                if error != Error.none { return error; }
+                part = field;
+            }
+            let taken = takeOut(g, f, part, parts, id);
+            if taken != Error.none { return taken; }
+        }
+        return Error.none;
+    }
+    let cases, error = g.types.variants(ty);
+    if error != Error.none { return error; }
+    var active: u32 = 0;
+    if cases.len != 1 {
+        active = local32(g, f);
+        let tagged = emitValueTag(g, f, value, id);
+        if tagged != Error.none { return tagged; }
+        lset(g, active);
+        addPart(parts, valOf1(g, wasmty::u32_, active));
+    }
+    for at in 0..(cases.len as i64) {
+        let tag = g.types.variant_tags[cases.tags + at];
+        let mark = parts.arrays.len;
+        var chosen: u32 = 0;
+        if cases.len != 1 {
+            lget(g, active);
+            i32Const(g, tag);
+            op(g, OP_i32_eq);
+            chosen = open(g, f, OP_if_);
+        }
+        let payload, error = unwrapVariant(g, f, value, tag, id);
+        if error != Error.none { return error; }
+        let taken = takeOut(g, f, payload, parts, id);
+        if taken != Error.none { return taken; }
+        if cases.len != 1 {
+            popCheckedArraysAt(f, chosen);
+            if parts.arrays.len != mark {
+                op(g, OP_else_);
+                for index in mark..parts.arrays.len { i32Const(g, 0); lset(g, parts.arrays.items[index].slot); }
+            }
+            close(g, f);
+        }
+    }
+    return Error.none;
+}
+// Builds the value again from its parts, in the scope outside the region.
+recursive fn putBack(g: Generator&, f: Fn&, ty: Ty, parts: TakenParts&, id: u32) -> Val, Error {
+    let holds, error = g.holdsMemory(ty);
+    if error != Error.none { return neverVal(), error; }
+    let n = g.types.node(ty);
+    if !holds || n.tag == wasmty::Tag.array {
+        parts.next += 1;
+        return parts.values[parts.next - 1], Error.none;
+    }
+    if n.tag == wasmty::Tag.tuple || n.tag == wasmty::Tag.record {
+        let boxed, error = isBoxed(g, f, ty, id);
+        if error != Error.none { return neverVal(), error; }
+        var memory_block: u32 = 0;
+        if boxed {
+            let made, error = newBlock(g, f, ty, id);
+            if error != Error.none { return neverVal(), error; }
+            memory_block = made;
+        }
+        let s .= g.s;
+        let mark = s.scratch.len;
+        for index in 0..(n.b as i64) {
+            let item = if n.tag == wasmty::Tag.tuple { g.types.tupleItems(ty)[index] } else { g.types.recordField(ty, index).ty };
+            let part, error = putBack(g, f, item, parts, id);
+            if error != Error.none { return neverVal(), error; }
+            if boxed {
+                var offset: u32 = 0;
+                if n.tag == wasmty::Tag.tuple {
+                    let at, error = itemOffset(g, f, ty, index, id);
+                    if error != Error.none { return neverVal(), error; }
+                    offset = at;
+                } else {
+                    let at, error = fieldOffset(g, f, ty, index, id);
+                    if error != Error.none { return neverVal(), error; }
+                    offset = at;
+                }
+                let written = writeFlat(g, f, memory_block, offset, part, id);
+                if written != Error.none { return neverVal(), written; }
+            } else {
+                for word in 0..(part.len as i64) { let local_id = w(g, part, word); s.scratch.push(local_id); }
+            }
+        }
+        if boxed { return valOf1(g, ty, memory_block), Error.none; }
+        let start = g.s.words.len as! u32;
+        let len = (s.scratch.len - mark) as! u32;
+        for at in mark..s.scratch.len { let word = s.scratch[at]; g.s.words.push(word); }
+        s.scratch.resize(mark);
+        return Val { ty: ty, start: start, len: len }, Error.none;
+    }
+    let cases, error = g.types.variants(ty);
+    if error != Error.none { return neverVal(), error; }
+    if cases.len == 1 {
+        let tag = g.types.variant_tags[cases.tags];
+        let payload, error = putBack(g, f, g.types.variant_payloads[cases.payloads], parts, id);
+        if error != Error.none { return neverVal(), error; }
+        return wrapVariant(g, f, ty, tag, payload, id);
+    }
+    let result, error = fresh(g, f, ty, id);
+    if error != Error.none { return neverVal(), error; }
+    let active = w(g, parts.values[parts.next], 0);
+    parts.next += 1;
+    for at in 0..(cases.len as i64) {
+        let tag = g.types.variant_tags[cases.tags + at];
+        lget(g, active);
+        i32Const(g, tag);
+        op(g, OP_i32_eq);
+        let chosen = open(g, f, OP_if_);
+        let payload, error = putBack(g, f, g.types.variant_payloads[cases.payloads + at], parts, id);
+        if error != Error.none { return neverVal(), error; }
+        let wrapped, error = wrapVariant(g, f, ty, tag, payload, id);
+        if error != Error.none { return neverVal(), error; }
+        let copied = copy(g, f, wrapped, result, id);
+        if copied != Error.none { return neverVal(), copied; }
+        popCheckedArraysAt(f, chosen);
+        close(g, f);
+    }
+    return result, Error.none;
+}
+// Frees everything the loop has allocated except its carried arrays, once
+// enough of it is garbage. Stack-backed arrays are copied to the heap, where
+// later passes keep them in place, so an array is copied at most once.
+fn compactCarries(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
+    noteIterationEscape(g, f, at, iter_esc);
+    let plan = g.s.labels[at].compaction;
+    if !plan.possible { return; }
+    g.s.labels[at].compaction.used = true;
+    let rt = g.runtime_();
+    let count = plan.arrays.len / 3;
+    let opened = local32(g, f);
+    let done = open(g, f, OP_block);
+    gget(g, rt.owner_top);
+    lget(g, plan.owner);
+    op(g, OP_i32_sub);
+    ltee(g, opened);
+    i32Const(g, 2);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, done);
+    lget(g, plan.low);
+    lget(g, plan.owner);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, done);
+    for index in 0..(plan.others.len as i64) {
+        openedSince(g, plan.owner, g.s.words[plan.others.start + index]);
+        br(g, f, OP_br_if, done);
+    }
+    var moves = ArrayMoves {};
+    for index in 0..(count as i64) {
+        let at = plan.arrays.start + index * 3;
+        addMove(moves, g.s.words[at], g.s.words[at + 1], g.s.words[at + 2]);
+    }
+    let live = openedArrays(g, f, moves, plan.owner);
+    lget(g, opened);
+    i32Const(g, compaction_owners);
+    op(g, OP_i32_lt_u);
+    lget(g, opened);
+    i32Const(g, 1);
+    op(g, OP_i32_sub);
+    op(g, OP_i64_extend_i32_u);
+    lget(g, live);
+    op(g, OP_i64_extend_i32_u);
+    op(g, OP_i64_mul);
+    i64Const(g, compaction_bytes);
+    op(g, OP_i64_lt_u);
+    op(g, OP_i32_and);
+    br(g, f, OP_br_if, done);
+    releaseAround(g, f, moves, plan.owner, plan.stack);
+    close(g, f);
+}
 // Pushes on the scratch stack the owner-slot locals of a carried value of
 // `ty` whose words start at `words` in the word pool, and returns whether
 // releasing around it can be made safe: plain values and owners of plain
@@ -22682,6 +23243,7 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
         if n.op == core::Op.continue_ {
+            let replaced = replacesCarry(g, values, label.iteration, label.slots);
             let assigned = assignCarries(g, f, values, label.iteration, label.slots, label.unchanged, label.release_owner, label.release_stack, id);
             if assigned != Error.none { return neverVal(), assigned; }
             if label.has_release {
@@ -22693,6 +23255,8 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if f.allocations != label.allocations {
                     releaseIteration(g, f, label, iter_esc);
                 }
+                if replaced && f.allocations != label.allocations { compactCarries(g, f, at, iter_esc); }
+                else { noteIterationEscape(g, f, at, iter_esc); }
                 emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
             }
             br(g, f, OP_br, if label.update_iter_end != 0 { label.update_iter_end } else { label.top });
@@ -23109,7 +23673,7 @@ fn buildFlatSumPayload(g: Generator&, f: Fn&, payload_ty: Ty, pat_bind_id: u32, 
 // forwards its handle unchanged, including the initial zero sentinel.
 recursive fn tryEmptySparkLoop(g: Generator&, f: Fn&, m: const Module&, seed: core::Node, loop_id: u32) -> Val, bool, Error {
     if m.node(seed.b).tag != core::Tag.array || m.children(seed.b).len != 0 ||
-        g.runtime_().has_fork || bindingCaptured(g, f, seed.a) ||
+        mayFork(g, f) || bindingCaptured(g, f, seed.a) ||
         ownedRefUses(g, f, seed.a) != 0 || ownedFlowUses(g, f, seed.a) != 1 { return neverVal(), false, Error.none; }
     let loop_info = m.loopInfo(loop_id);
     if loop_info.kind != core::LoopKind.range { return neverVal(), false, Error.none; }
@@ -23616,7 +24180,7 @@ fn overwrittenSparkCarry(g: Generator&, f: Fn&, m: const Module&, id: u32, out_t
 }
 
 fn findSparkReuseCandidate(g: Generator&, f: Fn&, m: const Module&, info: core::SparkInfo, out_ty: Ty, elem_ty: Ty) -> u32 {
-    if g.runtime_().has_fork { return 0; }
+    if mayFork(g, f) { return 0; }
     if tagOf(g, out_ty) != wasmty::Tag.array || !isScalarTag(tagOf(g, elem_ty)) { return 0; }
     if !info.is_range {
         let cand_b = localRef(m, info.source);
@@ -23963,7 +24527,7 @@ fn findParSparkReuseCandidate(
     out_ty: Ty,
     source_val: Val,
 ) -> u32 {
-    if g.runtime_().has_fork || info.is_range || info.init != 0 { return 0; }
+    if mayFork(g, f) || info.is_range || info.init != 0 { return 0; }
     let cand_b = localRef(m, info.source);
     if cand_b == 0 || !isUniqueOwned(g, f, cand_b) || bindingCaptured(g, f, cand_b) { return 0; }
     if ownedRefUses(g, f, cand_b) != 1 || ownedFlowUses(g, f, cand_b) != 0 { return 0; }
@@ -25160,7 +25724,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
 
     var reuse_cand: u32 = 0;
-    if info.is_range && !g.runtime_().has_fork && tagOf(g, out_ty) == wasmty::Tag.array && isScalarTag(tagOf(g, elem_ty)) {
+    if info.is_range && !mayFork(g, f) && tagOf(g, out_ty) == wasmty::Tag.array && isScalarTag(tagOf(g, elem_ty)) {
         reuse_cand = overwrittenSparkCarry(g, f, m, id, out_ty);
     }
     let overwrites = reuse_cand != 0;

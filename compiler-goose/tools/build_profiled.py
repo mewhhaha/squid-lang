@@ -54,6 +54,8 @@ def main():
     parser.add_argument("--ink-root", type=Path,
                         help="use IR profiling and include this Ink checkout's project tests")
     parser.add_argument("--target-cpu", help="pass this -march target to Clang")
+    parser.add_argument("--units", type=int, default=1,
+                        help="C translation units to compile side by side in both builds (default: 1)")
     args = parser.parse_args()
     profdata = shutil.which("llvm-profdata")
     if not profdata:
@@ -84,6 +86,7 @@ def main():
         shutil.copy2(COMPILER / "build.py", work)
         build = [sys.executable, str(work / "build.py"), "--release",
                  "--goose", args.goose, "--stdlib", args.stdlib, "--cc", "clang",
+                 "--units", str(args.units),
                  "--stage-timeout", "600", "--total-timeout", "780"]
         if args.target_cpu:
             build.append(f"--cflag=-march={args.target_cpu}")

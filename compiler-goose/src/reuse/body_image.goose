@@ -18,6 +18,7 @@ import reuse.principal_interface;
 import direct.direct;
 import direct.proven;
 import direct.emit;
+import direct.fork_reach;
 import direct.lambda_sets;
 import direct.function;
 import direct.types;
@@ -931,6 +932,12 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
                 (squid_direct_function::responseAllocationSite(old_m,before)!=0)!=
                 (squid_direct_function::responseAllocationSite(m,after)!=0) { return false; }
         }
+    }
+    // An edit can bring a function under a fork, or out of one, without
+    // changing the function itself.
+    if s.rt_has_fork {
+        let digest=squid_direct_fork_reach::analyze(next.units,s.fork_free);
+        if digest!=s.fork_free_digest { return false; }
     }
     let instances=s.instances.len;
     let functions=w.functions.len;

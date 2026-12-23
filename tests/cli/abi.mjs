@@ -297,3 +297,20 @@ for (const name of ["numeric_array_callbacks_preserve_retained_packets_and_recov
   }), 42);
   assert.deepEqual(calls, [40]);
 }
+
+{
+  // A step may replace an array inside the block that holds its state.
+  const { guest, invoke } = instantiate("compiler/process_steps_replace_arrays_in_wide_state");
+  invoke("squid:proc_init:game", 5);
+  let count = 5;
+  let list = [1, 2, 3];
+  let other = [];
+  for (const mode of [0, 1, 1, 0, 2, 3, 1, 4, 2, 0, 3, 4, 4, 1, 2, 1, 3, 0, 0]) {
+    ++count;
+    if (mode === 2) list = list.map((x) => x + 1);
+    if (mode === 3) other = [...list];
+    if (mode === 4) list.push(count);
+    const reply = invoke("squid:proc_step:game", Uint32Array.of(mode), Uint32Array);
+    assert.deepEqual([...reply], [count, ...list, ...other], `mode ${mode}`);
+  }
+}
