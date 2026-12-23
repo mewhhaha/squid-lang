@@ -1,0 +1,18 @@
+// A function that only reads an array gets its base and length, so a loop in it
+// must not look the array up in the owner table.
+@[noinline]
+func grown (xs: own #[U32]) -> (k: U32): #[U32] => xs.push k
+func body (a: #[U32]) -> (n: U32): U32 =>
+  let acc = 0u32
+  for i in 0..n:
+    acc := acc + a.at 1 + (grown #[i] i).length
+  return acc
+func stopped (a: #[F32]) -> (n: U32): F32 =>
+  let acc: F32 = 0.0
+  for i in 0..n:
+    let t = grown #[i, i] i
+    if t.length > 5: break
+    acc := acc + a.at 1
+  return acc
+io summed (n: U32): U32 => body #[n, 5] n
+io floats (n: U32): U32 => @f32.to_bits (stopped #[1.0, 2.0] n)

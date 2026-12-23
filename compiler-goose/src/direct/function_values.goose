@@ -1846,14 +1846,13 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
             let float_minmax = float && (op_ == core::Op.min || op_ == core::Op.max);
             if right.len == 2 {
                 let b = ensureV128(g, f, right);
-                if float_minmax { lget(g, a); lget(g, b); }
-                lget(g, a); lget(g, b);
+                if float_minmax { lget(g, b); lget(g, a); } else { lget(g, a); lget(g, b); }
             } else {
                 lget(g, a);
                 if right.len == 1 { lget(g, w(g, right, 0)); }
             }
-            simdOp(g, opcode);
-            if float_minmax { simdOp(g, SIMD_v128_bitselect); }
+            if float_minmax { simdOp(g, if op_ == core::Op.min { SIMD_f64x2_pmin } else { SIMD_f64x2_pmax }); }
+            else { simdOp(g, opcode); }
         }
         if op_ == core::Op.any_true || op_ == core::Op.all_true ||
             op_ == core::Op.i8x16_all_true || op_ == core::Op.i16x8_all_true ||
@@ -1916,16 +1915,15 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
         let float_minmax = float && (op_ == core::Op.min || op_ == core::Op.max);
         if right.len == 4 {
             let b = ensureV128(g, f, right);
-            if float_minmax { lget(g, a); lget(g, b); }
-            lget(g, a); lget(g, b);
+            if float_minmax { lget(g, b); lget(g, a); } else { lget(g, a); lget(g, b); }
         } else {
             lget(g, a);
             if right.len == 1 { lget(g, w(g, right, 0)); }
         }
-        simdOp(g, opcode);
-        // Match `if a < b then a else b` (or >), including unordered
-        // operands and ties between signed zeros. Keep the selected bits.
-        if float_minmax { simdOp(g, SIMD_v128_bitselect); }
+        // `pmin b a` is `if a < b then a else b`, including unordered operands
+        // and ties between signed zeros, and keeps the selected bits.
+        if float_minmax { simdOp(g, if op_ == core::Op.min { SIMD_f32x4_pmin } else { SIMD_f32x4_pmax }); }
+        else { simdOp(g, opcode); }
     }
     if op_ == core::Op.any_true || op_ == core::Op.all_true || op_ == core::Op.i32x4_bitmask {
         let popped, perr = pop(g, f, result_ty, id);
