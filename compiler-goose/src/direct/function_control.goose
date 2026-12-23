@@ -12237,6 +12237,19 @@ fn isConstScalarArrayRef(g: const Generator&, m: const Module&, id: u32) -> bool
     return true;
 }
 
+// A method and its fully applied function form perform the same access.
+// Only a direct load or store on parameters can skip the callee analysis.
+fn forwardsBufferAccess(m: const Module&, body: const core::Body&) -> bool {
+    let root = forwardingRoot(m, body.root);
+    if root == 0 || m.node(root).tag != core::Tag.array_op { return false; }
+    let op = m.arrayOperation(root);
+    if !isDirectArraySimdLoadOp(op) && !isDirectArraySimdStoreOp(op) { return false; }
+    for operand in m.children(root) {
+        if forwardedParameter(m, body, operand) < 0 { return false; }
+    }
+    return true;
+}
+
 // Conservative pre-check: true only when evaluating `id` cannot allocate any
 // scope memory or owners (allows skipping per-iteration release marks and
 // `escape_min_slot` churn on non-allocating loops).
@@ -12424,14 +12437,8 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                         if tbody.scheme.variables.len == 0 {
                             callee_ok = bodyNoAlloc(g, Env {}, tm, tbody.root, left, call_depth + 1);
                         } else {
-                            let inner = scratchReturned(tm, unwrapSingleBody(tm, tbody.root));
-                            if inner != 0 && tm.node(inner).tag == core::Tag.array_op {
-                                match tm.arrayOperation(inner) {
-                                    simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
-                                        callee_ok = true;
-                                    },
-                                    _ => {},
-                                }
+                            if forwardsBufferAccess(tm, tbody) {
+                                callee_ok = true;
                             } else if call.arguments.len > 0 && isCheckUnboxedSeq(g, env, m, m.typeOf(call.arguments[0])) &&
                                 isGenericSeqNoAllocWrapper(tm, tbody.root) {
                                 callee_ok = true;
@@ -12465,21 +12472,40 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
             return true;
         },
         apply => {
-            // Recognize unboxed receiver indexing `arr.at idx` (e.g. `values.at mid` in binary_search_u32).
-            let fn_node = m.node(n.a);
-            if fn_node.tag == core::Tag.project {
-                let sp = m.fieldSpelling(m.projection(fn_node.b).field);
-                if sp.present && sp.value == "at" && coreTypeUnboxed(g, env, m, m.typeOf(id)) {
-                    let rty, rerr = g.types.lower(m, m.typeOf(fn_node.a), env);
-                    if rerr != Error.none { g.dropFailure(); return false; }
-                    let rtag = tagOf(g, rty);
-                    if rtag == wasmty::Tag.array || rtag == wasmty::Tag.view || rtag == wasmty::Tag.packed {
-                        return bodyNoAlloc(g, env, m, fn_node.a, left, call_depth) &&
-                            bodyNoAlloc(g, env, m, n.b, left, call_depth);
-                    }
-                }
+            let callee = m.node(n.a);
+            var method = callee;
+            // A store takes an index and a value, a load just the index.
+            var index = n.b;
+            var value: u32 = 0;
+            if callee.tag == core::Tag.apply {
+                method = m.node(callee.a);
+                index = callee.b;
+                value = n.b;
             }
-            return false;
+            if method.tag != core::Tag.project || m.projectionVariants(method.b).len != 0 { return false; }
+            let ty = m.typeOf(method.a);
+            let receiver, error = g.types.lower(m, ty, env);
+            if error != Error.none { g.dropFailure(); return false; }
+            let tag = tagOf(g, receiver);
+            if tag != wasmty::Tag.array && tag != wasmty::Tag.view && tag != wasmty::Tag.packed { return false; }
+            let field = m.projection(method.b).field;
+            let name = m.fieldSpelling(field);
+            if value == 0 && name.present && name.value == "at" {
+                if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
+            } else {
+                let target, found, _ = g.dispatchTargetForReceiver(m, ty, receiver, field, types::Operator.none);
+                if !found || !g.hasUnit(target.unit) { return false; }
+                let tm .= g.units[target.unit - 1];
+                let body .= tm.body(target.binding);
+                if !body || !body.is_function || body.runtime || body.exported { return false; }
+                let arity = if value == 0 { 2 } else { 3 };
+                if tm.bodyParameters(body).len != arity { return false; }
+                g.recordInlined(target.unit, target.binding);
+                if !forwardsBufferAccess(tm, body) { return false; }
+            }
+            return bodyNoAlloc(g, env, m, method.a, left, call_depth) &&
+                bodyNoAlloc(g, env, m, index, left, call_depth) &&
+                bodyNoAlloc(g, env, m, value, left, call_depth);
         },
         array_op => {
             match m.arrayOperation(id) {

@@ -453,6 +453,40 @@ io run (n: U32): U32 =>
         return self.compile_with_decisions(source, grouped_steps=expected,
                                            always_continue_leaf=continuing, optional_extremum=extrema)
 
+    def test_buffer_methods_in_loops_with_multiple_exits(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/buffer_access", "--no-cache")
+
+        def body(name):
+            pattern = r"^  \(func \$named\." + name + r"#[^\n]*(.*?)(?=^  \()"
+            code, = re.findall(pattern, wat, re.M | re.S)
+            return code
+
+        self.assertEqual(body("method"), body("direct"))
+        for name in ("method", "wide", "blocks", "stored"):
+            loop = body(name).split("loop ", 1)[1].split("br 0 (", 1)[0]
+            self.assertNotIn("global.set", loop, name)
+        for size in (0, 3, 4, 8, 15, 16, 17, 33):
+            data = bytes(range(1, size + 1))
+            buf = "#" + str(list(data))
+            words = [int.from_bytes(data[i:i + 4], "little") for i in range(0, size - 3, 4)]
+            self.assertEqual(cli("run", module, "method", buf), str(sum(words) & 0xFFFFFFFF))
+            for name, step in (("wide", 8), ("blocks", 16)):
+                expected = 0
+                for i in range(0, size - size % step, 8):
+                    expected ^= int.from_bytes(data[i:i + 8], "little")
+                self.assertEqual(cli("run", module, name, buf), str(expected))
+            out = bytearray(size)
+            for i in range(0, min(16, size - 3), 4):
+                out[i] = i + 1
+            self.assertEqual(cli("run", module, "stored", str(size)), "#" + str(list(out)))
+        self.assertEqual(cli("run", module, "method", "#[1,0,0,0,0,0,0,0,2,0,0,0]"), "1")
+        # A fresh array in the receiver or index must still be released
+        # each time. This loop runs longer than the live owner table.
+        n = 66_000
+        for name, total in (("temporary", n * 0x01010101),
+                            ("argument", (n // 2) * (0x05040302 + 0x06050403))):
+            self.assertEqual(cli("run", module, name, str(n)), str(total & 0xFFFFFFFF))
+
     def test_open_ended_stream_push(self):
         # The two delegated loops and the direct push always carry the same
         # array. Cancellation, replacement and continue each need a fallback.
