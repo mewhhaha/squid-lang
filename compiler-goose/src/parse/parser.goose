@@ -1137,6 +1137,7 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
   } else { name=lower_identifier(p,source,tokens); }
   if pattern_parameter!=0 { name=collection_name(p,tokens,point); }
   var flags: u32=0; if unit { flags=1; } if own { flags|=8; }
+  if stream!=0 { flags|=ast::stream_parameter; }
   let input=if stream==0 {name} else {collection_name(p,tokens,point)};
   let parameter=add(p,tokens,a_parameter,input,annotation,extra(p,tokens,[flags,constraints.predicates.start,constraints.predicates.len,constraints.node]),point);
   if p.failure!=Error.none { let __cleanup_result_38_0: Id = 0; parameters.deinit(); return __cleanup_result_38_0; } if pattern_parameter!=0 { p.tree.extra.items[p.tree.node(parameter).c]|=4; }

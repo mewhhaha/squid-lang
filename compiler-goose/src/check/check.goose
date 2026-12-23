@@ -7369,6 +7369,83 @@ recursive fn beginGlobalBody(self_:Engine&,binding:u32,context:GlobalContext&)->
  if declaration.annotation!=0 {let value,err=self_.annotation(declaration.annotation);if err!=Error.none {return default<GlobalFrame>(),err;}required=value;let written=self_.tree.node(declaration.annotation);if self_.contextualLiteral(declaration.body,required) || self_.contextualData(required) || self_.effectFamilyNominal(required).present || written.tag==ast::tag_type_usage || (written.tag==ast::tag_type_function && self_.tree.node(written.a).tag==ast::tag_type_binder) {self_.expr_types[declaration.annotation]=required;}}
  self_.body_elaborations+=1;return GlobalFrame{binding:binding,id:id,required:required,initializer_diagnostics:initial,operations_before:self_.operation_uses.len,context:canonicalGlobalContext(context), ..},Error.none;
 }
+fn directParameter(self_: const Engine&, value: u32, parameter: u32) -> bool {
+ let n = self_.tree.node(value);
+ return n.tag == ast::tag_name && n.a == self_.tree.node(parameter).a &&
+    self_.resolved[value] != 0 && self_.resolved[value] == self_.resolved[parameter];
+}
+// A function driver that runs the source with the original step and seed
+// cannot introduce repeated deliveries of an item.
+fn forwardsStep(self_: const Engine&, f: ast::Node) -> bool {
+ let step = self_.tree.node(f.b);
+ if step.tag != ast::tag_lambda { return false; }
+ let seed = self_.tree.node(step.b);
+ if seed.tag != ast::tag_lambda { return false; }
+ let body = self_.tree.node(seed.b);
+ if body.tag != ast::tag_block || body.b != 2 || body.c != 0 { return false; }
+ let parts = self_.tree.children(seed.b);
+ let run = self_.tree.node(parts[0]);
+ let end = self_.tree.node(parts[1]);
+ if run.tag != ast::tag_use_stmt || end.tag != ast::tag_function_return_stmt ||
+    self_.tree.node(end.a).tag != ast::tag_name || self_.tree.node(end.a).a != run.a { return false; }
+ let finish = self_.tree.node(run.b);
+ if finish.tag != ast::tag_apply { return false; }
+ let start = self_.tree.node(finish.a);
+ if start.tag != ast::tag_apply { return false; }
+ return directParameter(self_, start.a, f.a) && directParameter(self_, start.b, step.a) && directParameter(self_, finish.b, seed.a);
+}
+// Only a single push of the unmodified element transfers its ownership.
+// A stream consumer of the same type may repeat, replace or drop elements.
+fn collectorKind(self_: const Engine&, decl: ast::ValueDecl) -> u8 {
+ let f = self_.tree.node(decl.body);
+ if f.tag != ast::tag_lambda { return 0; }
+ let call = self_.tree.node(f.b);
+ if call.tag == ast::tag_lambda && self_.pool.get(decl.name) == "Function.drive_steps" && forwardsStep(self_, f) {
+  return squid_check_capability_flow::forwards_step;
+ }
+ if call.tag == ast::tag_apply && directParameter(self_, call.b, f.a) {
+  let target = self_.tree.node(call.a);
+  if target.tag == ast::tag_name {
+   let callee = self_.resolved[call.a];
+   if callee != 0 && self_.bindings[callee].capability_parameters.direct_op == squid_check_capability_flow::collect_once {
+    return squid_check_capability_flow::collect_once;
+   }
+  }
+  if target.tag == ast::tag_apply && self_.tree.node(target.a).tag == ast::tag_intrinsic &&
+     self_.pool.get(self_.tree.node(target.a).a) == "@type.result" {
+   let name = self_.tree.node(target.b);
+   if name.tag == ast::tag_string && name.b == 0 && self_.pool.get(name.a) == "collect" { return squid_check_capability_flow::collect_result; }
+  }
+ }
+ if call.tag != ast::tag_block || call.b != 4 || call.c != 0 ||
+    self_.tree.extra.items[self_.tree.node(f.a).c] & ast::stream_parameter == 0 { return 0; }
+ // A typed stream parameter supplies the first binding. Then require an
+ // empty array, one traversal with a single append and a direct return.
+ let parts = self_.tree.children(f.b);
+ let seed = self_.tree.node(parts[1]);
+ let walk = self_.tree.node(parts[2]);
+ let result = self_.tree.node(parts[3]);
+ if seed.tag != ast::tag_let_stmt || walk.tag != ast::tag_for_stmt || result.tag != ast::tag_function_return_stmt ||
+    self_.tree.node(walk.b).tag != ast::tag_name || self_.resolved[walk.b] != self_.resolved[parts[0]] { return 0; }
+ let empty = self_.tree.node(seed.b);
+ let out = self_.tree.node(seed.a);
+ let tail = self_.tree.node(result.a);
+ if empty.tag != ast::tag_array || empty.b != 0 || out.tag != ast::tag_pattern_name || tail.tag != ast::tag_name || tail.a != out.a ||
+    self_.tree.node(walk.a).tag != ast::tag_pattern_name || self_.tree.extra.items[walk.c] != 0 { return 0; }
+ let loop_body = self_.tree.extra.items[walk.c+1];
+ let items = self_.tree.children(loop_body);
+ if items.len != 1 { return 0; }
+ let update = self_.tree.node(items[0]);
+ if update.tag != ast::tag_rebind_stmt || self_.tree.node(update.a).tag != ast::tag_name || self_.tree.node(update.a).a != out.a { return 0; }
+ let append = self_.tree.node(update.b);
+ if append.tag != ast::tag_apply || !directParameter(self_, append.b, walk.a) { return 0; }
+ let push = self_.tree.node(append.a);
+ if push.tag != ast::tag_apply || self_.tree.node(push.b).tag != ast::tag_name ||
+    self_.resolved[push.b] == 0 || self_.resolved[push.b] != self_.resolved[update.a] { return 0; }
+ let op = self_.tree.node(push.a);
+ if op.tag != ast::tag_intrinsic || self_.pool.get(op.a) != "@storage.push" { return 0; }
+ return squid_check_capability_flow::collect_once;
+}
 // Remember a generic selector only after its binary operator has resolved
 // to direct dispatch. Its comparison still depends on the caller's carrier.
 fn selectorKind(self_: const Engine&, body: u32) -> u8 {
@@ -7400,7 +7477,9 @@ fn selectorKind(self_: const Engine&, body: u32) -> u8 {
 recursive fn finishGlobal(self_:Engine&,frame:const GlobalFrame&,value:u32)->Error {
  let binding=frame.binding;let id=frame.id;let required=frame.required;let dtag=self_.tree.node(id).tag;var has_attrs=false;var decl_annotation:u32=0;if dtag==ast::tag_value_decl {let declaration=self_.tree.value_decl(id);has_attrs=ast::hasNonHintAttributes(self_.tree,self_.pool,declaration.attributes);decl_annotation=declaration.annotation;}else if dtag==ast::tag_entry_kernel_decl {let declaration=self_.tree.entry_kernel_decl(id);has_attrs=ast::hasNonHintAttributes(self_.tree,self_.pool,declaration.attributes);decl_annotation=declaration.annotation;}else if dtag==ast::tag_entry_process_decl {let declaration=self_.tree.entry_process_decl(id);has_attrs=ast::hasNonHintAttributes(self_.tree,self_.pool,declaration.attributes);decl_annotation=declaration.annotation;}if required!=0 {var origin=id;if has_attrs {origin=decl_annotation;}let err=self_.constrainRaw(self_.bindings[binding].ty,required,origin);if err!=Error.none {return err;}}var value_ty=value;if required!=0 && dtag==ast::tag_value_decl && self_.tryDomainWiden(self_.tree.value_decl(id).body,value_ty,required) {value_ty=required;}var origin=id;if has_attrs && required!=0 {origin=decl_annotation;}let err=self_.constrain(self_.bindings[binding].ty,value_ty,origin);if err!=Error.none {return err;}
  if dtag == ast::tag_value_decl && self_.bindings[binding].capability_parameters.direct_op == 0 {
-  let selector = selectorKind(self_, self_.tree.value_decl(id).body);
+  let definition = self_.tree.value_decl(id);
+  var selector = selectorKind(self_, definition.body);
+  if selector == 0 && self_.diagnostics.len == frame.initializer_diagnostics { selector = collectorKind(self_, definition); }
   if selector != 0 { self_.bindings[binding].capability_parameters.direct_op = selector; }
  }
  if self_.diagnostics.len==frame.initializer_diagnostics {

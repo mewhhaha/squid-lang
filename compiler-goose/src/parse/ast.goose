@@ -591,6 +591,8 @@ fn implementation(tree: const Tree&, id: Id) -> ImplementationDecl {
 // This step belongs to a generated producer. Source code cannot name
 // its state or inspect what the consumer puts in it.
 let producer_step: u32 = 16;
+// The first local of this function is the generated [a] adapter.
+let stream_parameter: u32 = 32;
 fn parameter(tree: const Tree&, id: Id) -> Parameter {
  let n=node(tree,id); let x=tree.extra.items[n.c..n.c+4];
  return Parameter {n.a,n.b,(x[0]&1)!=0,(x[0]&2)!=0,(x[0]&4)!=0,List {x[1],x[2], ..},x[3],(x[0]&8)!=0};

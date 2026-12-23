@@ -1279,8 +1279,13 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      the borrow can end at the last read of the result whether `rows`
      is an array, a cursor or a stream. Use `#[row.copy | row <- rows]`
      for an independent snapshot of each row.
-     For a method selected by
-     result type, such as `collect`, its signature determines which parts
+   - In an array built directly by `produce collect:`, the producer
+     transfers ownership of its rows if each `yield` gives a fresh row or
+     moves a uniquely owned local on its last read. A local created outside
+     a loop cannot move into the array on each iteration. A forwarded
+     emitter or a collector that can store one item more than once keeps
+     the conservative sharing rule. This transfer inserts no copies.
+   - For a method selected by result type, such as `collect`, its signature determines which parts
      may be shared. Determining the outer type selects the method even if
      the types of its elements are still open.
    - A callback stored in an aggregate must meet the same result

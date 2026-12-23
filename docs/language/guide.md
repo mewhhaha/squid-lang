@@ -1754,6 +1754,20 @@ input. Copy just the row you want to edit with `let draft = row.copy`.
 If every row needs to change, `#[row.copy | row <- source]` makes the
 copies in one traversal.
 
+If you're building rows from scratch, yield them directly. The resulting
+array owns each new row, so the caller can edit it in place.
+
+```squid
+func table (n: U32): #[#[U32]] =>
+  return produce collect:
+    for i in 0..n:
+      yield #[i, i + 1]
+```
+
+You can also name a new row inside the loop and `yield row` on its last
+use. To keep using the same row for several iterations, `yield row.copy`
+gives each position an independent copy.
+
 Prefer `produce` when you supply the rows. The consumer chooses what to
 keep, and its state can contain a row you just lent it. A hand-written
 driver must leave that state private. For example, `give` can pass a row

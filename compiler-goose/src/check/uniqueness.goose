@@ -44,6 +44,7 @@ import check.typed_staging;
 import std;
 import dictionary;
 import check.core;
+import check.capability_flow;
 import check.effects;
 import check.types;
 import check.storage_types;
@@ -150,6 +151,9 @@ struct Join {
 }
 
 root struct Analyzer {
+    // The hidden step of a producer currently feeding a single-store array.
+    // Forwarding it or emitting shared storage clears the proof.
+    array_step: u32 = 0,
     facts: Fact[>..<] = [],
     // Per binding: the innermost loop around its definition, or 0, and the
     // root of the function or closure that defines it.
@@ -2534,6 +2538,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
     panic => { return Value { exits: true, .. }; },
     reference => {
         let target = m.reference(id);
+        if self_.array_step != 0 && !self_.heads[id] && m.localBinding(id) == self_.array_step { self_.array_step = 0; }
         // A function that takes over a parameter is only ever called in
         // full, which `apply` and `call` see before this.
         if !self_.lent_arguments[id] && !self_.lent_constant {
@@ -3275,6 +3280,17 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             // With all its arguments the call only borrows them. A part
             // of the result that borrows (a function, when arguments are
             // still missing) may hold them, so then they are shared.
+            let capture_mark = self_.loans.len;
+            var checking_items = false;
+            if !self_.dry && shared_items && self_.array_step == 0 && count == 1 {
+                var producer = n.b;
+                if tag == core::Tag.call { producer = m.call(id).arguments[0]; }
+                if producer != 0 && m.node(producer).tag == core::Tag.closure && m.node(producer).b != 0 &&
+                   collectsOnce(self_, m, binding, n.ty, m.typeOf(producer)) {
+                    self_.array_step = m.closure(producer).parameter.binding;
+                    checking_items = true;
+                }
+            }
             let holder = shared_items || lends(self_, m, n.ty) || (unresolved && openType(self_, m, n.ty)) || (returns_lent && (holds(self_, m, n.ty) || openType(self_, m, n.ty)));
             var non_esc: u32 = 0;
             if holder && !unresolved && !shared_items { non_esc = nonEscaping(self_, m, binding, count); }
@@ -3340,6 +3356,13 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             var fact: Fact = none;
             // (a result of a type that is not known yet is its caller's too)
             if !returns_lent && (owns(self_, m, n.ty) || openType(self_, m, n.ty)) { fact = deep; }
+            if checking_items && self_.array_step != 0 {
+                self_.array_step = 0;
+                if !lends(self_, m, n.ty) && !openType(self_, m, n.ty) {
+                    giveBackLoans(self_, capture_mark, LoanEnd.block_end);
+                }
+                return Value { fact: deep, exits: exits, .. };
+            }
             if shared_items { return Value { fact: shell, exits: exits, weakened_site: id, .. }; }
             if partial { fact = once; }
             return Value { fact: fact, exits: exits, .. };
@@ -4282,6 +4305,30 @@ recursive fn selectedLoan(self_: Analyzer&, m: const Module&, binding: u32, vari
         }
     }
     return loan;
+}
+// Even an ordinary array collector can receive each item twice if a
+// replacement driver calls the supplied step more than once.
+fn collectsOnce(self_: Analyzer&, m: const Module&, binding: u32, result: u32, producer: u32) -> bool {
+    if binding == 0 || m.types.node(result).tag != types::Tag.array { return false; }
+    var collector = binding;
+    if m.binding(binding).capability_parameters.direct_op == squid_check_capability_flow::collect_result {
+        let goals = m.binding(binding).scheme.obligations;
+        for goal in m.obligations[goals.start..goals.start + goals.len] {
+            if goal.kind == types::ObligationKind.result_dispatch {
+                collector = memberBinding(self_, m, result, goal.name);
+                break;
+            }
+        }
+    }
+    if collector == 0 || m.binding(collector).capability_parameters.direct_op != squid_check_capability_flow::collect_once { return false; }
+    for method in m.associated {
+        if method.member == 0 { continue; }
+        let name = m.fieldSpelling(method.member);
+        if !name.present || name.value != "drive_steps" { continue; }
+        let driver = memberBinding(self_, m, producer, method.member);
+        return driver != 0 && m.binding(driver).capability_parameters.direct_op == squid_check_capability_flow::forwards_step;
+    }
+    return false;
 }
 fn callLoanCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> Fact {
     let result = declaredResult(self_, m, binding);
@@ -5239,11 +5286,15 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
         if lent != (phase == 0) { continue; }
         if lent {
             let is_stored = position < 32 && ((stored_mask >> (position as! u32)) & 1) != 0;
-            if is_stored {
+            let emitted = self_.array_step != 0 && callee_binding == self_.array_step && position == 1;
+            if is_stored || emitted {
                 let value = visit(self_, m, child);
+                if emitted { checkStoredStream(self_, m, child, value); }
                 exits = exits || value.exits;
                 let given = taken(self_, m, child, value);
-                if !single_store || !ownedAs(self_, m, given, ty, 0) {
+                if emitted {
+                    if !ownedAs(self_, m, given, ty, 0) { self_.array_step = 0; }
+                } else if !single_store || !ownedAs(self_, m, given, ty, 0) {
                     weakened = true;
                     if weakened_site == 0 { weakened_site = child; }
                 }
