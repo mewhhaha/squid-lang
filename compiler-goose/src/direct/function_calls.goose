@@ -594,6 +594,26 @@ recursive fn bindingCapturedInBody(m: const Module&, id: u32, binding: u32, left
     }
 }
 
+// The single append in a for loop binds the state, item and update,
+// then returns continue_with. Deliver that expression to the inline
+// result slot directly, as for a hand-written step.
+recursive fn inlineLambdaBody(g: Generator&, f: Fn&, body: u32, kc: const KnownClosure&, args: Vals) -> Val, Error {
+    if args.len == 2 && kc.cap_count == 0 {
+        let m .= g.units[f.unit - 1];
+        let root = peelStreamExpr(m, body);
+        if root != 0 && m.node(root).tag == core::Tag.block_ && m.node(root).c == 0 &&
+            m.children(root).len == 4 && streamPush(g, kc, g.s.vals[args.start].ty) {
+            let stmts = m.children(root);
+            for id in stmts[..3] {
+                let value, error = stmt(g, f, id);
+                if error != Error.none || value.ty == wasmty::never { return value, error; }
+            }
+            return stmt(g, f, m.node(stmts[3]).a);
+        }
+    }
+    return stmt(g, f, body);
+}
+
 recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, operation_frame: u32 = 0xffffffff) -> Val, bool, Error {
     if f.inline_depth >= 20 {
         return neverVal(), false, Error.none;
@@ -910,7 +930,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         }
     }
     let first_closure = f.known_closures_len;
-    let body_val, b_err = stmt(g, f, delivery);
+    let body_val, b_err = inlineLambdaBody(g, f, delivery, kc, eval_args);
     if threaded { f.loop_cell = saved_cell; }
     f.inline_operation_frame = saved_frame;
     f.lexical_len = saved_lexical;
