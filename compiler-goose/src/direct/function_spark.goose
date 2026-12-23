@@ -5471,25 +5471,13 @@ struct StreamReduction {
 
 // A push stream carries Step acc. Only optimize adapters whose structure
 // proves that every visited element continues, including rejected elements.
-fn streamPayload(g: Generator&, ty: Ty) -> Ty {
-    if tagOf(g, ty) != wasmty::Tag.nominal { return 0; }
-    let cases, err = g.types.variants(ty);
-    if err != Error.none || cases.len != 1 { return 0; }
-    let payload = g.types.variant_payloads[cases.payloads];
-    if tagOf(g, payload) != wasmty::Tag.record || g.types.node(payload).b != 2 ||
-        g.types.findField(payload, g.types.fieldName("more")) != 0 ||
-        g.types.findField(payload, g.types.fieldName("value")) != 1 ||
-        g.types.recordField(payload, 0).ty != wasmty::boolean { return 0; }
-    return g.types.recordField(payload, 1).ty;
-}
-
 // Every nested producer wraps the running step in another Step. Each
 // wrapper adds one Boolean before the single U32 accumulator.
 fn nestedSteps(g: Generator&, value: Val) -> u32 {
     if value.len < 3 || value.len > stream_pipeline_limit { return 0; }
     var ty = value.ty;
     for _ in 1..value.len {
-        ty = streamPayload(g, ty);
+        ty = g.types.stepPayload(ty);
         if ty == 0 { return 0; }
     }
     if ty != wasmty::u32_ { return 0; }
@@ -5498,7 +5486,7 @@ fn nestedSteps(g: Generator&, value: Val) -> u32 {
 
 fn stepAccumulator(g: Generator&, value: Val) -> Ty {
     if value.len != 2 && value.len != 3 { return 0; }
-    let acc = streamPayload(g, value.ty);
+    let acc = g.types.stepPayload(value.ty);
     if acc == 0 { return 0; }
     if value.len == 2 && acc == wasmty::u32_ { return acc; }
     if value.len == 3 && tagOf(g, acc) == wasmty::Tag.tuple {
@@ -5876,7 +5864,7 @@ fn streamPairBindings(m: const Module&, stmt: u32, param: u32) -> u32, u32 {
 // A direct continue_with constructor introduces a true flag and forwards
 // every word of its argument. Only fresh inline results can carry this fact.
 fn noteStepSeed(g: Generator&, f: Fn&, target: BindingRef, root: u32, param: u32, arg: Val, result: Val) {
-    if param == 0 || arg.len + 1 != result.len || streamPayload(g, result.ty) != arg.ty { return; }
+    if param == 0 || arg.len + 1 != result.len || g.types.stepPayload(result.ty) != arg.ty { return; }
     let m .= g.units[target.unit - 1];
     let flag, value = streamStepFields(m, forwardingRoot(m, root));
     if flag == 0 || !isConstIntVal(m, flag, 1) || localRef(m, value) != param { return; }
@@ -6357,7 +6345,7 @@ fn extremumCall(g: Generator&, kc: const KnownClosure&, id: u32, acc: u32, x: u3
 recursive fn planGroup(g: Generator&, f: const Fn&, state: Val, callback: Val, item: Ty, flags: u32,
     plan: GroupStep[16]&, count: i64&) -> bool {
     if state.len == 0 || callback.len != 2 || tagOf(g, callback.ty) != wasmty::Tag.function { return false; }
-    let payload = streamPayload(g, state.ty);
+    let payload = g.types.stepPayload(state.ty);
     let outer = g.types.node(callback.ty);
     if payload == 0 || outer.a != payload || tagOf(g, outer.b) != wasmty::Tag.function { return false; }
     let layout, err = g.types.layout(payload);
@@ -6438,7 +6426,7 @@ fn prepareGroupStep(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state:
         let child = streamYieldTarget(g, f, idx, tm.children(suite), acc, element, selection);
         if child < 0 || !selection.consecutive { return 0, 0; }
         callback = kc.caps[0];
-        root = Val { streamPayload(g, state.ty), state.start + 1, state.len - 1 };
+        root = Val { g.types.stepPayload(state.ty), state.start + 1, state.len - 1 };
         root_flags >>= 1;
     }
     // Each node owns a distinct flag in the bounded carry. A single
@@ -6647,10 +6635,11 @@ fn streamPush(g: Generator&, kc: const KnownClosure&, payload: Ty) -> bool {
 // prefix can skip input even if the remaining consumer is opaque. Only a
 // complete match ending in continue_with (push acc x) may cache the array.
 fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u32,
-    bounds: StreamBound[8]&, depth: u32&, selection: StreamSelection&) -> Ty {
+    bounds: StreamBound[8]&, depth: u32&, selection: StreamSelection&, first_only: bool = false) -> Ty {
     var idx = first;
     var ty = payload;
-    for _ in 0..stream_pipeline_limit {
+    for hop in 0..stream_pipeline_limit {
+        if first_only && hop != 0 { return 0; }
         if idx < 0 || ty == 0 { return 0; }
         let kc = f.known_closures[idx];
         if kc.cap_count == 0 {
@@ -6692,7 +6681,7 @@ fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u3
             ty = pair[1];
             idx = next;
         } else {
-            ty = streamPayload(g, ty);
+            ty = g.types.stepPayload(ty);
             if ty == 0 { return 0; }
             idx = streamYieldTarget(g, f, idx, stmts, acc, x, selection, depth);
             if idx < 0 { return 0; }
@@ -6710,6 +6699,17 @@ fn hasStreamSkip(bounds: const StreamBound[8]&, depth: u32, start: u32 = 0) -> b
     return false;
 }
 
+fn forwardsStreamStep(g: Generator&, f: Fn&, kc: const KnownClosure&, seed: Val) -> bool {
+    if kc.cap_count == 0 || !g.hasUnit(kc.unit) { return false; }
+    let first = findKnownClosure(f, kc.fn_local, kc.env_local);
+    if first < 1 { return false; }
+    var bounds: StreamBound[8] = [StreamBound.forward; 8];
+    var depth: u32 = 0;
+    var selection = StreamSelection { consecutive: true, .. };
+    let _ = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth, selection, true);
+    return selection.forwards;
+}
+
 fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val, repetitions: u32 = 0) -> bool {
     if step.len != 2 || tagOf(g, step.ty) != wasmty::Tag.function { return false; }
     let first = findKnownClosure(f, w(g, step, 0), w(g, step, 1));
@@ -6718,7 +6718,9 @@ fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val, repetitions:
     // This is an inlining decision only. A candidate filter is worth
     // following until the loop can prove (or reject) consecutive values.
     var selection = StreamSelection { consecutive: true, .. };
-    let array = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth, selection);
+    let extra = repetitions >= stream_pipeline_limit;
+    let array = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth, selection, extra);
+    if extra { return selection.forwards; }
     if hasStreamSkip(bounds, depth) { return true; }
     if repetitions == 0 { return false; }
     // With a statically known map/filter continuation the next call
@@ -7048,6 +7050,31 @@ fn singleStreamTraversal(g: Generator&, m: const Module&, root: u32, step: u32, 
         streamField(m, send.a, localRef(m, source.a), "drive_steps"));
 }
 
+// A map or filter binds a driver once, applies it to a new step and
+// the incoming seed, and returns its result. A take wraps the seed with
+// a remaining count. The callback walk checks the actual forwarding.
+fn singleStreamAdapter(m: const Module&, body: const core::Body&, take: bool) -> bool {
+    let params = m.bodyParameters(body);
+    if params.len != 4 { return false; }
+    let suite = unwrapStreamBody(m, body.root);
+    if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { return false; }
+    let stmts = m.children(suite);
+    if stmts.len != (if take { 5 } else { 3 }) { return false; }
+    let items = m.node(stmts[0]);
+    let out = m.node(stmts[if take { 2 } else { 1 }]);
+    if items.tag != core::Tag.bind || capturedDriver(m, items.b, params[1].binding) == 0 ||
+        out.tag != core::Tag.bind { return false; }
+    let ok, driver, cb, seed = matchCurriedApply2(m, out.b);
+    if !ok || driver != items.a || m.node(cb).tag != core::Tag.closure { return false; }
+    if !take {
+        let ret = m.node(stmts[2]);
+        return ret.tag == core::Tag.return_ && localRef(m, ret.a) == out.a && localRef(m, seed) == params[3].binding;
+    }
+    if m.node(stmts[1]).tag != core::Tag.if_stmt || m.node(seed).tag != core::Tag.product { return false; }
+    let pair = m.children(seed);
+    return pair.len == 2 && localRef(m, pair[0]) == params[0].binding && localRef(m, pair[1]) == params[3].binding;
+}
+
 // A suffix does not report how many items preceded it. Only move a
 // downstream skip across a single traversal. A chain or flat_map needs
 // the unspent count for later producers. Stop at opaque calls and lambdas.
@@ -7085,22 +7112,8 @@ fn wholeStreamSkips(g: Generator&, f: Fn&) -> u32 {
                 localRef(m, args[3]) != params[params.len - 1].binding { break; }
             continue;
         }
-        // map, filter and take each bind the input driver and call it just once.
-        // matchStreamPipeline checks the callbacks and their counter layout.
-        let take = name == "take" && stmts.len == 5;
-        if params.len != 4 || (!take && ((name != "map" && name != "filter") || stmts.len != 3)) { break; }
-        let items = m.node(stmts[0]);
-        let out = m.node(stmts[if take { 2 } else { 1 }]);
-        if items.tag != core::Tag.bind || capturedDriver(m, items.b, params[1].binding) == 0 ||
-            out.tag != core::Tag.bind { break; }
-        let ok, driver, cb, seed = matchCurriedApply2(m, out.b);
-        if !ok || driver != items.a || m.node(cb).tag != core::Tag.closure { break; }
-        if take {
-            if m.node(stmts[1]).tag != core::Tag.if_stmt || m.node(seed).tag != core::Tag.product { break; }
-            let pair = m.children(seed);
-            if pair.len != 2 || localRef(m, pair[0]) != params[0].binding ||
-                localRef(m, pair[1]) != params[3].binding { break; }
-        } else if localRef(m, seed) != params[3].binding { break; }
+        if name != "map" && name != "filter" && name != "take" { break; }
+        if !singleStreamAdapter(m, body, name == "take") { break; }
     }
     return count;
 }
@@ -7131,7 +7144,7 @@ fn prepareStreamSuffix(g: Generator&, f: Fn&, root: u32, params: const u32[16]&,
     if offset.ty != wasmty::u32_ || tagOf(g, source.ty) == wasmty::Tag.function ||
         !streamSuffixBridge(g.units[f.unit - 1], root, params) { return Error.none; }
     let seed, _ = bindGet(g, f, params[3]);
-    if seed.len == 0 || isShadowVal(g, seed) || streamPayload(g, after) != seed.ty { return Error.none; }
+    if seed.len == 0 || isShadowVal(g, seed) || g.types.stepPayload(after) != seed.ty { return Error.none; }
     var available = wholeStreamSkips(g, f);
     if available == 0 { return Error.none; }
     var bounds: StreamBound[8] = [StreamBound.forward; 8];
@@ -7268,7 +7281,7 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
     let stepped = tagOf(g, state.ty) == wasmty::Tag.nominal;
     if stepped {
         if state.len != 3 { return false, Error.none; }
-        let payload = streamPayload(g, state.ty);
+        let payload = g.types.stepPayload(state.ty);
         if payload == 0 || tagOf(g, payload) != wasmty::Tag.array { return false, Error.none; }
         let body = unwrapStreamBody(m, info.body);
         if body == 0 || (m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_) { return false, Error.none; }
@@ -7356,7 +7369,7 @@ fn streamCursor(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration:
     for carry, ci in m.loopCarries(id) {
         let state = g.s.vals[iteration.start + ci];
         if carry.backedge == 0 || state.len != 3 { continue; }
-        let payload = streamPayload(g, state.ty);
+        let payload = g.types.stepPayload(state.ty);
         if payload == 0 || tagOf(g, payload) != wasmty::Tag.array { continue; }
         let push, step = cursorPush(m, info.body, carry.iteration, carry.backedge, 0);
         if push == 0 { continue; }
@@ -7396,7 +7409,7 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
     if carries.len != 1 || carries[0].backedge == 0 { return false; }
     let state = g.s.vals[iteration.start];
     if state.len < 2 { return false; }
-    let payload = streamPayload(g, state.ty);
+    let payload = g.types.stepPayload(state.ty);
     if payload == 0 { return false; }
     let pat = m.pattern(info.pattern);
     if pat.tag != core::PatternTag.bind { return false; }

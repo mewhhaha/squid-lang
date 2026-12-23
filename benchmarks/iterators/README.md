@@ -20,6 +20,10 @@ Additional suites measure longer pipelines and short inner loops.
 nonzero start, windows, chunks, strides and chained streams.
 [Transformers](transformers.sq) covers 14 operations including enumeration,
 adjacent pairs, prefix sums, duplicate removal and nested streams.
+[Layers](layers.sq) compares `iter.map` and `iter.filter` with equivalent
+`produce` loops. The map callbacks capture the range length. Stages run
+in groups of four so the same helpers exercise eight, twelve and sixteen
+stages. The mixed chains alternate a map and a filter.
 [Snapshots](snapshots.sq) builds four-word rows, copies them, edits the
 first word of every copy and sums both versions. Compare `rows.copy`
 with copying one row at a time from an array or a stream. The repeated
@@ -125,6 +129,7 @@ python3 benchmarks/iterators/run.py
 python3 benchmarks/iterators/run.py --backend v8
 python3 benchmarks/iterators/run.py --suite reductions --size 16384
 python3 benchmarks/iterators/run.py --suite transformers --size 8191 --backend v8
+python3 benchmarks/iterators/run.py --suite layers --size 8191
 python3 benchmarks/iterators/run.py --suite slices --size 65536
 python3 benchmarks/iterators/run.py --suite sequences --size 8191
 python3 benchmarks/iterators/run.py --suite choices --size 16385

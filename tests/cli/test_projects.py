@@ -174,6 +174,47 @@ io run (n: U32): U32 => select (n == 0) (iter.range 1 11) |> iter.take 2 |> iter
                 self.assertIn("one accumulator type", issue["message"])
                 self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_nested_yields_follow_the_step_constructors(self):
+        # Sixteen nested producers cross the ordinary boxing threshold.
+        # Count visits before the maps so a missed cancellation is visible.
+        self.entry.write_text("""import * as iter from "std/iter"
+@[inline]
+func mapped (f: a -> b ! { | e }) -> (xs: [a]): [b] => produce:
+  for x in xs:
+    use y <- f x
+    yield y
+
+io run (n: U32): #[U32] =>
+  let (seen, total) = @state.run 0u32 (func () =>
+    use result <- iter.range 0 16
+      |> mapped (func x =>
+        use count <- @state.get (func () => return 0u32)
+        use _ <- @state.set (count + 1)
+        return x)
+""" + "      |> mapped (func x => x + 1)\n" * 16 + """      |> iter.take n
+      |> iter.sum
+    return result)
+  return #[seen, total]
+""")
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        stop = "return $Step { more: false, value }"
+        self.assertEqual(original.count(stop), 1)
+        sources = {prelude: original.replace(stop, stop.replace("false", "true"))}
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "0"), "#[0, 0]")
+            self.assertEqual(cli("run", self.wasm, "run", "3"), "#[3, 51]")
+            edited = server.build(sources=sources)
+            self.assertTrue(edited.success, edited.diagnostics)
+            with self.session() as fresh:
+                self.assertEqual(edited.wasm, fresh.build(sources=sources).wasm)
+            self.wasm.write_bytes(edited.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "3"), "#[16, 376]")
+            self.assertEqual(server.build(sources={prelude: original}).wasm, baseline.wasm)
+
     def test_collection_inference_follows_the_loop_seed(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/stream_seeds").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())

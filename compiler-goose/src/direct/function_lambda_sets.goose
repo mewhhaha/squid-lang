@@ -347,7 +347,7 @@ fn getOrCreateCanonicalLambda(g: Generator&, f: Fn&, unit: u32, node: u32, ty: T
 // Attaches a lazy `KnownClosure` (zero Wasm emitted!) for a singleton `lambda`
 // at `(fn_local, env_local)` of concrete function type `ty`.
 fn recordSingletonLambda(g: Generator&, f: Fn&, lambda: u32, fn_local: u32, env_local: u32, ty: Ty, id: u32) {
-    if f.known_closures_len >= 64 || (g.s.replaying && !g.s.reuse_analysis) { return; }
+    if f.known_closures_len >= f.known_closures.len || (g.s.replaying && !g.s.reuse_analysis) { return; }
     if tagOf(g, ty) != wasmty::Tag.function { return; }
     if findKnownClosure(f, fn_local, env_local) >= 0 { return; }
     let kind = squid_direct_lambda_sets::lambdaKind(g, lambda);
@@ -427,7 +427,7 @@ fn recordSingletonLambda(g: Generator&, f: Fn&, lambda: u32, fn_local: u32, env_
 
 // Checks whether a lambda set narrows to a single type-compatible member at `ty`.
 fn recordFilteredSingleton(g: Generator&, f: Fn&, set_off: u32, set_len: u32, fn_local: u32, env_local: u32, ty: Ty, id: u32) {
-    if set_len == 0 || f.known_closures_len >= 64 || (g.s.replaying && !g.s.reuse_analysis) { return; }
+    if set_len == 0 || f.known_closures_len >= f.known_closures.len || (g.s.replaying && !g.s.reuse_analysis) { return; }
     if set_len == 1 {
         recordSingletonLambda(g, f, squid_direct_lambda_sets::setMember(g, set_off, 0), fn_local, env_local, ty, id);
         return;
@@ -547,7 +547,7 @@ fn noteLambdaSet(g: Generator&, f: Fn&, id: u32, value: Val&) {
         recordTargets(g, f, value, id, off, len);
         return;
     }
-    if f.known_closures_len >= 64 { return; }
+    if f.known_closures_len >= f.known_closures.len { return; }
     if value.len > 16 { return; }
     let f_off, f_count = squid_direct_lambda_sets::nodeFieldsOf(g, f.unit, id);
     if f_count == 0 { return; }
