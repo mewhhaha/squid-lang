@@ -139,6 +139,41 @@ io run (n: U32): U32 => count #[func (x: U32) => return use Event.read x]
                 self.assertEqual(source[error["start"]:error["end"]], "count")
                 self.assertEqual(server.build().wasm, good.wasm)
 
+    def test_stream_branches_share_one_accumulator_type(self):
+        prefix = """import * as iter from "std/iter"
+func select (every: Bool) -> (xs: [U32]): [U32] => produce:
+"""
+        loop = """  let index = 0u32
+  for x in xs:
+    index := self + 1
+    if every or index % 2 == 0:
+      yield x
+"""
+        entry = """
+io run (n: U32): U32 => select (n == 0) (iter.range 1 11) |> iter.take 2 |> iter.sum
+"""
+        self.entry.write_text(prefix + loop + entry)
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "0"), "3")
+            self.assertEqual(cli("run", self.wasm, "run", "1"), "6")
+            for first, code in [("xs yield", "infinite_type"),
+                                ("for x in xs:\n      yield x", "type_mismatch")]:
+                counted = loop.replace("every or ", "")
+                second = "".join("  " + line for line in counted.splitlines(keepends=True))
+                source = prefix + f"  if every:\n    {first}\n  else:\n" + second + entry
+                bad = server.build(sources={self.entry: source})
+                self.assertFalse(bad.success)
+                self.assertEqual(len(bad.diagnostics), 1, bad.diagnostics)
+                issue = bad.diagnostics[0]
+                self.assertEqual(issue["code"], code)
+                self.assertEqual(issue["start"], source.rindex("xs"))
+                self.assertEqual(source[issue["start"]:issue["end"]], "xs")
+                self.assertIn("one accumulator type", issue["message"])
+                self.assertEqual(server.build().wasm, baseline.wasm)
+
     def test_collection_inference_follows_the_loop_seed(self):
         for path in (ROOT / "compiler-goose/tests/fixtures/stream_seeds").glob("*.sq"):
             (self.tmp / path.name).write_bytes(path.read_bytes())

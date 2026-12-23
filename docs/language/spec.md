@@ -878,6 +878,9 @@ Range       = Expression ".." Expression
   as in `Result [a, b]`. The stream carries a fresh accumulator type and
   an effect row shared by the consumer step and the traversal. Its
   representation is `(own s -> (a -> Step s ! { | e })) -> (own s -> Step s ! { | e })`.
+  All uses of the same stream binding must agree on `s`, including
+  uses in mutually exclusive branches. A loop's accumulator includes
+  the values it carries between items.
   A named stream is consumed by a read, including transfer to another
   binding. The new name receives the remaining traversal and keeps any
   input loans live until its last use. The ordinary control-flow rules

@@ -2164,6 +2164,21 @@ the resulting state. An outer stop skips the inner finalizer. A regular
 destination. A plain `do:` opens a separate result scope. Keep emissions
 in statement suites, loops and conditionals.
 
+One stream has one accumulator type. The accumulator is the state a loop
+passes from one item to the next. If one branch forwards `xs` directly
+and another loops over `xs` with a counter, the two branches ask for
+different state. Move the choice inside the loop so both paths carry
+the same counter.
+
+```squid
+func select (every: Bool) -> (xs: [U32]): [U32] => produce:
+  let index = 0u32
+  for x in xs:
+    index := self + 1
+    if every or index % 2 == 0:
+      yield x
+```
+
 To share a source definition across consumers with different accumulator
 types, declare the step and the owned initial state as parameters of a named
 source function and pass them to the comprehension.
