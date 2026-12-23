@@ -1,0 +1,90 @@
+// Groups of lanes inside elements load and store as one vector. Each result
+// must stay the same however the lanes are used afterwards.
+import * as simd from "std/simd"
+
+type Box = { tag: U8, low: simd.F32x4, high: (F32, F32, F32, F32), id: U32 }
+type Plain = { top: F32, bounds: simd.F32x4, mask: simd.U32x4, at: U32 }
+type Wide = { size: U32, pair: simd.F64x2, bits: simd.U64x2 }
+type Shape is data = $None | $Some (simd.F32x4, U32) | $Two { a: simd.U32x4, b: simd.U32x4 }
+
+func f (n: U32): F32 => @u32.to_f32 n
+func plain (n: U32): Plain =>
+  { top: f n, bounds: simd.f32_add (simd.f32_splat (f n)) (0.0, 1.0, 2.0, 3.0), mask: (n, n + 1, n + 2, n + 3), at: n * 7 }
+func plains (n: U32): #[Plain] => #[plain i | i <- 0..n]
+func add4 ((a, b, c, d): simd.U32x4): U32 => a + b * 3 + c * 5 + d * 7
+func sum4 (lanes: simd.F32x4): U32 => (simd.f32_sum lanes).to_u32
+
+io vectors (n: U32): U32 =>
+  let t: U32 = 0
+  for p in plains n:
+    t := self * 3 + sum4 (simd.f32_mul p.bounds (1.0, 2.0, 3.0, 4.0)) + add4 (simd.u32_add p.mask (1, 1, 1, 1)) + p.at
+  return t
+io scalars (n: U32): U32 =>
+  let t: U32 = 0
+  for p in plains n:
+    let (a, _, c, _) = p.bounds
+    let (_, x, _, y) = p.mask
+    t := self * 3 + (a + c * 2.0 + p.top).to_u32 + x * y + add4 (simd.u32_shl 1 p.mask)
+  return t
+io replaced (n: U32): U32 =>
+  let xs = plains (n + 1)
+  if xs.length == 0: return 0
+  let held = xs[0]
+  for i in 0..xs.length:
+    let old = xs[i]
+    xs[i].bounds := simd.f32_max old.bounds held.bounds
+    xs[i].mask := simd.u32_xor old.mask held.mask
+    xs[i].top := 2.0
+    if xs.length > 0: xs[0].mask := simd.u32_add old.mask held.mask
+  let t: U32 = 0
+  for p in xs:
+    t := self * 5 + add4 p.mask + sum4 p.bounds + p.top.to_u32 + p.at
+  return t + add4 held.mask + sum4 held.bounds
+io carried (n: U32): U32 =>
+  let best = plain 0
+  let last = best
+  for p in plains n:
+    last := best
+    if simd.any_true (simd.f32_gt p.bounds best.bounds) and p.at % 3 != 1: best := p
+  return add4 best.mask + sum4 best.bounds * 11 + add4 last.mask * 13 + sum4 last.bounds
+io boxes (n: U32): U32 =>
+  let xs: #[Box] = #[]
+  for i in 0..n:
+    let v = simd.f32_splat (f i)
+    xs := self.push { tag: 7u8, low: v, high: simd.f32_sub v (1.0, 2.0, 3.0, 4.0), id: i }
+  let t: U32 = 0
+  while xs.length > 0:
+    let (rest, last) = xs.pop
+    xs := rest
+    t := self + sum4 (simd.f32_abs last.high) + sum4 last.low * 3 + last.id
+    if t % 4 == 1 and xs.length > 0:
+      let (rest, _) = xs.pop
+      xs := rest
+  return t
+io wides (n: U32): U32 =>
+  let xs: #[Wide] = #[{ size: i, pair: simd.f64_mul (2.0, @u32.to_f64 i) (3.0, 0.5), bits: (i.to_u64, 5u64) } | i <- 0..n]
+  let t: U32 = 0
+  for x in xs:
+    let (a, b) = simd.f64_add x.pair x.pair
+    let (c, d) = simd.u64_add x.bits x.bits
+    t := self * 3 + a.to_u32 + b.to_u32 + (c + d).to_u32 + x.size
+  return t
+io shapes (n: U32): U32 =>
+  let xs: #[Shape] = #[if i % 3 == 0 then $None else if i % 3 == 1 then $Some (simd.f32_splat (f i), i) else $Two { a: simd.u32_splat i, b: (i, 1, 2, 3) } | i <- 0..n]
+  let t: U32 = 0
+  for x in xs:
+    t := self * 3 + (case x of
+      $None => 1
+      $Some (v, k) => sum4 v + k
+      $Two { a, b } => add4 (simd.u32_add a b))
+  return t
+// Reading lanes of one element after writing another through the same array.
+io aliased (n: U32): U32 =>
+  let xs: #[simd.U32x4] = #[(i, i * 2, i * 3, i * 4) | i <- 0..n + 2]
+  if xs.length < 2: return 0
+  let first = xs[0]
+  let second = xs[1]
+  xs[0] := simd.u32_add second (1, 1, 1, 1)
+  xs[1] := first
+  let (a, b, c, d) = xs[0]
+  return add4 first * 100 + add4 second * 10 + add4 xs[1] + a * b + c * d
