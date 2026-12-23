@@ -21814,6 +21814,25 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         },
     }
+    if !selective_resize {
+        // The body may resize or replace anything, but an owner that is open
+        // around the loop keeps its table entry. Look those up only once.
+        var used: u32[16] = [0; 16];
+        var used_len: i64 = 0;
+        var budget: i64 = 2048;
+        collectLoopArrayUses(m, info.body, used, used_len, budget);
+        for binding in used[..used_len] {
+            var replaced = false;
+            for carry, ci in carries {
+                if carry.iteration == binding && (ci >= 64 || !carry_in_place[ci]) { replaced = true; break; }
+            }
+            if replaced || f.checked_grows_len >= 8 { continue; }
+            let owner, found = bindGet(g, f, binding);
+            if !found || !isMutableOwnerTag(tagOf(g, owner.ty)) { continue; }
+            if findDirectArray(f, binding) >= 0 || findDirectArrayBySlot(f, w(g, owner, 0)) >= 0 { continue; }
+            let _ = ensureCheckedGrow(g, f, owner);
+        }
+    }
     if selective_resize && f.checked_arrays_len < 14 {
         var hoist_ids: u32[16] = [0; 16];
         var hoist_len: i64 = 0;
