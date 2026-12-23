@@ -28,3 +28,21 @@ io last (n: U32): U32 =>
   let value = @storage.pop state.rows[0]
   if state.rows[0].length == 0: return value
   return state.rows[0][0]
+
+func score (state: own { rows: #[U32], events: #[U32] }) -> (kind: U32) =>
+  for i in 0..state.rows.length:
+    let row = state.rows[i]
+    if i == 0: state.events := self.push 1
+    if row > 0:
+      case kind of
+        0 => state.events := self.push row
+        1 => state.events := self.push (row + 1)
+        _ =>
+          for j in 0..3:
+            state.events := self.push (row + j)
+    state.rows[i] := row + state.events.length
+  return state
+
+io branches (kind: U32): #[U32] =>
+  let state = score { rows: #[1, 0, 2], events: #[] } kind
+  return state.rows
