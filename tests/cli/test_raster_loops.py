@@ -205,6 +205,19 @@ io leaf_loop (n: U32): #[U32] =>
         self.assertEqual(cli("run", skipped, "guarded", "3"), "#[]")
         subprocess.run(["node", HERE / "raster_loops.mjs", "spark", module], check=True)
 
+    def test_spark_carry_beside_a_fork(self):
+        fork = """
+io speculate (n: U32): U32 =>
+  let xs = #[n]
+  let score = fork xs:
+    xs[0] := 3
+    return xs[0]
+  return score + xs[0]
+"""
+        module, _ = self.build("spark_carry", "spark_carry_fork", lambda text: text + fork)
+        self.assertEqual(cli("run", module, "speculate", "5"), "8")
+        subprocess.run(["node", HERE / "raster_loops.mjs", "spark", module], check=True)
+
     def test_vector_result(self):
         module, wat = self.build("vector_result")
         main = body(wat, "main")

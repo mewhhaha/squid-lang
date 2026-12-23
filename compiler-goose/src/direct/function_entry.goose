@@ -17,6 +17,14 @@ namespace intmap = squid_support_intmap;
 import .function;
 
 // A body that begins at the top of the generator's stacks.
+// Whether code emitted into `f` has to cope with an open fork journal.
+inline fn mayFork(g: Generator&, f: const Fn&) -> bool { return g.runtime_().has_fork && f.may_fork; }
+// Drops the fork handling from an instance that no fork can affect.
+fn scopeFork(g: const Generator&, f: Fn&, key: const InstanceKey&) {
+    if key.kind == emit::InstanceKind.named { f.may_fork = !squid_direct_map::contains(g.s.fork_free, squid_direct_fork_reach::key(key.unit, key.id)); }
+    else if key.kind == emit::InstanceKind.lambda { f.may_fork = !squid_direct_map::contains(g.s.fork_free, squid_direct_fork_reach::closureKey(key.unit, key.id)); }
+}
+
 fn newFn(g: Generator&, unit: u32, instance_id: u32) -> Fn {
     g.s.serial += 1;
     return Fn { sites_base:reloc::mark(), unit: unit, instance_id: instance_id, serial: g.s.serial, handles_base: g.s.handles.len, handle_cells_base: g.s.handle_cells_len, code_base: g.s.code.len, locals_base: g.s.locals.len, shadows_base: g.s.v128_shadows.len, labels_base: g.s.labels.len, physical_labels_base: g.s.labels.len };
@@ -3615,7 +3623,7 @@ recursive fn directSubfieldsOwnSafe(g: Generator&, f: const Fn&, ty: Ty, check_s
     }
 }
 fn ownBoxedParamSafe(g: Generator&, f: const Fn&, m: const Module&, obligations: types::List, param_core_ty: TId, param_ty: Ty) -> bool {
-    if g.runtime_().has_fork { return false; }
+    if g.s.has_rt && mayFork(g, f) { return false; }
     let cb, cberr = copiedBox(g, f, param_ty, 0);
     if cberr != Error.none || !cb { return false; }
     var holds = coreTypeHoldsOwnedUnshared(g, m, param_core_ty, 0);
@@ -3649,6 +3657,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     let key = g.s.instances[id].key;
     let unit = key.unit;
     var f = newFn(g, unit, id);
+    scopeFork(g, f, key);
     f.env = g.s.instances[id].env;
     f.evidence_context = key.evidence_context;
     f.worker_spec = spec_idx;
@@ -4093,6 +4102,7 @@ fn emitWorkerWrapper(g: Generator&, id: u32, spec_idx: i64, scc_idx: i64) -> Err
     let key = g.s.instances[id].key;
     let spec = g.s.worker_specs[spec_idx];
     var wf = newFn(g, key.unit, id);
+    scopeFork(g, wf, key);
     let parameters = g.s.instances[id].parameters;
     let inputs = g.reserveVals(parameters.len);
     for at in 0..(parameters.len as i64) {
@@ -4198,6 +4208,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     var unit = key.unit;
     if !g.hasUnit(unit) { unit = g.s.instances[id].site; }
     var f = newFn(g, unit, id);
+    scopeFork(g, f, key);
     f.env = g.s.instances[id].env;
     f.evidence_context = key.evidence_context;
     let m .= g.units[unit - 1];

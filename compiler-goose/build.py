@@ -7,6 +7,7 @@ C through a C-host header and links only the ordinary Goose runtime/OS shim.
 """
 from __future__ import annotations
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
@@ -21,6 +22,7 @@ import subprocess
 import sys
 import time
 import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parent
 IDENTITY = ROOT / "src/source_identity.goose"
@@ -238,6 +240,8 @@ def write_identity(record: dict) -> None:
 
 
 BUILD_DEADLINE: float | None = None
+# Set when a sibling stage fails or the build is interrupted.
+STOP_STAGES = threading.Event()
 
 
 def call(stage: str, command: list[str], timeout: float) -> None:
@@ -271,6 +275,9 @@ def call(stage: str, command: list[str], timeout: float) -> None:
                 now = time.monotonic()
                 if now - started >= timeout:
                     reason = "time limit"
+                    break
+                if STOP_STAGES.is_set():
+                    reason = "stopped with the build"
                     break
                 # Stop a failed emission after collecting its first diagnostic.
                 # Later diagnostics do not justify another minutes-long traversal.
@@ -339,6 +346,33 @@ def cached_object(stage: str, source: Path, build: Path, compiler: list[str],
     return output
 
 
+def program_objects(source: Path, build: Path, compiler: list[str], flags: list[str],
+                    cc_digest: str, timeout: float, units: int) -> list[Path]:
+    """Compile the generated C, split into units that Clang can build side by side."""
+    if units == 1:
+        return [cached_object("compile program", source, build, compiler, flags, cc_digest, timeout)]
+
+    def compile_unit(unit: int) -> Path:
+        # goosew assigns each function to one of G_UNITS translation units.
+        defines = [f"-DG_UNITS={units}", f"-DG_UNIT={unit}"]
+        try:
+            return cached_object(f"compile program {unit + 1} of {units}", source, build,
+                                 compiler, flags + defines, cc_digest, timeout)
+        except BaseException:
+            STOP_STAGES.set()
+            raise
+
+    with ThreadPoolExecutor(min(units, os.cpu_count() or 1)) as pool:
+        jobs = [pool.submit(compile_unit, unit) for unit in range(units)]
+        try:
+            return [job.result() for job in jobs]
+        except BaseException:
+            STOP_STAGES.set()
+            for job in jobs:
+                job.cancel()
+            raise
+
+
 def write_embedded_bytes(header, name: str, data: bytes) -> None:
     header.write(f"_Alignas(8) static const unsigned char {name}[] =\n")
     octal = [f"\\{byte:03o}" for byte in range(256)]
@@ -365,12 +399,12 @@ def write_prelude_call(header, packet: bytes) -> None:
     header.write(");\n")
 
 
-def link_with_prelude(compiler, flags, obj, runtime, native_objects, link_flags,
+def link_with_prelude(compiler, flags, program, runtime, native_objects, link_flags,
                       output, build, timeout):
     with tempfile.TemporaryDirectory(dir=build, prefix="prelude-") as directory:
         tmp = Path(directory)
         bootstrap = tmp / output.name
-        objects = [str(obj), str(runtime), *map(str, native_objects)]
+        objects = [*map(str, program), str(runtime), *map(str, native_objects)]
         call("link bootstrap", compiler + flags + objects + link_flags + ["-o", str(bootstrap)], timeout)
 
         # The source guard and the image must describe the very same bytes
@@ -414,7 +448,7 @@ def link_with_prelude(compiler, flags, obj, runtime, native_objects, link_flags,
         embedded = tmp / "prelude.o"
         call("embed prelude", compiler + flags + ["-DSQUID_PRELUDE_DATA", "-I", str(tmp), "-I", str(build),
              "-c", str(ROOT / "native/prelude.c"), "-o", str(embedded)], timeout)
-        final_objects = [str(obj), str(runtime), *[str(embedded if path.stem.startswith("prelude-")
+        final_objects = [*map(str, program), str(runtime), *[str(embedded if path.stem.startswith("prelude-")
                          else path) for path in native_objects]]
         call("link program", compiler + flags + final_objects + link_flags + ["-o", str(output)], timeout)
 
@@ -438,6 +472,9 @@ def main() -> None:
                         help="selected Goose standard library; required for actual builds")
     parser.add_argument("--resource-root", action="append", default=[],
                         help="selected Goose stdlib/package resource tree to fingerprint")
+    parser.add_argument("--units", type=int,
+                        help="C translation units to compile side by side "
+                             "(default: one per CPU, or 1 with --release)")
     parser.add_argument("--inference-budget", type=int, default=1_000_000)
     parser.add_argument("--artifact-replay", action="store_true")
     parser.add_argument("--identity-only", action="store_true",
@@ -453,6 +490,11 @@ def main() -> None:
         args.resource_root.append(str(selected_stdlib))
     elif not (args.identity_only or args.generate_only):
         parser.error("--stdlib (or GOOSE_STDLIB) must select the library fingerprinted and loaded by this build")
+    if args.units is None:
+        # A release build keeps the program in one unit for whole-program inlining.
+        args.units = 1 if args.release else min(os.cpu_count() or 1, 16)
+    if not 1 <= args.units <= 64:
+        parser.error("units must be 1..64")
     if args.inference_budget < 1 or args.inference_budget > (1 << 64) - 1:
         parser.error("inference budget must be 1..18446744073709551615")
     if not math.isfinite(args.stage_timeout) or args.stage_timeout <= 0:
@@ -524,9 +566,9 @@ def main() -> None:
         suffix = ".exe" if sys.platform == "win32" else ""
         pending_output = args.output.with_name(f"{args.output.stem}.{os.getpid()}.tmp{suffix}")
         try:
-            obj = cached_object("compile program", program, objects, compiler,
-                                args.cflag, cc_digest, args.stage_timeout)
-            link_with_prelude(compiler, args.cflag, obj, runtime_object, native_objects,
+            program_units = program_objects(program, objects, compiler, args.cflag,
+                                            cc_digest, args.stage_timeout, args.units)
+            link_with_prelude(compiler, args.cflag, program_units, runtime_object, native_objects,
                               link_flags, pending_output, build, args.stage_timeout)
             pending_output.replace(args.output)
         finally:

@@ -5103,7 +5103,7 @@ recursive fn emitSeqLoopCore(
     let next_leaf_fn, nlerr = ensureSeqIterNextLeaf(g);
     if nlerr != Error.none { return nlerr; }
     var seq_red = ForInRedPlan {};
-    if !g.runtime_().has_fork {
+    if !mayFork(g, f) {
         seq_red = analyzeForInRedPlan(g, f, id, info, iteration, slots, elem_ty);
     }
     let reduce_words = elem_ty == wasmty::u32_ && seq_red.matched && !seq_red.is_record;

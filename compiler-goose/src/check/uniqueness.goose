@@ -3816,6 +3816,15 @@ fn memberForIdentity(self_: Analyzer&, m: const Module&, identity: types::Nomina
 // Whether `variable` occurs in `ty`; with `data`, not counting what is
 // under a function type. A shape this cannot read counts as holding it.
 fn occurs(m: const Module&, variable: u32, ty: u32, data: bool, depth: i64) -> bool {
+    if ty == variable { return true; }
+    if ty == 0 || ty >= m.types.nodes.len { return false; }
+    if depth <= 64 {
+        // Most queries end at the root, before the walk needs a memo.
+        let tag = m.types.node(ty).tag;
+        if tag == types::Tag.absent || tag == types::Tag.unit || tag == types::Tag.boolean || types::isNumeric(tag) || tag == types::Tag.never { return false; }
+        if tag == types::Tag.variable || tag == types::Tag.rigid || tag == types::Tag.bound { return false; }
+        if data && tag == types::Tag.function { return false; }
+    }
     var memo = WalkMemo {};
     return occursMemo(m, variable, ty, data, depth, memo);
 }
@@ -4074,19 +4083,18 @@ fn reader(self_: Analyzer&, m: const Module&, binding: u32) -> bool {
     self_.reader_arity[binding] = arity as! u8;
     let variables = m.types.list(scheme.variables);
     var found = false;
-    var has_param_var = false;
     var has_result_var = false;
     for variable in variables {
-        let in_result = keeps(m, scheme.root, arity as i64, variable);
-        if in_result { has_result_var = true; }
-        let in_lent_param = borrowedVariable(self_, m, binding, variable, own);
-        if in_lent_param { has_param_var = true; }
-        if in_result && in_lent_param { found = true; break; }
+        if !keeps(m, scheme.root, arity as i64, variable) { continue; }
+        has_result_var = true;
+        if borrowedVariable(self_, m, binding, variable, own) { found = true; break; }
     }
     // Comptime reflection (`#for #fields` / `val.(f)`) can link distinct
     // parameter and result type variables (e.g. `a -> t` or `t -> Maybe a`).
-    if !found && has_param_var && has_result_var && hasComptimeReflect(self_, m, binding) {
-        found = true;
+    if !found && has_result_var && hasComptimeReflect(self_, m, binding) {
+        for variable in variables {
+            if borrowedVariable(self_, m, binding, variable, own) { found = true; break; }
+        }
     }
     if found { self_.reader_state[binding] = 2; }
     return found;
