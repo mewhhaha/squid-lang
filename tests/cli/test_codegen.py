@@ -790,6 +790,23 @@ io run (n: U32): U32 =>
         self.assertEqual(worker.count("memory.copy"), 3)
         self.assertEqual(cli("run", module, "test_own_call_invalidation", "0"), "#[90, 150, 10, 5]")
 
+    def test_bit_positions_keep_the_checked_window_fallback(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/while_windows", "--no-cache")
+        body = named_body(wat, "weighted")
+        _, fast, fast_bits, checked, checked_bits = re.split(r"\bloop\b", body)
+        for outer, inner in ((fast, fast_bits), (checked, checked_bits)):
+            self.assertEqual(outer.count("v128.load"), 2)
+            self.assertIn("i32.ctz", inner)
+            self.assertNotIn("global.set", outer + inner)
+        self.assertNotIn("unreachable", fast)
+        self.assertIn("unreachable", checked)
+        for n in (1, 31, 32, 63, 64, 128, 255):
+            for mask in (0, 0x80018001, 0xffffffff):
+                values = [n] + [128 * ((mask >> (i % 32)) & 1) for i in range(1, n)]
+                expected = sum(i for i in range(n // 32 * 32) if values[i] >= 128)
+                self.assertEqual(cli("run", module, "weighted", "#" + str(values)), str(expected))
+        cli("run", module, "weighted", "#[32]", status=3)
+
     def test_integer_while_windows_and_small_appends(self):
         fixture = "../../compiler-goose/tests/fixtures/while_windows"
         module, wat = self.build(fixture, "--runtime-index-checks", "--no-cache")

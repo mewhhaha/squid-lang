@@ -2368,11 +2368,11 @@
      "syntax_nodes": 28103,
      "type_nodes": 650,
      "type_versions": 39,
-     "wasm_bytes": 5540
+     "wasm_bytes": 5533
     }
    ],
-   "wasm_bytes": 5540,
-   "wasm_sha256": "9c76057d92192ab05543c1d2fac293c1a8b97ef5633ccecc1ae37bdcf4eeb24d"
+   "wasm_bytes": 5533,
+   "wasm_sha256": "b9938d62a3c26dc9292bb53f34bb84afeb6c2d174a9810f3421ea1503e1cbbd6"
   },
   "direct/empty_literals.sq": {
    "exit": 0,
@@ -10025,42 +10025,42 @@
    "exit": 0,
    "records": [
     {
-     "body_elaborations": 5,
-     "body_lowerings": 5,
-     "check_occurs_steps": 78,
+     "body_elaborations": 7,
+     "body_lowerings": 7,
+     "check_occurs_steps": 125,
      "checker": {
       "associated_steps": 0,
-      "inference_steps": 232,
-      "instantiations": 42,
+      "inference_steps": 393,
+      "instantiations": 77,
       "memo_declined": 0,
-      "memo_hits": 1,
+      "memo_hits": 3,
       "memo_misses": 1,
-      "obligations_appended": 3,
-      "pending_peak": 3,
+      "obligations_appended": 5,
+      "pending_peak": 5,
       "projection_memo_hits": 0,
-      "shared_uses": 2,
-      "use_expansions": 2
+      "shared_uses": 4,
+      "use_expansions": 4
      },
-     "core_nodes": 7294,
-     "effect_rows": 125,
-     "emitted_functions": 40,
+     "core_nodes": 7381,
+     "effect_rows": 196,
+     "emitted_functions": 42,
      "filename": "while_windows.sq",
      "files": 3,
-     "imported_schemes": 19,
+     "imported_schemes": 26,
      "kind": "compilation",
-     "row_versions": 60,
+     "row_versions": 102,
      "shared_modules": 0,
-     "source_bytes": 99569,
+     "source_bytes": 100024,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 4313,
-     "type_nodes": 475,
-     "type_versions": 58,
-     "wasm_bytes": 6895
+     "syntax_nodes": 4474,
+     "type_nodes": 677,
+     "type_versions": 95,
+     "wasm_bytes": 7705
     }
    ],
-   "wasm_bytes": 6895,
-   "wasm_sha256": "c45ddc20ba6d7e39b5d3128271d2e74f73cf24cda1afdef9890cb09d200f5adf"
+   "wasm_bytes": 7705,
+   "wasm_sha256": "416468f643aafb70f061215bb6c579564b35da4a2ad84aac34ee1fbb939437ac"
   },
   "wide_callbacks.sq": {
    "exit": 0,
