@@ -289,6 +289,7 @@
   "recursive_owned_storage": [["test_rec_own", "11", "#[4095, 4095, 4095, 4095, 10, 115]"]],
   "recursive_scalar_call_preserves_length_but_an_edit_can_add_growth": [["run", "#[2, 4, 6]", "30"]],
   "references_views_and_links_stay_stable_across_growth": [["answer", "126"], ["resized", "9"], ["frozen", "42"], ["checked", "1", "!trap"], ["checked", "0", "42"]],
+  "regions_release_around_arrays_in_a_result": [["record", "1", "0"], ["record", "50", "3801178162"], ["pair", "1", "4"], ["pair", "50", "369076302"], ["shapes", "1", "1"], ["shapes", "50", "2856213334"], ["wide", "1", "21"], ["wide", "50", "482046443"], ["maybe", "1", "1"], ["maybe", "50", "3846055505"], ["kept", "1", "0"], ["kept", "50", "3307389028"], ["kept", "4000", "1112121152"], ["early", "1", "1"], ["early", "50", "1715546605"], ["last_one", "1", "1"], ["last_one", "50", "1275"], ["last_one", "4000", "8002000"]],
   "relaxed_min_max_and_indirect_tail_calls": [["test_indirect_tco", "200", "777"]],
   "replacement_evaluates_arguments_before_bounds_and_preserves_borrows": [["borrowed", "#[6, 99]"]],
   "result_iteration_stops_on_errors_and_preserves_state_and_result_types": [["run", "100000", "100000"]],

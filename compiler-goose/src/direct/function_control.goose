@@ -3897,6 +3897,33 @@ fn emitRegionRelease(g: Generator&, f: Fn&, id: u32, res_val: Val, owner_mark: u
             return Val { ty: res_val.ty, start: start, len: 2 }, Error.none;
         }
     }
+    var budget: i64 = 64;
+    let fits, ferr = canTakeOut(g, res_val.ty, budget);
+    if ferr != Error.none { return neverVal(), ferr; }
+    if fits && !mayFork(g, f) {
+        let result, error = fresh(g, f, res_val.ty, id);
+        if error != Error.none { return neverVal(), error; }
+        lget(g, cur_esc);
+        lget(g, owner_mark);
+        op(g, OP_i32_ge_u);
+        let contained = open(g, f, OP_if_);
+        var parts = TakenParts {};
+        let taken = takeOut(g, f, res_val, parts, id);
+        if taken != Error.none { return neverVal(), taken; }
+        let _ = openedArrays(g, f, parts.arrays, owner_mark);
+        releaseAround(g, f, parts.arrays, owner_mark, stack_mark);
+        let rebuilt, error = putBack(g, f, res_val.ty, parts, id);
+        if error != Error.none { return neverVal(), error; }
+        let moved = copy(g, f, rebuilt, result, id);
+        if moved != Error.none { return neverVal(), moved; }
+        popCheckedArraysAt(f, contained);
+        op(g, OP_else_);
+        let kept = copy(g, f, res_val, result, id);
+        if kept != Error.none { return neverVal(), kept; }
+        close(g, f);
+        emitMergeEscapeMin(g, f, cur_esc, saved_esc);
+        return result, Error.none;
+    }
     emitMergeEscapeMin(g, f, cur_esc, saved_esc);
     return res_val, Error.none;
 }
@@ -22696,99 +22723,100 @@ fn noteIterationEscape(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
         lset(g, plan.low);
     }
 }
-// Pushes whether the owner in local `slot` was opened inside the loop.
-fn openedInLoop(g: Generator&, plan: emit::Compaction, slot: u32) {
+// Pushes whether the owner in local `slot` was opened since `owner_mark`.
+fn openedSince(g: Generator&, owner_mark: u32, slot: u32) {
     let split = g.runtime_().layout.persistent_split;
     lget(g, slot);
-    lget(g, plan.owner);
+    lget(g, owner_mark);
     op(g, OP_i32_sub);
     i32Const(g, split);
-    lget(g, plan.owner);
+    lget(g, owner_mark);
     op(g, OP_i32_sub);
     op(g, OP_i32_lt_u);
 }
-// Frees everything the loop has allocated except its carried arrays, once
-// enough of it is garbage. Stack-backed arrays are copied to the heap, where
-// later passes keep them in place, so an array is copied at most once.
-fn compactCarries(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
-    noteIterationEscape(g, f, at, iter_esc);
-    let plan = g.s.labels[at].compaction;
-    if !plan.possible { return; }
-    g.s.labels[at].compaction.used = true;
-    let rt = g.runtime_();
-    let count = plan.arrays.len / 3;
-    let opened = local32(g, f);
-    let done = open(g, f, OP_block);
-    gget(g, rt.owner_top);
-    lget(g, plan.owner);
-    op(g, OP_i32_sub);
-    ltee(g, opened);
-    i32Const(g, 2);
-    op(g, OP_i32_lt_u);
-    br(g, f, OP_br_if, done);
-    lget(g, plan.low);
-    lget(g, plan.owner);
-    op(g, OP_i32_lt_u);
-    br(g, f, OP_br_if, done);
-    for index in 0..(plan.others.len as i64) {
-        openedInLoop(g, plan, g.s.words[plan.others.start + index]);
-        br(g, f, OP_br_if, done);
-    }
+// A plain array that outlives a release: the locals of its handle and, while the
+// release runs, of its owner entry (0 when it stays where it is), its storage
+// and the earlier array in the list with the same handle (counted from 1).
+struct ArrayMove {
+    slot: u32,
+    generation: u32,
+    step: u32,
+    entry: u32 = 0,
+    twin: u32 = 0,
+    base: u32 = 0,
+    length: u32 = 0,
+    cap: u32 = 0,
+}
+struct ArrayMoves { items: ArrayMove[12] = [ArrayMove { 0, 0, 0, .. }; 12], len: i64 = 0 }
+fn addMove(moves: ArrayMoves&, slot: u32, generation: u32, step: u32) {
+    moves.items[moves.len] = ArrayMove { slot: slot, generation: generation, step: step, .. };
+    moves.len += 1;
+}
+// The parts `takeOut` reads, in order. `canTakeOut` bounds both lists.
+struct TakenParts { values: Val[64] = [Val {}; 64], len: i64 = 0, next: i64 = 0, arrays: ArrayMoves = ArrayMoves {} }
+fn addPart(parts: TakenParts&, value: Val) {
+    parts.values[parts.len] = value;
+    parts.len += 1;
+}
+// Finds the arrays that a release to `owner_mark` would free. Returns a local
+// with their size in bytes.
+fn openedArrays(g: Generator&, f: Fn&, moves: ArrayMoves&, owner_mark: u32) -> u32 {
     let live = local32(g, f);
     i32Const(g, 0);
     lset(g, live);
-    var entries: u32[4] = [0; 4];
-    for index in 0..(count as i64) {
-        let slot = g.s.words[plan.arrays.start + index * 3];
-        let step = g.s.words[plan.arrays.start + index * 3 + 2];
+    for index in 0..moves.len {
+        let slot = moves.items[index].slot;
         let entry = local32(g, f);
-        entries[index] = entry;
+        moves.items[index].entry = entry;
         i32Const(g, 0);
         lset(g, entry);
-        openedInLoop(g, plan, slot);
+        if index > 0 {
+            let twin = local32(g, f);
+            moves.items[index].twin = twin;
+            i32Const(g, 0);
+            lset(g, twin);
+        }
+        openedSince(g, owner_mark, slot);
         let inside = open(g, f, OP_if_);
         for earlier in 0..index {
+            i32Const(g, (earlier + 1) as! u32);
+            lget(g, moves.items[index].twin);
             lget(g, slot);
-            lget(g, g.s.words[plan.arrays.start + earlier * 3]);
+            lget(g, moves.items[earlier].slot);
             op(g, OP_i32_eq);
-            br(g, f, OP_br_if, done);
+            op(g, OP_select);
+            lset(g, moves.items[index].twin);
+        }
+        if index > 0 {
+            lget(g, moves.items[index].twin);
+            op(g, OP_i32_eqz);
+            let _ = open(g, f, OP_if_);
         }
         lget(g, emitPackedSubEntryAddr(g, f, slot));
         ltee(g, entry);
         loadI32(g, rt::entry_length);
-        i32Const(g, step);
+        i32Const(g, moves.items[index].step);
         op(g, OP_i32_mul);
         lget(g, live);
         op(g, OP_i32_add);
         lset(g, live);
+        if index > 0 { close(g, f); }
         close(g, f);
     }
-    lget(g, opened);
-    i32Const(g, compaction_owners);
-    op(g, OP_i32_lt_u);
-    lget(g, opened);
-    i32Const(g, 1);
-    op(g, OP_i32_sub);
-    op(g, OP_i64_extend_i32_u);
-    lget(g, live);
-    op(g, OP_i64_extend_i32_u);
-    op(g, OP_i64_mul);
-    i64Const(g, compaction_bytes);
-    op(g, OP_i64_lt_u);
-    op(g, OP_i32_and);
-    br(g, f, OP_br_if, done);
-    var bases: u32[4] = [0; 4];
-    var lengths: u32[4] = [0; 4];
-    var caps: u32[4] = [0; 4];
-    for index in 0..(count as i64) {
-        let step = g.s.words[plan.arrays.start + index * 3 + 2];
-        let entry = entries[index];
+    return live;
+}
+// Releases to the marks around the arrays `openedArrays` found. A stack-backed
+// array is copied to the heap first. Heap storage changes owner without a copy.
+fn releaseAround(g: Generator&, f: Fn&, moves: ArrayMoves&, owner_mark: u32, stack_mark: u32) {
+    let rt = g.runtime_();
+    for index in 0..moves.len {
+        let entry = moves.items[index].entry;
         let base = local32(g, f);
         let length = local32(g, f);
         let cap = local32(g, f);
-        bases[index] = base;
-        lengths[index] = length;
-        caps[index] = cap;
+        moves.items[index].base = base;
+        moves.items[index].length = length;
+        moves.items[index].cap = cap;
         lget(g, entry);
         let inside = open(g, f, OP_if_);
         lget(g, entry); loadI32(g, rt::entry_base); lset(g, base);
@@ -22802,7 +22830,7 @@ fn compactCarries(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
         let on_stack = open(g, f, OP_if_);
         lget(g, length);
         let nonempty = open(g, f, OP_if_);
-        let bytes = emitScaledBytes(g, f, length, step);
+        let bytes = emitScaledBytes(g, f, length, moves.items[index].step);
         let source = local32(g, f);
         lget(g, base);
         lset(g, source);
@@ -22837,18 +22865,266 @@ fn compactCarries(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
         close(g, f);
         close(g, f);
     }
-    releaseTo(g, plan.owner, plan.stack);
-    for index in 0..(count as i64) {
-        lget(g, entries[index]);
+    releaseTo(g, owner_mark, stack_mark);
+    for index in 0..moves.len {
+        let moved = moves.items[index];
+        lget(g, moved.entry);
         let inside = open(g, f, OP_if_);
-        lget(g, bases[index]);
-        lget(g, lengths[index]);
-        lget(g, caps[index]);
+        lget(g, moved.base);
+        lget(g, moved.length);
+        lget(g, moved.cap);
         callf(g, rt.open);
-        lset(g, g.s.words[plan.arrays.start + index * 3 + 1]);
-        lset(g, g.s.words[plan.arrays.start + index * 3]);
+        lset(g, moved.generation);
+        lset(g, moved.slot);
+        close(g, f);
+        for earlier in 0..index {
+            lget(g, moved.twin);
+            i32Const(g, (earlier + 1) as! u32);
+            op(g, OP_i32_eq);
+            let shared = open(g, f, OP_if_);
+            lget(g, moves.items[earlier].slot); lset(g, moved.slot);
+            lget(g, moves.items[earlier].generation); lset(g, moved.generation);
+            close(g, f);
+        }
+    }
+}
+// Whether a region can release around a value of `ty`: every owner in it is an
+// array of plain elements. `left` bounds the code this takes.
+recursive fn canTakeOut(g: Generator&, ty: Ty, left: i64&) -> bool, Error {
+    left -= 1;
+    if left < 0 { return false, Error.none; }
+    let holds, error = g.holdsMemory(ty);
+    if error != Error.none { return false, error; }
+    if !holds { return true, Error.none; }
+    let n = g.types.node(ty);
+    match n.tag {
+        array => {
+            let nested, error = g.holdsMemory(n.a);
+            left -= 4;
+            return !nested, error;
+        },
+        tuple, record => {
+            for index in 0..(n.b as i64) {
+                let item = if n.tag == wasmty::Tag.tuple { g.types.tupleItems(ty)[index] } else { g.types.recordField(ty, index).ty };
+                let fits, error = canTakeOut(g, item, left);
+                if error != Error.none || !fits { return false, error; }
+            }
+            return true, Error.none;
+        },
+        nominal => {
+            let is_recursive, error = g.types.isRecursive(ty);
+            if error != Error.none || is_recursive { return false, error; }
+            let is_packed, _, error = g.types.packedBitfieldCarrier(ty);
+            if error != Error.none || is_packed { return false, error; }
+            let cases, error = g.types.variants(ty);
+            if error != Error.none { return false, error; }
+            for at in 0..(cases.len as i64) {
+                let payload = g.types.variant_payloads[cases.payloads + at];
+                let fits, error = canTakeOut(g, payload, left);
+                if error != Error.none || !fits { return false, error; }
+            }
+            return true, Error.none;
+        },
+        _ => { return false, Error.none; },
+    }
+}
+// Reads a value into locals, so that its blocks can go: `parts` lists what
+// it is made of. The handle of an array
+// in an inactive alternative is zero, which no release moves.
+recursive fn takeOut(g: Generator&, f: Fn&, value: Val, parts: TakenParts&, id: u32) -> Error {
+    let ty = value.ty;
+    let holds, error = g.holdsMemory(ty);
+    if error != Error.none { return error; }
+    if !holds { addPart(parts, value); return Error.none; }
+    let n = g.types.node(ty);
+    if n.tag == wasmty::Tag.array {
+        let step, error = stride(g, f, n.a, id);
+        if error != Error.none { return error; }
+        let handle, error = fresh(g, f, ty, id);
+        if error != Error.none { return error; }
+        let copied = copy(g, f, value, handle, id);
+        if copied != Error.none { return copied; }
+        addMove(parts.arrays, w(g, handle, 0), w(g, handle, 1), step);
+        addPart(parts, handle);
+        return Error.none;
+    }
+    if n.tag == wasmty::Tag.tuple || n.tag == wasmty::Tag.record {
+        for index in 0..(n.b as i64) {
+            var part = neverVal();
+            if n.tag == wasmty::Tag.tuple {
+                let item, error = tupleItem(g, f, value, index, id);
+                if error != Error.none { return error; }
+                part = item;
+            } else {
+                let field, error = recordField(g, f, value, index, id);
+                if error != Error.none { return error; }
+                part = field;
+            }
+            let taken = takeOut(g, f, part, parts, id);
+            if taken != Error.none { return taken; }
+        }
+        return Error.none;
+    }
+    let cases, error = g.types.variants(ty);
+    if error != Error.none { return error; }
+    var active: u32 = 0;
+    if cases.len != 1 {
+        active = local32(g, f);
+        let tagged = emitValueTag(g, f, value, id);
+        if tagged != Error.none { return tagged; }
+        lset(g, active);
+        addPart(parts, valOf1(g, wasmty::u32_, active));
+    }
+    for at in 0..(cases.len as i64) {
+        let tag = g.types.variant_tags[cases.tags + at];
+        let mark = parts.arrays.len;
+        var chosen: u32 = 0;
+        if cases.len != 1 {
+            lget(g, active);
+            i32Const(g, tag);
+            op(g, OP_i32_eq);
+            chosen = open(g, f, OP_if_);
+        }
+        let payload, error = unwrapVariant(g, f, value, tag, id);
+        if error != Error.none { return error; }
+        let taken = takeOut(g, f, payload, parts, id);
+        if taken != Error.none { return taken; }
+        if cases.len != 1 {
+            popCheckedArraysAt(f, chosen);
+            if parts.arrays.len != mark {
+                op(g, OP_else_);
+                for index in mark..parts.arrays.len { i32Const(g, 0); lset(g, parts.arrays.items[index].slot); }
+            }
+            close(g, f);
+        }
+    }
+    return Error.none;
+}
+// Builds the value again from its parts, in the scope outside the region.
+recursive fn putBack(g: Generator&, f: Fn&, ty: Ty, parts: TakenParts&, id: u32) -> Val, Error {
+    let holds, error = g.holdsMemory(ty);
+    if error != Error.none { return neverVal(), error; }
+    let n = g.types.node(ty);
+    if !holds || n.tag == wasmty::Tag.array {
+        parts.next += 1;
+        return parts.values[parts.next - 1], Error.none;
+    }
+    if n.tag == wasmty::Tag.tuple || n.tag == wasmty::Tag.record {
+        let boxed, error = isBoxed(g, f, ty, id);
+        if error != Error.none { return neverVal(), error; }
+        var memory_block: u32 = 0;
+        if boxed {
+            let made, error = newBlock(g, f, ty, id);
+            if error != Error.none { return neverVal(), error; }
+            memory_block = made;
+        }
+        let s .= g.s;
+        let mark = s.scratch.len;
+        for index in 0..(n.b as i64) {
+            let item = if n.tag == wasmty::Tag.tuple { g.types.tupleItems(ty)[index] } else { g.types.recordField(ty, index).ty };
+            let part, error = putBack(g, f, item, parts, id);
+            if error != Error.none { return neverVal(), error; }
+            if boxed {
+                var offset: u32 = 0;
+                if n.tag == wasmty::Tag.tuple {
+                    let at, error = itemOffset(g, f, ty, index, id);
+                    if error != Error.none { return neverVal(), error; }
+                    offset = at;
+                } else {
+                    let at, error = fieldOffset(g, f, ty, index, id);
+                    if error != Error.none { return neverVal(), error; }
+                    offset = at;
+                }
+                let written = writeFlat(g, f, memory_block, offset, part, id);
+                if written != Error.none { return neverVal(), written; }
+            } else {
+                for word in 0..(part.len as i64) { let local_id = w(g, part, word); s.scratch.push(local_id); }
+            }
+        }
+        if boxed { return valOf1(g, ty, memory_block), Error.none; }
+        let start = g.s.words.len as! u32;
+        let len = (s.scratch.len - mark) as! u32;
+        for at in mark..s.scratch.len { let word = s.scratch[at]; g.s.words.push(word); }
+        s.scratch.resize(mark);
+        return Val { ty: ty, start: start, len: len }, Error.none;
+    }
+    let cases, error = g.types.variants(ty);
+    if error != Error.none { return neverVal(), error; }
+    if cases.len == 1 {
+        let tag = g.types.variant_tags[cases.tags];
+        let payload, error = putBack(g, f, g.types.variant_payloads[cases.payloads], parts, id);
+        if error != Error.none { return neverVal(), error; }
+        return wrapVariant(g, f, ty, tag, payload, id);
+    }
+    let result, error = fresh(g, f, ty, id);
+    if error != Error.none { return neverVal(), error; }
+    let active = w(g, parts.values[parts.next], 0);
+    parts.next += 1;
+    for at in 0..(cases.len as i64) {
+        let tag = g.types.variant_tags[cases.tags + at];
+        lget(g, active);
+        i32Const(g, tag);
+        op(g, OP_i32_eq);
+        let chosen = open(g, f, OP_if_);
+        let payload, error = putBack(g, f, g.types.variant_payloads[cases.payloads + at], parts, id);
+        if error != Error.none { return neverVal(), error; }
+        let wrapped, error = wrapVariant(g, f, ty, tag, payload, id);
+        if error != Error.none { return neverVal(), error; }
+        let copied = copy(g, f, wrapped, result, id);
+        if copied != Error.none { return neverVal(), copied; }
+        popCheckedArraysAt(f, chosen);
         close(g, f);
     }
+    return result, Error.none;
+}
+// Frees everything the loop has allocated except its carried arrays, once
+// enough of it is garbage. Stack-backed arrays are copied to the heap, where
+// later passes keep them in place, so an array is copied at most once.
+fn compactCarries(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
+    noteIterationEscape(g, f, at, iter_esc);
+    let plan = g.s.labels[at].compaction;
+    if !plan.possible { return; }
+    g.s.labels[at].compaction.used = true;
+    let rt = g.runtime_();
+    let count = plan.arrays.len / 3;
+    let opened = local32(g, f);
+    let done = open(g, f, OP_block);
+    gget(g, rt.owner_top);
+    lget(g, plan.owner);
+    op(g, OP_i32_sub);
+    ltee(g, opened);
+    i32Const(g, 2);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, done);
+    lget(g, plan.low);
+    lget(g, plan.owner);
+    op(g, OP_i32_lt_u);
+    br(g, f, OP_br_if, done);
+    for index in 0..(plan.others.len as i64) {
+        openedSince(g, plan.owner, g.s.words[plan.others.start + index]);
+        br(g, f, OP_br_if, done);
+    }
+    var moves = ArrayMoves {};
+    for index in 0..(count as i64) {
+        let at = plan.arrays.start + index * 3;
+        addMove(moves, g.s.words[at], g.s.words[at + 1], g.s.words[at + 2]);
+    }
+    let live = openedArrays(g, f, moves, plan.owner);
+    lget(g, opened);
+    i32Const(g, compaction_owners);
+    op(g, OP_i32_lt_u);
+    lget(g, opened);
+    i32Const(g, 1);
+    op(g, OP_i32_sub);
+    op(g, OP_i64_extend_i32_u);
+    lget(g, live);
+    op(g, OP_i64_extend_i32_u);
+    op(g, OP_i64_mul);
+    i64Const(g, compaction_bytes);
+    op(g, OP_i64_lt_u);
+    op(g, OP_i32_and);
+    br(g, f, OP_br_if, done);
+    releaseAround(g, f, moves, plan.owner, plan.stack);
     close(g, f);
 }
 // Pushes on the scratch stack the owner-slot locals of a carried value of
