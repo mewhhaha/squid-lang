@@ -898,9 +898,11 @@ fn givesPartLater(self_: Analyzer&, m: const Module&, id: u32) -> bool {
     return false;
 }
 // Whether call `id` of such a member, with a result of type `ty`, is taken to
-// give a value of its own. For `member` see `Unsure`.
+// give a value of its own. For `member` see `Unsure`. An array can
+// own its slots before the caller chooses their type. Specialization
+// must still check any nested ownership the body relies on.
 fn givesOwn(self_: Analyzer&, m: const Module&, id: u32, ty: u32, member: bool) -> bool {
-    if !owns(self_, m, ty) || (member && (openType(self_, m, ty) || lends(self_, m, ty))) { return !member; }
+    if !owns(self_, m, ty) || (member && lends(self_, m, ty)) { return !member; }
     if self_.trial { return self_.noted[id]; }
     if !self_.dry { note(self_, Unsure { node: id, body: self_.body, member: member, .. }); }
     return !member;
@@ -2754,7 +2756,7 @@ fn canTakeRow(self_: Analyzer&, m: const Module&, id: u32, owner: u32) -> bool {
     if !moves(self_, m, base, owner) || m.localBinding(base) != owner { return false; }
     let input = m.typeOf(base);
     if !storage::isArray(m.types, input) && !storage::isOwnedSeq(m.types, input) { return false; }
-    return owns(self_, m, n.ty) && !lends(self_, m, n.ty) && !openType(self_, m, n.ty);
+    return owns(self_, m, n.ty) && !lends(self_, m, n.ty);
 }
 
 recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
@@ -5196,8 +5198,7 @@ fn readerOwnMask(m: const Module&, binding: u32) -> u32 {
 // A consumer may store an item just as a reader may store a parameter.
 fn yieldsVariable(self_: Analyzer&, m: const Module&, variable: u32, ty: u32) -> bool {
     if !pushSource(self_, m, ty) { return false; }
-    let step = m.types.node(m.types.node(ty).a);
-    return occurs(m, variable, m.types.node(step.b).a, true, 0);
+    return occurs(m, variable, driverItem(m, ty), true, 0);
 }
 recursive fn lentParameter(self_: Analyzer&, m: const Module&, binding: u32, variable: u32, ty: u32, depth: u32 = 0) -> bool {
     if occurs(m, variable, ty, true, 0) || yieldsVariable(self_, m, variable, ty) { return true; }
@@ -5223,12 +5224,8 @@ recursive fn lentParameter(self_: Analyzer&, m: const Module&, binding: u32, var
             }
             continue;
         }
-        if goal.kind == types::ObligationKind.collection && occurs(m, goal.ty, ty, true, 0) &&
-            occurs(m, variable, goal.result, true, 0) { return true; }
-        if goal.kind != types::ObligationKind.field || !occurs(m, goal.ty, ty, true, 0) { continue; }
-        if !yieldsVariable(self_, m, variable, goal.result) { continue; }
-        let name = m.fieldSpelling(goal.name);
-        if name.present && name.value == "drive_steps" { return true; }
+        let item = iteratedItem(m, goal);
+        if item != 0 && occurs(m, goal.ty, ty, true, 0) && occurs(m, variable, item, true, 0) { return true; }
     }
     return false;
 }
@@ -5531,10 +5528,21 @@ fn inferredReader(m: const Module&, binding: u32, position: i64) -> bool {
 fn holdsOwner(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
     return owns(self_, m, ty) || openType(self_, m, ty);
 }
-fn borrowedElement(self_: Analyzer&, m: const Module&, receiver: u32) -> u32 {
+fn drivenItem<C>(context: C&, m: const Module&, binding: u32, receiver: u32) -> u32 {
+    if binding == 0 { return unknown_borrow; }
+    let method = m.types.node(m.binding(binding).scheme.root);
+    if method.tag != types::Tag.function { return unknown_borrow; }
+    let item = driverItem(m, method.b);
+    if item == 0 || !borrowVariable(m, item) { return unknown_borrow; }
+    return context.inputVariable(m, method.a, item, receiver);
+}
+fn borrowedElement(self_: Analyzer&, m: const Module&, receiver: u32, goal: core::Obligation) -> u32 {
     let item = element(self_, m, receiver);
     if item.present { return item.value; }
-    return unknown_borrow;
+    if goal.kind != types::ObligationKind.field { return unknown_borrow; }
+    let yielded = driverItem(m, receiver);
+    if yielded != 0 { return yielded; }
+    return drivenItem(self_, m, memberBinding(self_, m, receiver, goal.name), receiver);
 }
 fn inputVariable(self_: Analyzer&, m: const Module&, input: u32, variable: u32, receiver: u32) -> u32 {
     var params: u32[16] = [0;16];
@@ -5601,6 +5609,24 @@ recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, m
     if binding == 0 { return unknown_borrow; }
     return argumentLoan(self_, m, binding, 0, ty, budget);
 }
+// A generic for loop asks for drive_steps. Its item is the second
+// argument to the consumer. Its result carries the Step state.
+fn iteratedItem(m: const Module&, goal: core::Obligation) -> u32 {
+    if goal.kind == types::ObligationKind.collection { return goal.result; }
+    if goal.kind != types::ObligationKind.field { return 0; }
+    let field = m.fieldSpelling(goal.name);
+    if !field.present || field.value != "drive_steps" { return 0; }
+    return driverItem(m, goal.result);
+}
+fn driverItem(m: const Module&, ty: u32) -> u32 {
+    let driver = m.types.node(ty);
+    if driver.tag != types::Tag.function { return 0; }
+    let step = m.types.node(driver.a);
+    if step.tag != types::Tag.function { return 0; }
+    let receive = m.types.node(step.b);
+    if receive.tag != types::Tag.function { return 0; }
+    return receive.a;
+}
 // In `func first rows => rows.at 0` the element and receiver have
 // different type variables. Follow member and callee constraints between
 // them. The checker works with source types, the emitter with lowered
@@ -5613,10 +5639,11 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
     budget -= 1;
     let goals = m.binding(binding).scheme.obligations;
     for goal in m.obligations[goals.start..goals.start + goals.len] {
-        if goal.kind == types::ObligationKind.collection && goal.ty == input && goal.result != input {
+        let item = iteratedItem(m, goal);
+        if item != 0 && goal.ty == input && item != input {
             var part = receiver;
-            if receiver != unknown_borrow { part = context.borrowedElement(m, receiver); }
-            let carried = inputLoan(context, m, binding, goal.result, output, part, budget);
+            if receiver != unknown_borrow { part = context.borrowedElement(m, receiver, goal); }
+            let carried = inputLoan(context, m, binding, item, output, part, budget);
             if carried != 0 { return carried; }
         }
         // An operator selects a method of its left operand.

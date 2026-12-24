@@ -1089,12 +1089,23 @@ fn holdsOwner(g: Generator&, m: const Module&, ty: u32) -> bool {
     var walked: Ty[>..<] = [];
     return squid_direct_function::ownsArray(g, ty, walked);
 }
-fn borrowedElement(g: Generator&, m: const Module&, receiver: u32) -> u32 {
+fn borrowedElement(g: Generator&, m: const Module&, receiver: u32, goal: core::Obligation) -> u32 {
     let n = g.types.node(receiver);
     match n.tag {
         array, packed, seq, view => { return n.a; },
-        _ => { return uniq::unknown_borrow; },
+        function => {
+            let step = g.types.node(n.a);
+            if step.tag != wasmty::Tag.function { return uniq::unknown_borrow; }
+            let receive = g.types.node(step.b);
+            if receive.tag == wasmty::Tag.function { return receive.a; }
+        },
+        _ => {},
     }
+    if goal.kind != types::ObligationKind.field { return uniq::unknown_borrow; }
+    let target, found, _ = g.dispatchTargetForReceiver(m, goal.ty, receiver, goal.name, types::Operator.none);
+    if !found || !g.hasUnit(target.unit) { return uniq::unknown_borrow; }
+    g.recordInlined(target.unit, target.binding);
+    return uniq::drivenItem(g, g.units[target.unit - 1], target.binding, receiver);
 }
 fn inputVariable(g: Generator&, m: const Module&, input: u32, variable: u32, receiver: u32) -> u32 {
     var env = Env {};

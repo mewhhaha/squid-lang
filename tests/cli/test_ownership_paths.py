@@ -74,6 +74,8 @@ io run (n: U32): U32 =>
             self.assertEqual(cli("run", self.module, "last_row", str(n)), f"#{expected}")
             changed = [(n + delta) & 0xffffffff for delta in (0, 1, 3, 1, 4, 4, 2, 1, 5)]
             self.assertEqual(cli("run", self.module, "jumps", str(n)), f"#{changed}")
+            copies = [(n + delta) & 0xffffffff for delta in (0, 1, 1, 2, 3, 5)] + [0]
+            self.assertEqual(cli("run", self.module, "generic_rows", str(n)), f"#{copies}")
 
         source = """func supply (row: #[U32]): [#[U32]] => produce:
   yield row
@@ -406,6 +408,31 @@ io run (n: U32): #[U32] =>
                 self.compile(guest.replace("CHANGE", "next[0] := #[19u32]"))
                 self.assertEqual(cli("run", self.module, "run", "7"), "#[7, 19]")
                 self.compile(guest.replace("CHANGE", "next[0][0] := 19u32"), "aliased_update")
+
+    def test_driven_rows_follow_the_selected_field_or_method(self):
+        source = """type Box a is data = $Box { items: a }
+func Box.copy (box: Box a) => box.items
+func first xs =>
+  let rows = #[item.copy | item <- xs]
+  return rows.at 0
+
+io run (n: U32): U32 =>
+  let base = #[n]
+  let values = #[ITEM]
+  let got = first SOURCE
+  if got.is_empty: return 0
+  got[0] := 12
+  return 10 * (base.at 0) + (got.at 0)
+"""
+        for driver in ("values", "values.iter", "values.drive_steps", "[v | v <- values]"):
+            guest = source.replace("SOURCE", driver)
+            for item in ("{copy: base}", "$Box {items: base}"):
+                with self.subTest(driver=driver, item=item):
+                    self.compile(guest.replace("ITEM", item), "aliased_update")
+            self.compile(guest.replace("ITEM", "base"))
+            self.assertEqual(cli("run", self.module, "run", "7"), "82")
+            views = guest.replace("ITEM", "#[&base[..]]").replace("got[0] := 12", "base[0] := 12")
+            self.compile(views.replace("10 * (base.at 0) + (got.at 0)", "(got.at 0).at 0"), "aliased_update")
 
     def test_inferred_copy_cannot_be_consumed_while_shared(self):
         source = """func identity x => x

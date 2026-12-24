@@ -120,3 +120,31 @@ io jumps (n: U32): #[U32] =>
     for row in zs:
       yield row.at 0
     yield saved.at 0
+
+func first_copy xs -> flags =>
+  for (row, true) in zip (xs, flags):
+    return row.copy
+  return #[]
+
+func head_copy xs =>
+  let rows = #[row.copy | row <- xs]
+  return rows.at 0
+
+func head_array xs -> flags =>
+  let rows = #[Array.copy row | (row, true) <- zip (xs, flags)]
+  return rows.at 0
+
+io generic_rows (n: U32): #[U32] =>
+  let row = #[n]
+  let xs = #[row, #[n + 1]]
+  let a = first_copy xs %[true, false]
+  let b = head_copy xs.iter
+  let c = head_copy [x | x <- xs]
+  let d = head_array xs ~[false, true]
+  let missing = first_copy xs #[false]
+  if a.is_empty or b.is_empty or c.is_empty or d.is_empty: return #[]
+  a[0] := self + 1
+  b[0] := self + 2
+  c[0] := self + 3
+  d[0] := self + 4
+  return #[row.at 0, (xs.at 1).at 0, a.at 0, b.at 0, c.at 0, d.at 0, missing.length]
