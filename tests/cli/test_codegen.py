@@ -1378,6 +1378,63 @@ io wrap_{ty} (n: U32): U32 =>
         self.assertEqual(cli("run", module, "test_all", "34567"),
                          "#[209, 100, 61, 1001, 111, 57, 1, 44, 60, 34, 98, 98, 12, 8, 28, 12]")
 
+    def test_large_switches_use_jump_tables(self):
+        count = 100
+
+        def payload(i):
+            return i % 7 == 3
+
+        def lines(indent, arms):
+            return "".join(f"{' ' * indent}{arm}\n" for arm in arms)
+
+        variants = lines(2, (f"| $K{i}{' U32' if payload(i) else ''}" for i in range(count)))
+        makes = lines(4, (f"{i} => $K{i}{' n' if payload(i) else ''}" for i in range(count - 1)))
+        reads = [f"$K{i} x => x + {i}" if payload(i) else f"$K{i} => {i * 3 + 1}" for i in range(count)]
+        source = self.work / "large_switches.sq"
+        source.write_text(
+            f"type Kind is data =\n{variants}\n"
+            f"func make (n: U32): Kind =>\n  case n of\n{makes}    _ => $K{count - 1}\n\n"
+            f"func read (kind: Kind): U32 =>\n  case kind of\n{lines(4, reads)}\n"
+            f"func even (kind: Kind): U32 =>\n  case kind of\n{lines(4, reads[::2])}    _ => 7\n\n"
+            "func signed (n: I32): U32 =>\n  case n of\n"
+            f"{lines(4, (f'{i - 50} => {i * i + 1}' for i in range(count)))}    _ => 5\n\n"
+            "func sparse (n: U32): U32 =>\n  case n of\n"
+            f"{lines(4, (f'{i * 1000} => {i * i + 1}' for i in range(count)))}    _ => 5\n\n"
+            "func items (n: U32): U32 =>\n"
+            "  let kinds = #[make n, make (n + 1), make (n + 2)]\n"
+            "  let total = 0u32\n"
+            "  for i in 0..3:\n"
+            f"    total := total + (case kinds[i] of\n{lines(6, reads)})\n"
+            "  return total\n\n"
+            "io run_read (n: U32): U32 => read (make n)\n"
+            "io run_even (n: U32): U32 => even (make n)\n"
+            "io run_signed (n: I32): U32 => signed n\n"
+            "io run_sparse (n: U32): U32 => sparse n\n"
+            "io run_items (n: U32): U32 => items n\n")
+        wasm = self.work / "large_switches.wasm"
+        cli("build", source, wasm, "--no-cache")
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True, timeout=30)
+        tables = [len(re.findall(r"\(;@", row)) - 1 for row in re.findall(r"br_table (.*)", wat)]
+        # Every dense switch has one entry per value and a default. The
+        # constants 1,000 apart stay sequential.
+        self.assertGreaterEqual(sum(size >= count - 2 for size in tables), 5, tables)
+        self.assertLessEqual(max(tables), count, tables)
+
+        def read(n):
+            i = min(n, count - 1)
+            return n + i if payload(i) else i * 3 + 1
+
+        for n in (0, 3, 63, 64, 65, 73, 94, 98, 99, 5000):
+            with self.subTest(n=n):
+                self.assertEqual(cli("run", wasm, "run_read", str(n)), str(read(n)))
+                even = read(n) if min(n, count - 1) % 2 == 0 else 7
+                self.assertEqual(cli("run", wasm, "run_even", str(n)), str(even))
+                self.assertEqual(cli("run", wasm, "run_items", str(n)), str(sum(map(read, range(n, n + 3)))))
+        for n, expected in ((-51, 5), (-50, 1), (13, 3970), (14, 4097), (49, 9802), (50, 5)):
+            self.assertEqual(cli("run", wasm, "run_signed", str(n)), str(expected))
+        for n, expected in ((0, 1), (999, 5), (64000, 4097), (99000, 9802), (99001, 5)):
+            self.assertEqual(cli("run", wasm, "run_sparse", str(n)), str(expected))
+
     def test_relaxed_instructions_and_tail_calls(self):
         name = "guest/relaxed_min_max_and_indirect_tail_calls"
         strict, ordinary = self.build(name)
