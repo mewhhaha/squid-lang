@@ -270,21 +270,41 @@ jobs:
 
           **Ownership and indexing.** Squid checks writes against every live borrow and can prove that a write falls outside a borrowed slice. Use `squid check app.sq --explain-proofs` to see which bounds still need proof.
 
-          ### What's new since 0.22.0
+          ### What's new since 0.22.1
 
-          This release only fixes one bug that could give wrong results without an error. We recommend it to everyone. The bug is in 0.22.0 and older versions, back to at least 0.17.0.
+          Squid now refuses programs that wrote to data someone else still held. Those programs compiled before and could give wrong results. Some correct programs are refused too. Most edits are one `.copy` or one `own`, and they also work on 0.22.
 
-          - In a branch that tests a number for one value, `/`, `%` and `>>` on that number could give the tested value instead of the result (#211). Here, `half_is_two 4` returned `false`:
+          **Update your code**
+
+          - **Take a `BitSet`, `Map` or other opaque value as `own` before you change it.** `func edit (x: bitset.BitSet) => x.insert 2` changed the set that its caller still held. It now reports `own_argument`. Write `func edit (own x: bitset.BitSet) => ...`, or change a copy (#207).
+
+          - **`own` also holds for methods with pattern parameters and for operators.** A method call with a pattern parameter could change a borrowed value without an error. An operator with an `own` parameter behind a pattern now reports `own_parameter` (#208).
+
+          - **An array stays shared after a function gives a view of it to an effect.** The handler may keep the view, so a later write in the caller now reports `own_argument` or `aliased_update`. Write to a copy, or pass a copy (#213):
 
             ```squid
-            func half_is_two (x: U32): Bool =>
-              if x == 4:
-                let half = x / 2
-                return half == 2
-              return false
+            use q <- leak &b[..]      // leak gives its view to an effect
+            b := self.replace 0 100   // the handler saw 100 instead of the old value
             ```
 
-          No code changes are needed from 0.22.0. From 0.21 or older, first read "Update your code" in the [0.22.0 notes](https://github.com/mewhhaha/squid-lang/releases/tag/v0.22.0).
+            This also refuses correct programs whose handler does not keep the view. `test.Test` now takes owned `Text` instead of `&[U32]`. That only matters for a handler or a `test.Failure` that you write yourself.
+
+          - **`break` and `continue` in a handler stay in the handler.** In a `try` clause they could leave the wrong loop. They now report `break_scope` (#209).
+
+          - **A local function with `return[name]` can't be called through a table**, for example from an array of functions. The build now reports it. Such programs trapped when the jump ran, but a program that never jumped worked (#210).
+
+          - **Types nested more than 64 levels deep are refused**, and so is a type that contains itself with a larger argument at every level. The second crashed the compiler (#212).
+
+          **Fixes**
+
+          - `return[name]` in a large local function, or in one that builds a record with `#for field`, no longer traps (#210).
+          - `if n == 0: return use Tick.read n` works in a `do:` block (#212).
+          - A `for` loop over a cursor whose items hold no storage gives the collection back, so you can change it after the loop (#207).
+
+          **Toolchain**
+
+          - Squid now uses wtime __WTIME__, up from v0.18.46. Hashing and ciphers in native x64 programs take 15 to 49% less time.
+          - The compiler is built with goosew __GOOSEW__, which no longer drops some bounds checks (#214).
 
           ### Inside the archive
 
