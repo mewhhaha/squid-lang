@@ -22,16 +22,14 @@ pub type SetCursor a is opaque = {
   include_zero: Bool,
 }
 
-const word32 = func (value: U32) => return value
-
 @[inline]
 func with_flat (table: own map.U32Map) -> (buckets: own #[map.Bucket [a, Unit]]): Set a =>
   let $map.U32Map { keys, values, count, mask, has_zero } = table
   return $Set { buckets, keys, values, count, mask, has_zero }
 
 pub func with_capacity (capacity: U32): Set a =>
-  let element = :(func (value: a) => return value)
-  #if element == :word32:
+  let element: Type a = $NamedType
+  #if element == U32:
     return with_flat (map.u32_with_capacity capacity) #[]
   #else:
     let $map.BucketTable { buckets, count, mask } = map.buckets_with_capacity capacity
@@ -118,8 +116,8 @@ pub func SetCursor.iter (cursor: SetCursor a): SetCursor a => cursor
 @[inline]
 pub func SetCursor.next (cursor: SetCursor a): Maybe (a, SetCursor a) =>
   let $SetCursor { buckets, keys, index, include_zero } = cursor
-  let element = :(func (value: a) => return value)
-  #if element == :word32:
+  let element: Type a = $NamedType
+  #if element == U32:
     let $Just (value, next_index) = flat_next keys index include_zero else:
       return $Nothing
     return $Just (@flat.scalar value, $SetCursor { buckets, keys, index: next_index, include_zero: false })

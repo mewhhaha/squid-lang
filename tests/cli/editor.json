@@ -228,8 +228,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/map.sq": {
-    "fmt": "b6cc26219f90c06701353ef96ecd5a6727c92809094686fc0ec23a4b16799274",
-    "lint": "7c14199028fae9ca90c5b0e44f6783b255c79d4a97dec8163396b4d1978df51c"
+    "fmt": "dee1e1373a362f59d331505a824516e208e04c6831ddc61f7b0d5563e0ac73f0",
+    "lint": "ab4459cc78f0ee84baaaa4edd813aa2b68ad5334be702beac7b3390f68b84ab1"
   },
   "std/math.sq": {
     "fmt": "b48a2fc2b665eea4535a1474b77523d1c41eece295b63c9f7313b3a83e766a3b",
@@ -288,8 +288,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/set.sq": {
-    "fmt": "36250a7d93bd33c41761bf4d078ec9488d034b0286f21ecfc5ed3959d9ac4277",
-    "lint": "9c506fd7c39331f2b9c98596699d934b200e7c4c215577876bc1dcc6a23fbaab"
+    "fmt": "339b7af7a49872274b185c3085f6dea5d3cd320ac27c6e3cdb81ccc863095220",
+    "lint": "76a99aada3f4a5a28e95f45ffb6d6ed6d3776c870325d61224cdd441def6b78b"
   },
   "std/simd.sq": {
     "fmt": "426a82f2bcbc0d969acadc3d691636c45e313bdd92281282953d72cb2b165a9b",
@@ -584,7 +584,7 @@
     "lint": "68c3854582a171d6fd265e6a047450f3b92dba1071dac35f7264d1b434e87042"
   },
   "tests/lang/batch_a/type_values.sq": {
-    "fmt": "d91b48806e71ca2b47bec9b3232a8a088c8f5e241862173876a239ea75b4bc1f",
+    "fmt": "aa3a272d42747750f058a84dff6d243f4fa064af641226196b1bb2dc2b28871d",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_b/annotation_arity_execution.sq": {
@@ -1125,7 +1125,7 @@
   },
   "tests/lang/batch_d/function_aliases_ownership.sq": {
     "fmt": "ae589aa384bdfdcf6df474b6ba2149d5a978e924f06211b7e1d95d4c2ce8e62f",
-    "lint": "bddb8b6f7037dd6a7d8b511dac416839c600a8e04afb82c86c89ab0ab12c4e02"
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/handler_cleanup.sq": {
     "fmt": "de03cbfe60efac8b3c6193de9a076c0f4485a6b15f83b3e838008caaff2bf9ac",
@@ -2172,8 +2172,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/map.sq": {
-    "fmt": "15b1a92d1abfe7827ba127a330c3e33d03246f47af6d23cebe0b792df21fbb84",
-    "lint": "bcf968e2bd90c1fb2c6da44ac7299d51c1253670f2d4113d3b09da9ba6bddfa3"
+    "fmt": "d45a0df8a581c62e5758d7fa6325faede2881f46a926a6682b84defb266c2cc9",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/math.sq": {
     "fmt": "e35498d87e4d1f870b64e957e0556ba794a5ff214fe08f872b26ca8902206dd1",

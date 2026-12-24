@@ -465,13 +465,6 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                     emit(t.start,row[then+3].end,"REDUNDANT_BOOL",str("Redundant `if ... then ",yes," else ",no,"` — simplify to `",value,"`"),false,value);
                 }
             }
-            if a == "Map" && b == "[" && one_of(c,"U32 U64") && at(row,i+3) == "," && at(row,i+4) == c && at(row,i+5) == "]" {
-                let key = str(c);
-                to_lower(key);
-                emit(t.start,row[i+5].end,"SUBOPTIMAL_BOXED_INT_MAP",
-                     str("`Map [",c,", ",c,"]` boxes buckets and dispatches `Hash`/`Eq`; for hot numeric maps consider zero-boxing `",c,
-                         "Map` (`",key,"_with_capacity` / `",key,"_get` / `",key,"_insert`) from `std/map`"),true);
-            }
             if a == "let" && row.len >= i+6 && at(row,row.len-4) == "=" && row[row.len-3].text == "#" &&
                row[row.len-2].text == "[" && row[row.len-1].text == "]" {
                 if suite_body && range_push(w[end..],t.indent,b) {
