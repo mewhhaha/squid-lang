@@ -347,7 +347,8 @@ Use `return[find] item` to leave the active named function `find` from an
 inlineable callback or helper in the same module, or `return[do] value` to exit
 the enclosing `do` block (used by custom `.try` adapters in `do try:`). The
 brackets attach directly to `return` with no space; it supplies the target's
-result and skips the rest of the traversal.
+result and skips the rest of the traversal. A call that can
+reach such a callback must be inlined, and the compiler reports it if not.
 
 Branch-local bindings stay in their branch. Rebinding an existing outer name
 carries out through `if`, `if let`, and statement `case`. A single update

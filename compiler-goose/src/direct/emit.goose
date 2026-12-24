@@ -495,6 +495,8 @@ root struct State {
     // Bindings and closures no fork can affect, when the program has a fork.
     fork_free: U64Map = U64Map {},
     fork_free_digest: u64 = 0,
+    // Closures that jump to a named function around them.
+    leaving_closures: U64Map = U64Map {},
     rt_has_persistent: bool = false,
     rt: Runtime = Runtime { layout: rt::Layout {} },
     // Host callback imports by (parameter, result) ABI kinds.

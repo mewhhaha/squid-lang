@@ -5167,8 +5167,8 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 return neverVal(), g.fail(m, id, "named return requires an active inlined target");
             }
-            // Table entries for specialized downward closures have no
-            // matching caller label. This entry is valid only when unused.
+            // Closures can also have a separate copy that no call uses.
+            // The calls themselves refuse to go to such a copy.
             op(g, OP_unreachable_);
             return neverVal(), Error.none;
         }
@@ -5360,7 +5360,7 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     if at >= 0 {
         let label = g.s.labels[at];
-        if n.c==1 && label.named_result!=0 && value.ty!=label.named_result {
+        if n.c==1 && label.named_result!=0 && g.types.carrier(value.ty)!=g.types.carrier(label.named_result) {
             if is_do_return {
                 var diag_unit = m.unit;
                 var diag_span = emit::spanOf(m, id);
