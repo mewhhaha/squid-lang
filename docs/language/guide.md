@@ -2699,7 +2699,10 @@ array with `own`, take a view (`v: &[T]`), so that the caller knows, or give
 away a view of `v.copy`. Where a function passes the view to a callback with
 an open row, as `secret.expose body` does, the caller chose the effect, and its
 array stays shared. The rows that a `for` loop gives away keep the whole array
-shared after the loop.
+shared after the loop. A function that handles the effect itself, and whose type
+therefore does not have it, may give away views of what it was lent. A function
+value never keeps an array that it is lent, so `expose keep` without the secret
+is `lent_result_value`.
 
 An owned `#[T]` supports in-place `@storage.push` (which returns the updated `#[T]`,
 wrapped in the prelude as `items := self.push value`), `@storage.pop`, and

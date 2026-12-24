@@ -195,6 +195,8 @@ root struct Analyzer {
     // Built when the module first gives a view to an effect.
     feeds: Feed[>..<] = [],
     feed_heads: u32[>..<] = [],
+    // The type of the function that each parameter belongs to.
+    lenders: u32[>..<] = [],
     // A captured name and what it had borrowed when a closure took that over.
     moved_loans: u32[>..<] = [],
     // The `let` whose value is being read, and the name it binds: a call
@@ -390,6 +392,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.taken_over.clear();
     a.feeds.clear();
     a.feed_heads.clear();
+    a.lenders.clear();
     a.moved_loans.clear();
     a.let_node = 0;
     a.let_holder = 0;
@@ -2591,6 +2594,10 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         for child in self_.children[start..] { if m.node(child).tag == core::Tag.operation_value { self_.heads[child] = true; } }
         self_.children.resize(start);
         let exits = visitChildren(self_, m, id);
+        // What it handles may give the view it answers with to any effect.
+        if tag == core::Tag.effect_provider && m.node(n.b).tag == core::Tag.closure && lends(self_, m, finalType(m, m.typeOf(n.b))) {
+            keepSources(self_, m, n.b, false, Keeps.operation);
+        }
         return Value { exits: exits, .. };
     },
     constructor_function, primitive_function, operation_value => {
@@ -2609,6 +2616,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         // full, which `apply` and `call` see before this.
         if !self_.lent_arguments[id] && !self_.lent_constant {
             lentValue(self_, m, id);
+            if !self_.heads[id] && m.types.node(plainType(m, n.ty)).tag == types::Tag.function { checkKeeperValue(self_, m, id, calleeBinding(self_, m, id), n.ty, 0); }
             {
                 // An entry function may return what it shares, so it cannot
                 // stand for a function whose result is the caller's alone.
@@ -3299,6 +3307,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         if !self_.dry && binding != 0 && m.types.node(n.ty).tag == types::Tag.function && (self_.hidden_inputs.len != 0 || finalOwns(self_, m, n.ty)) && !pushSource(self_, m, n.ty) {
             checkPartialFactory(self_, m, id, binding, used_at, count);
         }
+        if binding != 0 && m.types.node(plainType(m, n.ty)).tag == types::Tag.function && !pushSource(self_, m, n.ty) { checkKeeperValue(self_, m, id, binding, used_at, count); }
         let lent_given = lentArgument(self_, m, id);
         var loan = deep;
         if !lent_given && trusted(self_, m, binding) {
@@ -3429,6 +3438,8 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                     callee = lendTo(self_, m, m.node(head).a, recv_holder, lends_to, brief, kept_views, 0);
                 } else {
                     callee = lend(self_, m, head, holder, lends_to, brief);
+                    // `let p = expose secret`, then `p keep`: `p` holds the array.
+                    if kept_views.given && kept_views.by != Keeps.nothing { keepSources(self_, m, head, true, kept_views.by); }
                 }
                 partial = callee.fact == once && m.types.node(n.ty).tag == types::Tag.function && !pushSource(self_, m, n.ty);
                 exits = callee.exits;
@@ -3715,9 +3726,29 @@ fn feedCarries(self_: Analyzer&, carries: const LoopCarry[:]) {
         }
     }
 }
+// `step` runs for every item of a stream made of `sources`. It gets its state
+// back, and an item that comes out of the stream.
+fn feedStep(self_: Analyzer&, m: const Module&, step: u32, sources: const u32[:], views: bool) {
+    if m.node(step).tag != core::Tag.closure { return; }
+    var inner = m.closure(step).body;
+    if m.node(inner).tag == core::Tag.return_ { inner = m.node(inner).a; }
+    if m.node(inner).tag != core::Tag.closure { return; }
+    let item = m.closure(inner).parameter.binding;
+    for name in [m.closure(step).parameter.binding, item] {
+        if name < self_.taken_over.len { self_.taken_over[name] = true; }
+    }
+    for source in sources { addFeed(self_, item, source, 0, views); }
+}
 fn findFeeds(self_: Analyzer&, m: const Module&) {
     self_.feed_heads.resize(m.bindings.len, 0);
+    self_.lenders.resize(m.bindings.len, 0);
     self_.feeds.push(Feed { .. });
+    for body, index in m.bodies {
+        if index == 0 || !body.is_function { continue; }
+        for parameter in m.bodyParameters(body) {
+            if parameter.binding < self_.lenders.len { self_.lenders[parameter.binding] = m.bindings[body.binding].scheme.root; }
+        }
+    }
     for merge in m.merges {
         addFeed(self_, merge.result, 0, merge.then_binding, false);
         addFeed(self_, merge.result, 0, merge.else_binding, false);
@@ -3770,6 +3801,21 @@ fn findFeeds(self_: Analyzer&, m: const Module&) {
                     if m.node(handler).tag == core::Tag.return_ { handler = m.node(handler).a; }
                 }
             },
+            closure => {
+                let parameter = m.closure(id).parameter.binding;
+                if parameter < self_.lenders.len { self_.lenders[parameter] = n.ty; }
+            },
+            apply => { if pushSource(self_, m, m.typeOf(n.a)) { feedStep(self_, m, n.b, [n.a], false); } },
+            call => {
+                // The stream is what the call gives with the arguments before.
+                let arguments = m.call(id).arguments;
+                var rest = plainType(m, m.call(id).callee_type);
+                for argument, at in arguments {
+                    if rest == 0 || m.types.node(rest).tag != types::Tag.function { break; }
+                    if pushSource(self_, m, rest) { feedStep(self_, m, argument, arguments[..at], true); break; }
+                    rest = plainType(m, m.types.node(rest).b);
+                }
+            },
             update => {
                 let info = m.updateInfo(id);
                 addFeed(self_, info.self_binding, info.root, 0, false);
@@ -3789,12 +3835,63 @@ struct Kept {
 fn leadsToView(self_: Analyzer&, m: const Module&, ty: u32, stored: bool) -> bool {
     return ty == 0 || lends(self_, m, ty) || openType(self_, m, ty) || calls(self_, m, ty) || (stored && owns(self_, m, ty));
 }
+// Adds every value that a `return` gives the block `block_`.
+fn blockResults(m: const Module&, block_: u32, out: u32[>..<]&) {
+    var pending: u32[>..<] = [];
+    appendChildren(pending, m, block_);
+    while pending.len != 0 {
+        let id = pending.pop();
+        if id == 0 { continue; }
+        let n = m.node(id);
+        if n.tag == core::Tag.return_ && n.b == block_ && n.a != 0 { out.push(n.a); }
+        if n.tag == core::Tag.closure { pending.push(m.closure(id).body); } else { appendChildren(pending, m, id); }
+    }
+}
+// Whether a view that is given to an effect in a function of type `ty` can stay
+// after the function has returned: the effect is handled outside it.
+fn leavesFunction(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
+    var cur = plainType(m, ty);
+    if cur == 0 { return true; }
+    while cur != 0 && m.types.node(cur).tag == types::Tag.function {
+        let row = m.types.effects.rows[m.types.node(cur).c];
+        if choosable(self_, m, row.tail) { return true; }
+        for label in m.types.effects.labels[row.labels.start..row.labels.start + row.labels.len] {
+            if operationKeepsViews(self_, m, label) { return true; }
+        }
+        cur = plainType(m, m.types.node(cur).b);
+    }
+    return calls(self_, m, cur) && holdsKeeper(self_, m, cur);
+}
+// Whoever calls a function value takes it to keep no array it is lent. This one,
+// given `count` arguments so far, would: its type is open where it gives a view
+// away, or it was given a function that keeps the views it gets.
+fn checkKeeperValue(self_: Analyzer&, m: const Module&, id: u32, binding: u32, used_at: u32, count: i64) {
+    if self_.dry || binding == 0 { return; }
+    let kind = m.bindings[binding].kind;
+    if kind == iface::Kind.local || kind == iface::Kind.parameter { return; }
+    let whole = keptViews(self_, m, binding, used_at, m.bindings[binding].ty, 32, false);
+    if whole.by == Keeps.nothing { return; }
+    let given = count != 0 && keptViews(self_, m, binding, used_at, m.bindings[binding].ty, count, false).given;
+    var cur = plainType(m, used_at);
+    var at: i64 = 0;
+    while cur != 0 && m.types.node(cur).tag == types::Tag.function {
+        let parameter = m.types.node(cur).a;
+        let unseen = at < 32 && (whole.unseen >> (at as! u32)) & 1 != 0;
+        if at >= count && (given || unseen) && m.types.node(parameter).tag != types::Tag.usage && owns(self_, m, parameter) {
+            reject(self_, m, id, core::Code.lent_result_value);
+            return;
+        }
+        cur = plainType(m, m.types.node(cur).b);
+        at += 1;
+    }
+}
 // Whether the arguments of a call can own an array that a kept view shows, where
 // the view comes out of the call's result, of type `ty`. `stored` says that it
 // is of an array in the result: that is its caller's own, unless the function
 // returns what it was lent.
 fn callShows(self_: Analyzer&, m: const Module&, ty: u32, binding: u32, used_at: u32, stored: bool) -> bool {
-    if lends(self_, m, ty) { return true; }
+    // A function or a stream holds what it was made with.
+    if lends(self_, m, ty) || calls(self_, m, ty) { return true; }
     if !stored || binding == 0 { return false; }
     let kind = m.bindings[binding].kind;
     if kind == iface::Kind.local || kind == iface::Kind.parameter { return false; }
@@ -3826,8 +3923,10 @@ fn keepSources(self_: Analyzer&, m: const Module&, child: u32, whole: bool, by: 
             if !leadsToView(self_, m, named.ty, at.stored) { continue; }
             if at.stored && owns(self_, m, named.ty) && m.types.node(plainType(m, named.ty)).tag != types::Tag.variable {
                 if named.kind == iface::Kind.parameter && !self_.taken_over[at.binding] {
-                    if !refused { rejectSubject(self_, m, child, core::Code.kept_value, at.binding); }
-                    refused = true;
+                    if !refused && leavesFunction(self_, m, self_.lenders[at.binding]) { 
+                        rejectSubject(self_, m, child, core::Code.kept_value, at.binding);
+                        refused = true;
+                    }
                 } else {
                     setKept(self_, at.binding, true);
                     kill(self_, at.binding);
@@ -3859,6 +3958,7 @@ fn keepSources(self_: Analyzer&, m: const Module&, child: u32, whole: bool, by: 
                 continue;
             },
             if_value, if_stmt, comptime_if => { children.append([n.b, n.c]); },
+            block_ => { blockResults(m, at.node, children); },
             match_ => { for case_ in m.matchArms(at.node) { children.push(case_.body); } },
             loop_ => { children.push(m.loopInfo(at.node).body); },
             storage => {
@@ -4034,7 +4134,11 @@ fn plainType(m: const Module&, ty: u32) -> u32 {
 // was lent cannot be given to an effect.
 fn argumentKept(self_: Analyzer&, m: const Module&, node: u32) -> bool {
     let ty = m.typeOf(node);
-    if pushSource(self_, m, ty) { return false; }
+    if pushSource(self_, m, ty) {
+        // What is kept of a stream is its items.
+        let step = m.types.node(m.types.node(m.types.node(ty).a).b);
+        return lends(self_, m, step.a);
+    }
     var cur = plainType(m, ty);
     if cur != 0 && m.types.node(cur).tag == types::Tag.function {
         while cur != 0 && m.types.node(cur).tag == types::Tag.function {

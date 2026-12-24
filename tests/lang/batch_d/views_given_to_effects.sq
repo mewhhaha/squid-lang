@@ -120,6 +120,26 @@ func field (n: U32): U32 ! {Stash} =>
   let named = $Named { items: #[n, 2], name: &name[..] }
   return use give_name named
 
+// The effect is handled before `sum_kept` returns to the caller, who can write.
+func sum_kept (v: #[U32]): U32 =>
+  ((func () => return use leak &v[..]).handle keep).run ()
+func handled (n: U32): U32 =>
+  let b = #[n, 2]
+  let q = sum_kept b
+  b[0] := 100
+  return q + b[0]
+
+// The items of a stream are rows of this function, or new arrays.
+func streamed (n: U32): U32 ! {Stash} =>
+  let b = #[#[n, 2], #[n, 3]]
+  for (i, row) in iter.enumerate b:
+    use Stash.put &row[..]
+  return b.length
+func fresh (n: U32): U32 ! {Stash} =>
+  for row in iter.range 0 2 |> iter.map (func i => #[n + i, i]):
+    use Stash.put &row[..]
+  return 0
+
 // Only `Test` is performed here, and it takes no view.
 func holds_for (f: &[U32] -> Bool) -> (x: &[U32]): Unit ! {test.Test} =>
   use test.holds "holds" (f x)
@@ -137,6 +157,9 @@ test "a function can give away an array of its own":
   use test.eq "copies" 107 ((lent.handle keep).run 7)
   use test.eq "own" 7 ((given.handle keep).run 7)
   use test.eq "name" 9 ((field.handle keep).run 7)
+  use test.eq "handled" 107 (handled 7)
+  use test.eq "stream" 9 ((streamed.handle keep).run 7)
+  use test.eq "fresh" 8 ((fresh.handle keep).run 7)
 
 @[test.suite]
 test "a view given to an effect leaves other arrays free":

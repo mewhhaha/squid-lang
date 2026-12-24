@@ -1,0 +1,28 @@
+// rejects: kept_value
+// `body` gives the view it gets from `h` to the outer handler.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+type Get is effect = { get: Unit -> &[U32] }
+func body (): U32 ! {Stash, Get} =>
+  use w <- Get.get ()
+  use Stash.put w
+  return 0
+func lk (v: #[U32]): U32 ! {Stash} =>
+  let h: Get = handler:
+    func get () => &v[..]
+  return use @handle h body
+func go (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  use q <- lk b
+  b[0] := 100
+  return q
+io run (n: U32): U32 => (go.handle keep).run n
