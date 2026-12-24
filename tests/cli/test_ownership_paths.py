@@ -575,6 +575,9 @@ io run (n: U32): U32 =>
             ("let rows = #[b.items]\n  rows[0] := b.items\n  return rows", "1"),
             ("return #[k | k <- #[b.items, b.items]]", "2"),
             ("return gather b #[] 2", "2"),
+            ("let rows = #[b.items, b.items]\n  let (rest, _) = rows.pop\n  return rest", "1"),
+            ("let rows = #[b.items]\n  rows := self.push (@copy b.items)\n  return rows", "2"),
+            ("let pair = (#[b.items], 1u32)\n  let (rows, _) = pair\n  return rows", "1"),
             ("return iter.collect_array (iter.from_array #[b.items])", "1"),
             ("return #[b.items | _k <- (iter.from_array #[1, 2])]", "2"),
         ):
@@ -583,6 +586,26 @@ io run (n: U32): U32 =>
                 self.compile(guest.replace("ITEM", "n").replace("TYPE", "U32"))
                 self.assertEqual(cli("run", self.module, "run", "5"), length)
                 self.compile(guest.replace("ITEM", "#[n]").replace("TYPE", "#[U32]"), "lent_result_value")
+
+    def test_long_implementation_that_copies(self):
+        pushes = "".join(f"    if n > {k}: out := Array.push self (@copy row)\n" for k in range(40))
+        source = """type Box a is data = $Box { items: a }
+type Get [a, b] is trait = { get: a -> b }
+const Box.Get: Get [Box #[a], #[a]] = { get: func b =>
+  let out = #[]
+  let n = b.items.length
+  for row in b.items:
+PUSHES  return out }
+
+io run (n: U32): U32 =>
+  let box = $Box { items: #[#[n], #[n, n]] }
+  let rows: #[#[U32]] = Get.get box
+  return rows.length
+""".replace("PUSHES", pushes)
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "4")
+        self.compile(source.replace("n > 39: out := Array.push self (@copy row)", "n > 39: out := Array.push self row"),
+                     "result_not_owned")
 
     def test_trait_member_that_returns_a_function(self):
         refused = (FIXTURES / "trait_results_refused.sq").read_text()

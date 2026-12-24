@@ -186,7 +186,7 @@ fn lentMember(g: Generator&, f: Fn&, target: BindingRef, signature: Ty, taken: u
         if g.solveObligationsPublic(m, body.scheme.obligations, env) != Error.none { g.dropFailure(); }
         let outer = f.env;
         f.env = env;
-        let part = borrowedInput(g, f, m, body.lent_result, 0, true);
+        let part = lentPart(g, f, m, body.lent_result);
         f.env = outer;
         if part == 0 { return Error.none; }
         if named == target { return g.failCode(m, part, squid_check_diagnostic_code::Code.result_not_owned, ""); }

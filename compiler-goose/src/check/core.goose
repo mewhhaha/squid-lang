@@ -259,6 +259,9 @@ struct Call {
     arguments: const Id[:],
     own: u32 = 0
 }
+// A step in the search for inputs that a result can hold. It counts if call
+// or selection `test` preserves the loan of `argument`, or without a test.
+struct LoanEdge { from: u32, to: u32, test: Id = 0, argument: Id = 0 }
 struct Merge {
     node: Id,
     result: BindingId,

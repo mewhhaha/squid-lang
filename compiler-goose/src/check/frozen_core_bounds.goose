@@ -165,7 +165,7 @@ fn catalogs(self_: Bounds) -> Error {
         if value.body_id != 0 { { let propagated_error = require(value.kind == iface::Kind.global && m.bodies[value.body_id].binding == id); if propagated_error != Error.none { return propagated_error; } } }
     }
     for value,id in m.bodies {
-        if value.lent_result != core::not_borrowed && self_.borrowMark(core::Node { tag: core::Tag.closure, borrow: value.lent_result, .. }) != Error.none { return Error.invalid_artifact; }
+        if value.lent_result != core::not_borrowed && self_.loanGraph(value.lent_result) != Error.none { return Error.invalid_artifact; }
         { let propagated_error = self_.binding(value.binding,id==0); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.node(value.root,id==0); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.scheme(value.scheme); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.listRows(value.closed_rows); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.span(value.span); if propagated_error != Error.none { return propagated_error; } }
         { let propagated_error = range(m.parameters.len,value.parameters.start,value.parameters.len); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = range(m.names.len,value.export_name.start,value.export_name.len); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = range(m.names.len,value.declaration_name.start,value.declaration_name.len); if propagated_error != Error.none { return propagated_error; } }
         if id == 0 { { let propagated_error = require(value.binding == 0 && value.root == 0 && value.parameters.len == 0 && !value.exported && !value.runtime && !value.is_function && !value.is_kernel); if propagated_error != Error.none { return propagated_error; } } }
@@ -325,6 +325,37 @@ fn scalarArity(op: core::Op) -> u8,Error {
     }
 }
 fn primitiveArity(value: core::Primitive) -> u8,Error { if value.kind == core::PrimitiveKind.scalar { return scalarArity(value.op); } return squid_backend_collection_ops::arity(value.array_op),Error.none; }
+fn loanTest(self_: Bounds, test: u32, argument: u32) -> Error {
+    if self_.node(test, false) != Error.none { return Error.invalid_artifact; }
+    let tag = self_.m.node(test).tag;
+    let holder = tag == core::Tag.array || tag == core::Tag.record || tag == core::Tag.product || tag == core::Tag.storage || tag == core::Tag.array_op || tag == core::Tag.update;
+    if !holder && tag != core::Tag.project && tag != core::Tag.apply && tag != core::Tag.call && tag != core::Tag.associated { return Error.invalid_artifact; }
+    return self_.node(argument, !holder && tag != core::Tag.call);
+}
+// A node, the number of edges and four words for each edge.
+fn loanGraph(self_: Bounds, mark: u32) -> Error {
+    let m .= self_.m;
+    if mark < core::conditional_borrow { return Error.invalid_artifact; }
+    let start = mark - core::conditional_borrow;
+    if requiredIndex(m.extra.len, start) != Error.none || range(m.extra.len, start + 1, m.extra[start]) != Error.none { return Error.invalid_artifact; }
+    let words = m.borrowedIf(mark);
+    var at: i64 = 0;
+    while at < words.len {
+        if self_.node(words[at], false) != Error.none || at + 1 >= words.len { return Error.invalid_artifact; }
+        let count = words[at + 1] as i64;
+        at += 2;
+        if count == 0 || count > (words.len - at) / 4 { return Error.invalid_artifact; }
+        // Every state but the first two has an edge that leads to it.
+        for index in 0..count {
+            let edge = at + index * 4;
+            if words[edge] >= loan_states || words[edge + 1] >= loan_states { return Error.invalid_artifact; }
+            if words[edge + 2] != 0 && self_.loanTest(words[edge + 2], words[edge + 3]) != Error.none { return Error.invalid_artifact; }
+        }
+        at += count * 4;
+    }
+    return require(words.len != 0);
+}
+let loan_states: u32 = 0x20000;
 fn borrowMark(self_: Bounds, value: core::Node) -> Error {
     let m .= self_.m;
     let receiver = value.tag == core::Tag.project;
@@ -349,10 +380,7 @@ fn borrowMark(self_: Bounds, value: core::Node) -> Error {
         }
         while at < words.len && words[at] != 0 {
             if at + 1 >= words.len || self_.node(words[at], false) != Error.none { return Error.invalid_artifact; }
-            let tag = m.node(words[at]).tag;
-            let holder = tag == core::Tag.array || tag == core::Tag.record || tag == core::Tag.product || tag == core::Tag.storage || tag == core::Tag.array_op || tag == core::Tag.update;
-            if !holder && tag != core::Tag.project && tag != core::Tag.apply && tag != core::Tag.call && tag != core::Tag.associated { return Error.invalid_artifact; }
-            if self_.node(words[at + 1], !holder && tag != core::Tag.call) != Error.none { return Error.invalid_artifact; }
+            if self_.loanTest(words[at], words[at + 1]) != Error.none { return Error.invalid_artifact; }
             at += 2;
         }
         if at == words.len { return Error.invalid_artifact; }
