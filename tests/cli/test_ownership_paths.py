@@ -127,10 +127,80 @@ io size (n: U32): U32 => (make #[n]).length
                     code = code.replace("    BODY", textwrap.indent(body, "    "))
                     self.compile(code.replace("  BODY", textwrap.indent(body, "  ")), "result_not_owned")
 
+    def test_inferred_accessors_keep_borrowed_rows_read_only(self):
+        source = """type Box a is data = $Box { items: a }
+func Box.first (box: Box a) => box.items.at 0
+type Reader is data = $Reader U32
+func Reader.row (r: Reader) -> rows => rows.at 0
+func first rows => rows.at 0
+func wrap rows => first rows
+func item box => box.items
+func pack rows => {items: rows.at 0}
+func gather rows => #[rows.at 0]
+func grow (own row) => row.push 9u32
+func apply (f: own a -> b) -> x => f (x.at 0)
+func edit rows =>
+  BODY
+
+io size (n: U32): U32 =>
+  let base = #[n]
+  let next = edit #[base]
+  return 10 * base.length + next.length
+"""
+        for accessor in ("rows.at 0", "first rows", "rows |> first", "wrap rows",
+                         "($Box {items:rows}).first", "(pack rows).items", "(gather rows).at 0",
+                         "first #[rows.at 0]", "item {items:rows.at 0}", "($Reader 0).row rows"):
+            for body, error in [
+                ("return (ROW).push 9u32", "own_argument"),
+                ("return grow (ROW)", "own_argument"),
+                ("let row = ROW\n  return grow row", "own_argument"),
+                ("let row = ROW\n  row[0] := 9u32\n  return row", "aliased_update"),
+            ]:
+                with self.subTest(accessor=accessor, body=body):
+                    self.compile(source.replace("BODY", body.replace("ROW", accessor)), error)
+        self.compile(source.replace("BODY", "return apply grow rows"), "own_argument")
+
+    def test_inferred_array_result_owns_slots_and_borrows_rows(self):
+        source = """import * as array from "std/array"
+func replace (rows: #[#[U32]]): U32 =>
+  let next = CONCAT rows #[]
+  if next.length == 0: return 0
+  CHANGE
+  return next[0].at 0
+
+io run (n: U32): #[U32] =>
+  let row = #[n]
+  let changed = replace #[row]
+  return #[row.at 0, changed]
+"""
+        for concat in ("Array.concat", "array.concat"):
+            with self.subTest(concat=concat):
+                guest = source.replace("CONCAT", concat)
+                self.compile(guest.replace("CHANGE", "next[0] := #[19u32]"))
+                self.assertEqual(cli("run", self.module, "run", "7"), "#[7, 19]")
+                self.compile(guest.replace("CHANGE", "next[0][0] := 19u32"), "aliased_update")
+
+    def test_inferred_copy_cannot_be_consumed_while_shared(self):
+        source = """func identity x => x
+func grow (own row) => row.push 9u32
+func edit x =>
+  let row = x.copy
+  let alias = ALIAS
+  let next = GROW
+  return if alias.length == next.length then next else alias
+
+io size (n: U32): U32 => (edit #[n]).length
+"""
+        for alias in ("row", "identity row"):
+            for transfer in ("grow row", "row.push 9u32"):
+                with self.subTest(alias=alias, transfer=transfer):
+                    self.compile(source.replace("ALIAS", alias).replace("GROW", transfer), "own_argument")
+
     def test_copies_detach_each_owned_row(self):
         self.compile((FIXTURES / "copy_rows.sq").read_text())
         for n in (0, 7, 0xFFFFFFFF):
             for name, result in [
+                ("inferred", [1, 2, n, 9]),
                 ("independent", [11, 12]),
                 ("repeated", [n, 42, n]),
                 ("collected", [13, n]),

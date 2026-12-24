@@ -187,7 +187,8 @@ struct Node {
     ty: types::Id = 0,
     a: u32 = 0,
     b: u32 = 0,
-    c: u32 = 0
+    c: u32 = 0,
+    borrow: u32 = 0
 }
 struct Parameter {
     binding: BindingId,
@@ -326,12 +327,13 @@ struct ProjectionVariant {
     tag: u32,
     field: u32
 }
-// `c` of a member that a caller's type selects: whether its receiver is only
-// borrowed. See check/borrowed_receivers.goose.
+// `Node.borrow` records which receivers and inputs may be borrowed after
+// specialization. See check/borrowed_receivers.goose.
 let not_borrowed: u32 = 0;
 let is_borrowed: u32 = 1;
+let unavailable_receiver: u32 = 2;
 // Plus a place in `extra`. See `borrowedIf`.
-let borrowed_if_field: u32 = 2;
+let conditional_borrow: u32 = 3;
 struct Projection {
     nominal: types::NominalIdentity,
     field: u32 = 0,
@@ -738,11 +740,13 @@ inline fn nominalConstructors(self_: const Module&, index: u32) -> const u32[:] 
 inline fn constructor(self_: const Module&, index: u32) -> Constructor { return self_.constructors[index]; }
 inline fn recordDestinations(self_: const Module&, id: Id) -> const u32[:] { let value = self_.node(id); assert(value.tag == Tag.record); return self_.extra[value.c..value.c + value.b]; }
 inline fn projection(self_: const Module&, index: u32) -> Projection { return self_.projections[index]; }
-// Lists of `project` nodes, each ended by 0. The receiver is borrowed if all
-// members in one of the lists are fields.
+// Alternatives terminated by 0. A project checks its receiver. Elsewhere
+// each alternative starts with the input to check. The rest are pairs
+// (selector, argument), with a zero argument for a member receiver.
+// All selectors on a path must preserve the borrow.
 fn borrowedIf(self_: const Module&, mark: u32) -> const u32[:] {
-    if mark < borrowed_if_field { return self_.extra[..0]; }
-    let start = mark - borrowed_if_field;
+    if mark < conditional_borrow { return self_.extra[..0]; }
+    let start = mark - conditional_borrow;
     return self_.extra[start + 1..start + 1 + self_.extra[start]];
 }
 inline fn projectionVariants(self_: const Module&, index: u32) -> const ProjectionVariant[:] { let range = self_.projections[index].variants; return self_.projection_variants[range.start..range.start + range.len]; }

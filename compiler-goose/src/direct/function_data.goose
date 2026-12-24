@@ -7,6 +7,8 @@ namespace wasmty = squid_direct_types;
 namespace iface = squid_reuse_principal_interface;
 namespace intmap = squid_support_intmap;
 import .function;
+import check.uniqueness;
+namespace uniq = squid_check_uniqueness;
 
 // `@type.result "member" value`: dispatch on the expected result type.
 recursive fn resultAssociated(g: Generator&, f: Fn&, id: u32) -> Val, Error {
@@ -2362,7 +2364,7 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         g.put(" for this receiver");
         return neverVal(), BindingRef { 0, 0 }, false, g.failClose();
     }
-    if n.c != core::not_borrowed && borrowsReceiver(g, f, m, id, target, value.ty) {
+    if n.borrow != core::not_borrowed && borrowsReceiver(g, f, m, id, target, value.ty) {
         return neverVal(), BindingRef { 0, 0 }, false, g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, "");
     }
     return neverVal(), target, true, Error.none;
@@ -2382,12 +2384,35 @@ fn borrowsReceiver(g: Generator&, f: Fn&, m: const Module&, id: u32, target: Bin
     if !takes { return false; }
     var walked: Ty[>..<] = [];
     if !ownsArray(g, ty, walked) { return false; }
-    if m.node(id).c == core::is_borrowed { return true; }
-    var fields = true;
-    for part in m.borrowedIf(m.node(id).c) {
-        if part == 0 { if fields { return true; } fields = true; } else if fields { fields = selectsField(g, f, m, part); }
+    if m.node(id).borrow < core::conditional_borrow { return true; }
+    return borrowedInput(g, f, m, m.node(id).borrow, id) != 0;
+}
+fn borrowedInput(g: Generator&, f: Fn&, m: const Module&, mark: u32, receiver: u32) -> u32 {
+    var input = receiver;
+    var borrowed = true;
+    let words = m.borrowedIf(mark);
+    var at: i64 = 0;
+    while at < words.len {
+        let part = words[at];
+        at += 1;
+        if part == 0 {
+            if borrowed { return input; }
+            input = receiver;
+            borrowed = true;
+        } else if input == 0 {
+            input = part;
+            let ty, error = g.types.lower(m, m.typeOf(input), f.env);
+            if error != Error.none { g.dropFailure(); continue; }
+            var walked: Ty[>..<] = [];
+            borrowed = ownsArray(g, ty, walked);
+        } else {
+            if at >= words.len { return input; }
+            let argument = words[at];
+            at += 1;
+            if borrowed { borrowed = preservesBorrow(g, f, m, part, argument); }
+        }
     }
-    return false;
+    return 0;
 }
 // Whether a value of `ty` holds an array of its own, which a caller could see
 // change. Functions, views and frozen arrays are shared but never written,
@@ -2416,19 +2441,41 @@ recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
         _ => { return false; },
     }
 }
-fn selectsField(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
-    let n = m.node(id);
-    let receiver, error = g.types.lower(m, m.typeOf(n.a), f.env);
-    if error != Error.none { g.dropFailure(); return false; }
-    let name, known = g.types.fieldNameOf(m, m.projection(n.b).field, true);
-    if !known { return false; }
-    var record = receiver;
-    if tagOf(g, record) == wasmty::Tag.nominal {
-        let cases, error = g.types.variants(record);
-        if error != Error.none || cases.len != 1 { return false; }
-        record = g.types.variant_payloads[cases.payloads];
+fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u32) -> bool {
+    var head = id;
+    var count: i64 = 0;
+    var position: i64 = -1;
+    var budget: i64 = 64;
+    while m.node(head).tag == core::Tag.apply {
+        if m.node(head).b == argument { position = count; }
+        head = m.node(head).a;
+        count += 1;
     }
-    return tagOf(g, record) == wasmty::Tag.record && g.types.findField(record, name) >= 0;
+    let member = m.node(head);
+    if member.tag == core::Tag.project {
+        let receiver, error = g.types.lower(m, m.typeOf(member.a), f.env);
+        if error != Error.none { g.dropFailure(); return true; }
+        let field = m.projection(member.b).field;
+        if argument == 0 { return g.borrowedMember(m, receiver, field, m.typeOf(member.a), head != id, budget) != 0; }
+        let value, problem = g.types.lower(m, m.typeOf(argument), f.env);
+        if problem != Error.none { g.dropFailure(); return true; }
+        return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, count - position, value) != 0;
+    }
+    var target = BindingRef { 0, 0 };
+    if member.tag == core::Tag.call {
+        let call = m.call(head);
+        target = g.resolve(m, call.target);
+        for child, i in call.arguments { if child == argument { position = i; break; } }
+    } else if member.tag == core::Tag.reference && position >= 0 {
+        target = g.resolve(m, m.reference(head));
+        position = count - 1 - position;
+    }
+    if position < 0 || !g.hasUnit(target.unit) { return true; }
+    g.recordInlined(target.unit, target.binding);
+    let owner .= g.units[target.unit - 1];
+    let receiver, error = g.types.lower(m, m.typeOf(argument), f.env);
+    if error != Error.none { g.dropFailure(); return true; }
+    return uniq::argumentLoan(g, owner, target.binding, position, receiver, budget) != 0;
 }
 // Direct field projection from a boxed array element (`arr[i].f1.f2`) without
 // stack-allocating and `memory.copy`ing the entire outer element block.

@@ -2498,6 +2498,22 @@ access)` hands back an `access` that `frame` borrowed from. A name that
 nothing reads borrows nothing. Several names may borrow from one local at
 once, the whole of it or a field each.
 
+An inferred method or helper can return part of a borrowed input. For
+example, `rows.at 0` still borrows the first row when `rows` is an array
+of arrays. Copy that row before passing it to a function that changes it.
+
+```squid
+func grow (own row) => row.push 9u32
+
+func grow_first rows =>
+  let row = (rows.at 0).copy
+  return grow row
+```
+
+Calling `grow_first #[#[7u32]]` returns `#[7u32, 9u32]`. The input keeps
+its one-element row. Dropping `.copy` gives `own_argument` when the caller
+supplies the array type.
+
 A borrowed value needs no name. The result of a call that borrows its
 arguments is given back as soon as what is written around it is done with
 it, when that keeps nothing:

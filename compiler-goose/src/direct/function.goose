@@ -2544,6 +2544,14 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
     if id == 0 { return unitVal(), Error.none; }
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
+    if n.borrow != 0 && n.tag != core::Tag.project {
+        let input = borrowedInput(g, f, m, n.borrow, 0);
+        if input != 0 {
+            var code = squid_check_diagnostic_code::Code.own_argument;
+            if n.tag == core::Tag.update { code = squid_check_diagnostic_code::Code.aliased_update; }
+            return neverVal(), g.failCode(m, input, code, "");
+        }
+    }
     match n.tag {
         constant => { return constant(g, f, id, n.a, true, n.b); },
         staging, effect_reflection => { return stagedConstant(g, f, id); },
