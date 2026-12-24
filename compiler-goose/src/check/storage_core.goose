@@ -95,6 +95,18 @@ fn tupleTypeEqual(m: const core::Module&, lhs: u32, rhs: u32) -> bool {
     return error == err::Error.none && equal;
 }
 
+fn zipItemMatches(m: const core::Module&, source: u32, item: u32) -> bool {
+    let elem = storage::iterableElement(m.types, source);
+    if elem.present { return tupleTypeEqual(m, elem.value, item); }
+    if m.types.node(source).tag != types::Tag.variable { return false; }
+    // A generic column gets its storage layout at the call site.
+    for goal in m.obligations {
+        if goal.kind != types::ObligationKind.collection || goal.signature != storage::iteration || goal.ty != source { continue; }
+        if tupleTypeEqual(m, goal.result, item) { return true; }
+    }
+    return false;
+}
+
 fn sequenceTypeArguments(m: const core::Module&, wrapper: types::Node, is_result: bool) -> const u32[:] {
     let arguments = m.types.nominalArguments(wrapper);
     if arguments.len == 1 && is_result {
@@ -202,12 +214,7 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
             let item_types = m.types.list(types::List{start:items.a,len:items.b});
             let sources = m.types.list(types::List{start:input_shape.a,len:input_shape.b});
             for source, index in sources {
-                let elem = storage::iterableElement(m.types, source);
-                if !elem.present { return Contract {..}, err::Error.invalid_artifact; }
-                var budget: i64 = 512;
-                let equal, error = equalStorageType(m.types, elem.value, item_types[index], budget, 0);
-                if error != err::Error.none { return Contract {..}, error; }
-                if !equal { return Contract {..}, err::Error.invalid_artifact; }
+                if !zipItemMatches(m, source, item_types[index]) { return Contract {..}, err::Error.invalid_artifact; }
             }
         },
         unzip, map_tuple, sequence => {

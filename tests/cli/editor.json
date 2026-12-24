@@ -164,7 +164,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/equality.sq": {
-    "fmt": "a2f2d0896aa6ea3554cc67abd59b73754e0c6c7a98f7e7fa3eb5cfe041485788",
+    "fmt": "6731222f22a54da928c7be40b51ef395ac011ce03215514b7ffdec72954ca2ad",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/flat.sq": {
@@ -2268,7 +2268,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/zip.sq": {
-    "fmt": "35f7418f06fc03a2e4478813e7a00ed438f28d0277c242ebb322b5a48a2c028f",
+    "fmt": "4b19a102db212b0fbb9e39f22c9bf89e3fe0386ae5f2824b3af430630a699239",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   }
 }

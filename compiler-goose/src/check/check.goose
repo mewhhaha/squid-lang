@@ -3710,10 +3710,13 @@ fn transformTupleStorageField(self_: Engine&, op: ops::Op, field: u32, argument:
     match op {
         zip => {
             let elem = storage::iterableElement(self_.types, field);
-            if !elem.present {
+            if elem.present { return elem.value, Error.none; }
+            if self_.types.node(field).tag != types::Tag.variable {
                 return storageTypeDiagnostic(self_, source, "zip expects arrays, views, packed collections or sequences");
             }
-            return elem.value, Error.none;
+            let item, err = self_.types.fresh();
+            if err != Error.none { return 0, err; }
+            return item, self_.constrainCollection(field, item, source);
         },
         unzip => { return self_.types.array(field); },
         map_tuple => {

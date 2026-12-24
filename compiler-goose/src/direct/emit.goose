@@ -1089,6 +1089,13 @@ fn holdsOwner(g: Generator&, m: const Module&, ty: u32) -> bool {
     var walked: Ty[>..<] = [];
     return squid_direct_function::ownsArray(g, ty, walked);
 }
+fn borrowedElement(g: Generator&, m: const Module&, receiver: u32) -> u32 {
+    let n = g.types.node(receiver);
+    match n.tag {
+        array, packed, seq, view => { return n.a; },
+        _ => { return uniq::unknown_borrow; },
+    }
+}
 fn inputVariable(g: Generator&, m: const Module&, input: u32, variable: u32, receiver: u32) -> u32 {
     var env = Env {};
     g.types.match_(m, input, receiver, env);

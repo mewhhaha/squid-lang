@@ -51,3 +51,15 @@ io early (n: U32): U32 =>
     if b == 18: break
     result := self * 31 + a + 11 * b
   return result
+
+func aligned left -> right: U32 =>
+  let total = 0u32
+  for (x, y) in zip (left, right):
+    total := self + 3 * x + y
+  return total
+
+io inferred (n: U32): U32 =>
+  let xs = #[n, n + 1, n + 2]
+  let ys = %[n, n + 2]
+  let zs = ~[n, n + 3]
+  return aligned xs ys + aligned ys zs + aligned zs &xs[..]

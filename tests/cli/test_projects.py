@@ -1722,17 +1722,47 @@ io answer (n: U32): U32 => return do:
             self.wasm.write_bytes(restored.wasm)
             self.assertEqual(cli("run", self.wasm, "read", "2"), "18")
 
+    def test_generic_zip_tracks_changes_to_an_imported_row_copy(self):
+        helper = self.tmp / "edit.sq"
+        template = """pub func extend flags -> rows =>
+  let out = #[0u32]
+  for (true, row) in zip (flags, rows):
+    out := row.copy.push 9u32
+  return out
+"""
+        helper.write_text(template)
+        self.entry.write_text("""import * as edits from "./edit"
+io run (n: U32): U32 =>
+  let xs = ~[#[n], #[n+1]]
+  let out = edits.extend %[true, false] xs
+  return 10 * (xs.at 0).length + out.length
+""")
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), "12")
+            edits = {helper: template.replace(".copy", "")}
+            edited = server.build(sources=edits)
+            self.assertFalse(edited.success)
+            self.assertEqual(edited.diagnostics[0]["code"], "own_argument")
+            with self.session() as cold:
+                self.assertEqual(edited.diagnostics, cold.build(sources=edits).diagnostics)
+            self.assertEqual(server.build().wasm, baseline.wasm)
+
     def test_zip_tracks_the_storage_layout_of_imported_inputs(self):
         helper = self.tmp / "rows.sq"
         template = """pub func rows (n: U32) =>
   return STORAGE[if i % 3 == 2 then $Nothing else $Just (7 * i + n) | i <- 0..n]
+
+pub func together left -> right => zip (left, right)
 """
         helper.write_text(template.replace("STORAGE", "#"))
         self.entry.write_text("""import * as source from "./rows"
 io run (n: U32): U32 =>
   let xs = source.rows n
   let ys = Seq.ramp 17 3 (n + 3)
-  let pairs = zip (xs, ys)
+  let pairs = source.together xs ys
   let total = 0u32
   for ($Just x, y) in pairs:
     total := self + 2 * x + y

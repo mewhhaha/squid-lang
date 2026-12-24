@@ -1206,6 +1206,39 @@ io run (n: U32): #[U32] =>
                 self.compile(source.replace("BEFORE", "").replace("AFTER", edit))
                 self.assertEqual(cli("run", self.module, "run", "7"), "39")
 
+    def test_generic_zip_protects_rows_through_a_comprehension(self):
+        source = """func edit left -> right =>
+  let pairs = #[pair | pair <- zip (left, right)]
+  let (row, _) = pairs.at 1
+  return rowCOPY.push 9u32
+
+io run (n: U32): U32 =>
+  let xs = STORAGE[#[n], #[n+1]]
+  let out = edit xs %[true, false]
+  return 10 * (xs.at 1).length + out.length
+"""
+        for storage in ("#", "~"):
+            program = source.replace("STORAGE", storage)
+            self.compile(program.replace("COPY", ""), "own_argument")
+            self.compile(program.replace("COPY", ".copy"))
+            self.assertEqual(cli("run", self.module, "run", "7"), "12")
+
+    def test_generic_zip_keeps_the_returned_row_borrowed(self):
+        source = """func pick flags -> rows =>
+  let selected = #[rowCOPY | (true, row) <- zip (flags, rows)]
+  return selected.at 0
+
+io run (n: U32): U32 =>
+  let xs = #[#[n], #[n+1]]
+  let row = pick %[true, false] &xs[..]
+  if row.is_empty: return 0
+  row[0] := 12
+  return (row.at 0) + 10 * ((xs.at 0).at 0)
+"""
+        self.compile(source.replace("COPY", ""), "aliased_update")
+        self.compile(source.replace("COPY", ".copy"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "82")
+
     def test_mixed_zip_lends_each_row_and_each_cursor_tail(self):
         source = """io run (n: U32): U32 =>
   let xs = ~[#[n], #[n+1]]

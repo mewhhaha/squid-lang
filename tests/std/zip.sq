@@ -1,6 +1,6 @@
 import * as test from "std/test"
 
-func weighted (scores: &[U32]) -> (active: &[Bool]) -> (weights: &[U32]): U32 =>
+func weighted scores -> active -> weights: U32 =>
   let total = 0u32
   for (score, true, weight) in zip (scores, active, weights):
     total := self + score * weight
@@ -13,6 +13,8 @@ test "zip stops at the shortest view":
   let weights = #[4u32, 5u32, 6u32]
   use test.eq "weighted total" 8u32 (weighted (&scores[0..3]) (&active[0..2]) (&weights[0..3]))
   use test.eq "empty view" 0u32 (weighted (&scores[0..3]) (&active[0..0]) (&weights[0..3]))
+  use test.eq "mixed inputs" 18u32 (weighted scores %[true, true] ~[3u32, 4, 99])
+  use test.eq "short sequence" 10u32 (weighted ~[2u32] active %[5u32, 6])
 
 @[test.suite]
 test "zip preserves the type and order of each field":

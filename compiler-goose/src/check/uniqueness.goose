@@ -5190,6 +5190,8 @@ recursive fn lentParameter(self_: Analyzer&, m: const Module&, binding: u32, var
             }
             continue;
         }
+        if goal.kind == types::ObligationKind.collection && occurs(m, goal.ty, ty, true, 0) &&
+            occurs(m, variable, goal.result, true, 0) { return true; }
         if goal.kind != types::ObligationKind.field || !occurs(m, goal.ty, ty, true, 0) { continue; }
         if !yieldsVariable(self_, m, variable, goal.result) { continue; }
         let name = m.fieldSpelling(goal.name);
@@ -5496,6 +5498,11 @@ fn inferredReader(m: const Module&, binding: u32, position: i64) -> bool {
 fn holdsOwner(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
     return owns(self_, m, ty) || openType(self_, m, ty);
 }
+fn borrowedElement(self_: Analyzer&, m: const Module&, receiver: u32) -> u32 {
+    let item = element(self_, m, receiver);
+    if item.present { return item.value; }
+    return unknown_borrow;
+}
 fn inputVariable(self_: Analyzer&, m: const Module&, input: u32, variable: u32, receiver: u32) -> u32 {
     var params: u32[16] = [0;16];
     var bound: bool[16] = [false;16];
@@ -5592,6 +5599,12 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
     budget -= 1;
     let goals = m.binding(binding).scheme.obligations;
     for goal in m.obligations[goals.start..goals.start + goals.len] {
+        if goal.kind == types::ObligationKind.collection && goal.ty == input && goal.result != input {
+            var part = receiver;
+            if receiver != unknown_borrow { part = context.borrowedElement(m, receiver); }
+            let carried = inputLoan(context, m, binding, goal.result, output, part, budget);
+            if carried != 0 { return carried; }
+        }
         // An operator selects a method of its left operand.
         let operator = goal.kind == types::ObligationKind.dispatch;
         if (operator || goal.kind == types::ObligationKind.field) && goal.ty == input {
