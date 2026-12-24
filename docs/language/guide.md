@@ -2469,7 +2469,9 @@ taken to be unique either:
 
 - an `io` entry function, whose result goes to the host, which copies it;
 - a trait's member, which passes on what the chosen implementation
-  returns. Implementations are held to it.
+  returns. Implementations are held to it. One with type parameters is
+  checked for the types it is used with: `{ get: func box => box.items }`
+  can give a number away, but an array needs `@copy box.items`.
 
 A result whose type owns no array is not checked: a number, a view, a
 function, a type variable. Every owned array `#[T]` (`Array T`) follows these

@@ -638,7 +638,16 @@ recursive fn writeResult(self_: Pass&, m: const Module&, result: u32, words: u32
 fn mark(owner: payload::Owner&, m: Module&) -> Error {
     var needed = false;
     for node, index in m.nodes { if m.freshResult(node.borrow) || needsMark(m, index as! u32) { needed = true; break; } }
-    if !needed { return Error.none; }
+    // A trait's caller takes the result for its own. A result of a type that
+    // only the caller knows is judged there.
+    var members: u32[>..<] = [];
+    for member in m.implementation_members {
+        if (member.target.unit != 0 && member.target.unit != m.unit) || member.target.binding == 0 || member.target.binding >= m.bindings.len { continue; }
+        let id = m.bindings[member.target.binding].body_id;
+        if id == 0 || !m.bodies[id].is_function || m.bodies[id].scheme.variables.len == 0 { continue; }
+        members.push(id);
+    }
+    if !needed && members.len == 0 { return Error.none; }
     var pass = Pass { .. };
     pass.steps.push(Step {..});
     pass.sources.push(Source { origin: Origin.parameter, .. });
@@ -677,6 +686,17 @@ fn mark(owner: payload::Owner&, m: Module&) -> Error {
         }
         if words.len != 0 { lender = save(pass, m, node.borrow, words[..]); }
         m.nodes[index].borrow = lender;
+    }
+    for id in members {
+        let body = m.bodies[id];
+        var root = body.root;
+        while m.node(root).tag == core::Tag.closure { root = m.closure(root).body; }
+        words.clear();
+        pass.closure = body.root;
+        pass.tails.insert(body.root, 1);
+        writeResult(pass, m, root, words);
+        pass.closure = 0;
+        m.bodies[id].lent_result = if words.len != 0 { save(pass, m, body.lent_result, words[..]) } else { core::not_borrowed };
     }
     if pass.extra.len != 0 {
         let extra, error = payload::copy<u32>(owner, pass.extra[..]);

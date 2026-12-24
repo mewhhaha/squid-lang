@@ -2523,6 +2523,11 @@
           "test_line",
           "u32",
           "test_line"
+        ],
+        [
+          "lent_result",
+          "u32",
+          "lent_result"
         ]
       ],
       "unwired": []

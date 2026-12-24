@@ -2466,6 +2466,10 @@ recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
         _ => { return false; },
     }
 }
+fn holdsArray(g: Generator&, ty: Ty) -> bool {
+    var walked: Ty[>..<] = [];
+    return ownsArray(g, ty, walked);
+}
 // Whether member call `id`, whose result the function relies on being its
 // own, gives a part of its receiver or of an argument instead.
 fn borrowsResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
@@ -2486,7 +2490,7 @@ fn borrowsResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     }
     return false;
 }
-// Whether member function `id`, a value, may give a part of what it is lent.
+// Whether `id`, a member or a named function that lacks arguments, may give a part of what it is lent.
 fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     // The caller's type decides whether this is a function. Nothing calls one
     // that has no type here.
@@ -2502,26 +2506,38 @@ fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
         head = m.node(head).a;
     }
     let member = m.node(head);
-    if member.tag != core::Tag.project { return false; }
+    if member.tag != core::Tag.project && member.tag != core::Tag.reference { return false; }
     for left in 0..inputs.len / 2 {
         let right = inputs.len - 1 - left;
         let given = inputs[left];
         inputs[left] = inputs[right];
         inputs[right] = given;
     }
-    let raw = m.typeOf(member.a);
-    let receiver, failed = g.types.lower(m, raw, f.env);
-    if failed != Error.none { g.dropFailure(); return true; }
-    let field = m.projection(member.b).field;
+    let named = member.tag == core::Tag.reference;
+    var raw: u32 = 0;
+    var field: u32 = 0;
+    var receiver: Ty = 0;
+    var target = BindingRef { 0, 0 };
+    var found = true;
+    if named { target = g.resolve(m, m.reference(head)); } else {
+        raw = m.typeOf(member.a);
+        let lowered, failed = g.types.lower(m, raw, f.env);
+        if failed != Error.none { g.dropFailure(); return true; }
+        receiver = lowered;
+        field = m.projection(member.b).field;
+        let selected, known, _ = g.dispatchTargetForReceiver(m, raw, receiver, field, types::Operator.none);
+        target = selected;
+        found = known;
+    }
     // A function that the member returned was checked where it was made.
     var missing: i64 = 0;
-    let target, found, _ = g.dispatchTargetForReceiver(m, raw, receiver, field, types::Operator.none);
     if found && g.hasUnit(target.unit) {
         let owner .= g.units[target.unit - 1];
         g.recordInlined(target.unit, target.binding);
         var signature = owner.types.node(owner.binding(target.binding).scheme.root);
         while signature.tag == types::Tag.function { missing += 1; signature = owner.types.node(signature.b); }
-        missing -= inputs.len + 1;
+        missing -= inputs.len;
+        if !named { missing -= 1; }
     }
     if missing <= 0 { return false; }
     while missing > 0 && tagOf(g, ty) == wasmty::Tag.function {
@@ -2533,11 +2549,14 @@ fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     var walked: Ty[>..<] = [];
     if !ownsArray(g, ty, walked) { return false; }
     var budget: i64 = 64;
-    if g.borrowedMember(m, receiver, field, raw, true, budget) != 0 { return true; }
+    if !named && g.borrowedMember(m, receiver, field, raw, true, budget) != 0 { return true; }
     for given, at in inputs {
         walked.clear();
         budget = 64;
-        if ownsArray(g, given, walked) && g.borrowedMember(m, receiver, field, raw, true, budget, at + 1, given) != 0 { return true; }
+        if !ownsArray(g, given, walked) { continue; }
+        if named {
+            if uniq::argumentLoan(g, g.units[target.unit - 1], target.binding, at, given, budget) != 0 { return true; }
+        } else if g.borrowedMember(m, receiver, field, raw, true, budget, at + 1, given) != 0 { return true; }
     }
     return false;
 }

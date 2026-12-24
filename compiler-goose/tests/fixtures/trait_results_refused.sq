@@ -1,0 +1,11 @@
+type Box a is data = $Box { items: a }
+func grow (own row: #[U32]) => row.push 9u32
+
+type Get [a, b] is trait = { get: a -> b }
+const Box.Get: Get [Box a, a] = { get: func b => b.items }
+
+io run (n: U32): #[U32] =>
+  let box = $Box { items: #[n, 2] }
+  let row: #[U32] = Get.get box
+  let next = grow row
+  return #[next.length, box.items.length]

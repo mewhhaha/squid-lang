@@ -410,6 +410,36 @@ io run (n: U32): U32 =>
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
 
+    def test_trait_results_belong_to_the_caller(self):
+        self.compile((FIXTURES / "trait_results.sq").read_text())
+        for n in (0, 7, 0xFFFFFFFF):
+            for name, result in (("traits", [2, 2, n, 1, n]), ("closures", [3, 9, 1, n])):
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
+        refused = (FIXTURES / "trait_results_refused.sq").read_text()
+        self.compile(refused, "result_not_owned")
+        for body, code in (
+            ("Get [Box a, a] = { get: func b => b.whole }", "result_not_owned"),
+            ("Get [Box a, a] = { get: Box.whole }", "lent_result_value"),
+            ("Get [Box #[U32], #[U32]] = { get: Box.whole }", "lent_result_value"),
+        ):
+            for call in ("Get.get box", "box |> Get.get", "pull box", "apply Get.get box"):
+                with self.subTest(body=body, call=call):
+                    guest = refused.replace("Get [Box a, a] = { get: func b => b.items }", body)
+                    guest = guest.replace("Get.get box", call).replace("io run", """func Box.whole (b: Box a): a => b.items
+func pull x => Get.get x
+func apply (f: Box #[U32] -> #[U32]) -> (x: Box #[U32]): #[U32] => f x
+
+io run""")
+                    self.compile(guest, code)
+
+    def test_partial_reader_given_to_an_inferred_member(self):
+        source = (FIXTURES / "trait_results.sq").read_text()
+        part = source.replace("fresh box -> k => box.fresh k", "fresh box -> k => box.part k")
+        self.compile(part, "lent_result_value")
+        self.compile(part.replace("(box.each (fresh box))", "(go box (fresh box))")
+                     .replace("func grow_each", "func go x -> f => x.each f\nfunc grow_each"), "lent_result_value")
+
     def test_copy_keeps_nested_views_borrowed(self):
         source = """func save (values: #[a]): #[a] => @copy values
 io run (n: U32): U32 =>

@@ -242,7 +242,10 @@ struct Body {
     is_kernel: bool = false,
     test_kind: u8 = 0,
     test_name: Name = Name {..},
-    test_line: u32 = 0
+    test_line: u32 = 0,
+    // For an implementation's member with type parameters: which of its
+    // results hold a part of an input, in the form of `Node.borrow`.
+    lent_result: u32 = 0
 }
 struct CallInfo {
     target: BindingRef,

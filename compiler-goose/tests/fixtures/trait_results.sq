@@ -1,0 +1,36 @@
+import { TryFrom } from "std/convert"
+
+type Box a is data = $Box { items: a }
+func Box.part (b: Box a) -> (_k: U32): a => b.items
+func Box.fresh (b: Box #[U32]) -> (k: U32): #[U32] => #[...b.items, k]
+func Box.each (b: Box #[U32]) -> (f: U32 -> #[U32]): #[U32] => f b.items.length
+
+func grow (own row: #[U32]) => row.push 9u32
+
+type Get [a, b] is trait = { get: a -> b }
+const Box.Get: Get [Box a, a] = { get: func b => b.items }
+
+type Make [a, b] is trait = { make: a -> b }
+const Box.Make: Make [Box a, Box a] = { make: func b => $Box { items: @copy b.items } }
+
+const Box.TryFrom: TryFrom [#[a], Box #[a]] = { try_from: func b => $Just (@copy b.items) }
+
+func value box => Get.get box
+func fresh box -> k => box.fresh k
+func grow_each box => grow (box.each (fresh box))
+
+io traits (n: U32): #[U32] =>
+  let box = $Box { items: #[n] }
+  let twin: Box #[U32] = Make.make box
+  let more = grow twin.items
+  let taken: Maybe #[U32] = TryFrom.try_from box
+  let size = case taken of
+    $Just row => (grow row).length
+    $Nothing => 0
+  let number: U32 = value ($Box { items: n })
+  return #[more.length, size, number, box.items.length, box.items.at 0]
+
+io closures (n: U32): #[U32] =>
+  let box = $Box { items: #[n] }
+  let next = grow_each box
+  return #[next.length, next.at 2, box.items.length, box.items.at 0]

@@ -915,6 +915,15 @@ fn functionLater(m: const Module&, ty: u32) -> bool {
     let tag = m.types.node(plainType(m, ty)).tag;
     return tag == types::Tag.function || tag == types::Tag.variable || tag == types::Tag.rigid || tag == types::Tag.bound;
 }
+// The same for a named function given some of its arguments: `mk row` with
+// `func mk rows -> k => rows.at k`.
+fn readerValue(self_: Analyzer&, m: const Module&, id: u32, head: u32, binding: u32) {
+    if self_.trial || self_.dry || self_.inner[id] || binding == 0 || m.node(head).tag != core::Tag.reference { return; }
+    let shape = m.bindings[binding];
+    if shape.scheme.variables.len == 0 || shape.kind == iface::Kind.local || shape.kind == iface::Kind.parameter { return; }
+    if m.types.node(plainType(m, m.typeOf(id))).tag != types::Tag.function || !openType(self_, m, finalType(m, m.typeOf(id))) { return; }
+    if self_.reader_state[binding] == 2 || shape.scheme.obligations.len != 0 { note(self_, Unsure { node: id, body: self_.body, value: true, .. }); }
+}
 // Member `head` as a function value `id`, with some of its arguments or none.
 fn memberValue(self_: Analyzer&, m: const Module&, id: u32, head: u32) {
     let ty = m.typeOf(id);
@@ -1179,7 +1188,8 @@ fn checkBody(analyzer: Analyzer&, module: const Module&, body: core::Body, step:
     let lent = body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results && kind == 0;
     let to_host = (body.runtime || body.exported || lent) && own == 0;
     // `lent const again = same` names a `lent` function: not a use of it as a value.
-    analyzer.lent_constant = !body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results;
+    // An implementation's member is one: its trait calls it with these types.
+    analyzer.lent_constant = !body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results && kind == 0;
     if kind == 1 || to_host { analyzer.exempt_root = body.root; }
     if kind == 1 { analyzer.keeps_root = body.root; }
     if kind != 1 && !to_host && body.is_function { analyzer.owned_result = body.root; }
@@ -3642,7 +3652,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             // `first rows` gives what a member selected in `first` does.
             if loan == none && tag == core::Tag.call && givesPartLater(self_, m, id) && givesOwn(self_, m, id, n.ty, true) { loan = deep; }
         }
-        if tag == core::Tag.apply { memberValue(self_, m, id, head); }
+        if tag == core::Tag.apply { memberValue(self_, m, id, head); readerValue(self_, m, id, head, binding); }
         if tag == core::Tag.apply && binding == 0 && !self_.inner[id] && selectedByCaller(m, head) && !givesOwn(self_, m, id, n.ty, false) { loan = none; }
         let shared_items = loan == shell;
         if shared_items && tag == core::Tag.apply { self_.lent_arguments[head] = true; }

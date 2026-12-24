@@ -152,7 +152,44 @@ recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error 
     if error != Error.none { return neverVal(), error; }
     let signature, error = curried(g, values, result);
     if error != Error.none { return neverVal(), error; }
+    let lent = lentMember(g, f, target, signature, result);
+    if lent != Error.none { return neverVal(), lent; }
     return callTarget(g, f, target, values, signature, result, id);
+}
+// Refuses an implementation's member whose result holds a part of an input
+// at these types. Whoever calls the trait takes the result for its own.
+fn lentMember(g: Generator&, f: Fn&, target: BindingRef, signature: Ty, result: Ty) -> Error {
+    if !g.hasUnit(target.unit) || !holdsArray(g, result) { return Error.none; }
+    let m .= g.units[target.unit - 1];
+    let body .= m.body(target.binding);
+    if !body { return Error.none; }
+    if body.is_function {
+        if body.lent_result == core::not_borrowed { return Error.none; }
+        var env = Env {};
+        g.types.match_(m, m.binding(target.binding).ty, signature, env);
+        if g.solveObligationsPublic(m, body.scheme.obligations, env) != Error.none { g.dropFailure(); }
+        let outer = f.env;
+        f.env = env;
+        let part = borrowedInput(g, f, m, body.lent_result, 0);
+        f.env = outer;
+        if part == 0 { return Error.none; }
+        return g.failCode(m, part, squid_check_diagnostic_code::Code.result_not_owned, "");
+    }
+    // The member is another function.
+    let named = recordAliasChain(g, target);
+    if named == target || !g.hasUnit(named.unit) { return Error.none; }
+    let owner .= g.units[named.unit - 1];
+    var arrow = g.types.node(signature);
+    var position: i64 = 0;
+    while arrow.tag == wasmty::Tag.function {
+        var budget: i64 = 64;
+        if holdsArray(g, arrow.a) && squid_check_uniqueness::argumentLoan(g, owner, named.binding, position, arrow.a, budget) != 0 {
+            return g.failCode(m, body.root, squid_check_diagnostic_code::Code.lent_result_value, "");
+        }
+        arrow = g.types.node(arrow.b);
+        position += 1;
+    }
+    return Error.none;
 }
 
 // Marks a primitive node (rather than a binding) as a partial target.
