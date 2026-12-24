@@ -39,6 +39,29 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_regex_cursor_borrows_until_its_last_use(self):
+        source = """import * as regex from "std/regex"
+io run (n: U32): U32 =>
+  let $Ok re = regex.compile "a" else: @panic "pattern"
+  let hay = @array.fill 8 97u8
+  let cursor = re.find_iter (INPUT)
+  let $Just (_, tail) = cursor.next else: return 0
+  BEFORE
+  let $Just ((_, end), _) = tail.next else: return 0
+  AFTER
+  return end + hay[0].to_u32
+"""
+        change = "hay[0] := 98u8"
+        for value in ("hay", "&hay[1..7]"):
+            with self.subTest(value=value):
+                body = source.replace("INPUT", value)
+                for edit in (change, "re.pf_bytes[0] := 98u8"):
+                    self.compile(body.replace("BEFORE", edit).replace("AFTER", ""), "aliased_update")
+                self.compile(body.replace("BEFORE", "").replace("AFTER", change))
+                self.assertEqual(cli("run", self.module, "run", "0"), "100")
+        self.compile(source.replace("INPUT", "hay.copy").replace("BEFORE", change).replace("AFTER", ""))
+        self.assertEqual(cli("run", self.module, "run", "0"), "100")
+
     def test_producer_rows_only_move_once(self):
         self.compile((FIXTURES / "producer_rows.sq").read_text())
         self.assertEqual(cli("run", self.module, "edit", "0"), "#[]")
