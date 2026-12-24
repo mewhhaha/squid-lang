@@ -1680,9 +1680,9 @@ Iteration = "let"? Pattern "in" (Range | Expression)
     from a nested block or loop. An exit across an inlineable call requires
     a synchronous path with a non-owning result. The helper and its target
     may run inside the same handler. The jump cannot leave a handler or
-    region installed between them. A function value that contains such a
-    jump must be inlined at each use. Storing it, or passing it to a
-    function that is not inlined, is a static error.
+    region installed between them. A call that can
+    reach a function value with such a jump must be inlined. If it cannot
+    be, the call is a static error.
   - `return[do] value` exits the enclosing `do` block. An intervening case
     arm does not change the target. An inline `.try` adapter can also exit
     its caller's block. Its payload must be independent of any storage the

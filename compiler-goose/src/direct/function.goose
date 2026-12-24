@@ -31,6 +31,7 @@ import direct.writer;
 import direct.types;
 import direct.emit;
 import direct.fork_reach;
+import direct.leaving_closures;
 import direct.runtime;
 import direct.map;
 import support.intmap;

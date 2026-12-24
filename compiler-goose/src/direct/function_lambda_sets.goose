@@ -611,6 +611,10 @@ fn callClosureInstanceDirect(g: Generator&, f: Fn&, instance: u32, env_local: u3
     let m .= g.units[f.unit - 1];
     let arrow = g.types.node(fn_ty);
     if arrow.tag != wasmty::Tag.function { return neverVal(), g.fail(m, id, "application of a non-function value"); }
+    let key = g.s.instances[instance].key;
+    if key.kind == emit::InstanceKind.lambda && leavesCaller(g, key.unit, key.id) && checksLeaving(g, f) {
+        return neverVal(), refuseLeaving(g, f, id);
+    }
     let maerr = materializeVal(g, f, argument);
     if maerr != Error.none { return neverVal(), maerr; }
     lget(g, env_local);

@@ -24,6 +24,7 @@ import direct.types;
 import direct.emit;
 import direct.function;
 import direct.fork_reach;
+import direct.leaving_closures;
 import direct.lambda_sets;
 
 type Module = core::Module;
@@ -233,6 +234,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     g.s.rt_flags_known = true;
     g.s.rt_has_fork = pinfo.has_fork;
     if pinfo.has_fork { g.s.fork_free_digest = squid_direct_fork_reach::analyze(g.units, g.s.fork_free); }
+    squid_direct_leaving_closures::analyze(g.units, g.s.leaving_closures);
     g.s.rt_has_persistent = pinfo.has_persistent_state;
     g.s.kernels.append(pinfo.kernels[..]);
     g.s.processes.append(pinfo.processes[..]);
