@@ -1012,7 +1012,9 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
     }
     var result: Ty = 0;
     if n.c == 1 && isScalarTag(tag) {
-        if isComparisonOp(n.op) { result = wasmty::boolean; } else { result = left.ty; }
+        // An operand narrowed by `if x == 4:` has a type that holds only 4.
+        // The result can be any value of the carrier.
+        if isComparisonOp(n.op) { result = wasmty::boolean; } else { result = g.types.carrier(left.ty); }
     } else {
         let lowered, error = typeOf(g, f, id);
         if error != Error.none { return neverVal(), error; }
