@@ -24416,7 +24416,7 @@ recursive fn inferSparkBodyTy(
         scalar, associated => {
             let lty, lok = inferSparkBodyTy(g, f, m, n.a, pat_binding, pat_ty, depth + 1);
             if lok && n.op != core::Op.none && isScalarTag(tagOf(g, lty)) {
-                return scalarResult(n.op, lty), true;
+                return scalarResult(n.op, g.types.carrier(lty)), true;
             }
             if lok && n.tag == core::Tag.associated {
                 let id_opt, has_id = g.receiverIdentity(lty);

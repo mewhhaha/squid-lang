@@ -6141,7 +6141,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
             let emitted = scalarOp(g, f, machine, left.ty, id, true, result, elide_narrow);
             if emitted != Error.none { return neverVal(), false, emitted; }
             var popped_ty = result;
-            if tagOf(g, result) == wasmty::Tag.never { popped_ty = scalarResult(machine, left.ty); }
+            if tagOf(g, result) == wasmty::Tag.never { popped_ty = scalarResult(machine, g.types.carrier(left.ty)); }
             let value, error = pop(g, f, popped_ty, id);
             return value, true, error;
         }
@@ -6238,7 +6238,7 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false,
     if n.op != core::Op.none && isScalarTag(tag) && (!has_right || isScalarTag(tagOf(g, right.ty))) {
         let machine, error = scalarMember(g, f, m, left.ty, n.c, n.op, id);
         if error != Error.none { return neverVal(), error; }
-        var popped_ty = scalarResult(machine, left.ty);
+        var popped_ty = scalarResult(machine, g.types.carrier(left.ty));
         if has_result { popped_ty = result; }
         let lcar = g.types.carrier(left.ty);
         let rcar = if has_right { g.types.carrier(right.ty) } else { wasmty::never };
