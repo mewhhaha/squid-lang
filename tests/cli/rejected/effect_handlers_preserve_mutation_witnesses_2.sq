@@ -8,6 +8,6 @@ func call_set_pool (): Unit ! { PutS } => return use PutS (func () => do:
 func run_state_prov (): U32 =>
   let (final_st, _) = do @effect.state GetS PutS (func () => return ()):
     use _ <- call_set_pool ()
-    break 0
+    return 0
   final_st ()
   return pool[@u32.sub pool.length 1]

@@ -17,4 +17,4 @@ const run = func (t: Three) -> (n: U32) => return do:
           held := rows
       $Three => do:
         rows := #[i, i, i]
-  break held[0]
+  return held[0]

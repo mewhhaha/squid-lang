@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
   world.b[0] := n
   world.c[0] := n
   world.d := n
-  break held[0]
+  return held[0]

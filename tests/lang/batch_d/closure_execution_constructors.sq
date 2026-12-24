@@ -5,7 +5,7 @@ io const boxed = func (input: U32) : U32 => return do:
   let wrap = $Box
   let choose = func box : U32 => return case box of
     $Box value => value + input
-  break choose (wrap 21)
+  return choose (wrap 21)
 io const direct = func (value: U32) : U32 => return (func (argument: U32) => return argument + 1) value
 
 @[test.suite]

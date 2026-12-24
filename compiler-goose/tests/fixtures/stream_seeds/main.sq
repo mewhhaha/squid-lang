@@ -29,7 +29,7 @@ io effectful (n: U32): #[U32] =>
   return do (@effect.provider Visit.read (func x => x + 7)):
     let source = iter.range 0 n |> iter.map Visit.read
     use xs <- collect.pack source
-    break #[x | x <- xs]
+    return #[x | x <- xs]
 
 type Visits is effect = { get: Unit -> U32, set: U32 -> Unit }
 const visits = @effect.state Visits.get Visits.set 0u32
@@ -46,7 +46,7 @@ io materialized (n: U32): #[U32] =>
   let (count, xs) = do visits:
     let source = iter.range 0 n |> iter.map record
     use out <- #[x | x <- source]
-    break out
+    return out
   let ys = gathered (iter.range 1 n)
   let zs = by_type (iter.range 1 n)
   return #[count, iter.sum xs, iter.sum ys, iter.sum zs]

@@ -8,4 +8,4 @@ const run = func (flag: Bool) => return do:
   if flag:
     return rows
   rows[0] := 3
-  break rows
+  return rows

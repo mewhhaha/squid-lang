@@ -5,7 +5,7 @@ io const run = func (limit: U32) : U32 => return do:
   let index = 0
   for ever:
     if @u32.eq index limit:
-      break @u32.add (@array.get values 0) (read 4095)
+      return @u32.add (@array.get values 0) (read 4095)
     let discarded = @array.fill 8192 index
     values[0] := @u32.add self 1
     index := @u32.add self 1
@@ -14,7 +14,7 @@ io const floating = func (limit: U32) : F32 => return do:
   let index = 0
   for ever:
     if @u32.eq index limit:
-      break total
+      return total
     let discarded = @array.fill 8192 index
     total := @f32.add self 0.5
     index := @u32.add self 1

@@ -1,0 +1,70 @@
+import * as test from "std/test"
+
+type Pair is data = $Pair { a: U32, b: U32 }
+
+type Tick is effect = { read: U32 -> U32 }
+
+const observe: Tick = handler:
+  func read n => n + 1
+
+// Each field of a builder supplies its own result with `return`.
+func early (r: t): t =>
+  return #for field in #fields t:
+    if r.(field) == 3: return 10u32
+    return r.(field) + 1
+
+func from_loop (r: t): t =>
+  let built: t = #for field in #fields t:
+    let total = 0u32
+    for i in 0..10u32:
+      if i == r.(field): return total
+      total := self + i
+    return 99
+  return built
+
+func from_case (r: t): t =>
+  return #for field in #fields t:
+    return case r.(field) of
+      0 => 7u32
+      1 => do:
+        let n = r.(field) + 1
+        return n * 10
+      n => n
+
+func from_block (r: t): t =>
+  return #for field in #fields t:
+    let doubled = do:
+      if r.(field) == 1: return 50u32
+      return r.(field) * 2
+    return doubled + 1
+
+func from_effect (r: Pair): Pair ! {Tick} =>
+  return #for field in #fields Pair:
+    return use Tick.read r.(field)
+
+func named (values: shape) =>
+  return #for field in #fields shape into tuple:
+    let show = func n =>
+      if n == 0u32: return 5u32
+      return n
+    return (show values.(field), field.index)
+
+func leaves_function (r: Pair): U32 =>
+  let built: Pair = #for field in #fields Pair:
+    if r.(field) == 0: return[leaves_function] 77
+    return r.(field)
+  return built.a + built.b
+
+func sum (p: Pair) => return p.a * 100 + p.b
+
+@[test.suite]
+test "each field of a builder is a result scope":
+  use test.eq "early" 1003u32 (sum (early ($Pair { a: 3, b: 2 })))
+  use test.eq "loop" 399u32 (sum (from_loop ($Pair { a: 3, b: 12 })))
+  use test.eq "case" 720u32 (sum (from_case ($Pair { a: 0, b: 1 })))
+  use test.eq "block" 5107u32 (sum (from_block ($Pair { a: 1, b: 3 })))
+  use test.eq "effect" 203u32 (sum ((from_effect.handle observe).run ($Pair { a: 1, b: 2 })))
+  let ((a, i), (b, j)) = named (0u32, 4u32)
+  use test.eq "tuple" 5041u32 (a * 1000 + i * 100 + b * 10 + j)
+  use test.eq "function" 77u32 (leaves_function ($Pair { a: 1, b: 0 }))
+  use test.eq "built" 3u32 (leaves_function ($Pair { a: 1, b: 2 }))

@@ -7,11 +7,11 @@ io const integer = func (value: U32) => return do:
   let (_, result) = do state:
     use State.set ($Pair { apple: 1.5, zebra: value })
     use current <- get $Pair
-    break current.zebra
-  break result
+    return current.zebra
+  return result
 io const floating = func (value: F32) => return do:
   let (_, result) = do state:
     use State.set ($Pair { apple: value, zebra: 42 })
     use current <- get $Pair
-    break current.apple
-  break result
+    return current.apple
+  return result

@@ -3,7 +3,7 @@ const POOL: #[U32] = #[10, 20, 30, 40]
 type Box1 = { a: #[U32] }
 func launder (x: a): t =>
   return #for f in #fields t:
-    break x
+    return x
 io main (): U32 =>
   let b: Box1 = launder POOL
   b.a[0] := 99

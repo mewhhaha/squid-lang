@@ -3,9 +3,9 @@ io const main = func (x: U32) => return do:
   let k = func b => return pair x b
   let (a, _) = k x
   let (b, _) = k 1.5
-  break a
+  return a
 io const fraction = func (x: F32) => return do:
   let k = (func b => return pair x b)
   let (_, count) = k 3
   let (_, b) = k (x * 2.0)
-  break b
+  return b

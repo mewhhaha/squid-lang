@@ -5,4 +5,4 @@ const boxed = func (make: Array U32 -> Box) -> (rows: Array U32) => return make 
 const run = func (n: U32) => return do:
   let rows = #[n]
   let ($Box inside) = boxed $Box rows
-  break inside[0]
+  return inside[0]

@@ -7,4 +7,4 @@ io const answer = func () => return do:
   let copied = @copy rows
   if 0 < copied.length:
     copied[0] := {value: 9, target: ^pool[1]}
-  break @u32.add (@storage.load row.target) (rows.at 0).value
+  return @u32.add (@storage.load row.target) (rows.at 0).value

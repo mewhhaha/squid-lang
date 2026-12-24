@@ -13,7 +13,7 @@ io const named_value = func (value:U32) => return case $Pair {y:2.5,x:value} of
   $Pair {y,x} => @f32.add (@u32.to_f32 x) y
 io const local_value = func (value:U32) => return do:
   let $Pair payload = $Pair {y:2.5,x:value}
-  break @f32.add (@u32.to_f32 (@product.get payload 0)) (@product.get payload 1)
+  return @f32.add (@u32.to_f32 (@product.get payload 0)) (@product.get payload 1)
 io const one_u32 = func (value:U32) => return unbox ($Box {value})
 io const one_f32 = func (value:F32) => return unbox ($Box {value})
 io const wrapped_value = func (value:F32) => return case $Wrapped {value:(40,value)} of

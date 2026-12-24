@@ -12,4 +12,4 @@ const run = func (n: U32) => return do:
     world.counts[i] := n
     world.other[0] := n
     held := world.other
-  break held[0]
+  return held[0]

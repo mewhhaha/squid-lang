@@ -11,4 +11,4 @@ const run = func (n: U32) => return do:
   let part = @array.slice both 0 2
   part[0] := n
   left[0] := n
-  break @u32.add both[0] part[0]
+  return @u32.add both[0] part[0]

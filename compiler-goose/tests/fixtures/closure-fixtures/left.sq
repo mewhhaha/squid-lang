@@ -1,4 +1,4 @@
 import { Box, Cell, reader, identity as id, twice } from "./shared"
 const integer: U32 -> U32 = func value => return do reader:
   use saved <- Cell.get U32 ()
-  break @u32.add (twice (id ($Box { value: value }).get)) saved
+  return @u32.add (twice (id ($Box { value: value }).get)) saved

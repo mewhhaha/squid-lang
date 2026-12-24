@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
   let scalar = #[1, 2]
   let value = @array.get scalar 0
   scalar[1] := n
-  break @u32.add row[0] value
+  return @u32.add row[0] value

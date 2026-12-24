@@ -8,4 +8,4 @@ const run = func (n: U32) => return do:
   let saved = rows
   let edited = @copy saved
   edited[0] := n
-  break edited
+  return edited

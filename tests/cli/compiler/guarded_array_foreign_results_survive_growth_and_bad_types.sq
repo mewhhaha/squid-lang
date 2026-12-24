@@ -4,4 +4,4 @@ io const main = func (host: Array F32 -> Array F32 ! {Foreign}) => return do:
   use second <- host first
   let a = if @u32.lt 0 (@array.length first) then @array.get first 0 else 0.0
   let b = if @u32.lt 69999 (@array.length second) then @array.get second 69999 else 0.0
-  break #[@array.get retained 69999, a, b]
+  return #[@array.get retained 69999, a, b]

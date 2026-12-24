@@ -7,5 +7,5 @@ io increment_dynamic (values: own #[U32]): #[U32] =>
     let refs = repeat domain
     for i in 0..refs.length:
       domain[i] := refs[i].length
-    break domain
+    return domain
   )

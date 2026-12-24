@@ -148,6 +148,6 @@ io const run = func () => return do:
   let original = $Pair ($Token 42, true)
   let words = _derive_codec.encode original
   let decoded: Maybe (Pair [Token, Bool]) = _derive_codec.Codec.decode words
-  break case decoded of
+  return case decoded of
     $Just value => if value == original then 1 else 0
     $Nothing => 0

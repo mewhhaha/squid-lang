@@ -10,4 +10,4 @@ const run = func (flag: Bool) => return do:
     first := keep rows
   else:
     rows[0] := 3
-  break rows[0]
+  return rows[0]

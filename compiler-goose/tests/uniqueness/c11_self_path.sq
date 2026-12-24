@@ -11,4 +11,4 @@ const run = func (n: U32) => return do:
   let world = { counts: #[1, 2], size: 2 }
   world.counts[1] := @u32.add self world.size
   world.size := @u32.add self 1
-  break @u32.add rows[0] world.counts[1]
+  return @u32.add rows[0] world.counts[1]

@@ -5,6 +5,6 @@ type Point is data = $Point { x: U32, y: U32 }
 const keep = func (values: Array U32) => return values[0]
 const run = func (n: U32) => return do:
   let rows = #[n]
-  break (func (values: Array U32) => return do:
+  return (func (values: Array U32) => return do:
     values[0] := 1
-    break values[0]) rows
+    return values[0]) rows

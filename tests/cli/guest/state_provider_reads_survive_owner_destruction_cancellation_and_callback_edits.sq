@@ -5,4 +5,4 @@ io const alternate = func (seed: U32) => return do:
   let local = @effect.provider (State.get (Array U32)) (func () => return #[seed + 1, 42])
   let result = do local:
     return use selected ()
-  break result
+  return result

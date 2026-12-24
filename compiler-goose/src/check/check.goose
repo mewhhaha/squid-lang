@@ -8960,24 +8960,28 @@ recursive fn holdsVariable(self_:const Engine&,ty:u32,variable:u32)->bool {
  return false;
 }
 // Whether a generic function pulls items from this type variable, and does not
-// only pass its values on.
-recursive fn pullsFrom(self_:const Engine&,callee:u32,variable:u32,depth:i64)->bool {
+// only pass its values on. `seen` holds the pairs already asked about.
+recursive fn pullsFrom(self_:const Engine&,callee:u32,variable:u32,depth:i64,seen:IdBuffer&)->bool {
  if depth>=16 || (callee as i64)>=self_.bindings.len {return true;}
+ for index in 0..seen.items.len/2 {
+  if seen.items[index*2]==callee && seen.items[index*2+1]==variable {return false;}
+ }
+ if seen.append(callee)!=Error.none || seen.append(variable)!=Error.none {return true;}
  let obligations=self_.bindings[callee].scheme.obligations;
  for need in self_.obligations[obligations.start..obligations.start+obligations.len] {
   if need.kind==types::ObligationKind.field {
    if self_.types.head(need.ty,0)==variable && self_.pool.get(need.name)=="drive_steps" {return true;}
-  } else if need.kind==types::ObligationKind.callee_use && self_.pullsArgument(need,variable,depth+1) {return true;}
+  } else if need.kind==types::ObligationKind.callee_use && self_.pullsArgument(need,variable,depth+1,seen) {return true;}
  }
  return false;
 }
 // Whether a call pulls items from this type.
-recursive fn pullsArgument(self_:const Engine&,call:types::Obligation,source:u32,depth:i64)->bool {
+recursive fn pullsArgument(self_:const Engine&,call:types::Obligation,source:u32,depth:i64,seen:IdBuffer&)->bool {
  let node=self_.types.node(self_.types.head(call.ty,0));
  if node.tag!=types::Tag.product || (call.identity.decl as i64)>=self_.bindings.len {return false;}
  let given=self_.types.list(types::List{node.a,node.b, ..});
  for variable,index in self_.types.list(self_.bindings[call.identity.decl].summary.public_variables) {
-  if index<given.len && self_.types.head(given[index],0)==source && self_.pullsFrom(call.identity.decl,self_.types.head(variable,0),depth) {return true;}
+  if index<given.len && self_.types.head(given[index],0)==source && self_.pullsFrom(call.identity.decl,self_.types.head(variable,0),depth,seen) {return true;}
  }
  return false;
 }
@@ -8987,7 +8991,11 @@ fn takesUntyped(self_:Engine&,call:types::Obligation)->bool {
  if node.tag!=types::Tag.product {return false;}
  for index in 0..(node.b as i64) {
   let given=self_.types.list(checkedTypeList(self_.types,types::List{node.a,node.b, ..}))[index];
-  if self_.untypedParameter(given) && self_.pullsArgument(call,self_.types.head(given,0),0) {return true;}
+  if !self_.untypedParameter(given) {continue;}
+  var seen=IdBuffer{..};
+  let pulls=self_.pullsArgument(call,self_.types.head(given,0),0,seen);
+  buffers::deinit(seen,equation_type_ids);
+  if pulls {return true;}
  }
  return false;
 }
@@ -10786,12 +10794,19 @@ recursive fn conditionalExpression(self_:Engine&,id:u32)->u32,Error {
  if expected!=0 {if self_.tryDomainWiden(node.b,left,expected) {left=expected;}if self_.tryDomainWiden(node.c,right,expected) {right=expected;}}
  return self_.joinDomainTypes(node.b,left,node.c,right,id);
 }
-// The statements of a block mark their own calls, also where the block stands
-// in an ordinary expression.
+// The statements of a block or a builder mark their own calls, also where it
+// stands in an ordinary expression.
 recursive fn blockExpression(self_:Engine&,id:u32)->u32,Error {
  let marks=self_.marks;let ambient=self_.ambient;
  if marks.marking==Marking.ordinary && marks.outer!=0 && ambient==marks.row && !self_.collects(id) {self_.ambient=marks.outer;self_.marks=CallMarks{};}
- let value,err=blockExpressionScope(self_,id);
+ var value:u32=0;var err=Error.none;
+ if self_.tree.node(id).tag==ast::tag_comptime_for {
+  let _,error=self_.comptimeForStatement(id);
+  value=self_.expr_types[id];err=error;
+ } else {
+  let given,error=blockExpressionScope(self_,id);
+  value=given;err=error;
+ }
  self_.ambient=ambient;self_.marks=marks;
  return value,err;
 }
@@ -12070,7 +12085,7 @@ recursive fn expressionValue(self_:Engine&,id:u32,node:ast::Node,call_result:u32
  ast::tag_region_expr=>{return self_.regionExpression(id);},
  ast::tag_fork_expr=>{return self_.forkExpression(id);},
  ast::tag_spark_expr=>{return self_.sparkExpression(id);},
- ast::tag_comptime_for=>{let _,err=self_.comptimeForStatement(id);return self_.expr_types[id],err;},
+ ast::tag_comptime_for=>{return self_.blockExpression(id);},
  ast::tag_comptime_project=>{return self_.comptimeProjectExpression(id);},
  _=>{return self_.diagnosticFresh(Code.unsupported,id);},
 }}

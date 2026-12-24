@@ -7,4 +7,4 @@ const run = func (n: U32) => return do:
   let rows = #[0, 0]
   let pair = { left: rows, right: rows }
   pair.left[0] := n
-  break pair.right[0]
+  return pair.right[0]

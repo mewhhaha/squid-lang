@@ -1,7 +1,7 @@
 const identity = func value => return value
 const failing: U32 = do:
   let ignored = (1, 2)
-  break @panic "constant initializer ran"
+  return @panic "constant initializer ran"
 io const answer = func () : U32 => return do:
   let ignored = (identity, failing)
-  break 0
+  return 0

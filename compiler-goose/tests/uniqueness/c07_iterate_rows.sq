@@ -15,4 +15,4 @@ const run = func (n: U32) => return do:
   for value in flat:
     total := @u32.add total value
   flat[0] := n
-  break total
+  return total

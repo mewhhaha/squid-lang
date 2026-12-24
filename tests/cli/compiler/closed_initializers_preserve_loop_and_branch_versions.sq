@@ -6,7 +6,7 @@ io const loop = func (limit: U32) => return do:
     let (state, request) = pending
     if @u32.eq index limit:
       let first = if @u32.lt 0 (@array.length request) then request[0] else 0
-      break case state of
+      return case state of
         $Nothing => first
         $Just value => @u32.add value first
     pending := ($Just index, #[@u32.add index 2])
@@ -17,6 +17,6 @@ io const branch = func (value: U32) => return do:
     pending := ($Just value, #[2])
   let (state, request) = pending
   let first = if @u32.lt 0 (@array.length request) then request[0] else 0
-  break case state of
+  return case state of
     $Nothing => first
     $Just item => @u32.add item first

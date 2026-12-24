@@ -53,7 +53,7 @@ left, and includes examples added since.
 | [Calls and grouping](syntax.test.mjs) | 0 | Parenthesize negative arguments and preserve the receiver when wrapping a chain. |
 | [Bindings](bindings.test.mjs) | 0 | Use `:=` to evolve a visible name. Choose a fresh name when both values must remain visible. The compiler still lets `for`, `case` arms, `use`, handlers and comprehension generators reuse a visible name. |
 | [Ownership](ownership.test.mjs) | 1 | Follow a borrowed element through an inferred `at`. |
-| [Control flow](control.test.mjs) | 4 | Implement per-field results before migrating builder bodies. |
+| [Control flow](control.test.mjs) | 1 | Supply every block and field result with `return value`. |
 | [Effects](effects.test.mjs) | 0 | Mark residual calls with `use`. |
 
 ### Inferred receivers
@@ -79,18 +79,6 @@ another function or method returned, and that result is or contains the
 parameter. An example is `func edit x => (x.at 0).push 9u32`. In the second, a
 part of the parameter goes to an untyped `own` parameter, as in `eat r.items`
 with `func eat (own v) => v.push 1u32`. The typed versions are rejected.
-
-### Result scopes
-
-Resolve the old destination before changing a value-bearing `break`.
-A plain `break` still leaves a loop. A block result uses `return value`.
-The [tuple builders in consume.all](../../std/consume.sq) still require
-`break value` on this compiler. Switching them before the compiler supports
-per-field returns would break the standard library.
-
-A record builder has the same gap, and no example covers it because the
-baseline emits an invalid module: `return #for field in #fields t:` with
-`return r.(field) + 1` in its body. Add one with the per-field results.
 
 ## Optional syntax experiments
 

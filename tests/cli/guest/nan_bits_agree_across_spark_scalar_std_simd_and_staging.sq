@@ -2,7 +2,7 @@ import * as simd from "std/simd"
 
 func make_f32 (bits: U32) : F32 => return do:
   let (x, _, _, _) = simd.f32_from_bits (bits, 0, 0, 0)
-  break x
+  return x
 
 // Non-canonical negative NaN with payload 0x00012345 (0xffc12345).
 const non_canon_nan: F32 = make_f32 0xffc12345
@@ -28,14 +28,14 @@ func apply_f32_op (op: U32) -> (a: F32) -> (b: F32) : F32 => return
 // Spark SIMD path: range-affine contiguous streams over 2 inputs.
 func spark_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return do:
   if ys.length < xs.length:
-    break #[]
-  break @spark #[apply_f32_op op xs[i] ys[i] | i <- 0..xs.length]
+    return #[]
+  return @spark #[apply_f32_op op xs[i] ys[i] | i <- 0..xs.length]
 
 // Scalar loop path for exact bit-for-bit comparison.
 func scalar_f32_op (op: U32) -> (xs: #[F32]) -> (ys: #[F32]) : #[F32] => return do:
   if ys.length < xs.length:
-    break #[]
-  break @array.generate xs.length (func (i: U32) : F32 => return if i < xs.length and i < ys.length then apply_f32_op op xs[i] ys[i] else 0.0)
+    return #[]
+  return @array.generate xs.length (func (i: U32) : F32 => return if i < xs.length and i < ys.length then apply_f32_op op xs[i] ys[i] else 0.0)
 
 const sample_a: #[F32] = #[
   0.0, -0.0, 1.5, -2.25,
@@ -88,8 +88,8 @@ io get_spark_nan_checks (unused: U32) : #[F32] => return do:
   let r12 = @spark #[F32.min a[4 + i] b[4 + i] | i <- 0..4]
   let r13 = @spark #[F32.min b[4 + i] a[4 + i] | i <- 0..4]
   if r0.length < 4 or r1.length < 4 or r2.length < 4 or r3.length < 4 or r4.length < 4 or r5.length < 4 or r6.length < 4 or r7.length < 4 or r8.length < 4 or r9.length < 4 or r10.length < 4 or r11.length < 4 or r12.length < 4 or r13.length < 4:
-    break #[]
-  break #[
+    return #[]
+  return #[
     r0[0], r1[1], r2[2], r3[3],
     r4[0], r5[0], r6[0], r7[0],
     r8[0], r9[0], r10[0], r11[0], r11[1], r12[0], r13[0]
@@ -102,7 +102,7 @@ io get_std_simd_nan (unused: U32) : #[F32] => return do:
   let (n0, n1, n2, n3) = simd.f32_relaxed_nmadd (0.0, non_canon_nan, 1.5, 2.0) (inf, 1.0, 2.0, 3.0) (1.0, 2.0, 10.0, 5.0)
   let (g0, g1, g2, g3) = simd.f32_neg (0.0 / 0.0, non_canon_nan, 1.0, -0.0)
   let (a0, a1, a2, a3) = simd.f32_abs (non_canon_nan, 0.0 / 0.0, -2.0, -0.0)
-  break #[m0, m1, m2, m3, n0, n1, n2, n3, g0, g1, a0, a1]
+  return #[m0, m1, m2, m3, n0, n1, n2, n3, g0, g1, a0, a1]
 
 // #run comptime evaluation of spark expressions (both array and range sources).
 const staged_spark_range: #[U32] = #run (@spark #[i * 3 + 1 | i <- 0..6])

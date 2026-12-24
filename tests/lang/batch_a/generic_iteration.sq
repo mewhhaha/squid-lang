@@ -264,9 +264,9 @@ func generic_find loud: U32 ! { Trace.get, Trace.set } =>
 test "producer effects run in the same order and stop at an early return":
   let known = do trace:
     use found <- known_find ($Loud 5)
-    break found
+    return found
   let generic = do trace:
     use found <- generic_find ($Loud 5)
-    break found
+    return found
   use test.eq "known" (25252u32, 3u32) known
   use test.eq "generic" known generic

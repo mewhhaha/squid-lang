@@ -53,7 +53,7 @@ io run (_: Unit): #[U32] =>
     let i1: 0..<4 = 1
     let i2: 0..<4 = 1
     let i3: 0..<4 = 3
-    break Eq.eq i1 i2 and Hash.hash i1 == Hash.hash i2 and cmp_u32 (Ord.cmp i1 i3) == 0 and text.equal (Format.format i1) "1" and xs[i1] == 2 and i1 == 1u32
+    return Eq.eq i1 i2 and Hash.hash i1 == Hash.hash i2 and cmp_u32 (Ord.cmp i1 i3) == 0 and text.equal (Format.format i1) "1" and xs[i1] == 2 and i1 == 1u32
 
   return #[
     if shared_eq and shared_hash and shared_ord then 1 else 0,

@@ -5,11 +5,11 @@ io sum_array (n: U32): U32 => return do:
   let total = 0
   for v in values:
     total := self + v
-  break total
+  return total
 io fixed (n: U32): U32 => return do:
   let values = #[1, 2, 3, n]
   values[1] := self + 40
-  break values[1] + values[3]
+  return values[1] + values[3]
 type Cell is data = $Cell { value: U32, flag: Bool }
 io records (n: U32): U32 => return do:
   let cells: Array Cell = #[$Cell { value: 1, flag: true }]
@@ -24,25 +24,25 @@ io records (n: U32): U32 => return do:
     else:
       total := self + 100 * value
   cells := @storage.truncate self 1
-  break total + @storage.length cells
+  return total + @storage.length cells
 io views (n: U32): U32 => return do:
   let values = #[10, 20, 30, 40, 50]
   let middle = &values[1..4]
   let total = 0
   for v in middle:
     total := self + v
-  break total + n
+  return total + n
 io copies (n: U32): U32 => return do:
   let values: Array U32 = #[1, 2]
   let original = @copy values
   values[0] := n
-  break original[0] * 100 + values[0]
+  return original[0] * 100 + values[0]
 io generated (n: U32): U32 => return do:
   let squares = @array.generate n (func i => return i * i)
   let last = n - 1
   if last < squares.length:
-    break squares[last]
-  break 0
+    return squares[last]
+  return 0
 func fresh (n: U32): Array U32 => return #[n, n + 1, n + 2]
 io returned (n: U32): U32 => return do:
   let total = 0
@@ -50,4 +50,4 @@ io returned (n: U32): U32 => return do:
     let a = fresh i
     if 2 < a.length:
       total := self + a[2] - a[0]
-  break total + n
+  return total + n

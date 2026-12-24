@@ -110,23 +110,23 @@ func finish_branch (state: own (Step s)) -> (end: own s -> result): result =>
 pub func all (sinks: own t): Consumer [item, states, results] =>
   let steps = #for field in #fields t into tuple:
     let (_, next, _): Consumer [item, s1, r1] = sinks.(field)
-    break next
+    return next
   let ends = #for field in #fields t into tuple:
     let (_, _, end): Consumer [item, s2, r2] = sinks.(field)
-    break end
+    return end
   let seed: states = #for field in #fields t into tuple:
     let (initial, _, _): Consumer [item, s, r] = sinks.(field)
-    break continue_with initial
+    return continue_with initial
   let step = func (state: own states) -> (x: item) =>
     let more = false
     let value = #for field in #fields t into tuple:
       let updated = advance_branch state.(field) steps.(field) x
       more := self or updated.more
-      break updated
+      return updated
     return $Step { more, value }
   let finish = func (state: own states) =>
     return #for field in #fields t into tuple:
-      break finish_branch state.(field) ends.(field)
+      return finish_branch state.(field) ends.(field)
   return (seed, step, finish)
 
 /// Only pass matching items to the consumer.

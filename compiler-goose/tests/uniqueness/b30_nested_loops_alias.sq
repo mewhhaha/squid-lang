@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
     for j in 0..2:
       rows[j] := n
     total := keep rows
-  break total
+  return total

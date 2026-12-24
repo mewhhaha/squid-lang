@@ -90,7 +90,7 @@ io bench (): #[U32] =>
       if (slot >> 32u64).to_u32 == at + 1:
         walk := self * 31u64 + (index.to_u32 key).to_u64
         vals := self + slot.to_u32.to_i64
-    break (hits, misses, removes, count, walk, vals)
+    return (hits, misses, removes, count, walk, vals)
   )
 
   let out: #[U32] = #[]

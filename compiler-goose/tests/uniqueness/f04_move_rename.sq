@@ -7,4 +7,4 @@ const run = func (n: U32) => return do:
   let rows = #[1, 2]
   let renamed = rows
   renamed[0] := n
-  break renamed[0]
+  return renamed[0]

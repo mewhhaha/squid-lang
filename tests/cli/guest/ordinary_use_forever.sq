@@ -9,4 +9,4 @@ io const run = func () => return do:
   for ever:
     total := @u32.add self 1
     if @u32.eq total 13:
-      break total
+      return total

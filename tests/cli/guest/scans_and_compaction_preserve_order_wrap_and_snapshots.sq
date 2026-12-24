@@ -19,4 +19,4 @@ io const snapshots = func () => return do:
   let filtered = array.filter (func x => return true) input
   if filtered.length > 0:
     filtered[0] := 7
-  break #[input[0], scan.at 0, filtered.at 0]
+  return #[input[0], scan.at 0, filtered.at 0]

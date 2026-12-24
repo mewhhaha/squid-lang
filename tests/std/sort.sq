@@ -198,7 +198,7 @@ io test_top_k (): test.Report => test.run top_k_checks
 func positions (keys: #[U32]): #[U32] =>
   return @storage.with_indices keys (func domain => return do:
     let order = sort.order_u32 domain
-    break #[@storage.index_value i | i <- order]
+    return #[@storage.index_value i | i <- order]
   )
 
 func order_checks (): Unit ! { test.Test } =>

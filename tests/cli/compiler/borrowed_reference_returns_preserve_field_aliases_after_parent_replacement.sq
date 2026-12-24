@@ -12,5 +12,5 @@ io const run = func (count: U32) => return do:
   if 0 < rows.length:
     let head = rows[0]
     if 1 < direct.length and 1 < field.length and 0 < head.length:
-      break #[direct[1], field[0], field[1], head[0], fresh[0]]
-  break #[]
+      return #[direct[1], field[0], field[1], head[0], fresh[0]]
+  return #[]

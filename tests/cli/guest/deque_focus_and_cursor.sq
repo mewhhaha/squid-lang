@@ -96,7 +96,7 @@ io test_nested_index_update (): #[U32] =>
     let row = self
     if 1 < row.length:
       row[1] := 200
-    break row
+    return row
   return #[boxes[0].a, boxes[1].a, boxes[1].b, nested[0].at 0, nested[0].at 1, nested[1].at 0]
 
 io trap_oob_read (): U32 =>

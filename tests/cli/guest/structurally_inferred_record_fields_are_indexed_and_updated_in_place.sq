@@ -6,12 +6,12 @@ func bump (own access) => return do:
   access.log := Array.replace self 0 item.count
   access.log := @storage.push self 7
   access.fixed := Array.replace self 0 (@array.length access.log)
-  break access
+  return access
 func first r => return Array.at r.items 0
 io run (n: U32) : U32 => return do:
   let log: Array U32 = #[1]
   let items: Array Item = #[$Item { open: true, count: n }]
   let world = { items, log, fixed: #[0, 2] }
   world := bump world
-  break (world.items.at 0).count * 100 + world.log.at 0 * 10 + world.fixed.at 0
+  return (world.items.at 0).count * 100 + world.log.at 0 * 10 + world.fixed.at 0
 io fixed (n: U32) : U32 => return first { items: #[n, 2] }

@@ -5,9 +5,9 @@ io const answer = func () : U32 => return add (identity 20) (identity 22)
 io const floating = func (value: F32) : F32 => return identity value
 io const capped = func (value: U32) : U32 => return do:
   if @u32.lt value 42:
-    break value
-  break 42
+    return value
+  return 42
 io const nested = func () : U32 => return do:
   let inner = do:
-    break 20
-  break @u32.add inner 22
+    return 20
+  return @u32.add inner 22

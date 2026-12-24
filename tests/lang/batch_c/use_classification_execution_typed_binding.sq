@@ -2,6 +2,6 @@
 
 io const run=func()=> return do:
   use value:U32<-20
-  break @u32.add value 22
+  return @u32.add value 22
 
 test "use retains the typed binding" => @u32.eq (run ()) 42

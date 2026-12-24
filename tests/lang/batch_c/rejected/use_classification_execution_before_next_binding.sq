@@ -4,4 +4,4 @@
 io const run=func(value:U32)=> return do:
   use value:U32
   use next:U32<-42
-  break next
+  return next

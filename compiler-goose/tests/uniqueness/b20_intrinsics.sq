@@ -8,4 +8,4 @@ const run = func (n: U32) => return do:
   let generated = @array.generate 3 (func index => return index)
   filled[1] := n
   generated[2] := @u32.add self n
-  break @u32.add filled[1] generated[2]
+  return @u32.add filled[1] generated[2]

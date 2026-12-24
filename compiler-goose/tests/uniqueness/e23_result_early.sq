@@ -5,16 +5,16 @@ type Point is data = $Point { x: U32, y: U32 }
 const keep = func (values: Array U32) => return values[0]
 const fill = func (rows: own Array U32) -> (n: U32) => return do:
   rows[0] := n
-  break rows
+  return rows
 const count = func (world: own World) -> (n: U32) => return do:
   world.counts[0] := n
-  break world
+  return world
 const early = func (rows: own Array U32) -> (n: U32) => return do:
   if @u32.eq n 0:
     return rows
   rows[0] := n
-  break rows
+  return rows
 const run = func (n: U32) => return do:
   let made = early #[1, 2] n
   made[1] := n
-  break made[0]
+  return made[0]

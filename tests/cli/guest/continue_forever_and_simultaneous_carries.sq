@@ -5,7 +5,7 @@ io const forever = func () => return do:
     if @u32.lt total 7:
       continue
     break
-  break total
+  return total
 io const swap = func () => return do:
   let first = 1
   let second = 2
@@ -14,14 +14,14 @@ io const swap = func () => return do:
     first := second
     second := before
     continue
-  break @u32.add (@u32.mul first 10) second
+  return @u32.add (@u32.mul first 10) second
 io const shadow = func () => return do:
   let total = 0
   for 0..1:
     total := @u32.add self 1
     total := 99
     continue
-  break total
+  return total
 io const snapshot = func () => return do:
   let values = #[1, 2]
   let total = 0
@@ -29,11 +29,11 @@ io const snapshot = func () => return do:
     values := #[99]
     total := @u32.add self value
     continue
-  break total
+  return total
 io const row = func () => return do:
   let total = 0
   for (left, right) in #[(1, 2), (3, 4)]:
     if @u32.eq left 3:
       continue
     total := @u32.add self (@u32.add left right)
-  break @u32.add total 3
+  return @u32.add total 3

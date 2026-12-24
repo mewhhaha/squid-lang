@@ -5,7 +5,7 @@ func add3 (a: U32) -> (b: U32) -> (c: U32): U32 => return a * 100 + b * 10 + c
 io partials (n: U32): U32 => return do:
   let f = add3 n
   let g = f 2
-  break g 3
+  return g 3
 func compose2 outer -> inner -> value => return use outer (inner value)
 io composed (n: U32): U32 => return compose2 (func x => return x * 3) (func x => return x + 1) n
 io counter (n: U32): U32 => return do:
@@ -14,16 +14,16 @@ io counter (n: U32): U32 => return do:
   let total = 0
   for i in 0..4:
     total := self + adder i
-  break total
+  return total
 type Point is data = $Point { x: U32, y: U32 }
 io moved (n: U32): U32 => return do:
   let p = $Point { x: n, y: 5 }
   p.x := self + 10
   let $Point { x, y } = p
-  break x * 100 + y
+  return x * 100 + y
 io maybe_map (n: U32): U32 => return do:
   let m = Maybe.map (func v => return v * 2) ($Just n)
-  break Maybe.unwrap_or 0 m
+  return Maybe.unwrap_or 0 m
 io ctor_value (n: U32): U32 => return do:
   let wrap = $Just
-  break Maybe.unwrap_or 9 (wrap n)
+  return Maybe.unwrap_or 9 (wrap n)

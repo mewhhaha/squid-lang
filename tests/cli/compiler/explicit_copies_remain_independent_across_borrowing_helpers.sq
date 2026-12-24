@@ -12,7 +12,7 @@ io const returned = func (n: U32) => return do:
     let before = pass values.copy
     values[i] := 9
     sum := sum + before.at i + values[i]
-  break sum
+  return sum
 io const stored = func (n: U32) => return do:
   let values = @array.fill n 1
   let sum = 0
@@ -20,7 +20,7 @@ io const stored = func (n: U32) => return do:
     let $Cell before = wrap values.copy
     values[i] := 9
     sum := sum + before.at i + values[i]
-  break sum
+  return sum
 io const paired = func (n: U32) => return do:
   let values = @array.fill n 1
   let sum = 0
@@ -28,7 +28,7 @@ io const paired = func (n: U32) => return do:
     let (before, _) = pair values.copy
     values[i] := 9
     sum := sum + before.at i + values[i]
-  break sum
+  return sum
 io const captured = func (n: U32) => return do:
   let values = @array.fill n 1
   let snapshot = values.copy
@@ -37,7 +37,7 @@ io const captured = func (n: U32) => return do:
   for i in 0..values.length:
     values[i] := 9
     sum := sum + read i + values[i]
-  break sum
+  return sum
 const copy_values = func (n: U32) -> (values: Array U32) => return @array.generate n (func index => return values.at index)
 io const kept = func (n: U32) => return do:
   let values = @array.fill n 1
@@ -46,7 +46,7 @@ io const kept = func (n: U32) => return do:
   for i in 0..values.length:
     values[i] := 9
     sum := sum + values[i] + copied.at i
-  break sum
+  return sum
 io const nested = func (n: U32) => return do:
   let values = @array.generate n (func i => return @array.fill 2 i)
   let sum = 0
@@ -55,10 +55,10 @@ io const nested = func (n: U32) => return do:
     if 0 < values.length:
       values[0] := #[9, values[0].at 1]
       sum := sum + values[0].at 0 - (if i == 0 then before else 0)
-  break sum
+  return sum
 io const ordered = func (n: U32) => return do:
   let values = @array.fill n 1
-  break left values (if 0 < values.length then @array.set values 0 9 else values)
+  return left values (if 0 < values.length then @array.set values 0 9 else values)
 io const indexed = func (n: U32) => return do:
   let values = @array.fill n 1
-  break values.at ((if 0 < values.length then @array.set values 0 5 else values).at 1 - 1)
+  return values.at ((if 0 < values.length then @array.set values 0 5 else values).at 1 - 1)

@@ -1,0 +1,9 @@
+// rejects: unmarked_effect
+
+type Tick is effect = { read: U32 -> U32, reset: Unit -> Unit }
+
+type Pair is data = $Pair { a: U32, b: U32 }
+
+func walk (r: Pair): Pair ! {Tick} =>
+  return #for field in #fields Pair:
+    return Tick.read r.(field)

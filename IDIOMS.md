@@ -303,7 +303,7 @@ and the application keeps running.
 ## 7. Comptime Reflection Without Macros
 
 - **Attach typed `@[...]` tags to fields** and iterate `#fields T` or `#variants T` with `#for` / `#if`.
-- **Read and update reflected fields with `val.(field)` and `val.(field) := expr`**; construct records in expression position with `#for field in #fields T: ... break value`.
+- **Read and update reflected fields with `val.(field)` and `val.(field) := expr`**; construct records in expression position with `#for field in #fields T: ... return value`.
 - **Use `is opaque`** on data types whose layout must stay hidden outside their defining module—`#fields` and `#variants` automatically respect `is opaque` encapsulation.
 
 ```squid

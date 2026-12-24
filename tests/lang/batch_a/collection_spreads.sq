@@ -5,7 +5,7 @@ io const array_spread = func (x: U32) => return #[x, ...#[2, 3], 4]
 io const aggregate = func (x: U32) => return do:
   let xs = #[$Item { value: x }, $Item { value: 2 }]
   xs[0].value := 42
-  break xs[0].value
+  return xs[0].value
 
 @[test.suite]
 test "array spreads and aggregate element updates":

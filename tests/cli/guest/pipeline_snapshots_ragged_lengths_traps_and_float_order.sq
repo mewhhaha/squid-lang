@@ -6,7 +6,7 @@ io const saved = func (count: U32) => return do:
   let commands = array.generate count (func i => return $Command {lanes: $Range {start: i * 3, count: 3}, audit: i})
   let chunks = array.map (func c => return c.lanes) commands
   let lanes = array.flatten chunks payload
-  break lanes.length + (if count == 0 then 0 else (commands.at 0).audit + payload.at ((chunks.at 0).start + 2))
+  return lanes.length + (if count == 0 then 0 else (commands.at 0).audit + payload.at ((chunks.at 0).start + 2))
 io const ragged = func (count: U32) => return do:
   let commands = array.generate count (func i => return $Command {lanes: $Range {start: i * (i + 1) / 2, count: i + 1}, audit: i})
   let payload = array.fill (count * (count + 1) / 2) 0
@@ -17,13 +17,13 @@ io const ragged = func (count: U32) => return do:
         payload[pos] := i + j
   let chunks = array.map (func c => return c.lanes) commands
   let lanes = array.flatten chunks payload
-  break lanes.length
+  return lanes.length
 io const trap = func (divisor: U32) => return do:
   let commands = array.generate 2 (func i => return $Command {lanes: $Range {start: i * 3, count: 3}, audit: 1 / divisor})
   let payload = array.generate 6 (func i => return i / 3 + i % 3)
   let chunks = array.map (func c => return c.lanes) commands
   let lanes = array.flatten chunks payload
-  break lanes.at 0
+  return lanes.at 0
 const constant = array.flatten #[$Range {start: 0, count: 2}, $Range {start: 2, count: 0}, $Range {start: 2, count: 1}] #[3, 4, 5]
 io const constant_read = func (index: U32) => return constant.at index
 type Floating is data = $Floating {lanes: Range}
@@ -32,4 +32,4 @@ io const floats = func (seed: F32) => return do:
   let payload = array.generate 72 (func i => return (seed + @u32.to_f32 (i / 24)) * @u32.to_f32 (i % 24))
   let chunks = array.map (func c => return c.lanes) commands
   let lanes = array.flatten chunks payload
-  break lanes
+  return lanes

@@ -8,4 +8,4 @@ const run = func (n: U32) => return do:
   let bag: Array (Array U32) = #[]
   let row = #[n]
   let _ = add bag row
-  break row[0]
+  return row[0]

@@ -6,14 +6,14 @@ io const range = func () => return do:
     if @u32.lt index 3:
       continue
     total := @u32.add self index
-  break total
+  return total
 io const collection = func () => return do:
   let total = 0
   for value in #[1, 2, 3, 4]:
     if @u32.eq value 2:
       continue
     total := @u32.add self value
-  break total
+  return total
 io const nested = func () => return do:
   let total = 0
   for outer in 0..3:
@@ -21,12 +21,12 @@ io const nested = func () => return do:
       if @u32.eq inner 1:
         continue
       total := @u32.add self 1
-  break total
+  return total
 io const guarded = func () => return do:
   let total = 0
   for candidate in #[$None, $Just 2, $Just 5]:
     let $Just value = candidate else:
       continue
     total := @u32.add self value
-  break total
+  return total
 io const folded = range ()

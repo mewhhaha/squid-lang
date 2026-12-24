@@ -12,13 +12,13 @@ const invoke = func constructor => return func value => return use unbox (constr
 const ready = invoke $Box
 const retain = func () => return do:
   let constructor = $Box
-  break func value => return unbox (constructor value)
+  return func value => return unbox (constructor value)
 io const unsigned = func (value:U32) => return ready value
 io const floating = func (value:F32) => return unbox (box value)
 io const captured = func (value:F32) => return (retain ()) value
 io const local = func (value:F32) => return do:
   let constructor = $Box
-  break unbox (constructor value)
+  return unbox (constructor value)
 io const mixed = func (value:U32) => return total (pair (value,2.5))
 io const wrapped = func (value:F32) => return case $Wrapped (40,value) of
   $Wrapped payload => @f32.add (@u32.to_f32 (@product.get payload 0)) (@product.get payload 1)
@@ -28,5 +28,5 @@ io const old_version = func (value:U32) => return do:
   let original = (value,2.5)
   let selected = pair original
   selected.x := 99
-  break @f32.add (@u32.to_f32 (@product.get original 0)) selected.y
+  return @f32.add (@u32.to_f32 (@product.get original 0)) selected.y
 io const folded = total ($Pair (40,2.5))

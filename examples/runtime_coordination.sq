@@ -121,7 +121,7 @@ func run_pipeline (seed: U32): U32 ! { runtime.Runtime } =>
 // Real host wiring: pass `runtime.provider host` (from `host/runtime.ts`).
 io main (host: #[U32] -> #[U32] ! { Foreign }): U32 ! { Foreign } => do runtime.provider host:
   use total <- run_pipeline 2
-  break total
+  return total
 
 // Pure-Squid unit test: mock `runtime.Runtime.call` directly with no host.
 func mock_stateless_host (req: #[U32]): #[U32] =>
@@ -133,8 +133,8 @@ func mock_stateless_host (req: #[U32]): #[U32] =>
 io mocked (): U32 => do @effect.provider runtime.Runtime.call mock_stateless_host:
   use res <- kernel.run score_tile #[1, 2, 3]
   let $Ok out = res else:
-    break 0
-  break out.at 0 + out.at 1 + out.at 2
+    return 0
+  return out.at 0 + out.at 1 + out.at 2
 
 test "mocked runtime coordination requires no host":
   return mocked () == 60

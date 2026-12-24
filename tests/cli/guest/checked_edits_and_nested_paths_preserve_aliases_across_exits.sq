@@ -1,23 +1,23 @@
 type Outcome a is data = $Updated a | $Refused
 const replace_if = func index => return func value => return func values => return do:
   if index < @array.length values:
-    break $Updated (@array.set values index value)
-  break $Refused
+    return $Updated (@array.set values index value)
+  return $Refused
 type Store is data = $Store { left: Array U32, right: Array U32 }
 io const checked = func (count: U32) => return do:
   let values = @array.fill count 0
   for i in 0..(count + 1):
     let $Updated next = replace_if i (i + 1) values else:
-      break values
+      return values
     values := next
-  break values
+  return values
 io const nested = func (count: U32) => return do:
   let store = $Store { left: @array.fill count 0, right: @array.fill count 1 }
   for i in 0..count:
     if i == 2049:
       break
     store.left := self.replace i (i + 1)
-  break store.left
+  return store.left
 io const forever = func (count: U32) => return do:
   let values = @array.fill count 0
   let i = 0
@@ -27,7 +27,7 @@ io const forever = func (count: U32) => return do:
     if i < values.length:
       values[i] := i + 1
     i := i + 1
-  break values
+  return values
 io const versions = func () => return do:
   let store = $Store { left: #[1, 2], right: #[1, 2] }
   for i in 0..2:
@@ -38,16 +38,16 @@ io const versions = func () => return do:
   let left = store.left
   let right = store.right
   if left.length >= 2 and right.length >= 1:
-    break #[right[0], left[0], left[1]]
-  break #[]
+    return #[right[0], left[0], left[1]]
+  return #[]
 io const extracted = func () => return do:
   let values = #[#[1], #[2]]
   let first = values[0].copy
   values[0] := self.replace 0 9
   let inner = values[0]
   if first.length > 0 and inner.length > 0:
-    break #[first[0], inner[0]]
-  break #[]
+    return #[first[0], inner[0]]
+  return #[]
 io const after_break = func () => return do:
   let values = #[1, 2]
   let saved = values.copy
@@ -56,5 +56,5 @@ io const after_break = func () => return do:
     break
   values[1] := 9
   if saved.length >= 2 and values.length >= 2:
-    break #[saved[0], saved[1], values[0], values[1]]
-  break #[]
+    return #[saved[0], saved[1], values[0], values[1]]
+  return #[]

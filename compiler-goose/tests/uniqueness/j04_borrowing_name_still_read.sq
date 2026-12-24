@@ -5,4 +5,4 @@ const run = func (n: U32) => return do:
   let world = $World { counts: #[n, 2], other: #[3] }
   let counts = world.counts
   world.counts[0] := 9
-  break counts[0]
+  return counts[0]

@@ -50,7 +50,7 @@ io const matched = func () => return unbox ($Box 42)
 io const selected = func (flag: Bool) => return choose flag
 io const block = func () => return nested ()
 io const returned_block = func () => return do:
-  break 42
+  return 42
 
 @[test.suite]
 test "explicit function returns and arrow separated currying execute in Wasm":

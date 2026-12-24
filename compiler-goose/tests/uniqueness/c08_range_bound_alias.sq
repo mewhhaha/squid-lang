@@ -9,4 +9,4 @@ const run = func (n: U32) => return do:
   let rows = #[3, 0, 0]
   for i in 0..(keep rows):
     rows[i] := n
-  break rows[0]
+  return rows[0]

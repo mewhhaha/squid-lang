@@ -8,4 +8,4 @@ const run = func (n: U32) => return do:
   points[1].y := n
   let alias = points
   points[0].x := n
-  break alias[0].x
+  return alias[0].x

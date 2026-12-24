@@ -40,6 +40,6 @@ io mixed (n: U32): U32 =>
   let numbers = @effect.provider (Reader.ask U32) (func () => return n)
   let flags = @effect.provider (Reader.ask Bool) (func () => return true)
   return do numbers:
-    break do flags:
+    return do flags:
       use x <- read ()
-      break x
+      return x

@@ -447,7 +447,7 @@ io run (n: U32): U32 =>
         for body in [
             "let f = @copy sum\n  return f () + f ()",
             "let f = if n == 0 then sum else sum\n  return f () + f ()",
-            "let f = do:\n    break sum\n  return f () + f ()",
+            "let f = do:\n    return sum\n  return f () + f ()",
             "let xs = produce:\n    yield sum ()\n  return iter.sum xs + sum ()",
         ]:
             with self.subTest(body=body):
@@ -637,7 +637,7 @@ io run (n: U32): #[U32] =>
   let xs = #[1u32]
 """
         for choice in [
-            "do:\n    if n == 0: break LEFT\n    break RIGHT",
+            "do:\n    if n == 0: return LEFT\n    return RIGHT",
             "case n of\n    0 => LEFT\n    _ => RIGHT",
         ]:
             for a, b in [("LEFT", "RIGHT"), ("RIGHT", "LEFT")]:
@@ -650,13 +650,13 @@ io run (n: U32): #[U32] =>
                                  "  return #[xs.length, out.length]\n", "spent_value")
         self.compile(head + """  let held = &xs[..]
   let out = do:
-    if n == 0: break add xs 10
-    break xs
+    if n == 0: return add xs 10
+    return xs
   return #[held.length, out.length]
 """, "own_argument")
         self.compile(head + """  let view = do:
-    if n == 0: break &xs[..]
-    break &xs[..]
+    if n == 0: return &xs[..]
+    return &xs[..]
   xs := add self 10
   return #[view.length, xs.length]
 """, "own_argument")
@@ -670,8 +670,8 @@ io run (n: U32): #[U32] =>
   let x = $Box { a: #[1u32], b: #[2u32] }
   let k = do:
     let view = borrow x
-    if n == 0: break 0u32
-    break view.length
+    if n == 0: return 0u32
+    return view.length
   x.b := extend self k
   return x.b
 """
@@ -680,8 +680,8 @@ io run (n: U32): #[U32] =>
                 self.compile(source.replace("borrow x\n", reader + "\n"))
                 for n in [0, 1]:
                     self.assertEqual(cli("run", self.module, "run", str(n)), f"#[2, {n}]")
-        self.compile(source.replace("break 0u32", "break &x.b[..]")
-                           .replace("break view.length", "break view")
+        self.compile(source.replace("return 0u32", "return &x.b[..]")
+                           .replace("return view.length", "return view")
                            .replace("extend self k", "extend self n")
                            .replace("return x.b", "return #[x.b.length, k.length]"),
                      "own_argument")
@@ -1269,10 +1269,10 @@ io mixed (n: U32): U32 =>
 func split (rows: own t) =>
   let left = #for f in #fields t into tuple:
     let (a, _) = rows.(f)
-    break grow a
+    return grow a
   let right = #for f in #fields t into tuple:
     let (_, b) = rows.(f)
-    break grow b
+    return grow b
   return (left, right)
 
 io run (n: U32): #[U32] =>

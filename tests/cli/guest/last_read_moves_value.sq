@@ -3,12 +3,12 @@ io renamed (n: U32) : U32 => return do:
   let rows = #[1, 2]
   let other = rows
   other[0] := n
-  break other[0] * 10 + other[1]
+  return other[0] * 10 + other[1]
 io built (n: U32) : U32 => return do:
   let cells = #[n, n]
   let grid = $Grid { cells: cells, width: 2 }
   grid.cells := self.replace 1 7
-  break grid.cells.at 0 * 10 + grid.cells.at 1
+  return grid.cells.at 0 * 10 + grid.cells.at 1
 io nested (n: U32) : U32 => return do:
   let row = #[5, 6]
   let grid = #[#[1, 2], #[3, 4]]
@@ -17,17 +17,17 @@ io nested (n: U32) : U32 => return do:
     let r = self
     if 0 < r.length:
       r[0] := n
-    break r
-  break grid[0].at 0 * 100 + grid[1].at 0 * 10 + grid[1].at 1
+    return r
+  return grid[0].at 0 * 100 + grid[1].at 0 * 10 + grid[1].at 1
 io from_block (flag: Bool) : U32 => return do:
   let rows = do:
     let inner = #[1, 2]
     if flag:
-      break inner
-    break #[3, 4]
+      return inner
+    return #[3, 4]
   if 1 < rows.length:
     rows[1] := 9
-  break rows.at 0 * 10 + rows.at 1
+  return rows.at 0 * 10 + rows.at 1
 io before_return (flag: Bool) : U32 => return do:
   let rows = #[1, 2]
   if flag:
@@ -35,7 +35,7 @@ io before_return (flag: Bool) : U32 => return do:
     taken[0] := 5
     return taken[0] * 10 + taken[1]
   rows[1] := 8
-  break rows[0] * 10 + rows[1]
+  return rows[0] * 10 + rows[1]
 io each_iteration (n: U32) : U32 => return do:
   let sum = 0
   for i in 0..n:
@@ -43,4 +43,4 @@ io each_iteration (n: U32) : U32 => return do:
     let other = rows
     other[1] := i
     sum := sum + other[0] + other[1]
-  break sum
+  return sum

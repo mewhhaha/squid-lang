@@ -6,4 +6,4 @@ io const answer = func () => return do:
   let local: a -> b where { result "from" a b ! {} } = func value => return alias value
   let $Box first: Box U32 = local 40
   let $Box second: Box F32 = local 2.5
-  break @u32.add first (@f32.to_u32 second)
+  return @u32.add first (@f32.to_u32 second)

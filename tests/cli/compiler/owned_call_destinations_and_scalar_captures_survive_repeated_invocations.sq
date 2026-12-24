@@ -2,9 +2,9 @@ const row = func (value: U32) => return #[value, 7]
 const number = func (value: U32) => return value + 1
 const captured = func (base: U32) => return do:
   let add = func (value: U32) => return base + value
-  break add 2 + add 3
+  return add 2 + add 3
 io const answer = func (input: U32) => return do:
   let mode: Array U32 = #[]
   let first = row input
   let second = row (input + 1)
-  break number (first.at 0) + number (second.at 0) + first.at 1 + captured input
+  return number (first.at 0) + number (second.at 0) + first.at 1 + captured input

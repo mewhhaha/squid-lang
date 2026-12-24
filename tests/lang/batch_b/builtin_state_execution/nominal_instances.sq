@@ -10,17 +10,17 @@ const advance = func () => return do:
   let $Cell amount = fraction
   use write ($Cell (count + 1))
   use write ($Cell (amount + 0.5))
-  break count
+  return count
 const answer = func () => return do:
   let ($Cell count, ($Cell amount, previous)) = @state.run ($Cell 40) (func () => return
     @state.run ($Cell 1.0) advance)
-  break U32.to_f32 count + amount + U32.to_f32 previous
+  return U32.to_f32 count + amount + U32.to_f32 previous
 io const run = func () => return answer ()
 io const expected = answer ()
 io const witness = func () => return do:
   let (_, $Cell result) = @state.run ($Cell 42) (func () => return
     read (func ignored : Cell U32 => return @panic "type witnesses must never be called"))
-  break result
+  return result
 
 @[test.suite]
 test "builtin State keeps nominal instances separate and never invokes type witnesses":

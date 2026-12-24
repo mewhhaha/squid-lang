@@ -4,4 +4,4 @@ io const mixed = func () : U32 => return do:
   let accessor = .value
   let integer = accessor ($Box { value: 40 })
   let floating = accessor ($Box { value: 2.5 })
-  break @u32.add integer (@f32.to_u32 floating)
+  return @u32.add integer (@f32.to_u32 floating)

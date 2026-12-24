@@ -22,5 +22,5 @@ io main (): U32 =>
     let counts = self
     if 0 < counts.length:
       counts[0] := counts[0] + 100
-    break counts
+    return counts
   return out.count.at 0 * 10 + out.rows.length

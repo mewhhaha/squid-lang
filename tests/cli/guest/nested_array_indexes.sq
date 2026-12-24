@@ -4,5 +4,5 @@ io const run = func () : U32 => return do:
     let row = self
     if 0 < row.length:
       row[0] := @u32.add self 39
-    break row
-  break @u32.add (values[1].at 0) (values[1].at 0)
+    return row
+  return @u32.add (values[1].at 0) (values[1].at 0)

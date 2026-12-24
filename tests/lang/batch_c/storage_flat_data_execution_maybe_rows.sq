@@ -5,7 +5,7 @@ const bump = func (own access) => return do:
     let rows = self
     if 0 < @array.length rows:
       rows[0] := rows[0] + 1
-    break rows
+    return rows
   return access
 const run_known = func (callback: own {rows: Array U32} -> {rows: Array U32}) -> (access: own {rows: Array U32}) => return callback access
 io const inspect = func (present: Bool) => return do:
@@ -16,7 +16,7 @@ io const inspect = func (present: Bool) => return do:
   let amount = case rows[0].item of
     $Just (value, scale) if (do:
       calls[0] := self + 1
-      break value > 0) => value + @f32.to_u32 scale
+      return value > 0) => value + @f32.to_u32 scale
     $Just _ => @panic "unchosen payload"
     $Nothing => 9
   return amount + calls[0]

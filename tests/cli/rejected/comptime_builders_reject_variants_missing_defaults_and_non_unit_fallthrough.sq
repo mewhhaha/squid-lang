@@ -2,5 +2,5 @@
 type Choice is data = $First | $Second
 io main (): U32 =>
   let _ = #for variant in #variants Choice:
-    break variant.index
+    return variant.index
   return 0

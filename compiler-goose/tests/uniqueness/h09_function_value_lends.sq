@@ -5,5 +5,5 @@ const through = func (read: Array U32 -> U32) -> (n: U32) => return do:
   let rows = #[n, 2]
   let seen = read rows
   rows[0] := seen
-  break rows
+  return rows
 const run = func (n: U32) => return (through (func rows => return rows[1]) n)[0]

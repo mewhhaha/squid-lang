@@ -2,4 +2,4 @@
 io run (n: U32) : U32 => return do:
   let point = { x: 1, y: 2 }
   point.x = n
-  break point.x
+  return point.x

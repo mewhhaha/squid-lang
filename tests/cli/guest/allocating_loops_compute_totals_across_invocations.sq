@@ -4,5 +4,5 @@ io const run = func (count: U32) => return do:
   for index in 0..count:
     let pressure = @array.fill 8192 index
     total := self + pressure[8191]
-  break total + kept[0] + kept[1]
+  return total + kept[0] + kept[1]
 io const memory = func (value: U32) => return #[value]

@@ -5,10 +5,10 @@ io const direct = func (n: U32) : U32 => return do:
   case beat of
     $Up => do:
       count := self + 5
-      break ()
+      return ()
     $Down => do:
       count := self + 1
-  break count
+  return count
 io const looped = func (n: U32) : U32 => return do:
   let total = 0
   for index in 0..n:
@@ -18,7 +18,7 @@ io const looped = func (n: U32) : U32 => return do:
         total := self + 10
       $Down => do:
         total := self + 1
-  break total
+  return total
 io const breaking = func (n: U32) : U32 => return do:
   let total = 0
   for index in 0..10:
@@ -29,4 +29,4 @@ io const breaking = func (n: U32) : U32 => return do:
       $Down => do:
         total := self + 100
         break
-  break total
+  return total

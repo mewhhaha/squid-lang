@@ -59,14 +59,14 @@ func decode (values: #[F32]): Maybe t =>
   let built: t = #for field in #fields t:
     #if field.has_tag $Skip:
       #if field.has_default:
-        break field.default
+        return field.default
       #else:
-        break Default.default ()
+        return Default.default ()
     #else:
       let $Just (v, next) = LaneDecode.from_lanes values at else:
-        return $Nothing
+        return[decode] $Nothing
       at := next
-      break v
+      return v
   if at != values.length:
     return $Nothing
   return $Just built

@@ -1,29 +1,29 @@
 const integer = func (index: U32) => return do:
   let shifted = @u32.add index 17
   let wrapped = @u32.mul shifted 4294967295
-  break @u32.add wrapped 1
+  return @u32.add wrapped 1
 const floating = func (index: U32) => return do:
   let value = @u32.to_f32 index
   let scaled = @f32.mul value 16777216.0
   let rounded = @f32.add scaled 1.0
-  break @f32.sub rounded scaled
+  return @f32.sub rounded scaled
 io const integers = func (count: U32) => return @array.generate count integer
 io const floats = func (count: U32) => return @array.generate count floating
 io const divide = func (count: U32) => return @array.generate count (func index => return do:
   let divisor = @u32.sub 4 index
-  break @u32.div 12 divisor)
+  return @u32.div 12 divisor)
 io const shared = func (count: U32) => return do:
   let original = @array.generate count integer
   let saved = @copy original
   let last = @u32.sub count 1
   if @u32.lt 0 (@array.length original) and @u32.lt 0 (@array.length saved) and @u32.lt last (@array.length saved):
     original[0] := 99
-    break #[saved[0], original[0], saved[last]]
-  break #[]
+    return #[saved[0], original[0], saved[last]]
+  return #[]
 io const effectful = func (host: U32 -> U32 ! {Foreign}) => return do:
   let values = @array.fill 9 0
   for index in 0..(@array.length values):
     use value <- host index
     let next = @u32.add value 1
     values[index] := next
-  break values
+  return values

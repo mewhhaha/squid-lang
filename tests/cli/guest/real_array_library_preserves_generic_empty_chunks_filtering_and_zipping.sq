@@ -9,7 +9,7 @@ io const answer = func () => return do:
   let flat = array.flatten #[{start: 0, count: 0}, {start: 0, count: selected.length},
     {start: selected.length, count: 0}, {start: selected.length, count: 1}] payload
   let (left, right) = unzip (array.zip flat mapped)
-  break left.at 0 + right.at 1
+  return left.at 0 + right.at 1
 const no_payload: Array U32 = #[]
 io const empties = array.length (array.flatten #[{start: 0, count: 0}, {start: 0, count: 0}] no_payload)
 io const last = array.fold_left add 0 (array.push 6 (array.slice 1 2 numbers))

@@ -7,4 +7,4 @@ io const empty = func () => return @array.fill 0 0
 io const constant = func () => return #[1, 4_294_967_295]
 io const callback = func (io: U32 -> U32 ! {Foreign}) => return do:
   use value <- io 40
-  break value
+  return value

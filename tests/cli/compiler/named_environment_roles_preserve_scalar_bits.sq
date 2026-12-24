@@ -8,10 +8,10 @@ io const run = func (seed: U32) => return do:
   let selected = if @u32.lt idx (@array.length choices) then choices[idx] else choices[0]
   let arithmetic = #[scalar 8192, scalar seed]
   let calculate = if @u32.lt idx (@array.length arithmetic) then arithmetic[idx] else arithmetic[0]
-  break @u32.add (selected 0) (calculate 1)
+  return @u32.add (selected 0) (calculate 1)
 io const floating = func (values: Array F32) => return do:
   let first_value = if @u32.lt 0 (@array.length values) then values[0] else 0.0
   let choices = #[offset first_value, offset 8192.0]
   let idx = @u32.rem (@array.length values) 2
   let selected = if @u32.lt idx (@array.length choices) then choices[idx] else choices[0]
-  break selected 1.0
+  return selected 1.0

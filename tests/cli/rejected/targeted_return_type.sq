@@ -2,6 +2,6 @@
 func bad (n: U32) =>
   let x = do:
     if n == 0: return[bad] #[1u32]
-    break 2u32
+    return 2u32
   return x
 io run (n: U32): U32 => bad n

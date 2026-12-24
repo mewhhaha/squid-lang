@@ -11,4 +11,4 @@ const run = func (n: U32) => return do:
   let counts: Array U32 = #[]
   counts := @storage.push self n
   counts[0] := n
-  break grid[1][0]
+  return grid[1][0]

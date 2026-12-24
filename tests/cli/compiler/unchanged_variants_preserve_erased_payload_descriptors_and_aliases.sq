@@ -1,7 +1,7 @@
 const change = func (candidate: Result [U32, e]) : Result [U32, e] => return Result.map (func (value: U32) => return value + 1) candidate
 io const scalar = func (value: U32) => return do:
   let candidate: Result [U32, Array U32] = $Ok value
-  break Result.unwrap_or 42 (change candidate)
+  return Result.unwrap_or 42 (change candidate)
 io const alias = func (value: U32) => return do:
   let child = #[value, value + 1]
   let candidate = $Err child
@@ -10,6 +10,6 @@ io const alias = func (value: U32) => return do:
     let pressure = @array.fill 8192 index
     if pressure[0] != index:
       @panic "lost pressure"
-  break case mapped of
+  return case mapped of
     $Ok _ => @panic "changed the variant"
     $Err same => if 0 < same.length then #[same[0], child[1]] else #[]

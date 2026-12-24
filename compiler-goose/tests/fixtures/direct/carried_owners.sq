@@ -4,23 +4,23 @@ io plain (n: U32): U32 => return do:
     xs := do:
       let cur = self
       if i < cur.length:
-        break @array.set cur i (i + n)
-      break cur
+        return @array.set cur i (i + n)
+      return cur
   let ys = #[7, 7, 7, 7]
   if 2 < xs.length:
-    break xs[0] + xs[1] + xs[2] + ys[0]
-  break 0
+    return xs[0] + xs[1] + xs[2] + ys[0]
+  return 0
 io callbacks (n: U32): U32 => return do:
   let fs = @array.fill 3 (func () => return 0)
   for index in 0..3:
     fs := do:
       let cur = self
       if index < cur.length:
-        break @array.set cur index (func () => return index + n)
-      break cur
+        return @array.set cur index (func () => return index + n)
+      return cur
   if 2 < fs.length:
-    break (@array.get fs 0) () * 100 + (@array.get fs 1) () * 10 + (@array.get fs 2) ()
-  break 0
+    return (@array.get fs 0) () * 100 + (@array.get fs 1) () * 10 + (@array.get fs 2) ()
+  return 0
 func put (rows: own Array (Array U32)) -> (n: U32): Array (Array U32) => return do:
   if 0 < rows.length:
     rows[0] := #[n, n + 1]
@@ -32,5 +32,5 @@ io stored (n: U32): U32 => return do:
   if 0 < rows.length:
     let row = rows[0]
     if 1 < row.length:
-      break row[0] + row[1] + filler[0]
-  break 0
+      return row[0] + row[1] + filler[0]
+  return 0

@@ -21,4 +21,4 @@ io run (n: U32): U32 => return do:
   let total = 0
   for v in access.labels:
     total := self + v
-  break total
+  return total

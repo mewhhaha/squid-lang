@@ -2,86 +2,86 @@
  "a00_native_all": [
   [
    "aliased_update",
-   376,
-   388,
+   377,
+   389,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "aliased_update",
-   531,
-   543,
+   533,
+   545,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "aliased_update",
-   791,
-   803,
+   795,
+   807,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "result_not_owned",
-   823,
-   826,
+   828,
+   831,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
-   884,
-   896,
+   889,
+   901,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "result_not_owned",
-   916,
-   920,
+   922,
+   926,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
-   1641,
-   1653,
+   1651,
+   1663,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "result_not_owned",
-   1673,
-   1677,
+   1684,
+   1688,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
-   1795,
-   1810,
+   1806,
+   1821,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "result_not_owned",
-   1830,
-   1833,
+   1842,
+   1845,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
-   1919,
-   1934,
+   1931,
+   1946,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "result_not_owned",
-   1975,
-   1979,
+   1988,
+   1992,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ],
   [
    "aliased_update",
-   2121,
-   2141,
+   2134,
+   2154,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "result_not_owned",
-   2161,
-   2167,
+   2175,
+   2181,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -112,8 +112,8 @@
   ],
   [
    "result_not_owned",
-   362,
-   365,
+   363,
+   366,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -126,8 +126,8 @@
   ],
   [
    "result_not_owned",
-   328,
-   332,
+   329,
+   333,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -144,8 +144,8 @@
   ],
   [
    "result_not_owned",
-   416,
-   420,
+   417,
+   421,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -158,8 +158,8 @@
   ],
   [
    "result_not_owned",
-   393,
-   396,
+   394,
+   397,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -172,8 +172,8 @@
   ],
   [
    "result_not_owned",
-   378,
-   382,
+   379,
+   383,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -186,8 +186,8 @@
   ],
   [
    "result_not_owned",
-   418,
-   424,
+   419,
+   425,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -205,8 +205,8 @@
  "b19_lambda_parameter": [
   [
    "aliased_update",
-   366,
-   380,
+   367,
+   381,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -237,8 +237,8 @@
  "b32_closure_local": [
   [
    "aliased_update",
-   461,
-   474,
+   462,
+   475,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -453,14 +453,14 @@
  "c25_break_block_alias": [
   [
    "aliased_update",
-   469,
-   483,
+   471,
+   485,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ],
   [
    "aliased_update",
-   486,
-   498,
+   488,
+   500,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -566,24 +566,24 @@
  "e03_own_spent": [
   [
    "spent_value",
-   556,
-   560,
+   559,
+   563,
    "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
   ]
  ],
  "e04_own_aliased": [
   [
    "own_argument",
-   551,
-   555,
+   553,
+   557,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
  "e05_own_borrowed": [
   [
    "own_argument",
-   513,
-   517,
+   515,
+   519,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
@@ -591,8 +591,8 @@
  "e07_own_in_loop": [
   [
    "own_argument",
-   567,
-   571,
+   569,
+   573,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
@@ -600,8 +600,8 @@
  "e09_own_one_arm": [
   [
    "spent_value",
-   621,
-   625,
+   624,
+   628,
    "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
   ]
  ],
@@ -609,24 +609,24 @@
  "e11_own_record_shared": [
   [
    "own_argument",
-   586,
-   591,
+   588,
+   593,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
  "e12_own_captured": [
   [
    "spent_value",
-   576,
-   580,
+   578,
+   582,
    "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
   ]
  ],
  "e13_own_twice": [
   [
    "spent_value",
-   558,
-   562,
+   560,
+   564,
    "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
   ]
  ],
@@ -640,16 +640,16 @@
  "e21_result_borrowed": [
   [
    "result_not_owned",
-   523,
-   528,
+   525,
+   530,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "e22_result_aliased": [
   [
    "result_not_owned",
-   540,
-   544,
+   543,
+   547,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -657,8 +657,8 @@
  "e24_result_global": [
   [
    "result_not_owned",
-   527,
-   532,
+   529,
+   534,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -667,16 +667,16 @@
  "e27_result_element": [
   [
    "result_not_owned",
-   510,
-   517,
+   512,
+   519,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "f01_block_value_read_after": [
   [
    "aliased_update",
-   402,
-   414,
+   404,
+   416,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -835,8 +835,8 @@
  "g10_result_shared_twice": [
   [
    "result_not_owned",
-   546,
-   550,
+   547,
+   551,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -902,8 +902,8 @@
  "i03_function_value_spends": [
   [
    "spent_value",
-   143,
-   147,
+   144,
+   148,
    "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
   ]
  ],
@@ -985,8 +985,8 @@
  "k03_borrowed_argument_beside_the_value_given_away": [
   [
    "own_argument",
-   622,
-   627,
+   624,
+   629,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
@@ -995,8 +995,8 @@
  "k06_one_of_two_borrowing_names_still_read": [
   [
    "aliased_update",
-   655,
-   677,
+   656,
+   678,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -1004,8 +1004,8 @@
  "k08_last_read_beside_the_value_given_away": [
   [
    "own_argument",
-   638,
-   643,
+   640,
+   645,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
@@ -1013,24 +1013,24 @@
  "k10_row_kept_past_the_loop": [
   [
    "aliased_update",
-   615,
-   630,
+   616,
+   631,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
  "k11_walked_value_given_away_in_the_loop": [
   [
    "own_argument",
-   635,
-   640,
+   636,
+   641,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
  "k12_borrowing_result_kept_in_a_record": [
   [
    "aliased_update",
-   636,
-   656,
+   637,
+   657,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -1038,8 +1038,8 @@
  "k14_the_earlier_of_two_names_still_read": [
   [
    "own_argument",
-   613,
-   618,
+   614,
+   619,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
@@ -1049,56 +1049,56 @@
  "l03_field_read_before_it_is_put_back": [
   [
    "spent_value",
-   846,
-   857,
+   849,
+   860,
    "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
   ]
  ],
  "l04_whole_read_while_a_field_is_given": [
   [
    "spent_value",
-   848,
-   853,
+   851,
+   856,
    "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
   ]
  ],
  "l05_field_given_twice": [
   [
    "spent_value",
-   854,
-   865,
+   856,
+   867,
    "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
   ]
  ],
  "l06_field_given_each_round_of_a_loop_that_keeps_it": [
   [
    "own_argument",
-   839,
-   850,
+   841,
+   852,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
  "l07_field_given_while_a_name_borrows_it": [
   [
    "own_argument",
-   834,
-   845,
+   836,
+   847,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
  "l08_lent_and_given_in_one_call": [
   [
    "own_argument",
-   916,
-   927,
+   919,
+   930,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
  "l09_whole_lent_and_a_field_given_in_one_call": [
   [
    "own_argument",
-   916,
-   927,
+   919,
+   930,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
@@ -1106,8 +1106,8 @@
  "m01_lent_untyped_parameter_given": [
   [
    "own_argument",
-   142,
-   148,
+   143,
+   149,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
@@ -1117,8 +1117,8 @@
  "m05_field_function_result_kept_past_the_gift": [
   [
    "own_argument",
-   203,
-   209,
+   204,
+   210,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
@@ -1176,24 +1176,24 @@
  "n09_arm_that_names_a_local_read_again": [
   [
    "own_argument",
-   394,
-   400,
+   395,
+   401,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
  "n14_view_held_by_an_outer_call_while_the_value_is_given": [
   [
    "own_argument",
-   546,
-   551,
+   548,
+   553,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
  "n15_name_read_on_both_sides_of_an_early_return": [
   [
    "result_not_owned",
-   438,
-   443,
+   439,
+   444,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],

@@ -9,4 +9,4 @@ const run = func (n: U32) => return do:
   world.other[1] := n
   world.counts := #[5, 5]
   world.counts[0] := n
-  break @u32.add world.other[1] (@u32.add world.counts[0] shared[0])
+  return @u32.add world.other[1] (@u32.add world.counts[0] shared[0])

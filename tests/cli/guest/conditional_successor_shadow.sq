@@ -5,4 +5,4 @@ io const run = func () => return do:
       total := @u32.add self 1
       let other = 99
       use other
-  break total
+  return total

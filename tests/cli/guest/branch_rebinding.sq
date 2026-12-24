@@ -3,4 +3,4 @@ io const run = func (enabled: Bool) : U32 => return do:
   let saved = value
   if enabled:
     value := 40
-  break @u32.add value saved
+  return @u32.add value saved

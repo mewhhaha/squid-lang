@@ -6,7 +6,7 @@ io grid (n: U32): U32 => return do:
       let row = self
       if 0 < row.length:
         row[0] := self + n
-      break row
+      return row
   return (rows.at 0).at 0 + (rows.at 0).at 1 + (rows.at 1).at 0 + (rows.at 1).at 1
 io fields (n: U32): U32 => return do:
   let cells = #[$Cell { values: #[1, 2, 3], tag: 7 }]
@@ -15,5 +15,5 @@ io fields (n: U32): U32 => return do:
       let values = self
       if 2 < values.length:
         values[2] := self * n
-      break values
+      return values
   return (cells.at 0).values.at 2 + (cells.at 0).tag

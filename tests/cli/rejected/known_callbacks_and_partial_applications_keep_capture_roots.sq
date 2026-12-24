@@ -4,4 +4,4 @@ io const bad = func () => return do:
   let reference = &items[0]
   let read = func () => return @storage.load reference
   let shrunk = @storage.truncate items 0
-  break read ()
+  return read ()

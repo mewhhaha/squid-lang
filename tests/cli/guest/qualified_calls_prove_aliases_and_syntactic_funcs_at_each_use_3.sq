@@ -3,4 +3,4 @@ io const answer = func () => return do:
   let selected = case true of
     true => twice
     false => twice
-  break selected 21
+  return selected 21

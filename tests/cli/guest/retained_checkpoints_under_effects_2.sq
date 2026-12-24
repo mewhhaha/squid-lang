@@ -5,12 +5,12 @@ const extend = func previous => return func () => return do:
   use previous ()
   use value <- Read ()
   use Touch value
-  break ()
+  return ()
 const checkpoint = extend previous
 const reader = @effect.provider Read (func () => return 42)
 const touch = @effect.provider Touch (func value => return ())
 const run = func () => return do touch:
   use checkpoint ()
-  break 42
+  return 42
 io const answer = func () => return do reader:
   return use run ()

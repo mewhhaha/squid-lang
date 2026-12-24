@@ -65,7 +65,7 @@ emission, next to `squid_check_wire_schema::analyze`.
   `update`, patterns in `case` / `let` / loops, array literals, indexing and
   element-preserving `array_op` and `storage` operations (including `@freeze`,
   `@copy`, `@storage.push`, `@storage.read`, `@storage.length`, views and
-  `with_indices`), `if` / `case` joins, block `break` values, `return`, loop
+  `with_indices`), `if` / `case` joins, block `return` values, loop
   carries and branch merges.
 - **Type filter.** Only values whose type may hold a function (functions,
   type variables, and nominals or structures that contain them) get

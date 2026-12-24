@@ -1,8 +1,8 @@
 // rejects: result_not_owned
 func put (grid: own Array (Array U32)) -> (row: Array U32) : Array (Array U32) => return do:
   grid := @storage.push self row
-  break grid
+  return grid
 io run (n: U32) : U32 => return do:
   let grid: Array (Array U32) = #[#[n], #[2]]
   let next = put grid #[3]
-  break next[0][0]
+  return next[0][0]

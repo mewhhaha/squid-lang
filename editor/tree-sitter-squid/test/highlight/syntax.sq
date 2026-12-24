@@ -91,7 +91,7 @@ if let $Just(x) = y:
 //           ^ variable
 //              ^ operator
 //                ^ variable
-  break x
+  return x
 
 let $Just(x) = y else:
 // <- keyword.storage.type
@@ -101,17 +101,17 @@ let $Just(x) = y else:
 //           ^ operator
 //             ^ variable
 //               ^ keyword.control.conditional
-  break 0
+  return 0
 //^ keyword.control.return
 
 if let $Just x = y:
 // <- keyword.control.conditional
 //      ^ constructor
 //           ^ variable
-  break x
+  return x
 else:
 // <- keyword.control.conditional
-  break 0
+  return 0
 
 if let (number: F64) = value:
 // <- keyword.control.conditional
@@ -122,7 +122,7 @@ if let (number: F64) = value:
 //              ^ type
 //                   ^ operator
 //                     ^ variable
-  break number
+  return number
 
 let (number: F64) = value else:
 // <- keyword.storage.type
@@ -133,7 +133,7 @@ let (number: F64) = value else:
 //                ^ operator
 //                  ^ variable
 //                        ^ keyword.control.conditional
-  break 0.0
+  return 0.0
 
 case value of
 // <- keyword.control.conditional
@@ -211,8 +211,8 @@ const either = func left => return func right => return do:
 //             ^ keyword.function
 //    ^ function
   if left:
-    break true
-  break right ()
+    return true
+  return right ()
 
 const force = func value => return value ()
 //    ^ function
@@ -257,7 +257,7 @@ do (monad Maybe):
 // ^ punctuation.bracket
 //  ^ variable
 //        ^ type
-  break value
+  return value
 
 const try = monad Maybe
 // <- keyword.storage.type
@@ -268,7 +268,7 @@ do try:
 // <- keyword.control
 // ^ variable
   use value <- my_maybe
-  break $ my_other_maybe value
+  return $ my_other_maybe value
 //^ keyword.control.return
 //      ^ punctuation.special
 //      ^ !operator
@@ -277,7 +277,7 @@ do try:
 const (|>) = func value -> f => @pipe value f
 //     ^ operator
 
-break identity $ value
+return identity $ value
 //             ^ operator
 //             ^ !punctuation.special
 

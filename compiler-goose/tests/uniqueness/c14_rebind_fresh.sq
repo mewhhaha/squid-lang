@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
   let before = rows
   rows := #[3, 4]
   rows[0] := n
-  break @u32.add before[0] rows[0]
+  return @u32.add before[0] rows[0]

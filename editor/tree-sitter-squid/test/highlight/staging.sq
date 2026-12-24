@@ -12,4 +12,4 @@ const qualified = $choice.Some 42
 const block = #do:
 //            ^ keyword.directive
   let value = 40
-  break value + 2
+  return value + 2

@@ -9,7 +9,7 @@ io const frozen_edit = func (value: U32) => return do:
   let xs = @copy stored
   if 8192 < xs.length:
     xs[8192].value := value
-  break #[(stored.at 8192).value, (xs.at 8192).value]
+  return #[(stored.at 8192).value, (xs.at 8192).value]
 io const answer = staged.at 1
 io const frozen_chunks = func (index: U32) => return large.at index
 io const floats = func (count: U32) => return
@@ -18,7 +18,7 @@ io const float_update = func (x: F32) => return do:
   let xs = #[x, 2.5]
   let before = xs.copy
   xs[0] := 4.5
-  break #[before[0], xs[0], (#[3.5, ...xs, 5.5]).at 3]
+  return #[before[0], xs[0], (#[3.5, ...xs, 5.5]).at 3]
 @[func value => return value + 1]
 io const tagged = 41
 

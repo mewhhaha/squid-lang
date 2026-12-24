@@ -9,15 +9,15 @@ const convert = func value => return Convert value
 const explicit = func (value:a) : b => return Named {output:b,input:a} value
 const curried = Curried
 io const answer = func () => return do (@effect.provider (Convert [U32,F32]) (func value => return @u32.to_f32 value)):
-  break do (@effect.provider ((Curried U32) F32) (func value => return @u32.to_f32 value)):
-    break do (@effect.provider (Named {output:F32,input:U32}) (func value => return @u32.to_f32 value)):
-      break do (@effect.provider (Ping ()) (func () => return 42)):
+  return do (@effect.provider ((Curried U32) F32) (func value => return @u32.to_f32 value)):
+    return do (@effect.provider (Named {output:F32,input:U32}) (func value => return @u32.to_f32 value)):
+      return do (@effect.provider (Ping ()) (func () => return 42)):
         let token: Token () = $Token
         use first <- convert 20
         use second <- explicit 12
         use third <- ((Curried U32) F32) 10
         use fourth <- Ping () ()
-        break @f32.add first (@f32.add second (@f32.add third (@u32.to_f32 fourth)))
+        return @f32.add first (@f32.add second (@f32.add third (@u32.to_f32 fourth)))
 
 test "shaped effects retain array record curried and empty source parameters":
   for _ in 0..100:

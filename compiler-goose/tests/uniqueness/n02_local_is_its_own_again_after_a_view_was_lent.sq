@@ -3,4 +3,4 @@ const run = func (n: U32) => return do:
   let rows = #[n, 2]
   let sum = total (&rows[0..2])
   rows[0] := sum
-  break rows[0]
+  return rows[0]

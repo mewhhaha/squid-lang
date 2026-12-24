@@ -1,0 +1,4 @@
+// rejects: break_value
+func labelled (values: shape) =>
+  return #for field in #fields shape into tuple:
+    break values.(field)

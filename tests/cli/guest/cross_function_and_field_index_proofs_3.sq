@@ -32,11 +32,11 @@ io fixed_graph (_: Unit): U32 =>
 io dynamic_graph (ws: #[U32]): U32 =>
   return @storage.with_indices ws (func sized => return do:
     let $Just i0 = index.checked sized 0 else:
-      break 0
+      return 0
     let $Just last = index.checked sized (sized.length - 1) else:
-      break 0
+      return 0
     let g = $Graph { weights: sized, edges: #[$Edge { from: i0, to: last }] }
-    break sum_graph g
+    return sum_graph g
   )
 
 io concrete_index (_: Unit): U32 =>

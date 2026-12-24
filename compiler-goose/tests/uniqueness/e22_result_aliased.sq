@@ -5,11 +5,11 @@ type Point is data = $Point { x: U32, y: U32 }
 const keep = func (values: Array U32) => return values[0]
 const fill = func (rows: own Array U32) -> (n: U32) => return do:
   rows[0] := n
-  break rows
+  return rows
 const count = func (world: own World) -> (n: U32) => return do:
   world.counts[0] := n
-  break world
+  return world
 const both = func (rows: own Array U32) => return do:
   let alias = rows
-  break { left: rows, right: alias }
+  return { left: rows, right: alias }
 const run = func (n: U32) => return both #[1]

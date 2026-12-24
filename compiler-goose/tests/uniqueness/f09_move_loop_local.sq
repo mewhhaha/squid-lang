@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
     let renamed = rows
     renamed[0] := n
     total := @u32.add total renamed[0]
-  break total
+  return total

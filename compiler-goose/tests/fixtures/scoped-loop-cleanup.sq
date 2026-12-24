@@ -33,7 +33,7 @@ io const temporary = func (count: U32): U32 => return do:
   for index in 0 .. count:
     let closed = do:
       let earlier: Array U32 = #[index]
-      break earlier[0]
+      return earlier[0]
     let rows: Array U32 = #[closed, scratch index]
     for lane in 0 .. 2:
       let nested: Array U32 = #[rows[lane]]
@@ -98,7 +98,7 @@ io const checked_order = func (index: U32): Array U32 => return do:
   if @u32.lt index (@array.length rows):
     rows[index] := do:
       trace[0] := 1
-      break 42
+      return 42
     return #[rows[0], trace[0]]
   return @panic "index out of bounds"
 

@@ -12,4 +12,4 @@ const run = func (n: U32) => return do:
   row[0] := n
   let flat = @array.fill 3 n
   flat[0] := n
-  break flat[0]
+  return flat[0]

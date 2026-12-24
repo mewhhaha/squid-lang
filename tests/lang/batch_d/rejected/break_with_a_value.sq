@@ -1,0 +1,7 @@
+// rejects: break_value
+func first (n: U32): U32 =>
+  let x = do:
+    for i in 0..n:
+      if i == 3: break i
+    return 0u32
+  return x

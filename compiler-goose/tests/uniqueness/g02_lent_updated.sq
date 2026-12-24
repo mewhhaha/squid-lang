@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
   let grid = #[#[1, 2], #[3, 4]]
   let row = first_of grid
   row[0] := n
-  break row[0]
+  return row[0]

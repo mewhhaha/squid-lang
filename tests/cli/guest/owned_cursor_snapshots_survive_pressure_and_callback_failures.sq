@@ -1,6 +1,6 @@
 io const lexical = func (seed: U32) => return do:
   let cursor = do:
-    break { values: @array.fill 16 seed, index: 8192 }
+    return { values: @array.fill 16 seed, index: 8192 }
   let saved = cursor
   cursor := { values: @array.fill 16 (seed + 1), index: 65536 }
   for index in 0..128:
@@ -12,11 +12,11 @@ io const lexical = func (seed: U32) => return do:
   let si = saved.index % 16
   let ci = cursor.index % 16
   if si < sv.length and ci < cv.length:
-    break #[sv[si], cv[ci]]
-  break #[]
+    return #[sv[si], cv[ci]]
+  return #[]
 io const suspend = func (host: Array U32 -> Array U32 ! {Foreign}) => return do:
   let cursor = do:
-    break { values: #[41, 42], index: 1 }
+    return { values: #[41, 42], index: 1 }
   let saved = cursor
   use next <- host cursor.values
   cursor := { values: next, index: 0 }
@@ -25,5 +25,5 @@ io const suspend = func (host: Array U32 -> Array U32 ! {Foreign}) => return do:
   let si = saved.index
   let ci = cursor.index
   if si < sv.length and ci < cv.length:
-    break #[sv[si], cv[ci]]
-  break #[]
+    return #[sv[si], cv[ci]]
+  return #[]

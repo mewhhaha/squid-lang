@@ -8,16 +8,16 @@ io const run = func (host: U32 -> Array U32 ! {Foreign}) => return do:
     let pressure = @array.fill 8192 value
     if value % 2 == 0:
       if 0 < reply.length:
-        break seed + reply[0] + local[0] + pressure[0] - value
-      break 0
+        return seed + reply[0] + local[0] + pressure[0] - value
+      return 0
     if 1 < reply.length:
-      break seed + reply[1] + local[1] + pressure[0] - value
-    break 0
+      return seed + reply[1] + local[1] + pressure[0] - value
+    return 0
   let sum = 0
   for index in 0..count:
     use produced <- worker index
     sum := self + produced
-  break sum
+  return sum
 io const floating = func (host: F32 -> Array F32 ! {Foreign}) => return do:
   use initial <- host 0.0
   let seed = if 0 < initial.length then initial[0] else 0.0
@@ -25,9 +25,9 @@ io const floating = func (host: F32 -> Array F32 ! {Foreign}) => return do:
     use reply <- host value
     let local = #[value]
     if value == 0.0:
-      break seed
+      return seed
     if 0 < reply.length:
-      break local[0] + reply[0]
-    break 0.0
+      return local[0] + reply[0]
+    return 0.0
   use answer <- worker (-0.0)
-  break answer
+  return answer

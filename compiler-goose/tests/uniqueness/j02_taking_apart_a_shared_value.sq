@@ -6,4 +6,4 @@ const run = func (n: U32) => return do:
   let (a, b) = whole
   a[0] := 9
   let (c, d) = whole
-  break @u32.add a[0] c[0]
+  return @u32.add a[0] c[0]

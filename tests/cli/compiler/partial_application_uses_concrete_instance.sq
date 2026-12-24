@@ -5,4 +5,4 @@ io const main = func (x: U32) => return do:
   let twice = wrap (func p => return (p, p))
   let (_, value) = left x
   let (_, same) = twice value
-  break same
+  return same

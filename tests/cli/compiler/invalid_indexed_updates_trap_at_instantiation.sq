@@ -1,4 +1,4 @@
 io const answer: U32 = do:
   let values = #[1]
   values := self.replace 2 (@panic "rhs must not execute")
-  break 0
+  return 0

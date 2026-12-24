@@ -8,4 +8,4 @@ io bad (): U32 =>
   let xs = #[1, 2, 3, 4]
   return call_with xs (func i => return do:
     let _ = @simd.store xs 0 (9, 0, 0, 0)
-    break 0)
+    return 0)

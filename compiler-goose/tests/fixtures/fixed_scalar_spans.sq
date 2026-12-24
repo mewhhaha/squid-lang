@@ -52,7 +52,7 @@ const write = func (rows: own Array U32) -> (index: U32): Array U32 => return do
   if @u32.lt index (@array.length rows):
     rows[index] := do:
       trace[0] := 1
-      break 42
+      return 42
     if @u32.lt 0 (@array.length rows):
       return #[rows[0], trace[0]]
     return @panic "index out of bounds"

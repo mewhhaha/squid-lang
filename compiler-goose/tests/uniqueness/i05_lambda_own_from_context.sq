@@ -1,7 +1,7 @@
 const through = func (step: own Array U32 -> Array U32) -> (n: U32) => return do:
   let rows = #[n, 2]
   rows := step rows
-  break rows
+  return rows
 const run = func (n: U32) => return (through (func rows => return do:
   rows[1] := 9
-  break rows) n)[1]
+  return rows) n)[1]

@@ -109,7 +109,7 @@ io run (n: U32): U32 =>
 `, [1, 2, 3, 4, 8], { stage: 'check-project', code: 'resolver_required' })
 
 example('§9.5 Break does not take a block result',
-  jump('break 7u32'), staticError, 17)
+  jump('break 7u32'), 'break_value')
 
 example('§9.5 Break needs an active loop', `
 io run (n: U32): U32 =>
@@ -128,7 +128,7 @@ func labelled (values: shape) -> label =>
 io run (n: U32): U32 =>
   let ((a, x), (b, y)) = labelled (n, 3u32) 4u32
   return a + b + x + y
-`, staticError, [11, 12, 13, 14, 18])
+`, 'break_value')
 
 example('§10.2 Each tuple field has its own result scope', `
 func labelled (values: shape) -> label =>
@@ -137,4 +137,15 @@ func labelled (values: shape) -> label =>
 io run (n: U32): U32 =>
   let ((a, x), (b, y)) = labelled (n, 3u32) 4u32
   return a + b + x + y
-`, [11, 12, 13, 14, 18], { stage: 'check-project', code: 'type_mismatch' })
+`, [11, 12, 13, 14, 18])
+
+example('§10.2 Each record field has its own result scope', `
+type Pair is data = $Pair { a: U32, b: U32 }
+func bump (r: t): t =>
+  return #for field in #fields t:
+    if r.(field) == 3: return 10u32
+    return r.(field) + 1
+io run (n: U32): U32 =>
+  let r = bump ($Pair { a: n, b: n * 2 })
+  return r.a * 100 + r.b
+`, [101, 203, 305, 1007, 815])

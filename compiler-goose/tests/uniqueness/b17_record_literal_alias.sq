@@ -7,4 +7,4 @@ const run = func (n: U32) => return do:
   let rows = #[1, 2]
   let world = { rows: rows }
   world.rows[0] := n
-  break rows[0]
+  return rows[0]

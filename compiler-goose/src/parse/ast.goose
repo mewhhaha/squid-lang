@@ -157,6 +157,7 @@ let code_string_pattern_arm: Code = 20;
 let code_string_pattern_fallback: Code = 21;
 let code_handler_run: Code = 22;
 let code_receiver_parameter: Code = 23;
+let code_break_value: Code = 24;
 
 struct Node { tag: Tag = 0, a: u32 = 0, b: u32 = 0, c: u32 = 0 }
 // Integer literal and integer pattern payloads contain a split u64 magnitude.
@@ -189,6 +190,7 @@ fn message(value: Diagnostic) -> const u8[:] {
  if value.code == code_nesting_limit { return "Syntax nesting exceeds the parser limit"; }
  if value.code == code_table_limit { return "Syntax exceeds the 32-bit table limit"; }
  if value.code == code_receiver_parameter { return "`@[receiver(name)]` must name a parameter whose type is written as an unqualified type name. The function needs an unqualified name, and its parameters need plain names that differ from it; `io` functions and `[a]` stream parameters are not supported"; }
+ if value.code == code_break_value { return "`break` leaves a loop and takes no value. Supply the result of a block with `return value`"; }
  if value.code == code_private_marker { return "Private frontend markers are not source syntax"; }
  return "Unknown syntax diagnostic";
 }
@@ -629,6 +631,7 @@ fn code_name(code: Code) -> const u8[:] {
  if code==code_nesting_limit { return "nesting_limit"; }
  if code==code_table_limit { return "table_limit"; }
  if code==code_receiver_parameter { return "receiver_parameter"; }
+ if code==code_break_value { return "break_value"; }
  if code==code_private_marker { return "private_marker"; }
  if code==code_GPU_FRONTEND_SYNTAX_ERROR { return "GPU_FRONTEND_SYNTAX_ERROR"; }
  if code==code_function_return_required { return "function_return_required"; }

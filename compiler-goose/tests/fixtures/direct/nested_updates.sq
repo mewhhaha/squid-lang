@@ -7,16 +7,16 @@ func shift (access: own Access) -> (by: U32): Access => return do:
       let brick = bricks[index]
       brick.from := self + by
       bricks[index] := brick
-    break bricks
+    return bricks
   access.count := do:
     let count = self
     if 0 < count.length:
       count[0] := 7
-    break count
+    return count
   return access
 io run (n: U32): U32 => return do:
   let bricks: Array Brick = #[$Brick { from: 1, to: 2 }]
   let access = { bricks, count: #[0] }
   access := shift access n
   let $Brick { from, to } = access.bricks.at 0
-  break from * 100 + to + access.count.at 0
+  return from * 100 + to + access.count.at 0

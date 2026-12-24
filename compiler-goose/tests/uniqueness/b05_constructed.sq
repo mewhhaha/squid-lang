@@ -7,4 +7,4 @@ const run = func (n: U32) => return do:
   let rows = #[1, 2]
   let box = $Box rows
   rows[0] := n
-  break box
+  return box

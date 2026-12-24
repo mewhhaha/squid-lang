@@ -58,7 +58,7 @@ io const answer = @u32.add (config.value).answer shader.count
 io const mesh = (catalog.meshes).second
 io const letter = do:
   let greeting = (words.text).greeting
-  break if @u32.lt 0 (@array.length greeting) then @array.get greeting 0 else 0
+  return if @u32.lt 0 (@array.length greeting) then @array.get greeting 0 else 0
 """)
         with self.session(*(mapping(path, kind) for path, kind, _ in inputs)) as client:
             first = client.build()

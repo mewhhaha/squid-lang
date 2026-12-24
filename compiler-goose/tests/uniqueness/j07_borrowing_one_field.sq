@@ -6,4 +6,4 @@ const run = func (n: U32) => return do:
   let other = world.other
   world.counts[0] := other[0]
   world.other[0] := 9
-  break @u32.add world.counts[0] other[0]
+  return @u32.add world.counts[0] other[0]

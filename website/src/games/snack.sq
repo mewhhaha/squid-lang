@@ -348,7 +348,7 @@ func draw (game: Game): #[U32] =>
       let words = px.centred screen b"COLD SNACK" 26i32 5i32 0x3f86f0
       if wrap 1.0 game.time < 0.65:
         words := px.centred self b"PRESS FIRE" 164i32 2i32 0xff6a5a
-      break words
+      return words
     $Skiing => screen
     $Eaten => px.centred (px.centred screen b"DELICIOUS" 128i32 4i32 0xff7a5a) b"PRESS FIRE" 164i32 2i32 0xffd166
 

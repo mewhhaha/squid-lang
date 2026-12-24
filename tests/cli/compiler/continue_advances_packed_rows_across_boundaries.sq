@@ -5,4 +5,4 @@ io const run = func (count: U32) => return do:
     if @u32.eq (@u32.rem row.value 2) 0:
       continue
     total := @u32.add self row.value
-  break total
+  return total

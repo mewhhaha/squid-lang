@@ -10,7 +10,7 @@ io const answer = func (step: F32): Array F32 => return do:
     let pts = self
     if 0 < pts.length:
       pts[0].x := self + 1.0
-    break pts
+    return pts
   let row = world.points.at 0
   row.z := 42
   let record = {nested: {z: 3, x: 2.0}, count: 1}

@@ -5,4 +5,4 @@ func make (id: U32): Entry => return $Entry {ids: #[id, @u32.add id 1], enabled:
 io answer (): U32 => return #do:
   let row = make 41
   let ids = row.ids
-  break if row.enabled then (if @u32.lt 1 (@array.length ids) then @array.get ids 1 else 0) else 0
+  return if row.enabled then (if @u32.lt 1 (@array.length ids) then @array.get ids 1 else 0) else 0

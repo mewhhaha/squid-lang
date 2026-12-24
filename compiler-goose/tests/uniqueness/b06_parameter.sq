@@ -5,4 +5,4 @@ type Point is data = $Point { x: U32, y: U32 }
 const keep = func (values: Array U32) => return values[0]
 const run = func (rows: Array U32) => return do:
   rows[0] := 1
-  break rows
+  return rows

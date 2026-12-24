@@ -6,9 +6,9 @@ io const main = func (host: Array F32 -> Array F32 ! {Foreign}) => return do:
   if 69999 < retained.length:
     if 0 < first.length:
       if 1 < second.length:
-        break #[@array.get retained 69999, @array.get first 0, @array.get second 1]
-  break #[]
+        return #[@array.get retained 69999, @array.get first 0, @array.get second 1]
+  return #[]
 io scalar_host (host: U32 -> U32 ! {Foreign}): U32 => return do:
   use a <- host 20
   use b <- host a
-  break a + b
+  return a + b

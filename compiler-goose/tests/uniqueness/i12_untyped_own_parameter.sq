@@ -3,8 +3,8 @@ type World is data = $World { counts: Array U32, other: Array U32 }
 const scaled = func (rows: Array U32) -> (k: U32) => return #[@u32.mul rows[0] k, @u32.mul rows[1] k]
 const bump = func (own state) -> (k: U32) => return do:
   state.counts[0] := @u32.add state.counts[0] k
-  break state
+  return state
 const run = func (n: U32) => return do:
   let world = $World { counts: #[n, 2], other: #[3] }
   world := bump world 3
-  break world.counts[0]
+  return world.counts[0]

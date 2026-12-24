@@ -29,7 +29,7 @@ func source (): #[U32] ! { Reads U32 } =>
 func observed_slice (): (U32, U32) =>
   return counting 0 (func () => return do:
     use view <- &(source ())[1..]
-    break view.length)
+    return view.length)
 
 func step (xs: own #[U32]): #[U32] => xs.push 1
 func collect (xs: &[U32]): #[U32] => xs.to_array

@@ -17,7 +17,7 @@ const inverse = func (p: {a: U32, b: U32, c: U32}) => return do:
       b := index
     if @u32.eq value 2:
       c := index
-  break {a, b, c}
+  return {a, b, c}
 const permutation = func (index: U32) => return case @u32.rem index 6 of
   0 => {a: 0, b: 1, c: 2}
   1 => {a: 1, b: 0, c: 2}
@@ -52,4 +52,4 @@ io group_forks (width: U32) =>
 io const references = func (count: U32) => return do:
   let values = @array.generate count (func index => return #[index])
   let windows = rolling.monoid (func (left: Array U32) => return func (right: Array U32) => return @array.concat left right) #[] 3 values
-  break #[@u32.add (@u32.add (window.at 0) (window.at 1)) (window.at 2) | window <- windows]
+  return #[@u32.add (@u32.add (window.at 0) (window.at 1)) (window.at 2) | window <- windows]

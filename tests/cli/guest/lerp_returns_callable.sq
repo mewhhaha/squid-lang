@@ -1,4 +1,4 @@
 io const answer = func (left: F32) => return lerp left 42.0 0.5
 io const partial = func () => return do:
   let blend = lerp 10.0 30.0
-  break blend 0.75
+  return blend 0.75

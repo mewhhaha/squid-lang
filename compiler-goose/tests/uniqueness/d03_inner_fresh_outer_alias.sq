@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
     rows[1] := n
     held := rows
   rows[0] := n
-  break held[0]
+  return held[0]

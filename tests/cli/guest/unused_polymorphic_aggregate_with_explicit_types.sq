@@ -8,4 +8,4 @@ const closure = (func captured => return func value => return @u32.add captured 
 io const answer = func () => return closure 40
 io const probe = func () => return do:
   let kept: (Maybe U32, Maybe (Maybe U32), U32 -> U32, U32 -> Maybe U32) = (empty, nested, reference, constructor)
-  break 0
+  return 0

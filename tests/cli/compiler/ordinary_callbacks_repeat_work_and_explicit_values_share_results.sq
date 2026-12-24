@@ -1,9 +1,9 @@
 const repeat = func callback => return do:
   use first <- callback ()
   use second <- callback ()
-  break first + second
+  return first + second
 const share = func callback => return do:
   use value <- callback ()
-  break value + value
+  return value + value
 io const repeated = func (host: Unit -> U32 ! {Foreign}) => return use repeat host
 io const shared = func (host: Unit -> U32 ! {Foreign}) => return use share host

@@ -24,4 +24,4 @@ const run = func (t: Three) -> (n: U32) => return do:
     $Three => do:
       rows[1] := n
   rows[1] := n
-  break saved[0]
+  return saved[0]

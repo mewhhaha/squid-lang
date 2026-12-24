@@ -8,4 +8,4 @@ const run = func (m: Opt) -> (n: U32) => return do:
     $Has inner => #[3, 4]
     $Missing => #[1, 2]
   rows[0] := n
-  break rows[0]
+  return rows[0]

@@ -5,5 +5,5 @@ io run (n: U32): U32 =>
     for i in 0..n:
       use value <- State.get U32 ()
       use State.set U32 (value * 3 + i)
-    break ()
+    return ()
   return total

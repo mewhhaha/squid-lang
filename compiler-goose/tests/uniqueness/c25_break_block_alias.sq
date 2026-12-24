@@ -9,8 +9,8 @@ const run = func (flag: Bool) -> (n: U32) => return do:
   let rows = #[1, 2]
   let picked = do:
     if flag:
-      break rows
-    break #[3, 4]
+      return rows
+    return #[3, 4]
   picked[0] := n
   rows[0] := n
-  break picked[0]
+  return picked[0]

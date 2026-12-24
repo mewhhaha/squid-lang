@@ -18,5 +18,5 @@ io const partial = func (value: U32) => return invoke (run packed)
 io const partial_pair = func (value: U32) => return invoke (sum packed value)
 io const partial_chain = func (value: U32) => return do:
   let callback = sum packed
-  break invoke (callback value)
+  return invoke (callback value)
 io const effectful = func (host: U32 -> U32 ! {Foreign}) => return use capture packed (host 40)

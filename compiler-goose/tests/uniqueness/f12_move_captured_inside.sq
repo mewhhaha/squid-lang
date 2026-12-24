@@ -8,5 +8,5 @@ const run = func (n: U32) => return do:
   let touch = func (k: U32) => return do:
     let renamed = rows
     renamed[0] := k
-    break renamed[0]
-  break touch n
+    return renamed[0]
+  return touch n

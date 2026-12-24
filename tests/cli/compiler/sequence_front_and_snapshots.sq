@@ -21,6 +21,6 @@ io test_seq_front (n: U32): #[U32] =>
   let orig_last: U32 = do:
     let last = snap.length - 1
     if snap.length > 0 and last < snap.length:
-      break snap[last]
-    break 0
+      return snap[last]
+    return 0
   return #[s.length, snap.length, snap2.length, orig_first, orig_last, drain_sum]

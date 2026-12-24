@@ -4,4 +4,4 @@ io const bad = func () => return do:
   let alias = items
   let fixed = @storage.share items
   let grown = @storage.push alias 1
-  break fixed[0]
+  return fixed[0]

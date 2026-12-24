@@ -9,4 +9,4 @@ const run = func (flag: Bool) -> (n: U32) => return do:
   if flag:
     saved := rows
   rows[0] := n
-  break saved[0]
+  return saved[0]

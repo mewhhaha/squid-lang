@@ -14,4 +14,4 @@ io const run = func (count: U32) => return do:
   for index in 0..count:
     let reader = first (@array.fill 16 index)
     total := @u32.add self (reader 0)
-  break #[biased 0, later 0, chosen 0, original[0], total]
+  return #[biased 0, later 0, chosen 0, original[0], total]

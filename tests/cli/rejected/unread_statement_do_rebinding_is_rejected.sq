@@ -3,4 +3,4 @@ io const main = func (n: U32) : U32 => return do:
   let count = n
   do:
     count := self + 1
-  break count
+  return count

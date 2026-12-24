@@ -7,15 +7,15 @@ io const unsigned_state = func (value:U32) => return do:
     use @state.set (cell (@u32.add value 1))
     use box <- @state.get unsigned_witness
     let $Cell result = box
-    break result
+    return result
   )
-  break @u32.add final selected
+  return @u32.add final selected
 io const floating_state = func (value:F32) => return do:
   let ($Cell final,selected) = @state.run (cell value) (func () => return do:
     use @state.set (cell (@f32.add value 1.0))
     use box <- @state.get floating_witness
     let $Cell result = box
-    break result
+    return result
   )
-  break @f32.add final selected
+  return @f32.add final selected
 io const folded_state = @f32.add (@u32.to_f32 (unsigned_state 20)) (floating_state 20.25)

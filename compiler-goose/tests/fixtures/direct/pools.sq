@@ -5,4 +5,4 @@ io scaled (input: Array F32): F32 => return do:
   let total = 0.0
   for v in input:
     total := self + v
-  break total
+  return total

@@ -41,7 +41,7 @@ io observed (n: U32): #[U32] =>
     let xs = iter.range n (2 * n)
     use condition <- check n
     let selected = if condition then xs else xs
-    break total selected
+    return total selected
   return #[count, value]
 
 func plus (x: U32): U32 => x + 17

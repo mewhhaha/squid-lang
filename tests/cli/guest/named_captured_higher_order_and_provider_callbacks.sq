@@ -6,9 +6,9 @@ io const named = func (host: U32 -> U32 ! {Foreign}) => return use invoke host 4
 io const captured = func (host: U32 -> U32 ! {Foreign}) => return do:
   let callback = retain host
   use next <- callback 41
-  break next
+  return next
 io const provided = func (host: U32 -> U32 ! {Foreign}) => return do (@effect.provider Advance host):
   use next <- Advance 41
-  break next
+  return next
 io const ignored = func (host: U32 -> U32 ! {Foreign}) => return 42
 io const pure = func () => return 7

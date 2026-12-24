@@ -535,6 +535,7 @@ let c_string_pattern_fallback=ast::code_string_pattern_fallback;
 let c_nesting_limit=ast::code_nesting_limit;
 let c_table_limit=ast::code_table_limit;
 let c_private_marker=ast::code_private_marker;
+let c_break_value=ast::code_break_value;
 let c_receiver_parameter=ast::code_receiver_parameter;
 let c_GPU_FRONTEND_SYNTAX_ERROR=ast::code_GPU_FRONTEND_SYNTAX_ERROR;
 let c_function_return_required=ast::code_function_return_required;
@@ -3074,11 +3075,11 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],pri
   let token=advance(p,tokens);
   let target=return_target(p,source,tokens,token.end);
   if target!=0 || at(p,tokens,t_newline)||at(p,tokens,t_dedent)||at(p,tokens,t_eof) {
-   // A private join is not a user loop. Keep expression-local break values.
+   // A private join is not a user loop.
    if p.scoped_join && target==0 {return fail(p,tokens,c_unexpected_token);}
    return add(p,tokens,a_break_stmt,target,0,0,start);
   }
-  var forwarding: u32=0; if eat(p,tokens,t_dollar) { forwarding=1; } let value=expression(p,source,tokens); return add(p,tokens,a_return_stmt,value,forwarding,0,start);
+  return fail(p,tokens,c_break_value);
  }
  if at(p,tokens,t_kw_continue) {
   let token=advance(p,tokens);
@@ -3521,7 +3522,11 @@ recursive fn comptime_for(p: Parser&,source: const u8[:],tokens: const Token[:],
   advance(p,tokens);mode=3;
  }
  expect(p,tokens,t_colon);
+ // Each field of a builder is a result scope of its own.
+ let returns=p.returns;
+ if builder {p.returns=ReturnScope {local_result:true,builder_in_do:returns.explicit_do||returns.builder_in_do};}
  let body=suite(p,source,tokens);
+ p.returns=returns;
  return add(p,tokens,a_comptime_for,name,target_type,extra(p,tokens,[body,mode]),start);
 }
 recursive fn comptime_if_statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
@@ -4647,7 +4652,7 @@ fn emit_derive_hash(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_
     append_u32_decimal(buf, fi as u32);
     buf.append(" + 0x9e3779b97f4a7c15u64 + (self << 6u64) + (self >> 2u64))\n");
    }
-   buf.append("      break __h\n");
+   buf.append("      return __h\n");
   }
  }
  buf.append("const ");
@@ -4751,11 +4756,11 @@ fn emit_derive_ord(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_p
      append_u32_decimal(buf, fi as u32);
      buf.append("\n      if not __c");
      append_u32_decimal(buf, fi as u32);
-     buf.append(".is_equal:\n        break __c");
+     buf.append(".is_equal:\n        return __c");
      append_u32_decimal(buf, fi as u32);
      buf.push('\n');
     }
-    buf.append("      break ");
+    buf.append("      return ");
     buf.append(prefix);
     buf.append("Ord.cmp __l");
     append_u32_decimal(buf, (arity - 1) as u32);
@@ -4839,7 +4844,7 @@ fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid
    append_u32_decimal(buf, fi as u32);
    buf.push('\n');
   }
-  buf.append("      break __out\n");
+  buf.append("      return __out\n");
  }
  buf.append("func __derive_decode_");
  append_u32_decimal(buf, root);
@@ -4942,7 +4947,7 @@ fn emit_derive_format(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squi
     append_u32_decimal(buf, fi as u32);
     buf.append(")\n");
    }
-   buf.append("      let __end: #[U32] = \" }\"\n      __out := @storage.extend self __end\n      break __out\n");
+   buf.append("      let __end: #[U32] = \" }\"\n      __out := @storage.extend self __end\n      return __out\n");
   } else if kind == 2 {
    buf.append("do:\n      let __out: #[U32] = \"$");
    buf.append(cname);
@@ -4961,13 +4966,13 @@ fn emit_derive_format(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squi
     append_u32_decimal(buf, fi as u32);
     buf.append(")\n");
    }
-   buf.append("      let __end: #[U32] = \")\"\n      __out := @storage.extend self __end\n      break __out\n");
+   buf.append("      let __end: #[U32] = \")\"\n      __out := @storage.extend self __end\n      return __out\n");
   } else {
    buf.append("do:\n      let __out: #[U32] = \"$");
    buf.append(cname);
    buf.append(" \"\n      __out := @storage.extend self (");
    buf.append(prefix);
-   buf.append("Format.format __f0)\n      break __out\n");
+   buf.append("Format.format __f0)\n      return __out\n");
   }
  }
  buf.append("const ");

@@ -1,7 +1,7 @@
 type World is data = $World { counts: Array U32, size: U32 }
 const bump = func (world: own World) -> (n: U32) => return do:
   world.counts[0] := @u32.add world.counts[0] n
-  break world
+  return world
 const run = func (n: U32) => return do:
   let world = $World { counts: #[0], size: 1 }
   let fresh = $World { counts: #[5], size: 1 }
@@ -9,4 +9,4 @@ const run = func (n: U32) => return do:
     0 => fresh
     _ => world
   let after = bump chosen 1
-  break @u32.add after.counts[0] world.counts[0]
+  return @u32.add after.counts[0] world.counts[0]

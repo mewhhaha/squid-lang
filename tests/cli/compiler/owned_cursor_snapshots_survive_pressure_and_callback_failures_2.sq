@@ -8,7 +8,7 @@ io const snapshots = func (count: U32) => return do:
       break
     cursor := { index: self.index + 1, limit: self.limit }
     total := self + saved.index + cursor.index
-  break #[total, original.index, cursor.index, cursor.limit]
+  return #[total, original.index, cursor.index, cursor.limit]
 io const nested = func (count: U32) => return do:
   let total = 0
   for outer in 0..count:
@@ -17,12 +17,12 @@ io const nested = func (count: U32) => return do:
       let old = cursor
       cursor := { index: self.index + inner, limit: self.limit }
       total := self + old.index + cursor.index
-  break total
+  return total
 io const captured = func (count: U32) => return do:
   let cursor = { index: count, limit: count + 1 }
   let read = func () => return cursor.index
   cursor := { index: 999, limit: self.limit }
-  break read () + cursor.index
+  return read () + cursor.index
 io const references = func (seed: U32) => return do:
   let cursor = { value: #[seed, seed + 1], index: 0 }
   let saved = cursor
@@ -36,11 +36,11 @@ io const references = func (seed: U32) => return do:
   let si = saved.index
   let ci = cursor.index
   if si < sv.length and ci < cv.length:
-    break #[sv[si], cv[ci]]
-  break #[]
+    return #[sv[si], cv[ci]]
+  return #[]
 io const suspend = func (host: U32 -> U32 ! {Foreign}) => return do:
   let cursor = { index: 41, limit: 99 }
   let saved = cursor
   use next <- host cursor.index
   cursor := { index: next, limit: self.limit }
-  break #[saved.index, cursor.index, saved.limit, cursor.limit]
+  return #[saved.index, cursor.index, saved.limit, cursor.limit]

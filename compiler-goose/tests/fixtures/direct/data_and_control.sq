@@ -7,10 +7,10 @@ func pick (n: U32): Shape => return if n == 0 then $Circle 2.0 else if n == 1 th
 io shape_area (n: U32): F32 => return area (pick n)
 func swap (pair: (U32, U32)): (U32, U32) => return do:
   let (a, b) = pair
-  break (b, a)
+  return (b, a)
 io swapped (n: U32): U32 => return do:
   let (x, y) = swap (n, 10)
-  break x * 100 + y
+  return x * 100 + y
 func first (p: { a: U32, b: U32 }): U32 => return p.a
 io record_field (n: U32): U32 => return first { b: n, a: n + 1 }
 func maybe_double (m: Maybe U32): U32 => return case m of
@@ -20,22 +20,22 @@ io maybe (n: U32): U32 => return maybe_double (if n > 5 then $Just n else $Nothi
 func generic_pair (x: a) -> (y: b): (b, a) => return (y, x)
 io generic (n: U32): F32 => return do:
   let (f, u) = generic_pair n 2.5
-  break f + u.to_f32
+  return f + u.to_f32
 io factorial (value: U32) : U32 => return do:
   if value <= 1:
-    break 1
-  break value * factorial (value - 1)
+    return 1
+  return value * factorial (value - 1)
 io sum_to (n: U32): U32 => return do:
   let total = 0
   for i in 0..n:
     if i == 7:
       continue
     total := self + i
-  break total
+  return total
 io first_big (n: U32): U32 => return do:
   let found = 0
   for i in 0..n:
     if i * i > 50:
       found := i
       break
-  break found
+  return found

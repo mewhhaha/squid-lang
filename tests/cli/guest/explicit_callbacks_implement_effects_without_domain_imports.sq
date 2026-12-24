@@ -1,9 +1,9 @@
 effect Number.advance: U32 -> U32
 const tick = func value => return do:
   use next <- Number.advance value
-  break next
+  return next
 io const main = func (advance: U32 -> U32 ! {Foreign}) => return do (@effect.provider Number.advance advance):
   use next <- tick 41
-  break next
+  return next
 io const pure = func () => return 7
 io const count = 12

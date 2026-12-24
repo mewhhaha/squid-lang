@@ -372,7 +372,7 @@ func paint (canvas: own Canvas) -> (view: View) -> (ball: Globe) -> (time: F32):
               let cover = cloudy (cx * 2.3) (ay * 3.4) (cz * 2.3) 3 (seed + 50)
               let sky = if cover > 0.61 + grain * 0.04 then 0xffffff else ground
               let hazy = if rim > 0.8 then mix sky soil.air 0.45 else sky
-              break tone hazy light grain
+              return tone hazy light grain
           canvas.depth[i] := near + dz * radius
           canvas.pixels[i] := pixel rgb
   return canvas

@@ -6,7 +6,7 @@ const staged_hi: U32 = #do:
   let lo = @product.get pair 0
   let hi = @product.get pair 1
   // (2^64 - 1)^2 = 2^128 - 2^65 + 1 => hi = 2^64 - 2, lo = 1
-  break U64.to_u32 (lo + (hi & 0xff))
+  return U64.to_u32 (lo + (hi & 0xff))
 
 io test_mul_wide_and_trig (n: U32): Array U32 =>
   let a: U64 = 0x1234_5678_9abc_def0

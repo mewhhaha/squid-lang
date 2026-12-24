@@ -1,7 +1,7 @@
 type Action value is data = $Ignored (value -> Unit) | $Chosen (Unit -> U32)
 const unused = func (value: F32): Unit => return do:
   let next = value * 0.25
-  break ()
+  return ()
 const actions = #[$Ignored unused, $Chosen (func () => return 42)]
 io const answer = func () => return do:
   let total = 0
@@ -9,4 +9,4 @@ io const answer = func () => return do:
     total := total + (case action of
       $Ignored _ => 0
       $Chosen run => run ())
-  break total
+  return total

@@ -93,7 +93,7 @@ io match (n: U32): U32 => return (twice.handle matching).run n
 func large_state (n: U32) => return do:
   use w <- State.get Big ()
   use State.set Big (big n)
-  break read ($Has w) + n
+  return read ($Has w) + n
 io state_result (n: U32): U32 =>
   let (w, k) = do (@effect.state (State.get Big) (State.set Big) (big 1)):
     return use large_state n

@@ -26,8 +26,8 @@ func let_else_and_if_let (xs: #[U32]): U32 =>
     return 0
   let bonus = do:
     if let [second, ..._] = rest:
-      break second * 10
-    break 0
+      return second * 10
+    return 0
   return first + bonus
 
 func mutate_after_scalar_case (xs: own #[U32]): U32 =>
@@ -42,8 +42,8 @@ const STAGED_RESULT: U32 = #run do:
   let p1: #[2; U32] = #[20, 7]
   let sums = @spark #[a + b | [a, b] <- #[p0, p1]]
   if sums.length < 2:
-    break 0
-  break sums[0] * 100 + sums[1]
+    return 0
+  return sums[0] * 100 + sums[1]
 
 io run_classify (xs: #[U32]): U32 => classify xs
 io run_sum_view (xs: #[U32]): U32 => sum_view (&xs[0..xs.length])

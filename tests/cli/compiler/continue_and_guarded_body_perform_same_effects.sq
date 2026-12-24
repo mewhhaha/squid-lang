@@ -5,7 +5,7 @@ io const skipped = func (record: U32 -> U32 ! {Foreign}) => return do:
       continue
     use record index
     total := @u32.add self index
-  break total
+  return total
 io const guarded = func (record: U32 -> U32 ! {Foreign}) => return do:
   let total = 0
   for index in 0..5:
@@ -14,4 +14,4 @@ io const guarded = func (record: U32 -> U32 ! {Foreign}) => return do:
     else:
       use record index
       total := @u32.add self index
-  break total
+  return total
