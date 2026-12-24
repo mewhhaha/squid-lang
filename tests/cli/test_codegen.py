@@ -1087,6 +1087,20 @@ io until (n: U32): U32 =>
                 }
             """, module], check=True, timeout=30)
 
+    def test_bulk_edits_materialize_only_the_touched_sequence_regions(self):
+        for flags in [(), ("--single-shot",), ("--memory64",)]:
+            module, _ = self.build("../../benchmarks/iterators/sequpdate", "--no-cache", *flags)
+            # A generated sequence can represent far more than one leaf.
+            # The old one-element splits exhausted guest memory at this size.
+            n = 65536
+            ramp = n * 17 + 3 * n * (n - 1) // 2
+            cases = dict.fromkeys(("ramp", "backwards", "frozen", "indexed"), 10 * ramp + 17 * n)
+            cases["fill"] = 87 * n
+            cases["sparse"] = ramp + sum(2 * (17 + 3 * i) + 17 for i in range(0, n, 1025))
+            for name, result in cases.items():
+                with self.subTest(name=name, flags=flags):
+                    self.assertEqual(cli("run", module, name, str(n)), str(result & 0xFFFFFFFF))
+
     def test_sequence_edits_keep_snapshots_across_reversed_branches(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_sequences", "--no-cache")
 

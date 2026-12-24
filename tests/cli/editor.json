@@ -1160,7 +1160,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/in_place_for_update.sq": {
-    "fmt": "5fabc45851a91b838a7634469df91d35d795e80bad324357ee7585ad31be81eb",
+    "fmt": "e1a8e4aed146e113187e4819469f7a01c924ea9e099f38bfdeafa0d932455da2",
     "lint": "dcd15258532d1cc94c0b8e28f4e3b6eaae75e514773be18e3cf03845ae2752b9"
   },
   "tests/lang/batch_d/inference_improvements.sq": {

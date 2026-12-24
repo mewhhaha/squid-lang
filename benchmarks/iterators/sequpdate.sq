@@ -1,0 +1,51 @@
+func edit (xs: own ~[U32]): U32 =>
+  let before = xs.copy
+  for x := in xs:
+    x := self * 3 + 17
+  return sum xs + 7 * sum before
+
+func sum (xs: ~[U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    total := self + x
+  return total
+
+func words (n: U32) =>
+  return ~[(i * 3u32 + 11) ^ 77 | i <- 0..n]
+
+io fill (n: U32): U32 => edit (Seq.repeat n 7u32)
+io ramp (n: U32): U32 => edit (Seq.ramp 17 3 n)
+io backwards (n: U32): U32 => edit (Seq.ramp 17 3 n).reverse
+io frozen (n: U32): U32 =>
+  let xs = #[17 + 3u32 * i | i <- 0..n]
+  return edit (Seq.from_frozen_array (@freeze xs))
+
+io normal (n: U32): U32 => edit (words n)
+io indexed (n: U32): U32 =>
+  let xs = Seq.ramp 17 3 n
+  let before = xs.copy
+  for i in 0..xs.length:
+    xs[i] := self * 3 + 17
+  return sum xs + 7 * sum before
+
+io sparse (n: U32): U32 =>
+  let xs = Seq.ramp 17 3 n
+  for i in 0..xs.length:
+    if i % 1025 == 0:
+      xs[i] := self * 3 + 17
+  return sum xs
+
+io point (n: U32): U32 =>
+  let xs = Seq.ramp 17 3 n
+  let i = n / 2
+  if i >= xs.length: return 0
+  xs[i] := self * 3 + 17
+  return xs.at i
+
+io visits (n: U32): U32 =>
+  let xs = words n
+  let total = 0u32
+  for _ in 0..32:
+    for x in xs:
+      total := self + x * 7
+  return total

@@ -51,6 +51,15 @@ measurements include generation. A ramp and a repeated value use constant-size
 descriptors. Frozen spans, flat sequences and packed arrays exercise
 materialized storage. Use 8191 items when comparing older cursor builds
 that exhaust their allocation slots at 65536.
+
+[Sequence updates](sequpdate.sq) edits every element of a repeated value,
+a ramp in either direction, a frozen span and an ordinary sequence. Each
+case checks both the result and a saved snapshot. The indexed version
+uses the same ramp. Sparse writes, a single middle write and 32 read-only
+walks check the cost when only part of the sequence changes or none of it
+does. Use 8191 elements for paired runs with older compilers. At 65536
+elements, older builds can run out of guest memory during dense updates.
+
 [Choices](choices.sq) selects either an array or a range at run time, with
 opposite branches for even and odd sizes. It also compares passing a named
 generator, forwarding to it, writing a lambda inline and saving the lambda
@@ -140,6 +149,7 @@ python3 benchmarks/iterators/run.py --suite transformers --size 8191 --backend v
 python3 benchmarks/iterators/run.py --suite layers --size 8191
 python3 benchmarks/iterators/run.py --suite slices --size 65536
 python3 benchmarks/iterators/run.py --suite sequences --size 8191
+python3 benchmarks/iterators/run.py --suite sequpdate --size 8191
 python3 benchmarks/iterators/run.py --suite choices --size 16385
 python3 benchmarks/iterators/run.py --suite producers --size 16385
 python3 benchmarks/iterators/run.py --suite seeking --size 65536

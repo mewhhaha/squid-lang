@@ -203,6 +203,24 @@ def sequences(size):
     return {case: result & 0xFFFFFFFF for case, result in expected.items()}
 
 
+def sequpdate(size):
+    words = sum((3 * i + 11) ^ 77 for i in range(size))
+    xs = [17 + 3 * i for i in range(size)]
+    edited = 10 * sum(xs) + 17 * size
+    results = {
+        "fill": 87 * size,
+        "ramp": edited,
+        "backwards": edited,
+        "frozen": edited,
+        "normal": 10 * words + 17 * size,
+        "indexed": edited,
+        "sparse": sum(xs) + sum(2 * x + 17 for x in xs[::1025]),
+        "point": 3 * xs[size // 2] + 17,
+        "visits": 32 * 7 * words,
+    }
+    return {case: answer & 0xFFFFFFFF for case, answer in results.items()}
+
+
 def equivalence(size):
     results = {}
     for family in ("array", "view", "packed", "seq", "pairs", "maybe"):
@@ -220,6 +238,7 @@ SUITES = {
     "seeking": seeking,
     "producers": producers,
     "sequences": sequences,
+    "sequpdate": sequpdate,
     "pipelines": pipelines,
     "reductions": reductions,
     "transformers": transformers,
