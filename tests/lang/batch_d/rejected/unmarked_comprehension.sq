@@ -1,0 +1,9 @@
+// rejects: unmarked_effect
+
+type Tick is effect = { read: U32 -> U32, reset: Unit -> Unit }
+
+func source (n: U32) => produce:
+  use value <- Tick.read n
+  yield value
+
+func walk (n: U32): #[U32] ! {Tick} => return #[x + 1u32 | x <- source n]

@@ -1,0 +1,8 @@
+// rejects: unmarked_effect
+
+type Tick is effect = { read: U32 -> U32, reset: Unit -> Unit }
+
+func walk (xs: [U32]): U32 ! {Tick} =>
+  for x in xs:
+    Tick.reset ()
+  return 1

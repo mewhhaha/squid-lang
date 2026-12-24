@@ -1,8 +1,8 @@
 pub func pack (xs: [a]): %[a] ! { | e } =>
-  return %[x | x <- xs]
+  return use %[x | x <- xs]
 
 pub func queue xs =>
-  return ~[x | x <- xs]
+  return use ~[x | x <- xs]
 
 pub func pair (xs: [U32]) -> (limit: U32) =>
   let packed = %[]

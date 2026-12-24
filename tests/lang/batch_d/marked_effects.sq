@@ -1,3 +1,4 @@
+import * as iter from "std/iter"
 import * as test from "std/test"
 
 type Tick is effect = { read: U32 -> U32 }
@@ -67,6 +68,36 @@ func method (n: U32): U32 ! {Tick} =>
   let counter: Counter = $Counter { count: n }
   return use counter.read_after 5
 
+type Clock is data = $Clock { count: U32 }
+
+func Clock.peek (clock: Clock): U32 ! {Tick} => return use Tick.read clock.count
+
+func peeked (n: U32): U32 ! {Tick} =>
+  let clock = $Clock { count: n }
+  use value <- clock.peek
+  return value
+
+func source (n: U32) => produce:
+  use first <- Tick.read n
+  yield first
+  yield 1u32
+
+func gathered (n: U32): #[U32] ! {Tick} => return use #[x + 1u32 | x <- source n]
+
+func packed (n: U32): %[U32] ! {Tick} => return use collect (source n)
+
+func largest (n: U32): U32 ! {Tick} =>
+  use found <- iter.max (source n)
+  return Maybe.unwrap_or 0 found
+
+// Pulling items from a source is part of the loop and needs no marker.
+func added (n: U32): U32 ! {Tick} =>
+  let total = 0u32
+  for x in source n:
+    use more <- Tick.read x
+    total := self + more
+  return total
+
 @[test.suite]
 test "calls with effects are marked where they run":
   use test.eq "operand" 23u32 ((operand.handle observe).run 1)
@@ -81,3 +112,8 @@ test "calls with effects are marked where they run":
   use test.eq "effect callback" 9u32 ((twice_effect.handle observe).run 7)
   use test.eq "owned" #[1u32, 9] (hand_over grow #[1])
   use test.eq "method" 9u32 ((method.handle observe).run 3)
+  use test.eq "member" 4u32 ((peeked.handle observe).run 3)
+  use test.eq "comprehension" #[5u32, 2] ((gathered.handle observe).run 3)
+  use test.eq "loop" 7u32 ((added.handle observe).run 3)
+  use test.eq "packed" 2u32 ((packed.handle observe).run 3).length
+  use test.eq "largest" 4u32 ((largest.handle observe).run 3)

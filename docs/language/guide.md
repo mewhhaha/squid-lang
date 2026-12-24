@@ -1687,7 +1687,7 @@ import * as iter from "std/iter"
 func report (damage: [U32]) =>
   let hits = [n | n <- damage, n > 0]
   let summary = consume.all (consume.first (), consume.sum ())
-  return iter.reduce summary hits
+  return use iter.reduce summary hits
 ```
 
 With `#[0u32, 7u32, 9u32]`, the result is `($Just 7, 16)`. The first
@@ -3238,6 +3238,8 @@ A condition, a case subject, a range bound and a plain result must be pure, so
 bind the value first. `UNMARKED_EFFECT` reports a call without its marker.
 
 ```squid
+import * as iter from "std/iter"
+
 type Reader is effect = { ask: U32 -> U32 }
 
 func larger (n: U32): U32 ! {Reader} =>
@@ -3247,10 +3249,18 @@ func larger (n: U32): U32 ! {Reader} =>
 
 // `f` may have effects, because its type is not written.
 func apply_to n -> f => return use f n
+
+// So may a stream, with or without a written type.
+func count_all (source: [a]): U32 => return use iter.count source
 ```
 
-A call is also pure when a handler has already supplied its effects. Operator
-sections and `@trace` need no marker.
+A method without further arguments, such as `clock.peek`, is a call too. So is
+a comprehension that pulls from a source with effects. A call is pure when a
+handler has already supplied its effects. Operator sections and `@trace` on
+its own need no marker.
+
+An operator or a member of an untyped parameter is taken as pure, because most
+members are fields. Write `return use value.member` to accept one with effects.
 
 ### A handler that returns a result
 

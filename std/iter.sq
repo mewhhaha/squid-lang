@@ -867,7 +867,7 @@ pub func all_equal (source: [a]): Bool ! { | e } where { Eq a } =>
 @[inline]
 pub func min (source: [a]): Maybe a ! { | e }
   where { Ord a } =>
-    return fold (func acc -> value => case acc of
+    return use fold (func acc -> value => case acc of
       $Nothing => $Just value
       $Just best => $Just (order.min best value)) $Nothing source
 
@@ -875,7 +875,7 @@ pub func min (source: [a]): Maybe a ! { | e }
 @[inline]
 pub func max (source: [a]): Maybe a ! { | e }
   where { Ord a } =>
-    return fold (func acc -> value => case acc of
+    return use fold (func acc -> value => case acc of
       $Nothing => $Just value
       $Just best => $Just (order.max best value)) $Nothing source
 
@@ -927,11 +927,11 @@ pub func collect_seq source => return use Seq.collect source
 
 /// Materialize all elements of `source` into one owned `Set a`.
 @[inline]
-pub func collect_set source => sets.Set.collect source
+pub func collect_set source => return use sets.Set.collect source
 
 /// Materialize `(k, v)` pairs of `source` into one owned `Map [k, v]`.
 @[inline]
-pub func collect_map source => maps.Map.collect source
+pub func collect_map source => return use maps.Map.collect source
 
 /// Count element occurrences of `source` into one owned `Map [a, U32]`.
 @[inline]
@@ -998,7 +998,7 @@ pub func last
 @[inline]
 pub func min_by (cmp: a -> a -> order.Ordering)
   -> (source: [a]): Maybe a ! { | e } =>
-    return fold (func acc -> value => case acc of
+    return use fold (func acc -> value => case acc of
       $Nothing => $Just value
       $Just best => if (cmp value best).is_less then $Just value else $Just best) $Nothing source
 
@@ -1006,7 +1006,7 @@ pub func min_by (cmp: a -> a -> order.Ordering)
 @[inline]
 pub func max_by (cmp: a -> a -> order.Ordering)
   -> (source: [a]): Maybe a ! { | e } =>
-    return fold (func acc -> value => case acc of
+    return use fold (func acc -> value => case acc of
       $Nothing => $Just value
       $Just best => if (cmp value best).is_greater then $Just value else $Just best) $Nothing source
 

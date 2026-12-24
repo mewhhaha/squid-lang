@@ -503,9 +503,9 @@ pub func Array.collect (source: [a]): #[a] ! { | e } =>
     out := @storage.push self x
   return out
 @[inline]
-pub func Packed.collect (source: [a]): %[a] => %[x | x <- source]
+pub func Packed.collect (source: [a]): %[a] => return use %[x | x <- source]
 @[inline]
-pub func Seq.collect (source: [a]): ~[a] => ~[x | x <- source]
+pub func Seq.collect (source: [a]): ~[a] => return use ~[x | x <- source]
 
 // In-place update dispatch keeps the `own` parameter mode explicit in each signature.
 pub func Array.with_capacity (capacity: U32): #[a] => @storage.with_capacity capacity

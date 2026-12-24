@@ -1751,6 +1751,8 @@ fn make_section_lambda(p: Parser&,tokens: const Token[:],op: Operator,operand: I
  if op.known { body=reduce_pair(p,tokens,lhs,rhs,op); }
  else { body=infix_chain(p,tokens,lhs,[op],[rhs],start); }
  if p.failure!=Error.none { return 0; }
+ // A section has no place for `use`, so it marks its own call.
+ body=add(p,tokens,a_group,body,ast::use_group,0,start);
  let lam=add(p,tokens,a_lambda,param_node,body,0,start);
  p.tree.spans.items[lam].end=end_pos;
  return lam;
