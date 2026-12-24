@@ -1,0 +1,35 @@
+// Large arrays in a list have parts of the stack of their own. A loop that
+// frees what it leaves behind must not need more of those than before.
+type Items is data = | $Done | $More { item: #[U32], tail: Items }
+func mark (l: Items): U32 =>
+  case l of
+    $Done => 7
+    $More { item, tail } => item.length * 3 + (if item.length > 1 then item[1] else 0) + 31 * mark tail
+@[noinline]
+func fill (a: U32) -> (b: U32): U32 =>
+  let x = Array.create a b
+  let y = Array.create b a
+  let t = 0
+  for v in x:
+    t := self * 31 + v
+  for v in y:
+    t := self * 31 + v
+  return t
+@[noinline]
+func body (n: U32): U32 =>
+  let l: Items = $Done
+  let acc = 0
+  for i in 0..n:
+    let y: Items = $More { item: Array.create 50000 i, tail: $Done }
+    l := $More { item: Array.create 200000 i, tail: y }
+    acc := self * 31 + mark l
+  return acc
+io many (n: U32): U32 =>
+  let t = 0
+  for i in 0..n:
+    let q = fill 745000 200000
+    t := self * 31 + q + body 1
+  let xs: #[U32] = Array.with_capacity 1000000
+  for i in 0..300000:
+    xs := Array.push self (i + t)
+  return t + xs.length

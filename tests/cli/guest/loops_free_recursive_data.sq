@@ -1,0 +1,136 @@
+// Loops whose carries hold recursive data, or arrays inside a large record,
+// free what earlier passes left behind. abi.mjs checks the memory of long runs.
+type List is data = | $Nil | $Cons { head: U32, tail: List }
+type Tree is data = | $Leaf | $Node { left: Tree, value: U32, right: Tree }
+type Rich is data = $Rich { a: #[U32], b: #[U32], c: #[U32], d: #[U32], e: #[U32], f: #[U32], g: #[U32], h: #[U32], n: U32 }
+
+func total (l: List): U32 =>
+  case l of
+    $Nil => 0
+    $Cons { head, tail } => head + total tail
+
+func depth (t: Tree): U32 =>
+  case t of
+    $Leaf => 0
+    $Node { left, value, right } => value + depth left * 3 + depth right * 5
+
+func insert (t: Tree) -> (v: U32): Tree =>
+  case t of
+    $Leaf => $Node { left: $Leaf, value: v, right: $Leaf }
+    $Node { left, value, right } => if v < value then $Node { left: insert left v, value: value, right: right } else $Node { left: left, value: value, right: if v > value then insert right v else right }
+
+io swap_head (n: U32): U32 =>
+  let l = $Cons { head: 1, tail: $Cons { head: 2, tail: $Nil } }
+  for i in 0..n:
+    l := case self of
+      $Nil => $Nil
+      $Cons { head, tail } => $Cons { head: i, tail: tail }
+  return total l
+
+io rebuild (n: U32): U32 =>
+  let l: List = $Nil
+  for i in 0..n:
+    l := $Cons { head: i, tail: $Cons { head: i + 1, tail: $Nil } }
+  return total l
+
+io pushpop (n: U32): U32 =>
+  let l: List = $Nil
+  for i in 0..n:
+    if i % 8 == 7: l := $Nil
+    else: l := $Cons { head: i, tail: self }
+  return total l
+
+io trees (n: U32): U32 =>
+  let t: Tree = $Leaf
+  for i in 0..n:
+    t := insert self (i * 7919 % 31)
+  return depth t
+
+io rich (n: U32): U32 =>
+  let s = $Rich { a: #[1], b: #[1], c: #[1], d: #[1], e: #[1], f: #[1], g: #[1], h: #[1], n: 0 }
+  for i in 0..n:
+    s.a := #[i, i + 1, i + 2]
+    s.n := self + s.a.length
+  return s.n
+
+io threaded (n: U32): U32 =>
+  let l: List = $Nil
+  let c = 0
+  while c < n:
+    let next = $Cons { head: total l % 100, tail: $Nil }
+    l := next
+    c := self + 1
+  return total l
+
+type Items is data = | $Done | $More { item: #[U32], tail: Items }
+type Expr is data = | $Num U32 | $Add { x: Expr, y: Expr } | $Many (#[Expr]) | $Text #[U8]
+
+func mark (l: Items): U32 =>
+  case l of
+    $Done => 7
+    $More { item, tail } => item.length * 3 + (if item.length > 1 then item[1] else 0) + 31 * mark tail
+
+func weigh_all (es: #[Expr]): U32 =>
+  let t = 1
+  for x in es:
+    t := self * 7 + weigh x
+  return t
+
+func weigh (e: Expr): U32 =>
+  case e of
+    $Num n => n
+    $Add { x, y } => weigh x * 3 + weigh y
+    $Many es => weigh_all es
+    $Text s => s.length * 11
+
+io exprs (n: U32): U32 =>
+  let e: Expr = $Num 1
+  for i in 0..n:
+    let w = weigh e
+    if i % 5 == 0:
+      e := $Many #[$Num i, $Text #[65, 66], $Add { x: $Num w, y: $Many #[] }]
+    else if i % 5 == 4:
+      e := $Num (w % 1000)
+    else:
+      e := $Add { x: self, y: $Many #[$Num i, $Num (w % 10)] }
+  return weigh e
+
+// Nested loops, continue and break.
+io nested (n: U32): U32 =>
+  let out: Items = $Done
+  let sum = 0
+  for i in 0..n:
+    let inner: Items = $Done
+    for j in 0..i % 40:
+      if j % 7 == 3:
+        continue
+      if j == 35:
+        break
+      inner := $More { item: #[j, i, j], tail: self }
+    if i % 3 == 0:
+      continue
+    sum := self + mark inner
+    out := if i % 10 == 0 then $Done else $More { item: #[sum], tail: out }
+  return sum + mark out
+
+io grow (n: U32): U32 =>
+  let xs: #[Items] = #[]
+  let last: Items = $Done
+  for i in 0..n:
+    last := $More { item: #[i, i + 7], tail: $More { item: #[i], tail: $Done } }
+    if xs.length < 20:
+      xs := Array.push self last
+  let t = 0
+  for i in 0..xs.length:
+    t := self * 31 + mark xs[i]
+  return t + mark last
+
+// Holds on to everything.
+io keep (n: U32): U32 =>
+  let l: Items = $Done
+  for i in 0..n:
+    l := $More { item: #[i, i ^ 5, i], tail: self }
+  return mark l
+
+// An array crosses the boundary, so the module exports its memory.
+io count (xs: #[U32]): U32 => xs.length

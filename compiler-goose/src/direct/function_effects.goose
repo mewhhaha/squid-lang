@@ -170,12 +170,30 @@ fn abortExit(g: Generator&, f: Fn&, conditional: bool) {
         if !conditional { op(g, OP_unreachable_); }
         return;
     }
+    // The loops on the way out hold the escape mark from before their pass.
+    // They can be loops of a caller that this function was inlined into.
+    var releases = false;
+    for at in f.physical_labels_base..g.s.labels.len { releases = releases || leavesLoop(g, at, depth); }
     if conditional {
         gget(g, g.s.rt.abort_pending);
-        br(g, f, OP_br_if, depth);
-    } else {
-        br(g, f, OP_br, depth);
+        if !releases {
+            br(g, f, OP_br_if, depth);
+            return;
+        }
+        let _ = open(g, f, OP_if_);
     }
+    var at = g.s.labels.len;
+    while at > f.physical_labels_base {
+        at -= 1;
+        if leavesLoop(g, at, depth) { mergeLoopExit(g, f, at); }
+    }
+    br(g, f, OP_br, depth);
+    if conditional { close(g, f); }
+}
+// Whether a branch to `depth` leaves the releasing loop at label `at`.
+fn leavesLoop(g: const Generator&, at: i64, depth: u32) -> bool {
+    let label .= g.s.labels[at];
+    return label.kind == emit::LabelKind.loop_ && label.has_release && label.depth > depth;
 }
 
 recursive fn protectedBlock(g: Generator&, f: Fn&, id: u32) -> Val, Error {

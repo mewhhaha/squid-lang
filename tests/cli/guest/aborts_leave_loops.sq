@@ -1,0 +1,133 @@
+// An abort leaves a loop after a store into handler state that is older than
+// the loop. The caller has to keep that state.
+type List is data = | $Nil | $Cons { head: U32, tail: List }
+type Box is effect = { put: U32 -> Unit, get: Unit -> U32 }
+type Fail is effect = { fail: U32 -> U32 }
+
+const box: Box = handler:
+  let kept: #[U32] = #[1, 2, 3]
+  func put n => kept := #[n, n + 1, n + 2]
+  func get _ => kept.length
+
+const guard: Fail = handler run:
+  func fail n => abort n
+  try:
+    return use run ()
+  catch error:
+    return error
+
+@[noinline]
+func work (n: U32): U32 ! { Fail, Box } =>
+  use Box.put n
+  let l: List = $Nil
+  for i in 0..5:
+    l := $Cons { head: i, tail: $Nil }
+    if i == 3:
+      use Fail.fail i
+  return case l of
+    $Nil => 0
+    $Cons { head, tail } => head
+
+@[noinline]
+func work_array (n: U32): U32 ! { Fail, Box } =>
+  use Box.put n
+  let l: #[U32] = #[]
+  for i in 0..5:
+    l := #[i, i]
+    if i == 3:
+      use Fail.fail i
+  return l.length
+
+func outer (n: U32): U32 ! { Box } =>
+  let t = 0
+  for i in 0..n:
+    use r <- @handle guard (func () => work i)
+    t := self + #[r, i].length
+  use q <- Box.get ()
+  return t + q
+
+io go (n: U32): U32 =>
+  return (outer.handle box).run n
+
+func outer_array (n: U32): U32 ! { Box } =>
+  let t = 0
+  for i in 0..n:
+    use r <- @handle guard (func () => work_array i)
+    t := self + #[r, i].length
+  use q <- Box.get ()
+  return t + q
+
+io go_array (n: U32): U32 =>
+  return (outer_array.handle box).run n
+
+func count (n: U32): U32 =>
+  let l: List = $Nil
+  for i in 0..n:
+    l := $Cons { head: i, tail: self }
+  let a = 0
+  while let $Cons { head, tail } = l:
+    a := self + head
+    l := tail
+  return a
+
+io count_then_fill (n: U32): U32 =>
+  let t = count n
+  let xs: #[U32] = #[]
+  for i in 0..100000:
+    xs := Array.push self (i + t)
+  return t + xs.length
+
+type Err is data = $E U32
+type Store is effect = { save: U32 -> Unit, load: Unit -> U32 }
+
+func total (l: List): U32 =>
+  case l of
+    $Nil => 0
+    $Cons { head, tail } => head + total tail
+
+const store: Store = handler:
+  let kept: List = $Nil
+  func save n => kept := $Cons { head: n, tail: $Cons { head: n + 1, tail: $Nil } }
+  func load _ => total kept
+
+const recover: Fail = handler run:
+  func fail n => abort ($E n)
+  try:
+    use value <- run ()
+    return value
+  catch error:
+    let $E n = error
+    return n + 1000
+
+@[inline]
+func check (i: U32): U32 ! { Fail } =>
+  if i == 3:
+    use x <- Fail.fail i
+    return x
+  return i
+
+// Here the abort leaves the loop from code that is inlined into it.
+@[inline]
+func inlined (n: U32): U32 ! { Fail, Store } =>
+  if n % 3 == 0:
+    use Store.save n
+  let l: List = $Nil
+  for j in 0..6:
+    l := $Cons { head: j, tail: $Nil }
+    use r <- check j
+    l := $Cons { head: r, tail: self }
+  return total l
+
+func outer_inlined (n: U32): U32 ! { Store } =>
+  let t = 0
+  for i in 0..n:
+    use r <- @handle recover (func () => inlined i)
+    let zs = $Cons { head: r, tail: $Cons { head: 9, tail: $Nil } }
+    t := self * 31 + total zs
+    use q <- Store.load ()
+    t := self * 31 + q
+  use q <- Store.load ()
+  return t * 31 + q
+
+io go_inlined (n: U32): U32 =>
+  return (outer_inlined.handle store).run n

@@ -47,6 +47,7 @@ import .function_entry;
 import .function_staging;
 import .function_spark;
 import .function_persist;
+import .function_trace;
 import .function_kernels;
 import .function_lambda_sets;
 import .function_batch;

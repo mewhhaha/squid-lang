@@ -230,6 +230,9 @@ struct Label {
     // Loops whose carried arrays can be replaced: how a backedge frees what
     // earlier iterations left behind.
     compaction: Compaction = Compaction {},
+    trace: Trace = Trace {},
+    // The carries hold storage of every pass, so a pass is never released.
+    keeps_passes: bool = false,
 }
 // Marks taken before the loop, the lowest slot any iteration escaped, and the
 // carried owners: three words per plain array (slot, generation, element
@@ -242,6 +245,23 @@ struct Compaction {
     low: u32 = 0,
     arrays: Words = Words {},
     others: Words = Words {},
+}
+// A loop that copies what its carries still reach once it has added `limit`
+// bytes to `base`. `carries` has a type and a carry's number for each one.
+struct Trace {
+    possible: bool = false,
+    used: bool = false,
+    owner: u32 = 0,
+    stack: u32 = 0,
+    low: u32 = 0,
+    base: u32 = 0,
+    limit: u32 = 0,
+    // An empty array opened just before the marks, or 0xffffffff. Nothing is
+    // stored in it, so its slot in `rt.escape_min_slot` stands for a write to
+    // a carry's own block: no pass may be released, but a trace may run.
+    fence: u32 = 0xffffffff,
+    marked: bool = false,
+    carries: Words = Words {},
 }
 // A shadowed outer local cell owned by a `with` handler: restored into `outer`
 // on early `break`/`continue`/`return` out of the `with` suite.
