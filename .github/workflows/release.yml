@@ -302,6 +302,7 @@ jobs:
           - `return[name]` in a large local function, or in one that builds a record with `#for field`, no longer traps (#210).
           - `if n == 0: return use Tick.read n` works in a `do:` block (#212).
           - A `for` loop over a cursor whose items hold no storage gives the collection back, so you can change it after the loop (#207).
+          - Rows collected from a named producer in the same module, as in `let source = pairs n` and `collect source`, can be edited in place when every `yield` gives a new row. The first edit used to report `aliased_update`.
 
           **Toolchain**
 
