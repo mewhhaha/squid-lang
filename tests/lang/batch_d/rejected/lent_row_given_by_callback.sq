@@ -1,0 +1,29 @@
+// rejects: kept_value
+// `each` only lends the row to the function.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func leak (v: &[U32]): U32 ! {Stash} =>
+  use Stash.put v
+  return 0
+func each (rows: #[#[U32]]) -> (f: #[U32] -> U32 ! {| e}): U32 ! {| e} =>
+  let t = 0u32
+  for row in rows:
+    use k <- f row
+    t := self + k
+  return t
+func go (n: U32): U32 ! {Stash} =>
+  let rows = #[#[n, 2], #[n, 4]]
+  use t <- each rows (func row => return use leak &row[..])
+  if rows.length == 2:
+    if rows[1].length == 2: rows[1][0] := 100
+  return t
+io run (n: U32): U32 => (go.handle keep).run n
