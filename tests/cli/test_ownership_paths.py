@@ -249,6 +249,7 @@ io run (n: U32): U32 =>
 func Box.add (a: Box c) -> (b: Box c): Box c => RESULT
 func Box.put (own b: Box #[U32]) -> (k: U32): Box #[U32] => $Box { items: b.items.push k }
 func Box.pairs (b: Box a) -> (y: c): (a, c) => (b.items, y)
+func double x => x + x
 func set (own row: #[U32]): #[U32] =>
   if row.length > 0: row[0] := 5
   return row
@@ -265,6 +266,7 @@ io run (n: U32): U32 =>
             "return total (x + x)",
             "return ((x + x).put 3).items.length",
             "let sum = x + x\n  return total sum",
+            "return total (double x)",
         ):
             with self.subTest(body=body):
                 guest = source.replace("BODY", body)
@@ -276,6 +278,7 @@ io run (n: U32): U32 =>
     def test_typed_uses_of_many_inferred_rows(self):
         source = """func grow (own row: #[U32]) => row.push 9u32
 func fresh rows => (rows.at 0).copy
+func size (row: #[U32]): U32 => row.length
 func edit rows =>
 CALLS
   return total
@@ -287,6 +290,10 @@ io run (n: U32): U32 =>
         calls = ["  let total = 0u32"] + ["  total := total + (grow (fresh rows)).length"] * 40
         self.compile(source.replace("CALLS", "\n".join(calls)))
         self.assertEqual(cli("run", self.module, "run", "7"), "12002")
+        # Reads between them do not need an owner.
+        calls[1::2] = ["  total := total + size (rows.at 0)"] * 20
+        self.compile(source.replace("CALLS", "\n".join(calls)))
+        self.assertEqual(cli("run", self.module, "run", "7"), "10002")
         calls[25] = "  total := total + (grow (rows.at 0)).length"
         self.compile(source.replace("CALLS", "\n".join(calls)), "own_argument")
 

@@ -765,9 +765,9 @@ fn failing(a: const Analyzer&, m: const Module&, only: const bool[:], needed_cal
     for rejection in trial.rejections { failed[rejection.body] = true; }
     return failed;
 }
-// Every reading takes all bodies in question at once. This many are enough to
-// tell twelve calls in a body apart. What is left is relied on.
-let settle_rounds: i64 = 32;
+// Every reading takes all bodies in question at once. Two for each call,
+// or four for each in the larger half, tell all calls of a body apart. What is left after the limit is relied on.
+let settle_limit: i64 = 1024;
 // Finds the calls in `unsure` whose results a body changes, gives away or
 // returns as its own. The backend refuses those where the method that the
 // caller selects gives a part of its input: `grow (rows.at 0)`.
@@ -828,9 +828,14 @@ fn settle(a: Analyzer&, m: const Module&, needed_callee: const bool[:], selectiv
         a.rejections.resize(kept);
     }
     // Take the trust back from ever smaller parts, where the body does without.
-    var round: i64 = 0;
-    while ranges.len != 0 && round < settle_rounds {
-        round += 1;
+    var rounds: i64 = 0;
+    for range in ranges {
+        let needed = 4 * (range.to - range.from);
+        if needed > rounds { rounds = needed; }
+    }
+    if rounds > settle_limit { rounds = settle_limit; }
+    while ranges.len != 0 && rounds > 0 {
+        rounds -= 1;
         for index in 0..only.len { only[index] = false; }
         var tried: CallRange[>..<] = [];
         var later: CallRange[>..<] = [];
@@ -5522,11 +5527,13 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
     budget -= 1;
     let goals = m.binding(binding).scheme.obligations;
     for goal in m.obligations[goals.start..goals.start + goals.len] {
-        if goal.kind == types::ObligationKind.field && goal.ty == input {
+        // An operator selects a method of its left operand.
+        let operator = goal.kind == types::ObligationKind.dispatch;
+        if (operator || goal.kind == types::ObligationKind.field) && goal.ty == input {
             let result = finalType(m, goal.result);
             if result == input || !borrowVariable(m, result) { continue; }
             var part = receiver;
-            if receiver != unknown_borrow { part = context.borrowedMember(m, receiver, goal.name, input, result != goal.result, budget); }
+            if receiver != unknown_borrow { part = context.borrowedMember(m, receiver, goal.name, input, operator || result != goal.result, budget); }
             let carried = projectedLoan(context, m, binding, result, output, part, budget);
             if carried != 0 { return carried; }
         }
