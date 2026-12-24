@@ -29,6 +29,7 @@ let len_mul: Kind = 37;
 let len_div: Kind = 38;
 let min_length_array: Kind = 39;
 let zipped: Kind = 40;
+let zip_state: Kind = 41;
 let domain_word_base: u32 = 0x80000000;
 let shape_binder_prefix: const u8[:] = "@storage.Shape.";
 let length_literal_base: u32 = 0x10000000;
@@ -113,7 +114,7 @@ fn scopedLengthOccurs(store, id: types::Id, unit: u32, scope: u32) -> bool {
     return false;
 }
 fn arity(kind: Kind) -> u32 {
-    if hasLength(kind) || kind == shaped_array || kind == min_length_array || kind == zipped || (kind >= len_add && kind <= len_div) { return 2; }
+    if hasLength(kind) || kind == shaped_array || kind == min_length_array || kind == zipped || kind == zip_state || (kind >= len_add && kind <= len_div) { return 2; }
     return 1;
 }
 fn isSized(kind: Kind) -> bool { return kind == sized_array; }
@@ -136,6 +137,7 @@ fn named(spelling: const u8[:]) -> opt::Option<Kind> {
     if text == "MinArray" { return opt::some(min_length_array); }
     if text == "Packed" { return opt::Option<Kind> { true, packed , ..}; }
     if text == "Zipped" { return opt::some(zipped); }
+    if text == "ZipState" { return opt::some(zip_state); }
     if text == "Index" { return opt::some(bounded_index); }
     if text == "Seq" { return opt::Option<Kind> { true, seq , ..}; }
     return opt::Option<Kind> { false, 0 , ..};
@@ -158,11 +160,12 @@ fn name(kind: Kind) -> const u8[:] {
         38 => { return "LenDiv"; },
         39 => { return "MinArray"; },
         40 => { return "Zipped"; },
+        41 => { return "ZipState"; },
         _ => { assert(false); return ""; },
     }
 }
 fn identity(unit: u32, declaration: u32) -> opt::Option<Kind> {
-    if unit == 0xffffffff && ((declaration >= ref && declaration <= shaped_array) || declaration == min_length_array || declaration == zipped) {
+    if unit == 0xffffffff && ((declaration >= ref && declaration <= shaped_array) || declaration == min_length_array || declaration == zipped || declaration == zip_state) {
         return opt::Option<Kind> { true, declaration , ..};
     }
     return opt::Option<Kind> { false, 0 , ..};

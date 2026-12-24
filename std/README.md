@@ -629,7 +629,8 @@ Additional functions in `std/array`:
 | `slice start count values`                    | Copies a checked contiguous range              |
 | `concat left right`, `flatten ranges payload` | Concatenates arrays or payload ranges in order |
 | `push value values`                           | Appends one value                              |
-| `zip left right`                              | Pairs elements up to the shorter length        |
+| `array.zip left right`                        | Pairs elements up to the shorter length        |
+| `zip (xs, ys, ...)` (built-in)                | Walks a nonempty tuple of arrays, views, sequences and packed arrays up to the shortest length |
 | `unzip rows` (built-in)                       | Separates an array or view of tuples into typed columns in one pass |
 
 Filtering evaluates its predicate/transform once per element. These helpers

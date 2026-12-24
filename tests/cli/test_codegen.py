@@ -1069,6 +1069,39 @@ io until (n: U32): U32 =>
                     with self.subTest(export=export, n=n, flags=flags):
                         self.assertEqual(cli("run", *flags, program, export, str(n)), str(expected))
 
+    def test_zipped_storage_tracks_each_input_across_boundaries(self):
+        def mark(i):
+            if i % 5 == 0:
+                return 0
+            if i % 3 == 2:
+                return 11 * i + 13 * (i + 1)
+            return 7 * (i + 2) + 3
+
+        def digest(items):
+            value = 7
+            for item in items:
+                value = (value * 31 + item) & 0xffffffff
+            return str(value)
+
+        for flags in [(), ("--single-shot",), ("--memory64",)]:
+            module, _ = self.build("../../compiler-goose/tests/fixtures/zipped_storage", "--no-cache", *flags)
+            for n in (0, 1, 2, 5, 15, 16, 63, 64, 65, 1025, 8191):
+                xs = [17 + 3 * i for i in range(n)] + [9] * n
+                ys = list(range(2 * n))
+                lo, hi = n // 3, n + n // 2
+                ys[lo:hi] = reversed(ys[lo:hi])
+                expected = {
+                    "mixed": digest(i + 3 + 2 * (i + 4) + 3 * (n + 5 - i) + 45 + mark(i)
+                                    for i in range(0, n, 3)),
+                    "cursor": digest(6 * mark(i) + 3 * mark(i + 2) for i in range(n)),
+                    "reversed": digest(xs[-1 - i] + 5 * y + 9 * i for i, y in enumerate(ys)),
+                    "early": digest(17 + 3 * (0xfffffffe - i) + 11 * (i + 7)
+                                    for i in range(min(n, 11)) if i != 2),
+                }
+                for name, result in expected.items():
+                    with self.subTest(name=name, n=n, flags=flags):
+                        self.assertEqual(cli("run", module, name, str(n)), result)
+
     def test_guarded_ranges_skip_only_the_rejected_indices(self):
         def fold(seed, items):
             for item in items:

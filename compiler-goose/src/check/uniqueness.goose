@@ -5058,7 +5058,10 @@ recursive fn occursInSinkNode(m: const Module&, variable: u32, ty: u32, inside: 
         if storage::isLenOp(n.a, n.b) || storage::isLengthLiteral(n.a, n.b) { return false; }
         let storage = storage::identity(n.a, n.b);
         let skip_len = storage.present && (storage::isFixedOrShaped(storage.value) || storage.value == storage::bounded_index || storage::isMinArray(storage.value));
-        let sink = inside || (storage.present && storage.value != storage::view);
+        // A zip holds its sources for reading. A step cannot install a
+        // new value into any of them through the zip or its cursor.
+        let sink = inside || (storage.present && storage.value != storage::view &&
+            storage.value != storage::zipped && storage.value != storage::zip_state);
         for argument, at in m.types.nominalArguments(n) {
             if skip_len && at == 0 { continue; }
             if occursInSinkMemo(m, variable, argument, sink, depth + 1, memo) { return true; }
@@ -7652,7 +7655,12 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             }
             return Value { exits: exits, .. };
         }
-        if operation == ops::Op.read || operation == ops::Op.zip_at {
+        if operation == ops::Op.zip_start || operation == ops::Op.zip_step {
+            if brief { self_.brief_node = children[0]; }
+            else if lends_to != 0 { self_.let_node = children[0]; self_.let_holder = lends_to; }
+            return visit(self_, m, children[0]);
+        }
+        if operation == ops::Op.read {
             let container = visit(self_, m, children[0]);
             let index = visitEscaping(self_, m, children[1]);
             let exits = container.exits || index.exits;

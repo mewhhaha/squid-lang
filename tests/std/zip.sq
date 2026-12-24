@@ -103,3 +103,37 @@ test "zip accepts owned arrays and mixed arrays/views directly":
     @panic "expected zipped array item"
   use test.eq "zip array cursor first_a" 10u32 first_a
   use test.eq "zip array cursor first_b" 1u32 first_b
+
+@[test.suite]
+test "mixed zip advances all fields past a skipped pattern":
+  let enabled = %[false, true, false, true, true]
+  let scores = %[$Just 19u32, $Just 20, $Nothing, $Just 22, $Just 99]
+  let weights = ~[1u32, 2, 3, 4]
+  let ids = #[9u32, 8, 7, 6, 5]
+  let rows = zip (enabled, scores, weights.reverse, &ids[1..])
+  let direct = #[score * weight + id | (true, $Just score, weight, id) <- rows]
+  use test.eq "selected" #[67u32, 27] direct
+  let via_stream = #[score * weight + id | (true, $Just score, weight, id) <- rows.drive_steps]
+  use test.eq "through a stream" direct via_stream
+  let empty: ~[U32] = ~[]
+  let none = #[x | (x, _, _) <- zip (enabled, empty, scores)]
+  use test.eq "empty sequence stops packed inputs" 0u32 none.length
+
+@[test.suite]
+test "zip cursors retain independent packed payload positions":
+  let values = %[$Just 7u32, $Nothing, $Just 9, $Just 10]
+  let weights = %[(1u32, 2u32), (3, 4), (5, 6)]
+  let xs = ~[30u32, 20, 10, 0]
+  let rows = zip (values, weights, xs.reverse)
+  let start = rows.iter
+  let $Just (($Just a, (b, c), d), second) = start.next else: @panic "first"
+  let $Just (($Nothing, (e, f), g), third) = second.next else: @panic "second"
+  let $Just (($Just h, (i, j), k), end) = third.next else: @panic "third"
+  use test.eq "first row" (7u32, (1u32, 2u32), 0u32) (a, (b, c), d)
+  use test.eq "second row" (3u32, 4u32, 10u32) (e, f, g)
+  use test.eq "third row" (9u32, (5u32, 6u32), 20u32) (h, (i, j), k)
+  let $Nothing = end.next else: @panic "past shortest"
+  let $Just (($Just again, _, _), _) = third.next else: @panic "read tail again"
+  use test.eq "retained tail" h again
+  let $Just (($Just first, _, _), _) = start.next else: @panic "read first again"
+  use test.eq "retained start" a first

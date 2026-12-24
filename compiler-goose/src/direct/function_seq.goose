@@ -5117,6 +5117,79 @@ fn seqLoopRoot(g: Generator&, f: Fn&, source: Val, ep_fn: u32, flush_fn: u32, no
     return norm_root;
 }
 
+fn zippedSeqStart(g: Generator&, f: Fn&, source: Val, id: u32, state: emit::ZipSeq&) -> Error {
+    let elem, err = elementOf(g, f, source.ty, id);
+    if err != Error.none { return err; }
+    let sp, err = computeSeqPlan(g, f, elem, id);
+    if err != Error.none { return err; }
+    let ep, err = ensureSeqNextEpoch(g);
+    if err != Error.none { return err; }
+    let flush, err = ensureSeqFlushFocus(g, sp);
+    if err != Error.none { return err; }
+    let norm, err = ensureSeqNormalizedRoot(g, sp);
+    if err != Error.none { return err; }
+    let next, err = ensureSeqSeek(g, false);
+    if err != Error.none { return err; }
+    let get, err = ensureSeqLeafGet(g, sp);
+    if err != Error.none { return err; }
+
+    let root = seqLoopRoot(g, f, source, ep, flush, norm);
+    let edge = local32(g, f);
+    let offset = constLocal(g, f, 0);
+    let length = constLocal(g, f, 0);
+    var flat: u32 = 0xffffffff;
+    if sp.leaf_kind == SEQ_KIND_FLAT && sp.elem_bytes > 0 { flat = local32(g, f); }
+    state = emit::ZipSeq { root, edge, offset, length, next, get, flat, sp.elem_bytes };
+    return Error.none;
+}
+
+fn readZippedSeq(g: Generator&, f: Fn&, source: Val, state: const emit::ZipSeq&, index: u32, id: u32) -> Val, Error {
+    lget(g, state.offset); lget(g, state.length); op(g, OP_i32_eq);
+    let exhausted = open(g, f, OP_if_);
+    lget(g, state.root); lget(g, index); callf(g, state.next);
+    lset(g, state.edge); lset(g, state.offset);
+    lget(g, state.edge); op(g, OP_i32_eqz); trap(g, f);
+    lget(g, state.edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and);
+    loadI32(g, SEQ_LEAF_LEN); lset(g, state.length);
+    if state.flat != 0xffffffff {
+        // Expose an unreversed slab for this leaf. All other layouts
+        // still use the same getter as a standalone sequence loop.
+        lget(g, state.edge); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add);
+        i32Const(g, 0);
+        lget(g, state.edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and);
+        loadI32(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and);
+        i32Const(g, SEQ_KIND_FLAT); op(g, OP_i32_eq);
+        lget(g, state.edge); i32Const(g, 1); op(g, OP_i32_and); op(g, OP_i32_eqz);
+        op(g, OP_i32_and); op(g, OP_select); lset(g, state.flat);
+    }
+    close(g, f);
+    let elem, err = elementOf(g, f, source.ty, id);
+    if err != Error.none { return neverVal(), err; }
+    var result = neverVal();
+    if state.flat != 0xffffffff {
+        let out, err = fresh(g, f, elem, id);
+        if err != Error.none { return neverVal(), err; }
+        result = out;
+        lget(g, state.flat); let contiguous = open(g, f, OP_if_);
+        let addr = emitOffsetAddress(g, f, state.flat, state.offset, state.bytes);
+        let value, err = loadElement(g, f, addr, 0, elem, id);
+        if err != Error.none { return neverVal(), err; }
+        let err = copy(g, f, value, out, id);
+        if err != Error.none { return neverVal(), err; }
+        op(g, OP_else_);
+    }
+    lget(g, state.edge); lget(g, state.offset); callf(g, state.get);
+    let fallback, err = pop(g, f, elem, id);
+    if err != Error.none { return neverVal(), err; }
+    if state.flat != 0xffffffff {
+        let err = copy(g, f, fallback, result, id);
+        if err != Error.none { return neverVal(), err; }
+        close(g, f);
+    } else { result = fallback; }
+    lget(g, state.offset); i32Const(g, 1); op(g, OP_i32_add); lset(g, state.offset);
+    return result, Error.none;
+}
+
 recursive fn emitSeqLoopCore(
     g: Generator&,
     f: Fn&,

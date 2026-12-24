@@ -1722,6 +1722,39 @@ io answer (n: U32): U32 => return do:
             self.wasm.write_bytes(restored.wasm)
             self.assertEqual(cli("run", self.wasm, "read", "2"), "18")
 
+    def test_zip_tracks_the_storage_layout_of_imported_inputs(self):
+        helper = self.tmp / "rows.sq"
+        template = """pub func rows (n: U32) =>
+  return STORAGE[if i % 3 == 2 then $Nothing else $Just (7 * i + n) | i <- 0..n]
+"""
+        helper.write_text(template.replace("STORAGE", "#"))
+        self.entry.write_text("""import * as source from "./rows"
+io run (n: U32): U32 =>
+  let xs = source.rows n
+  let ys = Seq.ramp 17 3 (n + 3)
+  let pairs = zip (xs, ys)
+  let total = 0u32
+  for ($Just x, y) in pairs:
+    total := self + 2 * x + y
+  for ($Just x, y) in pairs.iter:
+    total := self + x + 3 * y
+  return total
+""")
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            for kind in ("%", "~", "#"):
+                edits = {helper: template.replace("STORAGE", kind)}
+                build = server.build(sources=edits)
+                self.assertTrue(build.success, build.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(build.wasm, cold.build(sources=edits).wasm)
+                self.wasm.write_bytes(build.wasm)
+                for n in (0, 5, 65):
+                    total = sum(3 * (7 * i + n) + 4 * (17 + 3 * i) for i in range(n) if i % 3 != 2)
+                    self.assertEqual(cli("run", self.wasm, "run", str(n)), str(total))
+            self.assertEqual(build.wasm, baseline.wasm)
+
     def test_range_edits_can_enable_and_disable_seeking(self):
         source = """io run (n: U32): U32 =>
   let value = 7u32

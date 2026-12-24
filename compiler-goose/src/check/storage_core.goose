@@ -202,7 +202,7 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
             let item_types = m.types.list(types::List{start:items.a,len:items.b});
             let sources = m.types.list(types::List{start:input_shape.a,len:input_shape.b});
             for source, index in sources {
-                let elem = storage::readableElement(m.types, source);
+                let elem = storage::iterableElement(m.types, source);
                 if !elem.present { return Contract {..}, err::Error.invalid_artifact; }
                 var budget: i64 = 512;
                 let equal, error = equalStorageType(m.types, elem.value, item_types[index], budget, 0);
@@ -213,14 +213,24 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
         unzip, map_tuple, sequence => {
             if !tupleOperationValid(m, op, args, n.ty) { return Contract {..}, err::Error.invalid_artifact; }
         },
-        zip_length, zip_at => {
+        zip_length, zip_start => {
             if !kind.present || kind.value.kind != storage::zipped { return Contract {..}, err::Error.invalid_artifact; }
-            if op == ops::Op.zip_at {
-                same(result, types::u32_type, m.typeOf(args[1]));
-                same(result, kind.value.element, n.ty);
-            } else {
-                same(result, types::u32_type, n.ty);
+            if op == ops::Op.zip_length { same(result, types::u32_type, n.ty); }
+            else {
+                let out = storage::info(m.types, n.ty);
+                if !out.present || out.value.kind != storage::zip_state { return Contract {..}, err::Error.invalid_artifact; }
+                let from = m.types.nominalArguments(m.types.node(input));
+                let to = m.types.nominalArguments(m.types.node(n.ty));
+                same(result, from[0], to[0]);
+                same(result, from[1], to[1]);
             }
+        },
+        zip_step => {
+            let pair = storage::productMembers(m.types, n.ty);
+            if !kind.present || kind.value.kind != storage::zip_state || pair.len != 2 { return Contract {..}, err::Error.invalid_artifact; }
+            let items = m.types.list(pair);
+            same(result, kind.value.element, items[0]);
+            same(result, input, items[1]);
         },
         load => { if !kind.present || (kind.value.kind != storage::ref && kind.value.kind != storage::link) { return Contract {..}, err::Error.invalid_artifact; }
             same(result, kind.value.element, n.ty); },

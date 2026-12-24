@@ -1200,13 +1200,13 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                         if err != Error.none { return 0, err; }
                         result = frozen;
                     } else { result = inner; }
-                } else if kind.value == storage::zipped {
+                } else if kind.value == storage::zipped || kind.value == storage::zip_state {
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "zipped type arity"); }
                     let sources, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
                     let items, ierr = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
                     if ierr != Error.none { return 0, ierr; }
-                    let made, err = intern(self_, Tag.nominal, [0xffffffff, storage::zipped, sources, items]);
+                    let made, err = intern(self_, Tag.nominal, [0xffffffff, kind.value, sources, items]);
                     if err != Error.none { return 0, err; }
                     result = made;
                 } else if kind.value == storage::bounded_index {
@@ -1425,7 +1425,7 @@ recursive fn matchInner(self_: Types&, m: const Module&, pattern: TId, actual: T
         nominal => {
             let arguments = m.types.nominalArguments(n);
             let skind = storage::identity(n.a, n.b);
-            if skind.present && skind.value != storage::zipped {
+            if skind.present && skind.value != storage::zipped && skind.value != storage::zip_state {
                 if skind.value == storage::shared && arguments.len == 1 {
                     matchInner(self_, m, arguments[0], actual, env, sub_open, depth + 1);
                 } else if storage::arity(skind.value) == 2 && arguments.len == 2 {
@@ -1472,22 +1472,52 @@ fn isZipped(self_: const Types&, ty: Ty) -> bool {
     let identity = self_.nominalIdentity(ty);
     return identity.unit == 0xffffffff && identity.decl == storage::zipped;
 }
+// Reserve one byte offset per possible payload stream in a packed
+// sum. With the tags there can be at most sixteen streams in all.
+recursive fn zipPayloadSlots(self_: Types&, source: Ty) -> i64, Error {
+    let n = self_.node(source);
+    if n.tag != Tag.packed || self_.node(n.a).tag != Tag.nominal { return 0, Error.none; }
+    let cases, err = self_.variants(n.a);
+    if err != Error.none { return 0, err; }
+    if cases.len < 2 || cases.len > 256 { return 0, Error.none; }
+    var count: i64 = 0;
+    for payload in self_.variantPayloads(cases) {
+        if payload != unit { count += 1; }
+    }
+    return min(15, count), Error.none;
+}
 fn variantTags(self_: const Types&, value: Variants) -> const u32[:] { return self_.variant_tags[value.tags..value.tags + value.len]; }
 fn variantPayloads(self_: const Types&, value: Variants) -> const Ty[:] { return self_.variant_payloads[value.payloads..value.payloads + value.len]; }
 // The constructors of a concrete nominal type and their payload types.
-fn variants(self_: Types&, ty: Ty) -> Variants, Error {
+recursive fn variants(self_: Types&, ty: Ty) -> Variants, Error {
     if self_.meta[ty].variant_cache.present { return self_.meta[ty].variant_cache.value, Error.none; }
     if self_.node(ty).tag != Tag.nominal {
         self_.failure_reason = "constructor of a non-nominal type";
         return Variants {}, Error.unsupported;
     }
     let identity = self_.nominalIdentity(ty);
-    if isZipped(self_, ty) {
+    let state = identity.unit == 0xffffffff && identity.decl == storage::zip_state;
+    if isZipped(self_, ty) || state {
         let arguments = self_.nominalArguments(ty);
         if arguments.len != 2 || self_.node(arguments[0]).tag != Tag.tuple { return Variants {}, Error.unsupported; }
+        var payload = arguments[0];
+        if state {
+            let mark = self_.scratch_len;
+            self_.pushScratch(payload);
+            self_.pushScratch(u32_);
+            for input in self_.tupleItems(payload) {
+                let n, err = zipPayloadSlots(self_, input);
+                if err != Error.none { self_.scratch_len = mark; return Variants {}, err; }
+                for _ in 0..n { self_.pushScratch(u32_); }
+            }
+            let tuple_ty, err = self_.tuple(self_.scratch[mark..self_.scratch_len]);
+            self_.scratch_len = mark;
+            if err != Error.none { return Variants {}, err; }
+            payload = tuple_ty;
+        }
         let value = Variants { self_.variant_tags.len as u32, self_.variant_payloads.len as u32, 1 };
         self_.variant_tags.push(0);
-        self_.variant_payloads.push(arguments[0]);
+        self_.variant_payloads.push(payload);
         self_.meta[ty].variant_cache = VariantSlot { true, value };
         return value, Error.none;
     }

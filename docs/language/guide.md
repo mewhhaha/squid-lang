@@ -736,15 +736,19 @@ func remap_calls (own code: %[Instr]) -> (remap: &[U32]): %[Instr] =>
   return code
 ```
 
-Use `zip (first, second, ...)` to walk borrowed views in lockstep. Pass a
-nonempty tuple of views, either inline or as a variable. Each iteration yields
-a flat tuple in the same order, with the original element type at each position.
-The shortest view determines the number of iterations. The zipped value borrows
-its sources and produces one tuple at a time. Use `for` to consume it in place,
-`collect` to build a collection, or `.iter` and `.next` to walk it explicitly.
+Use `zip (first, second, ...)` to walk arrays, views, packed arrays and
+sequences in lockstep. Pass any nonempty tuple of these inputs. The shortest
+input determines the length. Each step yields one tuple with the original
+element types and field order. A pattern that skips a row still advances
+every input.
+
+The zipped value borrows its inputs. Use `for` for a single pass, `collect`
+to keep the rows, or `.iter` and `.next` to walk them explicitly. A cursor
+can be read twice at the same position. While you still need that cursor
+or a row that shares storage with an input, leave that input unchanged.
 
 ```squid
-func active_total (scores: &[U32]) -> (active: &[Bool]) -> (weights: &[U32]): U32 =>
+func active_total (scores: &[U32]) -> (active: %[Bool]) -> (weights: ~[U32]): U32 =>
   let total = 0u32
   for (score, true, weight) in zip (scores, active, weights):
     total := self + score * weight
@@ -1890,8 +1894,9 @@ func give (row: #[U32]) -> (step: own s -> (#[U32] -> Step s)) -> (init: own s):
 
 `iter.zip` and `iter.zip_with` pair arrays, views and sequences in any
 combination. They use `.at` on each side and stop at the shorter input.
-Indexing a sequence follows its tree, so prefer a plain `for` loop when
-you only need to traverse one sequence. For arrays and views the compiler
+For a single pass over sequences use `for (x, y) in zip (xs, ys):` so
+each input can walk its leaves in order. This also works for packed
+arrays, which have no random access. For arrays and views the compiler
 can use the shorter length when collecting scalar pairs or mapping each
 pair to a scalar. It also applies `iter.skip` and `iter.take` in pipeline order.
 
