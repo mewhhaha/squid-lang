@@ -1,0 +1,23 @@
+// rejects: kept_value
+// The array is a field of the lent record.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+type R is data = $R { items: #[U32], k: U32 }
+func lk (r: R): U32 ! {Stash} =>
+  use Stash.put &r.items[..]
+  return 0
+func go (n: U32): U32 ! {Stash} =>
+  let r = $R { items: #[n, 2, 3], k: 1 }
+  use q <- lk r
+  if r.items.length > 0: r.items[0] := 100
+  return q
+io run (n: U32): U32 => (go.handle keep).run n

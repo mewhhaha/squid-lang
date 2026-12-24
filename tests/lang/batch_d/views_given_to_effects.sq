@@ -86,6 +86,58 @@ func push_new (xs: own #[U32]) -> (f: &[U32] -> U32): #[U32] =>
   use y <- f &xs[..]
   return xs.push y
 
+// An array of the function's own can be given away: a copy, or one it took over.
+func give_copy (v: #[U32]): U32 ! {Stash} =>
+  use Stash.put &v.copy[..]
+  return 0
+func give_rows (rows: #[#[U32]]): U32 ! {Stash} =>
+  for row in rows:
+    use Stash.put &row.copy[..]
+  return 0
+func give_own (v: own #[U32]): U32 ! {Stash} =>
+  let w = v
+  for i in 0..2:
+    use Stash.put &w[..]
+  return 0
+func lent (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  let rows = #[#[n, 2], #[n, 4]]
+  use q <- give_rows rows
+  use r <- give_copy b
+  b[0] := 100
+  if rows.length == 2:
+    if rows[1].length == 2: rows[1][0] := 100
+  return q + r + b[0]
+func given (n: U32): U32 ! {Stash} => return use give_own #[n, 2]
+
+// The view was made with an array of the caller's, not of the record.
+type Named is data = $Named { items: #[U32], name: &[U32] }
+func give_name (named: Named): U32 ! {Stash} =>
+  use Stash.put named.name
+  return named.items.length
+func field (n: U32): U32 ! {Stash} =>
+  let name = #[n]
+  let named = $Named { items: #[n, 2], name: &name[..] }
+  return use give_name named
+
+// Only `Test` is performed here, and it takes no view.
+func holds_for (f: &[U32] -> Bool) -> (x: &[U32]): Unit ! {test.Test} =>
+  use test.holds "holds" (f x)
+  return ()
+
+@[test.suite]
+test "a check with a function leaves the array free":
+  let b = #[1u32, 2]
+  use holds_for (func x => x.length == 2) &b[..]
+  b := self.push 4
+  use test.eq "three" 3 b.length
+
+@[test.suite]
+test "a function can give away an array of its own":
+  use test.eq "copies" 107 ((lent.handle keep).run 7)
+  use test.eq "own" 7 ((given.handle keep).run 7)
+  use test.eq "name" 9 ((field.handle keep).run 7)
+
 @[test.suite]
 test "a view given to an effect leaves other arrays free":
   use test.eq "copy" 107 ((copied.handle keep).run 7)
