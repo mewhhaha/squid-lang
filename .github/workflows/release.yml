@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GOOSEW_VERSION: v2026.6-21
+  GOOSEW_VERSION: v2026.6-24
 
 jobs:
   build-linux:
@@ -168,9 +168,9 @@ jobs:
           $url = "https://github.com/mewhhaha/goose-to-wasm/releases/download/$ver/$zip"
           $zipPath = Join-Path $env:TEMP $zip
           Invoke-WebRequest -Uri $url -OutFile $zipPath
-          if ($ver -eq "v2026.6-21") {
+          if ($ver -eq "v2026.6-24") {
             $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
-            if ($hash -ne "53d151d58dced9e195cd359f8671fab77f0aebc309989758ed21cf07812b6ccd") {
+            if ($hash -ne "b633aefc3470d772e3d82cd625855cfc10b2e77b924edbed7b94de2e8e821b45") {
               throw "SHA-256 mismatch for ${zip}: $hash"
             }
           }
