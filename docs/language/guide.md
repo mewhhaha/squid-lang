@@ -2699,8 +2699,9 @@ array with `own`, take a view (`v: &[T]`), so that the caller knows, or give
 away a view of `v.copy`. Where a function passes the view to a callback with
 an open row, as `secret.expose body` does, the caller chose the effect, and its
 array stays shared. The rows that a `for` loop gives away keep the whole array
-shared after the loop. A function that handles the effect itself, and whose type
-therefore does not have it, may give away views of what it was lent. A function
+shared after the loop. A function that handles the effect itself may give
+away views of what it was lent, as long as its own type has no other effect that
+could keep a view: the handler might pass the view on to that one. A function
 value never keeps an array that it is lent, so `expose keep` without the secret
 is `lent_result_value`.
 
