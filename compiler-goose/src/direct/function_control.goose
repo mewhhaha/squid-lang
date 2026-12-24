@@ -1929,7 +1929,7 @@ fn unwrapDirectViewArg(m: const Module&, arg_id: u32, is_view: bool&) -> u32 {
     let an = m.node(arg_id);
     if an.tag == core::Tag.storage {
         let op_k, ok = ops::opFromCode(an.c);
-        if ok == err::Error.none && (op_k == ops::Op.full_view || op_k == ops::Op.view) {
+        if ok == err::Error.none && ops::formsView(op_k) {
             let ch = m.children(arg_id);
             if ch.len >= 1 {
                 is_view = true;
@@ -2298,7 +2298,7 @@ recursive fn collectDirectArrayAliases(
                     if ch.len >= 3 { from_b = localRef(m, ch[0]); }
                 } else if rn.tag == core::Tag.storage {
                     let sop, sok = ops::opFromCode(rn.c);
-                    if sok == err::Error.none && (sop == ops::Op.full_view || sop == ops::Op.view) {
+                    if sok == err::Error.none && ops::formsView(sop) {
                         let ch = m.children(rhs_id);
                         if ch.len >= 1 { from_b = localRef(m, ch[0]); }
                     }
@@ -2821,7 +2821,7 @@ recursive fn checkDirectArrayUses(
                     }
                     if rn.tag == core::Tag.storage {
                         let sop, sok = ops::opFromCode(rn.c);
-                        if sok == err::Error.none && (sop == ops::Op.full_view || sop == ops::Op.view) {
+                        if sok == err::Error.none && ops::formsView(sop) {
                             let ch = m.children(rhs_id);
                             if ch.len >= 1 && extractDirectRefOrProj(g, m, ch[0], b_set, b_len, rset) {
                                 needs_addr = true;
@@ -9798,8 +9798,7 @@ recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_
             let op_k, ok = ops::opFromCode(n.c);
             let ch = m.children(id);
             if ok == err::Error.none &&
-                (op_k == ops::Op.read || op_k == ops::Op.length || op_k == ops::Op.view ||
-                 op_k == ops::Op.full_view) &&
+                (op_k == ops::Op.read || op_k == ops::Op.length || ops::formsView(op_k)) &&
                 ch.len > 0 {
                 let b = localRef(m, ch[0]);
                 if b != 0 && isCheckReadContainer(m, m.typeOf(ch[0])) {
@@ -11116,8 +11115,14 @@ recursive fn tryEmitForeverSimdWindowLoop(
         }
         if x_b == 0 { return false, Error.none; }
         c_eff = c_val + extra_c;
-        let lim_b = localRef(m, lim_expr);
-        if lim_b == 0 { return false, Error.none; }
+        // An immutable view's length is already a fixed local. Use it just as
+        // we do a named bound, after resolving the actual getter.
+        var lim_b = localRef(m, lim_expr);
+        let view_length = lim_b == 0;
+        if view_length {
+            lim_b = matchLengthReceiverNode(g, f, m, lim_expr);
+            if lim_b == 0 { return false, Error.none; }
+        }
         let carries = m.loopCarries(id);
         var x_ci: i64 = -1;
         for carry, ci in carries {
@@ -11130,7 +11135,14 @@ recursive fn tryEmitForeverSimdWindowLoop(
         let _, lim_cell = withCellType(g, f, lim_b);
         if lim_cell { return false, Error.none; }
         let lv, lok = bindGet(g, f, lim_b);
-        if !lok || tagOf(g, lv.ty) != wasmty::Tag.u32_ { return false, Error.none; }
+        if !lok { return false, Error.none; }
+        if view_length {
+            if tagOf(g, lv.ty) != wasmty::Tag.view { return false, Error.none; }
+            lim_loc = w(g, lv, 3);
+        } else {
+            if tagOf(g, lv.ty) != wasmty::Tag.u32_ { return false, Error.none; }
+            lim_loc = w(g, lv, 0);
+        }
         // Confirm x only advances by positive constant S <= 256 at its single backedge assignment.
         let x_back = carries[x_ci].backedge;
         var found_step = false;
@@ -11208,8 +11220,9 @@ recursive fn tryEmitForeverSimdWindowLoop(
             simd_ops += 1;
         }
         if !found_step || simd_ops < 2 || win_count == 0 { return false, Error.none; }
+        var budget: i64 = 2048;
+        if bodyHasContinueForLoop(m, info.body, id, budget) { return false, Error.none; }
         x_loc = w(g, x_val, 0);
-        lim_loc = w(g, lv, 0);
         matched = true;
     }
     if !matched { return false, Error.none; }
@@ -23584,7 +23597,7 @@ recursive fn loopBodyPreservesViewMem(g: Generator&, f: const Fn&, m: const Modu
             let opk, ok = ops::opFromCode(n.c);
             if ok != err::Error.none { return false; }
             let ch = m.children(id);
-            if opk == ops::Op.view || opk == ops::Op.full_view {
+            if ops::formsView(opk) {
                 if ch.len < 1 { return false; }
                 let sn = m.types.node(m.typeOf(ch[0]));
                 var src_is_view = false;

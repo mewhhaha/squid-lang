@@ -54,3 +54,44 @@ io repeated (input: #[U32]): #[U32] =>
     out := self.extend_view (&input[..])
     out := self.extend input
   return out
+
+@[inline]
+func shifted_bits (input: &[U8]) -> (start: U32): U32 =>
+  let tail = input.slice_clamped start input.length
+  let i = 0u32
+  let total = 0u32
+  while i + 32 <= tail.length:
+    let a = simd.u8_bitmask (simd.load_u8x16 i input)
+    let b = simd.u8_bitmask (simd.load_u8x16 (i + 16) tail)
+    total := self + (a | (b << 16))
+    i := self + 32
+  return total
+
+io shifted (input: &[U8]): #[U32] =>
+  return produce collect:
+    if input.length > 0:
+      yield shifted_bits input input[0].to_u32
+
+// This continue can replace the induction variable before the next test.
+io restarted (input: &[U8]): U32 =>
+  let i = 0u32
+  let total = 0u32
+  while i + 32 <= input.length:
+    let a = simd.u8_bitmask (simd.load_u8x16 i input)
+    let b = simd.u8_bitmask (simd.load_u8x16 (i + 16) input)
+    if a != 0:
+      i := 0xfffffff0
+      continue
+    total := self + a + b
+    i := self + 32
+  return total
+
+func remaining (input: &[U8]) -> (start: U32): [U32] => produce:
+  if start > input.length: return ()
+  let tail = &input[start..]
+  yield shifted_bits tail 0
+
+io suffix (input: &[U8]): #[U32] =>
+  return produce collect:
+    if input.length > 0:
+      remaining yield input input[0].to_u32

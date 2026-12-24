@@ -1,3 +1,5 @@
+import * as consume from "std/consume"
+
 func finish (xs: own #[U32]) -> (n: U32): #[U32] =>
   let m = do:
     if n > 0: return[finish] xs.push n
@@ -69,3 +71,42 @@ io wrapped (n: U32): #[U32] =>
     use x <- pass (if n == 0 then $Nothing else $Just n)
     return $ ($Just (x + 2))
   return ys.push (Maybe.unwrap_or 0 answer)
+
+type Tally is effect = { get: Unit -> U32, set: U32 -> Unit }
+const tally = @effect.state Tally.get Tally.set 0u32
+
+func mark (n: U32): U32 ! { Tally.get, Tally.set } =>
+  use before <- Tally.get ()
+  use Tally.set (before + n)
+  return 10 * before + n
+
+io handled (n: U32): #[U32] =>
+  let (seen, value) = do tally:
+    use first <- mark 3
+    let x = case n of
+      0 =>
+        return[do] first
+      _ => n
+    if n == 1: return[do] use mark (x + 1)
+    return use mark (x + 2)
+  return #[seen, value]
+
+io nested_handler (n: U32): #[U32] =>
+  let (seen, result) = do tally:
+    use first <- mark 5
+    let (inner, answer) = do tally:
+      for i in 0..3:
+        if i == n: return[do] use mark (i + 1)
+      return 99u32
+    return[do] use mark (inner + answer + first)
+  return #[seen, result]
+
+io handled_builder (n: U32): #[U32] =>
+  let (seen, result) = do tally:
+    use first <- mark 5
+    let rows = produce scoped consume.array ():
+      yield first
+      if n == 0: return[do] 42u32
+      yield 7u32
+    return[do] use mark rows.length
+  return #[seen, result]

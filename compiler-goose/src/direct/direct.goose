@@ -207,7 +207,7 @@ fn hasSingleShotRodataView(g: const Generator&) -> bool {
             if n.tag != core::Tag.storage { continue; }
             let sop, sok = squid_check_storage_ops::opFromCode(n.c);
             if sok != squid_error::Error.none { continue; }
-            if sop != squid_check_storage_ops::Op.full_view && sop != squid_check_storage_ops::Op.view { continue; }
+            if !squid_check_storage_ops::formsView(sop) { continue; }
             let ch = unit.children(nid as u32);
             if ch.len == 0 { continue; }
             let base_n = unit.node(ch[0]);

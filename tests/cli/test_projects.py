@@ -174,6 +174,45 @@ io run (n: U32): U32 => select (n == 0) (iter.range 1 11) |> iter.take 2 |> iter
                 self.assertIn("one accumulator type", issue["message"])
                 self.assertEqual(server.build().wasm, baseline.wasm)
 
+    def test_view_window_guards_follow_imported_helpers(self):
+        library = self.tmp / "windows.sq"
+        source = """pub func extent (view: &[U8]): U32 => @storage.length view
+pub func trim (view: &[U8]): &[U8] => &view[1..]
+"""
+        library.write_text(source)
+        self.entry.write_text("""import * as simd from "std/simd"
+import * as windows from "./windows"
+
+io bits (input: &[U8]): U32 =>
+  let xs = windows.trim input
+  let i = 0u32
+  let sum = 0u32
+  while i + 32 <= windows.extent xs:
+    let a = simd.u8_bitmask (simd.load_u8x16 i xs)
+    let b = simd.u8_bitmask (simd.load_u8x16 (i + 16) xs)
+    sum := self + a + b
+    i := self + 32
+  return sum
+""")
+        data = "#" + str([0, 255] + [0] * 31)
+        with self.session() as server:
+            for body, answer in [
+                (source, "1"),
+                (source.replace("[1..]", "[2..]"), "0"),
+                (source.replace("@storage.length view", "64"), None),
+                (source, "1"),
+            ]:
+                sources = {library: body}
+                warm = server.build(sources=sources)
+                self.assertTrue(warm.success, warm.diagnostics)
+                with self.session() as fresh:
+                    self.assertEqual(warm.wasm, fresh.build(sources=sources).wasm)
+                self.wasm.write_bytes(warm.wasm)
+                if answer is None:
+                    cli("run", self.wasm, "bits", data, status=3)
+                else:
+                    self.assertEqual(cli("run", self.wasm, "bits", data), answer)
+
     def test_bit_cursor_edits_recheck_the_outer_loop(self):
         fixture = ROOT / "compiler-goose/tests/fixtures/while_windows.sq"
         self.entry.write_bytes(fixture.read_bytes())

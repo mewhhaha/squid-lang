@@ -2499,7 +2499,7 @@ fn readBase(m: const Module&, cursor: u32) -> u32 {
         if operation != collections::Op.get && operation != collections::Op.identity { return 0; }
     } else if n.tag == core::Tag.storage {
         let operation, unknown = ops::opFromCode(n.c);
-        if unknown != err::Error.none || (operation != ops::Op.view && operation != ops::Op.full_view && operation != ops::Op.suffix_view && operation != ops::Op.read && operation != ops::Op.ref && operation != ops::Op.at && operation != ops::Op.link) { return 0; }
+        if unknown != err::Error.none || (!ops::formsView(operation) && operation != ops::Op.read && operation != ops::Op.ref && operation != ops::Op.at && operation != ops::Op.link) { return 0; }
     } else {
         return 0;
     }
@@ -7632,7 +7632,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             if holds(self_, m, n.ty) { return Value { origin: container.origin, exits: container.exits, .. }; }
             return Value { exits: container.exits, .. };
         }
-        if operation == ops::Op.view || operation == ops::Op.full_view || operation == ops::Op.suffix_view || operation == ops::Op.ref || operation == ops::Op.at || operation == ops::Op.link {
+        if ops::formsView(operation) || operation == ops::Op.ref || operation == ops::Op.at || operation == ops::Op.link {
             // A view, ref, or link borrows the storage it names, as a value read out
             // of it does: it is given back where the borrow is last used.
             let container = visit(self_, m, children[0]);

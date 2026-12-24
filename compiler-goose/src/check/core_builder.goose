@@ -1352,7 +1352,27 @@ recursive fn forkExpression(self_:Builder&,source:u32,syntax:ast::Node,ty:u32,de
  return self_.make(source,core::Node{tag:core::Tag.fork_,ty:ty,a:block_id,b:entry_count as u32, ..});
 }
 
-recursive fn providerBlock(self_:Builder&,source:u32,metadata:check::ProviderBlock,depth:i64)->u32,Error {let provider,error=self_.expression(metadata.provider,depth+1);if error!=Error.none {return 0,error;}let inner,error=self_.reserve(source);if error!=Error.none {return 0,error;}let previous=self_.scratch.return_target;self_.scratch.return_target=inner;let children,error=self_.statements(source,depth+1);self_.scratch.return_target=previous;if error!=Error.none {return 0,error;}let body_type,error=self_.projectType(metadata.body_result,0);if error!=Error.none {return 0,error;}self_.tables.nodes[inner]=core::Node{tag:core::Tag.block_,ty:body_type,a:children.start,b:children.len, ..};let result_type,error=self_.projectType(metadata.result,0);if error!=Error.none {return 0,error;}return self_.make(source,core::Node{tag:core::Tag.handle,ty:result_type,a:provider,b:inner, ..});}
+recursive fn providerBlock(self_:Builder&, source:u32, metadata:check::ProviderBlock, depth:i64)->u32,Error {
+ let provider,error=self_.expression(metadata.provider,depth+1);
+ if error!=Error.none {return 0,error;}
+ let inner,error=self_.reserve(source);
+ if error!=Error.none {return 0,error;}
+ // A local return and an explicit return[do] both leave the handler body.
+ // The provider wraps the value only after that exit.
+ let previous=self_.scratch.return_target;
+ self_.scratch.return_target=inner;
+ self_.scratch.ast_map[source]=inner;
+ let children,error=self_.statements(source,depth+1);
+ self_.scratch.return_target=previous;
+ self_.scratch.ast_map[source]=0;
+ if error!=Error.none {return 0,error;}
+ let body_type,error=self_.projectType(metadata.body_result,0);
+ if error!=Error.none {return 0,error;}
+ self_.tables.nodes[inner]=core::Node{tag:core::Tag.block_,ty:body_type,a:children.start,b:children.len,c:2, ..};
+ let result_type,error=self_.projectType(metadata.result,0);
+ if error!=Error.none {return 0,error;}
+ return self_.make(source,core::Node{tag:core::Tag.handle,ty:result_type,a:provider,b:inner, ..});
+}
 recursive fn runnerOperand(self_:Builder&,source:u32,ty:u32,prefix:WordBuffer&,depth:i64)->u32,Error {let value,error=self_.expression(source,depth+1);if error!=Error.none {return 0,error;}if self_.tables.bindings.len==0xffffffff {return 0,Error.core_limit;}let binding=self_.tables.bindings.len as u32;self_.tables.bindings.push(core::Binding{kind:iface::Kind.local,ty:ty,scheme:types::Scheme{root:ty, ..},target:core::BindingRef{binding:0, ..},span:self_.source.tree.span(source), ..});let node,error=self_.make(source,core::Node{tag:core::Tag.bind,ty:types::unit,a:self_.mappedBinding(binding),b:value, ..});if error!=Error.none {return 0,error;}let error=builder::append(prefix,node);if error!=Error.none {return 0,error;}return self_.referenceNode(source,binding,ty);}
 fn runnerOperation(self_:Builder&,source:u32,token:u32,parameter:u32,result:u32,row:u32)->u32,Error {let identity=self_.tables.type_nodes[token];if identity.tag!=types::Tag.nominal {return 0,Error.core_limit;}let count=self_.tables.type_extra[identity.c];let signature,error=self_.addType(types::Node{tag:types::Tag.function,a:parameter,b:result,c:row, ..});if error!=Error.none {return 0,error;}let index=self_.tables.operation_values.len as u32;self_.tables.operation_values.push(core::OperationValue{identity:Identity{unit:identity.a,decl:identity.b, ..},arguments:types::List{start:identity.c+1,len:count, ..},signature:signature, ..});return self_.make(source,core::Node{tag:core::Tag.operation_value,ty:signature,a:index, ..});}
 recursive fn effectRunner(self_:Builder&,source:u32,metadata:check::EffectRunner,depth:i64)->u32,Error {var prefix=WordBuffer{..};let result,error=effectRunnerValues(self_,source,metadata,depth,prefix);builder::deinit(prefix);return result,error;}
