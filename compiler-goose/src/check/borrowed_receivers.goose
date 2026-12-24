@@ -15,6 +15,7 @@ namespace core = squid_check_core;
 namespace uniq = squid_check_uniqueness;
 namespace types = squid_check_types;
 namespace storage = squid_check_storage_types;
+namespace ops = squid_check_storage_ops;
 namespace collections = squid_backend_collection_ops;
 namespace payload = squid_reuse_dependency_payload;
 import std;
@@ -22,6 +23,7 @@ import dictionary;
 import check.core;
 import check.types;
 import check.storage_types;
+import check.storage_ops;
 import check.uniqueness;
 import backend.collection_ops;
 import parse.ast;
@@ -354,6 +356,17 @@ fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64
         ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child));
     }
 }
+// A comprehension owns its accumulator. Its elements can still be borrowed.
+fn askPush(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
+    if path == 0 { return; }
+    let step = self_.steps[path];
+    if stepPart(step.key) != element && step.key != contained { return; }
+    let children = m.children(id);
+    ask(self_, Origin.node, children[0], path, conditions);
+    var part = step.next;
+    if step.key == contained { part = path; }
+    ask(self_, Origin.node, children[1], part, conditions);
+}
 // Asks on for the values that the part `path` of node `id` may come from.
 fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
     let n = m.node(id);
@@ -416,7 +429,34 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
                 if child != 0 && m.types.node(m.typeOf(child)).tag != types::Tag.function { ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child)); }
             }
         },
-        array_op => { if m.arrayOperation(id) == collections::Op.get { ask(self_, Origin.node, m.children(id)[0], prepend(self_, stepKey(element, 0), path), conditions); } },
+        storage => {
+            let op, err = ops::opFromCode(n.c);
+            if err != Error.none { return; }
+            match op {
+                read => { ask(self_, Origin.node, m.children(id)[0], prepend(self_, stepKey(element, 0), path), conditions); },
+                push, push_front, push_sized => { askPush(self_, m, id, path, conditions); },
+                zip => {
+                    if path == 0 { return; }
+                    // Field k of a zipped row is an element of input k.
+                    let sources = m.children(id)[0];
+                    let column = self_.steps[step.next];
+                    if stepPart(step.key) == element && step.next != 0 && stepPart(column.key) == position {
+                        let item = prepend(self_, step.key, column.next);
+                        ask(self_, Origin.node, sources, prepend(self_, column.key, item), conditions);
+                    } else {
+                        ask(self_, Origin.node, sources, prepend(self_, contained, 0), conditions);
+                    }
+                },
+                _ => {},
+            }
+        },
+        array_op => {
+            match m.arrayOperation(id) {
+                get => { ask(self_, Origin.node, m.children(id)[0], prepend(self_, stepKey(element, 0), path), conditions); },
+                append, prepend => { askPush(self_, m, id, path, conditions); },
+                _ => {},
+            }
+        },
         array => { if path != 0 && stepPart(step.key) == element { for value in m.children(id) { ask(self_, Origin.node, value, step.next, conditions); } } },
         product => {
             if path == 0 || stepPart(step.key) != position { return; }

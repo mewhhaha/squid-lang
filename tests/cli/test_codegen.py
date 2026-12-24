@@ -1094,6 +1094,7 @@ io until (n: U32): U32 =>
                     "mixed": digest(i + 3 + 2 * (i + 4) + 3 * (n + 5 - i) + 45 + mark(i)
                                     for i in range(0, n, 3)),
                     "cursor": digest(6 * mark(i) + 3 * mark(i + 2) for i in range(n)),
+                    "inferred": str(24 * n + 24),
                     "reversed": digest(xs[-1 - i] + 5 * y + 9 * i for i, y in enumerate(ys)),
                     "early": digest(17 + 3 * (0xfffffffe - i) + 11 * (i + 7)
                                     for i in range(min(n, 11)) if i != 2),

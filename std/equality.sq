@@ -27,7 +27,7 @@ pub const F32.Eq: Eq F32 = { eq: equal_f32 }
 pub const F64.Eq: Eq F64 = { eq: equal_f64 }
 pub const String.Eq: Eq String = { eq: String.eq }
 
-func equal_view (left: &[a]) -> (right: &[a]): Bool where { Eq a } =>
+func equal_rows left -> right: Bool =>
   if left.length != right.length:
     return false
   for (a, b) in zip (left, right):
@@ -36,30 +36,12 @@ func equal_view (left: &[a]) -> (right: &[a]): Bool where { Eq a } =>
   return true
 
 pub func equal_array (left: #[a]) -> (right: #[a]): Bool where { Eq a } =>
-  equal_view left right
+  equal_rows &left[..] &right[..]
 
 pub const Array.Eq: Eq #[a] where { Eq a } = { eq: equal_array }
-pub const View.Eq: Eq &[a] where { Eq a } = { eq: equal_view }
-
-func equal_packed (left: %[a]) -> (right: %[a]): Bool where { Eq a } =>
-  if left.length != right.length:
-    return false
-  for (a, b) in zip (left, right):
-    if not (Eq.eq a b):
-      return false
-  return true
-
-pub const Packed.Eq: Eq %[a] where { Eq a } = { eq: equal_packed }
-
-func equal_seq (left: ~[a]) -> (right: ~[a]): Bool where { Eq a } =>
-  if left.length != right.length:
-    return false
-  for (a, b) in zip (left, right):
-    if not (Eq.eq a b):
-      return false
-  return true
-
-pub const Seq.Eq: Eq ~[a] where { Eq a } = { eq: equal_seq }
+pub const View.Eq: Eq &[a] where { Eq a } = { eq: equal_rows }
+pub const Packed.Eq: Eq %[a] where { Eq a } = { eq: equal_rows }
+pub const Seq.Eq: Eq ~[a] where { Eq a } = { eq: equal_rows }
 
 func equal_pair ((a1, b1): (a, b)) -> ((a2, b2): (a, b)): Bool where { Eq a, Eq b } =>
   return Eq.eq a1 a2 and Eq.eq b1 b2

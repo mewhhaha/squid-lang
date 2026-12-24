@@ -747,12 +747,18 @@ to keep the rows, or `.iter` and `.next` to walk them explicitly. A cursor
 can be read twice at the same position. While you still need that cursor
 or a row that shares storage with an input, leave that input unchanged.
 
+You can leave the collection types open in a helper. Each call chooses the
+storage for each input independently. Here the pattern requires Boolean
+flags and the running total is a `U32`.
+
 ```squid
-func active_total (scores: &[U32]) -> (active: %[Bool]) -> (weights: ~[U32]): U32 =>
+func active_total scores -> active -> weights: U32 =>
   let total = 0u32
   for (score, true, weight) in zip (scores, active, weights):
     total := self + score * weight
   return total
+
+func example () => active_total #[2u32, 3] %[true, false] ~[4u32, 5]
 ```
 
 ## Data, records, tuples, patterns
