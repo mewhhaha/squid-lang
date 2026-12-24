@@ -154,9 +154,6 @@ pub type Map [k, v] is data = $Map {
   flat64: Flat64,
 }
 
-const word32 = func (value: U32) => return value
-const word64 = func (value: U64) => return value
-
 func bucket_with_capacity (min_entries: U32): Map [k, v] =>
   let $BucketTable { buckets, count, mask } = buckets_with_capacity min_entries
   return bucket_map buckets count mask
@@ -172,12 +169,12 @@ func with_flat64 (table: own U64Map) -> (buckets: own #[Bucket [k, v]]) -> (flat
   return $Map { buckets, count, mask, has_zero, flat32, flat64: $Flat64 { keys, values, zero } }
 
 pub func with_capacity (min_entries: U32): Map [k, v] =>
-  let key_type = :(func (value: k) => return value)
-  let value_type = :(func (value: v) => return value)
-  #if key_type == :word32 and value_type == :word32:
+  let key_type: Type k = $NamedType
+  let value_type: Type v = $NamedType
+  #if key_type == U32 and value_type == U32:
     return with_flat32 (u32_with_capacity min_entries) #[] ($Flat64 { keys: #[], values: #[], zero: 0 })
   #else:
-    #if key_type == :word64 and value_type == :word64:
+    #if key_type == U64 and value_type == U64:
       return with_flat64 (u64_with_capacity min_entries) #[] ($Flat32 { keys: #[], values: #[], zero: 0 })
     #else:
       return bucket_with_capacity min_entries
@@ -356,13 +353,13 @@ func flat_entries (keys: #[w]) -> (values: #[w]) -> (zero: w) -> (has_zero: Bool
 /// Return occupied entries in unspecified order.
 @[receiver(map)]
 pub func entries (map: Map [k, v]): #[(k, v)] =>
-  let key_type = :(func (value: k) => return value)
-  let value_type = :(func (value: v) => return value)
-  #if key_type == :word32 and value_type == :word32:
+  let key_type: Type k = $NamedType
+  let value_type: Type v = $NamedType
+  #if key_type == U32 and value_type == U32:
     if map.buckets.length == 0:
       let $Map { flat32: $Flat32 { keys, values, zero }, count, has_zero } = map
       return flat_entries keys values zero has_zero 0u32 count
-  #if key_type == :word64 and value_type == :word64:
+  #if key_type == U64 and value_type == U64:
     if map.buckets.length == 0:
       let $Map { flat64: $Flat64 { keys, values, zero }, count, has_zero } = map
       return flat_entries keys values zero has_zero 0u64 count
@@ -372,17 +369,18 @@ pub func entries (map: Map [k, v]): #[(k, v)] =>
       out := self.push (key, value)
   return out
 
+@[inline]
 @[receiver(map)]
 pub func get (key: k) -> (map: Map [k, v]): Maybe v where { Hash k, Eq k } =>
-  let value_type = :(func (value: v) => return value)
-  #if :key == U32 and value_type == :word32:
+  let value_type: Type v = $NamedType
+  #if :key == U32 and value_type == U32:
     if map.buckets.length == 0:
       let $Map { flat32: $Flat32 { keys, values, zero }, count, mask, has_zero } = map
       let table = $U32Map { keys, values, zero, count, mask, has_zero }
       let $Just value = u32_get (@flat.scalar key) table else:
         return $Nothing
       return $Just (@flat.scalar value)
-  #if :key == U64 and value_type == :word64:
+  #if :key == U64 and value_type == U64:
     if map.buckets.length == 0:
       let $Map { flat64: $Flat64 { keys, values, zero }, count, mask, has_zero } = map
       let table = $U64Map { keys, values, zero, count, mask, has_zero }
@@ -463,8 +461,7 @@ func bucket_map (buckets: own #[Bucket [k, v]]) -> (count: U32) -> (mask: U32): 
 /// Insert the initial value on a miss or update the old value on a hit.
 @[receiver(map)]
 pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
-  let value_type = :(func (value: v) => return value)
-  #if :key == U32 and value_type == :word32:
+  #if :key == U32 and :initial == U32:
     let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
     if buckets.length != 0:
       return bucket_upsert_by hash eq key initial update ($Map { buckets, count, mask, has_zero, flat32, flat64 })
@@ -473,7 +470,7 @@ pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k
     let change = func (old: U32): U32 => @flat.scalar (update (@flat.scalar old))
     return with_flat32 (u32_upsert (@flat.scalar key) (@flat.scalar initial) change table) buckets flat64
   #else:
-    #if :key == U64 and value_type == :word64:
+    #if :key == U64 and :initial == U64:
       let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
       if buckets.length != 0:
         return bucket_upsert_by hash eq key initial update ($Map { buckets, count, mask, has_zero, flat32, flat64 })
@@ -487,8 +484,8 @@ pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k
 /// Insert the owned initial value on a miss or move the existing value into `update` in place on a hit.
 @[receiver(map)]
 pub func upsert_own (key: k) -> (initial: own v) -> (update: own v -> v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
-  let value_type = :(func (value: v) => return value)
-  #if :key == U32 and value_type == :word32:
+  let value_type: Type v = $NamedType
+  #if :key == U32 and value_type == U32:
     let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
     if buckets.length != 0:
       return bucket_upsert_own_by hash eq key initial update ($Map { buckets, count, mask, has_zero, flat32, flat64 })
@@ -497,7 +494,7 @@ pub func upsert_own (key: k) -> (initial: own v) -> (update: own v -> v) -> (map
     let change = func (old: U32): U32 => @flat.scalar (update (@flat.scalar old))
     return with_flat32 (u32_upsert (@flat.scalar key) (@flat.scalar initial) change table) buckets flat64
   #else:
-    #if :key == U64 and value_type == :word64:
+    #if :key == U64 and value_type == U64:
       let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
       if buckets.length != 0:
         return bucket_upsert_own_by hash eq key initial update ($Map { buckets, count, mask, has_zero, flat32, flat64 })
@@ -511,8 +508,7 @@ pub func upsert_own (key: k) -> (initial: own v) -> (update: own v -> v) -> (map
 @[inline]
 @[receiver(map)]
 pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
-  let value_type = :(func (item: v) => return item)
-  #if :key == U32 and value_type == :word32:
+  #if :key == U32 and :value == U32:
     let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
     if buckets.length != 0:
       return bucket_upsert_by hash eq key value (always value) ($Map { buckets, count, mask, has_zero, flat32, flat64 })
@@ -520,7 +516,7 @@ pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] wher
     let table = $U32Map { keys, values, zero, count, mask, has_zero }
     return with_flat32 (u32_insert (@flat.scalar key) (@flat.scalar value) table) buckets flat64
   #else:
-    #if :key == U64 and value_type == :word64:
+    #if :key == U64 and :value == U64:
       let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
       if buckets.length != 0:
         return bucket_upsert_by hash eq key value (always value) ($Map { buckets, count, mask, has_zero, flat32, flat64 })
@@ -552,23 +548,23 @@ func flat_map_values (keys: #[w]) -> (values: #[w]) -> (zero: w) -> (has_zero: B
 /// Transform each value while retaining the keys and their hashes.
 @[receiver(table)]
 pub func map_values (transform: a -> b) -> (table: Map [k, a]): Map [k, b] =>
-  let key_type = :(func (value: k) => return value)
-  let value_type = :(func (value: a) => return value)
-  let output_type = :(func (value: b) => return value)
-  #if key_type == :word32 and value_type == :word32:
+  let key_type: Type k = $NamedType
+  let value_type: Type a = $NamedType
+  let output_type: Type b = $NamedType
+  #if key_type == U32 and value_type == U32:
     if table.buckets.length == 0:
       let $Map { flat32: $Flat32 { keys, values, zero }, count, mask, has_zero } = table
-      #if output_type == :word32:
+      #if output_type == U32:
         let change = func (value: U32): U32 => @flat.scalar (transform (@flat.scalar value))
         let (mapped, zero_value) = flat_map_values keys values zero has_zero 0u32 change
         let flat = $U32Map { keys: @copy keys, values: mapped, zero: zero_value, count, mask, has_zero }
         return with_flat32 flat #[] ($Flat64 { keys: #[], values: #[], zero: 0 })
       #else:
         return map_flat (flat_entries keys values zero has_zero 0u32 count) transform (func key => hash_u32 (@flat.scalar key)) (func a -> b => @u32.eq (@flat.scalar a) (@flat.scalar b)) (mask + 1)
-  #if key_type == :word64 and value_type == :word64:
+  #if key_type == U64 and value_type == U64:
     if table.buckets.length == 0:
       let $Map { flat64: $Flat64 { keys, values, zero }, count, mask, has_zero } = table
-      #if output_type == :word64:
+      #if output_type == U64:
         let change = func (value: U64): U64 => @flat.scalar (transform (@flat.scalar value))
         let (mapped, zero_value) = flat_map_values keys values zero has_zero 0u64 change
         let flat = $U64Map { keys: @copy keys, values: mapped, zero: zero_value, count, mask, has_zero }
@@ -583,8 +579,8 @@ pub const Map.Functor: Functor [Map [k, a], a, b] { output: Map [k, b] } = { map
 
 @[receiver(map)]
 pub func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
-  let value_type = :(func (value: v) => return value)
-  #if :key == U32 and value_type == :word32:
+  let value_type: Type v = $NamedType
+  #if :key == U32 and value_type == U32:
     let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
     if buckets.length != 0:
       return bucket_remove_by hash eq key ($Map { buckets, count, mask, has_zero, flat32, flat64 })
@@ -592,7 +588,7 @@ pub func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq
     let table = $U32Map { keys, values, zero, count, mask, has_zero }
     return with_flat32 (u32_remove (@flat.scalar key) table) buckets flat64
   #else:
-    #if :key == U64 and value_type == :word64:
+    #if :key == U64 and value_type == U64:
       let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
       if buckets.length != 0:
         return bucket_remove_by hash eq key ($Map { buckets, count, mask, has_zero, flat32, flat64 })
@@ -653,9 +649,9 @@ pub func MapCursor.iter (cursor: MapCursor [k, v]): MapCursor [k, v] => cursor
 @[inline]
 pub func MapCursor.next (cursor: MapCursor [k, v]): Maybe ((k, v), MapCursor [k, v]) =>
   let $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index, include_zero } = cursor
-  let key_type = :(func (value: k) => return value)
-  let value_type = :(func (value: v) => return value)
-  #if key_type == :word32 and value_type == :word32:
+  let key_type: Type k = $NamedType
+  let value_type: Type v = $NamedType
+  #if key_type == U32 and value_type == U32:
     if buckets.length == 0:
       if include_zero:
         return $Just ((@flat.scalar 0u32, @flat.scalar zero32), $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index, include_zero: false })
@@ -664,7 +660,7 @@ pub func MapCursor.next (cursor: MapCursor [k, v]): Maybe ((k, v), MapCursor [k,
         if key != 0u32:
           return $Just ((@flat.scalar key, @flat.scalar vals32[i]), $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index: i + 1, include_zero: false })
       return $Nothing
-  #if key_type == :word64 and value_type == :word64:
+  #if key_type == U64 and value_type == U64:
     if buckets.length == 0:
       if include_zero:
         return $Just ((@flat.scalar 0u64, @flat.scalar zero64), $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index, include_zero: false })

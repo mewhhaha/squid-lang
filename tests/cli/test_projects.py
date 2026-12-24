@@ -375,6 +375,38 @@ io run (n: U32): U32 => (edit (l.box 1u32 #[n])).at 0
                     self.assertEqual(edited.diagnostics[0]["code"], "own_argument", edited.diagnostics)
                     self.assertEqual(server.build().wasm, original.wasm)
 
+    def test_inferred_row_follows_accessor_edits(self):
+        helper = self.tmp / "rows.sq"
+        accessor = "pub func first x => (x.at 0).copy\n"
+        helper.write_text(accessor)
+        source = """import * as rows from "./rows"
+func grow (own row) => row.push 9u32
+func edit xs => grow (rows.first xs)
+io run (n: U32): U32 =>
+  let base = #[n]
+  let next = edit #[base]
+  return 10 * base.length + next.length
+"""
+        self.entry.write_text(source)
+        with self.session() as server:
+            built = server.build()
+            self.assertTrue(built.success, built.diagnostics)
+            self.wasm.write_bytes(built.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), "12")
+            for path, before, after in [
+                (helper, accessor, accessor.replace(".copy", "")),
+                (self.entry, source, source.replace("rows.first xs", "xs.at 0")),
+                (self.entry, source, source.replace("grow (rows.first xs)", "(xs.at 0).push 9u32")),
+            ]:
+                with self.subTest(path=path, after=after):
+                    sources = {path: after}
+                    edited = server.build(sources=sources)
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], "own_argument")
+                    with self.session() as cold:
+                        self.assertEqual(cold.build(sources=sources).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build(sources={path: before}).wasm, built.wasm)
+
     def test_returned_stream_follows_ownership_edits(self):
         source = """func table (base: #[U32]): #[#[U32]] =>
   let source = rows base

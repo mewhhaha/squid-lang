@@ -54,3 +54,18 @@ io forwarded (n: U32): #[U32] =>
   let source: Result [U32, #[U32]] = $Err xs
   let $Err err = read source else: return #[1u32]
   return (err.push n).extend xs
+
+func pass (r: Maybe U32): Maybe U32 => do try:
+  if let $Just n = r:
+    return $ ($Just (n + 1))
+  return $ r
+
+io wrapped (n: U32): #[U32] =>
+  let ys = do:
+    for i in 0..n:
+      if i == 1: return $ #[i]
+    return $ #[n + 7]
+  let answer = do try:
+    use x <- pass (if n == 0 then $Nothing else $Just n)
+    return $ ($Just (x + 2))
+  return ys.push (Maybe.unwrap_or 0 answer)

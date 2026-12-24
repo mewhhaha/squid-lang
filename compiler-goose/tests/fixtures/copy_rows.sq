@@ -2,6 +2,17 @@ import * as iter from "std/iter"
 
 func snapshot (rows: #[a]): #[a] => @copy rows
 
+func grow (own row) => row.push 9u32
+
+func grow_first rows =>
+  let row = (rows.at 0).copy
+  return grow row
+
+io inferred (n: U32): #[U32] =>
+  let row = #[n]
+  let next = grow_first #[row]
+  return #[row.length, next.length, row.at 0, next.at 1]
+
 func split (n: U32): (#[#[U32]], #[#[U32]]) =>
   let rows = #[#[n], #[n + 1]]
   return (rows, rows.copy)

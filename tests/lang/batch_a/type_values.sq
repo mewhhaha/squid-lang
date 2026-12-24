@@ -16,6 +16,10 @@ func scalar_width (value: a): U32 =>
     #else:
       return 0
 
+func word_items (_values: #[a]): Bool =>
+  let item: Type a = $NamedType
+  return item == U32
+
 @[test.suite]
 test "named type values compare with expression witnesses":
   use test.holds "alias names its target type" (Word == word)
@@ -29,3 +33,6 @@ test "compile-time type tests specialize per use":
   use test.eq "U32 arm" 32u32 (scalar_width 1u32)
   use test.eq "U64 arm" 64u32 (scalar_width 1u64)
   use test.eq "fallback arm" 0u32 (scalar_width true)
+  let empty: #[Word] = #[]
+  use test.holds "an empty array supplies its element type" (word_items empty)
+  use test.holds_not "a wrapper keeps its nominal type" (word_items #[$First 1])

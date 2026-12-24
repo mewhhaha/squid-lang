@@ -316,6 +316,9 @@ binding `self` on the RHS whenever exactly one slot is rebound.
 `return value` finishes the nearest result scope in the current call (a
 block-bodied function, `do:`, `fork`, or `region:`). Conditions and loops inside
 it share that scope. A callback has its own function body and result scope.
+In a `do:` block, `return $ result` passes an already wrapped value through.
+For example, `return $ ($Just n)` in a `do try:` block returns `$Just n`
+directly. Only `use` asks the adapter to unwrap a value.
 Falling through a `do:` produces `Unit` and discards its last expression
 statement.
 
@@ -1112,6 +1115,10 @@ func is_word (value: a): Bool =>
   #else:
     return false
 ```
+
+When only the type parameter is available, use `$NamedType`. For example,
+`let item: Type a = $NamedType` lets `#if item == U32:` choose the layout
+of an empty collection without creating or reading an element.
 
 In a generic function, the Wasm backend evaluates the type comparison for
 each specialization. Both arms are checked against the function's declared
@@ -2494,6 +2501,22 @@ when the call that read it last has returned, so `return (count frame,
 access)` hands back an `access` that `frame` borrowed from. A name that
 nothing reads borrows nothing. Several names may borrow from one local at
 once, the whole of it or a field each.
+
+An inferred method or helper can return part of a borrowed input. For
+example, `rows.at 0` still borrows the first row when `rows` is an array
+of arrays. Copy that row before passing it to a function that changes it.
+
+```squid
+func grow (own row) => row.push 9u32
+
+func grow_first rows =>
+  let row = (rows.at 0).copy
+  return grow row
+```
+
+Calling `grow_first #[#[7u32]]` returns `#[7u32, 9u32]`. The input keeps
+its one-element row. Dropping `.copy` gives `own_argument` when the caller
+supplies the array type.
 
 A borrowed value needs no name. The result of a call that borrows its
 arguments is given back as soon as what is written around it is done with

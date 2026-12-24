@@ -324,9 +324,43 @@ fn scalarArity(op: core::Op) -> u8,Error {
     }
 }
 fn primitiveArity(value: core::Primitive) -> u8,Error { if value.kind == core::PrimitiveKind.scalar { return scalarArity(value.op); } return squid_backend_collection_ops::arity(value.array_op),Error.none; }
+fn borrowMark(self_: Bounds, value: core::Node) -> Error {
+    let m .= self_.m;
+    let receiver = value.tag == core::Tag.project;
+    if value.borrow < core::conditional_borrow { return require(receiver); }
+    if !receiver && value.tag != core::Tag.call && value.tag != core::Tag.apply && value.tag != core::Tag.update {
+        return Error.invalid_artifact;
+    }
+    let start = value.borrow - core::conditional_borrow;
+    if requiredIndex(m.extra.len, start) != Error.none || range(m.extra.len, start + 1, m.extra[start]) != Error.none {
+        return Error.invalid_artifact;
+    }
+    let words = m.borrowedIf(value.borrow);
+    var at: i64 = 0;
+    while at < words.len {
+        if !receiver {
+            if self_.node(words[at], false) != Error.none { return Error.invalid_artifact; }
+            at += 1;
+        }
+        while at < words.len && words[at] != 0 {
+            if at + 1 >= words.len || self_.node(words[at], false) != Error.none { return Error.invalid_artifact; }
+            let tag = m.node(words[at]).tag;
+            if tag != core::Tag.project && tag != core::Tag.apply && tag != core::Tag.call { return Error.invalid_artifact; }
+            if self_.node(words[at + 1], tag != core::Tag.call) != Error.none { return Error.invalid_artifact; }
+            at += 2;
+        }
+        if at == words.len { return Error.invalid_artifact; }
+        at += 1;
+    }
+    return require(words.len != 0);
+}
 fn nodes(self_: Bounds) -> Error {
     let m .= self_.m;
     for value,id in m.nodes {
+        if value.borrow != core::not_borrowed {
+            let error = self_.borrowMark(value);
+            if error != Error.none { return error; }
+        }
         { let propagated_error = self_.ty(value.ty); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.span(m.spans[id]); if propagated_error != Error.none { return propagated_error; } } if id == 0 { { let propagated_error = require(squid_structural::equal(value,core::Node{tag:core::Tag.invalid, ..})); if propagated_error != Error.none { return propagated_error; } } } else { { let propagated_error = require(value.tag != core::Tag.invalid); if propagated_error != Error.none { return propagated_error; } } }
         if m.dispatch_signatures.len != 0 { { let propagated_error = self_.ty(m.dispatch_signatures[id]); if propagated_error != Error.none { return propagated_error; } } }
         match value.tag {
@@ -377,12 +411,7 @@ fn nodes(self_: Bounds) -> Error {
             bind => { { let propagated_error = self_.binding(value.a,false); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.node(value.b,false); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = require(m.bindings[value.a].initializer == value.b); if propagated_error != Error.none { return propagated_error; } } },
             return_ => { { let propagated_error = self_.node(value.a,false); if propagated_error != Error.none { return propagated_error; } } if value.c == 1 { { let propagated_error = self_.symbol(value.b,false); if propagated_error != Error.none { return propagated_error; } } } else { { let propagated_error = self_.control(value.b,false,false); if propagated_error != Error.none { return propagated_error; } } } },
             construct => { { let propagated_error = requiredIndex(m.constructors.len,value.a); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.node(value.b,true); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = require(value.c <= 1); if propagated_error != Error.none { return propagated_error; } } },
-            project => { { let propagated_error = self_.node(value.a,false); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = index(m.projections.len,value.b); if propagated_error != Error.none { return propagated_error; } } if value.c >= core::borrowed_if_field {
-                let start = value.c - core::borrowed_if_field;
-                { let propagated_error = requiredIndex(m.extra.len,start); if propagated_error != Error.none { return propagated_error; } }
-                { let propagated_error = range(m.extra.len,start + 1,m.extra[start]); if propagated_error != Error.none { return propagated_error; } }
-                for part in m.borrowedIf(value.c) { let propagated_error = self_.node(part,true); if propagated_error != Error.none { return propagated_error; } }
-            } },
+            project => { { let propagated_error = self_.node(value.a,false); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = index(m.projections.len,value.b); if propagated_error != Error.none { return propagated_error; } } },
             match_ => { { let propagated_error = index(m.matches.len,value.a); if propagated_error != Error.none { return propagated_error; } } },
             pattern_bind => { { let propagated_error = requiredIndex(m.patterns.len,value.a); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.node(value.b,false); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.node(value.c,true); if propagated_error != Error.none { return propagated_error; } } },
             update => { { let propagated_error = index(m.updates.len,value.a); if propagated_error != Error.none { return propagated_error; } } },

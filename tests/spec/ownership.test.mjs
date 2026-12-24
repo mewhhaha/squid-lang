@@ -81,7 +81,27 @@ io run (n: U32): U32 =>
   let x = #[n]
   let y = edit #[x]
   return 10 * x.length + y.length
-`, 'own_argument', 22)
+`, 'own_argument')
+
+function pushField(input, argument = '{items: x}') {
+  return `
+func grow (own row) => row.push 9u32
+func edit r => grow ${input}
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit ${argument}
+  return 10 * x.length + y.length
+`
+}
+
+example('§9.3 An inferred owner cannot take a field from a borrower',
+  pushField('r.items'), 'own_argument')
+
+example('§9.3 A field named copy still belongs to the borrower',
+  pushField('r.copy', '{copy: x}'), 'own_argument')
+
+example('§9.3 An inferred owner may take a copy of the field',
+  pushField('r.items.copy'), 12)
 
 example('§9.3 A typed push cannot consume a borrowed array',
   pushLength('(x: #[U32]): #[U32]', 'x'), 'own_argument')
