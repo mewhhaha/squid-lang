@@ -272,7 +272,7 @@ jobs:
 
           ### What's new since 0.22.0
 
-          This release only fixes one bug that could give wrong results without an error. We recommend it to everyone. The bug is in 0.21.1 and 0.22.0, and maybe in older versions.
+          This release only fixes one bug that could give wrong results without an error. We recommend it to everyone. The bug is in every version from 0.20.3 to 0.22.0, and may be in older ones.
 
           - In a branch that tests a number for one value, `/`, `%` and `>>` on that number could give the tested value instead of the result (#211). Here, `half_is_two 4` returned `false`:
 
