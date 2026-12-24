@@ -176,6 +176,7 @@ root struct Analyzer {
     last_read: bool[>..<] = [],
     was_owner: bool[>..<] = [],
     shared_receivers: u32[>..<] = [],
+    reader_values: u32[>..<] = [],
     stamp: u32[>..<] = [],
     generation: u32 = 0,
     trail: Change[>..<] = [],
@@ -385,6 +386,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.last_read.clear();
     a.was_owner.clear();
     a.shared_receivers.clear();
+    a.reader_values.clear();
     a.stamp.clear();
     a.generation = 0;
     a.trail.clear();
@@ -703,6 +705,7 @@ fn moduleIsPureScalar(module: const Module&) -> bool {
 // use. Pure readers remain valid, including the last read in each branch.
 fn markLaterReads(a: Analyzer&, m: const Module&, nodes: core::Node[:]) {
     if nodes.len == 0 { return; }
+    for id in a.reader_values { nodes[id].borrow = core::is_borrowed; }
     for id in a.shared_receivers { a.last_read[id] = false; }
     for node, index in nodes {
         if node.tag != core::Tag.project || m.dispatchSignature(index as! u32) == 0 { continue; }
@@ -905,6 +908,26 @@ fn returnedStep(m: const Module&, body: core::Body) -> u32 {
     }
     return 0;
 }
+// A pattern on a parameter lowers to its destructuring followed by
+// the remaining curried arguments. Once a caller supplies an owned
+// argument it must supply those arguments in the same call.
+fn patternTail(m: const Module&, body: core::Body) -> u32 {
+    if !body.is_function || m.binding(body.binding).capability_parameters.own == 0 { return 0; }
+    var id = body.root;
+    for _ in 0..32 {
+        if m.node(id).tag != core::Tag.block_ { break; }
+        let items = m.children(id);
+        if items.len != 2 { return 0; }
+        let pat = m.node(items[0]);
+        let ret = m.node(items[1]);
+        if pat.tag != core::Tag.pattern_bind || pat.c != 0 || ret.tag != core::Tag.return_ || ret.b != id { return 0; }
+        let input = m.localBinding(pat.b);
+        if input == 0 || m.binding(input).kind != iface::Kind.parameter { return 0; }
+        id = ret.a;
+    }
+    if id == body.root || m.node(id).tag != core::Tag.closure || m.node(id).b != 0 { return 0; }
+    return id;
+}
 fn checkBody(analyzer: Analyzer&, module: const Module&, body: core::Body, step: u32) {
     analyzer.in_fork = 0;
     analyzer.closed_rows = body.closed_rows;
@@ -943,6 +966,11 @@ fn checkBody(analyzer: Analyzer&, module: const Module&, body: core::Body, step:
     if kind == 1 { analyzer.keeps_root = body.root; }
     if kind != 1 && !to_host && body.is_function { analyzer.owned_result = body.root; }
     analyzer.function_roots.push(body.root);
+    analyzer.chain = patternTail(module, body);
+    if analyzer.chain != 0 {
+        analyzer.chained_base.push(0);
+        analyzer.chained.append(module.closureCaptures(analyzer.chain));
+    }
     // The dry run: log the reads, judge nothing, keep no fact.
     {
         let mark = analyzer.trail.len;
@@ -964,6 +992,11 @@ fn checkBody(analyzer: Analyzer&, module: const Module&, body: core::Body, step:
     if analyzer.owned_result != 0 && !value.exits { ownedResult(analyzer, module, body.root, value); }
     escape(analyzer, value);
     analyzer.function_roots.resize(analyzer.function_roots.len - 1);
+    if analyzer.chain != 0 {
+        analyzer.chain = 0;
+        analyzer.chained.clear();
+        analyzer.chained_base.clear();
+    }
     if analyzer.named_step != 0 {
         analyzer.named_producers.insert(body.binding, body.parameters.len);
         analyzer.named_step = 0;
@@ -5906,6 +5939,13 @@ fn lentValue(self_: Analyzer&, m: const Module&, node: u32) {
     if binding == 0 { return; }
     let actual = calleeType(m, node);
     if lentHere(self_, m, binding, actual) { reject(self_, m, node, core::Code.lent_result_value); }
+    // A reference used as a callback has to own its result at every
+    // specialization. Recheck it where the result type becomes concrete.
+    if !self_.dry && !self_.heads[node] && m.node(node).tag == core::Tag.reference &&
+        m.bindings[binding].scheme.variables.len != 0 && m.types.node(actual).tag == types::Tag.function &&
+        openType(self_, m, finalType(m, actual)) && (self_.reader_state[binding] == 2 || m.bindings[binding].scheme.obligations.len != 0) {
+        self_.reader_values.push(node);
+    }
     if !self_.dry && !self_.heads[node] && (self_.hidden_inputs.len != 0 || finalOwns(self_, m, actual)) && !pushSource(self_, m, actual) {
         checkPartialFactory(self_, m, node, binding, actual, 32);
     }

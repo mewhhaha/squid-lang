@@ -2387,6 +2387,30 @@ fn borrowsReceiver(g: Generator&, f: Fn&, m: const Module&, id: u32, target: Bin
     if m.node(id).borrow < core::conditional_borrow { return true; }
     return borrowedInput(g, f, m, m.node(id).borrow, id) != 0;
 }
+fn returnsLoan(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    let target = g.resolve(m, m.reference(id));
+    if !g.hasUnit(target.unit) { return false; }
+    let ty = m.typeOf(id);
+    // An unused polymorphic function in a discarded value has no
+    // concrete result. Only a specialization can give an array away.
+    let result, error = g.types.lower(m, uniq::finalType(m, ty), f.env);
+    if error != Error.none { g.dropFailure(); return false; }
+    var walked: Ty[>..<] = [];
+    if !ownsArray(g, result, walked) { return false; }
+    let owner .= g.units[target.unit - 1];
+    g.recordInlined(target.unit, target.binding);
+    var signature = m.types.node(ty);
+    var pos: i64 = 0;
+    var budget: i64 = 64;
+    while signature.tag == types::Tag.function {
+        let receiver, error = g.types.lower(m, signature.a, f.env);
+        if error != Error.none { g.dropFailure(); return true; }
+        if uniq::argumentLoan(g, owner, target.binding, pos, receiver, budget) != 0 { return true; }
+        signature = m.types.node(signature.b);
+        pos += 1;
+    }
+    return false;
+}
 fn borrowedInput(g: Generator&, f: Fn&, m: const Module&, mark: u32, receiver: u32) -> u32 {
     var input = receiver;
     var borrowed = true;
@@ -2414,9 +2438,8 @@ fn borrowedInput(g: Generator&, f: Fn&, m: const Module&, mark: u32, receiver: u
     }
     return 0;
 }
-// Whether a value of `ty` holds an array of its own, which a caller could see
-// change. Functions, views and frozen arrays are shared but never written,
-// as in `owns` of check/uniqueness.goose.
+// Whether a value of `ty` holds an array a caller can write. String
+// keeps its bytes private, as in Part.writable of check/uniqueness.goose.
 recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
     let n = g.types.node(ty);
     match n.tag {
@@ -2431,6 +2454,7 @@ recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
             return false;
         },
         nominal => {
+            if isPreludeStringDirect(g, ty) { return false; }
             for earlier in walked { if earlier == ty { return false; } }
             walked.push(ty);
             let cases, error = g.types.variants(ty);

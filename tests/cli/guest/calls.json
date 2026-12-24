@@ -132,7 +132,7 @@
   "generic_constructors_preserve_independent_state_identities": [["folded_state", "84.5"]],
   "generic_dependent_readers_establish_empty_owner_element_types_before_emission": [["answer", "5", "7.0"], ["answer", "1", "6.0"]],
   "generic_destination": [["integer", "42"], ["floating", "1.25"]],
-  "generic_identities_preserve_concrete_aliases": [["integer", "4294967295", "4294967295"], ["fraction", "2.5", "2.5"], ["phantom", "41", "41"], ["retagged", "41", "141"]],
+  "generic_identities_preserve_concrete_aliases": [["integer", "4294967295", "4294967295"], ["fraction", "2.5", "2.5"], ["phantom", "41", "41"], ["retagged", "41", "141"], ["alias", "7", "70"], ["alias", "4294967295", "62"], ["captured", "7", "7"]],
   "generic_own_arguments_and_parameters": [["named", "4", "22"], ["lambda", "4", "45"], ["untyped", "7", "7"]],
   "generic_pool_specialization": [["answer", "#[41.0, 2.5, 1.5, 42.0]"]],
   "generic_readers_retain_nominal_payloads_and_captured_instantiations": [["integer", "3"], ["floating", "3.75"]],

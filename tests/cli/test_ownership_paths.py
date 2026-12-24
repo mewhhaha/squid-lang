@@ -196,11 +196,65 @@ io size (n: U32): U32 => (edit #[n]).length
                 with self.subTest(alias=alias, transfer=transfer):
                     self.compile(source.replace("ALIAS", alias).replace("GROW", transfer), "own_argument")
 
+    def test_generic_callbacks_own_their_results_at_the_callers_type(self):
+        source = """func pass x => x
+func first rows => rows.at 0
+func wrap x => { row: x }
+func edit x =>
+  let value = ROW
+  value[0] := 9u32
+  return value
+
+io run (n: U32): U32 =>
+  let row = #[n]
+  let out = edit row
+  return row.at 0 + out.at 0
+"""
+        for expression in (
+            "(func v => v) x",
+            "(func _ -> v => v) () x",
+            "(func rows => rows.at 0) #[x]",
+            "((func v => {row:v}) x).row",
+            "((func v => #[v]) x).at 0",
+            "(func () => x) ()",
+            "(func v => v.copy) {copy:x}",
+        ):
+            with self.subTest(expression=expression):
+                self.compile(source.replace("ROW", expression), "result_not_owned")
+        for expression in ("(pass pass) x", "(pass first) #[x]", "((pass wrap) x).row"):
+            with self.subTest(expression=expression):
+                self.compile(source.replace("ROW", expression), "lent_result_value")
+        self.compile(source.replace("func edit", "func holder () => { identity: func v => v }\nfunc edit")
+                     .replace("ROW", "(holder ()).identity x"), "result_not_owned")
+        self.compile(source.replace("let value = ROW",
+                                    "let mine = x.copy\n  let f = func () => mine\n  let value = f ()"),
+                     "result_not_owned")
+
+    def test_owned_pattern_carries_through_the_remaining_arguments_once(self):
+        source = """type Box a is data = $Box a
+func Box.take ($Box xs: own Box a) -> (i: U32) -> (j: U32): a => xs
+io run (n: U32): U32 =>
+  let box = $Box #[n]
+  let xs = (Box.take (@copy box) 0 1).replace 0 9
+  let $Box old = box
+  return 100 * (xs.at 0) + old.at 0
+"""
+        for program in (source, source.replace("own Box a", "own Box #[U32]").replace("): a", "): #[U32]")):
+            with self.subTest(signature=program.splitlines()[1]):
+                self.compile(program)
+                self.assertEqual(cli("run", self.module, "run", "7"), "907")
+                self.compile(program.replace("  let xs = (Box.take (@copy box) 0 1)",
+                                             "  let f = Box.take (@copy box)\n  let xs = (f 0 1)"),
+                             "own_function_value")
+                self.compile(program.replace("=> xs\n", "=>\n  let f = func () => xs\n  return f ()\n"),
+                             "result_not_owned")
+
     def test_copies_detach_each_owned_row(self):
         self.compile((FIXTURES / "copy_rows.sq").read_text())
         for n in (0, 7, 0xFFFFFFFF):
             for name, result in [
                 ("inferred", [1, 2, n, 9]),
+                ("callbacks", [1, 2, 2, n, n, n]),
                 ("independent", [11, 12]),
                 ("repeated", [n, 42, n]),
                 ("collected", [13, n]),

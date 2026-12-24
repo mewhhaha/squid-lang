@@ -2759,6 +2759,12 @@ the result type has a part that borrows (a view, a reference, a function),
 a call through a function value shares its arguments and its result is
 not unique.
 
+Squid checks this rule again when a generic callback's types become
+known. For example, `func v => v` can return a number, but returning a
+lent array would let the caller change the original. Use
+`func v => v.copy` for an independent array or `func (own v) => v` when
+the caller gives up the array.
+
 ### `own` parameters
 
 A function or a lambda can take a parameter over by writing `own` before

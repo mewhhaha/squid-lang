@@ -16,8 +16,8 @@ io const retagged = func (value: U32) => return do:
   return case changed of
     $Left payload => payload
     $Right payload => @u32.add payload 100
-const holder = func () => return { identity: func x => return x, g: 4 }
-const forward = func value => return (holder ()).identity value
+const holder = func () => return { identity: func (own x) => return x, g: 4 }
+const forward = func (own value) => return (holder ()).identity value
 io const integer = func (value: U32) => return forward value
 io const fraction = func (value: F32) => return forward value
 io const snapshot = func (seed: U32) => return forward (@array.fill 1024 seed)
