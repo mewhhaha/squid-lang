@@ -843,7 +843,7 @@ fn message(self_:Diagnostic)->const u8[:] {
         stage_unavailable => {return "The value is unavailable at this stage; use explicit lift or splice";},
         cross_stage_authority => {return "The value carries authority that cannot cross a stage boundary";},
         staging_budget => {return "Typed staging exceeds the analysis budget";},
-        own_parameter => {return "`own` marks a parameter of a function or a lambda, the parameter of a function type, or an argument given away at a call; it is not a name, a contract member, an implementation member and a member an operator stands for cannot take one yet, and no other type can be `own`";},
+        own_parameter => {return "`own` marks a parameter of a function or a lambda, the parameter of a function type, or an argument given away at a call. Mark a parameter once, before its name or before its type; `own` is not a name, a contract member, an implementation member and a member an operator stands for cannot take one yet, and no other type can be `own`";},
         unbound_alias_row => {return "A data or effect declaration must carry an open alias row in an explicit type parameter";},
         undetermined_implementation => {return "The implementation head does not determine every declared parameter";},
         orphan_implementation => {return "The implementation producer owns neither the contract nor its anchor nominal";},
@@ -932,7 +932,7 @@ fn message(self_:Diagnostic)->const u8[:] {
         function_return_required => {return "Every reachable path through an indented function body must return";},
         unreachable_statement => {if self_.source_terminator==squid_parse_source_operators::terminator_return {return "statement after return in the same suite";}if self_.source_terminator==squid_parse_source_operators::terminator_break {return "statement after break in the same suite";}if self_.source_terminator==squid_parse_source_operators::terminator_continue {return "statement after continue in the same suite";}return "A statement follows an unconditional return, break, or continue";},
         invalid_operator => {return "This operator is not declared or supported";},
-        return_outside_block => {return "Returning a block value requires a do expression in this call";},
+        return_outside_block => {return "Returning from a do block requires an enclosing do block";},
         return_outside_function => {return "Return requires an enclosing result scope";},
         unknown_rebinding => {if self_.symbol != 0 {return ":= requires an existing local binding";}return "Rebinding requires an existing lexical name";},
         dead_rebinding => {return "This := inside a nested do: block is never read and leaves the enclosing binding unchanged; rebind it with if/else or a statement case, or assign a case expression";},
@@ -1086,6 +1086,7 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
 }
 fn sourceIssueCode(value:u32)->Code {match value {
     squid_parse_source_operators::c_own_name=>{return Code.own_parameter;},
+    squid_parse_source_operators::c_return_do_scope=>{return Code.return_outside_block;},
     squid_parse_source_operators::c_effect_member=>{return Code.effect_member;},squid_parse_source_operators::c_constructor_marker=>{return Code.constructor_marker;},squid_parse_source_operators::c_integer_range=>{return Code.integer_range;},squid_parse_source_operators::c_float_range=>{return Code.float_range;},squid_parse_source_operators::c_float_literal=>{return Code.float_literal;},
     squid_parse_source_operators::c_duplicate_name=>{return Code.duplicate_name;},squid_parse_source_operators::c_alternative_bindings=>{return Code.alternative_bindings;},squid_parse_source_operators::c_duplicate_pattern_binding=>{return Code.duplicate_pattern_binding;},squid_parse_source_operators::c_duplicate_record_field=>{return Code.duplicate_record_field;},squid_parse_source_operators::c_unknown_record_field=>{return Code.unknown_record_field;},squid_parse_source_operators::c_record_constructor=>{return Code.record_constructor;},squid_parse_source_operators::c_missing_record_field=>{return Code.missing_record_field;},squid_parse_source_operators::c_unknown_modifier=>{return Code.unknown_modifier;},squid_parse_source_operators::c_unknown_operator=>{return Code.unknown_operator;},squid_parse_source_operators::c_unknown_value=>{return Code.unknown_value;},squid_parse_source_operators::c_unknown_rebinding=>{return Code.unknown_rebinding;},squid_parse_source_operators::c_unreachable_statement=>{return Code.unreachable_statement;},
     squid_parse_source_operators::c_operator_associativity=>{return Code.operator_associativity;},squid_parse_source_operators::c_operator_header_order=>{return Code.operator_header_order;},squid_parse_source_operators::c_operator_precedence=>{return Code.operator_precedence;},squid_parse_source_operators::c_duplicate_operator=>{return Code.duplicate_operator;},squid_parse_source_operators::c_unsupported_prefix=>{return Code.unsupported_prefix;},squid_parse_source_operators::c_unknown_intrinsic=>{return Code.unknown_intrinsic;},squid_parse_source_operators::c_unsupported_expression=>{return Code.unsupported_expression;},squid_parse_source_operators::c_private_access=>{return Code.private_access;},squid_parse_source_operators::c_unknown_constructor=>{return Code.unknown_constructor;},squid_parse_source_operators::c_sealed_effect=>{return Code.sealed_effect;},squid_parse_source_operators::c_call_arity=>{return Code.call_arity;},squid_parse_source_operators::c_requests_scope=>{return Code.requests_scope;},squid_parse_source_operators::c_yield_scope=>{return Code.yield_scope;},squid_parse_source_operators::c_break_scope=>{return Code.break_scope;},squid_parse_source_operators::c_continue_scope=>{return Code.continue_scope;},squid_parse_source_operators::c_literal_required=>{return Code.literal_required;},squid_parse_source_operators::c_product_index_literal=>{return Code.product_index_literal;},squid_parse_source_operators::c_nesting_limit=>{return Code.nesting_limit;},
@@ -13379,7 +13380,7 @@ recursive fn iteratorStatement(self_:Engine&,id:u32,kind:types::Tag)->Flow,Error
    // result type when a nested consumer takes over the same jump.
    if self_.iterator_bodies[jump]==0 {
     let exit=self_.tree.node(jump);
-    if exit.tag==ast::tag_function_return_stmt && exit.c==0 {self_.expr_types[jump]=self_.function_result_expected;}
+    if exit.tag==ast::tag_function_return_stmt && (exit.c==0 || exit.c==ast::exit_through_builder) {self_.expr_types[jump]=self_.function_result_expected;}
     if exit.tag==ast::tag_return_stmt {self_.expr_types[jump]=self_.return_target;}
    }
    self_.iterator_bodies[jump]=self_.tree.extra.items[pair+1];

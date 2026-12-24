@@ -32,7 +32,9 @@ struct ProducerScope {
  exit_label: Symbol=0, parent: u32=0
 }
 struct ReturnScope {
- local_result: bool=false, explicit_do: bool=false, pending: Id=0
+ local_result: bool=false, explicit_do: bool=false, pending: Id=0,
+ // A scoped builder whose exits can still reach an outer `do` block.
+ builder_in_do: bool=false
 }
 struct Parser {
  source_len: u32,
@@ -1128,7 +1130,8 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
        annotation=0;
       }
      }
-     if p.failure==Error.none&&p.tree.node(annotation).tag==a_type_usage&&p.tree.node(annotation).a==(ast::usagekind_own as u32) { own=true; annotation=p.tree.node(annotation).b; }
+     // The checker reports a second `own` that is left on the type.
+     if !own&&p.failure==Error.none&&p.tree.node(annotation).tag==a_type_usage&&p.tree.node(annotation).a==(ast::usagekind_own as u32) { own=true; annotation=p.tree.node(annotation).b; }
      constraints=where_clause(p,source,tokens);
     }
     expect(p,tokens,t_r_paren);
@@ -1947,7 +1950,7 @@ fn push_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,body: Id,label:
   let action=jumps.items[index*2+1];
   if action==0 {continue;}
   let node=p.tree.node(action);
-  if node.c!=0 && node.tag==a_function_return_stmt {cancellation=action;}
+  if node.c!=0 && node.c!=ast::exit_through_builder && node.tag==a_function_return_stmt {cancellation=action;}
   else {push_destination(p.tree,names,actions,action);}
  }
  let seed=collection_name(p,tokens,start);
@@ -2593,7 +2596,8 @@ fn return_node(p:Parser&,tokens:const Token[:],start:u32,tag:ast::Tag,value:Id,t
   p.returns.pending=add(p,tokens,a_return_stmt,value,0,p.returns.pending,start);
   return p.returns.pending;
  }
- return add(p,tokens,tag,value,target,0,start);
+ let through_builder=tag==a_function_return_stmt && p.returns.builder_in_do && target!=0 && p.pool.get(target)=="do";
+ return add(p,tokens,tag,value,target,if through_builder {ast::exit_through_builder} else {0},start);
 }
 recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:], start: u32, target: Symbol) -> Id,Id {
  if p.producer.step!=0 && !p.returns.local_result && target==0 {
@@ -2961,7 +2965,7 @@ recursive fn scoped_builder(p: Parser&,source: const u8[:],tokens: const Token[:
  let returns=p.returns;
  let join=p.scoped_join;
  p.scoped_join=true;
- p.returns=ReturnScope {};
+ p.returns=ReturnScope {builder_in_do:returns.explicit_do||returns.builder_in_do};
  p.producer=ProducerScope {label,step,state,exit_label,parent};
  let block_=suite(p,source,tokens);
  p.producer=saved;

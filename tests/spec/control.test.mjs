@@ -119,7 +119,7 @@ io run (n: U32): U32 =>
 example('§9.5 A missing do target must be diagnosed before emission', `
 io run (n: U32): U32 =>
   return[do] 7u32
-`, staticError, { stage: 'emit', code: 'storage_unsupported' })
+`, 'return_outside_block')
 
 example('§10.2 A field result cannot be supplied by break', `
 func labelled (values: shape) -> label =>

@@ -63,6 +63,8 @@ let tag_rebind_stmt: Tag = 46;
 let tag_use_stmt: Tag = 48;
 let tag_iterator_bind: Tag = 49;
 let tag_function_return_stmt: Tag = 50;
+// `c` of a `return[do]` in a scoped builder that a `do` block encloses.
+let exit_through_builder: u32 = 0xffffffff;
 let tag_return_stmt: Tag = 51;
 let tag_break_stmt: Tag = 53;
 let tag_continue_stmt: Tag = 54;

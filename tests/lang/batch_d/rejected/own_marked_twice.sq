@@ -1,0 +1,4 @@
+// rejects: own_parameter
+func add (own xs: own #[U32]): #[U32] => xs.push 9u32
+
+io main (n: U32): U32 => (add #[n]).length
