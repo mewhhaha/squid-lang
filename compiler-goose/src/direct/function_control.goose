@@ -8942,10 +8942,40 @@ fn loopMethod(g: const Generator&, m: const Module&, receiver: types::Node, fiel
     return target.unit, body.root;
 }
 
+// A trait call can select a scalar operation at this specialization.
+// Use the same evidence as the call itself, and only for the current body.
+fn scalarContract(g: Generator&, f: const Fn&, m: const Module&, id: u32, target: BindingRef, body: const core::Body&) -> bool {
+    let tm .= g.units[target.unit - 1];
+    let root = body.root;
+    let call = m.call(id);
+    let args = tm.children(root);
+    if args.len != call.arguments.len { return false; }
+    for arg, i in args { if forwardedParameter(tm, body, arg) != i { return false; } }
+    let signature, error = g.types.lower(m, call.callee_type, f.env);
+    if error != Error.none { g.dropFailure(); return false; }
+    var result = signature;
+    for _ in args {
+        let arrow = g.types.node(result);
+        if arrow.tag != wasmty::Tag.function || !isScalarTag(tagOf(g, arrow.a)) { return false; }
+        result = arrow.b;
+    }
+    if !isScalarTag(tagOf(g, result)) { return false; }
+    var env = Env {};
+    g.types.match_(tm, tm.binding(target.binding).ty, signature, env);
+    let context = evidenceContext(g, f, target, id);
+    let member, failure = staticContractTarget(g, target.unit, env, context, root);
+    if failure != Error.none { g.dropFailure(); return false; }
+    g.recordInlined(target.unit, target.binding);
+    let resolved = recordAliasChain(g, member);
+    if !g.hasUnit(resolved.unit) { return false; }
+    g.recordInlined(resolved.unit, resolved.binding);
+    return scratchScalarCallee(g, tm, core::Call { target: resolved, arguments: args, .. });
+}
+
 // Prove that evaluation cannot resize a view's backing owner. The enclosing
 // emitter lets the same walk also resolve known function values.
 recursive fn resizeFree(
-    g: const Generator&,
+    g: Generator&,
     enclosing: const Fn?,
     m: const Module&,
     id: u32,
@@ -9074,6 +9104,9 @@ recursive fn resizeFree(
             if !body || !body.is_function || body.exported { return false; }
             let params = tm.bodyParameters(body);
             if params.len != call.arguments.len { return false; }
+            if f && kc_depth == 0 && f.unit == m.unit && tm.node(body.root).tag == core::Tag.contract_method {
+                return scalarContract(g, f, m, id, target, body);
+            }
             if !f { return resizeFree(g, null, tm, body.root, left, kc_depth, captures); }
             if kc_depth >= 8 { return false; }
             var next = ResizeClosureBindings {};
@@ -9277,12 +9310,12 @@ recursive fn resizeFree(
     }
 }
 
-fn noStorageResize(g: const Generator&, m: const Module&, id: u32, left: i64&, cursor_push: u32 = 0) -> bool {
+fn noStorageResize(g: Generator&, m: const Module&, id: u32, left: i64&, cursor_push: u32 = 0) -> bool {
     let empty = ResizeClosureBindings {};
     return resizeFree(g, null, m, id, left, 0, empty, cursor_push);
 }
 
-fn noStorageResizeInFn(g: const Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&, cursor_push: u32 = 0) -> bool {
+fn noStorageResizeInFn(g: Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&, cursor_push: u32 = 0) -> bool {
     let empty = ResizeClosureBindings {};
     return resizeFree(g, f, m, id, left, 0, empty, cursor_push);
 }
@@ -9537,7 +9570,7 @@ fn isCheckReadContainer(m: const Module&, tid: TId) -> bool {
     return false;
 }
 // `resized` every direct local `Tag.array` binding that may be pushed/popped/truncated.
-recursive fn scanLoopResize(g: const Generator&, m: const Module&, id: u32, resized: u32[16]&, resized_len: i64&, left: i64&) -> bool {
+recursive fn scanLoopResize(g: Generator&, m: const Module&, id: u32, resized: u32[16]&, resized_len: i64&, left: i64&) -> bool {
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
@@ -12362,11 +12395,17 @@ fn forwardsBufferAccess(m: const Module&, body: const core::Body&) -> bool {
 // Conservative pre-check: true only when evaluating `id` cannot allocate any
 // scope memory or owners (allows skipping per-iteration release marks and
 // `escape_min_slot` churn on non-allocating loops).
-recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, left: i64&, call_depth: i64 = 0) -> bool {
+fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&) -> bool {
+    return allocationFree(g, f, f.env, m, id, left, 0);
+}
+recursive fn allocationFree(
+    g: Generator&, enclosing: const Fn?, env: Env, m: const Module&, id: u32, left: i64&, call_depth: i64
+) -> bool {
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
     let n = m.node(id);
+    fn check(node: u32) -> bool { return allocationFree(g, enclosing, env, m, node, left, call_depth); }
     match n.tag {
         constant, panic => { return true; },
         reference => {
@@ -12380,34 +12419,34 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
         },
         suite, block_ => {
             for child in m.children(id) {
-                if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
+                if !check(child) { return false; }
             }
             return true;
         },
-        bind => { return bodyNoAlloc(g, env, m, n.b, left, call_depth); },
-        return_ => { return bodyNoAlloc(g, env, m, n.a, left, call_depth); },
+        bind => { return check(n.b); },
+        return_ => { return check(n.a); },
         break_ => {
             for child in m.children(id) {
-                if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
+                if !check(child) { return false; }
             }
             return true;
         },
         if_value, if_stmt => {
-            return bodyNoAlloc(g, env, m, n.a, left, call_depth) &&
-                bodyNoAlloc(g, env, m, n.b, left, call_depth) &&
-                bodyNoAlloc(g, env, m, n.c, left, call_depth);
+            return check(n.a) &&
+                check(n.b) &&
+                check(n.c);
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !bodyNoAlloc(g, env, m, inp, left, call_depth) { return false; }
+                if !check(inp) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !bodyNoAlloc(g, env, m, arm.guard_, left, call_depth) || !bodyNoAlloc(g, env, m, arm.body, left, call_depth) { return false; }
+                if !check(arm.guard_) || !check(arm.body) { return false; }
             }
             return true;
         },
         pattern_bind => {
-            return bodyNoAlloc(g, env, m, n.b, left, call_depth) && bodyNoAlloc(g, env, m, n.c, left, call_depth);
+            return check(n.b) && check(n.c);
         },
         loop_ => {
             let linfo = m.loopInfo(id);
@@ -12429,19 +12468,19 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                 let cty = m.binding(carry.incoming).ty;
                 if !coreTypeUnboxed(g, env, m, cty) { return false; }
             }
-            return bodyNoAlloc(g, env, m, linfo.first, left, call_depth) &&
-                bodyNoAlloc(g, env, m, linfo.end, left, call_depth) &&
-                bodyNoAlloc(g, env, m, linfo.body, left, call_depth);
+            return check(linfo.first) &&
+                check(linfo.end) &&
+                check(linfo.body);
         },
         construct => {
             // An outlined payload can need a block.
             if n.b != 0 && coreTypeOutlines(g, env, m, m.typeOf(id)) { return false; }
-            return coreTypeUnboxed(g, env, m, m.typeOf(id)) && bodyNoAlloc(g, env, m, n.b, left, call_depth);
+            return coreTypeUnboxed(g, env, m, m.typeOf(id)) && check(n.b);
         },
         product, record => {
             if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
             for child in m.children(id) {
-                if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
+                if !check(child) { return false; }
             }
             return true;
         },
@@ -12453,14 +12492,14 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                 if !coreTypeUnboxed(g, env, m, m.typeOf(change.root)) { return false; }
             }
             if !coreTypeUnboxed(g, env, m, m.typeOf(change.value)) { return false; }
-            if !bodyNoAlloc(g, env, m, change.root, left, call_depth) || !bodyNoAlloc(g, env, m, change.value, left, call_depth) { return false; }
+            if !check(change.root) || !check(change.value) { return false; }
             for sel in sels {
-                if sel.kind == core::UpdateKind.index && !bodyNoAlloc(g, env, m, sel.index, left, call_depth) { return false; }
+                if sel.kind == core::UpdateKind.index && !check(sel.index) { return false; }
             }
             return true;
         },
         project => {
-            if isPureScalarProject(g, m, id) { return bodyNoAlloc(g, env, m, n.a, left, call_depth); }
+            if isPureScalarProject(g, m, id) { return check(n.a); }
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
             let receiver_node = m.types.node(m.typeOf(n.a));
@@ -12474,7 +12513,7 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                     let ich = m.children(n.a);
                     for ch, ci in ich {
                         if ci == 0 && isConstScalarArrayRef(g, m, ch) { continue; }
-                        if !bodyNoAlloc(g, env, m, ch, left, call_depth) { return false; }
+                        if !check(ch) { return false; }
                     }
                     return true;
                 }
@@ -12482,17 +12521,17 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                     let op_k, ok = ops::opFromCode(inner.c);
                     if ok == err::Error.none && op_k == ops::Op.read {
                         for ch in m.children(n.a) {
-                            if !bodyNoAlloc(g, env, m, ch, left, call_depth) { return false; }
+                            if !check(ch) { return false; }
                         }
                         return true;
                     }
                 }
-                return bodyNoAlloc(g, env, m, n.a, left, call_depth);
+                return check(n.a);
             }
             if call_depth < 3 {
                 let unit, root = loopMethod(g, m, receiver_node, proj.field);
-                if root != 0 && bodyNoAlloc(g, Env {}, g.units[unit - 1], root, left, call_depth + 1) {
-                    return bodyNoAlloc(g, env, m, n.a, left, call_depth);
+                if root != 0 && allocationFree(g, null, Env {}, g.units[unit - 1], root, left, call_depth + 1) {
+                    return check(n.a);
                 }
             }
             let receiver_local = localRef(m, n.a);
@@ -12519,13 +12558,13 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                         let tbody .= tm.body(target.binding);
                         if tbody && tbody.is_function && !tbody.exported && tbody.scheme.variables.len == 0 &&
                             tm.bodyParameters(tbody).len == count {
-                            assoc_ok = bodyNoAlloc(g, Env {}, tm, tbody.root, left, call_depth + 1);
+                            assoc_ok = allocationFree(g, null, Env {}, tm, tbody.root, left, call_depth + 1);
                         }
                     }
                     if !assoc_ok { return false; }
                 }
             }
-            return bodyNoAlloc(g, env, m, n.a, left, call_depth) && bodyNoAlloc(g, env, m, n.b, left, call_depth);
+            return check(n.a) && check(n.b);
         },
         call => {
             let call = m.call(id);
@@ -12536,8 +12575,11 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                     let tm .= g.units[target.unit - 1];
                     let tbody .= tm.body(target.binding);
                     if tbody && tbody.is_function && !tbody.exported && tm.bodyParameters(tbody).len == call.arguments.len {
-                        if tbody.scheme.variables.len == 0 {
-                            callee_ok = bodyNoAlloc(g, Env {}, tm, tbody.root, left, call_depth + 1);
+                        let f .= enclosing;
+                        if f && m.unit == f.unit && tm.node(tbody.root).tag == core::Tag.contract_method {
+                            callee_ok = scalarContract(g, f, m, id, target, tbody);
+                        } else if tbody.scheme.variables.len == 0 {
+                            callee_ok = allocationFree(g, null, Env {}, tm, tbody.root, left, call_depth + 1);
                         } else {
                             if forwardsBufferAccess(tm, tbody) {
                                 callee_ok = true;
@@ -12555,7 +12597,7 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                                     g.types.match_(tm, tm.binding(tbody.binding).ty, callee, callee_env);
                                     let solved = g.solveObligationsPublic(tm, tbody.scheme.obligations, callee_env);
                                     if solved == Error.none {
-                                        callee_ok = bodyNoAlloc(g, callee_env, tm, tbody.root, left, call_depth + 1);
+                                        callee_ok = allocationFree(g, null, callee_env, tm, tbody.root, left, call_depth + 1);
                                     } else {
                                         g.dropFailure();
                                     }
@@ -12569,7 +12611,7 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
             }
             if !callee_ok { return false; }
             for arg in call.arguments {
-                if !bodyNoAlloc(g, env, m, arg, left, call_depth) { return false; }
+                if !check(arg) { return false; }
             }
             return true;
         },
@@ -12605,16 +12647,16 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                 g.recordInlined(target.unit, target.binding);
                 if !forwardsBufferAccess(tm, body) { return false; }
             }
-            return bodyNoAlloc(g, env, m, method.a, left, call_depth) &&
-                bodyNoAlloc(g, env, m, index, left, call_depth) &&
-                bodyNoAlloc(g, env, m, value, left, call_depth);
+            return check(method.a) &&
+                check(index) &&
+                check(value);
         },
         array_op => {
             match m.arrayOperation(id) {
                 length => {
                     for child, ci in m.children(id) {
                         if ci == 0 && isConstScalarArrayRef(g, m, child) { continue; }
-                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
+                        if !check(child) { return false; }
                     }
                     return true;
                 },
@@ -12622,13 +12664,13 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                     if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
                     for child, ci in m.children(id) {
                         if ci == 0 && isConstScalarArrayRef(g, m, child) { continue; }
-                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
+                        if !check(child) { return false; }
                     }
                     return true;
                 },
                 simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
                     for child in m.children(id) {
-                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
+                        if !check(child) { return false; }
                     }
                     return true;
                 },
@@ -12641,14 +12683,14 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
             match op_kind {
                 length, index, index_value => {
                     for child in m.children(id) {
-                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
+                        if !check(child) { return false; }
                     }
                     return true;
                 },
                 read => {
                     if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
                     for child in m.children(id) {
-                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
+                        if !check(child) { return false; }
                     }
                     return true;
                 },
@@ -12656,7 +12698,7 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                     let ch = m.children(id);
                     if ch.len == 0 || !isCheckUnboxedSeq(g, env, m, m.typeOf(ch[0])) { return false; }
                     for child in ch {
-                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
+                        if !check(child) { return false; }
                     }
                     return true;
                 },
@@ -20050,7 +20092,7 @@ recursive fn emitLoopCore(
         if info.pattern == 0 || m.pattern(info.pattern).tag == core::PatternTag.bind {
             let first, _ = firstLoopDivision(g, f, m, info.body, input_locals, prefix_budget);
             var allocation_budget: i64 = 256;
-            if first != 0 && bodyNoAlloc(g, f.env, m, info.body, allocation_budget) {
+            if first != 0 && bodyNoAlloc(g, f, m, info.body, allocation_budget) {
                 mandatory = invariantDivisor(g, f, m, first, input_locals);
             }
         }
@@ -20296,7 +20338,7 @@ recursive fn emitLoopCore(
             release = false;
         } else {
             var no_alloc_budget: i64 = 2048;
-            if bodyNoAlloc(g, f.env, m, info.body, no_alloc_budget) {
+            if bodyNoAlloc(g, f, m, info.body, no_alloc_budget) {
                 release = false;
             } else {
                 let facts = storageFacts(g, f, m, info.body);
