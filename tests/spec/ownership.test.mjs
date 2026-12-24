@@ -299,3 +299,34 @@ io run (n: U32): U32 =>
   rows := map.insert 1 #[9] self
   return last.at 0
 `, 'own_argument')
+
+example('§9.3 An effect of the cursor can keep the array that it borrowed', `
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+type Cur is data = $Cur { view: &[U32], pos: U32 }
+type Bag is data = $Bag { items: #[U32] }
+func Bag.iter (b: Bag): Cur => $Cur { view: &b.items[..], pos: 0 }
+func Cur.iter (c: Cur): Cur => c
+func Cur.next (c: Cur): Maybe (U32, Cur) ! {Stash} =>
+  use Stash.put c.view
+  if c.pos >= c.view.length: return $Nothing
+  return $Just (c.view.at c.pos, $Cur { view: c.view, pos: c.pos + 1 })
+func reset (b: own Bag): Bag => $Bag { items: b.items.replace 0 100 }
+func go (n: U32): U32 ! {Stash} =>
+  let b = $Bag { items: #[n, 2] }
+  let sum = 0u32
+  for x in b:
+    sum := self + x
+  b := reset self
+  return sum
+io run (n: U32): U32 => (go.handle keep).run n
+`, 'own_argument')

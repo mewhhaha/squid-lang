@@ -44,12 +44,26 @@ fn parts<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], c
 }
 fn unreadable() -> Parts { return Parts { bits: part_unknown, ..}; }
 fn join(left: Parts&, right: Parts) { left.bits |= right.bits; left.given |= right.given; left.carried |= right.carried; }
+fn recurs<N>(nominal: N, index: u32, active: const u32[:]) -> bool {
+    if nominal.storage.parts != 0 { return false; }
+    for outer in active { if outer == index { return true; } }
+    return false;
+}
+// An occurrence of a type in its own declaration holds nothing more at the
+// same arguments. At others, take it to hold every argument outright.
+fn recursion<N>(source: squid_check_frozen_types::Source, nominal: N, arguments: const types::Id[:]) -> Parts {
+    let parameters = source.list(nominal.parameters);
+    var same = parameters.len == arguments.len;
+    for parameter, index in parameters { same = same && source.head(parameter, 0) == source.head(arguments[index], 0); }
+    if same { return Parts {..}; }
+    var every: u32 = 0;
+    for _, index in source.list(nominal.variables) { if index < 32 { every |= (1 as u32) << (index as! u32); } }
+    return Parts { given: every, carried: every, ..};
+}
 recursive fn nominalParts<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], index: u32, active: u32[>..<]&, depth: i64, remaining: i64&) -> Parts {
     let nominal = nominals[index];
     if nominal.storage.parts != 0 { return Parts { bits: nominal.storage.parts & ~part_known, given: nominal.storage.given, carried: nominal.storage.carried }; }
     if nominal.alias != 0 || (nominal.is_opaque && nominal.constructors.len == 0) { return unreadable(); }
-    // A recursive occurrence holds nothing that its first expansion lacks.
-    for outer in active { if outer == index { return Parts {..}; } }
     active.push(index);
     var result = Parts {..};
     for constructor in source.list(nominal.constructors) {
@@ -101,7 +115,7 @@ recursive fn typeParts<N, C>(source: squid_check_frozen_types::Source, nominals:
     if node.a == 0xffffffff { return unreadable(); }
     for nominal, index in nominals {
         if nominal.identity.unit != node.a || nominal.identity.decl != node.b { continue; }
-        let inner = nominalParts(source, nominals, constructors, index as u32, active, depth, remaining);
+        let inner = if recurs(nominal, index as u32, active) { recursion(source, nominal, arguments) } else { nominalParts(source, nominals, constructors, index as u32, active, depth, remaining) };
         var result = Parts { bits: inner.bits, ..};
         for variable, at in source.list(nominal.variables) {
             if at >= 32 { result.bits |= part_unknown; break; }
@@ -125,8 +139,8 @@ recursive fn typeParts<N, C>(source: squid_check_frozen_types::Source, nominals:
 }
 // The parts of an array of what has the parts `held`.
 fn stored(held: Parts) -> Parts { return Parts { bits: held.bits | part_owner | part_writable, carried: held.carried, ..}; }
-// Whether two records agree on the lowering. The parts are left out: only
-// the declaring module can read them, so there is nothing to check them with.
+// Whether two records agree on the lowering. `authoritative` does not infer
+// the parts, so a caller that compares with it leaves them out.
 fn sameKind(left: Storage, right: Storage) -> bool { return left.kind == right.kind && left.parameter == right.parameter && left.selector == right.selector; }
 fn inferPayload<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], payload: types::Id, parameters: types::List, remaining: i64&) -> Storage {
     var frames: Frame[256] = [Frame {..};256]; frames[0] = Frame { parameters: parameters, ..};

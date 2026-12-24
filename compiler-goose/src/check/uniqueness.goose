@@ -1967,7 +1967,7 @@ recursive fn opaqueParts(self_: Analyzer&, m: const Module&, nominal: core::Nomi
     if want == Part.owner || want == Part.writable { reached = held.given; }
     if reached == 0 { return false; }
     var matched: u32[16] = [0; 16];
-    if !matchNominalArgs(m, nominal, m.types.nominalArguments(n), matched) { return want == Part.borrower || want == Part.parameter; }
+    if !matchNominalArgs(m, nominal, m.types.nominalArguments(n), matched) { return true; }
     for at in 0..m.types.list(nominal.variables).len {
         if (reached >> (at as! u32)) & 1 != 0 && partsInMemo(self_, m, matched[at], want, variables, arguments, depth + 1, memo) { return true; }
     }
@@ -7265,10 +7265,20 @@ fn updateWritebackWeakened(self_: Analyzer&, m: const Module&, info: core::LoopI
     }
     return false;
 }
+// Whether `node` reads a member of its receiver that is declared without
+// effects. The instance here may have taken on those of its surroundings.
+fn pureMember(self_: Analyzer&, m: const Module&, node: u32) -> bool {
+    let binding = calleeBinding(self_, m, node);
+    if binding == 0 { return false; }
+    let member = m.types.node(m.bindings[binding].scheme.root);
+    if member.tag != types::Tag.function { return false; }
+    return member.c == 0 || (m.types.rowLabels(member.c).len == 0 && m.types.row(member.c).tail == squid_check_effects::Tail.closed);
+}
 // The first cursor of a `for` that the parser expanded, or 0. Only the
 // generated statements name the cursors, so what they borrow leaves the
-// loop only in an item. If items hold no storage, the loan of the source
-// ends with the loop and must not be treated as flowing out of it.
+// loop only in an item, or in an effect that `iter` or `next` performs.
+// Without those, the loan of the source ends with the loop and must not
+// be treated as flowing out of it.
 // `Builder.iteratorSuite` gives such an expansion a second body in `c`.
 fn scopedCursor(self_: Analyzer&, m: const Module&, id: u32) -> u32 {
     let stmts = m.children(id);
@@ -7287,6 +7297,7 @@ fn scopedCursor(self_: Analyzer&, m: const Module&, id: u32) -> u32 {
     if pair.tag != types::Tag.product || pair.b != 2 { return 0; }
     let item = m.types.list(types::List { start: pair.a, len: pair.b })[0];
     if holds(self_, m, item) || openType(self_, m, item) { return 0; }
+    if !pureMember(self_, m, first.b) || !pureMember(self_, m, m.node(body[0]).b) { return 0; }
     return first.a;
 }
 // A comprehension gives its accumulator to the surrounding name.

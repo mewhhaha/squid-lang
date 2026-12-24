@@ -280,7 +280,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/rolling.sq": {
-    "fmt": "84084af3ae75fc080d824697b025cfd8bcf993c3f7973220d21bb063ca8fe3a3",
+    "fmt": "cdbbf9d30929b8b1f1940bde7037d6d166ba5b700ba7211c8ea27b7dc051f1f7",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/runtime.sq": {
@@ -2038,6 +2038,10 @@
   "tests/std/ring.sq": {
     "fmt": "0e815b2a40d693826ec40f09210d659a181f09dcdfd5feec8378fd8336505751",
     "lint": "b2234cf00d5c9dc1369d6cb974fb05fb0fab6e38d68af4ab88464d6adcc6bb65"
+  },
+  "tests/std/rolling.sq": {
+    "fmt": "68a2394a538de29beca029a88784e7d095114a8dd3934c9680a8b3e0cda06282",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/set.sq": {
     "fmt": "09a1a5951a100bdd3fe9b27ac392887ed7a83ad36600d80abeb71aaaf7a95485",
