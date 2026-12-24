@@ -287,7 +287,18 @@ jobs:
 
             The compiler can't always see that nobody keeps the view, so it also refuses correct programs. The most likely one lends a reused buffer to a callback without a type, or with an open effect row such as `! {| e}`. Give the callback a type without effects, or pass `&row.copy[..]`.
 
-            `test.Test` now takes owned `Text` instead of `&[U32]`. Update handlers for it and any `test.Failure` that you write yourself. In a `test` block, a helper that takes both a view and a function still keeps the array shared.
+            `test.Test` now takes owned `Text` instead of `&[U32]`. Update handlers for it and any `test.Failure` that you write yourself.
+
+          - **A function can no longer give away a view of an array it was only lent.** Its caller can't see that from the type. Such a function now reports `kept_value`. Take `own`, take a view, or give away a copy. Rows given to an effect in a `for` loop now keep the whole array shared (#216):
+
+            ```squid
+            func save (v: #[U32]) => use Stash.put &v[..]       // now kept_value
+            func save (own v: #[U32]) => use Stash.put &v[..]   // works
+            ```
+
+          - **Functions without written types follow the same loans.** `func first rows => grow (rows.at 0)` changed a row of its caller's array when `grow` takes `own`. It now reports `own_argument`; pass `(rows.at 0).copy`. Reading part of a record that was already given away, from a function that captured the record, reports `spent_value` (#216).
+
+          - **`std/regex` borrows its input.** `find`, `is_match` and the other searches take arrays and views, so `find_view` and `is_match_view` are gone: call `find` and `is_match`. `FindIter` is now opaque.
 
           - **`own` also holds for methods with pattern parameters.** A method call with a pattern parameter could change a borrowed value. It now reports `own_argument`. An operator with an `own` parameter behind a pattern reports `own_parameter`: drop the `own` and copy inside the operator (#208).
 
@@ -299,6 +310,8 @@ jobs:
 
           **Fixes**
 
+          - `std/regex` missed matches in inputs of 16 bytes or more when the pattern can match nothing, such as `a*`, or combines `(?s).` with a literal. Counting `a*` in 20 bytes of `b` gave 5 instead of 21.
+          - `return $ value` works in `do:` and `do try:` blocks and returns an already wrapped value as it is.
           - `return[name]` in a large local function, or in one that builds a record with `#for field`, no longer traps (#210).
           - `if n == 0: return use Tick.read n` works in a `do:` block (#212).
           - A `for` loop over a cursor whose items hold no storage gives the collection back, so you can change it after the loop (#207).
@@ -306,7 +319,7 @@ jobs:
 
           **Toolchain**
 
-          - Squid now uses wtime __WTIME__, up from v0.18.46. Long runs of integer arithmetic, such as hashing, run faster in native x64 programs. SHA-256 from `std/crypto` takes about 5% less time.
+          - Squid now uses wtime __WTIME__, up from v0.18.46. Long runs of integer arithmetic, such as hashing, run faster in native x64 programs. SHA-256 from `std/crypto` takes about 5% less time. Values now stay in registers across whole functions, and squid-font draws about 20% faster.
           - The compiler is built with goosew __GOOSEW__, which no longer drops some bounds checks (#214).
 
           ### Inside the archive
