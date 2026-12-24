@@ -72,6 +72,8 @@ io run (n: U32): U32 =>
         for n in (0, 7, 0xffffffff):
             expected = [n, (n + 2) & 0xffffffff, (n + 4) & 0xffffffff, (2 * n + 8) & 0xffffffff]
             self.assertEqual(cli("run", self.module, "last_row", str(n)), f"#{expected}")
+            changed = [(n + delta) & 0xffffffff for delta in (0, 1, 3, 1, 4, 4, 2, 1, 5)]
+            self.assertEqual(cli("run", self.module, "jumps", str(n)), f"#{changed}")
 
         source = """func supply (row: #[U32]): [#[U32]] => produce:
   yield row
@@ -102,6 +104,55 @@ io size (n: U32): U32 => (rows n).length
         ]:
             with self.subTest(builder=builder, body=body):
                 self.compile(source.replace("BUILDER", builder).replace("BODY", body), "result_not_owned")
+
+    def test_break_shares_the_exit_but_skips_the_next_write(self):
+        source = """io run (n: U32): U32 =>
+  let rows = #[2u32, 3, 4]
+  let saved = #[9u32]
+  for i in 0..rows.length:
+    if i == n:
+      saved := rows
+      break
+    rows[i] := 12
+  AFTER
+  return saved.at 0
+"""
+        self.compile(source.replace("AFTER", "rows[0] := 15"), "aliased_update")
+        self.compile(source.replace("AFTER", ""))
+        for n, value in ((0, 2), (1, 12), (2, 12), (3, 9)):
+            self.assertEqual(cli("run", self.module, "run", str(n)), str(value))
+
+    def test_update_loop_keeps_an_unreplaced_row_on_a_jump(self):
+        source = """func take (own row: #[U32]): #[U32] => row
+
+io run (n: U32): U32 =>
+  let saved = #[0u32]
+  let rows = STORAGE[#[n], #[n + 1]]
+  for row := in rows:
+    SAVE
+    break
+  if saved.is_empty: return 0
+  saved[0] := 12
+  let total = 0u32
+  for item in rows:
+    total := self * 100 + (item.at 0)
+  return total + (saved.at 0)
+"""
+        for kind in ("#", "%", "~"):
+            template = source.replace("STORAGE", kind)
+            for save, error in (
+                ("saved := row", "aliased_update"),
+                ("saved := take row", "spent_value"),
+                ("saved := row\n    if n % 2 == 0: row := #[21u32]", "aliased_update"),
+                ("row := #[21u32]\n    saved := take row", "spent_value"),
+            ):
+                with self.subTest(kind=kind, save=save):
+                    self.compile(template.replace("SAVE", save), error)
+            for save, expected in (("saved := row.copy", "720"),
+                                   ("saved := take row\n    row := #[21u32]", "2120")):
+                with self.subTest(kind=kind, save=save):
+                    self.compile(template.replace("SAVE", save))
+                    self.assertEqual(cli("run", self.module, "run", "7"), expected)
 
     def test_last_row_read_requires_deep_ownership(self):
         source = """io run (n: U32): U32 =>

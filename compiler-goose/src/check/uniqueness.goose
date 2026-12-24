@@ -3007,6 +3007,15 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
     with_handle => { return visitHandle(self_, m, id); },
     bind => {
         let value = m.node(n.b);
+        // A loop's implicit writeback records the latest row. The same
+        // version may have a second writeback on a mutually exclusive path.
+        if n.c == 1 && value.tag == core::Tag.reference && writebackBinding(self_, m, n.a) {
+            let item = visit(self_, m, n.b);
+            var fact = item.fact;
+            if local(self_, item.origin) { fact = self_.facts[item.origin]; }
+            define(self_, n.a, fact);
+            return Value { exits: item.exits, .. };
+        }
         if value.tag == core::Tag.update {
             let upd = update(self_, m, n.b, n.a);
             if n.c >= 2 {
@@ -8683,31 +8692,47 @@ recursive fn collectUpdatePatternBindings(m: const Module&, pattern: u32, out: u
         collectUpdatePatternBindings(m, shape.b, out, len, depth + 1);
     }
 }
-fn updateWritebackWeakened(self_: Analyzer&, m: const Module&, info: core::LoopInfo, cont_was_deep: bool) -> bool {
-    if !cont_was_deep { return false; }
-    var pbs: u32[32] = [0; 32];
-    var pblen: i64 = 0;
-    if info.pattern != 0 { collectUpdatePatternBindings(m, info.pattern, pbs, pblen, 0); }
-    let wbs = if info.end != 0 { m.children(info.end) } else { default<const u32[:]>() };
-    for pi in 0..pblen {
-        var wb_fact: Fact = top;
-        if pi < wbs.len {
-            let wb_b = m.reference(wbs[pi]).binding;
-            if local(self_, wb_b) { wb_fact = self_.facts[wb_b]; }
-        }
-        let pb = pbs[pi];
-        if local(self_, pb) && pb < m.bindings.len {
-            let ty = m.bindings[pb].ty;
-            if holds(self_, m, ty) || openType(self_, m, ty) {
-                if wb_fact != top {
-                    if wb_fact != deep { return true; }
-                } else {
-                    if self_.facts[pb] != deep { return true; }
-                }
-            }
+fn writebackBinding(self_: const Analyzer&, m: const Module&, binding: u32) -> bool {
+    var at = self_.loops.len;
+    while at > 0 {
+        at -= 1;
+        let loop_id = self_.loops[at].id;
+        if m.node(loop_id).tag != core::Tag.loop_ { continue; }
+        let info = m.loopInfo(loop_id);
+        if info.kind != core::LoopKind.update_ || info.end == 0 { continue; }
+        for child in m.children(info.end) {
+            if m.localBinding(child) == binding { return true; }
         }
     }
     return false;
+}
+// The current element stays in its slot even on a jump. If no new
+// version was written, the original binding must still be readable.
+fn writtenContainer(self_: Analyzer&, m: const Module&, site: u32, info: core::LoopInfo, container: Fact) -> Fact {
+    if info.end == 0 || (!self_.dry && container != deep) { return container; }
+    var bindings: u32[32] = [0; 32];
+    var count: i64 = 0;
+    collectUpdatePatternBindings(m, info.pattern, bindings, count, 0);
+    let writes = m.children(info.end);
+    var result = container;
+    for index in 0..count {
+        let binding = bindings[index];
+        if !local(self_, binding) { continue; }
+        let ty = m.binding(binding).ty;
+        if !holds(self_, m, ty) && !openType(self_, m, ty) { continue; }
+        var fact: Fact = top;
+        if index < writes.len {
+            let slot = m.localBinding(writes[index]);
+            if local(self_, slot) { fact = self_.facts[slot]; }
+        }
+        if fact == top {
+            read(self_, binding, info.end);
+            fact = self_.facts[binding];
+            if fact == spent { rejectSubject(self_, m, site, core::Code.spent_value, binding); }
+        }
+        if fact != deep { result = shell; }
+    }
+    return result;
 }
 // Whether `node` reads a member of its receiver that is declared without
 // effects. The instance here may have taken on those of its surroundings.
@@ -9247,8 +9272,7 @@ recursive fn loopPass(self_: Analyzer&, m: const Module&, id: u32, carries: cons
             if body.exits {
                 backedge = top;
             } else {
-                let cur_c = self_.loop_facts[assumed];
-                backedge = if updateWritebackWeakened(self_, m, info, cur_c == deep) { weaken(self_, cur_c, []) } else { cur_c };
+                backedge = writtenContainer(self_, m, id, info, self_.loop_facts[assumed]);
             }
         } else {
             read(self_, carry.backedge, id);
@@ -9276,10 +9300,8 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         // is not an alias.
         if is_upd_target && position == 0 {
             if !found || position >= frame.len { continue; }
-            var cfact = self_.facts[m.reference(child).binding];
-            if updateWritebackWeakened(self_, m, target_linfo, cfact == deep) {
-                cfact = weaken(self_, cfact, []);
-            }
+            let bound = self_.facts[m.reference(child).binding];
+            let cfact = writtenContainer(self_, m, id, target_linfo, bound);
             var slot = frame.start + position;
             if n.op != core::Op.continue_ { slot += frame.len; }
             let met = meet(self_, self_.carried[slot], cfact);
@@ -9316,9 +9338,9 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         let met = meet(self_, self_.carried[slot], fact);
         self_.carried[slot] = met;
     }
-    // A continue has already delivered its owners to the loop. It cannot
-    // also contribute spent bindings to the fallthrough arm of a join.
-    if found && n.op == core::Op.continue_ {
+    // A jump already delivered the owners to the next iteration or the exit.
+    // In particular a break cannot also write the same row back on fallthrough.
+    if found {
         recordLoopOuter(self_, frame);
         return Value { exits: true, .. };
     }

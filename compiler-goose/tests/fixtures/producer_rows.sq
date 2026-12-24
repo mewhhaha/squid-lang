@@ -85,3 +85,38 @@ io last_row (n: U32): #[U32] =>
     row[0] := self + 4
     total := self + row[0]
   return #[base[0], first[0], next[0], total]
+
+func move_row (row: own #[U32]): #[U32] => row
+
+io jumps (n: U32): #[U32] =>
+  let xs = #[#[n], #[n + 1]]
+  let old = xs.copy
+  for row := in xs:
+    if row.is_empty: return #[]
+    row[0] := self + 3
+    break
+  let ys = packed #[n]
+  for[outer] row := in ys:
+    if row.is_empty: return #[]
+    row[0] := self + 4
+    for i in 0..2:
+      if i == 1: continue[outer]
+    row[0] := 0
+  let zs = ~[#[n], #[n + 1]]
+  let saved = #[0u32]
+  for row := in zs:
+    saved := move_row row
+    row := #[n + 2]
+    break
+  if saved.is_empty: return #[]
+  saved[0] := self + 5
+  return produce collect:
+    for row in old:
+      yield row.at 0
+    for row in xs:
+      yield row.at 0
+    for row in ys:
+      yield row.at 0
+    for row in zs:
+      yield row.at 0
+    yield saved.at 0
