@@ -827,6 +827,10 @@
     "fmt": "3b953fb11dd984770877e21561e20dc557fc6d21de55fe4a9dc6321323cd8b02",
     "lint": "d1a2219595898c26b1814139bb11ad2446cc029ab46e8322c1e14c2c2e1ced4b"
   },
+  "tests/lang/batch_c/narrowed_operand_results.sq": {
+    "fmt": "3118842ed21347eb3e208861359b80c283759e5d03424ae4b13d78864be612c1",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_c/open_row_execution_binders.sq": {
     "fmt": "3fc435cb64204698ddd3f372f95fe1b875ef88601f3eb7de1205337a3897a36f",
     "lint": "a755c9e454d470e800bcac9c34b73d046aa037367fa73aa9c884a7987b39b7f0"
