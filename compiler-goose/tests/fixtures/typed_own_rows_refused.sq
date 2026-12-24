@@ -1,0 +1,7 @@
+func grow (own row: #[U32]) => row.push 9u32
+func grow_first rows => grow (rows.at 0)
+
+io rows (n: U32): #[U32] =>
+  let row = #[n, 2]
+  let next = grow_first #[row]
+  return #[next.length, row.length]

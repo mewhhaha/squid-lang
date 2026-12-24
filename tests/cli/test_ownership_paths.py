@@ -402,6 +402,14 @@ io run (n: U32): U32 =>
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
 
+    def test_typed_owners_leave_inferred_rows_alone(self):
+        self.compile((FIXTURES / "typed_own_rows_refused.sq").read_text(), "own_argument")
+        self.compile((FIXTURES / "typed_own_rows.sq").read_text())
+        for n in (0, 7, 0xFFFFFFFF):
+            for name, result in (("rows", [33, 3, 9, 2, n]), ("sum", [3, 1, n])):
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
+
     def test_copy_keeps_nested_views_borrowed(self):
         source = """func save (values: #[a]): #[a] => @copy values
 io run (n: U32): U32 =>
