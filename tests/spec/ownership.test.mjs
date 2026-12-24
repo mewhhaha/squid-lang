@@ -360,3 +360,19 @@ io run (n: U32): U32 =>
   let ys = edit xs
   return 100 * (xs.at 0) + (ys.at 0)
 `, 'own_argument')
+
+for (const [name, receiver, open] of [
+  ['a named', 'b: own Box #[U32]', 'let $Box xs = b\n  '],
+  ['a pattern', '$Box xs: own Box #[U32]', ''],
+]) {
+  example(`§9.3 A method with ${name} receiver can return a function that takes over its argument`, `
+type Box a is data = $Box a
+func Box.adder (${receiver}) -> (k: U32): (own #[U32] -> #[U32]) =>
+  ${open}let n = xs.length + k
+  return func (ys: own #[U32]) => ys.push n
+io run (n: U32): U32 =>
+  let add = ($Box #[n]).adder 3
+  let ys = add #[n]
+  return ys.at 1 + ys.length * 100 + ys.at 0
+`, [204, 205, 206, 207, 211])
+}
