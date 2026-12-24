@@ -1206,6 +1206,69 @@ io run (n: U32): #[U32] =>
                 self.compile(source.replace("BEFORE", "").replace("AFTER", edit))
                 self.assertEqual(cli("run", self.module, "run", "7"), "39")
 
+    def test_mixed_zip_lends_each_row_and_each_cursor_tail(self):
+        source = """io run (n: U32): U32 =>
+  let xs = ~[#[n], #[n+1]]
+  let ys = %[#[n+2], #[n+3]]
+  let rows = zip (xs, ys, xs)
+  let $Just (_, rest) = rows.iter.next else: return 0
+  BEFORE
+  let $Just ((a, b, _), _) = rest.next else: return 0
+  let item = ITEM
+  AFTER
+  return xs.length + ys.length + (item.at 0)
+"""
+        for owner, row, expected in (("xs", "a", "13"), ("ys", "b", "15")):
+            append = f"{owner} := self.push #[5u32]"
+            after = source.replace("BEFORE", "").replace("AFTER", append)
+            self.compile(after.replace("ITEM", row), "own_argument")
+            self.compile(after.replace("ITEM", row + ".copy"))
+            self.assertEqual(cli("run", self.module, "run", "7"), expected)
+            before = source.replace("BEFORE", append).replace("AFTER", "")
+            self.compile(before.replace("ITEM", row + ".copy"), "own_argument")
+
+    def test_zip_pattern_can_release_several_readers(self):
+        self.compile(MULTIPLE)
+        self.assertEqual(cli("run", self.module, "cursor_parts", "7"), "#[3, 3, 7, 16, 18]")
+        source = """io run (n: U32): U32 =>
+  let xs = #[#[n], #[n+1]]
+  let ys = %[#[n+2], #[n+3]]
+  let rows = zip (xs, ys)
+  let $Just ((a, b), rest) = rows.iter.next else: return 0
+  let $Just ((x, y), _) = rest.next else: return 0
+  let total = (a.at 0) + (b.at 0) + (x.at 0) + (y.at 0)
+  let saved = FIELD
+  OWNER := self.push #[5u32]
+  return total + (saved.at 0) + OWNER.length
+"""
+        for field, owner, expected in (("a", "xs", 44), ("b", "ys", 46), ("x", "xs", 45), ("y", "ys", 47)):
+            with self.subTest(field=field):
+                guest = source.replace("OWNER", owner)
+                self.compile(guest.replace("FIELD", field), "own_argument")
+                self.compile(guest.replace("FIELD", field + ".copy"))
+                self.assertEqual(cli("run", self.module, "run", "7"), str(expected))
+
+    def test_mixed_zip_releases_each_source_after_the_last_pass(self):
+        source = """io run (n: U32): U32 =>
+  let xs = ~[n, n+1]
+  let ys = %[n+2, n+3]
+  let rows = zip (xs, ys)
+  let total = 0u32
+  for (x, y) in SOURCE:
+    total := self + x + y
+    INSIDE
+  xs := self.push n
+  ys := self.push n
+  return xs.length + ys.length + total
+"""
+        for form, error in (("rows", "own_argument"), ("rows.iter", "own_argument"),
+                            ("rows.drive_steps", "loop_ownership")):
+            guest = source.replace("SOURCE", form)
+            self.compile(guest.replace("INSIDE", ""))
+            self.assertEqual(cli("run", self.module, "run", "7"), "40")
+            for name in ("xs", "ys"):
+                self.compile(guest.replace("INSIDE", f"{name} := self.push n"), error)
+
     def test_zip_keeps_rows_borrowed_even_for_repeated_inputs(self):
         source = """io run (n: U32): U32 =>
   let xs = #[#[n], #[n+1]]
@@ -1222,6 +1285,46 @@ io run (n: U32): #[U32] =>
                 self.compile(body.replace("ITEM", "a"), "aliased_update")
                 self.compile(body.replace("ITEM", "a.copy"))
                 self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
+    def test_cursor_releases_rows_only_after_independent_results(self):
+        self.compile(MULTIPLE)
+        self.assertEqual(cli("run", self.module, "cursor_rows", "7"), "#[3, 3, 15, 10, 12]")
+        source = """io run (n: U32): U32 =>
+  let xs = VALUES
+  let out = #[n]
+  for row in xs.iter:
+    BODY
+  xs := self.push #[5u32]
+  return xs.length + (out.at 0)
+"""
+        for values in ("#[#[n], #[n+1]]", "~[#[n], #[n+1]]"):
+            guest = source.replace("VALUES", values)
+            for copy in ("row.copy", "@copy row"):
+                self.compile(guest.replace("BODY", "out := " + copy))
+                self.assertEqual(cli("run", self.module, "run", "7"), "11")
+            for body in ("out := row", "out := row.copy\n    if n > 3: out := row",
+                         "out := row\n    if n > 3: break\n    out := row.copy",
+                         "out := row\n    if n > 3: continue\n    out := @copy row"):
+                with self.subTest(values=values, body=body):
+                    self.compile(guest.replace("BODY", body), "own_argument")
+            wrapper = """type Row a is data = $Row { src: a }
+func Row.copy (x: Row a): a => x.src
+"""
+            self.compile(wrapper + guest.replace("BODY", "out := ($Row {src:row}).copy"), "own_argument")
+
+    def test_cursor_rows_retained_by_an_effect_keep_the_source_borrowed(self):
+        self.compile("""type Save is effect = { put: &[U32] -> Unit, get: Unit -> &[U32] }
+io run (n: U32): U32 =>
+  let xs = #[#[n], #[n+1]]
+  let initial = #[0u32]
+  let save = @effect.state Save.get Save.put (&initial[..])
+  let (out, _) = do save:
+    for row in xs.iter:
+      use Save.put (&row[..])
+    return ()
+  xs := self.push #[5u32]
+  return xs.length + (out.at 0)
+""", "own_argument")
 
     def test_cursor_loan_follows_the_retained_part(self):
         source = """io run (n: U32): U32 =>

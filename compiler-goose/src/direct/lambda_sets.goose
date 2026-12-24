@@ -1531,7 +1531,7 @@ recursive fn storageOpNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want
         match op {
             length, indices, index, index_value, ramp, zeroize, zip_length => {},
             with_capacity => {},
-            share, copy, from_frozen, reverse, full_view, suffix_view, view, slice, truncate, reserve, ref, load => {
+            zip_start, zip_step, share, copy, from_frozen, reverse, full_view, suffix_view, view, slice, truncate, reserve, ref, load => {
                 if count >= 1 {
                     if v != 0 { unify(a, v, a.arg_stack[base]); } else { escape(a, a.arg_stack[base]); }
                 } else { handled = false; }

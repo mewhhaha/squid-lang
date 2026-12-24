@@ -3709,9 +3709,9 @@ fn tupleCallback(self_: Engine&, actual: u32, input: u32, output: u32, source: u
 fn transformTupleStorageField(self_: Engine&, op: ops::Op, field: u32, argument: u32, wrapper: types::NominalIdentity, error_ty: u32, source: u32) -> u32, Error {
     match op {
         zip => {
-            let elem = storage::readableElement(self_.types, field);
+            let elem = storage::iterableElement(self_.types, field);
             if !elem.present {
-                return storageTypeDiagnostic(self_, source, "zip expects each input to be an array or borrowed view");
+                return storageTypeDiagnostic(self_, source, "zip expects arrays, views, packed collections or sequences");
             }
             return elem.value, Error.none;
         },
@@ -3754,14 +3754,19 @@ recursive fn storageOperation(self_:Engine&,id:u32,op:ops::Op,first:u32,input:u3
  load=>{valid=kind.present && (kind.value.kind==storage::ref || kind.value.kind==storage::link);if valid {result=kind.value.element;}else {let value,err=self_.types.fresh();if err!=Error.none {return 0,err;}result=value;}},
  zip,unzip,sequence=>{return tupleStorageOperation(self_,op,first,resolved,0);},
  map_tuple=>{return tupleStorageOperation(self_,op,first,resolved,backwards[0]);},
- zip_length,zip_at=>{
-    if !kind.present || kind.value.kind!=storage::zipped {
-        return storageTypeDiagnostic(self_,first,"expected a zipped view");
+ zip_length, zip_start => {
+    if !kind.present || kind.value.kind != storage::zipped {
+        return storageTypeDiagnostic(self_, first, "expected zipped inputs");
     }
-    if op==ops::Op.zip_length {return types::u32_type,Error.none;}
-    let position,err=self_.expression(backwards[0]);if err!=Error.none {return 0,err;}
-    let err=self_.constrain(position,types::u32_type,backwards[0]);if err!=Error.none {return 0,err;}
-    return kind.value.element,Error.none;
+    if op == ops::Op.zip_length { return types::u32_type, Error.none; }
+    let args = self_.types.nominalArguments(self_.types.node(resolved));
+    return self_.types.nominal(types::NominalIdentity { 0xffffffff, storage::zip_state, .. }, args);
+ },
+ zip_step => {
+    if !kind.present || kind.value.kind != storage::zip_state {
+        return storageTypeDiagnostic(self_, first, "expected a zip cursor");
+    }
+    return self_.types.product([kind.value.element, resolved]);
  },
  with_indices=>{return checkIndexScope(self_,id,resolved,backwards[0]);},
  index,indices=>{

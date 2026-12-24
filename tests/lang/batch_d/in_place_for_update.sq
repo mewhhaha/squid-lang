@@ -512,3 +512,43 @@ test "edge cases: empty containers, height>=2 seq CoW + break, split-sum boundar
   use test.eq "slast len" 3u32 slast_out.length
   if slast_out.length == 3:
     use test.holds "slast elems" (slast_out[0] == 0 and slast_out[1] == 103 and slast_out[2] == 142)
+
+@[test.suite]
+test "generated sequence updates resume at the next item and keep snapshots":
+  let xs = (Seq.concat (Seq.repeat 129 ($Just 11u32)) (Seq.repeat 129 $Nothing)).reverse
+  let before = xs.copy
+  let i = 0u32
+  for item := in xs:
+    i := self + 1
+    if i % 11 == 0: continue
+    if i % 3 == 1:
+      item := $Just (i + 33)
+    else:
+      item := $Nothing
+    if i == 202: break
+  use test.eq "stopped" 202u32 i
+  for j in 0..258:
+    let k = j + 1
+    let original = if j < 129 then $Nothing else $Just 11u32
+    let changed = if k % 3 == 1 then $Just (k + 33) else $Nothing
+    let expected = if k > 202 or k % 11 == 0 then original else changed
+    use test.eq "saved" original (before.at j)
+    use test.eq "edited" expected (xs.at j)
+
+  let huge = (Seq.ramp 17 3 0xffffffff).reverse
+  let saved = huge.copy
+  if huge.length == 0xffffffff:
+    huge[0xfffffffe] := self + 7
+    huge[0xfffffffc] := self + 13
+    huge[0xfffffffd] := self * 31
+  use test.eq "end" 24u32 (huge.at 0xfffffffe)
+  use test.eq "next" 620u32 (huge.at 0xfffffffd)
+  use test.eq "third" 36u32 (huge.at 0xfffffffc)
+  use test.eq "original" 20u32 (saved.at 0xfffffffd)
+  let clipped = saved.reverse
+  if clipped.length == 0xffffffff:
+    clipped[0xfffffffe] := self + 7
+    clipped[0xfffffffc] := self + 13
+  use test.eq "last short region" 18u32 (clipped.at 0xfffffffe)
+  use test.eq "middle unchanged" 8u32 (clipped.at 0xfffffffd)
+  use test.eq "first update kept" 18u32 (clipped.at 0xfffffffc)

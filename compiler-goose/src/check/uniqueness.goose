@@ -3141,18 +3141,20 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         let pat_tag = m.pattern(n.a).tag;
         var target: u32 = 0;
         if pat_tag == core::PatternTag.product { target = n.a; }
-        // A discarded rest cursor keeps nothing. If a single name keeps
-        // storage, that name determines how long the call's loans survive.
+        // Destructuring can leave several readers, for example a row
+        // and the rest of its cursor. Keep the loans until the last of
+        // them goes away. A wildcard or unread binding retains nothing.
+        let readers = self_.children.len;
         var holder: u32 = 0xffffffff;
         let temporary = self_.briefs.len;
         let kind = m.node(n.b).tag;
         if !self_.dry && n.op != core::Op.field_rebind &&
-            (kind == core::Tag.call || kind == core::Tag.apply || kind == core::Tag.project || kind == core::Tag.reference) {
-            holder = patternReader(self_, m, n.a, 0);
-            if holder == 0 { self_.brief_node = n.b; }
-            else if holder != 0xffffffff {
-                // A borrowed pattern binding still has a lexical home.
-                define(self_, holder, none);
+            (kind == core::Tag.call || kind == core::Tag.apply || kind == core::Tag.project || kind == core::Tag.reference) &&
+            patternReaders(self_, m, n.a, 0) {
+            if readers == self_.children.len { holder = 0; self_.brief_node = n.b; }
+            else {
+                for name in self_.children[readers..] { define(self_, name, none); }
+                holder = self_.children[readers];
                 self_.let_node = n.b;
                 self_.let_holder = holder;
             }
@@ -3170,6 +3172,15 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                 whole.origin = 0;
             }
         }
+        if holder != 0xffffffff && self_.children.len > readers + 1 && self_.loan_holds[holder] != 0 {
+            for name in self_.children[readers + 1..] {
+                if !transferLoans(self_, holder, name, false) {
+                    keepLoans(self_, holder, true);
+                    break;
+                }
+            }
+        }
+        self_.children.resize(readers);
         if pat_tag == core::PatternTag.collection {
             if patternRetainsCollectionStorage(self_, m, n.a, 0) { escape(self_, whole); }
         } else if pat_tag != core::PatternTag.wildcard {
@@ -3964,7 +3975,7 @@ fn paramBitOfRef(m: const Module&, node: u32, pbindings: const u32[:]) -> u32 {
     if target.unit != 0 && target.unit != m.unit { return 0; }
     return paramBitOfBinding(pbindings, target.binding);
 }
-fn arrowsHaveNoConcreteEffects(m: const Module&, fn_ty: u32, count: i64) -> bool {
+fn arrowsHaveNoConcreteEffects(m: const Module&, fn_ty: u32, count: i64, closed: bool = false) -> bool {
     var cur = fn_ty;
     for _ in 0..count {
         var steps: i64 = 0;
@@ -3977,7 +3988,8 @@ fn arrowsHaveNoConcreteEffects(m: const Module&, fn_ty: u32, count: i64) -> bool
         if tn.tag != types::Tag.function { return false; }
         if tn.c != 0 {
             if tn.c >= m.types.effects.rows.len { return false; }
-            if m.types.effects.rows[tn.c].labels.len != 0 { return false; }
+            let row = m.types.effects.rows[tn.c];
+            if row.labels.len != 0 || (closed && row.tail != effects::Tail.closed) { return false; }
         }
         cur = tn.b;
     }
@@ -5082,7 +5094,10 @@ recursive fn occursInSinkNode(m: const Module&, variable: u32, ty: u32, inside: 
         if storage::isLenOp(n.a, n.b) || storage::isLengthLiteral(n.a, n.b) { return false; }
         let storage = storage::identity(n.a, n.b);
         let skip_len = storage.present && (storage::isFixedOrShaped(storage.value) || storage.value == storage::bounded_index || storage::isMinArray(storage.value));
-        let sink = inside || (storage.present && storage.value != storage::view);
+        // A zip holds its sources for reading. A step cannot install a
+        // new value into any of them through the zip or its cursor.
+        let sink = inside || (storage.present && storage.value != storage::view &&
+            storage.value != storage::zipped && storage.value != storage::zip_state);
         for argument, at in m.types.nominalArguments(n) {
             if skip_len && at == 0 { continue; }
             if occursInSinkMemo(m, variable, argument, sink, depth + 1, memo) { return true; }
@@ -5915,31 +5930,27 @@ recursive fn ownPattern(self_: Analyzer&, m: const Module&, pattern: u32, depth:
     if shape.tag == core::PatternTag.product { for child in m.patternChildren(pattern) { ownPattern(self_, m, child, depth + 1); } return; }
     if shape.tag == core::PatternTag.constructor || shape.tag == core::PatternTag.record_payload { ownPattern(self_, m, shape.b, depth + 1); }
 }
-// 0 means no retained storage, 0xffffffff means no single reader.
-recursive fn patternReader(self_: Analyzer&, m: const Module&, pattern: u32, depth: i64) -> u32 {
-    if pattern == 0 || pattern >= m.patterns.len || depth > 64 { return 0xffffffff; }
+// A binding that flows through a branch merge or loop carry can outlive
+// the statements that read it here. Leave those loans conservative.
+recursive fn patternReaders(self_: Analyzer&, m: const Module&, pattern: u32, depth: i64) -> bool {
+    if pattern == 0 || pattern >= m.patterns.len || depth > 64 { return false; }
     let shape = m.pattern(pattern);
     match shape.tag {
-        wildcard, constant, value => { return 0; },
+        wildcard, constant, value => {},
         bind => {
-            if !patternRetainsCollectionStorage(self_, m, pattern, depth) { return 0; }
-            if !local(self_, shape.a) || self_.flows[shape.a] { return 0xffffffff; }
-            if !self_.ever_read[shape.a] { return 0; }
-            return shape.a;
+            if !patternRetainsCollectionStorage(self_, m, pattern, depth) { return true; }
+            if !local(self_, shape.a) || self_.flows[shape.a] { return false; }
+            if self_.ever_read[shape.a] { self_.children.push(shape.a); }
         },
-        constructor, record_payload => { return patternReader(self_, m, shape.b, depth + 1); },
+        constructor, record_payload => { return patternReaders(self_, m, shape.b, depth + 1); },
         product => {
-            var result: u32 = 0;
             for child in m.patternChildren(pattern) {
-                let one = patternReader(self_, m, child, depth + 1);
-                if one == 0 { continue; }
-                if result != 0 { return 0xffffffff; }
-                result = one;
+                if !patternReaders(self_, m, child, depth + 1) { return false; }
             }
-            return result;
         },
-        _ => { return 0xffffffff; }
+        _ => { return false; }
     }
+    return true;
 }
 // Whether destructuring a collection with `pattern` retains a view or storage-holding
 // reference back into the scrutinee container.
@@ -7701,7 +7712,12 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             }
             return Value { exits: exits, .. };
         }
-        if operation == ops::Op.read || operation == ops::Op.zip_at {
+        if operation == ops::Op.zip_start || operation == ops::Op.zip_step {
+            if brief { self_.brief_node = children[0]; }
+            else if lends_to != 0 { self_.let_node = children[0]; self_.let_holder = lends_to; }
+            return visit(self_, m, children[0]);
+        }
+        if operation == ops::Op.read {
             let container = visit(self_, m, children[0]);
             let index = visitEscaping(self_, m, children[1]);
             let exits = container.exits || index.exits;
@@ -8690,6 +8706,63 @@ fn pureMember(self_: Analyzer&, m: const Module&, node: u32) -> bool {
     if member.tag != types::Tag.function { return false; }
     return member.c == 0 || (m.types.rowLabels(member.c).len == 0 && m.types.row(member.c).tail == squid_check_effects::Tail.closed);
 }
+// A copied carry may outlive the cursor if the copy really detaches
+// its storage. In particular copying a view still borrows its owner.
+fn detachedCarry(self_: Analyzer&, m: const Module&, backedge: u32) -> bool {
+    if backedge == 0 { return false; }
+    let id = m.binding(backedge).initializer;
+    if id == 0 { return false; }
+    let node = m.node(id);
+    if copyKeepsLoan(self_, m, node.ty) { return false; }
+    if node.tag == core::Tag.project {
+        let _, detached = memberCopy(self_, m, id);
+        return detached;
+    }
+    if node.tag != core::Tag.storage { return false; }
+    let op, error = ops::opFromCode(node.c);
+    return error == err::Error.none && op == ops::Op.copy;
+}
+// A row can contain storage and still be used only inside the loop.
+// Limit that proof to closed, effect-free calls and independent outputs.
+// A stored view, a handler or a targeted return may keep the row.
+fn cursorReads(self_: Analyzer&, m: const Module&, body: u32, copied: bool) -> bool {
+    let mark = self_.children.len;
+    self_.children.push(body);
+    var safe = true;
+    while safe && self_.children.len > mark {
+        let id = self_.children[self_.children.len - 1];
+        self_.children.resize(self_.children.len - 1);
+        if id == 0 { continue; }
+        let n = m.node(id);
+        match n.tag {
+            constant, reference, scalar, logical, project, product, record, construct, if_stmt, if_value,
+            match_, suite, pattern_bind, array, update => {
+                if n.tag == core::Tag.project && m.dispatchSignature(id) != 0 { safe = pureMember(self_, m, id); }
+            },
+            bind => { safe = n.c < 2; },
+            return_ => { safe = !holds(self_, m, m.typeOf(n.a)) && !openType(self_, m, m.typeOf(n.a)); },
+            // An early exit could bypass the copy on the backedge.
+            break_ => { safe = !copied; },
+            array_op => {
+                let op = m.arrayOperation(id);
+                safe = op == collections::Op.get || op == collections::Op.length;
+            },
+            storage => {
+                let op, error = ops::opFromCode(n.c);
+                safe = error == err::Error.none && (op == ops::Op.read || op == ops::Op.length || op == ops::Op.copy);
+            },
+            call => {
+                let call = m.call(id);
+                safe = arrowsHaveNoConcreteEffects(m, call.callee_type, call.arguments.len, true);
+            },
+            apply => { safe = arrowsHaveNoConcreteEffects(m, m.typeOf(n.a), 1, true); },
+            _ => { safe = false; },
+        }
+        if safe { appendChildren(self_.children, m, id); }
+    }
+    self_.children.resize(mark);
+    return safe;
+}
 // The first cursor of a `for` that the parser expanded, or 0. Only the
 // generated statements name the cursors, so what they borrow leaves the
 // loop only in an item, or in an effect that `iter` or `next` performs.
@@ -8712,8 +8785,20 @@ fn scopedCursor(self_: Analyzer&, m: const Module&, id: u32) -> u32 {
     let pair = m.types.node(arguments[0]);
     if pair.tag != types::Tag.product || pair.b != 2 { return 0; }
     let item = m.types.list(types::List { start: pair.a, len: pair.b })[0];
-    if holds(self_, m, item) || openType(self_, m, item) { return 0; }
+    if openType(self_, m, item) { return 0; }
     if !pureMember(self_, m, first.b) || !pureMember(self_, m, m.node(body[0]).b) { return 0; }
+    if holds(self_, m, item) {
+        var copied = false;
+        for carry in m.loopCarries(stmts[1]) {
+            if carry.incoming == first.a { continue; }
+            let ty = m.binding(carry.incoming).ty;
+            if openType(self_, m, ty) { return 0; }
+            if !holds(self_, m, ty) { continue; }
+            if !detachedCarry(self_, m, carry.backedge) { return 0; }
+            copied = true;
+        }
+        if !cursorReads(self_, m, m.node(id).c, copied) { return 0; }
+    }
     return first.a;
 }
 // A comprehension gives its accumulator to the surrounding name.

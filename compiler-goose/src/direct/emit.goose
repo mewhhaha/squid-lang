@@ -70,6 +70,26 @@ struct Val {
 }
 // Values in State.vals, types in State.tys, words in State.words.
 struct Vals { start: u32 = 0, len: u32 = 0 }
+// A zipped loop pulls the next leaf only after consuming the previous
+// one. Each input has its own leaf boundaries and reversal flag.
+struct ZipSeq {
+    root: u32 = 0,
+    edge: u32 = 0,
+    offset: u32 = 0,
+    length: u32 = 0,
+    next: u32 = 0,
+    get: u32 = 0,
+    flat: u32 = 0xffffffff,
+    bytes: u32 = 0,
+}
+// A base is usable for random reads only on a flat input. In particular,
+// a failed row pattern still has to advance all sequential cursors.
+struct ZipColumn {
+    base: u32 = 0xffffffff,
+    packed: u32[16] = [0; 16],
+    seq: ZipSeq = ZipSeq {},
+}
+
 // Fields captured on entry to a record iteration, scoped to the emitting
 // function instance. Inlined bodies may reuse the same binding number.
 struct ProjectedRow {
@@ -536,6 +556,7 @@ root struct State {
     text: u8[>..] = [],
     words: u32[>..] = [],
     vals: Val[>..] = [],
+    zip_columns: ZipColumn[>..] = [],
     tys: Ty[>..] = [],
     slots: Slot[>..] = [],
 

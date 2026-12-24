@@ -19967,7 +19967,7 @@ recursive fn bodyHasContinueForLoop(m: const Module&, id: u32, loop_id: u32, bud
 
 // A refutable collection header is lowered to a binding followed by a
 // pattern guard whose failure immediately continues with the incoming carries.
-fn zipScalarGuard(g: Generator&, f: const Fn&, m: const Module&, id: u32, info: core::LoopInfo, views: Vals, starts: Words) -> u32 {
+fn zipScalarGuard(g: Generator&, f: const Fn&, m: const Module&, id: u32, info: core::LoopInfo, views: Vals, columns: u32) -> u32 {
     if views.len == 0 || info.pattern == 0 || m.node(info.body).tag != core::Tag.suite { return 0; }
     let item = m.pattern(info.pattern);
     if item.tag != core::PatternTag.bind || uses(g, f, item.a) != 1 || bindingCaptured(g, f, item.a) { return 0; }
@@ -19991,7 +19991,7 @@ fn zipScalarGuard(g: Generator&, f: const Fn&, m: const Module&, id: u32, info: 
     // A prepared base proves the entire view is valid for this loop. With
     // scalar items and simple patterns, skipped loads cannot trap or run code.
     for field, at in fields {
-        if g.s.words[starts.start + at] == 0xffffffff { return 0; }
+        if g.s.zip_columns[columns + at].base == 0xffffffff { return 0; }
         let view = g.s.vals[views.start + at];
         if !isScalarTag(tagOf(g, g.types.node(view.ty).a)) { return 0; }
         let tag = m.pattern(field).tag;
@@ -20074,10 +20074,11 @@ recursive fn emitLoopCore(
     input_locals: u32 = 0,
     ptr_view_step: u32 = 0,
     zipped_views: Vals = Vals {},
-    zipped_starts: Words = Words {},
+    zipped_columns: u32 = 0,
     allow_thresh_skip: bool = false,
     range_step: u32 = 1,
     seed_flags: u32 = 0,
+    residue: u32 = 0xffffffff,
 ) -> Error {
     let m .= g.units[f.unit - 1];
     if has_source && tagOf(g, source.ty) == wasmty::Tag.packed {
@@ -20189,7 +20190,7 @@ recursive fn emitLoopCore(
         !bodyHasContinueForLoop(m, info.body, id, cont_bud);
     let inc_step: u32 = if ptr_view_step != 0 { ptr_view_step } else { 1 };
     var row = emit::ProjectedRow {};
-    let scalar_guard = if has_source && !bottom_inc { zipScalarGuard(g, f, m, id, info, zipped_views, zipped_starts) } else { 0 };
+    let scalar_guard = if has_source && !bottom_inc { zipScalarGuard(g, f, m, id, info, zipped_views, zipped_columns) } else { 0 };
     var groups: GroupStep[16] = [GroupStep {}; 16];
     var group_count: i64 = 0;
     var group_rhs: u32 = 0;
@@ -20223,6 +20224,14 @@ recursive fn emitLoopCore(
             lset(g, current);
             advanceLoopIndex(g, index, inc_step, range_step);
         }
+        if residue != 0xffffffff && f.loop_reciprocals_len < 8 {
+            let known = constLocal(g, f, residue);
+            f.loop_reciprocals[f.loop_reciprocals_len] = LoopReciprocal {
+                divisor: 0xffffffff, multiplier: range_step, check_at_use: false,
+                iv_local: current, iv_rem: known, ..
+            };
+            f.loop_reciprocals_len += 1;
+        }
         if ptr_view_step == 0 { range.index = current; }
         for at in reciprocal_mark..f.loop_reciprocals_len {
             if iv_rem_carries[at] != 0xffffffff {
@@ -20247,7 +20256,7 @@ recursive fn emitLoopCore(
         if scalar_guard != 0 {
             for field, at in m.patternChildren(scalar_guard) {
                 if m.pattern(field).tag == core::PatternTag.wildcard { continue; }
-                let item, error = readZippedField(g, f, zipped_views, zipped_starts, at, current, id);
+                let item, error = readZippedField(g, f, zipped_views, zipped_columns, at, current, id);
                 if error != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
                 let error = test_(g, f, field, item, true, top, id);
                 if error != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
@@ -20255,7 +20264,7 @@ recursive fn emitLoopCore(
         } else if zipped_views.len != 0 && info.pattern != 0 && m.pattern(info.pattern).tag == core::PatternTag.product {
             let previous_range = f.checked_range;
             f.checked_range = range;
-            let fields, error = readZippedFields(g, f, zipped_views, zipped_starts, current, id);
+            let fields, error = readZippedFields(g, f, zipped_views, zipped_columns, current, id);
             f.checked_range = previous_range;
             if error != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
             let error = testTupleFields(g, f, info.pattern, fields, false, 0, id);
@@ -20302,7 +20311,7 @@ recursive fn emitLoopCore(
                     let previous_range = f.checked_range;
                     f.checked_range = range;
                     let element, error = if g.types.isZipped(source.ty) {
-                        readZippedItem(g, f, zipped_views, zipped_starts, current, id, g.types.nominalArguments(source.ty)[1])
+                        readZippedItem(g, f, zipped_views, zipped_columns, current, id, g.types.nominalArguments(source.ty)[1])
                     } else {
                         readElement(g, f, source, current, id)
                     };
@@ -21584,7 +21593,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     var source_base: u32 = 0xffffffff;
     var ptr_view_step: u32 = 0;
     var zipped_views = Vals {};
-    var zipped_starts = Words {};
+    var zipped_columns: u32 = 0;
     var range = CheckedRange {};
     let cursor_push, cursor_state = streamCursor(g, f, id, info, iteration);
     var body_no_resize_budget: i64 = 2048;
@@ -21930,10 +21939,12 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if !used_ptr_view {
                 index = constLocal(g, f, 0);
                 if g.types.isZipped(source.ty) {
-                    let views, starts, length, error = prepareZipLoop(g, f, source, id, body_no_resize);
+                    let views, length, error = zipInputs(g, f, source, id);
                     if error != Error.none { return neverVal(), error; }
                     zipped_views = views;
-                    zipped_starts = starts;
+                    zipped_columns = g.s.zip_columns.len as u32;
+                    let err = prepareZipLoop(g, f, views, length, id, body_no_resize, zipped_columns);
+                    if err != Error.none { return neverVal(), err; }
                     end = valOf1(g, wasmty::u32_, length);
                 } else if end.ty == wasmty::never {
                     let length, error = lengthOf(g, f, source, id);
@@ -22092,7 +22103,23 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     var counted_done = false;
     var u8_bitmask_done = false;
     var loop_plan = SparkVecPlan {};
-    if body_no_resize && info.kind == core::LoopKind.range {
+    var selection = StreamSelection {};
+    if info.kind == core::LoopKind.range && !mayFork(g, f) && guardedRange(m, info, selection) {
+        // Dense sums and XORs can process all lanes in parallel. For
+        // sparse selections, skip the rejected indices altogether.
+        if selection.stride > 8 || !matchMaskedRangeU32Reduce(g, f, id, info, iteration, carry_in_place).matched {
+            let limit = w(g, end, 0);
+            let trip = local32(g, f);
+            streamTripCount(g, neverVal(), index, limit, 0); lset(g, trip);
+            let _ = seekResidue(g, f, selection, index, trip);
+            let err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, limit,
+                has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step,
+                zipped_views, zipped_columns, false, selection.stride, seed_flags, selection.residue);
+            if err != Error.none { return neverVal(), err; }
+            counted_done = true;
+        }
+    }
+    if !counted_done && body_no_resize && info.kind == core::LoopKind.range {
         let matmul2_err = tryEmitBlockedMatmulRowLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
         if matmul2_err != Error.none { return neverVal(), matmul2_err; }
         let matmul_err = tryEmitBlockedMatmulKLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
@@ -22148,7 +22175,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
     }
-    if !body_no_resize && selective_resize && info.kind == core::LoopKind.range && !mayFork(g, f) {
+    if !counted_done && !body_no_resize && selective_resize && info.kind == core::LoopKind.range && !mayFork(g, f) {
         let fp_err = tryEmitFastPushRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
@@ -22228,7 +22255,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
 
     // 4A: Deferred NaN canonicalization on pure-FP counted loops (`0..end-1` fast, final iter canonical).
     var emitted_loop = counted_done || forever_emitted;
-    if body_no_resize && !f.defer_f32_nan && !mayFork(g, f) && info.kind == core::LoopKind.range &&
+    if !emitted_loop && body_no_resize && !f.defer_f32_nan && !mayFork(g, f) && info.kind == core::LoopKind.range &&
         canDeferLoopF32Nan(g, f, g.units[f.unit - 1], id, info) {
         let end_loc = w(g, end, 0);
         let fast_end = local32(g, f);
@@ -22560,12 +22587,12 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 wb_done = wd;
             }
             if !wb_done {
-                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done);
+                let ferr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, !u8_bitmask_done);
                 if ferr != Error.none { f.spec_loop_depth = prev_spec_depth; return neverVal(), ferr; }
             }
             popCheckedArraysAt(f, spec_if);
             op(g, OP_else_);
-            let serr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts);
+            let serr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns);
             f.spec_loop_depth = prev_spec_depth;
             if serr != Error.none { return neverVal(), serr; }
             close(g, f);
@@ -22610,7 +22637,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         if ramp_flag != 0xffffffff {
             lget(g, ramp_flag);
             ramp_if = open(g, f, OP_if_);
-            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done);
+            let fast_err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, !u8_bitmask_done);
             f.read_ramp_base = 0xffffffff;
             if fast_err != Error.none { return neverVal(), fast_err; }
             popCheckedArraysAt(f, ramp_if);
@@ -22620,7 +22647,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let collecting = (has_index && ramp_flag == 0xffffffff &&
             prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step)) ||
             prepareStreamCursor(g, f, id, cursor_state);
-        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
+        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_columns, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step, seed_flags);
         if collecting {
             f.append_slot = 0xffffffff;
             f.append_limit = 0xffffffff;

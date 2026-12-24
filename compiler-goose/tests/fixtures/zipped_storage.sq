@@ -1,0 +1,53 @@
+type Mark is data = $Rest | $Single U32 | $Pair (U32, U32)
+
+func mark (i: U32): Mark =>
+  if i % 5 == 0: return $Rest
+  if i % 3 == 2: return $Pair (i, i + 1)
+  return $Single (i + 2)
+
+func code item: U32 =>
+  case item of
+    $Rest => 0u32
+    $Single x => 7 * x + 3
+    $Pair (x, y) => 11 * x + 13 * y
+
+io mixed (n: U32): U32 =>
+  let xs = #[3u32 + i | i <- 0..(n + 3)]
+  let ys = Seq.from_frozen_array (@freeze xs.copy)
+  let zs = (Seq.concat (Seq.ramp 17 3 n) (Seq.repeat n 9u32)).reverse
+  let marks = %[mark i | i <- 0..n]
+  let flags = %[i % 3 == 0u32 | i <- 0..(n + 1)]
+  let rows = zip (flags, xs, &xs[1..], ys.reverse, zs, marks)
+  let result = 7u32
+  for (true, x, y, z, w, m) in rows:
+    result := self * 31 + x + 2 * y + 3 * z + 5 * w + code m
+  return result
+
+io cursor (n: U32): U32 =>
+  let left = %[mark i | i <- 0..(n + 2)]
+  let right = %[mark (i + 2) | i <- 0..n]
+  let cursor = (zip (left, right, left)).iter
+  let total = 7u32
+  for (a, b, c) in cursor:
+    total := self * 31 + code a + 3 * code b + 5 * code c
+  return total
+
+io reversed (n: U32): U32 =>
+  let xs = Seq.concat (Seq.ramp 17 3 n) (Seq.repeat n 9u32)
+  let ys = (Seq.ramp 0 1 (n * 2)).reverse_range (n / 3) (n + n / 2)
+  let zs = ~[i | i <- 0..(2 * n + 3)]
+  let rows = zip (xs.reverse, ys, zs)
+  let result = 7u32
+  for (x, y, z) in rows.drive_steps:
+    result := self * 31 + x + 5 * y + 9 * z
+  return result
+
+io early (n: U32): U32 =>
+  let xs = Seq.ramp 17 3 0xffffffff
+  let ys = %[i + 7u32 | i <- 0..n]
+  let result = 7u32
+  for (a, b) in zip (xs.reverse, ys):
+    if b == 9: continue
+    if b == 18: break
+    result := self * 31 + a + 11 * b
+  return result

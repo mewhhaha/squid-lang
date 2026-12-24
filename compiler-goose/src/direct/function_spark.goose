@@ -5684,6 +5684,26 @@ fn predictableFilter(g: Generator&, f: const Fn&, idx: i64, depth: u32, selectio
     return predictableCondition(g, kc, param, id, depth, selection);
 }
 
+fn residueFilter(m: const Module&, param: u32, cmp: core::Node, selection: StreamSelection&) -> bool {
+    if cmp.tag != core::Tag.scalar || cmp.b == 0 { return false; }
+    if cmp.op != core::Op.equal && cmp.op != core::Op.not_equal { return false; }
+    let rem = m.node(cmp.a);
+    if rem.tag != core::Tag.scalar || localRef(m, rem.a) != param || rem.b == 0 { return false; }
+    // Editing an impossible residue can enable seeking. Record
+    // both literals even when this version needs a scalar loop.
+    let fixed, residue = loopLiteral(m, cmp.b);
+    var known, divisor = loopLiteral(m, rem.b);
+    if !fixed || !known { return false; }
+    if rem.op == core::Op.bit_and && divisor != 0xffffffff && (divisor & (divisor + 1)) == 0 {
+        divisor += 1;
+    } else if rem.op != core::Op.rem || divisor == 0 { return false; }
+    if residue >= divisor || (cmp.op == core::Op.not_equal && divisor != 2) { return false; }
+    selection.stride = divisor;
+    selection.residue = residue;
+    if cmp.op == core::Op.not_equal { selection.residue = 1 - residue; }
+    return true;
+}
+
 fn predictableCondition(g: Generator&, kc: const KnownClosure&, param: u32, id: u32,
     depth: u32, selection: StreamSelection&) -> bool {
     let m .= g.units[kc.unit - 1];
@@ -5709,22 +5729,7 @@ fn predictableCondition(g: Generator&, kc: const KnownClosure&, param: u32, id: 
                 selection.from_local = true;
             }
             selection.comparison = cmp.op;
-        } else {
-            if cmp.op != core::Op.equal && cmp.op != core::Op.not_equal { return false; }
-            let rem = m.node(cmp.a);
-            if rem.tag != core::Tag.scalar || localRef(m, rem.a) != param || rem.b == 0 { return false; }
-            // Editing an impossible residue can enable seeking. Record
-            // both literals even when this version needs a scalar loop.
-            let fixed, residue = loopLiteral(m, cmp.b);
-            var known, divisor = loopLiteral(m, rem.b);
-            if !fixed || !known { return false; }
-            if rem.op == core::Op.bit_and && divisor != 0xffffffff && (divisor & (divisor + 1)) == 0 {
-                divisor += 1;
-            } else if rem.op != core::Op.rem || divisor == 0 { return false; }
-            if residue >= divisor || (cmp.op == core::Op.not_equal && divisor != 2) { return false; }
-            selection.stride = divisor;
-            selection.residue = if cmp.op == core::Op.not_equal { 1 - residue } else { residue };
-        }
+        } else if !residueFilter(m, param, cmp, selection) { return false; }
         selection.at = depth;
     }
     return true;
@@ -7225,6 +7230,37 @@ fn prepareStreamSuffix(g: Generator&, f: Fn&, root: u32, params: const u32[16]&,
     return Error.none;
 }
 
+// Advance to the first match and return the number of skipped indices.
+fn seekResidue(g: Generator&, f: Fn&, selection: const StreamSelection&, index: u32, trip: u32) -> u32 {
+    let d = selection.stride;
+    let r = selection.residue;
+    let rem = local32(g, f);
+    let lead = local32(g, f);
+    lget(g, index); i32Const(g, d); op(g, OP_i32_rem_u); lset(g, rem);
+    // lead = (r - index % d) mod d. Clamp before adding to index.
+    i32Const(g, r); lget(g, rem); op(g, OP_i32_sub);
+    i32Const(g, d); i32Const(g, 0);
+    lget(g, rem); i32Const(g, r); op(g, OP_i32_gt_u); op(g, OP_select);
+    op(g, OP_i32_add); lset(g, lead);
+    lget(g, lead); lget(g, trip);
+    lget(g, lead); lget(g, trip); op(g, OP_i32_lt_u); op(g, OP_select); lset(g, lead);
+    lget(g, index); lget(g, lead); op(g, OP_i32_add); lset(g, index);
+    return lead;
+}
+
+// Only the bound U32 and literals may decide which iterations to skip.
+// The false path of the sole if statement leaves every carry untouched.
+fn guardedRange(m: const Module&, info: core::LoopInfo, selection: StreamSelection&) -> bool {
+    if info.pattern == 0 { return false; }
+    let pat = m.pattern(info.pattern);
+    if pat.tag != core::PatternTag.bind || pat.a == 0 { return false; }
+    let body = unwrapSingleBody(m, info.body);
+    if body == 0 { return false; }
+    let branch = m.node(body);
+    if branch.tag != core::Tag.if_stmt || branch.c != 0 { return false; }
+    return residueFilter(m, pat.a, m.node(branch.a), selection) && selection.stride > 1;
+}
+
 // Restrict the loop to the matching interval or progression. The start and
 // exclusive end stay physical U32 values, while trip now counts matches.
 fn selectStreamRange(g: Generator&, f: Fn&, selection: const StreamSelection&, index: u32, end: u32&, trip: u32) {
@@ -7253,18 +7289,7 @@ fn selectStreamRange(g: Generator&, f: Fn&, selection: const StreamSelection&, i
         streamTripCount(g, neverVal(), index, end, 0); lset(g, trip);
     } else if selection.stride > 1 {
         let d = selection.stride;
-        let r = selection.residue;
-        let rem = local32(g, f);
-        let lead = local32(g, f);
-        lget(g, index); i32Const(g, d); op(g, OP_i32_rem_u); lset(g, rem);
-        // lead = (r - index % d) mod d. Clamp before adding to index.
-        i32Const(g, r); lget(g, rem); op(g, OP_i32_sub);
-        i32Const(g, d); i32Const(g, 0);
-        lget(g, rem); i32Const(g, r); op(g, OP_i32_gt_u); op(g, OP_select);
-        op(g, OP_i32_add); lset(g, lead);
-        lget(g, lead); lget(g, trip);
-        lget(g, lead); lget(g, trip); op(g, OP_i32_lt_u); op(g, OP_select); lset(g, lead);
-        lget(g, index); lget(g, lead); op(g, OP_i32_add); lset(g, index);
+        let lead = seekResidue(g, f, selection, index, trip);
         lget(g, trip); lget(g, lead); op(g, OP_i32_sub); lset(g, trip);
         // Round up without forming trip + d - 1, which can overflow.
         lget(g, trip); i32Const(g, d); op(g, OP_i32_div_u);

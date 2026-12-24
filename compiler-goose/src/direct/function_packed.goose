@@ -1659,6 +1659,56 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
     return container, Error.none;
 }
 
+// A zipped loop consumes every column once, even when a pattern
+// discards the row. The next payload in a split sum depends on its tag.
+fn zippedPackedStart(g: Generator&, f: Fn&, source: Val, id: u32, cursors: u32[16]&) -> Error {
+    let elem, err = elementOf(g, f, source.ty, id);
+    if err != Error.none { return err; }
+    let plan, err = computePackedPlan(g, f, elem, id);
+    if err != Error.none { return err; }
+    let base, _ = ensureCheckedArray(g, f, source);
+    if plan.mode == PACKED_FLAT { cursors[0] = base; return Error.none; }
+    for s in 0..plan.stream_count {
+        cursors[s] = emitLoadPackedSubBase(g, f, plan, base, s);
+    }
+    return Error.none;
+}
+
+fn readZippedPacked(g: Generator&, f: Fn&, source: Val, start: const u32[:], index: u32, id: u32, offsets: Vals = Vals {}) -> Val, Error {
+    let elem, err = elementOf(g, f, source.ty, id);
+    if err != Error.none { return neverVal(), err; }
+    let plan, err = computePackedPlan(g, f, elem, id);
+    if err != Error.none { return neverVal(), err; }
+    if start.len != 0 {
+        if plan.mode == PACKED_FLAT { return readZippedElement(g, f, source, start[0], index, id); }
+        return emitPackedDecodeStep(g, f, plan, start, start[0], index, id);
+    }
+    var cursors: u32[16] = [0; 16];
+    let err = zippedPackedStart(g, f, source, id, cursors);
+    if err != Error.none { return neverVal(), err; }
+    if plan.mode == PACKED_FLAT { return readZippedElement(g, f, source, cursors[0], index, id); }
+    if plan.mode == PACKED_BITPACKED { return emitPackedDecodeStep(g, f, plan, cursors[..], cursors[0], index, id); }
+    if plan.mode == PACKED_SOA { return emitPackedSoaLoadAt(g, f, plan, cursors[..], index, id); }
+    // A reusable cursor carries byte offsets. Copying it or reading it
+    // twice must not advance any other cursor on the same input.
+    if plan.stream_count - 1 > offsets.len { return neverVal(), Error.unsupported; }
+    let bases = cursors;
+    for s in 1..plan.stream_count {
+        let ptr = local32(g, f);
+        lget(g, cursors[s]); lget(g, w(g, g.s.vals[offsets.start + s - 1], 0));
+        op(g, OP_i32_add); lset(g, ptr);
+        cursors[s] = ptr;
+    }
+    let item, err = emitPackedDecodeStep(g, f, plan, cursors[..], cursors[0], index, id);
+    if err != Error.none { return neverVal(), err; }
+    for s in 1..plan.stream_count {
+        let offset = local32(g, f);
+        lget(g, cursors[s]); lget(g, bases[s]); op(g, OP_i32_sub); lset(g, offset);
+        g.s.vals[offsets.start + s - 1] = valOf1(g, wasmty::u32_, offset);
+    }
+    return item, Error.none;
+}
+
 // Helper: reconstruct one element of `src` (packed multi-stream) at cursors `cur_ptrs` and advance them.
 fn emitPackedDecodeStep(g: Generator&, f: Fn&, plan: const PackedPlan&, cur_ptrs: const u32[:], tags_base: u32, idx_local: u32, id: u32) -> Val, Error {
     if plan.mode == PACKED_BITPACKED {

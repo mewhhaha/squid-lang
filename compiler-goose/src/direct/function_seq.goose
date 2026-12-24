@@ -48,6 +48,9 @@ let SEQ_HDR_FSTART: u32 = 20;
 let SEQ_HDR_FOLDLEN: u32 = 24;
 let SEQ_HDR_FAST_APPEND_EP: u32 = 28;
 let SEQ_HDR_FAST_PREPEND_EP: u32 = 32;
+// Centre of the last materialized region plus one, or zero initially.
+// A stale hint can only change how much of a region is materialized.
+let SEQ_HDR_EDIT_CENTRE: u32 = 36;
 
 // NODE_INTERNAL (144 bytes, 16-byte aligned)
 let SEQ_NODE_BYTES: u32 = 144;
@@ -960,12 +963,14 @@ fn seqWalkChild(g: Generator&, f: Fn&, ptr: u32, rev: u32, index: u32) -> u32 {
     return slot;
 }
 
-// Keep one logical offset for the next leaf or sibling group. It is local
-// to this walk, including across nested calls, breaks and early returns.
-fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
+// Seek by logical position. Return the offset within the selected
+// leaf and its edge. Read-only walks can fetch a group of siblings.
+fn ensureSeqSeek(g: Generator&, siblings: bool) -> u32, Error {
     let err = ensureSeqRuntime(g);
     if err != Error.none { return 0, err; }
-    let key = emit::key64(0xffffffff, 107);
+    var kind: u32 = 112;
+    if siblings { kind = 107; }
+    let key = emit::key64(0xffffffff, kind);
     let existing, found = g.s.seq_helpers.get(key);
     if found { return existing, Error.none; }
     if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
@@ -975,26 +980,26 @@ fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
-    let start = local(g, nf, VT_i32);
+    let index = local(g, nf, VT_i32);
     nf.parameter_words = 2;
-    let index = local32(g, nf);
     let ptr = local32(g, nf);
     let rev = local32(g, nf);
     let meta = local32(g, nf);
     let done = open(g, nf, OP_block);
-    lget(g, edge); op(g, OP_i32_eqz); br(g, nf, OP_br_if, done);
-    lget(g, start); ltee(g, index);
-    lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); loadI32(g, SEQ_NODE_LEN);
+    lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, ptr);
+    op(g, OP_i32_eqz); br(g, nf, OP_br_if, done);
+    lget(g, index); lget(g, ptr); loadI32(g, SEQ_NODE_LEN);
     op(g, OP_i32_ge_u); br(g, nf, OP_br_if, done);
     let lp = open(g, nf, OP_loop);
     lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, ptr);
     loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 15); op(g, OP_i32_and);
-    lget(g, meta); i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and);
-    i32Const(g, 1); op(g, OP_i32_eq); op(g, OP_i32_or);
+    if siblings {
+        lget(g, meta); i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and);
+        i32Const(g, 1); op(g, OP_i32_eq); op(g, OP_i32_or);
+    }
     let found_group = open(g, nf, OP_if_);
-    lget(g, start); lget(g, ptr); loadI32(g, SEQ_NODE_LEN); op(g, OP_i32_add);
-    lget(g, edge); op(g, OP_return_);
+    lget(g, index); lget(g, edge); op(g, OP_return_);
     close(g, nf);
     lget(g, edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, rev);
     let slot = seqWalkChild(g, nf, ptr, rev, index);
@@ -2500,10 +2505,8 @@ fn ensureSeqTreeSetFast(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     return fn_id, Error.none;
 }
 
-// Kind 13: seq_tree_set(edge, i, val..., epoch) -> new_edge
-fn ensureSeqTreeSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
-    let fast_fn, ferr = ensureSeqTreeSetFast(g, sp);
-    if ferr != Error.none { return 0, ferr; }
+// Kind 13: replace part of a generated leaf when the write needs storage.
+fn ensureSeqMaterialize(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let split_fn, serr = ensureSeqTreeSplit(g, sp);
     if serr != Error.none { return 0, serr; }
     let concat_fn, cerr = ensureSeqTreeConcat(g, sp);
@@ -2512,6 +2515,8 @@ fn ensureSeqTreeSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     if crerr != Error.none { return 0, crerr; }
     let app_fn, aerr = ensureSeqLeafAppendOne(g, sp);
     if aerr != Error.none { return 0, aerr; }
+    let get_fn, gerr = ensureSeqTreeGet(g, sp);
+    if gerr != Error.none { return 0, gerr; }
     let key = emit::key64(sp.elem_ty, 13);
     let existing, found = g.s.seq_helpers.get(key);
     if found { return existing, Error.none; }
@@ -2526,7 +2531,7 @@ fn ensureSeqTreeSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let s .= g.s;
     let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
-    let edge = local(g, nf, VT_i32);
+    let hdr = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
     if verr != Error.none {
@@ -2535,22 +2540,55 @@ fn ensureSeqTreeSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     }
     let epoch = local(g, nf, VT_i32);
     nf.parameter_words = (3 + lay.len) as u32;
-    let res = local32(g, nf);
     let left = local32(g, nf);
     let rest = local32(g, nf);
     let right = local32(g, nf);
-    let single = local32(g, nf);
-    lget(g, edge); lget(g, idx); seqPushVal(g, val); lget(g, epoch); callf(g, fast_fn);
-    ltee(g, res);
-    let ok = open(g, nf, OP_if_); lget(g, res); op(g, OP_return_); close(g, nf);
-    // Fallback for generative/span leaf: split at idx, drop 1, concat(left, [val], right)!
-    lget(g, edge); lget(g, idx); lget(g, epoch); callf(g, split_fn);
+    let chunk = local32(g, nf);
+    let from = local32(g, nf);
+    let len = local32(g, nf);
+    let i = local32(g, nf);
+    let old_chunk = local32(g, nf);
+    let changed = local32(g, nf);
+    // Keep an isolated edit cheap. A nearby write to a ramp, repeat or
+    // frozen span justifies a whole writable leaf. Save its centre so
+    // the same rule covers the next boundary in either direction.
+    let prior = local32(g, nf);
+    let count = local32(g, nf);
+    // A leaf covers a power-of-two range. The extra position on
+    // either side includes an adjacent write across the boundary.
+    let radius = sp.leaf_cap / 2 + 1;
+    lget(g, hdr); loadI32(g, SEQ_HDR_EDIT_CENTRE); ltee(g, prior);
+    i32Const(g, 0); op(g, OP_i32_ne);
+    lget(g, idx); i32Const(g, radius + 1); op(g, OP_i32_add); lget(g, prior); op(g, OP_i32_sub);
+    i32Const(g, 2 * radius); op(g, OP_i32_le_u); op(g, OP_i32_and);
+    let nearby = open(g, nf, OP_if_);
+    lget(g, idx); i32Const(g, 0xffffffff - (sp.leaf_cap - 1)); op(g, OP_i32_and); lset(g, from);
+    i32Const(g, sp.leaf_cap); lset(g, count);
+    op(g, OP_else_);
+    lget(g, idx); lset(g, from);
+    i32Const(g, 1); lset(g, count);
+    close(g, nf);
+    lget(g, hdr); lget(g, from); i32Const(g, 1); op(g, OP_i32_add);
+    lget(g, count); i32Const(g, 1); op(g, OP_i32_shr_u); op(g, OP_i32_add);
+    storeI32(g, SEQ_HDR_EDIT_CENTRE);
+    lget(g, idx); lget(g, from); op(g, OP_i32_sub); lset(g, changed);
+    lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lget(g, from); lget(g, epoch); callf(g, split_fn);
     lset(g, rest); lset(g, left);
-    lget(g, rest); i32Const(g, 1); lget(g, epoch); callf(g, split_fn);
-    lset(g, right); op(g, OP_drop);
-    lget(g, epoch); callf(g, create_fn); lset(g, single);
-    lget(g, single); seqPushVal(g, val); callf(g, app_fn);
-    lget(g, left); lget(g, single); lget(g, epoch); callf(g, concat_fn);
+    lget(g, rest); lget(g, count); lget(g, epoch); callf(g, split_fn);
+    lset(g, right); lset(g, old_chunk);
+    lget(g, old_chunk); i32Const(g, 0xfffffffe); op(g, OP_i32_and); loadI32(g, SEQ_NODE_LEN); lset(g, len);
+    lget(g, epoch); callf(g, create_fn); lset(g, chunk);
+    let fill = open(g, nf, OP_loop);
+    lget(g, i); lget(g, changed); op(g, OP_i32_eq);
+    let replace = open(g, nf, OP_if_);
+    lget(g, chunk); seqPushVal(g, val); callf(g, app_fn);
+    op(g, OP_else_);
+    lget(g, chunk); lget(g, old_chunk); lget(g, i); callf(g, get_fn); callf(g, app_fn);
+    close(g, nf);
+    lget(g, i); i32Const(g, 1); op(g, OP_i32_add); ltee(g, i);
+    lget(g, len); op(g, OP_i32_lt_u); br(g, nf, OP_br_if, fill);
+    close(g, nf);
+    lget(g, left); lget(g, chunk); lget(g, epoch); callf(g, concat_fn);
     lget(g, right); lget(g, epoch); callf(g, concat_fn);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
@@ -3462,7 +3500,9 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
 fn ensureSeqHdrSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let wr_fn, werr = ensureSeqWritable(g);
     if werr != Error.none { return 0, werr; }
-    let tset_fn, tserr = ensureSeqTreeSet(g, sp);
+    let fast_fn, ferr = ensureSeqTreeSetFast(g, sp);
+    if ferr != Error.none { return 0, ferr; }
+    let materialize, tserr = ensureSeqMaterialize(g, sp);
     if tserr != Error.none { return 0, tserr; }
     let key = emit::key64(sp.elem_ty, 18);
     let existing, found = g.s.seq_helpers.get(key);
@@ -3551,10 +3591,15 @@ fn ensureSeqHdrSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, p); lget(g, flive); op(g, OP_i32_sub); lget(g, fold); op(g, OP_i32_add); lset(g, p);
     close(g, nf);
     close(g, nf);
-    lget(g, hdr);
+    let root = local32(g, nf);
     lget(g, hdr); loadI32(g, SEQ_HDR_ROOT);
-    lget(g, p); seqPushVal(g, val); lget(g, epoch); callf(g, tset_fn);
-    storeI32(g, SEQ_HDR_ROOT);
+    lget(g, p); seqPushVal(g, val); lget(g, epoch); callf(g, fast_fn);
+    ltee(g, root); op(g, OP_i32_eqz);
+    let generate = open(g, nf, OP_if_);
+    lget(g, hdr); lget(g, p); seqPushVal(g, val); lget(g, epoch); callf(g, materialize);
+    lset(g, root);
+    close(g, nf);
+    lget(g, hdr); lget(g, root); storeI32(g, SEQ_HDR_ROOT);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
@@ -5072,6 +5117,79 @@ fn seqLoopRoot(g: Generator&, f: Fn&, source: Val, ep_fn: u32, flush_fn: u32, no
     return norm_root;
 }
 
+fn zippedSeqStart(g: Generator&, f: Fn&, source: Val, id: u32, state: emit::ZipSeq&) -> Error {
+    let elem, err = elementOf(g, f, source.ty, id);
+    if err != Error.none { return err; }
+    let sp, err = computeSeqPlan(g, f, elem, id);
+    if err != Error.none { return err; }
+    let ep, err = ensureSeqNextEpoch(g);
+    if err != Error.none { return err; }
+    let flush, err = ensureSeqFlushFocus(g, sp);
+    if err != Error.none { return err; }
+    let norm, err = ensureSeqNormalizedRoot(g, sp);
+    if err != Error.none { return err; }
+    let next, err = ensureSeqSeek(g, false);
+    if err != Error.none { return err; }
+    let get, err = ensureSeqLeafGet(g, sp);
+    if err != Error.none { return err; }
+
+    let root = seqLoopRoot(g, f, source, ep, flush, norm);
+    let edge = local32(g, f);
+    let offset = constLocal(g, f, 0);
+    let length = constLocal(g, f, 0);
+    var flat: u32 = 0xffffffff;
+    if sp.leaf_kind == SEQ_KIND_FLAT && sp.elem_bytes > 0 { flat = local32(g, f); }
+    state = emit::ZipSeq { root, edge, offset, length, next, get, flat, sp.elem_bytes };
+    return Error.none;
+}
+
+fn readZippedSeq(g: Generator&, f: Fn&, source: Val, state: const emit::ZipSeq&, index: u32, id: u32) -> Val, Error {
+    lget(g, state.offset); lget(g, state.length); op(g, OP_i32_eq);
+    let exhausted = open(g, f, OP_if_);
+    lget(g, state.root); lget(g, index); callf(g, state.next);
+    lset(g, state.edge); lset(g, state.offset);
+    lget(g, state.edge); op(g, OP_i32_eqz); trap(g, f);
+    lget(g, state.edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and);
+    loadI32(g, SEQ_LEAF_LEN); lset(g, state.length);
+    if state.flat != 0xffffffff {
+        // Expose an unreversed slab for this leaf. All other layouts
+        // still use the same getter as a standalone sequence loop.
+        lget(g, state.edge); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add);
+        i32Const(g, 0);
+        lget(g, state.edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and);
+        loadI32(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and);
+        i32Const(g, SEQ_KIND_FLAT); op(g, OP_i32_eq);
+        lget(g, state.edge); i32Const(g, 1); op(g, OP_i32_and); op(g, OP_i32_eqz);
+        op(g, OP_i32_and); op(g, OP_select); lset(g, state.flat);
+    }
+    close(g, f);
+    let elem, err = elementOf(g, f, source.ty, id);
+    if err != Error.none { return neverVal(), err; }
+    var result = neverVal();
+    if state.flat != 0xffffffff {
+        let out, err = fresh(g, f, elem, id);
+        if err != Error.none { return neverVal(), err; }
+        result = out;
+        lget(g, state.flat); let contiguous = open(g, f, OP_if_);
+        let addr = emitOffsetAddress(g, f, state.flat, state.offset, state.bytes);
+        let value, err = loadElement(g, f, addr, 0, elem, id);
+        if err != Error.none { return neverVal(), err; }
+        let err = copy(g, f, value, out, id);
+        if err != Error.none { return neverVal(), err; }
+        op(g, OP_else_);
+    }
+    lget(g, state.edge); lget(g, state.offset); callf(g, state.get);
+    let fallback, err = pop(g, f, elem, id);
+    if err != Error.none { return neverVal(), err; }
+    if state.flat != 0xffffffff {
+        let err = copy(g, f, fallback, result, id);
+        if err != Error.none { return neverVal(), err; }
+        close(g, f);
+    } else { result = fallback; }
+    lget(g, state.offset); i32Const(g, 1); op(g, OP_i32_add); lset(g, state.offset);
+    return result, Error.none;
+}
+
 recursive fn emitSeqLoopCore(
     g: Generator&,
     f: Fn&,
@@ -5096,7 +5214,7 @@ recursive fn emitSeqLoopCore(
     if flerr != Error.none { return flerr; }
     let norm_fn, nerr = ensureSeqNormalizedRoot(g, sp);
     if nerr != Error.none { return nerr; }
-    let next_leaf_fn, nlerr = ensureSeqIterNextLeaf(g);
+    let next_leaf_fn, nlerr = ensureSeqSeek(g, true);
     if nlerr != Error.none { return nlerr; }
     var seq_red = ForInRedPlan {};
     if !mayFork(g, f) {
@@ -5271,7 +5389,7 @@ recursive fn emitSeqLoopCore(
     op(g, OP_else_);
     let next_edge = local32(g, f);
     lget(g, norm_root); lget(g, next_index); callf(g, next_leaf_fn);
-    lset(g, next_edge); lset(g, next_index);
+    lset(g, next_edge); op(g, OP_drop);
     lget(g, next_edge); op(g, OP_i32_eqz);
     let done_if = open(g, f, OP_if_);
     let assigned = assign(g, f, iteration, outgoing, id);
@@ -5281,7 +5399,8 @@ recursive fn emitSeqLoopCore(
     let n_ptr = local32(g, f);
     let n_meta = local32(g, f);
     lget(g, next_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, n_ptr);
-    loadI32(g, SEQ_NODE_META); ltee(g, n_meta);
+    loadI32(g, SEQ_NODE_LEN); lget(g, next_index); op(g, OP_i32_add); lset(g, next_index);
+    lget(g, n_ptr); loadI32(g, SEQ_NODE_META); ltee(g, n_meta);
     i32Const(g, 15); op(g, OP_i32_and); op(g, OP_i32_eqz);
     let is_h1 = open(g, f, OP_if_);
     lget(g, n_ptr); lset(g, sib_ptr);
@@ -5942,7 +6061,6 @@ recursive fn emitSeqLoopCore(
 
 // A newly cloned leaf needs a private path. Descend from the current
 // header only on that first write, copying shared ancestors as we go.
-// Return the immediate parent to refresh the loop's sibling cache.
 fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     let clone_node_fn, cerr = ensureSeqNodeClone(g);
     if cerr != Error.none { return 0, cerr; }
@@ -5951,7 +6069,7 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     if found { return existing, Error.none; }
     if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature(
-        [VT_i32, VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32],
+        [VT_i32, VT_i32, VT_i32, VT_i32, VT_i32], [],
     ));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -5963,7 +6081,6 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     let leaf = local(g, nf, VT_i32);
     let ep = local(g, nf, VT_i32);
     nf.parameter_words = 5;
-    let parent = local32(g, nf);
     let ptr = local32(g, nf);
     let bit = local32(g, nf);
     let lp = open(g, nf, OP_loop);
@@ -5971,7 +6088,7 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     loadI32(g, SEQ_NODE_META); i32Const(g, 15); op(g, OP_i32_and);
     let reached = open(g, nf, OP_if_);
     lget(g, slot); lget(g, leaf); lget(g, rev); op(g, OP_i32_xor); storeI32(g);
-    lget(g, parent); op(g, OP_return_);
+    op(g, OP_return_);
     close(g, nf);
     lget(g, slot); loadI32(g); i32Const(g, 1); op(g, OP_i32_and); ltee(g, bit);
     lget(g, rev); op(g, OP_i32_xor); lset(g, rev);
@@ -5980,7 +6097,6 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     lget(g, slot); lget(g, ptr); lget(g, ep); callf(g, clone_node_fn); ltee(g, ptr);
     lget(g, bit); op(g, OP_i32_or); storeI32(g);
     close(g, nf);
-    lget(g, ptr); lset(g, parent);
     let child = seqWalkChild(g, nf, ptr, rev, index);
     lget(g, child); lset(g, slot);
     br(g, nf, OP_br, lp);
@@ -6010,13 +6126,13 @@ recursive fn emitSeqUpdateLoop(
     if werr != Error.none { return werr; }
     let flush_fn, flerr = ensureSeqFlushFocus(g, sp);
     if flerr != Error.none { return flerr; }
-    let next_leaf_fn, nlerr = ensureSeqIterNextLeaf(g);
+    let next_leaf_fn, nlerr = ensureSeqSeek(g, false);
     if nlerr != Error.none { return nlerr; }
     let leaf_get_fn, lgerr = ensureSeqLeafGet(g, sp);
     if lgerr != Error.none { return lgerr; }
     let leaf_set_fn, lserr = ensureSeqLeafSetCanon(g, sp);
     if lserr != Error.none { return lserr; }
-    let hdr_set_fn, hserr = ensureSeqHdrSet(g, sp);
+    let materialize, hserr = ensureSeqMaterialize(g, sp);
     if hserr != Error.none { return hserr; }
     let patch_fn, pferr = ensureSeqPatchPath(g);
     if pferr != Error.none { return pferr; }
@@ -6025,8 +6141,7 @@ recursive fn emitSeqUpdateLoop(
     if wberr != Error.none { return wberr; }
     let did_break = local32(g, f);
 
-    // Ensure writable header + epoch and flush any FocusGap once before walking leaves!
-    let hdr_entry = local32(g, f);
+    // Flush the focus once so every position belongs to the tree.
     let hdr_base = local32(g, f);
     let owner_ep = local32(g, f);
     lget(g, w(g, source, 0));
@@ -6034,7 +6149,7 @@ recursive fn emitSeqUpdateLoop(
     callf(g, wr_fn);
     lset(g, owner_ep);
     lset(g, hdr_base);
-    lset(g, hdr_entry);
+    op(g, OP_drop);
     lget(g, hdr_base); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
     lget(g, hdr_base); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
     lget(g, hdr_base); loadI32(g, SEQ_HDR_FOCUS);
@@ -6044,24 +6159,7 @@ recursive fn emitSeqUpdateLoop(
 
     let hdr_rev = local32(g, f);
     lget(g, hdr_base); loadI32(g, SEQ_HDR_REV); lset(g, hdr_rev);
-    let norm_root = local32(g, f);
-    let raw_root = local32(g, f);
-    lget(g, hdr_base); loadI32(g, SEQ_HDR_ROOT); ltee(g, raw_root);
-    let nz_root = open(g, f, OP_if_);
-    lget(g, raw_root); lget(g, hdr_rev); op(g, OP_i32_xor); lset(g, norm_root);
-    op(g, OP_else_);
-    i32Const(g, 0); lset(g, norm_root);
-    close(g, f);
-
-    let next_index = constLocal(g, f, 0);
-
-    let sib_ptr = constLocal(g, f, 0);
-    let sib_i = constLocal(g, f, 0);
-    let sib_count = constLocal(g, f, 0);
-    let sib_rev = constLocal(g, f, 0);
     let global_idx = constLocal(g, f, 0);
-    let tree_detached = constLocal(g, f, 0);
-
     let leaf_edge = local32(g, f);
     let leaf_ptr = local32(g, f);
     let leaf_kind = local32(g, f);
@@ -6071,46 +6169,14 @@ recursive fn emitSeqUpdateLoop(
     let exit = open(g, f, OP_block);
     let normal_done = open(g, f, OP_block);
     let leaf_top = open(g, f, OP_loop);
-    // Fetch next leaf from sibling cache or traversal stack
-    let got_leaf = open(g, f, OP_block);
-    lget(g, sib_i); lget(g, sib_count); op(g, OP_i32_lt_u);
-    let has_sib = open(g, f, OP_if_);
-    let phys_j = local32(g, f);
-    lget(g, sib_count); i32Const(g, 1); op(g, OP_i32_sub); lget(g, sib_i); op(g, OP_i32_sub);
-    lget(g, sib_i); lget(g, sib_rev); op(g, OP_select);
-    lset(g, phys_j);
-    lget(g, sib_i); i32Const(g, 1); op(g, OP_i32_add); lset(g, sib_i);
-    lget(g, sib_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    loadI32(g, SEQ_NODE_CHILDREN);
-    lget(g, sib_rev); op(g, OP_i32_xor); lset(g, leaf_edge);
-    br(g, f, OP_br, got_leaf);
-    close(g, f);
-
-    // Refill the sibling cache
-    lget(g, norm_root); lget(g, next_index); callf(g, next_leaf_fn);
-    lset(g, leaf_edge); lset(g, next_index);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_ROOT); lget(g, hdr_rev); op(g, OP_i32_xor);
+    lget(g, global_idx); callf(g, next_leaf_fn);
+    lset(g, leaf_edge); lset(g, li);
     lget(g, leaf_edge); op(g, OP_i32_eqz); br(g, f, OP_br_if, normal_done);
-    lget(g, leaf_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, leaf_ptr);
-    let meta = local32(g, f);
-    lget(g, leaf_ptr); loadI32(g, SEQ_NODE_META); ltee(g, meta);
-    i32Const(g, 15); op(g, OP_i32_and); op(g, OP_i32_eqz);
-    let is_h1 = open(g, f, OP_if_);
-    lget(g, leaf_ptr); lset(g, sib_ptr);
-    lget(g, leaf_edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, sib_rev);
-    lget(g, meta); i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, sib_count);
-    i32Const(g, 0); lset(g, sib_i);
-    br(g, f, OP_br, leaf_top);
-    close(g, f);
-    i32Const(g, 0); lset(g, sib_ptr);
-    i32Const(g, 0); lset(g, sib_count);
-    i32Const(g, 0); lset(g, sib_i);
-    close(g, f); // got_leaf
-
     lget(g, leaf_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, leaf_ptr);
     lget(g, leaf_ptr); loadI32(g, SEQ_LEAF_META);
     i32Const(g, 15); op(g, OP_i32_and); lset(g, leaf_kind);
     lget(g, leaf_ptr); loadI32(g, SEQ_LEAF_LEN); lset(g, leaf_len);
-    i32Const(g, 0); lset(g, li);
 
     let elem_done = open(g, f, OP_block);
     let elem_top = open(g, f, OP_loop);
@@ -6140,15 +6206,12 @@ recursive fn emitSeqUpdateLoop(
         let do_wb = open(g, f, OP_if_);
         let updated, rerr = rebuildPatternVal(g, f, info.pattern, item, wb_frame, id);
         if rerr != Error.none { return rerr; }
-        // Fast path: canonical leaf (kind <= 3) and tree not detached!
-        lget(g, leaf_kind); i32Const(g, 3); op(g, OP_i32_le_u);
-        lget(g, tree_detached); op(g, OP_i32_eqz);
-        op(g, OP_i32_and);
+        lget(g, leaf_kind); i32Const(g, sp.leaf_kind); op(g, OP_i32_eq);
         let is_canon = open(g, f, OP_if_);
         let new_edge = local32(g, f);
         lget(g, leaf_edge);
         lget(g, cur_li);
-        for wi in 0..(updated.len as i64) { lget(g, w(g, updated, wi)); }
+        seqPushVal(g, updated);
         lget(g, owner_ep);
         callf(g, leaf_set_fn);
         ltee(g, new_edge);
@@ -6161,17 +6224,18 @@ recursive fn emitSeqUpdateLoop(
         lget(g, new_edge);
         lget(g, owner_ep);
         callf(g, patch_fn);
-        lset(g, sib_ptr);
         lget(g, new_edge); lset(g, leaf_edge);
         close(g, f);
         op(g, OP_else_);
-        // Generative leaf (SPAN / REPEAT / RAMP) or already detached: update via hdr_set!
-        lget(g, w(g, source, 0));
-        lget(g, w(g, source, 1));
-        lget(g, cur_gidx);
-        for wi in 0..(updated.len as i64) { lget(g, w(g, updated, wi)); }
-        callf(g, hdr_set_fn);
-        i32Const(g, 1); lset(g, tree_detached);
+        // A generated leaf can turn into several writable leaves. Refill
+        // from the updated root before reading the next element.
+        lget(g, hdr_base); lget(g, hdr_base);
+        lget(g, hdr_base); loadI32(g, SEQ_HDR_LEN); i32Const(g, 1); op(g, OP_i32_sub);
+        lget(g, cur_gidx); op(g, OP_i32_sub);
+        lget(g, cur_gidx); lget(g, hdr_rev); op(g, OP_select);
+        seqPushVal(g, updated); lget(g, owner_ep); callf(g, materialize);
+        storeI32(g, SEQ_HDR_ROOT);
+        lget(g, leaf_len); lset(g, li);
         close(g, f); // is_canon
         close(g, f); // do_wb
     }

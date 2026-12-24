@@ -2006,18 +2006,18 @@ fn readElement(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, conta
     }
     return loaded, Error.none;
 }
-fn prepareZipLoop(g: Generator&, f: Fn&, zipped: Val, id: u32, body_no_resize: bool) -> Vals, Words, u32, Error {
-    // The single-constructor wrapper has the same layout as its view tuple.
-    let sources = Val { g.types.nominalArguments(zipped.ty)[0], zipped.start, zipped.len };
+fn zipInputs(g: Generator&, f: Fn&, zipped: Val, id: u32) -> Vals, u32, Error {
+    var sources = zipped;
+    if g.types.isZipped(zipped.ty) { sources.ty = g.types.nominalArguments(zipped.ty)[0]; }
     let count = g.types.tupleItems(sources.ty).len;
     let views = g.reserveVals(count);
     let shortest = local32(g, f);
     for at in 0..count {
         let view, err = tupleItem(g, f, sources, at, id);
-        if err != Error.none { return Vals {}, Words {}, 0, err; }
+        if err != Error.none { return Vals {}, 0, err; }
         g.s.vals[views.start + at] = view;
         let length, lerr = lengthOf(g, f, view, id);
-        if lerr != Error.none { return Vals {}, Words {}, 0, lerr; }
+        if lerr != Error.none { return Vals {}, 0, lerr; }
         lget(g, length);
         if at != 0 {
             lget(g, shortest);
@@ -2029,44 +2029,60 @@ fn prepareZipLoop(g: Generator&, f: Fn&, zipped: Val, id: u32, body_no_resize: b
         lset(g, shortest);
     }
 
-    // Only validate and cache an address if the loop will read from its views.
-    let starts = Words { g.s.words.len as u32, count as u32 };
-    for _ in 0..count { g.s.words.push(0xffffffff); }
-    if body_no_resize {
-        lget(g, shortest);
-        let nonempty = open(g, f, OP_if_);
-        for at in 0..count {
-            let view = g.s.vals[views.start + at];
-            if tagOf(g, view.ty) == wasmty::Tag.view && viewMemKind(g, f, view) != 0 { continue; }
-            let base, err = elementAddress(g, f, view, constLocal(g, f, 0), id, 0, false);
-            if err != Error.none { return Vals {}, Words {}, 0, err; }
-            g.s.words[starts.start + at] = base;
-        }
-        popCheckedArraysAt(f, nonempty);
-        close(g, f);
-    }
-    return views, starts, shortest, Error.none;
+    return views, shortest, Error.none;
 }
 
-fn readZippedField(g: Generator&, f: Fn&, views: Vals, starts: Words, at: i64, index: u32, id: u32) -> Val, Error {
+fn prepareZipLoop(g: Generator&, f: Fn&, views: Vals, shortest: u32, id: u32,
+    body_no_resize: bool, columns: u32) -> Error {
+    // Defer all preparation until we know the loop will read an item.
+    var nonempty: u32 = 0xffffffff;
+    for at in 0..(views.len as i64) {
+        let view = g.s.vals[views.start + at];
+        g.s.zip_columns.push(emit::ZipColumn {});
+        let kind = tagOf(g, view.ty);
+        if kind != wasmty::Tag.packed && kind != wasmty::Tag.seq &&
+            (!body_no_resize || (kind == wasmty::Tag.view && viewMemKind(g, f, view) != 0)) { continue; }
+        if nonempty == 0xffffffff {
+            lget(g, shortest);
+            nonempty = open(g, f, OP_if_);
+        }
+        if kind == wasmty::Tag.seq {
+            let err = zippedSeqStart(g, f, view, id, g.s.zip_columns[columns + at].seq);
+            if err != Error.none { return err; }
+        } else if kind == wasmty::Tag.packed {
+            let err = zippedPackedStart(g, f, view, id, g.s.zip_columns[columns + at].packed);
+            if err != Error.none { return err; }
+        } else {
+            let base, err = elementAddress(g, f, view, constLocal(g, f, 0), id, 0, false);
+            if err != Error.none { return err; }
+            g.s.zip_columns[columns + at].base = base;
+        }
+    }
+    if nonempty != 0xffffffff { popCheckedArraysAt(f, nonempty); close(g, f); }
+    return Error.none;
+}
+
+fn readZippedField(g: Generator&, f: Fn&, views: Vals, columns: u32, at: i64, index: u32, id: u32) -> Val, Error {
     let view = g.s.vals[views.start + at];
-    let base = g.s.words[starts.start + at];
+    let base = g.s.zip_columns[columns + at].base;
     if base != 0xffffffff { return readZippedElement(g, f, view, base, index, id); }
+    if tagOf(g, view.ty) == wasmty::Tag.seq { return readZippedSeq(g, f, view, g.s.zip_columns[columns + at].seq, index, id); }
+    if tagOf(g, view.ty) == wasmty::Tag.packed { return readZippedPacked(g, f, view, g.s.zip_columns[columns + at].packed[..], index, id); }
     return readElement(g, f, view, index, id, 0, false);
 }
 
-fn readZippedFields(g: Generator&, f: Fn&, views: Vals, starts: Words, index: u32, id: u32) -> Vals, Error {
+fn readZippedFields(g: Generator&, f: Fn&, views: Vals, columns: u32, index: u32, id: u32) -> Vals, Error {
     let values = g.reserveVals(views.len as i64);
     for at in 0..(views.len as i64) {
-        let item, error = readZippedField(g, f, views, starts, at, index, id);
+        let item, error = readZippedField(g, f, views, columns, at, index, id);
         if error != Error.none { return Vals {}, error; }
         g.s.vals[values.start + at] = item;
     }
     return values, Error.none;
 }
 
-fn readZippedItem(g: Generator&, f: Fn&, views: Vals, starts: Words, index: u32, id: u32, item_ty: Ty) -> Val, Error {
-    let values, error = readZippedFields(g, f, views, starts, index, id);
+fn readZippedItem(g: Generator&, f: Fn&, views: Vals, columns: u32, index: u32, id: u32, item_ty: Ty) -> Val, Error {
+    let values, error = readZippedFields(g, f, views, columns, index, id);
     if error != Error.none { return neverVal(), error; }
     return packProduct(g, f, id, item_ty, values);
 }
@@ -2078,6 +2094,67 @@ fn readZippedElement(g: Generator&, f: Fn&, view: Val, base: u32, index: u32, id
     if err != Error.none { return neverVal(), err; }
     let address = emitOffsetAddress(g, f, base, index, step);
     return readElementAt(g, f, address, 0, element, id);
+}
+
+// A manual cursor is an immutable tuple of the inputs, the row number
+// and per-variant positions for packed payloads. Normal loops keep their
+// current addresses directly in locals instead.
+fn emitZipCursor(g: Generator&, f: Fn&, source: Val, ty: Ty, id: u32, first: bool) -> Val, Error {
+    var state_ty = source.ty;
+    if first { state_ty = ty; }
+    let cases, err = g.types.variants(state_ty);
+    if err != Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
+    let tuple = g.types.variantPayloads(cases)[0];
+    let fields = g.reserveVals(g.types.tupleItems(tuple).len);
+    var item = neverVal();
+    if first {
+        let inputs = g.types.nominalArguments(source.ty)[0];
+        g.s.vals[fields.start] = Val { inputs, source.start, source.len };
+        let zero = valOf1(g, wasmty::u32_, constLocal(g, f, 0));
+        for at in 1..(fields.len as i64) { g.s.vals[fields.start + at] = zero; }
+    } else {
+        let payload = Val { tuple, source.start, source.len };
+        for at in 0..(fields.len as i64) {
+            let field, err = tupleItem(g, f, payload, at, id);
+            if err != Error.none { return neverVal(), err; }
+            g.s.vals[fields.start + at] = field;
+        }
+        let inputs = g.s.vals[fields.start];
+        let index = w(g, g.s.vals[fields.start + 1], 0);
+        let views, length, err = zipInputs(g, f, inputs, id);
+        if err != Error.none { return neverVal(), err; }
+        lget(g, index); lget(g, length); op(g, OP_i32_ge_u); trapBounds(g, f, id);
+        let next = local32(g, f);
+        lget(g, index); i32Const(g, 1); op(g, OP_i32_add); lset(g, next);
+        g.s.vals[fields.start + 1] = valOf1(g, wasmty::u32_, next);
+        var position = fields.start + 2;
+        let values = g.reserveVals(views.len as i64);
+        for at in 0..(views.len as i64) {
+            let input = g.s.vals[views.start + at];
+            if tagOf(g, input.ty) == wasmty::Tag.packed {
+                let n, err = g.types.zipPayloadSlots(input.ty);
+                if err != Error.none { return neverVal(), err; }
+                let offsets = Vals { position, n as u32 };
+                let value, err = readZippedPacked(g, f, input, [], index, id, offsets);
+                if err != Error.none { return neverVal(), err; }
+                g.s.vals[values.start + at] = value;
+                position += n as u32;
+            } else {
+                let value, err = readElement(g, f, input, index, id, 0, false);
+                if err != Error.none { return neverVal(), err; }
+                g.s.vals[values.start + at] = value;
+            }
+        }
+        let row, err = packProduct(g, f, id, g.types.nominalArguments(state_ty)[1], values);
+        if err != Error.none { return neverVal(), err; }
+        item = row;
+    }
+    let packed, err = packProduct(g, f, id, tuple, fields);
+    if err != Error.none { return neverVal(), err; }
+    let rest = Val { state_ty, packed.start, packed.len };
+    if first { return rest, Error.none; }
+    let result = g.saveVals([item, rest]);
+    return packProduct(g, f, id, ty, result);
 }
 
 fn constLocal(g: Generator&, f: const Fn&, value: u32) -> u32 {
@@ -5562,23 +5639,15 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if error != Error.none { return second, error; }
             return emitTupleMap(g, f, first, second, ty, id);
         },
-        zip_length, zip_at => {
+        zip_start, zip_step, zip_length => {
             let source, error = expr(g, f, children[0]);
             if error != Error.none { return source, error; }
-            let views, starts, length, error = prepareZipLoop(g, f, source, id, false);
-            if error != Error.none { return neverVal(), error; }
             if operation == ops::Op.zip_length {
+                let _, length, err = zipInputs(g, f, source, id);
+                if err != Error.none { return neverVal(), err; }
                 return valOf1(g, wasmty::u32_, length), Error.none;
             }
-            let position, error = expr(g, f, children[1]);
-            if error != Error.none { return position, error; }
-            let index, error = scalarLocal(g, f, position, id);
-            if error != Error.none { return neverVal(), error; }
-            lget(g, index);
-            lget(g, length);
-            op(g, OP_i32_ge_u);
-            trapBounds(g, f, id);
-            return readZippedItem(g, f, views, starts, index, id, ty);
+            return emitZipCursor(g, f, source, ty, id, operation == ops::Op.zip_start);
         },
         length => {
             let da_idx = findDirectArray(f, localRef(m, children[0]));

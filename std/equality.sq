@@ -44,12 +44,9 @@ pub const View.Eq: Eq &[a] where { Eq a } = { eq: equal_view }
 func equal_packed (left: %[a]) -> (right: %[a]): Bool where { Eq a } =>
   if left.length != right.length:
     return false
-  let rows = right.to_array
-  let i = 0u32
-  for item in left:
-    if not (Eq.eq item rows[i]):
+  for (a, b) in zip (left, right):
+    if not (Eq.eq a b):
       return false
-    i := self + 1
   return true
 
 pub const Packed.Eq: Eq %[a] where { Eq a } = { eq: equal_packed }
@@ -57,11 +54,9 @@ pub const Packed.Eq: Eq %[a] where { Eq a } = { eq: equal_packed }
 func equal_seq (left: ~[a]) -> (right: ~[a]): Bool where { Eq a } =>
   if left.length != right.length:
     return false
-  let i = 0u32
-  for item in left:
-    if not (Eq.eq item right[i]):
+  for (a, b) in zip (left, right):
+    if not (Eq.eq a b):
       return false
-    i := self + 1
   return true
 
 pub const Seq.Eq: Eq ~[a] where { Eq a } = { eq: equal_seq }

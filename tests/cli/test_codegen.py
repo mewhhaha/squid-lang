@@ -1069,6 +1069,65 @@ io until (n: U32): U32 =>
                     with self.subTest(export=export, n=n, flags=flags):
                         self.assertEqual(cli("run", *flags, program, export, str(n)), str(expected))
 
+    def test_zipped_storage_tracks_each_input_across_boundaries(self):
+        def mark(i):
+            if i % 5 == 0:
+                return 0
+            if i % 3 == 2:
+                return 11 * i + 13 * (i + 1)
+            return 7 * (i + 2) + 3
+
+        def digest(items):
+            value = 7
+            for item in items:
+                value = (value * 31 + item) & 0xffffffff
+            return str(value)
+
+        for flags in [(), ("--single-shot",), ("--memory64",)]:
+            module, _ = self.build("../../compiler-goose/tests/fixtures/zipped_storage", "--no-cache", *flags)
+            for n in (0, 1, 2, 5, 15, 16, 63, 64, 65, 1025, 8191):
+                xs = [17 + 3 * i for i in range(n)] + [9] * n
+                ys = list(range(2 * n))
+                lo, hi = n // 3, n + n // 2
+                ys[lo:hi] = reversed(ys[lo:hi])
+                expected = {
+                    "mixed": digest(i + 3 + 2 * (i + 4) + 3 * (n + 5 - i) + 45 + mark(i)
+                                    for i in range(0, n, 3)),
+                    "cursor": digest(6 * mark(i) + 3 * mark(i + 2) for i in range(n)),
+                    "reversed": digest(xs[-1 - i] + 5 * y + 9 * i for i, y in enumerate(ys)),
+                    "early": digest(17 + 3 * (0xfffffffe - i) + 11 * (i + 7)
+                                    for i in range(min(n, 11)) if i != 2),
+                }
+                for name, result in expected.items():
+                    with self.subTest(name=name, n=n, flags=flags):
+                        self.assertEqual(cli("run", module, name, str(n)), result)
+
+    def test_guarded_ranges_skip_only_the_rejected_indices(self):
+        def fold(seed, items):
+            for item in items:
+                seed = (seed * 31 + item) & 0xffffffff
+            return str(seed)
+
+        for flags in [(), ("--single-shot",), ("--memory64",)]:
+            module, wat = self.build("../../compiler-goose/tests/fixtures/guarded_ranges", "--no-cache", *flags)
+            for name, step in [("sparse", 1025), ("near_limit", 11), ("masked", 8), ("logged", 13)]:
+                # Saturate at U32.max when the final step would wrap.
+                self.assertIn(f"i32.const {-step - 1}", named_body(wat, name))
+            for n in (0, 6, 7, 11, 12, 36, 1032, 8191):
+                start = n // 7
+                matches = [i for i in range(start, n) if i % 1025 == 6]
+                self.assertEqual(cli("run", module, "sparse", str(n)), fold(start, [*matches, start]))
+                masked = ((i + 1) % 8 for i in range(3, min(n, 35), 8) if i != 11)
+                self.assertEqual(cli("run", module, "masked", str(n)), fold(0, masked))
+                self.assertEqual(cli("run", module, "logged", str(n)), fold(0, range(4, n, 13)))
+                both = 7 + 2 * n + sum(2 * i - 1 for i in range(3, n, 17))
+                self.assertEqual(cli("run", module, "both", str(n)), str(both))
+            for n in (0, 0xffffffc0, 0xffffffc1, 0xfffffffe, 0xffffffff):
+                items = (i for i in range(0xffffffc0, n) if i % 11 == 5)
+                self.assertEqual(cli("run", module, "near_limit", str(n)), fold(7, items))
+            self.assertEqual(cli("run", module, "zero", "0"), "0")
+            cli("run", module, "zero", "1", status=3)
+
     def test_repeated_sequence_walks_use_bounded_memory(self):
         fixture = "../../compiler-goose/tests/fixtures/stream_sequences"
         for flags in [(), ("--single-shot",), ("--memory64",)]:
@@ -1086,6 +1145,20 @@ io until (n: U32): U32 =>
                     assert.ok(bytes < 1024 * 1024, `${name} used ${bytes} bytes`)
                 }
             """, module], check=True, timeout=30)
+
+    def test_bulk_edits_materialize_only_the_touched_sequence_regions(self):
+        for flags in [(), ("--single-shot",), ("--memory64",)]:
+            module, _ = self.build("../../benchmarks/iterators/sequpdate", "--no-cache", *flags)
+            # A generated sequence can represent far more than one leaf.
+            # The old one-element splits exhausted guest memory at this size.
+            n = 65536
+            ramp = n * 17 + 3 * n * (n - 1) // 2
+            cases = dict.fromkeys(("ramp", "backwards", "frozen", "indexed"), 10 * ramp + 17 * n)
+            cases["fill"] = 87 * n
+            cases["sparse"] = ramp + sum(2 * (17 + 3 * i) + 17 for i in range(0, n, 1025))
+            for name, result in cases.items():
+                with self.subTest(name=name, flags=flags):
+                    self.assertEqual(cli("run", module, name, str(n)), str(result & 0xFFFFFFFF))
 
     def test_sequence_edits_keep_snapshots_across_reversed_branches(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_sequences", "--no-cache")
