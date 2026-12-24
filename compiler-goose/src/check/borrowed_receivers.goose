@@ -12,6 +12,7 @@
 // selections that must all preserve the loan for that input to be shared.
 namespace squid_check_borrowed_receivers;
 namespace core = squid_check_core;
+namespace iface = squid_reuse_principal_interface;
 namespace uniq = squid_check_uniqueness;
 namespace types = squid_check_types;
 namespace storage = squid_check_storage_types;
@@ -28,6 +29,7 @@ import check.uniqueness;
 import backend.collection_ops;
 import parse.ast;
 import reuse.dependency_payload;
+import reuse.principal_interface;
 import support.error;
 
 type Module = core::Module;
@@ -96,6 +98,9 @@ root struct Pass {
     // The implementation that is judged. Its own calls can only return a part
     // of an input if one of its other results does.
     member: u32 = 0,
+    // The calls of a producer's hidden step, by the step's binding.
+    yields: dictionary<u32, u32> = dictionary<u32, u32> {},
+    next_yields: dictionary<u32, u32> = dictionary<u32, u32> {},
     tails: dictionary<u32, u32> = dictionary<u32, u32> {},
     // Any complete path of borrowing steps makes the result shared.
     alternatives: u32[>..<] = [],
@@ -202,6 +207,16 @@ fn collect(self_: Pass&, m: const Module&) {
                 if !takesOver(m, info.function_type) && !takesOver(m, node.ty) { define(self_, info.parameter.binding, Origin.parameter, 0); }
             },
             bind => { define(self_, node.a, Origin.node, node.b); },
+            // The step takes the accumulator and then the item.
+            apply => {
+                let inner = m.node(node.a);
+                if inner.tag != core::Tag.apply || m.node(inner.a).tag != core::Tag.reference { continue; }
+                let step = m.localBinding(inner.a);
+                if step == 0 || m.binding(step).kind != iface::Kind.parameter { continue; }
+                let first = exitFor(self_.yields, step);
+                if first != 0 { self_.next_yields.insert(id, first); }
+                self_.yields.insert(step, id);
+            },
             pattern_bind => { definePattern(self_, m, node.a, node.b, prefix, 0); },
             return_ => {
                 let first .= self_.results.get(node.b);
@@ -300,6 +315,11 @@ fn ask(self_: Pass&, origin: Origin, target: u32, path: u32, conditions: u32) {
 }
 fn askUpdated(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
     let info = m.updateInfo(id);
+    if self_.closure != 0 && self_.steps[path].key == contained && path != 0 {
+        ask(self_, Origin.node, info.root, path, conditions);
+        ask(self_, Origin.node, info.value, path, partConditions(self_, m, id, info.value, conditions));
+        return;
+    }
     var keys: u32[>..<] = [];
     updateKeys(m, id, keys);
     var rest = path;
@@ -345,6 +365,12 @@ fn consumesReceiver(self_: Pass&, m: const Module&, head: u32) -> bool {
 // wildcard subsumes all later steps, including on a loop backedge.
 let contained: u32 = 0xfffffffe;
 fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64, child: u32, path: u32, conditions: u32) {
+    // What an input that the callee takes over holds can be in the result.
+    if self_.closure != 0 && index < 32 && (uniq::readerOwnMask(m, binding) >> (index as! u32)) & 1 != 0 {
+        ask(self_, Origin.node, child, prepend(self_, contained, 0), partConditions(self_, m, id, child, conditions));
+        return;
+    }
+    if self_.closure != 0 { askYields(self_, m, child, conditions); }
     if self_.member != 0 && binding == self_.member { return; }
     // A declared array result owns its outer storage. An indexed
     // write to that array need not own the elements it replaces.
@@ -364,6 +390,39 @@ fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64
 fn partConditions(self_: Pass&, m: const Module&, id: u32, child: u32, conditions: u32) -> u32 {
     if self_.closure == 0 || !uniq::borrowVariable(m, m.typeOf(child)) { return conditions; }
     return condition(self_, conditions, id, child);
+}
+// The closure that `id` is or names.
+fn closureOf(m: const Module&, id: u32) -> u32 {
+    var at = id;
+    for _ in 0..8 {
+        let tag = m.node(at).tag;
+        if tag == core::Tag.closure { return at; }
+        if tag != core::Tag.reference { return 0; }
+        let binding = m.localBinding(at);
+        if binding == 0 || m.binding(binding).initializer == 0 { return 0; }
+        at = m.binding(binding).initializer;
+    }
+    return 0;
+}
+// A collection that is made from a producer holds what the producer yields.
+fn askYields(self_: Pass&, m: const Module&, child: u32, conditions: u32) {
+    let producer = closureOf(m, child);
+    if producer == 0 || m.node(producer).b == 0 { return; }
+    var at = exitFor(self_.yields, m.closure(producer).parameter.binding);
+    while at != 0 {
+        let item = m.node(at).b;
+        ask(self_, Origin.node, item, prepend(self_, contained, 0), partConditions(self_, m, at, item, conditions));
+        at = exitFor(self_.next_yields, at);
+    }
+}
+// Any other operation can take over elements of its operands.
+fn askOperands(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
+    if self_.closure == 0 || path == 0 { return; }
+    for child in m.children(id) {
+        let callback = closureOf(m, child);
+        let part = if callback != 0 { closureResult(m, callback) } else { child };
+        ask(self_, Origin.node, part, prepend(self_, contained, 0), condition(self_, conditions, id, part));
+    }
 }
 // A comprehension owns its accumulator. Its elements can still be borrowed.
 fn askPush(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
@@ -448,6 +507,7 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
             match op {
                 read => { ask(self_, Origin.node, m.children(id)[0], prepend(self_, stepKey(element, 0), path), conditions); },
                 push, push_front, push_sized => { askPush(self_, m, id, path, conditions); },
+                extend, insert, split, concat, slice, reverse, repeat, reserve, truncate, unzip, map_tuple => { askOperands(self_, m, id, path, conditions); },
                 zip => {
                     if path == 0 { return; }
                     // Field k of a zipped row is an element of input k.
@@ -467,6 +527,7 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
             match m.arrayOperation(id) {
                 get => { ask(self_, Origin.node, m.children(id)[0], prepend(self_, stepKey(element, 0), path), conditions); },
                 append, prepend => { askPush(self_, m, id, path, conditions); },
+                set, fill, generate, identity, concat, slice, flatten => { askOperands(self_, m, id, path, conditions); },
                 _ => {},
             }
         },

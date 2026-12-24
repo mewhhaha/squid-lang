@@ -2640,16 +2640,17 @@ fn lendsPart(g: Generator&, f: Fn&, m: const Module&, id: u32, child: u32) -> bo
 }
 fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u32) -> bool {
     match m.node(id).tag {
-        // `argument` is a part of the value that `id` makes. A push shares
-        // the elements of the collection that it extends.
-        array, record, product, storage, array_op => {
+        // `argument` is a part of the value that `id` makes. An operation on
+        // a collection makes a new one that shares the elements.
+        array, record, product, storage, array_op, update => {
             let part, error = g.types.lower(m, m.typeOf(argument), f.env);
             if error != Error.none { g.dropFailure(); return true; }
+            let made, problem = g.types.lower(m, m.typeOf(id), f.env);
+            if problem != Error.none { g.dropFailure(); return true; }
             let tag = m.node(id).tag;
-            if (tag == core::Tag.storage || tag == core::Tag.array_op) && m.children(id)[0] == argument {
-                let extended = g.types.node(part);
-                if extended.tag == wasmty::Tag.array || extended.tag == wasmty::Tag.packed || extended.tag == wasmty::Tag.seq { return holdsArray(g, extended.a); }
-            }
+            let extended = g.types.node(part);
+            if part == made && (tag == core::Tag.storage || tag == core::Tag.array_op) &&
+                (extended.tag == wasmty::Tag.array || extended.tag == wasmty::Tag.packed || extended.tag == wasmty::Tag.seq) { return holdsArray(g, extended.a); }
             return holdsArray(g, part);
         },
         _ => {},
@@ -2664,6 +2665,12 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         count += 1;
     }
     let member = m.node(head);
+    // The step of a producer passes its item on.
+    if member.tag == core::Tag.reference && argument != 0 && m.localBinding(head) != 0 && m.binding(m.localBinding(head)).kind == iface::Kind.parameter {
+        let item, error = g.types.lower(m, m.typeOf(argument), f.env);
+        if error != Error.none { g.dropFailure(); return true; }
+        return holdsArray(g, item);
+    }
     if member.tag == core::Tag.project {
         let receiver, error = g.types.lower(m, m.typeOf(member.a), f.env);
         if error != Error.none { g.dropFailure(); return true; }

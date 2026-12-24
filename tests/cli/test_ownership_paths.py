@@ -476,6 +476,33 @@ func apply (f: Box #[U32] -> #[U32]) -> (x: Box #[U32]): #[U32] => f x
 io run""")
                     self.compile(guest, code)
 
+    def test_trait_results_built_from_parts(self):
+        source = """type Box a is data = $Box { items: a }
+type Get [a, b] is trait = { get: a -> b }
+const Box.Get: Get [Box a, #[a]] = { get: make }
+func make (b: Box a): #[a] =>
+  BODY
+
+func gather (b: Box a) -> (own rows: #[a]) -> (n: U32): #[a] =>
+  if n == 0 then rows else gather b (rows.push b.items) (n - 1)
+
+io run (n: U32): U32 =>
+  let box = $Box { items: ITEM }
+  let rows: #[TYPE] = Get.get box
+  return rows.length
+"""
+        for body, length in (
+            ("return @array.generate 2 (func _i => b.items)", "2"),
+            ("let rows = #[b.items]\n  rows[0] := b.items\n  return rows", "1"),
+            ("return #[k | k <- #[b.items, b.items]]", "2"),
+            ("return gather b #[] 2", "2"),
+        ):
+            with self.subTest(body=body):
+                guest = source.replace("BODY", body)
+                self.compile(guest.replace("ITEM", "n").replace("TYPE", "U32"))
+                self.assertEqual(cli("run", self.module, "run", "5"), length)
+                self.compile(guest.replace("ITEM", "#[n]").replace("TYPE", "#[U32]"), "lent_result_value")
+
     def test_trait_member_that_returns_a_function(self):
         refused = (FIXTURES / "trait_results_refused.sq").read_text()
         refused = refused.replace("let row: #[U32] = Get.get box", "let read: U32 -> #[U32] = Get.get box\n  let row = read 1")
