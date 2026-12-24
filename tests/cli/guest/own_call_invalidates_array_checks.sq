@@ -17,7 +17,7 @@ func push_pair (a: &[U32]) -> (b: &[U32]) -> (c: &[U32]) -> (labels: own #[U32])
 
 // Small wrapper that gets inlined and returns (labels, spans).
 func declare_pair (a: &[U32]) -> (b: &[U32]) -> (c: &[U32]) -> (labels: own #[U32]) -> (spans: own #[Span]): (#[U32], #[Span]) =>
-  let (sp, labels) = push_pair a b c labels
+  (let sp, labels) := push_pair a b c labels
   spans := @storage.push self sp
   return (labels, spans)
 
@@ -42,14 +42,14 @@ io test_own_call_invalidation (n: U32): #[U32] =>
   let c = &empty[0..0]
   let labels: #[U32] = #[]
   let spans: #[Span] = #[]
-  let (labels, spans) = declare_pair a b c labels spans
-  let (labels, spans) = declare_pair a b c labels spans
-  let (labels, spans) = declare_pair a b c labels spans
+  (labels, spans) := declare_pair a b c labels spans
+  (labels, spans) := declare_pair a b c labels spans
+  (labels, spans) := declare_pair a b c labels spans
   // First check caches `labels` (base, length=6) in checked_arrays.
   let first = check_spans (&labels[0..labels.length]) (&spans[0..spans.length])
   // Subsequent declare_pair calls grow `labels` past initial capacity (6 -> 8 -> 10).
-  let (labels, spans) = declare_pair a b c labels spans
-  let (labels, spans) = declare_pair a b c labels spans
+  (labels, spans) := declare_pair a b c labels spans
+  (labels, spans) := declare_pair a b c labels spans
   // Must NOT reuse stale length=6 or stale pre-realloc base!
   let second = check_spans (&labels[0..labels.length]) (&spans[0..spans.length])
   return #[first, second, labels.length, spans.length + n * 0]

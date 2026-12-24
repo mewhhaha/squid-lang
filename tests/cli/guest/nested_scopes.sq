@@ -7,15 +7,15 @@ io const nested = func () => return do:
 io const shadowed = func () => return do:
   let total = 42
   for index in #[1, 2]:
-    let total = index
-    total := @u32.add self 1
+    let inner = index
+    inner := @u32.add self 1
   break total
 io const shadow_after = func () => return do:
   let total = 0
   for index in 0..3:
     total := @u32.add self 1
-    let total = 99
-    total := @u32.add self 1
+    let other = 99
+    other := @u32.add self 1
   break total
 io const nested_do = func () => return do:
   let total = 0

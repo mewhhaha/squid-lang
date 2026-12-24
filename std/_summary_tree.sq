@@ -94,11 +94,11 @@ func build (combine: s -> s -> s) -> values =>
     cursor := rest
     let node: Node s = $Leaf value
     for ever:
-      let $More (previous, rest) = forest else:
+      let $More (previous, older) = forest else:
         break
       if not (@u32.eq (node_height previous) (node_height node)):
         break
-      forest := rest
+      forest := older
       node := branch combine previous node
     forest := $More (node, self)
   let node: Node s = $Empty

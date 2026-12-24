@@ -14,8 +14,8 @@ func prep (wire: #[F32]): PreparedCtx =>
   let values: #[F32] = #[]
   let storage = $Storage { values }
   let scaled = array.map (func v => v * 2.0) wire
-  let (storage, count) = with_curried scaled storage (func n -> ys -> (s: own Storage) =>
-    let s = append_into s ys
+  (storage, let count) := with_curried scaled storage (func n -> ys -> (s: own Storage) =>
+    s := append_into s ys
     return (s, n))
   return { storage, count }
 

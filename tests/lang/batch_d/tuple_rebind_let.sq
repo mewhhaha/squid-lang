@@ -102,13 +102,13 @@ func multi_rebind_with_let (): U32 =>
 func shadowing_and_loop_targets (): U32 =>
   let x = 10u32
   let acc = 1u32
-  // RHS sees outer x (= 10) and self (= acc = 1) before shadowing x with 20
-  (acc, let x) := (self + x, x * 2)
-  // Loop-local `let x` must NOT carry outer `x` across loop iterations
+  // RHS sees the old x (= 10) and acc (= 1)
+  (acc, x) := (acc + x, x * 2)
+  // Loop-local `let y` must not change `x`
   for _ in 0..3:
-    (acc, let x) := (self + 1, self * 2)
-    x := self + 1
-    acc := self + (x % 3)
+    (acc, let y) := (self + 1, self * 2)
+    y := self + 1
+    acc := self + (y % 3)
   return acc * 100 + x
 
 func with_handler_outer_rebind (): U32 =>

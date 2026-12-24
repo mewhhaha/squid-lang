@@ -1,7 +1,7 @@
 import * as array from "std/array"
 func update (limit: U32) -> (changed: Array U32) => return do:
   let n = limit
-  let changed = array.filter (func i => return i < n) changed
+  changed := array.filter (func i => return i < n) changed
   let next = @array.generate changed.length (func (k: U32) => return if k < changed.length then changed[k] * 2 else 0)
   return next
 io run (n: U32): U32 => return do:

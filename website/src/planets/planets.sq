@@ -501,19 +501,19 @@ io frame (input: #[F32]): #[U32] =>
   canvas := glow self sun time
 
   for planet in planets:
-    let $Planet { orbit, phase, size, day, lean, kind, ringed, moons, seed } = planet
+    let $Planet { orbit, phase, size, day, lean, kind, ringed, moons, seed: own_seed } = planet
     let angle = wrap tau (phase + time * 0.11 / (orbit * sqrt orbit))
     let (sine, cosine) = sin_cos angle
     let here_x = cosine * orbit
     let here_z = sine * orbit
-    let ball = globe view here_x here_z size kind seed (time * day) lean
+    let ball = globe view here_x here_z size kind own_seed (time * day) lean
     canvas := paint self view ball time
     if ringed:
       canvas := ring self view ball
     for moon in 0..moons:
       let lap = size * (2.6 + 0.9 * U32.to_f32 moon)
       let (moon_sin, moon_cos) = sin_cos (wrap tau (phase * 3.0 + time * (0.9 - 0.3 * U32.to_f32 moon)))
-      let small = globe view (here_x + moon_cos * lap) (here_z + moon_sin * lap) (size * 0.27) $Moon (seed + moon + 3) (time * 0.3) 0.0
+      let small = globe view (here_x + moon_cos * lap) (here_z + moon_sin * lap) (size * 0.27) $Moon (own_seed + moon + 3) (time * 0.3) 0.0
       canvas := paint self view small time
     canvas := trace self view orbit
 

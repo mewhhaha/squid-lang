@@ -66,9 +66,9 @@ func core_checks (): Unit ! { test.Test } =>
   use test.eq "text.to_string" emoji (text.to_string t)
   use test.eq "from_char" "A" (string.from_char 'A')
   use test.eq "from_rune" "🚀" (string.from_rune '🚀')
-  let ascii: #[Char] = "A\n"
-  use test.eq "from_chars" "A\n" (string.from_chars (&ascii[..]))
-  use test.eq "to_chars" ($Just ascii) (string.to_chars "A\n")
+  let chars: #[Char] = "A\n"
+  use test.eq "from_chars" "A\n" (string.from_chars (&chars[..]))
+  use test.eq "to_chars" ($Just chars) (string.to_chars "A\n")
   use test.is_nothing "to_chars rejects Unicode" (string.to_chars emoji)
   let runes: #[Rune] = "aé€🚀"
   use test.eq "from_runes" emoji (string.from_runes (&runes[..]))
@@ -268,9 +268,9 @@ func rsplit_checks (): Unit ! { test.Test } =>
   use test.eq "empty input" #[""] (string.rsplit "/" "")
   let cases: #[(String, String)] = #[("aba", "ababa"), ("aa", "aaaa"), ("::", ":::"), ("éé", "aééé")]
   for (delim, value) in cases:
-    let parts = string.rsplit delim value
+    let pieces = string.rsplit delim value
     let $Just (_, suffix) = string.rsplit_once delim value else: return use test.holds "matches" false
-    use test.eq "same first separator" ($Just suffix) (if parts.length > 0 then $Just parts[0] else $Nothing)
+    use test.eq "same first separator" ($Just suffix) (if pieces.length > 0 then $Just pieces[0] else $Nothing)
   return ()
 
 io test_rsplit (): test.Report => test.run rsplit_checks

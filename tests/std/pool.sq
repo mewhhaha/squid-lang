@@ -59,33 +59,33 @@ func generational_pool (): Unit ! { test.Test } =>
   use test.eq "packed SoA sum_y" 176 packed_sum_y
 
   // Receiver methods, Pool.iter, remove_value, retain, clear, Handle traits
-  let p2: pool.Pool U32 = pool.new ()
-  let (p2, ha) = p2.alloc 10u32
-  let (p2, hb) = p2.alloc 25u32
-  let (p2, hc) = p2.alloc 40u32
-  let (p2, hd) = p2.alloc 5u32
+  let slots: pool.Pool U32 = pool.new ()
+  (slots, let ha) := slots.alloc 10u32
+  (slots, let hb) := slots.alloc 25u32
+  (slots, let hc) := slots.alloc 40u32
+  (slots, let hd) := slots.alloc 5u32
   use test.holds "Handle.Eq self" (ha == ha)
   use test.holds "Handle.Eq distinct" (ha != hb)
   let iter_sum = 0u32
-  for (_, v) in p2:
+  for (_, v) in slots:
     iter_sum := self + v
   use test.eq "Pool.iter sum" 80u32 iter_sum
-  let (p3, rv) = (@copy p2).remove_value hb
+  let (slots3, rv) = (@copy slots).remove_value hb
   use test.eq "Pool.remove_value" ($Just 25u32) rv
-  let (p4, rv_stale) = p3.remove_value hb
+  let (slots4, rv_stale) = slots3.remove_value hb
   use test.is_nothing "Pool.remove_value stale" rv_stale
-  let (p4, removed_stale) = p4.remove hb
+  (slots4, let removed_stale) := slots4.remove hb
   use test.holds_not "Pool.remove stale" removed_stale
-  use test.eq "stale removals keep every value" 3u32 p4.length
-  let p5 = p4.retain (func _ -> v => v >= 10u32)
-  use test.eq "Pool.retain len" 2u32 p5.length
-  use test.holds "Pool.retain kept ha" (p5.is_alive ha)
-  use test.holds "Pool.retain kept hc" (p5.is_alive hc)
-  use test.holds_not "Pool.retain dropped hd" (p5.is_alive hd)
-  let p6 = p5.clear
-  use test.holds "Pool.clear empty" p6.is_empty
-  use test.holds_not "Pool.clear invalidates ha" (p6.is_alive ha)
-  use test.holds_not "Pool.clear invalidates hc" (p6.is_alive hc)
+  use test.eq "stale removals keep every value" 3u32 slots4.length
+  let slots5 = slots4.retain (func _ -> v => v >= 10u32)
+  use test.eq "Pool.retain len" 2u32 slots5.length
+  use test.holds "Pool.retain kept ha" (slots5.is_alive ha)
+  use test.holds "Pool.retain kept hc" (slots5.is_alive hc)
+  use test.holds_not "Pool.retain dropped hd" (slots5.is_alive hd)
+  let slots6 = slots5.clear
+  use test.holds "Pool.clear empty" slots6.is_empty
+  use test.holds_not "Pool.clear invalidates ha" (slots6.is_alive ha)
+  use test.holds_not "Pool.clear invalidates hc" (slots6.is_alive hc)
   return ()
 
 io test_pool (): test.Report => test.run generational_pool

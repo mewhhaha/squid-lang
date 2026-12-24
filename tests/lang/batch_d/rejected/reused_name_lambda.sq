@@ -1,0 +1,6 @@
+// rejects: reused_name
+io main (n: U32): U32 =>
+  let f = func a -> b =>
+    let a = b + 1
+    return a
+  return f n n

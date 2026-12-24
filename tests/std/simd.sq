@@ -384,11 +384,11 @@ func simd_checks (): Unit ! { test.Test } =>
   use test.eq "u16_max_all" 65535u16 (simd.u16_max_all a16)
   use test.eq "u16_sum_all" 131722u32 (simd.u16_sum_all a16)
 
-  let (p0, p1, p2, p3) = simd.u32_extadd_pairwise_u16 a16
-  use test.eq "extadd_pairwise_u32 0" 10u32 p0
-  use test.eq "extadd_pairwise_u32 1" 33267u32 p1
-  use test.eq "extadd_pairwise_u32 2" 98303u32 p2
-  use test.eq "extadd_pairwise_u32 3" 142u32 p3
+  let (s0, s1, s2, s3) = simd.u32_extadd_pairwise_u16 a16
+  use test.eq "extadd_pairwise_u32 0" 10u32 s0
+  use test.eq "extadd_pairwise_u32 1" 33267u32 s1
+  use test.eq "extadd_pairwise_u32 2" 98303u32 s2
+  use test.eq "extadd_pairwise_u32 3" 142u32 s3
 
   let digits = simd.u16x8 #[3u16, 7u16, 1u16, 9u16, 9u16, 9u16, 0u16, 5u16]
   let weights = simd.u16x8 #[100u16, 1u16, 100u16, 1u16, 100u16, 1u16, 100u16, 1u16]

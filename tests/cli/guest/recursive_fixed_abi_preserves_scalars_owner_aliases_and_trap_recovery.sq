@@ -47,7 +47,7 @@ io const answer = func (depth: U32): Array U32 => return do:
 io const distinct = func (depth: U32): Array U32 => return do:
   let left: Array U32 = #[1]
   let right: Array U32 = #[2]
-  let (left, right) = pair left right depth
+  (left, right) := pair left right depth
   if @u32.lt 0 left.length and @u32.lt 0 right.length:
     return #[left[0], right[0]]
   return #[]

@@ -19,7 +19,7 @@ test "folds preserve order and finish empty states":
   let (valid, sum) = iter.reduce (consume.all (order, consume.sum ())) (&values[0..3])
   use test.eq "left to right" true valid
   use test.eq "total" 13u32 sum
-  let (valid, smallest) = iter.reduce (consume.all (order, consume.min ())) (&values[0..0])
+  (valid, let smallest) := iter.reduce (consume.all (order, consume.min ())) (&values[0..0])
   use test.eq "empty finish" false valid
   use test.eq "empty minimum" true (Maybe.is_none smallest)
 
@@ -123,7 +123,7 @@ test "nested consumers move array owners and finalize empty seeds":
   use test.eq "custom finalizer" 8u32 n
   use test.eq "right empty" 0u32 ys.length
   let even = consume.filter (func x => x % 2 == 0) (consume.array ())
-  let stats = consume.all (consume.all (consume.array (), consume.first ()), consume.all (consume.count (), even))
+  stats := consume.all (consume.all (consume.array (), consume.first ()), consume.all (consume.count (), even))
   let ((all, first), (size, matches)) = iter.reduce stats #[1u32, 2, 3, 4]
   use test.eq "left owner" #[1u32, 2, 3, 4] all
   use test.eq "stopped" ($Just 1u32) first

@@ -1,24 +1,24 @@
-import { example, staticError } from './harness.mjs'
+import { example } from './harness.mjs'
 
 example('§9.1 An initializer cannot reuse the same local name', `
 io run (n: U32): U32 =>
   let x = n
   let x = x + 1
   return x
-`, staticError, [1, 2, 3, 4, 8])
+`, 'reused_name')
 
 example('§9.1 A constant initializer cannot reuse a local name', `
 io run (n: U32): U32 =>
   let x = n
   let x = 9u32
   return x
-`, staticError, 9)
+`, 'reused_name')
 
 example('§9.1 A parameter is already bound', `
 io run (n: U32): U32 =>
   let n = n + 4
   return n
-`, staticError, [4, 5, 6, 7, 11])
+`, 'reused_name')
 
 example('§9.1 A nested suite still sees its enclosing local', `
 io run (n: U32): U32 =>
@@ -27,7 +27,7 @@ io run (n: U32): U32 =>
     let x = n + 1
     let _ = x
   return x
-`, staticError, [0, 1, 2, 3, 7])
+`, 'reused_name')
 
 example('§9.1 Capturing a local does not free its name', `
 io run (n: U32): U32 =>
@@ -35,7 +35,7 @@ io run (n: U32): U32 =>
   let old = func () => x
   let x = x + 1
   return old () * 100 + x
-`, staticError, [1, 102, 203, 304, 708])
+`, 'reused_name')
 
 example('§9.1 A branch cannot introduce a second counter', `
 io run (n: U32): U32 =>
@@ -44,7 +44,7 @@ io run (n: U32): U32 =>
     let counter = n
     let _ = counter
   return counter
-`, staticError, 0)
+`, 'reused_name')
 
 example('§9.1 An if let pattern cannot reuse a visible name', `
 io run (n: U32): U32 =>
@@ -52,7 +52,7 @@ io run (n: U32): U32 =>
   if let $Just x = $Just (n + 1):
     return x
   return x
-`, staticError, [1, 2, 3, 4, 8])
+`, 'reused_name')
 
 example('§9.1 A while let pattern cannot reuse a visible name', `
 io run (n: U32): U32 =>
@@ -60,7 +60,7 @@ io run (n: U32): U32 =>
   while let $Just x = $Just (n + 1):
     return x
   return x
-`, staticError, [1, 2, 3, 4, 8])
+`, 'reused_name')
 
 example('§9.1 A new slot in a tuple rebinding cannot reuse a visible name', `
 io run (n: U32): U32 =>
@@ -68,7 +68,7 @@ io run (n: U32): U32 =>
   let y = 0u32
   (y, let x) := (1, n + 2)
   return x + y
-`, staticError, [3, 4, 5, 6, 10])
+`, 'reused_name')
 
 example('§9.1 A branch can advance its existing counter', `
 io run (n: U32): U32 =>

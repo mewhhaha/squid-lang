@@ -19,7 +19,7 @@ io const shadow = func () => return do:
   let total = 0
   for 0..1:
     total := @u32.add self 1
-    let total = 99
+    total := 99
     continue
   break total
 io const snapshot = func () => return do:

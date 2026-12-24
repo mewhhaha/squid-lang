@@ -3,6 +3,6 @@ io const run = func () => return do:
   for index in 0..3:
     if true:
       total := @u32.add self 1
-      let total = 99
-      use total
+      let other = 99
+      use other
   break total

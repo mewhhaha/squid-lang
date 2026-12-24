@@ -33,13 +33,13 @@ func append_dimension (image: own Array U32) -> (size: U32) -> (value: U32): (Ar
   return (state.image, state.result_size)
 
 func run (image: own Array U32) -> (size: U32) -> (w: U32) -> (h: U32): (Array U32, U32) =>
-  let (image, result_size) = append_byte image size 80
-  let (image, result_size) = append_byte image result_size 52
-  let (image, result_size) = append_byte image result_size 10
-  let (image, result_size) = append_dimension image result_size w
-  let (image, result_size) = append_byte image result_size 32
-  let (image, result_size) = append_dimension image result_size h
-  let (image, result_size) = append_byte image result_size 10
+  (image, let result_size) := append_byte image size 80
+  (image, result_size) := append_byte image result_size 52
+  (image, result_size) := append_byte image result_size 10
+  (image, result_size) := append_dimension image result_size w
+  (image, result_size) := append_byte image result_size 32
+  (image, result_size) := append_dimension image result_size h
+  (image, result_size) := append_byte image result_size 10
   let state = { image, result_size }
   let bit_num = 0
   let byte_acc = 0
