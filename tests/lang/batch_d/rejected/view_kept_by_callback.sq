@@ -1,0 +1,22 @@
+// rejects: own_argument
+// What `cb` does with the view is not known here.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func with_cb cb -> (n: U32) =>
+  let b = #[n, 2, 3]
+  use cb &b[..]
+  b := self.replace 0 100
+  return 0u32
+func go (n: U32): U32 ! {Stash} =>
+  use r <- with_cb (func (v: &[U32]): Unit ! {Stash} => return use Stash.put v) n
+  return r
+io run (n: U32): U32 => (go.handle keep).run n

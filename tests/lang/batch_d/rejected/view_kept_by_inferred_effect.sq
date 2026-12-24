@@ -1,0 +1,36 @@
+// rejects: aliased_update
+// Only the use of `putc` says what the cell holds.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func leak (v: &[U32]): U32 ! {Stash} =>
+  use Stash.put v
+  return 0
+func putc x =>
+  use Cell.set x
+  return 0u32
+func go (n: U32) =>
+  let b = #[n, 2, 3]
+  use q <- putc &b[..]
+  b[0] := 100
+  return q
+type Cell a is effect = { set: a -> Unit }
+const keepc: Cell &[U32] = handler run:
+  let kept = &#[0u32][..]
+  func set view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+io run (n: U32): U32 => (go.handle keepc).run n

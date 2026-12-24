@@ -1,0 +1,37 @@
+// rejects: aliased_update
+// The second argument of the operation is the view.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func leak (v: &[U32]): U32 ! {Stash} =>
+  use Stash.put v
+  return 0
+func l2 (v: &[U32]): U32 ! {Two} =>
+  use Two.two 1 v
+  return 0
+func go (n: U32) =>
+  let b = #[n, 2, 3]
+  use q <- l2 &b[..]
+  b[0] := 100
+  return q
+type Two is effect = { two: U32 -> &[U32] -> Unit, nop: Unit -> Unit }
+const keepd: Two = handler run:
+  let kept = &#[0u32][..]
+  func two i -> view =>
+    kept := view
+    return ()
+  func nop () => ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+io run (n: U32): U32 => (go.handle keepd).run n
