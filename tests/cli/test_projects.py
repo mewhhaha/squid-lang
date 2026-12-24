@@ -1722,6 +1722,32 @@ io answer (n: U32): U32 => return do:
             self.wasm.write_bytes(restored.wasm)
             self.assertEqual(cli("run", self.wasm, "read", "2"), "18")
 
+    def test_range_edits_can_enable_and_disable_seeking(self):
+        source = """io run (n: U32): U32 =>
+  let value = 7u32
+  for i in 0..n:
+    if i % 3 == 1:
+      value := self * 31 + i
+  return value
+"""
+        self.entry.write_text(source)
+        with self.session() as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            for op, d, r in [("%", 3, 7), ("%", 17, 7), ("&", 15, 7), ("&", 13, 3), ("%", 3, 1)]:
+                edits = {self.entry: source.replace("% 3 == 1", f"{op} {d} == {r}")}
+                edit = server.build(sources=edits)
+                self.assertTrue(edit.success, edit.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(edit.wasm, cold.build(sources=edits).wasm)
+                self.wasm.write_bytes(edit.wasm)
+                value = 7
+                for i in range(137):
+                    if (op == "%" and i % d == r) or (op == "&" and i & d == r):
+                        value = (value * 31 + i) & 0xffffffff
+                self.assertEqual(cli("run", self.wasm, "run", "137"), str(value))
+            self.assertEqual(edit.wasm, first.wasm)
+
     def test_literal_edits_can_enable_integer_reductions(self):
         initial = """io scale (n: U32): U32 => 3 * n
 io divide (n: U32): U32 => n / 0

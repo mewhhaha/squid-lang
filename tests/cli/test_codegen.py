@@ -1069,6 +1069,32 @@ io until (n: U32): U32 =>
                     with self.subTest(export=export, n=n, flags=flags):
                         self.assertEqual(cli("run", *flags, program, export, str(n)), str(expected))
 
+    def test_guarded_ranges_skip_only_the_rejected_indices(self):
+        def fold(seed, items):
+            for item in items:
+                seed = (seed * 31 + item) & 0xffffffff
+            return str(seed)
+
+        for flags in [(), ("--single-shot",), ("--memory64",)]:
+            module, wat = self.build("../../compiler-goose/tests/fixtures/guarded_ranges", "--no-cache", *flags)
+            for name, step in [("sparse", 1025), ("near_limit", 11), ("masked", 8), ("logged", 13)]:
+                # Saturate at U32.max when the final step would wrap.
+                self.assertIn(f"i32.const {-step - 1}", named_body(wat, name))
+            for n in (0, 6, 7, 11, 12, 36, 1032, 8191):
+                start = n // 7
+                matches = [i for i in range(start, n) if i % 1025 == 6]
+                self.assertEqual(cli("run", module, "sparse", str(n)), fold(start, [*matches, start]))
+                masked = ((i + 1) % 8 for i in range(3, min(n, 35), 8) if i != 11)
+                self.assertEqual(cli("run", module, "masked", str(n)), fold(0, masked))
+                self.assertEqual(cli("run", module, "logged", str(n)), fold(0, range(4, n, 13)))
+                both = 7 + 2 * n + sum(2 * i - 1 for i in range(3, n, 17))
+                self.assertEqual(cli("run", module, "both", str(n)), str(both))
+            for n in (0, 0xffffffc0, 0xffffffc1, 0xfffffffe, 0xffffffff):
+                items = (i for i in range(0xffffffc0, n) if i % 11 == 5)
+                self.assertEqual(cli("run", module, "near_limit", str(n)), fold(7, items))
+            self.assertEqual(cli("run", module, "zero", "0"), "0")
+            cli("run", module, "zero", "1", status=3)
+
     def test_repeated_sequence_walks_use_bounded_memory(self):
         fixture = "../../compiler-goose/tests/fixtures/stream_sequences"
         for flags in [(), ("--single-shot",), ("--memory64",)]:

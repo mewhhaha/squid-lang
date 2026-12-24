@@ -1,0 +1,59 @@
+io sparse (n: U32): U32 =>
+  let start = n / 7
+  let values = #[start]
+  for i in start..n:
+    if i % 1025 == 6:
+      values := self.push i
+  let total = 0u32
+  for item in values:
+    total := self * 31 + item
+  return total * 31 + start
+
+io near_limit (n: U32): U32 =>
+  let value = 7u32
+  for i in 0xffffffc0..n:
+    if i % 11 == 5:
+      value := self * 31 + i
+  return value
+
+io masked (n: U32): U32 =>
+  let value = 0u32
+  for i in 0..n:
+    if i & 7 == 3:
+      if i == 11: continue
+      if i == 35: break
+      i := self + 1
+      value := self * 31 + i % 8
+  return value
+
+type Tally is effect = { get: Unit -> U32, set: U32 -> Unit }
+const tally = @effect.state Tally.get Tally.set 0u32
+
+io logged (n: U32): U32 =>
+  let (value, _) = do tally:
+    for i in 0..n:
+      if i % 13 == 4:
+        use previous <- Tally.get ()
+        use Tally.set (previous * 31 + i)
+    return ()
+  return value
+
+io both (n: U32): U32 =>
+  let value = 7u32
+  for i in 0..n:
+    if i % 17 == 3:
+      value := self + i
+    else:
+      value := self + 1
+  for i in 0..n:
+    if i % 17 == 3:
+      value := self + i
+    value := self + 1
+  return value
+
+io zero (n: U32): U32 =>
+  let value = 0u32
+  for i in 0..n:
+    if i % 0 == 0:
+      value := self + 1
+  return value

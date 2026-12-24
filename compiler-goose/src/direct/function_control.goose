@@ -20078,6 +20078,7 @@ recursive fn emitLoopCore(
     allow_thresh_skip: bool = false,
     range_step: u32 = 1,
     seed_flags: u32 = 0,
+    residue: u32 = 0xffffffff,
 ) -> Error {
     let m .= g.units[f.unit - 1];
     if has_source && tagOf(g, source.ty) == wasmty::Tag.packed {
@@ -20222,6 +20223,14 @@ recursive fn emitLoopCore(
             lget(g, index);
             lset(g, current);
             advanceLoopIndex(g, index, inc_step, range_step);
+        }
+        if residue != 0xffffffff && f.loop_reciprocals_len < 8 {
+            let known = constLocal(g, f, residue);
+            f.loop_reciprocals[f.loop_reciprocals_len] = LoopReciprocal {
+                divisor: 0xffffffff, multiplier: range_step, check_at_use: false,
+                iv_local: current, iv_rem: known, ..
+            };
+            f.loop_reciprocals_len += 1;
         }
         if ptr_view_step == 0 { range.index = current; }
         for at in reciprocal_mark..f.loop_reciprocals_len {
@@ -22092,7 +22101,23 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     var counted_done = false;
     var u8_bitmask_done = false;
     var loop_plan = SparkVecPlan {};
-    if body_no_resize && info.kind == core::LoopKind.range {
+    var selection = StreamSelection {};
+    if info.kind == core::LoopKind.range && !mayFork(g, f) && guardedRange(m, info, selection) {
+        // Dense sums and XORs can process all lanes in parallel. For
+        // sparse selections, skip the rejected indices altogether.
+        if selection.stride > 8 || !matchMaskedRangeU32Reduce(g, f, id, info, iteration, carry_in_place).matched {
+            let limit = w(g, end, 0);
+            let trip = local32(g, f);
+            streamTripCount(g, neverVal(), index, limit, 0); lset(g, trip);
+            let _ = seekResidue(g, f, selection, index, trip);
+            let err = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, limit,
+                has_source, source, source_base, range, false, reciprocal_inputs, ptr_view_step,
+                zipped_views, zipped_starts, false, selection.stride, seed_flags, selection.residue);
+            if err != Error.none { return neverVal(), err; }
+            counted_done = true;
+        }
+    }
+    if !counted_done && body_no_resize && info.kind == core::LoopKind.range {
         let matmul2_err = tryEmitBlockedMatmulRowLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
         if matmul2_err != Error.none { return neverVal(), matmul2_err; }
         let matmul_err = tryEmitBlockedMatmulKLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
@@ -22148,7 +22173,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
     }
-    if !body_no_resize && selective_resize && info.kind == core::LoopKind.range && !mayFork(g, f) {
+    if !counted_done && !body_no_resize && selective_resize && info.kind == core::LoopKind.range && !mayFork(g, f) {
         let fp_err = tryEmitFastPushRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
@@ -22228,7 +22253,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
 
     // 4A: Deferred NaN canonicalization on pure-FP counted loops (`0..end-1` fast, final iter canonical).
     var emitted_loop = counted_done || forever_emitted;
-    if body_no_resize && !f.defer_f32_nan && !mayFork(g, f) && info.kind == core::LoopKind.range &&
+    if !emitted_loop && body_no_resize && !f.defer_f32_nan && !mayFork(g, f) && info.kind == core::LoopKind.range &&
         canDeferLoopF32Nan(g, f, g.units[f.unit - 1], id, info) {
         let end_loc = w(g, end, 0);
         let fast_end = local32(g, f);

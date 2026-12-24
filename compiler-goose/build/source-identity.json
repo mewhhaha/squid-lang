@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-24/bin/stdlib"
   },
-  "digest": "0b213d4addc343a4d66fbbc04ceab7f002b31ea891bf6aadc59187707dd93e58",
+  "digest": "f558a1000418b2ffe9798473200b7c40bc0eb4370f736592f2f854c8052d1eaa",
   "goose": "/home/jacobt/src/squid-lang/compiler-goose/build/goosew/v2026.6-24/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -440,9 +440,9 @@
       "sha256": "becc6459247321f63205e35789ae485543cf6d378c0e5b117f1c88468317bb9e"
     },
     {
-      "bytes": 1205783,
+      "bytes": 1207274,
       "path": "src/direct/function_control.goose",
-      "sha256": "c4cdd49faf314d3ad5e48e7d6803dcf7757a035ae8dee8565e3221a0444f88c0"
+      "sha256": "b8ae684cad85e037e47fd32ef28014ae95fb288111021f3cfdd3c92f7b9f0a39"
     },
     {
       "bytes": 156506,
@@ -490,9 +490,9 @@
       "sha256": "11ffb2a6e9872f2f16252ac83e3c8529ea09db84c0bea583cd21dedd4aebd63c"
     },
     {
-      "bytes": 831888,
+      "bytes": 832946,
       "path": "src/direct/function_spark.goose",
-      "sha256": "0eb3e001d29e0a9e9cafc3ff027fe1d09d9df0b53e7aa2746adbeba5c1d8eefd"
+      "sha256": "738e91ea9e791d4062a42437e81bb5463e770b832262688a3d736327c365f107"
     },
     {
       "bytes": 108379,
