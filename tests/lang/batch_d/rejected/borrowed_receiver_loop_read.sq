@@ -1,0 +1,15 @@
+// rejects: own_argument
+func edit x -> k =>
+  let a = x.copy
+  let b = x
+  for i in 0u32..k:
+    let n = b.length
+    if n == 77u32:
+      b := a
+    if i == 0u32:
+      a := b
+  return a.push 1u32
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit x n
+  return 100 * x.length + y.length

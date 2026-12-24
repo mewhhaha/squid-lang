@@ -1,0 +1,7 @@
+// rejects: own_argument
+func add (xs: a) => xs.push 9u32
+
+io main (n: U32): U32 =>
+  let xs = #[n]
+  let ys = add xs
+  return xs.length + ys.length

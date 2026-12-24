@@ -1,0 +1,9 @@
+// rejects: own_argument
+func add xs => xs.push 9u32
+// Owning the value here does not make `add` an owner.
+func twice (xs: own _) => add xs
+
+io main (n: U32): U32 =>
+  let xs = #[n]
+  let ys = twice xs.copy
+  return xs.length + ys.length

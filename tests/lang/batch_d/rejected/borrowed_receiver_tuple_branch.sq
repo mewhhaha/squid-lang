@@ -1,0 +1,9 @@
+// rejects: own_argument
+func edit x -> k =>
+  let (y, m) = if k == 1u32 then (x, 1u32) else (x.copy, 2u32)
+  return y.push m
+
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit x n
+  return 100 * x.length + y.length

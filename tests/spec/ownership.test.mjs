@@ -13,7 +13,7 @@ io run (n: U32): U32 =>
 }
 
 example('§9.3 An inferred receiver cannot consume a borrowed parameter',
-  observeEdit('x => x.replace 0 42u32', 'x'), 'own_argument', 4242)
+  observeEdit('x => x.replace 0 42u32', 'x'), 'own_argument')
 
 example('§9.3 Qualifying the same method enforces its receiver mode',
   observeEdit('x => Array.replace x 0 42u32', 'x'), 'own_argument')
@@ -22,7 +22,7 @@ example('§9.3 Annotating the same borrower preserves its mode',
   observeEdit('(x: #[U32]) => x.replace 0 42u32', 'x'), 'own_argument')
 
 example('§9.3 Copying at one call site cannot repair the helper body',
-  observeEdit('x => x.replace 0 42u32', 'x.copy'), 'own_argument', [42, 142, 242, 342, 742])
+  observeEdit('x => x.replace 0 42u32', 'x.copy'), 'own_argument')
 
 example('§9.3 Reading after transfer to an inferred owner is forbidden',
   observeEdit('(x: own _) => x.replace 0 42u32', 'x'), 'spent_value')
@@ -73,13 +73,21 @@ io run (n: U32): U32 =>
 }
 
 example('§9.3 An inferred push cannot change the length through a borrower',
-  pushLength('x', 'x'), 'own_argument', 22)
+  pushLength('x', 'x'), 'own_argument')
+
+example('§9.3 An inferred push cannot change an element of a borrowed array', `
+func edit x => (x.at 0).push 9u32
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit #[x]
+  return 10 * x.length + y.length
+`, 'own_argument', 22)
 
 example('§9.3 A typed push cannot consume a borrowed array',
   pushLength('(x: #[U32]): #[U32]', 'x'), 'own_argument')
 
 example('§9.3 A type variable does not grant ownership even on a copied input',
-  pushLength('(x: a): #[U32]', 'x.copy'), 'own_argument', 21)
+  pushLength('(x: a): #[U32]', 'x.copy'), 'own_argument')
 
 example('§9.3 An owner may push to a copy',
   pushLength('(x: own #[U32]): #[U32]', 'x.copy'), 21)

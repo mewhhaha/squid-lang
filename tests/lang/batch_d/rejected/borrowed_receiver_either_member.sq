@@ -1,0 +1,13 @@
+// rejects: own_argument
+type Bag is data = $Bag { items: #[U32], more: #[U32] }
+func Bag.fresh (b: Bag): #[U32] => b.items.copy
+func Bag.fresh2 (b: Bag): #[U32] => b.items.copy
+
+func edit b =>
+  let y = if b.items.length == 7u32 then b.fresh else b.items
+  return y.push 9u32
+
+io run (n: U32): U32 =>
+  let x = $Bag { items: #[n], more: #[n] }
+  let y = edit x
+  return 100 * x.items.length + y.length

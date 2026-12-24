@@ -25,7 +25,9 @@ values and static rejection. They make no throughput or allocation claims.
 
 In `example(name, source, expected, observed)`, a number denotes a constant
 result, an array lists the five results and an object describes multiple
-exports. A string expects a specific diagnostic before code emission.
+exports. A string expects a specific diagnostic and no module. The `emit`
+stage counts, because a rule about a caller's type is decided there, while
+the generic function is specialized.
 `staticError` is reserved for a new rule without an assigned diagnostic.
 
 The optional fourth argument records an exact known difference. The test
@@ -43,13 +45,14 @@ SQUID_SPEC_STRICT=1 node --test 'tests/spec/*.test.mjs'
 At [e90b986](https://github.com/mewhhaha/squid-lang/commit/e90b98690c47f7741b6d26567c111aa4531deae2)
 the development compiler matched 89 of 113 examples. The 24 remaining
 examples include both existing inconsistencies and proposed changes.
-Several exercise the same rule.
+Several exercise the same rule. The table counts the differences that are
+left, and includes examples added since.
 
 | Examples | Differences | Migration |
 | --- | ---: | --- |
 | [Calls and grouping](syntax.test.mjs) | 0 | Parenthesize negative arguments and preserve the receiver when wrapping a chain. |
 | [Bindings](bindings.test.mjs) | 9 | Use `:=` to evolve a visible name. Choose a fresh name when both values must remain visible. |
-| [Ownership](ownership.test.mjs) | 4 | Check consuming receivers at specialization. |
+| [Ownership](ownership.test.mjs) | 1 | Follow a borrowed element through an inferred `at`. |
 | [Control flow](control.test.mjs) | 4 | Implement per-field results before migrating builder bodies. |
 | [Effects](effects.test.mjs) | 5 | Mark residual calls with `use`. |
 
@@ -63,12 +66,19 @@ io run (n: U32): U32 =>
   return 100 * (x.at 0) + (y.at 0)
 ```
 
-The baseline returns 4242 at input 7. The caller observes a write through
-its old name. The equivalent qualified call and typed borrower both report
-`own_argument`. Revision 6 requires the inferred form to reject too.
+The baseline returned 4242 at input 7, because the caller observed a write
+through its old name. All three forms now report `own_argument`: this one,
+the equivalent qualified call and a typed borrower. The inferred form
+reports it at the method, once a call settles the receiver's type.
 Write `func edit (x: own _) => x.replace 0 42u32` and use `edit x.copy` to
 keep the input. This yields 742. Use `x := edit self` if only the successor
 is needed.
+
+Two inferred forms still slip through. In the first, the receiver is what
+another function or method returned, and that result is or contains the
+parameter. An example is `func edit x => (x.at 0).push 9u32`. In the second, a
+part of the parameter goes to an untyped `own` parameter, as in `eat r.items`
+with `func eat (own v) => v.push 1u32`. The typed versions are rejected.
 
 ### Result scopes
 
