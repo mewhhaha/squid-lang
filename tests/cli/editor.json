@@ -316,8 +316,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/test.sq": {
-    "fmt": "38fcb23f33f10f6dc74688d969bab3fb28c4d17b4e7dcd82cc2bd22e193ba20b",
-    "lint": "adf2a52c1de8377dd7c36da01a1a99ad09007651e9b4ce59270a99b9ecce8db1"
+    "fmt": "5923a33473eceaa223b96244464e5f7a3336c7fc6b40f12aedae68e10ea6e4ab",
+    "lint": "658794e60f70fccdac7e07bb09def6b7f585b81cb08d1de2c7075b9a8b9b94f2"
   },
   "std/text.sq": {
     "fmt": "b11e8de1133a928b1c01c1d100a00c0640a0996afe854e1cb1f25d3e2882d975",
@@ -1811,6 +1811,22 @@
     "fmt": "a1cf4b82a7778b21fe97d91a97d9cfb60a440e386dcecfcdbc71599db09565d6",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/rejected/view_kept_by_inferred_effect.sq": {
+    "fmt": "2d2308e2da5370f505582a26e958e043feb784875e70f50ecd1bcf0e52b699ca",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/view_kept_by_later_operand.sq": {
+    "fmt": "5613d62447f1978d148fa237d66ab48acccfc957bf4073795b51e80ed57807f5",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/view_kept_by_passed_closure.sq": {
+    "fmt": "14d16e0c2f4b1656230ac3f267113a9e71027aa9cd7f018a1590aad06a7c33d2",
+    "lint": "0ea2ba35626861ab53f9d6ae81bb89bfcab58f5d98df96f435cf65cf3f8002a7"
+  },
+  "tests/lang/batch_d/rejected/view_kept_by_stored_call.sq": {
+    "fmt": "9e3ffce2254cab73cf1ee3bc8a18524345389c7a28a88b27bde621cca63ebf5b",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/rejected/view_kept_from_closure.sq": {
     "fmt": "6ca2fd52f205f4ebae87377d18eddd77b38e5dc1a1d909afb2778afbe0a78918",
     "lint": "443c2e2b5fd5e02f00d71f01f71af76d71f9413848d363bb142c2c6e498feb23"
@@ -1896,7 +1912,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/views_given_to_effects.sq": {
-    "fmt": "0048da3e4294040c1368a88e71caf2a071fcb774affab1aa82ca0c1e7cec603d",
+    "fmt": "3d94cae0cee73271117c37fe0d3f5576be72ef6315894c51156afaf3e5b34f5d",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/vnext_syntax_and_symbols_ownership.sq": {
