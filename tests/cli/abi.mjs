@@ -346,3 +346,19 @@ for (const name of ["numeric_array_callbacks_preserve_retained_packets_and_recov
   ];
   assert.deepEqual(bits.map((_, mode) => invoke("squid:proc_step:hidden", mode) >>> 0), bits);
 }
+
+{
+  const { invoke, memory } = instantiate("compiler/io_calls_and_process_steps_reuse_packets");
+  invoke("squid:proc_init:kept", new Uint32Array(1000));
+  for (const words of [1000, 40000]) {
+    let size;
+    for (let i = 0; i < 40; ++i) {
+      const echoed = invoke("echo", new Uint32Array(words).fill(i), Uint32Array);
+      assert.deepEqual(echoed, new Uint32Array(words).fill(i + 1));
+      const reply = invoke("squid:proc_step:kept", Uint32Array.of(5, i), Uint32Array);
+      assert.deepEqual(reply, new Uint32Array(100).fill(i));
+      if (i === 1) size = memory.buffer.byteLength;
+      if (i > 1) assert.equal(memory.buffer.byteLength, size);
+    }
+  }
+}

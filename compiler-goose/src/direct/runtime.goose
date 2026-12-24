@@ -2289,8 +2289,11 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         set(h, want);
         memorySize(h);
         set(h, old_pages);
+        emitPow2Class(h, want, class, new_cap);
         // The last physical allocation can grow without moving its live
-        // prefix or keeping the old capacity on a free list.
+        // prefix or keeping the old capacity on a free list. A free bank of
+        // the wanted size goes first: a small reply bank at the end would
+        // otherwise grow by a new large bank on every call.
         gget(h, r.transport_base);
         gget(h, r.transport_cap);
         op(h, wasm::OP_i32_add);
@@ -2300,8 +2303,15 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         k(h, 0);
         op(h, wasm::OP_i32_ne);
         op(h, wasm::OP_i32_and);
+        get(h, class);
+        k(h, 4);
+        op(h, wasm::OP_i32_mul);
+        k(h, layout.transport_free_lists);
+        op(h, wasm::OP_i32_add);
+        load(h, 0);
+        op(h, wasm::OP_i32_eqz);
+        op(h, wasm::OP_i32_and);
         open(h, wasm::OP_if_);
-        emitPow2Class(h, want, class, new_cap);
         get(h, new_cap);
         gget(h, r.transport_cap);
         op(h, wasm::OP_i32_sub);

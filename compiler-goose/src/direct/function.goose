@@ -358,6 +358,10 @@ struct SparkBuffer {
     length: u32 = 0,
 }
 
+// `Fn.shared_blocks`.
+let SHARED_BLOCKS_UNKNOWN: u8 = 0;
+let SHARED_BLOCKS_NONE: u8 = 1;
+let SHARED_BLOCKS_SOME: u8 = 2;
 struct Fn {
     // Whether a fork may be open, or open a journal, while this function
     // runs. Helpers shared between instances keep the default.
@@ -472,6 +476,12 @@ struct Fn {
     reuse_block: u32 = 0,
     reuse_ty: Ty = 0,
     reuse_preexisting: bool = false,
+    // The local of the block `newBlock` made last, unless it is a slot.
+    newest_block: u32 = 0xffffffff,
+    // Whether a block this function reads can be written by others, once known.
+    shared_blocks: u8 = SHARED_BLOCKS_UNKNOWN,
+    // A reference to handler state whose reader only wants a part of it.
+    place_read: u32 = 0,
     boxed_noop_alias: bool = false,
     // The module of this body, as `g.units[unit - 1]`.
     unit: u32,
@@ -2716,8 +2726,19 @@ fn readBindingVal(g: Generator&, f: Fn&, binding: u32, id: u32) -> Val, bool, Er
         lget(g, state); lset(g, copy);
         return valOf1(g, elem_ty, copy), true, Error.none;
     }
+    f.shared_blocks = SHARED_BLOCKS_SOME;
     let loaded, error = readFlat(g, f, w(g, bound, 0), 0, elem_ty, id);
     return loaded, true, error;
+}
+// The value of a name that the caller binds or carries on. Handler state is
+// copied out of its cell, so later writes leave the value alone.
+fn readBindingValue(g: Generator&, f: Fn&, binding: u32, id: u32) -> Val, bool, Error {
+    let bound, present, error = readBindingVal(g, f, binding, id);
+    if error != Error.none || !present { return bound, present, error; }
+    let _, is_cell = withCellType(g, f, binding);
+    if !is_cell { return bound, true, Error.none; }
+    let copied, copy_error = snapshotBox(g, f, bound, id);
+    return copied, true, copy_error;
 }
 fn writeWithCell(g: Generator&, f: Fn&, cell_addr: u32, elem_ty: Ty, value: Val, id: u32) -> Error {
     if cell_addr == f.loop_cell.address {
@@ -3969,9 +3990,16 @@ recursive fn referenceInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let ref = m.reference(id);
     if ref.unit == 0 || ref.unit == m.unit {
-        let bound, present, rerr = readBindingVal(g, f, ref.binding, id);
+        var bound, present, rerr = readBindingVal(g, f, ref.binding, id);
         if rerr != Error.none { return neverVal(), rerr; }
         if present {
+            // Later writes to handler state must not show in this value.
+            let _, is_cell = withCellType(g, f, ref.binding);
+            if is_cell && f.place_read != id {
+                let copied, error = snapshotBox(g, f, bound, id);
+                if error != Error.none { return neverVal(), error; }
+                bound = copied;
+            }
             if !g.types.isDomain(bound.ty) {
                 let uty, uerr = g.types.lower(m, m.typeOf(id), f.env);
                 if uerr == Error.none && g.types.isDomain(uty) && g.types.carrier(uty) == bound.ty {
@@ -4402,8 +4430,17 @@ fn directCellEnvironment(g: const Generator&, instance: u32) -> bool {
 // Emits a closure over `captures` into existing locals `(fn_local, env_local)`.
 fn makeClosureInto(g: Generator&, f: Fn&, instance: u32, captures: Vals, fn_local: u32, env_local: u32) -> Error {
     for at in 0..(captures.len as i64) {
-        let merr = materializeVal(g, f, g.s.vals[captures.start + at]);
+        let capture = g.s.vals[captures.start + at];
+        let merr = materializeVal(g, f, capture);
         if merr != Error.none { return merr; }
+        // The closure can outlive the values its captures have now.
+        let boxed, berr = copiedBox(g, f, capture.ty, 0);
+        if berr != Error.none { return berr; }
+        if boxed {
+            let settled, serr = settledBlock(g, f, capture, 0);
+            if serr != Error.none { return serr; }
+            g.s.vals[captures.start + at] = valOf1(g, capture.ty, settled);
+        }
     }
     let slot = g.s.instances[instance].slot;
     var bytes: u32 = 0;

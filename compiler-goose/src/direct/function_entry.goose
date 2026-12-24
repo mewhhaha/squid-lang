@@ -4550,7 +4550,10 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
             value = made;
         },
         state_get => {
-            let made, error = readFlat(g, f, 0, 0, g.s.instances[id].result, root);
+            let state = g.s.instances[id].result;
+            let held, herr = readFlat(g, f, 0, 0, state, root);
+            if herr != Error.none { return herr; }
+            let made, error = snapshotBox(g, f, held, root);
             if error != Error.none { return error; }
             value = made;
         },
