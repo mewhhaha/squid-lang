@@ -203,7 +203,17 @@ def sequences(size):
     return {case: result & 0xFFFFFFFF for case, result in expected.items()}
 
 
+def equivalence(size):
+    results = {}
+    for family in ("array", "view", "packed", "seq", "pairs", "maybe"):
+        results[family + "_first"] = 0
+        results[family + "_equal"] = 8
+        results[family + "_last"] = 0
+    return results
+
+
 SUITES = {
+    "equivalence": equivalence,
     "compare": compare,
     "builders": builders,
     "snapshots": snapshots,
@@ -330,6 +340,8 @@ def main():
                 "prelude": digest(home / "std/prelude.sq"),
                 "wasm": digest(folder / (args.suite + ".wasm")),
             }
+            if args.suite == "equivalence":
+                hashes[label]["equality"] = digest(home / "std/equality.sq")
             proc = stack.enter_context(
                 subprocess.Popen(
                     cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True

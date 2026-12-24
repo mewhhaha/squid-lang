@@ -27,44 +27,41 @@ pub const F32.Eq: Eq F32 = { eq: equal_f32 }
 pub const F64.Eq: Eq F64 = { eq: equal_f64 }
 pub const String.Eq: Eq String = { eq: String.eq }
 
-pub func equal_array (left: #[a]) -> (right: #[a]): Bool where { Eq a } =>
-  if left.length != right.length:
-    return false
-  let same = true
-  for index in 0..left.length:
-    if not (Eq.eq left[index] right[index]):
-      same := false
-  return same
-pub const Array.Eq: Eq #[a] where { Eq a } = {
-  eq: func left -> right => equal_array left right,
-}
-
 func equal_view (left: &[a]) -> (right: &[a]): Bool where { Eq a } =>
   if left.length != right.length:
     return false
-  let same = true
-  for index in 0..left.length:
-    if not (Eq.eq left[index] right[index]):
-      same := false
-  return same
-pub const View.Eq: Eq &[a] where { Eq a } = {
-  eq: func left -> right => equal_view left right,
-}
+  for (a, b) in zip (left, right):
+    if not (Eq.eq a b):
+      return false
+  return true
+
+pub func equal_array (left: #[a]) -> (right: #[a]): Bool where { Eq a } =>
+  equal_view left right
+
+pub const Array.Eq: Eq #[a] where { Eq a } = { eq: equal_array }
+pub const View.Eq: Eq &[a] where { Eq a } = { eq: equal_view }
 
 func equal_packed (left: %[a]) -> (right: %[a]): Bool where { Eq a } =>
-  if Packed.length left != Packed.length right:
+  if left.length != right.length:
     return false
-  return equal_array (Packed.to_array left) (Packed.to_array right)
+  let rows = right.to_array
+  let i = 0u32
+  for item in left:
+    if not (Eq.eq item rows[i]):
+      return false
+    i := self + 1
+  return true
 
 pub const Packed.Eq: Eq %[a] where { Eq a } = { eq: equal_packed }
 
 func equal_seq (left: ~[a]) -> (right: ~[a]): Bool where { Eq a } =>
-  let n = Seq.length left
-  if n != Seq.length right:
+  if left.length != right.length:
     return false
-  for i in 0..n:
-    if not (Eq.eq left[i] right[i]):
+  let i = 0u32
+  for item in left:
+    if not (Eq.eq item right[i]):
       return false
+    i := self + 1
   return true
 
 pub const Seq.Eq: Eq ~[a] where { Eq a } = { eq: equal_seq }
@@ -74,8 +71,9 @@ func equal_pair ((a1, b1): (a, b)) -> ((a2, b2): (a, b)): Bool where { Eq a, Eq 
 
 pub const Pair.Eq: Eq (a, b) where { Eq a, Eq b } = { eq: equal_pair }
 
-func equal_triple ((a1, b1, c1): (a, b, c)) -> ((a2, b2, c2): (a, b, c)): Bool where { Eq a, Eq b, Eq c } =>
-  return Eq.eq a1 a2 and Eq.eq b1 b2 and Eq.eq c1 c2
+func equal_triple ((a1, b1, c1): (a, b, c)) -> ((a2, b2, c2): (a, b, c)): Bool
+  where { Eq a, Eq b, Eq c } =>
+    return Eq.eq a1 a2 and Eq.eq b1 b2 and Eq.eq c1 c2
 
 pub const Triple.Eq: Eq (a, b, c) where { Eq a, Eq b, Eq c } = { eq: equal_triple }
 
@@ -96,8 +94,7 @@ func equal_result (left: Result [a, e]) -> (right: Result [a, e]): Bool where { 
 pub const Result.Eq: Eq (Result [a, e]) where { Eq a, Eq e } = { eq: equal_result }
 
 pub func eq_struct (left: t) -> (right: t): Bool =>
-  let same = true
   #for field in #fields t:
     if not (Eq.eq left.(field) right.(field)):
-      same := false
-  return same
+      return false
+  return true

@@ -355,6 +355,20 @@ io run (n: U32): U32 =>
                                     "(result, _): (#[#[U32]], U32) = builders.pair input")
                      .replace("ACTION", "input[0][0] := n\n  return result[0][0]"), "aliased_update")
 
+    def test_sequence_at_borrows_the_item_and_checks_the_index(self):
+        source = """func read values -> i => values.at i
+io run (n: U32): U32 =>
+  let xs = ~[#[3u32], #[7u32]]
+  let row = (read xs n).copy
+  if row.length == 0: return 0
+  row[0] := 12
+  return ((xs.at 0).at 0) * 100 + row.at 0
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "312")
+        cli("run", self.module, "run", "2", status=3)
+        self.compile(source.replace(".copy", ""), "aliased_update")
+
     def test_sequence_cursor_borrows_its_values(self):
         self.compile("""io run (n: U32): U32 =>
   let values = Seq.ramp 17 3 n

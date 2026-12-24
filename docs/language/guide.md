@@ -1888,9 +1888,12 @@ func give (row: #[U32]) -> (step: own s -> (#[U32] -> Step s)) -> (init: own s):
   return step init row
 ```
 
-`iter.zip` stops at the shorter input. The compiler can use that length
-when collecting scalar pairs or mapping each pair to a scalar. It also
-applies `iter.skip` and `iter.take` in pipeline order.
+`iter.zip` and `iter.zip_with` pair arrays, views and sequences in any
+combination. They use `.at` on each side and stop at the shorter input.
+Indexing a sequence follows its tree, so prefer a plain `for` loop when
+you only need to traverse one sequence. For arrays and views the compiler
+can use the shorter length when collecting scalar pairs or mapping each
+pair to a scalar. It also applies `iter.skip` and `iter.take` in pipeline order.
 
 ```squid
 import * as iter from "std/iter"
@@ -2652,7 +2655,7 @@ the chosen arm takes it. A guard that consumes `rows` would leave the next
 arm without its input and blocks the transfer.
 
 **Generic functions that return what they were lent.** `Array.at`,
-`identity` and `Maybe.unwrap_or` return a value of a variable type that came
+`View.at`, `Seq.at`, `identity` and `Maybe.unwrap_or` return a value of a variable type that came
 in through a parameter. Called where that type is an array, the result
 shares with the argument. Overlapping writes produce `aliased_update`
 while the alias is live. The same holds for a generic function that puts
