@@ -1,0 +1,51 @@
+import * as test from "std/test"
+
+// A test such as `x == 4` narrows `x` in its branch. What `/`, `%` and `>>`
+// give there is not narrowed to 4.
+
+type Point is data = $Point { x: U32, y: U32 }
+
+func half_is_two (x: U32): Bool =>
+  if x == 4:
+    let half = x / 2
+    return half == 2
+  return false
+
+func fifth (x: U32): U32 =>
+  if x == 4:
+    let q = x / 5
+    if q == 4: return 44
+    if q == 0: return 55
+    return 66
+  return 100
+
+func converted (x: U32) -> (op: U32): F32 =>
+  if x == 4:
+    if op == 0: return (x / 5).to_f32
+    if op == 1: return (x % 3).to_f32
+    return (x >> 1).to_f32
+  return 100.0
+
+func field (p: Point): U32 =>
+  if p.x == 9:
+    let rest = p.x % 4
+    if rest == 9: return 44
+    return rest
+  return 100
+
+func signed (x: I64): I64 =>
+  if x == 6i64:
+    let q = x / 4i64
+    if q == 6i64: return 44i64
+    return q
+  return 100i64
+
+@[test.suite]
+test "a narrowed operand does not narrow the result":
+  use test.eq "comparison" true (half_is_two 4)
+  use test.eq "branches" 55 (fifth 4)
+  use test.eq "converted quotient" 0.0 (converted 4 0)
+  use test.eq "converted remainder" 1.0 (converted 4 1)
+  use test.eq "converted shift" 2.0 (converted 4 2)
+  use test.eq "field" 1 (field ($Point { x: 9, y: 0 }))
+  use test.eq "signed" 1i64 (signed 6i64)
