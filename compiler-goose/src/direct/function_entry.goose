@@ -845,6 +845,83 @@ fn enqueueFloatCheckTarget(
     queue.push(target);
     return true;
 }
+// Queue every implementation of a member, for code that may be used at any
+// type: associated ones, private ones too, and those inside trait constants.
+recursive fn enqueueMember(
+    g: Generator&,
+    name: Chars,
+    queue: BindingRef[>..<]&,
+    visited: squid_direct_map::U64Map&,
+) -> bool {
+    // The index gives the names their numbers.
+    emit::ensureAssociatedIndex(g);
+    let key_part, known = g.types.findName(name);
+    if known && !enqueueAssociated(g, key_part, true, queue, visited) { return false; }
+    // Traversal falls back to `drive_suffix` for a type with only `stream_from`.
+    if name == "drive_steps" && !enqueueMember(g, "drive_suffix", queue, visited) { return false; }
+    for unit in g.units {
+        for member in unit.implementation_members {
+            let spelling = unit.fieldSpelling(member.name);
+            if spelling.present && spelling.value != name { continue; }
+            let target = g.resolve(unit, BindingRef { member.target.unit, member.target.binding });
+            if !enqueueFloatCheckTarget(g, target, queue, visited) { return false; }
+        }
+    }
+    return true;
+}
+fn enqueueAssociated(
+    g: Generator&,
+    key_part: u32,
+    has_member: bool,
+    queue: BindingRef[>..<]&,
+    visited: squid_direct_map::U64Map&,
+) -> bool {
+    emit::ensureAssociatedIndex(g);
+    for method in g.s.assoc_global_entries {
+        if method.has_member == has_member && method.key_part == key_part &&
+            !enqueueFloatCheckTarget(g, method.target, queue, visited) { return false; }
+    }
+    for method in g.s.assoc_unit_entries {
+        if method.has_member == has_member && method.key_part == key_part &&
+            !enqueueFloatCheckTarget(g, method.target, queue, visited) { return false; }
+    }
+    return true;
+}
+// As above for an operator. The type on its right can supply it, `!=` can stand
+// on `eq`, and an ordering on `cmp`.
+fn enqueueOperator(
+    g: Generator&,
+    op_: core::Op,
+    queue: BindingRef[>..<]&,
+    visited: squid_direct_map::U64Map&,
+) -> bool {
+    if op_ == core::Op.neg { return enqueueMember(g, "neg", queue, visited); }
+    let operator, known = operatorOf(op_);
+    if !known || !enqueueAssociated(g, 0x80000000 | emit::operatorCode(operator), false, queue, visited) { return false; }
+    let names: const Chars[2] = match op_ {
+        add => ["add", "radd"],
+        sub => ["sub", "rsub"],
+        mul => ["mul", "rmul"],
+        div => ["div", "rdiv"],
+        rem => ["rem", "rrem"],
+        equal => ["eq", "eq"],
+        not_equal => ["ne", "eq"],
+        less => ["lt", "cmp"],
+        less_equal => ["le", "cmp"],
+        greater => ["gt", "cmp"],
+        greater_equal => ["ge", "cmp"],
+        bit_and => ["bit_and", "bit_and"],
+        bit_or => ["bit_or", "bit_or"],
+        bit_xor => ["bit_xor", "bit_xor"],
+        shift_left => ["shl", "shl"],
+        shift_right => ["shr", "shr"],
+        _ => { return false; },
+    };
+    for name in names {
+        if !enqueueMember(g, name, queue, visited) { return false; }
+    }
+    return true;
+}
 fn isSafeBuiltinFloatProject(name: Chars) -> bool {
     return name == "length" || name == "push" || name == "pop" || name == "truncate" ||
         name == "reserve" || name == "with_capacity" || name == "extend" || name == "extend_view" ||
@@ -909,7 +986,7 @@ recursive fn scanBodyObservesFloatBits(
     }
     if (n.op == core::Op.neg || n.op == core::Op.abs) && n.a != 0 {
         let aty_tag = m.types.node(m.typeOf(n.a)).tag;
-        if (aty_tag == types::Tag.floating32 || aty_tag == types::Tag.floating64) &&
+        if (aty_tag == types::Tag.floating32 || aty_tag == types::Tag.floating64 || aty_tag == types::Tag.product) &&
             m.node(n.a).tag != core::Tag.constant {
             saw_non_canon_risk = true;
         }
@@ -922,6 +999,7 @@ recursive fn scanBodyObservesFloatBits(
                 saw_non_canon_risk = true;
                 return true;
             }
+            if pop == core::Op.neg || pop == core::Op.abs { saw_non_canon_risk = true; }
             return false;
         },
         reference => {
@@ -958,6 +1036,8 @@ recursive fn scanBodyObservesFloatBits(
         },
         associated => {
             if n.op == core::Op.none { saw_non_canon_risk = true; return true; }
+            if !(isCoreScalar(m, n.a) && (n.b == 0 || isCoreScalar(m, n.b))) &&
+                !enqueueOperator(g, n.op, queue, visited) { saw_non_canon_risk = true; return true; }
             return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
                 scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
@@ -1066,17 +1146,7 @@ recursive fn scanBodyObservesFloatBits(
                 g.dropFailure();
                 let spelling = m.fieldSpelling(m.projection(n.b).field);
                 if !spelling.present || spelling.value == "to_bits" || spelling.value == "from_bits" { return true; }
-                let name, known = g.types.fieldNameOf(m, m.projection(n.b).field, true);
-                if !known { return true; }
-                emit::ensureAssociatedIndex(g);
-                for method in g.s.assoc_global_entries {
-                    if method.has_member && method.key_part == name &&
-                        !enqueueFloatCheckTarget(g, method.target, queue, visited) { return true; }
-                }
-                for method in g.s.assoc_unit_entries {
-                    if method.has_member && method.key_part == name &&
-                        !enqueueFloatCheckTarget(g, method.target, queue, visited) { return true; }
-                }
+                if !enqueueMember(g, spelling.value, queue, visited) { return true; }
                 return false;
             }
             let proj = m.projection(n.b);
@@ -1107,11 +1177,22 @@ recursive fn scanBodyObservesFloatBits(
     }
 }
 fn analyzeFloatBitsObservable(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&) -> bool, bool {
-    if pinfo.kernels.len != 0 || pinfo.processes.len != 0 || pinfo.has_fork { return true, false; }
+    if pinfo.kernels.len != 0 || pinfo.has_fork { return true, false; }
     if !g.hasUnit(entry) { return true, false; }
     let m .= g.units[entry - 1];
+    if m.processes.len != pinfo.processes.len { return true, false; }
     var queue: BindingRef[>..<] = [];
     var visited = squid_direct_map::U64Map {};
+    // A process shows its host the packets it trades. Its state stays inside.
+    for decl in m.processes {
+        for wire in [decl.config_type, decl.cmd_type, decl.reply_type] {
+            let lowered, lerr = g.types.lower(m, wire, Env {});
+            if lerr != Error.none { g.dropFailure(); return true, false; }
+            if loweredTypeMentionsFloat(g, lowered, 0) { return true, false; }
+        }
+        if !enqueueFloatCheckTarget(g, g.resolve(m, decl.init_target), queue, visited) ||
+            !enqueueFloatCheckTarget(g, g.resolve(m, decl.step_target), queue, visited) { return true, false; }
+    }
     for at in 0..m.bodies.len {
         let body .= m.bodies[at];
         if !(body.exported || (wasm::testModeEnabled() && body.test_kind != 0)) { continue; }
@@ -1141,6 +1222,8 @@ fn analyzeFloatBitsObservable(g: Generator&, entry: u32, pinfo: const squid_chec
         if has_p {
             let pop = um.primitive(pnode).op;
             if pop == core::Op.bits || pop == core::Op.from_bits { return true, false; }
+            // Negation keeps the payload and flips the sign of a NaN.
+            if pop == core::Op.neg || pop == core::Op.abs { saw_non_canon_risk = true; }
             continue;
         }
         let body .= um.body(cur.binding);
