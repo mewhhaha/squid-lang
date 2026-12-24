@@ -30,6 +30,6 @@ io ok (v: U32): U32 =>
   let seed: #[U32] = #[10, 20]
   let access = $ViewAccess { view: @storage.view seed 0 2, count: 0 }
   let checks: #[U32] = #[]
-  let (access, checks) = inspect_access access v checks
+  (access, checks) := inspect_access access v checks
   let frozen_checks = @freeze checks
   return c.at 0 + c.at 3 + rec.lanes.at 2 + frozen.at 0 + access.view.at 0 + frozen_checks.at 0 + frozen_checks.at 1

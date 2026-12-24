@@ -332,11 +332,11 @@ func ergonomics_checks (): Unit ! { test.Test } =>
 
   let u64m = map.u64_empty ()
   use test.holds "U64Map.is_empty" u64m.is_empty
-  let (u64m, ins1) = u64m.insert_new 0u64 11
-  let (u64m, ins2) = u64m.insert_new 0u64 22
+  (u64m, let ins1) := u64m.insert_new 0u64 11
+  (u64m, let ins2) := u64m.insert_new 0u64 22
   use test.holds "U64Map.insert_new zero first" ins1
   use test.holds_not "U64Map.insert_new zero dup" ins2
-  let (u64m, ins3) = u64m.insert_new 99u64 33
+  (u64m, let ins3) := u64m.insert_new 99u64 33
   use test.holds "U64Map.insert_new nonzero" ins3
   use test.holds "U64Map.contains" (u64m.contains 99u64)
   u64m := self.upsert 99u64 0 (func old => old + 7)

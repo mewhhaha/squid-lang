@@ -62,8 +62,8 @@ pub func insert (value: a) -> (set: own Set a): Set a where { Hash a, Eq a } =>
     let table = $map.U32Map { keys, values, zero: 0, count, mask, has_zero }
     return with_flat (map.u32_insert (@flat.scalar value) 0 table) buckets
   #else:
-    let $map.BucketTable { buckets, count, mask } = map.buckets_upsert_by bucket_hash eq value () identity ($map.BucketTable { buckets, count, mask })
-    return $Set { buckets, keys, values, count, mask, has_zero }
+    let table = map.buckets_upsert_by bucket_hash eq value () identity ($map.BucketTable { buckets, count, mask })
+    return $Set { buckets: table.buckets, keys, values, count: table.count, mask: table.mask, has_zero }
 
 /// Insert `value` if absent, returning `(set, true)` if newly added or `(set, false)` if already present.
 @[inline]
@@ -74,8 +74,8 @@ pub func insert_new (value: a) -> (set: own Set a): (Set a, Bool) where { Hash a
     let (next, added) = map.u32_insert_new (@flat.scalar value) 0 table
     return (with_flat next buckets, added)
   #else:
-    let ($map.BucketTable { buckets, count, mask }, added) = map.buckets_insert_new_by bucket_hash eq value () ($map.BucketTable { buckets, count, mask })
-    return ($Set { buckets, keys, values, count, mask, has_zero }, added)
+    let (table, added) = map.buckets_insert_new_by bucket_hash eq value () ($map.BucketTable { buckets, count, mask })
+    return ($Set { buckets: table.buckets, keys, values, count: table.count, mask: table.mask, has_zero }, added)
 
 @[inline]
 pub func remove (value: a) -> (set: own Set a): Set a where { Hash a, Eq a } =>
@@ -84,8 +84,8 @@ pub func remove (value: a) -> (set: own Set a): Set a where { Hash a, Eq a } =>
     let table = $map.U32Map { keys, values, zero: 0, count, mask, has_zero }
     return with_flat (map.u32_remove (@flat.scalar value) table) buckets
   #else:
-    let $map.BucketTable { buckets, count, mask } = map.buckets_remove_by bucket_hash eq value ($map.BucketTable { buckets, count, mask })
-    return $Set { buckets, keys, values, count, mask, has_zero }
+    let table = map.buckets_remove_by bucket_hash eq value ($map.BucketTable { buckets, count, mask })
+    return $Set { buckets: table.buckets, keys, values, count: table.count, mask: table.mask, has_zero }
 
 pub func singleton (value: a): Set a where { Hash a, Eq a } =>
   insert value (empty ())

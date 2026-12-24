@@ -92,13 +92,13 @@ test "array scalar, single-line, continue, break, if/else, shadow":
     sh := self + 1
   use test.holds "shadow container" (sh[0] == 6 and sh[1] == 7)
 
-  // Inner `let` shadowing does NOT write back to the element
+  // A new local does not write back to the element
   let inn = #[7u32, 8]
   for x := in inn:
-    let x = 100u32
-    x := self + 1
-    use test.eq "inner shadow val" 101u32 x
-  use test.holds "inner shadow untouched" (inn[0] == 7 and inn[1] == 8)
+    let y = x + 93
+    y := self + 1
+    use test.eq "inner value" (x + 94) y
+  use test.holds "elements are untouched" (inn[0] == 7 and inn[1] == 8)
 
 @[test.suite]
 test "array destructuring, refutable patterns, nested loops, labeled jumps":

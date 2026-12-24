@@ -48,7 +48,7 @@ func bytes_checks (): Unit ! { test.Test } =>
   use test.holds "formatted bytes match" (bytes.equal rendered expected)
 
   let cursor_buf: #[U8] = @array.fill 4 '.'
-  let (cursor_buf, end) = bytes.write_byte_at cursor_buf 1 '!'
+  (cursor_buf, let end) := bytes.write_byte_at cursor_buf 1 '!'
   use test.eq "bounded writer end" 2 end
   use test.holds "bounded writer leaves adjacent bytes alone" (bytes.equal cursor_buf b".!..")
 
@@ -459,7 +459,7 @@ func byte_view_checks (): Unit ! { test.Test } =>
   use test.eq "const_lut table.at" 32u8 (CONST_TEST_LUT.table.at 121u32)
   use test.eq "const_lut.at" 0xffu8 (CONST_TEST_LUT.at '?')
   let sum_guard_arr = @array.fill 40 0u8
-  let dst = 8u32
+  dst := 8u32
   let h = 24u32
   if dst <= dst + h and dst + h <= sum_guard_arr.length:
     for i in 0..h:

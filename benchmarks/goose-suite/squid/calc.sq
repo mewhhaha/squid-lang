@@ -256,7 +256,7 @@ func run_one (text: #[U8]) -> (tlen: U32) -> (pool: own #[Expr]): (#[Expr], RunR
   if end_pos != tlen:
     return (p, $RunRes { val: 0u64, err: E_TOKEN, nodes })
   let ev = p.at root
-  let err = if (ev.shape & DIV_ZERO) == 0u64 then 0 else E_DIV0
+  err := if (ev.shape & DIV_ZERO) == 0u64 then 0 else E_DIV0
   return (p, $RunRes { val: ev.value, err, nodes })
 
 io bench (): #[U32] =>

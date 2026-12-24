@@ -12,7 +12,7 @@ func heap_checks (): Unit ! { test.Test } =>
     mh := self.push x
   use test.eq "min len" 10u32 mh.length
   use test.eq "min peek 0" ($Just 0u32) mh.peek
-  let (mh, first) = mh.pop
+  (mh, let first) := mh.pop
   use test.eq "min pop 0" ($Just 0u32) first
   use test.eq "min sorted rest" #[1u32, 2, 3, 4, 5, 6, 7, 8, 9] mh.into_sorted_array
 
@@ -45,11 +45,11 @@ func heap_checks (): Unit ! { test.Test } =>
 
   // push_pop, replace, merge, clear, iter, collect, pq_from_array, MaxPriorityQueue
   let h = heap.min_from_array #[10u32, 20, 30]
-  let (h, pp1) = h.push_pop 5u32
+  (h, let pp1) := h.push_pop 5u32
   use test.eq "min_push_pop smaller" 5u32 pp1
-  let (h, pp2) = h.push_pop 25u32
+  (h, let pp2) := h.push_pop 25u32
   use test.eq "min_push_pop larger" 10u32 pp2
-  let (h, rep) = h.replace 15u32
+  (h, let rep) := h.replace 15u32
   use test.eq "min_replace" ($Just 20u32) rep
   let h_merged = h.merge (heap.min_from_array #[1u32, 50])
   let hsum = 0u32

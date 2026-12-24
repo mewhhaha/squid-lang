@@ -8,7 +8,7 @@ const walk: own Array U32 -> own Array U32 -> U32 -> (Array U32, Array U32) = fu
 io const bad = func (n: U32) => return do:
   let left: Array U32 = #[1]
   let right: Array U32 = #[2]
-  let (left, _) = walk left right n
+  (left, _) := walk left right n
   if @u32.lt 0 left.length:
     return left[0]
   return 0

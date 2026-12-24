@@ -7,7 +7,7 @@ pub func combine (seed: U64) -> (value: U64): U64 =>
 
 func mix64 (x: U64): U64 =>
   let z = (x ^ (x >> 30u64)) * 0xbf58476d1ce4e5b9u64
-  let z = (z ^ (z >> 27u64)) * 0x94d049bb133111ebu64
+  z := (z ^ (z >> 27u64)) * 0x94d049bb133111ebu64
   return z ^ (z >> 31u64)
 
 pub const Unit.Hash: Hash Unit = { hash: func _ => 0x9e3779b97f4a7c15u64 }

@@ -293,14 +293,14 @@ pub func buckets_insert_new_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) ->
 @[inline]
 func bucket_upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
-  let $BucketTable { buckets, count, mask } = buckets_upsert_by hash_fn eq_fn key initial update ($BucketTable { buckets, count, mask })
-  return $Map { buckets, count, mask, has_zero, flat32, flat64 }
+  let table = buckets_upsert_by hash_fn eq_fn key initial update ($BucketTable { buckets, count, mask })
+  return $Map { buckets: table.buckets, count: table.count, mask: table.mask, has_zero, flat32, flat64 }
 
 @[inline]
 func bucket_upsert_own_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: own v) -> (update: own v -> v) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
-  let $BucketTable { buckets, count, mask } = buckets_upsert_own_by hash_fn eq_fn key initial update ($BucketTable { buckets, count, mask })
-  return $Map { buckets, count, mask, has_zero, flat32, flat64 }
+  let table = buckets_upsert_own_by hash_fn eq_fn key initial update ($BucketTable { buckets, count, mask })
+  return $Map { buckets: table.buckets, count: table.count, mask: table.mask, has_zero, flat32, flat64 }
 
 // Mask before returning the home, so even hash 0xffffffff is distinct from empty.
 func home_slot (entry: Bucket [k, v]) -> (mask: U32): U32 =>
@@ -340,8 +340,8 @@ pub func buckets_remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (ke
 @[inline]
 func bucket_remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
-  let $BucketTable { buckets, count, mask } = buckets_remove_by hash_fn eq_fn key ($BucketTable { buckets, count, mask })
-  return $Map { buckets, count, mask, has_zero, flat32, flat64 }
+  let table = buckets_remove_by hash_fn eq_fn key ($BucketTable { buckets, count, mask })
+  return $Map { buckets: table.buckets, count: table.count, mask: table.mask, has_zero, flat32, flat64 }
 
 func flat_entries (keys: #[w]) -> (values: #[w]) -> (zero: w) -> (has_zero: Bool) -> (empty_key: w) -> (count: U32): #[(k, v)] where { Eq w } =>
   let out = Array.with_capacity count

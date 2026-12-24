@@ -73,13 +73,13 @@ const quick_sort: own Array U32 -> U32 -> U32 -> Array U32 = func (arr: own Arra
 func run (prepared: Array U32) -> (working: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32, U32) =>
   if @u32.lt prepared.length size or @u32.lt working.length size:
     @panic "sort run size out of bounds"
-  let (rng, first_idx) = next_int rng size
+  (rng, let first_idx) := next_int rng size
   let before = prepared.at first_idx
   // Preserve the full per-run copy of the active bounded prefix.
   for index in 0 .. size:
     working[index] := prepared[index]
-  let working = quick_sort working 0 size
-  let (rng, second_idx) = next_int rng size
+  working := quick_sort working 0 size
+  (rng, let second_idx) := next_int rng size
   let after = working.at second_idx
   return (working, rng, @u32.add before after)
 

@@ -1,0 +1,6 @@
+// rejects: reused_name
+func first (x: Maybe U32): U32 =>
+  let $Just x = x else: return 0
+  return x
+
+io main (n: U32): U32 => first ($Just n)

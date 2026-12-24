@@ -22,8 +22,8 @@ io run (input: own #[U32]): #[U32] =>
   let work = $Work { costs: input, n: 9 }
   let (next, row) = select work
   let saved = save next
-  let (next, n, size) = paired saved.work
-  let (next, backup) = separate next
+  (next, let n, let size) := paired saved.work
+  (next, let backup) := separate next
   next.costs := self.push 1
   if next.costs.length > 0:
     next.costs[0] := 42

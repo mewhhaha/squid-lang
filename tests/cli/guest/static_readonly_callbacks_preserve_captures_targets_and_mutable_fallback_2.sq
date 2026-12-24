@@ -6,6 +6,6 @@ io const answer = func (input: U32): U32 => return do:
       rows[0] := rows[0] + value
     let v = rows.at 0
     return (rows, v)
-  let (rows, first) = apply_callback change rows input
-  let (rows, second) = apply_callback change rows 2
+  (rows, let first) := apply_callback change rows input
+  (rows, let second) := apply_callback change rows 2
   return first + second + rows.at 0

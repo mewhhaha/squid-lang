@@ -1072,12 +1072,12 @@ func f64_sin_reduced (angle: F64): F64 =>
     else angle
   let s = F64.square x
   let p = F64.add (-2.8114572543455208e-15) (F64.mul s 8.22063524662433e-18)
-  let p = F64.add (-1.6059043836821615e-10) (F64.mul s (F64.add 7.6471637318198165e-13 (F64.mul s p)))
-  let p = F64.add 2.5052108385441720e-8 (F64.mul s p)
-  let p = F64.add (-2.7557319223985893e-6) (F64.mul s p)
-  let p = F64.add 1.9841269841269841e-4 (F64.mul s p)
-  let p = F64.add (-8.3333333333333332e-3) (F64.mul s p)
-  let p = F64.add 1.6666666666666666e-1 (F64.mul s p)
+  p := F64.add (-1.6059043836821615e-10) (F64.mul s (F64.add 7.6471637318198165e-13 (F64.mul s p)))
+  p := F64.add 2.5052108385441720e-8 (F64.mul s p)
+  p := F64.add (-2.7557319223985893e-6) (F64.mul s p)
+  p := F64.add 1.9841269841269841e-4 (F64.mul s p)
+  p := F64.add (-8.3333333333333332e-3) (F64.mul s p)
+  p := F64.add 1.6666666666666666e-1 (F64.mul s p)
   return F64.sub x (F64.mul x (F64.mul s p))
 
 func f64_cos_reduced (value: F64): F64 =>
@@ -1089,13 +1089,13 @@ func f64_cos_reduced (value: F64): F64 =>
   let x = if outside then F64.add (F64.sub pi_hi angle) pi_lo else angle
   let s = F64.square x
   let p = F64.add 4.7794773323873853e-14 (F64.mul s (-1.5619206968586226e-16))
-  let p = F64.add (-1.1470745597729725e-11) (F64.mul s p)
-  let p = F64.add 2.0876756987868099e-9 (F64.mul s p)
-  let p = F64.add (-2.7557319223985893e-7) (F64.mul s p)
-  let p = F64.add 2.4801587301587302e-5 (F64.mul s p)
-  let p = F64.add (-1.3888888888888889e-3) (F64.mul s p)
-  let p = F64.add 4.1666666666666664e-2 (F64.mul s p)
-  let p = F64.add (-0.5) (F64.mul s p)
+  p := F64.add (-1.1470745597729725e-11) (F64.mul s p)
+  p := F64.add 2.0876756987868099e-9 (F64.mul s p)
+  p := F64.add (-2.7557319223985893e-7) (F64.mul s p)
+  p := F64.add 2.4801587301587302e-5 (F64.mul s p)
+  p := F64.add (-1.3888888888888889e-3) (F64.mul s p)
+  p := F64.add 4.1666666666666664e-2 (F64.mul s p)
+  p := F64.add (-0.5) (F64.mul s p)
   let res = F64.add 1.0 (F64.mul s p)
   return if outside then F64.neg res else res
 
