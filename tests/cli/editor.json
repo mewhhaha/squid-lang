@@ -1011,6 +1011,10 @@
     "fmt": "da0c995f89fccf3017c5a0d6d7b2db63987b596ebe1eebf4c3e4d049e9f7e30a",
     "lint": "04ac2c3daffccd532e399524f0c9d69f85eb8c8fa1e6ffa1d75ce00000161ec7"
   },
+  "tests/lang/batch_d/borrowed_receiver.sq": {
+    "fmt": "1bd9a6c5f4388fc20308a8813662c495d8dd98b858f24214746a42810696c363",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/closure_execution_constructors.sq": {
     "fmt": "5711b7fee0863312da3d7f5bc975d51d6e5b61463bdddc03fe307d11b66b5f65",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
@@ -1190,6 +1194,130 @@
   "tests/lang/batch_d/rejected/associated_execution_monomorphic_accessor.sq": {
     "fmt": "657d2e0dfd823da99edcb33c13ec6dabdc4653764ed04affc589c8ecd05285a2",
     "lint": "b7479fa56fc664a3633d4a1198d6129b1eb86e8da6a3c85746e6cf9580a69f8f"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_alias.sq": {
+    "fmt": "76def283312f476a575fb2ccd55e785f5c399ae5e5337931acab0c4d5e3b95d5",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_branch.sq": {
+    "fmt": "fddcaa1b0a6200b3539353b3159e93d6a2bddf951767ed9dfcf3b207d8be6bc0",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_caller.sq": {
+    "fmt": "f6a80733b3d09e12d7e781916bb3cc905a6cc562d7ae54d2b044c88210ab8bd4",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_case.sq": {
+    "fmt": "9f164ab12f66f3bcde1af82eb05223a0fe882f0f3a0e5872942c4464ba0594c4",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_closure.sq": {
+    "fmt": "5b7f880de2124d28e9481ffbe930e8f370d13117b20f487e7ac636b450a0d3ed",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_constructor.sq": {
+    "fmt": "e8da32e28668c292006dc439bf32dda0a8cd83b979c22e5452ae5c6e31305e61",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_continue.sq": {
+    "fmt": "503fba14b0b9e37c5911847f5bc09ba1ac1acf069fea3feca7b9e27c0ed3aae1",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_copy_beside.sq": {
+    "fmt": "390a4227071b9b47f5e1b7162e5788a58aa659106ea9a029310bc6e5e0b684c6",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_direct.sq": {
+    "fmt": "0b1e7af432ac48e1a9e7398aedca5d56c004ea2ef8f900c4d3f3d8f893b6ee36",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_either.sq": {
+    "fmt": "ef952ed68d7b1727c5cd3a300b9bcb3681caf2836a4c13d20adc87c136c40e06",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_either_member.sq": {
+    "fmt": "4a0fe68ecb926443d10c1ab1301a4cc9536f11b16e2a26d21f0c4242145c2282",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_field.sq": {
+    "fmt": "fc18f39e02a45a3bc17523cdc55938726a1285f219dbb94159f7587c54528640",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_field_alias.sq": {
+    "fmt": "bcf0f2efbdf6ce00ac0207a7d3bd669732ed9abb00517023bf0d28cacf23e2f2",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_local_function.sq": {
+    "fmt": "f37a91b5d4be9bac3cc96810be2f6ce37752d70069c8a79ffcbecbd24fad82d2",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_loop.sq": {
+    "fmt": "bd7e0400080665c1719997892f33299ddb65b3dffa9c1598e6d22da5e38356b0",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_loop_read.sq": {
+    "fmt": "9b3fbf8a7ff4754cc80461cc35cd2d30a2e55b8b7ae3aadcf7436d0ee420337d",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_nested_record.sq": {
+    "fmt": "f2a05ec92e2027df02af5d66f2acf47fc2fee803a2be46835c8ba2c0ed2a4b16",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_other_update.sq": {
+    "fmt": "ffb4a7ad7576cd8150b91e0bebf63fb546bc8dbb0a23333003a205a1a9945850",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_outer_exit.sq": {
+    "fmt": "e968d41086682d7e2c9c415b461ddb90108c5d5f3d8cf430e57fbff0a17824f1",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_parameter_pattern.sq": {
+    "fmt": "4315afdb561954575c4da7b2f56bf335d52d75bfe48e8570dcd03f2c5c6d0ca4",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_pattern.sq": {
+    "fmt": "2586a8b707c887d4c25dcc3b1349f5ac6aa410350c1818af4f93998aae230416",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_payload.sq": {
+    "fmt": "54eb8a309a35c4ed346ccc34a1ed4bfc498c3b375c36ebda47d7f3fdba04a981",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_record_field.sq": {
+    "fmt": "26f505c614926edab7878c11954d56e2c90e929f325288634b8fb482fa57cebc",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_record_pattern.sq": {
+    "fmt": "a3745e201b7a29eb3a046bff62575dba2aaa5c8b9d88b0e8f8979b03f27b2bad",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_second.sq": {
+    "fmt": "b90ce0dac82332d9dd7cbb5e0912e8d4b569fe2772579cd69b2b9e5baeb7828f",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_tuple.sq": {
+    "fmt": "40f923c582be498f531d0a9367cea43aa2aaaece6c4fd7b595ddc274e6dc81e5",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_tuple_branch.sq": {
+    "fmt": "d1200e88638c76a3e853b98f83a144bae421a5cc4459922a9275e177a2c07df0",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_tuple_parts.sq": {
+    "fmt": "af03655dc6de58d486db4f967f22dfe7c4992a8800abc0256f78e03073166062",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_update.sq": {
+    "fmt": "0960ae3b22fc150e11dfc4408eb39d85dcd1cda6cae2c4ffaaa7f41ba8316d87",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_receiver_variable.sq": {
+    "fmt": "5aa8188edf7c4d00a17df808de0737f35ea6d426534f0d450d3171fc9813ddf3",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/borrowed_try_owner.sq": {
+    "fmt": "95d8244269a097ea9048768f7a11f562eaeadc72b7d502824d1110ba13bb7390",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/case_borrowed_payload.sq": {
     "fmt": "6caaba9a556fc27f987bcee55b19289ef15a2a317865d91379ce1559b52ad608",

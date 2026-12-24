@@ -326,6 +326,12 @@ struct ProjectionVariant {
     tag: u32,
     field: u32
 }
+// `c` of a member that a caller's type selects: whether its receiver is only
+// borrowed. See check/borrowed_receivers.goose.
+let not_borrowed: u32 = 0;
+let is_borrowed: u32 = 1;
+// Plus a place in `extra`. See `borrowedIf`.
+let borrowed_if_field: u32 = 2;
 struct Projection {
     nominal: types::NominalIdentity,
     field: u32 = 0,
@@ -732,6 +738,13 @@ inline fn nominalConstructors(self_: const Module&, index: u32) -> const u32[:] 
 inline fn constructor(self_: const Module&, index: u32) -> Constructor { return self_.constructors[index]; }
 inline fn recordDestinations(self_: const Module&, id: Id) -> const u32[:] { let value = self_.node(id); assert(value.tag == Tag.record); return self_.extra[value.c..value.c + value.b]; }
 inline fn projection(self_: const Module&, index: u32) -> Projection { return self_.projections[index]; }
+// Lists of `project` nodes, each ended by 0. The receiver is borrowed if all
+// members in one of the lists are fields.
+fn borrowedIf(self_: const Module&, mark: u32) -> const u32[:] {
+    if mark < borrowed_if_field { return self_.extra[..0]; }
+    let start = mark - borrowed_if_field;
+    return self_.extra[start + 1..start + 1 + self_.extra[start]];
+}
 inline fn projectionVariants(self_: const Module&, index: u32) -> const ProjectionVariant[:] { let range = self_.projections[index].variants; return self_.projection_variants[range.start..range.start + range.len]; }
 inline fn pattern(self_: const Module&, id: PatternId) -> Pattern { return self_.patterns[id]; }
 fn patternChildren(self_: const Module&, id: PatternId) -> const PatternId[:] { let value = self_.pattern(id); assert(value.tag == PatternTag.product || value.tag == PatternTag.collection); return self_.extra[value.a..value.a + value.b]; }

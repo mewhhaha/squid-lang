@@ -1,0 +1,8 @@
+// rejects: own_argument
+func edit x =>
+  let r = { n: 1u32, b: x, a: x.copy }
+  return r.b.push 1u32
+io run (n: U32): U32 =>
+  let x = #[n]
+  let y = edit x
+  return 100 * x.length + y.length

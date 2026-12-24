@@ -1,0 +1,150 @@
+import * as test from "std/test"
+
+// A method that takes its receiver over needs an owner. An untyped parameter
+// only borrows, whatever type its caller gives it.
+func add_copy xs => xs.copy.push 9u32
+
+func add_copy_later xs =>
+  let mine = xs.copy
+  return mine.push 9u32
+
+func add_field_copy r => r.items.copy.push 9u32
+
+func add_twice xs => (xs.copy.push 8u32).push 9u32
+
+func add_owned (xs: own _) => xs.push 9u32
+
+func add_own_binder (own xs) => xs.push 9u32
+
+func add_through xs => add_owned xs.copy
+
+func grow_by_length xs -> (ys: own _) =>
+  let count = xs.length
+  return ys.push count
+
+// What a method returned is a value of its own, and so are its parts.
+func pop_push xs =>
+  let (rest, last) = xs.copy.pop
+  return rest.push last
+
+func pop_push_later xs =>
+  let mine = xs.copy
+  let popped = mine.pop
+  let (rest, last) = popped
+  return rest.push last
+
+type Pair is data = $Pair { left: #[U32], right: #[U32] }
+
+func Pair.copies (pair: Pair): { left: #[U32], right: #[U32] } =>
+  return { left: pair.left.copy, right: pair.right.copy }
+
+func Pair.some_left (pair: Pair): Maybe #[U32] => $Just pair.left.copy
+
+func add_left pair =>
+  let { left, right } = pair.copies
+  return left.push right.length
+
+func add_some_left pair =>
+  return case pair.some_left of
+    $Just xs => xs.push 9u32
+    $Nothing => #[]
+
+type Count is data = $Count U32
+
+func Count.next (count: own Count): U32 =>
+  let $Count n = count
+  return n + 1
+
+// Without an array of its own there is nothing that a caller could see change.
+func next_twice count => count.next + count.next
+
+type Step is data = $Step { from: U32, by: U32 -> U32 }
+func Step.next (step: own Step): U32 => step.by step.from
+
+type Chain is data = $Link (U32, Chain) | $End
+func Chain.next (chain: own Chain): U32 =>
+  return case chain of
+    $Link (n, _) => n
+    $End => 0
+
+type Window is data = $Window { items: &[U32] }
+func Window.next (window: own Window): U32 => window.items.length
+
+type Table is data = $Table { items: *#[U32] }
+func Table.next (table: own Table): U32 => table.items.length
+
+// Only the part that holds the copy is given away.
+func push_field_beside x =>
+  let r = { count: 1u32, mine: x.copy, theirs: x }
+  return r.mine.push r.theirs.length
+
+func push_tuple_beside x =>
+  let pair = (x, x.copy)
+  let (_, mine) = pair
+  return mine.push 9u32
+
+func push_replaced_field x =>
+  let r = { items: x, count: 0u32 }
+  r.items := x.copy
+  r.count := 3
+  return r.items.push r.count
+
+func push_until xs -> limit =>
+  let mine = xs.copy
+  for i in 0u32..limit:
+    if i == 1u32:
+      mine := xs.copy
+      continue
+    if i == 3u32:
+      break
+    mine := mine.push i
+  return mine
+
+type Fresh is data = $Fresh { items: #[U32] }
+func Fresh.once (f: Fresh): #[U32] => f.items.copy
+func Fresh.again (f: Fresh): #[U32] => f.items.copy
+func push_either f -> first =>
+  let mine = if first then f.once else f.again
+  return mine.push 9u32
+
+@[test.suite]
+test "parts of a returned value can be given away":
+  let xs = #[1u32, 2u32]
+  use test.eq "popped" #[1u32, 2u32] (pop_push xs)
+  use test.eq "popped later" #[1u32, 2u32] (pop_push_later xs)
+  let pair = $Pair { left: xs, right: #[3u32] }
+  use test.eq "record part" #[1u32, 2u32, 1u32] (add_left pair)
+  use test.eq "payload" #[1u32, 2u32, 9u32] (add_some_left pair)
+  use test.eq "left is unchanged" #[1u32, 2u32] pair.left
+  use test.eq "number" 8u32 (next_twice ($Count 3))
+  use test.eq "function" 8u32 (next_twice ($Step { from: 3, by: func n => n + 1 }))
+  use test.eq "recursive" 10u32 (next_twice ($Link (5, $End)))
+  use test.eq "view" 4u32 (next_twice ($Window { items: &xs[..] }))
+  use test.eq "frozen array" 2u32 (next_twice ($Table { items: @freeze #[7u32] }))
+
+@[test.suite]
+test "a borrower changes a copy and leaves its argument alone":
+  let xs = #[1u32, 2u32]
+  use test.eq "copy" #[1u32, 2u32, 9u32] (add_copy xs)
+  use test.eq "copy later" #[1u32, 2u32, 9u32] (add_copy_later xs)
+  use test.eq "field copy" #[1u32, 2u32, 9u32] (add_field_copy { items: xs })
+  use test.eq "two pushes" #[1u32, 2u32, 8u32, 9u32] (add_twice xs)
+  use test.eq "through an owner" #[1u32, 2u32, 9u32] (add_through xs)
+  use test.eq "argument is unchanged" #[1u32, 2u32] xs
+
+@[test.suite]
+test "an untyped owner changes the value it was given":
+  let xs = #[1u32, 2u32]
+  use test.eq "length of a borrower" #[1u32, 2u32, 2u32] (grow_by_length xs xs.copy)
+  use test.eq "owning binder" #[1u32, 2u32, 9u32] (add_own_binder xs.copy)
+  use test.eq "owned array" #[1u32, 2u32, 9u32] (add_owned xs)
+
+@[test.suite]
+test "a copy beside a borrowed value can be given away":
+  let xs = #[1u32, 2u32]
+  use test.eq "field" #[1u32, 2u32, 2u32] (push_field_beside xs)
+  use test.eq "tuple" #[1u32, 2u32, 9u32] (push_tuple_beside xs)
+  use test.eq "replaced field" #[1u32, 2u32, 3u32] (push_replaced_field xs)
+  use test.eq "loop" #[1u32, 2u32, 2u32] (push_until xs 6)
+  use test.eq "either method" #[1u32, 2u32, 9u32] (push_either ($Fresh { items: xs }) true)
+  use test.eq "argument is unchanged" #[1u32, 2u32] xs
