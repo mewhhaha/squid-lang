@@ -12,3 +12,16 @@ io run (n: U32): U32 =>
   xs := self.push 1
   if xs.length < 6: return 0
   return a + b + xs[0] + xs[2] + xs[3] + xs[5]
+
+io together (n: U32): #[U32] =>
+  let xs = #[n, n + 1]
+  let ys = #[n + 2, n + 3]
+  let rows = zip (xs, ys)
+  let total = 0u32
+  for (x, y) in rows:
+    total := self + 2 * x + y
+  xs := self.push total
+  ys := self.push n
+  let doubled = #[a + b | (a, b) <- zip (xs, xs)]
+  xs := self.push ys.length
+  return xs.extend doubled

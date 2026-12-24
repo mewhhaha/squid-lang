@@ -953,6 +953,44 @@ io run (n: U32): #[U32] =>
         self.compile(GUARDS, "aliased_update", prelude)
         self.compile(GUARDS.replace("i == j", "@u32.eq i j"), prelude=prelude)
 
+    def test_zip_borrows_inputs_until_the_last_reader(self):
+        self.compile(MULTIPLE)
+        self.assertEqual(cli("run", self.module, "together", "7"),
+                         "#[7, 8, 49, 3, 14, 16, 98]")
+        source = """io run (n: U32): U32 =>
+  let xs = #[n, n+1]
+  let ys = #[n+2, n+3]
+  let z = zip (xs, ys)
+  let $Just ((x, y), tail) = z.iter.next else: return 0
+  BEFORE
+  let $Just ((a, b), _) = tail.next else: return 0
+  AFTER
+  return x + y + a + b + xs.length + ys.length
+"""
+        for name in ("xs", "ys"):
+            edit = f"{name} := self.push n"
+            with self.subTest(input=name):
+                self.compile(source.replace("BEFORE", edit).replace("AFTER", ""), "own_argument")
+                self.compile(source.replace("BEFORE", "").replace("AFTER", edit))
+                self.assertEqual(cli("run", self.module, "run", "7"), "39")
+
+    def test_zip_keeps_rows_borrowed_even_for_repeated_inputs(self):
+        source = """io run (n: U32): U32 =>
+  let xs = #[#[n], #[n+1]]
+  let ys = #[#[n+2]]
+  let rows = #[ITEM | (a, b) <- zip (xs, OTHER)]
+  if xs.is_empty: return 0
+  if xs[0].is_empty: return 0
+  xs[0][0] := 72
+  return (rows.at 0).at 0
+"""
+        for other in ("xs", "ys"):
+            with self.subTest(other=other):
+                body = source.replace("OTHER", other)
+                self.compile(body.replace("ITEM", "a"), "aliased_update")
+                self.compile(body.replace("ITEM", "a.copy"))
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
     def test_cursor_loan_follows_the_retained_part(self):
         source = """io run (n: U32): U32 =>
   let xs = VALUES
