@@ -6075,57 +6075,46 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if err != Error.none { return neverVal(), err; }
             return emitArrayExtend(g, f, dst, src, m.typeOf(children[1]), id, is_direct, length, false);
         },
-        full_view, suffix_view => {
-            if operation == ops::Op.full_view && wasm::singleShotEnabled() && g.module.has_host_ro {
-                let rd, is_rd = tryResolveRodata(g, f, children[0]);
-                if is_rd && rd.step > 0 && (rd.addr % rd.step) == 0 {
-                    reportAllocNote(g, f, 0, "rodata-view", rd.byte_len, "zero-copy");
-                    return makeRodataViewVal(g, f, ty, rd), Error.none;
-                }
-            }
-            let container, error = expr(g, f, children[0]);
-            if error != Error.none { return container, error; }
-            let length, error = lengthOf(g, f, container, id);
-            if error != Error.none { return neverVal(), error; }
-            if operation == ops::Op.suffix_view {
-                let started, err = expr(g, f, children[1]);
-                if err != Error.none { return started, err; }
-                let start, serr = scalarLocal(g, f, started, id);
-                if serr != Error.none { return neverVal(), serr; }
-                return emitStorageViewVal(g, f, container, start, length, ty, id);
-            }
-            let start = constLocal(g, f, 0);
-            // Give an omitted start the same range proof as an explicit zero.
-            recordConstU32(f, start, 0);
-            return emitStorageViewVal(g, f, container, start, length, ty, id);
-        },
-        view => {
+        full_view, suffix_view, view => {
+            var container = neverVal();
             if wasm::singleShotEnabled() && g.module.has_host_ro {
                 let rd, is_rd = tryResolveRodata(g, f, children[0]);
                 if is_rd && rd.step > 0 && (rd.addr % rd.step) == 0 {
-                    let started, error = expr(g, f, children[1]);
-                    if error != Error.none { return started, error; }
-                    let start, error = scalarLocal(g, f, started, id);
-                    if error != Error.none { return neverVal(), error; }
-                    let ended, error = expr(g, f, children[2]);
-                    if error != Error.none { return ended, error; }
-                    let end, error = scalarLocal(g, f, ended, id);
-                    if error != Error.none { return neverVal(), error; }
+                    container = makeRodataViewVal(g, f, ty, rd);
+                    if operation == ops::Op.full_view {
+                        reportAllocNote(g, f, 0, "rodata-view", rd.byte_len, "zero-copy");
+                        return container, Error.none;
+                    }
                     reportAllocNote(g, f, 0, "rodata-view", rd.byte_len, "zero-copy-slice");
-                    let rd_view = makeRodataViewVal(g, f, ty, rd);
-                    return emitStorageViewVal(g, f, rd_view, start, end, ty, id);
                 }
             }
-            let container, error = expr(g, f, children[0]);
-            if error != Error.none { return container, error; }
+            if container.ty == wasmty::never {
+                let value, error = expr(g, f, children[0]);
+                if error != Error.none { return value, error; }
+                container = value;
+            }
+            var end: u32 = 0;
+            if operation != ops::Op.view {
+                let length, error = lengthOf(g, f, container, id);
+                if error != Error.none { return neverVal(), error; }
+                end = length;
+                if operation == ops::Op.full_view {
+                    let start = constLocal(g, f, 0);
+                    recordConstU32(f, start, 0);
+                    return emitStorageViewVal(g, f, container, start, end, ty, id);
+                }
+            }
             let started, error = expr(g, f, children[1]);
             if error != Error.none { return started, error; }
             let start, error = scalarLocal(g, f, started, id);
             if error != Error.none { return neverVal(), error; }
-            let ended, error = expr(g, f, children[2]);
-            if error != Error.none { return ended, error; }
-            let end, error = scalarLocal(g, f, ended, id);
-            if error != Error.none { return neverVal(), error; }
+            if operation == ops::Op.view {
+                let ended, error = expr(g, f, children[2]);
+                if error != Error.none { return ended, error; }
+                let limit, error = scalarLocal(g, f, ended, id);
+                if error != Error.none { return neverVal(), error; }
+                end = limit;
+            }
             return emitStorageViewVal(g, f, container, start, end, ty, id);
         },
         at, link => {

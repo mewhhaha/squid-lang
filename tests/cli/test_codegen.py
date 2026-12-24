@@ -859,6 +859,39 @@ io until (n: U32): U32 =>
                 self.assertEqual(cli("run", module, "weighted", "#" + str(values)), str(expected))
         cli("run", module, "weighted", "#[32]", status=3)
 
+    def test_sliced_window_loops_keep_their_host_view(self):
+        fixture = "../../compiler-goose/tests/fixtures/while_windows"
+        module, wat = self.build(fixture, "--no-cache")
+        for export in ("shifted", "suffix"):
+            body = named_body(wat, export)
+            self.assertNotIn("call_indirect", body)
+            _, fast, checked = re.split(r"\bloop\b", body)
+            for loop in (fast, checked):
+                self.assertEqual(loop.count("v128.load"), 2)
+                self.assertEqual(loop.count("v128.load 1 "), 2)
+            self.assertNotIn("unreachable", fast)
+            self.assertIn("unreachable", checked)
+            self.assertEqual(cli("run", module, export, "#[]"), "#[]")
+
+        for n in (1, 31, 32, 33, 63, 64, 65, 99):
+            for start in (0, 1, 3, n, 255):
+                values = [start] + [(i * 73 + 19) & 255 for i in range(1, n)]
+                items = "#" + str(values)
+                for name, first in (("shifted", 0), ("suffix", start)):
+                    expected = 0
+                    for i in range(0, n - start - 31, 32):
+                        window = values[first + i:first + i + 16] + values[start + i + 16:start + i + 32]
+                        expected += sum((x >> 7) << lane for lane, x in enumerate(window))
+                    answer = f"#[{expected & 0xffffffff}]"
+                    if name == "suffix" and start > n:
+                        answer = "#[]"
+                    with self.subTest(name=name, n=n, start=start):
+                        self.assertEqual(cli("run", module, name, items), answer)
+
+        # A continue can replace the cursor, invalidating a once-only check.
+        self.assertEqual(cli("run", module, "restarted", "#" + str([0] * 64)), "0")
+        cli("run", module, "restarted", "#" + str([128] * 64), status=3)
+
     def test_integer_while_windows_and_small_appends(self):
         fixture = "../../compiler-goose/tests/fixtures/while_windows"
         module, wat = self.build(fixture, "--runtime-index-checks", "--no-cache")
@@ -1263,6 +1296,26 @@ io wrap_{ty} (n: U32): U32 =>
                          [trap, "i32:42", "i32:14", "i32:10012", "i32:14", "i32:42", trap])
         self.assertEqual(re.findall(r"^squid:finish_invocation\(\) => (.+)$", output, re.M),
                          ["i32:2", "i32:0"])
+
+    def test_single_shot_suffix_reads_the_static_table_directly(self):
+        source = self.work / "tail.sq"
+        source.write_text("""const table: #[U32] = #[5, 15, 25, 35, 45, 55, 65, 75, 85, 95, 105, 115, 125, 135, 145, 155]
+
+io run (n: U32): U32 =>
+  if n > table.length: return 0
+  let values = &table[n..]
+  let s = 0u32
+  for x in values:
+    s := self + x
+  return s
+""")
+        for flags in [(), ("--single-shot",)]:
+            module, wat = self.build(str(source.with_suffix("")), "--no-cache", *flags)
+            if flags:
+                self.assertNotIn("$pool.table", named_body(wat, "run"))
+            for n in (0, 1, 7, 15, 16, 17):
+                expected = sum(range(5 + 10 * n, 160, 10))
+                self.assertEqual(cli("run", module, "run", str(n)), str(expected))
 
     def test_single_shot_static_offsets(self):
         wasm, text = self.build("compiler/single_shot_zero_bss_elides_fill_and_folds_offsets", "--single-shot")

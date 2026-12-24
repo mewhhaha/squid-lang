@@ -4007,16 +4007,23 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             var margin = budget;
             inline_operation = canInlineBodyMargin(g, tm, body.root, InlineCandidate { binding: target, operation: true }, budget, margin);
         }
-        // A small view reader pays for four parameter words and slice
-        // validation per call. Allow a bounded chain through scalar wrappers.
         var inline_reader = false;
         if !has_value && !effective_cold && !is_cold && !body.exported && f.inline_depth < 10 &&
-            direct.len > 0 && tagOf(g, g.s.vals[direct.start].ty) == wasmty::Tag.view &&
-            isScalarTag(tagOf(g, after)) {
-            var budget: i64 = 40;
-            inline_reader = canInlineBody(g, tm, body.root, target, budget) &&
-                startsWithViewRead(g, tm, body.root, parameters[0].binding, 24);
+            direct.len > 0 && tagOf(g, g.s.vals[direct.start].ty) == wasmty::Tag.view {
             let v = g.s.vals[direct.start];
+            var budget: i64 = 40;
+            if tagOf(g, after) == wasmty::Tag.view && viewMemKind(g, f, v) == 1 {
+                // A returned slice loses its known host memory across a call.
+                // Keep small adapters local so each load needs no memory switch.
+                var scan: i64 = 40;
+                inline_reader = canInlineBody(g, tm, body.root, target, budget) &&
+                    !bodyContainsLoop(tm, body.root, scan);
+            } else if isScalarTag(tagOf(g, after)) {
+                // A scalar reader pays for four parameter words and slice
+                // validation per call. Allow a bounded chain through wrappers.
+                inline_reader = canInlineBody(g, tm, body.root, target, budget) &&
+                    startsWithViewRead(g, tm, body.root, parameters[0].binding, 24);
+            }
             if inline_reader && !mayFork(g, f) && viewMemKind(g, f, v) == 0 &&
                 findDirectArrayBySlot(f, w(g, v, 0)) < 0 && f.checked_views_len < max_checked_views &&
                 findCheckedView(f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3)) < 0 {
@@ -4767,7 +4774,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             if ok != squid_error::Error.none { return false; }
             match op_kind {
                 length, read, push, pop, push_front, pop_front, insert, remove, truncate,
-                with_capacity, reserve, extend, view, full_view, index, index_value => {},
+                with_capacity, reserve, extend, view, full_view, suffix_view, index, index_value => {},
                 copy => {
                     // A generic callback can specialize to a scalar. Keep its
                     // step visible and let deepCopyValue handle the actual type.

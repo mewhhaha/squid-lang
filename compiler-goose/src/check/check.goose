@@ -3742,7 +3742,7 @@ recursive fn storageOperation(self_:Engine&,id:u32,op:ops::Op,first:u32,input:u3
     // Infer the element now, but let the caller supply the contiguous
     // storage kind. Packed arrays and sequences cannot provide a view.
     if self_.types.node(resolved).tag==types::Tag.variable &&
-       (op==ops::Op.view || op==ops::Op.full_view || op==ops::Op.suffix_view) {
+       ops::formsView(op) {
         let cerr=self_.constrainIndexed(input,target,first,storage::contiguous_read);
         if cerr!=Error.none {return 0,cerr;}
         valid=true;

@@ -10,6 +10,9 @@ import support.structural_adapters;
 import support.structural;
 import std;
 enum Op { ref, at, link, view, load, length, read, push, pop, truncate, copy, share, with_capacity, reserve, extend, push_front, pop_front, insert, remove, reverse, split, concat, slice, repeat, ramp, from_frozen, index, indices, with_indices, index_value, push_sized, pop_sized, zip, zip_length, zip_at, unzip, map_tuple, sequence, full_view, zeroize, suffix_view }
+fn formsView(op: Op) -> bool {
+    return op == Op.view || op == Op.full_view || op == Op.suffix_view;
+}
 fn lookupBare(name: const u8[:]) -> opt::Option<Op> {
     if name == "zip" { return opt::some(Op.zip); }
     if name == "unzip" { return opt::some(Op.unzip); }
