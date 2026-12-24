@@ -3091,7 +3091,8 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],pri
   let token=advance(p,tokens);
   let target=return_target(p,source,tokens,token.end,true);
   let binding,ret=return_parts(p,source,tokens,start,target);
-  if binding!=0 {return list_node(p,tokens,a_block,[binding,ret],start);}
+  // A block around both would be a result scope of its own.
+  if binding!=0 {prior.push(binding);}
   return ret;
  }
  if at(p,tokens,t_kw_break) {

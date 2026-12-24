@@ -1,0 +1,25 @@
+import * as test from "std/test"
+
+type Tick is effect = { read: U32 -> U32 }
+
+const observe: Tick = handler:
+  func read n => n + 41
+
+func block (n: U32): U32 ! {Tick} =>
+  return use do:
+    if n == 0: return use Tick.read n
+    for i in 0..n:
+      if i == 4: return use Tick.read i
+    return n
+
+func function (n: U32): U32 ! {Tick} =>
+  if n == 0: return use Tick.read n
+  return n
+
+@[test.suite]
+test "a one-line branch can return the result of an effect":
+  use test.eq "block condition" 41 ((block.handle observe).run 0)
+  use test.eq "block loop" 45 ((block.handle observe).run 7)
+  use test.eq "block end" 3 ((block.handle observe).run 3)
+  use test.eq "function condition" 41 ((function.handle observe).run 0)
+  use test.eq "function end" 3 ((function.handle observe).run 3)
