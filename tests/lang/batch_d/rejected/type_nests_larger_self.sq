@@ -1,0 +1,10 @@
+// rejects: storage_unsupported
+// Every level of the type holds a larger one, so it has no finite layout.
+type Nest a is data = $Leaf a | $More (Nest #[a])
+
+func first (n: Nest U32): U32 =>
+  case n of
+    $Leaf x => x
+    $More _ => 0
+
+io run (n: U32): U32 => first ($Leaf n)
