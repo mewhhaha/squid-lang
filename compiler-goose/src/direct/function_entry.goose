@@ -1107,11 +1107,22 @@ recursive fn scanBodyObservesFloatBits(
     }
 }
 fn analyzeFloatBitsObservable(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&) -> bool, bool {
-    if pinfo.kernels.len != 0 || pinfo.processes.len != 0 || pinfo.has_fork { return true, false; }
+    if pinfo.kernels.len != 0 || pinfo.has_fork { return true, false; }
     if !g.hasUnit(entry) { return true, false; }
     let m .= g.units[entry - 1];
+    if m.processes.len != pinfo.processes.len { return true, false; }
     var queue: BindingRef[>..<] = [];
     var visited = squid_direct_map::U64Map {};
+    // A process shows its host the packets it trades. Its state stays inside.
+    for decl in m.processes {
+        for wire in [decl.config_type, decl.cmd_type, decl.reply_type] {
+            let lowered, lerr = g.types.lower(m, wire, Env {});
+            if lerr != Error.none { g.dropFailure(); return true, false; }
+            if loweredTypeMentionsFloat(g, lowered, 0) { return true, false; }
+        }
+        if !enqueueFloatCheckTarget(g, g.resolve(m, decl.init_target), queue, visited) ||
+            !enqueueFloatCheckTarget(g, g.resolve(m, decl.step_target), queue, visited) { return true, false; }
+    }
     for at in 0..m.bodies.len {
         let body .= m.bodies[at];
         if !(body.exported || (wasm::testModeEnabled() && body.test_kind != 0)) { continue; }

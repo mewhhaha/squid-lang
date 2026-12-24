@@ -314,3 +314,25 @@ for (const name of ["numeric_array_callbacks_preserve_retained_packets_and_recov
     assert.deepEqual([...reply], [count, ...list, ...other], `mode ${mode}`);
   }
 }
+
+{
+  // A process that trades only words computes the same as one that returns
+  // floats, and the bits of the latter are those of the canonical NaN.
+  const { invoke } = instantiate("compiler/process_over_words_needs_no_canonical_nan");
+  const { invoke: floats } = instantiate("compiler/process_replies_with_canonical_nan");
+  invoke("squid:proc_init:words", 3);
+  floats("squid:proc_init:floats", 3);
+  let total = 0;
+  for (const mode of [1, 5, 2, 0, 4, 1]) {
+    total = mode === 0 ? NaN : Math.fround(total * 3 - mode);
+    const expected = Number.isNaN(total) ? 7 : Math.abs(total);
+    assert.equal(invoke("squid:proc_step:words", mode), expected);
+    const reply = floats("squid:proc_step:floats", mode, Float32Array);
+    if (Number.isNaN(total)) {
+      const bits = new Uint32Array(reply.slice().buffer);
+      assert.deepEqual([...bits], [0x7fc00000, 0x7fc00000]);
+    } else {
+      assert.deepEqual([...reply], [total, 0 - total]);
+    }
+  }
+}

@@ -1,0 +1,17 @@
+// Only words cross to the host, so no NaN bits can be seen.
+type State = { total: F32, scale: F32 }
+
+func start (n: U32): State => return { total: 0.0, scale: U32.to_f32 n }
+
+// Mode 0 makes the total NaN, which every later step keeps to itself.
+func next (state: own State) -> (mode: U32): (State, U32) =>
+  let zero = U32.to_f32 (mode & 0)
+  if mode == 0:
+    state.total := zero / zero
+  else:
+    state.total := self * state.scale - U32.to_f32 mode
+  let out = 7
+  if state.total == state.total: out := F32.to_u32 (F32.abs state.total)
+  return (state, out)
+
+#process const words: Process [U32, U32, U32] = { init: start, step: next }
