@@ -3556,10 +3556,12 @@ recursive fn emitTagPeelCall(
     return g.s.slots[slot].value, Error.none;
 }
 
-// Collects top-level plain-element container owner slots from a function result
-// when the result contains no boxed pointers, closures, or memory-holding sums.
+// Collects the slots of the outer containers in a function result, when the
+// result contains no boxed pointers, closures, or memory-holding sums.
 // If every collected slot predates `owner_mark` (or is persistent) and no store
 // escaped past `owner_mark`, the function can safely reclaim its local scratch.
+// That goes for a container of containers too: a newer one can only be inside
+// after a store, and `rt.escape_min_slot` has seen that.
 recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&, out_len: i64&) -> bool, Error {
     let holds, error = g.holdsMemory(ty);
     if error != Error.none { return false, error; }
@@ -3570,9 +3572,7 @@ recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&,
     let n = g.types.node(ty);
     match n.tag {
         array, view, ref, link => {
-            let elem_holds, eherr = g.contentsHoldMemory(n.a);
-            if eherr != Error.none { return false, eherr; }
-            if elem_holds || out_len >= 8 { return false, Error.none; }
+            if out_len >= 8 { return false, Error.none; }
             out[out_len] = g.s.words[words];
             out_len += 1;
             return true, Error.none;
