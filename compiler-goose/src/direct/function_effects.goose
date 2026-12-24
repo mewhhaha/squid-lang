@@ -171,8 +171,9 @@ fn abortExit(g: Generator&, f: Fn&, conditional: bool) {
         return;
     }
     // The loops on the way out hold the escape mark from before their pass.
+    // They can be loops of a caller that this function was inlined into.
     var releases = false;
-    for at in f.labels_base..g.s.labels.len { releases = releases || leavesLoop(g, at, depth); }
+    for at in f.physical_labels_base..g.s.labels.len { releases = releases || leavesLoop(g, at, depth); }
     if conditional {
         gget(g, g.s.rt.abort_pending);
         if !releases {
@@ -182,7 +183,7 @@ fn abortExit(g: Generator&, f: Fn&, conditional: bool) {
         let _ = open(g, f, OP_if_);
     }
     var at = g.s.labels.len;
-    while at > f.labels_base {
+    while at > f.physical_labels_base {
         at -= 1;
         if leavesLoop(g, at, depth) { mergeLoopExit(g, f, at); }
     }

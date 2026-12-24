@@ -376,3 +376,8 @@ for (const name of ["numeric_array_callbacks_preserve_retained_packets_and_recov
   const { invoke } = instantiate("guest/aborts_leave_loops", "--stack-mb", "8", "--heap-mb", "1");
   assert.equal(invoke("count_then_fill", 20000), 200090000);
 }
+
+{
+  const { invoke } = instantiate("guest/loops_hold_large_arrays", "--stack-mb", "4", "--heap-mb", "4");
+  assert.equal(invoke("many", 40) >>> 0, 3823385952);
+}
