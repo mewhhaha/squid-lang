@@ -1461,12 +1461,15 @@ for a container and the storage reachable through its elements.
      the borrow can end at the last read of the result whether `rows`
      is an array, a cursor or a stream. Use `rows.copy` for an existing
      array or `#[row.copy | row <- source]` for a stream of rows.
-   - In an array built directly by `produce collect:`, the producer
-     transfers ownership of its rows if each `yield` gives a fresh row or
-     moves a uniquely owned local on its last read. A local created outside
-     a loop cannot move into the array on each iteration. A forwarded
-     emitter or a collector that can store one item more than once keeps
-     the conservative sharing rule. This transfer inserts no copies.
+   - Array collection transfers ownership of each row when every `yield`
+     gives a fresh row or moves a uniquely owned local on its last read.
+     This includes `produce collect:`, a single-use local stream, and a
+     same-module function that returns a producer directly. The check
+     follows a forwarded emitter to such a producer when the array
+     collector stores each item once. A local created outside a loop
+     cannot move on each iteration. An unknown producer or a collector
+     that can store an item twice keeps the conservative sharing rule.
+     This transfer inserts no copies.
    - For a method selected by result type, such as `collect`, its signature determines which parts
      may be shared. Determining the outer type selects the method even if
      the types of its elements are still open.

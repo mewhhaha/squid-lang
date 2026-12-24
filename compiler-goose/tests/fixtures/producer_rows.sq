@@ -27,3 +27,36 @@ io edit (n: U32): #[U32] =>
   rows[0][0] := 13
   snapshot[1][0] := 61
   return #[rows[0][0], rows[1][0], base[0], items[0][0], snapshot[0][0], snapshot[1][0]]
+
+func gathered (n: U32) -> (base: #[U32]): #[#[U32]] =>
+  let source = fresh_rows n base
+  return collect source
+
+func delegated (n: U32) -> (base: #[U32]): #[#[U32]] =>
+  return produce Array.collect:
+    fresh_rows yield n base
+
+func local_rows (n: U32): #[#[U32]] =>
+  let source = produce:
+    yield #[n]
+    yield #[n + 1]
+  return iter.collect_array source
+
+func fresh_rows (n: U32) -> (base: #[U32]): [#[U32]] => produce:
+  for i in 0..n:
+    let row = base.copy
+    yield row
+
+io named (n: U32): #[U32] =>
+  let base = #[n]
+  let xs = gathered n base
+  let ys = delegated n base
+  let zs = local_rows n
+  if xs.length < 2 or ys.length < 2 or zs.length < 2: return #[]
+  if base.is_empty or xs[0].is_empty or xs[1].is_empty: return #[]
+  if ys[0].is_empty or ys[1].is_empty or zs[0].is_empty or zs[1].is_empty: return #[]
+  base[0] := 23
+  xs[0][0] := 24
+  ys[0][0] := 25
+  zs[0][0] := 26
+  return #[base[0], xs[0][0], xs[1][0], ys[0][0], ys[1][0], zs[0][0], zs[1][0]]

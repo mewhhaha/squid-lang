@@ -1857,6 +1857,20 @@ You can also name a new row inside the loop and `yield row` on its last
 use. To keep using the same row for several iterations, `yield row.copy`
 gives each position an independent copy.
 
+You can separate the producer and collector in the same module. The
+compiler checks what each `yield` gives the caller, even through the local
+name `source`. The two rows returned by `table 2` can be edited independently.
+
+```squid
+func pairs (n: U32): [#[U32]] => produce:
+  for i in 0..n:
+    yield #[i, i + 1]
+
+func table (n: U32): #[#[U32]] =>
+  let source = pairs n
+  return collect source
+```
+
 Prefer `produce` when you supply the rows. The consumer chooses what to
 keep, and its state can contain a row you just lent it. A hand-written
 driver must leave that state private. For example, `give` can pass a row
