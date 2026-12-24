@@ -410,6 +410,12 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
             if binding == 0 { return; }
             for child, i in call.arguments { askArgument(self_, m, id, binding, i, child, path, conditions); }
         },
+        // An operator can return one of its operands.
+        associated => {
+            for child in [n.a, n.b] {
+                if child != 0 && m.types.node(m.typeOf(child)).tag != types::Tag.function { ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child)); }
+            }
+        },
         array_op => { if m.arrayOperation(id) == collections::Op.get { ask(self_, Origin.node, m.children(id)[0], prepend(self_, stepKey(element, 0), path), conditions); } },
         array => { if path != 0 && stepPart(step.key) == element { for value in m.children(id) { ask(self_, Origin.node, value, step.next, conditions); } } },
         product => {
@@ -631,7 +637,7 @@ recursive fn writeResult(self_: Pass&, m: const Module&, result: u32, words: u32
 }
 fn mark(owner: payload::Owner&, m: Module&) -> Error {
     var needed = false;
-    for _, index in m.nodes { if needsMark(m, index as! u32) { needed = true; break; } }
+    for node, index in m.nodes { if m.freshResult(node.borrow) || needsMark(m, index as! u32) { needed = true; break; } }
     if !needed { return Error.none; }
     var pass = Pass { .. };
     pass.steps.push(Step {..});
@@ -642,25 +648,31 @@ fn mark(owner: payload::Owner&, m: Module&) -> Error {
     for index in 0..m.nodes.len {
         let node = m.nodes[index];
         let id = index as! u32;
-        if !needsMark(m, id) { continue; }
+        let fresh = m.freshResult(node.borrow);
+        if !fresh && !needsMark(m, id) { continue; }
         words.clear();
+        if fresh { words.push(core::fresh_word); }
         var lender = core::not_borrowed;
         if node.tag == core::Tag.project {
-            if node.borrow == core::unavailable_receiver || isAdapterTry(m, id) { continue; }
-            if isBorrowed(pass, m, node.a) { lender = core::is_borrowed; }
+            if node.borrow == core::unavailable_receiver { continue; }
+            // `try` takes over the value of the `do` block that it adapts.
+            if isAdapterTry(m, id) { m.nodes[index].borrow = core::not_borrowed; continue; }
+            // An empty condition always holds.
+            if node.borrow == core::fresh_unavailable { words.push(0); }
+            else if isBorrowed(pass, m, node.a) { if fresh { words.push(0); } else { lender = core::is_borrowed; } }
             else { writeAlternatives(pass, words, 0); }
         } else if node.tag == core::Tag.call {
             let call = m.call(id);
             for child, i in call.arguments {
-                if openArgument(m, call, i) { writeInput(pass, m, child, words, true); }
+                if call.own != 0 && openArgument(m, call, i) { writeInput(pass, m, child, words, true); }
             }
         } else if node.tag == core::Tag.closure {
             pass.closure = id;
             writeResult(pass, m, closureResult(m, id), words);
             pass.closure = 0;
         } else if node.tag == core::Tag.apply {
-            writeInput(pass, m, node.b, words, false);
-        } else {
+            if needsMark(m, id) { writeInput(pass, m, node.b, words, false); }
+        } else if node.tag == core::Tag.update {
             writeInput(pass, m, m.updateInfo(id).root, words, true);
         }
         if words.len != 0 { lender = save(pass, m, node.borrow, words[..]); }

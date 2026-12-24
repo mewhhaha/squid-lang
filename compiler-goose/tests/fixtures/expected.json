@@ -9807,6 +9807,95 @@
    "wasm_bytes": 7427,
    "wasm_sha256": "01c42879c53754c094aa6a35eb03d97d6caa2aef3e8d26ed2ba12cacb058ecad"
   },
+  "typed_own_rows.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 10,
+     "body_lowerings": 10,
+     "check_occurs_steps": 137,
+     "checker": {
+      "associated_steps": 0,
+      "inference_steps": 212,
+      "instantiations": 42,
+      "memo_declined": 0,
+      "memo_hits": 1,
+      "memo_misses": 4,
+      "obligations_appended": 20,
+      "pending_peak": 20,
+      "projection_memo_hits": 0,
+      "shared_uses": 6,
+      "use_expansions": 6
+     },
+     "core_nodes": 5774,
+     "effect_rows": 123,
+     "emitted_functions": 36,
+     "filename": "typed_own_rows.sq",
+     "files": 2,
+     "imported_schemes": 8,
+     "kind": "compilation",
+     "row_versions": 66,
+     "shared_modules": 0,
+     "source_bytes": 71739,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 169,
+     "type_nodes": 652,
+     "type_versions": 100,
+     "wasm_bytes": 7293
+    }
+   ],
+   "wasm_bytes": 7293,
+   "wasm_sha256": "8f6cfde28fd7ed1481516fd685f9bfa79700f2985f1a4f85685fbcc51e3fee36"
+  },
+  "typed_own_rows_refused.sq": {
+   "exit": 1,
+   "records": [
+    {
+     "code": "own_argument",
+     "end": 84,
+     "filename": "typed_own_rows_refused.sq",
+     "kind": "diagnostic",
+     "message": "This operation needs an owner. Mark the input `own` or pass a copy of the borrowed value",
+     "stage": "emit",
+     "start": 75
+    },
+    {
+     "body_elaborations": 3,
+     "body_lowerings": 3,
+     "check_occurs_steps": 35,
+     "checker": {
+      "associated_steps": 0,
+      "inference_steps": 53,
+      "instantiations": 9,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 1,
+      "obligations_appended": 3,
+      "pending_peak": 3,
+      "projection_memo_hits": 0,
+      "shared_uses": 1,
+      "use_expansions": 1
+     },
+     "core_nodes": 5698,
+     "effect_rows": 33,
+     "emitted_functions": 0,
+     "filename": "typed_own_rows_refused.sq",
+     "files": 2,
+     "imported_schemes": 3,
+     "kind": "compilation",
+     "row_versions": 16,
+     "shared_modules": 0,
+     "source_bytes": 71100,
+     "stage": "build-project",
+     "success": false,
+     "syntax_nodes": 41,
+     "type_nodes": 228,
+     "type_versions": 23,
+     "wasm_bytes": 0
+    }
+   ]
+  },
   "validated_indices.sq": {
    "exit": 0,
    "records": [

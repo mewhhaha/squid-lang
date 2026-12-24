@@ -6207,6 +6207,35 @@ fn curried(g: Generator&, arguments: Vals, result: Ty) -> Ty, Error {
     return ty, Error.none;
 }
 
+// The method that operator or member `n` calls on operands of these types, and
+// whether one of them has a type that can have methods.
+fn operatorTarget(g: Generator&, m: const Module&, n: core::Node, left: Ty, right: Ty, has_right: bool) -> BindingRef, bool, bool {
+    var target = BindingRef { 0, 0 };
+    var has_target = false;
+    var has_identity = false;
+    if isScalarTag(tagOf(g, left)) && has_right && n.op != core::Op.none {
+        let r_identity, has_r_identity = g.receiverIdentity(right);
+        if has_r_identity {
+            has_identity = true;
+            target, has_target = g.findReverseDispatchTarget(m, r_identity, n.op);
+        }
+    }
+    if !has_target {
+        let identity, has_l_identity = g.receiverIdentity(left);
+        if has_l_identity {
+            has_identity = true;
+            target, has_target = g.dispatchTarget(m, identity, n.c, types::Operator.none);
+        }
+    }
+    if !has_target && has_right && n.op != core::Op.none {
+        let r_identity, has_r_identity = g.receiverIdentity(right);
+        if has_r_identity {
+            has_identity = true;
+            target, has_target = g.findReverseDispatchTarget(m, r_identity, n.op);
+        }
+    }
+    return target, has_target, has_identity;
+}
 // Operator or member dispatch on the left operand's concrete type.
 recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, elide_narrow: bool = false) -> Val, Error {
     let flat_sum_here = f.pending_flat_sum_node == id;
@@ -6321,30 +6350,7 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false,
         }
         return popped, perr;
     }
-    var target = BindingRef { 0, 0 };
-    var has_target = false;
-    var has_identity = false;
-    if isScalarTag(tag) && has_right && n.op != core::Op.none {
-        let r_identity, has_r_identity = g.receiverIdentity(right.ty);
-        if has_r_identity {
-            has_identity = true;
-            target, has_target = g.findReverseDispatchTarget(m, r_identity, n.op);
-        }
-    }
-    if !has_target {
-        let identity, has_l_identity = g.receiverIdentity(left.ty);
-        if has_l_identity {
-            has_identity = true;
-            target, has_target = g.dispatchTarget(m, identity, n.c, types::Operator.none);
-        }
-    }
-    if !has_target && has_right && n.op != core::Op.none {
-        let r_identity, has_r_identity = g.receiverIdentity(right.ty);
-        if has_r_identity {
-            has_identity = true;
-            target, has_target = g.findReverseDispatchTarget(m, r_identity, n.op);
-        }
-    }
+    let target, has_target, has_identity = operatorTarget(g, m, n, left.ty, right.ty, has_right);
     if !has_identity {
         g.failOpen(m, id);
         g.put("associated member on a ");
@@ -6366,6 +6372,7 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false,
     }
     let rest, error = restType(g, f, callee, owned.len, id);
     if error != Error.none { return neverVal(), error; }
+    if m.freshResult(n.borrow) && targetLends(g, target, [left.ty, if has_right { right.ty } else { wasmty::never }], rest) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, ""); }
     if flat_sum_here { f.pending_flat_sum_node = id; }
     if dest_here { f.pending_dest_node = id; }
     let res_v, res_err = callTarget(g, f, target, owned, callee, rest, id);

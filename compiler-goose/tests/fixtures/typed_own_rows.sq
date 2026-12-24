@@ -1,0 +1,25 @@
+type Box a is data = $Box { items: a }
+func Box.add (a: Box #[U32]) -> (b: Box #[U32]): Box #[U32] => $Box { items: a.items.copy.push b.items.length }
+
+func grow (own row: #[U32]) => row.push 9u32
+func size (own box: Box #[U32]): U32 => (grow box.items).length
+func fresh rows => (rows.at 0).copy
+
+func grow_first rows => grow (rows.at 0).copy
+func grow_fresh rows => grow (fresh rows)
+func grow_sum box => size (box + box)
+
+func grow_all rows =>
+  let direct = grow_first rows
+  let named = grow_fresh rows
+  return direct.length * 10 + named.length
+
+io rows (n: U32): #[U32] =>
+  let row = #[n, 2]
+  let rows = #[row]
+  let next = grow_first rows
+  return #[grow_all rows, next.length, next.at 2, row.length, row.at 0]
+
+io sum (n: U32): #[U32] =>
+  let box = $Box { items: #[n] }
+  return #[grow_sum box, box.items.length, box.items.at 0]

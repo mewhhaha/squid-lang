@@ -2544,6 +2544,14 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
     if id == 0 { return unitVal(), Error.none; }
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
+    // An operator is judged where its method is found.
+    if n.borrow != 0 && m.freshResult(n.borrow) && n.tag != core::Tag.associated && n.tag != core::Tag.result_associated {
+        if squid_check_uniqueness::functionLater(m, n.ty) {
+            if memberLends(g, f, m, id) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.lent_result_value, ""); }
+        } else if borrowsResult(g, f, m, id) {
+            return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, "");
+        }
+    }
     if n.borrow != 0 && n.tag == core::Tag.reference {
         if returnsLoan(g, f, m, id) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.lent_result_value, ""); }
     } else if n.borrow != 0 && n.tag != core::Tag.project {
