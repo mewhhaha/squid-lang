@@ -36,44 +36,50 @@ fn infer<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], c
     if !nominal.is_opaque || constructor_ids.len != 1 { return Storage {..}; }
     return inferPayload(source, nominals, constructors, constructors[constructor_ids[0]].payload, nominal.parameters, remaining);
 }
+// The declarations that one opaque type reaches, with what is known of each.
+struct Reached { index: u32, parts: Parts = Parts {..} }
+// Recursive types need the parts of each other. Start from nothing and
+// repeat until no declaration gains a part; parts are only ever added.
 fn parts<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], nominal_index: u32, remaining: i64&) -> Parts {
-    var active: u32[>..<] = [];
-    var result = nominalParts(source, nominals, constructors, nominal_index, active, 0, remaining);
+    var reached: Reached[>..<] = [];
+    reached.push(Reached { index: nominal_index, ..});
+    var changed = true;
+    while changed {
+        let known = reached.len;
+        changed = false;
+        var at: i64 = 0;
+        while at < reached.len {
+            let before = reached[at].parts;
+            var after = before;
+            join(after, declared(source, nominals, constructors, reached[at].index, reached, remaining));
+            if after != before { reached[at].parts = after; changed = true; }
+            at++;
+        }
+        changed = changed || reached.len != known;
+    }
+    var result = reached[0].parts;
     result.bits |= part_known;
     return result;
 }
 fn unreadable() -> Parts { return Parts { bits: part_unknown, ..}; }
 fn join(left: Parts&, right: Parts) { left.bits |= right.bits; left.given |= right.given; left.carried |= right.carried; }
-fn recurs<N>(nominal: N, index: u32, active: const u32[:]) -> bool {
-    if nominal.storage.parts != 0 { return false; }
-    for outer in active { if outer == index { return true; } }
-    return false;
-}
-// An occurrence of a type in its own declaration holds nothing more at the
-// same arguments. At others, take it to hold every argument outright.
-fn recursion<N>(source: squid_check_frozen_types::Source, nominal: N, arguments: const types::Id[:]) -> Parts {
-    let parameters = source.list(nominal.parameters);
-    var same = parameters.len == arguments.len;
-    for parameter, index in parameters { same = same && source.head(parameter, 0) == source.head(arguments[index], 0); }
-    if same { return Parts {..}; }
-    var every: u32 = 0;
-    for _, index in source.list(nominal.variables) { if index < 32 { every |= (1 as u32) << (index as! u32); } }
-    return Parts { given: every, carried: every, ..};
-}
-recursive fn nominalParts<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], index: u32, active: u32[>..<]&, depth: i64, remaining: i64&) -> Parts {
+fn declared<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], index: u32, reached: Reached[>..<]&, remaining: i64&) -> Parts {
     let nominal = nominals[index];
-    if nominal.storage.parts != 0 { return Parts { bits: nominal.storage.parts & ~part_known, given: nominal.storage.given, carried: nominal.storage.carried }; }
     if nominal.alias != 0 || (nominal.is_opaque && nominal.constructors.len == 0) { return unreadable(); }
-    active.push(index);
     var result = Parts {..};
     for constructor in source.list(nominal.constructors) {
         let payload = constructors[constructor].payload;
-        if payload != 0 { join(result, typeParts(source, nominals, constructors, payload, nominal.variables, active, depth + 1, remaining)); }
+        if payload != 0 { join(result, typeParts(source, nominals, constructors, payload, nominal.variables, reached, 0, remaining)); }
     }
-    active.resize(active.len - 1);
     return result;
 }
-recursive fn typeParts<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], original: types::Id, variables: types::List, active: u32[>..<]&, depth: i64, remaining: i64&) -> Parts {
+fn nominalParts<N>(nominal: N, index: u32, reached: Reached[>..<]&) -> Parts {
+    if nominal.storage.parts != 0 { return Parts { bits: nominal.storage.parts & ~part_known, given: nominal.storage.given, carried: nominal.storage.carried }; }
+    for other in reached { if other.index == index { return other.parts; } }
+    reached.push(Reached { index: index, ..});
+    return Parts {..};
+}
+recursive fn typeParts<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], original: types::Id, variables: types::List, reached: Reached[>..<]&, depth: i64, remaining: i64&) -> Parts {
     if depth >= 64 || remaining <= 0 { return unreadable(); } remaining--;
     let ty = source.head(original, 0); let node = source.node(ty);
     if node.tag == types::Tag.unit || node.tag == types::Tag.boolean || types::isNumeric(node.tag) || node.tag == types::Tag.never || node.tag == types::Tag.rigid || node.tag == types::Tag.bound { return Parts {..}; }
@@ -87,16 +93,16 @@ recursive fn typeParts<N, C>(source: squid_check_frozen_types::Source, nominals:
         return Parts {..};
     }
     if node.tag == types::Tag.function { return Parts { bits: part_borrower, ..}; }
-    if node.tag == types::Tag.usage { return typeParts(source, nominals, constructors, node.a, variables, active, depth + 1, remaining); }
-    if node.tag == types::Tag.array { return stored(typeParts(source, nominals, constructors, node.a, variables, active, depth + 1, remaining)); }
+    if node.tag == types::Tag.usage { return typeParts(source, nominals, constructors, node.a, variables, reached, depth + 1, remaining); }
+    if node.tag == types::Tag.array { return stored(typeParts(source, nominals, constructors, node.a, variables, reached, depth + 1, remaining)); }
     if node.tag == types::Tag.product {
         var result = Parts {..};
-        for item in source.list(types::List { start: node.a, len: node.b , ..}) { join(result, typeParts(source, nominals, constructors, item, variables, active, depth + 1, remaining)); }
+        for item in source.list(types::List { start: node.a, len: node.b , ..}) { join(result, typeParts(source, nominals, constructors, item, variables, reached, depth + 1, remaining)); }
         return result;
     }
     if node.tag == types::Tag.record {
         var result = Parts {..};
-        for index in 0..node.b { join(result, typeParts(source, nominals, constructors, source.recordField(node, index).ty, variables, active, depth + 1, remaining)); }
+        for index in 0..node.b { join(result, typeParts(source, nominals, constructors, source.recordField(node, index).ty, variables, reached, depth + 1, remaining)); }
         return result;
     }
     if node.tag != types::Tag.nominal { return unreadable(); }
@@ -108,14 +114,14 @@ recursive fn typeParts<N, C>(source: squid_check_frozen_types::Source, nominals:
         let kind = storage.value;
         if kind == squid_check_storage_types::shared || kind == squid_check_storage_types::bounded_index { return Parts {..}; }
         var held = Parts {..};
-        for argument in arguments { join(held, typeParts(source, nominals, constructors, argument, variables, active, depth + 1, remaining)); }
+        for argument in arguments { join(held, typeParts(source, nominals, constructors, argument, variables, reached, depth + 1, remaining)); }
         if squid_check_storage_types::isFixedOrShaped(kind) || kind == squid_check_storage_types::min_length_array || kind == squid_check_storage_types::packed || kind == squid_check_storage_types::seq { return stored(held); }
         return Parts { bits: part_borrower | (held.bits & part_unknown), carried: held.carried, ..};
     }
     if node.a == 0xffffffff { return unreadable(); }
     for nominal, index in nominals {
         if nominal.identity.unit != node.a || nominal.identity.decl != node.b { continue; }
-        let inner = if recurs(nominal, index as u32, active) { recursion(source, nominal, arguments) } else { nominalParts(source, nominals, constructors, index as u32, active, depth, remaining) };
+        let inner = nominalParts(nominal, index as u32, reached);
         var result = Parts { bits: inner.bits, ..};
         for variable, at in source.list(nominal.variables) {
             if at >= 32 { result.bits |= part_unknown; break; }
@@ -129,7 +135,7 @@ recursive fn typeParts<N, C>(source: squid_check_frozen_types::Source, nominals:
                 if found.present { actual = found.value.actual; break; }
             }
             if actual == 0 { result.bits |= part_unknown; continue; }
-            var held = typeParts(source, nominals, constructors, actual, variables, active, depth + 1, remaining);
+            var held = typeParts(source, nominals, constructors, actual, variables, reached, depth + 1, remaining);
             if inner.given & bit == 0 { held = Parts { bits: held.bits & ~(part_owner | part_writable), carried: held.carried, ..}; }
             join(result, held);
         }
