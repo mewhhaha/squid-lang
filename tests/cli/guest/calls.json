@@ -206,6 +206,7 @@
   "named_callbacks_preserve_deferred_and_required_rows": [["answer", "42"], ["loaded", "true"], ["unforced", "false"]],
   "named_captured_higher_order_and_provider_callbacks": [["pure", "7"]],
   "nan_bits_agree_across_spark_scalar_std_simd_and_staging": [["get_staged_spark_range", "0", "#[1, 4, 7, 10, 13, 16]"]],
+  "nan_bits_reach_generic_operators_and_negation": [["observed", "0", "1"], ["observed", "1", "0"], ["observed", "2", "32704"], ["observed", "3", "4290772992"], ["observed", "4", "4290772992"], ["observed", "5", "2143289344"], ["observed", "6", "32704"], ["observed", "7", "32706"], ["observed", "8", "4290772992"], ["observed", "9", "2143289344"], ["observed", "10", "4290772992"]],
   "nan_elision_preserves_adversarial_nan_bits_and_lazy_payload_reads": [["lazy_variant_scan", "10", "9003"], ["lazy_variant_scan", "0", "0"], ["lazy_variant_oob", "4", "!trap"]],
   "nan_elision_preserves_semantics_and_observable_canonical_bits": [["check_nan", "0", "#[0, 1, 0, 0, 0, 0]"], ["check_nan", "5", "#[1, 0, 0, 3, 1, 1]"]],
   "nan_elision_preserves_semantics_and_observable_canonical_bits_2": [["nan_bits", "0", "#[2143289344, 0, 2146959360]"]],

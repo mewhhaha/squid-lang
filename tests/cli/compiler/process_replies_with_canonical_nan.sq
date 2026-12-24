@@ -1,0 +1,16 @@
+// The host sees the bits of the reply, so every NaN must be the canonical one.
+type State = { total: F32, scale: F32 }
+
+func start (n: U32): State => return { total: 0.0, scale: U32.to_f32 n }
+
+// Mode 0 makes the total NaN, and so every later one.
+func next (state: own State) -> (mode: U32): (State, #[F32]) =>
+  let zero = U32.to_f32 (mode & 0)
+  if mode == 0:
+    state.total := zero / zero
+  else:
+    state.total := self * state.scale - U32.to_f32 mode
+  let out = #[state.total, 0.0 - state.total]
+  return (state, out)
+
+#process const floats: Process [U32, U32, #[F32]] = { init: start, step: next }

@@ -1283,6 +1283,12 @@ io wrap_{ty} (n: U32): U32 =>
         _, relaxed = self.build(name)
         self.assertNotIn("v128.bitselect", relaxed)
 
+    def test_processes_over_words_keep_float_arithmetic_plain(self):
+        _, words = self.build("compiler/process_over_words_needs_no_canonical_nan", "--no-cache")
+        self.assertNotIn("f32.const nan", words)
+        _, floats = self.build("compiler/process_replies_with_canonical_nan", "--no-cache")
+        self.assertIn("f32.const nan", floats)
+
     def test_loops_check_the_owner_of_a_view_once(self):
         _, wat = self.build("guest/views_read_in_loops", "--no-cache")
         before, loop = re.split(r"\bloop\b", named_body(wat, "sum"), maxsplit=1)
