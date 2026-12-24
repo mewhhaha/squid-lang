@@ -1491,6 +1491,12 @@ fn variants(self_: Types&, ty: Ty) -> Variants, Error {
         self_.meta[ty].variant_cache = VariantSlot { true, value };
         return value, Error.none;
     }
+    // Each payload of `type Nest a = $Leaf a | $More (Nest #[a])` names a
+    // larger type. 65 is the depth at which counting stops.
+    if self_.meta[ty].concrete_depth == 65 {
+        self_.failure_reason = "a type nested more than 64 levels deep, or one that contains itself with a larger argument";
+        return Variants {}, Error.unsupported;
+    }
     let owner .= self_.module(identity.unit);
     if !owner { return Variants {}, Error.unsupported; }
     let ordinal, error = nominalOrdinal(self_, owner, identity);

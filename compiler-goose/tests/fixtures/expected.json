@@ -9693,7 +9693,7 @@
      "check_occurs_steps": 196,
      "checker": {
       "associated_steps": 0,
-      "inference_steps": 367,
+      "inference_steps": 365,
       "instantiations": 47,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9704,7 +9704,7 @@
       "shared_uses": 2,
       "use_expansions": 1
      },
-     "core_nodes": 5865,
+     "core_nodes": 5864,
      "effect_rows": 205,
      "emitted_functions": 47,
      "filename": "targeted_returns.sq",
@@ -9716,14 +9716,14 @@
      "source_bytes": 72161,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 319,
-     "type_nodes": 891,
+     "syntax_nodes": 318,
+     "type_nodes": 890,
      "type_versions": 123,
-     "wasm_bytes": 9403
+     "wasm_bytes": 9400
     }
    ],
-   "wasm_bytes": 9403,
-   "wasm_sha256": "660c43b3a270286182c5370922cb58f56d82815da565ce46d39e50f35d7ccd31"
+   "wasm_bytes": 9400,
+   "wasm_sha256": "259768dc28352b3ea31b4ae7fd887dfa0973199aa50d669672fd110af703a299"
   },
   "tuple_callbacks.sq": {
    "exit": 0,

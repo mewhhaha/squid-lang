@@ -1159,6 +1159,10 @@
     "fmt": "14a0e4e7d396ec518bff20899b60ddd3d6327e84d221519ed022ffde63e49ef5",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/inline_return_use.sq": {
+    "fmt": "25649d6b1bb4f3f4d20339202bd92be74b81aeff7e731f745f21c48037acf0d3",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/lambda_set_specialization.sq": {
     "fmt": "c248f0d6e9d2bad5ce4dec1d36642d08194145d71c4f26db805a7ce9e9231e12",
     "lint": "2af0f2c77fa9c138ab292db377caf478865b7c3bb63f10559619bb3e3a91fcaa"
@@ -1677,6 +1681,10 @@
   },
   "tests/lang/batch_d/rejected/tuple_rebind_unknown.sq": {
     "fmt": "c7ca8eb0411ea787eedc27517b2fde25dd4f036e1079ed4a04149d9cf5f4180a",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/type_nests_larger_self.sq": {
+    "fmt": "ceb0e420e371f24d84374bf39648cca2311b6a36654a7bc9f0b84fd64d7c0d09",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/unmarked_adapted_stream.sq": {
