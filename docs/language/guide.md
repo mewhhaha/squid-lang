@@ -514,7 +514,7 @@ with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
-or `region:`); a loop creates no new result scope. `break` / `break[label]`
+`region:` or a field of a `#for ... in #fields` builder); a loop creates no new result scope. `break` / `break[label]`
 exits the target loop and carries its latest local values into the statements
 after it.
 `continue` / `continue[label]` skips the rest of the current iteration and
