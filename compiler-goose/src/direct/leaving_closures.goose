@@ -69,6 +69,13 @@ recursive fn canHoldFunction(m: const Module&, ty: types::Id, budget: i64&) -> b
     return false;
 }
 
+fn givesValue(tag: core::Tag) -> bool {
+    match tag {
+        call, apply, associated, contract_method, scalar, logical, storage, array_op, project => { return true; },
+        _ => { return false; },
+    }
+}
+
 // Whether a value can be, or hold, one of the closures found so far, such as
 // `if ready then stop else next` or a partial application of `stop`.
 fn holdsLeaving(m: const Module&, value: u32, found: const map::U64Map&, bindings: const map::U64Map&, pending: u32[>..<]&) -> bool {
@@ -78,6 +85,11 @@ fn holdsLeaving(m: const Module&, value: u32, found: const map::U64Map&, binding
         let id = pending.pop();
         if id == 0 { continue; }
         let tag = m.node(id).tag;
+        // `stop n` can only leave while it runs, not through its result.
+        if givesValue(tag) {
+            var budget: i64 = 64;
+            if !canHoldFunction(m, m.typeOf(id), budget) { continue; }
+        }
         if tag == core::Tag.closure {
             if found.contains(key(m.unit, id)) { return true; }
         } else if tag == core::Tag.reference {
