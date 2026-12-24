@@ -90,6 +90,8 @@ root struct Pass {
     visited: Query[>..<] = [],
     search: u32 = 0,
     exhausted: bool = false,
+    closure: u32 = 0,
+    tails: dictionary<u32, u32> = dictionary<u32, u32> {},
     // Any complete path of borrowing steps makes the result shared.
     alternatives: u32[>..<] = [],
     extra: u32[>..<] = [],
@@ -175,6 +177,11 @@ fn collect(self_: Pass&, m: const Module&) {
     for body, index in m.bodies {
         if index == 0 || body.root == 0 || !body.is_function { continue; }
         let own = m.bindings[body.binding].capability_parameters.own;
+        var tail = uniq::patternTail(m, body);
+        while tail != 0 && m.node(tail).tag == core::Tag.closure {
+            self_.tails.insert(tail, 1);
+            tail = m.closure(tail).body;
+        }
         for parameter, position in m.bodyParameters(body) {
             if position < 32 && (own >> (position as! u32)) & 1 != 0 { continue; }
             define(self_, parameter.binding, Origin.parameter, 0);
@@ -281,7 +288,7 @@ fn ask(self_: Pass&, origin: Origin, target: u32, path: u32, conditions: u32) {
     if path == too_deep || conditions == too_deep { self_.exhausted = true; return; }
     let query = Query { origin, target, path, conditions };
     let earlier .= self_.asked.get(query);
-    if earlier { let search: u32 = earlier; if search == finished || search == self_.search { return; } }
+    if earlier { let search: u32 = earlier; if (search == finished && self_.closure == 0) || search == self_.search { return; } }
     self_.asked.insert(query, self_.search);
     self_.visited.push(query);
     self_.pending.push(query);
@@ -338,7 +345,11 @@ fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64
     if path == 0 && m.binding(binding).capability_parameters.owned_results &&
         storage::isArray(m.types, uniq::finalType(m, m.binding(binding).scheme.root)) { return; }
     if uniq::borrowedResult(m, binding, index) {
-        ask(self_, Origin.node, child, prepend(self_, contained, 0), conditions);
+        var tests = conditions;
+        if self_.closure != 0 && !uniq::borrowVariable(m, uniq::finalType(m, m.binding(binding).scheme.root)) {
+            tests = condition(self_, tests, id, child);
+        }
+        ask(self_, Origin.node, child, prepend(self_, contained, 0), tests);
     } else if uniq::inferredReader(m, binding, index) {
         ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child));
     }
@@ -421,15 +432,15 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
             // `c.items` reads the payload of a type with one constructor.
             if stepPart(step.key) == field { ask(self_, Origin.node, n.b, path, conditions); } else if step.key == stepKey(payload_of, n.a) { ask(self_, Origin.node, n.b, step.next, conditions); }
         },
+        return_ => { ask(self_, Origin.node, n.a, path, conditions); },
         update => { askUpdated(self_, m, id, path, conditions); },
         if_value => { ask(self_, Origin.node, n.b, path, conditions); ask(self_, Origin.node, n.c, path, conditions); },
         match_ => { for arm in m.matchArms(id) { ask(self_, Origin.node, arm.body, path, conditions); } },
         block_ => {
-            var at .= self_.results.get(id);
-            while at {
-                let exit: u32 = at;
+            var exit = exitFor(self_.results, id);
+            while exit != 0 {
                 ask(self_, Origin.node, m.node(exit).a, path, conditions);
-                at .= self_.next_results.get(exit);
+                exit = exitFor(self_.next_results, exit);
             }
         },
         _ => {},
@@ -454,19 +465,32 @@ fn addAlternative(self_: Pass&, conditions: u32) {
 }
 // Whether node `id` holds a borrowed value whatever type the caller has. If
 // that depends on a type, `alternatives` has the members that decide.
-fn isBorrowed(self_: Pass&, m: const Module&, id: u32) -> bool {
+fn isBorrowed(self_: Pass&, m: const Module&, id: u32, parts: bool = false) -> bool {
     self_.search += 1;
     self_.exhausted = false;
     self_.pending.clear();
     self_.visited.clear();
     self_.alternatives.clear();
-    ask(self_, Origin.node, id, 0, 0);
+    ask(self_, Origin.node, id, if parts { prepend(self_, contained, 0) } else { 0 }, 0);
     while self_.pending.len != 0 {
         let query = self_.pending[self_.pending.len - 1];
         self_.pending.pop();
         if self_.exhausted || self_.visited.len > query_limit { return true; }
         if query.origin == Origin.node { askNode(self_, m, query.target, query.path, query.conditions); continue; }
         if query.target >= self_.first_sources.len { continue; }
+        // Each invocation borrows captured data again, including a
+        // fresh array that was allocated before creating the closure.
+        if self_.closure != 0 && !self_.tails.get(self_.closure) {
+            var captured = false;
+            for held in m.closureCaptures(self_.closure) {
+                if held == query.target { captured = true; break; }
+            }
+            if captured {
+                if query.conditions == 0 { return true; }
+                addAlternative(self_, query.conditions);
+                continue;
+            }
+        }
         var at = self_.first_sources[query.target];
         while at != 0 {
             let source = self_.sources[at];
@@ -524,8 +548,20 @@ fn openArgument(m: const Module&, call: core::Call, index: i64) -> bool {
     let ty = uniq::unwrapUsage(m, m.typeOf(call.arguments[index]));
     return uniq::borrowVariable(m, ty);
 }
+fn closureResult(m: const Module&, id: u32) -> u32 {
+    var body = m.closure(id).body;
+    while m.node(body).tag == core::Tag.closure { body = m.closure(body).body; }
+    return body;
+}
 fn needsMark(m: const Module&, id: u32) -> bool {
     let n = m.node(id);
+    // Compiler-created producer closures forward a step and an owned
+    // accumulator. Their template already checks those transfers.
+    if n.tag == core::Tag.closure && n.b == 0 {
+        let body = closureResult(m, id);
+        var memo = uniq::WalkMemo {};
+        return uniq::openTypeMemo(m, m.typeOf(body), 0, memo);
+    }
     if n.tag == core::Tag.project { return selectedLater(m, id); }
     if n.tag == core::Tag.apply {
         return takesOver(m, m.typeOf(n.a)) && uniq::borrowVariable(m, m.typeOf(n.b));
@@ -550,6 +586,48 @@ fn writeInput(self_: Pass&, m: const Module&, child: u32, words: u32[>..<]&, def
     }
     if isBorrowed(self_, m, child) { words.push(child); words.push(0); }
     else { writeAlternatives(self_, words, child); }
+}
+fn exitFor(results: const dictionary<u32, u32>&, node: u32) -> u32 {
+    let found .= results.get(node);
+    if found { return found; }
+    return 0;
+}
+// Judge each result component on its own. A borrowed scalar in a pair
+// does not take ownership away from its freshly allocated sibling.
+recursive fn writeResult(self_: Pass&, m: const Module&, result: u32, words: u32[>..<]&, depth: u32 = 0) {
+    if result == 0 { return; }
+    let n = m.node(result);
+    if depth < 64 {
+        match n.tag {
+            record, product, array => {
+                for child in m.children(result) { writeResult(self_, m, child, words, depth + 1); }
+                return;
+            },
+            construct => { writeResult(self_, m, n.b, words, depth + 1); return; },
+            return_ => { writeResult(self_, m, n.a, words, depth + 1); return; },
+            if_value => {
+                writeResult(self_, m, n.b, words, depth + 1);
+                writeResult(self_, m, n.c, words, depth + 1);
+                return;
+            },
+            match_ => {
+                for arm in m.matchArms(result) { writeResult(self_, m, arm.body, words, depth + 1); }
+                return;
+            },
+            block_ => {
+                var exit = exitFor(self_.results, result);
+                while exit != 0 {
+                    writeResult(self_, m, m.node(exit).a, words, depth + 1);
+                    exit = exitFor(self_.next_results, exit);
+                }
+                return;
+            },
+            _ => {},
+        }
+    }
+    if m.typeOf(result) <= types::never { return; }
+    if isBorrowed(self_, m, result, true) { words.push(result); words.push(0); }
+    else { writeAlternatives(self_, words, result); }
 }
 fn mark(owner: payload::Owner&, m: Module&) -> Error {
     var needed = false;
@@ -580,6 +658,10 @@ fn mark(owner: payload::Owner&, m: Module&) -> Error {
             for child, i in call.arguments {
                 if call.own != 0 && openArgument(m, call, i) { writeInput(pass, m, child, words, true); }
             }
+        } else if node.tag == core::Tag.closure {
+            pass.closure = id;
+            writeResult(pass, m, closureResult(m, id), words);
+            pass.closure = 0;
         } else if node.tag == core::Tag.apply {
             if needsMark(m, id) { writeInput(pass, m, node.b, words, false); }
         } else {

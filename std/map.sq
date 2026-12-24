@@ -526,12 +526,6 @@ pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] wher
     #else:
       return bucket_upsert_by hash eq key value (always value) map
 
-func map_bucket (transform: a -> b) -> (bucket: Bucket [k, a]): Bucket [k, b] =>
-  case bucket of
-    $Empty => $Empty
-    $Occupied { key, value, hash } =>
-      $Occupied { key: @copy key, value: transform value, hash }
-
 func map_flat (pairs: #[(k, a)]) -> (transform: a -> b) -> (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (cap: U32): Map [k, b] =>
   let table = bucket_map (@array.fill cap $Empty) 0 (cap - 1)
   for (key, value) in pairs:
@@ -572,7 +566,11 @@ pub func map_values (transform: a -> b) -> (table: Map [k, a]): Map [k, b] =>
       #else:
         return map_flat (flat_entries keys values zero has_zero 0u64 count) transform (func key => hash_u64 (@flat.scalar key)) (func a -> b => @u64.eq (@flat.scalar a) (@flat.scalar b)) (mask + 1)
   let $Map { buckets, count, mask } = table
-  let mapped = @array.generate buckets.length (func index => map_bucket transform (buckets.at index))
+  let mapped = @array.generate buckets.length (func index =>
+    case buckets.at index of
+      $Empty => $Empty
+      $Occupied { key, value, hash } =>
+        $Occupied { key: @copy key, value: transform value, hash })
   return bucket_map mapped count mask
 
 pub const Map.Functor: Functor [Map [k, a], a, b] { output: Map [k, b] } = { map: map_values }

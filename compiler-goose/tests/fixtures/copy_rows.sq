@@ -13,6 +13,19 @@ io inferred (n: U32): #[U32] =>
   let next = grow_first #[row]
   return #[row.length, next.length, row.at 0, next.at 1]
 
+func pass value => value
+func first rows => (rows.at 0).copy
+func through_reader rows => (pass first) rows
+func packet x => (func k => { key: k, row: #[k] }) x
+func duplicate x => (func v => v.copy) x
+
+io callbacks (n: U32): #[U32] =>
+  let base = #[n]
+  let direct = grow (duplicate base)
+  let next = grow (through_reader #[base])
+  let record = packet n
+  return #[base.length, direct.length, next.length, next.at 0, record.key, record.row.at 0]
+
 func split (n: U32): (#[#[U32]], #[#[U32]]) =>
   let rows = #[#[n], #[n + 1]]
   return (rows, rows.copy)

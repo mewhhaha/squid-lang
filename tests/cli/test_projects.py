@@ -413,6 +413,31 @@ io run (n: U32): U32 =>
     def test_typed_owner_follows_accessor_edits(self):
         self.follow_accessor_edits("row: #[U32]")
 
+    def test_generic_callback_ownership_tracks_imported_edits(self):
+        helper = self.tmp / "rows.sq"
+        accessor = "pub func first xs => (xs.at 0).copy\n"
+        helper.write_text(accessor)
+        self.entry.write_text("""import * as rows from "./rows"
+func pass f => f
+func edit xs => ((pass rows.first) xs).push 9u32
+io run (n: U32): U32 =>
+  let base = #[n]
+  let next = edit #[base]
+  return 10 * base.length + next.length
+""")
+        with self.session() as server:
+            built = server.build()
+            self.assertTrue(built.success, built.diagnostics)
+            self.wasm.write_bytes(built.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), "12")
+            sources = {helper: accessor.replace(".copy", "")}
+            edited = server.build(sources=sources)
+            self.assertFalse(edited.success)
+            self.assertEqual(edited.diagnostics[0]["code"], "lent_result_value")
+            with self.session() as cold:
+                self.assertEqual(cold.build(sources=sources).diagnostics, edited.diagnostics)
+            self.assertEqual(server.build().wasm, built.wasm)
+
     def test_returned_stream_follows_ownership_edits(self):
         source = """func table (base: #[U32]): #[#[U32]] =>
   let source = rows base

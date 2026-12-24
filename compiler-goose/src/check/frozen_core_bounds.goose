@@ -327,8 +327,8 @@ fn primitiveArity(value: core::Primitive) -> u8,Error { if value.kind == core::P
 fn borrowMark(self_: Bounds, value: core::Node) -> Error {
     let m .= self_.m;
     let receiver = value.tag == core::Tag.project;
-    if value.borrow < core::conditional_borrow { return require(receiver && value.borrow < core::fresh_result); }
-    if !receiver && value.tag != core::Tag.call && value.tag != core::Tag.apply && value.tag != core::Tag.update {
+    if value.borrow < core::conditional_borrow { return require((receiver && value.borrow < core::fresh_result) || (value.tag == core::Tag.reference && value.borrow == core::is_borrowed)); }
+    if !receiver && value.tag != core::Tag.call && value.tag != core::Tag.apply && value.tag != core::Tag.update && value.tag != core::Tag.closure {
         return Error.invalid_artifact;
     }
     let start = value.borrow - core::conditional_borrow;
