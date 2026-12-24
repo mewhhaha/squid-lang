@@ -78,6 +78,26 @@ func after_block (start: Maybe U32) -> (body: Unit -> U32 ! { Log }): U32 =>
   use r <- @handle log body
   return r + bonus
 
+// The loops are inside the handler, so it still takes over `lines`.
+func loops (body: Unit -> U32 ! { Log }): U32 =>
+  let lines = #[5u32]
+  let log: Log = handler run:
+    let seen = lines
+    func write v => seen := self.push v
+    try:
+      use a <- run ()
+      for[scan] x in seen:
+        for ever:
+          if x == 2: break[scan]
+          break
+        a := self + x
+      while a < 100:
+        a := self + 40
+        if a > 80: break
+      return a
+  use r <- @handle log body
+  return r
+
 @[test.suite]
 test "a return in a handler's setup ends the installation, not the function":
   use test.eq "named" 1007u32 (named $Nothing work)
@@ -92,3 +112,4 @@ test "a return in a handler's setup ends the installation, not the function":
   use test.eq "after a nested handler, complete" 1047u32 (nested ($Just 3) work)
   use test.eq "after an indented block" 1007u32 (after_block $Nothing work)
   use test.eq "after an indented block, complete" 1047u32 (after_block ($Just 3) work)
+  use test.eq "loops of its own" 87u32 (loops work)
