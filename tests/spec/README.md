@@ -51,7 +51,7 @@ left, and includes examples added since.
 | Examples | Differences | Migration |
 | --- | ---: | --- |
 | [Calls and grouping](syntax.test.mjs) | 0 | Parenthesize negative arguments and preserve the receiver when wrapping a chain. |
-| [Bindings](bindings.test.mjs) | 9 | Use `:=` to evolve a visible name. Choose a fresh name when both values must remain visible. |
+| [Bindings](bindings.test.mjs) | 0 | Use `:=` to evolve a visible name. Choose a fresh name when both values must remain visible. |
 | [Ownership](ownership.test.mjs) | 1 | Follow a borrowed element through an inferred `at`. |
 | [Control flow](control.test.mjs) | 4 | Implement per-field results before migrating builder bodies. |
 | [Effects](effects.test.mjs) | 5 | Mark residual calls with `use`. |

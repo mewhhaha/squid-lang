@@ -5,22 +5,22 @@ import * as test from "std/test"
 func io_checks (): Unit ! { test.Test } =>
   // Cursor read / read_exact / read_line / seek / write
   let c = io.cursor_from_bytes (@copy b"hello\r\nworld\n!")
-  let (c, l1) = c.read_line
+  (c, let l1) := c.read_line
   use test.eq "cursor read_line 1" ($Ok ($Just "hello")) l1
-  let (c, l2) = c.read_line
+  (c, let l2) := c.read_line
   use test.eq "cursor read_line 2" ($Ok ($Just "world")) l2
-  let (c, exact_err) = c.read_exact 5
+  (c, let exact_err) := c.read_exact 5
   use test.eq "cursor read_exact eof" ($Err $io.UnexpectedEof) exact_err
-  let (c, exact_ok) = c.read_exact 1
+  (c, let exact_ok) := c.read_exact 1
   use test.eq "cursor read_exact 1" ($Ok (@copy b"!")) exact_ok
-  let (c, l3) = c.read_line
+  (c, let l3) := c.read_line
   use test.eq "cursor read_line eof" ($Ok $Nothing) l3
-  let (c, pos) = c.seek ($io.Start 0)
+  (c, let pos) := c.seek ($io.Start 0)
   use test.eq "cursor seek start" ($Ok 0u32) pos
-  let (c, wres) = c.write b"HELLO"
+  (c, let wres) := c.write b"HELLO"
   use test.eq "cursor overwrite" ($Ok 5u32) wres
-  let (c, _) = c.seek ($io.End 0)
-  let (c, _) = c.write b"?"
+  (c, _) := c.seek ($io.End 0)
+  (c, _) := c.write b"?"
   let inner = c.into_inner
   use test.eq_bytes "cursor final buf" b"HELLO\r\nworld\n!?" (&inner[..])
 

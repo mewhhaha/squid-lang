@@ -65,8 +65,8 @@ func merge (arr: own Array U32) -> (temp: own Array U32) -> (left: U32) -> (mid:
 const merge_sort_helper: own Array U32 -> own Array U32 -> U32 -> U32 -> (Array U32, Array U32) = func (arr: own Array U32) -> (temp: own Array U32) -> (left: U32) -> (right: U32): (Array U32, Array U32) => return do:
   if @u32.lt left right:
     let mid = @u32.div (@u32.add left right) 2
-    let (arr, temp) = merge_sort_helper own arr own temp left mid
-    let (arr, temp) = merge_sort_helper own arr own temp (@u32.add mid 1) right
+    (arr, temp) := merge_sort_helper own arr own temp left mid
+    (arr, temp) := merge_sort_helper own arr own temp (@u32.add mid 1) right
     return merge arr temp left mid right
   return (arr, temp)
 
@@ -83,12 +83,12 @@ func merge_sort_inplace (arr: own Array U32) -> (temp: own Array U32) -> (size: 
 func run (prepared: Array U32) -> (working: own Array U32) -> (temp: own Array U32) -> (rng: own Array U32) -> (size: U32): (Array U32, Array U32, Array U32, U32) =>
   if @u32.lt prepared.length size or @u32.lt working.length size:
     @panic "sort run size out of bounds"
-  let (rng, first_idx) = next_int rng size
+  (rng, let first_idx) := next_int rng size
   let before = prepared.at first_idx
   for index in 0 .. size:
     working[index] := prepared[index]
-  let (working, temp) = merge_sort_inplace working temp size
-  let (rng, second_idx) = next_int rng size
+  (working, temp) := merge_sort_inplace working temp size
+  (rng, let second_idx) := next_int rng size
   let after = working.at second_idx
   return (working, temp, rng, @u32.add before after)
 

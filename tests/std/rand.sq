@@ -6,10 +6,10 @@ func rand_checks (): Unit ! { test.Test } =>
   // Deterministic reproducibility from seed
   let r1 = rand.from_seed 12345u64
   let r2 = rand.from_seed 12345u64
-  let (r1, a1) = r1.next_u64
-  let (r2, b1) = r2.next_u64
+  (r1, let a1) := r1.next_u64
+  (r2, let b1) := r2.next_u64
   use test.eq "same seed -> same first u64" a1 b1
-  let (r1, a2) = r1.next_u64
+  (r1, let a2) := r1.next_u64
   use test.ne "subsequent u64 differs" a1 a2
 
   // Zero seed works via SplitMix64 expansion
@@ -36,23 +36,23 @@ func rand_checks (): Unit ! { test.Test } =>
       use test.fail "next_range_i64 bounds" "out of [-5, 5)"
 
   // Normal variate finite check & fill_bytes
-  let (r, nv) = r.next_normal
+  (r, let nv) := r.next_normal
   use test.holds "next_normal finite" (F64.is_finite nv)
-  let (r, bs) = r.fill_bytes 37
+  (r, let bs) := r.fill_bytes 37
   use test.eq "fill_bytes len" 37u32 bs.length
 
   // Shuffle preserves multiset of elements
-  let (r, shuf) = r.shuffle #[1u32, 2, 3, 4, 5, 6, 7, 8]
+  (r, let shuf) := r.shuffle #[1u32, 2, 3, 4, 5, 6, 7, 8]
   use test.eq "shuffle preserves sorted multiset" #[1u32, 2, 3, 4, 5, 6, 7, 8] (sort.sort shuf)
 
   // Choose & sample without replacement
-  let (r, picked) = r.choose #[10u32, 20, 30]
+  (r, let picked) := r.choose #[10u32, 20, 30]
   use test.is_some "choose non-empty" picked
-  let (r, samp) = r.sample 3 #[10u32, 20, 30, 40, 50]
+  (r, let samp) := r.sample 3 #[10u32, 20, 30, 40, 50]
   use test.eq "sample count" 3u32 samp.length
 
   // Weighted index respects zero weights
-  let (r, wi) = r.weighted_index #[0.0f64, 0.0f64, 5.0f64, 0.0f64]
+  (r, let wi) := r.weighted_index #[0.0f64, 0.0f64, 5.0f64, 0.0f64]
   use test.eq "weighted_index deterministic weight" ($Just 2u32) wi
 
   // Entropy effect with deterministic with_seed handler

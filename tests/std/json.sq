@@ -116,12 +116,12 @@ func json_checks (): Unit ! { test.Test } =>
       use test.holds msg false
 
   let jb = json.builder ()
-  let (jb, n_name) = jb.string "squid"
-  let (jb, n_ver) = jb.i64 2i64
-  let (jb, n_ok) = jb.bool true
-  let (jb, n_empty) = jb.array #[]
-  let (jb, n_arr) = jb.array #[n_ver, n_ok]
-  let (jb, n_root) = jb.object #[("name", n_name), ("meta", n_arr), ("empty", n_empty)]
+  (jb, let n_name) := jb.string "squid"
+  (jb, let n_ver) := jb.i64 2i64
+  (jb, let n_ok) := jb.bool true
+  (jb, let n_empty) := jb.array #[]
+  (jb, let n_arr) := jb.array #[n_ver, n_ok]
+  (jb, let n_root) := jb.object #[("name", n_name), ("meta", n_arr), ("empty", n_empty)]
   let built = jb.build n_root
   use test.eq_string "JsonBuilder compact" "{\"name\":\"squid\",\"meta\":[2,true],\"empty\":[]}" (json.stringify_string built)
   let pretty = json.stringify_pretty 2 built

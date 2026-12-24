@@ -28,9 +28,9 @@ io const answer = func (input: U32) => return do:
   let links: Array U32 = #[@u32.add input 200, @u32.add input 210]
   let before = @u32.add (view_twice (&first[1..3])) (@u32.add (ref_twice (@storage.at second 1)) (read_link links 0))
   first[1] := @u32.add first[1] (@u32.add (@u32.mul 2 input) 1)
-  let (first, second) = mutate_pair first second 2
-  let first = invoke_twice add_second first 1
-  let second = invoke_twice add_second second 11
+  (first, second) := mutate_pair first second 2
+  first := invoke_twice add_second first 1
+  second := invoke_twice add_second second 11
   let total: U32 = 0
   for index in 0 .. 3:
     let (next_first, next_second) = mutate_pair first second index

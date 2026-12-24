@@ -37,8 +37,8 @@ pub func slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String
 // Branchless 16-bit population count for a v128 bitmask.
 func popcount16 (m: U32): U32 =>
   let x = m - ((m >> 1) & 0x5555)
-  let x = (x & 0x3333) + ((x >> 2) & 0x3333)
-  let x = (x + (x >> 4)) & 0x0f0f
+  x := (x & 0x3333) + ((x >> 2) & 0x3333)
+  x := (x + (x >> 4)) & 0x0f0f
   return (x + (x >> 8)) & 31
 
 // Count Unicode scalar values by counting non-continuation UTF-8 bytes.

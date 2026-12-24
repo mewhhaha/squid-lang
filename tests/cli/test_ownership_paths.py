@@ -747,7 +747,6 @@ io run (n: U32): #[U32] =>
             "if i == j:\n    let x = 1",
             "if i == 0:\n    if i == j: return 0",
             "if i == j:\n    if i == 0: return 0",
-            "if i == j: return 0\n  let j = i",
             "if i == j: return 0\n  j := i",
         ]:
             with self.subTest(branch=branch):
@@ -789,9 +788,9 @@ io run (n: U32): #[U32] =>
   xs[0][0] := 72
   return row[0]
 """
-        for action in ("rows := self.push #[2]", "let rows = rows.push #[2]",
-                       "let next = rows\n  let rows = next",
-                       "let (rows, item) = rows.pop",
+        for action in ("rows := self.push #[2]", "rows := rows.push #[2]",
+                       "let next = rows\n  rows := next",
+                       "(rows, let item) := rows.pop",
                        "if n > 0: rows := self.push #[1]",
                        "for i in 0..n:\n    rows := self.push #[i]"):
             with self.subTest(action=action):
@@ -827,7 +826,7 @@ io run (n: U32): #[U32] =>
             ("i != j", "i == j"),
             ("i != j", "(i != j or i == 0)"),
             ("let left = grid[i]", "let left = grid[j]"),
-            ("let left = grid[i]", "let j = i\n    let left = grid[i]"),
+            ("let left = grid[i]", "j := i\n    let left = grid[i]"),
             ("let grid: #[#[1; U32]] = #[#[11], #[12]]",
              "let row: #[1; U32] = #[11]\n  let grid = #[row, row]"),
             ("grid[j][0] := self + 3", "grid[i][0] := self + 3"),
@@ -839,7 +838,7 @@ io run (n: U32): #[U32] =>
                                       "  let (held, _) = pair\n  let used = held.length"),
             ("events[1] := self + 1", "let pair = (first, 3)\n  events[0] := 4"),
             ("events[1] := self + 1", "let all = events\n  events[1] := 4\n  let other = all[1]"),
-            ("grid[j][0] := self + 3", "let j = i\n    grid[j][0] := 9"),
+            ("grid[j][0] := self + 3", "j := i\n    grid[j][0] := 9"),
             ("&events[0..1]", "&events[0..2]"),
             ("events[1] := self + 1", "let rest = &events[1..]\n  events[1] := 4\n  let other = rest[0]"),
         ]:
@@ -952,7 +951,7 @@ io run (n: U32): U32 =>
         for n, result in [(1, 0), (2, 17), (4, 17), (5, 0)]:
             self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
         self.compile(source.replace("n < 2", "n < 1"), "aliased_update")
-        self.compile(source.replace("let view", "let n = 1u32\n  let view"), "aliased_update")
+        self.compile(source.replace("let view", "n := 1u32\n  let view"), "aliased_update")
 
     def test_nested_accessor_borrows_its_receiver(self):
         accessor = "func Column.chosen (self: Column): &[U32] => &self.xs[..]\n\n"
@@ -1196,9 +1195,9 @@ io run (n: U32): U32 => edit 0 n 2
             ("i >= lo and i < hi", "not (i < lo or i == lo)"),
             ("i >= lo and i < hi", "i >= lo and i < hi and i == 0"),
             ("let view", "i := lo\n  let view"),
-            ("let view", "let hi = xs.length\n  let view"),
+            ("let view", "hi := xs.length\n  let view"),
             ("xs[i] := self + 2", "xs[lo] := 2"),
-            ("xs[i] := self + 2", "let i = lo\n  xs[i] := 2"),
+            ("xs[i] := self + 2", "i := lo\n  xs[i] := 2"),
         ]:
             with self.subTest(change=new):
                 self.compile(RANGES.replace(old, new), "aliased_update")

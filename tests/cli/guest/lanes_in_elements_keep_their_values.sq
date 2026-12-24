@@ -58,8 +58,8 @@ io boxes (n: U32): U32 =>
     xs := rest
     t := self + sum4 (simd.f32_abs last.high) + sum4 last.low * 3 + last.id
     if t % 4 == 1 and xs.length > 0:
-      let (rest, _) = xs.pop
-      xs := rest
+      let (fewer, _) = xs.pop
+      xs := fewer
   return t
 io wides (n: U32): U32 =>
   let xs: #[Wide] = #[{ size: i, pair: simd.f64_mul (2.0, @u32.to_f64 i) (3.0, 0.5), bits: (i.to_u64, 5u64) } | i <- 0..n]

@@ -1,0 +1,58 @@
+import * as test from "std/test"
+
+// A name is free again where the earlier one is no longer visible.
+func one_per_branch (n: U32): U32 =>
+  if n > 1u32:
+    let part = n * 2
+    return part
+  let part = n + 10
+  return part
+
+func one_per_iteration (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0u32..n:
+    let square = i * i
+    sum := self + square
+  let square = sum * 100
+  return square
+
+// A nested function has names of its own.
+func nested_function (n: U32): U32 =>
+  let shift = n + 1
+  let twice = func n =>
+    let shift = n * 2
+    return shift
+  return twice n + shift
+
+func nested_result (n: U32) => func (k: U32): U32 =>
+  let n = k + 1
+  return n * 10
+
+// Arms, loops and `use` can still take a visible name.
+func arm_and_loop (n: U32): U32 =>
+  let sum = case $Just (n + 1) of
+    $Just n => n
+    $Nothing => 0
+  for n in 0u32..3u32:
+    sum := self + n
+  return sum + n
+
+func use_again (n: Maybe U32): Maybe U32 => do try:
+  use n <- n
+  use (n, k) <- $Just (n + 1, n + 2)
+  return $Just (n * k)
+
+func replace_and_add (n: U32): U32 =>
+  let a = n
+  (a, let b) := (a + 1, a + 2)
+  return a * 10 + b
+
+@[test.suite]
+test "names that are not visible can be used again":
+  use test.eq "branch" 14u32 (one_per_branch 1 + one_per_branch 2 - 1)
+  use test.eq "iteration" 500u32 (one_per_iteration 3)
+  use test.eq "nested function" 13u32 (nested_function 4)
+  use test.eq "nested result" 40u32 (nested_result 1 3)
+  use test.eq "arm and loop" 12u32 (arm_and_loop 4)
+  use test.eq "use" ($Just 42u32) (use_again ($Just 5u32))
+  use test.eq "slot" 56u32 (replace_and_add 4)

@@ -203,8 +203,8 @@ pub func saved key => func version => func encode => func decode => func migrate
 // Migrations receive old words independent of the old padding capacity.
 pub func bridge (key: U32) => func (version: U32) => func (capacity: U32) => return
   func (encode: value -> #[U32]) => func (decode: #[U32] -> Maybe value) => func (migrate: U32 -> #[U32] -> Maybe (#[U32])) =>
-    let read = func (payload: #[F32]) =>
-      let $Just payload = unpack capacity payload else:
+    let read = func (words: #[F32]) =>
+      let $Just payload = unpack capacity words else:
         return @panic "invalid Ink word framing"
       let $Just value = decode payload else:
         return @panic "invalid derived Ink value"
@@ -606,11 +606,11 @@ pub func push_byte_vec2 (v: Vec2) -> (out: own #[U8]): #[U8] =>
   out := push_le_f32 v.x self
   return push_le_f32 v.y out
 pub func read_byte_vec2 (values: &[U8]) -> (at: U32): Maybe (Vec2, U32) =>
-  let $Just (x, at) = read_byte_f32 values at else:
+  let $Just (x, after_x) = read_byte_f32 values at else:
     return $Nothing
-  let $Just (y, at) = read_byte_f32 values at else:
+  let $Just (y, after_y) = read_byte_f32 values after_x else:
     return $Nothing
-  return $Just ($Vec2 { x, y }, at)
+  return $Just ($Vec2 { x, y }, after_y)
 pub const Vec2.ByteEncode: ByteEncode Vec2 = { byte_width: func _ => 8, push_bytes: push_byte_vec2 }
 pub const Vec2.ByteDecode: ByteDecode Vec2 = { from_bytes: read_byte_vec2 }
 
@@ -619,13 +619,13 @@ pub func push_byte_vec3 (v: Vec3) -> (out: own #[U8]): #[U8] =>
   out := push_le_f32 v.y self
   return push_le_f32 v.z out
 pub func read_byte_vec3 (values: &[U8]) -> (at: U32): Maybe (Vec3, U32) =>
-  let $Just (x, at) = read_byte_f32 values at else:
+  let $Just (x, after_x) = read_byte_f32 values at else:
     return $Nothing
-  let $Just (y, at) = read_byte_f32 values at else:
+  let $Just (y, after_y) = read_byte_f32 values after_x else:
     return $Nothing
-  let $Just (z, at) = read_byte_f32 values at else:
+  let $Just (z, after_z) = read_byte_f32 values after_y else:
     return $Nothing
-  return $Just ($Vec3 { x, y, z }, at)
+  return $Just ($Vec3 { x, y, z }, after_z)
 pub const Vec3.ByteEncode: ByteEncode Vec3 = { byte_width: func _ => 12, push_bytes: push_byte_vec3 }
 pub const Vec3.ByteDecode: ByteDecode Vec3 = { from_bytes: read_byte_vec3 }
 
@@ -635,15 +635,15 @@ pub func push_byte_vec4 (v: Vec4) -> (out: own #[U8]): #[U8] =>
   out := push_le_f32 v.z self
   return push_le_f32 v.w out
 pub func read_byte_vec4 (values: &[U8]) -> (at: U32): Maybe (Vec4, U32) =>
-  let $Just (x, at) = read_byte_f32 values at else:
+  let $Just (x, after_x) = read_byte_f32 values at else:
     return $Nothing
-  let $Just (y, at) = read_byte_f32 values at else:
+  let $Just (y, after_y) = read_byte_f32 values after_x else:
     return $Nothing
-  let $Just (z, at) = read_byte_f32 values at else:
+  let $Just (z, after_z) = read_byte_f32 values after_y else:
     return $Nothing
-  let $Just (w, at) = read_byte_f32 values at else:
+  let $Just (w, after_w) = read_byte_f32 values after_z else:
     return $Nothing
-  return $Just ($Vec4 { x, y, z, w }, at)
+  return $Just ($Vec4 { x, y, z, w }, after_w)
 pub const Vec4.ByteEncode: ByteEncode Vec4 = { byte_width: func _ => 16, push_bytes: push_byte_vec4 }
 pub const Vec4.ByteDecode: ByteDecode Vec4 = { from_bytes: read_byte_vec4 }
 
@@ -653,15 +653,15 @@ pub func push_byte_quat (q: math.Quat) -> (out: own #[U8]): #[U8] =>
   out := push_le_f32 q.z self
   return push_le_f32 q.w out
 pub func read_byte_quat (values: &[U8]) -> (at: U32): Maybe (math.Quat, U32) =>
-  let $Just (x, at) = read_byte_f32 values at else:
+  let $Just (x, after_x) = read_byte_f32 values at else:
     return $Nothing
-  let $Just (y, at) = read_byte_f32 values at else:
+  let $Just (y, after_y) = read_byte_f32 values after_x else:
     return $Nothing
-  let $Just (z, at) = read_byte_f32 values at else:
+  let $Just (z, after_z) = read_byte_f32 values after_y else:
     return $Nothing
-  let $Just (w, at) = read_byte_f32 values at else:
+  let $Just (w, after_w) = read_byte_f32 values after_z else:
     return $Nothing
-  return $Just ($math.Quat { x, y, z, w }, at)
+  return $Just ($math.Quat { x, y, z, w }, after_w)
 pub const Quat.ByteEncode: ByteEncode math.Quat = { byte_width: func _ => 16, push_bytes: push_byte_quat }
 pub const Quat.ByteDecode: ByteDecode math.Quat = { from_bytes: read_byte_quat }
 
@@ -671,15 +671,15 @@ pub func push_byte_color (c: math.Color) -> (out: own #[U8]): #[U8] =>
   out := push_le_f32 c.b self
   return push_le_f32 c.a out
 pub func read_byte_color (values: &[U8]) -> (at: U32): Maybe (math.Color, U32) =>
-  let $Just (r, at) = read_byte_f32 values at else:
+  let $Just (r, after_r) = read_byte_f32 values at else:
     return $Nothing
-  let $Just (g, at) = read_byte_f32 values at else:
+  let $Just (g, after_g) = read_byte_f32 values after_r else:
     return $Nothing
-  let $Just (b, at) = read_byte_f32 values at else:
+  let $Just (b, after_b) = read_byte_f32 values after_g else:
     return $Nothing
-  let $Just (a, at) = read_byte_f32 values at else:
+  let $Just (a, after_a) = read_byte_f32 values after_b else:
     return $Nothing
-  return $Just ($math.Color { r, g, b, a }, at)
+  return $Just ($math.Color { r, g, b, a }, after_a)
 pub const Color.ByteEncode: ByteEncode math.Color = { byte_width: func _ => 16, push_bytes: push_byte_color }
 pub const Color.ByteDecode: ByteDecode math.Color = { from_bytes: read_byte_color }
 

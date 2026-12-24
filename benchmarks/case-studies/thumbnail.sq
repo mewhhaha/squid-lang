@@ -216,8 +216,8 @@ func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U
       for row in 0 .. 8:
         sum := self + (input.at (r0 + row * stride + byte)).to_u32
       vert8[byte] := (sum >> 3).to_u8
-    let row_start = offset4 + (2 * y8 + 1) * across4 * 3
-    let grouped: U32 = 0
+    row_start := offset4 + (2 * y8 + 1) * across4 * 3
+    grouped := 0
     if across4 >= 6:
       let groups = (across4 - 6) / 2 + 1
       let from_limit = (groups - 1) * 24 + 28
@@ -257,8 +257,8 @@ func resize_4x_8x (input: #[U8]) -> (width: U32) -> (height: U32) -> (offset4: U
       result[pixel] := (red >> 2).to_u8
       result[pixel + 1] := (green >> 2).to_u8
       result[pixel + 2] := (blue >> 2).to_u8
-    let row_start = offset8 + y8 * across8 * 3
-    let grouped: U32 = 0
+    row_start := offset8 + y8 * across8 * 3
+    grouped := 0
     if across8 >= 6:
       let groups = across8 - 5
       let from_limit = (groups - 1) * 24 + 28

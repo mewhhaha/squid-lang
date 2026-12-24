@@ -265,7 +265,7 @@ func count_escaped_key (input: #[U8]) -> (borough: Span) -> (complaint: Span) ->
   scratch := key_into input borough self
   let split = scratch.length
   scratch := key_into input complaint self
-  let (keys, groups, heads) = count_key scratch {first: 0, split, next: split, end: scratch.length} keys groups heads
+  (keys, groups, heads) := count_key scratch {first: 0, split, next: split, end: scratch.length} keys groups heads
   return (scratch, keys, groups, heads)
 
 func compare_field (keys: #[U8]) -> (a: U32) -> (a_end: U32) -> (b: U32) -> (b_end: U32): I32 =>

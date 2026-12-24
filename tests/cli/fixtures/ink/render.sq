@@ -789,7 +789,7 @@ pub func store_vectors values -> (access: own FrameAccess) : (Span, FrameAccess)
     access.vectors := @storage.push self (values.at index)
   return ($Span { start, count }, access)
 pub func push_extra (draw: Draw) -> values -> (access: own FrameAccess) : FrameAccess =>
-  let (extra, access) = store_vectors values access
+  (let extra, access) := store_vectors values access
   draw.extra := extra
   access.draws := @storage.push self draw
   return access

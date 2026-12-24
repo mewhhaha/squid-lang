@@ -1,0 +1,6 @@
+// rejects: reused_name
+func add (xs: own #[U32]) -> (n: U32): #[U32] =>
+  let (n, more) = (n + 1, 2u32)
+  return xs.push (n + more)
+
+io main (n: U32): U32 => (add #[n] n).length

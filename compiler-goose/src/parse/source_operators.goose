@@ -39,6 +39,10 @@ struct Validator {
  entry_header: bool=false,
  // Inside an entry point's own body, where no caller can have a `do` block.
  entry_body: bool=false,
+ // The next scope opens with the pattern of an `if let` or `while let`.
+ new_pattern: bool=false,
+ // Where the locals of the innermost function start.
+ function_start: i64=0,
  failure: Error=Error.none
 }
 fn annotations_stopped<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&) -> bool { return self_.failure!=Error.none||context.source_annotations_stopped(); }
@@ -83,6 +87,14 @@ fn unique_pattern<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
  assert(first_start>=0 && first_start<=first_end && first_end<=locals.len);
  assert(second_start>=0 && second_start<=second_end && second_end<=locals.len);
  for first in first_start..first_end {let a=locals.items[first];for second in second_start..second_end {let b=locals.items[second];if a==b {fail(self_,tree,pool,context,locals,c_duplicate_pattern_binding,id,tree.span(id).start,0);return;}}}
+}
+// A new local cannot reuse the name of a parameter or local that the same
+// function can still see. `:=` replaces those. The new names start at `start`.
+fn new_names<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,start: i64,id: Id) {
+ if stopped(self_,tree,pool,context,locals) { return; }
+ for symbol in locals.items[start..locals.len] {
+  for earlier in locals.items[self_.function_start..start] { if earlier==symbol { fail(self_,tree,pool,context,locals,c_reused_name,id,tree.span(id).start,0); return; } }
+ }
 }
 recursive fn pattern_result<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,id: Id,depth: i64) {
  if id==0||stopped(self_,tree,pool,context,locals) { return; } if depth>=1024 { fail(self_,tree,pool,context,locals,c_nesting_limit,id,tree.span(id).start,0); return; }
@@ -136,7 +148,7 @@ recursive fn suite<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,cont
   else { walk(self_,tree,pool,context,locals,n.a,depth+1); walk(self_,tree,pool,context,locals,n.b,depth+1); } if stopped(self_,tree,pool,context,locals) { deferred.deinit(); return; }
  }
  deferred.deinit(); }
-recursive fn scope<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,pattern_id: Id,body: Id,depth: i64) { let saved=locals.len; pattern(self_,tree,pool,context,locals,pattern_id,depth); walk(self_,tree,pool,context,locals,body,depth); locals.resize(saved); }
+recursive fn scope<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,pattern_id: Id,body: Id,depth: i64) { let saved=locals.len; pattern(self_,tree,pool,context,locals,pattern_id,depth); if self_.new_pattern { self_.new_pattern=false; new_names(self_,tree,pool,context,locals,saved,pattern_id); } walk(self_,tree,pool,context,locals,body,depth); locals.resize(saved); }
 recursive fn loop_scope<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,pattern_id: Id,body: Id,depth: i64) { self_.loops++; scope(self_,tree,pool,context,locals,pattern_id,body,depth); self_.loops--; }
 fn operator<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,symbol: Symbol,is_named: bool,id: Id) {
  if pool.get(symbol)=="and"||pool.get(symbol)=="or" { return; }
@@ -225,6 +237,7 @@ let c_nesting_limit: Code=34;
 // `own` marks ownership wherever it stands before a name, so it names nothing.
 let c_own_name: Code=35;
 let c_return_do_scope: Code=36;
+let c_reused_name: Code=37;
 let a_invalid=ast::tag_invalid;
 let a_value_decl=ast::tag_value_decl;
 let a_import_decl=ast::tag_import_decl;
@@ -352,7 +365,7 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
   ast::tag_continue_stmt => { if validate_controls(self_,tree,pool,context,locals)&&self_.loops==0 { fail(self_,tree,pool,context,locals,c_continue_scope,id,tree.span(id).start,0); } },
   ast::tag_forever_stmt => { loop_scope(self_,tree,pool,context,locals,0,n.a,depth+1); },
   ast::tag_while_stmt => { walk(self_,tree,pool,context,locals,n.a,depth+1); if stopped(self_,tree,pool,context,locals) { return; } loop_scope(self_,tree,pool,context,locals,0,n.b,depth+1); },
-  ast::tag_while_let_stmt => { pattern_names(self_,tree,pool,context,locals,n.a,depth+1); if stopped(self_,tree,pool,context,locals) { return; } walk(self_,tree,pool,context,locals,n.b,depth+1); if stopped(self_,tree,pool,context,locals) { return; } let body=tree.extra.items[n.c]; loop_scope(self_,tree,pool,context,locals,n.a,body,depth+1); },
+  ast::tag_while_let_stmt => { pattern_names(self_,tree,pool,context,locals,n.a,depth+1); if stopped(self_,tree,pool,context,locals) { return; } walk(self_,tree,pool,context,locals,n.b,depth+1); if stopped(self_,tree,pool,context,locals) { return; } let body=tree.extra.items[n.c]; self_.new_pattern=true; loop_scope(self_,tree,pool,context,locals,n.a,body,depth+1); },
   ast::tag_field_access => {
    var base=n.a; while tree.node(base).tag==a_group { base=tree.node(base).a; } let source=tree.node(base);
    if source.tag==a_name&&!local(self_,tree,pool,context,locals,source.a)&&context.source_qualified_exists(source.a,n.b) { return; } walk(self_,tree,pool,context,locals,n.a,depth+1);
@@ -406,8 +419,9 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    let saved_loops=self_.loops; self_.loops=0;
    if pool.get(tree.parameter(n.a).name)=="own" { fail(self_,tree,pool,context,locals,c_own_name,id,tree.span(id).start,0); return; }
    let saved_entry=self_.entry_body; self_.entry_body=self_.entry_header; self_.entry_header=self_.entry_header&&tree.node(n.b).tag==ast::tag_lambda;
-   let saved=locals.len; bind(self_,tree,pool,context,locals,tree.parameter(n.a).name); walk(self_,tree,pool,context,locals,n.b,depth+1);
-   locals.resize(saved); self_.loops=saved_loops; self_.entry_body=saved_entry;
+   let saved=locals.len; let saved_start=self_.function_start; if tree.span(id).start!=tree.span(n.a).start { self_.function_start=saved; }
+   bind(self_,tree,pool,context,locals,tree.parameter(n.a).name); walk(self_,tree,pool,context,locals,n.b,depth+1);
+   locals.resize(saved); self_.loops=saved_loops; self_.entry_body=saved_entry; self_.function_start=saved_start;
   },
   ast::tag_block => {
    let saved=locals.len; suite(self_,tree,pool,context,locals,id,depth+1); locals.resize(saved); walk(self_,tree,pool,context,locals,n.c,depth+1);
@@ -471,7 +485,11 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    self_.failure=context.source_binding_annotation(id); if annotations_stopped(self_,tree,pool,context,locals) { { context.source_binding_end(scope); } return; }
    walk(self_,tree,pool,context,locals,binding.value,depth+1); if stopped(self_,tree,pool,context,locals) { { context.source_binding_end(scope); } return; }
    self_.failure=context.source_binding_finish(id); if annotations_stopped(self_,tree,pool,context,locals) { { context.source_binding_end(scope); } return; }
-   walk(self_,tree,pool,context,locals,binding.fallback,depth+1); pattern(self_,tree,pool,context,locals,binding.pattern,depth+1);
+   walk(self_,tree,pool,context,locals,binding.fallback,depth+1);
+   let start=locals.len; pattern(self_,tree,pool,context,locals,binding.pattern,depth+1);
+   // `use (a, b) <- value` and the items of a loop unpack a generated name.
+   let value=tree.node(binding.value); let generated=value.tag==a_name&&pool.get(value.a).len!=0&&pool.get(value.a)[0]=='$';
+   if !generated { new_names(self_,tree,pool,context,locals,start,binding.pattern); }
    { context.source_binding_end(scope); }
   },
   ast::tag_adapted_use => { walk(self_,tree,pool,context,locals,n.a,depth+1); },
@@ -526,6 +544,7 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
         }
        }
       }
+      new_names(self_,tree,pool,context,locals,base,cn.a);
      }
     }
    } else {
@@ -536,7 +555,7 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
   },
   ast::tag_if_expr, ast::tag_if_stmt, ast::tag_range_stmt => { walk(self_,tree,pool,context,locals,n.a,depth+1); scope(self_,tree,pool,context,locals,0,n.b,depth+1); scope(self_,tree,pool,context,locals,0,n.c,depth+1); },
   ast::tag_if_let_stmt => {
-   pattern_names(self_,tree,pool,context,locals,n.a,depth+1); walk(self_,tree,pool,context,locals,n.b,depth+1); let body=tree.extra.items[n.c]; let fallback=tree.extra.items[n.c+1]; scope(self_,tree,pool,context,locals,n.a,body,depth+1); scope(self_,tree,pool,context,locals,0,fallback,depth+1);
+   pattern_names(self_,tree,pool,context,locals,n.a,depth+1); walk(self_,tree,pool,context,locals,n.b,depth+1); let body=tree.extra.items[n.c]; let fallback=tree.extra.items[n.c+1]; self_.new_pattern=true; scope(self_,tree,pool,context,locals,n.a,body,depth+1); scope(self_,tree,pool,context,locals,0,fallback,depth+1);
   },
   ast::tag_for_stmt => {
    walk(self_,tree,pool,context,locals,n.b,depth+1); let end=tree.extra.items[n.c]; let body=tree.extra.items[n.c+1]; walk(self_,tree,pool,context,locals,end,depth+1); scope(self_,tree,pool,context,locals,n.a,body,depth+1);
