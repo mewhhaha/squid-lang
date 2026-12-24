@@ -182,6 +182,8 @@ root struct Analyzer {
     kills: u32[>..<] = [],
     // What a handler may still hold: no end of a call or a name gives it back.
     kept: bool[>..<] = [],
+    // A captured name and what it had borrowed when a closure took that over.
+    moved_loans: u32[>..<] = [],
     // The `let` whose value is being read, and the name it binds: a call
     // whose result borrows its arguments lends them to that name.
     let_node: u32 = 0,
@@ -369,6 +371,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.loan_ended.clear();
     a.kills.clear();
     a.kept.clear();
+    a.moved_loans.clear();
     a.let_node = 0;
     a.let_holder = 0;
     a.brief_node = 0;
@@ -928,7 +931,7 @@ fn keepLoans(self_: Analyzer&, binding: u32, for_good: bool) {
     for loan, at in self_.loans {
         if !loan.live || loan.holder != binding { continue; }
         self_.loans[at].live = false;
-        if for_good { self_.kept[loan.source] = true; }
+        if for_good { setKept(self_, loan.source, true); }
         if loan.kills != self_.kills[loan.source] { continue; }
         // An escaped reader prevents any other reader from giving
         // this storage back. Preserve independently owned siblings.
@@ -1099,7 +1102,7 @@ fn define(self_: Analyzer&, binding: u32, fact: Fact) {
         var loop_id: u32 = 0;
         if self_.loops.len != 0 { loop_id = self_.loops[self_.loops.len - 1].id; }
         self_.born[binding] = loop_id;
-        self_.kept[binding] = false;
+        setKept(self_, binding, false);
         if self_.function_roots.len != 0 { self_.home[binding] = self_.function_roots[self_.function_roots.len - 1]; }
     }
     set(self_, binding, fact, true);
@@ -1334,7 +1337,7 @@ fn escape(self_: Analyzer&, value: Value) { if value.origin != 0 { kill(self_, v
 // that gave it away stays a reason after the closure is gone.
 fn keepForGood(self_: Analyzer&, binding: u32) {
     if !local(self_, binding) { return; }
-    self_.kept[binding] = true;
+    setKept(self_, binding, true);
     keepLoans(self_, binding, true);
 }
 fn setLoanEnded(self_: Analyzer&, binding: u32, value: bool) {
@@ -1343,15 +1346,30 @@ fn setLoanEnded(self_: Analyzer&, binding: u32, value: bool) {
     self_.loan_trail_old.push(self_.loan_ended[binding]);
     self_.loan_ended[binding] = value;
 }
+// `kept` shares the trail of ended loans: a branch that is not taken keeps
+// nothing, and one that falls through does.
+let kept_entry: u32 = 0x80000000;
+fn setKept(self_: Analyzer&, binding: u32, value: bool) {
+    if !local(self_, binding) || self_.kept[binding] == value { return; }
+    self_.loan_trail_binding.push(binding | kept_entry);
+    self_.loan_trail_old.push(self_.kept[binding]);
+    self_.kept[binding] = value;
+}
 fn undoLoanEnded(self_: Analyzer&, mark: i64) {
+    // A closure that returns early has still given away what it captured.
+    var captured: u32[>..<] = [];
     while self_.loan_trail_binding.len > mark {
         let at = self_.loan_trail_binding.len - 1;
         let binding = self_.loan_trail_binding[at];
         let old = self_.loan_trail_old[at];
         self_.loan_trail_binding.resize(at);
         self_.loan_trail_old.resize(at);
-        self_.loan_ended[binding] = old;
+        if binding & kept_entry == 0 { self_.loan_ended[binding] = old; continue; }
+        let name = binding & ~kept_entry;
+        if self_.kept[name] && self_.function_roots.len > 1 && self_.home[name] != self_.function_roots[self_.function_roots.len - 1] { captured.push(name); }
+        self_.kept[name] = old;
     }
+    for name in captured { setKept(self_, name, true); }
 }
 fn undo(self_: Analyzer&, mark: i64) {
     while self_.trail.len > mark {
@@ -2816,6 +2834,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         let closure_holder: u32 = if !self_.dry && lends_to != 0 && local(self_, lends_to) { lends_to } else { 0 };
         let stream_mark = self_.children.len;
         let sites = m.nodes.len + m.closure(id).captures.start;
+        let moved_mark = self_.moved_loans.len;
         for captured, i in m.closureCaptures(id) {
             if !self_.dry && local(self_, captured) && (self_.facts[captured] == once || pushSource(self_, m, m.binding(captured).ty)) {
                 // Capture transfers the traversal even if the body takes
@@ -2836,6 +2855,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                 self_.home[captured] = body;
             } else if closure_holder != 0 && local(self_, captured) && self_.facts[captured] != spent && !isWithCell(self_, captured) {
                 if self_.loan_holds[captured] != 0 && self_.last_read[sites + i] && !self_.flows[captured] && movableHere(self_, captured) {
+                    for loan in self_.loans {
+                        if loan.live && loan.holder == captured { self_.moved_loans.push(captured); self_.moved_loans.push(loan.source); }
+                    }
                     transferLoans(self_, captured, closure_holder, true);
                 }
                 var already_held = false;
@@ -2903,6 +2925,12 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         escape(self_, value);
         self_.rebinding_cell_slot = outer_rebind_slot;
         self_.function_roots.resize(self_.function_roots.len - 1);
+        var moved = moved_mark;
+        while moved < self_.moved_loans.len {
+            if self_.kept[self_.moved_loans[moved]] { setKept(self_, self_.moved_loans[moved + 1], true); }
+            moved += 2;
+        }
+        self_.moved_loans.resize(moved_mark);
         if self_.children.len > stream_mark {
             for captured in self_.children[stream_mark..] { set(self_, captured, spent); }
             self_.children.resize(stream_mark);
@@ -8094,7 +8122,9 @@ fn arm(self_: Analyzer&, m: const Module&, join: Join&, index: i64, result: Valu
         while lat < self_.loan_trail_binding.len {
             let lb = self_.loan_trail_binding[lat];
             lat += 1;
-            if self_.loan_ended[lb] { self_.loan_ended_changed.push(lb); }
+            if lb & kept_entry != 0 {
+                if self_.kept[lb & ~kept_entry] { self_.loan_ended_changed.push(lb); }
+            } else if self_.loan_ended[lb] { self_.loan_ended_changed.push(lb); }
         }
     }
     undo(self_, join.base);
@@ -8120,7 +8150,7 @@ fn finish(self_: Analyzer&, m: const Module&, join: Join&) -> Value {
         while lat < self_.loan_ended_changed.len {
             let lb = self_.loan_ended_changed[lat];
             lat += 1;
-            setLoanEnded(self_, lb, true);
+            if lb & kept_entry != 0 { setKept(self_, lb & ~kept_entry, true); } else { setLoanEnded(self_, lb, true); }
         }
     }
     self_.loan_ended_changed.resize(loan_changed_start);

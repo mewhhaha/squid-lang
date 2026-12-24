@@ -38,6 +38,30 @@ func summed (n: U32): U32 ! {Stash} =>
   b[0] := 50
   return q + b[0]
 
+// The branch that gives the view away says nothing about the other one.
+func one_branch (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  let q = 0u32
+  if n > 100:
+    use r <- leak &b[..]
+    q := r
+  else:
+    let v = &b[..]
+    q := v.at 1
+    b := self.replace 0 100
+    q := self + b[0]
+  return q
+
+func early (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  if n > 100:
+    use r <- leak &b[..]
+    return r
+  let v = &b[..]
+  let q = v.at 1
+  b := self.replace 0 100
+  return q + b[0]
+
 type Tick is effect = { tick: U32 -> Unit }
 const clock: Tick = handler run:
   func tick n => return ()
@@ -66,6 +90,8 @@ func push_new (xs: own #[U32]) -> (f: &[U32] -> U32): #[U32] =>
 test "a view given to an effect leaves other arrays free":
   use test.eq "copy" 107 ((copied.handle keep).run 7)
   use test.eq "number" 74 ((summed.handle keep).run 7)
+  use test.eq "branch" 102 ((one_branch.handle keep).run 7)
+  use test.eq "early return" 102 ((early.handle keep).run 7)
 
 @[test.suite]
 test "an array read for a check can change afterwards":
