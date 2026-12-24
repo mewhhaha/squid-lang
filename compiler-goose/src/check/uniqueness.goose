@@ -3001,7 +3001,13 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         let local_producer = remember && self_.named_step == 0 && value.tag == core::Tag.closure && value.b != 0;
         if local_producer { self_.named_step = m.closure(n.b).parameter.binding; }
         var result = Value { .. };
-        if value.tag == core::Tag.array_op { var to: u32 = 0; if borrows { to = n.a; } self_.let_node = 0; result = arrayOp(self_, m, n.b, true, false, to); } else if value.tag == core::Tag.storage { result = storageOp(self_, m, n.b, n.c != 0); } else { result = visit(self_, m, n.b); }
+        if value.tag == core::Tag.array_op || value.tag == core::Tag.storage {
+            var to: u32 = 0;
+            if borrows { to = n.a; }
+            self_.let_node = 0;
+            if value.tag == core::Tag.array_op { result = arrayOp(self_, m, n.b, true, false, to); }
+            else { result = storageOp(self_, m, n.b, n.c != 0, false, to); }
+        } else { result = visit(self_, m, n.b); }
         if local_producer {
             if self_.named_step != 0 { self_.named_producers.insert(n.a, 0); }
             self_.named_step = 0;
@@ -3484,7 +3490,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         return Value { exits: exits, .. };
     },
     array_op => { return arrayOp(self_, m, id, false, brief, lends_to); },
-    storage => { return storageOp(self_, m, id); },
+    storage => { return storageOp(self_, m, id, false, brief, lends_to); },
     call, apply => {
         if tag == core::Tag.call && m.call(id).own != 0 {
             let target = m.call(id).target;
@@ -5749,11 +5755,18 @@ fn held(self_: Analyzer&, m: const Module&, child: u32, value: Value, lends_to: 
 }
 // Gives back what was borrowed since `base` for values that are gone now.
 fn endBriefs(self_: Analyzer&, base: i64) {
-    for at in base..self_.briefs.len {
+    restoreBriefs(self_, base);
+    self_.briefs.resize(base);
+}
+// One expression can read a binding twice. The oldest loan saved
+// the original fact. Restore it last, after the nested readers.
+fn restoreBriefs(self_: Analyzer&, base: i64) {
+    var at = self_.briefs.len;
+    while at > base {
+        at -= 1;
         let entry = self_.briefs[at];
         if !self_.kept[entry.binding] && self_.touch[entry.binding] == entry.stamp && self_.facts[entry.binding] != spent { set(self_, entry.binding, entry.fact); }
     }
-    self_.briefs.resize(base);
 }
 // A one-field write proves this is a physical field, even when the
 // record is still open. Reading back its scalar replacement does not
@@ -7027,12 +7040,14 @@ recursive fn block_(self_: Analyzer&, m: const Module&, id: u32, holder: u32, br
     // A comprehension used as an immediate input passes its temporary
     // loans straight through to the surrounding expression.
     if source != 0 && (holder != 0 || frame.fact == deep) {
-        while self_.briefs.len > mark {
-            let at = self_.briefs.len - 1;
-            let binding = self_.briefs[at].binding;
-            endBriefs(self_, at);
-            if frame.broken && frame.fact != deep { borrow(self_, m, holder, binding, source); }
+        // Release all inputs before establishing loans for the result.
+        // Otherwise restoring a second read of the same input can
+        // overwrite the first loan, as in zip (xs, xs).
+        restoreBriefs(self_, mark);
+        if frame.broken && frame.fact != deep {
+            for entry in self_.briefs[mark..] { borrow(self_, m, holder, entry.binding, source); }
         }
+        self_.briefs.resize(mark);
     }
     if frame.broken {
         var fact = frame.fact;
@@ -7543,7 +7558,7 @@ recursive fn arrayOp(self_: Analyzer&, m: const Module&, id: u32, bound: bool, b
     return Value { exits: exits, .. };
 }
 
-recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool = false) -> Value {
+recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool, brief: bool, lends_to: u32) -> Value {
     let n = m.node(id);
     let children = m.children(id);
     let operation, unknown = ops::opFromCode(n.c);
@@ -7554,7 +7569,23 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             if has_aliases { escape(self_, input); }
             return Value { fact: if has_aliases { none } else { deep }, exits: input.exits, .. };
         }
-        if operation == ops::Op.zip { return visit(self_, m, children[0]); }
+        if operation == ops::Op.zip {
+            let inputs = children[0];
+            if m.node(inputs).tag != core::Tag.product || (!brief && lends_to == 0) {
+                return visit(self_, m, inputs);
+            }
+            // The tuple is only a way to group the readers. The zip
+            // borrows each input until its last use or the end of the loop.
+            var exits = false;
+            for part in m.children(inputs) {
+                if brief { self_.brief_node = part; }
+                else if lends_to != 0 { self_.let_node = part; self_.let_holder = lends_to; }
+                let value = visit(self_, m, part);
+                held(self_, m, part, value, lends_to, brief);
+                exits = exits || value.exits;
+            }
+            return Value { exits: exits, .. };
+        }
         if operation == ops::Op.length || operation == ops::Op.zip_length || operation == ops::Op.index || operation == ops::Op.index_value {
             let container = visit(self_, m, children[0]);
             var exits = container.exits;
