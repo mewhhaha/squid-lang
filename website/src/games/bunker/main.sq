@@ -537,12 +537,12 @@ func draw (game: Game): #[U32] =>
         words := px.centred self (floor_name game.floor) 34i32 2i32 0xfff2a8
       else if barred game:
         words := px.centred self b"THE GOLD DOOR WANTS A KEY" 34i32 1i32 0xffd166
-      break words
+      return words
     $Title => do:
       let words = px.centred screen b"BRINE BUNKER" 12i32 4i32 0xffd166
       if blink:
         words := px.centred self b"PRESS FIRE" 42i32 2i32 0xffffff
-      break words
+      return words
     $Cleared => px.centred (px.centred screen b"FLOOR CLEAR" 40i32 3i32 0xb8ffcf) b"GOING DOWN" 70i32 2i32 0xffffff
     $Lost => px.centred (px.centred (wash screen 0x4a35d8 110) b"INKED OUT" 48i32 4i32 0xff8a5c) b"PRESS FIRE" 92i32 2i32 0xffffff
     $Won => px.centred (px.centred screen b"BUNKER RETAKEN" 40i32 3i32 0xffd166) b"PRESS FIRE" 74i32 2i32 0xffffff

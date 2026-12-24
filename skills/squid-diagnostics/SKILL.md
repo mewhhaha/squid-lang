@@ -610,17 +610,17 @@ io main (): U32 =>
 
 **Cause:** Invalid `break`/`continue`/`return`/`else:` placement, unreachable statement, wrong call/intrinsic/pattern/tuple arity, or unknown intrinsic name.
 
-- Keep `break` / `continue` inside loops or `do:` blocks, ensure `let ... else:` suites exit, and verify intrinsic names and arities.
+- Keep `break` / `continue` inside loops, ensure `let ... else:` suites exit, and verify intrinsic names and arities.
 
 ```squid
 // Before
 io main (): U32 =>
-  break 1
+  return 1
 
 // After
 io main (): U32 =>
   return do:
-    break 1
+    return 1
 ```
 
 ---
@@ -700,6 +700,34 @@ func inc (x: U32): U32 => return @hole
 
 // After
 func inc (x: U32): U32 => return x + 1
+```
+
+---
+
+## BREAK_VALUE
+
+**Cause:** `break` was given a value. It only leaves a loop, optionally a labeled one with `break[label]`.
+
+- Supply the result of a `do:` block, or of a field in a `#for field in #fields T:` builder, with `return value`.
+- `return` leaves the innermost result scope, not only the loop. Put a `do:` around a loop that computes a value of its own.
+- Inside a `#for field in #fields T:` builder, leave the enclosing function `name` with `return[name] value`.
+
+```squid
+// Before
+func first_square (limit: U32): U32 =>
+  let found = do:
+    for n in 0u32..100:
+      if n * n > limit: break n
+    return 100
+  return found
+
+// After
+func first_square (limit: U32): U32 =>
+  let found = do:
+    for n in 0u32..100:
+      if n * n > limit: return n
+    return 100
+  return found
 ```
 
 ---

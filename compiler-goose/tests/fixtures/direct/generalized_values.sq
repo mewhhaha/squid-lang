@@ -3,8 +3,8 @@ const base: w -> (Unit -> a) -> (w, a) = func world => return func action => ret
 const empty: Unit -> B [Unit, (Unit -> a) -> (Unit, a)] = func () => return $B { initial: (), s: base }
 const run: B [w, (Unit -> a) -> r] -> (Unit -> a) -> r = func b => return func action => return do:
   let $B { initial, s } = b
-  break s initial action
+  return s initial action
 io const generalized: U32 -> U32 = func (x: U32) => return do:
   let b = empty ()
   let (_, result) = run b (func () => return x)
-  break result
+  return result

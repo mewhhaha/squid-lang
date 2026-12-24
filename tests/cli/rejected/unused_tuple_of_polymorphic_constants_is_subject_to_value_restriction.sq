@@ -7,4 +7,4 @@ const reference = identity
 const constructor = $Just
 io const probe = func () => return do:
   let kept = (empty, nested, reference, constructor)
-  break 0
+  return 0

@@ -11,4 +11,4 @@ const run = func (n: U32) => return do:
   let more = scaled rows 2
   more[0] := n
   rows[1] := n
-  break @u32.add more[0] (keep rows)
+  return @u32.add more[0] (keep rows)

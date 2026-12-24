@@ -3,7 +3,7 @@ io back (n: U32) : U32 => return do:
   let counts = world.counts
   let seen = counts.at 0
   world.counts := self.replace 0 (seen + 1)
-  break world.counts.at 0
+  return world.counts.at 0
 io nested (n: U32) : U32 => return do:
   let world = { counts: #[n, 2], size: 2 }
   let counts = world.counts
@@ -13,7 +13,7 @@ io nested (n: U32) : U32 => return do:
   for index in 0..counts.length:
     total := total + counts[index]
   world.counts := self.replace 0 total
-  break world.counts.at 0
+  return world.counts.at 0
 io other_field (n: U32) : U32 => return do:
   let world = { counts: #[n, 2], more: #[3] }
   let more = world.more
@@ -21,8 +21,8 @@ io other_field (n: U32) : U32 => return do:
     let xs = self
     if 0 < xs.length:
       xs[0] := self + more.at 0
-    break xs
-  break world.counts.at 0 * 10 + more.at 0
+    return xs
+  return world.counts.at 0 * 10 + more.at 0
 func window (rows: Array U32) => return rows.view 0 1
 io view (n: U32) : U32 => return do:
   let world = { counts: #[n, 2], more: #[3] }
@@ -30,7 +30,7 @@ io view (n: U32) : U32 => return do:
   world.more := self.replace 0 (seen.at 0)
   let got = seen.at 0
   world.counts := self.replace 0 (got + 1)
-  break world.counts.at 0 * 10 + world.more.at 0
+  return world.counts.at 0 * 10 + world.more.at 0
 io each_round (n: U32) : U32 => return do:
   let rows = #[0, 0]
   let total = 0
@@ -38,4 +38,4 @@ io each_round (n: U32) : U32 => return do:
     rows[i] := n
     let kept = rows
     total := self + kept.at i
-  break total
+  return total

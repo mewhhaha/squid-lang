@@ -2,5 +2,5 @@ io const answer = func () => return do:
   let bias = 40
   let bound = func value => return @u32.add bias value
   bias := 99
-  break bound 2
+  return bound 2
 io const folded = answer ()

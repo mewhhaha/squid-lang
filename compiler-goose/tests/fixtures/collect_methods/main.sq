@@ -9,13 +9,13 @@ io visited (n: U32): #[U32] =>
       for i in 0..n:
         use x <- Visit.read i
         yield x
-    break xs
+    return xs
 
 io applied (n: U32): #[U32] =>
   return do (@effect.provider Visit.read (func x => x + 7)):
     let source = iter.range 0 n |> iter.map Visit.read
     use xs <- collect source
-    break xs
+    return xs
 
 io derived (n: U32): #[U32] =>
   let a: #[U32] = builders.generated (0..n)

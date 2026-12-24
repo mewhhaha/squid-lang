@@ -3,16 +3,16 @@ type Builder [world,scope,checkpoint] is data = $Builder { initial: world, scope
 const empty = func () => return do:
   let scope = func world => return func action => return do:
     use result <- action ()
-    break (world,result)
-  break $Builder { initial: (), scope, checkpoint: func () => return () }
+    return (world,result)
+  return $Builder { initial: (), scope, checkpoint: func () => return () }
 const insert = func initial => return func builder => return do:
   let $Builder { initial: previous_initial, scope: previous_scope, checkpoint } = builder
   let scope = func world => return func action => return do:
     let (current,previous) = world
     use outcome <- @effect.run State.get State.set current (func () => return use previous_scope previous action)
     let (next,(previous_next,result)) = outcome
-    break ((next,previous_next),result)
-  break $Builder { initial: (initial,previous_initial), scope, checkpoint }
+    return ((next,previous_next),result)
+  return $Builder { initial: (initial,previous_initial), scope, checkpoint }
 const snapshot = func initial => return func builder => return do:
   let $Builder { checkpoint: previous_checkpoint } = builder
   let $Builder { initial: previous_initial, scope: previous_scope } = insert initial builder
@@ -20,11 +20,11 @@ const snapshot = func initial => return func builder => return do:
     use previous_checkpoint ()
     use current <- State.get ()
     use State.set (@u32.add current 1)
-    break ()
-  break $Builder { initial: previous_initial, scope: previous_scope, checkpoint }
+    return ()
+  return $Builder { initial: previous_initial, scope: previous_scope, checkpoint }
 const built = snapshot 41 (empty ())
 io const answer = func () => return do:
   let $Builder { initial,scope,checkpoint } = built
   let (world,_) = scope initial checkpoint
   let (current,_) = world
-  break current
+  return current

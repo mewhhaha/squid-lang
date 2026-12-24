@@ -3,4 +3,4 @@
 
 const bad=func()=> return do:
   use value:U32
-  break 42
+  return 42

@@ -13,5 +13,5 @@ io run (n: U32): U32 =>
         use State.set U32 0
       else:
         use State.set U32 (previous * 10 + (byte - 48))
-    break sum
+    return sum
   return checksum

@@ -8,7 +8,7 @@ func shortest (sources: inputs): U32 =>
 
 func field_indices (): (U32, U32, U32) =>
   return #for field in #fields (U32, U32, U32):
-    break field.index
+    return field.index
 
 func positional_metadata (values: t): U32 =>
   let positions = 0u32
@@ -27,7 +27,7 @@ test "tuple reflection keeps field order and type":
   let (first, second, third) = field_indices ()
   use test.eq "builder in positional order" #[0u32, 1u32, 2u32] #[first, second, third]
   let empty: Unit = #for field in #fields Unit:
-    break field.index
+    return field.index
   use test.eq "empty tuple" () empty
   use test.eq "decimal field name" 2u32 (positional_metadata (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
 
@@ -51,11 +51,11 @@ func read_view (view: &[a]) -> (index: U32): a =>
 
 func read_row (views: inputs) -> (index: U32) =>
   return #for field in #fields inputs into tuple:
-    break read_view views.(field) index
+    return read_view views.(field) index
 
 func labelled (values: shape) -> label =>
   return #for field in #fields shape into tuple:
-    break (values.(field), label)
+    return (values.(field), label)
 
 func labelled_row views =>
   return labelled (read_row views 1) 23u32

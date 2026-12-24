@@ -10,6 +10,6 @@ func load (raw: U32): U32 =>
   return do (@effect.provider Echo.send (func x => x * 10)):
     let x = field raw
     use value <- Echo.send x
-    break value
+    return value
 
 io run (raw: U32): U32 => load raw

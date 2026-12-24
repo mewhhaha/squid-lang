@@ -5,5 +5,5 @@ io const answer = func () => return do:
     use old <- State.get (Array U32) ()
     let next = if old.length > 0 then @array.set old 0 42 else old.copy
     use State.set (Array U32) next
-    break old
-  break @u32.add (state.at 0) (old.at 0)
+    return old
+  return @u32.add (state.at 0) (old.at 0)

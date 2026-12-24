@@ -4,5 +4,5 @@ io bad (): U32 =>
   let xs: #[U32] = #[1, 2]
   let _ = run (func i => return do:
     xs := @storage.push self 3
-    break xs[0])
+    return xs[0])
   return xs[2]

@@ -11,4 +11,4 @@ const run = func (n: U32) => return do:
   rows[0] := n
   let (left, right) = (#[1], #[2])
   left[0] := n
-  break right[0]
+  return right[0]

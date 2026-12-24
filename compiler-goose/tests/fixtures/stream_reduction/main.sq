@@ -94,7 +94,7 @@ func record (x: U32): U32 ! { Log.get, Log.set } =>
 io observed (items: #[U32]): #[U32] =>
   let (last, sum) = do log:
     use n <- items |> transform record |> iter.sum
-    break n
+    return n
   return #[last, sum]
 
 io filtered (items: #[U32]): U32 =>

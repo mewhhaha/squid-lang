@@ -2,4 +2,4 @@
 const consume = func (reference: &U32) -> (removed: U32) => return @storage.load reference
 io const bad = func () => return do:
   let items: Array U32 = #[42]
-  break consume (&items[0]) (@storage.pop items)
+  return consume (&items[0]) (@storage.pop items)

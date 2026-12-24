@@ -9,8 +9,8 @@ const apply_to = func f -> grid => return use f grid
 const build = func (n: U32) => return do:
   let counts = #[n, n]
   let other = #[1]
-  break $World { counts: counts, other: other }
+  return $World { counts: counts, other: other }
 const run = func (n: U32) => return do:
   let world = build n
   world.counts[0] := 7
-  break world.counts[0]
+  return world.counts[0]

@@ -7,7 +7,7 @@ io const snapshot = func (input: U32) : U32 => return do:
   saved := 0
   let partial = add input
   let inner = nested 1
-  break inner (partial 1)
+  return inner (partial 1)
 
 @[test.suite]
 test "nested closures capture immutable lexical versions transitively":

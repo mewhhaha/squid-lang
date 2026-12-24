@@ -13,8 +13,8 @@ const custom = do:
       if dst < output.length and src < payload.length:
         output[dst] := payload[src]
     start := start + 2
-  break output
+  return output
 io const answers = func () => return do:
   if flattened.length >= 4096 and joined.length >= 8192 and custom.length >= 4096:
-    break #[flattened[4095], joined[8191], custom[4095]]
-  break #[]
+    return #[flattened[4095], joined[8191], custom[4095]]
+  return #[]

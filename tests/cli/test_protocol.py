@@ -127,7 +127,7 @@ class Protocol(unittest.TestCase):
             queries = [
                 "// 雪\nconst work = func (value: U32) : U32 => return va|",
                 "const work = func (value: U32) : U32 => return do:\n"
-                "  let original = value\n  value := true\n  break @ho|le",
+                "  let original = value\n  value := true\n  return @ho|le",
                 "const good = 42\nconst bad = (\nconst invented = 3\nconst work = goo|",
                 "const bad = (\n// goo|",
                 "|雪",

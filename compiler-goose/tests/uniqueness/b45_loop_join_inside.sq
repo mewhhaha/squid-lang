@@ -11,4 +11,4 @@ const run = func (flag: Bool) -> (n: U32) => return do:
       rows[i] := n
     else:
       seen := rows
-  break seen[0]
+  return seen[0]

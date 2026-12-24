@@ -5,5 +5,5 @@ io const answer = func (flag: Bool) => return do:
   let pushed = @storage.push selected 1
   if 0 < selected.length:
     let reference = &selected[0]
-    break @storage.load reference
-  break 0
+    return @storage.load reference
+  return 0

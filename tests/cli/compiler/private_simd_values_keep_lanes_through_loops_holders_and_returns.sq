@@ -9,7 +9,7 @@ io const accumulate = func (n: U32) : F32 => return do:
   for i in 0..n:
     acc := simd.f32_add (simd.f32_mul acc k) step
   let (a, b, c, d) = acc
-  break ((a + b) + c) + d
+  return ((a + b) + c) + d
 io const kernel = func (reps: U32) : F32 => return do:
   let values = @array.generate 64 (func i => return @u32.to_f32 i)
   for r in 0..reps:
@@ -17,8 +17,8 @@ io const kernel = func (reps: U32) : F32 => return do:
       let i = block * 4
       values := simd.store i (simd.f32_add (simd.f32_mul (simd.load i values) (0.5, 0.5, 0.5, 0.5)) (0.25, 0.25, 0.25, 0.25)) values
   if values.length > 7:
-    break values[7]
-  break 0.0
+    return values[7]
+  return 0.0
 io const mixed = func (n: U32) : F32 => return do:
   let state = (1, 2, 3, 4)
   let acc = simd.f32_splat 0.0
@@ -29,12 +29,12 @@ io const mixed = func (n: U32) : F32 => return do:
     let chosen = simd.f32_select (simd.f32_lt floats (simd.f32_splat 0.5)) floats (simd.f32_neg floats)
     let mixed = simd.f32_shuffle (0, 5, 2, 7) chosen (simd.f32_swizzle (3, 2, 1, 0) chosen)
     acc := simd.f32_add (simd.f32_min acc (simd.f32_splat 100.0)) (simd.f32_max mixed (simd.f32_broadcast 1 mixed))
-  break simd.f32_sum acc
+  return simd.f32_sum acc
 const scaled = func (lanes: simd.F32x4) => return func (n: U32) : simd.F32x4 => return do:
   let acc = lanes
   for i in 0..n:
     acc := simd.f32_mul acc (1.5, 1.5, 1.5, 1.5)
-  break acc
+  return acc
 io const returned = func (n: U32) : F32 => return simd.f32_sum (scaled (1.0, 2.0, 3.0, 4.0) n)
 io const held = func (n: U32) : F32 => return do:
   let acc = simd.f32_splat 1.0
@@ -46,5 +46,5 @@ io const held = func (n: U32) : F32 => return do:
   let sum = func (offset: F32) => return simd.f32_sum (simd.f32_add lanes (offset, offset, offset, offset))
   let rows = #[lanes, acc]
   let $Just kept = maybe else:
-    break sum 0.0
-  break simd.f32_sum kept + sum 1.0 + simd.f32_dot rows[0] rows[1]
+    return sum 0.0
+  return simd.f32_sum kept + sum 1.0 + simd.f32_dot rows[0] rows[1]

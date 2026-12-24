@@ -2,7 +2,7 @@ type Tick is effect = {read:Unit -> F32}
 type Box is data = $Box {callback:Unit -> F32 ! {Foreign}}
 io const answer = func (host:Unit -> F32 ! {Foreign}) => return do:
   let box= $Box {callback:host}
-  break do (@effect.provider Tick.read (func () => return 1.0)):
+  return do (@effect.provider Tick.read (func () => return 1.0)):
     use value <- box.callback ()
     use increment <- Tick.read ()
-    break @f32.add value increment
+    return @f32.add value increment

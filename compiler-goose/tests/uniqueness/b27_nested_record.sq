@@ -9,4 +9,4 @@ const run = func (n: U32) => return do:
   world.inner.size := n
   let inner = world.inner
   world.inner.rows[1] := n
-  break @u32.add inner.size world.tag
+  return @u32.add inner.size world.tag

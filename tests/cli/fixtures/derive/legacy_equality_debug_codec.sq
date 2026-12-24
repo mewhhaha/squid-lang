@@ -268,23 +268,23 @@ io const roundtrip = func () => return do:
   let original = $Box { values: #[42, 7] }
   let encoded = _derive_codec.encode original
   let decoded: Maybe (Box U32) = _derive_codec.Codec.decode encoded
-  break case decoded of
+  return case decoded of
     $Just value => if value == original then 1 else 0
     $Nothing => 0
 io const nested_roundtrip = func () => return do:
   let original = $Box { values: #[$Ticket { number: 42, active: true }, $Empty] }
   let encoded = _derive_codec.encode original
   let decoded: Maybe (Box Ticket) = _derive_codec.Codec.decode encoded
-  break case decoded of
+  return case decoded of
     $Just value => if value == original then 1 else 0
     $Nothing => 0
 io const decode_record = func (words: Array U32) : U32 => return do:
   let decoded: Maybe Ticket = _derive_codec.Codec.decode words
-  break case decoded of
+  return case decoded of
     $Just ($Ticket { number: value, active: flag }) => if flag then value else 0
     _ => 0
 io const decode_envelope = func (words: Array U32) : U32 => return do:
   let decoded: Maybe Envelope = _derive_codec.Codec.decode words
-  break case decoded of
+  return case decoded of
     $Just ($Envelope { value: $Positive number }) => number
     _ => 0

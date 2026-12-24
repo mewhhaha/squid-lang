@@ -7,5 +7,5 @@ io run (n: U32): U32 =>
     let hash = 0u32
     for id in ids:
       hash := hash * 31 + @storage.index_value id
-    break hash
+    return hash
   )

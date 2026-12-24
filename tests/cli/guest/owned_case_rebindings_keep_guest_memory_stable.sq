@@ -16,7 +16,7 @@ io const owned = func (n: U32) : U32 => return do:
       else:
         if values.length > 0:
           values[0] := self + 77
-  break values.length + values.at 0 + total
+  return values.length + values.at 0 + total
 io const escaping = func (n: U32) : Array U32 => return do:
   let beat = if n % 2 == 0 then $Up else $Down
   let values = @array.generate 4 (func index => return index)
@@ -25,5 +25,5 @@ io const escaping = func (n: U32) : Array U32 => return do:
       values[1] := 99
     $Down => do:
       values := #[n, n]
-  break values
+  return values
 type Beat is data = $Up | $Down

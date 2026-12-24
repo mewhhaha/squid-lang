@@ -5,6 +5,6 @@ io bad (): U32 =>
   let shared = #[9]
   let _ = run (func i => return do:
     let _ = @simd.store grid 0 (shared, #[5], #[6], #[7])
-    break 0)
+    return 0)
   grid[0][0] := 99
   return shared[0]

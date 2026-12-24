@@ -8,4 +8,4 @@ const run = func (n: U32) => return do:
   for i in 0..2:
     for j in 0..2:
       grid[i][j] := n
-  break grid[1][1]
+  return grid[1][1]

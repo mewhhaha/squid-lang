@@ -9,12 +9,12 @@ io const query = func (input: Array U32) => return do:
   let right = summary.build combine identity (@array.generate (@u32.sub size split) (func i => return measure (@u32.add split i)))
   let tree = summary.concat combine left right
   let value = summary.query combine identity (input.at 0) (input.at 1) tree
-  break #[value.mul, value.add]
+  return #[value.mul, value.add]
 io const references = func (count: U32) => return do:
   let combine = func (left: Array U32) => return func (right: Array U32) => return @array.concat left right
   let original = summary.build combine #[] (@array.generate count (func index => return #[index]))
   if @u32.eq count 0:
-    break summary.query combine #[] 0 0 original
+    return summary.query combine #[] 0 0 original
   let changed = summary.set combine (@u32.div count 2) #[99] original
   let pressure = @array.fill 8192 88
-  break @array.concat (summary.query combine #[] 0 count original) (summary.query combine #[] 0 count changed)
+  return @array.concat (summary.query combine #[] 0 count original) (summary.query combine #[] 0 count changed)

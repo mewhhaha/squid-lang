@@ -8,4 +8,4 @@ const run = func (n: U32) => return do:
   let row = #[5, 6]
   grid[1] := row
   grid[0][1] := n
-  break @u32.add grid[1][0] row[0]
+  return @u32.add grid[1][0] row[0]

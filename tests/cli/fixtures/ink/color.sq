@@ -79,7 +79,7 @@ pub func trimmed_average (bins: &[U32]) => func (low: F32) => func (high: F32) =
     weight := self + inside
     let centre = if span_ok then low + (U32.to_f32 index + 0.5) * width else do:
       let u = (U32.to_f32 index + 0.5) / bin_count
-      break (1.0 - u) * low + u * high
+      return (1.0 - u) * low + u * high
     logs := self + inside * centre
   if weight <= 0.0:
     return $Nothing

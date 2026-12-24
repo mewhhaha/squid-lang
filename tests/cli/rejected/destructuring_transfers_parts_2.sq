@@ -4,4 +4,4 @@ io run (n: U32) : U32 => return do:
   let (left, right) = whole
   left[0] := 9
   let (again, other) = whole
-  break left[0] + again[0]
+  return left[0] + again[0]

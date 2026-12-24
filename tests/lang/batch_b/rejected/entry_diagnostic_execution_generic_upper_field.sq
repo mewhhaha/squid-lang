@@ -2,4 +2,4 @@
 
 io const update = func value => return do:
   value.Upper := 42
-  break value
+  return value

@@ -8,4 +8,4 @@ const run = func (n: U32) => return do:
   let world = $World { counts: rows, other: #[1] }
   world.other[0] := n
   world.counts[0] := n
-  break @u32.add world.counts[0] rows[0]
+  return @u32.add world.counts[0] rows[0]

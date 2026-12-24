@@ -447,14 +447,14 @@ func draw (game: Game): #[U32] =>
       let words = px.centred screen b"LOW TIDE" 26i32 5i32 0xfff2a8
       if blink:
         words := px.centred self b"PRESS FIRE" 64i32 2i32 0xffffff
-      break words
+      return words
     $Playing => do:
       let words = px.letters screen b"ROUND" 6i32 6i32 1i32 0xffffff
       words := px.number self (game.round + 1) 52i32 6i32 1i32 0xffffff
       words := px.number self game.score 314i32 6i32 1i32 0xffffff
       if game.who == 0 and game.turn.aims and blink and game.round == 0 and game.score == 0:
         words := px.centred self b"YOUR TURN: AIM WITH THE ARROWS" 40i32 1i32 0xfff2a8
-      break words
+      return words
     $Won => px.centred (px.centred screen b"LAST CRAB STANDING" 36i32 2i32 0xb8ffcf) b"THE TIDE TURNS" 58i32 1i32 0xffffff
     $Lost => px.centred (px.centred screen b"WASHED UP" 30i32 4i32 0xff8a5c) b"PRESS FIRE" 64i32 2i32 0xffffff
 

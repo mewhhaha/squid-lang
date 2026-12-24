@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
   let doubled = @array.generate 3 (func index => return rows[index])
   rows[0] := n
   doubled[0] := n
-  break doubled[0]
+  return doubled[0]

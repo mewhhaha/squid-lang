@@ -13,4 +13,4 @@ const run = func (n: U32) => return do:
   counts[0] := n
   let saved = counts
   counts[0] := n
-  break saved[0]
+  return saved[0]

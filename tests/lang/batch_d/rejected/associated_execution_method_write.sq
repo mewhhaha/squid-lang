@@ -4,4 +4,4 @@ const Box.method = func self => return 99
 io const answer = func () : U32 => return do:
   let box = $Box 1
   box.method := 42
-  break 42
+  return 42

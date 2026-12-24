@@ -8,6 +8,6 @@ const run = func (n: U32) => return do:
     let inner = #[k, k]
     let renamed = inner
     renamed[0] := n
-    break renamed
+    return renamed
   let made = make n
-  break made[0]
+  return made[0]

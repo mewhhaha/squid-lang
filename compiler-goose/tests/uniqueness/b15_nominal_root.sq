@@ -6,4 +6,4 @@ const keep = func (values: Array U32) => return values[0]
 const run = func (n: U32) => return do:
   let world = $World { counts: #[0, 0], other: #[1] }
   world.counts[1] := n
-  break world
+  return world

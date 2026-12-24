@@ -4,7 +4,7 @@ const total = func (values: Array F32) => return do:
   let sum = 0.0
   for value in values:
     sum := sum + value
-  break sum
+  return sum
 const matched = func (values: Array F32) -> (index: U32) => return case true of
   true => values.at index
   false => 0.0
@@ -13,35 +13,35 @@ io const inlined = func (n: U32) : F32 => return do:
   for i in 0..values.length:
     let x = get1 i values
     values[i] := x * 0.5 + 0.25
-  break values.at (n - 1)
+  return values.at (n - 1)
 io const called = func (n: U32) : F32 => return do:
   let values = @array.fill n 1.0
   for i in 0..values.length:
     values[i] := total values / @u32.to_f32 n + 1.0
-  break values.at (n - 1)
+  return values.at (n - 1)
 const double_values = func (n: U32) -> (values: Array F32) => return @array.generate n (func i => return values.at i * 2.0)
 io const generated = func (n: U32) : F32 => return do:
   let values = @array.generate n (func i => return @u32.to_f32 i)
   let doubled = double_values n values
   for i in 0..values.length:
     values[i] := values[i] + doubled.at i
-  break values.at (n - 1)
+  return values.at (n - 1)
 io const mapped = func (n: U32) : F32 => return do:
   let values = @array.generate n (func i => return @u32.to_f32 i)
   let doubled = array.map (func value => return value * 2.0) values
   for i in 0..values.length:
     values[i] := values[i] + doubled.at i
-  break values.at (n - 1)
+  return values.at (n - 1)
 io const local = func (n: U32) : F32 => return do:
   let values = @array.fill n 1.0
   let read = func (xs: Array F32) -> (index: U32) => return xs.at index
   for i in 0..values.length:
     let x = read values i
     values[i] := x + 1.0
-  break values.at (n - 1)
+  return values.at (n - 1)
 io const match_read = func (n: U32) : F32 => return do:
   let values = @array.fill n 1.0
   for i in 0..values.length:
     let x = matched values i
     values[i] := x + 1.0
-  break values.at (n - 1)
+  return values.at (n - 1)

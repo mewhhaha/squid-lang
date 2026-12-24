@@ -12,21 +12,21 @@ io const answer = func () => return do:
     let copied = @copy items
     if 0 < copied.length:
       copied[0] := 99
-    break @u32.add (@u32.add saved (@storage.load link)) (view.at 0)
-  break 0
+    return @u32.add (@u32.add saved (@storage.load link)) (view.at 0)
+  return 0
 io const resized = func () => return do:
   let items: Array U32 = #[7, 8]
   let popped = @storage.pop items
   let grown = @storage.push items 42
   let trimmed = @storage.truncate items 1
-  break @u32.add popped (@storage.length items)
+  return @u32.add popped (@storage.length items)
 io const frozen = func () => return do:
   let items: Array U32 = #[]
   let grown = @storage.push items 42
   let fixed: *#[U32] = @storage.share items
   if 0 < @storage.length fixed:
-    break fixed[0]
-  break 0
+    return fixed[0]
+  return 0
 io const checked = func (index: U32) => return do:
   let items: Array U32 = #[42]
-  break items.at index
+  return items.at index

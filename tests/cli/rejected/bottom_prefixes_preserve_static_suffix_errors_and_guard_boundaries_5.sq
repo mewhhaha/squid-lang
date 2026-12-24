@@ -1,8 +1,8 @@
-// rejects: entry_type
-io const answer=func(flag:Bool)=> return do:
+// rejects: type_mismatch
+io const answer=func(flag:Bool):U32=> return do:
   let value=42
   if flag:
     value:=@panic "stop"
   else:
     value:=@panic "stop"
-  break 42
+  return true

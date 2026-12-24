@@ -151,6 +151,6 @@ test "an outer stop bypasses the abandoned builder finalizer":
 test "plain expression has its own result":
   let xs = produce scoped consume.array ():
     let x = do:
-      break 3u32
+      return 3u32
     yield x
   use test.eq "result" #[3u32] xs

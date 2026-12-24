@@ -13,9 +13,9 @@ func increment_reader () =>
 const increment = @effect.provider (Reader.ask U32) increment_reader
 
 io answer () => do forty:
-  break do increment:
+  return do increment:
     use value <- invoke read
-    break @u32.add value 1
+    return @u32.add value 1
 
 io const const_answer = answer ()
 
@@ -27,7 +27,7 @@ io const reads_other = @effect.has reads (Other.ask U32)
 
 // Creating a closure is pure. Its call is handled where it is invoked.
 const delayed = do forty:
-  break func () => return use Reader.ask U32 ()
+  return func () => return use Reader.ask U32 ()
 
 io deferred () => do (reader 7):
   return use delayed ()

@@ -2,17 +2,17 @@ import * as simd from "std/simd"
 const pick = func (h: U32) => return func (x: F32) : F32 => return do:
   let r = simd.f32_select (simd.u32_lt (simd.u32_splat h) (simd.u32_splat 8)) (simd.f32_splat x) (1.0, 2.0, 3.0, 4.0)
   let (a, b, c, d) = r
-  break ((a + b) + c) + d
+  return ((a + b) + c) + d
 const bits = func (h: U32) : U32 => return do:
   let r = simd.u32_select (simd.u32_splat h) (5, 6, 7, 8) (9, 10, 11, 12)
   let (a, b, c, d) = r
-  break a + b + c + d
+  return a + b + c + d
 const fused = func (x: F32) : F32 => return do:
   let r = simd.f32_relaxed_madd (simd.f32_splat x) (2.0, 2.0, 2.0, 2.0) (1.0, 1.0, 1.0, 1.0)
   let (a, b, c, d) = r
-  break ((a + b) + c) + d
+  return ((a + b) + c) + d
 io const run = func (n: U32) : F32 => return do:
   let total = 0.0
   for i in 0..n:
     total := total + pick (i % 16) 0.5 + @u32.to_f32 (bits (if i % 2 == 0 then 0 else 0xFFFFFFFF)) + fused 0.25
-  break total
+  return total

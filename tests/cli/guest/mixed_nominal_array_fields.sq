@@ -6,5 +6,5 @@ io const run = func () : U32 => return do:
     let pts = self
     if 1 < pts.length:
       pts[1].x := @u32.add self 2
-    break pts
-  break @u32.add (bucket.points.at 1).x (bucket.points.at 1).x
+    return pts
+  return @u32.add (bucket.points.at 1).x (bucket.points.at 1).x

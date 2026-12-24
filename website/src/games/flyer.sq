@@ -296,7 +296,7 @@ func draw (game: Game): #[U32] =>
       let titled = px.centred screen b"LOW FLYER" 46i32 4i32 0xfff2a8
       if wrap 1.0 game.time < 0.65:
         titled := px.centred self b"PRESS FIRE" 96i32 2i32 0xffffff
-      break titled
+      return titled
     $Won => px.centred (px.centred screen b"SKY CLEAR" 60i32 4i32 0xb8ffcf) b"PRESS FIRE" 110i32 2i32 0xffffff
     $Lost => px.centred (px.centred screen b"GOING DOWN" 60i32 4i32 0xff8a5c) b"PRESS FIRE" 110i32 2i32 0xffffff
 

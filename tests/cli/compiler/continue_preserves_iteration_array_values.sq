@@ -4,4 +4,4 @@ io const run = func (count: U32) => return do:
     let discarded = @array.fill 8192 index
     checksum := @u32.add self discarded[8191]
     continue
-  break checksum
+  return checksum

@@ -12,4 +12,4 @@ const run = func (n: U32) => return do:
       w.right[0] := n
       w.left := w.right
     b := a
-  break @u32.add a[0] b[0]
+  return @u32.add a[0] b[0]

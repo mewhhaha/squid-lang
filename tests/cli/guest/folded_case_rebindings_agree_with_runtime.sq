@@ -14,7 +14,7 @@ const pick = func (n: U32) : U32 => return do:
         count := 50
       else:
         count := 5
-  break count + values.length
+  return count + values.length
 const folded_fall = pick 0
 const folded_rise = pick 1
 const folded_still = pick 9

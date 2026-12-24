@@ -33,7 +33,7 @@ const make: U32 -> (U32 -> U32 ! {}) = func seed => return do:
   let c29 = @u32.add seed 29
   let c30 = @u32.add seed 30
   let c31 = @u32.add seed 31
-  break func value => return @u32.add value (@u32.add c0 (@u32.add c1 (@u32.add c2 (@u32.add c3 (@u32.add c4 (@u32.add c5 (@u32.add c6 (@u32.add c7 (@u32.add c8 (@u32.add c9 (@u32.add c10 (@u32.add c11 (@u32.add c12 (@u32.add c13 (@u32.add c14 (@u32.add c15 (@u32.add c16 (@u32.add c17 (@u32.add c18 (@u32.add c19 (@u32.add c20 (@u32.add c21 (@u32.add c22 (@u32.add c23 (@u32.add c24 (@u32.add c25 (@u32.add c26 (@u32.add c27 (@u32.add c28 (@u32.add c29 (@u32.add c30 c31)))))))))))))))))))))))))))))))
+  return func value => return @u32.add value (@u32.add c0 (@u32.add c1 (@u32.add c2 (@u32.add c3 (@u32.add c4 (@u32.add c5 (@u32.add c6 (@u32.add c7 (@u32.add c8 (@u32.add c9 (@u32.add c10 (@u32.add c11 (@u32.add c12 (@u32.add c13 (@u32.add c14 (@u32.add c15 (@u32.add c16 (@u32.add c17 (@u32.add c18 (@u32.add c19 (@u32.add c20 (@u32.add c21 (@u32.add c22 (@u32.add c23 (@u32.add c24 (@u32.add c25 (@u32.add c26 (@u32.add c27 (@u32.add c28 (@u32.add c29 (@u32.add c30 c31)))))))))))))))))))))))))))))))
 
 const first = make 1
 const second = make 2

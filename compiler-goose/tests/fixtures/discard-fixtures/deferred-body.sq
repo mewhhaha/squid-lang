@@ -2,5 +2,5 @@ const identity = func value => return value
 const missing = func value => return value.no_such_member
 io const answer = func () => return do:
   let unused = (missing, identity, func input => return input.no_such_member)
-  break 42
+  return 42
 io const folded = answer ()

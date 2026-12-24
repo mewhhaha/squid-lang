@@ -13,14 +13,14 @@ const in_memory = @effect.provider Catalog.list lookup
 test "catalog formats a page from an in-memory provider":
   let reply = do in_memory:
     use value <- list_items b"books\x0040\x001"
-    break value
+    return value
   let $Reply { status, body } = reply
   return status == 200 and bytes.equal body b"[{\"id\":42,\"name\":\"Book\"}]"
 
 test "catalog maps a provider error to an HTTP response":
   let reply = do in_memory:
     use value <- list_items b"books\x000\x001"
-    break value
+    return value
   let $Reply { status, body } = reply
   return status == 500 and bytes.equal body b"{\"error\":\"catalog unavailable\"}"
 
@@ -30,6 +30,6 @@ const forbidden = @effect.provider Catalog.list (func (_: Page): Result [Rows, C
 test "catalog rejects a query before requesting rows":
   let reply = do forbidden:
     use value <- list_items b"books\x000\x000"
-    break value
+    return value
   let $Reply { status, body } = reply
   return status == 400 and bytes.equal body b"{\"error\":\"invalid query\"}"

@@ -9,7 +9,7 @@ const box = $Box
 const unbox = func ($Box value) => return value
 const captured = func () => return do:
   let constructor = $Floating
-  break func value => return read_floating (constructor value)
+  return func value => return read_floating (constructor value)
 io const unsigned = func (value: U32) => return read_count (make_count value)
 io const floating = func (value: F32) => return read_floating (make_floating value)
 io const generic_unsigned = func (value: U32) => return unbox (box value)

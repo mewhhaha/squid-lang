@@ -8,4 +8,4 @@ const run = func (n: U32) => return do:
   cube[1][0][1] := n
   let plane = cube[0]
   cube[1][1][0] := n
-  break plane[0][0]
+  return plane[0][0]

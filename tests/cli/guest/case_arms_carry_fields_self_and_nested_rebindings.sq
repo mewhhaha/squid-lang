@@ -8,7 +8,7 @@ io const fielded = func (n: U32) : U32 => return do:
       held.node := 0
     $Down => do:
       held.node := self + 1
-  break held.node + held.other
+  return held.node + held.other
 io const selfish = func (n: U32) : U32 => return do:
   let beat = if n > 0 then $Up else $Down
   let count = 10
@@ -18,7 +18,7 @@ io const selfish = func (n: U32) : U32 => return do:
       count := self * 2
     $Down => do:
       count := self - 1
-  break count
+  return count
 io const nested = func (n: U32) : U32 => return do:
   let beat = if n > 0 then $Up else $Down
   let count = 0
@@ -30,7 +30,7 @@ io const nested = func (n: U32) : U32 => return do:
         count := 5
     $Down => do:
       count := 1
-  break count
+  return count
 io const three = func (n: U32) : U32 => return do:
   let beat = if n == 0 then $Fall else if n == 1 then $Rise else $Still
   let count = 0
@@ -43,7 +43,7 @@ io const three = func (n: U32) : U32 => return do:
       other := 200
     $Still => do:
       count := 11
-  break count + other
+  return count + other
 io const scalar = func (n: U32) : U32 => return do:
   let beat = if n > 0 then $Up else $Down
   let count = 4
@@ -51,7 +51,7 @@ io const scalar = func (n: U32) : U32 => return do:
     $Up => ()
     $Down => do:
       count := 9
-  break count
+  return count
 io const guarded = func (n: U32) : U32 => return do:
   let count = 0
   case n of
@@ -61,7 +61,7 @@ io const guarded = func (n: U32) : U32 => return do:
       count := m * 2
     _ => do:
       count := 1
-  break count
+  return count
 io const retyped = func (n: U32) : U32 => return do:
   let beat = if n > 0 then $Up else $Down
   let ready = 1
@@ -70,4 +70,4 @@ io const retyped = func (n: U32) : U32 => return do:
       ready := n == 3
     $Down => do:
       ready := false
-  break if ready then 1 else 0
+  return if ready then 1 else 0

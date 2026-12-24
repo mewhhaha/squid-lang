@@ -1,6 +1,6 @@
 const replace = func (own values) => return func index => return func value => return do:
   if index < values.length:
     values[index] := value
-  break values
+  return values
 io const integer = func () : U32 => return (replace #[1, 2] 1 42).at 1
 io const floating = func () : F32 => return (replace #[1.0, 2.0] 0 4.5).at 0

@@ -64,13 +64,13 @@ const nested = $library.time.Clock { ticks: 42 }
 if let $Just value = candidate:
 //      ^^^^ constructor
 
-  break $Ok value
+  return $Ok value
 //        ^^ constructor
 
 let $Done value = result else:
 //   ^^^^ constructor
 
-  break $Err 0
+  return $Err 0
 //        ^^^ constructor
 
 @[library.decorate 2]

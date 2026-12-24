@@ -9,4 +9,4 @@ const run = func (n: U32) => return do:
   grid := @storage.push self row
   grid := @storage.push self #[3, 4]
   grid[1][0] := n
-  break row[0]
+  return row[0]

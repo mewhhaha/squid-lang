@@ -3,8 +3,8 @@ const outer = @effect.provider Read.first (func () => return 20)
 const second = @effect.provider Read.second (func () => return use Read.first ())
 const younger = @effect.provider Read.first (func () => return 99)
 io const answer = func () => return do outer:
-  break do second:
-    break do younger:
+  return do second:
+    return do younger:
       use first <- Read.first ()
       use forwarded <- Read.second ()
-      break @u32.add first forwarded
+      return @u32.add first forwarded

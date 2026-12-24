@@ -17,4 +17,4 @@ const run = func (n: U32) => return do:
       rows[1] := n
       if @u32.eq j i:
         held := rows
-  break held[0]
+  return held[0]

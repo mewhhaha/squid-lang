@@ -4,27 +4,27 @@ func damage (world: own World) -> (index: U32): World => return do:
     let counts = self
     if index < counts.length:
       counts[index] := counts[index] + 1
-    break counts
-  break world
+    return counts
+  return world
 func fill (rows: own Array U32) -> (n: U32): Array U32 => return do:
   for i in 0..rows.length:
     rows[i] := n
-  break rows
+  return rows
 const first = func (rows: Array U32) => return rows.at 0
 func World.grow (world: own World) -> (amount: U32): World => return do:
   world.size := world.size + amount
   world.counts := self.replace 0 world.size
-  break world
+  return world
 func early (rows: own Array U32) -> (n: U32): Array U32 => return do:
   if n == 0:
     return rows
   if 0 < rows.length:
     rows[0] := n
-  break rows
+  return rows
 func forward (rows: own Array U32) -> (n: U32): Array U32 => return do:
   if 1 < rows.length:
     rows[1] := n
-  break fill rows n
+  return fill rows n
 func total (rows: own Array U32): U32 => return rows.at 0 + rows.at 1
 io rebound (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0, 0], size: 3 }
@@ -32,20 +32,20 @@ io rebound (n: U32) : U32 => return do:
   for i in 0..n:
     world := damage world 2
   world.counts := self.replace 0 world.size
-  break world.counts.at 0 * 100 + world.counts.at 1 * 10 + world.counts.at 2
+  return world.counts.at 0 * 100 + world.counts.at 1 * 10 + world.counts.at 2
 io fresh (n: U32) : U32 => return do:
   let rows = fill #[1, 2, 3] n
   if 0 < rows.length:
     rows[0] := 1
-  break rows.at 0 + rows.at 1 + rows.at 2
+  return rows.at 0 + rows.at 1 + rows.at 2
 io copied (n: U32) : U32 => return do:
   let rows = #[1, 2, 3]
   let after = fill rows.copy n
-  break rows[0] * 100 + after.at 0
+  return rows[0] * 100 + after.at 0
 io read_first (n: U32) : U32 => return do:
   let rows = #[n, 2]
   let after = fill rows (first rows + 1)
-  break after.at 0 * 10 + after.at 1
+  return after.at 0 * 10 + after.at 1
 io arms (n: U32) : U32 => return do:
   let rows = #[1, 2]
   let result = 0
@@ -55,22 +55,22 @@ io arms (n: U32) : U32 => return do:
   else:
     let changed = forward rows n
     result := changed.at 0 + changed.at 1
-  break result
+  return result
 io each_iteration (n: U32) : U32 => return do:
   let sum = 0
   for i in 0..n:
     let rows = #[i, i]
     sum := sum + total rows
-  break sum
+  return sum
 io dotted (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0], size: 1 }
   for i in 0..n:
     world := world.grow 2
   let grown = World.grow world 10
   grown.counts := self.replace 1 5
-  break grown.size * 100 + grown.counts.at 0 * 10 + grown.counts.at 1
+  return grown.size * 100 + grown.counts.at 0 * 10 + grown.counts.at 1
 io scalar (n: U32) : U32 => return do:
   let rows = #[n, 2]
   let read = rows[0]
   let after = fill rows 4
-  break read * 10 + after.at 1
+  return read * 10 + after.at 1

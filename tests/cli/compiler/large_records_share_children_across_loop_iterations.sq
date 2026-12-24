@@ -16,4 +16,4 @@ io const fold = func (count: U32) => return do:
       sum := self + alias.a + right.child.r + left.q + right.q
     else:
       sum := self + right.child.a + left.child.r + left.q + right.q
-  break sum
+  return sum

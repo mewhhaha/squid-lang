@@ -126,22 +126,22 @@ const F32.is_finite = func value => return F32.le (F32.abs value) 3.402823466e38
 const F32.wrap = func period => return func value => return do:
   let wrapped = F32.sub value (F32.mul period (F32.floor (F32.div value period)))
   if F32.ge wrapped period:
-    break 0.0
+    return 0.0
   if F32.lt wrapped 0.0:
-    break F32.add wrapped period
-  break wrapped
+    return F32.add wrapped period
+  return wrapped
 
 const F32.lerp_angle = func left => return func right => return func weight => return do:
   let difference = F32.sub (F32.wrap 6.283185307 (F32.add (F32.sub right left) 3.141592654)) 3.141592654
-  break F32.add left (F32.mul difference weight)
+  return F32.add left (F32.mul difference weight)
 
 // Split 2*pi keeps range reduction accurate for |radians| <= 8192.
 // Outside that explicit range, trig returns NaN instead of inaccurate geometry.
 const f32_reduced_radians = func value => return do:
   if F32.gt (F32.abs value) 8192.0:
-    break F32.div 0.0 0.0
+    return F32.div 0.0 0.0
   let turns = F32.floor (F32.add (F32.mul value 0.15915494309189535) 0.5)
-  break F32.sub (F32.sub value (F32.mul turns 6.28125)) (F32.mul turns 0.001935307179586477)
+  return F32.sub (F32.sub value (F32.mul turns 6.28125)) (F32.mul turns 0.001935307179586477)
 
 // Fold to [-pi/2, pi/2], then evaluate the degree-11 Taylor polynomial.
 const f32_sin_reduced = func angle => return do:
@@ -155,7 +155,7 @@ const f32_sin_reduced = func angle => return do:
   let term_7 = F32.add (-1.984126984126984e-4) (F32.mul square term_9)
   let term_5 = F32.add 8.333333333333333e-3 (F32.mul square term_7)
   let term_3 = F32.add (-1.666666666666667e-1) (F32.mul square term_5)
-  break F32.mul x (F32.add 1.0 (F32.mul square term_3))
+  return F32.mul x (F32.add 1.0 (F32.mul square term_3))
 
 const f32_cos_reduced = func value => return do:
   let angle = F32.abs value
@@ -170,7 +170,7 @@ const f32_cos_reduced = func value => return do:
   let term_4 = F32.add 4.166666666666667e-2 (F32.mul square term_6)
   let term_2 = F32.add (-0.5) (F32.mul square term_4)
   let result = F32.add 1.0 (F32.mul square term_2)
-  break case outside of
+  return case outside of
     true => F32.neg result
     false => result
 
@@ -178,7 +178,7 @@ const F32.sin = func value => return f32_sin_reduced (f32_reduced_radians value)
 const F32.cos = func value => return f32_cos_reduced (f32_reduced_radians value)
 const F32.sin_cos = func value => return do:
   let angle = f32_reduced_radians value
-  break (f32_sin_reduced angle, f32_cos_reduced angle)
+  return (f32_sin_reduced angle, f32_cos_reduced angle)
 
 // Like division, tan is unbounded near odd multiples of pi/2.
 const F32.tan = func value => return F32.div (F32.sin value) (F32.cos value)
@@ -209,7 +209,7 @@ const is_finite = F32.is_finite
 const saturate = clamp 0.0 1.0
 const smoothstep = func low => return func high => return func value => return do:
   let t = saturate ((value - low) / (high - low))
-  break t * t * (3.0 - 2.0 * t)
+  return t * t * (3.0 - 2.0 * t)
 
 const Maybe.pure = func value => return $Just value
 const Maybe.map = func transform => return func candidate => return use case candidate of
@@ -224,9 +224,9 @@ const Maybe.iterate = func initial => return func step => return do:
   for ever:
     use candidate <- step state
     if let $Just ($Done result) = candidate:
-      break $Just result
+      return $Just result
     let $Just ($Continue next) = candidate else:
-      break $Nothing
+      return $Nothing
     state := next
 const Maybe.unwrap_or = func fallback => return func candidate => return case candidate of
   $Just value => value
@@ -268,7 +268,7 @@ const Result.iterate = func initial => return func step => return do:
       $Ok ($Done result) => (state, $Just ($Ok result))
       $Err error => (state, $Just ($Err error))
     if let $Just result = finished:
-      break result
+      return result
     state := next
 const Result.unwrap_or = func fallback => return func candidate => return case candidate of
   $Ok value => value
@@ -281,12 +281,12 @@ const Array.length: Array a -> U32 = func values => return @array.length values
 const Array.is_empty: Array a -> Bool = func values => return Array.length values == 0
 const Array.get: Array a -> U32 -> Maybe a = func values => return func index => return do:
   if index < Array.length values:
-    break $Just (@array.get values index)
-  break $Nothing
+    return $Just (@array.get values index)
+  return $Nothing
 const Array.set: Array a -> U32 -> a -> Maybe (Array a) = func values => return func index => return func value => return do:
   if index < Array.length values:
-    break $Just (@array.set values index value)
-  break $Nothing
+    return $Just (@array.set values index value)
+  return $Nothing
 
 
 const Array.convert = func values => return @type.result "from" (@array.length values)

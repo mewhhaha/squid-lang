@@ -4,5 +4,5 @@ io const answer = func (value: F32) => return do:
   let (state, old) = do provider:
     use old <- State.get F32 ()
     use State.set F32 (@f32.add old value)
-    break old
-  break @f32.add state old
+    return old
+  return @f32.add state old

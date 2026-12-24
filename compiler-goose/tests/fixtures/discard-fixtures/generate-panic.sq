@@ -1,4 +1,4 @@
 const identity = func value => return value
 io const answer = func (length: U32) => return do:
   let ignored = (identity, @array.generate length (func (index: U32) : U32 => return @panic "callback ran"))
-  break 42
+  return 42

@@ -54,7 +54,7 @@ io test_flat_roundtrip (seed: U32): #[U32] =>
       let g = q.grid
       let g1 = g[1]
       let bs = q.bigs
-      break @u32.add (@u32.add (if q.flag then 1 else 0) g1[2]) (@u32.add bs[0].f19 bs[2].f0)
+      return @u32.add (@u32.add (if q.flag then 1 else 0) g1[2]) (@u32.add bs[0].f19 bs[2].f0)
   // Verify wrong length returns $Nothing
   let dec2: Maybe Packet = flat.decode #[1, 2, 3]
   let bad_len = case dec2 of

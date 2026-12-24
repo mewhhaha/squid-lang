@@ -7,7 +7,7 @@ io const main = func (n: U32) : U32 => return do:
       count := 7
     $Down => do:
       count := 3
-  break count
+  return count
 io const one = func (n: U32) : U32 => return do:
   let beat = if n > 0 then $Up else $Down
   let count = 1
@@ -16,10 +16,10 @@ io const one = func (n: U32) : U32 => return do:
       count := 7
     $Down => do:
       let unused = 2
-  break count
+  return count
 io const lone = func (n: U32) : U32 => return do:
   let count = 3
   case (n, n + 1) of
     (low, high) => do:
       count := low + high
-  break count
+  return count

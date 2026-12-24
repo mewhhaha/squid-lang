@@ -15,16 +15,16 @@ io const run = func () => return do (@effect.provider Notice (func value => retu
       let $Count value = cell_value
       use write ($Count (@u32.add value 1))
       use Notice value
-      break value)
+      return value)
     let (_, nested) = outcome
     use cell_after <- read $Count
     let $Count after = cell_after
-    break @u32.add before (@u32.add nested after))
+    return @u32.add before (@u32.add nested after))
 io const written = func () => return do:
   let (final, _) = @state.run ($Count 0) (func () => return writer $Count (func value => return @state.set value) (func () => return
     @state.set ($Count 42)))
   let $Count result = final
-  break result
+  return result
 
 @[test.suite]
 test "builtin State readers and writers retain residual effects and shadow exact instances":

@@ -2,4 +2,4 @@
 io element (n: U32) : U32 => return do:
   let rows = #[1, 2, 3]
   rows[1] = n
-  break rows[1]
+  return rows[1]

@@ -6,4 +6,4 @@ const run = func (n: U32) => return do:
   let world = $World { counts: #[n], other: #[2] }
   let sum = world.total 1 2
   world.counts[0] := sum
-  break world.counts[0]
+  return world.counts[0]

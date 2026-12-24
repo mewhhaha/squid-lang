@@ -2,4 +2,4 @@
 io run (n: U32) : U32 => return do:
   let total = 0
   total = n
-  break total
+  return total

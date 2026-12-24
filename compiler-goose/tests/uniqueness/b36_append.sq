@@ -11,4 +11,4 @@ const run = func (n: U32) => return do:
   let saved = other
   let more = @array.append other 3
   more[0] := n
-  break @u32.add grown[0] saved[0]
+  return @u32.add grown[0] saved[0]

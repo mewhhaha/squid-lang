@@ -4,4 +4,4 @@ io const division = func count => return @array.generate count (func index => re
 io const branching = func count => return @array.generate count (func index => return if index < 3 then index else 0)
 io const captured = func count => return do:
   let values = #[10, 20, 30, 40]
-  break @array.generate count (func index => return values.at index)
+  return @array.generate count (func index => return values.at index)

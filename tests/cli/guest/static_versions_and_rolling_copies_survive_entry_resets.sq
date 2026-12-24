@@ -9,6 +9,6 @@ io const updated = func (index: U32) => return summary.query combine #[] 0 32 (s
 io const first = func () => return do:
   use step <- cursor.next
   let $Just (value, _) = step else:
-    break 999
-  break value
+    return 999
+  return value
 io const pressure = func (count: U32) => return @array.fill count 88

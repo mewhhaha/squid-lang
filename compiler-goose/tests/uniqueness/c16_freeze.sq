@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
   counts := @storage.push self n
   let frozen = @storage.share counts
   counts[0] := n
-  break frozen[0]
+  return frozen[0]

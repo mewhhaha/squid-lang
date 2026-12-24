@@ -4,10 +4,10 @@ io block (n: U32): #[U32] =>
   let xs = #[1u32]
   let out = do:
     if n == 0:
-      break xs
+      return xs
     if n == 1:
-      break add xs 10
-    break add xs 20
+      return add xs 10
+    return add xs 20
   return add out 77
 
 io select (n: U32): #[U32] =>
@@ -17,8 +17,8 @@ io select (n: U32): #[U32] =>
     _ if n == xs.length => add xs 10
     2 => do:
       if n == 2:
-        break add xs 20
-      break add xs 30
+        return add xs 20
+      return add xs 30
     _ => xs
   return add out 77
 

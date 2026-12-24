@@ -4,5 +4,5 @@ io const run = func () => return do:
     if @u32.lt index (@array.length callbacks):
       callbacks := @array.set self index (func () => return index)
   if @u32.lt 2 (@array.length callbacks):
-    break @u32.add (@u32.mul ((@array.get callbacks 0) ()) 100) (@u32.add (@u32.mul ((@array.get callbacks 1) ()) 10) ((@array.get callbacks 2) ()))
-  break 0
+    return @u32.add (@u32.mul ((@array.get callbacks 0) ()) 100) (@u32.add (@u32.mul ((@array.get callbacks 1) ()) 10) ((@array.get callbacks 2) ()))
+  return 0

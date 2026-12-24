@@ -4,6 +4,6 @@ io const answer = func () => return do:
   let invoke_float = func (callback: Unit -> F32 ! {| e}) => return use callback ()
   let second = invoke_float (func () => return 2.0)
   let identity = func (value: e) => return value
-  break identity (@u32.add first (@f32.to_u32 second))
+  return identity (@u32.add first (@f32.to_u32 second))
 
 test "written row binders stay local across sibling bindings" => answer () == 42

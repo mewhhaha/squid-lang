@@ -9,4 +9,4 @@ const apply_to = func f -> grid => return use f grid
 const run = func (n: U32) => return do:
   let grid = #[#[1, 2], #[3, 4]]
   let row = first_of grid
-  break @u32.add row[0] grid[1][0]
+  return @u32.add row[0] grid[1][0]

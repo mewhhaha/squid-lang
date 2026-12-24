@@ -1,9 +1,9 @@
 io const arrays = func (host: Array U32 -> Array U32 ! {Foreign}) => return do:
   use result <- host #[4_294_967_295]
-  break result
+  return result
 io const input = func (host: Array U32 -> U32 ! {Foreign}) => return do:
   use result <- host #[4_294_967_295]
-  break result
+  return result
 io const output = func (host: U32 -> Array U32 ! {Foreign}) => return do:
   use result <- host 4_294_967_295
-  break result
+  return result

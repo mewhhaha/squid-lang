@@ -4,6 +4,6 @@ const update = func index => return do:
   values := @copy values
   if index < values.length:
     values[index] := @u32.add self 1
-  break @u32.add (before.at index) (values.at index)
+  return @u32.add (before.at index) (values.at index)
 io const folded = update 1
 io const run = func (index: U32) : U32 => return update index

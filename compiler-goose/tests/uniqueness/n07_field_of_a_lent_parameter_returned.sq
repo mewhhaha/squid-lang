@@ -5,4 +5,4 @@ const run = func (n: U32) => return do:
   let parts = $Parts { rows: #[n], marks: #[1] }
   let rows = rows_of parts
   let again = bind parts
-  break @u32.add rows[0] again.marks[0]
+  return @u32.add rows[0] again.marks[0]

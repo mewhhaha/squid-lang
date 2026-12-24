@@ -4,6 +4,6 @@ const First.plus = func box => return func delta => return @u32.add box.value de
 const Second.plus = func box => return func delta => return @u32.add box.value (@u32.mul delta 2)
 const invoke: a -> U32 where { receiver "plus" a Unit (U32 -> U32) } = func box => return do:
   let bound = box.plus
-  break bound 1
+  return bound 1
 io const answer = func () => return @u32.add (invoke ($First { value: 40 })) (invoke ($Second { value: 40 }))
 io const folded = answer ()

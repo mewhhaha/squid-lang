@@ -1,8 +1,8 @@
 io const prefix = func (n: U32) : F32 => return do:
   let rows: Array (Array F32) = #[#[1.0]]
   let xs: Array (Array F32) = #[#[from n], ...rows]
-  break (xs.at 0).at 0
+  return (xs.at 0).at 0
 io const suffix = func (n: U32) : F32 => return do:
   let rows: Array (Array F32) = #[#[1.0]]
   let xs: Array (Array F32) = #[...rows, #[from n]]
-  break (xs.at 1).at 0
+  return (xs.at 1).at 0

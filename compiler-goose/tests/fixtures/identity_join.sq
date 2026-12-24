@@ -9,32 +9,32 @@ io const joined = func (input: U32): Array U32 => return do:
       let r = self
       if @u32.lt 0 (@array.length r):
         r[0] := @u32.add self 10
-      break r
+      return r
   else:
     access.rows := do:
       let r = self
       if @u32.lt 0 (@array.length r):
         r[0] := @u32.add self 20
-      break r
+      return r
   if @u32.lt 4 input:
     if @u32.eq (@u32.rem input 2) 0:
       access.rows := do:
         let r = self
         if @u32.lt 1 (@array.length r):
           r[1] := @u32.add self 3
-        break r
+        return r
     else:
       access.rows := do:
         let r = self
         if @u32.lt 1 (@array.length r):
           r[1] := @u32.add self 4
-        break r
+        return r
   else:
     access.rows := do:
       let r = self
       if @u32.lt 1 (@array.length r):
         r[1] := @u32.add self 5
-      break r
+      return r
   let view = &access.rows[0..2]
   let reader = joined_reader view
   let final_rows = access.rows
@@ -53,7 +53,7 @@ io const changed_capture = func (input: U32): Array U32 => return do:
       let r = self
       if @u32.lt 0 (@array.length r):
         r[0] := @u32.add self 2
-      break r
+      return r
   let final_rows = access.rows
   let r0 = if @u32.lt 0 (@array.length final_rows) then final_rows[0] else 0
   return #[access.hook 7, before 7, r0]

@@ -6,7 +6,7 @@ const branch = func (enabled: Bool) : U32 => return do:
   let saved = value
   if enabled:
     value := 40
-  break @u32.add value saved
+  return @u32.add value saved
 io const answer = identity (factorial 5)
 io const yes = branch true
 io const no = branch false

@@ -1,13 +1,13 @@
 const append = func item => return func items => return @array.append items item
 io const order = func (host: U32 -> U32 ! {Foreign}) => return use append (host 1) (do:
   use initial <- host 2
-  break #[initial])
+  return #[initial])
 io const shared = func () => return do:
   let original = #[1, 2]
   let appended = append 3 original
-  break #[original.length, appended.length, original[1]]
+  return #[original.length, appended.length, original[1]]
 io const captured = func (count: U32) => return do:
   let callbacks: Array (Unit -> U32) = #[]
   for index in 0..count:
     callbacks := append (func () => return callbacks.length) callbacks
-  break #[callback () | callback <- callbacks]
+  return #[callback () | callback <- callbacks]

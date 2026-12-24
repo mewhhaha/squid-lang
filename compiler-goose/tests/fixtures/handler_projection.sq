@@ -30,16 +30,16 @@ io order (n: U32): U32 =>
   return do (@effect.provider Recover.choose (func (f: Fault) => f.fallback)):
     let inner = do (@effect.provider Recover.choose (func _ => 99u32)):
       use value <- Recover.choose (fault n)
-      break value
+      return value
     use outer <- Recover.choose ($Fault { site: 7, fallback: n })
-    break inner * 100 + outer
+    return inner * 100 + outer
 
 type Echo is effect = { send: U32 -> U32 }
 
 io passthrough (n: U32): U32 =>
   return do (@effect.provider Echo.send (func x => x)):
     use value <- Echo.send n
-    break value
+    return value
 
 @[inline]
 func field (raw: U32): U32 =>
@@ -57,4 +57,4 @@ io ambient (raw: U32): U32 =>
     use a <- Echo.send raw
     let x = load raw
     use b <- Echo.send x
-    break a + b
+    return a + b

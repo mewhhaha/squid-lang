@@ -3,4 +3,4 @@ const Box.from = func value => return $Box {value: @u32.add value 1}
 const from = func value => return @type.result "from" value
 io const answer = func () => return do:
   let box:Box = from 41
-  break box.value
+  return box.value

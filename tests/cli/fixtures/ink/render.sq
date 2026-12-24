@@ -529,11 +529,11 @@ pub func finish (access: FrameAccess) =>
   let probes = case settings.probes of
     $Just p => do:
       if p.values.start <= access.probe_values.length and p.values.count <= access.probe_values.length - p.values.start:
-        break $Just ($ProbeSet {
+        return $Just ($ProbeSet {
           origin: p.origin, spacing: p.spacing, nx: p.nx, ny: p.ny, nz: p.nz, revision: p.revision,
           values: &access.probe_values[p.values.start..p.values.start + p.values.count],
         })
-      break $Nothing
+      return $Nothing
     $Nothing => $Nothing
   let reflection_probes = if access.reflection_probes.length > 0 then $Just ($ReflectionProbes { list: &access.reflection_probes[0..access.reflection_probes.length] }) else $Nothing
   let fog_volumes = if access.fog_volumes.length > 0 then $Just ($FogVolumes { list: &access.fog_volumes[0..access.fog_volumes.length] }) else $Nothing

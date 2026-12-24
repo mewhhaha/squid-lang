@@ -170,7 +170,7 @@ pub func lerp3 (a: Pose3) => func (b: Pose3) => func (weight: F32) =>
   ) else do:
     let $math.Quat { x: nx, y: ny, z: nz, w: nw } = math.unit_quat ax ay az aw
     let $math.Quat { x: bx, y: by, z: bz, w: bw } = math.Quat.normalized br
-    break math.nlerp_parts nx ny nz nw bx by bz bw weight
+    return math.nlerp_parts nx ny nz nw bx by bz bw weight
   let from_p = (a.position.x, a.position.y, a.position.z, a.scale.x)
   let to_p = (b.position.x, b.position.y, b.position.z, b.scale.x)
   let t = (weight, weight, weight, weight)

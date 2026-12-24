@@ -6,10 +6,10 @@ const peek = func (world: World) => return &world.other[0..1]
 const both = func (cells: &[U32]) -> (world: World) => return @u32.add cells[0] world.other[0]
 const step = func (world: own World) => return do:
   world.other[0] := 1
-  break world
+  return world
 const run = func (n: U32) => return do:
   let world = $World { counts: #[n, 2], other: #[3] }
   let got = first (narrowed (window world.counts))
   world.counts[0] := got
   world := step world
-  break world.counts[0]
+  return world.counts[0]

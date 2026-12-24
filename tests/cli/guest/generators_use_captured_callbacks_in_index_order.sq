@@ -5,5 +5,5 @@ io const generated = func (offset: U32) : Array U32 => return @array.generate 4 
 io const floating = func (offset: F32) : Array F32 => return @array.generate 3 (func index => return @f32.add (@u32.to_f32 index) offset)
 io const nested = func (offset: U32) : U32 => return do:
   let items = @array.generate 3 (func index => return $Item { value: @u32.add index offset })
-  break (@array.get items 2).value
+  return (@array.get items 2).value
 io const empty = func () : Array U32 => return @array.generate 0 (func (index: U32) : U32 => return @panic "uncalled generator")

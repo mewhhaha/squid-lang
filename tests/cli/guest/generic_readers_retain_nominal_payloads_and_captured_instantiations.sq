@@ -29,18 +29,18 @@ io const region_reuse = func (input: U32) => return do:
     busy := @storage.push self 78
     if busy.at 0 != 77 or busy.at 1 != 78:
       @panic "writer changed a live caller region"
-    break region_writer next (@u32.add input 20)
+    return region_writer next (@u32.add input 20)
   destination := region_writer self (@u32.add input 30)
   destination := do:
     let busy = do:
       let temporary: Array U32 = #[0]
       let kept: Array U32 = #[77]
-      break kept
+      return kept
     let next = region_writer self (@u32.add input 40)
     busy := @storage.push self 78
     if busy.at 0 != 77 or busy.at 1 != 78:
       @panic "writer changed its second scratch region"
-    break next
+    return next
   destination := region_writer self (@u32.add input 50)
   if keeper.at 0 != 123:
     @panic "writer changed a persistent pool"
@@ -111,7 +111,7 @@ const write_large = func (state: own LargeState) -> (amount: U32): LargeState =>
     let rows = self
     if 0 < rows.length:
       rows[0] := @u32.add rows[0] amount
-    break rows
+    return rows
   return state
 const read_large = func (state: LargeState) => return state.long_field.at 0
 io const large_key = func (input: U32) => return do:

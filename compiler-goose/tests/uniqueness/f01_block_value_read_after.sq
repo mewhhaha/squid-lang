@@ -7,7 +7,7 @@ const run = func (flag: Bool) -> (n: U32) => return do:
   let inner = #[1, 2]
   let rows = do:
     if flag:
-      break inner
-    break #[3, 4]
+      return inner
+    return #[3, 4]
   rows[0] := n
-  break @u32.add rows[0] inner[0]
+  return @u32.add rows[0] inner[0]

@@ -6,7 +6,7 @@ const convert = func value => return @type.result "convert" value
 const alias = convert
 io const integer = func () => return do:
   let $Integer value:Integer = alias 41
-  break value
+  return value
 io const floating = func () => return do:
   let $Float value:Float = alias 42
-  break value
+  return value

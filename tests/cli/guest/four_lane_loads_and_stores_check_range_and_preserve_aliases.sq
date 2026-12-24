@@ -4,13 +4,13 @@ io const edited = func (index: U32) : Array F32 => return do:
   let before = values.copy
   values := simd.store index (simd.f32_mul (simd.load index values) (2.0, 2.0, 2.0, 2.0)) values
   if index < before.length and values.length >= 6:
-    break #[before[index], values[0], values[1], values[2], values[3], values[4], values[5]]
-  break #[]
+    return #[before[index], values[0], values[1], values[2], values[3], values[4], values[5]]
+  return #[]
 io const flags = func (index: U32) : U32 => return do:
   let values = #[true, false, true, true, false]
   let (a, b, c, d) = simd.load index values
   let flipped = simd.store index (d, c, b, a) values.copy
   let idx3 = index + 3
   if index < flipped.length and index < values.length and idx3 < flipped.length:
-    break (if flipped[index] then 1 else 0) + (if flipped[idx3] then 2 else 0) + (if values[index] then 4 else 0)
-  break 0
+    return (if flipped[index] then 1 else 0) + (if flipped[idx3] then 2 else 0) + (if values[index] then 4 else 0)
+  return 0

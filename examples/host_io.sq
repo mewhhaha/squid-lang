@@ -6,7 +6,7 @@ func tick value =>
 
 io main (advance: U32 -> U32 ! {Foreign}) => do (@effect.provider (Counter.advance U32) advance):
   use next <- tick 41
-  break next
+  return next
 
 // Reflection describes the requirement; it does not create a capability.
 io const uses_host = @effect.has (@effect.of main) Foreign
@@ -15,4 +15,4 @@ io const uses_host = @effect.has (@effect.of main) Foreign
 const local_counter = @effect.provider (Counter.advance U32) (func value => value + 1)
 io mocked () => do local_counter:
   use next <- tick 41
-  break next
+  return next

@@ -2,17 +2,17 @@ type Pair is data = $Pair (U32,U32)
 type Fields is data = $Fields { first: U32, second: U32 }
 const first = func actual => return do:
   let expected = 7
-  break case actual of
+  return case actual of
     $Pair (expected,^expected) => expected
     _ => 0
 const second = func actual => return do:
   let expected = 7
-  break case actual of
+  return case actual of
     $Pair (^expected,expected) => expected
     _ => 0
 const fields = func actual => return do:
   let expected = 7
-  break case actual of
+  return case actual of
     $Fields { first: expected, second: ^expected } => expected
     _ => 0
 io const first_value = func value => return first ($Pair (value,7))

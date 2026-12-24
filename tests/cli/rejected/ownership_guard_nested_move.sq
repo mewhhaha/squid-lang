@@ -7,7 +7,7 @@ io run (n: U32): #[U32] =>
       let k = case n of
         0 => add xs 3
         _ => #[2]
-      break k.length == 0
+      return k.length == 0
     ) => #[9]
     _ => xs
   return add out 17

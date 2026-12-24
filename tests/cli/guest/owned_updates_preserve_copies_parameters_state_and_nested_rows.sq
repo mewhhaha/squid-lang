@@ -6,43 +6,43 @@ io const copy_snapshot = func () => return do:
   let values = #[1, 2]
   let before = values.copy
   values[1] := 9
-  break @u32.add before[1] values[1]
+  return @u32.add before[1] values[1]
 io const callback = func () => return do:
   let values = #[1, 2]
   let before = values.copy
   let read_before = func () => return before.at 1
   values[1] := 9
-  break @u32.add (read_before ()) values[1]
+  return @u32.add (read_before ()) values[1]
 io const suspended = func () => return do:
   let values = #[1, 2]
   let before = delay values.copy
   values[1] := 9
-  break @u32.add (before ()) values[1]
+  return @u32.add (before ()) values[1]
 io const parameter = func (values: own Array U32) => return do:
   if 1 < values.length:
     values[1] := 9
-  break values
+  return values
 io const global_copy = func () => return do:
   let values = stored.copy
   if 1 < values.length:
     values[1] := 9
-  break @u32.add (stored.at 1) (values.at 1)
+  return @u32.add (stored.at 1) (values.at 1)
 io const retained = func () => return do:
   let values = #[1, 2]
   let state = $Cell values.copy
   values[1] := 9
   let ($Cell before, _) = @state.run state (func () => return ())
-  break @u32.add (before.at 1) values[1]
+  return @u32.add (before.at 1) values[1]
 io const calls = func () => return do:
   let values = #[1, 2]
   let before = read values
   values[1] := 9
-  break @u32.add before values[1]
+  return @u32.add before values[1]
 io const nested = func () => return do:
   let values = #[#[1], #[1]]
   values[0] := do:
     let row = self
     if 0 < row.length:
       row[0] := 9
-    break row
-  break @u32.add (values[0].at 0) (values[1].at 0)
+    return row
+  return @u32.add (values[0].at 0) (values[1].at 0)

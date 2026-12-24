@@ -11,4 +11,4 @@ const run = func (n: U32) => return do:
       break
     rows[i] := n
     i := @u32.add i 1
-  break rows[0]
+  return rows[0]

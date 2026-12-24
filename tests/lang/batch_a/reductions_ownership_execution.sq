@@ -22,7 +22,7 @@ func fold_left step -> initial -> values =>
   return acc
 const retained_node = func () => return do:
   let saved = $End
-  break $Next (func () => return saved)
+  return $Next (func () => return saved)
 const combine = func (left: {sum: U32, node: Node}) => return func (right: {sum: U32, node: Node}) => return {sum: @u32.add left.sum right.sum, node: left.node}
 const inverse = func (value: {sum: U32, node: Node}) => return {sum: @u32.sub 0 value.sum, node: value.node}
 const add = func (left: U32) => return func (right: U32) => return @u32.add left right
@@ -35,12 +35,12 @@ io const monoid = func (count: U32) => return do:
   let node = retained_node ()
   let values = $Mapped { cursor: $Range { current: 0, end: count }, transform: func index => return {sum: index, node} }
   let total = fold_left (func total => return func value => return @u32.add total value.sum) 0 (rolling.monoid combine {sum: 0, node} 31 values)
-  break @u32.add total (validate node)
+  return @u32.add total (validate node)
 io const group = func (count: U32) => return do:
   let node = retained_node ()
   let values = $Mapped { cursor: $Range { current: 0, end: count }, transform: func index => return {sum: index, node} }
   let total = fold_left (func total => return func value => return @u32.add total value.sum) 0 (rolling.group combine inverse {sum: 0, node} 31 values)
-  break @u32.add total (validate node)
+  return @u32.add total (validate node)
 io const update = func (count: U32) => return do:
   let node = retained_node ()
   let initial = {sum: 0, node}
@@ -50,7 +50,7 @@ io const update = func (count: U32) => return do:
     tree := summary.set combine (@u32.rem index 31) {sum: 1, node} self
   let old = summary.query combine initial 0 31 original
   let current = summary.query combine initial 0 31 tree
-  break @u32.add (@u32.add old.sum current.sum) (validate current.node)
+  return @u32.add (@u32.add old.sum current.sum) (validate current.node)
 io const memory = func () : Array U32 => return #[]
 
 @[test.suite]

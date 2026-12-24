@@ -12,4 +12,4 @@ const run = func (n: U32) => return do:
       break
     rows[i] := n
   rows[0] := n
-  break kept[0]
+  return kept[0]

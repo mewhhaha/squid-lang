@@ -9,7 +9,7 @@ const apply_to = func f -> grid => return use f grid
 const pair = func (n: U32) => return do:
   let left = #[n]
   let right = #[n, n]
-  break (left, right)
+  return (left, right)
 const run = func (n: U32) => return do:
   let (left, right) = pair n
-  break @u32.add left[0] right[1]
+  return @u32.add left[0] right[1]

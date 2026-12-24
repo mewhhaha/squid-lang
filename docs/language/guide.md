@@ -45,7 +45,7 @@ Examples are complete modules unless introduced as excerpts or project files.
   updates, `#if` / `#else` compile-time conditionals, field metadata
   (`field.name`, `field.index`, `field.has_default`, `field.default`,
   `field.has_tag`, `field.tag`), and expression-position reflected record
-  builders (`let built: T = #for field in #fields T: ... break value`).
+  builders (`let built: T = #for field in #fields T: ... return value`).
 
 ## Commands
 
@@ -250,8 +250,8 @@ func twice value => return value + value
 func apply_twice transform => return func value => return use transform (transform value)
 io factorial (value: U32) : U32 => return do:
   if value <= 1:
-    break 1
-  break value * factorial (value - 1)
+    return 1
+  return value * factorial (value - 1)
 
 io offset (value: F32): F32 => return value + 1.0
 io answer (value: F32) : F32 => return apply_twice offset (twice value)
@@ -411,7 +411,7 @@ io count (up: Bool) : U32 => return do:
       total := 7
     $Down => do:
       total := 3
-  break total
+  return total
 ```
 
 ```squid
@@ -421,13 +421,13 @@ func add_step amount => return func builder => return case builder of
 func plugin builder => return do:
   builder := add_step 10 self
   builder := add_step 20 self
-  break builder
+  return builder
 
 const application = do:
   let builder = $Builder 0
   builder := plugin self
   builder := add_step 12 self
-  break builder
+  return builder
 
 io answer () => return case application of
   $Builder value => value
@@ -815,10 +815,10 @@ type Pair [left, right] is data = $Pair (left, right)
 type Curried left => type right is data = $Curried (left, right)
 func first (entry: Entry { head: U32, tail: a }) : U32 => return do:
   let $Entry { head } = entry
-  break head
+  return head
 func number (pair: (Curried U32) Bool) => return do:
   let $Curried (value, flag) = pair
-  break value
+  return value
 io answer () => return first ($Entry { head: 42, tail: true })
 ```
 
@@ -966,11 +966,11 @@ type Vec2 is data = $Vec2 { x: F32, y: F32 }
 io const selected = 7
 func length position => return do:
   let $Vec2 { x, y } = position
-  break F32.sqrt (x * x + y * y)
+  return F32.sqrt (x * x + y * y)
 func unpack candidate => return do:
   let $Just value = candidate else:
-    break 0
-  break value
+    return 0
+  return value
 
 io distance () => return length ($Vec2 { y: 4.0, x: 3.0 })
 io classify (key: U32) => return case key, true of
@@ -978,8 +978,8 @@ io classify (key: U32) => return case key, true of
   _, _ => 0
 io conditional () => return do:
   if let $Just (number, true) = $Just (42, true):
-    break number
-  break 0
+    return number
+  return 0
 ```
 
 ## Operators and compile-time associated dispatch
@@ -1133,7 +1133,7 @@ io const different = $Type $Count != $Type $Other
 io compare () => return do:
   let head = $Type $Count
   let witness = $Type ($Count 0)
-  break head == witness
+  return head == witness
 ```
 
 ```squid
@@ -1606,14 +1606,14 @@ type Countdown is data = $Countdown U32
 const Countdown.iter = func (cursor: Countdown) => return cursor
 const Countdown.next = func (cursor: Countdown) => return do:
   let $Countdown remaining = cursor
-  break if remaining == 0 then $Nothing
+  return if remaining == 0 then $Nothing
     else $Just (remaining, $Countdown (remaining - 1))
 
 io sum count => return do:
   let total = 0
   for value in $Countdown count:
     total := self + value
-  break total
+  return total
 ```
 
 Both operations may have effects. Each pull happens before the corresponding
@@ -2324,7 +2324,7 @@ import * as index from "std/index"
 func ranked (keys: #[U32]): #[U32] =>
   return @storage.with_indices keys (func domain => return do:
     let order = index.order_u32 domain
-    break #[domain[i] | i <- order]
+    return #[domain[i] | i <- order]
   )
 ```
 
@@ -2376,7 +2376,7 @@ element or the length does not alias it.
 
 A value moves at its local's last read. When the local is named for the last
 time and that read binds it to another name, puts it in a record, an array or
-a constructor, stores it with `:=`, or returns or breaks with it, the new
+a constructor, stores it with `:=`, or returns it, the new
 holder is unique if the local was: `let cells = #[0, 0]` followed by
 `let grid = $Grid { cells: cells, width: 2 }` leaves `grid.cells` unique when
 `cells` is not read again. A read is the last one when nothing on any path
@@ -2403,7 +2403,7 @@ io successors () => return do:
   let rows = #[1, 2, 3]
   let before = rows.copy
   let updated = set_second rows 20
-  break before[1] + updated[1]
+  return before[1] + updated[1]
 ```
 
 `successors` returns 22: `before` is a copy and keeps the old element, while
@@ -2429,7 +2429,7 @@ io run (n: U32) : U32 => return do:
   if more.length == 0: return 0
   more[0] := 9
   rows[1] := 5
-  break more[0] + rows[1]
+  return more[0] + rows[1]
 ```
 
 For that to hold, each `return` must give a value nothing else holds: a
@@ -2710,7 +2710,7 @@ type World is data = $World { counts: Array U32, size: U32 }
 func World.damage (world: own World) -> (index: U32): World => return do:
   if index >= world.counts.length: return world
   world.counts[index] := world.counts[index] + 1
-  break world
+  return world
 
 io run (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0, 0], size: 3 }
@@ -2718,7 +2718,7 @@ io run (n: U32) : U32 => return do:
     world := world.damage 2
   if world.counts.length < 3: return 0
   world.counts[0] := world.size
-  break world.counts[0] * 10 + world.counts[2]
+  return world.counts[0] * 10 + world.counts[2]
 ```
 
 No array is copied in `run`. The rules:
@@ -2749,7 +2749,7 @@ type Hooks is data = $Hooks { step: own World -> U32 -> World }
 func run (hooks: Hooks) -> (world: own World): World => return do:
   for index in 0..world.size:
     world := hooks.step world index
-  break world
+  return world
 ```
 
 A parameter can be taken over without naming its type: `func step (own
@@ -2765,7 +2765,7 @@ compiler that the function takes the argument over:
 func twice step -> (own state) => return do:
   state := step (own state) 1
   state := step (own state) 2
-  break state
+  return state
 ```
 
 A field of a local can be given as well, when the local alone holds its
@@ -2831,7 +2831,7 @@ type comes from the record it is called with:
 func count (own access) => return do:
   access.log[0] := access.log[0] + 1
   access.log := @storage.push self 7
-  break access
+  return access
 ```
 
 A value whose type is not known inside a function (a parameter written
@@ -2946,7 +2946,7 @@ io snapshot () => return do:
   let values = #[1, 2]
   let original = values.copy
   values[0] := self + 40
-  break original[0] + values[0]
+  return original[0] + values[0]
 func checked index => return squares.get(index)
 ```
 
@@ -3210,16 +3210,16 @@ type Reader a is effect = { ask: Unit -> a }
 func read_twice () => return do:
   use first <- Reader.ask U32 ()
   use second <- Reader.ask U32 ()
-  break first + second
+  return first + second
 
 const reader = @effect.provider (Reader.ask U32) (func () => return 21)
 io mocked () => return do reader:
   use answer <- read_twice ()
-  break answer
+  return answer
 
 io main (read: Unit -> U32 ! {Foreign}) => return do (@effect.provider (Reader.ask U32) read):
   use answer <- read_twice ()
-  break answer
+  return answer
 
 io const uses_host = @effect.has (@effect.of main) Foreign
 ```
@@ -3374,12 +3374,12 @@ type Get a is effect = Unit -> a
 func increment () => return do:
   use count <- State.get U32 ()
   use State.set U32 (count + 1)
-  break count
+  return count
 
 io counted () => return do:
   let (next, previous) = do (@effect.state (State.get U32) (State.set U32) 41):
     return use increment ()
-  break next + previous
+  return next + previous
 
 const fixed = @effect.provider (Get U32) (func () => return 7)
 io read_fixed () => return do fixed:
@@ -3412,11 +3412,11 @@ func set value => return State.set value
 func increment () => return do:
   use counter <- get $Counter
   let $Counter value = counter
-  break set ($Counter (value + 1))
+  return set ($Counter (value + 1))
 
 io answer () => return do:
   let ($Counter next, _) = @effect.run State.get State.set ($Counter 41) increment
-  break next
+  return next
 ```
 
 `State.set value` infers the family argument from `value`. `State.get ()` infers
@@ -3635,12 +3635,12 @@ constants and fully applied named functions, including imports. Integer
 arithmetic wraps as in Wasm. Integer division by zero fails compilation.
 
 `#do:` is shorthand for `#run do:`. Its local statements execute at compile
-time, and `break` supplies the resulting value:
+time, and `return` supplies the resulting value:
 
 ```squid
 io answer () => return #do:
   let base = 40
-  break base + 2
+  return base + 2
 ```
 
 Both forms can use bindings created inside the staged expression. A runtime
@@ -3663,7 +3663,7 @@ func header file => return do:
   return { magic, size: bytes.length }
 io icon_size () => return #do:
   let image = header icon
-  break image.size
+  return image.size
 ```
 
 The project records the selected files and definitions from the branches it
@@ -3677,7 +3677,7 @@ Compile-time reflection supports `#for field in #fields T:`,
 reads, `val.(field) := expr` reflected updates, field metadata (`field.name`,
 `field.index`, `field.has_default`, `field.default`, `field.has_tag`,
 `field.tag`), and expression-position reflected record builders (`let built: T =
-#for field in #fields T: ... break value`):
+#for field in #fields T: ... return value`):
 
 ```squid
 type Config is data = $Config {
@@ -3688,14 +3688,18 @@ type Config is data = $Config {
 func default_record (): t =>
   return #for field in #fields t:
     #if field.has_default:
-      break field.default
+      return field.default
     #else:
-      break field.index
+      return field.index
 
 io area (): U32 =>
   let cfg: Config = default_record ()
   return cfg.width * cfg.height
 ```
+
+Each field of such a builder is a result scope of its own: `return value`
+supplies that field, and every path must supply one. Use `return[name] value`
+to leave the enclosing function `name` from inside the builder.
 
 All owned arrays share the unified `#[T]` (`Array T`) type and literal syntax,
 with in-place element writes and dynamic growth/truncation:
@@ -3911,7 +3915,7 @@ Use `Char.try_from byte` for an unrestricted byte and handle `$Nothing`.
 io normalized (first: U32) => return from first / 6555.0
 io explicit (value: U32) => return do:
   let converted: F32 = from value
-  break converted
+  return converted
 io const different = if :1 == :2.0 then false else true
 ```
 

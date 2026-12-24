@@ -3,7 +3,7 @@
 const ignore = func value => return 42
 const twice = func value => return do:
   let saved = value ()
-  break @u32.add saved saved
+  return @u32.add saved saved
 io const skipped = func () => return ignore $ func () => return @panic "unused callback"
 io const repeated = func (value: U32) => return twice $ func () => return @u32.add value 1
 io const generated = func (value: U32) => return do:

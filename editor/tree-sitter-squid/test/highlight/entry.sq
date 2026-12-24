@@ -17,7 +17,7 @@ const io = func io => return io
 const read = func value => return do:
   let io = value
 //    ^ variable
-  break io
+  return io
 //      ^ variable
 
 io

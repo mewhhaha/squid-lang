@@ -3,4 +3,4 @@ const missing = func value => return value.no_such_member
 const packed = (identity, missing)
 io const answer = func () => return do:
   let unused = (identity, packed)
-  break 42
+  return 42

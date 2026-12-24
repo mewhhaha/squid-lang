@@ -7,4 +7,4 @@ io const integer = func (value: U32) => return apply (compose (plus 2) (plus 3))
 io const floating = func (value: F32) => return apply (func item => return @f32.add item 0.5) value
 io const answer = func (value: U32) => return do @effect.provider Read (func () => return value):
   use result <- reading ()
-  break @u32.add result 5
+  return @u32.add result 5

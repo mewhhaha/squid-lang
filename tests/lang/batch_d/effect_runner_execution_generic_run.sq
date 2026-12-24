@@ -6,8 +6,8 @@ io const answer = func () => return do:
   let (next,previous) = run 41 (func () => return do:
     use previous <- State.get ()
     use State.set (@u32.add previous 1)
-    break previous)
-  break @u32.add next previous
+    return previous)
+  return @u32.add next previous
 
 @[test.suite]
 test "effect runner: generic run":

@@ -4,4 +4,4 @@ io const bad = func (flag: Bool) => return do:
   let right: Array U32 = #[42]
   let reference = if flag then &left[0] else &right[0]
   let shrunk = @storage.truncate right 0
-  break @storage.load reference
+  return @storage.load reference

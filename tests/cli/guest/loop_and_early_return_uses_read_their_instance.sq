@@ -8,5 +8,5 @@ io const main = func (x: U32) => return do:
   let (_, fraction) = k 1.5
   if fraction > 1.0:
     let (c, _) = k 2
-    break total + c
-  break total
+    return total + c
+  return total

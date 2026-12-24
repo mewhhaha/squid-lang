@@ -1,4 +1,4 @@
 // rejects: product_arity
 io const answer=func()=> return do:
   let (x,y,z)=(1,2)
-  break x
+  return x

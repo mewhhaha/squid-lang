@@ -9,4 +9,4 @@ func shifted v => return (v + $Vec3 { x: 1.0, y: 2.0, z: 3.0 }) * 2.0
 io vec (n: F32): F32 => return do:
   let v = shifted ($Vec3 { x: n, y: 0.0, z: 0.0 })
   let w = v - $Vec3 { x: 1.0, y: 1.0, z: 1.0 }
-  break w.x + w.y + w.z + v.length_squared
+  return w.x + w.y + w.z + v.length_squared

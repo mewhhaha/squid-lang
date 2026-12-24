@@ -10,7 +10,7 @@ io const empty = func () : Array U32 => return #[b | a <- #[], b <- #[1 / 0]]
 io const skip = func () : Array U32 => return #[y | x <- #[1, 2], false, let y = 1 / 0]
 io const shadow = func (x: U32) => return do:
   let ys = #[y | x <- #[x, x + 1], let y = x + 10]
-  break #[x, ys.at 0, ys.at 1]
+  return #[x, ys.at 0, ys.at 1]
 io const captured = func (xs: Array U32) => return
   #[xs.at 0 + x | x <- xs]
 

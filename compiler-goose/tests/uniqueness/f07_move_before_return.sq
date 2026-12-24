@@ -10,4 +10,4 @@ const run = func (flag: Bool) -> (n: U32) => return do:
     renamed[0] := n
     return renamed[0]
   rows[1] := n
-  break rows[1]
+  return rows[1]

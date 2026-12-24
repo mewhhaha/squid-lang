@@ -17,4 +17,4 @@ const run = func (n: U32) => return do:
       seen := rows
       continue
     rows[i] := n
-  break seen[0]
+  return seen[0]

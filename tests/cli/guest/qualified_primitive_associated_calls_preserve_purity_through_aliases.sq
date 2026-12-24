@@ -1,7 +1,7 @@
 type Tick is effect = Unit -> Unit
 const twice: a -> a ! {Tick} where { associated "add" a a a ! {} } = func value => return do:
   use Tick ()
-  break @type.call "add" value value
+  return @type.call "add" value value
 io const answer = func () => return do (@effect.provider Tick (func () => return ())):
   let alias=twice
   return use alias 21

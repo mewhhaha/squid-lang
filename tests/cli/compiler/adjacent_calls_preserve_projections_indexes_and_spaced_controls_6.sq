@@ -1,4 +1,4 @@
 type Action is data = $Action { run: U32 -> U32 }
 io const answer = func () => return do:
   let action = $Action { run: func value => return @u32.add value 2 }
-  break action.run(40)
+  return action.run(40)

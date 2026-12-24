@@ -5,4 +5,4 @@ const Box.add: Box -> U32 -> U32 = func box => return func offset => return case
 const reader = @effect.provider Read (func () => return 2)
 io const answer = func () => return do reader:
   use offset <- Read ()
-  break ($Box 40).add offset
+  return ($Box 40).add offset

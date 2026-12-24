@@ -6,22 +6,22 @@ io const run = func (count: U32) => return do:
   let (_, old) = do local:
     use value <- State.get (Array U32) ()
     use State.set (Array U32) #[90, 91]
-    break value
+    return value
   for index in 0..count:
     let pressure = @array.fill 8192 index
     if pressure[8191] != index:
       @panic "lost pressure"
-  break old
+  return old
 io const failed = func (host: Array U32 -> Unit ! {Foreign}) => return do:
   let local = @effect.state (State.get (Array U32)) (State.set (Array U32)) #[7, 42]
   let (_, old) = do local:
     use value <- State.get (Array U32) ()
     use State.set (Array U32) #[90, 91]
-    break value
+    return value
   use host old
-  break old.at 1
+  return old.at 1
 io const floating = func () => return do:
   let local = @effect.state (State.get F32) (State.set F32) (-0.0)
   let (_, value) = do local:
     return use State.get F32 ()
-  break value
+  return value

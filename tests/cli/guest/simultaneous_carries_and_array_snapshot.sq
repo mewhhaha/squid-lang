@@ -5,7 +5,7 @@ io const swap = func () => return do:
     let before = first
     first := second
     second := before
-  break @u32.add (@u32.mul first 10) second
+  return @u32.add (@u32.mul first 10) second
 io const branch = func () => return do:
   let total = 0
   for index in 0..4:
@@ -13,23 +13,23 @@ io const branch = func () => return do:
       total := @u32.add self 1
     else:
       total := @u32.add self 10
-  break total
+  return total
 io const shadow_break = func () => return do:
   let total = 0
   for ever:
     total := @u32.add self 1
     total := 99
     break
-  break total
+  return total
 io const snapshot = func () => return do:
   let values = #[1, 2]
   let total = 0
   for value in values:
     values := #[99]
     total := @u32.add self value
-  break total
+  return total
 io const floating = func () => return do:
   let total = 0.0
   for value in #[1.0, 1.5, 2.0]:
     total := @f32.add self value
-  break total
+  return total

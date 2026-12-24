@@ -7,4 +7,4 @@ const keep = func (handlers: own Array (U32 -> U32)) -> (visit: U32 -> U32) => r
 const run = func (n: U32) => return do:
   let handlers: Array (U32 -> U32) = #[]
   let _ = keep handlers (func k => return @u32.add k n)
-  break n
+  return n

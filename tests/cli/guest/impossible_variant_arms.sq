@@ -5,7 +5,7 @@ const count = func (choice: Choice): U32 => return case choice of
     let total = 0
     for value in rows:
       total := self + value
-    break total
+    return total
 io const answer = func (): U32 => return do:
   let marker: Array U32 = #[]
   let rows: Array Choice = #[$No]

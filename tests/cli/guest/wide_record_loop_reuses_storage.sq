@@ -5,11 +5,11 @@ func step (world: own Wide): Wide => return do:
     let xs = self
     if 0 < xs.length:
       xs[0] := xs[0] + 1
-    break xs
-  break world
+    return xs
+  return world
 func counted (world: own Wide) => return do:
   world := step world
-  break (world.f0.at 0, world)
+  return (world.f0.at 0, world)
 io updated (n: U32) : U32 => return do:
   let world = wide ()
   for 0 .. n:
@@ -17,13 +17,13 @@ io updated (n: U32) : U32 => return do:
       let xs = self
       if 0 < xs.length:
         xs[0] := xs[0] + 2
-      break xs
-  break world.f1.at 0
+      return xs
+  return world.f1.at 0
 io handed (n: U32) : U32 => return do:
   let world = wide ()
   for 0 .. n:
     world := step world
-  break world.f0.at 0
+  return world.f0.at 0
 io paired (n: U32) : U32 => return do:
   let world = wide ()
   let seen = 0
@@ -31,4 +31,4 @@ io paired (n: U32) : U32 => return do:
     let (count, next) = counted world
     world := next
     seen := count
-  break seen + world.f0.at 0
+  return seen + world.f0.at 0

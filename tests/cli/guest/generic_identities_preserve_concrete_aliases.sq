@@ -1,9 +1,9 @@
 type Choice [a, b] is data = $Left a | $Right b
 const reconstruct = func candidate => return case candidate of
   $Left value => do:
-    break $Left value
+    return $Left value
   $Right error => do:
-    break $Right error
+    return $Right error
 io const phantom = func (value: U32) => return case reconstruct ($Left value) of
   $Left result => result
   $Right _ => 0
@@ -11,9 +11,9 @@ io const retagged = func (value: U32) => return do:
   let candidate = $Left value
   let changed = case candidate of
     $Left payload => do:
-      break $Right payload
+      return $Right payload
     $Right payload => $Right payload
-  break case changed of
+  return case changed of
     $Left payload => payload
     $Right payload => @u32.add payload 100
 const holder = func () => return { identity: func x => return x, g: 4 }
@@ -28,9 +28,9 @@ io const alias = func (seed: U32) => return do:
     let aliased = forward original
     kept := forward aliased
   let final = forward kept
-  break if @u32.lt 1023 (@array.length final) then @array.get final 1023 else 0
+  return if @u32.lt 1023 (@array.length final) then @array.get final 1023 else 0
 io const captured = func (seed: U32) => return do:
   let original = @array.fill 1024 seed
   let alias = forward original
   let read = func () => return if @u32.lt 1023 (@array.length alias) then @array.get alias 1023 else 0
-  break read ()
+  return read ()

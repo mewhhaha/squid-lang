@@ -51,14 +51,14 @@ io branch_return_fbip (iters: U32): U32 =>
 io block_break_fbip (iters: U32): U32 =>
   let cur = do:
     let init = make_active 2 4 6 8
-    break init
+    return init
   for idx in 0..iters:
     cur := case cur of
       $Active { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r } => do:
         let next_a = a + 1
-        break $Active { a: next_a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r }
+        return $Active { a: next_a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r }
       $Paused { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r } => do:
-        break $Paused { a: a + 2, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r }
+        return $Paused { a: a + 2, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r }
   return sum_state cur
 
 // Aliasing soundness: when cur is referenced twice, FBIP must NOT fire.

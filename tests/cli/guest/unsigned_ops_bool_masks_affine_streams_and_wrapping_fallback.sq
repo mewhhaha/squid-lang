@@ -3,15 +3,15 @@ func mix_u32 (x: U32) -> (k: U32) : U32 => return do:
   let b = U32.bit_not (a & 0x0f0f0f0f) | (a << 3)
   let c = min a b
   let d = max a b
-  break c + (d - x)
+  return c + (d - x)
 
 io spark_u32 (n: U32) : #[U32] => return do:
   let shift: U32 = 5
-  break @spark #[mix_u32 (i + 0xfffffffd) shift | i <- 0..n]
+  return @spark #[mix_u32 (i + 0xfffffffd) shift | i <- 0..n]
 
 io scalar_u32 (n: U32) : #[U32] => return do:
   let shift: U32 = 5
-  break @array.generate n (func (i: U32) : U32 => return mix_u32 (i + 0xfffffffd) shift)
+  return @array.generate n (func (i: U32) : U32 => return mix_u32 (i + 0xfffffffd) shift)
 
 // Strict Bool mask normalization: #[Bool] load -> not/and/or/eq/ne/if -> #[Bool] store.
 // Verify stored words in linear memory are STRICTLY 0 or 1 (never 0xffffffff) by
@@ -20,10 +20,10 @@ io spark_bool_strict (n: U32) : #[U32] => return do:
   let a = @spark #[(i & 1) == 0 | i <- 0..n]
   let b = @spark #[(i & 2) != 0 | i <- 0..n]
   if a.length < n or b.length < n:
-    break #[]
+    return #[]
   let flag: Bool = (n & 1) == 1
   let c = @spark #[if flag then ((Bool.not a[i]) and b[i]) or (a[i] == b[i]) else (a[i] != b[i]) | i <- 0..n]
-  break @array.generate n (func (i: U32) : U32 => return
+  return @array.generate n (func (i: U32) : U32 => return
     if i < c.length then (if c[i] == true then 1 else if c[i] == false then 0 else 99) else 99)
 
 // Range-affine stream with offset + wrapping-safe fallback!
@@ -31,25 +31,25 @@ const table: #[U32] = #[10, 20, 30, 40, 50, 60, 70, 80, 90]
 
 io affine_normal (offset: U32) : #[U32] => return do:
   if offset > 3:
-    break #[]
-  break @spark #[table[offset + i] + table[i + 1] | i <- 0..6]
+    return #[]
+  return @spark #[table[offset + i] + table[i + 1] | i <- 0..6]
 
 // Unsigned wrap: offset = 0xfffffffe, start = 2 -> offset + start wraps to 0!
 // Pre-loop proof detects wrap (base_idx < offset) and falls back to scalar loop.
 io affine_wrap_ok (unused: U32) : #[U32] => return do:
   let off: U32 = 0xfffffffe
-  break @spark #[table.at (off + i) | i <- 2..7]
+  return @spark #[table.at (off + i) | i <- 2..7]
 
 // Conditional short-array guard: arr.len == 3 < 8 -> pre-loop proof fails,
 // falls back cleanly to scalar loop so out-of-bounds lane NEVER executes!
 io affine_short_guarded (unused: U32) : #[U32] => return do:
   let short = #[11, 22, 33]
-  break @spark #[if i < short.length then short[i] else 99 | i <- 0..8]
+  return @spark #[if i < short.length then short[i] else 99 | i <- 0..8]
 
 // Array-generator gather falls back to scalar cleanly.
 io gather_fallback (unused: U32) : #[U32] => return do:
   let idxs = #[4, 1, 7, 0, 2]
-  break @spark #[if x < table.length then table[x] else 0 | x <- idxs]
+  return @spark #[if x < table.length then table[x] else 0 | x <- idxs]
 
 // Integer division and trapping logical RHS fall back to scalar preserving exact trap order.
 io guarded_div (xs: #[U32]) : #[U32] => return
@@ -57,7 +57,7 @@ io guarded_div (xs: #[U32]) : #[U32] => return
 
 io guarded_and_div (xs: #[U32]) : #[U32] => return do:
   let flags = @spark #[x != 0 and (100 / x > 10) | x <- xs]
-  break @spark #[if f then 1 else 0 | f <- flags]
+  return @spark #[if f then 1 else 0 | f <- flags]
 
 io trap_div (xs: #[U32]) : #[U32] => return
   @spark #[100 / x | x <- xs]
@@ -66,10 +66,10 @@ io trap_div (xs: #[U32]) : #[U32] => return
 io nested_spark (unused: U32) : #[U32] => return do:
   let rows = @spark #[@spark #[r * 10 + c | c <- 0..5] | r <- 0..3]
   if rows.length < 3:
-    break #[]
+    return #[]
   let r0 = rows[0]
   let r1 = rows[1]
   let r2 = rows[2]
   if r0.length < 5 or r1.length < 3 or r2.length < 5:
-    break #[]
-  break #[r0[0], r0[4], r1[2], r2[4]]
+    return #[]
+  return #[r0[0], r0[4], r1[2], r2[4]]

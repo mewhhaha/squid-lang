@@ -10,13 +10,13 @@ const checked = func computation => return do:
       effect Validate.check value =>
 //    ^ keyword.storage.type
         if value == 0:
-          break 0
+          return 0
         yield value
 //      ^ keyword.control.return
       complete value =>
 //    ^ keyword.control
 //             ^ variable.parameter
-        break value
+        return value
 
 const cancelled = func computation => return do:
   for request in @requests computation:
@@ -26,16 +26,16 @@ const cancelled = func computation => return do:
 //      ^ keyword.control.return
       complete _ =>
         break
-  break 0
+  return 0
 
 complete $Just value =>
 // <- keyword.control
 //       ^^^^ constructor
 //            ^^^^^ variable.parameter
-  break value
+  return value
 
 complete $Ok ($Done value) =>
 // <- keyword.control
 //       ^^ constructor
 //            ^^^^ constructor
-  break value
+  return value

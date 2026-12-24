@@ -2,4 +2,4 @@ type Tick is effect = {read:Unit -> F32}
 io const answer = func (host:Unit -> F32 ! {Foreign}) => return do (@effect.provider Tick.read (func () => return 1.0)):
     use value <- host ()
     use increment <- Tick.read ()
-    break @f32.add value increment
+    return @f32.add value increment

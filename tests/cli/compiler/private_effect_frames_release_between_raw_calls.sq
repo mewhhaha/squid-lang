@@ -5,6 +5,6 @@ io const exercise = func (input: Array U32) => return do:
   let (state, value) = do provider:
     use State.set U32 (seed + 1)
     use current <- State.get U32 ()
-    break current
-  break state + value
+    return current
+  return state + value
 io const memory = func () : Array U32 => return #[]

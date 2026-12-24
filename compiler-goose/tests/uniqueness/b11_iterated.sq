@@ -9,4 +9,4 @@ const run = func (n: U32) => return do:
   for value in rows:
     total := @u32.add total value
     rows[0] := n
-  break rows
+  return rows

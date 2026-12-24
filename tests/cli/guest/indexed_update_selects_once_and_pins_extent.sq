@@ -3,5 +3,5 @@ io const answer = func () => return do:
   let values: Array U32 = #[40]
   values[(do:
     calls[0] := self + 1
-    break 0) % 1] := self + calls[0] + 1
+    return 0) % 1] := self + calls[0] + 1
   return values[0]

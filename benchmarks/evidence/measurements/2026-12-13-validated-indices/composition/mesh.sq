@@ -7,7 +7,7 @@ pub func lexicographic (vertices: &[Point3]): #[U32] =>
     let by_z = index.reorder_f32 (func i => vs[i].z) (index.all_view vs)
     let by_y = index.reorder_f32 (func i => vs[i].y) by_z
     let by_x = index.reorder_f32 (func i => vs[i].x) by_y
-    break @array.generate by_x.length (func (i: U32) => index.to_u32 by_x[i])
+    return @array.generate by_x.length (func (i: U32) => index.to_u32 by_x[i])
   )
 
 func coord (i: U32): F32 =>

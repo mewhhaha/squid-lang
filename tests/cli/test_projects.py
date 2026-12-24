@@ -1174,7 +1174,7 @@ io answer (n: U32): U32 => return do:
         fanout = "".join(f"const g_{i} = func x => return x + x\n" for i in range(128))
         fanout += "io const main = func (x: U32) => return do:\n  let whole = 0\n  let fraction = 0.0\n"
         fanout += "".join(f"  whole := self + g_{i} x\n  fraction := self + g_{i} 1.0\n" for i in range(128))
-        fanout += "  if fraction > 1.0:\n    break whole + 1\n  break whole\n"
+        fanout += "  if fraction > 1.0:\n    return whole + 1\n  return whole\n"
         # Preserve the measured type-node and allocation budgets, independent of host speed.
         cases = [(chain(128, mono), 10461, 6350930, 150), (chain(64), 15068, 8536992, 105),
                  (chain(8, diamond=True), 10150, 3357343, 105), (fanout, 18554, 10786346, 150)]

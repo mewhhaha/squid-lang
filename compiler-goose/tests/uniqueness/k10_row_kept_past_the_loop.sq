@@ -6,11 +6,11 @@ const peek = func (world: World) => return &world.other[0..1]
 const both = func (cells: &[U32]) -> (world: World) => return @u32.add cells[0] world.other[0]
 const step = func (world: own World) => return do:
   world.other[0] := 1
-  break world
+  return world
 const run = func (n: U32) => return do:
   let grid = #[#[1, 2], #[3, 4]]
   let last = #[0]
   for row in grid:
     last := row
   grid[0][0] := n
-  break last[0]
+  return last[0]

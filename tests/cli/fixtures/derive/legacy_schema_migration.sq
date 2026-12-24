@@ -93,7 +93,7 @@ const Ticket.Codec: _derive_codec.Codec Ticket = {
 io const encode_v2 = func () => return _derive_codec.encode ($Ticket { active: true, number: 42 })
 io const decode_v2 = func (words: Array U32) : U32 => return do:
   let decoded: Maybe Ticket = _derive_codec.Codec.decode words
-  break case decoded of
+  return case decoded of
     $Just ($Ticket { active: true, number: number }) => number
     _ => 0
 // The application owns migration from its published version 1 layout.
@@ -104,4 +104,4 @@ io const migrate_v1 = func (words: Array U32) : Array U32 => return do:
     return #[]
   if words[6] != 20 or words[7] != 1:
     return #[]
-  break _derive_codec.encode ($Ticket { active: words[5] == 1, number: words[8] })
+  return _derive_codec.encode ($Ticket { active: words[5] == 1, number: words[8] })

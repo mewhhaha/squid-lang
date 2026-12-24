@@ -7,26 +7,26 @@ io fields (n: U32): U32 => return do:
   let w = wide n
   let w2 = w
   w2.b := 100
-  break sum w + sum w2
+  return sum w + sum w2
 io nested (n: U32): U32 => return do:
   let o = $Outer { left: wide n, right: wide (n + 10), tag: 3 }
   o.left.a := 50
-  break o.left.a + o.right.a + o.tag + o.left.r
+  return o.left.a + o.right.a + o.tag + o.left.r
 io stored (n: U32): U32 => return do:
   let items: Array Wide = #[wide 1]
   items := @storage.push self (wide n)
   items[0].a := 77
   let first = items[0]
   let second = items[1]
-  break first.a + second.r + items.length
+  return first.a + second.r + items.length
 io carried (n: U32): U32 => return do:
   let w = wide 0
   for i in 0..n:
     w.a := self + i
     w.r := self + 1
-  break w.a * 10 + w.r
+  return w.a * 10 + w.r
 io chosen (n: U32): U32 => return do:
   let c = if n > 3 then $Big (wide n) else $Small n
-  break case c of
+  return case c of
     $Big w => w.r
     $Small s => s + 1000

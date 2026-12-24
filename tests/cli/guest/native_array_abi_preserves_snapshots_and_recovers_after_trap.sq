@@ -6,4 +6,4 @@ io const length = func (values: Array F32) : U32 => return @array.length values
 io const alias = func (value: U32) : U32 => return do:
   let before = #[value, 2]
   let after = @array.set before 0 40
-  break @u32.add (before.at 0) (after.at 0)
+  return @u32.add (before.at 0) (after.at 0)

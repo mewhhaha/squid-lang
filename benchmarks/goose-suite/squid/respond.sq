@@ -111,7 +111,7 @@ const FIXED_DELTAS: #[U64] = do:
   for i in 0..5:
     middle[8] := (49 + i).to_u8
     table := fragment_offsets self (HASH_QTY + i * 256) middle FNV_POW_18
-  break table
+  return table
 
 func fnv_fixed (h: U64) -> (base: U32) -> (factor: U64): U64 =>
   return h * factor + FIXED_DELTAS.at (base + (h.to_u32 & 255))

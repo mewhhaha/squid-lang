@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
   world.counts[0] := got
   let again = window world.counts
   world.counts[1] := 7
-  break @u32.add again[0] world.counts[1]
+  return @u32.add again[0] world.counts[1]

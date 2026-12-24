@@ -7,4 +7,4 @@ const run = func (n: U32) => return do:
   world.rows[0] := @u32.add world.rows[0] world.marks[0]
   let (rows, marks) = split world
   rows[0] := @u32.add rows[0] marks[0]
-  break rows[0]
+  return rows[0]

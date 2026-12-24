@@ -12,7 +12,7 @@ func maybe_at (at: U32): Maybe U32 => if at == 1 then $Just 10 else $Nothing
 
 func make_has_arr (): HasArr =>
   return #for f in #fields HasArr:
-    break f.default
+    return f.default
 
 io test_staging_eq (): U32 =>
   let c_negz = if #run (eq 0.0 (-0.0)) then 1 else 0
@@ -37,29 +37,29 @@ io test_carries (): U32 =>
   let p1: Pair = #for f in #fields Pair:
     let $Just v = maybe_at at1 else:
       at1 := at1 + 1
-      break 7
-    break v
+      return 7
+    return v
   let at2: U32 = 0
   let p2: Pair = { a: 0, b: 0 }
   p2 := #for f in #fields Pair:
     at2 := at2 + 1
-    break at2
+    return at2
   let at3: U32 = 0
   let arr: #[Pair] = #[{ a: 0, b: 0 }]
   arr[0] := #for f in #fields Pair:
     at3 := at3 + 1
-    break at3
+    return at3
   let at4: U32 = 0
   let p4: Pair = case true of
     true => #for f in #fields Pair:
       at4 := at4 + 1
-      break at4
+      return at4
     false => { a: 0, b: 0 }
   return misses * 1000000 + (p1.a * 1000 + p1.b * 10 + at1) + (p2.a * 100 + p2.b * 10 + at2) * 1 + (arr[0].a * 100 + arr[0].b * 10 + at3) * 1 + (p4.a * 100 + p4.b * 10 + at4) * 1
 
 io test_comptime_misc (): U32 =>
   let w: Wrap U32 = #for f in #fields (Wrap U32):
-    break f.default
+    return f.default
   let ha = make_has_arr ()
   let h: Holder = { a: #[10], b: #[20] }
   #for f in #fields Holder:

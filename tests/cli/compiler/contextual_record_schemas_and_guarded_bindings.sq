@@ -5,12 +5,12 @@ io const empty=func()=> return case $Empty {} of
   $Empty {}=>42
 io const selected=func (value:U32)=> return do:
   let $Some chosen= $Some value else:
-    break 0
-  break chosen
+    return 0
+  return chosen
 io const reordered=func (value:U32)=> return case $Pair {y:2,x:value} of
   $Pair {x}=>x
 io const generic=func()=> return do:
   let identity=func value=> return value
   let first=identity 42
   let second=identity 1.5
-  break first
+  return first

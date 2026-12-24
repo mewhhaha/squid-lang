@@ -24,7 +24,7 @@ func mix_intent (hash: U32) -> (intent: plan.Intent): U32 =>
     $plan.Idle => mix hash 0
     $plan.Collect handle => do:
       let (region, origin, slot, generation) = handles.benchmark_words handle
-      break mix (mix (mix (mix (mix hash 1) region) origin) slot) generation
+      return mix (mix (mix (mix (mix hash 1) region) origin) slot) generation
     $plan.Deliver home => mix (mix hash 2) (plan.home_word home)
     $plan.Rest home => mix (mix hash 3) (plan.home_word home)
 

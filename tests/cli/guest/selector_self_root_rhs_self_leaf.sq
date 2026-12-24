@@ -1,4 +1,4 @@
 io const run = func () : U32 => return do:
   let values = #[1, 41]
   values[@u32.sub (@array.length self) 1] := @u32.add self 1
-  break values[1]
+  return values[1]

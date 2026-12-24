@@ -4,5 +4,5 @@ io const answer = func () => return do:
   let box = $Box { value: 41 }
   let bound = box.plus
   box.value := 99
-  break bound 1
+  return bound 1
 io const folded = answer ()

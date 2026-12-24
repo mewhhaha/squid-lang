@@ -3,5 +3,5 @@ io read (values: #[U32]): U32 =>
   let other = @freeze #[7]
   return @storage.with_indices values (func left => return do:
     let proof = @storage.index left 0
-    break @storage.with_indices other (func right => right[proof])
+    return @storage.with_indices other (func right => right[proof])
   )

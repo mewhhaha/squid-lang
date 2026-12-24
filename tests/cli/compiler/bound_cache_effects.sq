@@ -7,7 +7,7 @@ io const answer = func () => return do provider:
   let pure = call (func value => return @u32.add value 40)
   use effectful <- call (func value => return do:
     use seed <- Read.get ()
-    break @u32.add seed value
+    return @u32.add seed value
   )
-  break @u32.add pure effectful
+  return @u32.add pure effectful
 io const folded = answer ()

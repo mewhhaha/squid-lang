@@ -4,4 +4,4 @@ io const run = func (send: U32 -> U32 ! {Foreign}) => return do:
     for y in 1..3:
       use value <- send (x * 10 + y)
       result := #[...self, value]
-  break result
+  return result

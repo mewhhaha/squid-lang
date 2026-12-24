@@ -50,7 +50,7 @@ io test_extend_nested (): #[U32] =>
     let row = self
     if 0 < row.length:
       row[0] := 99
-    break row
+    return row
   return #[src[0].at 0, dst[0].at 0, dst[1].at 1]
 
 io test_fork_rollback (): #[U32] =>

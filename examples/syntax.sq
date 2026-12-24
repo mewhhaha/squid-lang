@@ -82,4 +82,4 @@ const local_counter = @effect.provider (Counter.advance U32) (func value => valu
 
 io provider_example () => do local_counter:
   use next <- Counter.advance U32 41
-  break next
+  return next

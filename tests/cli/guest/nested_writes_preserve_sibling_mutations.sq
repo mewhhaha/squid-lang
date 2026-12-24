@@ -4,5 +4,5 @@ io const answer = func (): Array U32 => return do:
   rows[0].point.x := do:
     rows[0].point.z := 9
     rows[0].count := 4
-    break self + 1
+    return self + 1
   return #[rows[0].point.x, rows[0].point.z, rows[0].count]

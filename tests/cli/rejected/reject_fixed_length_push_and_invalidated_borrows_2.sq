@@ -4,4 +4,4 @@ io const bad = func () => return do:
   let first = &items[0]
   let alias = items
   let shrunk = @storage.truncate alias 0
-  break @storage.load first
+  return @storage.load first

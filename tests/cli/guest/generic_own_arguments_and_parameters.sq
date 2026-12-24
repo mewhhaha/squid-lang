@@ -4,34 +4,34 @@ func damage (world: own World) -> (index: U32): World => return do:
     let counts = self
     if index < counts.length:
       counts[index] := counts[index] + 1
-    break counts
-  break world
+    return counts
+  return world
 func fill (rows: own Array U32) -> (n: U32): Array U32 => return do:
   for i in 0..rows.length:
     rows[i] := n
-  break rows
+  return rows
 const first = func (rows: Array U32) => return rows.at 0
 func World.grow (world: own World) -> (amount: U32): World => return do:
   world.size := world.size + amount
   world.counts := self.replace 0 world.size
-  break world
+  return world
 func twice step -> (own state) => return do:
   state := step (own state) 1
   state := step own state 2
-  break state
+  return state
 func settle (own access) => return do:
   access.counts := Array.replace self 0 access.size
-  break access
+  return access
 io named (n: U32) : U32 => return do:
   let rows = twice fill #[n, 9]
-  break rows.at 0 * 10 + rows.at 1
+  return rows.at 0 * 10 + rows.at 1
 io lambda (n: U32) : U32 => return do:
   let rows = twice (func rows -> k => return do:
     if 1 < @array.length rows:
       rows[1] := rows[1] + k
-    break rows) #[n, 2]
-  break rows.at 0 * 10 + rows.at 1
+    return rows) #[n, 2]
+  return rows.at 0 * 10 + rows.at 1
 io untyped (n: U32) : U32 => return do:
   let world = $World { counts: #[0, 0], size: n }
   world := settle world
-  break world.counts.at 0
+  return world.counts.at 0

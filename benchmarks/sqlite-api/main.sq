@@ -13,9 +13,9 @@ io serve (exchange: #[U8] -> #[U8] ! {Foreign}): #[U8] ! {Foreign} =>
     command := bytes.extend category self
     use packet <- exchange command
     if packet.length == 0 or packet.at 0 != 0:
-      break $Err $Unavailable
-    break $Ok ($Rows packet))
+      return $Err $Unavailable
+    return $Ok ($Rows packet))
   return do sqlite:
     use reply <- list_items query
     let $Reply { status, body } = reply
-    break bytes.extend body (packed_word status)
+    return bytes.extend body (packed_word status)

@@ -145,7 +145,7 @@ io path (xs: #[U32]): U32 =>
   let xs = #[n]
   xs[0] := do:
     let x = @storage.pop xs
-    break 42
+    return 42
   return xs.length
 """
         for runtime in [False, True]:
@@ -170,7 +170,7 @@ io path (xs: #[U32]): U32 =>
         source = """io run (n: U32): U32 =>
   let xs = #[n]
   let k = do:
-""" + "".join(f"    if n == {i}: break 0u32\n" for i in range(1100)) + """    break 1u32
+""" + "".join(f"    if n == {i}: return 0u32\n" for i in range(1100)) + """    return 1u32
   if k < xs.length: return xs[k]
   return 42
 """
@@ -753,7 +753,7 @@ io run (n: U32): U32 =>
                 loop = f"for i in 0..n:\n    let x = {row}[0]\n    {shrink}"
                 self.compile(head + f"{guard}\n  {loop}\n  return n\n", rejection="index_proof_required")
             for runtime in [False, True]:
-                self.compile(head + f"{guard}\n  {row}[0] := do:\n    {pop}\n    break 42\n  return n\n", runtime=runtime)
+                self.compile(head + f"{guard}\n  {row}[0] := do:\n    {pop}\n    return 42\n  return n\n", runtime=runtime)
                 cli("run", self.module, "run", "1", status=3)
 
     def test_nested_length_survives_only_preserving_paths(self):

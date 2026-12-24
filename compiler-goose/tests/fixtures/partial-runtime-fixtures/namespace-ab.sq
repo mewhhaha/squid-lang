@@ -11,6 +11,6 @@ const evaluate = func () => return do:
   let third = do reader:
     return use Local ()
   let (_, $Cell count) = @state.run ($Cell 1) (func () => return use @state.get $Cell)
-  break @f32.add (@f32.add (@f32.add first second) third) (@u32.to_f32 count)
+  return @f32.add (@f32.add (@f32.add first second) third) (@u32.to_f32 count)
 io const answer = func () => return evaluate ()
 io const folded = evaluate ()

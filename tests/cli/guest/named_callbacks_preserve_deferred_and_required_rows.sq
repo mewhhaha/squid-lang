@@ -3,16 +3,16 @@ effect Touch: U32 -> Unit
 const choose = func (left: Bool) => return func right => return use if left then right () else false
 const combine = func (left: U32) => return func (right: U32) => return do:
   use Touch left
-  break @u32.add left right
+  return @u32.add left right
 const receive = func (flag: Bool) => return do:
   let go = choose flag (func () => return false)
   if go:
-    break ()
+    return ()
   use Touch 7
-  break ()
+  return ()
 const selected = func (flag: Bool) => return use choose flag (func () => return do:
   use value <- Read ()
-  break @u32.eq value 42)
+  return @u32.eq value 42)
 const merge = func () => return use combine 20 22
 const reader = @effect.provider Read (func () => return 42)
 const touch = @effect.provider Touch (func value => return ())

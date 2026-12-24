@@ -6,4 +6,4 @@ const reach = func (v: math.Vec2) => return math.dot v v * floor_half_extent
 const walk = func (phase: F32) => return floor phase + 1.0
 const carried = func (x: F32) => return do:
   let $Carry { depth, width } = step ($Carry { depth: x, width: 1.0 })
-  break depth + width
+  return depth + width

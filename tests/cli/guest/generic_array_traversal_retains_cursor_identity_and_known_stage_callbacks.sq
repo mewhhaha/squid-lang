@@ -7,7 +7,7 @@ const update = func (access: own {rows: Array U32}) -> event => return do:
     let rows = self
     if 0 < rows.length:
       rows[0] := rows[0] + event
-    break rows
+    return rows
   return access
 const policy = {update}
 io const answer = func (input: U32) => return do:

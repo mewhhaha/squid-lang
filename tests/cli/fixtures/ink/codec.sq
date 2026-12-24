@@ -476,12 +476,12 @@ pub func decode_lanes (values: &[F32]): Maybe t =>
   let at: U32 = 0
   let built: t = #for field in #fields t:
     #if field.has_tag $Skip:
-      break field.default
+      return field.default
     #else:
       let $Just (value, next) = LaneDecode.from_lanes values at else:
-        return $Nothing
+        return[decode_lanes] $Nothing
       at := next
-      break value
+      return value
   if at != values.length:
     return $Nothing
   return $Just built
@@ -701,12 +701,12 @@ pub func decode_bytes (values: &[U8]): Maybe t =>
   let at: U32 = 0
   let built: t = #for field in #fields t:
     #if field.has_tag $Skip:
-      break field.default
+      return field.default
     #else:
       let $Just (value, next) = ByteDecode.from_bytes values at else:
-        return $Nothing
+        return[decode_bytes] $Nothing
       at := next
-      break value
+      return value
   if at != values.length:
     return $Nothing
   return $Just built
@@ -779,7 +779,7 @@ pub func decode_record (version: U32) -> (tag: U32) -> (words: &[U32]): Maybe t 
     let this_ordinal = ordinal
     ordinal := self + 1
     #if field.has_tag $Skip:
-      break field.default
+      return field.default
     #else:
       let id: U32 = 0
       #if field.has_tag $FieldId:
@@ -787,9 +787,9 @@ pub func decode_record (version: U32) -> (tag: U32) -> (words: &[U32]): Maybe t 
       #else:
         id := this_ordinal
       let $Just (value, next) = read_field words cursor id else:
-        return $Nothing
+        return[decode_record] $Nothing
       cursor := next
-      break value
+      return value
   if cursor != words.length:
     return $Nothing
   return $Just built

@@ -9,4 +9,4 @@ io const run = func (count: U32) => return do:
     else:
       values := #[i, ...self]
     prior := before
-  break prior
+  return prior

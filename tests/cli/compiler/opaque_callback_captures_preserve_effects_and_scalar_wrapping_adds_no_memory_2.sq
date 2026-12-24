@@ -4,4 +4,4 @@ const unwrap = func ($Callback value) => return value
 io const run = func (host: U32 -> U32 ! {Foreign}) => return do:
   let saved = wrap (func value => return use host value)
   use result <- (unwrap saved) 41
-  break @u32.add result 1
+  return @u32.add result 1

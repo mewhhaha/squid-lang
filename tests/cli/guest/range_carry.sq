@@ -2,16 +2,16 @@ const sum = func limit => return do:
   let total = 0
   for index in 0..limit:
     total := @u32.add self index
-  break total
+  return total
 io const folded = sum 10
 io const run = func (limit: U32) => return sum limit
 io const reversed = func () => return do:
   let total = 42
   for index in 9..2:
     total := @u32.add self index
-  break total
+  return total
 io const maximum = func () => return do:
   let total = 0
   for index in 4294967294..4294967295:
     total := @u32.add self 1
-  break total
+  return total

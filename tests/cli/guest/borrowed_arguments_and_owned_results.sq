@@ -3,9 +3,9 @@ io lent (n: U32) : U32 => return do:
   let rows = #[1, 2]
   let total = array.fold_left U32.add 0 rows
   rows[0] := n
-  break total * 10 + rows[0]
+  return total * 10 + rows[0]
 io from_call (n: U32) : U32 => return do:
   let rows = array.fill 2 0
   if 0 < rows.length:
     rows[0] := n
-  break rows.at 0 * 10 + rows.at 1
+  return rows.at 0 * 10 + rows.at 1

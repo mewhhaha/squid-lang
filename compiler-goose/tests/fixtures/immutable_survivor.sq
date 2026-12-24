@@ -12,7 +12,7 @@ io const single = func (input: U32): Array U32 => return do:
       if @u32.lt 0 (@array.length r):
         r[0] := @u32.add self 2
         r[0] := @u32.add self 1
-      break r
+      return r
   else:
     return #[99]
   let final_rows = selected.rows

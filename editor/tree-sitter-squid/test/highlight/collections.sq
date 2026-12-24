@@ -15,7 +15,7 @@ const update = func values => return do:
 //          ^^^^^^^^ variable.other.member
 //                   ^ variable.other.member
 //                        ^^^^ variable.builtin
-  break values.get(0)
+  return values.get(0)
 //       ^^^^^^ variable
 //              ^^^ function.method
 

@@ -33,7 +33,7 @@ io trace (n: U32): #[U32] =>
       |> iter.skip 2
       |> iter.take 3
       |> iter.sum
-    break total
+    return total
   return #[count, sum]
 
 @[noinline]
@@ -70,7 +70,7 @@ io expanded (n: U32): #[U32] =>
       |> iter.flat_map (func x => iter.range x (x + 3))
       |> iter.take n
       |> iter.sum
-    break total
+    return total
   return #[visits, sum]
 
 io choose (n: U32): #[U32] =>

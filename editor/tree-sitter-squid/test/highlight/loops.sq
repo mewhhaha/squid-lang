@@ -11,7 +11,7 @@ io const main = func host => return do:
   for ever:
 //^ keyword.control.repeat
 //    ^ keyword.control.repeat
-    break ever
+    return ever
 //         ^ variable
   while ever < 5:
 //^ keyword.control.repeat

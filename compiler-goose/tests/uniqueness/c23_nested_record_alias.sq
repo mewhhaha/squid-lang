@@ -13,4 +13,4 @@ const run = func (n: U32) => return do:
   world.inner.rows[0] := n
   world.inner.rows := #[n]
   world.inner.rows[0] := n
-  break shared[0]
+  return shared[0]

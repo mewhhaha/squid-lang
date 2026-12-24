@@ -6,4 +6,4 @@ const run = func (n: U32) => return do:
   let rows = #[n, 2]
   let read = later (func index => return rows[index])
   rows[0] := 9
-  break @u32.add (read 0) rows[0]
+  return @u32.add (read 0) rows[0]

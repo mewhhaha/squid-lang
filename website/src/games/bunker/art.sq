@@ -69,54 +69,54 @@ func texel (kind: U32) -> (i: U32): U32 =>
       let wave = sin (U32.to_f32 y * 0.16 + U32.to_f32 plank * 2.0) * 1.6
       let line = F32.to_u32 (U32.to_f32 (x % 16) + wave + 4.0) % 5
       let gap = x % 16 == 0 or y < 2 or y > 61
-      break if gap then 0x24120c else tone 0xa8683a (98.0 + px.chance plank * 24.0 + grain * 14.0 - (if line == 0 then 24.0 else 0.0))
+      return if gap then 0x24120c else tone 0xa8683a (98.0 + px.chance plank * 24.0 + grain * 14.0 - (if line == 0 then 24.0 else 0.0))
     3 => do:
       let drip = 14.0 + px.chance (x / 3 * 13 + 5) * 34.0
       let wet = U32.to_f32 y < drip and px.chance (x * 5 + y * 331) > 0.12
-      break if wet then tone 0x4f9a3f (78.0 + grain * 58.0) else masonry x y
+      return if wet then tone 0x4f9a3f (78.0 + grain * 58.0) else masonry x y
     4 => do:
       if x < 13 or x > 50 or y < 7 or y > 54:
-        break masonry x y
+        return masonry x y
       if y > 48 and (x + y) % 8 > 3:
-        break masonry x y
+        return masonry x y
       if y < 10:
-        break 0xffd166
+        return 0xffd166
       if crest x y:
-        break 0xfff4e0
-      break tone 0xd8354a (108.0 + sin (U32.to_f32 x * 0.7) * 16.0 + grain * 8.0)
+        return 0xfff4e0
+      return tone 0xd8354a (108.0 + sin (U32.to_f32 x * 0.7) * 16.0 + grain * 8.0)
     5 => do:
       if round > 23.0:
-        break blocks x y 16 8 0x2f8fa8 23
+        return blocks x y 16 8 0x2f8fa8 23
       if round > 18.0:
-        break if (F32.to_u32 (px.angle fx fy * 2.55 + 8.5) % 2 == 0 and round > 19.5 and round < 21.5) then 0x6b4a16 else tone 0xd8a03a (150.0 - fy * 2.0 - fx)
+        return if (F32.to_u32 (px.angle fx fy * 2.55 + 8.5) % 2 == 0 and round > 19.5 and round < 21.5) then 0x6b4a16 else tone 0xd8a03a (150.0 - fy * 2.0 - fx)
       let ray = sin (fx * 0.35 + fy * 0.2) * 14.0
-      break tone 0x1f7fc0 (122.0 - fy * 2.4 + ray)
+      return tone 0x1f7fc0 (122.0 - fy * 2.4 + ray)
     6 => do:
       if rim:
-        break tone 0x4a5570 (100.0 + grain * 14.0)
+        return tone 0x4a5570 (100.0 + grain * 14.0)
       let rivet = (x == 8 or x == 55) and y % 12 == 6
       let bar = y > 28 and y < 35
-      break if rivet then 0xe8f0ff else if bar then tone 0xffb732 (if (x + y) % 12 < 6 then 128.0 else 30.0) else tone 0x5f7fa8 (112.0 + (if x % 20 == 10 then -40.0 else 0.0) + grain * 12.0)
+      return if rivet then 0xe8f0ff else if bar then tone 0xffb732 (if (x + y) % 12 < 6 then 128.0 else 30.0) else tone 0x5f7fa8 (112.0 + (if x % 20 == 10 then -40.0 else 0.0) + grain * 12.0)
     7 => do:
       if rim:
-        break tone 0x6b4a16 (110.0 + grain * 14.0)
+        return tone 0x6b4a16 (110.0 + grain * 14.0)
       let hole = round < 7.0 and (abs fx < 2.0 or fy < 1.0)
-      break if hole then 0x140a1e else if round < 12.0 then 0x8a5a14 else tone 0xf0b030 (104.0 + grain * 14.0 + sin (fx * 0.2 + fy * 0.3) * 22.0)
+      return if hole then 0x140a1e else if round < 12.0 then 0x8a5a14 else tone 0xf0b030 (104.0 + grain * 14.0 + sin (fx * 0.2 + fy * 0.3) * 22.0)
     8 => do:
       if x < 14 or x > 49 or y < 12 or y > 51:
-        break blocks x y 16 8 0x2f8fa8 23
+        return blocks x y 16 8 0x2f8fa8 23
       if x < 17 or x > 46 or y < 15 or y > 48:
-        break 0xe8f0ff
+        return 0xe8f0ff
       let shaft = abs (fx + fy * 0.5 + 2.0) < 2.2 and y < 36
       let knob = (fx - 6.0) * (fx - 6.0) + (fy + 13.0) * (fy + 13.0) < 18.0
-      break if knob then 0xff5a36 else if shaft then 0xc8d0e0 else tone 0x2ada9e (70.0 + grain * 14.0)
+      return if knob then 0xff5a36 else if shaft then 0xc8d0e0 else tone 0x2ada9e (70.0 + grain * 14.0)
     9 => do:
       let seam = x % 32 == 0 or y % 32 == 0
       let shade = px.chance (x / 32 + y / 32 * 2 + 40)
-      break tone 0x5a5470 (if seam then 44.0 else 82.0 + shade * 22.0 + grain * 24.0)
+      return tone 0x5a5470 (if seam then 44.0 else 82.0 + shade * 22.0 + grain * 24.0)
     _ => do:
       let beam = x % 32 < 6
-      break tone (if beam then 0x5b4030 else 0x353050) (92.0 + grain * 20.0)
+      return tone (if beam then 0x5b4030 else 0x353050) (92.0 + grain * 20.0)
 
 pub func paint (_: U32): #[U32] =>
   return #[px.ink (texel (i / texels) (i % texels)) | i <- 0..walls * texels]

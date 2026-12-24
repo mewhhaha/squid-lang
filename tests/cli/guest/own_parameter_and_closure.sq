@@ -2,27 +2,27 @@ func fill (rows: own Array U32) -> (n: U32) : (Array U32, U32) => return do:
   if 0 < rows.length:
     rows[0] := n
   let size = rows.length
-  break (rows, size)
+  return (rows, size)
 func each (count: U32) -> (visit: U32 -> Unit) : U32 => return do:
   for index in 0..count:
     visit index
-  break count
+  return count
 func through (make: U32 -> Array U32) -> (n: U32) : Array U32 => return do:
   let rows = make n
   if 0 < rows.length:
     rows[0] := self + 1
-  break rows
+  return rows
 io owned (n: U32) : U32 => return do:
   let rows = #[1, 2]
   let (updated, size) = fill rows n
   if 1 < updated.length:
     updated[1] := size
-  break updated.at 0 * 10 + updated.at 1
+  return updated.at 0 * 10 + updated.at 1
 io collected (n: U32) : U32 => return do:
   let seen: Array U32 = #[1, 2, 3, 4]
   let count = each n (func index => return do:
     let _ = seen.at index
     return ())
   seen[0] := count
-  break seen[0] * 100 + seen.at (n - 1)
+  return seen[0] * 100 + seen.at (n - 1)
 io made (n: U32) : U32 => return (through (func k => return #[k, k]) n).at 0

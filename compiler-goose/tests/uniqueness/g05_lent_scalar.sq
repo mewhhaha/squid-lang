@@ -10,4 +10,4 @@ const run = func (n: U32) => return do:
   let rows = #[1, 2]
   let value = first_of rows
   rows[0] := @u32.add value n
-  break rows[0]
+  return rows[0]

@@ -44,14 +44,14 @@ io indexed_update_rhs_promotes_to_heap (): U32 =>
   xs[0] := do:
     for i in 0..64:
       xs := @storage.push self i
-    break self + 32
+    return self + 32
   return xs.at 0 + xs.length + xs.at 64
 
 io indexed_update_rhs_pop_must_trap (): U32 =>
   let xs: #[U32] = #[10]
   xs[0] := do:
     let _ = @storage.pop xs
-    break 42
+    return 42
   return xs.at 0
 
 @[test.suite]

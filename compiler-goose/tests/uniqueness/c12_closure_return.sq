@@ -12,8 +12,8 @@ const run = func (n: U32) => return do:
     if @u32.eq k 0:
       return inner
     inner[0] := n
-    break inner
+    return inner
   rows[0] := n
   let made = make n
   made[0] := n
-  break rows[0]
+  return rows[0]
