@@ -265,6 +265,9 @@ root struct Analyzer {
     unsure: Unsure[>..<] = [],
     trial: bool = false,
     trusted: u32[>..<] = [],
+    // The fields that an update in the module writes, once `fields_read`.
+    written_fields: u32[>..<] = [],
+    fields_read: bool = false,
     children: u32[>..<] = [],
     // Entries of the record fact being built.
     scratch: Entry[>..<] = [],
@@ -445,6 +448,8 @@ fn resetAnalyzer(a: Analyzer&) {
     a.unsure.clear();
     a.trial = false;
     a.trusted.clear();
+    a.written_fields.clear();
+    a.fields_read = false;
     a.children.clear();
     a.scratch.clear();
     a.fields.clear();
@@ -806,6 +811,23 @@ fn selectedByCaller(m: const Module&, node: u32) -> bool {
     if m.types.node(receiver).tag == types::Tag.record { return false; }
     let _, known = receiverIdentity(m, receiver);
     return !known;
+}
+// Whether an update writes a field with the name of member `id`. That member is
+// taken for the field, so a conflict with the update is found here.
+fn isWritten(self_: Analyzer&, m: const Module&, id: u32) -> bool {
+    if !self_.fields_read {
+        self_.fields_read = true;
+        for node, index in m.nodes {
+            if node.tag != core::Tag.update { continue; }
+            for step in m.updateSelectors(index as! u32) {
+                if step.kind == core::UpdateKind.field { self_.written_fields.push(m.projection(step.projection).field); }
+            }
+            for projection in m.updatePath(index as! u32) { self_.written_fields.push(m.projection(projection).field); }
+        }
+    }
+    let name = m.projection(m.node(id).b).field;
+    for field in self_.written_fields { if field == name { return true; } }
+    return false;
 }
 // Whether only the caller knows what call `id` gives a part of.
 fn givesPartLater(self_: Analyzer&, m: const Module&, id: u32) -> bool {
@@ -3252,7 +3274,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             }
             lentValue(self_, m, id);
         }
-        if !self_.heads[id] && selectedByCaller(m, id) && calleeBinding(self_, m, id) == 0 && givesOwn(self_, m, id, n.ty, true) {
+        if !self_.heads[id] && selectedByCaller(m, id) && calleeBinding(self_, m, id) == 0 && !isWritten(self_, m, id) && givesOwn(self_, m, id, n.ty, true) {
             let ends = self_.briefs.len;
             self_.brief_node = n.a;
             let value = visit(self_, m, n.a);
