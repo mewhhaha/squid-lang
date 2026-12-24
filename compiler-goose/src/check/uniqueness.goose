@@ -2741,6 +2741,47 @@ recursive fn nonlocalReturn(self_: Analyzer&, m: const Module&, n: core::Node) -
     return Value { exits: true, .. };
 }
 
+// A single element can take its storage out of a deeply owned local at
+// the last read. A view, a shared element or a second live reader blocks it.
+fn canTakeRow(self_: Analyzer&, m: const Module&, id: u32, owner: u32) -> bool {
+    if self_.dry || !local(self_, owner) || self_.facts[owner] != deep || self_.kept[owner] ||
+       self_.flows[owner] || isWithCell(self_, owner) { return false; }
+    let n = m.node(id);
+    var base: u32 = 0;
+    var target: u32 = 0;
+    match n.tag {
+        storage, array_op => {
+            if n.tag == core::Tag.storage && n.c != ops::opCode(ops::Op.read) { return false; }
+            if n.tag == core::Tag.array_op && m.arrayOperation(id) != collections::Op.get { return false; }
+            base = m.children(id)[0];
+        },
+        call => {
+            let call = m.call(id);
+            if call.arguments.len != 2 || call.own != 0 { return false; }
+            target = bindingIndex(self_, call.target);
+            base = call.arguments[0];
+        },
+        apply => {
+            let head = m.node(n.a);
+            if head.tag == core::Tag.project {
+                target = calleeBinding(self_, m, n.a);
+                base = head.a;
+            } else if head.tag == core::Tag.apply && m.node(head.a).tag == core::Tag.reference {
+                target = calleeBinding(self_, m, head.a);
+                base = head.b;
+            } else { return false; }
+        },
+        _ => { return false; },
+    }
+    if n.tag == core::Tag.apply || n.tag == core::Tag.call {
+        if target == 0 || m.binding(target).capability_parameters.direct_op != squid_check_capability_flow::direct_read { return false; }
+    }
+    if !moves(self_, m, base, owner) || m.localBinding(base) != owner { return false; }
+    let input = m.typeOf(base);
+    if !storage::isArray(m.types, input) && !storage::isOwnedSeq(m.types, input) { return false; }
+    return owns(self_, m, n.ty) && !lends(self_, m, n.ty) && !openType(self_, m, n.ty);
+}
+
 recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let n = m.node(id);
     if n.c == 1 { return nonlocalReturn(self_, m, n); }
@@ -2780,7 +2821,11 @@ recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             }
         }
     }
-    let result = visit(self_, m, n.a);
+    var result = visit(self_, m, n.a);
+    if self_.result_node == n.a && result.origin != 0 && canTakeRow(self_, m, n.a, result.origin) {
+        if !leaves { kill(self_, result.origin); }
+        result = Value { fact: deep, exits: result.exits, .. };
+    }
     self_.result_node = outer_result;
     self_.leaving_root = outer_leaving;
     if tail { self_.tails.resize(self_.tails.len - 1); }
@@ -3056,6 +3101,10 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                 kill(self_, result.origin);
                 result = Value { fact: part, exits: result.exits, .. };
             }
+        }
+        if n.c < 2 && result.origin != 0 && canTakeRow(self_, m, n.b, result.origin) {
+            kill(self_, result.origin);
+            result = Value { fact: deep, exits: result.exits, .. };
         }
         if borrows && result.origin != 0 && bindReader(self_, m, n.b, result.origin, n.a, true) {
             result = Value { fact: result.fact, exits: result.exits, .. };
@@ -5423,7 +5472,7 @@ fn namedProducer(self_: Analyzer&, m: const Module&, source: u32) -> bool {
 // Even an ordinary array collector can receive each item twice if a
 // replacement driver calls the supplied step more than once.
 fn collectsOnce(self_: Analyzer&, m: const Module&, binding: u32, result: u32, producer: u32) -> bool {
-    if binding == 0 || m.types.node(result).tag != types::Tag.array { return false; }
+    if binding == 0 || (m.types.node(result).tag != types::Tag.array && !storage::isOwnedSeq(m.types, result) && !storage::isOwnedPacked(m.types, result)) { return false; }
     var collector = binding;
     if m.binding(binding).capability_parameters.direct_op == squid_check_capability_flow::collect_result {
         let goals = m.binding(binding).scheme.obligations;

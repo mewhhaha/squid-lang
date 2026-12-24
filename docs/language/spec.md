@@ -1333,6 +1333,10 @@ for a container and the storage reachable through its elements.
      Binding a direct field of such a local (`let xs = r.items`) can transfer
      that field. A projection of a fresh record such as `(split data).left`
      also preserves the selected field's ownership.
+     A direct binding or return of one element at the last read of a
+     deeply owned local array or sequence can transfer that element.
+     Indexing and the corresponding `.at` accessor follow the same rule.
+     A live alias of the collection or a borrowed element blocks transfer.
      The bodies of `if` and `case` arms are mutually exclusive. A guard may
      run even when its arm is skipped. A move in that guard spends the owner
      for later arms whose patterns can also match. An early `if done: return xs`

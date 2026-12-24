@@ -69,6 +69,9 @@ io run (n: U32): U32 =>
         for n in (2, 7, 129):
             self.assertEqual(cli("run", self.module, "named", str(n)), f"#[23, 24, {n}, 25, {n}, 26, {n + 1}]")
             self.assertEqual(cli("run", self.module, "edit", str(n)), f"#[13, 1, 42, {n}, {n}, 61]")
+        for n in (0, 7, 0xffffffff):
+            expected = [n, (n + 2) & 0xffffffff, (n + 4) & 0xffffffff, (2 * n + 8) & 0xffffffff]
+            self.assertEqual(cli("run", self.module, "last_row", str(n)), f"#{expected}")
 
         source = """func supply (row: #[U32]): [#[U32]] => produce:
   yield row
@@ -99,6 +102,42 @@ io size (n: U32): U32 => (rows n).length
         ]:
             with self.subTest(builder=builder, body=body):
                 self.compile(source.replace("BUILDER", builder).replace("BODY", body), "result_not_owned")
+
+    def test_last_row_read_requires_deep_ownership(self):
+        source = """io run (n: U32): U32 =>
+  let base = #[n]
+  let rows = STORAGE[ITEM, #[n + 1]]
+  BEFORE
+  let row = READ
+  if row.is_empty: return 0
+  row[0] := 12
+  return 10 * (OBSERVE) + (row.at 0)
+"""
+        for kind, intrinsic in (("#", "@array.get"), ("~", "@storage.read")):
+            for read in ("rows[0]", "rows.at 0", f"{intrinsic} rows 0u32"):
+                with self.subTest(kind=kind, read=read):
+                    template = source.replace("STORAGE", kind).replace("READ", read)
+                    shared = template.replace("ITEM", "base").replace("BEFORE", "")
+                    self.compile(shared.replace("OBSERVE", "base.at 0"), "aliased_update")
+                    unique = template.replace("ITEM", "base.copy")
+                    active = unique.replace("BEFORE", "let alias = rows.at 0")
+                    self.compile(active.replace("OBSERVE", "alias.at 0"), "aliased_update")
+                    self.compile(unique.replace("BEFORE", "").replace("OBSERVE", "(rows.at 0).at 0"), "aliased_update")
+                    past = unique.replace("BEFORE", "let alias = rows.at 0\n  let value = alias.at 0")
+                    self.compile(past.replace("OBSERVE", "value"))
+                    self.assertEqual(cli("run", self.module, "run", "7"), "82")
+
+    def test_collecting_a_shared_row_does_not_transfer_its_storage(self):
+        source = """func make (base: #[U32]): KIND[#[U32]] =>
+  return produce collect:
+    BODY
+
+io size (n: U32): U32 => (make #[n]).length
+"""
+        for kind in ("#", "%", "~"):
+            for body in ("yield base", "let x = base.copy\n    yield x\n    yield x"):
+                with self.subTest(kind=kind, body=body):
+                    self.compile(source.replace("KIND", kind).replace("BODY", body), "result_not_owned")
 
     def test_named_producers_do_not_turn_shared_rows_into_owners(self):
         source = """func make (base: #[U32]): #[#[U32]] =>

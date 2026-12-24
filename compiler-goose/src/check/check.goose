@@ -7575,8 +7575,8 @@ fn forwardsStep(self_: const Engine&, f: ast::Node) -> bool {
  if start.tag != ast::tag_apply { return false; }
  return directParameter(self_, start.a, f.a) && directParameter(self_, start.b, step.a) && directParameter(self_, finish.b, seed.a);
 }
-// Only a single push of the unmodified element transfers its ownership.
-// A stream consumer of the same type may repeat, replace or drop elements.
+// Classify a direct storage operation only after its parameters resolve.
+// An arbitrary accessor can substitute another source or redirect a read.
 fn ownershipOperator(self_: const Engine&, decl: ast::ValueDecl) -> u8 {
  let f = self_.tree.node(decl.body);
  if f.tag != ast::tag_lambda { return 0; }
@@ -7585,6 +7585,17 @@ fn ownershipOperator(self_: const Engine&, decl: ast::ValueDecl) -> u8 {
  let call = body;
  if call.tag == ast::tag_lambda && self_.pool.get(decl.name) == "Function.drive_steps" && forwardsStep(self_, f) {
   return squid_check_capability_flow::forwards_step;
+ }
+ if call.tag == ast::tag_lambda {
+  let read = self_.tree.node(call.b);
+  if read.tag != ast::tag_apply || !directParameter(self_, read.b, call.a) { return 0; }
+  let base = self_.tree.node(read.a);
+  if base.tag != ast::tag_apply || !directParameter(self_, base.b, f.a) { return 0; }
+  let target = self_.tree.node(base.a);
+  if target.tag != ast::tag_intrinsic { return 0; }
+  let op = self_.pool.get(target.a);
+  if op == "@array.get" || op == "@storage.read" { return squid_check_capability_flow::direct_read; }
+  return 0;
  }
  if call.tag == ast::tag_apply && directParameter(self_, call.b, f.a) {
   let target = self_.tree.node(call.a);
@@ -7603,16 +7614,29 @@ fn ownershipOperator(self_: const Engine&, decl: ast::ValueDecl) -> u8 {
    if name.tag == ast::tag_string && name.b == 0 && self_.pool.get(name.a) == "collect" { return squid_check_capability_flow::collect_result; }
   }
  }
- if call.tag != ast::tag_block || call.b != 4 || call.c != 0 ||
+ if call.tag != ast::tag_block || call.c != 0 ||
     self_.tree.extra.items[self_.tree.node(f.a).c] & ast::stream_parameter == 0 { return 0; }
- // A typed stream parameter supplies the first binding. Then require an
- // empty array, one traversal with a single append and a direct return.
  let parts = self_.tree.children(f.b);
- let seed = self_.tree.node(parts[1]);
- let walk = self_.tree.node(parts[2]);
- let result = self_.tree.node(parts[3]);
- if seed.tag != ast::tag_let_stmt || walk.tag != ast::tag_for_stmt || result.tag != ast::tag_function_return_stmt ||
-    self_.tree.node(walk.b).tag != ast::tag_name || self_.resolved[walk.b] != self_.resolved[parts[0]] { return 0; }
+ if parts.len == 4 { return singleAppend(self_, parts[0], parts[1..], ast::tag_function_return_stmt); }
+ // An eager comprehension is the same three statements inside a local block.
+ if parts.len != 2 { return 0; }
+ let end = self_.tree.node(parts[1]);
+ if end.tag != ast::tag_function_return_stmt { return 0; }
+ var local_block = end.a;
+ let wrapper = self_.tree.node(local_block);
+ if wrapper.tag == ast::tag_group && wrapper.b == ast::use_group { local_block = wrapper.a; }
+ if self_.tree.node(local_block).tag != ast::tag_block || self_.tree.node(local_block).c != 0 { return 0; }
+ return singleAppend(self_, parts[0], self_.tree.children(local_block), ast::tag_return_stmt);
+}
+// A typed stream parameter supplies the input binding. Then require an
+// empty collection, one traversal with a single append and a direct return.
+fn singleAppend(self_: const Engine&, input: u32, parts: const u32[:], exit_tag: ast::Tag) -> u8 {
+ if parts.len != 3 { return 0; }
+ let seed = self_.tree.node(parts[0]);
+ let walk = self_.tree.node(parts[1]);
+ let result = self_.tree.node(parts[2]);
+ if seed.tag != ast::tag_let_stmt || walk.tag != ast::tag_for_stmt || result.tag != exit_tag ||
+    self_.tree.node(walk.b).tag != ast::tag_name || self_.resolved[walk.b] != self_.resolved[input] { return 0; }
  let empty = self_.tree.node(seed.b);
  let out = self_.tree.node(seed.a);
  let tail = self_.tree.node(result.a);
