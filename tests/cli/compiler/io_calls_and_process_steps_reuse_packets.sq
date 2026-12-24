@@ -1,0 +1,11 @@
+// A step replies with fewer bytes than the io call before it. Both have to
+// reuse the packets of earlier calls.
+func start (input: #[U32]): #[U32] => input.copy
+
+func next (state: own #[U32]) -> (command: (U32, U32)): (#[U32], #[U32]) =>
+  let (_, fill) = command
+  return (state, Array.create 100 fill)
+
+#process const kept: Process [#[U32], (U32, U32), #[U32]] = { init: start, step: next }
+
+io echo (input: #[U32]): #[U32] => #[x + 1 | x <- input]

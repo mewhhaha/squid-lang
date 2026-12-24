@@ -20288,6 +20288,9 @@ recursive fn emitLoopCore(
         if error != Error.none { s.scratch.resize(scratch_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
         if !safe { release = false; }
     }
+    // Without a release per pass the loop can still trace what its carries hold.
+    let per_pass = release;
+    if !wasm::singleShotEnabled() { release = true; }
     if release {
         if f.worker_spec >= 0 && g.s.worker_specs[f.worker_spec].no_scope_alloc {
             release = false;
@@ -20302,18 +20305,26 @@ recursive fn emitLoopCore(
         }
     }
     var unchanged: u32 = 0xffffffff;
-    if release && boxed_carries { unchanged = local32(g, f); }
+    var trace = emit::Trace {};
+    if release && (!per_pass || boxed_carries) {
+        let planned, error = planTrace(g, f, iteration, carries.len, boxed_carries);
+        if error != Error.none { return error; }
+        trace = planned;
+    }
+    release = release && (per_pass || trace.possible);
+    if release && per_pass && boxed_carries { unchanged = local32(g, f); }
     let guards = Words { g.s.words.len as u32, (s.scratch.len - scratch_mark) as u32 };
     for at in scratch_mark..s.scratch.len { let slot = s.scratch[at]; g.s.words.push(slot); }
     s.scratch.resize(scratch_mark);
     var compaction = emit::Compaction {};
-    if release {
+    if release && per_pass {
         let planned, error = planCompaction(g, f, iteration, carries.len, slots, id);
         if error != Error.none { return error; }
         compaction = planned;
         // Storage opened ahead of the marks belongs to the loop itself.
         if f.allocations != loop_allocations { compaction.possible = false; }
     }
+    if f.allocations != loop_allocations { trace.possible = false; }
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     let saved_esc = local32(g, f);
@@ -20322,7 +20333,7 @@ recursive fn emitLoopCore(
     let stores = f.memory_stores;
     let unused = g.newSlot();
     let labels_mark = s.labels.len;
-    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards, compaction: compaction });
+    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards, compaction: compaction, trace: trace, keeps_passes: !per_pass });
     let previous_range = f.checked_range;
     f.checked_range = range;
     if has_index && !has_source && range.index != 0xffffffff {
@@ -20484,6 +20495,10 @@ recursive fn emitLoopCore(
                 }
                 if replaced && f.allocations != allocations { compactCarries(g, f, labels_mark, iter_esc); }
                 else { noteIterationEscape(g, f, labels_mark, iter_esc); }
+                if f.allocations != allocations {
+                    let error = traceCarries(g, f, labels_mark, id);
+                    if error != Error.none { f.loop_depth -= 1; s.labels.resize(labels_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
+                }
                 emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
             }
             if bottom_inc {
@@ -20525,6 +20540,11 @@ recursive fn emitLoopCore(
             wasm::sleb(prefix, -1);
             prefix.push(OP_local_set);
             wasm::uleb(prefix, label_final.compaction.low);
+            insertLoopPrefix(g, f, loop_start, prefix[..]);
+        }
+        if label_final.trace.used || label_final.trace.marked {
+            prefix.resize(0);
+            startTrace(g, prefix, label_final.trace);
             insertLoopPrefix(g, f, loop_start, prefix[..]);
         }
     }
@@ -22754,6 +22774,7 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
 // Releases an iteration's allocations when no inter-procedural store escaped past
 // `label.release_owner` and every carried owner predates the iteration.
 fn releaseIteration(g: Generator&, f: Fn&, label: emit::Label, iter_esc: u32) {
+    if label.keeps_passes { return; }
     lget(g, iter_esc);
     lget(g, label.release_owner);
     op(g, OP_i32_ge_u);
@@ -22871,15 +22892,17 @@ fn replacesCarry(g: const Generator&, values: Vals, targets: Vals, slots: Words)
 }
 // Folds one iteration's escapes into the loop's own mark.
 fn noteIterationEscape(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
-    let plan = g.s.labels[at].compaction;
-    if !plan.possible { return; }
-    lget(g, iter_esc);
-    lget(g, plan.low);
-    lget(g, iter_esc);
-    lget(g, plan.low);
-    op(g, OP_i32_lt_u);
-    op(g, OP_select);
-    lset(g, plan.low);
+    let label = g.s.labels[at];
+    for low in [if label.compaction.possible { label.compaction.low } else { 0xffffffff as u32 }, if label.trace.possible { label.trace.low } else { 0xffffffff as u32 }] {
+        if low == 0xffffffff { continue; }
+        lget(g, iter_esc);
+        lget(g, low);
+        lget(g, iter_esc);
+        lget(g, low);
+        op(g, OP_i32_lt_u);
+        op(g, OP_select);
+        lset(g, low);
+    }
 }
 // Pushes whether the owner in local `slot` was opened since `owner_mark`.
 fn openedSince(g: Generator&, owner_mark: u32, slot: u32) {
@@ -23389,6 +23412,10 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 if replaced && f.allocations != label.allocations { compactCarries(g, f, at, iter_esc); }
                 else { noteIterationEscape(g, f, at, iter_esc); }
+                if f.allocations != label.allocations {
+                    let error = traceCarries(g, f, at, id);
+                    if error != Error.none { return neverVal(), error; }
+                }
                 emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
             }
             br(g, f, OP_br, if label.update_iter_end != 0 { label.update_iter_end } else { label.top });

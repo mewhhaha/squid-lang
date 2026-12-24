@@ -240,8 +240,9 @@ class Codegen(unittest.TestCase):
                     r"i32.gt_u\s+if[^\n]*\s+local.get \d+\s+local.get \d+\s+i32.store\s+global.get ",
                 )
                 self.assertIn("i32.store", exit_code)
-                # Only the signal and any post-loop call need pending checks.
-                self.assertEqual(len(re.findall(r"global.get \d+\s+br_if", cart)), 1 + calls)
+                # Only the signal and any post-loop call need pending checks. The
+                # signal's path out also keeps the loop's escape mark.
+                self.assertEqual(len(re.findall(r"global.get \d+\s+(?:br_if|if)\b", cart)), 1 + calls)
                 for cost, answer in zip(("0", "7", "8", "9"), expected):
                     self.assertEqual(cli("run", module, "run", cost), answer)
 

@@ -7,8 +7,8 @@ import { join } from "node:path";
 
 const [cli, output] = process.argv.slice(2);
 
-function instantiate(name) {
-  execFileSync(cli, ["build", join(import.meta.dirname, name + ".sq"), output]);
+function instantiate(name, ...options) {
+  execFileSync(cli, ["build", join(import.meta.dirname, name + ".sq"), output, ...options]);
   return loadGuest(output);
 }
 
@@ -345,4 +345,39 @@ for (const name of ["numeric_array_callbacks_preserve_retained_packets_and_recov
     0x7fc00000, 0x7fc0, 0x7fc2, 0xffc00000, 0x7fc00000, 0xffc00000,
   ];
   assert.deepEqual(bits.map((_, mode) => invoke("squid:proc_step:hidden", mode) >>> 0), bits);
+}
+
+{
+  const { invoke, memory } = instantiate("compiler/io_calls_and_process_steps_reuse_packets");
+  invoke("squid:proc_init:kept", new Uint32Array(1000));
+  for (const words of [1000, 40000]) {
+    let size;
+    for (let i = 0; i < 40; ++i) {
+      const echoed = invoke("echo", new Uint32Array(words).fill(i), Uint32Array);
+      assert.deepEqual(echoed, new Uint32Array(words).fill(i + 1));
+      const reply = invoke("squid:proc_step:kept", Uint32Array.of(5, i), Uint32Array);
+      assert.deepEqual(reply, new Uint32Array(100).fill(i));
+      if (i === 1) size = memory.buffer.byteLength;
+      if (i > 1) assert.equal(memory.buffer.byteLength, size);
+    }
+  }
+}
+
+{
+  const { invoke, memory } = instantiate("guest/loops_free_recursive_data");
+  for (const name of ["swap_head", "rebuild", "pushpop", "trees", "rich", "threaded", "exprs", "nested"]) {
+    invoke(name, name === "nested" ? 20000 : 300000);
+    assert.ok(memory.buffer.byteLength < 3 << 20, `${name} holds ${memory.buffer.byteLength} bytes`);
+  }
+}
+
+{
+  // The array needs most of the heap. The loops before it may not use any.
+  const { invoke } = instantiate("guest/aborts_leave_loops", "--stack-mb", "8", "--heap-mb", "1");
+  assert.equal(invoke("count_then_fill", 20000), 200090000);
+}
+
+{
+  const { invoke } = instantiate("guest/loops_hold_large_arrays", "--stack-mb", "4", "--heap-mb", "4");
+  assert.equal(invoke("many", 40) >>> 0, 3823385952);
 }

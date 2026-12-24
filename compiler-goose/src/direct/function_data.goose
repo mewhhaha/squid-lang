@@ -171,7 +171,7 @@ fn collectBoundedOwnerLocations(
 // installs a temporary memory handle that differs from the previous handle,
 // clear `rt.escape_min_slot` so `releaseIteration` does not free the
 // newly-stored allocation.
-fn noteInPlaceBoxedWrite(g: Generator&, f: Fn&, old: Val, replacement: Val) -> Error {
+fn noteInPlaceBoxedWrite(g: Generator&, f: Fn&, container: u32, old: Val, replacement: Val, id: u32) -> Error {
     if replacement.ty == wasmty::never { return Error.none; }
     let holds, error = g.contentsHoldMemory(replacement.ty);
     if error != Error.none { return error; }
@@ -205,14 +205,14 @@ fn noteInPlaceBoxedWrite(g: Generator&, f: Fn&, old: Val, replacement: Val) -> E
                     op(g, OP_i32_lt_u);
                     op(g, OP_i32_and);
                     let esc_if = open(g, f, OP_if_);
-                    i32Const(g, 0);
-                    gset(g, rt.escape_min_slot);
+                    let noted = noteBlockWrite(g, f, container, id);
+                    if noted != Error.none { return noted; }
                     close(g, f);
                 }
             }
         } else {
-            i32Const(g, 0);
-            gset(g, rt.escape_min_slot);
+            let noted = noteBlockWrite(g, f, container, id);
+            if noted != Error.none { return noted; }
         }
         close(g, f);
         return Error.none;
@@ -234,8 +234,8 @@ fn noteInPlaceBoxedWrite(g: Generator&, f: Fn&, old: Val, replacement: Val) -> E
                 op(g, OP_i32_lt_u);
                 op(g, OP_i32_and);
                 let esc_if = open(g, f, OP_if_);
-                i32Const(g, 0);
-                gset(g, rt.escape_min_slot);
+                let noted = noteBlockWrite(g, f, container, id);
+                if noted != Error.none { return noted; }
                 close(g, f);
             }
             return Error.none;
@@ -247,13 +247,13 @@ fn noteInPlaceBoxedWrite(g: Generator&, f: Fn&, old: Val, replacement: Val) -> E
         lget(g, w(g, old, 0));
         op(g, OP_i32_ne);
         let diff = open(g, f, OP_if_);
-        i32Const(g, 0);
-        gset(g, rt.escape_min_slot);
+        let noted = noteBlockWrite(g, f, container, id);
+        if noted != Error.none { return noted; }
         close(g, f);
         return Error.none;
     }
-    i32Const(g, 0);
-    gset(g, rt.escape_min_slot);
+    let noted = noteBlockWrite(g, f, container, id);
+    if noted != Error.none { return noted; }
     return Error.none;
 }
 
@@ -805,7 +805,7 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
             f.reuse_preexisting = false;
         }
         if preexisting {
-            let nerr = noteInPlaceBoxedWrite(g, f, old, replacement);
+            let nerr = noteInPlaceBoxedWrite(g, f, w(g, value, 0), old, replacement, id);
             if nerr != Error.none { return neverVal(), nerr; }
         }
         let written = writeFlat(g, f, w(g, value, 0), offset, replacement, id);
@@ -894,7 +894,7 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
             f.reuse_preexisting = false;
         }
         if preexisting {
-            let nerr = noteInPlaceBoxedWrite(g, f, old, replacement);
+            let nerr = noteInPlaceBoxedWrite(g, f, w(g, value, 0), old, replacement, id);
             if nerr != Error.none { return neverVal(), nerr; }
         }
         let written = writeFlat(g, f, old_address, 0, replacement, id);
@@ -1935,8 +1935,8 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
             let p_holds, pherr = g.contentsHoldMemory(payload.ty);
             if pherr != Error.none { return neverVal(), pherr; }
             if is_out || p_holds {
-                i32Const(g, 0);
-                gset(g, g.runtime_().escape_min_slot);
+                let noted = noteBlockWrite(g, f, memory_block, id);
+                if noted != Error.none { return neverVal(), noted; }
             }
         }
         if is_out {
