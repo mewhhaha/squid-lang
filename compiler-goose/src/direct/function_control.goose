@@ -6223,6 +6223,59 @@ fn tryEmitVec3MaybeLoop4x(
     return Error.none;
 }
 
+// Whether `tests` constants spread over `span` values belong in a jump table.
+// A table entry takes one or two bytes and a sequential test about ten, so up
+// to four entries per test the table is also the smaller code. V8 rejects a
+// `br_table` of more than 65,520 entries.
+fn jumpTableFits(span: i64, tests: i64) -> bool {
+    return span <= 64 || (span <= tests * 4 && span <= 65520);
+}
+
+// Writes the first arm of match `id` that takes the constant or constructor
+// tag `first + i` to `table[i]`. Values without an arm keep their entry.
+fn fillMatchTable(m: const Module&, id: u32, first: i64, signed_: bool, table: i64[:]) {
+    for arm, ai in m.matchArms(id) {
+        for row in m.armRows(arm) {
+            let pat = m.pattern(m.rowPatterns(row)[0]);
+            var lo: i64 = 0;
+            var hi: i64 = -1;
+            if pat.tag == core::PatternTag.constant {
+                lo = if signed_ { (pat.a as! i32) as i64 } else { pat.a as i64 };
+                hi = lo;
+                if pat.c == 1 { hi = if signed_ { (pat.b as! i32) as i64 } else { pat.b as i64 }; }
+            } else if pat.tag == core::PatternTag.constructor {
+                lo = m.constructor(pat.a).tag as i64;
+                hi = lo;
+            }
+            var v = lo;
+            while v <= hi {
+                if table[v - first] < 0 { table[v - first] = ai; }
+                v += 1;
+            }
+        }
+    }
+}
+
+// Branches on the selector on the stack, `first` already subtracted. The
+// innermost open blocks are those of the arms, the first arm's innermost, so
+// arm `i` is `i` blocks out. `default_depth` counts blocks in the same way.
+// `trim` drops trailing entries that equal the default.
+fn emitMatchTable(g: Generator&, m: const Module&, id: u32, first: i64, span: i64, signed_: bool, default_depth: i64, trim: bool) {
+    var table: i64[>..<] = [];
+    table.resize(span, -1);
+    fillMatchTable(m, id, first, signed_, table[..]);
+    var used = span;
+    if trim {
+        while used > 1 && (table[used - 1] < 0 || table[used - 1] == default_depth) { used -= 1; }
+    }
+    op(g, OP_br_table);
+    uleb(g, used as u32);
+    for i in 0..used {
+        uleb(g, (if table[i] >= 0 { table[i] } else { default_depth }) as u32);
+    }
+    uleb(g, default_depth as u32);
+}
+
 recursive fn isIrrefutableSubpat(m: const Module&, pat_id: u32, depth: i64 = 0) -> bool {
     if pat_id == 0 { return true; }
     if depth >= 16 { return false; }
@@ -6621,9 +6674,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let cases, verr = g.types.variants(lazy_input_ty);
         if verr != Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
         // Dense constructor tag jump table (`br_table`) when >= 3 unguarded arms have irrefutable subpatterns.
-        var use_br_table = arms_len >= 3 && arms_len <= 64 && merges_len == 0;
-        var tbl_arm: i64[64] = [-1; 64];
-        var tbl_max: u32 = 0;
+        var use_br_table = arms_len >= 3 && merges_len == 0;
+        var tbl_span: i64 = 0;
         var tbl_wild: i64 = -1;
         if use_br_table {
             let pm .= g.units[f.unit - 1];
@@ -6636,36 +6688,21 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     else { use_br_table = false; break; }
                 } else if pat.tag == core::PatternTag.constructor {
                     if !isIrrefutableSubpat(pm, pat.b) { use_br_table = false; break; }
-                    let ctag = pm.constructor(pat.a).tag;
-                    if ctag >= 64 { use_br_table = false; break; }
-                    if tbl_arm[ctag] < 0 { tbl_arm[ctag] = ai; }
-                    if ctag > tbl_max { tbl_max = ctag; }
+                    let ctag = pm.constructor(pat.a).tag as i64;
+                    if ctag >= tbl_span { tbl_span = ctag + 1; }
                 } else {
                     use_br_table = false;
                     break;
                 }
             }
+            if tbl_span == 0 || !jumpTableFits(tbl_span, arms_len) { use_br_table = false; }
         }
         if use_br_table {
-            let span = (tbl_max + 1) as i64;
-            var trap_blk: u32 = 0;
-            if tbl_wild < 0 { trap_blk = open(g, f, OP_block); }
-            var arm_blks: u32[64] = [0; 64];
-            var bi = arms_len;
-            while bi > 0 {
-                bi -= 1;
-                arm_blks[bi] = open(g, f, OP_block);
-            }
+            if tbl_wild < 0 { let _ = open(g, f, OP_block); }
+            for _ in 0..arms_len { let _ = open(g, f, OP_block); }
             lget(g, tag_local);
-            op(g, OP_br_table);
-            uleb(g, span as u32);
-            let default_depth = if tbl_wild >= 0 { f.depth - arm_blks[tbl_wild] } else { f.depth - trap_blk };
-            for ti in 0..span {
-                let target_arm = tbl_arm[ti];
-                if target_arm >= 0 { uleb(g, f.depth - arm_blks[target_arm]); }
-                else { uleb(g, default_depth); }
-            }
-            uleb(g, default_depth);
+            let default_depth = if tbl_wild >= 0 { tbl_wild } else { arms_len };
+            emitMatchTable(g, g.units[f.unit - 1], id, 0, tbl_span, false, default_depth, false);
             var lm_arm0_falls = false;
         var lm_arm1_falls = false;
         var lm_t_da: DirectArray[64] = [DirectArray {}; 64];
@@ -7034,8 +7071,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
     }
     // Dense jump table (`br_table`) for general single-input matches over
-    // dense integer literals (U32/U8/I32) or dense constructor tags (>= 3 arms, span <= 64).
-    if split_input.len == 0 && !has_flat_input && inputs.len == 1 && merges.len == 0 && arms.len >= 3 && arms.len <= 64 && fbip_block == 0 {
+    // dense integer literals (U32/U8/I32) or dense constructor tags (>= 3 arms, see `jumpTableFits`).
+    if split_input.len == 0 && !has_flat_input && inputs.len == 1 && merges.len == 0 && arms.len >= 3 && fbip_block == 0 {
         let in_val = g.s.vals[values.start];
         let in_tag = tagOf(g, in_val.ty);
         let is_int_switch = in_tag == wasmty::Tag.u32_ || in_tag == wasmty::Tag.u8_ || in_tag == wasmty::Tag.i32_ || in_tag == wasmty::Tag.i8_ || in_tag == wasmty::Tag.u16_ || in_tag == wasmty::Tag.i16_;
@@ -7056,12 +7093,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             var sw_max: i64 = (-0x7fffffffffffffff) - 1;
             var sw_wild: i64 = -1;
             var sw_wild_bind: u32 = 0;
+            var sw_tests: i64 = 0;
             for arm, ai in arms {
                 if arm.guard_ != 0 { sw_ok = false; break; }
                 let rows = m.armRows(arm);
                 for row in rows {
                     let pats = m.rowPatterns(row);
                     if pats.len != 1 { sw_ok = false; break; }
+                    sw_tests += 1;
                     let pat = m.pattern(pats[0]);
                     if pat.tag == core::PatternTag.wildcard || pat.tag == core::PatternTag.bind {
                         if rows.len != 1 || sw_wild >= 0 || ai != arms.len - 1 { sw_ok = false; break; }
@@ -7074,7 +7113,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     } else if is_int_switch && pat.tag == core::PatternTag.constant && pat.c == 1 {
                         let vlo: i64 = if sw_signed { (pat.a as! i32) as i64 } else { pat.a as i64 };
                         let vhi: i64 = if sw_signed { (pat.b as! i32) as i64 } else { pat.b as i64 };
-                        if vlo > vhi || (vhi - vlo) >= 64 { sw_ok = false; break; }
+                        if vlo > vhi { sw_ok = false; break; }
                         if vlo < sw_min { sw_min = vlo; }
                         if vhi > sw_max { sw_max = vhi; }
                     } else if is_nom_switch && pat.tag == core::PatternTag.constructor {
@@ -7095,36 +7134,16 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 m.armRows(arms[0]).len == 1 && m.armRows(arms[1]).len == 1 &&
                 m.pattern(m.rowPatterns(m.armRows(arms[0])[0])[0]).c == 0 &&
                 m.pattern(m.rowPatterns(m.armRows(arms[1])[0])[0]).c == 0 { sw_ok = false; }
-            if sw_ok && sw_min <= sw_max && (sw_max - sw_min) < 64 {
+            if sw_ok && sw_min <= sw_max && jumpTableFits(sw_max - sw_min + 1, sw_tests) {
                 let span = sw_max - sw_min + 1;
+                // The constant lookups below cover at most 64 values.
                 var tbl_arm: i64[64] = [-1; 64];
-                for arm, ai in arms {
-                    for row in m.armRows(arm) {
-                        let pat = m.pattern(m.rowPatterns(row)[0]);
-                        if is_int_switch && pat.tag == core::PatternTag.constant && pat.c == 0 {
-                            let v: i64 = if sw_signed { (pat.a as! i32) as i64 } else { pat.a as i64 };
-                            let idx = v - sw_min;
-                            if tbl_arm[idx] < 0 { tbl_arm[idx] = ai; }
-                        } else if is_int_switch && pat.tag == core::PatternTag.constant && pat.c == 1 {
-                            let vlo: i64 = if sw_signed { (pat.a as! i32) as i64 } else { pat.a as i64 };
-                            let vhi: i64 = if sw_signed { (pat.b as! i32) as i64 } else { pat.b as i64 };
-                            var v = vlo;
-                            while v <= vhi {
-                                let idx = v - sw_min;
-                                if tbl_arm[idx] < 0 { tbl_arm[idx] = ai; }
-                                v += 1;
-                            }
-                        } else if is_nom_switch && pat.tag == core::PatternTag.constructor {
-                            let idx = (m.constructor(pat.a).tag as i64) - sw_min;
-                            if tbl_arm[idx] < 0 { tbl_arm[idx] = ai; }
-                        }
-                    }
-                }
+                if span <= 64 { fillMatchTable(m, id, sw_min, sw_signed, tbl_arm[..]); }
                 let proven_exhaustive = is_int_switch && sw_wild < 0 && g.types.isDomain(in_val.ty);
                 let need_trap = sw_wild < 0 && !proven_exhaustive;
                 // Branchless bitmask + popcnt packed constant lookup for compact
                 // integer switches (span <= 32, 3..=16 active cases, 4-bit constant values).
-                if is_int_switch && !info.statement && arms.len >= 4 && span <= 32 {
+                if is_int_switch && !info.statement && arms.len >= 4 && arms.len <= 64 && span <= 32 {
                     let res_ty, res_ok = lowerInEnv(g, m, m.typeOf(id), f.env);
                     if res_ok {
                         let rcar = g.types.carrier(res_ty);
@@ -7266,7 +7285,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 // Generalized 64-bit bitmask + i64.popcnt constant-result lookup for
                 // compact integer switches (span <= 64, 4-bit up to 16 active cases or
                 // 8-bit up to 8 active cases, supporting 32-bit and 64-bit integer results).
-                if is_int_switch && !info.statement && arms.len >= 4 && span <= 64 {
+                if is_int_switch && !info.statement && arms.len >= 4 && arms.len <= 64 && span <= 64 {
                     let res_ty, res_ok = lowerInEnv(g, m, m.typeOf(id), f.env);
                     if res_ok {
                         let rcar = g.types.carrier(res_ty);
@@ -7454,14 +7473,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         }
                     }
                 }
-                var trap_blk: u32 = 0;
-                if need_trap { trap_blk = open(g, f, OP_block); }
-                var arm_blks: u32[64] = [0; 64];
-                var bi = arms.len;
-                while bi > 0 {
-                    bi -= 1;
-                    arm_blks[bi] = open(g, f, OP_block);
-                }
+                if need_trap { let _ = open(g, f, OP_block); }
+                for _ in 0..arms.len { let _ = open(g, f, OP_block); }
                 if is_nom_switch {
                     let terr = emitValueTag(g, f, in_val, id);
                     if terr != Error.none { return neverVal(), terr; }
@@ -7472,22 +7485,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     i32Const(g, (sw_min as! i32) as! u32);
                     op(g, OP_i32_sub);
                 }
-                let default_arm = if sw_wild >= 0 { sw_wild } else { arms.len - 1 };
-                let default_depth = if need_trap { f.depth - trap_blk } else { f.depth - arm_blks[default_arm] };
-                var emit_span = span;
-                if proven_exhaustive {
-                    while emit_span > 1 && (tbl_arm[emit_span - 1] < 0 || tbl_arm[emit_span - 1] == default_arm) {
-                        emit_span -= 1;
-                    }
-                }
-                op(g, OP_br_table);
-                uleb(g, emit_span as u32);
-                for ti in 0..emit_span {
-                    let ta = tbl_arm[ti];
-                    if ta >= 0 { uleb(g, f.depth - arm_blks[ta]); }
-                    else { uleb(g, default_depth); }
-                }
-                uleb(g, default_depth);
+                let default_depth = if sw_wild >= 0 { sw_wild } else if need_trap { arms.len } else { arms.len - 1 };
+                emitMatchTable(g, m, id, sw_min, span, sw_signed, default_depth, proven_exhaustive);
                 for arm, ai in arms {
                     close(g, f);
                     let saved_b = intmap::clone(g.s.map_pool, f.bindings);
