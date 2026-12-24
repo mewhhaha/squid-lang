@@ -4908,13 +4908,7 @@ fn memberTaking(self_: const Analyzer&, m: const Module&, named: u32, signature:
         if current == 0 || current >= m.bindings.len { break; }
         let member = m.bindings[current];
         if member.capability_parameters.own != 0 {
-            // A pattern parameter ends the run of names that the
-            // declaration was read by. Its type has those that follow.
-            let written = typeTaking(m, member.scheme.root);
-            let mask = member.capability_parameters.own | (written as! u32);
-            var arity = member.capability_parameters.own_count as u64;
-            while arity < (written >> 32) && mask >> (arity as! u32) != 0 { arity += 1; }
-            return (arity << 32) | mask;
+            return ((member.capability_parameters.own_count as u64) << 32) | member.capability_parameters.own;
         }
         current = aliased(self_, m, current);
     }
