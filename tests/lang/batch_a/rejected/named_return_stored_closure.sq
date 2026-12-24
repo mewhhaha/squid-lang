@@ -1,0 +1,9 @@
+// rejects: storage_unsupported
+func go (n: U32) -> (k: U32): U32 =>
+  let leave = func (x: U32): U32 =>
+    if x == 3: return[go] 77
+    return x
+  let next = func (x: U32): U32 => x + 1
+  let steps = #[leave, next]
+  return (steps.at k) n + 1
+io run (n: U32): U32 => go n (n - 3)

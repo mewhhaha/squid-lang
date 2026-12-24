@@ -5167,10 +5167,7 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 return neverVal(), g.fail(m, id, "named return requires an active inlined target");
             }
-            // Table entries for specialized downward closures have no
-            // matching caller label. This entry is valid only when unused.
-            op(g, OP_unreachable_);
-            return neverVal(), Error.none;
+            return neverVal(), g.fail(m, id, "a closure with a named return cannot be stored, or passed to a function that is not inlined");
         }
         if is_do_return {
             if crosses_cleanup {

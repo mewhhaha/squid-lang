@@ -11,6 +11,7 @@ namespace wasmty = squid_direct_types;
 namespace ast = squid_parse_ast;
 namespace intmap = squid_support_intmap;
 import .function;
+import check.uniqueness;
 
 // Generic requirements specialize in the caller's evidence context. A
 // closed use in a body can instead select its defining module's evidence.
@@ -636,6 +637,24 @@ recursive fn inlineLambdaBody(g: Generator&, f: Fn&, body: u32, kc: const KnownC
     return stmt(g, f, body);
 }
 
+// Returns true if the body contains `return[name]`. `return[do]` stays
+// inside the closure.
+fn leavesClosure(m: const Module&, body: u32) -> bool {
+    var pending: u32[>..<] = [body];
+    while pending.len != 0 {
+        let id = pending.pop();
+        if id == 0 { continue; }
+        let n = m.node(id);
+        if n.tag == core::Tag.return_ && n.c == 1 {
+            let target = m.fieldSpelling(n.b);
+            if target.present && target.value != "do" { return true; }
+        }
+        if n.tag == core::Tag.closure { pending.push(m.closure(id).body); }
+        else { squid_check_uniqueness::appendChildren(pending, m, id); }
+    }
+    return false;
+}
+
 recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, operation_frame: u32 = 0xffffffff) -> Val, bool, Error {
     if f.inline_depth >= 20 {
         return neverVal(), false, Error.none;
@@ -702,7 +721,9 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             let installation = isHandlerInstallation(g.units[f.unit - 1], id);
             var margin = budget;
             let candidate = InlineCandidate { BindingRef { 0, 0 }, 0, installation };
-            if !canInlineBodyMargin(g, lm, final_body, candidate, budget, margin, true) {
+            // A jump to a named function needs that function's label, so
+            // no separate copy of the closure can carry it out.
+            if !canInlineBodyMargin(g, lm, final_body, candidate, budget, margin, true) && !leavesClosure(lm, final_body) {
                 return neverVal(), false, Error.none;
             }
         }

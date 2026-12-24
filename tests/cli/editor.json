@@ -392,8 +392,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_a/named_return_execution.sq": {
-    "fmt": "b3d4246f0d30c262e853101e14e15815ef7bfd64b39cade201c7269309375d2c",
-    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    "fmt": "ff66dc288d53a0f3c0226d4b7e3e84b6ca0573152a908ea88bcf143b4f4f8e12",
+    "lint": "14f1b8503d6c7e2df61f4c11d9f9fd0959894593ae60ddee983e9981d0b025ff"
   },
   "tests/lang/batch_a/parameter_patterns.sq": {
     "fmt": "139bce5ea4d2dba51786cc0f6200466a94b23a25681b0171a52207d0b9eb772f",
@@ -469,6 +469,10 @@
   },
   "tests/lang/batch_a/rejected/generic_loop_updates_borrowed_record.sq": {
     "fmt": "7fd4a0792aa033f4211b44c009685df1976dea0672fe6b3f7968af879df20a16",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_a/rejected/named_return_stored_closure.sq": {
+    "fmt": "e04b62190c15b4c7a8c143c1ca646b1df96d2afcf8d790ac5058f6b4efc9f658",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_a/rejected/pattern_callable_inline.sq": {

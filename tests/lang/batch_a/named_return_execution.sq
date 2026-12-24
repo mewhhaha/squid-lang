@@ -61,3 +61,87 @@ func take_check (needle: U32): U32 =>
 test "an upstream limit resumes the caller and a downstream match exits it":
   use test.eq "upstream limit" 99 (take_check 5)
   use test.eq "downstream match" 1 (take_check 1)
+
+type Pair is data = $Pair { a: U32, b: U32 }
+
+func from_builder (n: U32): U32 =>
+  let pair = func (x: U32) =>
+    let built: Pair = #for field in #fields Pair:
+      if x == 3: return[from_builder] 77
+      return x
+    return built.a + built.b
+  return pair n + 1
+
+func from_large (n: U32): U32 =>
+  let pick = func (x: U32) =>
+    if x == 3: return[from_large] 77
+    if x == 100: return x * 1 + 10
+    if x == 101: return x * 2 + 11
+    if x == 102: return x * 3 + 12
+    if x == 103: return x * 4 + 13
+    if x == 104: return x * 5 + 14
+    if x == 105: return x * 6 + 15
+    if x == 106: return x * 7 + 16
+    if x == 107: return x * 8 + 17
+    if x == 108: return x * 9 + 18
+    if x == 109: return x * 10 + 19
+    if x == 110: return x * 11 + 20
+    if x == 111: return x * 12 + 21
+    if x == 112: return x * 13 + 22
+    if x == 113: return x * 14 + 23
+    if x == 114: return x * 15 + 24
+    if x == 115: return x * 16 + 25
+    if x == 116: return x * 17 + 26
+    if x == 117: return x * 18 + 27
+    if x == 118: return x * 19 + 28
+    if x == 119: return x * 20 + 29
+    if x == 120: return x * 21 + 30
+    if x == 121: return x * 22 + 31
+    if x == 122: return x * 23 + 32
+    if x == 123: return x * 24 + 33
+    if x == 124: return x * 25 + 34
+    if x == 125: return x * 26 + 35
+    if x == 126: return x * 27 + 36
+    if x == 127: return x * 28 + 37
+    if x == 128: return x * 29 + 38
+    if x == 129: return x * 30 + 39
+    if x == 130: return x * 31 + 40
+    if x == 131: return x * 32 + 41
+    if x == 132: return x * 33 + 42
+    if x == 133: return x * 34 + 43
+    if x == 134: return x * 35 + 44
+    if x == 135: return x * 36 + 45
+    if x == 136: return x * 37 + 46
+    if x == 137: return x * 38 + 47
+    if x == 138: return x * 39 + 48
+    if x == 139: return x * 40 + 49
+    if x == 140: return x * 41 + 50
+    if x == 141: return x * 42 + 51
+    if x == 142: return x * 43 + 52
+    if x == 143: return x * 44 + 53
+    if x == 144: return x * 45 + 54
+    if x == 145: return x * 46 + 55
+    if x == 146: return x * 47 + 56
+    if x == 147: return x * 48 + 57
+    if x == 148: return x * 49 + 58
+    if x == 149: return x * 50 + 59
+    if x == 150: return x * 51 + 60
+    if x == 151: return x * 52 + 61
+    if x == 152: return x * 53 + 62
+    if x == 153: return x * 54 + 63
+    if x == 154: return x * 55 + 64
+    if x == 155: return x * 56 + 65
+    if x == 156: return x * 57 + 66
+    if x == 157: return x * 58 + 67
+    if x == 158: return x * 59 + 68
+    if x == 159: return x * 60 + 69
+    return x
+  return pick n + 1
+
+@[test.suite]
+test "a local function leaves its caller whatever its size":
+  use test.eq "builder jumps" 77 (from_builder 3)
+  use test.eq "builder returns" 9 (from_builder 4)
+  use test.eq "large jumps" 77 (from_large 3)
+  use test.eq "large returns" 5 (from_large 4)
+  use test.eq "large branch" 1231 (from_large 110)
