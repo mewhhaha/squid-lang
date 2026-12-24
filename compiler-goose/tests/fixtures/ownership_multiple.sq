@@ -41,3 +41,16 @@ io cursor_rows (n: U32): #[U32] =>
   if last.is_empty: return #[]
   last[0] := 12
   return #[xs.length, ys.length, total, (ys.at 1).at 0, last[0]]
+
+io cursor_parts (n: U32): #[U32] =>
+  let xs = ~[#[n], #[n + 1]]
+  let ys = %[#[n + 2], #[n + 3]]
+  let rows = zip (xs, ys, xs)
+  let $Just ((a, b, _), rest) = rows.iter.next else: return #[]
+  let first = (a.at 0) + (b.at 0)
+  let item = a.copy
+  let $Just ((x, y, _), _) = rest.next else: return #[]
+  let total = (x.at 0) + (y.at 0)
+  xs := self.push #[total]
+  ys := self.push #[first]
+  return #[xs.length, ys.length, item.at 0, first, total]

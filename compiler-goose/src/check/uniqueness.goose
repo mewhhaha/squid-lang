@@ -3116,18 +3116,20 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         let pat_tag = m.pattern(n.a).tag;
         var target: u32 = 0;
         if pat_tag == core::PatternTag.product { target = n.a; }
-        // A discarded rest cursor keeps nothing. If a single name keeps
-        // storage, that name determines how long the call's loans survive.
+        // Destructuring can leave several readers, for example a row
+        // and the rest of its cursor. Keep the loans until the last of
+        // them goes away. A wildcard or unread binding retains nothing.
+        let readers = self_.children.len;
         var holder: u32 = 0xffffffff;
         let temporary = self_.briefs.len;
         let kind = m.node(n.b).tag;
         if !self_.dry && n.op != core::Op.field_rebind &&
-            (kind == core::Tag.call || kind == core::Tag.apply || kind == core::Tag.project || kind == core::Tag.reference) {
-            holder = patternReader(self_, m, n.a, 0);
-            if holder == 0 { self_.brief_node = n.b; }
-            else if holder != 0xffffffff {
-                // A borrowed pattern binding still has a lexical home.
-                define(self_, holder, none);
+            (kind == core::Tag.call || kind == core::Tag.apply || kind == core::Tag.project || kind == core::Tag.reference) &&
+            patternReaders(self_, m, n.a, 0) {
+            if readers == self_.children.len { holder = 0; self_.brief_node = n.b; }
+            else {
+                for name in self_.children[readers..] { define(self_, name, none); }
+                holder = self_.children[readers];
                 self_.let_node = n.b;
                 self_.let_holder = holder;
             }
@@ -3145,6 +3147,15 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                 whole.origin = 0;
             }
         }
+        if holder != 0xffffffff && self_.children.len > readers + 1 && self_.loan_holds[holder] != 0 {
+            for name in self_.children[readers + 1..] {
+                if !transferLoans(self_, holder, name, false) {
+                    keepLoans(self_, holder, true);
+                    break;
+                }
+            }
+        }
+        self_.children.resize(readers);
         if pat_tag == core::PatternTag.collection {
             if patternRetainsCollectionStorage(self_, m, n.a, 0) { escape(self_, whole); }
         } else if pat_tag != core::PatternTag.wildcard {
@@ -5869,31 +5880,27 @@ recursive fn ownPattern(self_: Analyzer&, m: const Module&, pattern: u32, depth:
     if shape.tag == core::PatternTag.product { for child in m.patternChildren(pattern) { ownPattern(self_, m, child, depth + 1); } return; }
     if shape.tag == core::PatternTag.constructor || shape.tag == core::PatternTag.record_payload { ownPattern(self_, m, shape.b, depth + 1); }
 }
-// 0 means no retained storage, 0xffffffff means no single reader.
-recursive fn patternReader(self_: Analyzer&, m: const Module&, pattern: u32, depth: i64) -> u32 {
-    if pattern == 0 || pattern >= m.patterns.len || depth > 64 { return 0xffffffff; }
+// A binding that flows through a branch merge or loop carry can outlive
+// the statements that read it here. Leave those loans conservative.
+recursive fn patternReaders(self_: Analyzer&, m: const Module&, pattern: u32, depth: i64) -> bool {
+    if pattern == 0 || pattern >= m.patterns.len || depth > 64 { return false; }
     let shape = m.pattern(pattern);
     match shape.tag {
-        wildcard, constant, value => { return 0; },
+        wildcard, constant, value => {},
         bind => {
-            if !patternRetainsCollectionStorage(self_, m, pattern, depth) { return 0; }
-            if !local(self_, shape.a) || self_.flows[shape.a] { return 0xffffffff; }
-            if !self_.ever_read[shape.a] { return 0; }
-            return shape.a;
+            if !patternRetainsCollectionStorage(self_, m, pattern, depth) { return true; }
+            if !local(self_, shape.a) || self_.flows[shape.a] { return false; }
+            if self_.ever_read[shape.a] { self_.children.push(shape.a); }
         },
-        constructor, record_payload => { return patternReader(self_, m, shape.b, depth + 1); },
+        constructor, record_payload => { return patternReaders(self_, m, shape.b, depth + 1); },
         product => {
-            var result: u32 = 0;
             for child in m.patternChildren(pattern) {
-                let one = patternReader(self_, m, child, depth + 1);
-                if one == 0 { continue; }
-                if result != 0 { return 0xffffffff; }
-                result = one;
+                if !patternReaders(self_, m, child, depth + 1) { return false; }
             }
-            return result;
         },
-        _ => { return 0xffffffff; }
+        _ => { return false; }
     }
+    return true;
 }
 // Whether destructuring a collection with `pattern` retains a view or storage-holding
 // reference back into the scrutinee container.

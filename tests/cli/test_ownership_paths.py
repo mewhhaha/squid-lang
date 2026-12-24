@@ -1140,6 +1140,27 @@ io run (n: U32): #[U32] =>
             before = source.replace("BEFORE", append).replace("AFTER", "")
             self.compile(before.replace("ITEM", row + ".copy"), "own_argument")
 
+    def test_zip_pattern_can_release_several_readers(self):
+        self.compile(MULTIPLE)
+        self.assertEqual(cli("run", self.module, "cursor_parts", "7"), "#[3, 3, 7, 16, 18]")
+        source = """io run (n: U32): U32 =>
+  let xs = #[#[n], #[n+1]]
+  let ys = %[#[n+2], #[n+3]]
+  let rows = zip (xs, ys)
+  let $Just ((a, b), rest) = rows.iter.next else: return 0
+  let $Just ((x, y), _) = rest.next else: return 0
+  let total = (a.at 0) + (b.at 0) + (x.at 0) + (y.at 0)
+  let saved = FIELD
+  OWNER := self.push #[5u32]
+  return total + (saved.at 0) + OWNER.length
+"""
+        for field, owner, expected in (("a", "xs", 44), ("b", "ys", 46), ("x", "xs", 45), ("y", "ys", 47)):
+            with self.subTest(field=field):
+                guest = source.replace("OWNER", owner)
+                self.compile(guest.replace("FIELD", field), "own_argument")
+                self.compile(guest.replace("FIELD", field + ".copy"))
+                self.assertEqual(cli("run", self.module, "run", "7"), str(expected))
+
     def test_mixed_zip_releases_each_source_after_the_last_pass(self):
         source = """io run (n: U32): U32 =>
   let xs = ~[n, n+1]
