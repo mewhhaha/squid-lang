@@ -151,14 +151,14 @@ pub func zip_arrays (left: #[a]) -> (right: #[b]): [(a, b)] => zip left right
 @[inline]
 pub func zip_views (left: &[a]) -> (right: &[b]): [(a, b)] => zip left right
 
-/// Push paired elements `(left[i], right[i])` across any readable arrays or views
+/// Push paired elements `(left[i], right[i])` across arrays, views or sequences
 /// up to `min left.length right.length` without allocating.
 @[inline]
 pub func zip left -> right: [(a, b)] => produce:
   for i in 0..(order.min left.length right.length):
     yield (left.at i, right.at i)
 
-/// Push `f left[i] right[i]` across two readable arrays or views up to `min left.length right.length`.
+/// Push `f left[i] right[i]` across arrays, views or sequences up to `min left.length right.length`.
 @[inline]
 pub func zip_with (f: a -> (b -> c ! { | e })) -> left -> right: [c] => produce:
   for i in 0..(order.min left.length right.length):

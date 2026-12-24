@@ -164,7 +164,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/equality.sq": {
-    "fmt": "228191ac799cb30557b139fff6157aa30f610f7761a558059ac9a272465ab17d",
+    "fmt": "6c5d149d8a9ddc4cb4b457cb367a0783881d5683e4acc3aa2b568936567f4cab",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/flat.sq": {
@@ -208,8 +208,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/iter.sq": {
-    "fmt": "62f453ddda13bb529a81158070ce7f6326bb583764c3a1eec3c37aefa33aa9b4",
-    "lint": "d683b6e72011d403908bf7515d43a4c6245171ad0418f4523ccb68801630d0d4"
+    "fmt": "4623bfd3d7315658dec67a6cfee96f52d6f54a53b709483a7c9eaf8bdea24978",
+    "lint": "065af01852006535cc369c70f2b93be549ce96efbfbb4195ada4a373e7ea1985"
   },
   "std/json.sq": {
     "fmt": "e39230d5dd5d936234bf579662001922aa8cae8379f54cf76b77e3a2d8074a9e",
@@ -260,8 +260,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/prelude.sq": {
-    "fmt": "cf1a4f4247c13fdb87ac3affa8af1f081d0e6e82e93c10b2cf4eeb650a441056",
-    "lint": "0aece9d40d1c0f448cc69a8477e74fbc53c1af5d774aeb3e260c26040335d1a4"
+    "fmt": "2fc65307bdb9acfc9c7fefb75061aca0f4e52f5f52e5c03e2bfa45a07a06813f",
+    "lint": "9110a001c0a799f62dff55d9e697de896a9372e2b91a852a3066a6fdbd31807b"
   },
   "std/process.sq": {
     "fmt": "3826dbe73bdf8ac77942ffd5eab6080a303ec4e07bf8296e84c3b2aa07250d3a",
@@ -2116,7 +2116,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/equality.sq": {
-    "fmt": "20f597a91fbd1d25862deb5f405523e4b5e4614f36e9cb334ed732b0ce78fb74",
+    "fmt": "d72e4b613b1e0b8c7140300aebb9792b6ede298c31514e55aa4ea0e07707abaa",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/first_class.sq": {
@@ -2156,7 +2156,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/iter.sq": {
-    "fmt": "952405cb543943bd5fdce405bdb9cc7ff7c9a9b728f6e0621ad83100642de73e",
+    "fmt": "fd17b4ec2a48978848f820bf04d69bf1497b2da96fd88b27231ab4bfb43cd3a7",
     "lint": "c49ae111019abee141f93db25e22fb91616d36f603f6a6e661b49e988716519d"
   },
   "tests/std/json.sq": {

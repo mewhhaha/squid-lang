@@ -4485,7 +4485,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         if !g.s.instances[id].inferring && threaded.unit == 0 {
             let target = BindingRef { unit, key.id };
             var budget: i64 = 512;
-            f.direct_returns = bodyNoAlloc(g, f.env, m, root, budget);
+            f.direct_returns = bodyNoAlloc(g, f, m, root, budget);
             let res_ty = g.s.instances[id].result;
             var scalar_parameters = res_ty == wasmty::u32_ || res_ty == wasmty::i32_ ||
                 res_ty == wasmty::u64_ || res_ty == wasmty::i64_;

@@ -2488,6 +2488,11 @@ fn borrowsResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
 }
 // Whether member function `id`, a value, may give a part of what it is lent.
 fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    // The caller's type decides whether this is a function. Nothing calls one
+    // that has no type here.
+    var ty, error = g.types.lower(m, m.typeOf(id), f.env);
+    if error != Error.none { g.dropFailure(); return false; }
+    if tagOf(g, ty) != wasmty::Tag.function { return false; }
     var head = id;
     var inputs: Ty[>..<] = [];
     while m.node(head).tag == core::Tag.apply {
@@ -2504,15 +2509,11 @@ fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
         inputs[left] = inputs[right];
         inputs[right] = given;
     }
-    // Nothing calls a function that has no type here.
-    var ty, error = g.types.lower(m, m.typeOf(id), f.env);
-    if error != Error.none { g.dropFailure(); return false; }
     let raw = m.typeOf(member.a);
     let receiver, failed = g.types.lower(m, raw, f.env);
     if failed != Error.none { g.dropFailure(); return true; }
     let field = m.projection(member.b).field;
-    // The caller's type decides whether this is a function. One that the
-    // member returned was checked where it was made.
+    // A function that the member returned was checked where it was made.
     var missing: i64 = 0;
     let target, found, _ = g.dispatchTargetForReceiver(m, raw, receiver, field, types::Operator.none);
     if found && g.hasUnit(target.unit) {
@@ -2522,7 +2523,7 @@ fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
         while signature.tag == types::Tag.function { missing += 1; signature = owner.types.node(signature.b); }
         missing -= inputs.len + 1;
     }
-    if missing <= 0 || tagOf(g, ty) != wasmty::Tag.function { return false; }
+    if missing <= 0 { return false; }
     while missing > 0 && tagOf(g, ty) == wasmty::Tag.function {
         missing -= 1;
         let arrow = g.types.node(ty);

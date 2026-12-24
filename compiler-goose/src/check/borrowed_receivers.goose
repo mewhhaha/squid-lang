@@ -654,7 +654,9 @@ fn mark(owner: payload::Owner&, m: Module&) -> Error {
         if fresh { words.push(core::fresh_word); }
         var lender = core::not_borrowed;
         if node.tag == core::Tag.project {
-            if node.borrow == core::unavailable_receiver || (!fresh && isAdapterTry(m, id)) { continue; }
+            if node.borrow == core::unavailable_receiver { continue; }
+            // `try` takes over the value of the `do` block that it adapts.
+            if isAdapterTry(m, id) { m.nodes[index].borrow = core::not_borrowed; continue; }
             // An empty condition always holds.
             if node.borrow == core::fresh_unavailable { words.push(0); }
             else if isBorrowed(pass, m, node.a) { if fresh { words.push(0); } else { lender = core::is_borrowed; } }

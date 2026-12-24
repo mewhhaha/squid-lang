@@ -1,0 +1,23 @@
+type Same a is trait = { same: a -> a -> Bool }
+const U32.Same: Same U32 = { same: U32.eq }
+
+func aligned (xs: &[a]) -> (ys: &[a]): Bool where { Same a } =>
+  for (x, y) in zip (xs, ys):
+    if not (Same.same x y):
+      return false
+  return true
+
+func includes (xs: %[a]) -> (y: a): Bool where { Same a } =>
+  for x in xs:
+    if Same.same x y:
+      return true
+  return false
+
+io run (n: U32): U32 =>
+  let xs = #[3u32, 5, n]
+  let ys = #[3u32, 5, 7, 9]
+  let empty: #[U32] = #[]
+  let part = if aligned empty ys then 1u32 else 0
+  let full = if aligned xs ys then 10u32 else 0
+  let hit = if includes %[3u32, 5, n] 7 then 100u32 else 0
+  return part + full + hit

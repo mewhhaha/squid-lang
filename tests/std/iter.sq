@@ -723,3 +723,24 @@ test "stepped cursors count the last item without wrapping":
   use test.eq "reversed length" 4u32 (near..top).rev.length
   use test.eq "empty reverse" 0u32 (top..near).rev.length
   use test.eq "reverse stream" #[top - 1, top - 2, top - 3, near] (iter.collect_array (near..top).rev)
+
+func item_at values -> index => values.at index
+
+@[test.suite]
+test "indexed readers work over sequences, views and arrays":
+  let xs = #[3u32, 4, 5]
+  let queued = xs.to_seq
+  use test.eq "array" 4u32 (item_at xs 1)
+  use test.eq "view" 5u32 (item_at (&xs[1..]) 1)
+  use test.eq "sequence" 4u32 (item_at queued 1)
+  use test.eq "last" 5u32 (queued.at 2)
+  use test.eq "checked" ($Just 4u32) (queued.get 1)
+  use test.eq "out of range" $Nothing (queued.get 3)
+  use test.eq "reversed" 3u32 (item_at queued.reverse 2)
+  let pairs = iter.zip queued (&xs[1..]) |> iter.collect_array
+  use test.eq "shorter view" #[(3u32, 4u32), (4u32, 5u32)] pairs
+  let sums = iter.zip_with (func a -> b => a + b) xs queued.reverse |> iter.collect_array
+  use test.eq "reversed sequence" #[8u32, 8, 8] sums
+  let words = ~[i | i <- 0..65]
+  let middle = iter.zip words words.reverse |> iter.skip 15 |> iter.take 3 |> iter.collect_array
+  use test.eq "across leaves" #[(15u32, 49u32), (16u32, 48u32), (17u32, 47u32)] middle

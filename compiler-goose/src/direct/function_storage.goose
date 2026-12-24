@@ -4817,7 +4817,7 @@ fn generateMapper(g: Generator&, f: Fn&, m: const Module&, body: u32) -> bool {
     let apply = m.node(body);
     if apply.tag != core::Tag.apply || localRef(m, apply.a) == 0 { return false; }
     var budget: i64 = 256;
-    return coreTypeUnboxed(g, f.env, m, m.typeOf(body)) && bodyNoAlloc(g, f.env, m, apply.b, budget);
+    return coreTypeUnboxed(g, f.env, m, m.typeOf(body)) && bodyNoAlloc(g, f, m, apply.b, budget);
 }
 
 recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32, count: u32, closure_node: u32, out_ty: Ty, id: u32) -> Val, bool, Error {
@@ -4842,7 +4842,7 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
             }
         }
         var no_alloc_budget: i64 = 256;
-        if !bodyNoAlloc(g, f.env, m, cinfo.body, no_alloc_budget) && !generateMapper(g, f, m, result) {
+        if !bodyNoAlloc(g, f, m, cinfo.body, no_alloc_budget) && !generateMapper(g, f, m, result) {
             return neverVal(), false, Error.none;
         }
         param_binding = cinfo.parameter.binding;

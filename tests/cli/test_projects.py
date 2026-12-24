@@ -542,6 +542,42 @@ io size (n: U32): U32 => (rows n).length
                         self.assertEqual(edited.wasm, cold.build(sources=sources).wasm)
                     self.assertEqual(server.build().wasm, original.wasm)
 
+    def test_loop_storage_checks_follow_the_selected_trait_member(self):
+        source = (ROOT / "compiler-goose/tests/fixtures/trait_loops.sq").read_text()
+        self.entry.write_text(source)
+        allocating = source.replace("const U32.Same: Same U32 = { same: U32.eq }", """func differs (x: U32) -> (y: U32): Bool =>
+  let pair = #[x].push y
+  return pair.at 0 != pair.at 1
+const U32.Same: Same U32 = { same: differs }""")
+
+        def check(build, scalar, expected):
+            self.assertTrue(build.success, build.diagnostics)
+            self.wasm.write_bytes(build.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+            body, = re.findall(r"^  \(func \$named\.aligned#.*?(?=^  \()", wat, re.M | re.S)
+            before, loop = body.split("loop ", 1)
+            if scalar:
+                self.assertEqual(before.count("call $runtime.check"), 2)
+                self.assertNotIn("call $runtime.check", loop)
+                run, = re.findall(r"^  \(func \$named\.run#.*?(?=^  \()", wat, re.M | re.S)
+                packed = run.split("loop ", 1)[1].split("br 0", 1)[0]
+                self.assertIn("i32.eq", packed)
+                self.assertNotIn("global.set", packed)
+            else:
+                self.assertEqual(loop.count("call $runtime.check"), 2)
+            for n, result in zip(("5", "7"), expected):
+                self.assertEqual(cli("run", self.wasm, "run", n), result)
+
+        with self.session() as server:
+            first = server.build()
+            check(first, True, ("1", "111"))
+            edits = {self.entry: allocating}
+            second = server.build(sources=edits)
+            check(second, False, ("101", "101"))
+            with self.session() as cold:
+                self.assertEqual(second.wasm, cold.build(sources=edits).wasm)
+            self.assertEqual(server.build().wasm, first.wasm)
+
     def test_stream_constraints_and_inlined_equality(self):
         examples = ROOT / "compiler-goose/tests/fixtures/stream_constraints"
         for path in examples.glob("*.sq"):

@@ -1,0 +1,68 @@
+import * as equality from "std/equality"
+
+func number (i: U32) => (73 * i + 19) & 65535
+
+// Build once. A change at n leaves the two inputs equal.
+func arrays n -> change =>
+  let xs = @array.generate n number
+  let ys = xs.copy
+  if change < ys.length: ys[change] := self + 1
+  return (xs, ys)
+
+func check left -> right: U32 =>
+  let hits = 0u32
+  for _ in 0..8:
+    if equality.eq left right: hits := self + 1
+  return hits
+
+func arrays_eq n -> change =>
+  let (xs, ys) = arrays n change
+  return check xs ys
+
+func views_eq n -> change =>
+  let (xs, ys) = arrays n change
+  return check (&xs[..]) (&ys[..])
+
+func packed_eq n -> change =>
+  let (xs, ys) = arrays n change
+  return check xs.to_packed ys.to_packed
+
+func sequences_eq n -> change =>
+  let (xs, ys) = arrays n change
+  return check xs.to_seq ys.to_seq
+
+func pairs (xs: #[U32]) => %[(i, i * 7) | i <- xs]
+
+func pairs_eq n -> change =>
+  let (xs, ys) = arrays n change
+  return check (pairs xs) (pairs ys)
+
+func options (xs: #[U32]) => %[if i % 4 == 0 then $Nothing else $Just i | i <- xs]
+
+func options_eq n -> change =>
+  let (xs, ys) = arrays n change
+  return check (options xs) (options ys)
+
+io array_first (n: U32): U32 => arrays_eq n 0
+io array_equal (n: U32): U32 => arrays_eq n n
+io array_last (n: U32): U32 => arrays_eq n (n - 1)
+
+io view_first (n: U32): U32 => views_eq n 0
+io view_equal (n: U32): U32 => views_eq n n
+io view_last (n: U32): U32 => views_eq n (n - 1)
+
+io packed_first (n: U32): U32 => packed_eq n 0
+io packed_equal (n: U32): U32 => packed_eq n n
+io packed_last (n: U32): U32 => packed_eq n (n - 1)
+
+io seq_first (n: U32): U32 => sequences_eq n 0
+io seq_equal (n: U32): U32 => sequences_eq n n
+io seq_last (n: U32): U32 => sequences_eq n (n - 1)
+
+io pairs_first (n: U32): U32 => pairs_eq n 0
+io pairs_equal (n: U32): U32 => pairs_eq n n
+io pairs_last (n: U32): U32 => pairs_eq n (n - 1)
+
+io maybe_first (n: U32): U32 => options_eq n 0
+io maybe_equal (n: U32): U32 => options_eq n n
+io maybe_last (n: U32): U32 => options_eq n (n - 1)

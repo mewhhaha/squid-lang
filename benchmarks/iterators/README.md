@@ -7,6 +7,14 @@ the results through `iter.from_iterable` or the explicitly typed producer.
 The second pair writes the loop in an ordinary generic function or directly
 in a typed export. The generic function uses no iterator library calls.
 
+[Structural equality](equivalence.sq) builds a pair of collections once
+and compares them eight times. The three cases differ at the first item,
+match throughout or differ at the last item. A zipped traversal lets
+arrays and views share the same loop. Packed pairs and optional values
+also exercise separate storage for fields and constructor tags. Run
+`python3 benchmarks/iterators/run.py --suite equivalence --size 8191`
+and add `--backend v8` to measure V8.
+
 The [source idioms audit](../evidence/measurements/2026-12-22-source-idioms/README.md)
 checks the cost of `yield @copy item` with a scalar item. `view_unit`
 tests a unit stride against the direct range. `view_ordinal` uses

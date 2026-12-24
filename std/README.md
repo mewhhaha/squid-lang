@@ -438,7 +438,12 @@ nodes, a readable inline focus gap for `O(1)` cursor-local edits, and six tagged
 leaf flavors: flat buffers, split-stream packed sums, inline SoA packed records,
 zero-copy frozen `*#[T]` spans, `O(1)` `Seq.repeat`, and `O(1)` `Seq.ramp`.
 
-The prelude exposes `Seq.length`, `Seq.is_empty`, `Seq.get`, `Seq.with_capacity`,
+Arrays, views and sequences share the same indexed methods. For example,
+`func item_at values -> i => values.at i` works with all three. The
+`at` method traps outside the collection. Use `values.get i` when an
+out-of-range index should give `$Nothing`.
+
+The prelude exposes `Seq.length`, `Seq.is_empty`, `Seq.at`, `Seq.get`, `Seq.with_capacity`,
 `Seq.reserve`, `Seq.push`, `Seq.pop`, `Seq.push_front`, `Seq.pop_front`,
 `Seq.insert`, `Seq.remove`, `Seq.reverse`, `Seq.split`, `Seq.concat`,
 `Seq.slice`, `Seq.reverse_range`, `Seq.repeat`, `Seq.ramp`,
@@ -641,7 +646,7 @@ still apply.
 | Module | Highlights |
 | --- | --- |
 | [prelude.sq](prelude.sq) | Implicit core: `Maybe`, `Result`, `Iteration`, `Bool`, `Char`, `Rune`, `String`, `I8`/`U8`..`I64`/`U64`, `F32`, `F64`, `Array`, `Packed`, `Seq`, `collect`, `Layer`/`Handled`, operators, and checked/saturating/bit-op primitives |
-| [equality.sq](equality.sq) | Structural `Eq` trait, `eq`/`ne`, and instances for scalars, `Char`, `Rune`, `String`, collections, `Maybe`, `Result`, tuples |
+| [equality.sq](equality.sq) | Structural `Eq` trait, `eq` and `eq_struct`, and instances for scalars, `Char`, `Rune`, `String`, collections, `Maybe`, `Result`, tuples |
 | [ord.sq](ord.sq) | Unified total-ordering `Ord` (`cmp -> Ordering`: `$Less`, `$Equal`, `$Greater`), `min`, `max`, `clamp`, `cmp_struct`, and instances for all primitives, `Char`, `Rune`, `String`, arrays, `Maybe`, `Result`, tuples |
 | [hash.sq](hash.sq) | `Hash` trait, `hash`, `combine`, `hash_struct`, and instances across scalars, `Char`, `Rune`, `String`, collections, `Maybe`, `Result`, tuples |
 | [default.sq](default.sq) | `Default` trait and result-directed `default ()` across scalars, `Char`, `Rune`, `String`, `Array`, `Packed`, `Seq`, `Maybe`, and standard collections |

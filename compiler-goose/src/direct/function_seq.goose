@@ -5178,7 +5178,7 @@ recursive fn emitSeqLoopCore(
             if !safe { release = false; }
         }
         var no_alloc_budget: i64 = 512;
-        if bodyNoAlloc(g, f.env, m, info.body, no_alloc_budget) {
+        if bodyNoAlloc(g, f, m, info.body, no_alloc_budget) {
             body_no_alloc = true;
             release = false;
         }
@@ -5187,7 +5187,7 @@ recursive fn emitSeqLoopCore(
         s_state.scratch.resize(scratch_mark);
     }
     var spec_budget: i64 = 96;
-    let can_spec = !release && body_no_alloc && bodyNoAlloc(g, f.env, m, info.body, spec_budget);
+    let can_spec = !release && body_no_alloc && bodyNoAlloc(g, f, m, info.body, spec_budget);
     if split_hot.matched && split_hot.ci != 0 && can_spec {
         v_hot = local(g, f, VT_v128);
         i32Const(g, split_hot.ci);
