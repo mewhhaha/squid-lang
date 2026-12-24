@@ -5588,8 +5588,8 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
             if carried != 0 { return carried; }
         }
         // In `3 + x` it can be a method of the right operand.
-        if operator && goal.other == input && goal.ty != input && receiver != unknown_borrow {
-            let part = context.reverseMember(m, receiver, goal.name, budget);
+        if operator && goal.other == input && goal.ty != input {
+            let part = if receiver == unknown_borrow { receiver } else { context.reverseMember(m, receiver, goal.name, budget) };
             let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget);
             if carried != 0 { return carried; }
         }

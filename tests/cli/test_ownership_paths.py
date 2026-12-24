@@ -475,8 +475,9 @@ io run (n: U32): U32 =>
                     self.compile(lent.replace("TAKE", call), "own_argument")
 
     def test_reverse_operator_in_a_helper(self):
-        self.compile("""type Box a is data = $Box { items: a }
+        source = """type Box a is data = $Box { items: a }
 func Box.radd (n: U32) -> (b: Box a): a => b.items
+func Box.rmul (n: U32) -> (b: Box a): Box a => b
 func grow (own row: #[U32]) => row.push 9u32
 func add n -> x => n + x
 
@@ -485,7 +486,9 @@ io run (n: U32): U32 =>
   return edit box
 
 func edit (x: Box #[U32]) => (grow (add 3u32 x)).length
-""", "own_argument")
+"""
+        self.compile(source, "own_argument")
+        self.compile(source.replace("=> n + x", "=> n + (n * x)"), "own_argument")
 
     def test_partial_reader_given_to_an_inferred_member(self):
         source = (FIXTURES / "trait_results.sq").read_text()
