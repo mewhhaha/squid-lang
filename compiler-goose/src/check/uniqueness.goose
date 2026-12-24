@@ -35,6 +35,7 @@
 namespace squid_check_uniqueness;
 namespace collections = squid_backend_collection_ops;
 namespace core = squid_check_core;
+namespace storage_parts = squid_backend_opaque_storage;
 namespace ops = squid_check_storage_ops;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
@@ -757,6 +758,11 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Di
     for carry in module.loop_carries {
         if carry.incoming < analyzer.flows.len { analyzer.flows[carry.incoming] = true; }
         if carry.backedge < analyzer.flows.len { analyzer.flows[carry.backedge] = true; }
+    }
+    for node, id in module.nodes {
+        if node.tag != core::Tag.suite || node.c == 0 { continue; }
+        let cursor = scopedCursor(analyzer, module, id as! u32);
+        if cursor < analyzer.flows.len { analyzer.flows[cursor] = false; }
     }
     for body, index in module.bodies {
         if index == 0 || body.root == 0 { continue; }
@@ -1919,7 +1925,7 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: Part
     let nominal = m.nominal(index);
     if isPreludeScalar(m, nominal) { return false; }
     if isPreludeString(m, nominal) { return want == Part.owner; }
-    if nominal.is_opaque { return conservative; }
+    if nominal.is_opaque { return opaqueParts(self_, m, nominal, n, want, variables, arguments, depth, memo); }
     let own = m.types.list(nominal.variables);
     let given = m.types.nominalArguments(n);
     var matched: u32[16] = [0; 16];
@@ -1945,6 +1951,27 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: Part
     memo.scope = parent_scope;
     self_.expanding.resize(self_.expanding.len - 1);
     return result;
+}
+// An opaque type says what it holds without showing its representation.
+recursive fn opaqueParts(self_: Analyzer&, m: const Module&, nominal: core::Nominal, n: types::Node, want: Part, variables: const u32[:], arguments: const bool[:], depth: i64, memo: WalkMemo&) -> bool {
+    // Only the declaring module can call a function that the value stores.
+    if want == Part.callable { return false; }
+    let held = nominal.storage;
+    // One that could not be read may own and borrow.
+    if held.parts == 0 || held.parts & storage_parts::part_unknown != 0 { return true; }
+    var bit = storage_parts::part_owner;
+    if want == Part.borrower { bit = storage_parts::part_borrower; }
+    if want == Part.writable { bit = storage_parts::part_writable; }
+    if want != Part.parameter && held.parts & bit != 0 { return true; }
+    var reached = held.carried;
+    if want == Part.owner || want == Part.writable { reached = held.given; }
+    if reached == 0 { return false; }
+    var matched: u32[16] = [0; 16];
+    if !matchNominalArgs(m, nominal, m.types.nominalArguments(n), matched) { return true; }
+    for at in 0..m.types.list(nominal.variables).len {
+        if (reached >> (at as! u32)) & 1 != 0 && partsInMemo(self_, m, matched[at], want, variables, arguments, depth + 1, memo) { return true; }
+    }
+    return false;
 }
 fn nominalIndex(self_: Analyzer&, m: const Module&, unit: u32, decl: u32) -> u32, bool {
     if self_.nominal_index.count == 0 {
@@ -3070,7 +3097,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                 arguments[count] = m.node(callee).a;
                 count += 1;
             }
-            if mask != 0 && count == (taking >> 32) as i64 {
+            // More arguments than the member needs go to the function that it
+            // returns, which gives a value of the caller's too.
+            if mask != 0 && (count == (taking >> 32) as i64 || (member && count > (taking >> 32) as i64)) {
                 for at in 0..count / 2 {
                     let other = arguments[count - 1 - at];
                     arguments[count - 1 - at] = arguments[at];
@@ -4878,7 +4907,9 @@ fn memberTaking(self_: const Analyzer&, m: const Module&, named: u32, signature:
     for step in 0..8 {
         if current == 0 || current >= m.bindings.len { break; }
         let member = m.bindings[current];
-        if member.capability_parameters.own != 0 { return ((member.capability_parameters.own_count as u64) << 32) | member.capability_parameters.own; }
+        if member.capability_parameters.own != 0 {
+            return ((member.capability_parameters.own_count as u64) << 32) | member.capability_parameters.own;
+        }
         current = aliased(self_, m, current);
     }
     if named != 0 {
@@ -5491,7 +5522,7 @@ recursive fn ownedAs(self_: Analyzer&, m: const Module&, fact: Fact, ty: u32, de
         if !found { return false; }
         let nominal = m.nominal(index);
         let constructors = m.nominalConstructors(index);
-        if nominal.is_opaque || nominal.variables.len != 0 || constructors.len == 0 { return false; }
+        if nominal.variables.len != 0 || constructors.len == 0 { return false; }
         // Whichever constructor made the value, each field of its that
         // can own an array has the fact its name has.
         for constructor in constructors {
@@ -7237,6 +7268,41 @@ fn updateWritebackWeakened(self_: Analyzer&, m: const Module&, info: core::LoopI
         }
     }
     return false;
+}
+// Whether `node` reads a member of its receiver that is declared without
+// effects. The instance here may have taken on those of its surroundings.
+fn pureMember(self_: Analyzer&, m: const Module&, node: u32) -> bool {
+    let binding = calleeBinding(self_, m, node);
+    if binding == 0 { return false; }
+    let member = m.types.node(m.bindings[binding].scheme.root);
+    if member.tag != types::Tag.function { return false; }
+    return member.c == 0 || (m.types.rowLabels(member.c).len == 0 && m.types.row(member.c).tail == squid_check_effects::Tail.closed);
+}
+// The first cursor of a `for` that the parser expanded, or 0. Only the
+// generated statements name the cursors, so what they borrow leaves the
+// loop only in an item, or in an effect that `iter` or `next` performs.
+// Without those, the loan of the source ends with the loop and must not
+// be treated as flowing out of it.
+// `Builder.iteratorSuite` gives such an expansion a second body in `c`.
+fn scopedCursor(self_: Analyzer&, m: const Module&, id: u32) -> u32 {
+    let stmts = m.children(id);
+    if stmts.len != 2 { return 0; }
+    let first = m.node(stmts[0]);
+    let loop_node = m.node(stmts[1]);
+    if first.tag != core::Tag.bind || loop_node.tag != core::Tag.loop_ { return 0; }
+    // step = cursor.next, then `let $Just (item, rest) = step else: break`
+    let body = m.children(m.loopInfo(stmts[1]).body);
+    if body.len < 4 || m.node(body[1]).tag != core::Tag.pattern_bind { return 0; }
+    let step = m.types.node(m.typeOf(m.node(body[1]).b));
+    if step.tag != types::Tag.nominal { return 0; }
+    let arguments = m.types.nominalArguments(step);
+    if arguments.len != 1 { return 0; }
+    let pair = m.types.node(arguments[0]);
+    if pair.tag != types::Tag.product || pair.b != 2 { return 0; }
+    let item = m.types.list(types::List { start: pair.a, len: pair.b })[0];
+    if holds(self_, m, item) || openType(self_, m, item) { return 0; }
+    if !pureMember(self_, m, first.b) || !pureMember(self_, m, m.node(body[0]).b) { return 0; }
+    return first.a;
 }
 // A comprehension gives its accumulator to the surrounding name.
 // Keep the input of a direct loop or of its cursor expansion alive

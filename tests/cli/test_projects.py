@@ -352,6 +352,29 @@ io run (n: U32): U32 => if flag n then number n else 0
                 self.assertEqual(fresh.build(sources=sources).diagnostics, edited.diagnostics)
             self.assertEqual(server.build(sources={prelude: original}).wasm, built.wasm)
 
+    def test_opaque_ownership_follows_the_hidden_representation(self):
+        library = self.tmp / "library.sq"
+        template = """type Swap [a, b] is data = $End | $Swp (a, Swap [b, a])
+pub type Box [a, b] is opaque = {REP}
+pub func box (x: own a) -> (y: own b): Box [a, b] => $Box ({MAKE})
+pub func take ($Box _: own Box [U32, #[U32]]): #[U32] => #[1]
+"""
+        library.write_text(template.replace("{REP}", "U32").replace("{MAKE}", "1"))
+        self.entry.write_text("""import * as l from "./library"
+func edit (b: l.Box [U32, #[U32]]) => l.take b
+io run (n: U32): U32 => (edit (l.box 1u32 #[n])).at 0
+""")
+        with self.session() as server:
+            original = server.build()
+            self.assertTrue(original.success, original.diagnostics)
+            for shape, make in [("(a, b)", "(x, y)"), ("Swap [a, b]", "$Swp (x, $Swp (y, $End))")]:
+                with self.subTest(shape=shape):
+                    sources = {library: template.replace("{REP}", shape).replace("{MAKE}", make)}
+                    edited = server.build(sources=sources)
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], "own_argument", edited.diagnostics)
+                    self.assertEqual(server.build().wasm, original.wasm)
+
     def test_owned_producer_rows_follow_collector_and_driver_edits(self):
         self.entry.write_text("""func rows (n: U32): #[#[U32]] =>
   return produce collect:

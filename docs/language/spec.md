@@ -307,7 +307,9 @@ DataField   = Tag* LowerName ":" Type ("=" Expression)?
   payload (use a tuple or `{ ... }` named fields for multiple values). Named
   fields may specify pure module-level defaults (`hp: F32 = 100.0`).
 - **Opaque** (`is opaque`): nominal wrapper with one private constructor `$Name`,
-  erased at runtime with zero allocation overhead.
+  erased at runtime with zero allocation overhead. Hiding the representation
+  does not relax ownership: an opaque type owns and borrows whatever its
+  representation does, in every module (Section 9.3).
 - **Type members**: `type Pool.Id = U32` lives in `Pool`'s namespace.
 - **Packed bitfields (`@[packed]`):** A single-constructor `is data` record annotated with `@[packed]` or `@[packed(U8|U16|U32|U64)]` packs `Bool`, integer, flat enum, and range-typed (`0..=15`) fields bit-tightly into a single machine word with static width verification and zero runtime overhead.
 - **Structural derives (`@[derive(...)]`):** `@[derive(Eq, Hash, Ord, Codec)]` synthesizes standard trait implementations (`std/equality`, `std/hash`, `std/ord`, `std/codec`) for `is data` records and sums.
@@ -1678,7 +1680,9 @@ Iteration = "let"? Pattern "in" (Range | Expression)
     from a nested block or loop. An exit across an inlineable call requires
     a synchronous path with a non-owning result. The helper and its target
     may run inside the same handler. The jump cannot leave a handler or
-    region installed between them.
+    region installed between them. A call that can
+    reach a function value with such a jump must be inlined. If it cannot
+    be, the call is a static error.
   - `return[do] value` exits the enclosing `do` block. An intervening case
     arm does not change the target. An inline `.try` adapter can also exit
     its caller's block. Its payload must be independent of any storage the
@@ -1770,8 +1774,10 @@ AbortStmt      = "abort" Expression
   separate, unqualified thunk name. This installation is single-use and
   executes in the enclosing frame. Unless it is returned directly, its setup
   cannot use `return`, and its `try`, `catch` and `finally` suites cannot use
-  `break`, `continue` or a targeted return. A handler
+  a targeted return. A handler
   that escapes, is aliased or can run again cannot move a captured owner.
+- A `break` or `continue` in a handler needs a loop in the same suite. It
+  cannot leave a loop around the handler (`break_scope`, `continue_scope`).
 - With no run binder, the body runs once and its value passes through.
   A run binder and `try` occur together. The first statement of `try` invokes
   the binder directly with Unit, as in `use value <- run ()` or

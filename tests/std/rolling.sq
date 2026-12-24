@@ -1,0 +1,27 @@
+import * as iter from "std/iter"
+import * as rolling from "std/rolling"
+import * as test from "std/test"
+
+func add (a: U32) -> (b: U32): U32 => a + b
+
+func total stream =>
+  let sum = 0u32
+  for x in stream:
+    sum := self + x
+  return sum
+
+func folds (): #[U32] =>
+  let sums = rolling.fold add 0 2 #[1u32, 2, 3, 4]
+  let replayed = 0u32
+  for x in sums:
+    replayed := self + x
+  for x in sums:
+    replayed := self + x
+  let nested = total (rolling.fold add 0 2 sums)
+  return #[iter.count sums, total sums, replayed, nested]
+
+func generic_consumers (): Unit ! { test.Test } =>
+  use test.eq "folds in generic consumers" #[3u32, 15, 30, 20] (folds ())
+  return ()
+
+io test_folds (): test.Report => test.run generic_consumers

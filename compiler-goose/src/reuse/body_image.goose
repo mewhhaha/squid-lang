@@ -19,6 +19,7 @@ import direct.direct;
 import direct.proven;
 import direct.emit;
 import direct.fork_reach;
+import direct.leaving_closures;
 import direct.lambda_sets;
 import direct.function;
 import direct.types;
@@ -940,6 +941,8 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
         let digest=squid_direct_fork_reach::analyze(next.units,s.fork_free);
         if digest!=s.fork_free_digest { return false; }
     }
+    s.leaving_closures.clear();
+    squid_direct_leaving_closures::analyze(next.units,s.leaving_closures);
     let instances=s.instances.len;
     let functions=w.functions.len;
 

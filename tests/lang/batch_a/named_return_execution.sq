@@ -1,4 +1,5 @@
 import * as test from "std/test"
+import * as iter from "std/iter"
 
 @[inline]
 func each (stop: U32) -> visit =>
@@ -61,3 +62,339 @@ func take_check (needle: U32): U32 =>
 test "an upstream limit resumes the caller and a downstream match exits it":
   use test.eq "upstream limit" 99 (take_check 5)
   use test.eq "downstream match" 1 (take_check 1)
+
+type Pair is data = $Pair { a: U32, b: U32 }
+
+func from_builder (n: U32): U32 =>
+  let pair = func (x: U32) =>
+    let built: Pair = #for field in #fields Pair:
+      if x == 3: return[from_builder] 77
+      return x
+    return built.a + built.b
+  return pair n + 1
+
+func from_large (n: U32): U32 =>
+  let pick = func (x: U32) =>
+    if x == 3: return[from_large] 77
+    if x == 100: return x * 1 + 10
+    if x == 101: return x * 2 + 11
+    if x == 102: return x * 3 + 12
+    if x == 103: return x * 4 + 13
+    if x == 104: return x * 5 + 14
+    if x == 105: return x * 6 + 15
+    if x == 106: return x * 7 + 16
+    if x == 107: return x * 8 + 17
+    if x == 108: return x * 9 + 18
+    if x == 109: return x * 10 + 19
+    if x == 110: return x * 11 + 20
+    if x == 111: return x * 12 + 21
+    if x == 112: return x * 13 + 22
+    if x == 113: return x * 14 + 23
+    if x == 114: return x * 15 + 24
+    if x == 115: return x * 16 + 25
+    if x == 116: return x * 17 + 26
+    if x == 117: return x * 18 + 27
+    if x == 118: return x * 19 + 28
+    if x == 119: return x * 20 + 29
+    if x == 120: return x * 21 + 30
+    if x == 121: return x * 22 + 31
+    if x == 122: return x * 23 + 32
+    if x == 123: return x * 24 + 33
+    if x == 124: return x * 25 + 34
+    if x == 125: return x * 26 + 35
+    if x == 126: return x * 27 + 36
+    if x == 127: return x * 28 + 37
+    if x == 128: return x * 29 + 38
+    if x == 129: return x * 30 + 39
+    if x == 130: return x * 31 + 40
+    if x == 131: return x * 32 + 41
+    if x == 132: return x * 33 + 42
+    if x == 133: return x * 34 + 43
+    if x == 134: return x * 35 + 44
+    if x == 135: return x * 36 + 45
+    if x == 136: return x * 37 + 46
+    if x == 137: return x * 38 + 47
+    if x == 138: return x * 39 + 48
+    if x == 139: return x * 40 + 49
+    if x == 140: return x * 41 + 50
+    if x == 141: return x * 42 + 51
+    if x == 142: return x * 43 + 52
+    if x == 143: return x * 44 + 53
+    if x == 144: return x * 45 + 54
+    if x == 145: return x * 46 + 55
+    if x == 146: return x * 47 + 56
+    if x == 147: return x * 48 + 57
+    if x == 148: return x * 49 + 58
+    if x == 149: return x * 50 + 59
+    if x == 150: return x * 51 + 60
+    if x == 151: return x * 52 + 61
+    if x == 152: return x * 53 + 62
+    if x == 153: return x * 54 + 63
+    if x == 154: return x * 55 + 64
+    if x == 155: return x * 56 + 65
+    if x == 156: return x * 57 + 66
+    if x == 157: return x * 58 + 67
+    if x == 158: return x * 59 + 68
+    if x == 159: return x * 60 + 69
+    return x
+  return pick n + 1
+
+@[test.suite]
+test "a local function leaves its caller whatever its size":
+  use test.eq "builder jumps" 77 (from_builder 3)
+  use test.eq "builder returns" 9 (from_builder 4)
+  use test.eq "large jumps" 77 (from_large 3)
+  use test.eq "large returns" 5 (from_large 4)
+  use test.eq "large branch" 1231 (from_large 110)
+
+func from_partial (n: U32) -> (xs: #[U32]): U32 =>
+  let add = func (base: U32) -> (x: U32): U32 =>
+    if x == n: return[from_partial] 77
+    return x + base
+  let ys = iter.from_array xs |> iter.map (add 10) |> iter.collect_array
+  return ys.at 1 + ys.length
+
+func validated (n: U32) -> (s: String): U32 =>
+  let need = func (what: String) -> (ok: Bool): Unit =>
+    if not ok: return[validated] what.length
+    return ()
+  let needs = need "abc"
+  use needs (n > 1)
+  use needs (n < 4)
+  return s.length * 100
+
+func from_choice (n: U32) -> (limit: U32): U32 =>
+  let cap = func (x: U32): U32 =>
+    if x > limit: return[from_choice] limit
+    return x
+  let scale = if n > 5 then cap else func x => cap (x * 2)
+  return scale n + 1
+
+func from_nested (n: U32): U32 =>
+  let fail = func (code: U32): U32 =>
+    if code > 0: return[from_nested] code
+    return 0
+  let step = func (x: U32): U32 =>
+    if x == 100: return x * 1 + 10
+    if x == 101: return x * 2 + 11
+    if x == 102: return x * 3 + 12
+    if x == 103: return x * 4 + 13
+    if x == 104: return x * 5 + 14
+    if x == 105: return x * 6 + 15
+    if x == 106: return x * 7 + 16
+    if x == 107: return x * 8 + 17
+    if x == 108: return x * 9 + 18
+    if x == 109: return x * 10 + 19
+    if x == 110: return x * 11 + 20
+    if x == 111: return x * 12 + 21
+    if x == 112: return x * 13 + 22
+    if x == 113: return x * 14 + 23
+    if x == 114: return x * 15 + 24
+    if x == 115: return x * 16 + 25
+    if x == 116: return x * 17 + 26
+    if x == 117: return x * 18 + 27
+    if x == 118: return x * 19 + 28
+    if x == 119: return x * 20 + 29
+    if x == 120: return x * 21 + 30
+    if x == 121: return x * 22 + 31
+    if x == 122: return x * 23 + 32
+    if x == 123: return x * 24 + 33
+    if x == 124: return x * 25 + 34
+    if x == 125: return x * 26 + 35
+    if x == 126: return x * 27 + 36
+    if x == 127: return x * 28 + 37
+    if x == 128: return x * 29 + 38
+    if x == 129: return x * 30 + 39
+    if x == 130: return x * 31 + 40
+    if x == 131: return x * 32 + 41
+    if x == 132: return x * 33 + 42
+    if x == 133: return x * 34 + 43
+    if x == 134: return x * 35 + 44
+    if x == 135: return x * 36 + 45
+    if x == 136: return x * 37 + 46
+    if x == 137: return x * 38 + 47
+    if x == 138: return x * 39 + 48
+    if x == 139: return x * 40 + 49
+    if x == 140: return x * 41 + 50
+    if x == 141: return x * 42 + 51
+    if x == 142: return x * 43 + 52
+    if x == 143: return x * 44 + 53
+    if x == 144: return x * 45 + 54
+    if x == 145: return x * 46 + 55
+    if x == 146: return x * 47 + 56
+    if x == 147: return x * 48 + 57
+    if x == 148: return x * 49 + 58
+    if x == 149: return x * 50 + 59
+    if x == 150: return x * 51 + 60
+    if x == 151: return x * 52 + 61
+    if x == 152: return x * 53 + 62
+    if x == 153: return x * 54 + 63
+    if x == 154: return x * 55 + 64
+    if x == 155: return x * 56 + 65
+    if x == 156: return x * 57 + 66
+    if x == 157: return x * 58 + 67
+    if x == 158: return x * 59 + 68
+    if x == 159: return x * 60 + 69
+    if x == 160: return x * 61 + 70
+    if x == 161: return x * 62 + 71
+    if x == 162: return x * 63 + 72
+    if x == 163: return x * 64 + 73
+    if x == 164: return x * 65 + 74
+    if x == 165: return x * 66 + 75
+    if x == 166: return x * 67 + 76
+    if x == 167: return x * 68 + 77
+    if x == 168: return x * 69 + 78
+    if x == 169: return x * 70 + 79
+    if x == 170: return x * 71 + 80
+    if x == 171: return x * 72 + 81
+    if x == 172: return x * 73 + 82
+    if x == 173: return x * 74 + 83
+    if x == 174: return x * 75 + 84
+    if x == 175: return x * 76 + 85
+    if x == 176: return x * 77 + 86
+    if x == 177: return x * 78 + 87
+    if x == 178: return x * 79 + 88
+    if x == 179: return x * 80 + 89
+    return x + fail (x / 5)
+  return step n + step 1 + 1
+
+@[test.suite]
+test "a named return works in partial and chosen functions":
+  let xs = #[1u32, 2, 3, 4]
+  use test.eq "partial returns" 16 (from_partial 0 xs)
+  use test.eq "partial jumps" 77 (from_partial 3 xs)
+  use test.eq "bound partial returns" 200 (validated 3 "xy")
+  use test.eq "bound partial jumps" 3 (validated 0 "xy")
+  use test.eq "choice returns" 5 (from_choice 2 5)
+  use test.eq "choice jumps" 5 (from_choice 3 5)
+  use test.eq "other choice jumps" 5 (from_choice 7 5)
+
+@[test.suite]
+test "a large function can call another that leaves the caller":
+  use test.eq "returns" 5 (from_nested 3)
+  use test.eq "jumps" 2 (from_nested 11)
+
+type Step is data = $Step { offset: U32, run: U32 -> U32 }
+
+func from_record (n: U32): U32 =>
+  let stop = func (x: U32): U32 =>
+    if x == 3: return[from_record] 77
+    return x
+  let step = $Step { offset: 5, run: stop }
+  let apply = func (x: U32): U32 =>
+    if x == 100: return x * 1 + 10
+    if x == 101: return x * 2 + 11
+    if x == 102: return x * 3 + 12
+    if x == 103: return x * 4 + 13
+    if x == 104: return x * 5 + 14
+    if x == 105: return x * 6 + 15
+    if x == 106: return x * 7 + 16
+    if x == 107: return x * 8 + 17
+    if x == 108: return x * 9 + 18
+    if x == 109: return x * 10 + 19
+    if x == 110: return x * 11 + 20
+    if x == 111: return x * 12 + 21
+    if x == 112: return x * 13 + 22
+    if x == 113: return x * 14 + 23
+    if x == 114: return x * 15 + 24
+    if x == 115: return x * 16 + 25
+    if x == 116: return x * 17 + 26
+    if x == 117: return x * 18 + 27
+    if x == 118: return x * 19 + 28
+    if x == 119: return x * 20 + 29
+    if x == 120: return x * 21 + 30
+    if x == 121: return x * 22 + 31
+    if x == 122: return x * 23 + 32
+    if x == 123: return x * 24 + 33
+    if x == 124: return x * 25 + 34
+    if x == 125: return x * 26 + 35
+    if x == 126: return x * 27 + 36
+    if x == 127: return x * 28 + 37
+    if x == 128: return x * 29 + 38
+    if x == 129: return x * 30 + 39
+    if x == 130: return x * 31 + 40
+    if x == 131: return x * 32 + 41
+    if x == 132: return x * 33 + 42
+    if x == 133: return x * 34 + 43
+    if x == 134: return x * 35 + 44
+    if x == 135: return x * 36 + 45
+    if x == 136: return x * 37 + 46
+    if x == 137: return x * 38 + 47
+    if x == 138: return x * 39 + 48
+    if x == 139: return x * 40 + 49
+    if x == 140: return x * 41 + 50
+    if x == 141: return x * 42 + 51
+    if x == 142: return x * 43 + 52
+    if x == 143: return x * 44 + 53
+    if x == 144: return x * 45 + 54
+    if x == 145: return x * 46 + 55
+    if x == 146: return x * 47 + 56
+    if x == 147: return x * 48 + 57
+    if x == 148: return x * 49 + 58
+    if x == 149: return x * 50 + 59
+    if x == 150: return x * 51 + 60
+    if x == 151: return x * 52 + 61
+    if x == 152: return x * 53 + 62
+    if x == 153: return x * 54 + 63
+    if x == 154: return x * 55 + 64
+    if x == 155: return x * 56 + 65
+    if x == 156: return x * 57 + 66
+    if x == 157: return x * 58 + 67
+    if x == 158: return x * 59 + 68
+    if x == 159: return x * 60 + 69
+    if x == 160: return x * 61 + 70
+    if x == 161: return x * 62 + 71
+    if x == 162: return x * 63 + 72
+    if x == 163: return x * 64 + 73
+    if x == 164: return x * 65 + 74
+    if x == 165: return x * 66 + 75
+    if x == 166: return x * 67 + 76
+    if x == 167: return x * 68 + 77
+    if x == 168: return x * 69 + 78
+    if x == 169: return x * 70 + 79
+    if x == 170: return x * 71 + 80
+    if x == 171: return x * 72 + 81
+    if x == 172: return x * 73 + 82
+    if x == 173: return x * 74 + 83
+    if x == 174: return x * 75 + 84
+    if x == 175: return x * 76 + 85
+    if x == 176: return x * 77 + 86
+    if x == 177: return x * 78 + 87
+    if x == 178: return x * 79 + 88
+    if x == 179: return x * 80 + 89
+    let run = step.run
+    return run x + step.offset
+  return apply n + apply (n + 1)
+
+@[test.suite]
+test "a large function can call one from a record it captured":
+  use test.eq "returns" 21 (from_record 5)
+  use test.eq "jumps" 77 (from_record 2)
+
+func beside_result (n: U32): U32 =>
+  let check = func (x: U32): U32 =>
+    if x == 3: return[beside_result] 77
+    return x
+  let pair = (check n, func (y: U32): U32 => y * 2)
+  let scaled = func (x: U32): U32 =>
+    let (base, double) = pair
+    return double x + base
+  let steps = #[
+    scaled,
+    func (x: U32): U32 => x + 1,
+    func (x: U32): U32 => x + 2,
+    func (x: U32): U32 => x + 3,
+    func (x: U32): U32 => x + 4,
+    func (x: U32): U32 => x + 5,
+    func (x: U32): U32 => x + 6,
+    func (x: U32): U32 => x + 7,
+    func (x: U32): U32 => x + 8,
+    func (x: U32): U32 => x + 9,
+  ]
+  return (steps.at (n % 10)) (n + 5)
+
+@[test.suite]
+test "a finished call leaves no jump behind in its result":
+  use test.eq "first" 10 (beside_result 0)
+  use test.eq "other" 9 (beside_result 2)
+  use test.eq "jumps" 77 (beside_result 3)

@@ -2599,7 +2599,16 @@ fn importCatalog<C>(self_:Engine&,imported:const C&,slots:u32[>..<]&,start:i64,b
     if imported.kind==ImportedCatalog_kind.nominal {let index,err=self_.copyNominal(producer,imported.index);if err!=Error.none {return err;}if self_.catalogs.nominal_names.contains(key) {return self_.diagnostic(Code.duplicate_name,imported.origin);}self_.catalogs.nominal_names.insert(key,index);}
     else {let source=producer.constructors[imported.index];let copied,err=self_.copyNominal(producer,source.nominal);if err!=Error.none {return err;}let index:u32={let scalar_lookup_26 .= self_.catalogs.constructor_identities.get(source.identity);assert(scalar_lookup_26!=null);let scalar_value_26:u32=scalar_lookup_26;scalar_value_26};if self_.catalogs.constructor_names.contains(key) {return self_.diagnostic(Code.duplicate_name,imported.origin);}self_.catalogs.constructor_names.insert(key,index);}return Error.none;
 }
-fn prepareOpaqueStorage(self_:Engine&) {var remaining:i64=1000000;for nominal,index in self_.nominals {if !nominal.is_opaque || nominal.identity.unit!=self_.unit {continue;}self_.nominals[index].storage=squid_backend_opaque_storage::infer(borrowedTypeSource(self_.types),self_.nominals,self_.constructors,index as u32,remaining);}}
+fn prepareOpaqueStorage(self_:Engine&) {var remaining:i64=1000000;for nominal,index in self_.nominals {if !nominal.is_opaque || nominal.identity.unit!=self_.unit {continue;}let source=borrowedTypeSource(self_.types);var storage=squid_backend_opaque_storage::infer(source,self_.nominals,self_.constructors,index as u32,remaining);
+    var parts_left:i64=100000;var parts=squid_backend_opaque_storage::parts(source,self_.nominals,self_.constructors,index as u32,parts_left);
+    if self_.builtin_catalog || self_.prelude_unit==self_.unit {
+        // String exposes its bytes only through immutable views or copies,
+        // and a SeqCursor borrows its sequence.
+        let name=self_.pool.get(nominal.name);
+        if name=="String" {parts.bits&=~squid_backend_opaque_storage::part_writable;}
+        if name=="SeqCursor" {parts.bits=(parts.bits|squid_backend_opaque_storage::part_borrower)&~(squid_backend_opaque_storage::part_owner|squid_backend_opaque_storage::part_writable);parts.given=0;}
+    }
+    storage.parts=parts.bits;storage.given=parts.given;storage.carried=parts.carried;self_.nominals[index].storage=storage;}}
 fn constructorDiagnostic(self_:Engine&,symbol:u32,source:u32)->Error {let scalar_lookup_27 .= self_.catalogs.nominal_names.get(self_.catalogKey(symbol));if scalar_lookup_27 && self_.nominals[scalar_lookup_27].is_opaque && self_.nominals[scalar_lookup_27].identity.unit!=self_.unit {let index:u32=scalar_lookup_27;return self_.diagnostic(Code.private_access,source);}return self_.diagnostic(Code.unknown_constructor,source);}
 fn constructorType(self_:Engine&,index:u32)->u32,Error {return self_.constructorUse(index,false);}
 struct VisibilityContext {engine:Engine&}
@@ -3851,10 +3860,19 @@ recursive fn operationTypeProduct(self_:Engine&,children:ast::List,depth:i64,par
 recursive fn operationTypeRecord(self_:Engine&,children:ast::List,depth:i64,fields:types::Field[:])->u32,Error {let ast_span_12=children;for index in 0..(ast_span_12.len as i64) {let child=self_.tree.list(ast_span_12)[index];let field=self_.tree.node(child);var ty:u32=0;if field.b==0 {let root,err=self_.typeVariable(field.a,child);if err!=Error.none {return 0,err;}ty=root;}else {let root,err=self_.operationTypeArgument(field.b,depth+1);if err!=Error.none {return 0,err;}ty=root;}for known in fields[..index] {if known.name==field.a {let err=self_.diagnostic(Code.duplicate_field,child);if err!=Error.none {return 0,err;}}}fields[index]=types::Field{name:field.a,ty:ty, ..};}return self_.types.record(fields);}
 recursive fn operationApplication(self_:Engine&,id:u32)->opt::Option<u32>,Error {var head=id;loop {let syntax=self_.tree.node(head);if syntax.tag==ast::tag_group {head=syntax.a;continue;}if syntax.tag!=ast::tag_apply {break;}head=syntax.a;}if self_.tree.node(head).tag!=ast::tag_name {return opt::none<u32>(),Error.none;}let template,err=self_.operationTemplate(self_.tree.node(head).a);if err!=Error.none || !template.present {return opt::none<u32>(),err;}let family=self_.effect_families[self_.effect_templates[template.value].family];if family.parameters.len==0 {return opt::none<u32>(),Error.none;}var reverse=IdBuffer{..};var arguments=IdBuffer{..};let result,error=operationApplications(self_,id,template.value,family,reverse,arguments);arguments.deinit(equation_type_ids);reverse.deinit(equation_type_ids);return result,error;}
 recursive fn operationApplications(self_:Engine&,id:u32,template:u32,family:EffectFamily,reverse:IdBuffer&,arguments:IdBuffer&)->opt::Option<u32>,Error {let count=family.parameters.len;var probe=id;loop {let syntax=self_.tree.node(probe);if syntax.tag==ast::tag_group {probe=syntax.a;continue;}if syntax.tag!=ast::tag_apply {break;}let err=reverse.append(probe);if err!=Error.none {return opt::none<u32>(),err;}probe=syntax.a;}if reverse.items.len<count {return opt::none<u32>(),Error.none;}reverseIds(reverse.items);let runtime=reverse.items.len>=count*2;for application,ordinal in reverse.items[..count] {let syntax=self_.tree.node(application).b;let possible,err=self_.possibleParameterArgument(self_.parameter_patterns.list(family.patterns)[ordinal],syntax,runtime,0);if err!=Error.none || !possible {return opt::none<u32>(),err;}let err=arguments.append(syntax);if err!=Error.none {return opt::none<u32>(),err;}}if reverse.items.len>count {let possible,err=self_.possibleOperationType(self_.tree.node(reverse.items[count]).b,false,0);if err!=Error.none {return opt::none<u32>(),err;}if possible {let err=self_.diagnostic(Code.type_arity,id);if err!=Error.none {return opt::none<u32>(),err;}let root,err=self_.types.fresh();return opt::some(root),err;}}let specialized=reverse.items[count-1];let initial,err=self_.operationValue(specialized,template,opt::some<const u32[:]>(arguments.items));if err!=Error.none {return opt::none<u32>(),err;}var ty=initial;self_.expr_types[specialized]=ty;for application in reverse.items[count..] {let syntax=self_.tree.node(application);let argument,err=self_.checkArgument(syntax.b);if err!=Error.none {return opt::none<u32>(),err;}let result,err=self_.types.fresh();if err!=Error.none {return opt::none<u32>(),err;}let invocation,err=self_.invocation(argument,result);if err!=Error.none {return opt::none<u32>(),err;}let err=self_.constrain(ty,invocation,application);if err!=Error.none {return opt::none<u32>(),err;}ty=result;self_.expr_types[application]=ty;}return opt::some(ty),Error.none;}
+// What a written function gives for the parameter of the lambda at `at`. The
+// parser binds a pattern in a block around the lambda that follows.
+fn afterParameter(tree:const ast::Tree&,at:u32)->u32 {
+ let next=tree.node(at).b;
+ if !tree.parameter(tree.node(at).a).pattern_bound || next==0 || tree.node(next).tag!=ast::tag_block {return next;}
+ let bound=tree.children(next);
+ if bound.len!=2 || tree.node(bound[1]).tag!=ast::tag_return_stmt {return next;}
+ return tree.node(bound[1]).a;
+}
 // Bit i is set when parameter i of the function written at `body` is `own`.
 fn ownParameters(tree:const ast::Tree&,body:u32)->u32 {
  var mask:u32=0;var index:u32=0;var at=body;
- while at!=0 && tree.node(at).tag==ast::tag_lambda && index<32 {if tree.parameter(tree.node(at).a).own {mask|=(1 as u32)<<index;}index+=1;at=tree.node(at).b;}
+ while at!=0 && tree.node(at).tag==ast::tag_lambda && index<32 {if tree.parameter(tree.node(at).a).own {mask|=(1 as u32)<<index;}index+=1;at=afterParameter(tree,at);}
  return mask;
 }
 // `own` is built for the parameters of named functions first. On any other
@@ -3957,7 +3975,7 @@ fn ownParameterHeaders(self_:Engine&)->Error {
   let body=self_.tree.value_decl(binding.declaration).body;
   binding.capability_parameters.own=ownParameters(self_.tree,body);
   var index:u32=0;var at=body;
-  while at!=0 && self_.tree.node(at).tag==ast::tag_lambda && index<32 {named.insert(self_.tree.node(at).a,true);index+=1;at=self_.tree.node(at).b;}
+  while at!=0 && self_.tree.node(at).tag==ast::tag_lambda && index<32 {named.insert(self_.tree.node(at).a,true);index+=1;at=afterParameter(self_.tree,at);}
   // How many arguments a call must give before the function runs.
   if binding.capability_parameters.own!=0 {binding.capability_parameters.own_count=index as u8;}
  }

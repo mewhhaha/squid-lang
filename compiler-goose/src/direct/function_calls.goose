@@ -164,6 +164,52 @@ fn namedReturnDeclaration(g: const Generator&, target: BindingRef) -> core::Name
     return core::Name {..};
 }
 
+fn leavesCaller(g: const Generator&, unit: u32, closure: u32) -> bool {
+    return g.s.leaving_closures.contains(squid_direct_leaving_closures::key(unit, closure));
+}
+fn refuseLeaving(g: Generator&, f: const Fn&, id: u32) -> Error {
+    return g.fail(g.units[f.unit - 1], id, "this call cannot be inlined, so `return[name]` in the called function cannot leave its caller");
+}
+// A separate copy of a closure that leaves its caller is never called, so
+// neither are the functions that only it calls.
+fn checksLeaving(g: const Generator&, f: const Fn&) -> bool {
+    if g.s.leaving_closures.count == 0 { return false; }
+    let instance .= g.s.instances[f.instance_id];
+    return !instance.inferring &&
+        !(instance.key.kind == emit::InstanceKind.lambda && leavesCaller(g, instance.key.unit, instance.key.id));
+}
+// Such a call has no other way to work. Helpers that call each other can
+// double the size at each level, and an engine needs gigabytes to compile a
+// function of one megabyte with thousands of locals.
+fn mustInline(g: const Generator&, f: const Fn&, unit: u32, closure: u32) -> bool {
+    return checksLeaving(g, f) && leavesCaller(g, unit, closure) && g.s.code.len - f.code_base < 512 * 1024;
+}
+// Refuses an indirect call that can go to a closure with a jump out of it.
+fn checkLeaving(g: Generator&, f: Fn&, callee: Val, id: u32, set_off: u32, set_len: u32) -> Error {
+    if !checksLeaving(g, f) || callee.len != 2 { return Error.none; }
+    let known = findKnownClosure(f, w(g, callee, 0), w(g, callee, 1));
+    if known >= 0 {
+        let kc = f.known_closures[known];
+        if kc.kind == 2 && leavesCaller(g, kc.unit, kc.id) { return refuseLeaving(g, f, id); }
+        return Error.none;
+    }
+    // `if ready then stop else func x => stop (x + 1)` gives both functions
+    // one set, so the second one seems to call itself. Dispatch stops at
+    // this depth, on a path that no program takes.
+    if f.inline_depth >= 12 { return Error.none; }
+    for at in 0..set_len {
+        let lambda = squid_direct_lambda_sets::setMember(g, set_off, at);
+        if squid_direct_lambda_sets::lambdaKind(g, lambda) != squid_direct_lambda_sets::KIND_CLOSURE ||
+            !leavesCaller(g, squid_direct_lambda_sets::lambdaUnit(g, lambda), squid_direct_lambda_sets::lambdaId(g, lambda)) { continue; }
+        var env = Env {};
+        var types_: Ty[4] = [0; 4];
+        var bindings: u32[4] = [0; 4];
+        var count: u8 = 0;
+        if resolveClosureLambda(g, lambda, callee.ty, env, types_, bindings, count) != RES_TYPE_MISMATCH { return refuseLeaving(g, f, id); }
+    }
+    return Error.none;
+}
+
 // Calls the closure `callee` with one argument.
 fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_tail: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
@@ -181,6 +227,23 @@ fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_t
         g.putNumber(parameter_words);
         g.put(" words");
         return neverVal(), g.failClose();
+    }
+    if g.s.leaving_closures.count != 0 {
+        // The value may know its closures, or else the function applied here.
+        var set_off: u32 = 0;
+        var set_len: u32 = 0;
+        if squid_direct_lambda_sets::active(g) && !g.s.replaying {
+            if callee.targets != 0 {
+                set_off = callee.targets;
+                set_len = squid_direct_lambda_sets::setLength(g, set_off);
+            } else if m.node(id).tag == core::Tag.apply {
+                let off, len = squid_direct_lambda_sets::setOf(g, f.unit, m.node(id).a);
+                set_off = off;
+                set_len = len;
+            }
+        }
+        let leaving = checkLeaving(g, f, callee, id, set_off, set_len);
+        if leaving != Error.none { return neverVal(), leaving; }
     }
     let mcerr = materializeVal(g, f, callee);
     if mcerr != Error.none { return neverVal(), mcerr; }
@@ -361,6 +424,11 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
             if squid_direct_writer::reportAllocEnabled() {
                 reportTargetFacts(g, f, id, set_off, set_len);
             }
+            let leaving = checkLeaving(g, f, head_val, id, set_off, set_len);
+            if leaving != Error.none { return neverVal(), leaving; }
+        } else if set_len == 1 {
+            let leaving = checkLeaving(g, f, head_val, id, set_off, set_len);
+            if leaving != Error.none { return neverVal(), leaving; }
         } else if set_len >= 2 {
             let dispatch_n = if lambdaSetCanTakeAllArgs(g, set_off, set_len, chain_len) { chain_len } else { 1 };
             let eval_args = g.reserveVals(dispatch_n);
@@ -376,6 +444,8 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
                 if dispatch_n == chain_len { return dispatched, Error.none; }
                 return applyChain(g, f, dispatched, chain_args, chain_len - dispatch_n, id, is_tail, 0);
             }
+            let leaving = checkLeaving(g, f, head_val, id, set_off, set_len);
+            if leaving != Error.none { return neverVal(), leaving; }
             var cur = head_val;
             for step in 0..dispatch_n {
                 let applied, aerr = applyClosure(g, f, cur, g.s.vals[eval_args.start + step], id, is_tail && step + 1 == chain_len);
@@ -702,7 +772,10 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             let installation = isHandlerInstallation(g.units[f.unit - 1], id);
             var margin = budget;
             let candidate = InlineCandidate { BindingRef { 0, 0 }, 0, installation };
-            if !canInlineBodyMargin(g, lm, final_body, candidate, budget, margin, true) {
+            // A jump to a named function needs that function's label, so
+            // no separate copy of the closure can carry it out.
+            if !canInlineBodyMargin(g, lm, final_body, candidate, budget, margin, true) &&
+                !mustInline(g, f, kc.unit, final_closure) {
                 return neverVal(), false, Error.none;
             }
         }
