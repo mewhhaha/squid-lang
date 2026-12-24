@@ -174,7 +174,7 @@ test "while let pattern matching loops":
   use test.eq "labeled nested while let" 9u32 (labeled_while_let &mixed[..])
   use test.eq "single-line while let" 0u32 (inline_while_let 1)
   let (outer_x, inner_sum) = pattern_name_and_rebind &nums[..]
-  use test.eq "pattern shadow preserves outer local" 100u32 outer_x
+  use test.eq "pattern name leaves outer local alone" 100u32 outer_x
   // (1+1)+(2+1)+(3+1)+(4+1) = 14
   use test.eq "pattern binding rebind inside body" 14u32 inner_sum
   let big = #[1u32, 3, 8, 2]

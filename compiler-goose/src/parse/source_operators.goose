@@ -43,6 +43,9 @@ struct Validator {
  new_pattern: bool=false,
  // Where the locals of the innermost function start.
  function_start: i64=0,
+ // The body of the last lambda entered. A second parameter of the same
+ // function is a lambda there that starts at its parameter.
+ lambda_body: Id=0,
  failure: Error=Error.none
 }
 fn annotations_stopped<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&) -> bool { return self_.failure!=Error.none||context.source_annotations_stopped(); }
@@ -419,8 +422,8 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    let saved_loops=self_.loops; self_.loops=0;
    if pool.get(tree.parameter(n.a).name)=="own" { fail(self_,tree,pool,context,locals,c_own_name,id,tree.span(id).start,0); return; }
    let saved_entry=self_.entry_body; self_.entry_body=self_.entry_header; self_.entry_header=self_.entry_header&&tree.node(n.b).tag==ast::tag_lambda;
-   let saved=locals.len; let saved_start=self_.function_start; if tree.span(id).start!=tree.span(n.a).start { self_.function_start=saved; }
-   bind(self_,tree,pool,context,locals,tree.parameter(n.a).name); walk(self_,tree,pool,context,locals,n.b,depth+1);
+   let saved=locals.len; let saved_start=self_.function_start; if id!=self_.lambda_body||tree.span(id).start!=tree.span(n.a).start { self_.function_start=saved; }
+   self_.lambda_body=n.b; bind(self_,tree,pool,context,locals,tree.parameter(n.a).name); walk(self_,tree,pool,context,locals,n.b,depth+1);
    locals.resize(saved); self_.loops=saved_loops; self_.entry_body=saved_entry; self_.function_start=saved_start;
   },
   ast::tag_block => {

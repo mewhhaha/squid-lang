@@ -28,6 +28,17 @@ func nested_result (n: U32) => func (k: U32): U32 =>
   let n = k + 1
   return n * 10
 
+// So has the one operation of a handler, which starts without `func`.
+type Scale is effect = U32 -> U32
+
+func scaled (n: U32): U32 ! {Scale} => return use Scale n
+
+func handler_operation (n: U32): U32 =>
+  handler h: Scale => k =>
+    let n = k * 3
+    return n
+  return (scaled.handle h).run n + n
+
 // Arms, loops and `use` can still take a visible name.
 func arm_and_loop (n: U32): U32 =>
   let sum = case $Just (n + 1) of
@@ -53,6 +64,7 @@ test "names that are not visible can be used again":
   use test.eq "iteration" 500u32 (one_per_iteration 3)
   use test.eq "nested function" 13u32 (nested_function 4)
   use test.eq "nested result" 40u32 (nested_result 1 3)
+  use test.eq "handler operation" 16u32 (handler_operation 4)
   use test.eq "arm and loop" 12u32 (arm_and_loop 4)
   use test.eq "use" ($Just 42u32) (use_again ($Just 5u32))
   use test.eq "slot" 56u32 (replace_and_add 4)
