@@ -7,8 +7,8 @@ import { join } from "node:path";
 
 const [cli, output] = process.argv.slice(2);
 
-function instantiate(name) {
-  execFileSync(cli, ["build", join(import.meta.dirname, name + ".sq"), output]);
+function instantiate(name, ...options) {
+  execFileSync(cli, ["build", join(import.meta.dirname, name + ".sq"), output, ...options]);
   return loadGuest(output);
 }
 
@@ -369,4 +369,10 @@ for (const name of ["numeric_array_callbacks_preserve_retained_packets_and_recov
     invoke(name, name === "nested" ? 20000 : 300000);
     assert.ok(memory.buffer.byteLength < 3 << 20, `${name} holds ${memory.buffer.byteLength} bytes`);
   }
+}
+
+{
+  // The array needs most of the heap. The loops before it may not use any.
+  const { invoke } = instantiate("guest/aborts_leave_loops", "--stack-mb", "8", "--heap-mb", "1");
+  assert.equal(invoke("count_then_fill", 20000), 200090000);
 }

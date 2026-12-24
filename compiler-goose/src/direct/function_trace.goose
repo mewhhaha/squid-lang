@@ -5,9 +5,10 @@
 // piled up, a backedge traces the carries, copies the blocks they still reach
 // aside, releases everything the loop allocated and puts the copies back.
 //
-// Tracing changes nothing, so it can give up whenever its tables or the copies
-// don't fit in the heap. Blocks are found by address and size, which keeps
-// shared blocks shared. No helper recurses.
+// The tables and the copies lie past the end of the arena and are gone when the
+// trace ends, so a program has as much memory as without it. Tracing changes
+// nothing, so it can give up at any time before the release. Blocks are found
+// by address and size, which keeps shared blocks shared. No helper recurses.
 namespace squid_direct_function;
 namespace emit = squid_direct_emit;
 namespace rt = squid_direct_runtime;
@@ -39,6 +40,10 @@ let trace_owners_len: u32 = 56;
 let trace_live: u32 = 60;
 let trace_failed: u32 = 64;
 let trace_used: u32 = 68;
+let trace_top: u32 = 72;         // end of the tables and copies
+let trace_room: u32 = 76;        // left in the mark's chunk after a release
+let trace_chunks: u32 = 80;      // standard chunks that a release frees
+let trace_carve: u32 = 84;       // chunks to add before the next trace
 let trace_context_bytes: u32 = 128;
 
 let traced_slot: u32 = 0;
@@ -49,8 +54,7 @@ let traced_base: u32 = 16;
 let traced_length: u32 = 20;
 let traced_capacity: u32 = 24;
 let traced_old: u32 = 28;        // generation of the handles to patch
-let traced_copied: u32 = 32;
-let traced_bytes: u32 = 48;
+let traced_bytes: u32 = 32;
 
 // What a scan starts from: the contents of a block, or an element in a row.
 struct TraceTy { ty: Ty = 0, element: bool = false }
@@ -157,40 +161,20 @@ fn traceEntryAt(g: Generator&, to: u32, context: u32, offset: u32, index: u32, s
     lset(g, to);
 }
 fn traceAlignUp(g: Generator&) { traceAddConst(g, 15); i32Const(g, 0xfffffff0); op(g, OP_i32_and); }
-// The size `heap_alloc` gives a request of the size on the Wasm stack.
-fn traceHeapSize(g: Generator&, f: Fn&) -> u32 {
-    let size = local32(g, f);
-    lset(g, size);
-    i32Const(g, 1);
-    i32Const(g, 32);
-    lget(g, size);
-    i32Const(g, 16);
-    lget(g, size);
-    i32Const(g, 16);
-    op(g, OP_i32_gt_u);
-    op(g, OP_select);
-    i32Const(g, 1);
-    op(g, OP_i32_sub);
-    op(g, OP_i32_clz);
-    op(g, OP_i32_sub);
-    op(g, OP_i32_shl);
-    lset(g, size);
-    return size;
-}
-
-
 // ----- helpers that all loops share ---------------------------------------
 
 struct TraceFns {
+    reach: u32 = 0,
+    enter: u32 = 0,
     take: u32 = 0,
-    give: u32 = 0,
     find: u32 = 0,
     grow: u32 = 0,
     visit: u32 = 0,
     visit_array: u32 = 0,
     begin: u32 = 0,
-    finish: u32 = 0,
+    place: u32 = 0,
     commit: u32 = 0,
+    carve: u32 = 0,
 }
 
 struct TraceFn { id: u32 = 0, exists: bool = false, mark: SeqScratchMark = SeqScratchMark { 0, 0, 0, 0, 0, 0 } }
@@ -202,7 +186,7 @@ fn startTraceFn(g: Generator&, key: u64, parameters: const u8[:], results: const
     g.s.seq_helpers.put(key, id);
     let mark = markSeqScratch(g.s);
     var f = newFn(g, 1, 0);
-    for _ in parameters { let _ = local(g, f, VT_i32); }
+    for ty in parameters { let _ = local(g, f, ty); }
     f.parameter_words = parameters.len as u32;
     return TraceFn { id: id, mark: mark, .. }, f, Error.none;
 }
@@ -215,12 +199,15 @@ fn traceKey(which: u32) -> u64 { return emit::key64(0xffffffff, 200 + which); }
 
 fn ensureTraceFns(g: Generator&) -> TraceFns, Error {
     var fns = TraceFns {};
-    let take, error = ensureTraceTake(g);
+    let reach, error = ensureTraceReach(g);
+    if error != Error.none { return fns, error; }
+    fns.reach = reach;
+    let enter, error = ensureTraceEnter(g, fns);
+    if error != Error.none { return fns, error; }
+    fns.enter = enter;
+    let take, error = ensureTraceTake(g, fns);
     if error != Error.none { return fns, error; }
     fns.take = take;
-    let give, error = ensureTraceGive(g);
-    if error != Error.none { return fns, error; }
-    fns.give = give;
     let find, error = ensureTraceFind(g);
     if error != Error.none { return fns, error; }
     fns.find = find;
@@ -233,67 +220,84 @@ fn ensureTraceFns(g: Generator&) -> TraceFns, Error {
     let visit_array, error = ensureTraceVisitArray(g, fns);
     if error != Error.none { return fns, error; }
     fns.visit_array = visit_array;
-    let finish, error = ensureTraceFinish(g, fns);
+    let place, error = ensureTracePlace(g);
     if error != Error.none { return fns, error; }
-    fns.finish = finish;
+    fns.place = place;
     let begin, error = ensureTraceBegin(g, fns);
     if error != Error.none { return fns, error; }
     fns.begin = begin;
     let commit, error = ensureTraceCommit(g, fns);
     if error != Error.none { return fns, error; }
     fns.commit = commit;
+    let carve, error = ensureTraceCarve(g);
+    if error != Error.none { return fns, error; }
+    fns.carve = carve;
     return fns, Error.none;
 }
 
-// take(bytes) -> address, or 0 when the heap has no room. `heap_alloc` traps.
-fn ensureTraceTake(g: Generator&) -> u32, Error {
-    let made, start, error = startTraceFn(g, traceKey(0), [VT_i32], [VT_i32]);
+// reach(end) -> whether linear memory goes that far, or could grow to.
+fn ensureTraceReach(g: Generator&) -> u32, Error {
+    let made, start, error = startTraceFn(g, traceKey(0), [VT_i64], [VT_i32]);
     if error != Error.none || made.exists { return made.id, error; }
     var f = start;
     let rt = g.runtime_();
-    let budget = rt.layout.heap_end - rt.layout.heap_base;
-    let address = local32(g, f);
-    i32Const(g, 0); lset(g, address);
-    let done = open(g, f, OP_block);
-    lget(g, 0); i32Const(g, rt::max_heap_block); op(g, OP_i32_gt_u); br(g, f, OP_br_if, done);
-    lget(g, 0);
-    let size = traceHeapSize(g, f);
-    // size > budget - live, and live is at most the budget.
-    lget(g, size);
-    i32Const(g, budget); gget(g, rt.heap_live_bytes); op(g, OP_i32_sub);
-    op(g, OP_i32_gt_u); br(g, f, OP_br_if, done);
-    lget(g, size); op(g, wasm::OP_i32_ctz); i32Const(g, 2); op(g, OP_i32_shl);
-    loadI32(g, rt.layout.free_lists);
-    op(g, OP_i32_eqz);
+    let pages = local32(g, f);
+    lget(g, 0); i64Const(g, rt.layout.total as! i64 - 65536); op(g, OP_i64_gt_s);
     let _ = open(g, f, OP_if_);
-    lget(g, size);
-    i32Const(g, budget); gget(g, rt.heap_top); op(g, OP_i32_sub);
-    op(g, OP_i32_gt_u); br(g, f, OP_br_if, done);
-    // The arena has to keep room for the blocks that go back on the stack.
-    lget(g, size); op(g, OP_i64_extend_i32_u);
-    gget(g, rt.arena_top); op(g, OP_i64_extend_i32_u);
-    op(g, OP_i64_add);
-    i64Const(g, rt.layout.total as! i64 - 131072);
-    op(g, OP_i64_gt_s); br(g, f, OP_br_if, done);
+    i32Const(g, 0); op(g, OP_return_);
     close(g, f);
-    lget(g, 0); callf(g, rt.heap_alloc); op(g, OP_drop); lset(g, address);
+    lget(g, 0); op(g, OP_i32_wrap_i64); gget(g, rt.page_top); op(g, OP_i32_gt_u);
+    let _ = open(g, f, OP_if_);
+    lget(g, 0); op(g, OP_i32_wrap_i64); gget(g, rt.page_top); op(g, OP_i32_sub);
+    traceAddConst(g, 65535); i32Const(g, 16); op(g, OP_i32_shr_u); ltee(g, pages);
+    op(g, wasm::OP_memory_grow); op(g, 0);
+    i32Const(g, 0xffffffff); op(g, OP_i32_eq);
+    let _ = open(g, f, OP_if_);
+    i32Const(g, 0); op(g, OP_return_);
     close(g, f);
-    lget(g, address);
+    gget(g, rt.page_top); lget(g, pages); i32Const(g, 16); op(g, OP_i32_shl); op(g, OP_i32_add); gset(g, rt.page_top);
+    close(g, f);
+    i32Const(g, 1);
     endTraceFn(g, made, f);
     return made.id, Error.none;
 }
 
-// give(address, bytes): frees what `take` gave for `bytes`.
-fn ensureTraceGive(g: Generator&) -> u32, Error {
-    let made, start, error = startTraceFn(g, traceKey(1), [VT_i32, VT_i32], []);
+// enter(bytes) -> a context with room for the carries behind it, or 0. Nothing
+// else may take memory from the arena until the trace ends.
+fn ensureTraceEnter(g: Generator&, fns: const TraceFns&) -> u32, Error {
+    let made, start, error = startTraceFn(g, traceKey(1), [VT_i32], [VT_i32]);
     if error != Error.none || made.exists { return made.id, error; }
     var f = start;
-    lget(g, 0);
+    let context = local32(g, f);
+    gget(g, g.runtime_().arena_top); traceAlignUp(g); lset(g, context);
+    lget(g, context); op(g, OP_i64_extend_i32_u);
+    lget(g, 0); traceAddConst(g, trace_context_bytes); traceAlignUp(g); ltee(g, 0); op(g, OP_i64_extend_i32_u);
+    op(g, OP_i64_add); callf(g, fns.reach); op(g, OP_i32_eqz);
     let _ = open(g, f, OP_if_);
-    lget(g, 1);
-    let size = traceHeapSize(g, f);
-    lget(g, 0); lget(g, size); callf(g, g.runtime_().heap_free);
+    i32Const(g, 0); op(g, OP_return_);
     close(g, f);
+    lget(g, context); i32Const(g, 0); i32Const(g, trace_context_bytes); memoryFillOp(g);
+    lget(g, context); lget(g, context); lget(g, 0); op(g, OP_i32_add); storeI32(g, trace_top);
+    lget(g, context);
+    endTraceFn(g, made, f);
+    return made.id, Error.none;
+}
+
+// take(context, bytes) -> address of that much scratch memory, or 0.
+fn ensureTraceTake(g: Generator&, fns: const TraceFns&) -> u32, Error {
+    let made, start, error = startTraceFn(g, traceKey(2), [VT_i32, VT_i32], [VT_i32]);
+    if error != Error.none || made.exists { return made.id, error; }
+    var f = start;
+    let address = local32(g, f);
+    traceField(g, 0, trace_top); ltee(g, address); op(g, OP_i64_extend_i32_u);
+    lget(g, 1); op(g, OP_i64_extend_i32_u); op(g, OP_i64_add);
+    i64Const(g, 15); op(g, OP_i64_add);
+    callf(g, fns.reach); op(g, OP_i32_eqz);
+    let _ = open(g, f, OP_if_);
+    i32Const(g, 0); op(g, OP_return_);
+    close(g, f);
+    lget(g, 0); lget(g, address); lget(g, 1); op(g, OP_i32_add); traceAlignUp(g); storeI32(g, trace_top);
+    lget(g, address);
     endTraceFn(g, made, f);
     return made.id, Error.none;
 }
@@ -301,7 +305,7 @@ fn ensureTraceGive(g: Generator&) -> u32, Error {
 // find(context, address, bytes) -> the hash cell that holds the block, or the
 // empty cell where it goes.
 fn ensureTraceFind(g: Generator&) -> u32, Error {
-    let made, start, error = startTraceFn(g, traceKey(2), [VT_i32, VT_i32, VT_i32], [VT_i32]);
+    let made, start, error = startTraceFn(g, traceKey(9), [VT_i32, VT_i32, VT_i32], [VT_i32]);
     if error != Error.none || made.exists { return made.id, error; }
     var f = start;
     let at = local32(g, f);
@@ -346,23 +350,20 @@ fn ensureTraceGrow(g: Generator&, fns: const TraceFns&) -> u32, Error {
     let entry = local32(g, f);
     traceField(g, 0, trace_blocks_cap); lset(g, cap);
     // Twice the capacity, 16 bytes a block, and 4 bytes for twice as many cells.
-    lget(g, cap); i32Const(g, 32); op(g, OP_i32_mul); callf(g, fns.take); ltee(g, blocks);
+    lget(g, 0); lget(g, cap); i32Const(g, 32); op(g, OP_i32_mul); callf(g, fns.take); ltee(g, blocks);
     op(g, OP_i32_eqz);
     let _ = open(g, f, OP_if_);
     i32Const(g, 0); op(g, OP_return_);
     close(g, f);
-    lget(g, cap); i32Const(g, 16); op(g, OP_i32_mul); callf(g, fns.take); ltee(g, hash);
+    lget(g, 0); lget(g, cap); i32Const(g, 16); op(g, OP_i32_mul); callf(g, fns.take); ltee(g, hash);
     op(g, OP_i32_eqz);
     let _ = open(g, f, OP_if_);
-    lget(g, blocks); lget(g, cap); i32Const(g, 32); op(g, OP_i32_mul); callf(g, fns.give);
     i32Const(g, 0); op(g, OP_return_);
     close(g, f);
     lget(g, blocks); traceField(g, 0, trace_blocks);
     lget(g, cap); i32Const(g, 16); op(g, OP_i32_mul); memoryCopyOp(g);
     lget(g, hash); i32Const(g, 0);
     lget(g, cap); i32Const(g, 16); op(g, OP_i32_mul); memoryFillOp(g);
-    traceField(g, 0, trace_blocks); lget(g, cap); i32Const(g, 16); op(g, OP_i32_mul); callf(g, fns.give);
-    traceField(g, 0, trace_hash); traceField(g, 0, trace_hash_cap); i32Const(g, 4); op(g, OP_i32_mul); callf(g, fns.give);
     lget(g, 0); lget(g, blocks); storeI32(g, trace_blocks);
     lget(g, 0); lget(g, hash); storeI32(g, trace_hash);
     lget(g, 0); lget(g, cap); i32Const(g, 2); op(g, OP_i32_mul); storeI32(g, trace_blocks_cap);
@@ -486,14 +487,13 @@ fn ensureTraceVisitArray(g: Generator&, fns: const TraceFns&) -> u32, Error {
     traceField(g, 0, trace_arrays_len); op(g, OP_i32_eq);
     let _ = open(g, f, OP_if_);
     traceField(g, 0, trace_failed); br(g, f, OP_br_if, done);
-    lget(g, cap); i32Const(g, traced_bytes * 2); op(g, OP_i32_mul); callf(g, fns.take); ltee(g, rows);
+    lget(g, 0); lget(g, cap); i32Const(g, traced_bytes * 2); op(g, OP_i32_mul); callf(g, fns.take); ltee(g, rows);
     op(g, OP_i32_eqz);
     let _ = open(g, f, OP_if_);
     lget(g, 0); i32Const(g, 1); storeI32(g, trace_failed);
     op(g, OP_return_);
     close(g, f);
     lget(g, rows); traceField(g, 0, trace_arrays); lget(g, cap); i32Const(g, traced_bytes); op(g, OP_i32_mul); memoryCopyOp(g);
-    traceField(g, 0, trace_arrays); lget(g, cap); i32Const(g, traced_bytes); op(g, OP_i32_mul); callf(g, fns.give);
     lget(g, 0); lget(g, rows); storeI32(g, trace_arrays);
     lget(g, 0); lget(g, cap); i32Const(g, 1); op(g, OP_i32_shl); storeI32(g, trace_arrays_cap);
     close(g, f);
@@ -510,27 +510,6 @@ fn ensureTraceVisitArray(g: Generator&, fns: const TraceFns&) -> u32, Error {
     traceCountUp(g, 0, trace_arrays_len);
     lget(g, cell); traceField(g, 0, trace_arrays_len); storeI32(g);
     close(g, f);
-    endTraceFn(g, made, f);
-    return made.id, Error.none;
-}
-
-// finish(context): frees the tables.
-fn ensureTraceFinish(g: Generator&, fns: const TraceFns&) -> u32, Error {
-    let made, start, error = startTraceFn(g, traceKey(6), [VT_i32], []);
-    if error != Error.none || made.exists { return made.id, error; }
-    var f = start;
-    let tables: u32[15] = [
-        trace_blocks, trace_blocks_cap, 16,
-        trace_hash, trace_hash_cap, 4,
-        trace_arrays, trace_arrays_cap, traced_bytes,
-        trace_dir, trace_dir_len, 16,
-        trace_owners, trace_owners_len, 4];
-    for at in 0..5 {
-        traceField(g, 0, tables[at * 3]);
-        traceField(g, 0, tables[at * 3 + 1]); i32Const(g, tables[at * 3 + 2]); op(g, OP_i32_mul);
-        callf(g, fns.give);
-    }
-    lget(g, 0); i32Const(g, trace_context_bytes); callf(g, fns.give);
     endTraceFn(g, made, f);
     return made.id, Error.none;
 }
@@ -568,64 +547,69 @@ fn closeTraceWalk(g: Generator&, f: Fn&, walk: TraceWalk) {
     close(g, f);
 }
 
-// begin(owner mark, stack mark) -> context, or 0 when its tables don't fit.
+// begin(context, owner mark, stack mark) -> whether the tables fit.
 fn ensureTraceBegin(g: Generator&, fns: const TraceFns&) -> u32, Error {
-    let made, start, error = startTraceFn(g, traceKey(7), [VT_i32, VT_i32], [VT_i32]);
+    let made, start, error = startTraceFn(g, traceKey(7), [VT_i32, VT_i32, VT_i32], [VT_i32]);
     if error != Error.none || made.exists { return made.id, error; }
     var f = start;
-    let context = local32(g, f);
     let low = local32(g, f);
     let high = local32(g, f);
     let entry = local32(g, f);
     let bucket = local32(g, f);
     let used = local32(g, f);
-    i32Const(g, trace_context_bytes); callf(g, fns.take); ltee(g, context);
-    op(g, OP_i32_eqz);
-    let _ = open(g, f, OP_if_);
-    i32Const(g, 0); op(g, OP_return_);
-    close(g, f);
-    lget(g, context); i32Const(g, 0); i32Const(g, trace_context_bytes); memoryFillOp(g);
     i32Const(g, 0xffffffff); lset(g, low);
     i32Const(g, 0); lset(g, high);
     i32Const(g, 0); lset(g, used);
-    let bounds = openTraceWalk(g, f, 1);
+    let bounds = openTraceWalk(g, f, 2);
     lget(g, bounds.chunk); lget(g, low); lget(g, bounds.chunk); lget(g, low); op(g, OP_i32_lt_u); op(g, OP_select); lset(g, low);
     lget(g, bounds.end); lget(g, high); lget(g, bounds.end); lget(g, high); op(g, OP_i32_gt_u); op(g, OP_select); lset(g, high);
     lget(g, bounds.end); lget(g, bounds.start); op(g, OP_i32_sub); lget(g, used); op(g, OP_i32_add); lset(g, used);
+    lget(g, bounds.last);
+    let _ = open(g, f, OP_if_);
+    lget(g, 0); lget(g, bounds.chunk); loadI32(g, 8); lget(g, 2); op(g, OP_i32_sub); storeI32(g, trace_room);
+    op(g, OP_else_);
+    lget(g, bounds.chunk); loadI32(g, 12); i32Const(g, rt::stack_chunk_std); op(g, OP_i32_eq);
+    let _ = open(g, f, OP_if_);
+    traceCountUp(g, 0, trace_chunks);
+    close(g, f);
+    close(g, f);
     closeTraceWalk(g, f, bounds);
-    lget(g, context); lget(g, used); storeI32(g, trace_used);
-    lget(g, context); lget(g, 0); storeI32(g, trace_owner_mark);
-    lget(g, context); lget(g, low); i32Const(g, trace_bucket_shift); op(g, OP_i32_shr_u); storeI32(g, trace_dir_first);
+    lget(g, 0); lget(g, used); storeI32(g, trace_used);
+    lget(g, 0); lget(g, 1); storeI32(g, trace_owner_mark);
+    lget(g, 0); lget(g, low); i32Const(g, trace_bucket_shift); op(g, OP_i32_shr_u); storeI32(g, trace_dir_first);
     lget(g, high);
     let _ = open(g, f, OP_if_);
-    lget(g, context);
-    lget(g, high); i32Const(g, trace_bucket_shift); op(g, OP_i32_shr_u); traceField(g, context, trace_dir_first); op(g, OP_i32_sub); traceAddConst(g, 1);
+    lget(g, 0);
+    lget(g, high); i32Const(g, trace_bucket_shift); op(g, OP_i32_shr_u); traceField(g, 0, trace_dir_first); op(g, OP_i32_sub); traceAddConst(g, 1);
     storeI32(g, trace_dir_len);
     close(g, f);
-    lget(g, context); gget(g, g.runtime_().owner_top); lget(g, 0); op(g, OP_i32_sub); storeI32(g, trace_owners_len);
-    lget(g, context); i32Const(g, 64); storeI32(g, trace_blocks_cap);
-    lget(g, context); i32Const(g, 128); storeI32(g, trace_hash_cap);
-    lget(g, context); i32Const(g, 16); storeI32(g, trace_arrays_cap);
-    let failed = open(g, f, OP_block);
-    let tables: u32[15] = [
-        trace_blocks, trace_blocks_cap, 16,
-        trace_hash, trace_hash_cap, 4,
-        trace_arrays, trace_arrays_cap, traced_bytes,
-        trace_dir, trace_dir_len, 16,
-        trace_owners, trace_owners_len, 4];
+    lget(g, 0); gget(g, g.runtime_().owner_top); lget(g, 1); op(g, OP_i32_sub); storeI32(g, trace_owners_len);
+    lget(g, 0); i32Const(g, 64); storeI32(g, trace_blocks_cap);
+    lget(g, 0); i32Const(g, 128); storeI32(g, trace_hash_cap);
+    lget(g, 0); i32Const(g, 16); storeI32(g, trace_arrays_cap);
+    // A table, its capacity, the bytes of an entry and whether it starts at zero.
+    let tables: u32[20] = [
+        trace_blocks, trace_blocks_cap, 16, 0,
+        trace_hash, trace_hash_cap, 4, 1,
+        trace_arrays, trace_arrays_cap, traced_bytes, 0,
+        trace_dir, trace_dir_len, 16, 1,
+        trace_owners, trace_owners_len, 4, 1];
     for at in 0..5 {
-        traceField(g, context, tables[at * 3 + 1]); i32Const(g, tables[at * 3 + 2]); op(g, OP_i32_mul); ltee(g, bucket);
-        callf(g, fns.take); ltee(g, entry);
-        op(g, OP_i32_eqz); br(g, f, OP_br_if, failed);
-        lget(g, entry); i32Const(g, 0); lget(g, bucket); memoryFillOp(g);
-        lget(g, context); lget(g, entry); storeI32(g, tables[at * 3]);
+        traceField(g, 0, tables[at * 4 + 1]); i32Const(g, tables[at * 4 + 2]); op(g, OP_i32_mul); lset(g, bucket);
+        lget(g, 0); lget(g, bucket); callf(g, fns.take); ltee(g, entry);
+        op(g, OP_i32_eqz);
+        let _ = open(g, f, OP_if_);
+        i32Const(g, 0); op(g, OP_return_);
+        close(g, f);
+        if tables[at * 4 + 3] != 0 { lget(g, entry); i32Const(g, 0); lget(g, bucket); memoryFillOp(g); }
+        lget(g, 0); lget(g, entry); storeI32(g, tables[at * 4]);
     }
-    let parts = openTraceWalk(g, f, 1);
-    lget(g, parts.chunk); i32Const(g, trace_bucket_shift); op(g, OP_i32_shr_u); traceField(g, context, trace_dir_first); op(g, OP_i32_sub); lset(g, bucket);
-    traceEntryAt(g, entry, context, trace_dir, bucket, 16);
+    let parts = openTraceWalk(g, f, 2);
+    lget(g, parts.chunk); i32Const(g, trace_bucket_shift); op(g, OP_i32_shr_u); traceField(g, 0, trace_dir_first); op(g, OP_i32_sub); lset(g, bucket);
+    traceEntryAt(g, entry, 0, trace_dir, bucket, 16);
     lget(g, entry); lget(g, parts.start); storeI32(g);
     lget(g, entry); lget(g, parts.end); storeI32(g, 4);
-    lget(g, parts.end); i32Const(g, trace_bucket_shift); op(g, OP_i32_shr_u); traceField(g, context, trace_dir_first); op(g, OP_i32_sub); lset(g, high);
+    lget(g, parts.end); i32Const(g, trace_bucket_shift); op(g, OP_i32_shr_u); traceField(g, 0, trace_dir_first); op(g, OP_i32_sub); lset(g, high);
     let filled = open(g, f, OP_block);
     let fill = open(g, f, OP_loop);
     lget(g, bucket); lget(g, high); op(g, OP_i32_ge_u); br(g, f, OP_br_if, filled);
@@ -637,10 +621,7 @@ fn ensureTraceBegin(g: Generator&, fns: const TraceFns&) -> u32, Error {
     close(g, f);
     close(g, f);
     closeTraceWalk(g, f, parts);
-    lget(g, context); op(g, OP_return_);
-    close(g, f);
-    lget(g, context); callf(g, fns.finish);
-    i32Const(g, 0);
+    i32Const(g, 1);
     endTraceFn(g, made, f);
     return made.id, Error.none;
 }
@@ -664,6 +645,43 @@ fn closeTraceRows(g: Generator&, f: Fn&, rows: TraceRows) {
     close(g, f);
 }
 
+// Pushes whether the array in `entry` has its elements on the stack.
+fn tracedOnStack(g: Generator&, entry: u32) {
+    lget(g, entry); loadI32(g, traced_capacity); i32Const(g, rt::flag_mask); op(g, OP_i32_and);
+    i32Const(g, rt::state_stack); op(g, OP_i32_eq);
+}
+fn tracedLengthBytes(g: Generator&, entry: u32) {
+    lget(g, entry); loadI32(g, traced_length); lget(g, entry); loadI32(g, traced_step); op(g, OP_i32_mul);
+}
+fn tracedCapacity(g: Generator&, entry: u32) {
+    lget(g, entry); loadI32(g, traced_capacity); i32Const(g, rt::capacity_mask); op(g, OP_i32_and);
+}
+
+// place(bytes, copy, copied bytes) -> a new stack block with the copy's contents. Should the
+// stack have no chunk for it, the copy itself becomes the block.
+fn ensureTracePlace(g: Generator&) -> u32, Error {
+    let made, start, error = startTraceFn(g, traceKey(6), [VT_i32, VT_i32, VT_i32], [VT_i32]);
+    if error != Error.none || made.exists { return made.id, error; }
+    var f = start;
+    let rt = g.runtime_();
+    let address = local32(g, f);
+    lget(g, 0); traceAlignUp(g); ltee(g, 0);
+    gget(g, rt.stack_limit); gget(g, rt.stack_pointer); op(g, OP_i32_sub); op(g, OP_i32_le_u);
+    let _ = open(g, f, OP_if_);
+    lget(g, 0); callf(g, rt.stack); lset(g, address);
+    op(g, OP_else_);
+    lget(g, 0); i32Const(g, 1); callf(g, rt.stack_slow); lset(g, address);
+    close(g, f);
+    lget(g, address); op(g, OP_i32_eqz);
+    let _ = open(g, f, OP_if_);
+    lget(g, 1); op(g, OP_return_);
+    close(g, f);
+    lget(g, address); lget(g, 1); lget(g, 2); memoryCopyOp(g);
+    lget(g, address);
+    endTraceFn(g, made, f);
+    return made.id, Error.none;
+}
+
 // commit(context, owner mark, stack mark) -> whether the loop's storage was
 // released around the traced blocks and arrays. If not, nothing has changed.
 fn ensureTraceCommit(g: Generator&, fns: const TraceFns&) -> u32, Error {
@@ -673,82 +691,136 @@ fn ensureTraceCommit(g: Generator&, fns: const TraceFns&) -> u32, Error {
     let rt = g.runtime_();
     let image = local32(g, f);
     let at = local32(g, f);
-    let copy_ = local32(g, f);
     let bytes = local32(g, f);
+    let address = local32(g, f);
+    let total = local32(g, f);
+    let room = local32(g, f);
+    let chunks = local32(g, f);
+    let top = local32(g, f);
+    let kept = local32(g, f);
+    // What goes back on the stack, and how many new standard chunks it needs.
+    i32Const(g, 0); lset(g, total);
+    i32Const(g, 0); lset(g, chunks);
+    i32Const(g, 0); lset(g, kept);
+    traceField(g, 0, trace_room); lset(g, room);
+    for part in 0..2 {
+        let rows = if part == 0 { openTraceRows(g, f, 0, trace_blocks, trace_blocks_len, 16) } else { openTraceRows(g, f, 0, trace_arrays, trace_arrays_len, traced_bytes) };
+        if part == 0 { lget(g, rows.entry); loadI32(g, 4); }
+        else {
+            tracedOnStack(g, rows.entry); op(g, OP_i32_eqz); br(g, f, OP_br_if, rows.again);
+            tracedCapacity(g, rows.entry);
+        }
+        traceAlignUp(g); ltee(g, bytes);
+        lget(g, total); op(g, OP_i32_add); lset(g, total);
+        lget(g, bytes); lget(g, room); op(g, OP_i32_le_u);
+        let _ = open(g, f, OP_if_);
+        lget(g, room); lget(g, bytes); op(g, OP_i32_sub); lset(g, room);
+        op(g, OP_else_);
+        lget(g, bytes); i32Const(g, rt::stack_chunk_std); op(g, OP_i32_le_u);
+        let _ = open(g, f, OP_if_);
+        traceAddTo(g, chunks, 1);
+        i32Const(g, rt::stack_chunk_std); lget(g, bytes); op(g, OP_i32_sub); lset(g, room);
+        op(g, OP_else_);
+        // A longer block has a chunk of its own, and gets the same one again.
+        i32Const(g, 0); lset(g, room);
+        close(g, f);
+        close(g, f);
+        closeTraceRows(g, f, rows);
+    }
     // Blocks found at one address with two sizes are copied twice.
-    traceField(g, 0, trace_live); traceField(g, 0, trace_used); op(g, OP_i32_gt_u);
+    lget(g, total); traceField(g, 0, trace_used); op(g, OP_i32_gt_u);
     let _ = open(g, f, OP_if_);
     i32Const(g, 0); op(g, OP_return_);
     close(g, f);
-    let failed = open(g, f, OP_block);
-    traceField(g, 0, trace_live); callf(g, fns.take); ltee(g, image);
-    op(g, OP_i32_eqz); br(g, f, OP_br_if, failed);
-    // Copy the arrays that live on the stack to the heap.
-    let stacked = openTraceRows(g, f, 0, trace_arrays, trace_arrays_len, traced_bytes);
-    lget(g, stacked.entry); loadI32(g, traced_capacity); i32Const(g, rt::flag_mask); op(g, OP_i32_and);
-    i32Const(g, rt::state_stack); op(g, OP_i32_ne); br(g, f, OP_br_if, stacked.again);
-    lget(g, stacked.entry); loadI32(g, traced_length); lget(g, stacked.entry); loadI32(g, traced_step); op(g, OP_i32_mul); ltee(g, bytes);
+    // Another order can need more chunks than before. A new one would lie past
+    // the tables here, so the caller adds them and the next trace succeeds.
+    lget(g, chunks); traceField(g, 0, trace_chunks); op(g, OP_i32_sub); lset(g, chunks);
+    gget(g, rt.stack_free_32k); lset(g, at);
+    let counted = open(g, f, OP_block);
+    let count = open(g, f, OP_loop);
+    lget(g, chunks); i32Const(g, 0); op(g, OP_i32_le_s); br(g, f, OP_br_if, counted);
+    lget(g, at); op(g, OP_i32_eqz);
+    let _ = open(g, f, OP_if_);
+    lget(g, 0); lget(g, chunks); storeI32(g, trace_carve);
+    i32Const(g, 0); op(g, OP_return_);
+    close(g, f);
+    traceAddTo(g, chunks, 0xffffffff);
+    lget(g, at); loadI32(g, 4); lset(g, at);
+    br(g, f, OP_br, count);
+    close(g, f);
+    close(g, f);
+    // Leave the arena room for chunks of the worst shape.
+    lget(g, 0); lget(g, total); callf(g, fns.take); ltee(g, image);
     op(g, OP_i32_eqz);
     let _ = open(g, f, OP_if_);
-    lget(g, stacked.entry); i32Const(g, 16); storeI32(g, traced_base);
-    lget(g, stacked.entry); i32Const(g, rt::state_stack); storeI32(g, traced_capacity);
-    br(g, f, OP_br, stacked.again);
+    i32Const(g, 0); op(g, OP_return_);
     close(g, f);
-    lget(g, bytes); callf(g, fns.take); ltee(g, copy_);
-    op(g, OP_i32_eqz); br(g, f, OP_br_if, failed);
-    lget(g, copy_); lget(g, stacked.entry); loadI32(g, traced_base); lget(g, bytes); memoryCopyOp(g);
-    lget(g, stacked.entry); lget(g, copy_); storeI32(g, traced_base);
-    lget(g, stacked.entry); lget(g, bytes); storeI32(g, traced_copied);
-    lget(g, bytes);
-    let size = traceHeapSize(g, f);
-    lget(g, stacked.entry); lget(g, size); i32Const(g, rt::state_heap); op(g, OP_i32_or); storeI32(g, traced_capacity);
-    closeTraceRows(g, f, stacked);
-    // Nothing can fail from here on. Heap storage only changes owner.
-    let kept = openTraceRows(g, f, 0, trace_arrays, trace_arrays_len, traced_bytes);
-    lget(g, kept.entry); loadI32(g, traced_copied); br(g, f, OP_br_if, kept.again);
-    lget(g, kept.entry); loadI32(g, traced_slot); lset(g, bytes);
-    lget(g, emitPackedSubEntryAddr(g, f, bytes)); i32Const(g, 0); storeI32(g, rt::entry_capacity);
-    closeTraceRows(g, f, kept);
+    traceField(g, 0, trace_top); op(g, OP_i64_extend_i32_u);
+    lget(g, total); op(g, OP_i64_extend_i32_u); i64Const(g, 1); op(g, OP_i64_shl); op(g, OP_i64_add);
+    i64Const(g, rt.layout.total as! i64 - 131072); op(g, OP_i64_gt_s);
+    let _ = open(g, f, OP_if_);
+    i32Const(g, 0); op(g, OP_return_);
+    close(g, f);
+    // Nothing can fail from here on. Storage in the heap only changes owner.
     lget(g, image); lset(g, at);
     let out = openTraceRows(g, f, 0, trace_blocks, trace_blocks_len, 16);
     lget(g, at); lget(g, out.entry); loadI32(g); lget(g, out.entry); loadI32(g, 4); memoryCopyOp(g);
     lget(g, out.entry); loadI32(g, 4); traceAlignUp(g); lget(g, at); op(g, OP_i32_add); lset(g, at);
     closeTraceRows(g, f, out);
+    let stored = openTraceRows(g, f, 0, trace_arrays, trace_arrays_len, traced_bytes);
+    tracedOnStack(g, stored.entry);
+    let _ = open(g, f, OP_if_);
+    lget(g, at); lget(g, stored.entry); loadI32(g, traced_base); tracedLengthBytes(g, stored.entry); memoryCopyOp(g);
+    tracedCapacity(g, stored.entry); traceAlignUp(g); lget(g, at); op(g, OP_i32_add); lset(g, at);
+    op(g, OP_else_);
+    lget(g, stored.entry); loadI32(g, traced_slot); lset(g, bytes);
+    lget(g, emitPackedSubEntryAddr(g, f, bytes)); i32Const(g, 0); storeI32(g, rt::entry_capacity);
+    close(g, f);
+    closeTraceRows(g, f, stored);
     releaseTo(g, 1, 2);
+    gget(g, rt.arena_top); lset(g, top);
+    traceField(g, 0, trace_top); gset(g, rt.arena_top);
     lget(g, image); lset(g, at);
     let back = openTraceRows(g, f, 0, trace_blocks, trace_blocks_len, 16);
-    lget(g, back.entry); loadI32(g, 4); callf(g, rt.stack); lset(g, copy_);
-    lget(g, back.entry); lget(g, copy_); storeI32(g, 12);
-    lget(g, copy_); lget(g, at); lget(g, back.entry); loadI32(g, 4); memoryCopyOp(g);
+    lget(g, back.entry); loadI32(g, 4); lget(g, at); lget(g, back.entry); loadI32(g, 4); callf(g, fns.place); lset(g, address);
+    lget(g, back.entry); lget(g, address); storeI32(g, 12);
+    lget(g, kept); lget(g, address); lget(g, at); op(g, OP_i32_eq); op(g, OP_i32_or); lset(g, kept);
     lget(g, back.entry); loadI32(g, 4); traceAlignUp(g); lget(g, at); op(g, OP_i32_add); lset(g, at);
     closeTraceRows(g, f, back);
-    lget(g, image); traceField(g, 0, trace_live); callf(g, fns.give);
     let opened = openTraceRows(g, f, 0, trace_arrays, trace_arrays_len, traced_bytes);
+    tracedOnStack(g, opened.entry);
+    let _ = open(g, f, OP_if_);
+    tracedCapacity(g, opened.entry); ltee(g, bytes);
+    let _ = open(g, f, OP_if_);
+    lget(g, bytes); lget(g, at); tracedLengthBytes(g, opened.entry); callf(g, fns.place); lset(g, address);
+    lget(g, opened.entry); lget(g, address); storeI32(g, traced_base);
+    lget(g, kept); lget(g, address); lget(g, at); op(g, OP_i32_eq); op(g, OP_i32_or); lset(g, kept);
+    lget(g, bytes); traceAlignUp(g); lget(g, at); op(g, OP_i32_add); lset(g, at);
+    close(g, f);
+    close(g, f);
     lget(g, opened.entry); loadI32(g, traced_base);
     lget(g, opened.entry); loadI32(g, traced_length);
     lget(g, opened.entry); loadI32(g, traced_capacity);
     callf(g, rt.open);
-    lset(g, bytes); lset(g, copy_);
-    lget(g, opened.entry); lget(g, copy_); storeI32(g, traced_slot);
+    lset(g, bytes); lset(g, address);
+    lget(g, opened.entry); lget(g, address); storeI32(g, traced_slot);
     lget(g, opened.entry); lget(g, bytes); storeI32(g, traced_generation);
-    traceField(g, 0, trace_live);
-    lget(g, opened.entry); loadI32(g, traced_length); lget(g, opened.entry); loadI32(g, traced_step); op(g, OP_i32_mul); op(g, OP_i32_add);
-    traceAddConst(g, 16);
-    lset(g, bytes);
-    lget(g, 0); lget(g, bytes); storeI32(g, trace_live);
-    closeTraceRows(g, f, opened);
-    lget(g, 0); i32Const(g, 1); storeI32(g, trace_mode);
-    i32Const(g, 1); op(g, OP_return_);
-    close(g, f);
-    // Undo the copies made so far.
-    let undo = openTraceRows(g, f, 0, trace_arrays, trace_arrays_len, traced_bytes);
-    lget(g, undo.entry); loadI32(g, traced_copied);
+    traceAddTo(g, total, 16);
+    tracedOnStack(g, opened.entry); op(g, OP_i32_eqz);
     let _ = open(g, f, OP_if_);
-    lget(g, undo.entry); loadI32(g, traced_base); lget(g, undo.entry); loadI32(g, traced_copied); callf(g, fns.give);
+    tracedCapacity(g, opened.entry); lget(g, total); op(g, OP_i32_add); lset(g, total);
     close(g, f);
-    closeTraceRows(g, f, undo);
-    lget(g, image); traceField(g, 0, trace_live); callf(g, fns.give);
-    i32Const(g, 0);
+    closeTraceRows(g, f, opened);
+    // Give the scratch memory back, unless something now lies in or past it.
+    lget(g, kept); op(g, OP_i32_eqz);
+    gget(g, rt.arena_top); traceField(g, 0, trace_top); op(g, OP_i32_eq);
+    op(g, OP_i32_and);
+    let _ = open(g, f, OP_if_);
+    lget(g, top); gset(g, rt.arena_top);
+    close(g, f);
+    lget(g, 0); lget(g, total); storeI32(g, trace_live);
+    lget(g, 0); i32Const(g, 1); storeI32(g, trace_mode);
+    i32Const(g, 1);
     endTraceFn(g, made, f);
     return made.id, Error.none;
 }
@@ -884,8 +956,38 @@ fn scanTracedArray(g: Generator&, f: Fn&, context: u32, entry: u32, scan: u32) {
     close(g, f);
 }
 
-// evacuate(carries, owner mark, stack mark) -> how much the loop may add before
-// the next call. `carries` holds them in flat form, and gets the new addresses.
+// carve(context): adds the free chunks that a trace was short of. They may
+// lie where the context is, so this is the last thing a trace does.
+fn ensureTraceCarve(g: Generator&) -> u32, Error {
+    let made, start, error = startTraceFn(g, traceKey(10), [VT_i32], []);
+    if error != Error.none || made.exists { return made.id, error; }
+    var f = start;
+    let rt = g.runtime_();
+    let count = local32(g, f);
+    let chunk = local32(g, f);
+    let bytes = rt::stack_chunk_std + rt::stack_header_bytes;
+    traceField(g, 0, trace_carve); lset(g, count);
+    let done = open(g, f, OP_block);
+    let again = open(g, f, OP_loop);
+    lget(g, count); op(g, OP_i32_eqz); br(g, f, OP_br_if, done);
+    traceAddTo(g, count, 0xffffffff);
+    gget(g, rt.stack_total); i32Const(g, rt.layout.stack_end - rt.layout.stack_base - bytes); op(g, OP_i32_gt_u); br(g, f, OP_br_if, done);
+    gget(g, rt.arena_top); i32Const(g, rt.layout.total - bytes - 65536); op(g, OP_i32_gt_u); br(g, f, OP_br_if, done);
+    i32Const(g, bytes); callf(g, rt.alloc_raw); lset(g, chunk);
+    gget(g, rt.stack_total); traceAddConst(g, bytes); gset(g, rt.stack_total);
+    lget(g, chunk); i32Const(g, rt::stack_chunk_std); storeI32(g, 12);
+    lget(g, chunk); gget(g, rt.stack_free_32k); storeI32(g, 4);
+    lget(g, chunk); gset(g, rt.stack_free_32k);
+    br(g, f, OP_br, again);
+    close(g, f);
+    close(g, f);
+    endTraceFn(g, made, f);
+    return made.id, Error.none;
+}
+
+// evacuate(context, owner mark, stack mark) -> how much the loop may add before
+// the next call. The carries lie behind the context in flat form, and get the
+// new addresses.
 fn ensureTraceEvacuate(g: Generator&, root: Ty) -> u32, Error {
     let existing, found = g.s.seq_helpers.get(emit::key64(root, 211));
     if found { return existing, Error.none; }
@@ -902,7 +1004,8 @@ fn ensureTraceEvacuate(g: Generator&, root: Ty) -> u32, Error {
     let made, start, error = startTraceFn(g, emit::key64(root, 211), [VT_i32, VT_i32, VT_i32], [VT_i32]);
     if error != Error.none || made.exists { return made.id, error; }
     var f = start;
-    let context = local32(g, f);
+    let context: u32 = 0;
+    let carries = local32(g, f);
     let limit = local32(g, f);
     let next_block = local32(g, f);
     let next_array = local32(g, f);
@@ -910,9 +1013,10 @@ fn ensureTraceEvacuate(g: Generator&, root: Ty) -> u32, Error {
     i32Const(g, 1048576); lset(g, limit);
     i32Const(g, 0); lset(g, next_block);
     i32Const(g, 0); lset(g, next_array);
-    lget(g, 1); lget(g, 2); callf(g, fns.begin); ltee(g, context);
+    lget(g, context); traceAddConst(g, trace_context_bytes); lset(g, carries);
+    lget(g, context); lget(g, 1); lget(g, 2); callf(g, fns.begin);
     let _ = open(g, f, OP_if_);
-    lget(g, context); i32Const(g, tys.len as u32); lget(g, 0); callf(g, scan);
+    lget(g, context); i32Const(g, tys.len as u32); lget(g, carries); callf(g, scan);
     let traced = open(g, f, OP_block);
     let again = open(g, f, OP_loop);
     traceField(g, context, trace_failed); br(g, f, OP_br_if, traced);
@@ -936,7 +1040,7 @@ fn ensureTraceEvacuate(g: Generator&, root: Ty) -> u32, Error {
     let _ = open(g, f, OP_if_);
     lget(g, context); lget(g, 1); lget(g, 2); callf(g, fns.commit);
     let _ = open(g, f, OP_if_);
-    lget(g, context); i32Const(g, tys.len as u32); lget(g, 0); callf(g, scan);
+    lget(g, context); i32Const(g, tys.len as u32); lget(g, carries); callf(g, scan);
     let blocks = openTraceRows(g, f, context, trace_blocks, trace_blocks_len, 16);
     lget(g, context); lget(g, blocks.entry); loadI32(g, 8); lget(g, blocks.entry); loadI32(g, 12); callf(g, scan);
     closeTraceRows(g, f, blocks);
@@ -946,10 +1050,11 @@ fn ensureTraceEvacuate(g: Generator&, root: Ty) -> u32, Error {
     close(g, f);
     close(g, f);
     // Twice what is live, so that the copies cost no more than the loop's own work.
-    traceField(g, context, trace_live); i32Const(g, 1); op(g, OP_i32_shl); ltee(g, limit);
+    traceField(g, context, trace_live); i32Const(g, 0x3fffffff);
+    traceField(g, context, trace_live); i32Const(g, 0x3fffffff); op(g, OP_i32_lt_u); op(g, OP_select);
+    i32Const(g, 1); op(g, OP_i32_shl); ltee(g, limit);
     i32Const(g, trace_bytes);
     lget(g, limit); i32Const(g, trace_bytes); op(g, OP_i32_gt_u); op(g, OP_select); lset(g, limit);
-    lget(g, context); callf(g, fns.finish);
     close(g, f);
     lget(g, limit);
     endTraceFn(g, made, f);
@@ -1103,8 +1208,10 @@ fn traceCarries(g: Generator&, f: Fn&, at: i64, id: u32) -> Error {
     lget(g, plan.low); lget(g, if plan.fence != 0xffffffff { plan.fence } else { plan.owner }); op(g, OP_i32_ge_u);
     let _ = open(g, f, OP_if_);
     let buffer = local32(g, f);
-    i32Const(g, root_bytes); callf(g, fns.take); ltee(g, buffer);
+    let context = local32(g, f);
+    i32Const(g, root_bytes); callf(g, fns.enter); ltee(g, context);
     let _ = open(g, f, OP_if_);
+    lget(g, context); traceAddConst(g, trace_context_bytes); lset(g, buffer);
     let iteration = g.s.labels[at].iteration;
     for index in 0..len {
         let value = g.s.vals[iteration.start + (g.s.words[plan.carries.start + index * 2 + 1] as i64)];
@@ -1113,7 +1220,7 @@ fn traceCarries(g: Generator&, f: Fn&, at: i64, id: u32) -> Error {
         let written = writeFlat(g, f, buffer, offset, value, id);
         if written != Error.none { return written; }
     }
-    lget(g, buffer); lget(g, plan.owner); lget(g, plan.stack); callf(g, evacuate); lset(g, plan.limit);
+    lget(g, context); lget(g, plan.owner); lget(g, plan.stack); callf(g, evacuate); lset(g, plan.limit);
     for index in 0..len {
         let value = g.s.vals[iteration.start + (g.s.words[plan.carries.start + index * 2 + 1] as i64)];
         let offset, error = g.types.tupleItemByteOffset(root, index);
@@ -1133,7 +1240,7 @@ fn traceCarries(g: Generator&, f: Fn&, at: i64, id: u32) -> Error {
         if error != Error.none { return error; }
         for word in 0..(value.len as i64) { lget(g, w(g, loaded, word)); lset(g, w(g, value, word)); }
     }
-    lget(g, buffer); i32Const(g, root_bytes); callf(g, fns.give);
+    lget(g, context); callf(g, fns.carve);
     close(g, f);
     close(g, f);
     traceInUse(g); lset(g, plan.base);

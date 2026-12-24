@@ -4,6 +4,7 @@
   "a_guard_follows_a_returned_sibling_update_but_not_a_replacement": [["run", "#[]", "0"], ["run", "#[42]", "42"]],
   "a_helper_can_install_a_new_field_type_before_a_loop": [["run", "4", "13"]],
   "abi_8_source_exports_do_not_emit_legacy_multiplicity_or_rc_state": [["f", "42", "42"], ["f", "9", "9"]],
+  "aborts_leave_loops": [["go", "0", "3"], ["go", "2", "7"], ["go", "1000", "2003"], ["go_array", "0", "3"], ["go_array", "2", "7"], ["go_array", "1000", "2003"], ["count_then_fill", "0", "100000"], ["count_then_fill", "20000", "200090000"]],
   "active_arms_lists_static_values_and_snapshots": [["absent_escape", "2000", "2000"]],
   "aliases_freshen_shaped_parameters_and_latent_effect_rows_2": [["answer", "42"]],
   "aliases_retain_effect_identities_in_rows_and_arguments": [["answer", "42"], ["fraction", "1.5"]],
