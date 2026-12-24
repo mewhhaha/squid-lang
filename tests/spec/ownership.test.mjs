@@ -330,3 +330,49 @@ func go (n: U32): U32 ! {Stash} =>
   return sum
 io run (n: U32): U32 => (go.handle keep).run n
 `, 'own_argument')
+
+// The payload is named by a pattern, and another parameter follows.
+function editBox(use) {
+  return `
+type Box a is data = $Box a
+func Box.take ($Box xs: own Box a) -> (at: U32): a => xs
+func edit (box: ${use} Box #[U32]) => (box.take 0).replace 0 9
+io run (n: U32): U32 =>
+  let box = $Box #[n]
+  let xs = edit ${use ? '(@copy box)' : 'box'}
+  let $Box old = box
+  return 100 * (xs.at 0) + old.at 0
+`
+}
+
+example('§9.3 A method with a pattern receiver enforces its mode',
+  editBox(''), 'own_argument')
+
+example('§9.3 A pattern receiver can take a copy',
+  editBox('own'), [900, 901, 902, 903, 907])
+
+example('§9.3 A method enforces the mode of a parameter after a pattern', `
+type Box is data = $Box U32
+func Box.put ($Box value: Box) -> (xs: own #[U32]): #[U32] => xs.replace 0 value
+func edit (xs: #[U32]) => ($Box 9).put xs
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let ys = edit xs
+  return 100 * (xs.at 0) + (ys.at 0)
+`, 'own_argument')
+
+for (const [name, receiver, open] of [
+  ['a named', 'b: own Box #[U32]', 'let $Box xs = b\n  '],
+  ['a pattern', '$Box xs: own Box #[U32]', ''],
+]) {
+  example(`§9.3 A method with ${name} receiver can return a function that takes over its argument`, `
+type Box a is data = $Box a
+func Box.adder (${receiver}) -> (k: U32): (own #[U32] -> #[U32]) =>
+  ${open}let n = xs.length + k
+  return func (ys: own #[U32]) => ys.push n
+io run (n: U32): U32 =>
+  let add = ($Box #[n]).adder 3
+  let ys = add #[n]
+  return ys.at 1 + ys.length * 100 + ys.at 0
+`, [204, 205, 206, 207, 211])
+}

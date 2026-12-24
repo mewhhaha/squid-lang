@@ -1772,8 +1772,10 @@ AbortStmt      = "abort" Expression
   separate, unqualified thunk name. This installation is single-use and
   executes in the enclosing frame. Unless it is returned directly, its setup
   cannot use `return`, and its `try`, `catch` and `finally` suites cannot use
-  `break`, `continue` or a targeted return. A handler
+  a targeted return. A handler
   that escapes, is aliased or can run again cannot move a captured owner.
+- A `break` or `continue` in a handler needs a loop in the same suite. It
+  cannot leave a loop around the handler (`break_scope`, `continue_scope`).
 - With no run binder, the body runs once and its value passes through.
   A run binder and `try` occur together. The first statement of `try` invokes
   the binder directly with Unit, as in `use value <- run ()` or
