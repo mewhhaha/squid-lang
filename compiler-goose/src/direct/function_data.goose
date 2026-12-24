@@ -27,6 +27,7 @@ recursive fn resultAssociated(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     let target, has_target = g.dispatchTarget(m, identity, n.b, types::Operator.none);
     if !has_target { return neverVal(), g.fail(m, id, "no result member for this type"); }
+    if m.freshResult(n.borrow) && targetLends(g, target, [value.ty, wasmty::never], result) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, ""); }
     let arguments = g.saveVals([value]);
     let callee, error = g.types.function(value.ty, result);
     if error != Error.none { return neverVal(), error; }
@@ -2468,10 +2469,10 @@ recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
 // Whether member call `id`, whose result the function relies on being its
 // own, gives a part of its receiver or of an argument instead.
 fn borrowsResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    // A part of the result that nothing reads can have no type.
     let ty, error = g.types.lower(m, m.typeOf(id), f.env);
-    if error != Error.none { g.dropFailure(); return false; }
     var walked: Ty[>..<] = [];
-    if !ownsArray(g, ty, walked) { return false; }
+    if error != Error.none { g.dropFailure(); } else if !ownsArray(g, ty, walked) { return false; }
     if m.node(id).tag == core::Tag.call {
         for child in m.call(id).arguments { if lendsPart(g, f, m, id, child) { return true; } }
         return false;
@@ -2482,6 +2483,75 @@ fn borrowsResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
         let child = m.node(at).b;
         at = m.node(at).a;
         if lendsPart(g, f, m, id, child) { return true; }
+    }
+    return false;
+}
+// Whether member function `id`, a value, may give a part of what it is lent.
+fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    var head = id;
+    var inputs: Ty[>..<] = [];
+    while m.node(head).tag == core::Tag.apply {
+        let given, error = g.types.lower(m, m.typeOf(m.node(head).b), f.env);
+        if error != Error.none { g.dropFailure(); return true; }
+        inputs.push(given);
+        head = m.node(head).a;
+    }
+    let member = m.node(head);
+    if member.tag != core::Tag.project { return false; }
+    for left in 0..inputs.len / 2 {
+        let right = inputs.len - 1 - left;
+        let given = inputs[left];
+        inputs[left] = inputs[right];
+        inputs[right] = given;
+    }
+    // Nothing calls a function that has no type here.
+    var ty, error = g.types.lower(m, m.typeOf(id), f.env);
+    if error != Error.none { g.dropFailure(); return false; }
+    let raw = m.typeOf(member.a);
+    let receiver, failed = g.types.lower(m, raw, f.env);
+    if failed != Error.none { g.dropFailure(); return true; }
+    let field = m.projection(member.b).field;
+    // The caller's type decides whether this is a function. One that the
+    // member returned was checked where it was made.
+    var missing: i64 = 0;
+    let target, found, _ = g.dispatchTargetForReceiver(m, raw, receiver, field, types::Operator.none);
+    if found && g.hasUnit(target.unit) {
+        let owner .= g.units[target.unit - 1];
+        g.recordInlined(target.unit, target.binding);
+        var signature = owner.types.node(owner.binding(target.binding).scheme.root);
+        while signature.tag == types::Tag.function { missing += 1; signature = owner.types.node(signature.b); }
+        missing -= inputs.len + 1;
+    }
+    if missing <= 0 || tagOf(g, ty) != wasmty::Tag.function { return false; }
+    while missing > 0 && tagOf(g, ty) == wasmty::Tag.function {
+        missing -= 1;
+        let arrow = g.types.node(ty);
+        inputs.push(arrow.a);
+        ty = arrow.b;
+    }
+    var walked: Ty[>..<] = [];
+    if !ownsArray(g, ty, walked) { return false; }
+    var budget: i64 = 64;
+    if g.borrowedMember(m, receiver, field, raw, true, budget) != 0 { return true; }
+    for given, at in inputs {
+        walked.clear();
+        budget = 64;
+        if ownsArray(g, given, walked) && g.borrowedMember(m, receiver, field, raw, true, budget, at + 1, given) != 0 { return true; }
+    }
+    return false;
+}
+// Whether method `target`, which an operator or a contract selected, may give
+// a part of one of its arguments as its `result`.
+fn targetLends(g: Generator&, target: BindingRef, given: const Ty[:], result: Ty) -> bool {
+    var walked: Ty[>..<] = [];
+    if !g.hasUnit(target.unit) || !ownsArray(g, result, walked) { return false; }
+    g.recordInlined(target.unit, target.binding);
+    let owner .= g.units[target.unit - 1];
+    for ty, position in given {
+        if ty == wasmty::never { break; }
+        walked.clear();
+        var budget: i64 = 64;
+        if ownsArray(g, ty, walked) && uniq::argumentLoan(g, owner, target.binding, position, ty, budget) != 0 { return true; }
     }
     return false;
 }
@@ -2512,7 +2582,21 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, count - position, value) != 0;
     }
     var target = BindingRef { 0, 0 };
-    if member.tag == core::Tag.call {
+    if member.tag == core::Tag.associated {
+        let left, error = g.types.lower(m, m.typeOf(member.a), f.env);
+        if error != Error.none { g.dropFailure(); return true; }
+        var right = wasmty::never;
+        if member.b != 0 {
+            let other, problem = g.types.lower(m, m.typeOf(member.b), f.env);
+            if problem != Error.none { g.dropFailure(); return true; }
+            right = other;
+        }
+        if isScalarTag(tagOf(g, left)) && (member.b == 0 || isScalarTag(tagOf(g, right))) { return false; }
+        let selected, found, _ = operatorTarget(g, m, member, left, right, member.b != 0);
+        if !found { return true; }
+        target = selected;
+        position = if argument == member.a { 0 } else { 1 };
+    } else if member.tag == core::Tag.call {
         let call = m.call(head);
         target = g.resolve(m, call.target);
         for child, i in call.arguments { if child == argument { position = i; break; } }

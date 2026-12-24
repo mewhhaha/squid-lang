@@ -222,6 +222,74 @@ io run (n: U32): U32 =>
             self.compile(guest.replace("BODY", "(grow (box.fresh 3)).length * 10 + (grow box.all).length"))
             self.assertEqual(cli("run", self.module, "run", "7"), "43")
 
+    def test_inferred_members_as_values_lend_nothing_to_own(self):
+        source = """func grow (own row: #[U32]) => row.push 9u32
+func pull rows => rows.at
+func make (k: U32): #[U32] => #[k, 1]
+func pick makers => makers.at 0
+BODY
+
+io run (n: U32): U32 =>
+  let rows = #[#[n, 2]]
+  let length = (edit rows).length
+  let makers: #[(U32 -> #[U32])] = #[make]
+  return length * 1000 + (rows.at 0).length * 100 + ((pick makers) 3u32).length
+"""
+        for body in (
+            "func edit rows =>\n  let f = rows.at\n  return grow (f 0)",
+            "func edit rows => grow ((pull rows) 0)",
+        ):
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body), "lent_result_value")
+        self.compile(source.replace("BODY", "func edit rows => grow (make rows.length)"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "3202")
+
+    def test_inferred_operators_and_open_results_need_an_owner(self):
+        source = """type Box a is data = $Box { items: a }
+func Box.add (a: Box c) -> (b: Box c): Box c => RESULT
+func Box.put (own b: Box #[U32]) -> (k: U32): Box #[U32] => $Box { items: b.items.push k }
+func Box.pairs (b: Box a) -> (y: c): (a, c) => (b.items, y)
+func set (own row: #[U32]): #[U32] =>
+  if row.length > 0: row[0] := 5
+  return row
+func total (own box: Box #[U32]): U32 => (set box.items).length
+func edit x =>
+  BODY
+
+io run (n: U32): U32 =>
+  let box = $Box { items: #[n, 2] }
+  let length = edit box
+  return length * 1000 + box.items.length * 100 + box.items.at 0
+"""
+        for body in (
+            "return total (x + x)",
+            "return ((x + x).put 3).items.length",
+            "let sum = x + x\n  return total sum",
+        ):
+            with self.subTest(body=body):
+                guest = source.replace("BODY", body)
+                self.compile(guest.replace("RESULT", "a"), "own_argument")
+                self.compile(guest.replace("RESULT", "$Box { items: a.items.copy }").replace("Box c", "Box #[U32]"))
+                self.assertIn(cli("run", self.module, "run", "7"), ("2207", "3207"))
+        self.compile(source.replace("RESULT", "a").replace("BODY", "let (row, _) = x.pairs 3u32\n  return (set row).length"), "own_argument")
+
+    def test_typed_uses_of_many_inferred_rows(self):
+        source = """func grow (own row: #[U32]) => row.push 9u32
+func fresh rows => (rows.at 0).copy
+func edit rows =>
+CALLS
+  return total
+
+io run (n: U32): U32 =>
+  let rows = #[#[n, 2]]
+  return edit rows * 100 + (rows.at 0).length
+"""
+        calls = ["  let total = 0u32"] + ["  total := total + (grow (fresh rows)).length"] * 40
+        self.compile(source.replace("CALLS", "\n".join(calls)))
+        self.assertEqual(cli("run", self.module, "run", "7"), "12002")
+        calls[25] = "  total := total + (grow (rows.at 0)).length"
+        self.compile(source.replace("CALLS", "\n".join(calls)), "own_argument")
+
     def test_inferred_array_result_owns_slots_and_borrows_rows(self):
         source = """import * as array from "std/array"
 func replace (rows: #[#[U32]]): U32 =>

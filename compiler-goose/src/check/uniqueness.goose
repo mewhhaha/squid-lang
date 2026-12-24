@@ -120,7 +120,9 @@ struct Rejection {
 }
 // `member` is one that is taken to give a part otherwise: `x.copy`, which may
 // be a field, or `first rows`.
-struct Unsure { node: u32, body: u32, member: bool = false, relied: bool = false }
+// `value` is a member used as a function value: every result of it has to be
+// its caller's own, so nothing about it is left to find out.
+struct Unsure { node: u32, body: u32, member: bool = false, value: bool = false, relied: bool = false, doubted: bool = false }
 struct OriginInfo {
     code: core::Code = core::Code.aliased_update,
     span: core::Span = core::Span {..},
@@ -261,11 +263,12 @@ root struct Analyzer {
     // The body being read, and the calls in it of members that only its
     // caller can name, whose results hold an array of a known type. The
     // caller's method may give a value of its own or a part of its input.
-    // `trial` reads a body again as if all but the `trusted` ones gave parts.
+    // A `trial` reads a body again as if all but some gave parts. `noted` has
+    // those by node, and in the first reading the ones in `unsure`.
     body: u32 = 0,
     unsure: Unsure[>..<] = [],
     trial: bool = false,
-    trusted: u32[>..<] = [],
+    noted: bool[>..<] = [],
     // The fields that an update in the module writes, once `fields_read`.
     written_fields: u32[>..<] = [],
     fields_read: bool = false,
@@ -449,7 +452,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.body = 0;
     a.unsure.clear();
     a.trial = false;
-    a.trusted.clear();
+    a.noted.clear();
     a.written_fields.clear();
     a.fields_read = false;
     a.children.clear();
@@ -746,21 +749,25 @@ fn markRelied(a: Analyzer&, m: const Module&, nodes: core::Node[:]) {
         else if m.freshResult(before) { nodes[entry.node].borrow = core::not_borrowed; }
     }
 }
-// Whether body `body` passes when only the `trusted` calls are taken to give
-// values of their own.
-fn passes(m: const Module&, body: u32, trusted: const u32[:], needed_callee: const bool[:]) -> bool {
-    var only: bool[>..] = [];
-    only.resize(m.bodies.len, false);
-    only[body] = true;
+// The calls in one body, `first..end` of `unsure`.
+struct Calls { body: u32, first: i64, end: i64, rejected: bool }
+struct CallRange { calls: i64, from: i64, to: i64 }
+// Reads the bodies in `only` again. Only the calls that are `relied` are taken
+// to give values of their own. Gives the bodies that fail.
+fn failing(a: const Analyzer&, m: const Module&, only: const bool[:], needed_callee: const bool[:]) -> bool[>..] {
     var trial = Analyzer { .. };
     trial.trial = true;
-    trial.trusted.append(trusted);
-    analyzeSelectedWith(trial, m, false, only[..], needed_callee, true);
-    for rejection in trial.rejections { if rejection.body == body { return false; } }
-    return true;
+    trial.noted.resize(m.nodes.len, false);
+    for entry in a.unsure { if entry.relied { trial.noted[entry.node] = true; } }
+    analyzeSelectedWith(trial, m, false, only, needed_callee, true);
+    var failed: bool[>..] = [];
+    failed.resize(m.bodies.len, false);
+    for rejection in trial.rejections { failed[rejection.body] = true; }
+    return failed;
 }
-// More calls than this in one body are all relied on, without a closer look.
-let settle_limit: i64 = 12;
+// Every reading takes all bodies in question at once. This many are enough to
+// tell twelve calls in a body apart. What is left is relied on.
+let settle_rounds: i64 = 32;
 // Finds the calls in `unsure` whose results a body changes, gives away or
 // returns as its own. The backend refuses those where the method that the
 // caller selects gives a part of its input: `grow (rows.at 0)`.
@@ -768,44 +775,92 @@ fn settle(a: Analyzer&, m: const Module&, needed_callee: const bool[:], selectiv
     var all: bool[>..] = [];
     if !selective { all.resize(m.bodies.len, true); }
     let needed = if selective { needed_callee } else { all[..] };
-    var start: i64 = 0;
-    while start < a.unsure.len {
-        let body = a.unsure[start].body;
-        var end = start;
+    var rejected: bool[>..] = [];
+    rejected.resize(m.bodies.len, false);
+    for rejection in a.rejections { rejected[rejection.body] = true; }
+    var groups: Calls[>..<] = [];
+    var only: bool[>..] = [];
+    only.resize(m.bodies.len, false);
+    var at: i64 = 0;
+    while at < a.unsure.len {
+        let first = at;
+        let body = a.unsure[at].body;
         var calls = false;
-        while end < a.unsure.len && a.unsure[end].body == body { calls = calls || !a.unsure[end].member; end += 1; }
-        let first = start;
-        start = end;
-        var rejected = false;
-        for rejection in a.rejections { if rejection.body == body { rejected = true; } }
-        if body == 0 || (!rejected && !calls) { continue; }
-        var trusted: u32[>..<] = [];
-        if !rejected && passes(m, body, trusted[..], needed) { continue; }
-        for at in first..end { trusted.push(a.unsure[at].node); }
-        if rejected {
-            if !passes(m, body, trusted[..], needed) { continue; }
-            var kept: i64 = 0;
-            for at in 0..a.rejections.len {
-                let rejection = a.rejections[at];
-                if rejection.body == body { continue; }
-                a.rejections[kept] = rejection;
-                kept += 1;
-            }
-            a.rejections.resize(kept);
+        while at < a.unsure.len && a.unsure[at].body == body {
+            let entry = a.unsure[at];
+            calls = calls || (!entry.member && !entry.value);
+            if entry.value { a.unsure[at].relied = true; }
+            at += 1;
         }
-        // Take the trust back one call at a time where the body does without.
-        if trusted.len <= settle_limit {
-            for at in first..end {
-                let node = a.unsure[at].node;
-                var fewer: u32[>..<] = [];
-                for other in trusted { if other != node { fewer.push(other); } }
-                if passes(m, body, fewer[..], needed) { trusted.clear(); trusted.append(fewer[..]); }
-            }
+        if body == 0 || (!rejected[body] && !calls) { continue; }
+        groups.push(Calls { body: body, first: first, end: at, rejected: rejected[body] });
+        // A body that passes without any trust relies on nothing. One that
+        // was refused may pass with all of it.
+        for index in first..at { if rejected[body] && !a.unsure[index].value { a.unsure[index].relied = true; } }
+        only[body] = true;
+    }
+    if groups.len == 0 { return; }
+    let failed = failing(a, m, only[..], needed);
+    var ranges: CallRange[>..<] = [];
+    var dropped = false;
+    for index in 0..groups.len {
+        let group = groups[index];
+        only[group.body] = false;
+        // Refused either way, or in need of nothing.
+        if group.rejected == failed[group.body] {
+            for entry in group.first..group.end { if !a.unsure[entry].value { a.unsure[entry].relied = false; } }
+            continue;
         }
-        for node in trusted {
-            for at in first..end { if a.unsure[at].node == node { a.unsure[at].relied = true; } }
+        if group.rejected { dropped = true; } else {
+            for entry in group.first..group.end { if !a.unsure[entry].member { a.unsure[entry].relied = true; } }
+        }
+        only[group.body] = true;
+        if group.end - group.first > 1 { splitCalls(ranges, CallRange { calls: index, from: group.first, to: group.end }); }
+    }
+    if dropped {
+        var kept: i64 = 0;
+        for index in 0..a.rejections.len {
+            let rejection = a.rejections[index];
+            if only[rejection.body] { continue; }
+            a.rejections[kept] = rejection;
+            kept += 1;
+        }
+        a.rejections.resize(kept);
+    }
+    // Take the trust back from ever smaller parts, where the body does without.
+    var round: i64 = 0;
+    while ranges.len != 0 && round < settle_rounds {
+        round += 1;
+        for index in 0..only.len { only[index] = false; }
+        var tried: CallRange[>..<] = [];
+        var later: CallRange[>..<] = [];
+        while ranges.len != 0 {
+            let range = ranges.pop();
+            let body = groups[range.calls].body;
+            if only[body] { later.push(range); continue; }
+            var trusts = false;
+            for entry in range.from..range.to { if a.unsure[entry].relied && !a.unsure[entry].value { trusts = true; } }
+            if !trusts { continue; }
+            only[body] = true;
+            tried.push(range);
+            for entry in range.from..range.to { if a.unsure[entry].relied && !a.unsure[entry].value { a.unsure[entry].relied = false; a.unsure[entry].doubted = true; } }
+        }
+        if tried.len == 0 { break; }
+        let failed = failing(a, m, only[..], needed);
+        while later.len != 0 { let range = later.pop(); ranges.push(range); }
+        for range in tried {
+            let needs = failed[groups[range.calls].body];
+            for entry in range.from..range.to {
+                if a.unsure[entry].doubted { a.unsure[entry].doubted = false; a.unsure[entry].relied = needs; }
+            }
+            if needs && range.to - range.from > 1 { splitCalls(ranges, range); }
         }
     }
+}
+fn splitCalls(ranges: CallRange[>..<]&, range: CallRange) {
+    let middle = (range.from + range.to) / 2;
+    ranges.push(CallRange { calls: range.calls, from: range.from, to: middle });
+    ranges.push(CallRange { calls: range.calls, from: middle, to: range.to });
 }
 // Whether only the caller knows which member `node` selects.
 fn selectedByCaller(m: const Module&, node: u32) -> bool {
@@ -840,17 +895,28 @@ fn givesPartLater(self_: Analyzer&, m: const Module&, id: u32) -> bool {
 // Whether call `id` of such a member, with a result of type `ty`, is taken to
 // give a value of its own. For `member` see `Unsure`.
 fn givesOwn(self_: Analyzer&, m: const Module&, id: u32, ty: u32, member: bool) -> bool {
-    if !owns(self_, m, ty) || openType(self_, m, ty) || lends(self_, m, ty) { return !member; }
-    if self_.trial {
-        for node in self_.trusted { if node == id { return true; } }
-        return false;
-    }
-    if !self_.dry {
-        var listed = false;
-        for entry in self_.unsure { if entry.node == id { listed = true; } }
-        if !listed { self_.unsure.push(Unsure { node: id, body: self_.body, member: member }); }
-    }
+    if !owns(self_, m, ty) || (member && (openType(self_, m, ty) || lends(self_, m, ty))) { return !member; }
+    if self_.trial { return self_.noted[id]; }
+    if !self_.dry { note(self_, Unsure { node: id, body: self_.body, member: member, .. }); }
     return !member;
+}
+fn note(self_: Analyzer&, call: Unsure) {
+    if self_.noted[call.node] { return; }
+    self_.noted[call.node] = true;
+    self_.unsure.push(call);
+}
+// Whether a value of type `ty` is a function, or may be one for the caller.
+fn functionLater(m: const Module&, ty: u32) -> bool {
+    let tag = m.types.node(plainType(m, ty)).tag;
+    return tag == types::Tag.function || tag == types::Tag.variable || tag == types::Tag.rigid || tag == types::Tag.bound;
+}
+// Member `head` as a function value `id`, with some of its arguments or none.
+fn memberValue(self_: Analyzer&, m: const Module&, id: u32, head: u32) {
+    let ty = m.typeOf(id);
+    if self_.trial || self_.dry || self_.heads[id] || self_.inner[id] || !functionLater(m, ty) { return; }
+    if !selectedByCaller(m, head) || calleeBinding(self_, m, head) != 0 { return; }
+    let result = finalType(m, plainType(m, ty));
+    if owns(self_, m, result) || openType(self_, m, result) { note(self_, Unsure { node: id, body: self_.body, value: true, .. }); }
 }
 fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins: OriginInfo[>..<]&, collect_origins: bool, check_body: const bool[:], needed_callee: const bool[:], selective: bool, nodes: core::Node[:] = default<core::Node[:]>()) {
     if !selective && moduleIsPureScalar(module) { return; }
@@ -930,6 +996,7 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origi
     // siblings. Give each capture in the extra table its own read site.
     analyzer.last_read.resize(node_count + module.extra.len, false);
     analyzer.heads.resize(node_count, false);
+    analyzer.noted.resize(node_count, false);
     analyzer.inner.resize(node_count, false);
     analyzer.lent_arguments.resize(node_count, false);
     analyzer.open_cache.resize(type_count, 0);
@@ -3307,6 +3374,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             }
             lentValue(self_, m, id);
         }
+        memberValue(self_, m, id, id);
         if !self_.heads[id] && selectedByCaller(m, id) && calleeBinding(self_, m, id) == 0 && !isWritten(self_, m, id) && givesOwn(self_, m, id, n.ty, true) {
             let ends = self_.briefs.len;
             self_.brief_node = n.a;
@@ -3563,6 +3631,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             // `first rows` gives what a member selected in `first` does.
             if loan == none && tag == core::Tag.call && givesPartLater(self_, m, id) && givesOwn(self_, m, id, n.ty, true) { loan = deep; }
         }
+        if tag == core::Tag.apply { memberValue(self_, m, id, head); }
         if tag == core::Tag.apply && binding == 0 && !self_.inner[id] && selectedByCaller(m, head) && !givesOwn(self_, m, id, n.ty, false) { loan = none; }
         let shared_items = loan == shell;
         if shared_items && tag == core::Tag.apply { self_.lent_arguments[head] = true; }
@@ -3789,6 +3858,12 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         let held_base = self_.arguments_held.len;
         let place_base = self_.argument_places.len;
         var exits = false;
+        if !primitive_result && !givesOwn(self_, m, id, n.ty, false) {
+            var shared = Value { .. };
+            sharedWith(self_, shared, visit(self_, m, n.a));
+            if tag == core::Tag.associated && n.b != 0 { sharedWith(self_, shared, visit(self_, m, n.b)); }
+            return shared;
+        }
         if n.a != 0 {
             let value = lend(self_, m, n.a, holder, lends_to, brief);
             exits = exits || value.exits;

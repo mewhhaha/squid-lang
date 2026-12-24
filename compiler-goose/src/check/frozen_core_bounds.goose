@@ -328,7 +328,7 @@ fn borrowMark(self_: Bounds, value: core::Node) -> Error {
     let m .= self_.m;
     let receiver = value.tag == core::Tag.project;
     if value.borrow < core::conditional_borrow { return require((receiver && value.borrow < core::fresh_result) || (value.tag == core::Tag.reference && value.borrow == core::is_borrowed)); }
-    if !receiver && value.tag != core::Tag.call && value.tag != core::Tag.apply && value.tag != core::Tag.update && value.tag != core::Tag.closure {
+    if !receiver && value.tag != core::Tag.call && value.tag != core::Tag.apply && value.tag != core::Tag.update && value.tag != core::Tag.closure && value.tag != core::Tag.associated && value.tag != core::Tag.result_associated {
         return Error.invalid_artifact;
     }
     let start = value.borrow - core::conditional_borrow;
@@ -338,7 +338,7 @@ fn borrowMark(self_: Bounds, value: core::Node) -> Error {
     let words = m.borrowedIf(value.borrow);
     var at: i64 = 0;
     if m.freshResult(value.borrow) {
-        if !receiver && value.tag != core::Tag.apply && value.tag != core::Tag.call { return Error.invalid_artifact; }
+        if !receiver && value.tag != core::Tag.apply && value.tag != core::Tag.call && value.tag != core::Tag.associated && value.tag != core::Tag.result_associated { return Error.invalid_artifact; }
         at = 1;
     }
     while at < words.len {
@@ -349,7 +349,7 @@ fn borrowMark(self_: Bounds, value: core::Node) -> Error {
         while at < words.len && words[at] != 0 {
             if at + 1 >= words.len || self_.node(words[at], false) != Error.none { return Error.invalid_artifact; }
             let tag = m.node(words[at]).tag;
-            if tag != core::Tag.project && tag != core::Tag.apply && tag != core::Tag.call { return Error.invalid_artifact; }
+            if tag != core::Tag.project && tag != core::Tag.apply && tag != core::Tag.call && tag != core::Tag.associated { return Error.invalid_artifact; }
             if self_.node(words[at + 1], tag != core::Tag.call) != Error.none { return Error.invalid_artifact; }
             at += 2;
         }
