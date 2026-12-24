@@ -270,29 +270,53 @@ jobs:
 
           **Ownership and indexing.** Squid checks writes against every live borrow and can prove that a write falls outside a borrowed slice. Use `squid check app.sq --explain-proofs` to see which bounds still need proof.
 
-          ### What's new since 0.21.0
+          ### What's new since 0.21.1
 
-          This release only has fixes. We recommend it to everyone on 0.20 or 0.21.0.
+          This release has breaking changes. Most programs need small edits. All new forms also work on 0.21.1, except `return` in a `#fields` builder, so you can update your code before you upgrade.
 
-          **Fixed wrong results**
+          `squid check` reports most of the edits, and `squid build` reports the last one below. Nothing reports a `return` that used to leave a function from inside a `#fields` builder. Check those by hand.
 
-          These programs compiled and ran without an error but could return wrong values (#200):
+          **Update your code**
 
-          - A loop that swapped two records of more than 16 words, or two values of any type in `for x := in xs`, could lose one of them.
-          - A large record stored in another value or captured by a closure could change when the loop wrote to the record afterwards.
-          - An effect handler that assigned its state inside `if` or `case` could read back a wrong value. With state of several words, the build could fail with `value layout mismatch`.
-          - `let old = state` in a handler followed later writes to a large state, and `@effect.state` with a large state returned a wrong body result.
-          - `F32.neg`, `F64.neg` and `simd.f32_neg` now flip the sign of a NaN in exported functions too (#198).
+          - **Calls with effects need `use` everywhere.** A call that can perform an effect was accepted without a mark in return values, conditions, `case` subjects and bare statements. It now reports `unmarked_effect` (#202).
 
-          A closure made inside a handler operation still sees later writes to the handler's state.
+            | Before | Now |
+            | --- | --- |
+            | `func f () => Effect.op x` | `func f () => return use Effect.op x` |
+            | `if Effect.op x:` | `use found <- Effect.op x`, then `if found:` |
+            | `Effect.reset ()` | `use Effect.reset ()` |
+            | `func apply f -> x => f x` | `func apply f -> x => return use f x` |
+            | `func total (xs: [U32]): U32 => iter.sum xs` | `func total (xs: [U32]): U32 => return use iter.sum xs` |
 
-          **Memory and speed**
+            Functions whose array, view or pure callback types are written do not change. An untyped parameter may bring effects, so calls of it, or with it, need the mark. Printing with `@trace` is an effect too, so callers of a function that uses it need the mark.
 
-          - An instance that alternates `io` calls with `#process` steps no longer grows on every pair of calls until it traps.
-          - Programs with a `#process` that only trades words no longer clean up NaNs after every float operation. A font rasterizer takes 7 to 27% less time compiled through C. Programs with kernels or `fork`, or that read float bits, run as before (#198).
-          - Functions that store a large record parameter in another value now copy it, so they use a little more memory.
+            An unmarked recursive call can report `effect_mismatch` instead, and an unmarked `@type.call` can report `missing_associated`. The edit is the same.
 
-          No code changes are needed from 0.21.0. From 0.20, first read "Update your code" in the [0.21.0 notes](https://github.com/mewhhaha/squid-lang/releases/tag/v0.21.0).
+          - **`return` supplies a result, and `break` only leaves a loop.** In a `do:` block or a `#for field in #fields T:` builder, write `return value` for `break value`, which now reports `break_value` (#205). **Check your builders:** `return value` in a builder used to leave the whole function and now supplies the field. Write `return[name] value` to leave a function of the module. A lambda or local function can't be left from inside a builder, so move the builder into a function of the module.
+
+          - **A function can use a name for one local only.** A `let` for a name that a visible parameter or local already has reports `reused_name` (#199). `for`, `case` arms, `use x <- ...` and nested functions may still reuse names.
+
+            | Before | Now |
+            | --- | --- |
+            | `let x = f x` | `x := f x` |
+            | `let (rng, n) = next rng` | `(rng, let n) := next rng` |
+            | `let $Just (x, at) = read at else:` | `let $Just (x, after) = read at else:` |
+
+            If an inner `let` hid an outer variable on purpose, pick a new name. `:=` would change the outer variable.
+
+          - **`own` may be written once.** `(own xs: own #[U32])` reports `own_parameter`. In an `io` function, `return[do]` without a `do` block never built, and `squid check` now reports it as `return_outside_block` (#197).
+
+          - **A method may not consume a borrowed parameter without a type.** `func edit x => x.replace 0 42u32` changed the array that its caller still held. `squid build` now reports `own_argument` for functions the program uses. Write `func edit (own x) => ...`, or call the method on `x.copy` (#194).
+
+          **Memory**
+
+          - Loops that carry a list, tree or other recursive value free what each pass leaves behind. Before, they grew by about 30 to 280 bytes or more per pass until they trapped (#203).
+          - Such a module grows by about 3 to 5 KB, and a short loop takes longer: 3 to 5 ns more per pass in Node, and about 18 ns with `squid run`. Loops that store a recursive value into an older array, `update` loops, and loops that carry views, closures, `~[T]` or `%[T]` still keep everything.
+
+          **Fixes and speed**
+
+          - An abort out of a loop no longer frees handler state or arrays that the loop had stored into. Such programs could trap (#203).
+          - Squid now uses wtime __WTIME__, up from v0.18.43. Native x64 programs run faster, mostly in counted loops and vector code, and native libraries get tighter vector code. Native programs for arm64 no longer go wrong after calling a function that calls an import.
 
           ### Inside the archive
 
