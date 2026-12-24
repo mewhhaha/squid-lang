@@ -1,0 +1,9 @@
+// rejects: unmarked_effect
+
+type Tick is effect = { read: U32 -> U32, reset: Unit -> Unit }
+
+type Clock is data = $Clock { now: U32 }
+
+func Clock.peek (clock: Clock): U32 ! {Tick} => return use Tick.read clock.now
+
+func walk (clock: Clock): U32 ! {Tick} => return use (+ clock.peek) 1

@@ -1741,12 +1741,17 @@ fn find_left_section_op(p: Parser&,tokens: const Token[:]) -> i64 {
  if operator_tag(last_tag) { return last; }
  return -1;
 }
+fn section_operand_calls(p: const Parser&,operand: Id) -> bool {
+ let node=p.tree.node(operand);
+ if node.tag==a_name { for c in p.pool.get(node.a) { if c=='.' { return true; } } return false; }
+ return node.tag!=a_integer&&node.tag!=a_float&&node.tag!=a_string&&node.tag!=a_boolean;
+}
 fn make_section_lambda(p: Parser&,tokens: const Token[:],op: Operator,operand: Id,is_right: bool,start: u32,end_pos: u32) -> Id {
  let param_sym=collection_name(p,tokens,start);
  let param_node=add(p,tokens,a_parameter,param_sym,0,extra(p,tokens,[0 as u32,0,0,0]),start);
  let param_ref=add(p,tokens,a_name,param_sym,0,0,start);
  var given=operand;
- if p.tree.node(operand).tag==a_apply { given=add(p,tokens,a_group,operand,ast::plain_group,0,start); }
+ if section_operand_calls(p,operand) { given=add(p,tokens,a_group,operand,ast::plain_group,0,start); }
  let lhs=if is_right { param_ref } else { given };
  let rhs=if is_right { given } else { param_ref };
  var body: Id=0;

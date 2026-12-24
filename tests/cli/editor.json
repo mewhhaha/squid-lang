@@ -1164,7 +1164,7 @@
     "lint": "1907f56210468f031355c6853c9ff4a46fa644de86e2ac0100802631b5b7ed28"
   },
   "tests/lang/batch_d/marked_effects.sq": {
-    "fmt": "692c6d3e9250d7da0b39db6b01bedabcc0cdc0bae9792d56f0208c63918a4131",
+    "fmt": "29663d8dd83274e00331ec235d993dc24a3e95d77b7321b0cd2371e8eece9f4b",
     "lint": "846d5627a27c9a66cbf5386214f1104d5c5fc3b91cf36315a5828b0ceff64af4"
   },
   "tests/lang/batch_d/nested_field_inference.sq": {
@@ -1723,8 +1723,16 @@
     "fmt": "513b753fd7bd5f859752efa3959410d8bf6c06d6ecee9f65abf568ec447f802c",
     "lint": "a1b5cc0ecfb004aa6968771bd7f88b2daac2576d32705a3b5ac27a54814eef69"
   },
+  "tests/lang/batch_d/rejected/unmarked_section_member.sq": {
+    "fmt": "5a37e7ed77942fd76099f7173ec9c7b9175c3d8e8ac792d95fd595d49360f3b7",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/rejected/unmarked_section_operand.sq": {
     "fmt": "2aab2598892c03994e4e2784d4f05e499e0994380e04f3db1c1015cac1f008b4",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/unmarked_section_operator.sq": {
+    "fmt": "f80497ccaf12677e52c6fcd28f73dfa850f81fb7c76addb083efaf9fa0cda687",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/unmarked_statement.sq": {

@@ -6709,7 +6709,7 @@ recursive fn recordAnnotation(self_:Engine&,id:u32)->u32,Error {var fields=Field
 recursive fn recordAnnotationFields(self_:Engine&,id:u32,fields:FieldBuffer&)->u32,Error {let child_count:i64=self_.tree.children(id).len;for child_index in 0..child_count {let child:u32=self_.tree.children(id)[child_index];let field=self_.tree.node(child);for prior in fields.items {if prior.name==field.a {let err=self_.diagnostic(Code.duplicate_field,child);if err!=Error.none {return 0,err;}}}var ty:u32=0;if field.b==0 {let root,err=self_.typeVariable(field.a,child);if err!=Error.none {return 0,err;}ty=root;}else {let root,err=self_.annotation(field.b);if err!=Error.none {return 0,err;}ty=root;}let err=fields.append(types::Field{name:field.a,ty:ty, ..});if err!=Error.none {return 0,err;}}return self_.types.record(fields.items);}
 recursive fn dependentParameter(self_:Engine&,id:u32)->u32,Error {let binder=self_.tree.node(id);let descriptor,err=self_.capabilityDescriptorAnnotation(binder.b);if err!=Error.none {return 0,err;}if !descriptor.present {return self_.diagnosticFresh(Code.effect_identity_scope,id);}let parameter,err=self_.types.capabilityParameter(descriptor.value);if err!=Error.none {return 0,err;}let binding,err=self_.addBinding(Binding{name:binder.a,declaration:id,owner:id,kind:iface::Kind.parameter,ty:parameter, ..});if err!=Error.none {return 0,err;}self_.env.push(Entry{name:binder.a,binding:binding, ..});self_.expr_types[id]=parameter;return parameter,Error.none;}
 reusable[] var contract_member_runs:ContractMember[>..];
-recursive fn contextualLambda(self_:Engine&,source:u32,required:u32)->u32,Error {if required==0 {return self_.expression(source);}let syntax=self_.tree.node(source);if syntax.tag==ast::tag_group {let value,err=self_.contextualLambda(syntax.a,required);if err!=Error.none {return 0,err;}self_.expr_types[source]=value;return value,Error.none;}var resolved=required;if required>types::never {let r,err=self_.types.resolve(required,0);if err!=Error.none {return 0,err;}resolved=r;}let expected=self_.types.node(resolved);let ef_nom=self_.effectFamilyNominal(resolved);if ef_nom.present {let ef_family=self_.effect_families[ef_nom.value];if (!ef_family.callable && syntax.tag==ast::tag_record && syntax.a==0) || (ef_family.callable && syntax.tag==ast::tag_lambda) {var ef_sigs=IdBuffer{..};var ef_nodes=IdBuffer{..};var ef_foreign=IdBuffer{..};let res,err=self_.checkEffectRecordValue(source,required,ef_nom.value,0,false,ef_sigs,ef_nodes,ef_foreign);ef_sigs.deinit(equation_type_ids);ef_nodes.deinit(equation_type_ids);ef_foreign.deinit(equation_type_ids);return res,err;}}let storage=storage::info(self_.types,resolved);if storage.present && storage::isSized(storage.value.kind) {if syntax.tag==ast::tag_array && syntax.c==0 {let syntax_source_37=source;let syntax_count_37=self_.tree.children(syntax_source_37).len;let len=storage::lengthOf(self_.types,resolved);if !len.present {return 0,Error.type_limit;}let actual_len,err=storage::makeLengthLiteral(self_.types,syntax_count_37 as u32);if err!=Error.none {return 0,err;}let err=self_.constrain(actual_len,len.value,source);if err!=Error.none {return 0,err;}for syntax_index_37 in 0..syntax_count_37 {let child=self_.tree.children(syntax_source_37)[syntax_index_37];let value,err=self_.contextualLambda(child,storage.value.element);if err!=Error.none {return 0,err;}let err=self_.constrainValue(child,value,storage.value.element,child);if err!=Error.none {return 0,err;}}self_.expr_types[source]=required;return required,Error.none;}if syntax.tag==ast::tag_if_expr {return contextualIf(self_,source,syntax,required);}}if storage.present && storage::isMinArray(storage.value.kind) {if syntax.tag==ast::tag_array && syntax.c==0 {let syntax_source_37=source;let syntax_count_37=self_.tree.children(syntax_source_37).len;let min_opt=storage::minLengthOf(self_.types,resolved);if min_opt.present && (syntax_count_37 as u32)<min_opt.value {let derr=self_.diagnostic(Code.type_mismatch,source);if derr!=Error.none {return 0,derr;}self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(str("Array literal has ",syntax_count_37," elements, but type requires at least ",min_opt.value)));return required,Error.none;}for syntax_index_37 in 0..syntax_count_37 {let child=self_.tree.children(syntax_source_37)[syntax_index_37];let value,err=self_.contextualLambda(child,storage.value.element);if err!=Error.none {return 0,err;}let err=self_.constrainValue(child,value,storage.value.element,child);if err!=Error.none {return 0,err;}}self_.expr_types[source]=required;return required,Error.none;}if syntax.tag==ast::tag_if_expr {return contextualIf(self_,source,syntax,required);}}let saved_source=self_.expected_lambda_source;let saved_type=self_.expected_lambda_type;self_.expected_lambda_source=source;self_.expected_lambda_type=required;let result,error=self_.expression(source);self_.expected_lambda_source=saved_source;self_.expected_lambda_type=saved_type;return result,error;}
+recursive fn contextualLambda(self_:Engine&,source:u32,required:u32)->u32,Error {if required==0 {return self_.expression(source);}let syntax=self_.tree.node(source);if syntax.tag==ast::tag_group {let value,err=if syntax.b==ast::plain_group {self_.sectionOperand(syntax.a,required)} else {self_.contextualLambda(syntax.a,required)};if err!=Error.none {return 0,err;}self_.expr_types[source]=value;return value,Error.none;}var resolved=required;if required>types::never {let r,err=self_.types.resolve(required,0);if err!=Error.none {return 0,err;}resolved=r;}let expected=self_.types.node(resolved);let ef_nom=self_.effectFamilyNominal(resolved);if ef_nom.present {let ef_family=self_.effect_families[ef_nom.value];if (!ef_family.callable && syntax.tag==ast::tag_record && syntax.a==0) || (ef_family.callable && syntax.tag==ast::tag_lambda) {var ef_sigs=IdBuffer{..};var ef_nodes=IdBuffer{..};var ef_foreign=IdBuffer{..};let res,err=self_.checkEffectRecordValue(source,required,ef_nom.value,0,false,ef_sigs,ef_nodes,ef_foreign);ef_sigs.deinit(equation_type_ids);ef_nodes.deinit(equation_type_ids);ef_foreign.deinit(equation_type_ids);return res,err;}}let storage=storage::info(self_.types,resolved);if storage.present && storage::isSized(storage.value.kind) {if syntax.tag==ast::tag_array && syntax.c==0 {let syntax_source_37=source;let syntax_count_37=self_.tree.children(syntax_source_37).len;let len=storage::lengthOf(self_.types,resolved);if !len.present {return 0,Error.type_limit;}let actual_len,err=storage::makeLengthLiteral(self_.types,syntax_count_37 as u32);if err!=Error.none {return 0,err;}let err=self_.constrain(actual_len,len.value,source);if err!=Error.none {return 0,err;}for syntax_index_37 in 0..syntax_count_37 {let child=self_.tree.children(syntax_source_37)[syntax_index_37];let value,err=self_.contextualLambda(child,storage.value.element);if err!=Error.none {return 0,err;}let err=self_.constrainValue(child,value,storage.value.element,child);if err!=Error.none {return 0,err;}}self_.expr_types[source]=required;return required,Error.none;}if syntax.tag==ast::tag_if_expr {return contextualIf(self_,source,syntax,required);}}if storage.present && storage::isMinArray(storage.value.kind) {if syntax.tag==ast::tag_array && syntax.c==0 {let syntax_source_37=source;let syntax_count_37=self_.tree.children(syntax_source_37).len;let min_opt=storage::minLengthOf(self_.types,resolved);if min_opt.present && (syntax_count_37 as u32)<min_opt.value {let derr=self_.diagnostic(Code.type_mismatch,source);if derr!=Error.none {return 0,derr;}self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(str("Array literal has ",syntax_count_37," elements, but type requires at least ",min_opt.value)));return required,Error.none;}for syntax_index_37 in 0..syntax_count_37 {let child=self_.tree.children(syntax_source_37)[syntax_index_37];let value,err=self_.contextualLambda(child,storage.value.element);if err!=Error.none {return 0,err;}let err=self_.constrainValue(child,value,storage.value.element,child);if err!=Error.none {return 0,err;}}self_.expr_types[source]=required;return required,Error.none;}if syntax.tag==ast::tag_if_expr {return contextualIf(self_,source,syntax,required);}}let saved_source=self_.expected_lambda_source;let saved_type=self_.expected_lambda_type;self_.expected_lambda_source=source;self_.expected_lambda_type=required;let result,error=self_.expression(source);self_.expected_lambda_source=saved_source;self_.expected_lambda_type=saved_type;return result,error;}
 recursive fn contextualIf(self_:Engine&,source:u32,syntax:ast::Node,required:u32)->u32,Error {let condition,err=self_.expression(syntax.a);if err!=Error.none {return 0,err;}let err=self_.constrain(condition,types::boolean,syntax.a);if err!=Error.none {return 0,err;}let left,err=self_.contextualLambda(syntax.b,required);if err!=Error.none {return 0,err;}let right,err=self_.contextualLambda(syntax.c,required);if err!=Error.none {return 0,err;}let err=self_.constrainValue(syntax.b,left,required,syntax.b);if err!=Error.none {return 0,err;}let err=self_.constrainValue(syntax.c,right,required,syntax.c);if err!=Error.none {return 0,err;}self_.expr_types[source]=required;return required,Error.none;}
 
 recursive fn annotation(self_:Engine&,id:u32)->u32,Error {if id==0 {return self_.types.fresh();}if self_.depth>=1024 {return 0,Error.type_limit;}self_.depth+=1;let result,err=annotationBody(self_,id);self_.depth-=1;return result,err;}
@@ -8959,12 +8959,35 @@ recursive fn holdsVariable(self_:const Engine&,ty:u32,variable:u32)->bool {
  }
  return false;
 }
-// Whether a generic callee was instantiated with such a type.
-fn takesUntyped(self_:Engine&,arguments:u32)->bool {
- let node=self_.types.node(self_.types.head(arguments,0));
+// Whether a generic function pulls items from this type variable, and does not
+// only pass its values on.
+recursive fn pullsFrom(self_:const Engine&,callee:u32,variable:u32,depth:i64)->bool {
+ if depth>=16 || (callee as i64)>=self_.bindings.len {return true;}
+ let obligations=self_.bindings[callee].scheme.obligations;
+ for need in self_.obligations[obligations.start..obligations.start+obligations.len] {
+  if need.kind==types::ObligationKind.field {
+   if self_.types.head(need.ty,0)==variable && self_.pool.get(need.name)=="drive_steps" {return true;}
+  } else if need.kind==types::ObligationKind.callee_use && self_.pullsArgument(need,variable,depth+1) {return true;}
+ }
+ return false;
+}
+// Whether a call pulls items from this type.
+recursive fn pullsArgument(self_:const Engine&,call:types::Obligation,source:u32,depth:i64)->bool {
+ let node=self_.types.node(self_.types.head(call.ty,0));
+ if node.tag!=types::Tag.product || (call.identity.decl as i64)>=self_.bindings.len {return false;}
+ let given=self_.types.list(types::List{node.a,node.b, ..});
+ for variable,index in self_.types.list(self_.bindings[call.identity.decl].summary.public_variables) {
+  if index<given.len && self_.types.head(given[index],0)==source && self_.pullsFrom(call.identity.decl,self_.types.head(variable,0),depth) {return true;}
+ }
+ return false;
+}
+// Whether a call pulls items from a parameter without a written type.
+fn takesUntyped(self_:Engine&,call:types::Obligation)->bool {
+ let node=self_.types.node(self_.types.head(call.ty,0));
  if node.tag!=types::Tag.product {return false;}
  for index in 0..(node.b as i64) {
-  if self_.untypedParameter(self_.types.list(checkedTypeList(self_.types,types::List{node.a,node.b, ..}))[index]) {return true;}
+  let given=self_.types.list(checkedTypeList(self_.types,types::List{node.a,node.b, ..}))[index];
+  if self_.untypedParameter(given) && self_.pullsArgument(call,self_.types.head(given,0),0) {return true;}
  }
  return false;
 }
@@ -8991,7 +9014,7 @@ fn callsOpenRow(self_:Engine&,called:u32)->bool,Error {
  // `[T]` waits from the start of the function.
  for wait in self_.pending {
   let untyped=match wait.value.kind {
-   callee_use=>self_.takesUntyped(wait.value.ty),
+   callee_use=>self_.takesUntyped(wait.value),
    // A callee whose own requirements are known has left the pull here.
    field=>self_.pool.get(wait.value.name)=="drive_steps" && self_.untypedParameter(wait.value.ty),
    _=>false,
@@ -9060,6 +9083,13 @@ recursive fn ordinary(self_:Engine&,id:u32,required:u32=0,condition:bool=false,a
  let perr=self_.types.unifyEffects(row,allowed);
  if perr==Error.effect_mismatch || perr==Error.infinite_effect {let derr=self_.diagnostic(Code.unmarked_effect,id);return value,derr;}
  return value,perr;
+}
+// The section marks its own call, but not the calls in its operand.
+recursive fn sectionOperand(self_:Engine&,id:u32,required:u32)->u32,Error {
+ let marks=self_.marks;self_.marks=CallMarks{};
+ let value,err=self_.ordinary(id,required,true);
+ self_.marks=marks;
+ return value,err;
 }
 struct LambdaContext {scoped_parameter:u32,scope:i64,owner:u32,target:u32,function_body:u32,function_exit_allowed:bool,function_exit_target:u32,function_result_expected:u32,ambient:u32,marks:CallMarks,loops:LoopFrame[:]=default<LoopFrame[:]>(),frames:Engine_storage_frames[:]=default<Engine_storage_frames[:]>(),has_frames:bool=false,body_started:bool=false}
 fn restore(self_:LambdaContext&,engine:Engine&) {engine.scoped_parameter=self_.scoped_parameter;if self_.has_frames {engine.storage_frames.clear();engine.storage_frames.append(self_.frames);if self_.frames.len!=0 {lambda_storage_frames.free_slice(self_.frames);}}if self_.body_started {engine.env.resize(self_.scope);engine.owner=self_.owner;engine.return_target=self_.target;engine.function_body=self_.function_body;engine.function_exit_allowed=self_.function_exit_allowed;engine.function_exit_target=self_.function_exit_target;engine.function_result_expected=self_.function_result_expected;engine.marks=self_.marks;engine.loop_stack.clear();for frame in self_.loops {engine.loop_stack.push(canonicalLoop(frame));}if self_.loops.len!=0 {global_loop_runs.free_slice(self_.loops);}}engine.ambient=self_.ambient;}
@@ -12018,10 +12048,7 @@ recursive fn expressionValue(self_:Engine&,id:u32,node:ast::Node,call_result:u32
  ast::tag_string=>{return self_.stringLiteral(id,node);},
  ast::tag_group=>{
   if node.b!=ast::plain_group {return self_.expression(node.a,call_result,trailing);}
-  let marks=self_.marks;self_.marks=CallMarks{};
-  let value,err=self_.ordinary(node.a);
-  self_.marks=marks;
-  return value,err;
+  return self_.sectionOperand(node.a,0);
  },
  ast::tag_name=>{return self_.nameExpression(id);},
  ast::tag_selector=>{return self_.selectorFunction(id);},

@@ -123,6 +123,11 @@ func added (n: U32): U32 ! {Tick} =>
     total := self + more
   return total
 
+// The array is made here, so counting its items performs no effects.
+func count_pair value => iter.count (iter.take 2 #[value, value])
+
+func at_least (n: U32) => iter.count (iter.filter (>= (n + 1)) #[1u32, 4])
+
 @[test.suite]
 test "calls with effects are marked where they run":
   use test.eq "operand" 23u32 ((operand.handle observe).run 1)
@@ -144,3 +149,5 @@ test "calls with effects are marked where they run":
   use test.eq "largest" 4u32 ((largest.handle observe).run 3)
   use test.eq "arm" 4u32 ((arm.handle observe).run 3)
   use test.eq "recovered" 8u32 ((recovered.handle observe).run 7)
+  use test.eq "array of a parameter" 2u32 (count_pair 1u32)
+  use test.eq "section" 1u32 (at_least 3)
