@@ -316,6 +316,9 @@ binding `self` on the RHS whenever exactly one slot is rebound.
 `return value` finishes the nearest result scope in the current call (a
 block-bodied function, `do:`, `fork`, or `region:`). Conditions and loops inside
 it share that scope. A callback has its own function body and result scope.
+In a `do:` block, `return $ result` passes an already wrapped value through.
+For example, `return $ ($Just n)` in a `do try:` block returns `$Just n`
+directly. Only `use` asks the adapter to unwrap a value.
 Falling through a `do:` produces `Unit` and discards its last expression
 statement.
 
