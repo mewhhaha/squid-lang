@@ -124,6 +124,7 @@
   "fresh_arrays_are_writable_and_static_pool_handles_trap": [["mutate", "#[10]", "77"]],
   "frozen_closures_and_capture_rejections": [["run_closures", "10", "52"]],
   "frozen_sequence_elements_survive_header_copies": [["main", "2048", "240"]],
+  "function_exit_reclaims_nested_state": [["run_nested", "20", "6291452"], ["run_kept", "1000", "2024018"]],
   "function_exit_reclaims_storage": [["run_reclaim", "200", "400"], ["run_large_reuse", "24", "6"]],
   "generative_and_span_memory": [["test_generative_and_span", "#[1000000, 42, 42, 42, 420, 42, 99, 42, 1000000, 10, 1500010, 3000007, 3000007, 10, 310, 322, 322, 310, 500500, 500500, 501, 99999, 502, 10000, 1, 35001, 69994, 425, 35001, 123456, 34994]"]],
   "generators_use_captured_callbacks_in_index_order": [["generated", "40", "#[40, 41, 42, 43]"], ["nested", "40", "42"], ["empty", "#[]"], ["staged", "42"], ["floating", "1.5", "#[1.5, 2.5, 3.5]"]],

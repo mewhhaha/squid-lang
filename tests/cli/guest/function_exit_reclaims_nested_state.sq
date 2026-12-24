@@ -1,0 +1,58 @@
+//! A function that hands back arrays in arrays gives up its own temporary arrays, but keeps those it stored.
+
+type State is data = $State { total: U32, rows: #[U32], lists: #[#[U32]] }
+type Machine is data = $Machine { state: #[1; State] }
+
+func new (): Machine => $Machine { state: #[$State { total: 0, rows: #[], lists: #[] }] }
+
+func some (n: U32): #[U32] => #[n + i | i <- 0 .. 4]
+
+func step (m: own Machine) -> (n: U32): Machine =>
+  let numbers = some n
+  for number in numbers:
+    m.state[0].total := self + (number & 1)
+  if n % 1024 == 0: m.state[0].rows := self.push n
+  return m
+
+// Without a loop around the calls, as a pass of a loop has a cleanup of its own.
+func halves (m: own Machine) -> (depth: U32): Machine =>
+  if depth == 0: return step m 1
+  let numbers = some depth
+  m := halves self (depth - 1)
+  m.state[0].total := self + numbers.length
+  return halves m (depth - 1)
+
+/// 3 * 2^depth temporary arrays. A program can have 786,432.
+io run_nested (depth: U32): U32 =>
+  let m = halves (new ()) depth
+  return m.state[0].total
+
+func keep (m: own Machine) -> (n: U32): Machine =>
+  let numbers = some n
+  let more = some (n + numbers.length)
+  m.state[0].lists := self.push more
+  return m
+
+func replace (m: own Machine) -> (n: U32): Machine =>
+  let numbers = some n
+  m.state[0].rows := some (n + numbers.length)
+  return m
+
+func several (m: own Machine) -> (n: U32): Machine =>
+  m := keep self n
+  m := step self n
+  m := replace self n
+  return step m n
+
+/// The arrays that were stored are still there after others were made.
+io run_kept (count: U32): U32 =>
+  let m = new ()
+  for n in 0 .. count:
+    m := several self n
+  let sum: U32 = 0
+  for list in m.state[0].lists:
+    for number in list:
+      sum := self + number
+  for number in m.state[0].rows:
+    sum := self + number
+  return sum
