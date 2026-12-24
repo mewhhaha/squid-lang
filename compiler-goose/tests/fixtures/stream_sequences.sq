@@ -91,3 +91,46 @@ io bounded (n: U32): U32 =>
     total := self + x
     if x > 23: break
   return total
+
+@[noinline]
+func advance (xs: own ~[U32]): ~[U32] =>
+  for x := in xs:
+    x := self + 1
+  return xs
+
+io reread (n: U32): U32 =>
+  let xs = ~[1u32, 2u32]
+  let total = 0u32
+  for _ in 0..n:
+    for x in xs:
+      total := self + 7 * x
+  return total
+
+io reedit (n: U32): U32 =>
+  let xs = ~[1u32, 2u32]
+  for _ in 0..n:
+    for x := in xs:
+      x := self + 1
+    xs := advance xs
+  return xs.at 1
+
+io reversed_edits (n: U32): #[U32] =>
+  let xs: ~[U32] = ~[]
+  for i in 0..n:
+    xs := self.push ((i * 3 + 11) ^ 77)
+  let middle = xs.reverse_range (n / 4) (n - n / 3)
+  let both = Seq.concat middle.reverse xs
+  let values = both.copy
+  let i = 0u32
+  for x := in values:
+    i := self + 1
+    if i % 7 == 0: continue
+    x := self * 3 + i
+    if i == n + 2: break
+  return #[digest both, digest values, digest xs]
+
+func digest (xs: ~[U32]): U32 =>
+  let hash = 13u32
+  for x in xs:
+    hash := 31 * self + x
+  return hash

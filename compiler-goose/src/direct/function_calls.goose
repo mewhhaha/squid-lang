@@ -160,31 +160,34 @@ recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error 
 // at these types. Whoever calls the trait takes the result for its own.
 fn lentMember(g: Generator&, f: Fn&, target: BindingRef, signature: Ty, result: Ty) -> Error {
     if !g.hasUnit(target.unit) || !holdsArray(g, result) { return Error.none; }
-    let m .= g.units[target.unit - 1];
-    let body .= m.body(target.binding);
-    if !body { return Error.none; }
-    if body.is_function {
-        if body.lent_result == core::not_borrowed { return Error.none; }
+    let owner .= g.units[target.unit - 1];
+    let member .= owner.body(target.binding);
+    if !member { return Error.none; }
+    // The member can name another function: `{ get: Box.part }`.
+    let named = if member.is_function { target } else { recordAliasChain(g, target) };
+    if !g.hasUnit(named.unit) { return Error.none; }
+    let m .= g.units[named.unit - 1];
+    if named.unit == target.unit {
+        let body .= m.body(named.binding);
+        if !body || body.lent_result == core::not_borrowed { return Error.none; }
         var env = Env {};
-        g.types.match_(m, m.binding(target.binding).ty, signature, env);
+        g.types.match_(m, m.binding(named.binding).ty, signature, env);
         if g.solveObligationsPublic(m, body.scheme.obligations, env) != Error.none { g.dropFailure(); }
         let outer = f.env;
         f.env = env;
         let part = borrowedInput(g, f, m, body.lent_result, 0);
         f.env = outer;
         if part == 0 { return Error.none; }
-        return g.failCode(m, part, squid_check_diagnostic_code::Code.result_not_owned, "");
+        if named == target { return g.failCode(m, part, squid_check_diagnostic_code::Code.result_not_owned, ""); }
+        return g.failCode(owner, member.root, squid_check_diagnostic_code::Code.lent_result_value, "");
     }
-    // The member is another function.
-    let named = recordAliasChain(g, target);
-    if named == target || !g.hasUnit(named.unit) { return Error.none; }
-    let owner .= g.units[named.unit - 1];
+    // Only its own module looks into its body. Here its type decides.
     var arrow = g.types.node(signature);
     var position: i64 = 0;
     while arrow.tag == wasmty::Tag.function {
         var budget: i64 = 64;
-        if holdsArray(g, arrow.a) && squid_check_uniqueness::argumentLoan(g, owner, named.binding, position, arrow.a, budget) != 0 {
-            return g.failCode(m, body.root, squid_check_diagnostic_code::Code.lent_result_value, "");
+        if holdsArray(g, arrow.a) && squid_check_uniqueness::argumentLoan(g, m, named.binding, position, arrow.a, budget) != 0 {
+            return g.failCode(owner, member.root, squid_check_diagnostic_code::Code.lent_result_value, "");
         }
         arrow = g.types.node(arrow.b);
         position += 1;

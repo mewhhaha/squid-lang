@@ -935,8 +935,33 @@ fn ensureSeqWritable(g: Generator&) -> u32, Error {
     return fn_id, Error.none;
 }
 
-// seq_iter_next_leaf(stack_mem, sp) -> (new_sp, leaf_edge):
-// Advances an explicit 8-level traversal stack to the next leaf edge (with propagated rev bit).
+// Find the child slot covering a logical index and make the index relative
+// to it. A reversed parent counts from the end of each child as well.
+fn seqWalkChild(g: Generator&, f: Fn&, ptr: u32, rev: u32, index: u32) -> u32 {
+    let pos = local32(g, f);
+    let slot = local32(g, f);
+    let child = local32(g, f);
+    lget(g, ptr); loadI32(g, SEQ_NODE_LEN);
+    i32Const(g, 1); op(g, OP_i32_sub); lget(g, index); op(g, OP_i32_sub);
+    lget(g, index); lget(g, rev); op(g, OP_select); lset(g, pos);
+    lget(g, ptr); lget(g, ptr); lget(g, pos); callf(g, g.s.seq_simd_find_fn);
+    ltee(g, child); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, slot);
+    lget(g, rev);
+    let backwards = open(g, f, OP_if_);
+    lget(g, slot); loadI32(g, SEQ_NODE_PREFIXES);
+    i32Const(g, 1); op(g, OP_i32_sub); lget(g, pos); op(g, OP_i32_sub); lset(g, index);
+    op(g, OP_else_);
+    lget(g, child);
+    let later = open(g, f, OP_if_);
+    lget(g, pos); lget(g, slot); loadI32(g, SEQ_NODE_PREFIXES - 4); op(g, OP_i32_sub); lset(g, index);
+    close(g, f);
+    close(g, f);
+    lget(g, slot); i32Const(g, SEQ_NODE_CHILDREN); op(g, OP_i32_add); lset(g, slot);
+    return slot;
+}
+
+// Keep one logical offset for the next leaf or sibling group. It is local
+// to this walk, including across nested calls, breaks and early returns.
 fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     let err = ensureSeqRuntime(g);
     if err != Error.none { return 0, err; }
@@ -949,62 +974,33 @@ fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     let s .= g.s;
     let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
-    let stack = local(g, nf, VT_i32);
-    let sp = local(g, nf, VT_i32);
+    let edge = local(g, nf, VT_i32);
+    let start = local(g, nf, VT_i32);
     nf.parameter_words = 2;
-    let frame = local32(g, nf);
-    let edge = local32(g, nf);
-    let pos = local32(g, nf);
+    let index = local32(g, nf);
     let ptr = local32(g, nf);
     let rev = local32(g, nf);
     let meta = local32(g, nf);
-    let count = local32(g, nf);
-    let phys_j = local32(g, nf);
-    let child = local32(g, nf);
+    let done = open(g, nf, OP_block);
+    lget(g, edge); op(g, OP_i32_eqz); br(g, nf, OP_br_if, done);
+    lget(g, start); ltee(g, index);
+    lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); loadI32(g, SEQ_NODE_LEN);
+    op(g, OP_i32_ge_u); br(g, nf, OP_br_if, done);
     let lp = open(g, nf, OP_loop);
-    lget(g, sp); op(g, OP_i32_eqz);
-    let empty_if = open(g, nf, OP_if_);
-    i32Const(g, 0); i32Const(g, 0); op(g, OP_return_);
-    close(g, nf);
-    lget(g, stack); lget(g, sp); i32Const(g, 1); op(g, OP_i32_sub);
-    i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); ltee(g, frame);
-    loadI32(g); ltee(g, edge);
-    i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, ptr);
-    lget(g, edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, rev);
-    lget(g, ptr); loadI32(g, SEQ_NODE_META); ltee(g, meta);
+    lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, ptr);
+    loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 15); op(g, OP_i32_and);
-    lget(g, meta); i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); i32Const(g, 1); op(g, OP_i32_eq);
-    op(g, OP_i32_or);
-    let is_leaf = open(g, nf, OP_if_);
-    lget(g, sp); i32Const(g, 1); op(g, OP_i32_sub);
-    lget(g, edge);
-    op(g, OP_return_);
+    lget(g, meta); i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and);
+    i32Const(g, 1); op(g, OP_i32_eq); op(g, OP_i32_or);
+    let found_group = open(g, nf, OP_if_);
+    lget(g, start); lget(g, ptr); loadI32(g, SEQ_NODE_LEN); op(g, OP_i32_add);
+    lget(g, edge); op(g, OP_return_);
     close(g, nf);
-    // Internal node
-    lget(g, frame); loadI32(g, 4); lset(g, pos);
-    lget(g, meta); i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, count);
-    lget(g, pos); lget(g, count); op(g, OP_i32_ge_u);
-    let done_node = open(g, nf, OP_if_);
-    lget(g, sp); i32Const(g, 1); op(g, OP_i32_sub); lset(g, sp);
+    lget(g, edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, rev);
+    let slot = seqWalkChild(g, nf, ptr, rev, index);
+    lget(g, slot); loadI32(g); lget(g, rev); op(g, OP_i32_xor); lset(g, edge);
     br(g, nf, OP_br, lp);
     close(g, nf);
-    // Advance parent frame pos
-    lget(g, frame); lget(g, pos); i32Const(g, 1); op(g, OP_i32_add); storeI32(g, 4);
-    // phys_j = rev ? (count - 1 - pos) : pos
-    lget(g, count); i32Const(g, 1); op(g, OP_i32_sub); lget(g, pos); op(g, OP_i32_sub);
-    lget(g, pos);
-    lget(g, rev);
-    op(g, OP_select);
-    lset(g, phys_j);
-    lget(g, ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    loadI32(g, SEQ_NODE_CHILDREN);
-    lget(g, rev); op(g, OP_i32_xor); lset(g, child);
-    // Push child onto stack
-    lget(g, stack); lget(g, sp); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); ltee(g, frame);
-    lget(g, child); storeI32(g);
-    lget(g, frame); i32Const(g, 0); storeI32(g, 4);
-    lget(g, sp); i32Const(g, 1); op(g, OP_i32_add); lset(g, sp);
-    br(g, nf, OP_br, lp);
     close(g, nf);
     i32Const(g, 0); i32Const(g, 0);
     op(g, OP_end);
@@ -4897,7 +4893,7 @@ fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id
 }
 
 // ---- Fast 2-Level Leaf-Streaming `for x in seq:` emitter (Flat / Span / Repeat / Ramp / SoA / Fused Split-Sum!) ----
-// Outer loop steps across leaves (via height-1 sibling cache or traversal stack);
+// Outer loop steps across leaves (via the sibling cache or next logical index);
 // inner loop streams elements within a leaf with ZERO next_leaf_fn calls, ZERO leaf_kind branches on canonical leaves,
 // and constant-stride pointer loops that match `#[T]` / `%[T]` and auto-vectorize under `wtime-aot`.
 
@@ -5202,15 +5198,7 @@ recursive fn emitSeqLoopCore(
         norm_root = seqLoopRoot(g, f, source, ep_fn, flush_fn, norm_fn);
     }
 
-    let stack_mem = local32(g, f);
-    i32Const(g, 64); callf(g, rt.stack); lset(g, stack_mem);
-    let stack_sp = constLocal(g, f, 0);
-    lget(g, norm_root);
-    let has_root = open(g, f, OP_if_);
-    lget(g, stack_mem); lget(g, norm_root); storeI32(g);
-    lget(g, stack_mem); i32Const(g, 0); storeI32(g, 4);
-    i32Const(g, 1); lset(g, stack_sp);
-    close(g, f);
+    let next_index = constLocal(g, f, 0);
 
     // Height-1 sibling-array leaf cache (eliminates 15/16 = 93.75% of next_leaf_fn calls!)
     let sib_ptr = constLocal(g, f, 0);
@@ -5267,7 +5255,7 @@ recursive fn emitSeqLoopCore(
     let leaf_top = open(g, f, OP_loop);
     f.checked_elems_len = 0;
 
-    // Fetch next leaf_edge via sibling cache or traversal stack
+    // Fetch next leaf_edge via the sibling cache or next logical index
     lget(g, sib_i); lget(g, sib_count); op(g, OP_i32_lt_u);
     let has_sib = open(g, f, OP_if_);
     let phys_j = local32(g, f);
@@ -5282,8 +5270,8 @@ recursive fn emitSeqLoopCore(
     lget(g, sib_rev); op(g, OP_i32_xor); lset(g, leaf_edge);
     op(g, OP_else_);
     let next_edge = local32(g, f);
-    lget(g, stack_mem); lget(g, stack_sp); callf(g, next_leaf_fn);
-    lset(g, next_edge); lset(g, stack_sp);
+    lget(g, norm_root); lget(g, next_index); callf(g, next_leaf_fn);
+    lset(g, next_edge); lset(g, next_index);
     lget(g, next_edge); op(g, OP_i32_eqz);
     let done_if = open(g, f, OP_if_);
     let assigned = assign(g, f, iteration, outgoing, id);
@@ -5952,9 +5940,9 @@ recursive fn emitSeqLoopCore(
 
 // ---- `for pat := in seq:` O(1) leaf-streaming CoW update loop ----
 
-// Helper: seq_patch_path(hdr, hdr_rev, stack_mem, sp, sib_ptr, sib_rev, sib_count, sib_i, new_leaf_edge, ep) -> new_sib_ptr
-// Patches a newly CoW-cloned leaf edge up through `sib_ptr` (if != 0) and `stack_mem[0..sp]`
-// to `hdr.root`, CoW-cloning only shared ancestors (`epoch != ep`) and updating stack frames in place.
+// A newly cloned leaf needs a private path. Descend from the current
+// header only on that first write, copying shared ancestors as we go.
+// Return the immediate parent to refresh the loop's sibling cache.
 fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     let clone_node_fn, cerr = ensureSeqNodeClone(g);
     if cerr != Error.none { return 0, cerr; }
@@ -5963,112 +5951,41 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     if found { return existing, Error.none; }
     if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature(
-        [VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32],
-        [VT_i32],
+        [VT_i32, VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32],
     ));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
     let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
-    let hdr = local(g, nf, VT_i32);
-    let hdr_rev = local(g, nf, VT_i32);
-    let stack = local(g, nf, VT_i32);
-    let sp = local(g, nf, VT_i32);
-    let sib_ptr = local(g, nf, VT_i32);
-    let sib_rev = local(g, nf, VT_i32);
-    let sib_count = local(g, nf, VT_i32);
-    let sib_i = local(g, nf, VT_i32);
-    let new_leaf_edge = local(g, nf, VT_i32);
+    let slot = local(g, nf, VT_i32); // Header starts with the root edge.
+    let rev = local(g, nf, VT_i32);
+    let index = local(g, nf, VT_i32);
+    let leaf = local(g, nf, VT_i32);
     let ep = local(g, nf, VT_i32);
-    nf.parameter_words = 10;
-    let cur_edge = local32(g, nf);
-    let out_sib = local32(g, nf);
-    let d = local32(g, nf);
-    let frame = local32(g, nf);
-    let f_edge = local32(g, nf);
-    let f_pos = local32(g, nf);
-    let p_ptr = local32(g, nf);
-    let p_rev = local32(g, nf);
-    let p_count = local32(g, nf);
-    let phys_j = local32(g, nf);
-    let new_p = local32(g, nf);
-
-    lget(g, sib_ptr); lset(g, out_sib);
-    // Height-0 single leaf directly at hdr.root:
-    lget(g, sib_ptr); op(g, OP_i32_eqz);
-    let is_root_leaf = open(g, nf, OP_if_);
-    lget(g, hdr);
-    lget(g, new_leaf_edge); lget(g, hdr_rev); op(g, OP_i32_xor);
-    storeI32(g, SEQ_HDR_ROOT);
-    i32Const(g, 0); op(g, OP_return_);
+    nf.parameter_words = 5;
+    let parent = local32(g, nf);
+    let ptr = local32(g, nf);
+    let bit = local32(g, nf);
+    let lp = open(g, nf, OP_loop);
+    lget(g, slot); loadI32(g); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, ptr);
+    loadI32(g, SEQ_NODE_META); i32Const(g, 15); op(g, OP_i32_and);
+    let reached = open(g, nf, OP_if_);
+    lget(g, slot); lget(g, leaf); lget(g, rev); op(g, OP_i32_xor); storeI32(g);
+    lget(g, parent); op(g, OP_return_);
     close(g, nf);
-
-    // Height >= 1: patch inside sib_ptr at phys_j = sib_rev ? (sib_count - sib_i) : (sib_i - 1)
-    lget(g, sib_count); lget(g, sib_i); op(g, OP_i32_sub);
-    lget(g, sib_i); i32Const(g, 1); op(g, OP_i32_sub);
-    lget(g, sib_rev); op(g, OP_select);
-    lset(g, phys_j);
-
-    lget(g, sib_ptr); loadI32(g, SEQ_NODE_EPOCH);
-    lget(g, ep); op(g, OP_i32_eq);
-    let sib_mut = open(g, nf, OP_if_);
-    lget(g, sib_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, new_leaf_edge); lget(g, sib_rev); op(g, OP_i32_xor);
-    storeI32(g, SEQ_NODE_CHILDREN);
-    lget(g, sib_ptr); op(g, OP_return_);
+    lget(g, slot); loadI32(g); i32Const(g, 1); op(g, OP_i32_and); ltee(g, bit);
+    lget(g, rev); op(g, OP_i32_xor); lset(g, rev);
+    lget(g, ptr); loadI32(g, SEQ_NODE_EPOCH); lget(g, ep); op(g, OP_i32_ne);
+    let shared = open(g, nf, OP_if_);
+    lget(g, slot); lget(g, ptr); lget(g, ep); callf(g, clone_node_fn); ltee(g, ptr);
+    lget(g, bit); op(g, OP_i32_or); storeI32(g);
     close(g, nf);
-
-    // Clone shared sib_ptr and patch child!
-    lget(g, sib_ptr); lget(g, ep); callf(g, clone_node_fn); lset(g, out_sib);
-    lget(g, out_sib); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, new_leaf_edge); lget(g, sib_rev); op(g, OP_i32_xor);
-    storeI32(g, SEQ_NODE_CHILDREN);
-    lget(g, out_sib); lget(g, sib_rev); op(g, OP_i32_or); lset(g, cur_edge);
-
-    // Walk up ancestor stack frames d = sp - 1 down to 0
-    lget(g, sp); lset(g, d);
-    let up_done = open(g, nf, OP_block);
-    let up_loop = open(g, nf, OP_loop);
-    lget(g, d); op(g, OP_i32_eqz);
-    let at_root = open(g, nf, OP_if_);
-    lget(g, hdr);
-    lget(g, cur_edge); lget(g, hdr_rev); op(g, OP_i32_xor);
-    storeI32(g, SEQ_HDR_ROOT);
-    br(g, nf, OP_br, up_done);
+    lget(g, ptr); lset(g, parent);
+    let child = seqWalkChild(g, nf, ptr, rev, index);
+    lget(g, child); lset(g, slot);
+    br(g, nf, OP_br, lp);
     close(g, nf);
-
-    lget(g, d); i32Const(g, 1); op(g, OP_i32_sub); lset(g, d);
-    lget(g, stack); lget(g, d); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); ltee(g, frame);
-    loadI32(g); ltee(g, f_edge);
-    i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, p_ptr);
-    lget(g, f_edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, p_rev);
-    lget(g, frame); loadI32(g, 4); lset(g, f_pos);
-    lget(g, p_ptr); loadI32(g, SEQ_NODE_META);
-    i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, p_count);
-    lget(g, p_count); lget(g, f_pos); op(g, OP_i32_sub);
-    lget(g, f_pos); i32Const(g, 1); op(g, OP_i32_sub);
-    lget(g, p_rev); op(g, OP_select);
-    lset(g, phys_j);
-
-    lget(g, p_ptr); loadI32(g, SEQ_NODE_EPOCH);
-    lget(g, ep); op(g, OP_i32_eq);
-    let p_mut = open(g, nf, OP_if_);
-    lget(g, p_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, cur_edge); lget(g, p_rev); op(g, OP_i32_xor);
-    storeI32(g, SEQ_NODE_CHILDREN);
-    br(g, nf, OP_br, up_done);
-    close(g, nf);
-
-    lget(g, p_ptr); lget(g, ep); callf(g, clone_node_fn); lset(g, new_p);
-    lget(g, new_p); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, cur_edge); lget(g, p_rev); op(g, OP_i32_xor);
-    storeI32(g, SEQ_NODE_CHILDREN);
-    lget(g, new_p); lget(g, p_rev); op(g, OP_i32_or); lset(g, cur_edge);
-    lget(g, frame); lget(g, cur_edge); storeI32(g);
-    br(g, nf, OP_br, up_loop);
-    close(g, nf); // up_loop
-    close(g, nf); // up_done
-    lget(g, out_sib);
+    op(g, OP_unreachable_);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
@@ -6109,7 +6026,6 @@ recursive fn emitSeqUpdateLoop(
     let did_break = local32(g, f);
 
     // Ensure writable header + epoch and flush any FocusGap once before walking leaves!
-    let rt = g.runtime_();
     let hdr_entry = local32(g, f);
     let hdr_base = local32(g, f);
     let owner_ep = local32(g, f);
@@ -6137,15 +6053,7 @@ recursive fn emitSeqUpdateLoop(
     i32Const(g, 0); lset(g, norm_root);
     close(g, f);
 
-    let stack_mem = local32(g, f);
-    i32Const(g, 64); callf(g, rt.stack); lset(g, stack_mem);
-    let stack_sp = constLocal(g, f, 0);
-    lget(g, norm_root);
-    let has_root = open(g, f, OP_if_);
-    lget(g, stack_mem); lget(g, norm_root); storeI32(g);
-    lget(g, stack_mem); i32Const(g, 0); storeI32(g, 4);
-    i32Const(g, 1); lset(g, stack_sp);
-    close(g, f);
+    let next_index = constLocal(g, f, 0);
 
     let sib_ptr = constLocal(g, f, 0);
     let sib_i = constLocal(g, f, 0);
@@ -6178,9 +6086,9 @@ recursive fn emitSeqUpdateLoop(
     br(g, f, OP_br, got_leaf);
     close(g, f);
 
-    // Refill from stack_mem
-    lget(g, stack_mem); lget(g, stack_sp); callf(g, next_leaf_fn);
-    lset(g, leaf_edge); lset(g, stack_sp);
+    // Refill the sibling cache
+    lget(g, norm_root); lget(g, next_index); callf(g, next_leaf_fn);
+    lset(g, leaf_edge); lset(g, next_index);
     lget(g, leaf_edge); op(g, OP_i32_eqz); br(g, f, OP_br_if, normal_done);
     lget(g, leaf_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, leaf_ptr);
     let meta = local32(g, f);
@@ -6249,12 +6157,7 @@ recursive fn emitSeqUpdateLoop(
         let did_clone = open(g, f, OP_if_);
         lget(g, hdr_base);
         lget(g, hdr_rev);
-        lget(g, stack_mem);
-        lget(g, stack_sp);
-        lget(g, sib_ptr);
-        lget(g, sib_rev);
-        lget(g, sib_count);
-        lget(g, sib_i);
+        lget(g, cur_gidx);
         lget(g, new_edge);
         lget(g, owner_ep);
         callf(g, patch_fn);

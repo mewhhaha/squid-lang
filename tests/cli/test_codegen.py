@@ -1069,6 +1069,48 @@ io until (n: U32): U32 =>
                     with self.subTest(export=export, n=n, flags=flags):
                         self.assertEqual(cli("run", *flags, program, export, str(n)), str(expected))
 
+    def test_repeated_sequence_walks_use_bounded_memory(self):
+        fixture = "../../compiler-goose/tests/fixtures/stream_sequences"
+        for flags in [(), ("--single-shot",), ("--memory64",)]:
+            module, _ = self.build(fixture, "--no-cache", *flags)
+            # Exercise each entry in a new instance. A single-shot module
+            # exposes its next allocation address instead of guest memory.
+            subprocess.run(["node", "-e", """
+                const assert = require("node:assert/strict")
+                const mod = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]))
+                const n = 100000
+                for (const [name, expected] of [["reread", 21 * n], ["reedit", 2 + 2 * n]]) {
+                    const e = new WebAssembly.Instance(mod).exports
+                    assert.equal(e[name](n), expected)
+                    const bytes = e["squid:memory"]?.buffer.byteLength ?? e["squid:alloc_raw"](16)
+                    assert.ok(bytes < 1024 * 1024, `${name} used ${bytes} bytes`)
+                }
+            """, module], check=True, timeout=30)
+
+    def test_sequence_edits_keep_snapshots_across_reversed_branches(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/stream_sequences", "--no-cache")
+
+        def digest(values):
+            h = 13
+            for value in values:
+                h = (31 * h + value) & 0xFFFFFFFF
+            return h
+
+        for n in (0, 1, 63, 64, 65, 1025, 16385, 65536):
+            xs = [(i * 3 + 11) ^ 77 for i in range(n)]
+            a, b = n // 4, n - n // 3
+            middle = xs[:a] + xs[a:b][::-1] + xs[b:]
+            both = middle[::-1] + xs
+            edited = both.copy()
+            for i, x in enumerate(both, 1):
+                if i % 7 == 0:
+                    continue
+                edited[i - 1] = x * 3 + i
+                if i == n + 2:
+                    break
+            expected = [digest(both), digest(edited), digest(xs)]
+            self.assertEqual(cli("run", module, "reversed_edits", str(n)), f"#{expected}")
+
     def test_packed_and_sequence_reductions_preserve_seeds_and_stops(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/stream_sequences", "--no-cache")
         for name in ("ramp", "offset", "packed", "seq_tail"):

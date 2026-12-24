@@ -643,7 +643,12 @@ fn mark(owner: payload::Owner&, m: Module&) -> Error {
     var members: u32[>..<] = [];
     for member in m.implementation_members {
         if (member.target.unit != 0 && member.target.unit != m.unit) || member.target.binding == 0 || member.target.binding >= m.bindings.len { continue; }
-        let id = m.bindings[member.target.binding].body_id;
+        var id = m.bindings[member.target.binding].body_id;
+        // The member can name another function: `{ get: Box.part }`.
+        for _ in 0..8 {
+            if id == 0 || m.bodies[id].is_function || m.node(m.bodies[id].root).tag != core::Tag.reference { break; }
+            id = m.bindings[m.localBinding(m.bodies[id].root)].body_id;
+        }
         if id == 0 || !m.bodies[id].is_function || m.bodies[id].scheme.variables.len == 0 { continue; }
         members.push(id);
     }

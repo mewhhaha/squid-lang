@@ -922,7 +922,23 @@ fn readerValue(self_: Analyzer&, m: const Module&, id: u32, head: u32, binding: 
     let shape = m.bindings[binding];
     if shape.scheme.variables.len == 0 || shape.kind == iface::Kind.local || shape.kind == iface::Kind.parameter { return; }
     if m.types.node(plainType(m, m.typeOf(id))).tag != types::Tag.function || !openType(self_, m, finalType(m, m.typeOf(id))) { return; }
-    if self_.reader_state[binding] == 2 || shape.scheme.obligations.len != 0 { note(self_, Unsure { node: id, body: self_.body, value: true, .. }); }
+    if self_.reader_state[binding] != 2 && shape.scheme.obligations.len == 0 { return; }
+    if selectedType(m, m.bodies[self_.body].scheme, finalType(m, m.typeOf(id))) { note(self_, Unsure { node: id, body: self_.body, value: true, .. }); }
+}
+// Whether a member or a function that only the caller knows may ask for an
+// array where `scheme` has `ty`. Other generic code cannot change such a
+// value: `bucket_upsert (always value) map`.
+fn selectedType(m: const Module&, scheme: types::Scheme, ty: u32) -> bool {
+    for variable in m.types.list(scheme.variables) {
+        if !occurs(m, variable, ty, false, 0) { continue; }
+        for goal in m.obligations[scheme.obligations.start..scheme.obligations.start + scheme.obligations.len] {
+            if goal.kind != types::ObligationKind.field && goal.kind != types::ObligationKind.dispatch && goal.kind != types::ObligationKind.callee_use { continue; }
+            for part in [goal.ty, goal.result, goal.other, goal.signature] {
+                if part != 0 && occurs(m, variable, part, false, 0) { return true; }
+            }
+        }
+    }
+    return false;
 }
 // Member `head` as a function value `id`, with some of its arguments or none.
 fn memberValue(self_: Analyzer&, m: const Module&, id: u32, head: u32) {
@@ -1188,8 +1204,7 @@ fn checkBody(analyzer: Analyzer&, module: const Module&, body: core::Body, step:
     let lent = body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results && kind == 0;
     let to_host = (body.runtime || body.exported || lent) && own == 0;
     // `lent const again = same` names a `lent` function: not a use of it as a value.
-    // An implementation's member is one: its trait calls it with these types.
-    analyzer.lent_constant = !body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results && kind == 0;
+    analyzer.lent_constant = !body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results;
     if kind == 1 || to_host { analyzer.exempt_root = body.root; }
     if kind == 1 { analyzer.keeps_root = body.root; }
     if kind != 1 && !to_host && body.is_function { analyzer.owned_result = body.root; }
