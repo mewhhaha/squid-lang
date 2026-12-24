@@ -1,0 +1,35 @@
+// Whether NaN bits can be seen must not depend on how code reaches them.
+import * as simd from "std/simd"
+
+type P is data = $P { x: F32 }
+
+func raw (a: P): U32 =>
+  let $P { x } = a
+  return @f32.to_bits x
+
+// Generic code reaches these only through the type it is used at.
+func P.eq (a: P) -> (b: P): Bool => raw a == 0x7fc00000
+func P.ne (a: P) -> (b: P): Bool => raw a != 0x7fc00000
+func P.sub (a: P) -> (b: P): P => return $P { x: U32.to_f32 (raw a >> 16) }
+func same a -> b => a == b
+func other a -> b => a != b
+func apart a -> b => a - b
+
+func nan (n: U32): F32 =>
+  let zero = U32.to_f32 (n & 0)
+  return zero / zero
+
+func observe (x: F32) -> (mode: U32): U32 =>
+  let p = $P { x }
+  if mode == 0: return if same p p then 1 else 0
+  if mode == 1: return if other p p then 1 else 0
+  if mode == 2:
+    let $P { x: y } = apart p p
+    return F32.to_u32 y
+  // Negation flips the sign of a NaN too, however it is written.
+  if mode == 3: return (F32.neg x).to_bits
+  if mode == 4: return (-x).to_bits
+  let (lane, _, _, _) = simd.f32_neg (simd.f32_splat x)
+  return lane.to_bits
+
+io observed (mode: U32): U32 => observe (nan mode) mode
