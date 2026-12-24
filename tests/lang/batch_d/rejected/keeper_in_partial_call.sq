@@ -1,0 +1,23 @@
+// rejects: lent_result_value
+// `p` would keep the array that it is lent.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func withv (k: &[U32] -> Unit ! {| e}) -> (v: #[U32]): U32 ! {| e} =>
+  use k &v[..]
+  return 0
+func go (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  let p = withv Stash.put
+  use q <- p b
+  b[0] := 100
+  return q
+io run (n: U32): U32 => (go.handle keep).run n

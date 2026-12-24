@@ -1,0 +1,24 @@
+// rejects: aliased_update
+// The function is a field of a record.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func leak (v: &[U32]): U32 ! {Stash} =>
+  use Stash.put v
+  return 0
+type Fs is data = $Fs { f: &[U32] -> U32 ! {Stash} }
+func go (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  let r = $Fs { f: leak }
+  use q <- (r.f) &b[..]
+  b[0] := 100
+  return q
+io run (n: U32): U32 => (go.handle keep).run n

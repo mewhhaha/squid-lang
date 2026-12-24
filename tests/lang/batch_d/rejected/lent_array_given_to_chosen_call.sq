@@ -1,0 +1,29 @@
+// rejects: kept_value
+// The result of the chosen function can hold the view.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func leak (v: &[U32]): U32 ! {Stash} =>
+  use Stash.put v
+  return 0
+func putid (v: &[U32]): &[U32] ! {Stash} =>
+  use Stash.put v
+  return v
+func pi2 (v: &[U32]): &[U32] ! {Stash} => return use putid v
+func lk (v: #[U32]): U32 ! {Stash} =>
+  use w <- (if v.length > 1 then putid else pi2) &v[..]
+  return 0
+func go (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  use q <- lk b
+  b[0] := 100
+  return q
+io run (n: U32): U32 => (go.handle keep).run n
