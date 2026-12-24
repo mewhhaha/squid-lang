@@ -1,6 +1,6 @@
 const combine = func (first: U32) -> (second: U32) -> (third: U32) => return @u32.add (@u32.add first second) third
 const partial = combine 40
-const apply = func callback -> value => return callback value
+const apply = func callback -> value => return use callback value
 const dimensions = func (fields: { width: U32, height: U32, x: U32, y: U32 }) => return
   @u32.add (@u32.mul fields.width fields.height) (@u32.add fields.x fields.y)
 io const positional = func (input: U32) => return partial input 1

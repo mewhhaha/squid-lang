@@ -2,7 +2,7 @@ type Read is effect = { get: Unit -> U32 }
 const make = func value => return func other => return do:
   use seed <- Read.get ()
   break @u32.add value (@u32.add seed other)
-const compose = func first => return func second => return func value => return first (second value)
+const compose = func first => return func second => return func value => return use first (second value)
 const add_forty = make 40
 const provider = @effect.provider Read.get (func () => return 1)
 io const answer = func () => return do provider:

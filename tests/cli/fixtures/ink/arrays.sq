@@ -8,14 +8,14 @@ pub func copy (values: #[a]) : #[a] => @copy values
 pub func copy_u32 (values: #[U32]) : #[U32] => @copy values
 // The known callback owns the policy for any nested payloads.
 pub func copy_using copy_value -> (values: #[a]) => return
-  @array.generate values.length (func i => copy_value (values.at i))
+  @array.generate values.length (func i => return use copy_value (values.at i))
 
 pub func generate (count: U32) -> generator => @array.generate count generator
 pub func fill (count: U32) -> value => @array.fill count value
 pub func at (index: U32) -> values => values.at index
 
 pub func map transform -> values => return
-  @array.generate values.length (func index => transform (values.at index))
+  @array.generate values.length (func index => return use transform (values.at index))
 
 pub func slice (start: U32) -> (count: U32) -> values =>
   let total: U32 = values.length

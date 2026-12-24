@@ -135,7 +135,7 @@ pub func filter (keep: item -> Bool) -> (sink: own (Consumer [item, s, b])): Con
   let (seed, step, done) = sink
   let filtered = func (state: own s) -> x =>
     if keep x:
-      return step state x
+      return use step state x
     return continue_with state
   return (seed, filtered, done)
 
@@ -143,5 +143,5 @@ pub func filter (keep: item -> Bool) -> (sink: own (Consumer [item, s, b])): Con
 @[inline]
 pub func map (transform: a -> b) -> (sink: own (Consumer [b, s, result])): Consumer [a, s, result] =>
   let (seed, step, done) = sink
-  let mapped = func (state: own s) -> x => step state (transform x)
+  let mapped = func (state: own s) -> x => return use step state (transform x)
   return (seed, mapped, done)

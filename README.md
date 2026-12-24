@@ -108,7 +108,7 @@ import * as iter from "std/iter"
 func report (damage: [U32]) =>
   let hits = [n | n <- damage, n > 0]
   let summary = consume.all (consume.first (), consume.sum ())
-  return iter.reduce summary hits
+  return use iter.reduce summary hits
 ```
 
 `report #[0u32, 7u32, 9u32]` returns `($Just 7, 16)`. With no hits it

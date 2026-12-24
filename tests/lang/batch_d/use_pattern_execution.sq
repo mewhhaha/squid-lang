@@ -84,7 +84,7 @@ test "use pattern destructuring with algebraic effects":
     func next_point () => { x: 4u32, y: 5u32 }
     func next_wrap () => $Wrap (6u32, 7u32)
     func noop () => ()
-  let total = @handle h (func () => effect_destructuring ())
+  let total = @handle h (func () => return use effect_destructuring ())
   use test.eq "effect destructuring sum" 27u32 total
 
 @[test.suite]

@@ -31,8 +31,8 @@ const to_integer = @f32.to_u32
 const U32.combine = @u32.add
 const F32.combine = @f32.mul
 
-const apply_binary = func operation -> left -> right => return operation left right
-const apply_unary = func operation -> value => return operation value
+const apply_binary = func operation -> left -> right => return use operation left right
+const apply_unary = func operation -> value => return use operation value
 const walk = func operation -> (seed: U32): U32 => return do:
   let total = seed
   for index in 0..8:
@@ -113,7 +113,7 @@ io const eager = func (host: U32 -> U32 ! {Foreign}): U32 ! {Foreign} => return 
   use result <- add (host 1) (host 2)
   return result
 
-const select_partial = func operation -> value => return operation value
+const select_partial = func operation -> value => return use operation value
 io const partial_constants = func (value: U32): Array U32 => return do:
   let current: Array U32 = #[4]
   let before = add (@storage.load (&current[0]))

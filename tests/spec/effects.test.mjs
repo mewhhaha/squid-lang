@@ -1,4 +1,4 @@
-import { example, staticError } from './harness.mjs'
+import { example } from './harness.mjs'
 
 example('§9.7 A shared row tail can specialize to a pure callback', `
 func invoke (f: U32 -> U32 ! { | e }) -> (n: U32): U32 ! { | e } =>
@@ -24,7 +24,7 @@ io run (n: U32): U32 =>
   let h: Tick = handler:
     func next x => x + 7
   return (walk.handle h).run n
-`, staticError, [7, 8, 9, 10, 14])
+`, 'unmarked_effect')
 
 example('§9.7 A marked tail call delegates to its installed handler', `
 type Tick is effect = { next: U32 -> U32 }
@@ -65,7 +65,7 @@ example('§9.7 Return use covers both operands in order',
   observe('return use (Tick.read 1) * 10 + (Tick.read 2)'), 1212)
 
 example('§9.7 An ordinary return cannot perform unmarked operations',
-  observe('return (Tick.read 1) * 10 + (Tick.read 2)'), staticError, 1212)
+  observe('return (Tick.read 1) * 10 + (Tick.read 2)'), 'unmarked_effect')
 
 example('§9.7 A let initializer cannot perform unmarked operations',
   observe(`let result = (Tick.read 1) * 10 + (Tick.read 2)
@@ -74,16 +74,16 @@ example('§9.7 A let initializer cannot perform unmarked operations',
 example('§9.7 A case subject must be pure',
   observe(`return case Tick.read 1 of
     1 => 7
-    _ => 3`), staticError, 107)
+    _ => 3`), 'unmarked_effect')
 
 example('§9.7 A condition must be pure',
   observe(`if Tick.read 1 == 1: return 7
-  return 3`), staticError, 107)
+  return 3`), 'unmarked_effect')
 
 example('§9.7 A range bound must be pure',
   observe(`for _ in 0..(Tick.read 1):
     return 7
-  return 3`), staticError, 107)
+  return 3`), 'unmarked_effect')
 
 function adapt(body) {
   return `

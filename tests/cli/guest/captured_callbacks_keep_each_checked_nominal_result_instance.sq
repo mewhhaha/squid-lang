@@ -1,5 +1,5 @@
 type Box is data = $Box U32
-const mapped = func transform -> candidate => return Maybe.map transform candidate
+const mapped = func transform -> candidate => return use Maybe.map transform candidate
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[input]
   let first = mapped (func value => return $Just (value + rows[0])) ($Just 2)

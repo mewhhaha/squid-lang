@@ -1,7 +1,7 @@
 import * as iter from "std/iter"
 import * as test from "std/test"
 
-func collect source => source |> iter.collect_array
+func collect source => return use source |> iter.collect_array
 
 @[test.suite]
 test "statement case arms forward yields and stop the whole producer":
@@ -115,7 +115,7 @@ func doubled_pair (x: U32) => produce doubled:
 func values (x: U32) => produce iter.collect_array:
   doubled_pair yield x
 
-func sum_items source => source |> iter.fold (func acc -> x => acc + x) 0u32
+func sum_items source => return use source |> iter.fold (func acc -> x => acc + x) 0u32
 
 func total (x: U32) => produce sum_items:
   doubled_pair yield x

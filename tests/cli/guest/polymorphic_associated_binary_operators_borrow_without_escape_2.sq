@@ -14,7 +14,7 @@ io const answer = func (): U32 =>
   let a = { b: $Box { xs: #[] } }
   let p = {
     rise: func _ -> _ -> (x: F32) -> (z: F32) => x + z,
-    stack_top: func g -> (x: F32) => g x 2.0,
+    stack_top: func g -> (x: F32) => return use g x 2.0,
   }
   let (r, acc) = step p a
   return r.b.xs.length + F32.to_u32 acc

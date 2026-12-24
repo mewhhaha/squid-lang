@@ -26,6 +26,6 @@ func through (items: [U32]) -> (n: U32): U32 =>
     if n == 0:
       break items
     break items
-  return iter.sum result
+  return use iter.sum result
 
 io block (n: U32): U32 => through #[1u32, n, 2] n

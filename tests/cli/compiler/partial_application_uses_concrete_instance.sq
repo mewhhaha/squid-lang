@@ -1,5 +1,5 @@
 const pair = func a => return func b => return (a, b)
-const wrap = func scope => return func value => return scope value
+const wrap = func scope => return func value => return use scope value
 io const main = func (x: U32) => return do:
   let left = pair 1
   let twice = wrap (func p => return (p, p))

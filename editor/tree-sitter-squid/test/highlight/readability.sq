@@ -6,9 +6,9 @@ const from = func value => return value
 io const normalized = func value => return from value / 6555.0
 //                                         ^ variable
 
-const and_then = func left => return func right => return if left then right () else false
+const and_then = func left => return func right => return use if left then right () else false
 
-const invoke = func callback => return callback ()
+const invoke = func callback => return use callback ()
 //    ^^^^^^ function
 
 const same = func a => return func b => return if :a == :b then true else false

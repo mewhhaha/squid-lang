@@ -1,5 +1,5 @@
 const capture = func value => return func (ignored: Unit) => return value
-const invoke = func callback => return callback ()
+const invoke = func callback => return use callback ()
 io const answer = func () => return do:
   let kept: Array U32 = #[0]
   let whole = invoke (capture 40)

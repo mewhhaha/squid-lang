@@ -72,7 +72,7 @@ test "pattern guards, early returns and labeled exits preserve loop state":
   use test.eq "push and view" 24u32 (nested (iter.range 1 5) (&xs[..]))
 
 func first_two (source: [U32]): U32 =>
-  digits (source |> iter.take 2)
+  return use digits (source |> iter.take 2)
 
 @[test.suite]
 test "stopping at the chain boundary leaves the next producer dormant":
@@ -141,7 +141,7 @@ func generic_sum items: U32 =>
 
 func known_items (span: Span): #[U32] => #[x | x <- span]
 
-func generic_items items: #[U32] => #[x | x <- items]
+func generic_items items: #[U32] => return use #[x | x <- items]
 
 func known_until (stop: U32) -> (span: Span): #[U32] =>
   let seen: #[U32] = #[]

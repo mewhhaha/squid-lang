@@ -39,8 +39,8 @@ func record (x: U32): U32 ! { Visits.get, Visits.set } =>
   use Visits.set (count + 1)
   return x + count
 
-func gathered values => #[x | x <- values]
-func by_type (source: [a]): #[a] ! { | e } => #[x | x <- source]
+func gathered values => return use #[x | x <- values]
+func by_type (source: [a]): #[a] ! { | e } => return use #[x | x <- source]
 
 io materialized (n: U32): #[U32] =>
   let (count, xs) = do visits:

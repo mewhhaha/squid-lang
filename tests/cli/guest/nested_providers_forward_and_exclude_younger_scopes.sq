@@ -1,6 +1,6 @@
 type Read is effect = { first: Unit -> U32, second: Unit -> U32 }
 const outer = @effect.provider Read.first (func () => return 20)
-const second = @effect.provider Read.second (func () => return Read.first ())
+const second = @effect.provider Read.second (func () => return use Read.first ())
 const younger = @effect.provider Read.first (func () => return 99)
 io const answer = func () => return do outer:
   break do second:

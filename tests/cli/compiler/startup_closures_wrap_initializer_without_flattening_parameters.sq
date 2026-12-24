@@ -1,3 +1,3 @@
-const decorate=func function=> return func value=> return @u32.add (function value) 1
+const decorate=func function=> return func value=> return use @u32.add (function value) 1
 @[decorate] let next:U32->U32=func(value:U32)=> return value
 io const answer=func(value:U32)=> return next value

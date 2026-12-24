@@ -1,15 +1,15 @@
 effect Read: Unit -> U32
 const provider = @effect.provider Read (func () => return 42)
-const read = func () => return Read ()
-const invoke = func callback => return callback ()
-const force = func value => return value ()
+const read = func () => return use Read ()
+const invoke = func callback => return use callback ()
+const force = func value => return use value ()
 const ignore = func value => return 42
 io const constant = do provider:
-  break Read ()
+  return use Read ()
 io const direct = func () => return do provider:
-  break read ()
+  return use read ()
 io const callback = func () => return do provider:
-  break invoke (func () => return Read ())
+  return use invoke (func () => return use Read ())
 io const delayed = func () => return do provider:
-  break force (func () => return Read ())
-io const ignored = func () => return ignore (func () => return Read ())
+  return use force (func () => return use Read ())
+io const ignored = func () => return ignore (func () => return use Read ())

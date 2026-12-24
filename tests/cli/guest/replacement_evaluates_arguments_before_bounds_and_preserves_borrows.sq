@@ -1,6 +1,6 @@
 import * as array from "std/array"
 io const order = func (host: U32 -> U32 ! {Foreign}) => return
-  array.replace (host 0) (host 1) (do:
+  use array.replace (host 0) (host 1) (do:
     use value <- host 2
     break #[value])
 io const bounds = func (host: U32 -> U32 ! {Foreign}) => return do:

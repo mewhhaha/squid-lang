@@ -1,4 +1,4 @@
-const call = func (io: U32 -> U32 ! {Foreign}) => return io 7
+const call = func (io: U32 -> U32 ! {Foreign}) => return use io 7
 //           ^ keyword.function
 //    ^ function
 //                     ^ type
@@ -14,7 +14,7 @@ effect Reader.ask: Unit -> U32
 //                 ^ type
 //                      ^ operator
 
-const mixed = func (io: U32 -> U32 ! {Reader.ask, Foreign}) => return io 7
+const mixed = func (io: U32 -> U32 ! {Reader.ask, Foreign}) => return use io 7
 //                      ^ type
 //                                 ^ operator
 //                                    ^ type

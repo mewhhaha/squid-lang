@@ -158,7 +158,7 @@ func min_heapify (items: own #[a]): MinHeap a where { Ord a } =>
     items := min_sift_down self i
 
 pub func MinHeap.collect (source: [a]): MinHeap a where { Ord a } =>
-  return min_heapify #[value | value <- source]
+  return use min_heapify #[value | value <- source]
 
 // Receiver methods for MinHeap.
 @[inline]
@@ -320,7 +320,7 @@ func max_heapify (items: own #[a]): MaxHeap a where { Ord a } =>
     items := max_sift_down self i
 
 pub func MaxHeap.collect (source: [a]): MaxHeap a where { Ord a } =>
-  return max_heapify #[value | value <- source]
+  return use max_heapify #[value | value <- source]
 
 // Receiver methods for MaxHeap.
 @[inline]
@@ -476,7 +476,7 @@ func pq_heapify (items: own #[PQEntry [p, v]]): PriorityQueue [p, v] where { Ord
     items := pq_sift_down self i
 
 pub func PriorityQueue.collect (source: [(p, v)]): PriorityQueue [p, v] where { Ord p } =>
-  return pq_heapify #[$PQEntry { priority, value } | (priority, value) <- source]
+  return use pq_heapify #[$PQEntry { priority, value } | (priority, value) <- source]
 
 // Receiver methods for PriorityQueue.
 @[inline]
@@ -613,7 +613,7 @@ func max_pq_heapify (items: own #[PQEntry [p, v]]): MaxPriorityQueue [p, v] wher
     items := max_pq_sift_down self i
 
 pub func MaxPriorityQueue.collect (source: [(p, v)]): MaxPriorityQueue [p, v] where { Ord p } =>
-  return max_pq_heapify #[$PQEntry { priority, value } | (priority, value) <- source]
+  return use max_pq_heapify #[$PQEntry { priority, value } | (priority, value) <- source]
 
 @[inline]
 pub func MaxPriorityQueue.length (q: MaxPriorityQueue [p, v]): U32 => q.items.length

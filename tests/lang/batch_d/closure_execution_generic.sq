@@ -1,7 +1,7 @@
 import * as test from "std/test"
 
 const combine = func left => return func right => return left + right
-const apply = func callable => return func value => return callable value
+const apply = func callable => return func value => return use callable value
 io const integer = func (value: U32) : U32 => return apply (combine value) 22
 io const floating = func (value: F32) : F32 => return apply (combine value) 1.5
 

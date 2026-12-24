@@ -7,7 +7,7 @@ func planner_step (st: own U32) -> (delta: U32): (U32, U32) =>
 
 #process const planner: Process [U32, U32, U32] = { init: planner_init, step: planner_step }
 
-func request (config: U32): U32 ! { Start } => return Start #[config, 112, 108, 97, 110, 110, 101, 114]
+func request (config: U32): U32 ! { Start } => return use Start #[config, 112, 108, 97, 110, 110, 101, 114]
 
 io local (config: U32): U32 => return do @effect.provider Start (func (packet: Array U32) => return packet.at 0):
   use endpoint <- request config

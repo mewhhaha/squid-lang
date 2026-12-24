@@ -1811,7 +1811,8 @@ retain their own rules.
 A `let` initializer, a rebind initializer, an ordinary result expression,
 a condition, a `case` subject and the expression that supplies a loop
 source must be pure after local handling. A fully handled computation is
-valid in these positions. Subsequent cursor pulls and producer steps may
+valid in these positions. A block that supplies a function's result marks
+its own calls. Subsequent cursor pulls and producer steps may
 perform effects (Section 9.5). These contribute to the enclosing effect row.
 
 Strict `use` statements execute in source order. Each evaluates its operand

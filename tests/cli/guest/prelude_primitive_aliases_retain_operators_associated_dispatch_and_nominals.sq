@@ -11,7 +11,7 @@ io const operators = func (value: U32): Array U32 => return do:
     if value != 7 then 1 else 0, if value <= 7 then 1 else 0,
     if value > 7 then 1 else 0, if value >= 7 then 1 else 0,
     if true == false then 1 else 0, if true != false then 1 else 0]
-const apply_bound = func operation -> (value: U32): U32 => return operation value
+const apply_bound = func operation -> (value: U32): U32 => return use operation value
 io const receiver_callbacks = func (value: U32): Array U32 => return
   #[apply_bound (2.add) value, apply_bound (9.add) value, apply_bound (2.mul) value, apply_bound (9.mul) value]
 io const float_operators = func (value: F32): F32 => return do:

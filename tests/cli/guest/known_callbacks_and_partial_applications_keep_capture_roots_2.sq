@@ -1,4 +1,4 @@
-const apply = func transform -> value => return transform value
+const apply = func transform -> value => return use transform value
 const add = func (left: U32) -> (right: U32) => return @u32.add left right
 io const answer = func () => return do:
   let items: Array U32 = #[40]

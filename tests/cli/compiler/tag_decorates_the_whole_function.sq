@@ -1,3 +1,3 @@
-const decorate = func function => return func (value: U32) => return @u32.add (function value) 1
+const decorate = func function => return func (value: U32) => return use @u32.add (function value) 1
 @[decorate]
 io increment (value: U32) : U32 => return value

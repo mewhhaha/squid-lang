@@ -7,7 +7,8 @@ const Box.add = func left => return func right => return do:
   break $Box (@u32.add a b)
 const twice: a -> a ! {Tick} where { associated "add" a a a ! {Tick} } = func value => return do:
   use Tick ()
-  break value + value
+  use sum <- value + value
+  break sum
 io const answer = func () => return do (@effect.provider Tick (func () => return ())):
   use boxed <- twice ($Box 21)
   let $Box value=boxed

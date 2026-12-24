@@ -3,6 +3,6 @@ const reader = @effect.provider Read (func () => return 7)
 const make = func () => return do:
   let selected = reader
   break func (value: U32) => return do selected:
-    break @u32.add value (Read ())
+    return use @u32.add value (Read ())
 const saved = make ()
 io const answer: U32 -> U32 = saved

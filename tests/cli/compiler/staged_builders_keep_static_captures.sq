@@ -1,7 +1,7 @@
 type Builder callback is data = $Builder { run: callback }
 const add_step = func (amount: U32) => return func builder => return do:
   let $Builder { run: previous } = builder
-  break $Builder { run: func (value: U32) => return @u32.add (previous value) amount }
+  break $Builder { run: func (value: U32) => return use @u32.add (previous value) amount }
 const staged = do:
   let builder = $Builder { run: func value => return value }
   builder := add_step 10 self

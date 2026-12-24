@@ -2,9 +2,9 @@ type Pair [a, b] = (a, b)
 type Action a = Unit -> a ! {| e}
 type Carry f is data = $Carry f
 const first = func (pair: Pair [a, b]) => return @product.get pair 0
-const invoke = func (action: Action a) => return action ()
-const packed = func (carry: Carry (Action a)) => return case carry of
+const invoke = func (action: Action a) => return use action ()
+const packed = func (carry: Carry (Action a)) => return use case carry of
   $Carry action => action ()
 io const answer = func () => return invoke (func () => return first (42, true))
-io const effectful = func (send: U32 -> U32 ! {Foreign}) => return invoke (func () => return send 41)
-io const carried = func (send: U32 -> U32 ! {Foreign}) => return packed ($Carry (func () => return send 41))
+io const effectful = func (send: U32 -> U32 ! {Foreign}) => return use invoke (func () => return use send 41)
+io const carried = func (send: U32 -> U32 ! {Foreign}) => return use packed ($Carry (func () => return use send 41))

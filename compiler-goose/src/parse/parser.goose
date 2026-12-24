@@ -1206,10 +1206,11 @@ recursive fn parse_lambda_body(p: Parser&,source: const u8[:],tokens: const Toke
   let target=if returned {return_target(p,source,tokens,token.end,true)} else {0 as Symbol};
   if returned && (target!=0 || at(p,tokens,t_kw_use)) {
    let start=if target==0 && p.index+1<tokens.len {tokens[p.index+1].start} else {token.start};
-   let binding,ret=return_parts(p,source,tokens,start,target);
-   if binding!=0 {body=list_node(p,tokens,a_block,[binding,ret],start);}
-   else {body=list_node(p,tokens,a_block,[ret],start);}
-   is_suite_body=true;
+   let binding,ret=return_parts(p,source,tokens,start,target,true);
+   let operand=p.tree.node(ret).a;
+   if binding!=0 {body=list_node(p,tokens,a_block,[binding,ret],start);is_suite_body=true;}
+   else if target==0&&p.failure==Error.none&&p.tree.node(operand).tag==a_group&&p.tree.node(operand).b==ast::use_group {body=operand;}
+   else {body=list_node(p,tokens,a_block,[ret],start);is_suite_body=true;}
   } else if !returned&&word(p,source,tokens,"abort") {
    body=single_statement(p,source,tokens,current(p,tokens).start);
   } else if !returned&&at(p,tokens,t_kw_use) {
@@ -1740,16 +1741,25 @@ fn find_left_section_op(p: Parser&,tokens: const Token[:]) -> i64 {
  if operator_tag(last_tag) { return last; }
  return -1;
 }
+fn section_operand_calls(p: const Parser&,operand: Id) -> bool {
+ let node=p.tree.node(operand);
+ if node.tag==a_name { for c in p.pool.get(node.a) { if c=='.' { return true; } } return false; }
+ return node.tag!=a_integer&&node.tag!=a_float&&node.tag!=a_string&&node.tag!=a_boolean;
+}
 fn make_section_lambda(p: Parser&,tokens: const Token[:],op: Operator,operand: Id,is_right: bool,start: u32,end_pos: u32) -> Id {
  let param_sym=collection_name(p,tokens,start);
  let param_node=add(p,tokens,a_parameter,param_sym,0,extra(p,tokens,[0 as u32,0,0,0]),start);
  let param_ref=add(p,tokens,a_name,param_sym,0,0,start);
- let lhs=if is_right { param_ref } else { operand };
- let rhs=if is_right { operand } else { param_ref };
+ var given=operand;
+ if section_operand_calls(p,operand) { given=add(p,tokens,a_group,operand,ast::plain_group,0,start); }
+ let lhs=if is_right { param_ref } else { given };
+ let rhs=if is_right { given } else { param_ref };
  var body: Id=0;
  if op.known { body=reduce_pair(p,tokens,lhs,rhs,op); }
  else { body=infix_chain(p,tokens,lhs,[op],[rhs],start); }
  if p.failure!=Error.none { return 0; }
+ // A section has no place for `use`, so it marks its own call.
+ body=add(p,tokens,a_group,body,ast::use_group,0,start);
  let lam=add(p,tokens,a_lambda,param_node,body,0,start);
  p.tree.spans.items[lam].end=end_pos;
  return lam;
@@ -1778,6 +1788,8 @@ recursive fn collection_element(p: Parser&,source: const u8[:],tokens: const Tok
 fn collection_literal(p: Parser&,tokens: const Token[:],values: const Id[:],start: u32,collection_kind: u32=0) -> Id { let range=list(p,tokens,values); return add(p,tokens,a_array,range.start,range.len,collection_kind,start); }
 fn collection_intrinsic(p: Parser&,tokens: const Token[:],name: const u8[:],args: const Id[:],start: u32) -> Id { var result=add(p,tokens,a_intrinsic,intern(p,tokens,name),0,0,start); for arg in args { result=add(p,tokens,a_apply,result,arg,0,start); } return result; }
 fn collection_name(p: Parser&,tokens: const Token[:],start: u32) -> Symbol { let spelling=str("$collection.",p.collection_names); p.collection_names++; return intern(p,tokens,spelling); }
+// The `use` with this name comes from the parser, so it marks no calls.
+fn install_name(p: Parser&,tokens: const Token[:],start: u32) -> Symbol { let spelling=str("$install.",p.collection_names); p.collection_names++; return intern(p,tokens,spelling); }
 fn collection_binding(p: Parser&,tokens: const Token[:],name: Symbol,value: Id,start: u32) -> Id { let pat=add(p,tokens,a_pattern_name,name,0,0,start); return add(p,tokens,a_let_stmt,pat,value,extra(p,tokens,[0 as u32,0,0,0,0]),start); }
 recursive fn loop_pattern_can_fail(tree: const ast::Tree&, pat: Id) -> bool {
  if pat==0 { return false; }
@@ -2599,7 +2611,13 @@ fn return_node(p:Parser&,tokens:const Token[:],start:u32,tag:ast::Tag,value:Id,t
  let through_builder=tag==a_function_return_stmt && p.returns.builder_in_do && target!=0 && p.pool.get(target)=="do";
  return add(p,tokens,tag,value,target,if through_builder {ast::exit_through_builder} else {0},start);
 }
-recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:], start: u32, target: Symbol) -> Id,Id {
+fn installs_handler(p:Parser&,value:Id)->bool {
+ var head=value;
+ while p.tree.node(head).tag==a_apply {head=p.tree.node(head).a;}
+ let node=p.tree.node(head);
+ return node.tag==a_intrinsic&&p.pool.get(node.a)=="@handle";
+}
+recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:], start: u32, target: Symbol, whole_body: bool=false) -> Id,Id {
  if p.producer.step!=0 && !p.returns.local_result && target==0 {
   expect(p,tokens,t_l_paren);
   expect(p,tokens,t_r_paren);
@@ -2610,8 +2628,17 @@ recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:
  let scoped=p.returns.local_result&&target==0;
  let tag=if scoped {a_return_stmt} else {a_function_return_stmt};
  if eat(p,tokens,t_kw_use) {
-  let tmp=collection_name(p,tokens,start);
   let value=expression(p,source,tokens);
+  // `func … => return use value` is the value itself, as without the marker.
+  // A caller then sees the same ownership and types in either form. A handler
+  // installation stays a statement of its own.
+  if whole_body&&target==0&&!installs_handler(p,value) {
+   let marked=add(p,tokens,a_group,value,ast::use_group,0,start);
+   if p.failure!=Error.none {return 0,0;}
+   p.tree.spans.items[marked]=p.tree.span(value);
+   return 0,return_node(p,tokens,start,tag,marked,target);
+  }
+  let tmp=collection_name(p,tokens,start);
   let binding=add(p,tokens,a_use_stmt,tmp,adapted_use(p,tokens,value,start),0,start);
   let reference=add(p,tokens,a_name,tmp,0,0,start);
   return binding,return_node(p,tokens,start,tag,reference,target);
@@ -3332,12 +3359,12 @@ recursive fn installation(p: Parser&,source: const u8[:],tokens: const Token[:],
   let receiver=add(p,tokens,a_name,catcher,0,0,start);
   let protected=collection_intrinsic(p,tokens,"$handleBlock",[receiver,outcome],start);
   let attempt=collection_intrinsic(p,tokens,"$capture",[protected],start);
-  let answer=collection_name(p,tokens,start);
+  let answer=install_name(p,tokens,start);
   let invoke=add(p,tokens,a_use_stmt,answer,attempt,0,start);
   let bind=add(p,tokens,a_pattern_name,problem,0,0,start);
   let just=add(p,tokens,a_pattern_constructor,intern(p,tokens,"Just"),bind,0,start);
   let slot=add(p,tokens,a_name,failure,0,0,start);
-  let recovered=collection_name(p,tokens,start);
+  let recovered=install_name(p,tokens,start);
   let recover=add(p,tokens,a_use_stmt,recovered,recovery,0,start);
   let exit=add(p,tokens,a_return_stmt,add(p,tokens,a_name,recovered,0,0,start),0,0,start);
   let on_error=list_node(p,tokens,a_block,[recover,exit],start);
@@ -3345,7 +3372,7 @@ recursive fn installation(p: Parser&,source: const u8[:],tokens: const Token[:],
   let success=add(p,tokens,a_return_stmt,add(p,tokens,a_name,answer,0,0,start),0,0,start);
   outcome=list_node(p,tokens,a_block,[invoke,check,success],start);
  }
- let result=collection_name(p,tokens,start);
+ let result=install_name(p,tokens,start);
  var completed=outcome;
  if cleanup!=0 {
   let pair=list_node(p,tokens,a_product,[outcome,cleanup],start);
@@ -5060,8 +5087,11 @@ fn synthesize_receiver_method(p: Parser&, source: const u8[:], tokens: const Tok
  // Copy the result and constraints token by token, which leaves out comments
  // and line breaks.
  var previous = last;
+ // Only a written result without `!` says that the function is pure.
+ var pure = low < tokens.len && tokens[low].tag == t_colon;
  while low < tokens.len && tokens[low].tag != t_fat_arrow {
   let token = tokens[low];
+  if token.tag == t_bang { pure = false; }
   low++;
   if token.end == token.start || token.tag == t_newline || token.tag == t_indent || token.tag == t_dedent { continue; }
   if token.start != previous { buf.push(' '); }
@@ -5069,7 +5099,7 @@ fn synthesize_receiver_method(p: Parser&, source: const u8[:], tokens: const Tok
   previous = token.end;
  }
  buf.push(' ');
- buf.append("=> "); buf.append(name);
+ buf.append(if pure {"=> "} else {"=> return use "}); buf.append(name);
  for id in parameters.items { buf.push(' '); buf.append(pool.get(tree.parameter(id).name)); }
  buf.push('\n');
  parameters.deinit();

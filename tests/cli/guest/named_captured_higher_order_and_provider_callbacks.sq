@@ -1,8 +1,8 @@
 effect Advance: U32 -> U32
-const invoke = func action => return func value => return action value
-const retain = func action => return func value => return invoke action value
-io const direct = func (host: U32 -> U32 ! {Foreign}) => return host 41
-io const named = func (host: U32 -> U32 ! {Foreign}) => return invoke host 41
+const invoke = func action => return func value => return use action value
+const retain = func action => return func value => return use invoke action value
+io const direct = func (host: U32 -> U32 ! {Foreign}) => return use host 41
+io const named = func (host: U32 -> U32 ! {Foreign}) => return use invoke host 41
 io const captured = func (host: U32 -> U32 ! {Foreign}) => return do:
   let callback = retain host
   use next <- callback 41

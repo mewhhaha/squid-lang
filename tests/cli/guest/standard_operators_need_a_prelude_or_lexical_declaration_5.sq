@@ -1,5 +1,5 @@
 func (+) (a: U32) -> (b: U32): U32 => @u32.add a b
-func (|>) value -> f => @pipe value f
+func (|>) value -> f => return use @pipe value f
 func inc (x: U32): U32 => x + 2
 io const answer = func (): U32 => 40 |> inc
 io const logic = func (): Bool => true and (not false)

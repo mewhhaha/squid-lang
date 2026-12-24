@@ -1,0 +1,4 @@
+// rejects: unmarked_effect
+
+// The caller decides which effects `f` has.
+func apply (f) -> (n: U32) => f n

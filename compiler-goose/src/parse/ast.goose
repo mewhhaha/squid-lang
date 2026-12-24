@@ -63,6 +63,11 @@ let tag_rebind_stmt: Tag = 46;
 let tag_use_stmt: Tag = 48;
 let tag_iterator_bind: Tag = 49;
 let tag_function_return_stmt: Tag = 50;
+// The `b` of a group: `own (value)`, and the operand of `return use`.
+let own_group: u32 = 1;
+let use_group: u32 = 2;
+// The operand of a section, whose calls the section does not mark.
+let plain_group: u32 = 3;
 // `c` of a `return[do]` in a scoped builder that a `do` block encloses.
 let exit_through_builder: u32 = 0xffffffff;
 let tag_return_stmt: Tag = 51;

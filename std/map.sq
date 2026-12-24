@@ -731,7 +731,7 @@ pub func Map.is_empty (m: Map [k, v]): Bool => m.count == 0
 @[inline]
 pub func Map.get_or (m: Map [k, v]) -> (key: k) -> (fallback: v): v where { Hash k, Eq k } => get_or fallback key m
 @[inline]
-pub func Map.get_or_else (m: Map [k, v]) -> (key: k) -> (fallback: Unit -> v ! {| e}): v ! {| e} where { Hash k, Eq k } => get_or_else fallback key m
+pub func Map.get_or_else (m: Map [k, v]) -> (key: k) -> (fallback: Unit -> v ! {| e}): v ! {| e} where { Hash k, Eq k } => return use get_or_else fallback key m
 
 // Zero is the empty key marker. Its own binding lives in the map header.
 pub type U32Map is data = $U32Map {

@@ -5,7 +5,7 @@ func compute (n: U32) =>
   @trace (text.concat "λ: " (text.format #[n, n + 1]))
   return n + 1
 
-io main (n: U32): U32 => compute n
+io main (n: U32): U32 => return use compute n
 
 @[test.suite]
 test "trace through suite":

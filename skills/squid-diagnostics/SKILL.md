@@ -704,6 +704,24 @@ func inc (x: U32): U32 => return x + 1
 
 ---
 
+## UNMARKED_EFFECT
+
+**Cause:** A call that can perform effects stands without `use`. This also covers a call of an untyped callback or a consumer of an untyped stream, because the caller may pass one with effects.
+
+- Return the result with `return use call`, discard it with `use call`, or bind it with `use value <- call`.
+- In a condition, case subject or range bound, bind the value first.
+- In a one-line `case` arm, put `use call` on its own line below the arrow, or mark the whole `case`.
+
+```squid
+// Before
+func apply f -> x => f x
+
+// After
+func apply f -> x => return use f x
+```
+
+---
+
 ## DEPENDENT_LAZY_USE
 
 **Cause:** A deferred independent `use` statement (`use b <~ ...`) referenced another unresolved `<~` binding from the same batch. Sibling `<~` bindings must be independent so the compiler can resolve the batch together at the demand barrier.

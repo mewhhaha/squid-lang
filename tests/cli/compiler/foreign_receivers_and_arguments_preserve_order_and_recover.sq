@@ -3,4 +3,4 @@ const Box.pick = func receiver => return func index => return receiver.values.at
 const make = func (probe: U32 -> U32 ! {Foreign}) => return do:
   use probe 1
   break $Box { values: #[40, 42] }
-io const run = func (probe: U32 -> U32 ! {Foreign}) => return make(probe).pick(probe(2) - 1)
+io const run = func (probe: U32 -> U32 ! {Foreign}) => return use make(probe).pick(probe(2) - 1)

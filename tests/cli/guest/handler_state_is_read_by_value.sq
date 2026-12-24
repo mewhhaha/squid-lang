@@ -96,7 +96,7 @@ func large_state (n: U32) => return do:
   break read ($Has w) + n
 io state_result (n: U32): U32 =>
   let (w, k) = do (@effect.state (State.get Big) (State.set Big) (big 1)):
-    break large_state n
+    return use large_state n
   return k * 1000 + val w
 
 const updating: Ops = handler:

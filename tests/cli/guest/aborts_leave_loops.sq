@@ -41,7 +41,7 @@ func work_array (n: U32): U32 ! { Fail, Box } =>
 func outer (n: U32): U32 ! { Box } =>
   let t = 0
   for i in 0..n:
-    use r <- @handle guard (func () => work i)
+    use r <- @handle guard (func () => return use work i)
     t := self + #[r, i].length
   use q <- Box.get ()
   return t + q
@@ -52,7 +52,7 @@ io go (n: U32): U32 =>
 func outer_array (n: U32): U32 ! { Box } =>
   let t = 0
   for i in 0..n:
-    use r <- @handle guard (func () => work_array i)
+    use r <- @handle guard (func () => return use work_array i)
     t := self + #[r, i].length
   use q <- Box.get ()
   return t + q
@@ -121,7 +121,7 @@ func inlined (n: U32): U32 ! { Fail, Store } =>
 func outer_inlined (n: U32): U32 ! { Store } =>
   let t = 0
   for i in 0..n:
-    use r <- @handle recover (func () => inlined i)
+    use r <- @handle recover (func () => return use inlined i)
     let zs = $Cons { head: r, tail: $Cons { head: 9, tail: $Nil } }
     t := self * 31 + total zs
     use q <- Store.load ()

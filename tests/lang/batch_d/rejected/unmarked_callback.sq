@@ -1,0 +1,3 @@
+// rejects: unmarked_effect
+
+func apply (f: U32 -> U32 ! {| e}) -> (n: U32): U32 ! {| e} => f n

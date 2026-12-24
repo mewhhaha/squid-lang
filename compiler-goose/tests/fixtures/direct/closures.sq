@@ -1,12 +1,12 @@
 func twice value => return value + value
-func apply_twice transform => return func value => return transform (transform value)
+func apply_twice transform => return func value => return use transform (transform value)
 io offset_twice (value: F32) : F32 => return apply_twice (func x => return x + 1.0) (twice value)
 func add3 (a: U32) -> (b: U32) -> (c: U32): U32 => return a * 100 + b * 10 + c
 io partials (n: U32): U32 => return do:
   let f = add3 n
   let g = f 2
   break g 3
-func compose2 outer -> inner -> value => return outer (inner value)
+func compose2 outer -> inner -> value => return use outer (inner value)
 io composed (n: U32): U32 => return compose2 (func x => return x * 3) (func x => return x + 1) n
 io counter (n: U32): U32 => return do:
   let base = n

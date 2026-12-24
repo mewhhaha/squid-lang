@@ -38,6 +38,6 @@ io main (dispatch: U32 -> U32 ! {Foreign}) =>
     render: $RenderIo { submit },
   })
 
-io render_only (submit: U32 -> U32 ! {Foreign}) => render_frame ($RenderIo { submit }) 42
+io render_only (submit: U32 -> U32 ! {Foreign}) => return use render_frame ($RenderIo { submit }) 42
 
 io const uses_host = @effect.has (@effect.of main) Foreign

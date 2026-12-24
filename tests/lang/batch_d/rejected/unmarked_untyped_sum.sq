@@ -1,0 +1,4 @@
+// rejects: unmarked_effect
+import * as iter from "std/iter"
+
+func total source => iter.sum source

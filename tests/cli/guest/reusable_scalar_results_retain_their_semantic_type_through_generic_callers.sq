@@ -1,5 +1,5 @@
 const successor = func (value: U32) => return @u32.add value 1
-const use_result = func callback -> value => return callback value > 2
+const use_result = func callback -> value => return use callback value > 2
 io const answer = func (input: U32) => return do:
   let rows: Array U32 = #[input]
   let captured = func value => return @u32.add value 1

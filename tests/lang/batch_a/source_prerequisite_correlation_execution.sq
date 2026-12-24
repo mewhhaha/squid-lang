@@ -17,7 +17,7 @@ const append_pool = func codec -> pool -> (destination: own Array U32): Array U3
         destination := @storage.push self word
   return destination
 const write_component = func codec -> pool -> (destination: own Array U32): Array U32 => return
-  append_pool codec pool destination
+  use append_pool codec pool destination
 const write_stored = func access -> (destination: own Array U32): Array U32 => return
   write_component (stored_codec access.offset) access.stored destination
 const write = func access -> (destination: own Array U32): Array U32 => return do:

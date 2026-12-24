@@ -62,8 +62,8 @@ const push_range = func (emit: U32 -> U32 ! {Foreign}) -> (src: Array U32) -> (e
   for index in 0 .. end:
     use _ <- emit (src.at index)
   return ()
-io const trap_source = func (emit: U32 -> U32 ! {Foreign}): Unit ! {Foreign} => return push_range emit short 48
-io const trap_target = func (emit: U32 -> U32 ! {Foreign}): Unit ! {Foreign} => return push_range emit long 64
+io const trap_source = func (emit: U32 -> U32 ! {Foreign}): Unit ! {Foreign} => return use push_range emit short 48
+io const trap_target = func (emit: U32 -> U32 ! {Foreign}): Unit ! {Foreign} => return use push_range emit long 64
 io const ordered_trap = func (emit: U32 -> U32 ! {Foreign}): Array U32 ! {Foreign} => return do:
   let dst: Array U32 = @array.fill 48 9
   for index in 0 .. 49:

@@ -5,12 +5,12 @@ const reader = @effect.provider Local (func () => return 0.75)
 type Cell is data = $Cell U32
 const evaluate = func () => return do:
   let first = do alpha.reader:
-    break alpha.Lib ()
+    return use alpha.Lib ()
   let second = do beta.reader:
-    break beta.Lib ()
+    return use beta.Lib ()
   let third = do reader:
-    break Local ()
-  let (_, $Cell count) = @state.run ($Cell 1) (func () => return @state.get $Cell)
+    return use Local ()
+  let (_, $Cell count) = @state.run ($Cell 1) (func () => return use @state.get $Cell)
   break @f32.add (@f32.add (@f32.add first second) third) (@u32.to_f32 count)
 io const answer = func () => return evaluate ()
 io const folded = evaluate ()

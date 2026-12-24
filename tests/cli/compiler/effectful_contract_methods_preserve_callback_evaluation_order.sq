@@ -9,10 +9,10 @@ func make_box (b: Box) -> (log: U32 -> U32 ! {Foreign}): (U32 -> U32 ! {Foreign}
     use _ <- log 3
     return v + y
 const Box.Make: Make Box = {
-  make: func (b: Box) -> (log: U32 -> U32 ! {Foreign}) => return make_box b log,
+  make: func (b: Box) -> (log: U32 -> U32 ! {Foreign}) => return use make_box b log,
 }
 const run: a -> (U32 -> U32 ! {Foreign}) -> (U32 -> U32 ! {Foreign}) where { Make a } = func x -> log -> y => return do:
   use f <- Make.make x log
   use _ <- log 2
-  return f y
-io main (log: U32 -> U32 ! {Foreign}): U32 ! {Foreign} => run ($Box 100) log 23
+  return use f y
+io main (log: U32 -> U32 ! {Foreign}): U32 ! {Foreign} => return use run ($Box 100) log 23

@@ -1,4 +1,4 @@
-const invoke = func action => return func value => return action value
+const invoke = func action => return func value => return use action value
 io const main = func (host: Array F32 -> Array F32 ! {Foreign}) => return do:
   let retained = @array.fill 70000 9.5
   use first <- invoke host #[1.5, 2.5]

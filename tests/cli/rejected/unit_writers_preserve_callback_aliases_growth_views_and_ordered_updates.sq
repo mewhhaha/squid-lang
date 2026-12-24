@@ -1,6 +1,6 @@
 // rejects: aliased_update
 const execute = func callback -> (rows: Array U32) -> (amount: U32): Unit => return do:
-  callback amount
+  use callback amount
   rows := @storage.push self 1
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[input]
