@@ -13,5 +13,6 @@ let collect_once: u8 = 8;
 let collect_result: u8 = 9;
 let forwards_step: u8 = 10;
 let direct_copy: u8 = 11;
+let direct_read: u8 = 12;
 struct Parameters { own: u32 = 0, own_count: u8 = 0, owned_results: bool = false, direct_op: u8 = 0, scalar_op: squid_check_types::Operator = squid_check_types::Operator.none, inline_hint: u8 = 0 }
 fn withOwnership(self_: Parameters, previous: Parameters) -> Parameters { return previous; }

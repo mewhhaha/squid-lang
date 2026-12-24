@@ -370,6 +370,8 @@ fn askPush(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
 // Asks on for the values that the part `path` of node `id` may come from.
 fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
     let n = m.node(id);
+    // A scalar used to build a row cannot lend it storage.
+    if n.ty != 0 && n.ty <= types::never { return; }
     let step = self_.steps[path];
     if path != 0 && step.key == contained {
         if n.tag == core::Tag.array || n.tag == core::Tag.record || n.tag == core::Tag.product {

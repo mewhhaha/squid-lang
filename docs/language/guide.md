@@ -2404,11 +2404,10 @@ A root is unique after it is bound to an array literal, a comprehension,
 `values.copy`, or a fresh `@array` result (`fill`, `generate`, `set`, `concat`,
 `slice`, `flatten`), and it stays unique across its own `:=` updates. A record
 local is unique along a path when every array the path passes through is. The
-root stops being unique, for the rest of the path that follows, once the same
-version is bound to another name or a pattern, captured, passed to a call or
-constructor, placed in a literal or record, returned or broken out, or read out
-as an array-holding element or field (`let row = grid[r]`). Reading a plain
-element or the length does not alias it.
+root can be borrowed through another name, a pattern, a closure or an
+element such as `let row = grid[r]`. While that reader is live, an update
+must leave everything it can observe unchanged. Reading a plain element
+or the length does not create an alias.
 
 A value moves at its local's last read. When the local is named for the last
 time and that read binds it to another name, puts it in a record, an array or
@@ -2423,6 +2422,20 @@ unique; what crosses a call is described under "Ownership across calls" below.
 Branches keep uniqueness only when every arm that continues keeps it; an arm
 that returns contributes nothing. A loop carry is unique when its first value
 and every value it carries back are.
+
+When a local array or sequence owns its rows all the way down, you can
+take one row on the container's last read. A direct binding or return
+can use indexing or `.at`. The caller of `second` below can update the
+result in place. If you also need the original collection, use
+`(rows.at 1).copy` to make an independent row.
+
+```squid
+func second (n: U32): #[U32] =>
+  let rows: ~[#[U32]] = produce collect:
+    yield #[n]
+    yield #[n + 1]
+  return rows.at 1
+```
 
 You can read back a number or Boolean you just assigned to a field. For
 example, after `box.serial := next_serial self` and `world.box := box`,

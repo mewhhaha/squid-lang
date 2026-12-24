@@ -60,3 +60,28 @@ io named (n: U32): #[U32] =>
   ys[0][0] := 25
   zs[0][0] := 26
   return #[base[0], xs[0][0], xs[1][0], ys[0][0], ys[1][0], zs[0][0], zs[1][0]]
+
+func second (n: U32): #[U32] =>
+  let rows: ~[#[U32]] = produce collect:
+    yield #[n]
+    yield #[n + 1]
+  return rows.at 1
+
+func packed (base: #[U32]): %[#[U32]] =>
+  return collect (fresh_rows 2 base)
+
+io last_row (n: U32): #[U32] =>
+  let rows = #[#[n], #[n + 1]]
+  let first = rows.at 0
+  let next = second n
+  let base = #[n]
+  let packed_rows = packed base
+  if first.is_empty or next.is_empty: return #[]
+  first[0] := self + 2
+  next[0] := self + 3
+  let total = 0u32
+  for row := in packed_rows:
+    if row.is_empty: return #[]
+    row[0] := self + 4
+    total := self + row[0]
+  return #[base[0], first[0], next[0], total]
