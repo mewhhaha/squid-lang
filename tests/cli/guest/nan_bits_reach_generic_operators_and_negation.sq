@@ -16,6 +16,12 @@ func P.high (a: P): U32 => raw a >> 16
 type Look a is trait = { peek: a -> U32 }
 const P.Look: Look P = { peek: raw }
 
+type Once is data = $Once { p: P }
+func Once.stream_from (o: Once) -> (offset: U32): [U32] => produce:
+  let $Once { p } = o
+  for _ in offset..1:
+    yield raw p
+
 func same a -> b => a == b
 func other a -> b => a != b
 func apart a -> b => a - b
@@ -23,6 +29,11 @@ func scale b => 2.0 * b
 func high a => a.high
 func peek a => a.peek
 func negate a => a.neg
+func drain xs: U32 =>
+  let total = 0
+  for x in xs:
+    total := self + x
+  return total
 
 func nan (n: U32): F32 =>
   let zero = U32.to_f32 (n & 0)
@@ -44,6 +55,7 @@ func observe (x: F32) -> (mode: U32): U32 =>
     let $P { x: y } = scale p
     return F32.to_u32 y
   if mode == 8: return (negate x).to_bits
+  if mode == 9: return drain ($Once { p })
   let (lane, _, _, _) = simd.f32_neg (simd.f32_splat x)
   return lane.to_bits
 

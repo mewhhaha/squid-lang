@@ -847,7 +847,7 @@ fn enqueueFloatCheckTarget(
 }
 // Queue every implementation of a member, for code that may be used at any
 // type: associated ones, private ones too, and those inside trait constants.
-fn enqueueMember(
+recursive fn enqueueMember(
     g: Generator&,
     name: Chars,
     queue: BindingRef[>..<]&,
@@ -857,6 +857,8 @@ fn enqueueMember(
     emit::ensureAssociatedIndex(g);
     let key_part, known = g.types.findName(name);
     if known && !enqueueAssociated(g, key_part, true, queue, visited) { return false; }
+    // Traversal falls back to `drive_suffix` for a type with only `stream_from`.
+    if name == "drive_steps" && !enqueueMember(g, "drive_suffix", queue, visited) { return false; }
     for unit in g.units {
         for member in unit.implementation_members {
             let spelling = unit.fieldSpelling(member.name);

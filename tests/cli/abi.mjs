@@ -342,7 +342,7 @@ for (const name of ["numeric_array_callbacks_preserve_retained_packets_and_recov
   invoke("squid:proc_init:hidden", 1);
   const bits = [
     1, 0, 0x7fc0, 0xffc00000, 0xffc00000,
-    0x7fc00000, 0x7fc0, 0x7fc2, 0xffc00000, 0xffc00000,
+    0x7fc00000, 0x7fc0, 0x7fc2, 0xffc00000, 0x7fc00000, 0xffc00000,
   ];
   assert.deepEqual(bits.map((_, mode) => invoke("squid:proc_step:hidden", mode) >>> 0), bits);
 }
