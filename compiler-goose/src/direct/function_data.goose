@@ -425,7 +425,7 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     // An update of a field copies the record itself.
     let saved_place_read = f.place_read;
-    if m.updateSelectors(id).len > 0 { f.place_read = handlerStateRoot(g, f, m, info.root); }
+    if m.updateSelectors(id).len > 0 || m.updatePath(id).len > 0 { f.place_read = handlerStateRoot(g, f, m, info.root); }
     let root, error = expr(g, f, info.root);
     f.place_read = saved_place_read;
     if error != Error.none { return root, error; }

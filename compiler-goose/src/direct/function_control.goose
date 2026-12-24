@@ -4303,7 +4303,7 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if terr != Error.none { return neverVal(), terr; }
     let current = g.reserveVals(carries.len);
     for carry, at in carries {
-        let value, present, rerr = readBindingVal(g, f, carry.incoming, id);
+        let value, present, rerr = readBindingValue(g, f, carry.incoming, id);
         if rerr != Error.none { return neverVal(), rerr; }
         if !present { return neverVal(), g.fail(m, id, "#for carry without an incoming value"); }
         g.s.vals[current.start + at] = value;
@@ -4352,7 +4352,7 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if ierr != Error.none { f.loop_depth -= 1; return iter_val, ierr; }
             if iter_val.ty == wasmty::never { f.loop_depth -= 1; return neverVal(), Error.none; }
             for carry, at in carries {
-                let bv, ok, berr = readBindingVal(g, f, carry.backedge, id);
+                let bv, ok, berr = readBindingValue(g, f, carry.backedge, id);
                 if berr != Error.none { f.loop_depth -= 1; return neverVal(), berr; }
                 if ok { g.s.vals[current.start + at] = bv; }
             }
@@ -4471,7 +4471,7 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 continue;
             }
             for carry, at in carries {
-                let bv, ok, berr = readBindingVal(g, f, carry.backedge, id);
+                let bv, ok, berr = readBindingValue(g, f, carry.backedge, id);
                 if berr != Error.none { f.loop_depth -= 1; f.env = saved_env; return neverVal(), berr; }
                 if ok { g.s.vals[current.start + at] = bv; }
             }
@@ -4519,7 +4519,7 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if ierr != Error.none { f.loop_depth -= 1; return iter_val, ierr; }
             if iter_val.ty == wasmty::never { f.loop_depth -= 1; return neverVal(), Error.none; }
             for carry, at in carries {
-                let bv, ok, berr = readBindingVal(g, f, carry.backedge, id);
+                let bv, ok, berr = readBindingValue(g, f, carry.backedge, id);
                 if berr != Error.none { f.loop_depth -= 1; return neverVal(), berr; }
                 if ok { g.s.vals[current.start + at] = bv; }
             }
@@ -4821,7 +4821,7 @@ recursive fn comptimeDefaultNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 }
 
 fn deliverComptimeCarry(g: Generator&, f: Fn&, binding: u32, slot: i64, id: u32) -> Error {
-    let value, present, error = readBindingVal(g, f, binding, id);
+    let value, present, error = readBindingValue(g, f, binding, id);
     if error != Error.none { return error; }
     if !present { return g.fail(g.units[f.unit - 1], id, "#for carry without a value at field exit"); }
     let dest = g.s.vals[slot];
@@ -21031,13 +21031,18 @@ recursive fn emitUpdateLoopBody(
     update_wb_depth = wb_mark;
     if berr != Error.none { return berr; }
     if body.ty != wasmty::never {
+        // Carries can trade places, so read them all before writing any.
+        let next = g.reserveVals(carries.len - 1);
         for ci in 1..carries.len {
-            let value, present, rerr = readBindingVal(g, f, carries[ci].backedge, id);
+            let value, present, rerr = readBindingValue(g, f, carries[ci].backedge, id);
             if rerr != Error.none { return rerr; }
             if !present { return g.fail(m, id, "loop carry without a backedge value"); }
-            let cerr = copy(g, f, value, g.s.vals[iteration.start + ci], id);
-            if cerr != Error.none { return cerr; }
+            g.s.vals[next.start + ci - 1] = value;
         }
+        let current = Vals { iteration.start + 1, iteration.len - 1 };
+        let plain = Words { slots.start + 1, slots.len - 1 };
+        let assigned = assignCarries(g, f, next, current, plain, 0xffffffff, 0, 0, id);
+        if assigned != Error.none { return assigned; }
     }
     close(g, f); // iter_end
     return Error.none;
@@ -21187,7 +21192,7 @@ recursive fn emitUpdateLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
     // Carries 1.. are outer user carries.
     for ci in 1..carries.len {
         let carry = carries[ci];
-        let initial, present, rerr = readBindingVal(g, f, carry.incoming, id);
+        let initial, present, rerr = readBindingValue(g, f, carry.incoming, id);
         if rerr != Error.none { return neverVal(), rerr; }
         if !present { return neverVal(), g.fail(m, id, "loop carry without an incoming value"); }
         refine(g, f, m.binding(carry.iteration).ty, initial.ty);

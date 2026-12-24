@@ -98,3 +98,40 @@ io state_result (n: U32): U32 =>
   let (w, k) = do (@effect.state (State.get Big) (State.set Big) (big 1)):
     break large_state n
   return k * 1000 + val w
+
+const updating: Ops = handler:
+  let a = big 1
+  func run n =>
+    let xs: #[U32] = #[1, 2]
+    for x := in xs:
+      let old = a
+      a.n := self + n
+      x := old.n
+    return (xs.at 0) * 100 + xs.at 1
+io update_loop (n: U32): U32 => return (once.handle updating).run n
+
+const unrolled: Ops = handler:
+  let a = big 1
+  func run n =>
+    let t = 0
+    #for i in 0..3:
+      let old = a
+      a.n := self + n
+      t := self * 100 + old.n + i
+    let last = a
+    a.n := self + 100
+    return t * 1000 + last.n
+io comptime_loop (n: U32): U32 => return (once.handle unrolled).run n
+
+const counting: Ops = handler:
+  let a = big 1
+  func run n =>
+    a.n := self + 1
+    return a.n
+func many (n: U32): U32 ! { Ops } =>
+  let t = 0
+  for i in 0..n:
+    use r <- Ops.run i
+    t := self + r
+  return t
+io field_writes (n: U32): U32 => return (many.handle counting).run n

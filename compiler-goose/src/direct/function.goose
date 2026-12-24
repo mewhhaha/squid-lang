@@ -2730,6 +2730,16 @@ fn readBindingVal(g: Generator&, f: Fn&, binding: u32, id: u32) -> Val, bool, Er
     let loaded, error = readFlat(g, f, w(g, bound, 0), 0, elem_ty, id);
     return loaded, true, error;
 }
+// The value of a name that the caller binds or carries on. Handler state is
+// copied out of its cell, so later writes leave the value alone.
+fn readBindingValue(g: Generator&, f: Fn&, binding: u32, id: u32) -> Val, bool, Error {
+    let bound, present, error = readBindingVal(g, f, binding, id);
+    if error != Error.none || !present { return bound, present, error; }
+    let _, is_cell = withCellType(g, f, binding);
+    if !is_cell { return bound, true, Error.none; }
+    let copied, copy_error = snapshotBox(g, f, bound, id);
+    return copied, true, copy_error;
+}
 fn writeWithCell(g: Generator&, f: Fn&, cell_addr: u32, elem_ty: Ty, value: Val, id: u32) -> Error {
     if cell_addr == f.loop_cell.address {
         lget(g, w(g, value, 0)); lset(g, w(g, f.loop_cell.value, 0));

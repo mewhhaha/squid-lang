@@ -169,3 +169,19 @@ io closures_in_array (n: U32): U32 =>
   for g in gs:
     t := self * 10 + g 0
   return t
+
+io swap_in_update_loop (n: U32): U32 =>
+  let xs: #[U32] = #[i | i <- 0..n]
+  let a = big 1
+  let b = big 2
+  let c = 3
+  let d = 4
+  for x := in xs:
+    let was = a
+    a := b
+    b := was
+    let old = c
+    c := d
+    d := old
+    x := self + 1
+  return a.n * 1000 + b.n * 100 + c * 10 + d
