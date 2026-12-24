@@ -8221,12 +8221,60 @@ recursive fn carryMemoryMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], ex
     return Error.none;
 }
 
+// The boxed carries are copied to their slots one by one. A value that lies in
+// the slot of an earlier one is copied to its spare block first.
+fn stageCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Words, id: u32) -> Error {
+    for at in 1..(values.len as i64) {
+        let spare = g.s.words[slots.start + at];
+        if spare < carry_spare { continue; }
+        let value = g.s.vals[values.start + at];
+        if value.ty == wasmty::never || w(g, value, 0) == w(g, g.s.vals[targets.start + at], 0) { continue; }
+        let bytes, error = blockBytes(g, f, value.ty, id);
+        if error != Error.none { return error; }
+        let from = local32(g, f);
+        lget(g, w(g, value, 0));
+        lset(g, from);
+        var tests: i64 = 0;
+        for earlier in 0..at {
+            if g.s.words[slots.start + earlier] == 0 { continue; }
+            let slot = g.s.vals[targets.start + earlier];
+            let held, error = blockBytes(g, f, slot.ty, id);
+            if error != Error.none { return error; }
+            if held < bytes { continue; }
+            lget(g, from);
+            lget(g, w(g, slot, 0));
+            op(g, OP_i32_sub);
+            i32Const(g, held);
+            op(g, OP_i32_lt_u);
+            if tests > 0 { op(g, OP_i32_or); }
+            tests += 1;
+        }
+        if tests == 0 { continue; }
+        let inside = open(g, f, OP_if_);
+        memoryCopy(g, spare - carry_spare, 0, from, bytes);
+        lget(g, spare - carry_spare);
+        lset(g, from);
+        close(g, f);
+        g.s.vals[values.start + at] = valOf1(g, value.ty, from);
+    }
+    return Error.none;
+}
+// A loop's `slots` hold 0 for a plain carry, 1 for a boxed one, and
+// `carry_spare` plus a local for a boxed one with a spare block.
+let carry_spare: u32 = 2;
+
 // `unchanged` is a local to leave 1 in when every boxed carry has the words
 // its slot already held, and 0 otherwise (0xffffffff: nobody asks).
 // A word that differs still counts as unchanged when it cannot be an address
 // in the iteration's own memory: it is below both of the iteration's marks
 // (`owner_mark`, `stack_mark`), as a count or an older address is.
-fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Words, unchanged: u32, owner_mark: u32, stack_mark: u32, id: u32) -> Error {
+// `values` may be the slots of other carries, as when a loop swaps two of them,
+// unless they come from `before` the loop.
+fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Words, unchanged: u32, owner_mark: u32, stack_mark: u32, id: u32, before: bool = false) -> Error {
+    if !before {
+        let staged = stageCarries(g, f, values, targets, slots, id);
+        if staged != Error.none { return staged; }
+    }
     let plain_values = g.reserveVals(values.len);
     let plain_targets = g.reserveVals(values.len);
     var plain: u32 = 0;
@@ -21266,6 +21314,14 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 g.s.words[slots.start + at] = 1;
                 let reserved, error = newBlock(g, f, value.ty, id);
                 if error != Error.none { return neverVal(), error; }
+                for earlier in 0..at {
+                    if g.s.words[slots.start + earlier] == 0 { continue; }
+                    let spare, error = newBlock(g, f, value.ty, id);
+                    if error != Error.none { return neverVal(), error; }
+                    g.s.words[slots.start + at] = carry_spare + spare;
+                    break;
+                }
+                f.newest_block = 0xffffffff;
                 g.s.vals[iteration.start + at] = valOf1(g, value.ty, reserved);
             } else if canShadowSimdCarry(g, m, info.body, carries[at], value) {
                 let current = freshV128Shadow(g, f, value.ty);
@@ -21282,7 +21338,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if error != Error.none { return neverVal(), error; }
             g.s.vals[outgoing.start + at] = after;
         }
-        let assigned = assignCarries(g, f, incoming, iteration, slots, 0xffffffff, 0, 0, id);
+        let assigned = assignCarries(g, f, incoming, iteration, slots, 0xffffffff, 0, 0, id, true);
         if assigned != Error.none { return neverVal(), assigned; }
         // Soundly propagate aggregate/top-level direct-view memory provenance into
         // loop carries when the loop body cannot introduce a view of a different kind.

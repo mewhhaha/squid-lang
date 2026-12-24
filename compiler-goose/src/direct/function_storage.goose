@@ -30,7 +30,8 @@ fn flatBytes(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> u32, Error {
 fn newBlock(g: Generator&, f: Fn&, ty: Ty, id: u32) -> u32, Error {
     let bytes, error = blockBytes(g, f, ty, id);
     if error != Error.none { return 0, error; }
-    return allocate(g, f, bytes), Error.none;
+    f.newest_block = allocate(g, f, bytes);
+    return f.newest_block, Error.none;
 }
 // Bytes of a boxed value's block.
 fn blockBytes(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> u32, Error {
@@ -162,14 +163,12 @@ fn emitValueTag(g: Generator&, f: const Fn&, value: Val, id: u32) -> Error {
     return Error.none;
 }
 // Outlines a cold variant payload into a 4-byte pointer local. If `declared` is
-// already a copiedBox (immutable block pointer), reuses its pointer directly with
-// zero allocation and zero copy.
+// a copiedBox in the newest block, as a literal is, reuses that block. Another
+// block can be a slot that changes later (a loop's carry, an array element).
 fn emitOutlinePayload(g: Generator&, f: Fn&, payload: Val, declared: Ty, id: u32) -> u32, Error {
     let is_cb, cberr = copiedBox(g, f, declared, id);
     if cberr != Error.none { return 0, cberr; }
-    if is_cb {
-        return w(g, payload, 0), Error.none;
-    }
+    if is_cb && w(g, payload, 0) == f.newest_block { return f.newest_block, Error.none; }
     let bytes, berr = flatBytes(g, f, declared, id);
     if berr != Error.none { return 0, berr; }
     let ptr = allocate(g, f, bytes);

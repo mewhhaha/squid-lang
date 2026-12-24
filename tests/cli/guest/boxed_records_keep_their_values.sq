@@ -1,0 +1,143 @@
+// A record of more than 16 words lives in a block, and a loop keeps each of its
+// records in a slot. Records that trade slots, or that are stored in another
+// value before a later pass changes them, keep the value they had.
+type Opt is data = | $No | $Got Wide
+type Wide is data = $Wide { f0: U32, f1: U32, f2: U32, f3: U32, f4: U32, f5: U32, f6: U32, f7: U32, f8: U32, f9: U32, f10: U32, f11: U32, f12: U32, f13: U32, f14: U32, f15: U32, f16: U32, f17: U32, f18: U32 }
+type Pair is data = $Pair { x: Wide, y: Wide }
+func wide (n: U32): Wide => $Wide { f0: n, f1: 1, f2: 1, f3: 1, f4: 1, f5: 1, f6: 1, f7: 1, f8: 1, f9: 1, f10: 1, f11: 1, f12: 1, f13: 1, f14: 1, f15: 1, f16: 1, f17: 1, f18: n * 2 }
+type Big is data = $Big { a: #[U32], b: #[U32], c: #[U32], d: #[U32], e: #[U32], f: #[U32], g: #[U32], h: #[U32], k: #[U32], n: U32 }
+type Keep is data = | $Empty | $Small #[U32] | $Has Big
+type Two is data = $Two { x: Keep, y: Keep }
+
+func big (n: U32): Big => $Big { a: #[n], b: #[1], c: #[1], d: #[1], e: #[1], f: #[1], g: #[1], h: #[1], k: #[1], n: n }
+func val (b: Big): U32 => b.n * 1000 + b.a.at 0
+func read (k: Keep): U32 =>
+  case k of
+    $Empty => 1000000
+    $Small s => s.length
+    $Has b => b.n * 1000 + b.a.at 0
+
+io option (n: U32): U32 =>
+  let s = wide 1
+  let o: Opt = $No
+  for i in 0..n:
+    if i == 1:
+      o := $Got s
+    s.f0 := self + 10
+  return s.f0 + case o of
+    $Got w => w.f0 * 1000
+    $No => 7
+
+io rows (n: U32): U32 =>
+  let s = wide 1
+  let xs: #[Wide] = #[]
+  for i in 0..n:
+    xs := self.push s
+    s.f0 := self + 10
+  let t = 0
+  for x in xs:
+    t := self * 7 + x.f0
+  return t
+
+io inner (n: U32): U32 =>
+  let p = $Pair { x: wide 1, y: wide 2 }
+  let s = wide 5
+  for i in 0..n:
+    let t = p.x
+    p.x := p.y
+    p.y := s
+    s := t
+    p.x.f0 := self + 1
+  return p.x.f0 + p.y.f0 * 100 + s.f0 * 10000
+
+io project (n: U32): U32 =>
+  let p = $Pair { x: wide 1, y: wide 2 }
+  let s = wide 5
+  for i in 0..n:
+    let was = p
+    p := $Pair { x: s, y: was.x }
+    s := was.y
+  return p.x.f0 + p.y.f0 * 100 + s.f0 * 10000
+
+io through (n: U32): U32 =>
+  let s = wide 5
+  let p = $Pair { x: wide 1, y: wide 2 }
+  let i = 0
+  while i < n:
+    let q = p.x
+    p := $Pair { x: p.y, y: s }
+    s := q
+    i := self + 1
+  return p.x.f0 + p.y.f0 * 100 + s.f0 * 10000
+
+io branch (n: U32): U32 =>
+  let a = wide 1
+  let b = wide 2
+  for i in 0..n:
+    let t = if i % 2 == 0 then a else b
+    a.f0 := self + 5
+    b := t
+  return a.f0 * 100 + b.f0
+
+io swap (n: U32): U32 =>
+  let a = big 1
+  let b = big 2
+  for i in 0..n:
+    let t = a
+    a := b
+    b := t
+  return val a * 10 + val b
+
+io lag (n: U32): U32 =>
+  let a = big 1
+  let b = big 2
+  for i in 0..n:
+    b := a
+    a := big (i + 10)
+  return val a * 10 + val b
+
+io snapshot (n: U32): U32 =>
+  let a = big 1
+  let b = big 2
+  for i in 0..n:
+    if i == 2:
+      b := a
+    a.n := self + 1
+    a.a := #[i + 100]
+  return val a * 10 + val b
+
+io boxed_in_list (n: U32): U32 =>
+  let a = big 1
+  let ks: #[Keep] = #[]
+  for i in 0..n:
+    if i < 3:
+      ks := self.push ($Has a)
+    a.n := self + 1
+  let t = 0
+  for k in ks:
+    t := self * 7 + read k
+  return t
+
+io update_field (n: U32): U32 =>
+  let a = big 1
+  let two = $Two { x: $Empty, y: $Empty }
+  for i in 0..n:
+    if i % 4 == 2:
+      two.x := $Has a
+    if i % 4 == 3:
+      two.y := two.x
+    a.n := self + 1
+  return read two.x * 3 + read two.y
+
+io on_continue (n: U32): U32 =>
+  let a = big 1
+  let b = big 2
+  let t = 0
+  for i in 0..n:
+    if i % 3 != 2:
+      let was = a
+      a := b
+      b := was
+      continue
+    t := self + val a
+  return val a * 10 + val b + t

@@ -472,6 +472,8 @@ struct Fn {
     reuse_block: u32 = 0,
     reuse_ty: Ty = 0,
     reuse_preexisting: bool = false,
+    // The local of the block `newBlock` made last, unless it is a slot.
+    newest_block: u32 = 0xffffffff,
     boxed_noop_alias: bool = false,
     // The module of this body, as `g.units[unit - 1]`.
     unit: u32,
