@@ -242,7 +242,10 @@ struct Body {
     is_kernel: bool = false,
     test_kind: u8 = 0,
     test_name: Name = Name {..},
-    test_line: u32 = 0
+    test_line: u32 = 0,
+    // For an implementation's member with type parameters: which of its
+    // results hold a part of an input, in the form of `Node.borrow`.
+    lent_result: u32 = 0
 }
 struct CallInfo {
     target: BindingRef,
@@ -256,6 +259,9 @@ struct Call {
     arguments: const Id[:],
     own: u32 = 0
 }
+// A step in the search for inputs that a result can hold. It counts if call
+// or selection `test` preserves the loan of `argument`, or without a test.
+struct LoanEdge { from: u32, to: u32, test: Id = 0, argument: Id = 0 }
 struct Merge {
     node: Id,
     result: BindingId,

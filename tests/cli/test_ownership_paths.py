@@ -527,6 +527,192 @@ io run (n: U32): U32 =>
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
 
+    def test_trait_results_belong_to_the_caller(self):
+        self.compile((FIXTURES / "trait_results.sq").read_text())
+        for n in (0, 7, 0xFFFFFFFF):
+            for name, result in (("traits", [2, 2, n, 1, n]), ("containers", [2, n, 2, 1, n]), ("closures", [3, 9, 1, n])):
+                with self.subTest(name=name, n=n):
+                    self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
+        refused = (FIXTURES / "trait_results_refused.sq").read_text()
+        self.compile(refused, "result_not_owned")
+        for body, code in (
+            ("Get [Box a, a] = { get: func b => b.whole }", "result_not_owned"),
+            ("Get [Box a, a] = { get: Box.whole }", "lent_result_value"),
+            ("Get [Box #[U32], #[U32]] = { get: Box.whole }", "lent_result_value"),
+            ("Get [Box a, a] = { get: later 3 }", "lent_result_value"),
+            ("Get [Box #[U32], #[U32]] = { get: later 3 }", "lent_result_value"),
+            ("Get [Box a, a] = { get: if true then Box.whole else Box.whole }", "lent_result_value"),
+        ):
+            for call in ("Get.get box", "box |> Get.get", "pull box", "apply Get.get box"):
+                with self.subTest(body=body, call=call):
+                    guest = refused.replace("Get [Box a, a] = { get: func b => b.items }", body)
+                    guest = guest.replace("Get.get box", call).replace("io run", """func Box.whole (b: Box a): a => b.items
+func later _n -> (b: Box a): a => b.items
+func pull x => Get.get x
+func apply (f: Box #[U32] -> #[U32]) -> (x: Box #[U32]): #[U32] => f x
+
+io run""")
+                    self.compile(guest, code)
+
+    def test_trait_results_built_from_parts(self):
+        source = """import * as iter from "std/iter"
+type Box a is data = $Box { items: a }
+type Get [a, b] is trait = { get: a -> b }
+const Box.Get: Get [Box a, #[a]] = { get: make }
+func make (b: Box a): #[a] =>
+  BODY
+
+func gather (b: Box a) -> (own rows: #[a]) -> (n: U32): #[a] =>
+  if n == 0 then rows else gather b (rows.push b.items) (n - 1)
+
+io run (n: U32): U32 =>
+  let box = $Box { items: ITEM }
+  let rows: #[TYPE] = Get.get box
+  return rows.length
+"""
+        for body, length in (
+            ("return @array.generate 2 (func _i => b.items)", "2"),
+            ("let rows = #[b.items]\n  rows[0] := b.items\n  return rows", "1"),
+            ("return #[k | k <- #[b.items, b.items]]", "2"),
+            ("return gather b #[] 2", "2"),
+            ("let rows = #[b.items, b.items]\n  let (rest, _) = rows.pop\n  return rest", "1"),
+            ("let rows = #[b.items]\n  rows := self.push (@copy b.items)\n  return rows", "2"),
+            ("let pair = (#[b.items], 1u32)\n  let (rows, _) = pair\n  return rows", "1"),
+            ("return iter.collect_array (iter.from_array #[b.items])", "1"),
+            ("return #[b.items | _k <- (iter.from_array #[1, 2])]", "2"),
+        ):
+            with self.subTest(body=body):
+                guest = source.replace("BODY", body)
+                self.compile(guest.replace("ITEM", "n").replace("TYPE", "U32"))
+                self.assertEqual(cli("run", self.module, "run", "5"), length)
+                self.compile(guest.replace("ITEM", "#[n]").replace("TYPE", "#[U32]"), "lent_result_value")
+
+    def test_implementation_that_walks_a_tree(self):
+        source = """type Tree a is data = $Node { l: Tree a, v: a, r: Tree a } | $Leaf
+type Show a is trait = { show: a -> #[U8] }
+const U32.Show: Show U32 = { show: func n => #[n.to_u8, 1] }
+func path (t: Tree a): #[U8] where { Show a } =>
+  let out = #[]
+  let cur = t
+  for i in 0..9:
+    case cur of
+      $Node { l, v, r } =>
+        out := Array.extend self (Show.show v)
+        cur := if i % 2 == 0 then l else r
+      $Leaf => cur := self
+  return out
+const Tree.Show: Show (Tree a) where { Show a } = { show: path }
+
+io run (n: U32): U32 =>
+  let leaf: Tree U32 = $Leaf
+  let tree = $Node { l: $Node { l: leaf, v: n, r: leaf }, v: n, r: leaf }
+  return (Show.show tree).length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "4")
+
+    def test_loan_passed_through_consuming_calls(self):
+        source = """type Box a is data = $Box { items: a }
+type Get [a, b] is trait = { get: a -> b }
+func wrap (own x: a): #[a] => #[x]
+func unbox (own b: Box a): a => b.items
+const Box.Get: Get [Box #[a], #[a]] = { get: func b =>
+  let q = $Box { items: @copy (b.items.at 0) }
+  return wrap (unbox q) }
+
+io run (n: U32): U32 =>
+  let rows: #[#[U32]] = Get.get ($Box { items: #[#[n], #[n, n]] })
+  return rows.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "1")
+        lent = source.replace("@copy (b.items.at 0)", "b.items.at 0")
+        self.compile(lent, "result_not_owned")
+        self.compile(lent.replace("return wrap (unbox q)", "let v = unbox q\n  return wrap v"), "result_not_owned")
+        lent = lent.replace("const Box.Get", "type Into [a, b] is trait = { into_: own a -> b }\n"
+                            "const Box.Into: Into [Box a, a] = { into_: func q => q.items }\nconst Box.Get")
+        self.compile(lent.replace("return wrap (unbox q)", "let v: a = Into.into_ q\n  return wrap v"), "result_not_owned")
+
+    def test_long_implementation_that_copies(self):
+        pushes = "".join(f"    if n > {k}: out := Array.push self (@copy row)\n" for k in range(40))
+        source = """type Box a is data = $Box { items: a }
+type Get [a, b] is trait = { get: a -> b }
+const Box.Get: Get [Box #[a], #[a]] = { get: func b =>
+  let out = #[]
+  let n = b.items.length
+  for row in b.items:
+PUSHES  return out }
+
+io run (n: U32): U32 =>
+  let box = $Box { items: #[#[n], #[n, n]] }
+  let rows: #[#[U32]] = Get.get box
+  return rows.length
+""".replace("PUSHES", pushes)
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "4")
+        self.compile(source.replace("n > 39: out := Array.push self (@copy row)", "n > 39: out := Array.push self row"),
+                     "result_not_owned")
+
+    def test_trait_member_that_returns_a_function(self):
+        refused = (FIXTURES / "trait_results_refused.sq").read_text()
+        refused = refused.replace("let row: #[U32] = Get.get box", "let read: U32 -> #[U32] = Get.get box\n  let row = read 1")
+        refused = refused.replace("io run", "func Box.part (b: Box a) -> (_k: U32): a => b.items\n\nio run")
+        for body, code in (
+            ("{ get: func b -> _k => b.items }", "result_not_owned"),
+            ("{ get: func b => b.part }", "result_not_owned"),
+            ("{ get: Box.part }", "lent_result_value"),
+        ):
+            with self.subTest(body=body):
+                guest = refused.replace("Get [Box a, a] = { get: func b => b.items }", "Get [Box a, U32 -> a] = " + body)
+                self.compile(guest, code)
+
+    def test_trait_member_takes_its_input_over(self):
+        source = """type Box a is data = $Box { items: a }
+func grow (own row: #[U32]) => row.push 9u32
+type Take [a, b, c] is trait = { take: a -> own b -> c }
+const Box.Take: Take [HEAD] = { take: func k -> b => b.items }
+func pull k -> (own b) => Take.take k b
+
+io run (n: U32): U32 =>
+  let box = $Box { items: #[n] }
+  let row: #[U32] = CALL
+  return (grow row).length + box.items.length
+"""
+        for head in ("Box a, Box a, a", "Box #[U32], Box #[U32], #[U32]"):
+            source_ = source.replace("HEAD", head)
+            with self.subTest(head=head):
+                self.compile(source_.replace("CALL", "Take.take box (@copy box)"))
+                self.assertEqual(cli("run", self.module, "run", "5"), "3")
+                self.compile(source_.replace("CALL", "Take.take (@copy box) box"), "spent_value")
+                self.compile(source_.replace("k -> b => b.items", "k -> b => k.items")
+                             .replace("CALL", "Take.take box (@copy box)"), "result_not_owned")
+                lent = source_.replace("io run", "func edit (x: Box #[U32]): #[U32] => TAKE\n\nio run").replace("CALL", "edit box")
+                for call in ("Take.take (@copy x) x", "pull (@copy x) x"):
+                    self.compile(lent.replace("TAKE", call), "own_argument")
+
+    def test_reverse_operator_in_a_helper(self):
+        source = """type Box a is data = $Box { items: a }
+func Box.radd (n: U32) -> (b: Box a): a => b.items
+func Box.rmul (n: U32) -> (b: Box a): Box a => b
+func grow (own row: #[U32]) => row.push 9u32
+func add n -> x => n + x
+
+io run (n: U32): U32 =>
+  let box = $Box { items: #[n] }
+  return edit box
+
+func edit (x: Box #[U32]) => (grow (add 3u32 x)).length
+"""
+        self.compile(source, "own_argument")
+        self.compile(source.replace("=> n + x", "=> n + (n * x)"), "own_argument")
+
+    def test_partial_reader_given_to_an_inferred_member(self):
+        source = (FIXTURES / "trait_results.sq").read_text()
+        part = source.replace("fresh box -> k => box.fresh k", "fresh box -> k => box.part k")
+        self.compile(part, "lent_result_value")
+        self.compile(part.replace("(box.each (fresh box))", "(go box (fresh box))")
+                     .replace("func grow_each", "func go x -> f => x.each f\nfunc grow_each"), "lent_result_value")
+
     def test_copy_keeps_nested_views_borrowed(self):
         source = """func save (values: #[a]): #[a] => @copy values
 io run (n: U32): U32 =>

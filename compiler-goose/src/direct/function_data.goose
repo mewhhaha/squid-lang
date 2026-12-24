@@ -2428,8 +2428,7 @@ fn borrowedInput(g: Generator&, f: Fn&, m: const Module&, mark: u32, receiver: u
             input = part;
             let ty, error = g.types.lower(m, m.typeOf(input), f.env);
             if error != Error.none { g.dropFailure(); continue; }
-            var walked: Ty[>..<] = [];
-            borrowed = ownsArray(g, ty, walked);
+            borrowed = holdsArray(g, ty);
         } else {
             if at >= words.len { return input; }
             let argument = words[at];
@@ -2466,6 +2465,121 @@ recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
         _ => { return false; },
     }
 }
+// Finds a part of a member's result that can hold a part of an input at these
+// types, or 0. A function counts as what it returns in the end.
+fn lentPart(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
+    let words = m.borrowedIf(mark);
+    var at: i64 = 0;
+    while at < words.len {
+        let part = words[at];
+        let edges = words[at + 2..at + 2 + (words[at + 1] as i64) * 4];
+        at += 2 + edges.len;
+        let ty, error = g.types.lower(m, m.typeOf(part), f.env);
+        if error != Error.none { g.dropFailure(); } else if !holdsArray(g, finalResult(g, ty)) { continue; }
+        if reachesInput(g, f, m, edges) { return part; }
+    }
+    return 0;
+}
+fn reachesInput(g: Generator&, f: Fn&, m: const Module&, edges: const u32[:]) -> bool {
+    var states: i64 = 2;
+    for index in 0..edges.len { if index % 4 < 2 { states = max(states, edges[index] as i64 + 1); } }
+    // The edges of each state, as a list. 0 ends it.
+    var first: u32[>..<] = [];
+    first.resize(states, 0);
+    var next: u32[>..<] = [];
+    for index in 0..edges.len / 4 {
+        let from = edges[index * 4];
+        next.push(first[from]);
+        first[from] = (index as! u32) + 1;
+    }
+    var seen: bool[>..<] = [];
+    seen.resize(states, false);
+    var open: u32[>..<] = [];
+    open.push(0);
+    seen[0] = true;
+    while open.len != 0 {
+        let state = open[open.len - 1];
+        open.pop();
+        var edge = first[state];
+        while edge != 0 {
+            let at = (edge as i64 - 1) * 4;
+            edge = next[edge - 1];
+            let to = edges[at + 1];
+            if seen[to] || (edges[at + 2] != 0 && !preservesBorrow(g, f, m, edges[at + 2], edges[at + 3])) { continue; }
+            if to == 1 { return true; }
+            seen[to] = true;
+            open.push(to);
+        }
+    }
+    return false;
+}
+fn holdsArray(g: Generator&, ty: Ty) -> bool {
+    var walked: Ty[>..<] = [];
+    return ownsArray(g, ty, walked);
+}
+// Whether a collection whose own storage was given away still holds arrays.
+fn holdsRows(g: Generator&, ty: Ty) -> bool {
+    let n = g.types.node(ty);
+    if n.tag == wasmty::Tag.array || n.tag == wasmty::Tag.packed || n.tag == wasmty::Tag.seq { return holdsArray(g, n.a); }
+    return holdsArray(g, ty);
+}
+fn finalResult(g: const Generator&, ty: Ty) -> Ty {
+    var result = ty;
+    while tagOf(g, result) == wasmty::Tag.function { result = g.types.node(result).b; }
+    return result;
+}
+// Lists the types that `ty` is made of.
+fn partTypes(g: Generator&, ty: Ty, parts: Ty[>..<]&) {
+    parts.push(ty);
+    var at: i64 = 0;
+    while at < parts.len {
+        let part = parts[at];
+        at += 1;
+        let n = g.types.node(part);
+        var next: Ty[>..<] = [];
+        match n.tag {
+            array, packed, seq => { next.push(n.a); },
+            tuple => { for index in 0..(n.b as i64) { next.push(g.types.words[n.a + index]); } },
+            record => { for index in 0..(n.b as i64) { next.push(g.types.recordField(part, index).ty); } },
+            nominal => {
+                if isPreludeStringDirect(g, part) { continue; }
+                let cases, error = g.types.variants(part);
+                if error != Error.none { g.dropFailure(); continue; }
+                for index in 0..(cases.len as i64) { next.push(g.types.variant_payloads[cases.payloads + index]); }
+            },
+            _ => {},
+        }
+        for child in next {
+            var known = false;
+            for earlier in parts { if earlier == child { known = true; break; } }
+            if !known { parts.push(child); }
+        }
+    }
+}
+// Whether an array in a value of type `result` can be one in an `input`.
+fn sharesArray(g: Generator&, input: Ty, result: Ty) -> bool {
+    var given: Ty[>..<] = [];
+    partTypes(g, input, given);
+    var made: Ty[>..<] = [];
+    partTypes(g, result, made);
+    for part in made {
+        let tag = tagOf(g, part);
+        if tag != wasmty::Tag.array && tag != wasmty::Tag.packed && tag != wasmty::Tag.seq { continue; }
+        for other in given { if other == part { return true; } }
+    }
+    return false;
+}
+// Whether `target` is a trait's member. `lentMember` holds every
+// implementation to a result of its own.
+fn isTraitMember(g: const Generator&, target: BindingRef) -> bool {
+    let owner .= g.units[target.unit - 1];
+    let body .= owner.body(target.binding);
+    if body && owner.node(body.root).tag == core::Tag.contract_method { return true; }
+    for member in owner.implementation_members {
+        if member.target.binding == target.binding && (member.target.unit == 0 || member.target.unit == owner.unit) { return true; }
+    }
+    return false;
+}
 // Whether member call `id`, whose result the function relies on being its
 // own, gives a part of its receiver or of an argument instead.
 fn borrowsResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
@@ -2486,7 +2600,7 @@ fn borrowsResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     }
     return false;
 }
-// Whether member function `id`, a value, may give a part of what it is lent.
+// Whether `id`, a member or a named function that lacks arguments, may give a part of what it is lent.
 fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     // The caller's type decides whether this is a function. Nothing calls one
     // that has no type here.
@@ -2502,26 +2616,38 @@ fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
         head = m.node(head).a;
     }
     let member = m.node(head);
-    if member.tag != core::Tag.project { return false; }
+    if member.tag != core::Tag.project && member.tag != core::Tag.reference { return false; }
     for left in 0..inputs.len / 2 {
         let right = inputs.len - 1 - left;
         let given = inputs[left];
         inputs[left] = inputs[right];
         inputs[right] = given;
     }
-    let raw = m.typeOf(member.a);
-    let receiver, failed = g.types.lower(m, raw, f.env);
-    if failed != Error.none { g.dropFailure(); return true; }
-    let field = m.projection(member.b).field;
+    let named = member.tag == core::Tag.reference;
+    var raw: u32 = 0;
+    var field: u32 = 0;
+    var receiver: Ty = 0;
+    var target = BindingRef { 0, 0 };
+    var found = true;
+    if named { target = g.resolve(m, m.reference(head)); } else {
+        raw = m.typeOf(member.a);
+        let lowered, failed = g.types.lower(m, raw, f.env);
+        if failed != Error.none { g.dropFailure(); return true; }
+        receiver = lowered;
+        field = m.projection(member.b).field;
+        let selected, known, _ = g.dispatchTargetForReceiver(m, raw, receiver, field, types::Operator.none);
+        target = selected;
+        found = known;
+    }
     // A function that the member returned was checked where it was made.
     var missing: i64 = 0;
-    let target, found, _ = g.dispatchTargetForReceiver(m, raw, receiver, field, types::Operator.none);
     if found && g.hasUnit(target.unit) {
         let owner .= g.units[target.unit - 1];
         g.recordInlined(target.unit, target.binding);
         var signature = owner.types.node(owner.binding(target.binding).scheme.root);
         while signature.tag == types::Tag.function { missing += 1; signature = owner.types.node(signature.b); }
-        missing -= inputs.len + 1;
+        missing -= inputs.len;
+        if !named { missing -= 1; }
     }
     if missing <= 0 { return false; }
     while missing > 0 && tagOf(g, ty) == wasmty::Tag.function {
@@ -2533,11 +2659,14 @@ fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     var walked: Ty[>..<] = [];
     if !ownsArray(g, ty, walked) { return false; }
     var budget: i64 = 64;
-    if g.borrowedMember(m, receiver, field, raw, true, budget) != 0 { return true; }
+    if !named && g.borrowedMember(m, receiver, field, raw, true, budget) != 0 { return true; }
     for given, at in inputs {
         walked.clear();
         budget = 64;
-        if ownsArray(g, given, walked) && g.borrowedMember(m, receiver, field, raw, true, budget, at + 1, given) != 0 { return true; }
+        if !ownsArray(g, given, walked) { continue; }
+        if named {
+            if uniq::argumentLoan(g, g.units[target.unit - 1], target.binding, at, given, budget) != 0 { return true; }
+        } else if g.borrowedMember(m, receiver, field, raw, true, budget, at + 1, given) != 0 { return true; }
     }
     return false;
 }
@@ -2563,6 +2692,20 @@ fn lendsPart(g: Generator&, f: Fn&, m: const Module&, id: u32, child: u32) -> bo
     return ownsArray(g, given, walked) && preservesBorrow(g, f, m, id, child);
 }
 fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u32) -> bool {
+    match m.node(id).tag {
+        // `argument` is a part of the value that `id` makes. An operation on
+        // a collection makes a new one that shares the elements.
+        array, record, product, storage, array_op, update => {
+            let part, error = g.types.lower(m, m.typeOf(argument), f.env);
+            if error != Error.none { g.dropFailure(); return true; }
+            let made, problem = g.types.lower(m, m.typeOf(id), f.env);
+            if problem != Error.none { g.dropFailure(); return true; }
+            let tag = m.node(id).tag;
+            if (tag == core::Tag.storage || tag == core::Tag.array_op) && (part == made || m.children(id)[0] == argument) { return holdsRows(g, part); }
+            return holdsArray(g, part);
+        },
+        _ => {},
+    }
     var head = id;
     var count: i64 = 0;
     var position: i64 = -1;
@@ -2573,11 +2716,28 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         count += 1;
     }
     let member = m.node(head);
+    if argument != 0 && member.tag != core::Tag.project {
+        // A producer lends the items that it yields.
+        let source, error = g.types.lower(m, m.typeOf(argument), f.env);
+        if error != Error.none { g.dropFailure(); return true; }
+        if tagOf(g, source) == wasmty::Tag.function {
+            let step = g.types.node(g.types.node(source).a);
+            if step.tag == wasmty::Tag.function && tagOf(g, step.b) == wasmty::Tag.function { return holdsArray(g, g.types.node(step.b).a); }
+        }
+    }
+    // The step of a producer passes its item on.
+    if member.tag == core::Tag.reference && argument != 0 && m.localBinding(head) != 0 && m.binding(m.localBinding(head)).kind == iface::Kind.parameter {
+        let item, error = g.types.lower(m, m.typeOf(argument), f.env);
+        if error != Error.none { g.dropFailure(); return true; }
+        return holdsArray(g, item);
+    }
     if member.tag == core::Tag.project {
         let receiver, error = g.types.lower(m, m.typeOf(member.a), f.env);
         if error != Error.none { g.dropFailure(); return true; }
         let field = m.projection(member.b).field;
         if argument == 0 { return g.borrowedMember(m, receiver, field, m.typeOf(member.a), head != id, budget) != 0; }
+        // A receiver is an argument only where the member takes it over.
+        if argument == member.a { return holdsArray(g, receiver); }
         let value, problem = g.types.lower(m, m.typeOf(argument), f.env);
         if problem != Error.none { g.dropFailure(); return true; }
         return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, count - position, value) != 0;
@@ -2610,6 +2770,9 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
     let owner .= g.units[target.unit - 1];
     let receiver, error = g.types.lower(m, m.typeOf(argument), f.env);
     if error != Error.none { g.dropFailure(); return true; }
+    // The callee can put an input that it takes over into its result.
+    if position < 32 && (uniq::readerOwnMask(owner, target.binding) >> (position as! u32)) & 1 != 0 { return holdsArray(g, receiver); }
+    if isTraitMember(g, target) { return false; }
     return uniq::argumentLoan(g, owner, target.binding, position, receiver, budget) != 0;
 }
 // Direct field projection from a boxed array element (`arr[i].f1.f2`) without

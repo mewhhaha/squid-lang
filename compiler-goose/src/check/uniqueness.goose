@@ -917,6 +917,31 @@ fn functionLater(m: const Module&, ty: u32) -> bool {
     let tag = m.types.node(plainType(m, ty)).tag;
     return tag == types::Tag.function || tag == types::Tag.variable || tag == types::Tag.rigid || tag == types::Tag.bound;
 }
+// The same for a named function given some of its arguments: `mk row` with
+// `func mk rows -> k => rows.at k`.
+fn readerValue(self_: Analyzer&, m: const Module&, id: u32, head: u32, binding: u32) {
+    if self_.trial || self_.dry || self_.inner[id] || binding == 0 || m.node(head).tag != core::Tag.reference { return; }
+    let shape = m.bindings[binding];
+    if shape.scheme.variables.len == 0 || shape.kind == iface::Kind.local || shape.kind == iface::Kind.parameter { return; }
+    if m.types.node(plainType(m, m.typeOf(id))).tag != types::Tag.function || !openType(self_, m, finalType(m, m.typeOf(id))) { return; }
+    if self_.reader_state[binding] != 2 && shape.scheme.obligations.len == 0 { return; }
+    if selectedType(m, m.bodies[self_.body].scheme, finalType(m, m.typeOf(id))) { note(self_, Unsure { node: id, body: self_.body, value: true, .. }); }
+}
+// Whether a member or a function that only the caller knows may ask for an
+// array where `scheme` has `ty`. Other generic code cannot change such a
+// value: `bucket_upsert (always value) map`.
+fn selectedType(m: const Module&, scheme: types::Scheme, ty: u32) -> bool {
+    for variable in m.types.list(scheme.variables) {
+        if !occurs(m, variable, ty, false, 0) { continue; }
+        for goal in m.obligations[scheme.obligations.start..scheme.obligations.start + scheme.obligations.len] {
+            if goal.kind != types::ObligationKind.field && goal.kind != types::ObligationKind.dispatch && goal.kind != types::ObligationKind.callee_use { continue; }
+            for part in [goal.ty, goal.result, goal.other, goal.signature] {
+                if part != 0 && occurs(m, variable, part, false, 0) { return true; }
+            }
+        }
+    }
+    return false;
+}
 // Member `head` as a function value `id`, with some of its arguments or none.
 fn memberValue(self_: Analyzer&, m: const Module&, id: u32, head: u32) {
     let ty = m.typeOf(id);
@@ -3713,7 +3738,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             // `first rows` gives what a member selected in `first` does.
             if loan == none && tag == core::Tag.call && givesPartLater(self_, m, id) && givesOwn(self_, m, id, n.ty, true) { loan = deep; }
         }
-        if tag == core::Tag.apply { memberValue(self_, m, id, head); }
+        if tag == core::Tag.apply { memberValue(self_, m, id, head); readerValue(self_, m, id, head, binding); }
         if tag == core::Tag.apply && binding == 0 && !self_.inner[id] && selectedByCaller(m, head) && !givesOwn(self_, m, id, n.ty, false) { loan = none; }
         let shared_items = loan == shell;
         if shared_items && tag == core::Tag.apply { self_.lent_arguments[head] = true; }
@@ -5579,6 +5604,25 @@ recursive fn argumentLoan<C>(context: C&, m: const Module&, binding: u32, positi
     }
     return 0;
 }
+// What a method such as `radd`, which `name` calls on its right operand, can
+// return of that operand.
+recursive fn reverseMember(self_: Analyzer&, m: const Module&, receiver: u32, name: u32, budget: i64&) -> u32 {
+    let ty = storage::unwrapShared(m.types, receiver);
+    let identity, known = receiverIdentity(m, ty);
+    let operator = m.fieldSpelling(name);
+    if !known || !operator.present { return 0; }
+    for method in m.associated {
+        if method.identity != identity { continue; }
+        let spelling = m.fieldSpelling(method.member);
+        if !spelling.present || !isReverse(spelling.value, operator.value) { continue; }
+        let binding = memberForIdentity(self_, m, identity, method.member);
+        if binding != 0 { return argumentLoan(self_, m, binding, 1, ty, budget); }
+    }
+    return 0;
+}
+fn isReverse(name: const u8[:], operator: const u8[:]) -> bool {
+    return name.len == operator.len + 1 && name[0] == 'r' && name[1..] == operator;
+}
 recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, member: u32, raw: u32, applied: bool, budget: i64&) -> u32 {
     let ty = storage::unwrapShared(m.types, receiver);
     let shape = m.types.node(ty);
@@ -5654,6 +5698,12 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
             var part = receiver;
             if receiver != unknown_borrow { part = context.borrowedMember(m, receiver, goal.name, input, operator || result != goal.result, budget); }
             let carried = projectedLoan(context, m, binding, result, output, part, budget);
+            if carried != 0 { return carried; }
+        }
+        // In `3 + x` it can be a method of the right operand.
+        if operator && goal.other == input && goal.ty != input {
+            let part = if receiver == unknown_borrow { receiver } else { context.reverseMember(m, receiver, goal.name, budget) };
+            let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget);
             if carried != 0 { return carried; }
         }
         if goal.kind != types::ObligationKind.callee_use { continue; }

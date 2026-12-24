@@ -9807,6 +9807,95 @@
    "wasm_bytes": 5712,
    "wasm_sha256": "21a117a5b87b4676ff0995f899f36d8cd9e64322e4627f279861440210d0e7e0"
   },
+  "trait_results.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 25,
+     "body_lowerings": 30,
+     "check_occurs_steps": 364,
+     "checker": {
+      "associated_steps": 3425,
+      "inference_steps": 3930,
+      "instantiations": 70,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 2,
+      "obligations_appended": 25,
+      "pending_peak": 25,
+      "projection_memo_hits": 0,
+      "shared_uses": 2,
+      "use_expansions": 2
+     },
+     "core_nodes": 22497,
+     "effect_rows": 193,
+     "emitted_functions": 57,
+     "filename": "trait_results.sq",
+     "files": 7,
+     "imported_schemes": 3,
+     "kind": "compilation",
+     "row_versions": 120,
+     "shared_modules": 0,
+     "source_bytes": 258782,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 27231,
+     "type_nodes": 1877,
+     "type_versions": 235,
+     "wasm_bytes": 13802
+    }
+   ],
+   "wasm_bytes": 13802,
+   "wasm_sha256": "3b1428d34ff38c88aaff152163dda7db0c2ebdc5b244196bb5ed7b530aa7e53d"
+  },
+  "trait_results_refused.sq": {
+   "exit": 1,
+   "records": [
+    {
+     "code": "result_not_owned",
+     "end": 184,
+     "filename": "trait_results_refused.sq",
+     "kind": "diagnostic",
+     "message": "This callback returns a borrowed array. Copy the shared part or take the input with `own`",
+     "stage": "emit",
+     "start": 177
+    },
+    {
+     "body_elaborations": 4,
+     "body_lowerings": 5,
+     "check_occurs_steps": 44,
+     "checker": {
+      "associated_steps": 31,
+      "inference_steps": 88,
+      "instantiations": 10,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 1,
+      "pending_peak": 1,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5724,
+     "effect_rows": 30,
+     "emitted_functions": 0,
+     "filename": "trait_results_refused.sq",
+     "files": 2,
+     "imported_schemes": 2,
+     "kind": "compilation",
+     "row_versions": 18,
+     "shared_modules": 0,
+     "source_bytes": 71304,
+     "stage": "build-project",
+     "success": false,
+     "syntax_nodes": 70,
+     "type_nodes": 272,
+     "type_versions": 31,
+     "wasm_bytes": 0
+    }
+   ]
+  },
   "tuple_callbacks.sq": {
    "exit": 0,
    "records": [

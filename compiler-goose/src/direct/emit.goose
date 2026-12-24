@@ -1114,6 +1114,20 @@ fn inputVariable(g: Generator&, m: const Module&, input: u32, variable: u32, rec
     if found { return ty; }
     return uniq::unknown_borrow;
 }
+recursive fn reverseMember(g: Generator&, m: const Module&, receiver: u32, name: u32, budget: i64&) -> u32 {
+    let spelling = m.fieldSpelling(name);
+    let identity, known = receiverIdentity(g, receiver);
+    if !known || !spelling.present { return 0; }
+    var reversed = core::Op.none;
+    for op in [core::Op.add, core::Op.sub, core::Op.mul, core::Op.div, core::Op.rem] {
+        if uniq::isReverse(reverseOpMethodName(op), spelling.value) { reversed = op; }
+    }
+    let target, found = findReverseDispatchTarget(g, m, identity, reversed);
+    if !found || !g.hasUnit(target.unit) { return 0; }
+    g.recordInlined(target.unit, target.binding);
+    let owner .= g.units[target.unit - 1];
+    return uniq::argumentLoan(g, owner, target.binding, 1, receiver, budget);
+}
 recursive fn borrowedMember(g: Generator&, m: const Module&, receiver: u32, field: u32, raw: u32, applied: bool, budget: i64&, position: i64 = 0, argument: u32 = 0) -> u32 {
     let name, known = g.types.fieldNameOf(m, field, true);
     if known {

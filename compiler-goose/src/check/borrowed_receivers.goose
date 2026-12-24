@@ -12,6 +12,7 @@
 // selections that must all preserve the loan for that input to be shared.
 namespace squid_check_borrowed_receivers;
 namespace core = squid_check_core;
+namespace iface = squid_reuse_principal_interface;
 namespace uniq = squid_check_uniqueness;
 namespace types = squid_check_types;
 namespace storage = squid_check_storage_types;
@@ -28,6 +29,7 @@ import check.uniqueness;
 import backend.collection_ops;
 import parse.ast;
 import reuse.dependency_payload;
+import reuse.principal_interface;
 import support.error;
 
 type Module = core::Module;
@@ -73,6 +75,8 @@ let alternative_limit: i64 = 64;
 // A chain of conditional updates can be read in too many ways to try all.
 let query_limit: i64 = 1024;
 let finished: u32 = 0xffffffff;
+let state_limit: u32 = 0x10000;
+let part_limit: u32 = 32;
 root struct Pass {
     // Paths, and lists of members, which share the same form.
     steps: Step[>..<] = [],
@@ -93,6 +97,21 @@ root struct Pass {
     search: u32 = 0,
     exhausted: bool = false,
     closure: u32 = 0,
+    // The implementation that is judged. Its own calls can only return a part
+    // of an input if one of its other results does.
+    member: u32 = 0,
+    // The calls of a producer's hidden step, by the step's binding.
+    yields: dictionary<u32, u32> = dictionary<u32, u32> {},
+    next_yields: dictionary<u32, u32> = dictionary<u32, u32> {},
+    // While a member is judged, each query is a state of a graph instead of
+    // carrying its conditions along: a loop with many pushes has many ways
+    // to combine them, but only a few states.
+    states: dictionary<Query, u32> = dictionary<Query, u32> {},
+    // How many parts of each value have a state.
+    parts: dictionary<Query, u32> = dictionary<Query, u32> {},
+    state: u32 = 0,
+    state_count: u32 = 0,
+    edges: core::LoanEdge[>..<] = [],
     tails: dictionary<u32, u32> = dictionary<u32, u32> {},
     // Any complete path of borrowing steps makes the result shared.
     alternatives: u32[>..<] = [],
@@ -199,6 +218,16 @@ fn collect(self_: Pass&, m: const Module&) {
                 if !takesOver(m, info.function_type) && !takesOver(m, node.ty) { define(self_, info.parameter.binding, Origin.parameter, 0); }
             },
             bind => { define(self_, node.a, Origin.node, node.b); },
+            // The step takes the accumulator and then the item.
+            apply => {
+                let inner = m.node(node.a);
+                if inner.tag != core::Tag.apply || m.node(inner.a).tag != core::Tag.reference { continue; }
+                let step = m.localBinding(inner.a);
+                if step == 0 || m.binding(step).kind != iface::Kind.parameter { continue; }
+                let first = exitFor(self_.yields, step);
+                if first != 0 { self_.next_yields.insert(id, first); }
+                self_.yields.insert(step, id);
+            },
             pattern_bind => { definePattern(self_, m, node.a, node.b, prefix, 0); },
             return_ => {
                 let first .= self_.results.get(node.b);
@@ -287,6 +316,10 @@ fn condition(self_: Pass&, conditions: u32, node: u32, argument: u32 = 0) -> u32
 }
 fn ask(self_: Pass&, origin: Origin, target: u32, path: u32, conditions: u32) {
     if target == 0 { return; }
+    if self_.member != 0 {
+        askState(self_, Query { origin: origin, target: target, path: if path == too_deep { prepend(self_, contained, 0) } else { path }, conditions: 0 }, conditions);
+        return;
+    }
     if path == too_deep || conditions == too_deep { self_.exhausted = true; return; }
     let query = Query { origin, target, path, conditions };
     let earlier .= self_.asked.get(query);
@@ -294,6 +327,43 @@ fn ask(self_: Pass&, origin: Origin, target: u32, path: u32, conditions: u32) {
     self_.asked.insert(query, self_.search);
     self_.visited.push(query);
     self_.pending.push(query);
+}
+// The state of `query` follows from the current one if every test in
+// `conditions` preserves the loan.
+//
+// Too deep a part counts as any part, and so does one more part of a value
+// that is asked for many. A loop that walks a tree along two fields would
+// otherwise ask for every way down.
+fn askState(self_: Pass&, asked: Query, conditions: u32) {
+    if conditions == too_deep { self_.exhausted = true; return; }
+    var query = asked;
+    if !self_.states.get(query) {
+        let value = Query { origin: query.origin, target: query.target, path: 0, conditions: 0 };
+        var parts: u32 = 0;
+        let earlier .= self_.parts.get(value);
+        if earlier { parts = earlier; }
+        if parts >= part_limit || self_.state_count > state_limit / 2 { query.path = prepend(self_, contained, 0); }
+        else { self_.parts.insert(value, parts + 1); }
+    }
+    let known .= self_.states.get(query);
+    if known { let state: u32 = known; addEdge(self_, state, conditions); return; }
+    let state = newState(self_);
+    self_.states.insert(query, state);
+    self_.pending.push(query);
+    addEdge(self_, state, conditions);
+}
+fn newState(self_: Pass&) -> u32 { self_.state_count += 1; return self_.state_count - 1; }
+fn addEdge(self_: Pass&, to: u32, conditions: u32) {
+    var from = self_.state;
+    var at = conditions;
+    while at != 0 {
+        let test = self_.steps[at].key;
+        at = self_.steps[at].next;
+        let next = if at == 0 { to } else { newState(self_) };
+        self_.edges.push(core::LoanEdge { from: from, to: next, test: self_.steps[test].key, argument: self_.steps[self_.steps[test].next].key });
+        from = next;
+    }
+    if conditions == 0 { self_.edges.push(core::LoanEdge { from: from, to: to, .. }); }
 }
 fn askUpdated(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
     let info = m.updateInfo(id);
@@ -303,6 +373,11 @@ fn askUpdated(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u3
     for key in keys {
         // A pattern names the constructor, an update goes straight to the field.
         while rest != 0 && stepPart(self_.steps[rest].key) == payload_of { rest = self_.steps[rest].next; }
+        if self_.member != 0 && rest != 0 && self_.steps[rest].key == contained {
+            ask(self_, Origin.node, info.root, path, conditions);
+            ask(self_, Origin.node, info.value, rest, partConditions(self_, m, id, info.value, conditions));
+            return;
+        }
         if rest == 0 || self_.steps[rest].key != key { ask(self_, Origin.node, info.root, path, conditions); return; }
         // This may be another element than the one that changed.
         if stepPart(key) == element { ask(self_, Origin.node, info.root, path, conditions); }
@@ -342,18 +417,103 @@ fn consumesReceiver(self_: Pass&, m: const Module&, head: u32) -> bool {
 // wildcard subsumes all later steps, including on a loop backedge.
 let contained: u32 = 0xfffffffe;
 fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64, child: u32, path: u32, conditions: u32) {
+    // What an input that the callee takes over holds can be in the result.
+    if self_.member != 0 && m.binding(binding).kind != iface::Kind.parameter && index < 32 && (uniq::readerOwnMask(m, binding) >> (index as! u32)) & 1 != 0 {
+        ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child));
+        return;
+    }
+    if self_.member != 0 && m.types.node(m.typeOf(child)).tag == types::Tag.function { askCallback(self_, m, id, child, conditions); }
+    if self_.member != 0 && binding == self_.member { return; }
     // A declared array result owns its outer storage. An indexed
     // write to that array need not own the elements it replaces.
     if path == 0 && m.binding(binding).capability_parameters.owned_results &&
         storage::isArray(m.types, uniq::finalType(m, m.binding(binding).scheme.root)) { return; }
     if uniq::borrowedResult(m, binding, index) {
-        var tests = conditions;
-        if self_.closure != 0 && !uniq::borrowVariable(m, uniq::finalType(m, m.binding(binding).scheme.root)) {
-            tests = condition(self_, tests, id, child);
-        }
+        // The result of a trait's member belongs to its caller. The backend
+        // knows whether this is one.
+        let tests = if self_.closure != 0 { condition(self_, conditions, id, child) } else { conditions };
         ask(self_, Origin.node, child, prepend(self_, contained, 0), tests);
     } else if uniq::inferredReader(m, binding, index) {
         ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child));
+    }
+}
+// A part of a collection or a record that has a type variable can be a number
+// at the caller. The backend asks for the type of `child` there.
+fn partConditions(self_: Pass&, m: const Module&, id: u32, child: u32, conditions: u32) -> u32 {
+    if self_.closure == 0 || !uniq::borrowVariable(m, m.typeOf(child)) { return conditions; }
+    return condition(self_, conditions, id, child);
+}
+// The closure that `id` is or names.
+fn closureOf(m: const Module&, id: u32) -> u32 {
+    var at = id;
+    for _ in 0..8 {
+        let tag = m.node(at).tag;
+        if tag == core::Tag.closure { return at; }
+        if tag != core::Tag.reference { return 0; }
+        let binding = m.localBinding(at);
+        if binding == 0 || m.binding(binding).initializer == 0 { return 0; }
+        at = m.binding(binding).initializer;
+    }
+    return 0;
+}
+// A collection that is made from a producer holds what the producer yields.
+// What a callback returns can end up in the result too.
+recursive fn askCallback(self_: Pass&, m: const Module&, id: u32, child: u32, conditions: u32, depth: u32 = 0) {
+    if depth > 16 { self_.exhausted = true; return; }
+    let callback = closureOf(m, child);
+    if callback != 0 && m.node(callback).b == 0 {
+        let result = closureResult(m, callback);
+        ask(self_, Origin.node, result, prepend(self_, contained, 0), partConditions(self_, m, id, result, conditions));
+        return;
+    }
+    if callback != 0 {
+        var at = exitFor(self_.yields, m.closure(callback).parameter.binding);
+        while at != 0 {
+            let item = m.node(at).b;
+            ask(self_, Origin.node, item, prepend(self_, contained, 0), partConditions(self_, m, at, item, conditions));
+            at = exitFor(self_.next_yields, at);
+        }
+        return;
+    }
+    // `iter.from_array rows` or `items_of box`: only the types say what it
+    // yields, so every input counts.
+    if !isProducer(m, m.typeOf(child)) { return; }
+    var made = child;
+    for _ in 0..8 {
+        if m.node(made).tag != core::Tag.reference { break; }
+        let binding = m.localBinding(made);
+        if binding == 0 || m.binding(binding).initializer == 0 { return; }
+        made = m.binding(binding).initializer;
+    }
+    let tests = condition(self_, conditions, id, child);
+    if m.node(made).tag == core::Tag.call {
+        for input in m.call(made).arguments { askInput(self_, m, made, input, tests, depth + 1); }
+        return;
+    }
+    while m.node(made).tag == core::Tag.apply {
+        askInput(self_, m, made, m.node(made).b, tests, depth + 1);
+        made = m.node(made).a;
+    }
+    if m.node(made).tag == core::Tag.project { ask(self_, Origin.node, m.node(made).a, prepend(self_, contained, 0), tests); }
+}
+recursive fn askInput(self_: Pass&, m: const Module&, id: u32, input: u32, conditions: u32, depth: u32) {
+    if m.types.node(m.typeOf(input)).tag == types::Tag.function { askCallback(self_, m, id, input, conditions, depth); }
+    else { ask(self_, Origin.node, input, prepend(self_, contained, 0), conditions); }
+}
+// Whether `ty` is `(state -> item -> step) -> state -> step`.
+fn isProducer(m: const Module&, ty: u32) -> bool {
+    let shape = m.types.node(uniq::unwrapUsage(m, ty));
+    if shape.tag != types::Tag.function || m.types.node(shape.b).tag != types::Tag.function { return false; }
+    let step = m.types.node(uniq::unwrapUsage(m, shape.a));
+    return step.tag == types::Tag.function && m.types.node(step.b).tag == types::Tag.function;
+}
+// Any other operation can take over elements of its operands.
+fn askOperands(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
+    if self_.member == 0 || path == 0 { return; }
+    for child in m.children(id) {
+        let callback = closureOf(m, child);
+        let part = if callback != 0 { closureResult(m, callback) } else { child };
+        ask(self_, Origin.node, part, prepend(self_, contained, 0), condition(self_, conditions, id, part));
     }
 }
 // A comprehension owns its accumulator. Its elements can still be borrowed.
@@ -362,10 +522,12 @@ fn askPush(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
     let step = self_.steps[path];
     if stepPart(step.key) != element && step.key != contained { return; }
     let children = m.children(id);
-    ask(self_, Origin.node, children[0], path, conditions);
+    // Only elements stay shared, also when `#[...values, item]` copies `values`.
+    let earlier = if self_.closure != 0 && step.key == contained { condition(self_, conditions, id, children[0]) } else { conditions };
+    ask(self_, Origin.node, children[0], path, earlier);
     var part = step.next;
     if step.key == contained { part = path; }
-    ask(self_, Origin.node, children[1], part, conditions);
+    ask(self_, Origin.node, children[1], part, partConditions(self_, m, id, children[1], conditions));
 }
 // Asks on for the values that the part `path` of node `id` may come from.
 fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
@@ -375,7 +537,7 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
     let step = self_.steps[path];
     if path != 0 && step.key == contained {
         if n.tag == core::Tag.array || n.tag == core::Tag.record || n.tag == core::Tag.product {
-            for child in m.children(id) { ask(self_, Origin.node, child, path, conditions); }
+            for child in m.children(id) { ask(self_, Origin.node, child, path, partConditions(self_, m, id, child, conditions)); }
             return;
         }
         if n.tag == core::Tag.construct { ask(self_, Origin.node, n.b, path, conditions); return; }
@@ -385,7 +547,10 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
         project => {
             let selection = selected(m, id);
             var needed = conditions;
-            if selection != Selection.field { needed = condition(self_, conditions, id); }
+            if selection != Selection.field {
+                let taken = self_.member != 0 && consumesReceiver(self_, m, id);
+                needed = condition(self_, conditions, id, if taken { n.a } else { 0 });
+            }
             var part = prepend(self_, contained, 0);
             if selection != Selection.method { part = prepend(self_, projectionKey(m, n.b), path); }
             ask(self_, Origin.node, n.a, part, needed);
@@ -395,7 +560,13 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
             var count: i64 = 1;
             while m.node(head).tag == core::Tag.apply { head = m.node(head).a; count += 1; }
             if m.node(head).tag == core::Tag.project {
-                if !consumesReceiver(self_, m, head) {
+                if consumesReceiver(self_, m, head) {
+                    // What the receiver holds can still be in the result.
+                    if self_.member != 0 {
+                        let receiver = m.node(head).a;
+                        ask(self_, Origin.node, receiver, prepend(self_, contained, 0), condition(self_, conditions, id, receiver));
+                    }
+                } else {
                     let needed = condition(self_, conditions, id);
                     ask(self_, Origin.node, m.node(head).a, prepend(self_, contained, 0), needed);
                 }
@@ -437,6 +608,7 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
             match op {
                 read => { ask(self_, Origin.node, m.children(id)[0], prepend(self_, stepKey(element, 0), path), conditions); },
                 push, push_front, push_sized => { askPush(self_, m, id, path, conditions); },
+                extend, insert, split, concat, slice, reverse, repeat, reserve, truncate, unzip, map_tuple => { askOperands(self_, m, id, path, conditions); },
                 zip => {
                     if path == 0 { return; }
                     // Field k of a zipped row is an element of input k.
@@ -456,6 +628,7 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
             match m.arrayOperation(id) {
                 get => { ask(self_, Origin.node, m.children(id)[0], prepend(self_, stepKey(element, 0), path), conditions); },
                 append, prepend => { askPush(self_, m, id, path, conditions); },
+                set, fill, generate, identity, concat, slice, flatten => { askOperands(self_, m, id, path, conditions); },
                 _ => {},
             }
         },
@@ -513,6 +686,74 @@ fn addAlternative(self_: Pass&, conditions: u32) {
 }
 // Whether node `id` holds a borrowed value whatever type the caller has. If
 // that depends on a type, `alternatives` has the members that decide.
+// Writes how a part of an input can get into `result`: the node, the number
+// of edges and the edges. State 0 is the result, state 1 is an input.
+fn writeLoans(self_: Pass&, m: const Module&, result: u32, words: u32[>..<]&) {
+    self_.exhausted = false;
+    self_.pending.clear();
+    self_.states.clear();
+    self_.parts.clear();
+    self_.edges.clear();
+    self_.state_count = 2;
+    self_.state = 0;
+    ask(self_, Origin.node, result, prepend(self_, contained, 0), 0);
+    while self_.pending.len != 0 {
+        let query = self_.pending[self_.pending.len - 1];
+        self_.pending.pop();
+        if self_.exhausted || self_.state_count > state_limit { self_.exhausted = true; break; }
+        let state .= self_.states.get(query);
+        if !state { continue; }
+        self_.state = state;
+        if query.origin == Origin.node { askNode(self_, m, query.target, query.path, 0); continue; }
+        if query.target >= self_.first_sources.len { continue; }
+        var at = self_.first_sources[query.target];
+        while at != 0 {
+            let source = self_.sources[at];
+            at = source.next;
+            if source.origin == Origin.parameter { addEdge(self_, 1, 0); continue; }
+            var path = query.path;
+            var left = source.prefix.len;
+            while left > 0 { left -= 1; path = prepend(self_, self_.prefixes[source.prefix.start + left], path); }
+            ask(self_, source.origin, source.target, path, 0);
+        }
+    }
+    if self_.exhausted {
+        for word in [result, 1, 0, 1, 0, 0] { words.push(word); }
+        return;
+    }
+    // Keep the edges that lead to an input.
+    var first: u32[>..<] = [];
+    first.resize(self_.state_count as i64, 0);
+    var next: u32[>..<] = [];
+    for edge, index in self_.edges {
+        next.push(first[edge.to]);
+        first[edge.to] = (index as! u32) + 1;
+    }
+    var leads: bool[>..<] = [];
+    leads.resize(self_.state_count as i64, false);
+    var open: u32[>..<] = [];
+    open.push(1);
+    leads[1] = true;
+    while open.len != 0 {
+        let state = open[open.len - 1];
+        open.pop();
+        var at = first[state];
+        while at != 0 {
+            let from = self_.edges[at - 1].from;
+            if !leads[from] { leads[from] = true; open.push(from); }
+            at = next[at - 1];
+        }
+    }
+    if !leads[0] { return; }
+    words.push(result);
+    let count = words.len;
+    words.push(0);
+    for edge in self_.edges {
+        if !leads[edge.to] { continue; }
+        for word in [edge.from, edge.to, edge.test, edge.argument] { words.push(word); }
+    }
+    words[count] = ((words.len - count - 1) / 4) as! u32;
+}
 fn isBorrowed(self_: Pass&, m: const Module&, id: u32, parts: bool = false) -> bool {
     self_.search += 1;
     self_.exhausted = false;
@@ -674,13 +915,28 @@ recursive fn writeResult(self_: Pass&, m: const Module&, result: u32, words: u32
         }
     }
     if m.typeOf(result) <= types::never { return; }
+    if self_.member != 0 { writeLoans(self_, m, result, words); return; }
     if isBorrowed(self_, m, result, true) { words.push(result); words.push(0); }
     else { writeAlternatives(self_, words, result); }
 }
 fn mark(owner: payload::Owner&, m: Module&) -> Error {
     var needed = false;
     for node, index in m.nodes { if m.freshResult(node.borrow) || needsMark(m, index as! u32) { needed = true; break; } }
-    if !needed { return Error.none; }
+    // A trait's caller takes the result for its own. A result of a type that
+    // only the caller knows is judged there.
+    var members: u32[>..<] = [];
+    for member in m.implementation_members {
+        if (member.target.unit != 0 && member.target.unit != m.unit) || member.target.binding == 0 || member.target.binding >= m.bindings.len { continue; }
+        var id = m.bindings[member.target.binding].body_id;
+        // The member can name another function: `{ get: Box.part }`.
+        for _ in 0..8 {
+            if id == 0 || m.bodies[id].is_function || m.node(m.bodies[id].root).tag != core::Tag.reference { break; }
+            id = m.bindings[m.localBinding(m.bodies[id].root)].body_id;
+        }
+        if id == 0 || !m.bodies[id].is_function || m.bodies[id].scheme.variables.len == 0 { continue; }
+        members.push(id);
+    }
+    if !needed && members.len == 0 { return Error.none; }
     var pass = Pass { .. };
     pass.steps.push(Step {..});
     pass.sources.push(Source { origin: Origin.parameter, .. });
@@ -719,6 +975,19 @@ fn mark(owner: payload::Owner&, m: Module&) -> Error {
         }
         if words.len != 0 { lender = save(pass, m, node.borrow, words[..]); }
         m.nodes[index].borrow = lender;
+    }
+    for id in members {
+        let body = m.bodies[id];
+        var root = body.root;
+        while m.node(root).tag == core::Tag.closure { root = m.closure(root).body; }
+        words.clear();
+        pass.closure = body.root;
+        pass.tails.insert(body.root, 1);
+        pass.member = body.binding;
+        writeResult(pass, m, root, words);
+        pass.closure = 0;
+        pass.member = 0;
+        m.bodies[id].lent_result = if words.len != 0 { save(pass, m, body.lent_result, words[..]) } else { core::not_borrowed };
     }
     if pass.extra.len != 0 {
         let extra, error = payload::copy<u32>(owner, pass.extra[..]);
