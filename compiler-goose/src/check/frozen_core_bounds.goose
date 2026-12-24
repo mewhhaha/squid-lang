@@ -327,7 +327,7 @@ fn primitiveArity(value: core::Primitive) -> u8,Error { if value.kind == core::P
 fn borrowMark(self_: Bounds, value: core::Node) -> Error {
     let m .= self_.m;
     let receiver = value.tag == core::Tag.project;
-    if value.borrow < core::conditional_borrow { return require(receiver); }
+    if value.borrow < core::conditional_borrow { return require(receiver && value.borrow < core::fresh_result); }
     if !receiver && value.tag != core::Tag.call && value.tag != core::Tag.apply && value.tag != core::Tag.update {
         return Error.invalid_artifact;
     }
@@ -337,6 +337,10 @@ fn borrowMark(self_: Bounds, value: core::Node) -> Error {
     }
     let words = m.borrowedIf(value.borrow);
     var at: i64 = 0;
+    if m.freshResult(value.borrow) {
+        if !receiver && value.tag != core::Tag.apply && value.tag != core::Tag.call { return Error.invalid_artifact; }
+        at = 1;
+    }
     while at < words.len {
         if !receiver {
             if self_.node(words[at], false) != Error.none { return Error.invalid_artifact; }

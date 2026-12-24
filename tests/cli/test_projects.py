@@ -375,18 +375,18 @@ io run (n: U32): U32 => (edit (l.box 1u32 #[n])).at 0
                     self.assertEqual(edited.diagnostics[0]["code"], "own_argument", edited.diagnostics)
                     self.assertEqual(server.build().wasm, original.wasm)
 
-    def test_inferred_row_follows_accessor_edits(self):
+    def follow_accessor_edits(self, row):
         helper = self.tmp / "rows.sq"
         accessor = "pub func first x => (x.at 0).copy\n"
         helper.write_text(accessor)
         source = """import * as rows from "./rows"
-func grow (own row) => row.push 9u32
+func grow (own ROW) => row.push 9u32
 func edit xs => grow (rows.first xs)
 io run (n: U32): U32 =>
   let base = #[n]
   let next = edit #[base]
   return 10 * base.length + next.length
-"""
+""".replace("ROW", row)
         self.entry.write_text(source)
         with self.session() as server:
             built = server.build()
@@ -406,6 +406,12 @@ io run (n: U32): U32 =>
                     with self.session() as cold:
                         self.assertEqual(cold.build(sources=sources).diagnostics, edited.diagnostics)
                     self.assertEqual(server.build(sources={path: before}).wasm, built.wasm)
+
+    def test_inferred_row_follows_accessor_edits(self):
+        self.follow_accessor_edits("row")
+
+    def test_typed_owner_follows_accessor_edits(self):
+        self.follow_accessor_edits("row: #[U32]")
 
     def test_returned_stream_follows_ownership_edits(self):
         source = """func table (base: #[U32]): #[#[U32]] =>

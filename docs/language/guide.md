@@ -2516,7 +2516,8 @@ func grow_first rows =>
 
 Calling `grow_first #[#[7u32]]` returns `#[7u32, 9u32]`. The input keeps
 its one-element row. Dropping `.copy` gives `own_argument` when the caller
-supplies the array type.
+supplies the array type. That is so too if `grow` names its type, as in
+`own row: #[U32]`, or if the function changes or returns the row itself.
 
 A borrowed value needs no name. The result of a call that borrows its
 arguments is given back as soon as what is written around it is done with

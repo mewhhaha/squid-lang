@@ -2391,7 +2391,7 @@ fn borrowedInput(g: Generator&, f: Fn&, m: const Module&, mark: u32, receiver: u
     var input = receiver;
     var borrowed = true;
     let words = m.borrowedIf(mark);
-    var at: i64 = 0;
+    var at: i64 = if m.freshResult(mark) { 1 } else { 0 };
     while at < words.len {
         let part = words[at];
         at += 1;
@@ -2440,6 +2440,32 @@ recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
         },
         _ => { return false; },
     }
+}
+// Whether member call `id`, whose result the function relies on being its
+// own, gives a part of its receiver or of an argument instead.
+fn borrowsResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    let ty, error = g.types.lower(m, m.typeOf(id), f.env);
+    if error != Error.none { g.dropFailure(); return false; }
+    var walked: Ty[>..<] = [];
+    if !ownsArray(g, ty, walked) { return false; }
+    if m.node(id).tag == core::Tag.call {
+        for child in m.call(id).arguments { if lendsPart(g, f, m, id, child) { return true; } }
+        return false;
+    }
+    if preservesBorrow(g, f, m, id, 0) { return true; }
+    var at = id;
+    while m.node(at).tag == core::Tag.apply {
+        let child = m.node(at).b;
+        at = m.node(at).a;
+        if lendsPart(g, f, m, id, child) { return true; }
+    }
+    return false;
+}
+fn lendsPart(g: Generator&, f: Fn&, m: const Module&, id: u32, child: u32) -> bool {
+    let given, error = g.types.lower(m, m.typeOf(child), f.env);
+    if error != Error.none { g.dropFailure(); return false; }
+    var walked: Ty[>..<] = [];
+    return ownsArray(g, given, walked) && preservesBorrow(g, f, m, id, child);
 }
 fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u32) -> bool {
     var head = id;

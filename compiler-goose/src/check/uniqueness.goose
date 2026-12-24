@@ -109,6 +109,7 @@ struct LoopFrame { id: u32, start: i64, len: i64, trail_mark: i64 = 0, outer_sta
 struct BlockFrame { id: u32, fact: Fact = 0xffffffff, broken: bool = false, weakened_site: u32 = 0, source: u32 = 0 }
 struct Rejection {
     node: u32,
+    body: u32 = 0,
     span: core::Span,
     code: core::Code = core::Code.aliased_update,
     has_origin: bool = false,
@@ -117,6 +118,9 @@ struct Rejection {
     subject_span: core::Span = core::Span {..},
     holder_span: core::Span = core::Span {..},
 }
+// `member` is one that is taken to give a part otherwise: `x.copy`, which may
+// be a field, or `first rows`.
+struct Unsure { node: u32, body: u32, member: bool = false, relied: bool = false }
 struct OriginInfo {
     code: core::Code = core::Code.aliased_update,
     span: core::Span = core::Span {..},
@@ -253,6 +257,14 @@ root struct Analyzer {
     blocks: BlockFrame[>..<] = [],
     function_roots: u32[>..<] = [],
     rejections: Rejection[>..<] = [],
+    // The body being read, and the calls in it of members that only its
+    // caller can name, whose results hold an array of a known type. The
+    // caller's method may give a value of its own or a part of its input.
+    // `trial` reads a body again as if all but the `trusted` ones gave parts.
+    body: u32 = 0,
+    unsure: Unsure[>..<] = [],
+    trial: bool = false,
+    trusted: u32[>..<] = [],
     children: u32[>..<] = [],
     // Entries of the record fact being built.
     scratch: Entry[>..<] = [],
@@ -429,6 +441,10 @@ fn resetAnalyzer(a: Analyzer&) {
     a.blocks.clear();
     a.function_roots.clear();
     a.rejections.clear();
+    a.body = 0;
+    a.unsure.clear();
+    a.trial = false;
+    a.trusted.clear();
     a.children.clear();
     a.scratch.clear();
     a.fields.clear();
@@ -713,21 +729,125 @@ fn markLaterReads(a: Analyzer&, m: const Module&, nodes: core::Node[:]) {
         else if node.borrow == core::unavailable_receiver { nodes[index].borrow = core::not_borrowed; }
     }
 }
+fn markRelied(a: Analyzer&, m: const Module&, nodes: core::Node[:]) {
+    if nodes.len == 0 { return; }
+    for entry in a.unsure {
+        let before = nodes[entry.node].borrow;
+        let unavailable = before == core::unavailable_receiver;
+        if entry.relied { nodes[entry.node].borrow = if unavailable { core::fresh_unavailable } else { core::fresh_result }; }
+        else if m.freshResult(before) { nodes[entry.node].borrow = core::not_borrowed; }
+    }
+}
+// Whether body `body` passes when only the `trusted` calls are taken to give
+// values of their own.
+fn passes(m: const Module&, body: u32, trusted: const u32[:], needed_callee: const bool[:]) -> bool {
+    var only: bool[>..] = [];
+    only.resize(m.bodies.len, false);
+    only[body] = true;
+    var trial = Analyzer { .. };
+    trial.trial = true;
+    trial.trusted.append(trusted);
+    analyzeSelectedWith(trial, m, false, only[..], needed_callee, true);
+    for rejection in trial.rejections { if rejection.body == body { return false; } }
+    return true;
+}
+// More calls than this in one body are all relied on, without a closer look.
+let settle_limit: i64 = 12;
+// Finds the calls in `unsure` whose results a body changes, gives away or
+// returns as its own. The backend refuses those where the method that the
+// caller selects gives a part of its input: `grow (rows.at 0)`.
+fn settle(a: Analyzer&, m: const Module&, needed_callee: const bool[:], selective: bool) {
+    var all: bool[>..] = [];
+    if !selective { all.resize(m.bodies.len, true); }
+    let needed = if selective { needed_callee } else { all[..] };
+    var start: i64 = 0;
+    while start < a.unsure.len {
+        let body = a.unsure[start].body;
+        var end = start;
+        var calls = false;
+        while end < a.unsure.len && a.unsure[end].body == body { calls = calls || !a.unsure[end].member; end += 1; }
+        let first = start;
+        start = end;
+        var rejected = false;
+        for rejection in a.rejections { if rejection.body == body { rejected = true; } }
+        if body == 0 || (!rejected && !calls) { continue; }
+        var trusted: u32[>..<] = [];
+        if !rejected && passes(m, body, trusted[..], needed) { continue; }
+        for at in first..end { trusted.push(a.unsure[at].node); }
+        if rejected {
+            if !passes(m, body, trusted[..], needed) { continue; }
+            var kept: i64 = 0;
+            for at in 0..a.rejections.len {
+                let rejection = a.rejections[at];
+                if rejection.body == body { continue; }
+                a.rejections[kept] = rejection;
+                kept += 1;
+            }
+            a.rejections.resize(kept);
+        }
+        // Take the trust back one call at a time where the body does without.
+        if trusted.len <= settle_limit {
+            for at in first..end {
+                let node = a.unsure[at].node;
+                var fewer: u32[>..<] = [];
+                for other in trusted { if other != node { fewer.push(other); } }
+                if passes(m, body, fewer[..], needed) { trusted.clear(); trusted.append(fewer[..]); }
+            }
+        }
+        for node in trusted {
+            for at in first..end { if a.unsure[at].node == node { a.unsure[at].relied = true; } }
+        }
+    }
+}
+// Whether only the caller knows which member `node` selects.
+fn selectedByCaller(m: const Module&, node: u32) -> bool {
+    if m.node(node).tag != core::Tag.project || m.dispatchSignature(node) == 0 { return false; }
+    let receiver = storage::unwrapShared(m.types, unwrapUsage(m, m.typeOf(m.node(node).a)));
+    if m.types.node(receiver).tag == types::Tag.record { return false; }
+    let _, known = receiverIdentity(m, receiver);
+    return !known;
+}
+// Whether only the caller knows what call `id` gives a part of.
+fn givesPartLater(self_: Analyzer&, m: const Module&, id: u32) -> bool {
+    for child in m.call(id).arguments { if openType(self_, m, m.typeOf(child)) { return true; } }
+    return false;
+}
+// Whether call `id` of such a member, with a result of type `ty`, is taken to
+// give a value of its own. For `member` see `Unsure`.
+fn givesOwn(self_: Analyzer&, m: const Module&, id: u32, ty: u32, member: bool) -> bool {
+    if !owns(self_, m, ty) || openType(self_, m, ty) || lends(self_, m, ty) { return !member; }
+    if self_.trial {
+        for node in self_.trusted { if node == id { return true; } }
+        return false;
+    }
+    if !self_.dry {
+        var listed = false;
+        for entry in self_.unsure { if entry.node == id { listed = true; } }
+        if !listed { self_.unsure.push(Unsure { node: id, body: self_.body, member: member }); }
+    }
+    return !member;
+}
 fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins: OriginInfo[>..<]&, collect_origins: bool, check_body: const bool[:], needed_callee: const bool[:], selective: bool, nodes: core::Node[:] = default<core::Node[:]>()) {
     if !selective && moduleIsPureScalar(module) { return; }
     if !analyzer_in_use {
         analyzer_in_use = true;
-        analyzeSelectedWith(reusable_analyzer, module, out, origins, collect_origins, check_body, needed_callee, selective);
+        analyzeSelectedWith(reusable_analyzer, module, collect_origins, check_body, needed_callee, selective);
+        if reusable_analyzer.unsure.len != 0 && !collect_origins { settle(reusable_analyzer, module, needed_callee, selective); }
+        report(reusable_analyzer, out, origins, collect_origins);
         markLaterReads(reusable_analyzer, module, nodes);
+        markRelied(reusable_analyzer, module, nodes);
         resetAnalyzer(reusable_analyzer);
         analyzer_in_use = false;
         return;
     }
     var local_analyzer = Analyzer { .. };
-    analyzeSelectedWith(local_analyzer, module, out, origins, collect_origins, check_body, needed_callee, selective);
+    analyzeSelectedWith(local_analyzer, module, collect_origins, check_body, needed_callee, selective);
+    if local_analyzer.unsure.len != 0 && !collect_origins { settle(local_analyzer, module, needed_callee, selective); }
+    report(local_analyzer, out, origins, collect_origins);
     markLaterReads(local_analyzer, module, nodes);
+    markRelied(local_analyzer, module, nodes);
 }
-fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Diagnostic[>..<]&, origins: OriginInfo[>..<]&, collect_origins: bool, check_body: const bool[:], needed_callee: const bool[:], selective: bool) {
+fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origins: bool, check_body: const bool[:], needed_callee: const bool[:], selective: bool) {
     analyzer.collect_origins = collect_origins;
     analyzer.explain = explainSharingEnabled();
     {
@@ -827,9 +947,11 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Di
             let step = returnedStep(module, body);
             if (step != 0) != (pass == 0) { continue; }
             if selective && !check_body[index] && (step == 0 || !needed_callee[index]) { continue; }
+            analyzer.body = index as! u32;
             checkBody(analyzer, module, body, step);
         }
     }
+    analyzer.body = 0;
     // Validate field default expressions declared on types in this module:
     // `field.default` in `#for` builders treats them as fresh owned values, so
     // an owning field default cannot alias an immutable module `const` pool.
@@ -866,6 +988,8 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Di
         analyzer.function_roots.resize(analyzer.function_roots.len - 1);
     }
     }
+}
+fn report(analyzer: Analyzer&, out: core::Diagnostic[>..<]&, origins: OriginInfo[>..<]&, collect_origins: bool) {
     sort(analyzer.rejections[..]) { a, b => a.node < b.node }
     var previous: u32 = 0;
     for rejection in analyzer.rejections {
@@ -1359,11 +1483,11 @@ fn subjectOfNode(self_: const Analyzer&, m: const Module&, node: u32) -> u32 {
     return 0;
 }
 fn reject(self_: Analyzer&, m: const Module&, node: u32, code: core::Code) {
-    if self_.probing == 0 { self_.rejections.push(Rejection { node: node, span: m.span(node), code: code }); }
+    if self_.probing == 0 { self_.rejections.push(Rejection { node: node, body: self_.body, span: m.span(node), code: code }); }
 }
 fn rejectSubject(self_: Analyzer&, m: const Module&, node: u32, code: core::Code, binding: u32, weakened_site: u32 = 0, conflict: u32 = 0) {
     if self_.probing != 0 { return; }
-    var rec = Rejection { node: node, span: m.span(node), code: code };
+    var rec = Rejection { node: node, body: self_.body, span: m.span(node), code: code };
     if self_.collect_origins {
         var subject = binding;
         if !local(self_, subject) { subject = subjectOfNode(self_, m, node); }
@@ -3128,6 +3252,14 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             }
             lentValue(self_, m, id);
         }
+        if !self_.heads[id] && selectedByCaller(m, id) && calleeBinding(self_, m, id) == 0 && givesOwn(self_, m, id, n.ty, true) {
+            let ends = self_.briefs.len;
+            self_.brief_node = n.a;
+            let value = visit(self_, m, n.a);
+            self_.brief_node = 0;
+            endBriefs(self_, ends);
+            return Value { fact: deep, exits: value.exits, .. };
+        }
         // Open projections can carry a dispatch signature even for a
         // physical field. The real pass still checks for a spent name.
         if self_.dry && !based && readsWrittenScalar(m, id) { return Value { .. }; }
@@ -3373,7 +3505,10 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         if !lent_given && trusted(self_, m, binding) {
             let at_call = callLoan(self_, m, binding, used_at);
             if count >= self_.reader_arity[binding] as i64 { loan = at_call; }
+            // `first rows` gives what a member selected in `first` does.
+            if loan == none && tag == core::Tag.call && givesPartLater(self_, m, id) && givesOwn(self_, m, id, n.ty, true) { loan = deep; }
         }
+        if tag == core::Tag.apply && binding == 0 && !self_.inner[id] && selectedByCaller(m, head) && !givesOwn(self_, m, id, n.ty, false) { loan = none; }
         let shared_items = loan == shell;
         if shared_items && tag == core::Tag.apply { self_.lent_arguments[head] = true; }
         if loan == none {

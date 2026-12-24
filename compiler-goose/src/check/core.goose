@@ -332,8 +332,14 @@ struct ProjectionVariant {
 let not_borrowed: u32 = 0;
 let is_borrowed: u32 = 1;
 let unavailable_receiver: u32 = 2;
+// The function relies on this member call giving a value of its own. The
+// second is an unavailable receiver as well.
+let fresh_result: u32 = 3;
+let fresh_unavailable: u32 = 4;
 // Plus a place in `extra`. See `borrowedIf`.
-let conditional_borrow: u32 = 3;
+let conditional_borrow: u32 = 5;
+// The first word of a mark in `extra` that says `fresh_result` too.
+let fresh_word: u32 = 0xffffffff;
 struct Projection {
     nominal: types::NominalIdentity,
     field: u32 = 0,
@@ -748,6 +754,11 @@ fn borrowedIf(self_: const Module&, mark: u32) -> const u32[:] {
     if mark < conditional_borrow { return self_.extra[..0]; }
     let start = mark - conditional_borrow;
     return self_.extra[start + 1..start + 1 + self_.extra[start]];
+}
+fn freshResult(self_: const Module&, mark: u32) -> bool {
+    if mark < conditional_borrow { return mark == fresh_result || mark == fresh_unavailable; }
+    let words = self_.borrowedIf(mark);
+    return words.len != 0 && words[0] == fresh_word;
 }
 inline fn projectionVariants(self_: const Module&, index: u32) -> const ProjectionVariant[:] { let range = self_.projections[index].variants; return self_.projection_variants[range.start..range.start + range.len]; }
 inline fn pattern(self_: const Module&, id: PatternId) -> Pattern { return self_.patterns[id]; }

@@ -553,7 +553,7 @@ fn writeInput(self_: Pass&, m: const Module&, child: u32, words: u32[>..<]&, def
 }
 fn mark(owner: payload::Owner&, m: Module&) -> Error {
     var needed = false;
-    for _, index in m.nodes { if needsMark(m, index as! u32) { needed = true; break; } }
+    for node, index in m.nodes { if m.freshResult(node.borrow) || needsMark(m, index as! u32) { needed = true; break; } }
     if !needed { return Error.none; }
     var pass = Pass { .. };
     pass.steps.push(Step {..});
@@ -564,20 +564,24 @@ fn mark(owner: payload::Owner&, m: Module&) -> Error {
     for index in 0..m.nodes.len {
         let node = m.nodes[index];
         let id = index as! u32;
-        if !needsMark(m, id) { continue; }
+        let fresh = m.freshResult(node.borrow);
+        if !fresh && !needsMark(m, id) { continue; }
         words.clear();
+        if fresh { words.push(core::fresh_word); }
         var lender = core::not_borrowed;
         if node.tag == core::Tag.project {
-            if node.borrow == core::unavailable_receiver || isAdapterTry(m, id) { continue; }
-            if isBorrowed(pass, m, node.a) { lender = core::is_borrowed; }
+            if node.borrow == core::unavailable_receiver || (!fresh && isAdapterTry(m, id)) { continue; }
+            // An empty condition always holds.
+            if node.borrow == core::fresh_unavailable { words.push(0); }
+            else if isBorrowed(pass, m, node.a) { if fresh { words.push(0); } else { lender = core::is_borrowed; } }
             else { writeAlternatives(pass, words, 0); }
         } else if node.tag == core::Tag.call {
             let call = m.call(id);
             for child, i in call.arguments {
-                if openArgument(m, call, i) { writeInput(pass, m, child, words, true); }
+                if call.own != 0 && openArgument(m, call, i) { writeInput(pass, m, child, words, true); }
             }
         } else if node.tag == core::Tag.apply {
-            writeInput(pass, m, node.b, words, false);
+            if needsMark(m, id) { writeInput(pass, m, node.b, words, false); }
         } else {
             writeInput(pass, m, m.updateInfo(id).root, words, true);
         }

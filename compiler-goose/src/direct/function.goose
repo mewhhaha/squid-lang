@@ -2544,6 +2544,9 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
     if id == 0 { return unitVal(), Error.none; }
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
+    if n.borrow != 0 && m.freshResult(n.borrow) && borrowsResult(g, f, m, id) {
+        return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, "");
+    }
     if n.borrow != 0 && n.tag != core::Tag.project {
         let input = borrowedInput(g, f, m, n.borrow, 0);
         if input != 0 {

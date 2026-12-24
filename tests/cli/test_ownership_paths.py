@@ -160,6 +160,68 @@ io size (n: U32): U32 =>
                     self.compile(source.replace("BODY", body.replace("ROW", accessor)), error)
         self.compile(source.replace("BODY", "return apply grow rows"), "own_argument")
 
+    def test_typed_uses_of_inferred_rows_need_an_owner(self):
+        source = """type Two is data = $Two { a: #[U32], b: U32 }
+type Pick is data = $Pick U32
+func Pick.same (p: Pick) -> x => x
+func grow (own row: #[U32]) => row.push 9u32
+func size (row: #[U32]): U32 => row.length
+func first rows => rows.at 0
+func fresh rows => (rows.at 0).copy
+func edit rows =>
+  BODY
+
+io run (n: U32): U32 =>
+  let rows = #[#[n, 2]]
+  let next = edit rows
+  return next.length * 1000 + (rows.at 0).length * 100 + (rows.at 0).at 0
+"""
+        for body in (
+            "return grow (rows.at 0)",
+            "return rows.at 0 |> grow",
+            "return grow (first rows)",
+            "let row = rows.at 0\n  return grow row",
+            "let (row, _) = (rows.at 0, 1u32)\n  return grow row",
+            "let f = func () => grow (rows.at 0)\n  return f ()",
+            "return case rows.get 0 of\n    $Just row => grow row\n    $Nothing => #[]",
+            "let row: #[U32] = rows.at 0\n  return row",
+            "let row: #[U32] = rows.at 0\n  return row.push 9",
+            "let row: #[U32] = rows.at 0\n  if row.length > 0: row[0] := 9\n  return row.copy",
+            "let two = $Two { a: rows.at 0, b: 1 }\n  if two.a.length > 0: two.a[0] := 9\n  return two.a.copy",
+            "let row: #[U32] = rows.at 0\n  let same: #[U32] = ($Pick 1).same row\n  return grow same",
+            "let a = grow (rows.at 0).copy\n  let b: #[U32] = rows.at 0\n  return if a.length > 9 then a else grow b",
+        ):
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body), "own_argument")
+        for body, length in (
+            ("return grow (rows.at 0).copy", 3),
+            ("return grow (fresh rows)", 3),
+            ("return grow (grow (rows.at 0).copy)", 4),
+            ("let row: #[U32] = (rows.at 0).copy\n  if row.length > 0: row[0] := 9\n  return row", 2),
+            ("let row: #[U32] = rows.at 0\n  let n = size row\n  return #[n]", 1),
+            ("let a = grow (rows.at 0).copy\n  let b: #[U32] = rows.at 0\n  return if b.length > 9 then a else grow a", 4),
+        ):
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body))
+                self.assertEqual(cli("run", self.module, "run", "7"), str(length * 1000 + 207))
+
+    def test_typed_uses_of_inferred_fields_need_an_owner(self):
+        source = """type Box is data = $Box { items: #[U32] }
+func Box.fresh (b: Box) -> (k: U32): #[U32] => #[...b.items, k]
+func Box.all (b: Box): #[U32] => b.items.copy
+func grow (own row: #[U32]) => row.push 9u32
+func edit (PARAM) => BODY
+
+io run (n: U32): U32 =>
+  let box = $Box { items: #[n, 2] }
+  return edit box
+"""
+        for param in ("box", "own box"):
+            guest = source.replace("PARAM", param)
+            self.compile(guest.replace("BODY", "(grow box.items).length + (grow box.items).length"), "own_argument")
+            self.compile(guest.replace("BODY", "(grow (box.fresh 3)).length * 10 + (grow box.all).length"))
+            self.assertEqual(cli("run", self.module, "run", "7"), "43")
+
     def test_inferred_array_result_owns_slots_and_borrows_rows(self):
         source = """import * as array from "std/array"
 func replace (rows: #[#[U32]]): U32 =>
