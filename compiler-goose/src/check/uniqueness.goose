@@ -39,6 +39,7 @@ namespace storage_parts = squid_backend_opaque_storage;
 namespace ops = squid_check_storage_ops;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
+namespace effects = squid_check_effects;
 namespace err = squid_error;
 namespace iface = squid_reuse_principal_interface;
 import check.typed_staging;
@@ -911,29 +912,32 @@ fn kill(self_: Analyzer&, binding: u32) {
     self_.touch[binding] += 1;
     self_.kills[binding] += 1;
     if (self_.explain || self_.collect_origins) && self_.facts[binding] != none && self_.facts[binding] != spent { self_.killer[binding] = self_.at; }
-    if self_.loan_holds[binding] != 0 {
-        for loan, at in self_.loans {
-            if !loan.live || loan.holder != binding { continue; }
-            self_.loans[at].live = false;
-            if loan.kills != self_.kills[loan.source] { continue; }
-            // An escaped reader prevents any other reader from giving
-            // this storage back. Preserve independently owned siblings.
-            if loan.len == 0 {
-                self_.kills[loan.source] += 1;
-            } else {
-                for &other in self_.loans {
-                    if other.live && other.source == loan.source && other.kills == loan.kills && pathPrefix(loanPath(self_, loan), loanPath(self_, other)) {
-                        other.fact = none;
-                    }
-                }
-            }
-        }
-        self_.loan_holds[binding] = 0;
-    }
+    keepLoans(self_, binding);
     if self_.facts[binding] == spent || self_.facts[binding] == once { return; }
     // A part that was given away stays given away.
     if partSpent(self_, self_.facts[binding]) { set(self_, binding, spent); return; }
     set(self_, binding, none);
+}
+// What `binding` borrowed stays shared for good.
+fn keepLoans(self_: Analyzer&, binding: u32) {
+    if self_.loan_holds[binding] == 0 { return; }
+    for loan, at in self_.loans {
+        if !loan.live || loan.holder != binding { continue; }
+        self_.loans[at].live = false;
+        if loan.kills != self_.kills[loan.source] { continue; }
+        // An escaped reader prevents any other reader from giving
+        // this storage back. Preserve independently owned siblings.
+        if loan.len == 0 {
+            self_.kills[loan.source] += 1;
+        } else {
+            for &other in self_.loans {
+                if other.live && other.source == loan.source && other.kills == loan.kills && pathPrefix(loanPath(self_, loan), loanPath(self_, other)) {
+                    other.fact = none;
+                }
+            }
+        }
+    }
+    self_.loan_holds[binding] = 0;
 }
 fn loanPath(self_: const Analyzer&, loan: Loan) -> const u32[:] {
     return self_.loan_fields[loan.start..loan.start + loan.len];
@@ -3270,6 +3274,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                     checking_items = true;
                 }
             }
+            var declared: u32 = 0;
+            if binding != 0 && m.bindings[binding].kind != iface::Kind.local && m.bindings[binding].kind != iface::Kind.parameter { declared = m.bindings[binding].ty; }
+            let kept_views = viewsKept(self_, m, used_at, declared, count);
             let holder = shared_items || lends(self_, m, n.ty) || (unresolved && openType(self_, m, n.ty)) || (returns_lent && (holds(self_, m, n.ty) || openType(self_, m, n.ty)));
             var non_esc: u32 = 0;
             if holder && !unresolved && !shared_items { non_esc = nonEscaping(self_, m, binding, count); }
@@ -3282,7 +3289,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             if tag == core::Tag.call {
                 for child, pos in m.call(id).arguments {
                     let arg_holder = holder && !(pos < 32 && ((non_esc >> (pos as! u32)) & 1) != 0);
-                    let value = lend(self_, m, child, arg_holder, lends_to, brief);
+                    let value = lendTo(self_, m, child, arg_holder, lends_to, brief, kept_views);
                     exits = exits || value.exits;
                 }
             } else {
@@ -3307,7 +3314,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                 var callee = Value { .. };
                 if head_tag == core::Tag.project {
                     let recv_holder = holder && (non_esc & 1) == 0;
-                    callee = lend(self_, m, m.node(head).a, recv_holder, lends_to, brief);
+                    callee = lendTo(self_, m, m.node(head).a, recv_holder, lends_to, brief, kept_views);
                 } else {
                     callee = lend(self_, m, head, holder, lends_to, brief);
                 }
@@ -3319,7 +3326,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                     let arg_node = arguments[given - 1 - back];
                     let pos = arg_offset + back;
                     let arg_holder = holder && !(pos < 32 && ((non_esc >> (pos as! u32)) & 1) != 0);
-                    let value = lend(self_, m, arg_node, arg_holder, lends_to, brief);
+                    let value = lendTo(self_, m, arg_node, arg_holder, lends_to, brief, kept_views);
                     exits = exits || value.exits;
                 }
             }
@@ -3489,6 +3496,112 @@ fn callDownwardSafe(self_: Analyzer&, m: const Module&, call_id: u32, callee: u3
         if m.node(arg).tag == core::Tag.closure { continue; }
         let aty = m.typeOf(arg);
         if owns(self_, m, aty) || calls(self_, m, aty) || openType(self_, m, aty) { return false; }
+    }
+    return true;
+}
+// Whether a function used at type `used_at`, given `count` arguments, can
+// perform an effect whose handler may keep a view. The type of the use can
+// list every effect of the place around the call, so where the function is
+// known, its own type `declared` says which of them are its own. What that
+// type leaves open comes from a function or a cursor among the arguments.
+fn viewsKept(self_: Analyzer&, m: const Module&, used_at: u32, declared: u32, count: i64) -> bool {
+    var cur = used_at;
+    var own = declared;
+    var source = false;
+    for _ in 0..count {
+        cur = plainType(m, cur);
+        if cur == 0 || m.types.node(cur).tag != types::Tag.function { return false; }
+        let n = m.types.node(cur);
+        own = plainType(m, own);
+        // A function value, or one that the function returned.
+        if own == 0 || m.types.node(own).tag != types::Tag.function {
+            source = source || (!pushSource(self_, m, n.a) && (lends(self_, m, n.a) || (openType(self_, m, n.a) && !storage::isArray(m.types, n.a))));
+            own = 0;
+        }
+        var own_row = effects::Row {};
+        var open = true;
+        if own != 0 {
+            let given = m.types.node(own).a;
+            source = source || takesView(self_, m, given, n.a);
+            own_row = m.types.effects.rows[m.types.node(own).c];
+            match own_row.tail { closed => { open = false; }, _ => {}, }
+            own = m.types.node(own).b;
+        }
+        open = open && source;
+        let row = m.types.effects.rows[n.c];
+        if open { match row.tail { closed => {}, _ => { return true; }, } }
+        for label in m.types.effects.labels[row.labels.start..row.labels.start + row.labels.len] {
+            if (open || performs(m, own_row, label)) && operationKeepsViews(self_, m, label) { return true; }
+        }
+        cur = n.b;
+    }
+    return false;
+}
+// Whether a parameter declared as `given` and used at `used_at` can perform an
+// effect of its own on a view: a function that is given one, or a value of a
+// type that the caller chose, such as a cursor. A stream over a view ends with
+// the call that runs it, and its items are all that a function in it is given.
+fn takesView(self_: Analyzer&, m: const Module&, given: u32, used_at: u32) -> bool {
+    if pushSource(self_, m, given) || pushSource(self_, m, used_at) { return false; }
+    var cur = plainType(m, used_at);
+    if cur == 0 || m.types.node(cur).tag != types::Tag.function {
+        if !calls(self_, m, given) && (!openType(self_, m, given) || storage::isArray(m.types, given)) { return false; }
+        // Going through an array or a view runs no code of the caller's.
+        if m.types.node(cur).tag == types::Tag.array || (m.types.node(cur).tag == types::Tag.nominal && storage::identity(m.types.node(cur).a, m.types.node(cur).b).present) { return calls(self_, m, used_at); }
+        return lends(self_, m, used_at) || openType(self_, m, used_at);
+    }
+    while cur != 0 && m.types.node(cur).tag == types::Tag.function {
+        let n = m.types.node(cur);
+        // An `own` parameter gets the state that the function gave back before.
+        let state = m.types.node(n.a).tag == types::Tag.usage;
+        if !state && (lends(self_, m, n.a) || (openType(self_, m, n.a) && !storage::isArray(m.types, n.a))) { return true; }
+        cur = plainType(m, n.b);
+    }
+    return false;
+}
+fn performs(m: const Module&, row: effects::Row, label: effects::Label) -> bool {
+    for own in m.types.effects.labels[row.labels.start..row.labels.start + row.labels.len] {
+        if own == label { return true; }
+        if own == types::foreign_operation || label == types::foreign_operation { continue; }
+        if m.types.operation(own).identity == m.types.operation(label).identity { return true; }
+    }
+    return false;
+}
+fn plainType(m: const Module&, ty: u32) -> u32 {
+    var cur = ty;
+    while cur != 0 && (m.types.node(cur).tag == types::Tag.usage || m.types.node(cur).tag == types::Tag.forall) { cur = m.types.node(cur).a; }
+    return cur;
+}
+// Whether the argument at `node` holds a view, or can lead to one. Of a
+// function, only what it returns or passes on can be kept: a function that
+// was lent cannot be given to an effect.
+fn argumentKept(self_: Analyzer&, m: const Module&, node: u32, kept: bool) -> bool {
+    if !kept { return false; }
+    let ty = m.typeOf(node);
+    if pushSource(self_, m, ty) { return false; }
+    var cur = plainType(m, ty);
+    if cur != 0 && m.types.node(cur).tag == types::Tag.function {
+        while cur != 0 && m.types.node(cur).tag == types::Tag.function {
+            let n = m.types.node(cur);
+            if calls(self_, m, n.a) { return true; }
+            cur = plainType(m, n.b);
+        }
+        return lends(self_, m, cur) || openType(self_, m, cur);
+    }
+    return lends(self_, m, ty) || (openType(self_, m, ty) && !storage::isArray(m.types, ty));
+}
+fn operationKeepsViews(self_: Analyzer&, m: const Module&, label: effects::Label) -> bool {
+    // Foreign code keeps nothing.
+    if label == types::foreign_operation { return false; }
+    let performed = m.types.operation(label);
+    if performed.identity.unit == 0xffffffff { return false; }
+    for name in m.operation_names {
+        if name.identity.unit != performed.identity.unit || name.identity.decl != performed.identity.decl { continue; }
+        if lends(self_, m, name.parameter) { return true; }
+        for argument in m.types.list(performed.arguments) {
+            if lends(self_, m, argument) { return true; }
+        }
+        return false;
     }
     return true;
 }
@@ -4428,6 +4541,18 @@ recursive fn lend(self_: Analyzer&, m: const Module&, child: u32, holder: bool, 
         if lends_to != 0 && (value.fact == once || pushSource(self_, m, m.typeOf(child))) && bindReader(self_, m, child, value.origin, lends_to, true) { return value; }
         held(self_, m, child, value, lends_to, brief);
     }
+    return value;
+}
+// The same for a call that may leave views of the argument in a handler: they
+// stay after the call, whatever its result is.
+recursive fn lendTo(self_: Analyzer&, m: const Module&, child: u32, holder: bool, lends_to: u32, brief: bool, kept: bool) -> Value {
+    if !argumentKept(self_, m, child, kept) { return lend(self_, m, child, holder, lends_to, brief); }
+    let ty = m.typeOf(child);
+    let target, found = place(self_, m, child);
+    if !found || !local(self_, target.binding) || (lends(self_, m, ty) && !owns(self_, m, ty)) { return lend(self_, m, child, true, 0, false); }
+    // The views in it may stay, but nothing keeps its own arrays.
+    let value = lend(self_, m, child, holder, lends_to, brief);
+    keepLoans(self_, target.binding);
     return value;
 }
 // The result of a call may hold `value`, its argument at `child`. Bound by

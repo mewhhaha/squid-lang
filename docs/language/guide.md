@@ -2670,6 +2670,11 @@ standard test handler writes the four views in `test.Failure` into its
 report before resuming the test. It copies a group name once because the
 name must stay available for later failures.
 
+A handler may also keep a view, and it does not matter whether the operation
+is performed directly or in a function that was called. After a call whose
+effects include an operation that takes a view, the arrays behind the views
+in its arguments therefore stay shared. Write to a `.copy` instead.
+
 An owned `#[T]` supports in-place `@storage.push` (which returns the updated `#[T]`,
 wrapped in the prelude as `items := self.push value`), `@storage.pop`, and
 `@storage.truncate` directly. To preserve a snapshot before handing a value to

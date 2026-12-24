@@ -1,0 +1,51 @@
+import * as iter from "std/iter"
+import * as test from "std/test"
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func leak (v: &[U32]): U32 ! {Stash} =>
+  use Stash.put v
+  return 0
+func count (x: U32): U32 ! {Stash} =>
+  let one = #[x]
+  use Stash.put &one[..]
+  return x
+func total (xs: &[U32]): U32 =>
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum
+
+func copied (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  let c = b.copy
+  use q <- leak &c[..]
+  b := self.replace 0 100
+  return q + b[0]
+
+// Only the number that `total` returns reaches the effect.
+func summed (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  use q <- count (total &b[..])
+  b[0] := 50
+  return q + b[0]
+
+@[test.suite]
+test "a view given to an effect leaves other arrays free":
+  use test.eq "copy" 107 ((copied.handle keep).run 7)
+  use test.eq "number" 74 ((summed.handle keep).run 7)
+
+@[test.suite]
+test "an array read for a check can change afterwards":
+  let bytes = Array.create 70 'v'
+  use test.holds_not "before" (iter.from_view bytes |> iter.any (func x => x <= 32u8))
+  bytes[20] := ' '
+  use test.holds "after" (iter.from_view bytes |> iter.any (func x => x <= 32u8))
