@@ -76,6 +76,7 @@ let alternative_limit: i64 = 64;
 let query_limit: i64 = 1024;
 let finished: u32 = 0xffffffff;
 let state_limit: u32 = 0x10000;
+let part_limit: u32 = 32;
 root struct Pass {
     // Paths, and lists of members, which share the same form.
     steps: Step[>..<] = [],
@@ -106,6 +107,8 @@ root struct Pass {
     // carrying its conditions along: a loop with many pushes has many ways
     // to combine them, but only a few states.
     states: dictionary<Query, u32> = dictionary<Query, u32> {},
+    // How many parts of each value have a state.
+    parts: dictionary<Query, u32> = dictionary<Query, u32> {},
     state: u32 = 0,
     state_count: u32 = 0,
     edges: core::LoanEdge[>..<] = [],
@@ -314,7 +317,6 @@ fn condition(self_: Pass&, conditions: u32, node: u32, argument: u32 = 0) -> u32
 fn ask(self_: Pass&, origin: Origin, target: u32, path: u32, conditions: u32) {
     if target == 0 { return; }
     if self_.member != 0 {
-        // Too deep a part counts as any part.
         askState(self_, Query { origin: origin, target: target, path: if path == too_deep { prepend(self_, contained, 0) } else { path }, conditions: 0 }, conditions);
         return;
     }
@@ -328,8 +330,21 @@ fn ask(self_: Pass&, origin: Origin, target: u32, path: u32, conditions: u32) {
 }
 // The state of `query` follows from the current one if every test in
 // `conditions` preserves the loan.
-fn askState(self_: Pass&, query: Query, conditions: u32) {
+//
+// Too deep a part counts as any part, and so does one more part of a value
+// that is asked for many. A loop that walks a tree along two fields would
+// otherwise ask for every way down.
+fn askState(self_: Pass&, asked: Query, conditions: u32) {
     if conditions == too_deep { self_.exhausted = true; return; }
+    var query = asked;
+    if !self_.states.get(query) {
+        let value = Query { origin: query.origin, target: query.target, path: 0, conditions: 0 };
+        var parts: u32 = 0;
+        let earlier .= self_.parts.get(value);
+        if earlier { parts = earlier; }
+        if parts >= part_limit || self_.state_count > state_limit / 2 { query.path = prepend(self_, contained, 0); }
+        else { self_.parts.insert(value, parts + 1); }
+    }
     let known .= self_.states.get(query);
     if known { let state: u32 = known; addEdge(self_, state, conditions); return; }
     let state = newState(self_);
@@ -677,6 +692,7 @@ fn writeLoans(self_: Pass&, m: const Module&, result: u32, words: u32[>..<]&) {
     self_.exhausted = false;
     self_.pending.clear();
     self_.states.clear();
+    self_.parts.clear();
     self_.edges.clear();
     self_.state_count = 2;
     self_.state = 0;

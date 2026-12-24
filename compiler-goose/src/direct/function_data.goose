@@ -2737,7 +2737,7 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         let field = m.projection(member.b).field;
         if argument == 0 { return g.borrowedMember(m, receiver, field, m.typeOf(member.a), head != id, budget) != 0; }
         // A receiver is an argument only where the member takes it over.
-        if argument == member.a { return holdsRows(g, receiver); }
+        if argument == member.a { return holdsArray(g, receiver); }
         let value, problem = g.types.lower(m, m.typeOf(argument), f.env);
         if problem != Error.none { g.dropFailure(); return true; }
         return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, count - position, value) != 0;
@@ -2767,12 +2767,12 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
     }
     if position < 0 || !g.hasUnit(target.unit) { return true; }
     g.recordInlined(target.unit, target.binding);
-    if isTraitMember(g, target) { return false; }
     let owner .= g.units[target.unit - 1];
     let receiver, error = g.types.lower(m, m.typeOf(argument), f.env);
     if error != Error.none { g.dropFailure(); return true; }
     // The callee can put an input that it takes over into its result.
-    if position < 32 && (uniq::readerOwnMask(owner, target.binding) >> (position as! u32)) & 1 != 0 { return holdsRows(g, receiver); }
+    if position < 32 && (uniq::readerOwnMask(owner, target.binding) >> (position as! u32)) & 1 != 0 { return holdsArray(g, receiver); }
+    if isTraitMember(g, target) { return false; }
     return uniq::argumentLoan(g, owner, target.binding, position, receiver, budget) != 0;
 }
 // Direct field projection from a boxed array element (`arr[i].f1.f2`) without

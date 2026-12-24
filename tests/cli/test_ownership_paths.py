@@ -587,6 +587,52 @@ io run (n: U32): U32 =>
                 self.assertEqual(cli("run", self.module, "run", "5"), length)
                 self.compile(guest.replace("ITEM", "#[n]").replace("TYPE", "#[U32]"), "lent_result_value")
 
+    def test_implementation_that_walks_a_tree(self):
+        source = """type Tree a is data = $Node { l: Tree a, v: a, r: Tree a } | $Leaf
+type Show a is trait = { show: a -> #[U8] }
+const U32.Show: Show U32 = { show: func n => #[n.to_u8, 1] }
+func path (t: Tree a): #[U8] where { Show a } =>
+  let out = #[]
+  let cur = t
+  for i in 0..9:
+    case cur of
+      $Node { l, v, r } =>
+        out := Array.extend self (Show.show v)
+        cur := if i % 2 == 0 then l else r
+      $Leaf => cur := self
+  return out
+const Tree.Show: Show (Tree a) where { Show a } = { show: path }
+
+io run (n: U32): U32 =>
+  let leaf: Tree U32 = $Leaf
+  let tree = $Node { l: $Node { l: leaf, v: n, r: leaf }, v: n, r: leaf }
+  return (Show.show tree).length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "4")
+
+    def test_loan_passed_through_consuming_calls(self):
+        source = """type Box a is data = $Box { items: a }
+type Get [a, b] is trait = { get: a -> b }
+func wrap (own x: a): #[a] => #[x]
+func unbox (own b: Box a): a => b.items
+const Box.Get: Get [Box #[a], #[a]] = { get: func b =>
+  let q = $Box { items: @copy (b.items.at 0) }
+  return wrap (unbox q) }
+
+io run (n: U32): U32 =>
+  let rows: #[#[U32]] = Get.get ($Box { items: #[#[n], #[n, n]] })
+  return rows.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "1")
+        lent = source.replace("@copy (b.items.at 0)", "b.items.at 0")
+        self.compile(lent, "result_not_owned")
+        self.compile(lent.replace("return wrap (unbox q)", "let v = unbox q\n  return wrap v"), "result_not_owned")
+        lent = lent.replace("const Box.Get", "type Into [a, b] is trait = { into_: own a -> b }\n"
+                            "const Box.Into: Into [Box a, a] = { into_: func q => q.items }\nconst Box.Get")
+        self.compile(lent.replace("return wrap (unbox q)", "let v: a = Into.into_ q\n  return wrap v"), "result_not_owned")
+
     def test_long_implementation_that_copies(self):
         pushes = "".join(f"    if n > {k}: out := Array.push self (@copy row)\n" for k in range(40))
         source = """type Box a is data = $Box { items: a }
