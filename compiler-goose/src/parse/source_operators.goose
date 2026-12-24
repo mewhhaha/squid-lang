@@ -342,8 +342,9 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    if self_.failure==Error.none&&(!found||!exists) { self_.issue=Issue {code:c_unknown_value,node:id,point:tree.span(id).start,symbol:constructor,implicit_type_witness:!found}; self_.has_issue=true; }
   },
   ast::tag_function_return_stmt => {
-   // The parser resolves `return[do]` when a `do` block encloses it.
-   if self_.entry_body&&n.b!=0&&pool.get(n.b)=="do" { fail(self_,tree,pool,context,locals,c_return_do_scope,id,tree.span(id).start,0); return; }
+   // The parser resolves an exit from a `do` block, or marks it when it leaves
+   // through a scoped builder.
+   if self_.entry_body&&n.c!=ast::exit_through_builder&&n.b!=0&&pool.get(n.b)=="do" { fail(self_,tree,pool,context,locals,c_return_do_scope,id,tree.span(id).start,0); return; }
    walk(self_,tree,pool,context,locals,n.a,depth+1);
   },
   ast::tag_group, ast::tag_return_stmt => { walk(self_,tree,pool,context,locals,n.a,depth+1); },

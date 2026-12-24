@@ -13380,7 +13380,7 @@ recursive fn iteratorStatement(self_:Engine&,id:u32,kind:types::Tag)->Flow,Error
    // result type when a nested consumer takes over the same jump.
    if self_.iterator_bodies[jump]==0 {
     let exit=self_.tree.node(jump);
-    if exit.tag==ast::tag_function_return_stmt && exit.c==0 {self_.expr_types[jump]=self_.function_result_expected;}
+    if exit.tag==ast::tag_function_return_stmt && (exit.c==0 || exit.c==ast::exit_through_builder) {self_.expr_types[jump]=self_.function_result_expected;}
     if exit.tag==ast::tag_return_stmt {self_.expr_types[jump]=self_.return_target;}
    }
    self_.iterator_bodies[jump]=self_.tree.extra.items[pair+1];

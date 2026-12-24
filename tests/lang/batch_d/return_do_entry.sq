@@ -1,0 +1,36 @@
+import * as consume from "std/consume"
+import * as test from "std/test"
+
+// The entry point's `return[do]` leaves a `do` block through a builder.
+io stop_in_builder (n: U32): U32 =>
+  let r = do:
+    let xs = produce scoped consume.array ():
+      yield 1u32
+      if n == 1u32: return[do] 5u32
+      yield 2u32
+    return xs.length
+  return r + 100u32
+
+io stop_in_loop (n: U32): U32 =>
+  let r = do:
+    for i in 0u32..10u32:
+      if i == n: return[do] i
+    return 50u32
+  return r + 100u32
+
+// A callback can leave the block of the function it is inlined into.
+io stop_in_callback (n: U32): U32 =>
+  let stop = func x =>
+    if x == 1u32: return[do] 7u32
+    return x
+  let r = do:
+    return stop n + 10u32
+  return r
+
+@[test.suite]
+test "an entry point can leave its own do block":
+  use test.eq "builder stops" 105u32 (stop_in_builder 1)
+  use test.eq "builder ends" 102u32 (stop_in_builder 3)
+  use test.eq "loop" 104u32 (stop_in_loop 4)
+  use test.eq "callback stops" 7u32 (stop_in_callback 1)
+  use test.eq "callback returns" 12u32 (stop_in_callback 2)
