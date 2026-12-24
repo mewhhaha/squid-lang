@@ -1124,7 +1124,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/handler_early_exits.sq": {
-    "fmt": "2f341fa8cebe1063e43ab268d0e7874f048c721b804756ad0ae0c4f5384525c2",
+    "fmt": "d1e8940ed8272bb048257d8dbde40af4bb8e7374ee4832ecb78df53b1fac8340",
     "lint": "d70dda9cd3ae60240099ea503281e57a02497383d507840c159002c54590de2b"
   },
   "tests/lang/batch_d/handler_owned_abort.sq": {
@@ -1153,6 +1153,10 @@
   },
   "tests/lang/batch_d/inference_improvements.sq": {
     "fmt": "14a0e4e7d396ec518bff20899b60ddd3d6327e84d221519ed022ffde63e49ef5",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/inline_return_use.sq": {
+    "fmt": "25649d6b1bb4f3f4d20339202bd92be74b81aeff7e731f745f21c48037acf0d3",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/lambda_set_specialization.sq": {
@@ -1487,6 +1491,10 @@
     "fmt": "aab1a0222ff41509222824fe92096d7fe0f632d64eb9475d745da8fbd8afae63",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/rejected/handler_try_break_returned.sq": {
+    "fmt": "ea60d0803f2cc8036562fe64018397fd0acc44df8f7a2911e47c676d5a8d2098",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/rejected/in_place_for_update_aliased.sq": {
     "fmt": "9a085183185fd5ff370ad476a97ad87256b5d67e23c2fbc8cee6e5df233a6c68",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
@@ -1669,6 +1677,10 @@
   },
   "tests/lang/batch_d/rejected/tuple_rebind_unknown.sq": {
     "fmt": "c7ca8eb0411ea787eedc27517b2fde25dd4f036e1079ed4a04149d9cf5f4180a",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/type_nests_larger_self.sq": {
+    "fmt": "ceb0e420e371f24d84374bf39648cca2311b6a36654a7bc9f0b84fd64d7c0d09",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/unmarked_adapted_stream.sq": {

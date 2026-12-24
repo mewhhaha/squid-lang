@@ -2687,10 +2687,8 @@ fn immediate_handlers(p:Parser&,source:const u8[:],tokens:const Token[:],items:c
 }
 // Whether the handler written between `start` and `end` can leave its
 // installation early. A `return` in its setup ends the installation, not
-// the function around it, so such a handler keeps its own function. Exits
-// inside the operations belong to the operations.
+// the function around it, so such a handler keeps its own function.
 fn leaves_early(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,end:u32)->bool {
- var operations=false;
  var setup=true;
  var line=false;
  // Only lines of this handler's own suite start its parts. A handler
@@ -2707,15 +2705,38 @@ fn leaves_early(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,end
   if token.tag==t_dedent {depth--;}
   if token.tag==t_newline||token.tag==t_indent||token.tag==t_dedent {line=depth==1;continue;}
   if line {
-   if token.tag==t_kw_func {operations=true;setup=false;}
    let spelling=text(source,token);
-   if spelling=="try"||spelling=="catch"||spelling=="finally" {operations=false;setup=false;}
+   if token.tag==t_kw_func||spelling=="try"||spelling=="catch"||spelling=="finally" {setup=false;}
    line=false;
   }
   if token.tag==t_kw_return {
    if setup||(index<tokens.len&&tokens[index].tag==t_l_bracket&&tokens[index].start==token.end) {return true;}
   }
-  if !operations&&(token.tag==t_kw_break||token.tag==t_kw_continue) {return true;}
+ }
+ return false;
+}
+fn loop_label(tree:const Tree&,id:Id)->bool,Symbol {
+ let n=tree.node(id);
+ if n.tag==a_for_stmt {return true,tree.extra.items[n.c+ast::for_label];}
+ if n.tag==a_while_stmt {return true,n.c;}
+ if n.tag==a_forever_stmt {return true,n.b;}
+ if n.tag==a_while_let_stmt {return true,tree.extra.items[n.c+1];}
+ return n.tag==a_range_stmt,0;
+}
+// Whether a `break` or `continue` among the nodes from `first` to `last`
+// has its loop outside of them. A loop comes after its body in the tree.
+fn leaves_loop(tree:const Tree&,first:Id,last:Id)->bool {
+ for id in first..last {
+  let jump=tree.node(id);
+  if jump.tag!=a_break_stmt&&jump.tag!=a_continue_stmt {continue;}
+  let at=tree.spans.items[id].start;
+  var inside=false;
+  for outer in id+1..last {
+   let is_loop,label=loop_label(tree,outer);
+   let span=tree.spans.items[outer];
+   if is_loop&&(jump.a==0||jump.a==label)&&span.start<=at&&at<span.end {inside=true;break;}
+  }
+  if !inside {return true;}
  }
  return false;
 }
@@ -2757,6 +2778,8 @@ fn immediate_handler(p:Parser&,source:const u8[:],tokens:const Token[:],let_:Id,
  let start=p.tree.spans.items[use_].start;
  if written_names(p,source,tokens,start,p.pool.get(pattern.a))!=1 {return;}
  if !tail&&leaves_early(p,source,tokens,p.tree.spans.items[let_].start,start) {return;}
+ // The suites of the handler are not in the loop that is around it.
+ if leaves_loop(p.tree,decl.a,let_) {return;}
 
  // Only the synthetic return belongs to the installation. Nested
  // operation functions and try/catch suites retain their return targets.
