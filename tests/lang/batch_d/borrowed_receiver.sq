@@ -18,11 +18,29 @@ func add_own_binder (own xs) => xs.push 9u32
 
 func add_through xs => add_owned xs.copy
 
+func copy_first rows => (rows.at 0).copy
+
+func add_first rows =>
+  let mine = rows |> copy_first
+  return add_owned mine
+
+func add_after_read rows =>
+  let mine = (rows.at 0).copy
+  let n: U32 = mine.length
+  if n == 0: return mine
+  return add_owned mine
+
+func edit_first rows =>
+  let mine = (rows.at 0).copy
+  if mine.length == 0: return mine
+  mine[0] := 17u32
+  return mine
+
 func grow_by_length xs -> (ys: own _) =>
   let count = xs.length
   return ys.push count
 
-// What a method returned is a value of its own, and so are its parts.
+// Popping a copy leaves the argument alone.
 func pop_push xs =>
   let (rest, last) = xs.copy.pop
   return rest.push last
@@ -62,6 +80,7 @@ type Step is data = $Step { from: U32, by: U32 -> U32 }
 func Step.next (step: own Step): U32 => step.by step.from
 
 type Chain is data = $Link (U32, Chain) | $End
+
 func Chain.next (chain: own Chain): U32 =>
   return case chain of
     $Link (n, _) => n
@@ -103,6 +122,11 @@ func push_until xs -> limit =>
 type Fresh is data = $Fresh { items: #[U32] }
 func Fresh.once (f: Fresh): #[U32] => f.items.copy
 func Fresh.again (f: Fresh): #[U32] => f.items.copy
+func Fresh.at (f: Fresh) -> (_index: U32): #[U32] => f.items.copy
+func Fresh.row (_f: Fresh) -> rows => (rows.at 0).copy
+func add_at f => (f.at 0).push 9u32
+func add_row f -> rows => (f.row rows).push 9u32
+
 func push_either f -> first =>
   let mine = if first then f.once else f.again
   return mine.push 9u32
@@ -130,6 +154,11 @@ test "a borrower changes a copy and leaves its argument alone":
   use test.eq "field copy" #[1u32, 2u32, 9u32] (add_field_copy { items: xs })
   use test.eq "two pushes" #[1u32, 2u32, 8u32, 9u32] (add_twice xs)
   use test.eq "through an owner" #[1u32, 2u32, 9u32] (add_through xs)
+  use test.eq "copied row through a pipe" #[1u32, 2u32, 9u32] (add_first #[xs])
+  use test.eq "a read before transfer" #[1u32, 2u32, 9u32] (add_after_read #[xs])
+  use test.eq "write to the copied row" #[17u32, 2u32] (edit_first #[xs])
+  use test.eq "a method returning a copy" #[1u32, 2u32, 9u32] (add_at ($Fresh { items: xs }))
+  use test.eq "copy of another argument" #[1u32, 2u32, 9u32] (add_row ($Fresh { items: xs }) #[xs])
   use test.eq "argument is unchanged" #[1u32, 2u32] xs
 
 @[test.suite]

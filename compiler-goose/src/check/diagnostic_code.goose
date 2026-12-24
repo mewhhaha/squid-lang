@@ -4,7 +4,7 @@ import support.error;
 import support.structural_adapters;
 
 import support.structural;
-enum Code { missing_associated, type_mismatch, unsupported, no_entry, entry_type, complexity, storage_unsupported, kernel_type, own_argument }
+enum Code { missing_associated, type_mismatch, unsupported, no_entry, entry_type, complexity, storage_unsupported, kernel_type, own_argument, aliased_update }
 fn message(self_: Code, detail: const u8[:]) -> const u8[:] {
     match self_ {
         storage_unsupported => { if detail.len != 0 { return detail; } return "This program exceeds the current scoped-storage profile"; },
@@ -15,7 +15,8 @@ fn message(self_: Code, detail: const u8[:]) -> const u8[:] {
         entry_type => { if detail.len != 0 { return detail; } return "An io entry declaration requires one supported guest parameter and result, or a scalar constant"; },
         complexity => { return "Typed-core lowering exceeds the native compiler limit"; },
         kernel_type => { if detail.len != 0 { return detail; } return "A #kernel or #process wire type does not satisfy FlatNumeric, PersistentSafe, or stride requirements"; },
-        own_argument => { return "This type's method takes its receiver over, but this function only borrows the value it calls it on; mark the parameter `own`, or call the method on a copy"; },
+        own_argument => { return "This operation needs an owner. Mark the input `own` or pass a copy of the borrowed value"; },
+        aliased_update => { return "This update writes through a borrowed value. Copy it before writing"; },
     }
 }
 
@@ -30,6 +31,7 @@ fn codeCode(value: Code) -> u32 {
         storage_unsupported => { return 6; },
         kernel_type => { return 7; },
         own_argument => { return 8; },
+        aliased_update => { return 9; },
     }
 }
 

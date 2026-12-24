@@ -23,6 +23,8 @@ import parse.ast;
 import support.bytes;
 import support.native;
 import check.core;
+import check.uniqueness;
+namespace uniq = squid_check_uniqueness;
 import check.types;
 import check.diagnostic_code;
 import check.storage_types;
@@ -1061,6 +1063,43 @@ fn dispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, me
     g.s.dispatch_nodes.push(DispatchNode { m.unit, identity, member, operator, found, target, head });
     g.s.dispatch_cache.put(hashed, g.s.dispatch_nodes.len as u32);
     return target, found;
+}
+fn holdsOwner(g: Generator&, m: const Module&, ty: u32) -> bool {
+    var walked: Ty[>..<] = [];
+    return squid_direct_function::ownsArray(g, ty, walked);
+}
+fn inputVariable(g: Generator&, m: const Module&, input: u32, variable: u32, receiver: u32) -> u32 {
+    var env = Env {};
+    g.types.match_(m, input, receiver, env);
+    let ty, found = g.types.envGet(env, m.unit, variable);
+    if found { return ty; }
+    return uniq::unknown_borrow;
+}
+recursive fn borrowedMember(g: Generator&, m: const Module&, receiver: u32, field: u32, raw: u32, applied: bool, budget: i64&, position: i64 = 0, argument: u32 = 0) -> u32 {
+    let name, known = g.types.fieldNameOf(m, field, true);
+    if known {
+        var record = receiver;
+        if g.types.node(record).tag == wasmty::Tag.nominal {
+            let cases, error = g.types.variants(record);
+            if error != Error.none { g.dropFailure(); return uniq::unknown_borrow; }
+            if cases.len == 1 { record = g.types.variant_payloads[cases.payloads]; }
+        }
+        if g.types.node(record).tag == wasmty::Tag.record {
+            let index = g.types.findField(record, name);
+            if index >= 0 {
+                // A stored function borrows its captures. Its result has
+                // the ordinary function result contract.
+                if applied { return 0; }
+                return g.types.recordField(record, index).ty;
+            }
+        }
+    }
+    let target, found, _ = g.dispatchTargetForReceiver(m, raw, receiver, field, types::Operator.none);
+    if !found || !g.hasUnit(target.unit) { return uniq::unknown_borrow; }
+    g.recordInlined(target.unit, target.binding);
+    let owner .= g.units[target.unit - 1];
+    if position == 0 { return uniq::argumentLoan(g, owner, target.binding, 0, receiver, budget); }
+    return uniq::argumentLoan(g, owner, target.binding, position, argument, budget);
 }
 fn dispatchTargetForReceiver(g: Generator&, m: const Module&, core_ty: u32, lowered_ty: Ty, member: u32, operator: Operator) -> BindingRef, bool, bool {
     if core_ty != 0 && core_ty < m.types.nodes.len {
