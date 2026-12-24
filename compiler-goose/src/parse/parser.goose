@@ -2644,10 +2644,11 @@ recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:
   let reference=add(p,tokens,a_name,tmp,0,0,start);
   return binding,return_node(p,tokens,start,tag,reference,target);
  }
- let forwarding=scoped&&eat(p,tokens,t_dollar);
+ // Only `use` applies a block adapter. A forwarded result is already
+ // in the caller's result type, including in a tail `do`.
+ if target==0 && (scoped || p.returns.explicit_do) { eat(p,tokens,t_dollar); }
  let value=expression(p,source,tokens);
- let payload=if forwarding {1 as u32} else {target};
- return 0,return_node(p,tokens,start,tag,value,payload);
+ return 0,return_node(p,tokens,start,tag,value,target);
 }
 // How often `name` is written from byte `start` up to the current token.
 // Interpolated strings count when they contain it, so this can only

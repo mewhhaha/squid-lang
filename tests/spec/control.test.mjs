@@ -106,7 +106,16 @@ io run (n: U32): U32 =>
   let x = do:
     return $ (n + 1)
   return x
-`, [1, 2, 3, 4, 8], { stage: 'check-project', code: 'resolver_required' })
+`, [1, 2, 3, 4, 8])
+
+example('§9.5 A forwarded result cannot name a target',
+  jump('return[do] $ 7u32'), 'GPU_FRONTEND_SYNTAX_ERROR')
+
+example('§9.5 A forwarded result cannot request an adapter',
+  jump('return $ use identity 7u32'), 'GPU_FRONTEND_SYNTAX_ERROR')
+
+example('§9.5 A forwarded result still agrees with the block',
+  jump('return $ true'), 'type_mismatch')
 
 example('§9.5 Break does not take a block result',
   jump('break 7u32'), 'break_value')

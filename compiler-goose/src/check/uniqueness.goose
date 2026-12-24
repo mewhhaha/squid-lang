@@ -156,6 +156,11 @@ root struct Analyzer {
     // The hidden step of a producer currently feeding a single-store array.
     // Forwarding it or emitting shared storage clears the proof.
     array_step: u32 = 0,
+    // A named producer can also feed an unknown consumer. Observe its
+    // normal borrow check and remember the arity only when every yield
+    // could have moved the item. Zero means a ready local stream.
+    named_step: u32 = 0,
+    named_producers: dictionary<u32, u32> = dictionary<u32, u32> {},
     facts: Fact[>..<] = [],
     // Per binding: the innermost loop around its definition, or 0, and the
     // root of the function or closure that defines it.
@@ -362,6 +367,9 @@ fn resetUniqDict<K, V>(d: dictionary<K, V>&) {
     if d.count != 0 { d.clear(); }
 }
 fn resetAnalyzer(a: Analyzer&) {
+    a.array_step = 0;
+    a.named_step = 0;
+    resetUniqDict(a.named_producers);
     a.facts.clear();
     a.born.clear();
     a.home.clear();
@@ -784,66 +792,16 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Di
         let cursor = scopedCursor(analyzer, module, id as! u32);
         if cursor < analyzer.flows.len { analyzer.flows[cursor] = false; }
     }
-    for body, index in module.bodies {
-        if index == 0 || body.root == 0 { continue; }
-        if selective && !check_body[index] { continue; }
-        analyzer.in_fork = 0;
-        analyzer.closed_rows = body.closed_rows;
-        // An `own` parameter arrives unique all the way down: every call
-        // names this function and gives up an argument that was.
-        let own = module.bindings[body.binding].capability_parameters.own;
-        var arrow = module.bindings[body.binding].scheme.root;
-        for parameter, position in module.bodyParameters(body) {
-            if arrow != 0 && module.types.node(arrow).tag == types::Tag.function {
-                if exposesStreamState(analyzer, module, arrow) {
-                    rejectSubject(analyzer, module, body.root, core::Code.stream_state, parameter.binding);
-                }
-                arrow = module.types.node(arrow).b;
-            }
-            if !local(analyzer, parameter.binding) { continue; }
-            analyzer.home[parameter.binding] = body.root;
-            if own != 0 && body.is_function && position < 32 && (own >> (position as! u32)) & 1 != 0 && !isNonUniqueStorage(module, module.binding(parameter.binding).ty) {
-                set(analyzer, parameter.binding, deep);
-                analyzer.taken_over[parameter.binding] = true;
-            }
+    // Check named producers before their consumers, including producers
+    // declared later or reused from a previous successful check.
+    for pass in 0..2 {
+        for body, index in module.bodies {
+            if index == 0 || body.root == 0 { continue; }
+            let step = returnedStep(module, body);
+            if (step != 0) != (pass == 0) { continue; }
+            if selective && !check_body[index] && (step == 0 || !needed_callee[index]) { continue; }
+            checkBody(analyzer, module, body, step);
         }
-        analyzer.owned_result = 0;
-        let kind = analyzer.member_kind[body.binding];
-        analyzer.exempt_root = 0;
-        analyzer.keeps_root = 0;
-        // An entry's result goes to the host, which copies it.
-        // So may a `lent` function return what it shares, while `=` exists.
-        let named = module.bindings[body.binding];
-        analyzer.hidden_inputs.clear();
-        if named.scheme.variables.len != 0 && body.is_function { findHiddenInputs(analyzer, module, body.binding); }
-        let lent = body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results && kind == 0;
-        let to_host = (body.runtime || body.exported || lent) && own == 0;
-        // `lent const again = same` names a `lent` function: not a use of it as a value.
-        analyzer.lent_constant = !body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results;
-        if kind == 1 || to_host { analyzer.exempt_root = body.root; }
-        if kind == 1 { analyzer.keeps_root = body.root; }
-        if kind != 1 && !to_host && body.is_function { analyzer.owned_result = body.root; }
-        analyzer.function_roots.push(body.root);
-        // The dry run: log the reads, judge nothing, keep no fact.
-        {
-            let mark = analyzer.trail.len;
-            let loan_mark = analyzer.loan_trail_binding.len;
-            analyzer.dry = true;
-            analyzer.probing += 1;
-            analyzer.reads.resize(0);
-            visit(analyzer, module, body.root);
-            lastReads(analyzer, 0);
-            analyzer.probing -= 1;
-            analyzer.dry = false;
-            undo(analyzer, mark);
-            undoLoanEnded(analyzer, loan_mark);
-        }
-        analyzer.result_node = body.root;
-        let value = visit(analyzer, module, body.root);
-        analyzer.result_node = 0;
-        if analyzer.owned_result != 0 && !value.exits { ownedResult(analyzer, module, body.root, value); }
-        escape(analyzer, value);
-        analyzer.function_roots.resize(analyzer.function_roots.len - 1);
     }
     // Validate field default expressions declared on types in this module:
     // `field.default` in `#for` builders treats them as fresh owned values, so
@@ -905,6 +863,85 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Di
     }
 }
 
+// A function can wrap its result in a suite and a function exit block.
+// Follow only a single return at each level, never past earlier exits.
+fn returnedStep(m: const Module&, body: core::Body) -> u32 {
+    if !body.is_function { return 0; }
+    var id = body.root;
+    for _ in 0..8 {
+        let n = m.node(id);
+        if n.tag == core::Tag.closure && n.b != 0 { return m.closure(id).parameter.binding; }
+        if n.tag != core::Tag.block_ || n.b != 1 { return 0; }
+        let ret = m.node(m.children(id)[0]);
+        if ret.tag != core::Tag.return_ || (ret.b != id && ret.b != body.root) { return 0; }
+        id = ret.a;
+    }
+    return 0;
+}
+fn checkBody(analyzer: Analyzer&, module: const Module&, body: core::Body, step: u32) {
+    analyzer.in_fork = 0;
+    analyzer.closed_rows = body.closed_rows;
+    // An `own` parameter arrives unique all the way down: every call
+    // names this function and gives up an argument that was.
+    let own = module.bindings[body.binding].capability_parameters.own;
+    var arrow = module.bindings[body.binding].scheme.root;
+    for parameter, position in module.bodyParameters(body) {
+        if arrow != 0 && module.types.node(arrow).tag == types::Tag.function {
+            if exposesStreamState(analyzer, module, arrow) {
+                rejectSubject(analyzer, module, body.root, core::Code.stream_state, parameter.binding);
+            }
+            arrow = module.types.node(arrow).b;
+        }
+        if !local(analyzer, parameter.binding) { continue; }
+        analyzer.home[parameter.binding] = body.root;
+        if own != 0 && body.is_function && position < 32 && (own >> (position as! u32)) & 1 != 0 && !isNonUniqueStorage(module, module.binding(parameter.binding).ty) {
+            set(analyzer, parameter.binding, deep);
+            analyzer.taken_over[parameter.binding] = true;
+        }
+    }
+    analyzer.owned_result = 0;
+    let kind = analyzer.member_kind[body.binding];
+    analyzer.exempt_root = 0;
+    analyzer.keeps_root = 0;
+    // An entry's result goes to the host, which copies it.
+    // So may a `lent` function return what it shares, while `=` exists.
+    let named = module.bindings[body.binding];
+    analyzer.hidden_inputs.clear();
+    if named.scheme.variables.len != 0 && body.is_function { findHiddenInputs(analyzer, module, body.binding); }
+    let lent = body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results && kind == 0;
+    let to_host = (body.runtime || body.exported || lent) && own == 0;
+    // `lent const again = same` names a `lent` function: not a use of it as a value.
+    analyzer.lent_constant = !body.is_function && named.kind == iface::Kind.global && !named.capability_parameters.owned_results;
+    if kind == 1 || to_host { analyzer.exempt_root = body.root; }
+    if kind == 1 { analyzer.keeps_root = body.root; }
+    if kind != 1 && !to_host && body.is_function { analyzer.owned_result = body.root; }
+    analyzer.function_roots.push(body.root);
+    // The dry run: log the reads, judge nothing, keep no fact.
+    {
+        let mark = analyzer.trail.len;
+        let loan_mark = analyzer.loan_trail_binding.len;
+        analyzer.dry = true;
+        analyzer.probing += 1;
+        analyzer.reads.resize(0);
+        visit(analyzer, module, body.root);
+        lastReads(analyzer, 0);
+        analyzer.probing -= 1;
+        analyzer.dry = false;
+        undo(analyzer, mark);
+        undoLoanEnded(analyzer, loan_mark);
+    }
+    analyzer.named_step = step;
+    analyzer.result_node = body.root;
+    let value = visit(analyzer, module, body.root);
+    analyzer.result_node = 0;
+    if analyzer.owned_result != 0 && !value.exits { ownedResult(analyzer, module, body.root, value); }
+    escape(analyzer, value);
+    analyzer.function_roots.resize(analyzer.function_roots.len - 1);
+    if analyzer.named_step != 0 {
+        analyzer.named_producers.insert(body.binding, body.parameters.len);
+        analyzer.named_step = 0;
+    }
+}
 // ---- Facts -------------------------------------------------------------
 
 fn local(self_: const Analyzer&, binding: u32) -> bool { return binding != 0 && binding < self_.facts.len; }
@@ -2564,7 +2601,10 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
     panic => { return Value { exits: true, .. }; },
     reference => {
         let target = m.reference(id);
-        if self_.array_step != 0 && !self_.heads[id] && m.localBinding(id) == self_.array_step { self_.array_step = 0; }
+        if !self_.heads[id] {
+            if self_.array_step != 0 && m.localBinding(id) == self_.array_step { self_.array_step = 0; }
+            if self_.named_step != 0 && m.localBinding(id) == self_.named_step { self_.named_step = 0; }
+        }
         // A function that takes over a parameter is only ever called in
         // full, which `apply` and `call` see before this.
         if !self_.lent_arguments[id] && !self_.lent_constant {
@@ -2646,8 +2686,17 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         let cursor = !borrows && value.tag == core::Tag.project && self_.blocks.len > 0 &&
             self_.blocks[self_.blocks.len - 1].source == n.b;
         if cursor { self_.brief_node = n.b; }
+        let remember = !self_.dry && self_.probing == 0 && n.c == 0 && local(self_, n.a) && !self_.flows[n.a];
+        let local_producer = remember && self_.named_step == 0 && value.tag == core::Tag.closure && value.b != 0;
+        if local_producer { self_.named_step = m.closure(n.b).parameter.binding; }
         var result = Value { .. };
         if value.tag == core::Tag.array_op { var to: u32 = 0; if borrows { to = n.a; } self_.let_node = 0; result = arrayOp(self_, m, n.b, true, false, to); } else if value.tag == core::Tag.storage { result = storageOp(self_, m, n.b, n.c != 0); } else { result = visit(self_, m, n.b); }
+        if local_producer {
+            if self_.named_step != 0 { self_.named_producers.insert(n.a, 0); }
+            self_.named_step = 0;
+        } else if remember && self_.named_producers.count != 0 && pushSource(self_, m, value.ty) && namedProducer(self_, m, n.b) {
+            self_.named_producers.insert(n.a, 0);
+        }
         self_.let_node = outer_node;
         self_.let_holder = outer_holder;
         if cursor && result.origin != 0 {
@@ -3324,13 +3373,17 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             // still missing) may hold them, so then they are shared.
             let capture_mark = self_.loans.len;
             var checking_items = false;
+            var fresh_items = false;
             if !self_.dry && shared_items && self_.array_step == 0 && count == 1 {
                 var producer = n.b;
                 if tag == core::Tag.call { producer = m.call(id).arguments[0]; }
-                if producer != 0 && m.node(producer).tag == core::Tag.closure && m.node(producer).b != 0 &&
-                   collectsOnce(self_, m, binding, n.ty, m.typeOf(producer)) {
-                    self_.array_step = m.closure(producer).parameter.binding;
-                    checking_items = true;
+                if producer != 0 && collectsOnce(self_, m, binding, n.ty, m.typeOf(producer)) {
+                    if m.node(producer).tag == core::Tag.closure && m.node(producer).b != 0 {
+                        self_.array_step = m.closure(producer).parameter.binding;
+                        checking_items = true;
+                    } else {
+                        fresh_items = namedProducer(self_, m, producer);
+                    }
                 }
             }
             var declared: u32 = 0;
@@ -3401,7 +3454,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             var fact: Fact = none;
             // (a result of a type that is not known yet is its caller's too)
             if !returns_lent && (owns(self_, m, n.ty) || openType(self_, m, n.ty)) { fact = deep; }
-            if checking_items && self_.array_step != 0 {
+            if fresh_items || (checking_items && self_.array_step != 0) {
                 self_.array_step = 0;
                 if !lends(self_, m, n.ty) && !openType(self_, m, n.ty) {
                     giveBackLoans(self_, capture_mark, LoanEnd.block_end);
@@ -4825,6 +4878,29 @@ recursive fn selectedLoan(self_: Analyzer&, m: const Module&, binding: u32, vari
     }
     return loan;
 }
+fn suppliesItems(self_: Analyzer&, binding: u32, count: i64) -> bool {
+    if binding == 0 || isWithCell(self_, binding) { return false; }
+    let arity .= self_.named_producers.get(binding);
+    if arity { let n: u32 = arity; return n == count; }
+    return false;
+}
+// A producer is ready once the caller supplies the written arguments.
+// The final two applications, made by the consumer, are its step and seed.
+fn namedProducer(self_: Analyzer&, m: const Module&, source: u32) -> bool {
+    if self_.named_producers.count == 0 { return false; }
+    var id = source;
+    var count: i64 = 0;
+    while m.node(id).tag == core::Tag.apply {
+        count += 1;
+        id = m.node(id).a;
+    }
+    if m.node(id).tag == core::Tag.call {
+        let call = m.call(id);
+        return suppliesItems(self_, bindingIndex(self_, call.target), count + call.arguments.len);
+    }
+    if m.node(id).tag == core::Tag.project { count += 1; }
+    return suppliesItems(self_, calleeBinding(self_, m, id), count);
+}
 // Even an ordinary array collector can receive each item twice if a
 // replacement driver calls the supplied step more than once.
 fn collectsOnce(self_: Analyzer&, m: const Module&, binding: u32, result: u32, producer: u32) -> bool {
@@ -5870,7 +5946,25 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
                 }
             }
             let arg_holder = holder && !(position < 32 && ((non_esc >> (position as! u32)) & 1) != 0);
+            // `rows yield args` forwards the step followed by the owned
+            // seed. Only accept that use for a checked producer.
+            let step = self_.array_step;
+            let forwards = step != 0 && position + 2 == arguments.len && m.localBinding(child) == step &&
+                suppliesItems(self_, callee_binding, position);
+            let named_item = self_.named_step != 0 && callee_binding == self_.named_step && position == 1;
+            // Lending can remove the local's unique fact. A hypothetical
+            // move uses the fact immediately before that borrow.
+            var delivered = none;
+            if named_item && m.node(child).tag == core::Tag.reference {
+                let origin = m.localBinding(child);
+                if moves(self_, m, child, origin) { delivered = self_.facts[origin]; }
+            }
             let value = lend(self_, m, child, arg_holder, lends_to, brief);
+            if forwards { self_.array_step = step; }
+            if named_item {
+                if value.origin == 0 { delivered = value.fact; }
+                if open || !ownedAs(self_, m, delivered, ty, 0) { self_.named_step = 0; }
+            }
             exits = exits || value.exits;
             if !arg_holder && guards < 32 && local(self_, value.origin) && self_.facts[value.origin] != spent {
                 var path = Place { .. };

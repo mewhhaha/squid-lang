@@ -312,8 +312,8 @@ io const callback_example = func () => return invoke $ func value => return valu
 ```
 
 An infix RHS can also be a `do:` block or `case` expression without parentheses.
-`return f $ value` gives the call result to the block; `return $ value`
-resolver-forwarding syntax passes through an already wrapped monadic result.
+`return f $ value` gives the call result to the block. Inside `do:` or
+`do try:`, `return $ value` passes through an already wrapped result.
 
 ## Adding multiword numbers
 
