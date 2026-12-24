@@ -362,3 +362,11 @@ for (const name of ["numeric_array_callbacks_preserve_retained_packets_and_recov
     }
   }
 }
+
+{
+  const { invoke, memory } = instantiate("guest/loops_free_recursive_data");
+  for (const name of ["swap_head", "rebuild", "pushpop", "trees", "rich", "threaded", "exprs", "nested"]) {
+    invoke(name, name === "nested" ? 20000 : 300000);
+    assert.ok(memory.buffer.byteLength < 3 << 20, `${name} holds ${memory.buffer.byteLength} bytes`);
+  }
+}
