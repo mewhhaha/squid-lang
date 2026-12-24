@@ -145,6 +145,26 @@ func holds_for (f: &[U32] -> Bool) -> (x: &[U32]): Unit ! {test.Test} =>
   use test.holds "holds" (f x)
   return ()
 
+func noted (x: U32): U32 ! {Stash} =>
+  let one = #[x]
+  use Stash.put &one[..]
+  return x
+type Measure = { size: &[U32] -> U32, more: U32 }
+func sized (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  let m: Measure = { size: func v => v.length, more: 1 }
+  use k <- noted (m.size &b[..])
+  b[0] := 2
+  return k + b[0]
+type Parts is data = $Parts { items: #[U32], other: #[U32] }
+func taken (v: own #[U32]): U32 => v.length
+func part_captured (n: U32): U32 =>
+  let r = $Parts { items: #[n, 2], other: #[n, 4] }
+  let count = taken r.other
+  let f = func (k: U32): U32 => r.items.length + k
+  let a = f 1
+  r.items := self.push 3
+  return a + count + r.items.length
 @[test.suite]
 test "a check with a function leaves the array free":
   let b = #[1u32, 2]
@@ -188,3 +208,8 @@ test "a view given to a check leaves the array free":
 test "a function whose type has no such effect keeps nothing":
   use test.eq "local" 4 (((func () => return use (measured.handle clock).run 7).handle keep).run ())
   use test.eq "callback" #[1u32, 2, 2] (push_new #[1, 2] (func (v: &[U32]): U32 => v.length))
+  use test.eq "field" 8 ((sized.handle keep).run 7)
+
+@[test.suite]
+test "a function may capture a record that gave one part away":
+  use test.eq "other part" 8 (part_captured 7)

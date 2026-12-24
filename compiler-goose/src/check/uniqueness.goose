@@ -974,6 +974,10 @@ fn kill(self_: Analyzer&, binding: u32) {
     self_.kills[binding] += 1;
     if (self_.explain || self_.collect_origins) && self_.facts[binding] != none && self_.facts[binding] != spent { self_.killer[binding] = self_.at; }
     keepLoans(self_, binding, false);
+    share(self_, binding);
+}
+// Something else holds `binding` as well.
+fn share(self_: Analyzer&, binding: u32) {
     if self_.facts[binding] == spent || self_.facts[binding] == once { return; }
     // A part that was given away stays given away.
     if partSpent(self_, self_.facts[binding]) { set(self_, binding, spent); return; }
@@ -1075,12 +1079,12 @@ fn borrow(self_: Analyzer&, m: const Module&, holder: u32, source: u32, node: u3
     var saved = none;
     if parent < 0 {
         saved = partFact(self_, self_.facts[source], path);
-        set(self_, source, replace(self_, self_.facts[source], path, none));
+        set(self_, source, replace(self_, self_.facts[source], path, sharedPart(self_, saved)));
     } else if self_.loans[parent].len < count {
         let suffix = path[self_.loans[parent].len..];
         let fact = self_.loans[parent].fact;
         saved = partFact(self_, fact, suffix);
-        self_.loans[parent].fact = replace(self_, fact, suffix, none);
+        self_.loans[parent].fact = replace(self_, fact, suffix, sharedPart(self_, saved));
     }
     self_.loans.push(Loan { holder: holder, source: source, start: mark as! u32, len: count as! u32, fact: saved, kills: self_.kills[source], live: true, access: access });
     if self_.collect_origins {
@@ -1425,7 +1429,7 @@ fn undoLoanEnded(self_: Analyzer&, mark: i64) {
     }
     for name in captured {
         setKept(self_, name, true);
-        set(self_, name, none);
+        share(self_, name);
     }
 }
 fn undo(self_: Analyzer&, mark: i64) {
@@ -1577,6 +1581,22 @@ fn makeRecord(self_: Analyzer&, default_: Fact, from: i64) -> Fact {
     for at in from..self_.scratch.len { let entry = self_.scratch[at]; self_.entries.push(entry); }
     self_.records.push(Record { default_: default_, start: start, len: count });
     return first_record + (self_.records.len - 1) as! u32;
+}
+// The fact of something with `fact` once something else holds it as well: a
+// part that was given away stays given away.
+recursive fn sharedPart(self_: Analyzer&, fact: Fact) -> Fact {
+    if fact == spent { return spent; }
+    if !partSpent(self_, fact) { return none; }
+    let value = self_.records[fact - first_record];
+    let mark = self_.scratch.len;
+    for at in 0..value.len {
+        let entry = self_.entries[value.start + at];
+        let part = sharedPart(self_, entry.fact);
+        self_.scratch.push(Entry { field: entry.field, fact: part });
+    }
+    let shared = makeRecord(self_, if value.default_ == spent { spent } else { none }, mark);
+    self_.scratch.resize(mark);
+    return shared;
 }
 // Adds `entry` to the entries at `scratch[mark..]`, which stay sorted by
 // field. No two of them share a field.
@@ -3303,9 +3323,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
             binding = calleeBinding(self_, m, head);
             if binding != 0 && m.node(head).tag == core::Tag.project { count += 1; }
             used_at = calleeType(m, head);
-            // A function in a field of a record.
             if used_at == 0 { used_at = m.typeOf(head); }
         }
+        let declared = if binding != 0 { m.bindings[binding].ty } else { fieldType(m, head) };
         // A generic function that returns what it was lent, called in
         // full where that holds an array: the result shares the arguments,
         // as `grid[0]` shares `grid`.
@@ -3403,8 +3423,6 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                     }
                 }
             }
-            var declared: u32 = 0;
-            if binding != 0 { declared = m.bindings[binding].ty; }
             let kept_views = keptViews(self_, m, binding, used_at, declared, count, binding == 0 || m.bindings[binding].kind == iface::Kind.local || m.bindings[binding].kind == iface::Kind.parameter);
             let holder = shared_items || lends(self_, m, n.ty) || (unresolved && openType(self_, m, n.ty)) || (returns_lent && (holds(self_, m, n.ty) || openType(self_, m, n.ty)));
             var non_esc: u32 = 0;
@@ -3488,7 +3506,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
         if !self_.dry {
             // Its result may hold what it was lent, so that is shared by now.
             let is_value = binding == 0 || m.bindings[binding].kind == iface::Kind.local || m.bindings[binding].kind == iface::Kind.parameter;
-            let kept = keptViews(self_, m, binding, used_at, if binding != 0 { m.bindings[binding].ty } else { 0 }, count, is_value);
+            let kept = keptViews(self_, m, binding, used_at, declared, count, is_value);
             if tag == core::Tag.call {
                 for child, position in m.call(id).arguments { keepArgument(self_, m, child, kept, position); }
             } else {
@@ -5123,6 +5141,20 @@ fn lentHere(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> bo
 fn calleeType(m: const Module&, node: u32) -> u32 {
     if m.node(node).tag == core::Tag.project { return m.dispatchSignature(node); }
     return m.typeOf(node);
+}
+// The type that a record gives its field `node`, or 0. The type of the use can
+// list every effect of the place around the call.
+fn fieldType(m: const Module&, node: u32) -> u32 {
+    let n = m.node(node);
+    if n.tag != core::Tag.project { return 0; }
+    let name = if m.node(n.a).tag == core::Tag.reference { m.localBinding(n.a) } else { 0 as u32 };
+    let shape = m.types.node(plainType(m, if name != 0 { m.binding(name).ty } else { m.typeOf(n.a) }));
+    if shape.tag != types::Tag.record { return 0; }
+    for index in 0..shape.b {
+        let field = m.types.recordField(shape, index);
+        if field.name == m.projection(n.b).field { return field.ty; }
+    }
+    return 0;
 }
 // A reference to, or a member projection of, a generic function that
 // returns what it was lent, where that holds an array and the function is

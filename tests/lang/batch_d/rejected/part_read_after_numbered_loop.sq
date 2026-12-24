@@ -1,0 +1,34 @@
+// rejects: spent_value
+// `r.other` was given away before the loop gave `r.items` to an effect.
+import * as iter from "std/iter"
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func leak (v: &[U32]): U32 ! {Stash} =>
+  use Stash.put v
+  return 0
+func putid (v: &[U32]): &[U32] ! {Stash} =>
+  use Stash.put v
+  return v
+type Rec is data = $Rec { items: #[U32], other: #[U32] }
+func eat (v: own #[U32]): #[U32] =>
+  let w = v
+  if w.length > 0: w[0] := 100
+  return w
+func go (n: U32): U32 ! {Stash} =>
+  let r = $Rec { items: #[n, 2], other: #[n, 4] }
+  let xs = #[1u32, 2]
+  let e = eat r.other
+  let w = &r.items[..]
+  for (i, x) in iter.enumerate xs:
+    use Stash.put w
+  return r.other[0]
+io run (n: U32): U32 => (go.handle keep).run n

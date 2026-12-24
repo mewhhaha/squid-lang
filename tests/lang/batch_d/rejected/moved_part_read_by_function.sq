@@ -1,0 +1,13 @@
+// rejects: spent_value
+// `r.other` was given away before the function captured `r`.
+import * as iter from "std/iter"
+type Rec is data = $Rec { items: #[U32], other: #[U32] }
+func eat (v: own #[U32]): #[U32] =>
+  let w = v
+  if w.length > 0: w[0] := 100
+  return w
+io run (n: U32): U32 =>
+  let r = $Rec { items: #[n, 2], other: #[n, 4] }
+  let e = eat r.other
+  let f = func (k: U32): U32 => r.other[0] + k
+  return f n + e.length
