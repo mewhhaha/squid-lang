@@ -423,7 +423,11 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             return bound, Error.none;
         }
     }
+    // An update of a field copies the record itself.
+    let saved_place_read = f.place_read;
+    if m.updateSelectors(id).len > 0 { f.place_read = handlerStateRoot(g, f, m, info.root); }
     let root, error = expr(g, f, info.root);
+    f.place_read = saved_place_read;
     if error != Error.none { return root, error; }
     let prev_reuse_nodes = f.reuse_nodes;
     let prev_reuse_nodes_len = f.reuse_nodes_len;
@@ -2894,6 +2898,16 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     f.unit = saved_unit;
     return val, true, verr;
 }
+// The reference to handler state that the projections at `id` start from, or 0.
+fn handlerStateRoot(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> u32 {
+    var root = id;
+    while m.node(root).tag == core::Tag.project { root = m.node(root).a; }
+    if m.node(root).tag != core::Tag.reference { return 0; }
+    let binding = localRef(m, root);
+    if binding == 0 { return 0; }
+    let _, is_cell = withCellType(g, f, binding);
+    return if is_cell { root } else { 0 };
+}
 recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false) -> Val, Error {
     let flat_sum_here = f.pending_flat_sum_node == id;
     f.pending_flat_sum_node = 0;
@@ -2925,11 +2939,27 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false)
             }
         }
     }
-    let value, error = expr(g, f, n.a);
+    // Fields of handler state are read in place. The outermost read of a
+    // chain copies its result.
+    let state_root = handlerStateRoot(g, f, m, n.a);
+    let outermost = state_root != 0 && f.place_read != state_root;
+    let saved_place_read = f.place_read;
+    f.place_read = state_root;
+    var value, error = expr(g, f, n.a);
+    f.place_read = saved_place_read;
     if error != Error.none { return value, error; }
     let field_val, target, is_method, error = projectFieldOrMethod(g, f, id, value);
     if error != Error.none { return neverVal(), error; }
-    if !is_method { return field_val, Error.none; }
+    if !is_method {
+        if !outermost { return field_val, Error.none; }
+        let kept, kept_error = snapshotBox(g, f, field_val, id);
+        return kept, kept_error;
+    }
+    if state_root != 0 {
+        let kept, kept_error = snapshotBox(g, f, value, id);
+        if kept_error != Error.none { return neverVal(), kept_error; }
+        value = kept;
+    }
     let arguments = g.saveVals([value]);
     let callee, error = methodCallee(g, f, target, arguments, id);
     if error != Error.none { return neverVal(), error; }

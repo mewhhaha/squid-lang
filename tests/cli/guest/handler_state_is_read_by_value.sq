@@ -1,0 +1,100 @@
+// Handler state lives in a cell that every operation shares. Reading it gives a
+// value that later writes leave alone, and a write in one branch or loop pass
+// is there for the code that follows.
+type Big is data = $Big { a: *#[U32], b: *#[U32], c: *#[U32], d: *#[U32], e: *#[U32], f: *#[U32], g: *#[U32], h: *#[U32], k: *#[U32], n: U32 }
+type Kept is data = | $Empty | $Has Big
+type Inner is data = $Inner { big: Big, m: U32 }
+type Ops is effect = { run: U32 -> U32 }
+type State a is effect = { get: Unit -> a, set: a -> Unit }
+
+func big (n: U32): Big => $Big { a: @freeze #[n], b: @freeze #[1], c: @freeze #[1], d: @freeze #[1], e: @freeze #[1], f: @freeze #[1], g: @freeze #[1], h: @freeze #[1], k: @freeze #[1], n: n }
+func val (b: Big): U32 => b.n * 10 + b.a.length + b.k.length
+func read (k: Kept): U32 =>
+  case k of
+    $Empty => 1
+    $Has b => val b
+func once (n: U32): U32 ! { Ops } =>
+  use r <- Ops.run n
+  return r
+func twice (n: U32): U32 ! { Ops } =>
+  use r <- Ops.run n
+  use q <- Ops.run 3
+  return r * 1000 + q
+
+const swapping: Ops = handler:
+  let a = big 1
+  let b = big 2
+  func run n =>
+    let was = a
+    a := b
+    b := was
+    return a.n * 10 + b.n
+io swap (n: U32): U32 => return (once.handle swapping).run n
+
+const older: Ops = handler:
+  let a = big 1
+  func run n =>
+    let old = a
+    a.n := self + n
+    return old.n * 100 + a.n
+io keep_old (n: U32): U32 => return (twice.handle older).run n
+
+const older_field: Ops = handler:
+  let a = $Inner { big: big 1, m: 5 }
+  func run n =>
+    let old = a.big
+    a.big.n := self + n
+    return old.n * 100 + a.big.n
+io keep_old_field (n: U32): U32 => return (twice.handle older_field).run n
+
+const storing: Ops = handler:
+  let a = big 1
+  let k: Kept = $Empty
+  func run n =>
+    k := $Has a
+    a.n := self + n
+    return read k
+io store (n: U32): U32 => return (once.handle storing).run n
+
+const branching: Ops = handler:
+  let t = 5
+  func run n =>
+    if n % 2 == 1:
+      t := self * 31 + n
+    return t
+io branch (n: U32): U32 => return (twice.handle branching).run n
+
+const looping: Ops = handler:
+  let t = 5
+  let k: Kept = $Empty
+  func run n =>
+    for i in 0..n:
+      if i % 2 == 1:
+        t := self * 31 + i
+        k := $Has (big t)
+      else:
+        t := self + 1
+    return t + read k
+io branch_in_loop (n: U32): U32 => return (once.handle looping).run n
+
+const matching: Ops = handler:
+  let t = 5
+  func run n =>
+    case n of
+      1 =>
+        t := self * 31 + n
+      2 =>
+        t := 7
+      _ =>
+        return t
+    return t + 1
+io match (n: U32): U32 => return (twice.handle matching).run n
+
+func large_state (n: U32) => return do:
+  use w <- State.get Big ()
+  use State.set Big (big n)
+  break read ($Has w) + n
+io state_result (n: U32): U32 =>
+  let (w, k) = do (@effect.state (State.get Big) (State.set Big) (big 1)):
+    break large_state n
+  return k * 1000 + val w

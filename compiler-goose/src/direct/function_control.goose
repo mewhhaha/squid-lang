@@ -1167,7 +1167,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         m_t_da[at] = f.direct_arrays[da_i];
                     }
                 }
-                let delivered = deliver(g, f, value, merged + (at as u32), id);
+                let delivered = deliverMerge(g, f, merge.then_binding, value, merged + (at as u32), id);
                 if delivered != Error.none { return neverVal(), delivered; }
                 if at < 16 && isMutableOwnerTag(tagOf(g, value.ty)) {
                     let s0 = w(g, value, 0);
@@ -1231,7 +1231,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                 m_e_da[at] = f.direct_arrays[da_i];
                             }
                         }
-                        let delivered = deliver(g, f, value, merged + (at as u32), id);
+                        let delivered = deliverMerge(g, f, merge.else_binding, value, merged + (at as u32), id);
                         if delivered != Error.none { return neverVal(), delivered; }
                         if at < 16 && isMutableOwnerTag(tagOf(g, value.ty)) {
                             let s0 = w(g, value, 0);
@@ -1261,7 +1261,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             m_e_da[at] = f.direct_arrays[da_i];
                         }
                     }
-                    let delivered = deliver(g, f, value, merged + (at as u32), id);
+                    let delivered = deliverMerge(g, f, merge.else_binding, value, merged + (at as u32), id);
                     if delivered != Error.none { return neverVal(), delivered; }
                     if at < 16 && isMutableOwnerTag(tagOf(g, value.ty)) {
                         let s0 = w(g, value, 0);
@@ -1321,6 +1321,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
     }
     for merge, at in merges {
+        if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
         let slot = g.s.slots[merged + at];
         if slot.present {
             var bound_val = slot.value;
@@ -1451,12 +1452,6 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if uo_ok && (!then_diverges || else_falls) {
                     intmap::put(g.s.map_pool, f.unique_owned, merge.result, f.loop_depth + 1);
                 }
-            }
-            let ct1, ok1 = withCellType(g, f, merge.then_binding);
-            if ok1 { intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
-            else {
-                let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                if ok2 { intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
             }
         }
     }
@@ -4559,6 +4554,7 @@ recursive fn comptimeIfNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     for merge in m.branchMerges(id) {
         var from_b = merge.else_binding;
         if taken { from_b = merge.then_binding; }
+        if mergeStateCell(g, f, merge.result, from_b, from_b) { continue; }
         let val, present = bindGet(g, f, from_b);
         if present { bindPut(g, f, merge.result, val); }
     }
@@ -4851,6 +4847,28 @@ fn preserveTupleVectors(g: Generator&, f: Fn&, value: Val, dst: Val) {
     }
 }
 
+// Delivers an arm's `value` of a rebound name to the join. Handler state stays
+// in its cell.
+fn deliverMerge(g: Generator&, f: Fn&, binding: u32, value: Val, slot: u32, id: u32) -> Error {
+    let _, is_cell = withCellType(g, f, binding);
+    if is_cell { return Error.none; }
+    return deliver(g, f, value, slot, id);
+}
+// Binds `result` to the cell of handler state that either arm wrote. An arm
+// that did not write it can hold a plain copy of the state, as a loop's carry
+// is, and the cell has the same words.
+fn mergeStateCell(g: Generator&, f: Fn&, result: u32, then_binding: u32, else_binding: u32) -> bool {
+    for binding in [then_binding, else_binding] {
+        let elem_ty, is_cell = withCellType(g, f, binding);
+        if !is_cell { continue; }
+        let cell, present = bindGet(g, f, binding);
+        if !present { continue; }
+        bindPut(g, f, result, cell);
+        intmap::put(g.s.map_pool, f.with_cells, result, elem_ty);
+        return true;
+    }
+    return false;
+}
 // Copies `value` into a lazily allocated result slot.
 fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
@@ -6398,7 +6416,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                             }
                         }
                         if !skip_this {
-                            let delivered = deliver(g, f, value, merged + (at as u32), id);
+                            let delivered = deliverMerge(g, f, binding, value, merged + (at as u32), id);
                             if delivered != Error.none { return neverVal(), true, delivered; }
                         }
                     }
@@ -6434,7 +6452,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                             }
                         }
                         if at >= 64 || !skip_da_deliver[at] {
-                            let delivered = deliver(g, f, value, merged + (at as u32), id);
+                            let delivered = deliverMerge(g, f, binding, value, merged + (at as u32), id);
                             if delivered != Error.none { return neverVal(), true, delivered; }
                         }
                     }
@@ -6445,6 +6463,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
     }
 
     for merge, at in merges {
+        if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
         let slot = g.s.slots[merged + at];
         let is_skipped_da = at < 64 && skip_da_deliver[at];
         if slot.present || is_skipped_da {
@@ -6494,12 +6513,6 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     isUniqueOwned(g, f, eb) && ownedRefUses(g, f, eb) == 0 && ownedFlowUses(g, f, eb) == 1 && !bindingCaptured(g, f, eb) {
                     intmap::put(g.s.map_pool, f.unique_owned, merge.result, f.loop_depth + 1);
                 }
-            }
-            let ct1, ok1 = withCellType(g, f, merge.then_binding);
-            if ok1 { intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
-            else {
-                let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                if ok2 { intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
             }
         }
     }
@@ -6841,7 +6854,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                     else { lm_e_da_ok[at] = true; lm_e_da[at] = f.direct_arrays[da_i]; }
                                 }
                             }
-                            let delivered = deliver(g, f, value, merged + (at as u32), id);
+                            let delivered = deliverMerge(g, f, binding, value, merged + (at as u32), id);
                             if delivered != Error.none { return neverVal(), delivered; }
                         }
                     }
@@ -6854,6 +6867,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         close(g, f);
         let pm .= g.units[f.unit - 1];
         for merge, at in pm.branchMerges(id) {
+            if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
             let slot = g.s.slots[merged + at];
             if slot.present {
                 var bound_val = slot.value;
@@ -6874,12 +6888,6 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     }
                 }
                 bindPut(g, f, merge.result, bound_val);
-                let ct1, ok1 = withCellType(g, f, merge.then_binding);
-                if ok1 { intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
-                else {
-                    let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                    if ok2 { intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
-                }
             }
         }
         if !falls { return neverVal(), Error.none; }
@@ -7683,7 +7691,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                 else { m_e_da_ok[at] = true; m_e_da[at] = f.direct_arrays[da_i]; }
                             }
                         }
-                        let delivered = deliver(g, f, value, merged + (at as u32), id);
+                        let delivered = deliverMerge(g, f, binding, value, merged + (at as u32), id);
                         if delivered != Error.none { return neverVal(), delivered; }
                     }
                 }
@@ -7695,6 +7703,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     op(g, OP_unreachable_);
     close(g, f);
     for merge, at in merges {
+        if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
         let slot = g.s.slots[merged + at];
         if slot.present {
             var bound_val = slot.value;
@@ -7742,12 +7751,6 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     isUniqueOwned(g, f, eb) && ownedRefUses(g, f, eb) == 0 && ownedFlowUses(g, f, eb) == 1 && !bindingCaptured(g, f, eb) {
                     intmap::put(g.s.map_pool, f.unique_owned, merge.result, f.loop_depth + 1);
                 }
-            }
-            let ct1, ok1 = withCellType(g, f, merge.then_binding);
-            if ok1 { intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
-            else {
-                let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                if ok2 { intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
             }
         }
     }
@@ -8224,6 +8227,14 @@ recursive fn carryMemoryMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], ex
 // The boxed carries are copied to their slots one by one. A value that lies in
 // the slot of an earlier one is copied to its spare block first.
 fn stageCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Words, id: u32) -> Error {
+    var boxed = false;
+    for at in 0..(slots.len as i64) { boxed = boxed || g.s.words[slots.start + at] != 0; }
+    if !boxed { return Error.none; }
+    // A closure that is still to be built reads its captures now.
+    for at in 0..(values.len as i64) {
+        let error = materializeVal(g, f, g.s.vals[values.start + at]);
+        if error != Error.none { return error; }
+    }
     for at in 1..(values.len as i64) {
         let spare = g.s.words[slots.start + at];
         if spare < carry_spare { continue; }
@@ -12295,6 +12306,17 @@ fn coreTypeUnboxed(g: Generator&, env: Env, m: const Module&, tid: TId) -> bool 
     return true;
 }
 
+// Whether values of `tid` can hold a variant's payload in a block.
+fn coreTypeOutlines(g: Generator&, env: Env, m: const Module&, tid: TId) -> bool {
+    if tid == 0 { return true; }
+    let ty, err = g.types.lower(m, tid, env);
+    if err != Error.none { return true; }
+    let outlined, oerr = g.types.hasOutlinedVariants(ty);
+    if oerr != Error.none || outlined { return true; }
+    let nullable, _, _, _, nerr = g.types.nullableNiche(ty);
+    return nerr != Error.none || nullable;
+}
+
 // Conservative check: true when `id` is a reference to a module-level constant
 // scalar array literal that `arrayOp` lowers to a direct `.rodata` table load
 // without ever calling a lazy pool initializer or allocating scope memory.
@@ -12412,6 +12434,8 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                 bodyNoAlloc(g, env, m, linfo.body, left, call_depth);
         },
         construct => {
+            // An outlined payload can need a block.
+            if n.b != 0 && coreTypeOutlines(g, env, m, m.typeOf(id)) { return false; }
             return coreTypeUnboxed(g, env, m, m.typeOf(id)) && bodyNoAlloc(g, env, m, n.b, left, call_depth);
         },
         product, record => {

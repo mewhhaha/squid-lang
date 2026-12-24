@@ -141,3 +141,31 @@ io on_continue (n: U32): U32 =>
       continue
     t := self + val a
   return val a * 10 + val b + t
+
+io shared_constant (n: U32): U32 =>
+  let a = big 1
+  let t = 0
+  for i in 0..n:
+    t := (self + read ($Has a)) % 1000003
+  return t
+
+io closure_after (n: U32): U32 =>
+  let a = big 1
+  let g = func (x: U32) => x
+  let t = 0
+  for i in 0..n:
+    t := self * 31 + g 2
+    g := func (x: U32) => x + val a
+    a.n := self + 1
+  return t * 1000 + g 0
+
+io closures_in_array (n: U32): U32 =>
+  let a = big 1
+  let gs: #[U32 -> U32] = #[]
+  for i in 0..n:
+    gs := self.push (func (x: U32) => x + a.n)
+    a.n := self + 2
+  let t = 0
+  for g in gs:
+    t := self * 10 + g 0
+  return t

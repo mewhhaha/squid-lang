@@ -162,13 +162,81 @@ fn emitValueTag(g: Generator&, f: const Fn&, value: Val, id: u32) -> Error {
     }
     return Error.none;
 }
-// Outlines a cold variant payload into a 4-byte pointer local. If `declared` is
-// a copiedBox in the newest block, as a literal is, reuses that block. Another
-// block can be a slot that changes later (a loop's carry, an array element).
+// Whether this function sees blocks that others write: a boxed parameter can
+// be a slot of the caller's loop, and handler state lives in a shared cell.
+fn seesSharedBlocks(g: Generator&, f: Fn&) -> bool, Error {
+    if f.shared_blocks == SHARED_BLOCKS_UNKNOWN {
+        // A compiler-made helper has no recorded parameters.
+        var shared = f.instance_id == 0;
+        if !shared {
+            let parameters = g.s.instances[f.instance_id].parameters;
+            for at in 0..(parameters.len as i64) {
+                let boxed, error = g.types.boxed(g.s.tys[parameters.start + at]);
+                if error != Error.none { return false, g.typeFailure(g.units[f.unit - 1], 0); }
+                if boxed { shared = true; break; }
+            }
+        }
+        f.shared_blocks = if shared { SHARED_BLOCKS_SOME } else { SHARED_BLOCKS_NONE };
+    }
+    return f.shared_blocks == SHARED_BLOCKS_SOME, Error.none;
+}
+// A pointer to the contents of `value`, a copiedBox, that nothing writes
+// later. The newest block, as a literal is, can be shared. So can any block
+// outside the slots of the loops around this point. The rest is copied.
+fn settledBlock(g: Generator&, f: Fn&, value: Val, id: u32) -> u32, Error {
+    let block_ = w(g, value, 0);
+    if block_ == f.newest_block { return block_, Error.none; }
+    let bytes, berr = blockBytes(g, f, value.ty, id);
+    if berr != Error.none { return 0, berr; }
+    let shared, serr = seesSharedBlocks(g, f);
+    if serr != Error.none { return 0, serr; }
+    let settled = local32(g, f);
+    if shared {
+        lget(g, allocate(g, f, bytes));
+        lset(g, settled);
+        memoryCopy(g, settled, 0, block_, bytes);
+        return settled, Error.none;
+    }
+    var checks: i64 = 0;
+    for at in f.physical_labels_base..g.s.labels.len {
+        let label = g.s.labels[at];
+        for ci in 0..(label.slots.len as i64) {
+            if g.s.words[label.slots.start + ci] == 0 { continue; }
+            let carry = g.s.vals[label.iteration.start + ci];
+            let slot_bytes, error = blockBytes(g, f, carry.ty, id);
+            if error != Error.none { return 0, error; }
+            lget(g, block_);
+            lget(g, w(g, carry, 0));
+            op(g, OP_i32_sub);
+            i32Const(g, slot_bytes);
+            op(g, OP_i32_lt_u);
+            if checks > 0 { op(g, OP_i32_or); }
+            checks += 1;
+        }
+    }
+    if checks == 0 { return block_, Error.none; }
+    let inside = local32(g, f);
+    lset(g, inside);
+    lget(g, block_);
+    lset(g, settled);
+    lget(g, inside);
+    let opened = open(g, f, OP_if_);
+    let copy_ = allocate(g, f, bytes);
+    memoryCopy(g, copy_, 0, block_, bytes);
+    lget(g, copy_);
+    lset(g, settled);
+    close(g, f);
+    return settled, Error.none;
+}
+// Outlines a cold variant payload into a 4-byte pointer local. A payload that
+// already has a block nothing writes later is shared.
 fn emitOutlinePayload(g: Generator&, f: Fn&, payload: Val, declared: Ty, id: u32) -> u32, Error {
     let is_cb, cberr = copiedBox(g, f, declared, id);
     if cberr != Error.none { return 0, cberr; }
-    if is_cb && w(g, payload, 0) == f.newest_block { return f.newest_block, Error.none; }
+    if is_cb {
+        let settled, error = settledBlock(g, f, payload, id);
+        return settled, error;
+    }
     let bytes, berr = flatBytes(g, f, declared, id);
     if berr != Error.none { return 0, berr; }
     let ptr = allocate(g, f, bytes);
@@ -203,6 +271,14 @@ fn readFlat(g: Generator&, f: const Fn&, base: u32, offset: u32, ty: Ty, id: u32
         return valOf1(g, ty, pointer), Error.none;
     }
     return loadAt(g, f, base, offset, ty, id);
+}
+// `value` in a block of its own if it is a copiedBox.
+fn snapshotBox(g: Generator&, f: Fn&, value: Val, id: u32) -> Val, Error {
+    let copied, error = copiedBox(g, f, value.ty, id);
+    if error != Error.none { return neverVal(), error; }
+    if !copied { return value, Error.none; }
+    let made, error = loadElement(g, f, w(g, value, 0), 0, value.ty, id);
+    return made, error;
 }
 // Element reads copy: storage elements change through their owner.
 fn loadElement(g: Generator&, f: Fn&, address: u32, offset: u32, ty: Ty, id: u32, mem_idx: u32 = 0) -> Val, Error {
