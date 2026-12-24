@@ -45,3 +45,10 @@ func select (flag: U32) -> (xs: [U32]): [U32] =>
 io branch (n: U32): #[U32] =>
   let source = iter.seekable (func offset => iter.range offset 8)
   return source |> select n |> iter.skip 2 |> iter.collect_array
+
+func delivered xs -> step -> seed =>
+  use result <- xs step seed
+  return result
+
+io bound (n: U32): #[U32] =>
+  return page n |> delivered |> iter.skip n |> iter.collect_array

@@ -704,6 +704,13 @@ io until (n: U32): U32 =>
         # never called for an empty suffix. A filter may not skip its prefix.
         for n in (0, 1, 4, 7, 8, 9, 10, 17, 0xffffffff):
             with self.subTest(n=n):
+                window = [3 * i for i in range(2, 10)][n:]
+                for relay in ("wrapped", "bound"):
+                    self.assertEqual(cli("run", module, relay, str(n)), "#" + str(window))
+                branch = [5, 7]
+                if n:
+                    branch = [3 * i for i in range(2, 8)]
+                self.assertEqual(cli("run", module, "branch", str(n)), "#" + str(branch))
                 suffix = [3 * i for i in range(10)][n:n + 2]
                 self.assertEqual(cli("run", module, "typed", str(n)), "#" + str(suffix))
                 self.assertEqual(cli("run", module, "residual", str(n)), "#" + str([1, 3, 5, 7, 11][n:]))

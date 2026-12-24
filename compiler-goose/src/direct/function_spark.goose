@@ -6967,9 +6967,7 @@ fn emitStreamSkip(g: Generator&, f: Fn&, state: Val, bounds: const StreamBound[8
 fn capturedDriver(m: const Module&, id: u32, capture: u32) -> u32 {
     let step, seed, body = binaryStreamBody(m, id);
     if body == 0 { return 0; }
-    let suite = peelStreamExpr(m, body);
-    if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { return 0; }
-    let driver = forwardedDriver(m, m.children(suite), step, seed);
+    let driver = forwardedDriver(m, body, step, seed);
     if !streamField(m, driver, capture, "drive_steps") { return 0; }
     return driver;
 }
@@ -6993,20 +6991,26 @@ fn forwardsStreamDriver(g: Generator&, target: BindingRef) -> bool {
     let body .= m.body(target.binding);
     if !body || !body.is_function || body.runtime { return false; }
     let params = m.bodyParameters(body);
-    let suite = unwrapStreamBody(m, body.root);
-    if params.len != 3 || (m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_) { return false; }
-    let driver = forwardedDriver(m, m.children(suite), params[1].binding, params[2].binding);
+    if params.len != 3 { return false; }
+    let driver = forwardedDriver(m, body.root, params[1].binding, params[2].binding);
     return driver != 0 && localRef(m, driver) == params[0].binding;
 }
 
 // A transparent pass-through invokes its input once and returns the
 // resulting Step unchanged. Neither the seed nor demand is transformed.
-fn forwardedDriver(m: const Module&, stmts: const u32[:], step: u32, seed: u32) -> u32 {
-    if stmts.len != 2 { return 0; }
-    let call = m.node(stmts[0]);
-    let ret = m.node(stmts[1]);
-    if call.tag != core::Tag.bind || call.c >= 2 || ret.tag != core::Tag.return_ || ret.c != 0 || localRef(m, ret.a) != call.a { return 0; }
-    let visit = m.node(call.b);
+fn forwardedDriver(m: const Module&, root: u32, step: u32, seed: u32) -> u32 {
+    // A whole-body `return use` is the call itself. A statement binds
+    // the result first. Require the exact same value on the way out.
+    let id = peelStreamExpr(m, root);
+    var visit = m.node(id);
+    if visit.tag == core::Tag.suite || visit.tag == core::Tag.block_ {
+        let stmts = m.children(id);
+        if stmts.len != 2 { return 0; }
+        let call = m.node(stmts[0]);
+        let ret = m.node(stmts[1]);
+        if call.tag != core::Tag.bind || call.c >= 2 || ret.tag != core::Tag.return_ || ret.c != 0 || localRef(m, ret.a) != call.a { return 0; }
+        visit = m.node(call.b);
+    }
     if visit.tag != core::Tag.apply || localRef(m, visit.b) != seed { return 0; }
     let send = m.node(visit.a);
     if send.tag != core::Tag.apply || localRef(m, send.b) != step { return 0; }
@@ -7014,17 +7018,17 @@ fn forwardedDriver(m: const Module&, stmts: const u32[:], step: u32, seed: u32) 
 }
 
 fn singleStreamTraversal(g: Generator&, m: const Module&, root: u32, step: u32, seed: u32) -> bool {
-    let suite = unwrapStreamBody(m, root);
-    if m.node(suite).tag != core::Tag.block_ && m.node(suite).tag != core::Tag.suite { return false; }
-    let stmts = m.children(suite);
     // A typed stream input forwards input.drive_steps, including any
     // downstream skip. A chain has multiple calls and must retain it.
-    if stmts.len == 2 {
-        let driver = forwardedDriver(m, stmts, step, seed);
-        if driver == 0 || m.node(driver).tag != core::Tag.project { return false; }
+    let driver = forwardedDriver(m, root, step, seed);
+    if driver != 0 {
+        if m.node(driver).tag != core::Tag.project { return false; }
         let source = localRef(m, m.node(driver).a);
         return source != 0 && streamField(m, driver, source, "drive_steps");
     }
+    let suite = unwrapStreamBody(m, root);
+    if m.node(suite).tag != core::Tag.block_ && m.node(suite).tag != core::Tag.suite { return false; }
+    let stmts = m.children(suite);
     // A one-generator comprehension wraps the Step to propagate
     // cancellation. The callback must still pass streamYieldTarget.
     if stmts.len != 3 || m.node(stmts[1]).tag != core::Tag.suite { return false; }
@@ -7098,11 +7102,11 @@ fn wholeStreamSkips(g: Generator&, f: Fn&) -> u32 {
             if target == bridge || name == "Function.drive_steps" || name == "Iterable.drive_suffix" { continue; }
             break;
         }
+        let params = m.bodyParameters(body);
+        if params.len == 3 && forwardsStreamDriver(g, target) { continue; }
         let suite = unwrapStreamBody(m, body.root);
         if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { break; }
         let stmts = m.children(suite);
-        let params = m.bodyParameters(body);
-        if params.len == 3 && forwardsStreamDriver(g, target) { continue; }
         // skip and Seekable.drive_steps delegate once to the same bridge.
         if stmts.len == 2 && (params.len == 3 || params.len == 4) {
             let first = m.node(stmts[0]);
