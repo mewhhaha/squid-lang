@@ -1116,6 +1116,10 @@ func is_word (value: a): Bool =>
     return false
 ```
 
+When only the type parameter is available, use `$NamedType`. For example,
+`let item: Type a = $NamedType` lets `#if item == U32:` choose the layout
+of an empty collection without creating or reading an element.
+
 In a generic function, the Wasm backend evaluates the type comparison for
 each specialization. Both arms are checked against the function's declared
 types. Exported functions need enough type information to resolve dispatch,

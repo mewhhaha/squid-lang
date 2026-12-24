@@ -187,6 +187,11 @@ func automatic_u32_checks (): Unit ! { test.Test } =>
   use test.holds "mapped nonzero key" (map.get 285 mapped == $Just 99)
   table := map.insert 3 2 self
   use test.holds "insert after removal" (map.get 3 table == $Just 2)
+
+  let functions: map.Map [U32, U32 -> U32] = map.empty ()
+  functions := self.insert 3 (func n => n + 4)
+  let apply = map.get_or (always 0u32) 3 functions
+  use test.eq "a function returning a word uses the generic table" 11u32 (apply 7)
   return ()
 
 io test_automatic_u32 (): test.Report => test.run automatic_u32_checks

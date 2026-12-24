@@ -769,6 +769,16 @@ class Editor(unittest.TestCase):
                 ("UNUSED_LOCAL", "unused"), ("UNUSED_LOCAL", "b"), ("UNUSED_LOCAL", "right"),
             ])
 
+    def test_flat_numeric_maps_need_no_specialization_hint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "main.sq"
+            src.write_text(
+                'import * as map from "std/map"\n'
+                'func words (): map.Map [U32, U32] => map.empty ()\n'
+                'func wide (): map.Map [U64, U64] => map.empty ()\n'
+            )
+            self.assertEqual(json.loads(cli("lint", src, "--json")), [])
+
     def test_scoped_lints(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"
