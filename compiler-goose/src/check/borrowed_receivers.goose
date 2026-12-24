@@ -345,10 +345,9 @@ fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64
     if path == 0 && m.binding(binding).capability_parameters.owned_results &&
         storage::isArray(m.types, uniq::finalType(m, m.binding(binding).scheme.root)) { return; }
     if uniq::borrowedResult(m, binding, index) {
-        var tests = conditions;
-        if self_.closure != 0 && !uniq::borrowVariable(m, uniq::finalType(m, m.binding(binding).scheme.root)) {
-            tests = condition(self_, tests, id, child);
-        }
+        // The result of a trait's member belongs to its caller. The backend
+        // knows whether this is one.
+        let tests = if self_.closure != 0 { condition(self_, conditions, id, child) } else { conditions };
         ask(self_, Origin.node, child, prepend(self_, contained, 0), tests);
     } else if uniq::inferredReader(m, binding, index) {
         ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child));

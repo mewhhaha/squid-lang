@@ -2412,7 +2412,8 @@ fn returnsLoan(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     }
     return false;
 }
-fn borrowedInput(g: Generator&, f: Fn&, m: const Module&, mark: u32, receiver: u32) -> u32 {
+// With `calls`, a function counts as what it returns in the end.
+fn borrowedInput(g: Generator&, f: Fn&, m: const Module&, mark: u32, receiver: u32, calls: bool = false) -> u32 {
     var input = receiver;
     var borrowed = true;
     let words = m.borrowedIf(mark);
@@ -2428,8 +2429,7 @@ fn borrowedInput(g: Generator&, f: Fn&, m: const Module&, mark: u32, receiver: u
             input = part;
             let ty, error = g.types.lower(m, m.typeOf(input), f.env);
             if error != Error.none { g.dropFailure(); continue; }
-            var walked: Ty[>..<] = [];
-            borrowed = ownsArray(g, ty, walked);
+            borrowed = holdsArray(g, if calls { finalResult(g, ty) } else { ty });
         } else {
             if at >= words.len { return input; }
             let argument = words[at];
@@ -2469,6 +2469,63 @@ recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
 fn holdsArray(g: Generator&, ty: Ty) -> bool {
     var walked: Ty[>..<] = [];
     return ownsArray(g, ty, walked);
+}
+fn finalResult(g: const Generator&, ty: Ty) -> Ty {
+    var result = ty;
+    while tagOf(g, result) == wasmty::Tag.function { result = g.types.node(result).b; }
+    return result;
+}
+// Lists the types that `ty` is made of.
+fn partTypes(g: Generator&, ty: Ty, parts: Ty[>..<]&) {
+    parts.push(ty);
+    var at: i64 = 0;
+    while at < parts.len {
+        let part = parts[at];
+        at += 1;
+        let n = g.types.node(part);
+        var next: Ty[>..<] = [];
+        match n.tag {
+            array, packed, seq => { next.push(n.a); },
+            tuple => { for index in 0..(n.b as i64) { next.push(g.types.words[n.a + index]); } },
+            record => { for index in 0..(n.b as i64) { next.push(g.types.recordField(part, index).ty); } },
+            nominal => {
+                if isPreludeStringDirect(g, part) { continue; }
+                let cases, error = g.types.variants(part);
+                if error != Error.none { g.dropFailure(); continue; }
+                for index in 0..(cases.len as i64) { next.push(g.types.variant_payloads[cases.payloads + index]); }
+            },
+            _ => {},
+        }
+        for child in next {
+            var known = false;
+            for earlier in parts { if earlier == child { known = true; break; } }
+            if !known { parts.push(child); }
+        }
+    }
+}
+// Whether an array in a value of type `result` can be one in an `input`.
+fn sharesArray(g: Generator&, input: Ty, result: Ty) -> bool {
+    var given: Ty[>..<] = [];
+    partTypes(g, input, given);
+    var made: Ty[>..<] = [];
+    partTypes(g, result, made);
+    for part in made {
+        let tag = tagOf(g, part);
+        if tag != wasmty::Tag.array && tag != wasmty::Tag.packed && tag != wasmty::Tag.seq { continue; }
+        for other in given { if other == part { return true; } }
+    }
+    return false;
+}
+// Whether `target` is a trait's member. `lentMember` holds every
+// implementation to a result of its own.
+fn isTraitMember(g: const Generator&, target: BindingRef) -> bool {
+    let owner .= g.units[target.unit - 1];
+    let body .= owner.body(target.binding);
+    if body && owner.node(body.root).tag == core::Tag.contract_method { return true; }
+    for member in owner.implementation_members {
+        if member.target.binding == target.binding && (member.target.unit == 0 || member.target.unit == owner.unit) { return true; }
+    }
+    return false;
 }
 // Whether member call `id`, whose result the function relies on being its
 // own, gives a part of its receiver or of an argument instead.
@@ -2626,6 +2683,7 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
     }
     if position < 0 || !g.hasUnit(target.unit) { return true; }
     g.recordInlined(target.unit, target.binding);
+    if isTraitMember(g, target) { return false; }
     let owner .= g.units[target.unit - 1];
     let receiver, error = g.types.lower(m, m.typeOf(argument), f.env);
     if error != Error.none { g.dropFailure(); return true; }

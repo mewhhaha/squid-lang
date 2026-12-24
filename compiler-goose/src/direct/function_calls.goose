@@ -152,14 +152,25 @@ recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error 
     if error != Error.none { return neverVal(), error; }
     let signature, error = curried(g, values, result);
     if error != Error.none { return neverVal(), error; }
-    let lent = lentMember(g, f, target, signature, result);
+    let taken = squid_check_uniqueness::readerOwnMask(m, m.member_templates[m.node(id).a].binding);
+    let lent = lentMember(g, f, target, signature, taken);
     if lent != Error.none { return neverVal(), lent; }
     return callTarget(g, f, target, values, signature, result, id);
 }
 // Refuses an implementation's member whose result holds a part of an input
 // at these types. Whoever calls the trait takes the result for its own.
-fn lentMember(g: Generator&, f: Fn&, target: BindingRef, signature: Ty, result: Ty) -> Error {
-    if !g.hasUnit(target.unit) || !holdsArray(g, result) { return Error.none; }
+// `taken` has a bit for each input that the trait's member takes over.
+fn lentMember(g: Generator&, f: Fn&, target: BindingRef, signature: Ty, taken: u32) -> Error {
+    if !g.hasUnit(target.unit) || !holdsArray(g, finalResult(g, signature)) { return Error.none; }
+    var lends = false;
+    var arrow = g.types.node(signature);
+    var position: u32 = 0;
+    while arrow.tag == wasmty::Tag.function {
+        if (position >= 32 || (taken >> position) & 1 == 0) && holdsArray(g, arrow.a) { lends = true; }
+        arrow = g.types.node(arrow.b);
+        position += 1;
+    }
+    if !lends { return Error.none; }
     let owner .= g.units[target.unit - 1];
     let member .= owner.body(target.binding);
     if !member { return Error.none; }
@@ -167,26 +178,34 @@ fn lentMember(g: Generator&, f: Fn&, target: BindingRef, signature: Ty, result: 
     let named = if member.is_function { target } else { recordAliasChain(g, target) };
     if !g.hasUnit(named.unit) { return Error.none; }
     let m .= g.units[named.unit - 1];
-    if named.unit == target.unit {
-        let body .= m.body(named.binding);
-        if !body || body.lent_result == core::not_borrowed { return Error.none; }
+    let body .= m.body(named.binding);
+    if named.unit == target.unit && body && body.is_function {
+        if body.lent_result == core::not_borrowed { return Error.none; }
         var env = Env {};
         g.types.match_(m, m.binding(named.binding).ty, signature, env);
         if g.solveObligationsPublic(m, body.scheme.obligations, env) != Error.none { g.dropFailure(); }
         let outer = f.env;
         f.env = env;
-        let part = borrowedInput(g, f, m, body.lent_result, 0);
+        let part = borrowedInput(g, f, m, body.lent_result, 0, true);
         f.env = outer;
         if part == 0 { return Error.none; }
         if named == target { return g.failCode(m, part, squid_check_diagnostic_code::Code.result_not_owned, ""); }
         return g.failCode(owner, member.root, squid_check_diagnostic_code::Code.lent_result_value, "");
     }
-    // Only its own module looks into its body. Here its type decides.
-    var arrow = g.types.node(signature);
-    var position: i64 = 0;
+    // Only its own module looks into its body, and a function that is computed
+    // has none. Here the type decides.
+    let computed = body && !body.is_function;
+    let result = finalResult(g, signature);
+    arrow = g.types.node(signature);
+    position = 0;
     while arrow.tag == wasmty::Tag.function {
         var budget: i64 = 64;
-        if holdsArray(g, arrow.a) && squid_check_uniqueness::argumentLoan(g, m, named.binding, position, arrow.a, budget) != 0 {
+        let owned = position < 32 && (taken >> position) & 1 != 0;
+        var lent = false;
+        if !owned && holdsArray(g, arrow.a) {
+            lent = if computed { sharesArray(g, arrow.a, result) } else { squid_check_uniqueness::argumentLoan(g, m, named.binding, position as i64, arrow.a, budget) != 0 };
+        }
+        if lent {
             return g.failCode(owner, member.root, squid_check_diagnostic_code::Code.lent_result_value, "");
         }
         arrow = g.types.node(arrow.b);
@@ -6413,6 +6432,10 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false,
     let rest, error = restType(g, f, callee, owned.len, id);
     if error != Error.none { return neverVal(), error; }
     if m.freshResult(n.borrow) && targetLends(g, target, [left.ty, if has_right { right.ty } else { wasmty::never }], rest) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, ""); }
+    if g.hasUnit(target.unit) && holdsArray(g, rest) && isTraitMember(g, target) {
+        let lent = lentMember(g, f, target, callee, 0);
+        if lent != Error.none { return neverVal(), lent; }
+    }
     if flat_sum_here { f.pending_flat_sum_node = id; }
     if dest_here { f.pending_dest_node = id; }
     let res_v, res_err = callTarget(g, f, target, owned, callee, rest, id);

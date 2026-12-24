@@ -15,6 +15,13 @@ const Box.Make: Make [Box a, Box a] = { make: func b => $Box { items: @copy b.it
 
 const Box.TryFrom: TryFrom [#[a], Box #[a]] = { try_from: func b => $Just (@copy b.items) }
 
+type Twin a is trait = { twin: a -> a }
+const Array.Twin: Twin #[a] = { twin: func row => @copy row }
+const Box.Twin: Twin (Box a) where { Twin a } = { twin: func b => $Box { items: Twin.twin b.items } }
+
+type Take [a, b] is trait = { take: own a -> b }
+const Box.Take: Take [Box a, a] = { take: func b => b.items }
+
 func value box => Get.get box
 func fresh box -> k => box.fresh k
 func grow_each box => grow (box.each (fresh box))
@@ -29,6 +36,13 @@ io traits (n: U32): #[U32] =>
     $Nothing => 0
   let number: U32 = value ($Box { items: n })
   return #[more.length, size, number, box.items.length, box.items.at 0]
+
+io containers (n: U32): #[U32] =>
+  let box = $Box { items: #[n] }
+  let twin: Box #[U32] = Twin.twin box
+  let row: #[U32] = Take.take twin
+  let more = grow row
+  return #[more.length, more.at 0, box.items.length, box.items.at 0]
 
 io closures (n: U32): #[U32] =>
   let box = $Box { items: #[n] }

@@ -413,7 +413,7 @@ io run (n: U32): U32 =>
     def test_trait_results_belong_to_the_caller(self):
         self.compile((FIXTURES / "trait_results.sq").read_text())
         for n in (0, 7, 0xFFFFFFFF):
-            for name, result in (("traits", [2, 2, n, 1, n]), ("closures", [3, 9, 1, n])):
+            for name, result in (("traits", [2, 2, n, 1, n]), ("containers", [2, n, 1, n]), ("closures", [3, 9, 1, n])):
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
         refused = (FIXTURES / "trait_results_refused.sq").read_text()
@@ -422,16 +422,33 @@ io run (n: U32): U32 =>
             ("Get [Box a, a] = { get: func b => b.whole }", "result_not_owned"),
             ("Get [Box a, a] = { get: Box.whole }", "lent_result_value"),
             ("Get [Box #[U32], #[U32]] = { get: Box.whole }", "lent_result_value"),
+            ("Get [Box a, a] = { get: later 3 }", "lent_result_value"),
+            ("Get [Box #[U32], #[U32]] = { get: later 3 }", "lent_result_value"),
+            ("Get [Box a, a] = { get: if true then Box.whole else Box.whole }", "lent_result_value"),
         ):
             for call in ("Get.get box", "box |> Get.get", "pull box", "apply Get.get box"):
                 with self.subTest(body=body, call=call):
                     guest = refused.replace("Get [Box a, a] = { get: func b => b.items }", body)
                     guest = guest.replace("Get.get box", call).replace("io run", """func Box.whole (b: Box a): a => b.items
+func later _n -> (b: Box a): a => b.items
 func pull x => Get.get x
 func apply (f: Box #[U32] -> #[U32]) -> (x: Box #[U32]): #[U32] => f x
 
 io run""")
                     self.compile(guest, code)
+
+    def test_trait_member_that_returns_a_function(self):
+        refused = (FIXTURES / "trait_results_refused.sq").read_text()
+        refused = refused.replace("let row: #[U32] = Get.get box", "let read: U32 -> #[U32] = Get.get box\n  let row = read 1")
+        refused = refused.replace("io run", "func Box.part (b: Box a) -> (_k: U32): a => b.items\n\nio run")
+        for body, code in (
+            ("{ get: func b -> _k => b.items }", "result_not_owned"),
+            ("{ get: func b => b.part }", "result_not_owned"),
+            ("{ get: Box.part }", "lent_result_value"),
+        ):
+            with self.subTest(body=body):
+                guest = refused.replace("Get [Box a, a] = { get: func b => b.items }", "Get [Box a, U32 -> a] = " + body)
+                self.compile(guest, code)
 
     def test_partial_reader_given_to_an_inferred_member(self):
         source = (FIXTURES / "trait_results.sq").read_text()
