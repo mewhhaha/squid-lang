@@ -93,6 +93,9 @@ root struct Pass {
     search: u32 = 0,
     exhausted: bool = false,
     closure: u32 = 0,
+    // The implementation that is judged. Its own calls can only return a part
+    // of an input if one of its other results does.
+    member: u32 = 0,
     tails: dictionary<u32, u32> = dictionary<u32, u32> {},
     // Any complete path of borrowing steps makes the result shared.
     alternatives: u32[>..<] = [],
@@ -342,6 +345,7 @@ fn consumesReceiver(self_: Pass&, m: const Module&, head: u32) -> bool {
 // wildcard subsumes all later steps, including on a loop backedge.
 let contained: u32 = 0xfffffffe;
 fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64, child: u32, path: u32, conditions: u32) {
+    if self_.member != 0 && binding == self_.member { return; }
     // A declared array result owns its outer storage. An indexed
     // write to that array need not own the elements it replaces.
     if path == 0 && m.binding(binding).capability_parameters.owned_results &&
@@ -355,16 +359,24 @@ fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64
         ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child));
     }
 }
+// A part of a collection or a record that has a type variable can be a number
+// at the caller. The backend asks for the type of `child` there.
+fn partConditions(self_: Pass&, m: const Module&, id: u32, child: u32, conditions: u32) -> u32 {
+    if self_.closure == 0 || !uniq::borrowVariable(m, m.typeOf(child)) { return conditions; }
+    return condition(self_, conditions, id, child);
+}
 // A comprehension owns its accumulator. Its elements can still be borrowed.
 fn askPush(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
     if path == 0 { return; }
     let step = self_.steps[path];
     if stepPart(step.key) != element && step.key != contained { return; }
     let children = m.children(id);
-    ask(self_, Origin.node, children[0], path, conditions);
+    // Only elements stay shared, also when `#[...values, item]` copies `values`.
+    let earlier = if self_.closure != 0 && step.key == contained { condition(self_, conditions, id, children[0]) } else { conditions };
+    ask(self_, Origin.node, children[0], path, earlier);
     var part = step.next;
     if step.key == contained { part = path; }
-    ask(self_, Origin.node, children[1], part, conditions);
+    ask(self_, Origin.node, children[1], part, partConditions(self_, m, id, children[1], conditions));
 }
 // Asks on for the values that the part `path` of node `id` may come from.
 fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
@@ -374,7 +386,7 @@ fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
     let step = self_.steps[path];
     if path != 0 && step.key == contained {
         if n.tag == core::Tag.array || n.tag == core::Tag.record || n.tag == core::Tag.product {
-            for child in m.children(id) { ask(self_, Origin.node, child, path, conditions); }
+            for child in m.children(id) { ask(self_, Origin.node, child, path, partConditions(self_, m, id, child, conditions)); }
             return;
         }
         if n.tag == core::Tag.construct { ask(self_, Origin.node, n.b, path, conditions); return; }
@@ -740,8 +752,10 @@ fn mark(owner: payload::Owner&, m: Module&) -> Error {
         words.clear();
         pass.closure = body.root;
         pass.tails.insert(body.root, 1);
+        pass.member = body.binding;
         writeResult(pass, m, root, words);
         pass.closure = 0;
+        pass.member = 0;
         m.bodies[id].lent_result = if words.len != 0 { save(pass, m, body.lent_result, words[..]) } else { core::not_borrowed };
     }
     if pass.extra.len != 0 {

@@ -452,7 +452,7 @@ io run (n: U32): U32 =>
     def test_trait_results_belong_to_the_caller(self):
         self.compile((FIXTURES / "trait_results.sq").read_text())
         for n in (0, 7, 0xFFFFFFFF):
-            for name, result in (("traits", [2, 2, n, 1, n]), ("containers", [2, n, 1, n]), ("closures", [3, 9, 1, n])):
+            for name, result in (("traits", [2, 2, n, 1, n]), ("containers", [2, n, 2, 1, n]), ("closures", [3, 9, 1, n])):
                 with self.subTest(name=name, n=n):
                     self.assertEqual(cli("run", self.module, name, str(n)), "#" + str(result))
         refused = (FIXTURES / "trait_results_refused.sq").read_text()

@@ -350,8 +350,9 @@ fn borrowMark(self_: Bounds, value: core::Node) -> Error {
         while at < words.len && words[at] != 0 {
             if at + 1 >= words.len || self_.node(words[at], false) != Error.none { return Error.invalid_artifact; }
             let tag = m.node(words[at]).tag;
-            if tag != core::Tag.project && tag != core::Tag.apply && tag != core::Tag.call && tag != core::Tag.associated { return Error.invalid_artifact; }
-            if self_.node(words[at + 1], tag != core::Tag.call) != Error.none { return Error.invalid_artifact; }
+            let holder = tag == core::Tag.array || tag == core::Tag.record || tag == core::Tag.product || tag == core::Tag.storage || tag == core::Tag.array_op;
+            if !holder && tag != core::Tag.project && tag != core::Tag.apply && tag != core::Tag.call && tag != core::Tag.associated { return Error.invalid_artifact; }
+            if self_.node(words[at + 1], !holder && tag != core::Tag.call) != Error.none { return Error.invalid_artifact; }
             at += 2;
         }
         if at == words.len { return Error.invalid_artifact; }

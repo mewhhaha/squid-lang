@@ -2639,6 +2639,21 @@ fn lendsPart(g: Generator&, f: Fn&, m: const Module&, id: u32, child: u32) -> bo
     return ownsArray(g, given, walked) && preservesBorrow(g, f, m, id, child);
 }
 fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u32) -> bool {
+    match m.node(id).tag {
+        // `argument` is a part of the value that `id` makes. A push shares
+        // the elements of the collection that it extends.
+        array, record, product, storage, array_op => {
+            let part, error = g.types.lower(m, m.typeOf(argument), f.env);
+            if error != Error.none { g.dropFailure(); return true; }
+            let tag = m.node(id).tag;
+            if (tag == core::Tag.storage || tag == core::Tag.array_op) && m.children(id)[0] == argument {
+                let extended = g.types.node(part);
+                if extended.tag == wasmty::Tag.array || extended.tag == wasmty::Tag.packed || extended.tag == wasmty::Tag.seq { return holdsArray(g, extended.a); }
+            }
+            return holdsArray(g, part);
+        },
+        _ => {},
+    }
     var head = id;
     var count: i64 = 0;
     var position: i64 = -1;

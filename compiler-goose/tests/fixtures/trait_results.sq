@@ -19,6 +19,11 @@ type Twin a is trait = { twin: a -> a }
 const Array.Twin: Twin #[a] = { twin: func row => @copy row }
 const Box.Twin: Twin (Box a) where { Twin a } = { twin: func b => $Box { items: Twin.twin b.items } }
 
+type Tree a is data = $Tree { value: a, nodes: #[Tree a] }
+const Tree.Twin: Twin (Tree a) where { Twin a } = { twin: tree_twin }
+func tree_twin (t: Tree a): Tree a where { Twin a } =>
+  $Tree { value: Twin.twin t.value, nodes: #[tree_twin node | node <- t.nodes] }
+
 type Take [a, b] is trait = { take: own a -> b }
 const Box.Take: Take [Box a, a] = { take: func b => b.items }
 
@@ -42,7 +47,9 @@ io containers (n: U32): #[U32] =>
   let twin: Box #[U32] = Twin.twin box
   let row: #[U32] = Take.take (@copy box)
   let more = grow row
-  return #[more.length, twin.items.at 0, box.items.length, box.items.at 0]
+  let tree = $Tree { value: #[n], nodes: #[$Tree { value: #[n, n], nodes: #[] }] }
+  let copy: Tree #[U32] = Twin.twin tree
+  return #[more.length, twin.items.at 0, (copy.nodes.at 0).value.length, box.items.length, box.items.at 0]
 
 io closures (n: U32): #[U32] =>
   let box = $Box { items: #[n] }
