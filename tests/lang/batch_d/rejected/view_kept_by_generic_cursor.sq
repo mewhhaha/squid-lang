@@ -1,0 +1,44 @@
+// rejects: own_argument
+// `total` runs `Cur.next`, which gives the view inside the cursor away.
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+
+type Bag is data = $Bag { items: #[U32] }
+func Bag.put (b: own Bag) -> (i: U32) -> (x: U32): Bag => $Bag { items: b.items.replace i x }
+type Cur is data = $Cur { v: &[U32], pos: U32 }
+func Bag.iter (b: Bag): Cur => $Cur { v: &b.items[..], pos: 0 }
+func Cur.iter (c: Cur): Cur => c
+func Cur.next (c: Cur): Maybe (U32, Cur) ! {Stash} =>
+  use Stash.put c.v
+  if c.pos >= c.v.length: return $Nothing
+  return $Just (c.v.at c.pos, $Cur { v: c.v, pos: c.pos + 1 })
+type Wrap i is data = $Wrap i
+func wrap b => $Wrap (b.iter)
+func Wrap.iter (w: Wrap i): Wrap i => w
+func Wrap.next (w: Wrap i) =>
+  let $Wrap i = w
+  use s <- i.next
+  let $Just (x, r) = s else: return $Nothing
+  return $Just (x, $Wrap r)
+func total stream =>
+  let t = 0u32
+  for x in stream:
+    t := self + x
+  return t
+func go (n: U32): U32 ! {Stash} =>
+  let b = $Bag { items: #[n, 2, 3] }
+  let sum = 0u32
+  use q <- total (wrap b)
+  sum := q
+  b := self.put 0 100
+  return sum
+io run (n: U32): U32 => (go.handle keep).run n

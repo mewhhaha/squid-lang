@@ -1,0 +1,115 @@
+import * as iter from "std/iter"
+import * as test from "std/test"
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+func leak (v: &[U32]): U32 ! {Stash} =>
+  use Stash.put v
+  return 0
+func count (x: U32): U32 ! {Stash} =>
+  let one = #[x]
+  use Stash.put &one[..]
+  return x
+func total (xs: &[U32]): U32 =>
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum
+
+func copied (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  let c = b.copy
+  use q <- leak &c[..]
+  b := self.replace 0 100
+  return q + b[0]
+
+// Only the number that `total` returns reaches the effect.
+func summed (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  use q <- count (total &b[..])
+  b[0] := 50
+  return q + b[0]
+
+// The branch that gives the view away says nothing about the other one.
+func one_branch (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  let q = 0u32
+  if n > 100:
+    use r <- leak &b[..]
+    q := r
+  else:
+    let v = &b[..]
+    q := v.at 1
+    b := self.replace 0 100
+    q := self + b[0]
+  return q
+
+func early (n: U32): U32 ! {Stash} =>
+  let b = #[n, 2, 3]
+  if n > 100:
+    use r <- leak &b[..]
+    return r
+  let v = &b[..]
+  let q = v.at 1
+  b := self.replace 0 100
+  return q + b[0]
+
+type Tick is effect = { tick: U32 -> Unit }
+const clock: Tick = handler run:
+  func tick n => return ()
+  try:
+    return use run ()
+  catch cost:
+    return 0
+
+// The type of `size` says that it only ticks.
+func measured (n: U32): U32 ! {Tick, Stash} =>
+  let b = #[n, 2]
+  let size = func (v: &[U32]): U32 ! {Tick} =>
+    use Tick.tick 1
+    return v.length
+  let one = #[1u32]
+  use Stash.put &one[..]
+  use k <- size &b[..]
+  b := self.push k
+  return b.length
+
+func push_new (xs: own #[U32]) -> (f: &[U32] -> U32): #[U32] =>
+  use y <- f &xs[..]
+  return xs.push y
+
+@[test.suite]
+test "a view given to an effect leaves other arrays free":
+  use test.eq "copy" 107 ((copied.handle keep).run 7)
+  use test.eq "number" 74 ((summed.handle keep).run 7)
+  use test.eq "branch" 102 ((one_branch.handle keep).run 7)
+  use test.eq "early return" 102 ((early.handle keep).run 7)
+
+@[test.suite]
+test "an array read for a check can change afterwards":
+  let bytes = Array.create 70 'v'
+  use test.holds_not "before" (iter.from_view bytes |> iter.any (func x => x <= 32u8))
+  bytes[20] := ' '
+  use test.holds "after" (iter.from_view bytes |> iter.any (func x => x <= 32u8))
+
+@[test.suite]
+test "a view given to a check leaves the array free":
+  let bytes = #['a', 'b']
+  use test.eq_bytes "two" b"ab" &bytes[..]
+  bytes := self.push 'c'
+  use test.eq_bytes "three" b"abc" &bytes[..]
+  bytes := Array.truncate self 0
+  use test.is_empty "none" &bytes[..]
+
+@[test.suite]
+test "a function whose type has no such effect keeps nothing":
+  use test.eq "local" 4 (((func () => return use (measured.handle clock).run 7).handle keep).run ())
+  use test.eq "callback" #[1u32, 2, 2] (push_new #[1, 2] (func (v: &[U32]): U32 => v.length))
