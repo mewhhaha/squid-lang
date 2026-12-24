@@ -278,12 +278,6 @@
  "b39_loop_break_value": [
   [
    "aliased_update",
-   410,
-   422,
-   "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
-  ],
-  [
-   "aliased_update",
    425,
    437,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"

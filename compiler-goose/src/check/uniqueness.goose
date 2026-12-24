@@ -898,9 +898,11 @@ fn givesPartLater(self_: Analyzer&, m: const Module&, id: u32) -> bool {
     return false;
 }
 // Whether call `id` of such a member, with a result of type `ty`, is taken to
-// give a value of its own. For `member` see `Unsure`.
+// give a value of its own. For `member` see `Unsure`. An array can
+// own its slots before the caller chooses their type. Specialization
+// must still check any nested ownership the body relies on.
 fn givesOwn(self_: Analyzer&, m: const Module&, id: u32, ty: u32, member: bool) -> bool {
-    if !owns(self_, m, ty) || (member && (openType(self_, m, ty) || lends(self_, m, ty))) { return !member; }
+    if !owns(self_, m, ty) || (member && lends(self_, m, ty)) { return !member; }
     if self_.trial { return self_.noted[id]; }
     if !self_.dry { note(self_, Unsure { node: id, body: self_.body, member: member, .. }); }
     return !member;
@@ -2779,7 +2781,7 @@ fn canTakeRow(self_: Analyzer&, m: const Module&, id: u32, owner: u32) -> bool {
     if !moves(self_, m, base, owner) || m.localBinding(base) != owner { return false; }
     let input = m.typeOf(base);
     if !storage::isArray(m.types, input) && !storage::isOwnedSeq(m.types, input) { return false; }
-    return owns(self_, m, n.ty) && !lends(self_, m, n.ty) && !openType(self_, m, n.ty);
+    return owns(self_, m, n.ty) && !lends(self_, m, n.ty);
 }
 
 recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
@@ -3032,6 +3034,15 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
     with_handle => { return visitHandle(self_, m, id); },
     bind => {
         let value = m.node(n.b);
+        // A loop's implicit writeback records the latest row. The same
+        // version may have a second writeback on a mutually exclusive path.
+        if n.c == 1 && value.tag == core::Tag.reference && writebackBinding(self_, m, n.a) {
+            let item = visit(self_, m, n.b);
+            var fact = item.fact;
+            if local(self_, item.origin) { fact = self_.facts[item.origin]; }
+            define(self_, n.a, fact);
+            return Value { exits: item.exits, .. };
+        }
         if value.tag == core::Tag.update {
             let upd = update(self_, m, n.b, n.a);
             if n.c >= 2 {
@@ -5212,8 +5223,7 @@ fn readerOwnMask(m: const Module&, binding: u32) -> u32 {
 // A consumer may store an item just as a reader may store a parameter.
 fn yieldsVariable(self_: Analyzer&, m: const Module&, variable: u32, ty: u32) -> bool {
     if !pushSource(self_, m, ty) { return false; }
-    let step = m.types.node(m.types.node(ty).a);
-    return occurs(m, variable, m.types.node(step.b).a, true, 0);
+    return occurs(m, variable, driverItem(m, ty), true, 0);
 }
 recursive fn lentParameter(self_: Analyzer&, m: const Module&, binding: u32, variable: u32, ty: u32, depth: u32 = 0) -> bool {
     if occurs(m, variable, ty, true, 0) || yieldsVariable(self_, m, variable, ty) { return true; }
@@ -5239,12 +5249,8 @@ recursive fn lentParameter(self_: Analyzer&, m: const Module&, binding: u32, var
             }
             continue;
         }
-        if goal.kind == types::ObligationKind.collection && occurs(m, goal.ty, ty, true, 0) &&
-            occurs(m, variable, goal.result, true, 0) { return true; }
-        if goal.kind != types::ObligationKind.field || !occurs(m, goal.ty, ty, true, 0) { continue; }
-        if !yieldsVariable(self_, m, variable, goal.result) { continue; }
-        let name = m.fieldSpelling(goal.name);
-        if name.present && name.value == "drive_steps" { return true; }
+        let item = iteratedItem(m, goal);
+        if item != 0 && occurs(m, goal.ty, ty, true, 0) && occurs(m, variable, item, true, 0) { return true; }
     }
     return false;
 }
@@ -5547,10 +5553,21 @@ fn inferredReader(m: const Module&, binding: u32, position: i64) -> bool {
 fn holdsOwner(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
     return owns(self_, m, ty) || openType(self_, m, ty);
 }
-fn borrowedElement(self_: Analyzer&, m: const Module&, receiver: u32) -> u32 {
+fn drivenItem<C>(context: C&, m: const Module&, binding: u32, receiver: u32) -> u32 {
+    if binding == 0 { return unknown_borrow; }
+    let method = m.types.node(m.binding(binding).scheme.root);
+    if method.tag != types::Tag.function { return unknown_borrow; }
+    let item = driverItem(m, method.b);
+    if item == 0 || !borrowVariable(m, item) { return unknown_borrow; }
+    return context.inputVariable(m, method.a, item, receiver);
+}
+fn borrowedElement(self_: Analyzer&, m: const Module&, receiver: u32, goal: core::Obligation) -> u32 {
     let item = element(self_, m, receiver);
     if item.present { return item.value; }
-    return unknown_borrow;
+    if goal.kind != types::ObligationKind.field { return unknown_borrow; }
+    let yielded = driverItem(m, receiver);
+    if yielded != 0 { return yielded; }
+    return drivenItem(self_, m, memberBinding(self_, m, receiver, goal.name), receiver);
 }
 fn inputVariable(self_: Analyzer&, m: const Module&, input: u32, variable: u32, receiver: u32) -> u32 {
     var params: u32[16] = [0;16];
@@ -5636,6 +5653,24 @@ recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, m
     if binding == 0 { return unknown_borrow; }
     return argumentLoan(self_, m, binding, 0, ty, budget);
 }
+// A generic for loop asks for drive_steps. Its item is the second
+// argument to the consumer. Its result carries the Step state.
+fn iteratedItem(m: const Module&, goal: core::Obligation) -> u32 {
+    if goal.kind == types::ObligationKind.collection { return goal.result; }
+    if goal.kind != types::ObligationKind.field { return 0; }
+    let field = m.fieldSpelling(goal.name);
+    if !field.present || field.value != "drive_steps" { return 0; }
+    return driverItem(m, goal.result);
+}
+fn driverItem(m: const Module&, ty: u32) -> u32 {
+    let driver = m.types.node(ty);
+    if driver.tag != types::Tag.function { return 0; }
+    let step = m.types.node(driver.a);
+    if step.tag != types::Tag.function { return 0; }
+    let receive = m.types.node(step.b);
+    if receive.tag != types::Tag.function { return 0; }
+    return receive.a;
+}
 // In `func first rows => rows.at 0` the element and receiver have
 // different type variables. Follow member and callee constraints between
 // them. The checker works with source types, the emitter with lowered
@@ -5648,10 +5683,11 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
     budget -= 1;
     let goals = m.binding(binding).scheme.obligations;
     for goal in m.obligations[goals.start..goals.start + goals.len] {
-        if goal.kind == types::ObligationKind.collection && goal.ty == input && goal.result != input {
+        let item = iteratedItem(m, goal);
+        if item != 0 && goal.ty == input && item != input {
             var part = receiver;
-            if receiver != unknown_borrow { part = context.borrowedElement(m, receiver); }
-            let carried = inputLoan(context, m, binding, goal.result, output, part, budget);
+            if receiver != unknown_borrow { part = context.borrowedElement(m, receiver, goal); }
+            let carried = inputLoan(context, m, binding, item, output, part, budget);
             if carried != 0 { return carried; }
         }
         // An operator selects a method of its left operand.
@@ -8733,31 +8769,47 @@ recursive fn collectUpdatePatternBindings(m: const Module&, pattern: u32, out: u
         collectUpdatePatternBindings(m, shape.b, out, len, depth + 1);
     }
 }
-fn updateWritebackWeakened(self_: Analyzer&, m: const Module&, info: core::LoopInfo, cont_was_deep: bool) -> bool {
-    if !cont_was_deep { return false; }
-    var pbs: u32[32] = [0; 32];
-    var pblen: i64 = 0;
-    if info.pattern != 0 { collectUpdatePatternBindings(m, info.pattern, pbs, pblen, 0); }
-    let wbs = if info.end != 0 { m.children(info.end) } else { default<const u32[:]>() };
-    for pi in 0..pblen {
-        var wb_fact: Fact = top;
-        if pi < wbs.len {
-            let wb_b = m.reference(wbs[pi]).binding;
-            if local(self_, wb_b) { wb_fact = self_.facts[wb_b]; }
-        }
-        let pb = pbs[pi];
-        if local(self_, pb) && pb < m.bindings.len {
-            let ty = m.bindings[pb].ty;
-            if holds(self_, m, ty) || openType(self_, m, ty) {
-                if wb_fact != top {
-                    if wb_fact != deep { return true; }
-                } else {
-                    if self_.facts[pb] != deep { return true; }
-                }
-            }
+fn writebackBinding(self_: const Analyzer&, m: const Module&, binding: u32) -> bool {
+    var at = self_.loops.len;
+    while at > 0 {
+        at -= 1;
+        let loop_id = self_.loops[at].id;
+        if m.node(loop_id).tag != core::Tag.loop_ { continue; }
+        let info = m.loopInfo(loop_id);
+        if info.kind != core::LoopKind.update_ || info.end == 0 { continue; }
+        for child in m.children(info.end) {
+            if m.localBinding(child) == binding { return true; }
         }
     }
     return false;
+}
+// The current element stays in its slot even on a jump. If no new
+// version was written, the original binding must still be readable.
+fn writtenContainer(self_: Analyzer&, m: const Module&, site: u32, info: core::LoopInfo, container: Fact) -> Fact {
+    if info.end == 0 || (!self_.dry && container != deep) { return container; }
+    var bindings: u32[32] = [0; 32];
+    var count: i64 = 0;
+    collectUpdatePatternBindings(m, info.pattern, bindings, count, 0);
+    let writes = m.children(info.end);
+    var result = container;
+    for index in 0..count {
+        let binding = bindings[index];
+        if !local(self_, binding) { continue; }
+        let ty = m.binding(binding).ty;
+        if !holds(self_, m, ty) && !openType(self_, m, ty) { continue; }
+        var fact: Fact = top;
+        if index < writes.len {
+            let slot = m.localBinding(writes[index]);
+            if local(self_, slot) { fact = self_.facts[slot]; }
+        }
+        if fact == top {
+            read(self_, binding, info.end);
+            fact = self_.facts[binding];
+            if fact == spent { rejectSubject(self_, m, site, core::Code.spent_value, binding); }
+        }
+        if fact != deep { result = shell; }
+    }
+    return result;
 }
 // Whether `node` reads a member of its receiver that is declared without
 // effects. The instance here may have taken on those of its surroundings.
@@ -9297,8 +9349,7 @@ recursive fn loopPass(self_: Analyzer&, m: const Module&, id: u32, carries: cons
             if body.exits {
                 backedge = top;
             } else {
-                let cur_c = self_.loop_facts[assumed];
-                backedge = if updateWritebackWeakened(self_, m, info, cur_c == deep) { weaken(self_, cur_c, []) } else { cur_c };
+                backedge = writtenContainer(self_, m, id, info, self_.loop_facts[assumed]);
             }
         } else {
             read(self_, carry.backedge, id);
@@ -9326,10 +9377,8 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         // is not an alias.
         if is_upd_target && position == 0 {
             if !found || position >= frame.len { continue; }
-            var cfact = self_.facts[m.reference(child).binding];
-            if updateWritebackWeakened(self_, m, target_linfo, cfact == deep) {
-                cfact = weaken(self_, cfact, []);
-            }
+            let bound = self_.facts[m.reference(child).binding];
+            let cfact = writtenContainer(self_, m, id, target_linfo, bound);
             var slot = frame.start + position;
             if n.op != core::Op.continue_ { slot += frame.len; }
             let met = meet(self_, self_.carried[slot], cfact);
@@ -9366,9 +9415,9 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         let met = meet(self_, self_.carried[slot], fact);
         self_.carried[slot] = met;
     }
-    // A continue has already delivered its owners to the loop. It cannot
-    // also contribute spent bindings to the fallthrough arm of a join.
-    if found && n.op == core::Op.continue_ {
+    // A jump already delivered the owners to the next iteration or the exit.
+    // In particular a break cannot also write the same row back on fallthrough.
+    if found {
         recordLoopOuter(self_, frame);
         return Value { exits: true, .. };
     }

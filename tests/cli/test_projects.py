@@ -1722,6 +1722,38 @@ io answer (n: U32): U32 => return do:
             self.wasm.write_bytes(restored.wasm)
             self.assertEqual(cli("run", self.wasm, "read", "2"), "18")
 
+    def test_generic_loop_tracks_the_imported_item_method(self):
+        helper = self.tmp / "rows.sq"
+        template = """pub type Row a is data = $Row { items: a }
+pub func Row.copy (row: Row a) => row.items.copy
+
+pub func first xs =>
+  let out = #[item.copy | item <- xs]
+  return out.at 0
+"""
+        helper.write_text(template)
+        self.entry.write_text("""import * as rows from "./rows"
+io run (n: U32): U32 =>
+  let original = #[n]
+  let values = #[$rows.Row {items: original}]
+  let row = rows.first values.iter
+  if row.is_empty: return 0
+  row[0] := 12
+  return 10 * (original.at 0) + (row.at 0)
+""")
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), "82")
+            edits = {helper: template.replace("row.items.copy", "row.items")}
+            edited = server.build(sources=edits)
+            self.assertFalse(edited.success)
+            self.assertEqual(edited.diagnostics[0]["code"], "aliased_update")
+            with self.session() as cold:
+                self.assertEqual(edited.diagnostics, cold.build(sources=edits).diagnostics)
+            self.assertEqual(server.build().wasm, baseline.wasm)
+
     def test_generic_zip_tracks_changes_to_an_imported_row_copy(self):
         helper = self.tmp / "edit.sq"
         template = """pub func extend flags -> rows =>

@@ -85,3 +85,66 @@ io last_row (n: U32): #[U32] =>
     row[0] := self + 4
     total := self + row[0]
   return #[base[0], first[0], next[0], total]
+
+func move_row (row: own #[U32]): #[U32] => row
+
+io jumps (n: U32): #[U32] =>
+  let xs = #[#[n], #[n + 1]]
+  let old = xs.copy
+  for row := in xs:
+    if row.is_empty: return #[]
+    row[0] := self + 3
+    break
+  let ys = packed #[n]
+  for[outer] row := in ys:
+    if row.is_empty: return #[]
+    row[0] := self + 4
+    for i in 0..2:
+      if i == 1: continue[outer]
+    row[0] := 0
+  let zs = ~[#[n], #[n + 1]]
+  let saved = #[0u32]
+  for row := in zs:
+    saved := move_row row
+    row := #[n + 2]
+    break
+  if saved.is_empty: return #[]
+  saved[0] := self + 5
+  return produce collect:
+    for row in old:
+      yield row.at 0
+    for row in xs:
+      yield row.at 0
+    for row in ys:
+      yield row.at 0
+    for row in zs:
+      yield row.at 0
+    yield saved.at 0
+
+func first_copy xs -> flags =>
+  for (row, true) in zip (xs, flags):
+    return row.copy
+  return #[]
+
+func head_copy xs =>
+  let rows = #[row.copy | row <- xs]
+  return rows.at 0
+
+func head_array xs -> flags =>
+  let rows = #[Array.copy row | (row, true) <- zip (xs, flags)]
+  return rows.at 0
+
+io generic_rows (n: U32): #[U32] =>
+  let row = #[n]
+  let xs = #[row, #[n + 1]]
+  let a = first_copy xs %[true, false]
+  let b = head_copy xs.iter
+  let c = head_copy [x | x <- xs]
+  let d = head_array xs ~[false, true]
+  let missing = first_copy xs #[false]
+  if a.is_empty or b.is_empty or c.is_empty or d.is_empty: return #[]
+  a[0] := self + 1
+  b[0] := self + 2
+  c[0] := self + 3
+  d[0] := self + 4
+  return #[row.at 0, (xs.at 1).at 0, a.at 0, b.at 0, c.at 0, d.at 0, missing.length]
