@@ -1,6 +1,6 @@
 io pass_view (cb: &[U8] -> U32 ! {Foreign}): U32 ! {Foreign} =>
   let buf: #[U8] = #[10u8, 20u8, 30u8, 40u8, 50u8]
-  return cb (Array.view buf 1 4)
+  return use cb (Array.view buf 1 4)
 
 io pull_view (cb: U32 -> &[U8] ! {Foreign}): U32 ! {Foreign} =>
   use v <- cb 4

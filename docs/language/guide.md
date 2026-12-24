@@ -247,7 +247,7 @@ development tier may allocate a temporary record.
 
 ```squid
 func twice value => return value + value
-func apply_twice transform => return func value => return transform (transform value)
+func apply_twice transform => return func value => return use transform (transform value)
 io factorial (value: U32) : U32 => return do:
   if value <= 1:
     break 1
@@ -2171,7 +2171,7 @@ func doubled_pair (x: U32) => produce doubled:
 func values (x: U32) => produce iter.collect_array:
   doubled_pair yield x
 
-func sum_items source => source |> iter.fold (func acc -> x => acc + x) 0u32
+func sum_items source => return use source |> iter.fold (func acc -> x => acc + x) 0u32
 
 func total (x: U32) => produce sum_items:
   doubled_pair yield x
@@ -3229,6 +3229,29 @@ Const reflection: `@effect.of named_function`, `@effect.descriptor Operation`,
 `@effect.same descriptor descriptor`. These describe closed checked effects;
 they cannot be runtime-reachable or create authority.
 
+### Mark calls with effects
+
+Every call that performs an effect needs `use`: `use value <- call`,
+`use call`, `return use call` or a deferred `use value <~ call`. One marker
+covers every call in its operand, but not a function written inside it.
+A condition, a case subject, a range bound and a plain result must be pure, so
+bind the value first. `UNMARKED_EFFECT` reports a call without its marker.
+
+```squid
+type Reader is effect = { ask: U32 -> U32 }
+
+func larger (n: U32): U32 ! {Reader} =>
+  use found <- Reader.ask n
+  if found > 10: return found
+  return use Reader.ask (n + 1) + Reader.ask (n + 2)
+
+// `f` may have effects, because its type is not written.
+func apply_to n -> f => return use f n
+```
+
+A call is also pure when a handler has already supplied its effects. Operator
+sections and `@trace` need no marker.
+
 ### A handler that returns a result
 
 An effect operation asks for a reply. A stream's `yield` sends an item to
@@ -3341,12 +3364,12 @@ func increment () => return do:
 
 io counted () => return do:
   let (next, previous) = do (@effect.state (State.get U32) (State.set U32) 41):
-    break increment ()
+    return use increment ()
   break next + previous
 
 const fixed = @effect.provider (Get U32) (func () => return 7)
 io read_fixed () => return do fixed:
-  break Get U32 ()
+  return use Get U32 ()
 ```
 
 Effect declarations name operations; providers supply their behavior in a `do`
@@ -3898,7 +3921,7 @@ and `or` are primitive short-circuit operators; their right operand runs only
 when needed. Function arguments otherwise evaluate eagerly.
 
 ```squid
-func choose enabled -> callback => return
+func choose enabled -> callback => return use
   if enabled then callback () else 42
 io answer () => return
   choose false (func () => return @panic "unused callback")

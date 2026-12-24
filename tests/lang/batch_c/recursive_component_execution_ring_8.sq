@@ -8,7 +8,7 @@ const ring_4: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else 
 const ring_5: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_6 (@u32.sub value 1)
 const ring_6: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_7 (@u32.sub value 1)
 const ring_7: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else ring_0 (@u32.sub value 1)
-const call = func next => return func value => return next value
+const call = func next => return func value => return use next value
 const left: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else call right (@u32.sub value 1)
 const right: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else call left (@u32.sub value 1)
 const diamond: U32 -> U32 = func value => return if @u32.eq value 0 then 42 else if @u32.eq (@u32.rem value 2) 0 then arm_left (@u32.sub value 1) else arm_right (@u32.sub value 1)

@@ -88,7 +88,7 @@ pub func ensure_normalized stages -> (own access) =>
 pub func start stages -> (own access) =>
   use access <- stages.start (own access)
   access.control := mark_stale self
-  return ensure_normalized stages access
+  return use ensure_normalized stages access
 // Begin only after the previous output's borrowed ranges have been encoded.
 pub func begin_frame stages -> (own access) => stages.reset (own access)
 pub func run_event stages -> (own access) -> event -> width -> height =>

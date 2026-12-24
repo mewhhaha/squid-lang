@@ -22,7 +22,7 @@ func bad_step_init_fn (seed: U32): U32 => return seed
 func bad_step_fn (st: own U32) -> (delta: U32): (U32, U32) => return @panic "step fault"
 #process const bad_step: Process [U32, U32, U32] = { init: bad_step_init_fn, step: bad_step_fn }
 
-func request (seed: U32): U32 ! { Start } => return Start #[seed, 112, 108, 97, 110, 110, 101, 114]
+func request (seed: U32): U32 ! { Start } => return use Start #[seed, 112, 108, 97, 110, 110, 101, 114]
 
 io local (seed: U32): U32 => return do @effect.provider Start (func packet => return if packet.at 0 < 5 then packet.at 0 else 0):
   use admission <- request seed

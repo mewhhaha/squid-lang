@@ -307,7 +307,7 @@ io const answer = func () => return U32.mul 2 $ U32.add 1 $ 20
 io const discarded = func () => do:
   use identity $ 42
 
-const invoke = func callback => return callback 41
+const invoke = func callback => return use callback 41
 io const callback_example = func () => return invoke $ func value => return value + 1
 ```
 
@@ -930,7 +930,7 @@ import * as iter from "std/iter"
 import * as log from "std/log"
 
 func stats values =>
-  return iter.reduce (consume.all (consume.first (), consume.count ())) values
+  return use iter.reduce (consume.all (consume.first (), consume.count ())) values
 
 func two_items () =>
   let first = produce scoped consume.first ():

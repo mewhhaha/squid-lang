@@ -8,7 +8,7 @@ const unbox = func value => return case value of
   $Box payload => payload
 const total = func value => return case value of
   $Pair (x,y) => @f32.add (@u32.to_f32 x) y
-const invoke = func constructor => return func value => return unbox (constructor value)
+const invoke = func constructor => return func value => return use unbox (constructor value)
 const ready = invoke $Box
 const retain = func () => return do:
   let constructor = $Box

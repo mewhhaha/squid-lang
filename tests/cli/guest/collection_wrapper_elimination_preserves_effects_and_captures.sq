@@ -1,5 +1,5 @@
 const append = func item => return func items => return @array.append items item
-io const order = func (host: U32 -> U32 ! {Foreign}) => return append (host 1) (do:
+io const order = func (host: U32 -> U32 ! {Foreign}) => return use append (host 1) (do:
   use initial <- host 2
   break #[initial])
 io const shared = func () => return do:

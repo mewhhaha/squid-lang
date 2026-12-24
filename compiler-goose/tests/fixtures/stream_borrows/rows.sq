@@ -1,7 +1,7 @@
 import * as iter from "std/iter"
 
 pub func collect (items: [a]): #[a] => items |> iter.collect_array
-pub func forwarded xs => collect xs
+pub func forwarded xs => return use collect xs
 pub func gathered xs => #[x | x <- xs]
 
 pub func give (row: #[U32]) -> (step: own s -> (#[U32] -> Step s)) -> (init: own s): Step s =>

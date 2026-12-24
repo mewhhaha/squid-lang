@@ -17,7 +17,7 @@ func Gate.open (gate: Gate): [U32] =>
 
 func sum_if (source: [U32]) -> (read: Bool): U32 =>
   if read:
-    return iter.sum source
+    return use iter.sum source
   return 7
 
 func read input: U32 => iter.sum input.open

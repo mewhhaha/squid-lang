@@ -18,10 +18,10 @@ pub func (<) left -> right => @type.call "lt" left right
 pub func (<=) left -> right => @type.call "le" left right
 pub func (>) left -> right => @type.call "gt" left right
 pub func (>=) left -> right => @type.call "ge" left right
-pub func (|>) value -> function => @pipe value function
-pub func (<|) function -> value => @pipe value function
-pub func (>>>) first -> second -> value => second (first value)
-pub func (<<<) outer -> inner -> value => outer (inner value)
+pub func (|>) value -> function => return use @pipe value function
+pub func (<|) function -> value => return use @pipe value function
+pub func (>>>) first -> second -> value => return use second (first value)
+pub func (<<<) outer -> inner -> value => return use outer (inner value)
 
 pub func add left -> right => @type.call "add" left right
 pub func sub left -> right => @type.call "sub" left right
@@ -127,17 +127,17 @@ pub func Rune.try_from (code: U32): Maybe Rune => do:
   return Maybe.map Rune.from checked
 
 pub func identity value => value
-pub func apply function -> value => function value
-pub func pipe value -> function => function value
+pub func apply function -> value => return use function value
+pub func pipe value -> function => return use function value
 pub func always value -> ignored => value
-pub func compose outer -> inner -> value => outer (inner value)
-pub func flip combine -> right -> left => combine left right
-pub func on combine -> project -> left -> right => combine (project left) (project right)
+pub func compose outer -> inner -> value => return use outer (inner value)
+pub func flip combine -> right -> left => return use combine left right
+pub func on combine -> project -> left -> right => return use combine (project left) (project right)
 
 pub func layer inner -> outer => $Layer { inner, outer }
 pub func Layer.layer (self: Layer [a, b]) -> outer => $Layer { inner: self, outer }
 pub func Function.handle f -> h => $Handled { body: f, handler: h }
-pub func Function.run f -> arg => f arg
+pub func Function.run f -> arg => return use f arg
 pub func Handled.handle (self: Handled [b, h]) -> next => $Handled { body: self, handler: next }
 
 pub func Bool.not value => if value then false else true
@@ -322,10 +322,10 @@ pub func smoothstep low -> high -> value =>
   return t * t * (3.0 - 2.0 * t)
 
 pub func Maybe.pure value => $Just value
-pub func Maybe.map transform -> candidate => case candidate of
+pub func Maybe.map transform -> candidate => return use case candidate of
   $Just value => $Just (transform value)
   $Nothing => $Nothing
-pub func Maybe.bind candidate -> next => case candidate of
+pub func Maybe.bind candidate -> next => return use case candidate of
   $Just value => next value
   $Nothing => $Nothing
 // Finish each callback before advancing, so iteration uses constant stack.
@@ -347,14 +347,14 @@ pub func Maybe.is_some candidate => case candidate of
 pub func Maybe.is_none candidate => case candidate of
   $Just _ => false
   $Nothing => true
-pub func Maybe.filter predicate -> candidate => case candidate of
+pub func Maybe.filter predicate -> candidate => return use case candidate of
   $Just value => if predicate value then candidate else $Nothing
   $Nothing => $Nothing
 pub func Maybe.flatten candidate => case candidate of
   $Just inner => inner
   $Nothing => $Nothing
 @[inline]
-pub func Maybe.unwrap_or_else fallback -> candidate => case candidate of
+pub func Maybe.unwrap_or_else fallback -> candidate => return use case candidate of
   $Just value => value
   $Nothing => fallback ()
 pub func Maybe.to_result error -> candidate => case candidate of
@@ -382,13 +382,13 @@ pub func Maybe.try (candidate: Maybe a): a =>
   return value
 
 pub func Result.pure value => $Ok value
-pub func Result.map transform -> candidate => case candidate of
+pub func Result.map transform -> candidate => return use case candidate of
   $Ok value => $Ok (transform value)
   $Err error => $Err error
-pub func Result.map_error transform -> candidate => case candidate of
+pub func Result.map_error transform -> candidate => return use case candidate of
   $Ok value => $Ok value
   $Err error => $Err (transform error)
-pub func Result.bind candidate -> next => case candidate of
+pub func Result.bind candidate -> next => return use case candidate of
   $Ok value => next value
   $Err error => $Err error
 pub func Result.iterate initial -> step =>
@@ -405,7 +405,7 @@ pub func Result.iterate initial -> step =>
 pub func Result.unwrap_or fallback -> candidate => case candidate of
   $Ok value => value
   $Err _ => fallback
-pub func Result.unwrap_or_else fallback -> candidate => case candidate of
+pub func Result.unwrap_or_else fallback -> candidate => return use case candidate of
   $Ok value => value
   $Err _ => fallback ()
 pub func Result.to_maybe candidate => case candidate of
@@ -494,7 +494,7 @@ pub func SeqCursor.next (cursor: SeqCursor a): Maybe (a, SeqCursor a) =>
 
 // Select a stream builder by the type of the result.
 @[inline]
-pub func collect source => @type.result "collect" source
+pub func collect source => return use @type.result "collect" source
 
 @[inline]
 pub func Array.collect (source: [a]): #[a] ! { | e } =>

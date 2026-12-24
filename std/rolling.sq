@@ -68,7 +68,7 @@ func run_total (run: Run s) => case run of
 func push combine -> (run: Run s) -> (front: Stack (Run s, s)) =>
   let $Push ((_, right), _) = front else:
     return $Push ((run, run_total run), front)
-  return $Push ((run, combine (run_total run) right), front)
+  return use $Push ((run, combine (run_total run) right), front)
 
 func add_run combine -> value -> (count: U32) -> (back: Stack (Run s)) =>
   let run = $Leaf value

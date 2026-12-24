@@ -13,6 +13,6 @@ const second = func host => return do:
 io const ordered = func (host:U32 -> U32 ! {Foreign}) => return do:
   use selected <- pair (first host,second host)
   break total selected
-io const boxed = func (host:Unit -> F32 ! {Foreign}) => return case callback host of
+io const boxed = func (host:Unit -> F32 ! {Foreign}) => return use case callback host of
   $Callback action => action ()
 io const pure = func () => return 7

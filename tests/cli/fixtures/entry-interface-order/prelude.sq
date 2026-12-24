@@ -35,8 +35,8 @@ func (<) left -> right => return @type.call "lt" left right
 func (<=) left -> right => return @type.call "le" left right
 func (>) left -> right => return @type.call "gt" left right
 func (>=) left -> right => return @type.call "ge" left right
-func (|>) value -> function => return @pipe value function
-func (<|) function -> value => return @pipe value function
+func (|>) value -> function => return use @pipe value function
+func (<|) function -> value => return use @pipe value function
 
 type Maybe a is data = $Just a | $Nothing
 type Result [value, error] is data = $Ok value | $Err error
@@ -52,13 +52,13 @@ const F32.to_f32 = func (value: F32) => return value
 const U32.to_u32 = func (value: U32) => return value
 
 const identity = func value => return value
-const apply = func function => return func value => return function value
-const pipe = func value => return func function => return function value
+const apply = func function => return func value => return use function value
+const pipe = func value => return func function => return use function value
 const always = func value => return func ignored => return value
-const compose = func outer => return func inner => return func value => return outer (inner value)
-const flip = func combine => return func right => return func left => return combine left right
+const compose = func outer => return func inner => return func value => return use outer (inner value)
+const flip = func combine => return func right => return func left => return use combine left right
 const on = func combine => return func project => return func left => return func right => return
-  combine (project left) (project right)
+  use combine (project left) (project right)
 
 const Bool.not = func value => return case value of
   true => false
@@ -212,10 +212,10 @@ const smoothstep = func low => return func high => return func value => return d
   break t * t * (3.0 - 2.0 * t)
 
 const Maybe.pure = func value => return $Just value
-const Maybe.map = func transform => return func candidate => return case candidate of
+const Maybe.map = func transform => return func candidate => return use case candidate of
   $Just value => $Just (transform value)
   $Nothing => $Nothing
-const Maybe.bind = func candidate => return func next => return case candidate of
+const Maybe.bind = func candidate => return func next => return use case candidate of
   $Just value => next value
   $Nothing => $Nothing
 // Finish each callback before advancing, so iteration uses constant stack.
@@ -234,7 +234,7 @@ const Maybe.unwrap_or = func fallback => return func candidate => return case ca
 const Maybe.is_some = func candidate => return case candidate of
   $Just _ => true
   $Nothing => false
-const Maybe.filter = func predicate => return func candidate => return case candidate of
+const Maybe.filter = func predicate => return func candidate => return use case candidate of
   $Just value => case predicate value of
     true => candidate
     false => $Nothing
@@ -242,7 +242,7 @@ const Maybe.filter = func predicate => return func candidate => return case cand
 const Maybe.flatten = func candidate => return case candidate of
   $Just inner => inner
   $Nothing => $Nothing
-const Maybe.unwrap_or_else = func fallback => return func candidate => return case candidate of
+const Maybe.unwrap_or_else = func fallback => return func candidate => return use case candidate of
   $Just value => value
   $Nothing => fallback ()
 const Maybe.to_result = func error => return func candidate => return case candidate of
@@ -250,13 +250,13 @@ const Maybe.to_result = func error => return func candidate => return case candi
   $Nothing => $Err error
 
 const Result.pure = func value => return $Ok value
-const Result.map = func transform => return func candidate => return case candidate of
+const Result.map = func transform => return func candidate => return use case candidate of
   $Ok value => $Ok (transform value)
   $Err error => $Err error
-const Result.map_error = func transform => return func candidate => return case candidate of
+const Result.map_error = func transform => return func candidate => return use case candidate of
   $Ok value => $Ok value
   $Err error => $Err (transform error)
-const Result.bind = func candidate => return func next => return case candidate of
+const Result.bind = func candidate => return func next => return use case candidate of
   $Ok value => next value
   $Err error => $Err error
 const Result.iterate = func initial => return func step => return do:

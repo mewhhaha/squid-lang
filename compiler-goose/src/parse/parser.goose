@@ -1206,10 +1206,11 @@ recursive fn parse_lambda_body(p: Parser&,source: const u8[:],tokens: const Toke
   let target=if returned {return_target(p,source,tokens,token.end,true)} else {0 as Symbol};
   if returned && (target!=0 || at(p,tokens,t_kw_use)) {
    let start=if target==0 && p.index+1<tokens.len {tokens[p.index+1].start} else {token.start};
-   let binding,ret=return_parts(p,source,tokens,start,target);
-   if binding!=0 {body=list_node(p,tokens,a_block,[binding,ret],start);}
-   else {body=list_node(p,tokens,a_block,[ret],start);}
-   is_suite_body=true;
+   let binding,ret=return_parts(p,source,tokens,start,target,true);
+   let operand=p.tree.node(ret).a;
+   if binding!=0 {body=list_node(p,tokens,a_block,[binding,ret],start);is_suite_body=true;}
+   else if target==0&&p.failure==Error.none&&p.tree.node(operand).tag==a_group&&p.tree.node(operand).b==ast::use_group {body=operand;}
+   else {body=list_node(p,tokens,a_block,[ret],start);is_suite_body=true;}
   } else if !returned&&word(p,source,tokens,"abort") {
    body=single_statement(p,source,tokens,current(p,tokens).start);
   } else if !returned&&at(p,tokens,t_kw_use) {
@@ -2599,7 +2600,13 @@ fn return_node(p:Parser&,tokens:const Token[:],start:u32,tag:ast::Tag,value:Id,t
  let through_builder=tag==a_function_return_stmt && p.returns.builder_in_do && target!=0 && p.pool.get(target)=="do";
  return add(p,tokens,tag,value,target,if through_builder {ast::exit_through_builder} else {0},start);
 }
-recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:], start: u32, target: Symbol) -> Id,Id {
+fn installs_handler(p:Parser&,value:Id)->bool {
+ var head=value;
+ while p.tree.node(head).tag==a_apply {head=p.tree.node(head).a;}
+ let node=p.tree.node(head);
+ return node.tag==a_intrinsic&&p.pool.get(node.a)=="@handle";
+}
+recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:], start: u32, target: Symbol, whole_body: bool=false) -> Id,Id {
  if p.producer.step!=0 && !p.returns.local_result && target==0 {
   expect(p,tokens,t_l_paren);
   expect(p,tokens,t_r_paren);
@@ -2610,8 +2617,17 @@ recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:
  let scoped=p.returns.local_result&&target==0;
  let tag=if scoped {a_return_stmt} else {a_function_return_stmt};
  if eat(p,tokens,t_kw_use) {
-  let tmp=collection_name(p,tokens,start);
   let value=expression(p,source,tokens);
+  // `func … => return use value` is the value itself, as without the marker.
+  // A caller then sees the same ownership and types in either form. A handler
+  // installation stays a statement of its own.
+  if whole_body&&target==0&&!installs_handler(p,value) {
+   let marked=add(p,tokens,a_group,value,ast::use_group,0,start);
+   if p.failure!=Error.none {return 0,0;}
+   p.tree.spans.items[marked]=p.tree.span(value);
+   return 0,return_node(p,tokens,start,tag,marked,target);
+  }
+  let tmp=collection_name(p,tokens,start);
   let binding=add(p,tokens,a_use_stmt,tmp,adapted_use(p,tokens,value,start),0,start);
   let reference=add(p,tokens,a_name,tmp,0,0,start);
   return binding,return_node(p,tokens,start,tag,reference,target);
@@ -5060,8 +5076,11 @@ fn synthesize_receiver_method(p: Parser&, source: const u8[:], tokens: const Tok
  // Copy the result and constraints token by token, which leaves out comments
  // and line breaks.
  var previous = last;
+ // Only a written result without `!` says that the function is pure.
+ var pure = low < tokens.len && tokens[low].tag == t_colon;
  while low < tokens.len && tokens[low].tag != t_fat_arrow {
   let token = tokens[low];
+  if token.tag == t_bang { pure = false; }
   low++;
   if token.end == token.start || token.tag == t_newline || token.tag == t_indent || token.tag == t_dedent { continue; }
   if token.start != previous { buf.push(' '); }
@@ -5069,7 +5088,7 @@ fn synthesize_receiver_method(p: Parser&, source: const u8[:], tokens: const Tok
   previous = token.end;
  }
  buf.push(' ');
- buf.append("=> "); buf.append(name);
+ buf.append(if pure {"=> "} else {"=> return use "}); buf.append(name);
  for id in parameters.items { buf.push(' '); buf.append(pool.get(tree.parameter(id).name)); }
  buf.push('\n');
  parameters.deinit();

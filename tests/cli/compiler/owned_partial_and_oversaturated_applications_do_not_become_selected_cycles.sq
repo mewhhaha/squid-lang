@@ -1,5 +1,5 @@
 const successor = func (value: U32) => return @u32.add value 1
-const choose = func callback -> (left: U32) -> (right: U32) => return callback (@u32.add left right)
+const choose = func callback -> (left: U32) -> (right: U32) => return use callback (@u32.add left right)
 const shifted = func (base: U32) => return do:
   let saved = base
   return func (value: U32) => return @u32.add saved value

@@ -8,14 +8,15 @@ const Deferred.mix = func left => return do:
   let $Deferred base = left
   use offset <- Read ()
   break func right => return func weight => return @f32.add (@f32.add base offset) (@f32.mul right weight)
-const mix = func left => return func right => return @type.call "mix" left right
+const mix = func left => return func right => return use @type.call "mix" left right
 const reader = @effect.provider Read (func () => return 2.0)
 io const nominal = func (value: F32) => return mix ($Box value) 2.0 1.0
 io const partial = func (value: F32) => return do:
   let blend = mix ($Box value) 4.0
   break blend 0.5
 io const deferred = func (value: F32) => return do reader:
-  break mix ($Deferred value) 4.0 0.5
+  use mixed <- mix ($Deferred value) 4.0 0.5
+  break mixed
 type Live is data = $Live F32
 const Live.mix = func left => return func right => return func () => return do:
   let $Live base = left
@@ -26,4 +27,5 @@ io const live = func (value: F32) => return do:
   let callback = do earlier:
     break mix ($Live value) 0.0
   break do reader:
-    break callback ()
+    use mixed <- callback ()
+    break mixed

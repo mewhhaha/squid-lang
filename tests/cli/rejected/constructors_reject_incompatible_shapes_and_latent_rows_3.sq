@@ -1,4 +1,4 @@
 // rejects: effect_mismatch
 type Read is effect={read:Unit -> U32}
 type Box is data= $Box {action:Unit -> U32}
-io const answer= $Box (func()=> return Read.read ())
+io const answer= $Box (func()=> return use Read.read ())

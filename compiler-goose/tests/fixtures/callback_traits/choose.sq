@@ -13,7 +13,7 @@ type Consume = own #[U32] -> U32
 
 pub const Pure.Apply: Apply Pure = { act: func f => f 37u32 }
 pub const Logged.Apply: Apply Logged = { act: func f => do (@effect.provider Event.read (func x => x * 3u32)):
-  break f 33u32 }
+  return use f 33u32 }
 pub const Both.Apply: Apply Both = { act: func _ => 11u32 }
 pub const Words.Apply: Apply Words = { act: func _ => 12u32 }
 pub const Flags.Apply: Apply Flags = { act: func _ => 13u32 }

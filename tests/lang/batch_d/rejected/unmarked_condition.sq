@@ -1,0 +1,7 @@
+// rejects: unmarked_effect
+
+type Tick is effect = { read: U32 -> U32, reset: Unit -> Unit }
+
+func walk (n: U32): U32 ! {Tick} =>
+  if Tick.read 1 == 1: return 7
+  return 3

@@ -9,7 +9,7 @@ const insert = func initial => return func builder => return do:
   let $Builder { initial: previous_initial, scope: previous_scope, checkpoint } = builder
   let scope = func world => return func action => return do:
     let (current,previous) = world
-    use outcome <- @effect.run State.get State.set current (func () => return previous_scope previous action)
+    use outcome <- @effect.run State.get State.set current (func () => return use previous_scope previous action)
     let (next,(previous_next,result)) = outcome
     break ((next,previous_next),result)
   break $Builder { initial: (initial,previous_initial), scope, checkpoint }

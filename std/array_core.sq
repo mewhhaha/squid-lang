@@ -4,7 +4,7 @@ pub func fill (count: U32) -> value => Array.create count value
 pub func at (index: U32) -> values => values.at index
 
 pub func map transform -> values => return
-  @array.generate values.length (func index => transform (values.at index))
+  @array.generate values.length (func index => return use transform (values.at index))
 
 pub func slice (start: U32) -> (count: U32) -> values =>
   let total: U32 = values.length

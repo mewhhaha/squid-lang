@@ -16,7 +16,7 @@ func Vec2.scaled value -> factor =>
   return $Vec2 { x: x * factor, y: y * factor }
 
 // Deferred work is an ordinary Unit callback. Booleans short-circuit directly.
-func unwrap_or_else candidate -> fallback => case candidate of
+func unwrap_or_else candidate -> fallback => return use case candidate of
   $Just value => value
   $Nothing => fallback ()
 

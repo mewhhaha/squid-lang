@@ -5,7 +5,7 @@ type Point is data = $Point { x: U32, y: U32 }
 const keep = func (values: Array U32) => return values[0]
 const first_of = func (rows: Array a) => return rows[0]
 const scaled = func (rows: Array U32) -> (k: U32) => return #[@u32.mul rows[0] k, @u32.mul rows[1] k]
-const apply_to = func f -> grid => return f grid
+const apply_to = func f -> grid => return use f grid
 const run = func (n: U32) => return do:
   let grid = #[#[1, 2], #[3, 4]]
   let row = apply_to (func (g: Array (Array U32)) => return @copy g[0]) grid

@@ -765,7 +765,7 @@ pub func fold_own (step: own acc -> (a -> acc ! { | e }))
 pub func reduce (sink: own (Consumer [a, state, b])) -> (source: [a]) =>
   let (seed, step, finish) = sink
   use state <- fold_until step seed source
-  return finish state
+  return use finish state
 
 /// Fold over the pairs of positions `i < j` in an array, ordered by `i` and
 /// then `j`. Repeated values are visited at each distinct pair of positions.
@@ -908,7 +908,7 @@ pub func find (pred: a -> Bool ! { | e })
 
 /// Materialize all elements of `source` into one owned `#[a]` array.
 @[inline]
-pub func collect_array source => Array.collect source
+pub func collect_array source => return use Array.collect source
 
 /// Materialize all elements of `source` into a pre-sized owned `#[a]` array.
 @[inline]
@@ -919,11 +919,11 @@ pub func collect_array_with_capacity (capacity: U32)
 
 /// Materialize all elements of `source` into one owned packed `%[a]` collection.
 @[inline]
-pub func collect_packed source => Packed.collect source
+pub func collect_packed source => return use Packed.collect source
 
 /// Materialize all elements of `source` into one owned `~[a]` sequence.
 @[inline]
-pub func collect_seq source => Seq.collect source
+pub func collect_seq source => return use Seq.collect source
 
 /// Materialize all elements of `source` into one owned `Set a`.
 @[inline]

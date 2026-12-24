@@ -1,7 +1,7 @@
 type Read is effect = { first: Unit -> U32, second: Unit -> U32 }
 type State a is effect = { get: Unit -> a, set: a -> Unit }
 const outer = @effect.provider Read.first (func () => return 20)
-const second = @effect.provider Read.second (func () => return Read.first ())
+const second = @effect.provider Read.second (func () => return use Read.first ())
 const younger = @effect.provider Read.first (func () => return 99)
 func both () => return do:
   use first <- Read.first ()

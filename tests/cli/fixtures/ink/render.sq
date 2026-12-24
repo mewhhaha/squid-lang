@@ -685,7 +685,8 @@ pub func draw_columns_using present => func visible => func current => func prev
   for index in 0 .. current_count:
     if let $Just pose = current.at index:
       if let $Just appearance = appearances.at index:
-        if visible pose appearance:
+        use wanted <- visible pose appearance
+        if wanted:
           let shown: transform.Pose3 = case previous.at index of
             $Just old => transform.interpolate old pose alpha
             $Nothing => pose
@@ -700,7 +701,8 @@ pub func draw_views_using present -> visible -> current -> previous -> appearanc
   for i in 0 .. limit:
     if let $Just pose = current.at i:
       if let $Just look = appearances.at i:
-        if visible pose look:
+        use wanted <- visible pose look
+        if wanted:
           let shown = if i < previous_count then (case previous.at i of
             $Just old => transform.interpolate old pose alpha
             $Nothing => pose) else pose
@@ -716,7 +718,8 @@ pub func draw_views_indexed present => func visible => func current => func prev
   for index in 0 .. limit:
     if let $Just pose = current.at index:
       if let $Just appearance = appearances.at index:
-        if visible index pose appearance:
+        use wanted <- visible index pose appearance
+        if wanted:
           let shown: transform.Pose3 = if index < previous_count then (case previous.at index of
             $Just old => transform.interpolate old pose alpha
             $Nothing => pose) else pose
@@ -728,13 +731,13 @@ pub func always_visible (pose: transform.Pose3) -> (appearance: Appearance) : Bo
 pub const draw_columns_where = draw_columns_using (func index => draw)
 
 pub func draw_columns current => func previous => func appearances => func alpha => return
-  draw_columns_where always_visible current previous appearances alpha
+  use draw_columns_where always_visible current previous appearances alpha
 
 pub func prepare_lighting (lighting: Lighting) -> (access: own FrameAccess): FrameAccess =>
   access.settings[0].lighting := lighting
   return access
 pub func collect_mesh_draws visible -> current -> previous -> appearances -> (alpha: F32) -> (access: FrameAccess) : #[Draw] => return
-  draw_views_using (func index => draw) (visible (finish access)) current previous appearances alpha
+  use draw_views_using (func index => draw) (visible (finish access)) current previous appearances alpha
 // Applications compose this direct stage with explicit borrowed columns.
 pub func draw_meshes_where visible -> current -> previous -> appearances -> (presentation: app.Presentation) -> (access: own FrameAccess) : FrameAccess =>
   let draws = collect_mesh_draws visible current previous appearances presentation.alpha access
@@ -773,7 +776,8 @@ pub const codec = $lanes.Codec { key: 6, version: 1, encode, decode, migrate: la
 pub func layer (draw: own FrameAccess -> app.Presentation -> FrameAccess ! {|e}) -> (access: own FrameAccess) -> (presentation: app.Presentation): FrameAccess ! {|e} =>
   let below_sprites = access.sprites.length
   let below_insets = access.insets.length
-  access := draw access presentation
+  use drawn <- draw access presentation
+  access := drawn
   for index in below_insets .. access.insets.length:
     let cur = access.insets[index].after_sprites
     access.insets[index].after_sprites := if cur <= 4294967295 - below_sprites then cur + below_sprites else 4294967295

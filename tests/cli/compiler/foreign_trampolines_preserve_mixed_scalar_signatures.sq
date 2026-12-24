@@ -1,4 +1,4 @@
-io const floating = func (host: F32 -> F32 ! {Foreign}) => return host 1.25
-io const mixed = func (host: U32 -> F32 ! {Foreign}) => return host 41
-io const boolean = func (host: Bool -> Bool ! {Foreign}) => return host true
-io const unit = func (host: Unit -> Unit ! {Foreign}) => return host ()
+io const floating = func (host: F32 -> F32 ! {Foreign}) => return use host 1.25
+io const mixed = func (host: U32 -> F32 ! {Foreign}) => return use host 41
+io const boolean = func (host: Bool -> Bool ! {Foreign}) => return use host true
+io const unit = func (host: Unit -> Unit ! {Foreign}) => return use host ()

@@ -50,7 +50,7 @@ pub func run (body: Unit -> Unit ! { Test }): Report =>
   run_with_effects body
 
 pub func suite (body: Unit -> Unit ! { Test | e }): (Unit -> Report ! {| e}) =>
-  func () => run_with_effects body
+  func () => return use run_with_effects body
 
 pub func group (name: Text) -> (body: Unit -> Unit ! { Test }): Unit ! { Test } =>
   use Test.push_group (&name[..])

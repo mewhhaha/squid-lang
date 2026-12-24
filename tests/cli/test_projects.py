@@ -1946,7 +1946,7 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
         for i in range(64):
             lines.append(f"  n := self * 3u32 + {i}u32")
             expected = (3 * expected + i) & 0xffffffff
-        lines.append("  return callback n")
+        lines.append("  return use callback n")
         for i in range(68):
             lines.append(f"io entry{i} (seed: U32): U32 => transform seed (func (x: U32) => return x + {i}u32)")
         trace = self.compare_medium_emission(lines)

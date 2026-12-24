@@ -2,7 +2,7 @@
 const pool: #[U32] = #[1, 2, 3]
 effect GetS: Unit -> (Unit -> Unit)
 effect PutS: (Unit -> Unit) -> Unit
-func call_set_pool (): Unit ! { PutS } => return PutS (func () => do:
+func call_set_pool (): Unit ! { PutS } => return use PutS (func () => do:
   let _ = @storage.push pool 88
   return ())
 func run_state_prov (): U32 =>

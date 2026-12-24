@@ -1,6 +1,6 @@
 type Reader a is effect = { ask: Unit -> a }
 type Other a is effect = { ask: Unit -> a }
-func read () => Reader.ask U32 ()
+func read () => return use Reader.ask U32 ()
 func pure () => 1
 const reads = @effect.of read
 const descriptor = @effect.descriptor (Reader.ask U32)

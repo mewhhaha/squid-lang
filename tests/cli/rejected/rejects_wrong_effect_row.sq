@@ -4,4 +4,4 @@ const make = func value => return func other => return do:
   use seed <- Read.get ()
   break @u32.add value (@u32.add seed other)
 const add_forty = make 40
-io const answer: Unit -> U32 ! {} = func () => return add_forty 2
+io const answer: Unit -> U32 ! {} = func () => return use add_forty 2

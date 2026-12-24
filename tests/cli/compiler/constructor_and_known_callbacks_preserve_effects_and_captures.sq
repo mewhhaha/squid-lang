@@ -1,5 +1,5 @@
 type Choice a is data = $Chosen a | $Absent
-const select = func fallback => return func choice => return case choice of
+const select = func fallback => return func choice => return use case choice of
   $Chosen value if @u32.lt 0 value => value
   $Chosen _ => do:
     use cached <- fallback ()
@@ -7,15 +7,15 @@ const select = func fallback => return func choice => return case choice of
   $Absent => fallback ()
 const generate = func count => return func callback => return @array.generate count callback
 io const selected = func (host: U32 -> U32 ! {Foreign}) => return do:
-  use a <- select (func () => return host 10) ($Chosen 42)
-  use b <- select (func () => return host 11) ($Chosen 0)
-  use c <- select (func () => return host 12) $Absent
+  use a <- select (func () => return use host 10) ($Chosen 42)
+  use b <- select (func () => return use host 11) ($Chosen 0)
+  use c <- select (func () => return use host 12) $Absent
   break #[a, b, c]
 io const callback = func (host: U32 -> U32 ! {Foreign}) => return do:
   use amount <- host 10
   let callback = func i => return @u32.add i amount
   amount := 99
   break generate 4 callback
-io const untouched = func (host: U32 -> U32 ! {Foreign}) => return generate (host 0) (do:
+io const untouched = func (host: U32 -> U32 ! {Foreign}) => return use generate (host 0) (do:
   use offset <- host 20
   break func i => return i + offset)

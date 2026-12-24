@@ -1,0 +1,83 @@
+import * as test from "std/test"
+
+type Tick is effect = { read: U32 -> U32 }
+
+const observe: Tick = handler:
+  func read n => n + 1
+
+// One `use` marks every call in its operand.
+func operand (n: U32): U32 ! {Tick} =>
+  return use (Tick.read n) * 10 + (Tick.read (n + 1))
+
+func whole_case (n: U32): U32 ! {Tick} => return use case Tick.read n of
+  1 => Tick.read 10
+  _ => 7
+
+// It also marks the results of the blocks in its operand.
+func block_operand (n: U32): U32 ! {Tick} =>
+  use value <- do:
+    return Tick.read n
+  return value
+
+// A block in an ordinary expression marks its own calls.
+func block_result (n: U32): U32 ! {Tick} => return do:
+  use value <- Tick.read n
+  return value * 2
+
+func arms (n: U32): U32 ! {Tick} => return if n == 0 then 5 else do:
+  use value <- Tick.read n
+  return value
+
+// A handled computation is pure again.
+func handled (n: U32): U32 =>
+  if (operand.handle observe).run n > 20: return 1
+  return (block_result.handle observe).run n
+
+// A function type or literal performs nothing.
+func later (n: U32): (Unit -> U32 ! {Tick}) => func () => return use Tick.read n
+
+func call_later (n: U32): U32 ! {Tick} => return use (later n) ()
+
+func trace_stands_alone (n: U32): U32 =>
+  if n > 100:
+    @trace "large"
+  return n
+
+// A callback without a written type may have effects, so its call is marked.
+func twice_effect (n: U32): U32 ! {Tick} =>
+  return use twice (func x => return use Tick.read x) n
+
+func twice f -> n => return use f (f n)
+
+// The caller sees the same ownership through `return use`.
+func hand_over (f: own #[U32] -> #[U32]) -> (xs: own #[U32]) => return use f xs
+
+func grow (xs: own #[U32]): #[U32] =>
+  xs := @storage.push self 9u32
+  return xs
+
+type Counter is data = $Counter { count: U32 }
+
+// The method that the attribute adds marks its call.
+@[receiver(counter)]
+func read_after (extra: U32) -> (counter: Counter): U32 ! {Tick} =>
+  return use Tick.read (counter.count + extra)
+
+func method (n: U32): U32 ! {Tick} =>
+  let counter: Counter = $Counter { count: n }
+  return use counter.read_after 5
+
+@[test.suite]
+test "calls with effects are marked where they run":
+  use test.eq "operand" 23u32 ((operand.handle observe).run 1)
+  use test.eq "case" 11u32 ((whole_case.handle observe).run 0)
+  use test.eq "block operand" 4u32 ((block_operand.handle observe).run 3)
+  use test.eq "block result" 8u32 ((block_result.handle observe).run 3)
+  use test.eq "arms" 9u32 ((arms.handle observe).run 0 + (arms.handle observe).run 3)
+  use test.eq "handled" 1u32 (handled 1)
+  use test.eq "latent" 8u32 ((call_later.handle observe).run 7)
+  use test.eq "trace" 3u32 (trace_stands_alone 3)
+  use test.eq "pure callback" 12u32 (twice (func n => n + 1u32) 10)
+  use test.eq "effect callback" 9u32 ((twice_effect.handle observe).run 7)
+  use test.eq "owned" #[1u32, 9] (hand_over grow #[1])
+  use test.eq "method" 9u32 ((method.handle observe).run 3)

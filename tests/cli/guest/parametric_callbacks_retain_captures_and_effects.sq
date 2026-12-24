@@ -1,8 +1,8 @@
 effect Read: Unit -> U32
-const apply = func callback => return func value => return callback value
-const compose = func outer => return func inner => return func value => return outer (inner value)
+const apply = func callback => return func value => return use callback value
+const compose = func outer => return func inner => return func value => return use outer (inner value)
 const plus = func amount => return func value => return @u32.add amount value
-const reading = func () => return apply (func () => return Read ()) ()
+const reading = func () => return use apply (func () => return use Read ()) ()
 io const integer = func (value: U32) => return apply (compose (plus 2) (plus 3)) value
 io const floating = func (value: F32) => return apply (func item => return @f32.add item 0.5) value
 io const answer = func (value: U32) => return do @effect.provider Read (func () => return value):

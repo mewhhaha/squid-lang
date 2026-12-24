@@ -1,5 +1,5 @@
 effect Read: Unit -> U32
-const make = func () => return func () => return Read ()
+const make = func () => return func () => return use Read ()
 const saved = make ()
 io const answer = func () => return do (@effect.provider Read (func () => return 42)):
-  break saved ()
+  return use saved ()

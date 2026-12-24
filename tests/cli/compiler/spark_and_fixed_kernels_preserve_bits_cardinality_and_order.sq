@@ -1,4 +1,4 @@
-io snapshot (read: U32 -> Array U32 ! { Foreign }): Array U32 => return @spark #[@u32.add x x | x <- read 7]
+io snapshot (read: U32 -> Array U32 ! { Foreign }): Array U32 => return use @spark #[@u32.add x x | x <- read 7]
 io keep_float (xs: Array F32): Array F32 => return @spark #[x | x <- xs]
 #kernel func negative (x: U32): F32 => return @f32.neg (@u32.to_f32 x)
 #kernel func reciprocal (x: U32): F32 => return @f32.div 1.0 (@u32.to_f32 x)

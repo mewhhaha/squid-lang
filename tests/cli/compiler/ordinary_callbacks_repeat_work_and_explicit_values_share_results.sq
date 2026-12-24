@@ -5,5 +5,5 @@ const repeat = func callback => return do:
 const share = func callback => return do:
   use value <- callback ()
   break value + value
-io const repeated = func (host: Unit -> U32 ! {Foreign}) => return repeat host
-io const shared = func (host: Unit -> U32 ! {Foreign}) => return share host
+io const repeated = func (host: Unit -> U32 ! {Foreign}) => return use repeat host
+io const shared = func (host: Unit -> U32 ! {Foreign}) => return use share host

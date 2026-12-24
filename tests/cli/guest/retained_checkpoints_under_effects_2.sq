@@ -13,4 +13,4 @@ const run = func () => return do touch:
   use checkpoint ()
   break 42
 io const answer = func () => return do reader:
-  break run ()
+  return use run ()

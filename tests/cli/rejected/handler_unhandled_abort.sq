@@ -8,4 +8,4 @@ const budget: Wallet = handler:
 func shop (): Unit ! { Wallet } =>
   return use Wallet.spend 3u32
 
-io main () => (shop.handle budget).run ()
+io main () => return use (shop.handle budget).run ()

@@ -1,8 +1,8 @@
 type State a is effect = {get: Unit -> a, set: a -> Unit}
 // A read shares what the state holds, so a function that hands it on copies it.
-const selected = func () => return (State.get (Array U32) ()).copy
+const selected = func () => return use (State.get (Array U32) ()).copy
 io const alternate = func (seed: U32) => return do:
   let local = @effect.provider (State.get (Array U32)) (func () => return #[seed + 1, 42])
   let result = do local:
-    break selected ()
+    return use selected ()
   break result

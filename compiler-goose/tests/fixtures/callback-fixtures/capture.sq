@@ -1,6 +1,6 @@
 type Tick is effect = {read:Unit -> F32}
 io const answer = func (host:Unit -> F32 ! {Foreign}) => return do:
-  let callback=func () => return host ()
+  let callback=func () => return use host ()
   break do (@effect.provider Tick.read (func () => return 1.0)):
     use value <- callback ()
     use increment <- Tick.read ()

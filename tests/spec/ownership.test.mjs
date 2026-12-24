@@ -119,7 +119,7 @@ io run (n: U32): U32 =>
 function callback(parameter, call) {
   return `
 func edit (x: own #[U32]): #[U32] => x.push 9u32
-func run_edit ${parameter} -> (x: own #[U32]): #[U32] => ${call}
+func run_edit ${parameter} -> (x: own #[U32]): #[U32] => return use ${call}
 io run (n: U32): U32 =>
   let x = #[n]
   let y = run_edit edit x

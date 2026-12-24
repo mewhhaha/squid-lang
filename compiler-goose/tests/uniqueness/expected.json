@@ -799,16 +799,16 @@
  "g02_lent_updated": [
   [
    "aliased_update",
-   564,
-   575,
+   568,
+   579,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
  "g03_lent_then_owner_updated": [
   [
    "aliased_update",
-   564,
-   579,
+   568,
+   583,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
@@ -818,16 +818,16 @@
  "g07_result_parameter": [
   [
    "result_not_owned",
-   509,
    513,
+   517,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "g08_result_field_of_parameter": [
   [
    "result_not_owned",
-   511,
-   523,
+   515,
+   527,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -835,8 +835,8 @@
  "g10_result_shared_twice": [
   [
    "result_not_owned",
-   542,
    546,
+   550,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -844,16 +844,16 @@
  "g12_result_constant": [
   [
    "result_not_owned",
-   527,
-   532,
+   531,
+   536,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
  "g13_lent_function_value": [
   [
    "lent_result_value",
-   557,
-   565,
+   561,
+   569,
    "This function value may return or keep a borrowed array. Call the reader directly, or provide a callback that copies the result or takes ownership of its input."
   ]
  ],
@@ -861,8 +861,8 @@
  "g15_lambda_returns_parameter": [
   [
    "result_not_owned",
-   596,
    600,
+   604,
    "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
   ]
  ],
@@ -930,8 +930,8 @@
  "i11_own_marker_needs_owned": [
   [
    "own_argument",
-   275,
-   280,
+   279,
+   284,
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],

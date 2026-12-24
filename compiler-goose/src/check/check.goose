@@ -329,7 +329,7 @@ struct Merge {
     then_binding: BindingId,
     else_binding: BindingId
 }
-enum Code { function_return_required, effect_identity_scope, undetermined_implementation, orphan_implementation, overlapping_implementation, incompatible_implementation, recursive_evidence, missing_type_member, associated_arity, recursive_associated_type, associated_limit, missing_implementation, private_access, private_identity_escape, unbound_alias_row, recursive_contract, contract_arity, recursive_type_alias, typed_hole, effect_member, integer_range, float_range, float_literal, module_loader_required, requests_scope, yield_scope, unknown_value, syntax, duplicate_name, unknown_name, type_mismatch, infinite_type, effect_mismatch, infinite_effect, const_effect, initializer_effect, let_effect, sealed_effect, effect_arity, effect_family, unknown_effect, invalid_effect_annotation, invalid_constraint, higher_rank_constraint, missing_predicate, ambiguous_qualified, annotation_kind_mismatch, unsupported_polymorphic_effect_label, operation_signature, type_arity, operation_target, invalid_state_provider, unsupported, unsupported_attribute, recursive_tag, function_target, open_effect_descriptor, unsupported_expression, unsupported_type, ambiguous_operator, ambiguous_associated, missing_associated, ambiguous_member, missing_member, type_constructor_required, invalid_provider, resolver_required, literal_required, call_arity, break_scope, continue_scope, unreachable_statement, invalid_operator, return_outside_block, return_outside_function, unknown_rebinding, dead_rebinding, case_arm_return, nesting_limit, unknown_constructor, constructor_marker, type_parameter, type_argument, duplicate_type_parameter, duplicate_type_field, unknown_field, duplicate_field, missing_field, non_exhaustive_match, constructor_arity, unknown_product_shape, product_index, product_index_literal, pattern_arity, pattern_bindings, value_pattern_type, unknown_operator, operator_associativity, operator_header_order, operator_precedence, duplicate_operator, unsupported_prefix, unknown_intrinsic, alternative_bindings, duplicate_pattern_binding, duplicate_record_field, unknown_record_field, record_constructor, missing_record_field, unknown_modifier, guard_fallthrough, product_arity, inference_budget, abstract_representation_access, borrow_conflict, code_shape_mismatch, stage_unavailable, cross_stage_authority, staging_budget, own_parameter, spark_generator, spark_effectful, spark_capture, kernel_type, kernel_callable, kernel_effectful, std_only_intrinsic, entry_type, dependent_lazy_use, reused_name }
+enum Code { function_return_required, effect_identity_scope, undetermined_implementation, orphan_implementation, overlapping_implementation, incompatible_implementation, recursive_evidence, missing_type_member, associated_arity, recursive_associated_type, associated_limit, missing_implementation, private_access, private_identity_escape, unbound_alias_row, recursive_contract, contract_arity, recursive_type_alias, typed_hole, effect_member, integer_range, float_range, float_literal, module_loader_required, requests_scope, yield_scope, unknown_value, syntax, duplicate_name, unknown_name, type_mismatch, infinite_type, effect_mismatch, infinite_effect, const_effect, initializer_effect, let_effect, sealed_effect, effect_arity, effect_family, unknown_effect, invalid_effect_annotation, invalid_constraint, higher_rank_constraint, missing_predicate, ambiguous_qualified, annotation_kind_mismatch, unsupported_polymorphic_effect_label, operation_signature, type_arity, operation_target, invalid_state_provider, unsupported, unsupported_attribute, recursive_tag, function_target, open_effect_descriptor, unsupported_expression, unsupported_type, ambiguous_operator, ambiguous_associated, missing_associated, ambiguous_member, missing_member, type_constructor_required, invalid_provider, resolver_required, literal_required, call_arity, break_scope, continue_scope, unreachable_statement, invalid_operator, return_outside_block, return_outside_function, unknown_rebinding, dead_rebinding, case_arm_return, nesting_limit, unknown_constructor, constructor_marker, type_parameter, type_argument, duplicate_type_parameter, duplicate_type_field, unknown_field, duplicate_field, missing_field, non_exhaustive_match, constructor_arity, unknown_product_shape, product_index, product_index_literal, pattern_arity, pattern_bindings, value_pattern_type, unknown_operator, operator_associativity, operator_header_order, operator_precedence, duplicate_operator, unsupported_prefix, unknown_intrinsic, alternative_bindings, duplicate_pattern_binding, duplicate_record_field, unknown_record_field, record_constructor, missing_record_field, unknown_modifier, guard_fallthrough, product_arity, inference_budget, abstract_representation_access, borrow_conflict, code_shape_mismatch, stage_unavailable, cross_stage_authority, staging_budget, own_parameter, spark_generator, spark_effectful, spark_capture, kernel_type, kernel_callable, kernel_effectful, std_only_intrinsic, entry_type, dependent_lazy_use, reused_name, unmarked_effect }
 struct TagOrigin {
     span: ast::Span,
     attribute: ast::Id
@@ -565,6 +565,7 @@ struct FlowNarrow {
 // Source and initial state are checked before the generated step.
 struct PushInput { source: u32 = 0, step: u32 = 0, seed: u32 = 0, return_stmt: u32 = 0 }
 struct Engine {
+    marks: CallMarks=CallMarks{},
     push_input: PushInput = PushInput {},
     completed_projection_steps:i64=0,completed_projection_limit:i64=0,completed_projection_exhausted:bool=false,
     import_callees: u32[>..<]&,
@@ -952,6 +953,7 @@ fn message(self_:Diagnostic)->const u8[:] {
         product_index => {return "product projection index is outside its fixed arity";},
         pattern_arity => {return "Pattern shape does not match the scrutinee shape";},
         alternative_bindings => {return "alternative patterns must bind the same names";},
+        unmarked_effect => {return "This call can perform effects. Mark it with `use` or `return use`";},
         reused_name => {return "This name already stands for a parameter or local of the same function. Replace that value with `:=`, or choose another name";},
         duplicate_pattern_binding => {return "a pattern cannot bind the same name more than once";},
         duplicate_record_field => {return "record field is supplied more than once";},
@@ -1420,7 +1422,7 @@ fn squid_check_check::squidStructuralHash<S>(value:check::ImportedCatalog_kind,s
 fn effectRunnerKindCode(value:EffectRunnerKind)->u32 {match value {run=>{return 0;},reader=>{return 1;},writer=>{return 2;},}}
 fn squid_structural::equal(left:check::EffectRunnerKind,right:check::EffectRunnerKind)->bool {return left==right;}
 fn squid_check_check::squidStructuralHash<S>(value:check::EffectRunnerKind,sink:S&) {squid_structural::hash(sink,check::effectRunnerKindCode(value) as! u8);}
-fn codeCode(value:Code)->u32 {match value {function_return_required=>{return 0;},effect_identity_scope=>{return 1;},undetermined_implementation=>{return 2;},orphan_implementation=>{return 3;},overlapping_implementation=>{return 4;},incompatible_implementation=>{return 5;},recursive_evidence=>{return 6;},missing_type_member=>{return 7;},associated_arity=>{return 8;},recursive_associated_type=>{return 9;},associated_limit=>{return 10;},missing_implementation=>{return 11;},private_access=>{return 12;},private_identity_escape=>{return 13;},unbound_alias_row=>{return 14;},recursive_contract=>{return 15;},contract_arity=>{return 16;},recursive_type_alias=>{return 17;},typed_hole=>{return 18;},effect_member=>{return 19;},integer_range=>{return 20;},float_range=>{return 21;},float_literal=>{return 22;},module_loader_required=>{return 23;},requests_scope=>{return 24;},yield_scope=>{return 25;},unknown_value=>{return 26;},syntax=>{return 27;},duplicate_name=>{return 28;},unknown_name=>{return 29;},type_mismatch=>{return 30;},infinite_type=>{return 31;},effect_mismatch=>{return 32;},infinite_effect=>{return 33;},const_effect=>{return 34;},initializer_effect=>{return 35;},let_effect=>{return 36;},sealed_effect=>{return 37;},effect_arity=>{return 38;},effect_family=>{return 39;},unknown_effect=>{return 40;},invalid_effect_annotation=>{return 41;},invalid_constraint=>{return 42;},higher_rank_constraint=>{return 43;},missing_predicate=>{return 44;},ambiguous_qualified=>{return 45;},annotation_kind_mismatch=>{return 46;},unsupported_polymorphic_effect_label=>{return 47;},operation_signature=>{return 48;},type_arity=>{return 49;},operation_target=>{return 50;},invalid_state_provider=>{return 51;},unsupported=>{return 52;},unsupported_attribute=>{return 53;},recursive_tag=>{return 54;},function_target=>{return 55;},open_effect_descriptor=>{return 56;},unsupported_expression=>{return 57;},unsupported_type=>{return 58;},ambiguous_operator=>{return 59;},ambiguous_associated=>{return 60;},missing_associated=>{return 61;},ambiguous_member=>{return 62;},missing_member=>{return 63;},type_constructor_required=>{return 64;},invalid_provider=>{return 65;},resolver_required=>{return 66;},literal_required=>{return 67;},call_arity=>{return 68;},break_scope=>{return 69;},continue_scope=>{return 70;},unreachable_statement=>{return 71;},invalid_operator=>{return 72;},return_outside_block=>{return 73;},return_outside_function=>{return 74;},unknown_rebinding=>{return 75;},dead_rebinding=>{return 76;},case_arm_return=>{return 77;},nesting_limit=>{return 78;},unknown_constructor=>{return 79;},constructor_marker=>{return 80;},type_parameter=>{return 81;},type_argument=>{return 82;},duplicate_type_parameter=>{return 83;},duplicate_type_field=>{return 84;},unknown_field=>{return 85;},duplicate_field=>{return 86;},missing_field=>{return 87;},non_exhaustive_match=>{return 88;},constructor_arity=>{return 89;},unknown_product_shape=>{return 90;},product_index=>{return 91;},product_index_literal=>{return 92;},pattern_arity=>{return 93;},pattern_bindings=>{return 94;},value_pattern_type=>{return 95;},unknown_operator=>{return 96;},operator_associativity=>{return 97;},operator_header_order=>{return 98;},operator_precedence=>{return 99;},duplicate_operator=>{return 100;},unsupported_prefix=>{return 101;},unknown_intrinsic=>{return 102;},alternative_bindings=>{return 103;},duplicate_pattern_binding=>{return 104;},duplicate_record_field=>{return 105;},unknown_record_field=>{return 106;},record_constructor=>{return 107;},missing_record_field=>{return 108;},unknown_modifier=>{return 109;},guard_fallthrough=>{return 110;},product_arity=>{return 111;},inference_budget=>{return 112;},abstract_representation_access=>{return 113;},borrow_conflict=>{return 114;},code_shape_mismatch=>{return 115;},stage_unavailable=>{return 116;},cross_stage_authority=>{return 117;},staging_budget=>{return 118;},own_parameter=>{return 119;},spark_generator=>{return 120;},spark_effectful=>{return 121;},spark_capture=>{return 122;},kernel_type=>{return 123;},kernel_callable=>{return 124;},kernel_effectful=>{return 125;},std_only_intrinsic=>{return 126;},entry_type=>{return 127;},dependent_lazy_use=>{return 128;},reused_name=>{return 129;},}}
+fn codeCode(value:Code)->u32 {match value {function_return_required=>{return 0;},effect_identity_scope=>{return 1;},undetermined_implementation=>{return 2;},orphan_implementation=>{return 3;},overlapping_implementation=>{return 4;},incompatible_implementation=>{return 5;},recursive_evidence=>{return 6;},missing_type_member=>{return 7;},associated_arity=>{return 8;},recursive_associated_type=>{return 9;},associated_limit=>{return 10;},missing_implementation=>{return 11;},private_access=>{return 12;},private_identity_escape=>{return 13;},unbound_alias_row=>{return 14;},recursive_contract=>{return 15;},contract_arity=>{return 16;},recursive_type_alias=>{return 17;},typed_hole=>{return 18;},effect_member=>{return 19;},integer_range=>{return 20;},float_range=>{return 21;},float_literal=>{return 22;},module_loader_required=>{return 23;},requests_scope=>{return 24;},yield_scope=>{return 25;},unknown_value=>{return 26;},syntax=>{return 27;},duplicate_name=>{return 28;},unknown_name=>{return 29;},type_mismatch=>{return 30;},infinite_type=>{return 31;},effect_mismatch=>{return 32;},infinite_effect=>{return 33;},const_effect=>{return 34;},initializer_effect=>{return 35;},let_effect=>{return 36;},sealed_effect=>{return 37;},effect_arity=>{return 38;},effect_family=>{return 39;},unknown_effect=>{return 40;},invalid_effect_annotation=>{return 41;},invalid_constraint=>{return 42;},higher_rank_constraint=>{return 43;},missing_predicate=>{return 44;},ambiguous_qualified=>{return 45;},annotation_kind_mismatch=>{return 46;},unsupported_polymorphic_effect_label=>{return 47;},operation_signature=>{return 48;},type_arity=>{return 49;},operation_target=>{return 50;},invalid_state_provider=>{return 51;},unsupported=>{return 52;},unsupported_attribute=>{return 53;},recursive_tag=>{return 54;},function_target=>{return 55;},open_effect_descriptor=>{return 56;},unsupported_expression=>{return 57;},unsupported_type=>{return 58;},ambiguous_operator=>{return 59;},ambiguous_associated=>{return 60;},missing_associated=>{return 61;},ambiguous_member=>{return 62;},missing_member=>{return 63;},type_constructor_required=>{return 64;},invalid_provider=>{return 65;},resolver_required=>{return 66;},literal_required=>{return 67;},call_arity=>{return 68;},break_scope=>{return 69;},continue_scope=>{return 70;},unreachable_statement=>{return 71;},invalid_operator=>{return 72;},return_outside_block=>{return 73;},return_outside_function=>{return 74;},unknown_rebinding=>{return 75;},dead_rebinding=>{return 76;},case_arm_return=>{return 77;},nesting_limit=>{return 78;},unknown_constructor=>{return 79;},constructor_marker=>{return 80;},type_parameter=>{return 81;},type_argument=>{return 82;},duplicate_type_parameter=>{return 83;},duplicate_type_field=>{return 84;},unknown_field=>{return 85;},duplicate_field=>{return 86;},missing_field=>{return 87;},non_exhaustive_match=>{return 88;},constructor_arity=>{return 89;},unknown_product_shape=>{return 90;},product_index=>{return 91;},product_index_literal=>{return 92;},pattern_arity=>{return 93;},pattern_bindings=>{return 94;},value_pattern_type=>{return 95;},unknown_operator=>{return 96;},operator_associativity=>{return 97;},operator_header_order=>{return 98;},operator_precedence=>{return 99;},duplicate_operator=>{return 100;},unsupported_prefix=>{return 101;},unknown_intrinsic=>{return 102;},alternative_bindings=>{return 103;},duplicate_pattern_binding=>{return 104;},duplicate_record_field=>{return 105;},unknown_record_field=>{return 106;},record_constructor=>{return 107;},missing_record_field=>{return 108;},unknown_modifier=>{return 109;},guard_fallthrough=>{return 110;},product_arity=>{return 111;},inference_budget=>{return 112;},abstract_representation_access=>{return 113;},borrow_conflict=>{return 114;},code_shape_mismatch=>{return 115;},stage_unavailable=>{return 116;},cross_stage_authority=>{return 117;},staging_budget=>{return 118;},own_parameter=>{return 119;},spark_generator=>{return 120;},spark_effectful=>{return 121;},spark_capture=>{return 122;},kernel_type=>{return 123;},kernel_callable=>{return 124;},kernel_effectful=>{return 125;},std_only_intrinsic=>{return 126;},entry_type=>{return 127;},dependent_lazy_use=>{return 128;},reused_name=>{return 129;},unmarked_effect=>{return 130;},}}
 fn squid_structural::equal(left:check::Code,right:check::Code)->bool {return left==right;}
 fn squid_check_check::squidStructuralHash<S>(value:check::Code,sink:S&) {squid_structural::hash(sink,check::codeCode(value) as! u8);}
 fn stateCode(value:State)->u32 {match value {pending=>{return 0;},active=>{return 1;},complete=>{return 2;},}}
@@ -1610,7 +1612,7 @@ fn constrainEffects(self_:Engine&,left:u32,right:u32,source:u32)->Error {let err
 fn invocation(self_:Engine&,parameter:u32,result:u32)->u32,Error {return self_.types.functionWithEffects(parameter,result,self_.ambient);}
 fn invocationBinary(self_:Engine&,left:u32,right:u32,result:u32)->u32,Error {let inner,err=self_.invocation(right,result);if err!=Error.none {return 0,err;}return self_.invocation(left,inner);}
 recursive fn pureExpression(self_:Engine&,id:u32,required:u32)->u32,Error {let saved=self_.ambient;let ambient,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}self_.ambient=ambient;let result,err=pureExpressionBody(self_,id,required);self_.ambient=saved;return result,err;}
-recursive fn pureExpressionBody(self_:Engine&,id:u32,required:u32)->u32,Error {var result:u32=0;if required!=0 {let value,err=self_.contextualLambda(id,required);if err!=Error.none {return 0,err;}result=value;}else {let value,err=self_.expression(id);if err!=Error.none {return 0,err;}result=value;}let err=self_.types.unifyEffects(self_.ambient,0);if err==Error.effect_mismatch {let error=self_.diagnostic(Code.let_effect,id);return result,error;}if err==Error.infinite_effect {let error=self_.diagnostic(Code.infinite_effect,id);return result,error;}return result,err;}
+recursive fn pureExpressionBody(self_:Engine&,id:u32,required:u32)->u32,Error {var result:u32=0;if required!=0 {let value,err=self_.contextualLambda(id,required);if err!=Error.none {return 0,err;}result=value;}else {let value,err=self_.expression(id);if err!=Error.none {return 0,err;}result=value;}let tail,terr=self_.openTail(self_.ambient);if terr!=Error.none {return 0,terr;}let named,nerr=self_.callsNamedRow(tail);if nerr!=Error.none {return 0,nerr;}if named {let error=self_.diagnostic(Code.let_effect,id);return result,error;}let err=self_.types.unifyEffects(self_.ambient,0);if err==Error.effect_mismatch {let error=self_.diagnostic(Code.let_effect,id);return result,error;}if err==Error.infinite_effect {let error=self_.diagnostic(Code.infinite_effect,id);return result,error;}return result,err;}
 fn recordClosedRows(self_:Engine&,owner:u32,rows:types::List)->Error {for ordinal in 0..rows.len {let variable:u32=self_.types.list(rows)[ordinal];let key=ClosedRow{owner,variable, ..};if !self_.closed_row_keys.contains(key) {self_.closed_row_keys.insert(key,true);self_.body_closed_rows.push(key);}}return Error.none;}
 fn certifyLambda(self_:Engine&,source:u32,raw_type:u32,parent_row:u32)->Error {
  let root,err=self_.types.resolve(raw_type,0);
@@ -6666,9 +6668,9 @@ recursive fn arrayPattern(self_:Engine&,id:u32,node:ast::Node,ty:u32,scope:i64,r
 }
 reusable[] var entry_runs:Entry[>..];
 recursive fn caseExpression(self_:Engine&,id:u32)->u32,Error {let node=self_.tree.node(id);let statement=self_.statement_case==id;self_.statement_case=0;let input_words=checkedAstRange(self_.tree,node.a,node.a+2);let inputs=ast::List{self_.tree.list(input_words)[0],self_.tree.list(input_words)[1], ..};var types=IdBuffer{..};let result,err=caseInputs(self_,id,node,statement,inputs,types);types.deinit(equation_type_ids);return result,err;}
-recursive fn caseInputs(self_:Engine&,id:u32,node:ast::Node,statement:bool,inputs:ast::List,types:IdBuffer&)->u32,Error {var diverges=false;let syntax_source_32=inputs;let syntax_count_32=self_.tree.list(syntax_source_32).len;for syntax_index_32 in 0..syntax_count_32 {let input=self_.tree.list(syntax_source_32)[syntax_index_32];let value,err=self_.expression(input);if err!=Error.none {return 0,err;}let cur_u=unwrapGroupNode(self_.tree,input);if cur_u!=0 {let sb,sf1,sf2,_=extractNarrowPath(self_,cur_u);if sb!=0 {let rval=self_.types.head(value,0);let is_sd=storage::isStrDomain(self_.types,rval);let ns=if is_sd {lookupFlowNarrowingPath(self_,sb,sf1,sf2,true)} else {lookupFlowNarrowingPath(self_,sb,sf1,sf2,false)};if ns!=0 && self_.flow_scrutinee_len<256 {self_.flow_scrutinees[self_.flow_scrutinee_len]=FlowNarrow{binding:cur_u,ty:ns,is_str:is_sd, ..};self_.flow_scrutinee_len+=1;}for fi in 0..self_.flow_narrowing_len {let fe=self_.flow_narrowings[fi];if fe.binding==sb && fe.field1==sf1 && fe.field2==sf2 && (fe.excluded_ctor!=0 || fe.only_ctor!=0) && self_.flow_scrutinee_len<256 {self_.flow_scrutinees[self_.flow_scrutinee_len]=FlowNarrow{binding:cur_u,excluded_ctor:fe.excluded_ctor,only_ctor:fe.only_ctor, ..};self_.flow_scrutinee_len+=1;}}}}let err=types.append(value);if err!=Error.none {return 0,err;}if !diverges {let root,err=self_.types.resolve(value,0);if err!=Error.none {return 0,err;}diverges=root==types::never;}}let scope=self_.env.len;var kept=scope;let result,err=self_.types.fresh();if err!=Error.none {self_.env.resize(kept);return 0,err;}let arms=ast::List{node.b,node.c, ..};let arm_count=self_.tree.list(arms).len;let carry=!diverges && arm_count!=0;var version_count:i64=0;if carry {if scope!=0 && arm_count>0x7fffffffffffffff/scope {self_.env.resize(kept);return 0,Error.type_limit;}version_count=arm_count*scope;}let versions=equation_type_ids.alloc_slice(version_count);var exit_count:i64=0;if carry {exit_count=arm_count;}let exits=boolean_runs.alloc_slice(exit_count);var versions_start:i64=0;if versions.len!=0 {versions_start=equation_type_ids.index_of(versions[0]);}let output,error=caseArms(self_,id,result,scope,arms,types.items,statement,carry,versions_start,exits);if error==Error.none && carry {self_.env.resize(scope);let err=self_.joinCaseArms(id,arms,versions,exits);if err!=Error.none {boolean_runs.free_slice(exits);equation_type_ids.free_slice(versions);self_.env.resize(kept);return 0,err;}kept=self_.env.len;}boolean_runs.free_slice(exits);equation_type_ids.free_slice(versions);self_.env.resize(kept);if error!=Error.none {return 0,error;}if diverges {return types::never,Error.none;}return output,Error.none;}
+recursive fn caseInputs(self_:Engine&,id:u32,node:ast::Node,statement:bool,inputs:ast::List,types:IdBuffer&)->u32,Error {var diverges=false;let syntax_source_32=inputs;let syntax_count_32=self_.tree.list(syntax_source_32).len;for syntax_index_32 in 0..syntax_count_32 {let input=self_.tree.list(syntax_source_32)[syntax_index_32];let value,err=self_.ordinary(input);if err!=Error.none {return 0,err;}let cur_u=unwrapGroupNode(self_.tree,input);if cur_u!=0 {let sb,sf1,sf2,_=extractNarrowPath(self_,cur_u);if sb!=0 {let rval=self_.types.head(value,0);let is_sd=storage::isStrDomain(self_.types,rval);let ns=if is_sd {lookupFlowNarrowingPath(self_,sb,sf1,sf2,true)} else {lookupFlowNarrowingPath(self_,sb,sf1,sf2,false)};if ns!=0 && self_.flow_scrutinee_len<256 {self_.flow_scrutinees[self_.flow_scrutinee_len]=FlowNarrow{binding:cur_u,ty:ns,is_str:is_sd, ..};self_.flow_scrutinee_len+=1;}for fi in 0..self_.flow_narrowing_len {let fe=self_.flow_narrowings[fi];if fe.binding==sb && fe.field1==sf1 && fe.field2==sf2 && (fe.excluded_ctor!=0 || fe.only_ctor!=0) && self_.flow_scrutinee_len<256 {self_.flow_scrutinees[self_.flow_scrutinee_len]=FlowNarrow{binding:cur_u,excluded_ctor:fe.excluded_ctor,only_ctor:fe.only_ctor, ..};self_.flow_scrutinee_len+=1;}}}}let err=types.append(value);if err!=Error.none {return 0,err;}if !diverges {let root,err=self_.types.resolve(value,0);if err!=Error.none {return 0,err;}diverges=root==types::never;}}let scope=self_.env.len;var kept=scope;let result,err=self_.types.fresh();if err!=Error.none {self_.env.resize(kept);return 0,err;}let arms=ast::List{node.b,node.c, ..};let arm_count=self_.tree.list(arms).len;let carry=!diverges && arm_count!=0;var version_count:i64=0;if carry {if scope!=0 && arm_count>0x7fffffffffffffff/scope {self_.env.resize(kept);return 0,Error.type_limit;}version_count=arm_count*scope;}let versions=equation_type_ids.alloc_slice(version_count);var exit_count:i64=0;if carry {exit_count=arm_count;}let exits=boolean_runs.alloc_slice(exit_count);var versions_start:i64=0;if versions.len!=0 {versions_start=equation_type_ids.index_of(versions[0]);}let output,error=caseArms(self_,id,result,scope,arms,types.items,statement,carry,versions_start,exits);if error==Error.none && carry {self_.env.resize(scope);let err=self_.joinCaseArms(id,arms,versions,exits);if err!=Error.none {boolean_runs.free_slice(exits);equation_type_ids.free_slice(versions);self_.env.resize(kept);return 0,err;}kept=self_.env.len;}boolean_runs.free_slice(exits);equation_type_ids.free_slice(versions);self_.env.resize(kept);if error!=Error.none {return 0,error;}if diverges {return types::never,Error.none;}return output,Error.none;}
 recursive fn caseArms(self_:Engine&,id:u32,result:u32,scope:i64,arms:ast::List,types:const u32[:],statement:bool,carry:bool,versions_start:i64,exits:bool[:])->u32,Error {let expected=self_.expectedExpression(id);let arm_count=self_.tree.list(arms).len;let arm_bodies=equation_type_ids.alloc_slice(arm_count);let arm_tys=equation_type_ids.alloc_slice(arm_count);let out,err=caseArmsWork(self_,id,result,scope,arms,types,statement,carry,versions_start,exits,expected,arm_bodies,arm_tys);if arm_tys.len!=0 {equation_type_ids.free_slice(arm_tys);}if arm_bodies.len!=0 {equation_type_ids.free_slice(arm_bodies);}return out,err;}
-recursive fn caseArmsWork(self_:Engine&,id:u32,result:u32,scope:i64,arms:ast::List,types:const u32[:],statement:bool,carry:bool,versions_start:i64,exits:bool[:],expected:u32,arm_bodies:u32[:],arm_tys:u32[:])->u32,Error {let arm_count=self_.tree.list(arms).len;var all_exited=arm_count!=0;var joined_ty:u32=0;var arm_n:i64=0;for arm_index in 0..arm_count {let arm_id=self_.tree.list(arms)[arm_index];let arm=self_.tree.node(arm_id);let meta=checkedAstRange(self_.tree,arm.c,arm.c+2);let guard_source=self_.tree.list(meta)[0];let body_source=self_.tree.list(meta)[1];let first,err=caseArmBindings(self_,id,arm,scope,types);if err!=Error.none {if first.len!=0 {entry_runs.free_slice(first);}return 0,err;}self_.env.resize(scope);for entry in first {self_.env.push(entry);}if first.len!=0 {entry_runs.free_slice(first);}if guard_source!=0 {let guard_,err=self_.expression(guard_source);if err!=Error.none {return 0,err;}let err=self_.constrain(guard_,types::boolean,guard_source);if err!=Error.none {return 0,err;}}if !carry {var ty,err=self_.contextualExpression(body_source,expected);if err!=Error.none {return 0,err;}if expected!=0 && self_.tryDomainWiden(body_source,ty,expected) {ty=expected;}if self_.types.head(ty,0)!=types::never {all_exited=false;if joined_ty==0 {joined_ty=ty;}else {let jty,jerr=self_.joinDomainTypes(arm_bodies[arm_n-1],joined_ty,body_source,ty,arm_id);if jerr!=Error.none {return 0,jerr;}joined_ty=jty;}arm_bodies[arm_n]=body_source;arm_tys[arm_n]=ty;arm_n+=1;}continue;}let capture=ArmCapture{block_:body_source,versions_start:versions_start+arm_index*scope,versions_len:scope,..};let current=armVersions(capture);for entry,index in self_.env[..scope] {current[index]=entry.binding;}var ty:u32=0;var error=Error.none;var carrying=false;if statement {let saved=self_.arm_capture;self_.arm_capture=opt::some(capture);
+recursive fn caseArmsWork(self_:Engine&,id:u32,result:u32,scope:i64,arms:ast::List,types:const u32[:],statement:bool,carry:bool,versions_start:i64,exits:bool[:],expected:u32,arm_bodies:u32[:],arm_tys:u32[:])->u32,Error {let arm_count=self_.tree.list(arms).len;var all_exited=arm_count!=0;var joined_ty:u32=0;var arm_n:i64=0;for arm_index in 0..arm_count {let arm_id=self_.tree.list(arms)[arm_index];let arm=self_.tree.node(arm_id);let meta=checkedAstRange(self_.tree,arm.c,arm.c+2);let guard_source=self_.tree.list(meta)[0];let body_source=self_.tree.list(meta)[1];let first,err=caseArmBindings(self_,id,arm,scope,types);if err!=Error.none {if first.len!=0 {entry_runs.free_slice(first);}return 0,err;}self_.env.resize(scope);for entry in first {self_.env.push(entry);}if first.len!=0 {entry_runs.free_slice(first);}if guard_source!=0 {let guard_,err=self_.ordinary(guard_source);if err!=Error.none {return 0,err;}let err=self_.constrain(guard_,types::boolean,guard_source);if err!=Error.none {return 0,err;}}if !carry {var ty,err=self_.contextualExpression(body_source,expected);if err!=Error.none {return 0,err;}if expected!=0 && self_.tryDomainWiden(body_source,ty,expected) {ty=expected;}if self_.types.head(ty,0)!=types::never {all_exited=false;if joined_ty==0 {joined_ty=ty;}else {let jty,jerr=self_.joinDomainTypes(arm_bodies[arm_n-1],joined_ty,body_source,ty,arm_id);if jerr!=Error.none {return 0,jerr;}joined_ty=jty;}arm_bodies[arm_n]=body_source;arm_tys[arm_n]=ty;arm_n+=1;}continue;}let capture=ArmCapture{block_:body_source,versions_start:versions_start+arm_index*scope,versions_len:scope,..};let current=armVersions(capture);for entry,index in self_.env[..scope] {current[index]=entry.binding;}var ty:u32=0;var error=Error.none;var carrying=false;if statement {let saved=self_.arm_capture;self_.arm_capture=opt::some(capture);
 let saved_case=self_.statement_case;
 // A nested case used as the body of a statement arm carries rebindings
 // through the outer arm too. String templates lower to this shape.
@@ -7509,13 +7511,18 @@ fn forwardsStep(self_: const Engine&, f: ast::Node) -> bool {
  let seed = self_.tree.node(step.b);
  if seed.tag != ast::tag_lambda { return false; }
  let body = self_.tree.node(seed.b);
- if body.tag != ast::tag_block || body.b != 2 || body.c != 0 { return false; }
- let parts = self_.tree.children(seed.b);
- let run = self_.tree.node(parts[0]);
- let end = self_.tree.node(parts[1]);
- if run.tag != ast::tag_use_stmt || end.tag != ast::tag_function_return_stmt ||
-    self_.tree.node(end.a).tag != ast::tag_name || self_.tree.node(end.a).a != run.a { return false; }
- let finish = self_.tree.node(run.b);
+ var finish = body;
+ if body.tag == ast::tag_group && body.b == ast::use_group {
+  finish = self_.tree.node(body.a);
+ } else {
+  if body.tag != ast::tag_block || body.b != 2 || body.c != 0 { return false; }
+  let parts = self_.tree.children(seed.b);
+  let run = self_.tree.node(parts[0]);
+  let end = self_.tree.node(parts[1]);
+  if run.tag != ast::tag_use_stmt || end.tag != ast::tag_function_return_stmt ||
+     self_.tree.node(end.a).tag != ast::tag_name || self_.tree.node(end.a).a != run.a { return false; }
+  finish = self_.tree.node(run.b);
+ }
  if finish.tag != ast::tag_apply { return false; }
  let start = self_.tree.node(finish.a);
  if start.tag != ast::tag_apply { return false; }
@@ -7526,7 +7533,9 @@ fn forwardsStep(self_: const Engine&, f: ast::Node) -> bool {
 fn ownershipOperator(self_: const Engine&, decl: ast::ValueDecl) -> u8 {
  let f = self_.tree.node(decl.body);
  if f.tag != ast::tag_lambda { return 0; }
- let call = self_.tree.node(f.b);
+ var body = self_.tree.node(f.b);
+ if body.tag == ast::tag_group && body.b == ast::use_group { body = self_.tree.node(body.a); }
+ let call = body;
  if call.tag == ast::tag_lambda && self_.pool.get(decl.name) == "Function.drive_steps" && forwardsStep(self_, f) {
   return squid_check_capability_flow::forwards_step;
  }
@@ -8862,9 +8871,143 @@ recursive fn arrayExpression(self_:Engine&,id:u32)->u32,Error {let flag=self_.tr
  var element=wanted.value;
  if !wanted.present {let fresh,err=self_.types.fresh();if err!=Error.none {return 0,err;}element=fresh;}var diverges=false;let syntax_source_43=id;let syntax_count_43=self_.tree.children(syntax_source_43).len;for syntax_index_43 in 0..syntax_count_43 {let child=self_.tree.children(syntax_source_43)[syntax_index_43];let expression,err=self_.contextualExpression(child,element);if err!=Error.none {return 0,err;}let raw_val,err=self_.runtimeValue(expression,child);if err!=Error.none {return 0,err;}var value=raw_val;if !wanted.present {let vh=self_.types.head(value,0);if storage::isIntDomain(self_.types,vh) {let c=storage::intDomainCarrier(self_.types,vh);self_.recordCoercion(child,c);value=c;}else if storage::isStrDomain(self_.types,vh) {let txt,terr=self_.types.sequence(types::Tag.array,types::u32_type);if terr!=Error.none {return 0,terr;}self_.recordCoercion(child,txt);value=txt;}}let err=self_.constrainValue(child,value,element,child);if err!=Error.none {return 0,err;}let resolved,err=self_.types.resolve(value,0);if err!=Error.none {return 0,err;}diverges=diverges || resolved==types::never;}if diverges {return types::never,Error.none;}if is_packed {return storage::make(self_.types,storage::packed,element);}if is_seq {return storage::make(self_.types,storage::seq,element);}return self_.types.sequence(types::Tag.array,element);}
 reusable[] var lambda_storage_frames:Engine_storage_frames[>..];
-struct LambdaContext {scoped_parameter:u32,scope:i64,owner:u32,target:u32,function_body:u32,function_exit_allowed:bool,function_exit_target:u32,function_result_expected:u32,ambient:u32,loops:LoopFrame[:]=default<LoopFrame[:]>(),frames:Engine_storage_frames[:]=default<Engine_storage_frames[:]>(),has_frames:bool=false,body_started:bool=false}
-fn restore(self_:LambdaContext&,engine:Engine&) {engine.scoped_parameter=self_.scoped_parameter;if self_.has_frames {engine.storage_frames.clear();engine.storage_frames.append(self_.frames);if self_.frames.len!=0 {lambda_storage_frames.free_slice(self_.frames);}}if self_.body_started {engine.env.resize(self_.scope);engine.owner=self_.owner;engine.return_target=self_.target;engine.function_body=self_.function_body;engine.function_exit_allowed=self_.function_exit_allowed;engine.function_exit_target=self_.function_exit_target;engine.function_result_expected=self_.function_result_expected;engine.loop_stack.clear();for frame in self_.loops {engine.loop_stack.push(canonicalLoop(frame));}if self_.loops.len!=0 {global_loop_runs.free_slice(self_.loops);}}engine.ambient=self_.ambient;}
-recursive fn lambdaExpression(self_:Engine&,id:u32)->u32,Error {let saved_ct_depth=comptime_lambda_depth;comptime_lambda_depth+=1;let saved_fork_floor=fork_ambient_floor;fork_ambient_floor=fork_outer_len;var saved=LambdaContext{scoped_parameter:self_.scoped_parameter,scope:self_.env.len,owner:self_.owner,target:self_.return_target,function_body:self_.function_body,function_exit_allowed:self_.function_exit_allowed,function_exit_target:self_.function_exit_target,function_result_expected:self_.function_result_expected,ambient:self_.ambient, ..};let result,error=lambdaExpressionBody(self_,id,saved);saved.restore(self_);fork_ambient_floor=saved_fork_floor;comptime_lambda_depth=saved_ct_depth;return result,error;}
+// Which calls of the current function must be marked with `use`.
+enum Marking {
+ // A statement. The calls of a `use` count, and an ordinary expression opens.
+ statement,
+ // Inside an ordinary expression, whose calls must be pure.
+ ordinary,
+ // Inside the operand of a `use`, which marks every call it evaluates.
+ marked
+}
+struct CallMarks {
+ marking:Marking=Marking.statement,
+ // The row of the ordinary expression, and the row of the statements around it.
+ row:u32=0,
+ outer:u32=0
+}
+// An expression without a call needs no row of its own. A block marks its own
+// calls, and so does a function.
+recursive fn callsNothing(self_:const Engine&,id:u32)->bool {
+ let node=self_.tree.node(id);
+ match node.tag {
+  ast::tag_name,ast::tag_integer,ast::tag_float,ast::tag_string,ast::tag_boolean,ast::tag_unit,ast::tag_lambda=>{return true;},
+  ast::tag_block=>{return node.c==0;},
+  ast::tag_group,ast::tag_field_access=>{return self_.callsNothing(node.a);},
+  _=>{return false;},
+ }
+}
+fn traces(self_:const Engine&,id:u32)->bool {
+ let node=self_.tree.node(id);
+ if node.tag!=ast::tag_apply {return false;}
+ let head=self_.tree.node(node.a);
+ return head.tag==ast::tag_intrinsic && self_.pool.get(head.a)=="@trace";
+}
+// Whether a call added the row that a parameter's written type names, such as
+// the `e` of `{ | e }`. That call can perform any effect.
+fn callsNamedRow(self_:Engine&,called:u32)->bool,Error {
+ if called==0 {return false,Error.none;}
+ for entry in self_.row_env.items {
+  let named,err=self_.types.resolveEffects(entry.row,0);
+  if err!=Error.none {return false,err;}
+  match self_.types.row(named).tail {variable payload=>{if payload.value==called {return self_.callsOpenRow(called,self_.pending.len);}},_=>{},}
+ }
+ return false,Error.none;
+}
+// Whether `ty` is still nothing but the unknown type of a parameter in scope.
+fn untypedParameter(self_:Engine&,ty:u32)->bool {
+ if ty==0 {return false;}
+ let root=self_.types.head(ty,0);
+ if self_.types.node(root).tag!=types::Tag.variable {return false;}
+ for entry in self_.env {
+  let binding=self_.bindings[entry.binding];
+  if binding.kind==iface::Kind.parameter && binding.ty!=0 && self_.types.head(binding.ty,0)==root {return true;}
+ }
+ return false;
+}
+// Whether a generic callee was instantiated with such a type.
+fn takesUntyped(self_:Engine&,arguments:u32)->bool {
+ let node=self_.types.node(self_.types.head(arguments,0));
+ if node.tag!=types::Tag.product {return false;}
+ for index in 0..(node.b as i64) {
+  if self_.untypedParameter(self_.types.list(checkedTypeList(self_.types,types::List{node.a,node.b, ..}))[index]) {return true;}
+ }
+ return false;
+}
+// The same for a callback without a written type. Its row is still open while
+// the type of a parameter mentions it. A local function's own row is not, for
+// its body has been checked.
+fn callsOpenRow(self_:Engine&,called:u32,first:i64)->bool,Error {
+ for entry in self_.env {
+  if self_.bindings[entry.binding].kind!=iface::Kind.parameter {continue;}
+  let ty=self_.bindings[entry.binding].ty;
+  if ty==0 || !self_.types.mayHaveFreeRows(ty) {continue;}
+  let rows,err=self_.types.freeRowVariables(ty);
+  if err!=Error.none {return false,err;}
+  for row in rows {if row==called {return true,Error.none;}}
+ }
+ // An untyped parameter passed on as a stream has no function type yet. The
+ // consumer still performs its effects.
+ for wait in self_.pending[first..] {
+  if wait.value.kind!=types::ObligationKind.callee_use {continue;}
+  if !self_.takesUntyped(wait.value.ty) {continue;}
+  for ty in [wait.value.ty,wait.value.result,wait.value.other,wait.value.signature] {
+   if ty==0 {continue;}
+   let rows,err=self_.types.freeRowVariables(ty);
+   if err!=Error.none {return false,err;}
+   for row in rows {if row==called {return true,Error.none;}}
+  }
+ }
+ return false,Error.none;
+}
+fn openTail(self_:Engine&,row:u32)->u32,Error {
+ let found,err=self_.types.resolveEffects(row,0);
+ if err!=Error.none {return 0,err;}
+ match self_.types.row(found).tail {variable payload=>{return payload.value,Error.none;},_=>{return 0,Error.none;},}
+}
+// Checks an expression whose calls must be pure, because no `use` marks them.
+recursive fn ordinary(self_:Engine&,id:u32,required:u32=0)->u32,Error {
+ let group=self_.tree.node(id);
+ if group.tag==ast::tag_group && group.b==ast::use_group {
+  let marks=self_.marks;self_.marks=CallMarks{Marking.marked, ..};
+  let value,err=self_.contextualLambda(id,required);
+  self_.marks=marks;
+  return value,err;
+ }
+ let covered=self_.marks.marking==Marking.marked || self_.marks.marking==Marking.ordinary && self_.ambient==self_.marks.row;
+ if covered || self_.ambient==0 || self_.callsNothing(id) {return self_.contextualLambda(id,required);}
+ let ambient=self_.ambient;let marks=self_.marks;let first=self_.pending.len;
+ let row,err=self_.types.freshEffects();
+ if err!=Error.none {return 0,err;}
+ self_.ambient=row;self_.marks=CallMarks{Marking.ordinary,row,ambient};
+ let value,verr=self_.contextualLambda(id,required);
+ self_.ambient=ambient;self_.marks=marks;
+ if verr!=Error.none {return 0,verr;}
+ var allowed:u32=0;
+ if self_.traces(id) {
+  // `@trace` is for debugging, so it stands without `use`.
+  let rest,err=self_.types.freshEffects();
+  if err!=Error.none {return 0,err;}
+  let trace,rerr=self_.types.effects.row([types::foreign_operation],effects::Tail.closed);
+  if rerr!=Error.none {return 0,rerr;}
+  let added,aerr=self_.types.effects.row([types::foreign_operation],self_.types.row(rest).tail);
+  if aerr!=Error.none {return 0,aerr;}
+  let oerr=self_.constrainEffects(ambient,added,id);
+  if oerr!=Error.none {return 0,oerr;}
+  allowed=trace;
+ }
+ let tail,terr=self_.openTail(row);
+ if terr!=Error.none {return 0,terr;}
+ var named=false;
+ if tail!=0 {let open,err=self_.callsOpenRow(tail,first);if err!=Error.none {return 0,err;}named=open;}
+ if named {let derr=self_.diagnostic(Code.unmarked_effect,id);return value,derr;}
+ let perr=self_.types.unifyEffects(row,allowed);
+ if perr==Error.effect_mismatch || perr==Error.infinite_effect {let derr=self_.diagnostic(Code.unmarked_effect,id);return value,derr;}
+ return value,perr;
+}
+struct LambdaContext {scoped_parameter:u32,scope:i64,owner:u32,target:u32,function_body:u32,function_exit_allowed:bool,function_exit_target:u32,function_result_expected:u32,ambient:u32,marks:CallMarks,loops:LoopFrame[:]=default<LoopFrame[:]>(),frames:Engine_storage_frames[:]=default<Engine_storage_frames[:]>(),has_frames:bool=false,body_started:bool=false}
+fn restore(self_:LambdaContext&,engine:Engine&) {engine.scoped_parameter=self_.scoped_parameter;if self_.has_frames {engine.storage_frames.clear();engine.storage_frames.append(self_.frames);if self_.frames.len!=0 {lambda_storage_frames.free_slice(self_.frames);}}if self_.body_started {engine.env.resize(self_.scope);engine.owner=self_.owner;engine.return_target=self_.target;engine.function_body=self_.function_body;engine.function_exit_allowed=self_.function_exit_allowed;engine.function_exit_target=self_.function_exit_target;engine.function_result_expected=self_.function_result_expected;engine.marks=self_.marks;engine.loop_stack.clear();for frame in self_.loops {engine.loop_stack.push(canonicalLoop(frame));}if self_.loops.len!=0 {global_loop_runs.free_slice(self_.loops);}}engine.ambient=self_.ambient;}
+recursive fn lambdaExpression(self_:Engine&,id:u32)->u32,Error {let saved_ct_depth=comptime_lambda_depth;comptime_lambda_depth+=1;let saved_fork_floor=fork_ambient_floor;fork_ambient_floor=fork_outer_len;var saved=LambdaContext{scoped_parameter:self_.scoped_parameter,scope:self_.env.len,owner:self_.owner,target:self_.return_target,function_body:self_.function_body,function_exit_allowed:self_.function_exit_allowed,function_exit_target:self_.function_exit_target,function_result_expected:self_.function_result_expected,ambient:self_.ambient,marks:self_.marks, ..};let result,error=lambdaExpressionBody(self_,id,saved);saved.restore(self_);fork_ambient_floor=saved_fork_floor;comptime_lambda_depth=saved_ct_depth;return result,error;}
 fn usesAsCapabilityParam(self_:const Engine&,family_idx:u32,body:u32,param_name:u32)->bool {
  if param_name==0 { return false; }
  // Effect capability parameter detection via declared effect operation member access
@@ -8902,7 +9045,7 @@ recursive fn lambdaExpressionBody(self_:Engine&,id:u32,saved:LambdaContext&)->u3
   if err!=Error.none {return 0,err;}
  }
  if contextual {if descriptor.present {let capability,err=self_.types.capabilityParameter(descriptor.value);if err!=Error.none {return 0,err;}let err=self_.constrain(element_ty,capability,node.a);if err!=Error.none {return 0,err;}}if parameter.is_unit {let err=self_.constrain(element_ty,types::unit,node.a);if err!=Error.none {return 0,err;}}}if !scoped && !symbolic && parameter.annotation!=0 {let written,err=self_.annotation(parameter.annotation);if err!=Error.none {return 0,err;}let err=self_.constrain(element_ty,written,node.a);if err!=Error.none {return 0,err;}}
- saved.has_frames=self_.storage_frames.len!=0 && !scoped;if saved.has_frames {saved.frames=lambda_storage_frames.alloc_slice(self_.storage_frames.len);for frame,index in self_.storage_frames {saved.frames[index]=frame;}self_.storage_frames.clear();}let ambient,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}self_.ambient=ambient;let latent=self_.ambient;match self_.types.row(latent).tail {variable payload=>{self_.row_sources.insert(payload.value,id);},_=>{abort("fresh effect row must have a variable tail");},}
+ saved.has_frames=self_.storage_frames.len!=0 && !scoped;if saved.has_frames {saved.frames=lambda_storage_frames.alloc_slice(self_.storage_frames.len);for frame,index in self_.storage_frames {saved.frames[index]=frame;}self_.storage_frames.clear();}let ambient,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}self_.ambient=ambient;self_.marks=CallMarks{};let latent=self_.ambient;match self_.types.row(latent).tail {variable payload=>{self_.row_sources.insert(payload.value,id);},_=>{abort("fresh effect row must have a variable tail");},}
  // The contextual row must be available while checking calls in the body.
  let contextual_effects=contextual && self_.types.row(required_arrow.c).labels.len!=0;
  if contextual_effects {
@@ -8912,7 +9055,11 @@ recursive fn lambdaExpressionBody(self_:Engine&,id:u32,saved:LambdaContext&)->u3
  saved.loops=global_loop_runs.alloc_slice(self_.loop_stack.len);for loop_,index in self_.loop_stack {saved.loops[index]=canonicalLoop(loop_);}self_.loop_stack.clear();self_.owner=id;self_.return_target=0;self_.function_exit_allowed=true;self_.function_exit_target=0;saved.body_started=true;
  if parameter.name!=0 {let binding,err=self_.addBinding(Binding{name:parameter.name,declaration:node.a,owner:id,kind:iface::Kind.parameter,ty:element_ty, ..});if err!=Error.none {return 0,err;}self_.resolved[node.a]=binding;self_.env.push(Entry{parameter.name,binding, ..});}self_.expr_types[node.a]=element_ty;var result_annotation=node.c;if node.c!=0 && self_.tree.node(node.c).tag==ast::tag_type_effect {result_annotation=self_.tree.node(node.c).a;}var required:u32=0;if result_annotation!=0 {let written,err=self_.annotation(result_annotation);if err!=Error.none {return 0,err;}required=written;}self_.function_result_expected=0;if required!=0 {self_.function_result_expected=required;}else if contextual {self_.function_result_expected=required_arrow.b;}if node.c!=0 && self_.tree.node(node.c).tag==ast::tag_type_effect {let row,err=self_.annotationEffects(self_.tree.node(node.c).b);if err!=Error.none {return 0,err;}let err=self_.constrainEffects(latent,row,id);if err!=Error.none {return 0,err;}}
  self_.function_body=node.b;
+ // A section such as `($ 4)` has no place for `use`, so it marks its own call.
+ let written=self_.pool.get(parameter.name);
+ if written.len!=0 && written[0]=='$' {self_.marks.marking=Marking.marked;}
  let initial,err=self_.returnOperand(node.b,self_.function_result_expected);
+ self_.marks=CallMarks{};
  if err!=Error.none {return 0,err;}
  var result=initial;
  if parameter.requires_return {var written=node.b;if parameter.pattern_bound {written=self_.tree.node(self_.tree.children(node.b)[1]).a;}let root,err=self_.types.resolve(self_.expr_types[written],0);if err!=Error.none {return 0,err;}let allow_unit_handler=with_handler_len!=0 && self_.function_exit_target==0 && root==types::unit;if !allow_unit_handler && (self_.function_exit_target==0 || root!=types::never) {let err=self_.diagnostic(Code.function_return_required,id);if err!=Error.none {return 0,err;}}}if self_.function_exit_target!=0 {self_.function_exit_lambdas.push(id);let resolved,err=self_.types.resolve(result,0);if err!=Error.none {return 0,err;}if resolved!=types::never {let err=self_.constrain(self_.function_exit_target,result,id);if err!=Error.none {return 0,err;}}result=self_.function_exit_target;}
@@ -10556,7 +10703,16 @@ recursive fn conditionalExpression(self_:Engine&,id:u32)->u32,Error {
  if expected!=0 {if self_.tryDomainWiden(node.b,left,expected) {left=expected;}if self_.tryDomainWiden(node.c,right,expected) {right=expected;}}
  return self_.joinDomainTypes(node.b,left,node.c,right,id);
 }
-recursive fn blockExpression(self_:Engine&,id:u32)->u32,Error {let node=self_.tree.node(id);let pending_before=self_.pending.len;var resolver_type:u32=0;if node.c!=0 {let value,err=self_.expression(node.c);if err!=Error.none {return 0,err;}resolver_type=value;}if resolver_type!=0 {let root,err=self_.types.resolve(resolver_type,0);if err!=Error.none {return 0,err;}let resolver=self_.types.node(root);if resolver.tag==types::Tag.provider || resolver.tag==types::Tag.state_provider {return self_.providerBlock(id,resolver_type);}}let scope=self_.env.len;let target=self_.return_target;let owner=self_.owner;let arm_block=self_.arm_block;let arm_return=self_.arm_nested_return;let saved_try_owner=self_.do_try_owner;let saved_try_kind=self_.do_try_kind;let saved_try_use=self_.do_try_use;let result,error=blockExpressionBody(self_,id,node,resolver_type,pending_before);self_.env.resize(scope);self_.return_target=target;self_.owner=owner;self_.arm_block=arm_block;self_.arm_nested_return=arm_return;self_.do_try_owner=saved_try_owner;self_.do_try_kind=saved_try_kind;self_.do_try_use=saved_try_use;return result,error;}
+// The statements of a block mark their own calls, also where the block stands
+// in an ordinary expression.
+recursive fn blockExpression(self_:Engine&,id:u32)->u32,Error {
+ let marks=self_.marks;let ambient=self_.ambient;
+ if marks.marking==Marking.ordinary && ambient==marks.row {self_.ambient=marks.outer;self_.marks=CallMarks{};}
+ let value,err=blockExpressionScope(self_,id);
+ self_.ambient=ambient;self_.marks=marks;
+ return value,err;
+}
+recursive fn blockExpressionScope(self_:Engine&,id:u32)->u32,Error {let node=self_.tree.node(id);let pending_before=self_.pending.len;var resolver_type:u32=0;if node.c!=0 {let value,err=self_.expression(node.c);if err!=Error.none {return 0,err;}resolver_type=value;}if resolver_type!=0 {let root,err=self_.types.resolve(resolver_type,0);if err!=Error.none {return 0,err;}let resolver=self_.types.node(root);if resolver.tag==types::Tag.provider || resolver.tag==types::Tag.state_provider {return self_.providerBlock(id,resolver_type);}}let scope=self_.env.len;let target=self_.return_target;let owner=self_.owner;let arm_block=self_.arm_block;let arm_return=self_.arm_nested_return;let saved_try_owner=self_.do_try_owner;let saved_try_kind=self_.do_try_kind;let saved_try_use=self_.do_try_use;let result,error=blockExpressionBody(self_,id,node,resolver_type,pending_before);self_.env.resize(scope);self_.return_target=target;self_.owner=owner;self_.arm_block=arm_block;self_.arm_nested_return=arm_return;self_.do_try_owner=saved_try_owner;self_.do_try_kind=saved_try_kind;self_.do_try_use=saved_try_use;return result,error;}
 recursive fn blockExpressionBody(self_:Engine&,id:u32,node:ast::Node,resolver_type:u32,pending_before:i64)->u32,Error {let scope=self_.env.len;let first_binding=self_.bindings.len;let nested=self_.function_body!=id;var arm=opt::none<ArmCapture>();let capture=self_.arm_capture;if capture.present && capture.value.block_==id && resolver_type==0 {arm=capture;}if arm.present {self_.arm_block=id;self_.arm_nested_return=0;}let fresh,err=self_.types.fresh();if err!=Error.none {return 0,err;}var result=fresh;if self_.expected_lambda_source==id && self_.contextualData(self_.expected_lambda_type) {result=self_.expected_lambda_type;}
  // A return[do] inside a nested case can supply this block's result
  // even when all paths through the case diverge.
@@ -12711,12 +12867,12 @@ recursive fn returnStatement(self_:Engine&,id:u32)->Flow,Error {
   self_.expr_types[node.c]=fresh;
  }
  let target=self_.expr_types[node.c];
- let value,err=self_.contextualLambda(node.a,target);
+ let value,err=self_.ordinary(node.a,target);
  if err!=Error.none {return flow,err;}
  self_.expr_types[id]=types::never;
  return flow,self_.constrainValue(node.a,value,target,id);
 }
-recursive fn blockReturn(self_:Engine&,id:u32,node:ast::Node)->Flow,Error {var value:u32=0;if self_.return_target!=0 && (self_.contextualData(self_.return_target) || self_.effectFamilyNominal(self_.return_target).present || ((self_.types.head(self_.return_target,0)==types::u32_type || self_.types.head(self_.return_target,0)==types::f32_type) && self_.numericLiteralSyntax(node.a))) {let result,err=self_.contextualLambda(node.a,self_.return_target);if err!=Error.none {return Flow{..},err;}value=result;}else {let result,err=self_.expression(node.a);if err!=Error.none {return Flow{..},err;}value=result;}
+recursive fn blockReturn(self_:Engine&,id:u32,node:ast::Node)->Flow,Error {var value:u32=0;if self_.return_target!=0 && (self_.contextualData(self_.return_target) || self_.effectFamilyNominal(self_.return_target).present || ((self_.types.head(self_.return_target,0)==types::u32_type || self_.types.head(self_.return_target,0)==types::f32_type) && self_.numericLiteralSyntax(node.a))) {let result,err=self_.ordinary(node.a,self_.return_target);if err!=Error.none {return Flow{..},err;}value=result;}else {let result,err=self_.ordinary(node.a);if err!=Error.none {return Flow{..},err;}value=result;}
  // A diverging operand performs no scope exit and carries no rebindings.
  if self_.types.head(value,0)!=types::never && self_.arm_block!=0 && self_.owner==self_.arm_block && self_.arm_nested_return==0 && !inList(self_.tree.children(self_.arm_block),id) {self_.arm_nested_return=id;}
  if node.b!=0 {let err=self_.diagnostic(Code.resolver_required,id);if err!=Error.none {return Flow{..},err;}}if self_.return_target==0 {let err=self_.diagnostic(Code.return_outside_block,id);if err!=Error.none {return Flow{..},err;}}else {let before_diags=self_.diagnostics.len;let err=self_.constrainValue(node.a,value,self_.return_target,id);if err!=Error.none {return Flow{..},err;}if self_.do_try_owner==self_.owner && self_.do_try_kind!=0 && self_.diagnostics.len>before_diags {let derr=self_.decorateDoTryReturn(self_.diagnostics.len-1,value,self_.return_target);if derr!=Error.none {return Flow{..},derr;}}}self_.expr_types[id]=types::never;
@@ -12748,7 +12904,7 @@ recursive fn functionReturnStatement(self_:Engine&,id:u32)->Flow,Error {
    // caller's block, so its value need not fit this function's result.
    // Lowering checks it against the block it reaches. A literal or an
    // empty collection still takes this function's result type if it can.
-   let value,err=self_.expression(operand);
+   let value,err=self_.ordinary(operand);
    if err!=Error.none || self_.return_target==0 {return flow,err;}
    if self_.types.node(self_.types.head(self_.return_target,0)).tag==types::Tag.variable {return flow,Error.none;}
    let point=self_.types.mark();
@@ -12783,12 +12939,12 @@ recursive fn functionReturnStatement(self_:Engine&,id:u32)->Flow,Error {
    current=lambda.b;
   }
   if annotation==0 {
-   let ignored,err=self_.expression(operand);
+   let ignored,err=self_.ordinary(operand);
    return flow,err;
   }
   let wanted,werr=self_.annotation(annotation);
   if werr!=Error.none {return flow,werr;}
-  let value,err=self_.contextualLambda(operand,wanted);
+  let value,err=self_.ordinary(operand,wanted);
   if err!=Error.none {return flow,err;}
   let cerr=self_.constrainValue(operand,value,wanted,id);
   return flow,cerr;
@@ -12796,7 +12952,7 @@ recursive fn functionReturnStatement(self_:Engine&,id:u32)->Flow,Error {
  return self_.localFunctionReturn(id,operand);
 }
 recursive fn returnOperand(self_:Engine&,operand:u32,expected:u32)->u32,Error {
- let value,err=self_.contextualLambda(operand,expected);
+ let value,err=self_.ordinary(operand,expected);
  if err!=Error.none {return 0,err;}
  if self_.tryDomainWiden(operand,value,expected) {return expected,Error.none;}
  return value,Error.none;
@@ -12998,7 +13154,8 @@ recursive fn useStatement(self_:Engine&,id:u32)->Flow,Error {
    operand=adapter.a;
   }
  }
- let value,err=self_.expression(operand);if err!=Error.none {return Flow{..},err;}
+ let marks=self_.marks;self_.marks=CallMarks{Marking.marked, ..};
+ let value,err=self_.expression(operand);self_.marks=marks;if err!=Error.none {return Flow{..},err;}
  let sferr=self_.solveFields();if sferr!=Error.none {return Flow{..},sferr;}
  if adapted && self_.return_target!=0 && isPreludeTryAdapter(self_,adapter_binding) {
   let derr=self_.checkDoTryReturnTarget(adapter.a,id);
@@ -13059,11 +13216,11 @@ recursive fn comptimeForStatement(self_:Engine&,id:u32)->Flow,Error {
  var target_ty:u32=types::u32_type;
  if mode==4 {
   let range_end=self_.tree.extra.items[node.c+2];
-  let sty,serr=self_.expression(node.b);
+  let sty,serr=self_.ordinary(node.b);
   if serr!=Error.none { return Flow{..},serr; }
   let scerr=self_.constrain(sty,types::u32_type,node.b);
   if scerr!=Error.none { return Flow{..},scerr; }
-  let ety,eerr=self_.expression(range_end);
+  let ety,eerr=self_.ordinary(range_end);
   if eerr!=Error.none { return Flow{..},eerr; }
   let ecerr=self_.constrain(ety,types::u32_type,range_end);
   if ecerr!=Error.none { return Flow{..},ecerr; }
@@ -13153,7 +13310,7 @@ recursive fn statement(self_:Engine&,id:u32)->Flow,Error {
   self_.expr_types[id]=types::never;
   return flow,err;
  }
- match self_.tree.node(id).tag {ast::tag_let_stmt=>{return self_.letStatement(id);},ast::tag_rebind_stmt=>{return self_.rebindStatement(id);},ast::tag_return_stmt=>{return self_.returnStatement(id);},ast::tag_function_return_stmt=>{return self_.functionReturnStatement(id);},ast::tag_use_stmt,ast::tag_lazy_use_stmt,ast::tag_iterator_bind=>{return self_.useStatement(id);},ast::tag_forever_stmt,ast::tag_while_stmt,ast::tag_while_let_stmt,ast::tag_range_stmt,ast::tag_for_stmt=>{return self_.loopStatement(id);},ast::tag_break_stmt=>{return self_.breakStatement(id);},ast::tag_continue_stmt=>{return self_.continueStatement(id);},ast::tag_if_stmt,ast::tag_if_let_stmt,ast::tag_comptime_if=>{return self_.conditional(id);},ast::tag_handler_stmt=>{return self_.handlerStatement(id);},ast::tag_comptime_for=>{return self_.comptimeForStatement(id);},ast::tag_case_expr=>{return self_.caseStatement(id);},_=>{let ty,err=self_.expression(id);if err!=Error.none {return Flow{..},err;}return self_.expressionStatementResult(id,ty);},}}
+ match self_.tree.node(id).tag {ast::tag_let_stmt=>{return self_.letStatement(id);},ast::tag_rebind_stmt=>{return self_.rebindStatement(id);},ast::tag_return_stmt=>{return self_.returnStatement(id);},ast::tag_function_return_stmt=>{return self_.functionReturnStatement(id);},ast::tag_use_stmt,ast::tag_lazy_use_stmt,ast::tag_iterator_bind=>{return self_.useStatement(id);},ast::tag_forever_stmt,ast::tag_while_stmt,ast::tag_while_let_stmt,ast::tag_range_stmt,ast::tag_for_stmt=>{return self_.loopStatement(id);},ast::tag_break_stmt=>{return self_.breakStatement(id);},ast::tag_continue_stmt=>{return self_.continueStatement(id);},ast::tag_if_stmt,ast::tag_if_let_stmt,ast::tag_comptime_if=>{return self_.conditional(id);},ast::tag_handler_stmt=>{return self_.handlerStatement(id);},ast::tag_comptime_for=>{return self_.comptimeForStatement(id);},ast::tag_case_expr=>{return self_.caseStatement(id);},_=>{let ty,err=self_.ordinary(id);if err!=Error.none {return Flow{..},err;}return self_.expressionStatementResult(id,ty);},}}
 recursive fn caseStatement(self_:Engine&,id:u32)->Flow,Error {let saved=self_.statement_case;self_.statement_case=id;let ty,error=self_.expression(id);self_.statement_case=saved;if error!=Error.none {return Flow{..},error;}return self_.expressionStatementResult(id,ty);}
 fn isStorageWriteCall(self_:const Engine&,id:u32)->bool {
     var head=id;
@@ -13696,9 +13853,9 @@ recursive fn inPlaceLoopBody(self_:Engine&,id:u32,node:ast::Node,rwork:Rebinding
  return Flow{exits:false,breaks:false,returns:flow.returns, ..},Error.none;
 }
 recursive fn loopStatement(self_:Engine&,id:u32)->Flow,Error {if self_.depth>=1024 {return Flow{..},Error.type_limit;}self_.depth+=1;let node=self_.tree.node(id);let result,error=if node.tag==ast::tag_for_stmt && ast::for_is_in_place(self_.tree,id) {self_.inPlaceLoopStatement(id,node)} else {loopStatementDispatch(self_,id,node)};self_.depth-=1;return result,error;}
-recursive fn loopStatementDispatch(self_:Engine&,id:u32,node:ast::Node)->Flow,Error {var pattern:u32=0;var body=node.a;var element=types::u32_type;if node.tag==ast::tag_while_stmt {body=node.b;}else if node.tag==ast::tag_while_let_stmt {pattern=node.a;body=self_.tree.extra.items[node.c];}else if node.tag==ast::tag_range_stmt {let first,err=self_.expression(node.a);if err!=Error.none {return Flow{..},err;}let err=self_.constrain(first,types::u32_type,node.a);if err!=Error.none {return Flow{..},err;}let last,err=self_.expression(node.b);if err!=Error.none {return Flow{..},err;}let err=self_.constrain(last,types::u32_type,node.b);if err!=Error.none {return Flow{..},err;}body=node.c;}else if node.tag==ast::tag_for_stmt {let parts=checkedAstRange(self_.tree,node.c,node.c+3);pattern=node.a;body=self_.tree.list(parts)[1];var domain_loop=false;if self_.tree.list(parts)[0]==0 {let src_u=unwrapGroupNode(self_.tree,node.b);if src_u!=0 && self_.tree.node(src_u).tag==ast::tag_name {let sym=self_.tree.node(src_u).a;if !self_.lookup(sym).present {let found_nom .= self_.catalogs.nominal_names.get(self_.catalogKey(sym));if found_nom {let nom_idx:u32=found_nom;let nom=self_.nominals[nom_idx];if nom.alias!=0 && nom.parameters.len==0 {let dom=self_.types.head(nom.alias,0);if storage::strDomainRecord(self_.types,dom)!=0 {element=dom;self_.expr_types[node.b]=dom;self_.expr_types[src_u]=dom;domain_loop=true;}else {let ic=storage::intDomainCarrier(self_.types,dom);if ic!=0 && (ic==types::u32_type || ic==types::u8_type) {var dsegs:storage::IntSeg[16]=[storage::IntSeg{0,0};16];let dok,_,dn,_=storage::readIntDomain(self_.types,dom,dsegs[..]);if dok && dn==1 && dsegs[0].lo<=dsegs[0].hi && dsegs[0].hi<0xffffffff {element=dom;self_.expr_types[node.b]=dom;self_.expr_types[src_u]=dom;domain_loop=true;}}}}}}}}if !domain_loop {let value,err=self_.expression(node.b);if err!=Error.none {return Flow{..},err;}if self_.tree.list(parts)[0]!=0 {let err=self_.constrainValue(node.b,value,types::u32_type,node.b);if err!=Error.none {return Flow{..},err;}let end_node_id=self_.tree.list(parts)[0];let last,err=self_.expression(end_node_id);if err!=Error.none {return Flow{..},err;}let err=self_.constrainValue(end_node_id,last,types::u32_type,end_node_id);if err!=Error.none {return Flow{..},err;}}else {let source,err=self_.types.resolve(value,0);if err!=Error.none {return Flow{..},err;}let item=storage::loopElement(self_.types,source);if item.present {element=item.value;}else {return self_.iteratorStatement(id,self_.types.node(source).tag);}}}}
+recursive fn loopStatementDispatch(self_:Engine&,id:u32,node:ast::Node)->Flow,Error {var pattern:u32=0;var body=node.a;var element=types::u32_type;if node.tag==ast::tag_while_stmt {body=node.b;}else if node.tag==ast::tag_while_let_stmt {pattern=node.a;body=self_.tree.extra.items[node.c];}else if node.tag==ast::tag_range_stmt {let first,err=self_.ordinary(node.a);if err!=Error.none {return Flow{..},err;}let err=self_.constrain(first,types::u32_type,node.a);if err!=Error.none {return Flow{..},err;}let last,err=self_.ordinary(node.b);if err!=Error.none {return Flow{..},err;}let err=self_.constrain(last,types::u32_type,node.b);if err!=Error.none {return Flow{..},err;}body=node.c;}else if node.tag==ast::tag_for_stmt {let parts=checkedAstRange(self_.tree,node.c,node.c+3);pattern=node.a;body=self_.tree.list(parts)[1];var domain_loop=false;if self_.tree.list(parts)[0]==0 {let src_u=unwrapGroupNode(self_.tree,node.b);if src_u!=0 && self_.tree.node(src_u).tag==ast::tag_name {let sym=self_.tree.node(src_u).a;if !self_.lookup(sym).present {let found_nom .= self_.catalogs.nominal_names.get(self_.catalogKey(sym));if found_nom {let nom_idx:u32=found_nom;let nom=self_.nominals[nom_idx];if nom.alias!=0 && nom.parameters.len==0 {let dom=self_.types.head(nom.alias,0);if storage::strDomainRecord(self_.types,dom)!=0 {element=dom;self_.expr_types[node.b]=dom;self_.expr_types[src_u]=dom;domain_loop=true;}else {let ic=storage::intDomainCarrier(self_.types,dom);if ic!=0 && (ic==types::u32_type || ic==types::u8_type) {var dsegs:storage::IntSeg[16]=[storage::IntSeg{0,0};16];let dok,_,dn,_=storage::readIntDomain(self_.types,dom,dsegs[..]);if dok && dn==1 && dsegs[0].lo<=dsegs[0].hi && dsegs[0].hi<0xffffffff {element=dom;self_.expr_types[node.b]=dom;self_.expr_types[src_u]=dom;domain_loop=true;}}}}}}}}if !domain_loop {let value,err=self_.ordinary(node.b);if err!=Error.none {return Flow{..},err;}if self_.tree.list(parts)[0]!=0 {let err=self_.constrainValue(node.b,value,types::u32_type,node.b);if err!=Error.none {return Flow{..},err;}let end_node_id=self_.tree.list(parts)[0];let last,err=self_.ordinary(end_node_id);if err!=Error.none {return Flow{..},err;}let err=self_.constrainValue(end_node_id,last,types::u32_type,end_node_id);if err!=Error.none {return Flow{..},err;}}else {let source,err=self_.types.resolve(value,0);if err!=Error.none {return Flow{..},err;}let item=storage::loopElement(self_.types,source);if item.present {element=item.value;}else {return self_.iteratorStatement(id,self_.types.node(source).tag);}}}}
  var work=LoopWork{..};let stack=self_.loop_stack.len;var published=false;let flow,error=loopStatementBody(self_,id,node,pattern,body,element,work,published);self_.loop_stack.resize(stack);if !published && work.base.len!=0 {self_.env.clear();self_.env.append(work.base);}work.deinit();return flow,error;}
-recursive fn loopStatementBody(self_:Engine&,id:u32,node:ast::Node,pattern:u32,body:u32,element:u32,work:LoopWork&,published:bool&)->Flow,Error {let err=collectLoopCarries(self_,pattern,body,work);if err!=Error.none {return Flow{..},err;}saveLoopBase(self_,work);for incoming in work.carries.items {var ty=self_.bindings[incoming.binding].ty;let inc_decl=self_.bindings[incoming.binding].declaration;let is_unannot_let=inc_decl!=0 && self_.tree.node(inc_decl).tag==ast::tag_let_stmt && self_.tree.binding(inc_decl).annotation==0;if is_unannot_let {let th=self_.types.head(ty,0);if storage::isIntDomain(self_.types,th) {ty=storage::intDomainCarrier(self_.types,th);}else if storage::isStrDomain(self_.types,th) {let txt,terr=self_.types.sequence(types::Tag.array,types::u32_type);if terr!=Error.none {return Flow{..},terr;}ty=txt;}}let iteration,err=self_.addBinding(Binding{name:incoming.name,declaration:id,owner:self_.owner,kind:iface::Kind.local,ty:ty,scheme:types::Scheme{root:ty, ..},predecessor:incoming.binding, ..});if err!=Error.none {return Flow{..},err;}let err=work.iterations.append(iteration);if err!=Error.none {return Flow{..},err;}self_.env.push(Entry{incoming.name,iteration, ..});}let stack_mark=self_.loop_stack.len;var loop_label:u32=0;if node.tag==ast::tag_forever_stmt {loop_label=node.b;}else if node.tag==ast::tag_while_stmt {loop_label=node.c;}else if node.tag==ast::tag_while_let_stmt {loop_label=self_.tree.extra.items[(node.c as i64)+1];}else if node.tag==ast::tag_for_stmt && ((node.c as i64)+4)<self_.tree.extra.items.len {loop_label=self_.tree.extra.items[(node.c as i64)+4];}self_.loop_stack.push(canonicalLoop(LoopFrame{node:id,carries:work.carries.items,iterations:work.iterations.items,label:loop_label, ..}));if node.tag==ast::tag_while_stmt {let cond_ty,cerr=self_.expression(node.a);if cerr!=Error.none {return Flow{..},cerr;}let cerr2=self_.constrainValue(node.a,cond_ty,types::boolean,node.a);if cerr2!=Error.none {return Flow{..},cerr2;}}else if node.tag==ast::tag_while_let_stmt {let subj_ty,serr=self_.expression(node.b);if serr!=Error.none {return Flow{..},serr;}let _,perr=self_.pattern(pattern,subj_ty,self_.env.len,[],false);if perr!=Error.none {return Flow{..},perr;}}if pattern!=0 && node.tag!=ast::tag_while_let_stmt {let total,err=self_.pattern(pattern,element,self_.env.len,[],false);if err!=Error.none {return Flow{..},err;}if !total {let err=self_.diagnostic(Code.non_exhaustive_match,pattern);if err!=Error.none {return Flow{..},err;}}}
+recursive fn loopStatementBody(self_:Engine&,id:u32,node:ast::Node,pattern:u32,body:u32,element:u32,work:LoopWork&,published:bool&)->Flow,Error {let err=collectLoopCarries(self_,pattern,body,work);if err!=Error.none {return Flow{..},err;}saveLoopBase(self_,work);for incoming in work.carries.items {var ty=self_.bindings[incoming.binding].ty;let inc_decl=self_.bindings[incoming.binding].declaration;let is_unannot_let=inc_decl!=0 && self_.tree.node(inc_decl).tag==ast::tag_let_stmt && self_.tree.binding(inc_decl).annotation==0;if is_unannot_let {let th=self_.types.head(ty,0);if storage::isIntDomain(self_.types,th) {ty=storage::intDomainCarrier(self_.types,th);}else if storage::isStrDomain(self_.types,th) {let txt,terr=self_.types.sequence(types::Tag.array,types::u32_type);if terr!=Error.none {return Flow{..},terr;}ty=txt;}}let iteration,err=self_.addBinding(Binding{name:incoming.name,declaration:id,owner:self_.owner,kind:iface::Kind.local,ty:ty,scheme:types::Scheme{root:ty, ..},predecessor:incoming.binding, ..});if err!=Error.none {return Flow{..},err;}let err=work.iterations.append(iteration);if err!=Error.none {return Flow{..},err;}self_.env.push(Entry{incoming.name,iteration, ..});}let stack_mark=self_.loop_stack.len;var loop_label:u32=0;if node.tag==ast::tag_forever_stmt {loop_label=node.b;}else if node.tag==ast::tag_while_stmt {loop_label=node.c;}else if node.tag==ast::tag_while_let_stmt {loop_label=self_.tree.extra.items[(node.c as i64)+1];}else if node.tag==ast::tag_for_stmt && ((node.c as i64)+4)<self_.tree.extra.items.len {loop_label=self_.tree.extra.items[(node.c as i64)+4];}self_.loop_stack.push(canonicalLoop(LoopFrame{node:id,carries:work.carries.items,iterations:work.iterations.items,label:loop_label, ..}));if node.tag==ast::tag_while_stmt {let cond_ty,cerr=self_.ordinary(node.a);if cerr!=Error.none {return Flow{..},cerr;}let cerr2=self_.constrainValue(node.a,cond_ty,types::boolean,node.a);if cerr2!=Error.none {return Flow{..},cerr2;}}else if node.tag==ast::tag_while_let_stmt {let subj_ty,serr=self_.ordinary(node.b);if serr!=Error.none {return Flow{..},serr;}let _,perr=self_.pattern(pattern,subj_ty,self_.env.len,[],false);if perr!=Error.none {return Flow{..},perr;}}if pattern!=0 && node.tag!=ast::tag_while_let_stmt {let total,err=self_.pattern(pattern,element,self_.env.len,[],false);if err!=Error.none {return Flow{..},err;}if !total {let err=self_.diagnostic(Code.non_exhaustive_match,pattern);if err!=Error.none {return Flow{..},err;}}}
  let range_mark = self_.flow_narrowing_len;
  if node.tag == ast::tag_for_stmt && self_.tree.node(pattern).tag == ast::tag_pattern_name {
   let end = self_.tree.extra.items[node.c];
@@ -13823,7 +13980,7 @@ recursive fn holdsStorage(self_:Engine&,ty:u32,depth:i64)->bool,Error {
  if node.tag==types::Tag.product {var items=IdBuffer{..};let err=buffers::append(items,self_.types.list(types::List{start:node.a,len:node.b, ..}),equation_type_ids);if err!=Error.none {items.deinit(equation_type_ids);return false,err;}var result=false;var failure=Error.none;for item in items.items {let held,err=self_.holdsStorage(item,depth+1);if err!=Error.none || held {result=held;failure=err;break;}}items.deinit(equation_type_ids);return result,failure;}
  return false,Error.none;
 }
-recursive fn conditional(self_:Engine&,id:u32)->Flow,Error {let node=self_.tree.node(id);let patterned=node.tag==ast::tag_if_let_stmt;var source=node.a;if patterned {source=node.b;}let subject,err=self_.expression(source);if err!=Error.none {return Flow{..},err;}if !patterned {let err=self_.constrain(subject,types::boolean,node.a);if err!=Error.none {return Flow{..},err;}}var bodies:u32[2]=[node.b,node.c];if patterned {bodies=[self_.tree.extra.items[node.c],self_.tree.extra.items[node.c+1]];}let base=global_entry_runs.alloc_slice(self_.env.len);for entry,index in self_.env {base[index]=entry;}let left=equation_type_ids.alloc_slice(base.len);let right=equation_type_ids.alloc_slice(base.len);let result,error=conditionalBody(self_,id,node,patterned,subject,bodies,base,left,right);if right.len!=0 {equation_type_ids.free_slice(right);}if left.len!=0 {equation_type_ids.free_slice(left);}if base.len!=0 {global_entry_runs.free_slice(base);}return result,error;}
+recursive fn conditional(self_:Engine&,id:u32)->Flow,Error {let node=self_.tree.node(id);let patterned=node.tag==ast::tag_if_let_stmt;var source=node.a;if patterned {source=node.b;}let subject,err=self_.ordinary(source);if err!=Error.none {return Flow{..},err;}if !patterned {let err=self_.constrain(subject,types::boolean,node.a);if err!=Error.none {return Flow{..},err;}}var bodies:u32[2]=[node.b,node.c];if patterned {bodies=[self_.tree.extra.items[node.c],self_.tree.extra.items[node.c+1]];}let base=global_entry_runs.alloc_slice(self_.env.len);for entry,index in self_.env {base[index]=entry;}let left=equation_type_ids.alloc_slice(base.len);let right=equation_type_ids.alloc_slice(base.len);let result,error=conditionalBody(self_,id,node,patterned,subject,bodies,base,left,right);if right.len!=0 {equation_type_ids.free_slice(right);}if left.len!=0 {equation_type_ids.free_slice(left);}if base.len!=0 {global_entry_runs.free_slice(base);}return result,error;}
 recursive fn conditionalBody(self_:Engine&,id:u32,node:ast::Node,patterned:bool,subject:u32,bodies:u32[2],base:const Entry[:],left:u32[:],right:u32[:])->Flow,Error {
  var then_n:FlowNarrow[8]=[FlowNarrow{};8];var then_n_len:i64=0;
  var else_n:FlowNarrow[8]=[FlowNarrow{};8];var else_n_len:i64=0;

@@ -14,7 +14,8 @@ func out_of_line (x: U32): Maybe (U32, U32) => choose x
 func hit_sum choose: U32 =>
   let total = 0
   for i in 0..7:
-    if let $Just (a, b) = choose i:
+    use found <- choose i
+    if let $Just (a, b) = found:
       total := self + a + b
   return total
 

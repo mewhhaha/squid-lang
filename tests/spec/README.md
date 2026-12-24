@@ -54,7 +54,7 @@ left, and includes examples added since.
 | [Bindings](bindings.test.mjs) | 0 | Use `:=` to evolve a visible name. Choose a fresh name when both values must remain visible. The compiler still lets `for`, `case` arms, `use`, handlers and comprehension generators reuse a visible name. |
 | [Ownership](ownership.test.mjs) | 1 | Follow a borrowed element through an inferred `at`. |
 | [Control flow](control.test.mjs) | 4 | Implement per-field results before migrating builder bodies. |
-| [Effects](effects.test.mjs) | 5 | Mark residual calls with `use`. |
+| [Effects](effects.test.mjs) | 0 | Mark residual calls with `use`. |
 
 ### Inferred receivers
 
