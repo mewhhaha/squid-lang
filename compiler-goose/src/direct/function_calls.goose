@@ -178,6 +178,12 @@ fn checksLeaving(g: const Generator&, f: const Fn&) -> bool {
     return !instance.inferring &&
         !(instance.key.kind == emit::InstanceKind.lambda && leavesCaller(g, instance.key.unit, instance.key.id));
 }
+// Such a call has no other way to work. Engines refuse a function of more
+// than about 7.5 MB, and helpers that call each other can double the size at
+// each level.
+fn mustInline(g: const Generator&, f: const Fn&, unit: u32, closure: u32) -> bool {
+    return checksLeaving(g, f) && leavesCaller(g, unit, closure) && g.s.code.len - f.code_base < 7 * 1024 * 1024;
+}
 // Refuses an indirect call that can go to a closure with a jump out of it.
 fn checkLeaving(g: Generator&, f: Fn&, callee: Val, id: u32, set_off: u32, set_len: u32) -> Error {
     if !checksLeaving(g, f) || callee.len != 2 { return Error.none; }
@@ -769,7 +775,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             // A jump to a named function needs that function's label, so
             // no separate copy of the closure can carry it out.
             if !canInlineBodyMargin(g, lm, final_body, candidate, budget, margin, true) &&
-                !leavesCaller(g, kc.unit, final_closure) {
+                !mustInline(g, f, kc.unit, final_closure) {
                 return neverVal(), false, Error.none;
             }
         }

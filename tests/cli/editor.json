@@ -392,7 +392,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_a/named_return_execution.sq": {
-    "fmt": "9702f2291c4d8566a5066915dcc7b07d096b4b906b03350e72036ed42c21002b",
+    "fmt": "4c2255c077bd60f1aa92124bb68870e104abef70c5a8842c5e5b3c9a5a318a3e",
     "lint": "6e76f0e458f4890c0a8463950ccdc6b3336779b7bc5045222476680dce5c6883"
   },
   "tests/lang/batch_a/parameter_patterns.sq": {

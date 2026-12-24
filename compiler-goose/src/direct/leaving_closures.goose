@@ -38,7 +38,38 @@ fn hasJump(m: const Module&, body: u32, pending: u32[>..<]&) -> bool {
     return false;
 }
 
-// Whether a function value can be one of the closures found so far, such as
+// Whether the type shows a function, on its own or in a tuple, a record, a
+// type of this module or an argument such as `Maybe (U32 -> U32)`.
+recursive fn canHoldFunction(m: const Module&, ty: types::Id, budget: i64&) -> bool {
+    let n = m.types.node(ty);
+    if n.tag == types::Tag.function { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    match n.tag {
+        usage, forall, array, list => { return canHoldFunction(m, n.a, budget); },
+        product => {
+            for item in m.types.extra[n.a..n.a + n.b] { if canHoldFunction(m, item, budget) { return true; } }
+        },
+        record => {
+            for at in 0..(n.b as i64) { if canHoldFunction(m, m.types.recordField(n, at).ty, budget) { return true; } }
+        },
+        nominal => {
+            for item in m.types.nominalArguments(n) { if canHoldFunction(m, item, budget) { return true; } }
+            for nominal, i in m.nominals {
+                if nominal.identity.unit != n.a || nominal.identity.decl != n.b { continue; }
+                for constructor in m.nominalConstructors(i as u32) {
+                    let payload = m.constructor(constructor).payload;
+                    if payload != 0 && canHoldFunction(m, payload, budget) { return true; }
+                }
+                break;
+            }
+        },
+        _ => {},
+    }
+    return false;
+}
+
+// Whether a value can be, or hold, one of the closures found so far, such as
 // `if ready then stop else next` or a partial application of `stop`.
 fn holdsLeaving(m: const Module&, value: u32, found: const map::U64Map&, bindings: const map::U64Map&, pending: u32[>..<]&) -> bool {
     pending.clear();
@@ -69,7 +100,8 @@ fn analyze(units: const Module[:], found: map::U64Map&) {
             if tag == core::Tag.closure { closures.push(id); }
             else if tag == core::Tag.bind {
                 let value = m.node(id).b;
-                if value != 0 && m.types.node(m.typeOf(value)).tag == types::Tag.function { binds.push(id); }
+                var budget: i64 = 64;
+                if value != 0 && canHoldFunction(m, m.typeOf(value), budget) { binds.push(id); }
             }
             else { jumps = jumps || leaves(m, id); }
         }
