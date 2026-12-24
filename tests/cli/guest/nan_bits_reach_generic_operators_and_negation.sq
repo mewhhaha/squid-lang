@@ -11,9 +11,18 @@ func raw (a: P): U32 =>
 func P.eq (a: P) -> (b: P): Bool => raw a == 0x7fc00000
 func P.ne (a: P) -> (b: P): Bool => raw a != 0x7fc00000
 func P.sub (a: P) -> (b: P): P => return $P { x: U32.to_f32 (raw a >> 16) }
+func P.rmul (a: F32) -> (b: P): P => return $P { x: a + U32.to_f32 (raw b >> 16) }
+func P.high (a: P): U32 => raw a >> 16
+type Look a is trait = { peek: a -> U32 }
+const P.Look: Look P = { peek: raw }
+
 func same a -> b => a == b
 func other a -> b => a != b
 func apart a -> b => a - b
+func scale b => 2.0 * b
+func high a => a.high
+func peek a => a.peek
+func negate a => a.neg
 
 func nan (n: U32): F32 =>
   let zero = U32.to_f32 (n & 0)
@@ -29,6 +38,12 @@ func observe (x: F32) -> (mode: U32): U32 =>
   // Negation flips the sign of a NaN too, however it is written.
   if mode == 3: return (F32.neg x).to_bits
   if mode == 4: return (-x).to_bits
+  if mode == 5: return peek p
+  if mode == 6: return high p
+  if mode == 7:
+    let $P { x: y } = scale p
+    return F32.to_u32 y
+  if mode == 8: return (negate x).to_bits
   let (lane, _, _, _) = simd.f32_neg (simd.f32_splat x)
   return lane.to_bits
 

@@ -845,9 +845,29 @@ fn enqueueFloatCheckTarget(
     queue.push(target);
     return true;
 }
-// Queue every implementation of a member or an operator, private ones too, for
-// code that may be used at any type.
-fn enqueueImplementations(
+// Queue every implementation of a member, for code that may be used at any
+// type: associated ones, private ones too, and those inside trait constants.
+fn enqueueMember(
+    g: Generator&,
+    name: Chars,
+    queue: BindingRef[>..<]&,
+    visited: squid_direct_map::U64Map&,
+) -> bool {
+    // The index gives the names their numbers.
+    emit::ensureAssociatedIndex(g);
+    let key_part, known = g.types.findName(name);
+    if known && !enqueueAssociated(g, key_part, true, queue, visited) { return false; }
+    for unit in g.units {
+        for member in unit.implementation_members {
+            let spelling = unit.fieldSpelling(member.name);
+            if spelling.present && spelling.value != name { continue; }
+            let target = g.resolve(unit, BindingRef { member.target.unit, member.target.binding });
+            if !enqueueFloatCheckTarget(g, target, queue, visited) { return false; }
+        }
+    }
+    return true;
+}
+fn enqueueAssociated(
     g: Generator&,
     key_part: u32,
     has_member: bool,
@@ -865,33 +885,40 @@ fn enqueueImplementations(
     }
     return true;
 }
-// As above for an operator, which can also stand on the method `ne` or an
-// ordering stands on.
+// As above for an operator. The type on its right can supply it, `!=` can stand
+// on `eq`, and an ordering on `cmp`.
 fn enqueueOperator(
     g: Generator&,
-    m: const Module&,
     op_: core::Op,
-    member: u32,
     queue: BindingRef[>..<]&,
     visited: squid_direct_map::U64Map&,
 ) -> bool {
+    if op_ == core::Op.neg { return enqueueMember(g, "neg", queue, visited); }
     let operator, known = operatorOf(op_);
-    if known && !enqueueImplementations(g, 0x80000000 | emit::operatorCode(operator), false, queue, visited) { return false; }
-    if member != 0 {
-        let name, named = g.types.fieldNameOf(m, member, true);
-        if !named || !enqueueImplementations(g, name, true, queue, visited) { return false; }
+    if !known || !enqueueAssociated(g, 0x80000000 | emit::operatorCode(operator), false, queue, visited) { return false; }
+    let names: const Chars[2] = match op_ {
+        add => ["add", "radd"],
+        sub => ["sub", "rsub"],
+        mul => ["mul", "rmul"],
+        div => ["div", "rdiv"],
+        rem => ["rem", "rrem"],
+        equal => ["eq", "eq"],
+        not_equal => ["ne", "eq"],
+        less => ["lt", "cmp"],
+        less_equal => ["le", "cmp"],
+        greater => ["gt", "cmp"],
+        greater_equal => ["ge", "cmp"],
+        bit_and => ["bit_and", "bit_and"],
+        bit_or => ["bit_or", "bit_or"],
+        bit_xor => ["bit_xor", "bit_xor"],
+        shift_left => ["shl", "shl"],
+        shift_right => ["shr", "shr"],
+        _ => { return false; },
+    };
+    for name in names {
+        if !enqueueMember(g, name, queue, visited) { return false; }
     }
-    if !known { return member != 0; }
-    match operator {
-        not_equal => {
-            return enqueueImplementations(g, 0x80000000 | emit::operatorCode(types::Operator.equal), false, queue, visited);
-        },
-        less, less_equal, greater, greater_equal => {
-            let compare, exists = g.types.findName("cmp");
-            return !exists || enqueueImplementations(g, compare, true, queue, visited);
-        },
-        _ => { return true; },
-    }
+    return true;
 }
 fn isSafeBuiltinFloatProject(name: Chars) -> bool {
     return name == "length" || name == "push" || name == "pop" || name == "truncate" ||
@@ -1007,9 +1034,8 @@ recursive fn scanBodyObservesFloatBits(
         },
         associated => {
             if n.op == core::Op.none { saw_non_canon_risk = true; return true; }
-            let receiver = m.types.node(m.typeOf(n.a)).tag;
-            if !types::isNumeric(receiver) && receiver != types::Tag.boolean &&
-                !enqueueOperator(g, m, n.op, n.c, queue, visited) { saw_non_canon_risk = true; return true; }
+            if !(isCoreScalar(m, n.a) && (n.b == 0 || isCoreScalar(m, n.b))) &&
+                !enqueueOperator(g, n.op, queue, visited) { saw_non_canon_risk = true; return true; }
             return scanBodyObservesFloatBits(g, m, n.a, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk) ||
                 scanBodyObservesFloatBits(g, m, n.b, queue, visited, budget, saw_scalar_bits, saw_non_canon_risk);
         },
@@ -1118,9 +1144,7 @@ recursive fn scanBodyObservesFloatBits(
                 g.dropFailure();
                 let spelling = m.fieldSpelling(m.projection(n.b).field);
                 if !spelling.present || spelling.value == "to_bits" || spelling.value == "from_bits" { return true; }
-                let name, known = g.types.fieldNameOf(m, m.projection(n.b).field, true);
-                if !known { return true; }
-                if !enqueueImplementations(g, name, true, queue, visited) { return true; }
+                if !enqueueMember(g, spelling.value, queue, visited) { return true; }
                 return false;
             }
             let proj = m.projection(n.b);
