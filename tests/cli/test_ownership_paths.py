@@ -1136,6 +1136,46 @@ io run (n: U32): #[U32] =>
                 self.compile(body.replace("ITEM", "a.copy"))
                 self.assertEqual(cli("run", self.module, "run", "7"), "7")
 
+    def test_cursor_releases_rows_only_after_independent_results(self):
+        self.compile(MULTIPLE)
+        self.assertEqual(cli("run", self.module, "cursor_rows", "7"), "#[3, 3, 15, 10, 12]")
+        source = """io run (n: U32): U32 =>
+  let xs = VALUES
+  let out = #[n]
+  for row in xs.iter:
+    BODY
+  xs := self.push #[5u32]
+  return xs.length + (out.at 0)
+"""
+        for values in ("#[#[n], #[n+1]]", "~[#[n], #[n+1]]"):
+            guest = source.replace("VALUES", values)
+            for copy in ("row.copy", "@copy row"):
+                self.compile(guest.replace("BODY", "out := " + copy))
+                self.assertEqual(cli("run", self.module, "run", "7"), "11")
+            for body in ("out := row", "out := row.copy\n    if n > 3: out := row",
+                         "out := row\n    if n > 3: break\n    out := row.copy",
+                         "out := row\n    if n > 3: continue\n    out := @copy row"):
+                with self.subTest(values=values, body=body):
+                    self.compile(guest.replace("BODY", body), "own_argument")
+            wrapper = """type Row a is data = $Row { src: a }
+func Row.copy (x: Row a): a => x.src
+"""
+            self.compile(wrapper + guest.replace("BODY", "out := ($Row {src:row}).copy"), "own_argument")
+
+    def test_cursor_rows_retained_by_an_effect_keep_the_source_borrowed(self):
+        self.compile("""type Save is effect = { put: &[U32] -> Unit, get: Unit -> &[U32] }
+io run (n: U32): U32 =>
+  let xs = #[#[n], #[n+1]]
+  let initial = #[0u32]
+  let save = @effect.state Save.get Save.put (&initial[..])
+  let (out, _) = do save:
+    for row in xs.iter:
+      use Save.put (&row[..])
+    return ()
+  xs := self.push #[5u32]
+  return xs.length + (out.at 0)
+""", "own_argument")
+
     def test_cursor_loan_follows_the_retained_part(self):
         source = """io run (n: U32): U32 =>
   let xs = VALUES

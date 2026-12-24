@@ -3939,7 +3939,7 @@ fn paramBitOfRef(m: const Module&, node: u32, pbindings: const u32[:]) -> u32 {
     if target.unit != 0 && target.unit != m.unit { return 0; }
     return paramBitOfBinding(pbindings, target.binding);
 }
-fn arrowsHaveNoConcreteEffects(m: const Module&, fn_ty: u32, count: i64) -> bool {
+fn arrowsHaveNoConcreteEffects(m: const Module&, fn_ty: u32, count: i64, closed: bool = false) -> bool {
     var cur = fn_ty;
     for _ in 0..count {
         var steps: i64 = 0;
@@ -3952,7 +3952,8 @@ fn arrowsHaveNoConcreteEffects(m: const Module&, fn_ty: u32, count: i64) -> bool
         if tn.tag != types::Tag.function { return false; }
         if tn.c != 0 {
             if tn.c >= m.types.effects.rows.len { return false; }
-            if m.types.effects.rows[tn.c].labels.len != 0 { return false; }
+            let row = m.types.effects.rows[tn.c];
+            if row.labels.len != 0 || (closed && row.tail != effects::Tail.closed) { return false; }
         }
         cur = tn.b;
     }
@@ -8640,6 +8641,63 @@ fn pureMember(self_: Analyzer&, m: const Module&, node: u32) -> bool {
     if member.tag != types::Tag.function { return false; }
     return member.c == 0 || (m.types.rowLabels(member.c).len == 0 && m.types.row(member.c).tail == squid_check_effects::Tail.closed);
 }
+// A copied carry may outlive the cursor if the copy really detaches
+// its storage. In particular copying a view still borrows its owner.
+fn detachedCarry(self_: Analyzer&, m: const Module&, backedge: u32) -> bool {
+    if backedge == 0 { return false; }
+    let id = m.binding(backedge).initializer;
+    if id == 0 { return false; }
+    let node = m.node(id);
+    if copyKeepsLoan(self_, m, node.ty) { return false; }
+    if node.tag == core::Tag.project {
+        let _, detached = memberCopy(self_, m, id);
+        return detached;
+    }
+    if node.tag != core::Tag.storage { return false; }
+    let op, error = ops::opFromCode(node.c);
+    return error == err::Error.none && op == ops::Op.copy;
+}
+// A row can contain storage and still be used only inside the loop.
+// Limit that proof to closed, effect-free calls and independent outputs.
+// A stored view, a handler or a targeted return may keep the row.
+fn cursorReads(self_: Analyzer&, m: const Module&, body: u32, copied: bool) -> bool {
+    let mark = self_.children.len;
+    self_.children.push(body);
+    var safe = true;
+    while safe && self_.children.len > mark {
+        let id = self_.children[self_.children.len - 1];
+        self_.children.resize(self_.children.len - 1);
+        if id == 0 { continue; }
+        let n = m.node(id);
+        match n.tag {
+            constant, reference, scalar, logical, project, product, record, construct, if_stmt, if_value,
+            match_, suite, pattern_bind, array, update => {
+                if n.tag == core::Tag.project && m.dispatchSignature(id) != 0 { safe = pureMember(self_, m, id); }
+            },
+            bind => { safe = n.c < 2; },
+            return_ => { safe = !holds(self_, m, m.typeOf(n.a)) && !openType(self_, m, m.typeOf(n.a)); },
+            // An early exit could bypass the copy on the backedge.
+            break_ => { safe = !copied; },
+            array_op => {
+                let op = m.arrayOperation(id);
+                safe = op == collections::Op.get || op == collections::Op.length;
+            },
+            storage => {
+                let op, error = ops::opFromCode(n.c);
+                safe = error == err::Error.none && (op == ops::Op.read || op == ops::Op.length || op == ops::Op.copy);
+            },
+            call => {
+                let call = m.call(id);
+                safe = arrowsHaveNoConcreteEffects(m, call.callee_type, call.arguments.len, true);
+            },
+            apply => { safe = arrowsHaveNoConcreteEffects(m, m.typeOf(n.a), 1, true); },
+            _ => { safe = false; },
+        }
+        if safe { appendChildren(self_.children, m, id); }
+    }
+    self_.children.resize(mark);
+    return safe;
+}
 // The first cursor of a `for` that the parser expanded, or 0. Only the
 // generated statements name the cursors, so what they borrow leaves the
 // loop only in an item, or in an effect that `iter` or `next` performs.
@@ -8662,8 +8720,20 @@ fn scopedCursor(self_: Analyzer&, m: const Module&, id: u32) -> u32 {
     let pair = m.types.node(arguments[0]);
     if pair.tag != types::Tag.product || pair.b != 2 { return 0; }
     let item = m.types.list(types::List { start: pair.a, len: pair.b })[0];
-    if holds(self_, m, item) || openType(self_, m, item) { return 0; }
+    if openType(self_, m, item) { return 0; }
     if !pureMember(self_, m, first.b) || !pureMember(self_, m, m.node(body[0]).b) { return 0; }
+    if holds(self_, m, item) {
+        var copied = false;
+        for carry in m.loopCarries(stmts[1]) {
+            if carry.incoming == first.a { continue; }
+            let ty = m.binding(carry.incoming).ty;
+            if openType(self_, m, ty) { return 0; }
+            if !holds(self_, m, ty) { continue; }
+            if !detachedCarry(self_, m, carry.backedge) { return 0; }
+            copied = true;
+        }
+        if !cursorReads(self_, m, m.node(id).c, copied) { return 0; }
+    }
     return first.a;
 }
 // A comprehension gives its accumulator to the surrounding name.

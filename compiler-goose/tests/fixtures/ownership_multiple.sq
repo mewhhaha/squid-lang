@@ -25,3 +25,19 @@ io together (n: U32): #[U32] =>
   let doubled = #[a + b | (a, b) <- zip (xs, xs)]
   xs := self.push ys.length
   return xs.extend doubled
+
+io cursor_rows (n: U32): #[U32] =>
+  let xs = #[#[n], #[n + 1]]
+  let ys = ~[#[n + 2], #[n + 3]]
+  let total = 0u32
+  for x in xs.iter:
+    if x.is_empty: continue
+    total := self + x[0]
+  xs := self.push #[total]
+  let last = #[n]
+  for y in ys.iter:
+    last := y.copy
+  ys := self.push #[total]
+  if last.is_empty: return #[]
+  last[0] := 12
+  return #[xs.length, ys.length, total, (ys.at 1).at 0, last[0]]
