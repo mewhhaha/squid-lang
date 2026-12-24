@@ -272,7 +272,7 @@ jobs:
 
           ### What's new since 0.22.0
 
-          This release only fixes one bug that could give wrong results without an error. We recommend it to everyone. The bug is in every version from 0.20.3 to 0.22.0, and may be in older ones.
+          This release only fixes one bug that could give wrong results without an error. We recommend it to everyone. The bug is in 0.22.0 and older versions, back to at least 0.17.0.
 
           - In a branch that tests a number for one value, `/`, `%` and `>>` on that number could give the tested value instead of the result (#211). Here, `half_is_two 4` returned `false`:
 
@@ -284,7 +284,7 @@ jobs:
               return false
             ```
 
-          No code changes are needed from 0.22.0. From 0.21, first read "Update your code" in the [0.22.0 notes](https://github.com/mewhhaha/squid-lang/releases/tag/v0.22.0).
+          No code changes are needed from 0.22.0. From 0.21 or older, first read "Update your code" in the [0.22.0 notes](https://github.com/mewhhaha/squid-lang/releases/tag/v0.22.0).
 
           ### Inside the archive
 
