@@ -1807,6 +1807,10 @@
     "fmt": "4f1a38db3573fe20bf41c83e08fab51f63ec0fd247d4ee11aff65c37ea37343f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/rejected/view_kept_by_captured_name.sq": {
+    "fmt": "f6fd73dca8ce21d36b8c07da1ca307aa67f33430a2f5b87bea6f29af1d9db2aa",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/rejected/view_kept_by_generic_cursor.sq": {
     "fmt": "a1cf4b82a7778b21fe97d91a97d9cfb60a440e386dcecfcdbc71599db09565d6",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
@@ -1912,7 +1916,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/views_given_to_effects.sq": {
-    "fmt": "3d94cae0cee73271117c37fe0d3f5576be72ef6315894c51156afaf3e5b34f5d",
+    "fmt": "e4f4fe77d62d23d331570b3ce31a6fcd726e433c2fb4249095c8dc15c4254b66",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/vnext_syntax_and_symbols_ownership.sq": {
