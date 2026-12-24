@@ -3010,6 +3010,21 @@
           "selector",
           "u32",
           "selector"
+        ],
+        [
+          "parts",
+          "u32",
+          "parts"
+        ],
+        [
+          "given",
+          "u32",
+          "given"
+        ],
+        [
+          "carried",
+          "u32",
+          "carried"
         ]
       ],
       "unwired": []

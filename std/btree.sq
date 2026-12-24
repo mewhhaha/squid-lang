@@ -391,7 +391,8 @@ pub func BTreeMap.iter (m: BTreeMap [k, v]): BTreeMapCursor [k, v] =>
   let stack = push_left_spine nodes m.root (Array.with_capacity 48)
   return $BTreeMapCursor { nodes, stack }
 
-pub func BTreeMapCursor.iter (cursor: BTreeMapCursor [k, v]): BTreeMapCursor [k, v] => cursor
+pub func BTreeMapCursor.iter (cursor: BTreeMapCursor [k, v]): BTreeMapCursor [k, v] =>
+  return $BTreeMapCursor { nodes: cursor.nodes, stack: @copy cursor.stack }
 
 pub func BTreeMapCursor.next (cursor: BTreeMapCursor [k, v]): Maybe ((k, v), BTreeMapCursor [k, v]) =>
   let $BTreeMapCursor { nodes, stack } = cursor
@@ -592,13 +593,14 @@ pub type BTreeSetCursor a is opaque = { inner: BTreeMapCursor [a, Unit] }
 pub func BTreeSet.iter (($BTreeSet m): BTreeSet a): BTreeSetCursor a =>
   $BTreeSetCursor { inner: BTreeMap.iter m }
 
-pub func BTreeSetCursor.iter (c: BTreeSetCursor a): BTreeSetCursor a => c
+pub func BTreeSetCursor.iter (c: BTreeSetCursor a): BTreeSetCursor a =>
+  return $BTreeSetCursor { inner: BTreeMapCursor.iter c.inner }
 
 pub func BTreeSetCursor.next (c: BTreeSetCursor a): Maybe (a, BTreeSetCursor a) =>
   let $BTreeSetCursor { inner } = c
-  return case BTreeMapCursor.next inner of
-    $Just ((k, _), next_inner) => $Just (k, $BTreeSetCursor { inner: next_inner })
-    $Nothing => $Nothing
+  let $Just ((k, _), rest) = BTreeMapCursor.next inner else:
+    return $Nothing
+  return $Just (k, $BTreeSetCursor { inner: rest })
 
 pub func set_from_array (items: &[a]): BTreeSet a where { Ord a } =>
   let out: BTreeSet a = set_with_capacity items.length

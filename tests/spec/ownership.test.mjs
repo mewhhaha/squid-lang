@@ -234,3 +234,99 @@ io run (n: U32): U32 =>
     return xs.at 0 + xs.length
   return trial * 100 + xs.at 0 + xs.length
 `, [1102, 1203, 1304, 1405, 1809])
+
+// Only std/bitset sees that a BitSet holds an array.
+function observeBitSet(definition, argument) {
+  return `
+import * as bitset from "std/bitset"
+func edit ${definition}
+io run (n: U32): U32 =>
+  let set = (bitset.empty 32).insert n
+  let changed = edit ${argument}
+  return 10 * set.count + changed.count
+`
+}
+
+example('§9.3 An imported opaque type keeps its owner',
+  observeBitSet('(set: bitset.BitSet) => set.insert 20', 'set'), 'own_argument')
+
+example('§9.3 Copying an opaque value leaves the original intact',
+  observeBitSet('(set: own bitset.BitSet) => set.insert 20', '(@copy set)'), 12)
+
+example('§9.3 Moving an opaque value spends the source',
+  observeBitSet('(set: own bitset.BitSet) => set.insert 20', 'set'), 'spent_value')
+
+example('§9.3 An opaque value inside a record keeps its owner', `
+import * as bitset from "std/bitset"
+type Box is data = $Box { set: bitset.BitSet }
+func edit (box: Box): bitset.BitSet => box.set.insert 20
+io run (n: U32): U32 =>
+  let box = $Box { set: (bitset.empty 32).insert n }
+  let changed = edit box
+  return 10 * box.set.count + changed.count
+`, 'own_argument')
+
+example('§9.3 A loop returns the set that its cursor borrowed', `
+import * as bitset from "std/bitset"
+io run (n: U32): U32 =>
+  let set = (bitset.empty 32).insert n
+  let sum = 0u32
+  for bit in set:
+    sum := self + bit
+  set := self.insert 20
+  for bit in set:
+    sum := self + bit
+  return sum
+`, [20, 22, 24, 26, 34])
+
+example('§9.3 A loop cannot edit the set under its cursor', `
+import * as bitset from "std/bitset"
+io run (n: U32): U32 =>
+  let set = (bitset.empty 32).insert n
+  for bit in set:
+    set := self.insert (bit + 1)
+  return set.count
+`, 'own_argument')
+
+example('§9.3 An array taken out of a map keeps the map lent', `
+import * as map from "std/map"
+io run (n: U32): U32 =>
+  let rows: map.Map [U32, #[U32]] = map.empty ()
+  rows := map.insert 1 #[n] self
+  let last: &[U32] = &#[][..]
+  for (_, row) in rows:
+    last := &row[..]
+  rows := map.insert 1 #[9] self
+  return last.at 0
+`, 'own_argument')
+
+example('§9.3 An effect of the cursor can keep the array that it borrowed', `
+type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+type Cur is data = $Cur { view: &[U32], pos: U32 }
+type Bag is data = $Bag { items: #[U32] }
+func Bag.iter (b: Bag): Cur => $Cur { view: &b.items[..], pos: 0 }
+func Cur.iter (c: Cur): Cur => c
+func Cur.next (c: Cur): Maybe (U32, Cur) ! {Stash} =>
+  use Stash.put c.view
+  if c.pos >= c.view.length: return $Nothing
+  return $Just (c.view.at c.pos, $Cur { view: c.view, pos: c.pos + 1 })
+func reset (b: own Bag): Bag => $Bag { items: b.items.replace 0 100 }
+func go (n: U32): U32 ! {Stash} =>
+  let b = $Bag { items: #[n, 2] }
+  let sum = 0u32
+  for x in b:
+    sum := self + x
+  b := reset self
+  return sum
+io run (n: U32): U32 => (go.handle keep).run n
+`, 'own_argument')

@@ -2449,7 +2449,12 @@ taken to be unique either:
 A result whose type owns no array is not checked: a number, a view, a
 function, a type variable. Every owned array `#[T]` (`Array T`) follows these
 rules: a function returning one returns its own, and an `own` parameter takes
-an array nothing else holds.
+an array nothing else holds. A type that hides its representation follows them
+as well: an importer cannot see the array in a `BitSet`, but still passes one
+to an `own` parameter only when nothing else holds it. `@copy set` makes a
+separate one to edit. A `for` over such a value lends it out until the loop
+ends. Keep a running total in a local, not in a field beside the value, if you
+edit the value afterwards.
 
 **Names that borrow.** Binding a name to something a local still holds
 shares it only while the name is in use:

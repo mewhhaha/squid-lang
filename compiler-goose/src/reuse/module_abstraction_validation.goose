@@ -168,7 +168,7 @@ fn storageContractsResolved(owner: const Interface&, implementation: const Modul
         if !nominal.is_opaque || nominal.identity.unit != implementation.unit { continue; }
         { let propagated_error = require(nominal.constructors.len == 1); if propagated_error != Error.none { return propagated_error; } } let constructor = implementation.constructors[implementation.extra[nominal.constructors.start]];
         let inferred = squid_backend_opaque_storage::inferPayloadAuthoritative(squid_check_frozen_types::Source.frozen { graph , ..}, implementation.nominals, implementation.constructors, constructor.payload, types::List { nominal.parameters.start, nominal.parameters.len , ..}, implementation.unit, resolver, remaining);
-        { let propagated_error = require(nominal.storage == inferred); if propagated_error != Error.none { return propagated_error; } }
+        { let propagated_error = require(squid_backend_opaque_storage::sameKind(nominal.storage, inferred)); if propagated_error != Error.none { return propagated_error; } }
     }
     for nominal in owner.nominals {
         if !nominal.is_opaque || nominal.private || nominal.identity.unit != implementation.unit { continue; }
