@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": null
   },
-  "digest": "46b1b1bc107b6689eb0a62717eecc5a1a9f73a4711221aaf01ecffef59318a96",
+  "digest": "f88907dba5efd96b2670e57bdfeb8c0371167bdec770daa6aea9d3ce8e71fed9",
   "goose": null,
   "qualification": "unverified source and build inputs",
   "resource_roots": [],
@@ -415,9 +415,9 @@
       "sha256": "3a4dfc17f79356fbfc73b946a7fab529c0713dc57f370eb83a7a111073abb62c"
     },
     {
-      "bytes": 5634,
+      "bytes": 5796,
       "path": "src/direct/leaving_closures.goose",
-      "sha256": "e7175a6fef05de3580d3fdc4b0e89a3b63af9a7d796374f5606b2f1a35489bf4"
+      "sha256": "86c03fde2d66184e69386048b3fd8926a11257805ec5f48dc85af89572caae99"
     },
     {
       "bytes": 4371,

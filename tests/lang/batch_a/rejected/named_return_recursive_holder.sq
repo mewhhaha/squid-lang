@@ -1,0 +1,28 @@
+// rejects: storage_unsupported
+// `first` reaches `check` through a field of a type that contains itself.
+type Step is data = $Both (Step, Step) | $Run (U32, U32 -> U32)
+func hold (h: U32 -> U32): Step => $Run (1, h)
+func outer (n: U32): U32 =>
+  let check = func (x: U32): U32 =>
+    if x == 3: return[outer] 77
+    return x
+  let pair = (hold check, func (y: U32): U32 => y * 2)
+  let first = func (x: U32): U32 =>
+    let (step, double) = pair
+    return case step of
+      $Both (a, b) => 0
+      $Run (k, h) => h x
+  let steps = #[
+    first,
+    func (x: U32): U32 => x + 1,
+    func (x: U32): U32 => x + 2,
+    func (x: U32): U32 => x + 3,
+    func (x: U32): U32 => x + 4,
+    func (x: U32): U32 => x + 5,
+    func (x: U32): U32 => x + 6,
+    func (x: U32): U32 => x + 7,
+    func (x: U32): U32 => x + 8,
+    func (x: U32): U32 => x + 9,
+  ]
+  return (steps.at (n % 10)) (n + 3)
+io run (n: U32): U32 => outer n

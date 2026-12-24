@@ -40,31 +40,37 @@ fn hasJump(m: const Module&, body: u32, pending: u32[>..<]&) -> bool {
 
 // Whether the type shows a function, on its own or in a tuple, a record, a
 // type of this module or an argument such as `Maybe (U32 -> U32)`.
-recursive fn canHoldFunction(m: const Module&, ty: types::Id, budget: i64&) -> bool {
-    let n = m.types.node(ty);
-    if n.tag == types::Tag.function { return true; }
-    if budget <= 0 { return false; }
-    budget -= 1;
-    match n.tag {
-        usage, forall, array, list => { return canHoldFunction(m, n.a, budget); },
-        product => {
-            for item in m.types.extra[n.a..n.a + n.b] { if canHoldFunction(m, item, budget) { return true; } }
-        },
-        record => {
-            for at in 0..(n.b as i64) { if canHoldFunction(m, m.types.recordField(n, at).ty, budget) { return true; } }
-        },
-        nominal => {
-            for item in m.types.nominalArguments(n) { if canHoldFunction(m, item, budget) { return true; } }
-            for nominal, i in m.nominals {
-                if nominal.identity.unit != n.a || nominal.identity.decl != n.b { continue; }
-                for constructor in m.nominalConstructors(i as u32) {
-                    let payload = m.constructor(constructor).payload;
-                    if payload != 0 && canHoldFunction(m, payload, budget) { return true; }
+fn canHoldFunction(m: const Module&, ty: types::Id) -> bool {
+    var seen = map::U64Map {};
+    var pending: types::Id[>..<] = [];
+    pending.push(ty);
+    var steps: i64 = 0;
+    while pending.len != 0 {
+        let at = pending.pop();
+        if seen.contains(at as u64) { continue; }
+        seen.put(at as u64, 1);
+        // A type can contain itself with an ever larger argument.
+        steps += 1;
+        if steps > 4096 { return true; }
+        let n = m.types.node(at);
+        match n.tag {
+            function => { return true; },
+            usage, forall, array, list => { pending.push(n.a); },
+            product => { for item in m.types.extra[n.a..n.a + n.b] { pending.push(item); } },
+            record => { for field in 0..(n.b as i64) { pending.push(m.types.recordField(n, field).ty); } },
+            nominal => {
+                for item in m.types.nominalArguments(n) { pending.push(item); }
+                for nominal, i in m.nominals {
+                    if nominal.identity.unit != n.a || nominal.identity.decl != n.b { continue; }
+                    for constructor in m.nominalConstructors(i as u32) {
+                        let payload = m.constructor(constructor).payload;
+                        if payload != 0 { pending.push(payload); }
+                    }
+                    break;
                 }
-                break;
-            }
-        },
-        _ => {},
+            },
+            _ => {},
+        }
     }
     return false;
 }
@@ -86,10 +92,7 @@ fn holdsLeaving(m: const Module&, value: u32, found: const map::U64Map&, binding
         if id == 0 { continue; }
         let tag = m.node(id).tag;
         // `stop n` can only leave while it runs, not through its result.
-        if givesValue(tag) {
-            var budget: i64 = 64;
-            if !canHoldFunction(m, m.typeOf(id), budget) { continue; }
-        }
+        if givesValue(tag) && !canHoldFunction(m, m.typeOf(id)) { continue; }
         if tag == core::Tag.closure {
             if found.contains(key(m.unit, id)) { return true; }
         } else if tag == core::Tag.reference {
@@ -111,13 +114,15 @@ fn analyze(units: const Module[:], found: map::U64Map&) {
             let tag = m.node(id).tag;
             if tag == core::Tag.closure { closures.push(id); }
             else if tag == core::Tag.bind {
-                let value = m.node(id).b;
-                var budget: i64 = 64;
-                if value != 0 && canHoldFunction(m, m.typeOf(value), budget) { binds.push(id); }
+                if m.node(id).b != 0 { binds.push(id); }
             }
             else { jumps = jumps || leaves(m, id); }
         }
         if !jumps { continue; }
+        var holders: u32[>..<] = [];
+        for id in binds {
+            if canHoldFunction(m, m.typeOf(m.node(id).b)) { holders.push(id); }
+        }
         for id in closures {
             if hasJump(m, m.closure(id).body, pending) { found.put(key(m.unit, id), 1); }
         }
@@ -126,7 +131,7 @@ fn analyze(units: const Module[:], found: map::U64Map&) {
         var changed = true;
         while changed {
             changed = false;
-            for id in binds {
+            for id in holders {
                 let n = m.node(id);
                 if bindings.contains(n.a) || !holdsLeaving(m, n.b, found, bindings, pending) { continue; }
                 bindings.put(n.a, 1);

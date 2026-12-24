@@ -475,6 +475,10 @@
     "fmt": "bb250bbd80de275481e9c7e5125ec31bfd2f220cde835b1c7d7f7f3dcd11814e",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_a/rejected/named_return_recursive_holder.sq": {
+    "fmt": "053b8d136426629b65134a01b537f8005e37c753ed3b7ca7488a38aac15cd605",
+    "lint": "d2570d4befc442c7bf42d9ce632dcbed51ed5690c147c9156c31f379055b6c71"
+  },
   "tests/lang/batch_a/rejected/pattern_callable_inline.sq": {
     "fmt": "1c8f559c4fd35c9b92fc0bacc7b917e5390e973f8cc6fc63c340c3346486ec22",
     "lint": "c42c1cf6c4292d440490c9389cc5c3bc15a54e1bfab7bfe2360eb0acd6458f44"
