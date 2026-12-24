@@ -2649,7 +2649,7 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
             if problem != Error.none { g.dropFailure(); return true; }
             let tag = m.node(id).tag;
             let extended = g.types.node(part);
-            if part == made && (tag == core::Tag.storage || tag == core::Tag.array_op) &&
+            if (tag == core::Tag.storage || tag == core::Tag.array_op) && (part == made || m.children(id)[0] == argument) &&
                 (extended.tag == wasmty::Tag.array || extended.tag == wasmty::Tag.packed || extended.tag == wasmty::Tag.seq) { return holdsArray(g, extended.a); }
             return holdsArray(g, part);
         },
@@ -2665,6 +2665,15 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         count += 1;
     }
     let member = m.node(head);
+    if argument != 0 && member.tag != core::Tag.project {
+        // A producer lends the items that it yields.
+        let source, error = g.types.lower(m, m.typeOf(argument), f.env);
+        if error != Error.none { g.dropFailure(); return true; }
+        if tagOf(g, source) == wasmty::Tag.function {
+            let step = g.types.node(g.types.node(source).a);
+            if step.tag == wasmty::Tag.function && tagOf(g, step.b) == wasmty::Tag.function { return holdsArray(g, g.types.node(step.b).a); }
+        }
+    }
     // The step of a producer passes its item on.
     if member.tag == core::Tag.reference && argument != 0 && m.localBinding(head) != 0 && m.binding(m.localBinding(head)).kind == iface::Kind.parameter {
         let item, error = g.types.lower(m, m.typeOf(argument), f.env);
@@ -2709,6 +2718,8 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
     let owner .= g.units[target.unit - 1];
     let receiver, error = g.types.lower(m, m.typeOf(argument), f.env);
     if error != Error.none { g.dropFailure(); return true; }
+    // The callee can put an input that it takes over into its result.
+    if position < 32 && (uniq::readerOwnMask(owner, target.binding) >> (position as! u32)) & 1 != 0 { return holdsArray(g, receiver); }
     return uniq::argumentLoan(g, owner, target.binding, position, receiver, budget) != 0;
 }
 // Direct field projection from a boxed array element (`arr[i].f1.f2`) without

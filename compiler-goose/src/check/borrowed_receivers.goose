@@ -315,13 +315,13 @@ fn ask(self_: Pass&, origin: Origin, target: u32, path: u32, conditions: u32) {
 }
 fn askUpdated(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
     let info = m.updateInfo(id);
-    if self_.closure != 0 && self_.steps[path].key == contained && path != 0 {
+    var keys: u32[>..<] = [];
+    updateKeys(m, id, keys);
+    if self_.member != 0 && keys.len != 0 && self_.steps[path].key == contained && path != 0 {
         ask(self_, Origin.node, info.root, path, conditions);
         ask(self_, Origin.node, info.value, path, partConditions(self_, m, id, info.value, conditions));
         return;
     }
-    var keys: u32[>..<] = [];
-    updateKeys(m, id, keys);
     var rest = path;
     for key in keys {
         // A pattern names the constructor, an update goes straight to the field.
@@ -366,11 +366,11 @@ fn consumesReceiver(self_: Pass&, m: const Module&, head: u32) -> bool {
 let contained: u32 = 0xfffffffe;
 fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64, child: u32, path: u32, conditions: u32) {
     // What an input that the callee takes over holds can be in the result.
-    if self_.closure != 0 && index < 32 && (uniq::readerOwnMask(m, binding) >> (index as! u32)) & 1 != 0 {
-        ask(self_, Origin.node, child, prepend(self_, contained, 0), partConditions(self_, m, id, child, conditions));
+    if self_.member != 0 && m.binding(binding).kind != iface::Kind.parameter && index < 32 && (uniq::readerOwnMask(m, binding) >> (index as! u32)) & 1 != 0 {
+        ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child));
         return;
     }
-    if self_.closure != 0 { askYields(self_, m, child, conditions); }
+    if self_.member != 0 && m.types.node(m.typeOf(child)).tag == types::Tag.function { askCallback(self_, m, id, child, conditions); }
     if self_.member != 0 && binding == self_.member { return; }
     // A declared array result owns its outer storage. An indexed
     // write to that array need not own the elements it replaces.
@@ -405,19 +405,59 @@ fn closureOf(m: const Module&, id: u32) -> u32 {
     return 0;
 }
 // A collection that is made from a producer holds what the producer yields.
-fn askYields(self_: Pass&, m: const Module&, child: u32, conditions: u32) {
-    let producer = closureOf(m, child);
-    if producer == 0 || m.node(producer).b == 0 { return; }
-    var at = exitFor(self_.yields, m.closure(producer).parameter.binding);
-    while at != 0 {
-        let item = m.node(at).b;
-        ask(self_, Origin.node, item, prepend(self_, contained, 0), partConditions(self_, m, at, item, conditions));
-        at = exitFor(self_.next_yields, at);
+// What a callback returns can end up in the result too.
+recursive fn askCallback(self_: Pass&, m: const Module&, id: u32, child: u32, conditions: u32, depth: u32 = 0) {
+    if depth > 16 { self_.exhausted = true; return; }
+    let callback = closureOf(m, child);
+    if callback != 0 && m.node(callback).b == 0 {
+        let result = closureResult(m, callback);
+        ask(self_, Origin.node, result, prepend(self_, contained, 0), partConditions(self_, m, id, result, conditions));
+        return;
     }
+    if callback != 0 {
+        var at = exitFor(self_.yields, m.closure(callback).parameter.binding);
+        while at != 0 {
+            let item = m.node(at).b;
+            ask(self_, Origin.node, item, prepend(self_, contained, 0), partConditions(self_, m, at, item, conditions));
+            at = exitFor(self_.next_yields, at);
+        }
+        return;
+    }
+    // `iter.from_array rows` or `items_of box`: only the types say what it
+    // yields, so every input counts.
+    if !isProducer(m, m.typeOf(child)) { return; }
+    var made = child;
+    for _ in 0..8 {
+        if m.node(made).tag != core::Tag.reference { break; }
+        let binding = m.localBinding(made);
+        if binding == 0 || m.binding(binding).initializer == 0 { return; }
+        made = m.binding(binding).initializer;
+    }
+    let tests = condition(self_, conditions, id, child);
+    if m.node(made).tag == core::Tag.call {
+        for input in m.call(made).arguments { askInput(self_, m, made, input, tests, depth + 1); }
+        return;
+    }
+    while m.node(made).tag == core::Tag.apply {
+        askInput(self_, m, made, m.node(made).b, tests, depth + 1);
+        made = m.node(made).a;
+    }
+    if m.node(made).tag == core::Tag.project { ask(self_, Origin.node, m.node(made).a, prepend(self_, contained, 0), tests); }
+}
+recursive fn askInput(self_: Pass&, m: const Module&, id: u32, input: u32, conditions: u32, depth: u32) {
+    if m.types.node(m.typeOf(input)).tag == types::Tag.function { askCallback(self_, m, id, input, conditions, depth); }
+    else { ask(self_, Origin.node, input, prepend(self_, contained, 0), conditions); }
+}
+// Whether `ty` is `(state -> item -> step) -> state -> step`.
+fn isProducer(m: const Module&, ty: u32) -> bool {
+    let shape = m.types.node(uniq::unwrapUsage(m, ty));
+    if shape.tag != types::Tag.function || m.types.node(shape.b).tag != types::Tag.function { return false; }
+    let step = m.types.node(uniq::unwrapUsage(m, shape.a));
+    return step.tag == types::Tag.function && m.types.node(step.b).tag == types::Tag.function;
 }
 // Any other operation can take over elements of its operands.
 fn askOperands(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
-    if self_.closure == 0 || path == 0 { return; }
+    if self_.member == 0 || path == 0 { return; }
     for child in m.children(id) {
         let callback = closureOf(m, child);
         let part = if callback != 0 { closureResult(m, callback) } else { child };

@@ -477,7 +477,8 @@ io run""")
                     self.compile(guest, code)
 
     def test_trait_results_built_from_parts(self):
-        source = """type Box a is data = $Box { items: a }
+        source = """import * as iter from "std/iter"
+type Box a is data = $Box { items: a }
 type Get [a, b] is trait = { get: a -> b }
 const Box.Get: Get [Box a, #[a]] = { get: make }
 func make (b: Box a): #[a] =>
@@ -496,6 +497,8 @@ io run (n: U32): U32 =>
             ("let rows = #[b.items]\n  rows[0] := b.items\n  return rows", "1"),
             ("return #[k | k <- #[b.items, b.items]]", "2"),
             ("return gather b #[] 2", "2"),
+            ("return iter.collect_array (iter.from_array #[b.items])", "1"),
+            ("return #[b.items | _k <- (iter.from_array #[1, 2])]", "2"),
         ):
             with self.subTest(body=body):
                 guest = source.replace("BODY", body)
