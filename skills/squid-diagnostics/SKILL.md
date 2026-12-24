@@ -710,6 +710,7 @@ func inc (x: U32): U32 => return x + 1
 
 - Return the result with `return use call`, discard it with `use call`, or bind it with `use value <- call`.
 - In a condition, case subject or range bound, bind the value first.
+- In a one-line `case` arm, put `use call` on its own line below the arrow, or mark the whole `case`.
 
 ```squid
 // Before

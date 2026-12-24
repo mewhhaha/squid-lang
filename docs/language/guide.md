@@ -3256,8 +3256,12 @@ func count_all (source: [a]): U32 => return use iter.count source
 
 A method without further arguments, such as `clock.peek`, is a call too. So is
 a comprehension that pulls from a source with effects. A call is pure when a
-handler has already supplied its effects. Operator sections and `@trace` on
-its own need no marker.
+handler has already supplied its effects. An operator section such as `(+ 1)`
+marks its own call but not the calls in its operand. `@trace` on its own needs
+no marker.
+
+A `case` arm on one line cannot start with `use`. Put the marked call on its own
+line below the arrow, or mark the whole `case` with `use` or `return use`.
 
 An operator or a member of an untyped parameter is taken as pure, because most
 members are fields. Write `return use value.member` to accept one with effects.

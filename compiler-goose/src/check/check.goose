@@ -6670,12 +6670,12 @@ reusable[] var entry_runs:Entry[>..];
 recursive fn caseExpression(self_:Engine&,id:u32)->u32,Error {let node=self_.tree.node(id);let statement=self_.statement_case==id;self_.statement_case=0;let input_words=checkedAstRange(self_.tree,node.a,node.a+2);let inputs=ast::List{self_.tree.list(input_words)[0],self_.tree.list(input_words)[1], ..};var types=IdBuffer{..};let result,err=caseInputs(self_,id,node,statement,inputs,types);types.deinit(equation_type_ids);return result,err;}
 recursive fn caseInputs(self_:Engine&,id:u32,node:ast::Node,statement:bool,inputs:ast::List,types:IdBuffer&)->u32,Error {var diverges=false;let syntax_source_32=inputs;let syntax_count_32=self_.tree.list(syntax_source_32).len;for syntax_index_32 in 0..syntax_count_32 {let input=self_.tree.list(syntax_source_32)[syntax_index_32];let value,err=self_.ordinary(input,0,true);if err!=Error.none {return 0,err;}let cur_u=unwrapGroupNode(self_.tree,input);if cur_u!=0 {let sb,sf1,sf2,_=extractNarrowPath(self_,cur_u);if sb!=0 {let rval=self_.types.head(value,0);let is_sd=storage::isStrDomain(self_.types,rval);let ns=if is_sd {lookupFlowNarrowingPath(self_,sb,sf1,sf2,true)} else {lookupFlowNarrowingPath(self_,sb,sf1,sf2,false)};if ns!=0 && self_.flow_scrutinee_len<256 {self_.flow_scrutinees[self_.flow_scrutinee_len]=FlowNarrow{binding:cur_u,ty:ns,is_str:is_sd, ..};self_.flow_scrutinee_len+=1;}for fi in 0..self_.flow_narrowing_len {let fe=self_.flow_narrowings[fi];if fe.binding==sb && fe.field1==sf1 && fe.field2==sf2 && (fe.excluded_ctor!=0 || fe.only_ctor!=0) && self_.flow_scrutinee_len<256 {self_.flow_scrutinees[self_.flow_scrutinee_len]=FlowNarrow{binding:cur_u,excluded_ctor:fe.excluded_ctor,only_ctor:fe.only_ctor, ..};self_.flow_scrutinee_len+=1;}}}}let err=types.append(value);if err!=Error.none {return 0,err;}if !diverges {let root,err=self_.types.resolve(value,0);if err!=Error.none {return 0,err;}diverges=root==types::never;}}let scope=self_.env.len;var kept=scope;let result,err=self_.types.fresh();if err!=Error.none {self_.env.resize(kept);return 0,err;}let arms=ast::List{node.b,node.c, ..};let arm_count=self_.tree.list(arms).len;let carry=!diverges && arm_count!=0;var version_count:i64=0;if carry {if scope!=0 && arm_count>0x7fffffffffffffff/scope {self_.env.resize(kept);return 0,Error.type_limit;}version_count=arm_count*scope;}let versions=equation_type_ids.alloc_slice(version_count);var exit_count:i64=0;if carry {exit_count=arm_count;}let exits=boolean_runs.alloc_slice(exit_count);var versions_start:i64=0;if versions.len!=0 {versions_start=equation_type_ids.index_of(versions[0]);}let output,error=caseArms(self_,id,result,scope,arms,types.items,statement,carry,versions_start,exits);if error==Error.none && carry {self_.env.resize(scope);let err=self_.joinCaseArms(id,arms,versions,exits);if err!=Error.none {boolean_runs.free_slice(exits);equation_type_ids.free_slice(versions);self_.env.resize(kept);return 0,err;}kept=self_.env.len;}boolean_runs.free_slice(exits);equation_type_ids.free_slice(versions);self_.env.resize(kept);if error!=Error.none {return 0,error;}if diverges {return types::never,Error.none;}return output,Error.none;}
 recursive fn caseArms(self_:Engine&,id:u32,result:u32,scope:i64,arms:ast::List,types:const u32[:],statement:bool,carry:bool,versions_start:i64,exits:bool[:])->u32,Error {let expected=self_.expectedExpression(id);let arm_count=self_.tree.list(arms).len;let arm_bodies=equation_type_ids.alloc_slice(arm_count);let arm_tys=equation_type_ids.alloc_slice(arm_count);let out,err=caseArmsWork(self_,id,result,scope,arms,types,statement,carry,versions_start,exits,expected,arm_bodies,arm_tys);if arm_tys.len!=0 {equation_type_ids.free_slice(arm_tys);}if arm_bodies.len!=0 {equation_type_ids.free_slice(arm_bodies);}return out,err;}
-recursive fn caseArmsWork(self_:Engine&,id:u32,result:u32,scope:i64,arms:ast::List,types:const u32[:],statement:bool,carry:bool,versions_start:i64,exits:bool[:],expected:u32,arm_bodies:u32[:],arm_tys:u32[:])->u32,Error {let arm_count=self_.tree.list(arms).len;var all_exited=arm_count!=0;var joined_ty:u32=0;var arm_n:i64=0;for arm_index in 0..arm_count {let arm_id=self_.tree.list(arms)[arm_index];let arm=self_.tree.node(arm_id);let meta=checkedAstRange(self_.tree,arm.c,arm.c+2);let guard_source=self_.tree.list(meta)[0];let body_source=self_.tree.list(meta)[1];let first,err=caseArmBindings(self_,id,arm,scope,types);if err!=Error.none {if first.len!=0 {entry_runs.free_slice(first);}return 0,err;}self_.env.resize(scope);for entry in first {self_.env.push(entry);}if first.len!=0 {entry_runs.free_slice(first);}if guard_source!=0 {let guard_,err=self_.ordinary(guard_source,0,true);if err!=Error.none {return 0,err;}let err=self_.constrain(guard_,types::boolean,guard_source);if err!=Error.none {return 0,err;}}if !carry {var ty,err=self_.contextualExpression(body_source,expected);if err!=Error.none {return 0,err;}if expected!=0 && self_.tryDomainWiden(body_source,ty,expected) {ty=expected;}if self_.types.head(ty,0)!=types::never {all_exited=false;if joined_ty==0 {joined_ty=ty;}else {let jty,jerr=self_.joinDomainTypes(arm_bodies[arm_n-1],joined_ty,body_source,ty,arm_id);if jerr!=Error.none {return 0,jerr;}joined_ty=jty;}arm_bodies[arm_n]=body_source;arm_tys[arm_n]=ty;arm_n+=1;}continue;}let capture=ArmCapture{block_:body_source,versions_start:versions_start+arm_index*scope,versions_len:scope,..};let current=armVersions(capture);for entry,index in self_.env[..scope] {current[index]=entry.binding;}var ty:u32=0;var error=Error.none;var carrying=false;if statement {let saved=self_.arm_capture;self_.arm_capture=opt::some(capture);
+recursive fn caseArmsWork(self_:Engine&,id:u32,result:u32,scope:i64,arms:ast::List,types:const u32[:],statement:bool,carry:bool,versions_start:i64,exits:bool[:],expected:u32,arm_bodies:u32[:],arm_tys:u32[:])->u32,Error {let arm_count=self_.tree.list(arms).len;var all_exited=arm_count!=0;var joined_ty:u32=0;var arm_n:i64=0;for arm_index in 0..arm_count {let arm_id=self_.tree.list(arms)[arm_index];let arm=self_.tree.node(arm_id);let meta=checkedAstRange(self_.tree,arm.c,arm.c+2);let guard_source=self_.tree.list(meta)[0];let body_source=self_.tree.list(meta)[1];let first,err=caseArmBindings(self_,id,arm,scope,types);if err!=Error.none {if first.len!=0 {entry_runs.free_slice(first);}return 0,err;}self_.env.resize(scope);for entry in first {self_.env.push(entry);}if first.len!=0 {entry_runs.free_slice(first);}if guard_source!=0 {let guard_,err=self_.ordinary(guard_source,0,true);if err!=Error.none {return 0,err;}let err=self_.constrain(guard_,types::boolean,guard_source);if err!=Error.none {return 0,err;}}if !carry {var ty,err=self_.caseArmBody(body_source,expected,statement);if err!=Error.none {return 0,err;}if expected!=0 && self_.tryDomainWiden(body_source,ty,expected) {ty=expected;}if self_.types.head(ty,0)!=types::never {all_exited=false;if joined_ty==0 {joined_ty=ty;}else {let jty,jerr=self_.joinDomainTypes(arm_bodies[arm_n-1],joined_ty,body_source,ty,arm_id);if jerr!=Error.none {return 0,jerr;}joined_ty=jty;}arm_bodies[arm_n]=body_source;arm_tys[arm_n]=ty;arm_n+=1;}continue;}let capture=ArmCapture{block_:body_source,versions_start:versions_start+arm_index*scope,versions_len:scope,..};let current=armVersions(capture);for entry,index in self_.env[..scope] {current[index]=entry.binding;}var ty:u32=0;var error=Error.none;var carrying=false;if statement {let saved=self_.arm_capture;self_.arm_capture=opt::some(capture);
 let saved_case=self_.statement_case;
 // A nested case used as the body of a statement arm carries rebindings
 // through the outer arm too. String templates lower to this shape.
 if self_.tree.node(body_source).tag==ast::tag_case_expr {self_.statement_case=body_source;}
-let v,e=self_.contextualExpression(body_source,expected);self_.statement_case=saved_case;
+let v,e=self_.caseArmBody(body_source,expected,true);self_.statement_case=saved_case;
 ty=v;error=e;carrying=self_.arm_capture.value.carrying;self_.arm_capture=saved;if error==Error.none && !carrying {for entry,index in self_.env[..scope] {current[index]=self_.latestSuccessor(entry.binding);}}}else {let v,e=self_.contextualExpression(body_source,expected);ty=v;error=e;if error==Error.none {for entry,index in self_.env[..scope] {current[index]=self_.latestSuccessor(entry.binding);}}}if error!=Error.none {return 0,error;}if expected!=0 && self_.tryDomainWiden(body_source,ty,expected) {ty=expected;}let resolved,err=self_.types.resolve(ty,0);if err!=Error.none {return 0,err;}exits[arm_index]=resolved==types::never;if !exits[arm_index] {all_exited=false;if joined_ty==0 {joined_ty=ty;}else {let jty,jerr=self_.joinDomainTypes(arm_bodies[arm_n-1],joined_ty,body_source,ty,arm_id);if jerr!=Error.none {return 0,jerr;}joined_ty=jty;}arm_bodies[arm_n]=body_source;arm_tys[arm_n]=ty;arm_n+=1;}if carrying {self_.statement_arms.push(StatementArm{node:body_source, ..});}}
  if joined_ty!=0 {
   let final_head=self_.types.head(joined_ty,0);
@@ -6689,6 +6689,12 @@ ty=v;error=e;carrying=self_.arm_capture.value.carrying;self_.arm_capture=saved;i
   if cerr!=Error.none {return 0,cerr;}
  }
  self_.cases.push(id);if all_exited {return types::never,Error.none;}return result,Error.none;}
+// The arm of a statement is a statement itself, so its calls need marks. The
+// arms of a nested case are checked one by one.
+recursive fn caseArmBody(self_:Engine&,id:u32,expected:u32,statement:bool)->u32,Error {
+ if !statement || self_.tree.node(id).tag==ast::tag_case_expr {return self_.contextualExpression(id,expected);}
+ return self_.ordinary(id,expected,false,true);
+}
 recursive fn caseArmBindings(self_:Engine&,id:u32,arm:ast::Node,scope:i64,types:const u32[:])->Entry[:],Error {var first:Entry[:]=default<Entry[:]>();let syntax_source_33=ast::List{arm.a,arm.b, ..};let syntax_count_33=self_.tree.list(syntax_source_33).len;for row_index in 0..syntax_count_33 {let row=self_.tree.list(syntax_source_33)[row_index];self_.env.resize(scope);let pattern_count=self_.tree.children(row).len;if pattern_count!=types.len {let err=self_.diagnostic(Code.pattern_arity,row);if err!=Error.none {return first,err;}continue;}let saved=self_.case_pattern_source;self_.case_pattern_source=id;let error=caseRowPatterns(self_,row,types,scope,first);self_.case_pattern_source=saved;if error!=Error.none {return first,error;}if row_index==0 {first=entry_runs.alloc_slice(self_.env.len-scope);for entry,index in self_.env[scope..] {first[index]=entry;}}else {if self_.env.len-scope!=first.len {let err=self_.diagnostic(Code.pattern_bindings,row);if err!=Error.none {return first,err;}}for entry in self_.env[scope..] {var found=false;for prior in first {if entry.name==prior.name {found=true;break;}}if !found {let err=self_.diagnostic(Code.pattern_bindings,row);if err!=Error.none {return first,err;}}}}}return first,Error.none;}
 recursive fn caseRowPatterns(self_:Engine&,row:u32,types:const u32[:],scope:i64,reuse:const Entry[:])->Error {let pattern_count=self_.tree.children(row).len;for index in 0..pattern_count {let pattern=self_.tree.children(row)[index];let matched,err=self_.pattern(pattern,types[index],scope,reuse,false);if err!=Error.none {return err;}}return Error.none;}
 recursive fn joinCaseArms(self_:Engine&,id:u32,arms:ast::List,versions:const u32[:],exits:const bool[:])->Error {let scope=self_.env.len;let arm_count=self_.tree.list(arms).len;for index in 0..scope {let entry=self_.env[index];var shadowed=false;for later in self_.env[index+1..scope] {if later.name==entry.name {shadowed=true;break;}}if shadowed {continue;}var changed=false;var live:u32=0;for ordinal in 0..arm_count {let arm=self_.tree.list(arms)[ordinal];let version=versions[ordinal*scope+index];changed=changed || version!=entry.binding;if exits[ordinal] {continue;}if live==0 {live=version;}else {let err=self_.constrain(self_.bindings[live].ty,self_.bindings[version].ty,arm);if err!=Error.none {return err;}}}if !changed || live==0 {continue;}var level=arm_count-1;var joined=versions[(arm_count-1)*scope+index];var joined_exits=exits[arm_count-1];if arm_count==1 {level=arm_count;joined=entry.binding;joined_exits=false;}while level!=0 {level-=1;let version=versions[level*scope+index];if exits[level] {continue;}if joined_exits {joined=version;joined_exits=false;continue;}if version==joined {continue;}if arm_count==1 {let err=self_.constrain(self_.bindings[version].ty,self_.bindings[joined].ty,self_.tree.list(arms)[level]);if err!=Error.none {return err;}}let merged,err=self_.addBinding(Binding{name:entry.name,declaration:id,owner:self_.owner,kind:iface::Kind.local,ty:self_.bindings[version].ty,predecessor:entry.binding, ..});if err!=Error.none {return err;}self_.merges.push(Merge{node:self_.tree.list(arms)[level],result:merged,then_binding:version,else_binding:joined, ..});joined=merged;}if !joined_exits && joined!=entry.binding {self_.env.push(Entry{name:entry.name,binding:joined, ..});}}return Error.none;}
@@ -8938,7 +8944,18 @@ fn untypedParameter(self_:Engine&,ty:u32)->bool {
  if self_.types.node(root).tag!=types::Tag.variable {return false;}
  for entry in self_.env {
   let binding=self_.bindings[entry.binding];
-  if binding.kind==iface::Kind.parameter && binding.ty!=0 && self_.types.head(binding.ty,0)==root {return true;}
+  if binding.kind==iface::Kind.parameter && binding.ty!=0 && self_.holdsVariable(binding.ty,root) {return true;}
+ }
+ return false;
+}
+// Whether a type is this variable, or a tuple with it as a part.
+recursive fn holdsVariable(self_:const Engine&,ty:u32,variable:u32)->bool {
+ let head=self_.types.head(ty,0);
+ if head==variable {return true;}
+ let node=self_.types.node(head);
+ if node.tag!=types::Tag.product {return false;}
+ for index in 0..(node.b as i64) {
+  if self_.holdsVariable(self_.types.list(checkedTypeList(self_.types,types::List{node.a,node.b, ..}))[index],variable) {return true;}
  }
  return false;
 }
@@ -8966,15 +8983,15 @@ fn parameterRow(self_:Engine&,called:u32)->bool,Error {
 }
 // Whether a call added the open row of a callback or stream that the caller
 // passes in.
-fn callsOpenRow(self_:Engine&,called:u32,first:i64)->bool,Error {
+fn callsOpenRow(self_:Engine&,called:u32)->bool,Error {
  let mentioned,err=self_.parameterRow(called);
  if err!=Error.none || mentioned {return mentioned,err;}
  // An untyped parameter passed on as a stream has no function type yet. The
  // consumer still performs its effects. The driver of a parameter written
  // `[T]` waits from the start of the function.
- for wait,index in self_.pending {
+ for wait in self_.pending {
   let untyped=match wait.value.kind {
-   callee_use=>index>=first && self_.takesUntyped(wait.value.ty),
+   callee_use=>self_.takesUntyped(wait.value.ty),
    // A callee whose own requirements are known has left the pull here.
    field=>self_.pool.get(wait.value.name)=="drive_steps" && self_.untypedParameter(wait.value.ty),
    _=>false,
@@ -8995,22 +9012,26 @@ fn openTail(self_:Engine&,row:u32)->u32,Error {
  match self_.types.row(found).tail {variable payload=>{return payload.value,Error.none;},_=>{return 0,Error.none;},}
 }
 // Checks an expression whose calls must be pure, because no `use` marks them.
-recursive fn ordinary(self_:Engine&,id:u32,required:u32=0,condition:bool=false)->u32,Error {
+recursive fn ordinaryValue(self_:Engine&,id:u32,required:u32,arm:bool)->u32,Error {
+ if arm {return self_.contextualExpression(id,required);}
+ return self_.contextualLambda(id,required);
+}
+recursive fn ordinary(self_:Engine&,id:u32,required:u32=0,condition:bool=false,arm:bool=false)->u32,Error {
  let group=self_.tree.node(id);
  if group.tag==ast::tag_group && group.b==ast::use_group {
   let marks=self_.marks;self_.marks=CallMarks{Marking.marked, ..};
-  let value,err=self_.contextualLambda(id,required);
+  let value,err=self_.ordinaryValue(id,required,arm);
   self_.marks=marks;
   return value,err;
  }
  let covered=self_.marks.marking==Marking.marked || self_.marks.marking==Marking.ordinary && self_.ambient==self_.marks.row;
  let nothing=self_.callsNothing(id) && !(condition && self_.tree.node(unwrapGroupNode(self_.tree,id)).tag==ast::tag_block);
- if covered || self_.ambient==0 || nothing {return self_.contextualLambda(id,required);}
+ if covered || self_.ambient==0 || nothing {return self_.ordinaryValue(id,required,arm);}
  let ambient=self_.ambient;let marks=self_.marks;let first=self_.pending.len;
  let row,err=self_.types.freshEffects();
  if err!=Error.none {return 0,err;}
  self_.ambient=row;self_.marks=CallMarks{Marking.ordinary,row,if condition {0 as u32} else {ambient}};
- let value,verr=self_.contextualLambda(id,required);
+ let value,verr=self_.ordinaryValue(id,required,arm);
  // A member such as `value.next` may be a call. It performs its effects where
  // it is resolved, so that has to happen in this row.
  var serr=Error.none;
@@ -9034,7 +9055,7 @@ recursive fn ordinary(self_:Engine&,id:u32,required:u32=0,condition:bool=false)-
  let tail,terr=self_.openTail(row);
  if terr!=Error.none {return 0,terr;}
  var named=false;
- if tail!=0 {let open,err=self_.callsOpenRow(tail,first);if err!=Error.none {return 0,err;}named=open;}
+ if tail!=0 {let open,err=self_.callsOpenRow(tail);if err!=Error.none {return 0,err;}named=open;}
  if named {let derr=self_.diagnostic(Code.unmarked_effect,id);return value,derr;}
  let perr=self_.types.unifyEffects(row,allowed);
  if perr==Error.effect_mismatch || perr==Error.infinite_effect {let derr=self_.diagnostic(Code.unmarked_effect,id);return value,derr;}
@@ -11995,7 +12016,13 @@ recursive fn expressionValue(self_:Engine&,id:u32,node:ast::Node,call_result:u32
  ast::tag_integer=>{return self_.integerLiteral(id,node,self_.expectedExpression(id));},
  ast::tag_float=>{return self_.floatLiteral(id,node,self_.expectedExpression(id));},
  ast::tag_string=>{return self_.stringLiteral(id,node);},
- ast::tag_group=>{return self_.expression(node.a,call_result,trailing);},
+ ast::tag_group=>{
+  if node.b!=ast::plain_group {return self_.expression(node.a,call_result,trailing);}
+  let marks=self_.marks;self_.marks=CallMarks{};
+  let value,err=self_.ordinary(node.a);
+  self_.marks=marks;
+  return value,err;
+ },
  ast::tag_name=>{return self_.nameExpression(id);},
  ast::tag_selector=>{return self_.selectorFunction(id);},
  ast::tag_field_access=>{return self_.fieldExpression(id);},
@@ -13169,6 +13196,10 @@ fn checkDoTryReturnTarget(self_:Engine&,raw_operand:u32,use_id:u32)->Error {
  }
  return Error.none;
 }
+fn installs(self_:const Engine&,name:u32)->bool {
+ let written=self_.pool.get(name);let prefix="$install.";
+ return written.len>prefix.len && written[..prefix.len]==prefix;
+}
 recursive fn useStatement(self_:Engine&,id:u32)->Flow,Error {
  let node=self_.tree.node(id);
  var operand=node.b;
@@ -13186,7 +13217,10 @@ recursive fn useStatement(self_:Engine&,id:u32)->Flow,Error {
    operand=adapter.a;
   }
  }
- let marks=self_.marks;self_.marks=CallMarks{Marking.marked, ..};
+ let marks=self_.marks;
+ // The parser installs a handler with a `use` of its own, which marks nothing
+ // in the suites written after `try`, `catch` and `finally`.
+ self_.marks=if self_.installs(node.a) {CallMarks{}} else {CallMarks{Marking.marked, ..}};
  let value,err=self_.expression(operand);self_.marks=marks;if err!=Error.none {return Flow{..},err;}
  let sferr=self_.solveFields();if sferr!=Error.none {return Flow{..},sferr;}
  if adapted && self_.return_target!=0 && isPreludeTryAdapter(self_,adapter_binding) {

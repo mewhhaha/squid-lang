@@ -1745,8 +1745,10 @@ fn make_section_lambda(p: Parser&,tokens: const Token[:],op: Operator,operand: I
  let param_sym=collection_name(p,tokens,start);
  let param_node=add(p,tokens,a_parameter,param_sym,0,extra(p,tokens,[0 as u32,0,0,0]),start);
  let param_ref=add(p,tokens,a_name,param_sym,0,0,start);
- let lhs=if is_right { param_ref } else { operand };
- let rhs=if is_right { operand } else { param_ref };
+ var given=operand;
+ if p.tree.node(operand).tag==a_apply { given=add(p,tokens,a_group,operand,ast::plain_group,0,start); }
+ let lhs=if is_right { param_ref } else { given };
+ let rhs=if is_right { given } else { param_ref };
  var body: Id=0;
  if op.known { body=reduce_pair(p,tokens,lhs,rhs,op); }
  else { body=infix_chain(p,tokens,lhs,[op],[rhs],start); }
@@ -1781,6 +1783,8 @@ recursive fn collection_element(p: Parser&,source: const u8[:],tokens: const Tok
 fn collection_literal(p: Parser&,tokens: const Token[:],values: const Id[:],start: u32,collection_kind: u32=0) -> Id { let range=list(p,tokens,values); return add(p,tokens,a_array,range.start,range.len,collection_kind,start); }
 fn collection_intrinsic(p: Parser&,tokens: const Token[:],name: const u8[:],args: const Id[:],start: u32) -> Id { var result=add(p,tokens,a_intrinsic,intern(p,tokens,name),0,0,start); for arg in args { result=add(p,tokens,a_apply,result,arg,0,start); } return result; }
 fn collection_name(p: Parser&,tokens: const Token[:],start: u32) -> Symbol { let spelling=str("$collection.",p.collection_names); p.collection_names++; return intern(p,tokens,spelling); }
+// The `use` with this name comes from the parser, so it marks no calls.
+fn install_name(p: Parser&,tokens: const Token[:],start: u32) -> Symbol { let spelling=str("$install.",p.collection_names); p.collection_names++; return intern(p,tokens,spelling); }
 fn collection_binding(p: Parser&,tokens: const Token[:],name: Symbol,value: Id,start: u32) -> Id { let pat=add(p,tokens,a_pattern_name,name,0,0,start); return add(p,tokens,a_let_stmt,pat,value,extra(p,tokens,[0 as u32,0,0,0,0]),start); }
 recursive fn loop_pattern_can_fail(tree: const ast::Tree&, pat: Id) -> bool {
  if pat==0 { return false; }
@@ -3350,12 +3354,12 @@ recursive fn installation(p: Parser&,source: const u8[:],tokens: const Token[:],
   let receiver=add(p,tokens,a_name,catcher,0,0,start);
   let protected=collection_intrinsic(p,tokens,"$handleBlock",[receiver,outcome],start);
   let attempt=collection_intrinsic(p,tokens,"$capture",[protected],start);
-  let answer=collection_name(p,tokens,start);
+  let answer=install_name(p,tokens,start);
   let invoke=add(p,tokens,a_use_stmt,answer,attempt,0,start);
   let bind=add(p,tokens,a_pattern_name,problem,0,0,start);
   let just=add(p,tokens,a_pattern_constructor,intern(p,tokens,"Just"),bind,0,start);
   let slot=add(p,tokens,a_name,failure,0,0,start);
-  let recovered=collection_name(p,tokens,start);
+  let recovered=install_name(p,tokens,start);
   let recover=add(p,tokens,a_use_stmt,recovered,recovery,0,start);
   let exit=add(p,tokens,a_return_stmt,add(p,tokens,a_name,recovered,0,0,start),0,0,start);
   let on_error=list_node(p,tokens,a_block,[recover,exit],start);
@@ -3363,7 +3367,7 @@ recursive fn installation(p: Parser&,source: const u8[:],tokens: const Token[:],
   let success=add(p,tokens,a_return_stmt,add(p,tokens,a_name,answer,0,0,start),0,0,start);
   outcome=list_node(p,tokens,a_block,[invoke,check,success],start);
  }
- let result=collection_name(p,tokens,start);
+ let result=install_name(p,tokens,start);
  var completed=outcome;
  if cleanup!=0 {
   let pair=list_node(p,tokens,a_product,[outcome,cleanup],start);

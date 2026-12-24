@@ -1,0 +1,6 @@
+// rejects: unmarked_effect
+import * as iter from "std/iter"
+
+func total source =>
+  let next = iter.map (func x => x + 1u32) source
+  return iter.sum next

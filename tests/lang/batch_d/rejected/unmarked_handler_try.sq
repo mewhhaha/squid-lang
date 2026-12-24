@@ -1,0 +1,16 @@
+// rejects: unmarked_effect
+
+type Tick is effect = { read: U32 -> U32, reset: Unit -> Unit }
+type Ask is effect = { ask: U32 -> U32 }
+
+func walk (n: U32): U32 ! {Tick} =>
+  let local: Ask = handler run:
+    func ask value =>
+      abort value
+    try:
+      use value <- run ()
+      Tick.reset ()
+      return value
+    catch error:
+      return error
+  return use @handle local (func () => return use Ask.ask n)
