@@ -745,6 +745,7 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     opIndex(g, OP_local_get, saved);
     opIndex(g, OP_global_set, effect_context);
     for ci in 0..cell_count {
+        f.shared_blocks = SHARED_BLOCKS_SOME;
         let final, ferr = readFlat(g, f, cell_locals[ci], 0, cell_tys[ci], id);
         if ferr != Error.none { return neverVal(), ferr; }
         if prev_cells[ci] != 0 {
@@ -824,15 +825,14 @@ recursive fn handleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     opIndex(g, OP_local_get, saved);
     opIndex(g, OP_global_set, effect_context);
     if !has_cell { return inner, Error.none; }
+    f.shared_blocks = SHARED_BLOCKS_SOME;
     let final, error = readFlat(g, f, cell, 0, state, id);
     if error != Error.none { return neverVal(), error; }
-    let start = g.s.words.len as u32;
-    for at in 0..(final.len as i64) { let word = g.s.words[final.start + at]; g.s.words.push(word); }
-    for at in 0..(inner.len as i64) { let word = g.s.words[inner.start + at]; g.s.words.push(word); }
     let ty, error = g.types.tuple([state, inner.ty]);
     if error != Error.none { return neverVal(), error; }
     refine(g, f, m.typeOf(id), ty);
-    return Val { ty, start, final.len + inner.len }, Error.none;
+    let result, error = packTupleOrRecord(g, f, ty, g.saveVals([final, inner]), id);
+    return result, error;
 }
 // A 4-byte-aligned load or store at constant `offset`.
 fn memoryOp(g: Generator&, code: u8, offset: u32) {
@@ -1168,6 +1168,7 @@ fn leaveHandles(g: Generator&, f: Fn&, depth: u32) -> Error {
         if installed.depth < depth { break; }
         for ci in 0..(installed.cells_len as i64) {
             let hc = g.s.handle_cells[installed.cells_start + ci];
+            f.shared_blocks = SHARED_BLOCKS_SOME;
             let final, rerr = readFlat(g, f, hc.cell, 0, hc.ty, 0);
             if rerr != Error.none { return rerr; }
             if hc.outer_is_cell {

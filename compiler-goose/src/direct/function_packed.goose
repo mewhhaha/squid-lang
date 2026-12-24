@@ -2926,6 +2926,8 @@ recursive fn tryEmitSplitSumMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, 
     let use_br_table = flat.ok && flat.arm_count >= 3 && (cases.len as i64) <= 64;
 
     if use_br_table {
+        // Per merge, a binding of handler state that some arm wrote.
+        var state_bind: u32[16] = [0; 16];
         var tbl_arm: i64[64] = [-1; 64];
         for ai in 0..flat.arm_count { tbl_arm[flat.arms[ai].ci] = ai; }
         let num_arms = flat.arm_count + (if flat.has_wild { 1 } else { 0 });
@@ -2977,9 +2979,11 @@ recursive fn tryEmitSplitSumMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, 
                 }
                 for at in 0..merges_len {
                     let binding = if is_wild_arm { flat.wild_merge_bind[at] } else { flat.arm_merge_bind[ai * 16 + at] };
+                    let _, is_cell = withCellType(g, f, binding);
+                    if is_cell { state_bind[at] = binding; }
                     let value, present = bindGet(g, f, binding);
                     if present {
-                        let derr = deliver(g, f, value, merged + (at as u32), id);
+                        let derr = deliverMerge(g, f, binding, value, merged + (at as u32), id);
                         if derr != Error.none { return neverVal(), false, derr; }
                     }
                 }
@@ -2993,15 +2997,10 @@ recursive fn tryEmitSplitSumMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, 
         close(g, f);
         let pm .= g.units[f.unit - 1];
         for merge, at in pm.branchMerges(id) {
+            if state_bind[at] != 0 && mergeStateCell(g, f, merge.result, state_bind[at], 0) { continue; }
             let slot = g.s.slots[merged + at];
             if slot.present {
                 bindPut(g, f, merge.result, slot.value);
-                let ct1, ok1 = withCellType(g, f, merge.then_binding);
-                if ok1 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
-                else {
-                    let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                    if ok2 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
-                }
             }
         }
         if !falls { return neverVal(), true, Error.none; }
@@ -3074,7 +3073,7 @@ recursive fn tryEmitSplitSumMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, 
                     let binding = if arm_index == 0 { merge.then_binding } else { merge.else_binding };
                     let value, present = bindGet(g, f, binding);
                     if present {
-                        let derr = deliver(g, f, value, merged + (at as u32), id);
+                        let derr = deliverMerge(g, f, binding, value, merged + (at as u32), id);
                         if derr != Error.none { return neverVal(), false, derr; }
                     }
                 }
@@ -3087,15 +3086,10 @@ recursive fn tryEmitSplitSumMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, 
     close(g, f);
     let pm .= g.units[f.unit - 1];
     for merge, at in pm.branchMerges(id) {
+        if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
         let slot = g.s.slots[merged + at];
         if slot.present {
             bindPut(g, f, merge.result, slot.value);
-            let ct1, ok1 = withCellType(g, f, merge.then_binding);
-            if ok1 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct1); }
-            else {
-                let ct2, ok2 = withCellType(g, f, merge.else_binding);
-                if ok2 { squid_support_intmap::put(g.s.map_pool, f.with_cells, merge.result, ct2); }
-            }
         }
     }
     if !falls { return neverVal(), true, Error.none; }
