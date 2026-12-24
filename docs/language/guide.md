@@ -2665,15 +2665,15 @@ helpers `fs.read_string`, `fs.write_string` and `fs.append_string` take
 ownership of the path. `env.get_var_or` takes both the key and the fallback
 and returns the fallback directly when the key is missing.
 
-An effect handler can also read a view immediately. For example, the
-standard test handler writes the four views in `test.Failure` into its
-report before resuming the test. It copies a group name once because the
-name must stay available for later failures.
-
-A handler may also keep a view, and it does not matter whether the operation
+A handler may keep a view, and it does not matter whether the operation
 is performed directly or in a function that was called. After a call whose
 effects include an operation that takes a view, the arrays behind the views
-in its arguments therefore stay shared. Write to a `.copy` instead.
+in its arguments, or captured by a closure that performs the operation,
+therefore stay shared. Write to a `.copy` instead. The type of the called
+function decides: a row such as `! { Stash }` names every operation of
+`Stash`, and a callback with an open row (`! {| e}`) that is given a view may
+keep it. An operation that takes an owned value (`#[T]`) avoids this, and
+`test.Test` works that way.
 
 An owned `#[T]` supports in-place `@storage.push` (which returns the updated `#[T]`,
 wrapped in the prelude as `items := self.push value`), `@storage.pop`, and

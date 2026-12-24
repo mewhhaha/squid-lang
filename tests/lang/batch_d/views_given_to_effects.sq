@@ -38,6 +38,30 @@ func summed (n: U32): U32 ! {Stash} =>
   b[0] := 50
   return q + b[0]
 
+type Tick is effect = { tick: U32 -> Unit }
+const clock: Tick = handler run:
+  func tick n => return ()
+  try:
+    return use run ()
+  catch cost:
+    return 0
+
+// The type of `size` says that it only ticks.
+func measured (n: U32): U32 ! {Tick, Stash} =>
+  let b = #[n, 2]
+  let size = func (v: &[U32]): U32 ! {Tick} =>
+    use Tick.tick 1
+    return v.length
+  let one = #[1u32]
+  use Stash.put &one[..]
+  use k <- size &b[..]
+  b := self.push k
+  return b.length
+
+func push_new (xs: own #[U32]) -> (f: &[U32] -> U32): #[U32] =>
+  use y <- f &xs[..]
+  return xs.push y
+
 @[test.suite]
 test "a view given to an effect leaves other arrays free":
   use test.eq "copy" 107 ((copied.handle keep).run 7)
@@ -49,3 +73,17 @@ test "an array read for a check can change afterwards":
   use test.holds_not "before" (iter.from_view bytes |> iter.any (func x => x <= 32u8))
   bytes[20] := ' '
   use test.holds "after" (iter.from_view bytes |> iter.any (func x => x <= 32u8))
+
+@[test.suite]
+test "a view given to a check leaves the array free":
+  let bytes = #['a', 'b']
+  use test.eq_bytes "two" b"ab" &bytes[..]
+  bytes := self.push 'c'
+  use test.eq_bytes "three" b"abc" &bytes[..]
+  bytes := Array.truncate self 0
+  use test.is_empty "none" &bytes[..]
+
+@[test.suite]
+test "a function whose type has no such effect keeps nothing":
+  use test.eq "local" 4 (((func () => return use (measured.handle clock).run 7).handle keep).run ())
+  use test.eq "callback" #[1u32, 2, 2] (push_new #[1, 2] (func (v: &[U32]): U32 => v.length))

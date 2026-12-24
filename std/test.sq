@@ -4,11 +4,11 @@ import { Format } from "./text"
 import * as text from "./text"
 import * as simd from "./simd"
 
-pub type Failure is data = $Failure { label: &[U32], message: &[U32], expected: &[U32], actual: &[U32] }
+pub type Failure is data = $Failure { label: Text, message: Text, expected: Text, actual: Text }
 pub type Test is effect = {
   pass: Unit -> Unit,
   fail: Failure -> Unit,
-  push_group: &[U32] -> Unit,
+  push_group: Text -> Unit,
   pop_group: Unit -> Unit,
 }
 pub type Report = #[U32]
@@ -24,10 +24,10 @@ func append_field (value: &[U32]) -> (out: own Report): Report =>
 func append_failure (group: Text) -> (failure: Failure) -> (out: own Report): Report =>
   let packet = append_field (&group[..]) out
   packet[3] := packet[3] + 1
-  packet := append_field failure.label self
-  packet := append_field failure.message self
-  packet := append_field failure.expected self
-  return append_field failure.actual packet
+  packet := append_field (&failure.label[..]) self
+  packet := append_field (&failure.message[..]) self
+  packet := append_field (&failure.expected[..]) self
+  return append_field (&failure.actual[..]) packet
 
 func run_with_effects (body: Unit -> Unit ! { Test | e }): Report ! {| e} =>
   let reporter: Test = handler run:
@@ -37,7 +37,7 @@ func run_with_effects (body: Unit -> Unit ! { Test | e }): Report ! {| e} =>
 
     func pass () => passed := self + 1
     func fail failure => packet := append_failure (text.join " / " groups) failure self
-    func push_group name => groups := Array.push self name.to_array
+    func push_group name => groups := Array.push self name.copy
     func pop_group () => groups := if self.length > 0 then Array.truncate self (self.length - 1) else self
 
     try:
@@ -53,18 +53,17 @@ pub func suite (body: Unit -> Unit ! { Test | e }): (Unit -> Report ! {| e}) =>
   func () => return use run_with_effects body
 
 pub func group (name: Text) -> (body: Unit -> Unit ! { Test }): Unit ! { Test } =>
-  use Test.push_group (&name[..])
+  use Test.push_group name.copy
   use body ()
   use Test.pop_group ()
   return ()
 
 func mismatch (label: Text) -> (message: Text) -> (expected: Text) -> (actual: Text): Unit ! { Test } =>
-  // The handler serializes the four views before resuming the test.
   use Test.fail ($Failure {
-    label: &label[..],
-    message: &message[..],
-    expected: &expected[..],
-    actual: &actual[..],
+    label: label.copy,
+    message: message.copy,
+    expected: expected.copy,
+    actual: actual.copy,
   })
   return ()
 
