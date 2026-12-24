@@ -40,9 +40,9 @@ io traits (n: U32): #[U32] =>
 io containers (n: U32): #[U32] =>
   let box = $Box { items: #[n] }
   let twin: Box #[U32] = Twin.twin box
-  let row: #[U32] = Take.take twin
+  let row: #[U32] = Take.take (@copy box)
   let more = grow row
-  return #[more.length, more.at 0, box.items.length, box.items.at 0]
+  return #[more.length, twin.items.at 0, box.items.length, box.items.at 0]
 
 io closures (n: U32): #[U32] =>
   let box = $Box { items: #[n] }

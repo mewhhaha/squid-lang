@@ -450,6 +450,43 @@ io run""")
                 guest = refused.replace("Get [Box a, a] = { get: func b => b.items }", "Get [Box a, U32 -> a] = " + body)
                 self.compile(guest, code)
 
+    def test_trait_member_takes_its_input_over(self):
+        source = """type Box a is data = $Box { items: a }
+func grow (own row: #[U32]) => row.push 9u32
+type Take [a, b, c] is trait = { take: a -> own b -> c }
+const Box.Take: Take [HEAD] = { take: func k -> b => b.items }
+func pull k -> (own b) => Take.take k b
+
+io run (n: U32): U32 =>
+  let box = $Box { items: #[n] }
+  let row: #[U32] = CALL
+  return (grow row).length + box.items.length
+"""
+        for head in ("Box a, Box a, a", "Box #[U32], Box #[U32], #[U32]"):
+            source_ = source.replace("HEAD", head)
+            with self.subTest(head=head):
+                self.compile(source_.replace("CALL", "Take.take box (@copy box)"))
+                self.assertEqual(cli("run", self.module, "run", "5"), "3")
+                self.compile(source_.replace("CALL", "Take.take (@copy box) box"), "spent_value")
+                self.compile(source_.replace("k -> b => b.items", "k -> b => k.items")
+                             .replace("CALL", "Take.take box (@copy box)"), "result_not_owned")
+                lent = source_.replace("io run", "func edit (x: Box #[U32]): #[U32] => TAKE\n\nio run").replace("CALL", "edit box")
+                for call in ("Take.take (@copy x) x", "pull (@copy x) x"):
+                    self.compile(lent.replace("TAKE", call), "own_argument")
+
+    def test_reverse_operator_in_a_helper(self):
+        self.compile("""type Box a is data = $Box { items: a }
+func Box.radd (n: U32) -> (b: Box a): a => b.items
+func grow (own row: #[U32]) => row.push 9u32
+func add n -> x => n + x
+
+io run (n: U32): U32 =>
+  let box = $Box { items: #[n] }
+  return edit box
+
+func edit (x: Box #[U32]) => (grow (add 3u32 x)).length
+""", "own_argument")
+
     def test_partial_reader_given_to_an_inferred_member(self):
         source = (FIXTURES / "trait_results.sq").read_text()
         part = source.replace("fresh box -> k => box.fresh k", "fresh box -> k => box.part k")

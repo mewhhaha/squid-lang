@@ -5516,6 +5516,25 @@ recursive fn argumentLoan<C>(context: C&, m: const Module&, binding: u32, positi
     }
     return 0;
 }
+// What a method such as `radd`, which `name` calls on its right operand, can
+// return of that operand.
+recursive fn reverseMember(self_: Analyzer&, m: const Module&, receiver: u32, name: u32, budget: i64&) -> u32 {
+    let ty = storage::unwrapShared(m.types, receiver);
+    let identity, known = receiverIdentity(m, ty);
+    let operator = m.fieldSpelling(name);
+    if !known || !operator.present { return 0; }
+    for method in m.associated {
+        if method.identity != identity { continue; }
+        let spelling = m.fieldSpelling(method.member);
+        if !spelling.present || !isReverse(spelling.value, operator.value) { continue; }
+        let binding = memberForIdentity(self_, m, identity, method.member);
+        if binding != 0 { return argumentLoan(self_, m, binding, 1, ty, budget); }
+    }
+    return 0;
+}
+fn isReverse(name: const u8[:], operator: const u8[:]) -> bool {
+    return name.len == operator.len + 1 && name[0] == 'r' && name[1..] == operator;
+}
 recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, member: u32, raw: u32, applied: bool, budget: i64&) -> u32 {
     let ty = storage::unwrapShared(m.types, receiver);
     let shape = m.types.node(ty);
@@ -5566,6 +5585,12 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
             var part = receiver;
             if receiver != unknown_borrow { part = context.borrowedMember(m, receiver, goal.name, input, operator || result != goal.result, budget); }
             let carried = projectedLoan(context, m, binding, result, output, part, budget);
+            if carried != 0 { return carried; }
+        }
+        // In `3 + x` it can be a method of the right operand.
+        if operator && goal.other == input && goal.ty != input && receiver != unknown_borrow {
+            let part = context.reverseMember(m, receiver, goal.name, budget);
+            let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget);
             if carried != 0 { return carried; }
         }
         if goal.kind != types::ObligationKind.callee_use { continue; }

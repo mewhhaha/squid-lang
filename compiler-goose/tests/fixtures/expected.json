@@ -9772,10 +9772,10 @@
     {
      "body_elaborations": 22,
      "body_lowerings": 27,
-     "check_occurs_steps": 308,
+     "check_occurs_steps": 309,
      "checker": {
       "associated_steps": 3352,
-      "inference_steps": 3716,
+      "inference_steps": 3719,
       "instantiations": 59,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9786,7 +9786,7 @@
       "shared_uses": 2,
       "use_expansions": 2
      },
-     "core_nodes": 22431,
+     "core_nodes": 22433,
      "effect_rows": 175,
      "emitted_functions": 42,
      "filename": "trait_results.sq",
@@ -9795,17 +9795,17 @@
      "kind": "compilation",
      "row_versions": 104,
      "shared_modules": 0,
-     "source_bytes": 258288,
+     "source_bytes": 258301,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 27068,
-     "type_nodes": 1635,
-     "type_versions": 195,
-     "wasm_bytes": 8210
+     "syntax_nodes": 27071,
+     "type_nodes": 1642,
+     "type_versions": 196,
+     "wasm_bytes": 8377
     }
    ],
-   "wasm_bytes": 8210,
-   "wasm_sha256": "6ddd756926eaf06439f3208a7bc6fe7e2c920e64c40feb517f24a975024ca030"
+   "wasm_bytes": 8377,
+   "wasm_sha256": "8dbf0c8cd6a6479c78b1982b12a589026bf0f4cc7b62cfa3603550fdf1b556ef"
   },
   "trait_results_refused.sq": {
    "exit": 1,

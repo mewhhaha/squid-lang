@@ -2943,11 +2943,15 @@ of the function's type at once. Given only some, the function would hold
 the value for any number of calls (`own_function_value`); so does
 `value.member` without its arguments.
 
+A trait says it in the member's type: `take: own a -> b`. A call of the
+member gives that argument away, and an implementation written in place,
+`{ take: func box => box.items }`, owns its parameter.
+
 What is not built yet:
 
-- `own` on a trait member, an implementation member or a member an
-  operator stands for (`World.add` for `+`) is `own_parameter`. So is
-  `own` in a type anywhere but a function type's parameter.
+- `own` on a member an operator stands for (`World.add` for `+`) is
+  `own_parameter`. So is `own` in a type anywhere but a function type's
+  parameter.
 - A function that takes a parameter over cannot return a function to be
   called later: its type's arguments are all given in the one call.
 
