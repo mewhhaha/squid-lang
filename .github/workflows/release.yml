@@ -272,28 +272,30 @@ jobs:
 
           ### What's new since 0.22.1
 
-          Squid now refuses programs that wrote to data someone else still held. Those programs compiled before and could give wrong results. Some correct programs are refused too. Most edits are one `.copy` or one `own`, and they also work on 0.22.
+          Squid now refuses programs that wrote to data someone else still held. Those programs compiled before and could give wrong results. Some correct programs are refused too. Most edits are one `own` or one copy: `xs.copy` for arrays, `@copy value` for records and opaque types. They also work on 0.22.
 
           **Update your code**
 
-          - **Take a `BitSet`, `Map` or other opaque value as `own` before you change it.** `func edit (x: bitset.BitSet) => x.insert 2` changed the set that its caller still held. It now reports `own_argument`. Write `func edit (own x: bitset.BitSet) => ...`, or change a copy (#207).
+          - **An opaque value such as a `BitSet` follows the ownership rules of the array inside it.** `func edit (x: bitset.BitSet) => x.insert 2` changed the set that its caller still held, and `let old = set` followed by `set := self.insert 2` changed `old`. Both now report `own_argument`. Write `func edit (own x: bitset.BitSet) => ...`, and pass `@copy set` if the caller still needs its set. This also holds for opaque types that you declare (#207).
 
-          - **`own` also holds for methods with pattern parameters and for operators.** A method call with a pattern parameter could change a borrowed value without an error. An operator with an `own` parameter behind a pattern now reports `own_parameter` (#208).
-
-          - **An array stays shared after a function gives a view of it to an effect.** The handler may keep the view, so a later write in the caller now reports `own_argument` or `aliased_update`. Write to a copy, or pass a copy (#213):
+          - **An array stays shared after a call that may give a view of it to an effect.** The handler may keep the view, so a later write in the caller now reports `own_argument` or `aliased_update`. Write to a copy, or pass a copy (#213):
 
             ```squid
             use q <- leak &b[..]      // leak gives its view to an effect
             b := self.replace 0 100   // the handler saw 100 instead of the old value
             ```
 
-            This also refuses correct programs whose handler does not keep the view. `test.Test` now takes owned `Text` instead of `&[U32]`. That only matters for a handler or a `test.Failure` that you write yourself.
+            The compiler can't always see that nobody keeps the view, so it also refuses correct programs. The most likely one lends a reused buffer to a callback without a type, or with an open effect row such as `! {| e}`. Give the callback a type without effects, or pass `&row.copy[..]`.
 
-          - **`break` and `continue` in a handler stay in the handler.** In a `try` clause they could leave the wrong loop. They now report `break_scope` (#209).
+            `test.Test` now takes owned `Text` instead of `&[U32]`. Update handlers for it and any `test.Failure` that you write yourself. In a `test` block, a helper that takes both a view and a function still keeps the array shared.
 
-          - **A local function with `return[name]` can't be called through a table**, for example from an array of functions. The build now reports it. Such programs trapped when the jump ran, but a program that never jumped worked (#210).
+          - **`own` also holds for methods with pattern parameters.** A method call with a pattern parameter could change a borrowed value. It now reports `own_argument`. An operator with an `own` parameter behind a pattern reports `own_parameter`: drop the `own` and copy inside the operator (#208).
 
-          - **Types nested more than 64 levels deep are refused**, and so is a type that contains itself with a larger argument at every level. The second crashed the compiler (#212).
+          - **`break` and `continue` in a handler stay in the handler.** In a `try` clause they could leave or repeat a loop of the function that installed the handler. They now report `break_scope` or `continue_scope` (#209).
+
+          - **A local function with `return[name]` can't be called through a large table**, for example from an array of nine or more functions. `squid build` now reports `storage_unsupported`. Such programs trapped when the jump ran, but a program that never jumped worked (#210).
+
+          - **Generic types nested more than 64 levels deep are refused**, and so is a type that contains itself with a larger argument at every level. `squid build` reports `storage_unsupported`. The second kind crashed the compiler (#212).
 
           **Fixes**
 
@@ -303,7 +305,7 @@ jobs:
 
           **Toolchain**
 
-          - Squid now uses wtime __WTIME__, up from v0.18.46. Hashing and ciphers in native x64 programs take 15 to 49% less time.
+          - Squid now uses wtime __WTIME__, up from v0.18.46. Long runs of integer arithmetic, such as hashing, run faster in native x64 programs. SHA-256 from `std/crypto` takes about 5% less time.
           - The compiler is built with goosew __GOOSEW__, which no longer drops some bounds checks (#214).
 
           ### Inside the archive
