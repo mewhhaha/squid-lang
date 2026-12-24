@@ -307,7 +307,9 @@ DataField   = Tag* LowerName ":" Type ("=" Expression)?
   payload (use a tuple or `{ ... }` named fields for multiple values). Named
   fields may specify pure module-level defaults (`hp: F32 = 100.0`).
 - **Opaque** (`is opaque`): nominal wrapper with one private constructor `$Name`,
-  erased at runtime with zero allocation overhead.
+  erased at runtime with zero allocation overhead. Hiding the representation
+  does not relax ownership: an opaque type owns and borrows whatever its
+  representation does, in every module (Section 9.3).
 - **Type members**: `type Pool.Id = U32` lives in `Pool`'s namespace.
 - **Packed bitfields (`@[packed]`):** A single-constructor `is data` record annotated with `@[packed]` or `@[packed(U8|U16|U32|U64)]` packs `Bool`, integer, flat enum, and range-typed (`0..=15`) fields bit-tightly into a single machine word with static width verification and zero runtime overhead.
 - **Structural derives (`@[derive(...)]`):** `@[derive(Eq, Hash, Ord, Codec)]` synthesizes standard trait implementations (`std/equality`, `std/hash`, `std/ord`, `std/codec`) for `is data` records and sums.

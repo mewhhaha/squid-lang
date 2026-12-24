@@ -552,7 +552,7 @@ fn putPersistentInterface(writer:Writer&,iface:iface::Interface) {
         if n.identity.unit!=0 && n.identity.unit!=iface.unit && !n.is_opaque && n.alias==0 && n.declaration==0 &&
            n.parameters.len==0 && n.variables.len==0 && n.patterns.len==0 && n.parameter_names.len==0 && n.alias_rows.len==0 &&
            n.parameters.start==0 && n.variables.start==0 && n.patterns.start==0 && n.parameter_names.start==0 && n.alias_rows.start==0 {
-            let has_storage=n.storage.kind!=squid_backend_opaque_storage::Kind.unknown || n.storage.parameter!=0 || n.storage.selector!=0;
+            let has_storage=n.storage.kind!=squid_backend_opaque_storage::Kind.unknown || n.storage.parameter!=0 || n.storage.selector!=0 || n.storage.parts!=0;
             var flags:u8=0;
             if n.affine {flags|=1;}
             if n.has_usage {flags|=2;}

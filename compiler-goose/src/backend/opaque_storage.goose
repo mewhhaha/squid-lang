@@ -4,10 +4,22 @@ namespace opt = squid_support;
 import parse.ast;
 import check.types;
 import check.frozen_types;
+import check.storage_types;
 import support.option;
 
 enum Kind { unknown, unit, boolean, unsigned32, floating32, reference, parameter }
-struct Storage { kind: Kind = Kind.unknown, parameter: u32 = 0, selector: u32 = 0 }
+struct Storage { kind: Kind = Kind.unknown, parameter: u32 = 0, selector: u32 = 0, parts: u32 = 0, given: u32 = 0, carried: u32 = 0 }
+// What a value of the type can hold, for the modules that cannot see its
+// representation: `parts` from the declaration itself, and as bit masks over
+// the declaration's variables, `given` for those held outright and `carried`
+// for those held anywhere, such as in an array. No bit at all means that the
+// question was not answered.
+const part_known: u32 = 1;
+const part_owner: u32 = 2;
+const part_borrower: u32 = 4;
+const part_writable: u32 = 8;
+const part_unknown: u32 = 16;
+struct Parts { bits: u32 = 0, given: u32 = 0, carried: u32 = 0 }
 fn kindCode(kind: Kind) -> u8 {
     for value, index in [Kind.unknown, Kind.unit, Kind.boolean, Kind.unsigned32, Kind.floating32, Kind.reference, Kind.parameter] { if value == kind { return index as u8; } } abort("invalid opaque storage kind");
 }
@@ -24,6 +36,98 @@ fn infer<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], c
     if !nominal.is_opaque || constructor_ids.len != 1 { return Storage {..}; }
     return inferPayload(source, nominals, constructors, constructors[constructor_ids[0]].payload, nominal.parameters, remaining);
 }
+fn parts<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], nominal_index: u32, remaining: i64&) -> Parts {
+    var active: u32[>..<] = [];
+    var result = nominalParts(source, nominals, constructors, nominal_index, active, 0, remaining);
+    result.bits |= part_known;
+    return result;
+}
+fn unreadable() -> Parts { return Parts { bits: part_unknown, ..}; }
+fn join(left: Parts&, right: Parts) { left.bits |= right.bits; left.given |= right.given; left.carried |= right.carried; }
+recursive fn nominalParts<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], index: u32, active: u32[>..<]&, depth: i64, remaining: i64&) -> Parts {
+    let nominal = nominals[index];
+    if nominal.storage.parts != 0 { return Parts { bits: nominal.storage.parts & ~part_known, given: nominal.storage.given, carried: nominal.storage.carried }; }
+    if nominal.alias != 0 || (nominal.is_opaque && nominal.constructors.len == 0) { return unreadable(); }
+    // A recursive occurrence holds nothing that its first expansion lacks.
+    for outer in active { if outer == index { return Parts {..}; } }
+    active.push(index);
+    var result = Parts {..};
+    for constructor in source.list(nominal.constructors) {
+        let payload = constructors[constructor].payload;
+        if payload != 0 { join(result, typeParts(source, nominals, constructors, payload, nominal.variables, active, depth + 1, remaining)); }
+    }
+    active.resize(active.len - 1);
+    return result;
+}
+recursive fn typeParts<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], original: types::Id, variables: types::List, active: u32[>..<]&, depth: i64, remaining: i64&) -> Parts {
+    if depth >= 64 || remaining <= 0 { return unreadable(); } remaining--;
+    let ty = source.head(original, 0); let node = source.node(ty);
+    if node.tag == types::Tag.unit || node.tag == types::Tag.boolean || types::isNumeric(node.tag) || node.tag == types::Tag.never || node.tag == types::Tag.rigid || node.tag == types::Tag.bound { return Parts {..}; }
+    if node.tag == types::Tag.variable {
+        for variable, index in source.list(variables) {
+            if source.head(variable, 0) != ty { continue; }
+            if index >= 32 { return unreadable(); }
+            let bit = (1 as u32) << (index as! u32);
+            return Parts { given: bit, carried: bit, ..};
+        }
+        return Parts {..};
+    }
+    if node.tag == types::Tag.function { return Parts { bits: part_borrower, ..}; }
+    if node.tag == types::Tag.usage { return typeParts(source, nominals, constructors, node.a, variables, active, depth + 1, remaining); }
+    if node.tag == types::Tag.array { return stored(typeParts(source, nominals, constructors, node.a, variables, active, depth + 1, remaining)); }
+    if node.tag == types::Tag.product {
+        var result = Parts {..};
+        for item in source.list(types::List { start: node.a, len: node.b , ..}) { join(result, typeParts(source, nominals, constructors, item, variables, active, depth + 1, remaining)); }
+        return result;
+    }
+    if node.tag == types::Tag.record {
+        var result = Parts {..};
+        for index in 0..node.b { join(result, typeParts(source, nominals, constructors, source.recordField(node, index).ty, variables, active, depth + 1, remaining)); }
+        return result;
+    }
+    if node.tag != types::Tag.nominal { return unreadable(); }
+    if squid_check_storage_types::isLengthLiteral(node.a, node.b) || squid_check_storage_types::isLenOp(node.a, node.b) || squid_check_storage_types::isDomainWord(node.a, node.b) ||
+       (node.a == 0xffffffff && (node.b == squid_check_storage_types::int_domain || node.b == squid_check_storage_types::str_domain || node.b == squid_check_storage_types::domain_seg)) { return Parts {..}; }
+    let arguments = source.nominalArguments(node);
+    let storage = squid_check_storage_types::identity(node.a, node.b);
+    if storage.present {
+        let kind = storage.value;
+        if kind == squid_check_storage_types::shared || kind == squid_check_storage_types::bounded_index { return Parts {..}; }
+        var held = Parts {..};
+        for argument in arguments { join(held, typeParts(source, nominals, constructors, argument, variables, active, depth + 1, remaining)); }
+        if squid_check_storage_types::isFixedOrShaped(kind) || kind == squid_check_storage_types::min_length_array || kind == squid_check_storage_types::packed || kind == squid_check_storage_types::seq { return stored(held); }
+        return Parts { bits: part_borrower | (held.bits & part_unknown), carried: held.carried, ..};
+    }
+    if node.a == 0xffffffff { return unreadable(); }
+    for nominal, index in nominals {
+        if nominal.identity.unit != node.a || nominal.identity.decl != node.b { continue; }
+        let inner = nominalParts(source, nominals, constructors, index as u32, active, depth, remaining);
+        var result = Parts { bits: inner.bits, ..};
+        for variable, at in source.list(nominal.variables) {
+            if at >= 32 { result.bits |= part_unknown; break; }
+            let bit = (1 as u32) << (at as! u32);
+            if inner.carried & bit == 0 { continue; }
+            var actual: types::Id = 0;
+            for parameter, position in source.list(nominal.parameters) {
+                if position >= arguments.len { break; }
+                var ordinal: u32 = 0;
+                let found = select(source, parameter, arguments[position], Target { value: source.head(variable, 0), ..}, ordinal, depth + 1, remaining);
+                if found.present { actual = found.value.actual; break; }
+            }
+            if actual == 0 { result.bits |= part_unknown; continue; }
+            var held = typeParts(source, nominals, constructors, actual, variables, active, depth + 1, remaining);
+            if inner.given & bit == 0 { held = Parts { bits: held.bits & ~(part_owner | part_writable), carried: held.carried, ..}; }
+            join(result, held);
+        }
+        return result;
+    }
+    return unreadable();
+}
+// The parts of an array of what has the parts `held`.
+fn stored(held: Parts) -> Parts { return Parts { bits: held.bits | part_owner | part_writable, carried: held.carried, ..}; }
+// Whether two records agree on the lowering. The parts are left out: only
+// the declaring module can read them, so there is nothing to check them with.
+fn sameKind(left: Storage, right: Storage) -> bool { return left.kind == right.kind && left.parameter == right.parameter && left.selector == right.selector; }
 fn inferPayload<N, C>(source: squid_check_frozen_types::Source, nominals: const N[:], constructors: const C[:], payload: types::Id, parameters: types::List, remaining: i64&) -> Storage {
     var frames: Frame[256] = [Frame {..};256]; frames[0] = Frame { parameters: parameters, ..};
     return expression(source, nominals, constructors, payload, frames,0, 0, remaining, false, 0, Resolver { entries:default<const AuthorityEntry[:]>() , ..});
@@ -94,7 +198,7 @@ recursive fn expression<N, C>(source: squid_check_frozen_types::Source, nominals
     return Storage {..};
 }
 struct Selected { selector: u32, actual: types::Id }
-struct Target { by_ordinal: bool, value: u32 }
+struct Target { by_ordinal: bool = false, value: u32 }
 recursive fn select(source: squid_check_frozen_types::Source, parameter: types::Id, actual: types::Id, target: Target, ordinal: u32&, depth: i64, remaining: i64&) -> opt::Option<Selected> {
     if depth >= 256 || remaining == 0 { return opt::none<Selected>(); } remaining--;
     let node = source.node(source.head(parameter, 0));

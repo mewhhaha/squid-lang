@@ -2599,7 +2599,16 @@ fn importCatalog<C>(self_:Engine&,imported:const C&,slots:u32[>..<]&,start:i64,b
     if imported.kind==ImportedCatalog_kind.nominal {let index,err=self_.copyNominal(producer,imported.index);if err!=Error.none {return err;}if self_.catalogs.nominal_names.contains(key) {return self_.diagnostic(Code.duplicate_name,imported.origin);}self_.catalogs.nominal_names.insert(key,index);}
     else {let source=producer.constructors[imported.index];let copied,err=self_.copyNominal(producer,source.nominal);if err!=Error.none {return err;}let index:u32={let scalar_lookup_26 .= self_.catalogs.constructor_identities.get(source.identity);assert(scalar_lookup_26!=null);let scalar_value_26:u32=scalar_lookup_26;scalar_value_26};if self_.catalogs.constructor_names.contains(key) {return self_.diagnostic(Code.duplicate_name,imported.origin);}self_.catalogs.constructor_names.insert(key,index);}return Error.none;
 }
-fn prepareOpaqueStorage(self_:Engine&) {var remaining:i64=1000000;for nominal,index in self_.nominals {if !nominal.is_opaque || nominal.identity.unit!=self_.unit {continue;}self_.nominals[index].storage=squid_backend_opaque_storage::infer(borrowedTypeSource(self_.types),self_.nominals,self_.constructors,index as u32,remaining);}}
+fn prepareOpaqueStorage(self_:Engine&) {var remaining:i64=1000000;for nominal,index in self_.nominals {if !nominal.is_opaque || nominal.identity.unit!=self_.unit {continue;}let source=borrowedTypeSource(self_.types);var storage=squid_backend_opaque_storage::infer(source,self_.nominals,self_.constructors,index as u32,remaining);
+    var parts_left:i64=100000;var parts=squid_backend_opaque_storage::parts(source,self_.nominals,self_.constructors,index as u32,parts_left);
+    if self_.builtin_catalog || self_.prelude_unit==self_.unit {
+        // String exposes its bytes only through immutable views or copies,
+        // and a SeqCursor borrows its sequence.
+        let name=self_.pool.get(nominal.name);
+        if name=="String" {parts.bits&=~squid_backend_opaque_storage::part_writable;}
+        if name=="SeqCursor" {parts.bits=(parts.bits|squid_backend_opaque_storage::part_borrower)&~(squid_backend_opaque_storage::part_owner|squid_backend_opaque_storage::part_writable);parts.given=0;}
+    }
+    storage.parts=parts.bits;storage.given=parts.given;storage.carried=parts.carried;self_.nominals[index].storage=storage;}}
 fn constructorDiagnostic(self_:Engine&,symbol:u32,source:u32)->Error {let scalar_lookup_27 .= self_.catalogs.nominal_names.get(self_.catalogKey(symbol));if scalar_lookup_27 && self_.nominals[scalar_lookup_27].is_opaque && self_.nominals[scalar_lookup_27].identity.unit!=self_.unit {let index:u32=scalar_lookup_27;return self_.diagnostic(Code.private_access,source);}return self_.diagnostic(Code.unknown_constructor,source);}
 fn constructorType(self_:Engine&,index:u32)->u32,Error {return self_.constructorUse(index,false);}
 struct VisibilityContext {engine:Engine&}

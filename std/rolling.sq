@@ -15,7 +15,7 @@ pub func fold step -> initial -> (width: U32) -> values =>
   if @u32.eq width 0:
     return @panic "rolling requires a positive width"
   return $Fold { width, cursor: values.iter, step, initial, window: $Nothing }
-pub func Fold.iter (state: Fold [i, a, s, f]) => state
+pub func Fold.iter (state: own Fold [i, a, s, f]) => state
 pub func Fold.next (state: Fold [i, a, s, f]) => case state.window of
   $Nothing => do:
     let cursor = state.cursor
