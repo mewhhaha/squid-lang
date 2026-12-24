@@ -272,8 +272,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/regex.sq": {
-    "fmt": "7e55d6d2765e4d4f4940cb1d54de553dcd27a3ea464e75ed10c7058846e564de",
-    "lint": "002961cf49ee0ca003510b739c678153180cb44515244f89e04fcf1550e2932f"
+    "fmt": "4a8d4f2686eef5d93b89c3cdb2d6b27ea318e97a4c1f6d26bac29a993646c906",
+    "lint": "330b0241d7890798a207d2b04420582a87d7df469aca75e25807a7b136c30a34"
   },
   "std/ring.sq": {
     "fmt": "e342aeeb9cd150129825bfe62d02618c1c8e924ecc0fe331162ee2f1872659a5",
@@ -2092,7 +2092,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/regex.sq": {
-    "fmt": "928f5f78b71cb622ca9879d313174ce6632847d15987529ed296c8784ef2272a",
+    "fmt": "17d2ab655a756b182ea240d424213d95fbb8c11a0bd66ffcc5fd073d8b7a10c0",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/rejected/type_mismatch.sq": {

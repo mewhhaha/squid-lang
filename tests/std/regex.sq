@@ -4,6 +4,94 @@ import * as test from "std/test"
 import * as text from "std/text"
 
 func regex_checks (): Unit ! { test.Test } =>
+  // A nullable pattern has no required first byte. This holds across
+  // vector blocks, at a nonzero starting position and at EOF.
+  for pattern in #["a*", "a?", "a*?", "(?:b{0})|a"]:
+    let $Ok re = regex.compile pattern else: @panic "invalid nullable regex"
+    for n in #[0u32, 1, 15, 16, 17, 31, 32, 33, 64]:
+      let hay = @array.fill n 98u8
+      let spans = #[(i, i) | i <- 0..n + 1]
+      use test.eq "every empty span" spans (re.find_all hay)
+      use test.eq "each empty span once" (n + 1) (re.count hay)
+      use test.eq "cursor includes EOF" spans #[span | span <- regex.find_iter re hay]
+      use test.eq "resume in the middle" ($Just (n / 2, n / 2)) (re.find hay (n / 2))
+      use test.eq "past EOF" $Nothing (re.find hay (n + 1))
+
+  let $Ok nullable = regex.compile "a*" else: @panic "invalid nullable regex"
+  let input = @array.fill 64 98u8
+  let replaced = @array.generate 129 (func i => if i % 2 == 0 then 'X' else 'b')
+  use test.eq_bytes "preserve bytes between empty spans" replaced (nullable.replace_all b"X" input)
+  let pieces = #[if i == 0 or i == 65 then b"" else b"b" | i <- 0..66]
+  use test.eq "empty split keeps both ends" pieces (nullable.split input)
+
+  let $Ok dot = regex.compile "(?s).|a" else: @panic "invalid dot-all regex"
+  let $Ok plain = regex.compile ".|a" else: @panic "invalid dot regex"
+  let lines = @array.fill 64 10u8
+  use test.eq "dot-all includes newline" ($Just (0u32, 1u32)) (dot.find lines 0)
+  use test.eq "no skipped blocks" 64u32 (dot.count lines)
+  use test.eq "plain dot excludes newline" $Nothing (plain.find lines 0)
+  let $Ok mixed = regex.compile "a|b?" else: @panic "invalid mixed regex"
+  use test.eq "longer branch at same position" ($Just (0u32, 1u32)) (mixed.find input 0)
+  use test.eq "mixed branch at EOF" 65u32 (mixed.count input)
+
+  // Borrowed substrings use offsets relative to the view. Reading the
+  // cursor leaves the original position intact.
+  let $Ok token = regex.compile_string "a[bc]" else: @panic "pattern"
+  let window = b"ac..abac"
+  let cursor_start = token.find_iter (&window[2..])
+  let $Just (first, tail) = cursor_start.next else: @panic "first"
+  use test.eq "cursor starts at the slice" (2u32, 4u32) first
+  use test.eq "cursor suffix" #[(4u32, 6u32)] #[s | s <- tail]
+  use test.eq "cursor replay" #[(2u32, 4u32), (4u32, 6u32)] #[s | s <- cursor_start]
+
+  // Empty matches run one effect at each position, including EOF.
+  let (calls, changed) = @state.run 0u32 (func () =>
+    use result <- nullable.replace_with (func part =>
+      use count <- @state.get (func () => return 0u32)
+      use _ <- @state.set (count + part.length + 1)
+      return #[count.to_u8]) input
+    return result)
+  use test.eq "empty callbacks" 65u32 calls
+  let ordered = @array.generate 129 (func i => if i % 2 == 0 then (i / 2).to_u8 else 98u8)
+  use test.eq_bytes "empty callback order" ordered changed
+  let $Ok group = regex.compile "(a*)" else: @panic "pattern"
+  use test.eq "capture EOF" 65u32 (group.captures_all input).length
+  use test.eq_bytes "template on empty captures" replaced (group.replace_all_captures b"X$1" input)
+
+  // A long failed prefix must leave later starts available, including
+  // a match in the middle of the failed prefix.
+  let $Ok failed = regex.compile "a+b" else: @panic "pattern"
+  let $Ok alt = regex.compile "a+b|ac" else: @panic "pattern"
+  let $Ok lazy = regex.compile "a+b|ac+?" else: @panic "pattern"
+  let $Ok greedy = regex.compile "a+b|ac+" else: @panic "pattern"
+  let long = @array.fill 16384 97u8
+  use test.eq "long failed prefix" $Nothing (failed.find long 0)
+  for n in #[63u32, 64, 65, 66, 255]:
+    let sample = (@array.fill n 97u8).extend b"ccc"
+    use test.eq "resume inside prefix" ($Just (n - 1, n + 1)) (alt.find sample 0)
+    use test.eq "earliest short" ($Just (n - 1, n + 1)) (lazy.find sample 0)
+    use test.eq "earliest long" ($Just (n - 1, n + 3)) (greedy.find sample 0)
+
+  let boundary = #[0u8, 63, 64, 127, 128, 191, 192, 255]
+  let $Ok many = regex.compile_bytes ((#[91u8].extend boundary).push 93u8) else: @panic "pattern"
+  let alphabet = @array.generate 256 (func i => i.to_u8)
+  use test.eq "byte mask word edges" #[(b.to_u32, b.to_u32 + 1) | b <- boundary] (many.find_all alphabet)
+
+  // Uncaptured matching prefers the longest span at the first start.
+  // Capture traversal commits to the first alternative in pattern order.
+  let $Ok ordered_alt = regex.compile "a|aa" else: @panic "pattern"
+  use test.eq "longer ordinary span" #[(0u32, 2u32)] (ordered_alt.find_all b"aa")
+  let ordered_groups = #[#[$Just (0u32, 1u32)], #[$Just (1u32, 2u32)]]
+  use test.eq "advance by the selected capture" ordered_groups (ordered_alt.captures_all b"aa")
+  use test.eq_bytes "ordered capture template" b"<a><a>" (ordered_alt.replace_all_captures b"<$0>" b"aa")
+
+  let $Ok comma = regex.compile "," else: @panic "pattern"
+  use test.eq "UTF-8 segments" #["", "é", "🐙", ""] (comma.split_string ",é,🐙,")
+  let $Ok byte = regex.compile "(.)" else: @panic "pattern"
+  let $Just partial = byte.captures_string "é" 0 else: @panic "missing captures"
+  use test.eq "partial characters are invalid" #[$Nothing, $Nothing] partial
+  use test.eq "zero-width byte segments" #["", "", ""] (byte.split_string "é")
+
   // Every earlier 'a' is a candidate. Only the run ending at 'b' matches.
   for (pattern, width) in #[("aaaaaab|ddddddd", 7u32), ("a[bc]", 2u32)]:
     let $Ok re = regex.compile pattern else: @panic "invalid test regex"
@@ -14,7 +102,7 @@ func regex_checks (): Unit ! { test.Test } =>
       hay[last] := 98u8
       use test.eq "first match after rejected candidates" ($Just (start, end)) (regex.find re hay 3)
       use test.eq "past the only match" $Nothing (regex.find re hay (start + 1))
-      use test.eq "last possible match" ($Just (start, end)) (regex.find_view re hay[..end] 3)
+      use test.eq "last possible match" ($Just (start, end)) (regex.find re hay[..end] 3)
       hay[last] := 97u8
   case regex.compile_string "a" of
     $Err msg =>
@@ -191,14 +279,14 @@ func regex_checks (): Unit ! { test.Test } =>
     $Ok re =>
       use test.holds "dotall crosses newline" (re.is_match_string "a\n\nb")
 
-  // split_string, replace_with, find_view, FindIter
+  // split_string, replace_with, find, FindIter
   case regex.compile_string "[,;\\s]+" of
     $Err msg =>
       use test.holds msg false
     $Ok re =>
       use test.eq "split_string" #["one", "two", "three", "four"] (re.split_string "one, two;  three\tfour")
       let hv = b"a,b;c"
-      use test.holds "is_match_view" (re.is_match_view (&hv[..]))
+      use test.holds "is_match" (re.is_match (&hv[..]))
 
   case regex.compile_string "\\d+" of
     $Err msg =>
