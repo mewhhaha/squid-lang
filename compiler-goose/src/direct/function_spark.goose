@@ -386,6 +386,7 @@ struct SparkAffineLocal {
 
 // Fixed-capacity analysis/emission plan (zero heap allocations, Goose §7.8 safe).
 struct SparkVecPlan {
+    loop_id: u32 = 0, // 0 outside a loop that carries values
     spark_unit: u32 = 0,
     is_range: bool = false,
     iter_binding: u32 = 0,
@@ -541,6 +542,15 @@ fn lowerInEnv(g: Generator&, m: const Module&, tid: TId, env: Env) -> Ty, bool {
     return lowered, true;
 }
 
+// A value the loop carries differs between lanes, so it cannot be hoisted.
+fn carriedByLoop(plan: const SparkVecPlan&, m: const Module&, binding: u32) -> bool {
+    if plan.loop_id == 0 { return false; }
+    for carry in m.loopCarries(plan.loop_id) {
+        if carry.iteration == binding { return true; }
+    }
+    return false;
+}
+
 // Whether `expr_id` is a trap-free lane-invariant U32 expression (valid as a
 // range-affine stream offset or lane-invariant shift count).
 recursive fn isInvariantScalarExpr(
@@ -567,6 +577,7 @@ recursive fn isInvariantScalarExpr(
                     return plan.locals[vidx].invariant && plan.locals[vidx].tag == want_tag;
                 }
                 if m.unit == f.unit {
+                    if carriedByLoop(plan, m, ref.binding) { return false; }
                     let bound, present = bindGet(g, f, ref.binding);
                     if present {
                         let _, is_cell = withCellType(g, f, ref.binding);
@@ -1134,6 +1145,7 @@ recursive fn checkVecExpr(
                     return plan.locals[vidx].tag == want_tag;
                 }
                 if m.unit == f.unit {
+                    if carriedByLoop(plan, m, ref.binding) { return false; }
                     let bound, present = bindGet(g, f, ref.binding);
                     if present {
                         let _, is_cell = withCellType(g, f, ref.binding);
@@ -3689,7 +3701,7 @@ fn tryEmitVectorForLoop(
     var lead_bind_exprs: u32[8] = [0; 8];
     var lead_bind_tags: wasmty::Tag[8] = [wasmty::Tag.unit; 8];
     var lead_bind_len: i64 = 0;
-    plan = SparkVecPlan {};
+    plan = SparkVecPlan { loop_id: loop_id, .. };
     var matched = false;
 
     {
@@ -4741,6 +4753,7 @@ fn tryEmitVectorReductionLoop(
                     red_rhs_id[r_idx] = rhs;
                 } else if rref != 0 {
                     for ci2 in 0..red_count { if rref == red_iter[ci2] { return Error.none; } }
+                    for updated in t_ids[..t_len] { if rref == updated { return Error.none; } }
                     let _, is_cell = withCellType(g, f, rref);
                     if is_cell { return Error.none; }
                     red_kind[r_idx] = 3;
@@ -7989,7 +8002,7 @@ fn tryEmitArrayStreamVectorReduce(
     seed_flags: u32,
     complete: bool&,
 ) -> Error {
-    plan = SparkVecPlan {};
+    plan = SparkVecPlan { loop_id: loop_id, .. };
     if mayFork(g, f) || info.pattern == 0 || info.body == 0 { return Error.none; }
     var arr_base = range.base;
     var mem: u32 = 0;
@@ -8960,10 +8973,6 @@ fn tryEmitMaskedRangeU32ReduceImpl(
         if plan.streams_len != 0 { return Error.none; }
     }
 
-    // Lanes add up separately, so no part may read the running total.
-    let total = g.units[f.unit - 1].loopCarries(loop_id)[acc_ci].iteration;
-    if findHoistedScalar(plan, f.unit, total) >= 0 { return Error.none; }
-
     if has_callee && callee_target.binding != 0 {
         g.recordInlined(callee_target.unit, callee_target.binding);
     }
@@ -9121,10 +9130,10 @@ fn tryEmitRangeStreamOrMaskedReduce(
     seed_flags: u32,
     end_local: u32,
 ) -> Error {
-    plan = SparkVecPlan {};
+    plan = SparkVecPlan { loop_id: loop_id, .. };
     let zerr = tryEmitZippedStreamVectorReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, index, seed_flags, end_local);
     if zerr != Error.none { return zerr; }
-    plan = SparkVecPlan {};
+    plan = SparkVecPlan { loop_id: loop_id, .. };
     return tryEmitMaskedRangeU32ReduceImpl(plan, g, f, loop_id, info, iteration, carry_in_place, index, end_local);
 }
 
@@ -9571,7 +9580,7 @@ fn tryEmitVectorEscapeLoop(
     var post_exit_expr: u32[8] = [0; 8];
     var post_exit_len: i64 = 0;
 
-    plan = SparkVecPlan {};
+    plan = SparkVecPlan { loop_id: loop_id, .. };
     var matched = false;
 
     {
@@ -10239,7 +10248,7 @@ fn tryEmitAffineInitLoop(
     var s_step_b: u32[2] = [0; 2];
     var dst_b: u32[2] = [0; 2];
     var val_id: u32[2] = [0; 2];
-    plan = SparkVecPlan {};
+    plan = SparkVecPlan { loop_id: loop_id, .. };
     var matched = false;
 
     {

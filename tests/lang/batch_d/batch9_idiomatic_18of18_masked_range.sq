@@ -94,9 +94,52 @@ func chosen (limit: U32): U32 =>
       t := self + step
   return t
 
+func shifted (limit: U32): U32 =>
+  let t = 3u32
+  for i in 0..limit:
+    if (i >> t) % 2 == 1:
+      t := self + i
+  return t
+
+func words (limit: U32): U32 =>
+  let xs = @array.generate limit (func i => i * 2654435761)
+  let t = 3u32
+  for x in xs:
+    t := self + (x >> t)
+  return t
+
+func window (limit: U32): U32 =>
+  let xs = @array.generate limit (func i => i * 2654435761)
+  let t = 3u32
+  for x in &xs[1..]:
+    t := self ^ (x << t)
+  return t
+
+func bytes (limit: U32): U32 =>
+  let xs = @array.generate limit (func i => (i * 37).to_u8)
+  let t = 3u32
+  for x in xs:
+    t := self + (x.to_u32 >> t)
+  return t
+
+func pair (limit: U32): U32 =>
+  let flags = @array.generate limit (func i => i % 3 != 1)
+  let t = 3u32
+  let u = 1u32
+  for i in 0..limit:
+    if flags[i]:
+      t := self + i
+      u := self + t
+  return t ^ (u * 3)
+
 // Sixteen steps fill the first vector. The rest run in the scalar tail.
 @[test.suite]
 test "a guarded sum that reads its running total keeps the order of its steps":
   use test.eq "running total" #[241u32, 495, 2097111] #[running 15, running 16, running 40]
   use test.eq "parity" #[2u32, 2, 2] #[parity 15, parity 16, parity 40]
   use test.eq "chosen" #[174u32, 363, 98259] #[chosen 15, chosen 16, chosen 40]
+  use test.eq "shift count in the test" #[11u32, 11, 11] #[shifted 15, shifted 16, shifted 40]
+  use test.eq "shifted words" #[1697794022u32, 1715947627, 188819789] #[words 15, words 16, words 40]
+  use test.eq "shifted view" #[3074735499u32, 3058582923, 3270133131] #[window 15, window 16, window 40]
+  use test.eq "shifted bytes" #[8u32, 8, 8] #[bytes 15, bytes 16, bytes 40]
+  use test.eq "one total feeds another" #[800u32, 1065, 14725] #[pair 15, pair 16, pair 40]
