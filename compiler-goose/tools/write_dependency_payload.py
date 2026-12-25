@@ -35,6 +35,7 @@ ELEMENT_BYTES = {
     'squid_parse_ast::Span': 8,
     'squid_check_core::FieldName': 12,
     'squid_check_core::TypeTag': 28,
+    'squid_check_core::Invariant': 44,
     'squid_check_core::RuntimeName': 8,
     'squid_check_core::DeclarationDependencies': 20,
     'squid_check_core::BindingRef': 8,

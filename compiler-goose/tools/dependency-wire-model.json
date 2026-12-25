@@ -458,6 +458,11 @@
           "type_tags"
         ],
         [
+          "invariants",
+          "[]check.core.Invariant",
+          "invariants"
+        ],
+        [
           "sparks",
           "[]check.core.SparkInfo",
           "sparks"
@@ -2342,6 +2347,26 @@
           "inline_hint",
           "u8",
           "inline_hint"
+        ],
+        [
+          "single_store",
+          "bool",
+          "single_store"
+        ],
+        [
+          "unstored_inputs",
+          "u32",
+          "unstored_inputs"
+        ],
+        [
+          "tag_guard_ctor",
+          "u32",
+          "tag_guard_ctor"
+        ],
+        [
+          "tag_guard_truth",
+          "bool",
+          "tag_guard_truth"
         ]
       ],
       "unwired": []
@@ -3235,6 +3260,92 @@
       "goose": "squid_check_core::TypeTag[:]",
       "children": [
         "check.core.TypeTag"
+      ]
+    },
+    {
+      "name": "check.core.Invariant",
+      "kind": "struct",
+      "goose": "squid_check_core::Invariant",
+      "fields": [
+        [
+          "nominal_index",
+          "u32",
+          "nominal_index"
+        ],
+        [
+          "ctor_tag",
+          "u32",
+          "ctor_tag"
+        ],
+        [
+          "lhs_slot",
+          "u32",
+          "lhs_slot"
+        ],
+        [
+          "lhs_const",
+          "u32",
+          "lhs_const"
+        ],
+        [
+          "rhs1_slot",
+          "u32",
+          "rhs1_slot"
+        ],
+        [
+          "rhs1_const",
+          "u32",
+          "rhs1_const"
+        ],
+        [
+          "rhs2_slot",
+          "u32",
+          "rhs2_slot"
+        ],
+        [
+          "rhs2_const",
+          "u32",
+          "rhs2_const"
+        ],
+        [
+          "rhs2_shift",
+          "u32",
+          "rhs2_shift"
+        ],
+        [
+          "cmp_op",
+          "u8",
+          "cmp_op"
+        ],
+        [
+          "rhs_op",
+          "u8",
+          "rhs_op"
+        ],
+        [
+          "lhs_is_len",
+          "bool",
+          "lhs_is_len"
+        ],
+        [
+          "rhs1_is_len",
+          "bool",
+          "rhs1_is_len"
+        ],
+        [
+          "rhs2_is_len",
+          "bool",
+          "rhs2_is_len"
+        ]
+      ],
+      "unwired": []
+    },
+    {
+      "name": "[]check.core.Invariant",
+      "kind": "slice",
+      "goose": "squid_check_core::Invariant[:]",
+      "children": [
+        "check.core.Invariant"
       ]
     },
     {

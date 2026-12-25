@@ -7114,90 +7114,20 @@ fn isPreludeDeepCopyExtend(self_: Analyzer&, m: const Module&, binding: u32, own
     if e0n.tag != types::Tag.variable { return false; }
     return sameSchemeType(m, e0.value, e1.value, 0);
 }
+// General cross-module single-store and unstored-input queries derived from
+// each callee's analyzed `capability_parameters` (zero hardcoded stdlib names).
 fn isKnownSingleStore(self_: Analyzer&, m: const Module&, binding: u32, ret_raw: u32) -> bool {
     if binding == 0 || binding >= m.bindings.len { return false; }
-    var r = unwrapUsage(m, ret_raw);
-    if r == 0 || r >= m.types.nodes.len { return false; }
-    let rn = m.types.node(r);
-    if rn.tag == types::Tag.product && rn.b == 2 {
-        let items = m.types.list(types::List { start: rn.a, len: rn.b });
-        if !holds(self_, m, items[1]) && !openType(self_, m, items[1]) {
-            r = unwrapUsage(m, items[0]);
-        } else if !holds(self_, m, items[0]) && !openType(self_, m, items[0]) {
-            r = unwrapUsage(m, items[1]);
-        } else {
-            return false;
-        }
-        if r == 0 || r >= m.types.nodes.len { return false; }
-    }
-    let cn = m.types.node(r);
-    let target = m.bindings[binding].target;
-    let target_unit = if target.unit == 0 { m.unit } else { target.unit };
-    // Built-in storage containers (`#[a]`, `%[a]`, `~[a]`, `#[n; a]`, `#[1..; a]`) owned by prelude methods.
-    if cn.tag == types::Tag.array || (cn.tag == types::Tag.nominal && storage::identity(cn.a, cn.b).present) {
-        return isPreludeUnit(self_, m, target_unit);
-    }
-    // Standard collection modules (`std/map`, `std/set`, `std/btree`, `std/pool`) operating on their own container nominal.
-    if cn.tag == types::Tag.nominal && cn.a != 0xffffffff {
-        let index, found = nominalIndex(self_, m, cn.a, cn.b);
-        if !found { return false; }
-        let nom = m.nominal(index);
-        if nom.identity.unit != target_unit { return false; }
-        let origin = m.name(nom.diagnostic_origin);
-        let name = m.name(nom.diagnostic_name);
-        if (name == "Map" || name == "BucketTable") && (origin.len == 0 || origin == "std/map" || origin == "map.sq" || bytesEndsWith(origin, "/map.sq")) { return true; }
-        if name == "Set" && (origin.len == 0 || origin == "std/set" || origin == "set.sq" || bytesEndsWith(origin, "/set.sq")) { return true; }
-        if (name == "BTreeMap" || name == "BTreeSet") && (origin.len == 0 || origin == "std/btree" || origin == "btree.sq" || bytesEndsWith(origin, "/btree.sq")) { return true; }
-        if name == "Pool" && (origin.len == 0 || origin == "std/pool" || origin == "pool.sq" || bytesEndsWith(origin, "/pool.sq")) { return true; }
-        if (name == "MinHeap" || name == "MaxHeap" || name == "PriorityQueue" || name == "MaxPriorityQueue") && (origin.len == 0 || origin == "std/heap" || origin == "heap.sq" || bytesEndsWith(origin, "/heap.sq")) { return true; }
-        if name == "Deque" && (origin.len == 0 || origin == "std/deque" || origin == "deque.sq" || bytesEndsWith(origin, "/deque.sq")) { return true; }
-        if (name == "Ring" || name == "RingBuffer") && (origin.len == 0 || origin == "std/ring" || origin == "ring.sq" || bytesEndsWith(origin, "/ring.sq")) { return true; }
-        if name == "Grid" && (origin.len == 0 || origin == "std/grid" || origin == "grid.sq" || bytesEndsWith(origin, "/grid.sq")) { return true; }
-    }
-    return false;
-}
-fn isMapKeyRemoval(self_: Analyzer&, m: const Module&, binding: u32, own_mask: u32, param_tys: const u32[:], arity: i64) -> bool {
-    let target = m.bindings[binding].target;
-    let target_unit = if target.unit == 0 { m.unit } else { target.unit };
-    var own_map_pos: i64 = -1;
-    var val_var: u32 = 0;
-    for pos in 0..arity {
-        if ((own_mask >> (pos as! u32)) & 1) == 0 { continue; }
-        let p = unwrapUsage(m, param_tys[pos]);
-        if p == 0 || p >= m.types.nodes.len { continue; }
-        let pn = m.types.node(p);
-        if pn.tag != types::Tag.nominal || pn.a == 0xffffffff { continue; }
-        let index, found = nominalIndex(self_, m, pn.a, pn.b);
-        if !found { continue; }
-        let nom = m.nominal(index);
-        if nom.identity.unit != target_unit { continue; }
-        let origin = m.name(nom.diagnostic_origin);
-        let name = m.name(nom.diagnostic_name);
-        let is_map = ((name == "Map" || name == "BucketTable") && (origin.len == 0 || origin == "std/map" || origin == "map.sq" || bytesEndsWith(origin, "/map.sq"))) ||
-            (name == "BTreeMap" && (origin.len == 0 || origin == "std/btree" || origin == "btree.sq" || bytesEndsWith(origin, "/btree.sq")));
-        if !is_map { continue; }
-        let given = m.types.nominalArguments(pn);
-        var matched: u32[16] = [0; 16];
-        if !matchNominalArgs(m, nom, given, matched) || m.types.list(nom.variables).len < 2 { continue; }
-        own_map_pos = pos;
-        val_var = matched[1];
-        break;
-    }
-    if own_map_pos < 0 || val_var == 0 { return false; }
-    for pos in 0..arity {
-        if pos == own_map_pos { continue; }
-        if occurs(m, val_var, param_tys[pos], false, 0) { return false; }
-    }
-    return true;
+    return m.bindings[binding].capability_parameters.single_store;
 }
 // Computes `(stored_mask, shell_own_mask, single_store)` for an `own` call:
 // - `stored_mask`: bit `i` set when non-`own` param `i` carries a scheme type variable
-//   that flows into the result and is instantiated to an owning type here.
+//   that flows into the result and is instantiated to an owning type here, and the
+//   callee's body actually stores param `i`.
 // - `shell_own_mask`: bit `i` set when `own` param `i` is a generic container whose outer
 //   shell can safely be mutated without `deep` element ownership (no `own` callback,
 //   no concrete nested owning storage, and result preserves the container shell).
-// - `single_store`: whether the callee is a known single-store stdlib container op that
-//   never duplicates a stored argument across multiple slots.
+// - `single_store`: whether the callee stores each non-`own` polymorphic param at most once.
 fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, own_mask: u32, arguments: const u32[:]) -> u32, u32, bool, i8 {
     if binding == 0 || binding >= m.bindings.len || !trusted(self_, m, binding) { return 0, 0, false, -1; }
     let scheme = m.bindings[binding].scheme;
@@ -7216,11 +7146,12 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
     let ret_ty = cursor;
     var stored_mask: u32 = 0;
     var any_own_callback = false;
-    let map_removal = isMapKeyRemoval(self_, m, binding, own_mask, param_tys[..arity], arity);
+    let unstored_mask = m.bindings[binding].capability_parameters.unstored_inputs;
     let deep_extend = isPreludeDeepCopyExtend(self_, m, binding, own_mask, param_tys[..arity], arity, ret_ty);
     for pos in 0..arity {
         if hasOwnCallback(m, param_tys[pos], 0) { any_own_callback = true; }
-        if map_removal || deep_extend { continue; }
+        if deep_extend { continue; }
+        if ((unstored_mask >> (pos as! u32)) & 1) != 0 { continue; }
         if ((own_mask >> (pos as! u32)) & 1) != 0 { continue; }
         if !holds(self_, m, m.typeOf(arguments[pos])) { continue; }
         for variable in variables {

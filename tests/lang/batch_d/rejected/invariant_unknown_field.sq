@@ -1,0 +1,5 @@
+// rejects: unsupported_attribute
+@[invariant(nope >= 1)]
+type BadField is opaque = { buf: #[U32] }
+
+pub func main (): U32 => 0

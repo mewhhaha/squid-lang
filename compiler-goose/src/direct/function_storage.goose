@@ -3731,6 +3731,10 @@ recursive fn tryEmitDirectRecordBind(g: Generator&, f: Fn&, binding: u32, rhs_id
     if rn.tag == core::Tag.record {
         rec_node = rhs_id;
     } else if rn.tag == core::Tag.construct && rn.b != 0 && m.node(rn.b).tag == core::Tag.record {
+        if !squid_direct_proven::isInvariantProven(f.unit, rhs_id) &&
+            hasConstructorInvariants(g, m, m.typeOf(rhs_id), m.constructor(rn.a).tag) {
+            return neverVal(), false, Error.none;
+        }
         rec_node = rn.b;
         is_ctor = true;
     } else {

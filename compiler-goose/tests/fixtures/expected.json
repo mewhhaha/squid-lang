@@ -540,7 +540,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 228,
-     "type_nodes": 493,
+     "type_nodes": 497,
      "type_versions": 56,
      "wasm_bytes": 9452
     }
@@ -1997,7 +1997,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 100,
-     "type_nodes": 296,
+     "type_nodes": 304,
      "type_versions": 31,
      "wasm_bytes": 5465
     }
@@ -4750,7 +4750,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 164,
-     "type_nodes": 332,
+     "type_nodes": 340,
      "type_versions": 56,
      "wasm_bytes": 5988
     }
@@ -5126,7 +5126,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 228,
-     "type_nodes": 542,
+     "type_nodes": 546,
      "type_versions": 61,
      "wasm_bytes": 9192
     }
@@ -5338,7 +5338,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 316,
-     "type_nodes": 634,
+     "type_nodes": 642,
      "type_versions": 93,
      "wasm_bytes": 8412
     }
@@ -5584,7 +5584,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 204,
-     "type_nodes": 562,
+     "type_nodes": 566,
      "type_versions": 61,
      "wasm_bytes": 7322
     }
@@ -6769,7 +6769,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 218,
-     "type_nodes": 495,
+     "type_nodes": 500,
      "type_versions": 67,
      "wasm_bytes": 7941
     }
@@ -6974,7 +6974,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 353,
-     "type_nodes": 597,
+     "type_nodes": 599,
      "type_versions": 94,
      "wasm_bytes": 7513
     }
@@ -7357,7 +7357,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 33641,
-     "type_nodes": 1802,
+     "type_nodes": 1806,
      "type_versions": 74,
      "wasm_bytes": 6468
     }
@@ -7398,7 +7398,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 35747,
-     "type_nodes": 5232,
+     "type_nodes": 5236,
      "type_versions": 676,
      "wasm_bytes": 49208
     }
@@ -8691,7 +8691,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 33969,
-     "type_nodes": 2740,
+     "type_nodes": 2744,
      "type_versions": 208,
      "wasm_bytes": 20835
     }
@@ -8732,7 +8732,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 38572,
-     "type_nodes": 3113,
+     "type_nodes": 3121,
      "type_versions": 193,
      "wasm_bytes": 16835
     }
@@ -9334,7 +9334,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 33648,
-     "type_nodes": 1678,
+     "type_nodes": 1682,
      "type_versions": 72,
      "wasm_bytes": 8181
     }
@@ -9758,7 +9758,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 2924,
-     "type_nodes": 1844,
+     "type_nodes": 1852,
      "type_versions": 231,
      "wasm_bytes": 13571
     }

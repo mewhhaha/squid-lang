@@ -1031,6 +1031,10 @@
     "fmt": "5ae07c783e6044f445bc05baeea8d7469c785c9a7b86e237e220ef7c5259f25a",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/checked_invariants_and_flow.sq": {
+    "fmt": "c510720d02d6f0e771c5def0c8d280ef46e0ce16e72ad37e97e7f66634dbb7cb",
+    "lint": "c62c184ee0778114494f67a414c00b649377f74087a11c64f96bab24bfe66531"
+  },
   "tests/lang/batch_d/closure_execution_constructors.sq": {
     "fmt": "ce581e973ea0deb7f14a55814ab9028df13a9ca4c8aa831d381aeb9facdf30ba",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
@@ -1557,6 +1561,14 @@
   },
   "tests/lang/batch_d/rejected/in_place_for_update_weakened_deep.sq": {
     "fmt": "787f9945a14d7fc51da01f023e3de3b424f86497d400986ad8de1078f1739dda",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/invariant_impossible.sq": {
+    "fmt": "5fd099f93c3847e4d75158f8032a959e07675cda9edf31caffe59017ed61db5f",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/invariant_unknown_field.sq": {
+    "fmt": "dba368fd945c5d2c87565a3c3767b3657db7b7539d62e0c87d825a7001f0d99c",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/iteration_alias_escapes.sq": {

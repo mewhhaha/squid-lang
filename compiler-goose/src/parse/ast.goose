@@ -727,6 +727,166 @@ fn isDeriveAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_
  }
  return false;
 }
+fn isInvariantAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> bool {
+ if attr_id == 0 || node(tree, attr_id).tag != tag_attribute { return false; }
+ let payload = node(tree, attr_id).a;
+ if payload == 0 { return false; }
+ let pn = node(tree, payload);
+ if pn.tag == tag_apply && pn.a != 0 {
+  let head = node(tree, pn.a);
+  if head.tag == tag_name { return pool.get(head.a) == "invariant"; }
+ }
+ return false;
+}
+
+struct InvariantTerm {
+ field: u32 = 0, // symbol id, or 0 for pure constant
+ is_len: bool = false,
+ const_val: u32 = 0,
+ valid: bool = false,
+}
+struct ParsedInvariant {
+ cmp_op: u8 = 0, // 1==, 2!=, 3<, 4<=, 5>, 6>=
+ rhs_op: u8 = 0, // 0=none, 1=add, 2=sub, 3=mul, 4=shr_add
+ lhs: InvariantTerm = InvariantTerm {},
+ rhs1: InvariantTerm = InvariantTerm {},
+ rhs2: InvariantTerm = InvariantTerm {},
+ rhs2_shift: u32 = 0,
+}
+fn invariantUnwrap(tree: const Tree&, raw: Id) -> Id {
+ var cur = raw;
+ for _ in 0..16 {
+  if cur == 0 || node(tree, cur).tag != tag_group { break; }
+  cur = node(tree, cur).a;
+ }
+ return cur;
+}
+fn invariantParseSimple(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id) -> InvariantTerm {
+ let id = invariantUnwrap(tree, raw);
+ if id == 0 { return InvariantTerm {}; }
+ let n = node(tree, id);
+ if n.tag == tag_integer {
+  let mag = integerMagnitude(n);
+  if mag <= 0xffffffff { return InvariantTerm { field: 0, is_len: false, const_val: mag as u32, valid: true }; }
+  return InvariantTerm {};
+ }
+ if n.tag == tag_name {
+  let sp = pool.get(n.a);
+  if sp.len > 7 && sp[sp.len - 7..] == ".length" {
+   let prefix = sp[..sp.len - 7];
+   var has_dot = false;
+   for ch in prefix { if ch == '.' { has_dot = true; break; } }
+   if !has_dot {
+    let base_sym, found = pool.lookup(prefix);
+    if found { return InvariantTerm { field: base_sym, is_len: true, const_val: 0, valid: true }; }
+   }
+   return InvariantTerm {};
+  }
+  for ch in sp { if ch == '.' { return InvariantTerm {}; } }
+  return InvariantTerm { field: n.a, is_len: false, const_val: 0, valid: true };
+ }
+ if n.tag == tag_field_access && pool.get(n.b) == "length" {
+  let base = invariantUnwrap(tree, n.a);
+  if base != 0 && node(tree, base).tag == tag_name {
+   return InvariantTerm { field: node(tree, base).a, is_len: true, const_val: 0, valid: true };
+  }
+ }
+ return InvariantTerm {};
+}
+fn invariantParseRhs(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id) -> bool, u8, InvariantTerm, InvariantTerm, u32 {
+ let simple = invariantParseSimple(tree, pool, raw);
+ if simple.valid { return true, 0, simple, InvariantTerm {}, 0; }
+ let id = invariantUnwrap(tree, raw);
+ if id == 0 { return false, 0, InvariantTerm {}, InvariantTerm {}, 0; }
+ let n = node(tree, id);
+ if n.tag != tag_binary { return false, 0, InvariantTerm {}, InvariantTerm {}, 0; }
+ let op_s = pool.get(n.a);
+ if op_s == "+" || op_s == "-" || op_s == "*" {
+  let t1 = invariantParseSimple(tree, pool, n.b);
+  let t2 = invariantParseSimple(tree, pool, n.c);
+  if t1.valid && t2.valid {
+   let code: u8 = if op_s == "+" { 1 } else if op_s == "-" { 2 } else { 3 };
+   return true, code, t1, t2, 0;
+  }
+  return false, 0, InvariantTerm {}, InvariantTerm {}, 0;
+ }
+ if op_s == ">>" {
+  let sh = invariantParseSimple(tree, pool, n.c);
+  if !sh.valid || sh.field != 0 || sh.const_val > 31 { return false, 0, InvariantTerm {}, InvariantTerm {}, 0; }
+  let left_s = invariantParseSimple(tree, pool, n.b);
+  if left_s.valid {
+   return true, 4, left_s, InvariantTerm { field: 0, is_len: false, const_val: 0, valid: true }, sh.const_val;
+  }
+  let lid = invariantUnwrap(tree, n.b);
+  if lid != 0 && node(tree, lid).tag == tag_binary && pool.get(node(tree, lid).a) == "+" {
+   let ln = node(tree, lid);
+   let a1 = invariantParseSimple(tree, pool, ln.b);
+   let a2 = invariantParseSimple(tree, pool, ln.c);
+   if a1.valid && a2.valid && a2.field == 0 {
+    return true, 4, a1, a2, sh.const_val;
+   }
+   if a1.valid && a2.valid && a1.field == 0 {
+    return true, 4, a2, a1, sh.const_val;
+   }
+  }
+ }
+ return false, 0, InvariantTerm {}, InvariantTerm {}, 0;
+}
+fn invariantCmpCode(op_s: const u8[:]) -> u8 {
+ if op_s == "==" { return 1; }
+ if op_s == "!=" { return 2; }
+ if op_s == "<" { return 3; }
+ if op_s == "<=" { return 4; }
+ if op_s == ">" { return 5; }
+ if op_s == ">=" { return 6; }
+ return 0;
+}
+fn invariantFlipCmp(code: u8) -> u8 {
+ if code == 3 { return 5; }
+ if code == 4 { return 6; }
+ if code == 5 { return 3; }
+ if code == 6 { return 4; }
+ return code;
+}
+recursive fn collectInvariantAtoms(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id, out: ParsedInvariant[:], out_len: i64&, depth: i64 = 0) -> bool {
+ if depth >= 16 { return false; }
+ let id = invariantUnwrap(tree, raw);
+ if id == 0 { return false; }
+ let n = node(tree, id);
+ if n.tag == tag_product {
+  for child in children(tree, id) {
+   if !collectInvariantAtoms(tree, pool, child, out, out_len, depth + 1) { return false; }
+  }
+  return children(tree, id).len != 0;
+ }
+ if n.tag != tag_binary { return false; }
+ let op_s = pool.get(n.a);
+ if op_s == "and" {
+  return collectInvariantAtoms(tree, pool, n.b, out, out_len, depth + 1) &&
+   collectInvariantAtoms(tree, pool, n.c, out, out_len, depth + 1);
+ }
+ let cmp = invariantCmpCode(op_s);
+ if cmp == 0 || out_len >= out.len { return false; }
+ let ls = invariantParseSimple(tree, pool, n.b);
+ if ls.valid {
+  let rok, rop, r1, r2, rsh = invariantParseRhs(tree, pool, n.c);
+  if rok {
+   out[out_len] = ParsedInvariant { cmp_op: cmp, rhs_op: rop, lhs: ls, rhs1: r1, rhs2: r2, rhs2_shift: rsh };
+   out_len += 1;
+   return true;
+  }
+ }
+ let rs = invariantParseSimple(tree, pool, n.c);
+ if rs.valid {
+  let lok, lop, l1, l2, lsh = invariantParseRhs(tree, pool, n.b);
+  if lok {
+   out[out_len] = ParsedInvariant { cmp_op: invariantFlipCmp(cmp), rhs_op: lop, lhs: rs, rhs1: l1, rhs2: l2, rhs2_shift: lsh };
+   out_len += 1;
+   return true;
+  }
+ }
+ return false;
+}
 
 fn packedAttrWidth(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> u8, bool {
  if !isPackedAttr(tree, pool, attr_id) { return packed_width_none, false; }
