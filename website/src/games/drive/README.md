@@ -1,0 +1,67 @@
+# Apex Ink · forest rally
+
+Press Enter or Space to join the grid. You start last, in the right-hand-drive
+Trueno. There are two laps of a 4.076 km forest road. Use WASD, arrows, the
+touch pads or a controller. Space locks the rear wheels while driving. C cycles
+between the cockpit and both chase distances. R recovers you on the road.
+
+Follow the arrow above the dash. The number grades the corner from 1 (tight)
+to 6 (fast). The distance counts down to its apex. Brake early in a straight
+line and ease the throttle back in as the road opens. A well-driven Toyota can
+beat the more powerful BMW through the bends.
+
+## Cars
+
+These are representative period road trims. [fleet.sq](fleet.sq) holds their
+dimensions, mass, driveline and engine data. The links below identify the
+model families and the output figures used as reference points. PS is metric
+horsepower. Market, body, equipment and test standard matter, especially for
+the Japanese gross output of the 4A-GEU.
+
+| Car                                                                       | Engine                   |  PS |   Nm |   kg | Wheelbase | Drive | Gears |
+| ------------------------------------------------------------------------- | ------------------------ | --: | ---: | ---: | --------: | ----- | ----: |
+| [1985 Sprinter Trueno GT Apex](https://en.wikipedia.org/wiki/Toyota_AE86) | 1587 cc inline four      | 130 |  149 |  940 |   2400 mm | Rear  |     5 |
+| [E30 325i](https://de.wikipedia.org/wiki/BMW_E30)                         | 2494 cc inline six       | 171 |  226 | 1120 |   2570 mm | Rear  |     5 |
+| [Golf II GTI 8V](https://de.wikipedia.org/wiki/VW_Golf_II)                | 1781 cc inline four      | 112 |  155 |  920 |   2475 mm | Front |     5 |
+| [Escort Mk I RS2000](https://de.wikipedia.org/wiki/Ford_Escort)           | 1993 cc inline four      | 100 |  146 |  900 |   2400 mm | Rear  |     4 |
+| [205 GTI 1.6](https://fr.wikipedia.org/wiki/Peugeot_205)                  | 1580 cc inline four      | 105 |  134 |  855 |   2420 mm | Front |     5 |
+| [Trabant 601 saloon](https://de.wikipedia.org/wiki/Trabant_601)           | 594.5 cc two-stroke twin |  26 | 53.9 |  620 |   2020 mm | Front |     4 |
+
+The engine curve interpolates rated power and peak torque. The solver adds
+a driver to the kerb mass. Final drives, rolling radii and weights represent
+one setup per car. Centre of gravity, axle split, suspension, grip, drag,
+clutch and differential behaviour are estimates. The rally equipment, tyre
+choice, shift scheduling, brake and steering assists are game settings.
+The steering animation compresses the travel near full lock. The models are
+built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,
+dyno curves or factory handling validation was available.
+
+[motion.sq](motion.sq) advances four wheel contacts in small time steps.
+Each tyre combines longitudinal slip and slip angle under a shared grip
+limit. Spring compression, damping, wheel speed and torque react to the same
+surface. [circuit.sq](circuit.sq) samples the course, banking, pace notes and
+the main puddles. [land.sq](land.sq) builds a road mesh from that profile.
+The finer gravel, water ripples and individual stones are visual details.
+
+## Materials
+
+The game serves local WebP textures prepared from [CC0 Poly Haven
+assets](https://polyhaven.com/license). Each ground or bark relief map packs
+the X and Y tangent-space normals with ambient occlusion. Plant maps combine
+the diffuse and alpha sheets. The meshes, layout, paint schemes and course
+were made for this example.
+
+- [Forest Ground 04](https://polyhaven.com/a/forest_ground_04), Rob Tuytel and Rico Cilliers
+- [Mud Forest](https://polyhaven.com/a/mud_forest), eye-candy.xyz
+- [Pine Bark](https://polyhaven.com/a/pine_bark), Dimitrios Savva
+- [Mossy Rock](https://polyhaven.com/a/mossy_rock), Rob Tuytel
+- [Fir Tree 01](https://polyhaven.com/a/fir_tree_01), [Fern 02](https://polyhaven.com/a/fern_02) and [Grass Medium 01](https://polyhaven.com/a/grass_medium_01), Rob Tuytel and Rico Cilliers
+
+## Working on the race
+
+From `website/`, run `pnpm build:games squid drive` after Squid changes.
+Run `node scripts/test-drive.mjs` to exercise the compiled process and
+`pnpm check` to check the site. Run `pnpm dev`, open the examples page
+at `#drive` and press Play to test the renderer. The game uses WebGL 2 with
+floating-point colour buffers. A browser with hardware acceleration is
+recommended. The poster is a 960 × 600 capture of the actual game.

@@ -1,5 +1,5 @@
-// The valley: hills and mountains made of noise, pushed flat where the road
-// goes, a lake, and everything that stands beside the tarmac.
+// The pass, from the lake to the tree line. The gravel strip meets a
+// coarser height field just beyond the first ranks of firs.
 
 import { Vec3 } from "std/vector"
 import { at, chance, hash, vec } from "./bits"
@@ -174,7 +174,7 @@ pub func level (land: Land) -> (x: F32) -> (z: F32): F32 =>
 // The ground beside the road: the strip where the strip is, the land further out.
 pub func ground (road: circuit.Circuit) -> (land: Land) -> (along: F32) -> (left: F32): Vec3 =>
   let p = circuit.place road along left
-  let out = smoothstep 11.0 circuit.verge (abs left)
+  let out = smoothstep 8.0 circuit.verge (abs left)
   let y = if out > 0.0 then lerp p.y (level land p.x p.z) out else p.y
   return vec p.x y p.z
 
@@ -204,7 +204,7 @@ pub func tile (land: Land) -> (tx: U32) -> (tz: U32): shape.Shape =>
       let f = at h (spot i (min (side - 1) (j + 1)))
       let d = at land.far (spot i j)
       // Under the road the land steps back and leaves the ground to the strip.
-      let sink = 0.9 * (1.0 - smoothstep 12.5 16.5 d)
+      let sink = 3.8 * (1.0 - smoothstep 8.0 13.0 d)
       let p = vec (U32.to_f32 i * cell - edge) (at h (spot i j) - sink) (U32.to_f32 j * cell - edge)
       out := corner self p (vec (l - r) (2.0 * cell) (n - f)) d 0.0 earth
   return shape.weave out 0 33 33 true
@@ -241,18 +241,18 @@ pub func pond (_: Unit): shape.Shape =>
   return shape.quad (shape.blank ()) a (vec (-400.0) lake 270.0) (vec (-40.0) lake 270.0) (vec (-40.0) lake (-160.0)) made
 
 const rows: #[F32] = #[
-  -22.0, -16.0, -13.0, -11.4, -9.0, -7.6, -7.35, -7.15, -6.45, -6.3, -6.2, -4.0, -2.0,
-  0.0, 2.0, 4.0, 6.2, 6.3, 6.45, 7.15, 7.35, 7.6, 9.0, 11.4, 13.0, 16.0, 22.0,
+  -16.0, -13.0, -11.0, -9.0, -7.0, -6.0, -5.2, -4.7, -4.15, -3.65, -3.2,
+  -2.3, -1.5, -1.1, -0.75, -0.43, 0.0, 0.43, 0.75, 1.1, 1.5, 2.3,
+  3.2, 3.65, 4.15, 4.7, 5.2, 6.0, 7.0, 9.0, 11.0, 13.0, 16.0,
 ]
 
-// A length of road with its kerbs and verges.
+// A length of road with ruts, ditches and banks.
 pub func strip (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps: U32): shape.Shape =>
   let out = shape.blank ()
   let made = stuff 0x000000 0.8 0.0 shape.road 0.0
   for n in 0..steps + 1:
     let along = U32.to_f32 (first + n) * road.step
     let k = (first + n) % road.count
-    let kerb = circuit.kerbed (at road.bend k)
     // Where everyone drives, for the black their tyres leave.
     let worn = shape.byte ((at road.line k + 6.0) / 12.0)
     let ahead = vec (at road.ahead_x k) (at road.slope k) (at road.ahead_z k)
@@ -260,8 +260,8 @@ pub func strip (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
       let p = ground road land along left
       let l = ground road land along (left + 0.08)
       let r = ground road land along (left - 0.08)
-      let sunk = if abs left > 20.0 then 1.6 else 0.0
-      let here_made = $shape.Stuff { tint: made.tint | worn, trait: (made.trait & 0xffffff) | (shape.byte kerb << 24) }
+      let sunk = if abs left > 15.0 then 2.8 else 0.0
+      let here_made = $shape.Stuff { tint: made.tint | worn, trait: made.trait }
       out := corner self (vec p.x (p.y - sunk) p.z) (ahead.cross (l - r)) left along here_made
   return shape.weave out 0 (steps + 1) rows.length true
 
@@ -269,36 +269,53 @@ const beam: #[F32] = #[
   0.00, 0.78, 0.035, 0.75, 0.035, 0.69, -0.03, 0.635, -0.03, 0.605, 0.035, 0.55, 0.035, 0.47, 0.0, 0.44,
 ]
 
-// Steel rails on both sides, with a post every four metres.
+// Steel rails protect the outside of fast bends. Leave the verge open
+// elsewhere, with only roadside stakes and their reflective bands.
 pub func rails (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps: U32): shape.Shape =>
   let out = shape.blank ()
-  let steel = stuff 0xb4b8ba 0.42 0.9 shape.plain 0.55
-  let post = stuff 0x8c8f90 0.55 0.8 shape.plain 0.5
   for way in #[-1.0, 1.0]:
-    let start = out.count
-    let wide = beam.length / 2
-    for n in 0..steps + 1:
-      let along = U32.to_f32 (first + n) * road.step
-      let foot = ground road land along (way * circuit.fence)
-      let near = ground road land along (way * (circuit.fence - 1.0))
-      let inward = (vec (near.x - foot.x) 0.0 (near.z - foot.z)).normalized
-      for i in 0..wide:
-        let x = at beam (i * 2)
-        let y = at beam (i * 2 + 1)
-        let before = max 1 i - 1
-        let after = min (wide - 1) (i + 1)
-        let dx = at beam (after * 2) - at beam (before * 2)
-        let dy = at beam (after * 2 + 1) - at beam (before * 2 + 1)
-        let away = inward * (0.0 - dy) + vec 0.0 dx 0.0
-        out := corner self (foot + inward * x + vec 0.0 y 0.0) away along y steel
-    out := shape.weave self start (steps + 1) wide (way < 0.0)
-    for n in 0..steps / 2:
-      let along = U32.to_f32 (first + n * 2) * road.step
-      let foot = ground road land along (way * (circuit.fence + 0.10))
-      let k = (first + n * 2) % road.count
-      let ahead = vec (at road.ahead_x k) 0.0 (at road.ahead_z k)
-      let across = vec ahead.z 0.0 (0.0 - ahead.x)
-      out := shape.box self (foot + vec 0.0 0.35 0.0) (across * 0.06) (vec 0.0 0.45 0.0) (ahead * 0.05) post
+    let bend = at road.bend (first + steps / 2)
+    if way * bend > -0.010:
+      for n in 0..steps / 6:
+        let along = U32.to_f32 (first + n * 6) * road.step
+        let p = ground road land along (way * 4.63)
+        let white = stuff 0xb9b7a5 0.61 0.0 shape.plain 0.85
+        let black = stuff 0x141418 0.46 0.0 shape.plain 0.85
+        let retro = stuff (if way < 0.0 then 0xff5414 else 0xffdfa0) 0.25 0.0 shape.lamp 0.032
+        out := shape.block self (p + vec 0.0 0.37 0.0) 0.048 0.42 0.046 white
+        out := shape.block self (p + vec 0.0 0.66 0.0) 0.050 0.091 0.048 black
+        out := shape.block self (p + vec 0.0 0.67 0.0) 0.052 0.042 0.050 retro
+    else:
+      out := rail self road land first steps way
+  return out
+
+func rail (out: own shape.Shape) -> (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps: U32) -> (way: F32): shape.Shape =>
+  let steel = stuff 0x939594 0.42 0.9 shape.plain 0.55
+  let post = stuff 0x808689 0.55 0.8 shape.plain 0.5
+  let start = out.count
+  let wide = beam.length / 2
+  for n in 0..steps + 1:
+    let along = U32.to_f32 (first + n) * road.step
+    let foot = ground road land along (way * circuit.fence)
+    let near = ground road land along (way * (circuit.fence - 1.0))
+    let inward = (vec (near.x - foot.x) 0.0 (near.z - foot.z)).normalized
+    for i in 0..wide:
+      let x = at beam (i * 2)
+      let y = at beam (i * 2 + 1)
+      let before = max 1 i - 1
+      let after = min (wide - 1) (i + 1)
+      let dx = at beam (after * 2) - at beam (before * 2)
+      let dy = at beam (after * 2 + 1) - at beam (before * 2 + 1)
+      let away = inward * (0.0 - dy) + vec 0.0 dx 0.0
+      out := corner self (foot + inward * x + vec 0.0 y 0.0) away along y steel
+  out := shape.weave self start (steps + 1) wide (way < 0.0)
+  for n in 0..steps / 2:
+    let along = U32.to_f32 (first + n * 2) * road.step
+    let foot = ground road land along (way * (circuit.fence + 0.10))
+    let k = (first + n * 2) % road.count
+    let ahead = vec (at road.ahead_x k) 0.0 (at road.ahead_z k)
+    let across = vec ahead.z 0.0 (0.0 - ahead.x)
+    out := shape.box self (foot + vec 0.0 0.35 0.0) (across * 0.06) (vec 0.0 0.45 0.0) (ahead * 0.05) post
   return out
 
 // --- What grows ---
@@ -307,44 +324,56 @@ pub func rails (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
 pub func grass (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps: U32): #[F32] =>
   let out: #[F32] = #[]
   let long = U32.to_f32 steps * road.step
-  for n in 0u32..1500u32:
+  for n in 0u32..940u32:
     let id = first * 4096 + n
     let along = U32.to_f32 first * road.step + chance id 1 * long
     let c = chance id 2
     let way = if (hash id & 1) == 0 then 1.0 else -1.0
-    // Mown beside the kerb, tall behind the rail.
-    let out_by = circuit.half + 1.5 + c * 17.0
-    let tall = lerp 0.09 0.42 (smoothstep 9.2 12.5 out_by) * (0.6 + 0.8 * chance id 3)
+    let out_by = circuit.half - 0.32 + c * c * 10.0
     let patch = (bump (along / 5.0) (out_by * way / 4.0)).h
-    if patch > 0.28 or out_by < 12.0:
+    let height = smoothstep 3.3 5.0 (out_by + 0.45 * (patch - 0.5))
+    let tall = height * (0.18 + patch * 0.42 + 0.40 * chance id 3)
+    if tall > 0.05 and (patch > 0.18 or out_by < 5.4):
       let p = ground road land along (way * out_by)
       out := self.push p.x
-      out := self.push (p.y - 0.02)
+      out := self.push (p.y - 0.035)
       out := self.push p.z
       out := self.push (floor (tall * 256.0) + chance id 4 * 0.99)
   return out
 
-// Trees stand in woods, on slopes they can hold on to.
-pub func trees (land: Land): #[F32] =>
+// Place the closest trees in road coordinates. The sparse height grid
+// cannot describe the ditch accurately enough to root them there.
+pub func trees (road: circuit.Circuit) -> (land: Land): #[F32] =>
   let out: #[F32] = #[]
-  let pitch = 9.0
-  for j in 0u32..300u32:
-    for i in 0u32..300u32:
-      let id = j * 300 + i
-      let x = (U32.to_f32 i + chance id 11) * pitch - 1350.0
-      let z = (U32.to_f32 j + chance id 12) * pitch - 1350.0
+  for k in 0..road.count:
+    for side in 0u32..2u32:
+      let way = if side == 0 then -1.0 else 1.0
+      for rank in 0u32..3u32:
+        let id = k * 6 + side * 3 + rank
+        let along = (U32.to_f32 k + chance id 51) * road.step
+        let dist = 5.95 + U32.to_f32 rank * 3.5 + chance id 11 * 3.3
+        let glade = (bump (along * 0.013) (way * 23.0)).h
+        if chance id 13 > glade * 0.53 and (rank > 0 or glade < 0.77):
+          let p = ground road land along (dist * way)
+          let young = chance id 14 < 0.26
+          let tall = if young then 2.8 + chance id 9 * 6.5 else 14.0 + 14.0 * chance id 9
+          out := self.push p.x
+          out := self.push (p.y - 0.21)
+          out := self.push p.z
+          out := self.push (floor (tall * 16.0) + chance id 15 * 0.99)
+  // Blue ranks in the mist. Jitter a grid to avoid an even spacing.
+  let pitch = 4.8
+  for j in 0u32..280u32:
+    for i in 0u32..280u32:
+      let id = j * 280 + i
+      let x = (U32.to_f32 i + chance id 11) * pitch - 672.0
+      let z = (U32.to_f32 j + chance id 12) * pitch - 672.0
       let d = distance land x z
-      if d > 18.5:
+      if d > 16.0 and d < 99.0:
         let y = level land x z
-        let wood = rolling (x / 95.0 + 90.0) (z / 95.0 + 90.0)
-        let steep = abs (level land (x + 4.0) z - y) + abs (level land x (z + 4.0) - y)
-        let out_by = sqrt (x * x + z * z)
-        // Woods crowd the road in places, and thin out far away where nobody can count them.
-        let want = if d < 60.0 then 0.52 else lerp 0.47 0.435 (smoothstep 300.0 1200.0 out_by)
-        let keep = chance id 13 < lerp 0.96 0.70 (smoothstep 420.0 1100.0 out_by)
-        if wood > want and keep and y > lake + 1.2 and steep < 5.5:
+        if y > lake + 0.6 and chance id 13 < 0.92:
           out := self.push x
-          out := self.push (y - 0.25)
+          out := self.push (y - 0.45)
           out := self.push z
-          out := self.push (floor ((9.0 + 11.0 * chance id 14) * 16.0) + chance id 15 * 0.99)
+          out := self.push (floor ((13.0 + 16.0 * chance id 14) * 16.0) + chance id 15 * 0.99)
   return out

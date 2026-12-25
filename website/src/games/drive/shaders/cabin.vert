@@ -23,19 +23,40 @@ void main() {
   vec3 p = place;
   vec3 n = face.xyz;
   if (steering) {
-    mat2 turn = rotation(driver.y * 5.2);
-    p.xy = turn * p.xy;
-    n.xy = turn * n.xy;
+    // Compress the last part of the virtual rack so both hands can stay
+    // on the rim while the front wheels use their full range of lock.
+    float angle = 1.37 * atan(driver.y * 8.3);
+    mat2 turn = rotation(angle);
+    if (trait.z == 9u) {
+      float side = trait.w > 0u ? 1.0 : -1.0;
+      vec3 wrist = vec3(turn * vec2(side * 230.0, -0.5), -92.0);
+      vec3 elbow = vec3(side * 268.0, -228.0, -310.0);
+      // A bend at the wrist keeps the forearm clear of the steering rim.
+      vec3 bend = vec3(24.0 * side, 12.0, -104.0);
+      float t = place.z;
+      vec3 center = mix(wrist, elbow, t) + bend * (t * (1.0-t));
+      vec3 axis = normalize(elbow - wrist + bend * (1.0 - 2.0*t));
+      vec3 across = normalize(cross(axis,vec3(0,1,0))) * side;
+      vec3 forward = cross(across, axis) * side;
+      mat2 twist = rotation(angle * side * (1.0-t) * 0.6 - 0.12);
+      vec2 d = twist * place.xy;
+      vec2 f = twist * n.xy;
+      p = center + d.x * across + d.y * forward;
+      n = normalize(across * f.x + forward * f.y + axis * n.z);
+    } else {
+      p.xy = turn * p.xy;
+      n.xy = turn * n.xy;
+    }
     p.yz = rotation(0.26) * p.yz;
     n.yz = rotation(0.26) * n.yz;
-    p += vec3(-139.0, -271.0, 495.0);
+    p += vec3(68.0, -265.0, 532.0);
   }
   // Tip the top of the instrument faces away from the driver. The
   // co-driver unit also turns inward on its mounting bracket.
   if (inPanel) {
-    if (p.x > 40.0) {
-      p.xz = vec2(205.0,656.0) + rotation(-0.15) * (p.xz - vec2(205.0,656.0));
-      n.xz = rotation(-0.15) * n.xz;
+    if (p.x < -138.0) {
+      p.xz = vec2(-290.0,656.0) + rotation(0.18) * (p.xz - vec2(-290.0,656.0));
+      n.xz = rotation(0.18) * n.xz;
     }
     p.yz = vec2(-248.0,670.0) + rotation(0.13) * (p.yz - vec2(-248.0,670.0));
     n.yz = rotation(0.13) * n.yz;

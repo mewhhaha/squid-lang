@@ -35,16 +35,33 @@ void main() {
   vec3 c = vec3(0.0);
   float reach_to = min(far, 190.0);
   float turn = scatter(gl_FragCoord.xy, sun.w);
-  const int STEPS = 14;
+  #ifdef LOW_COST
+  const int STEPS = 5;
+  #else
+  const int STEPS = 16;
+  #endif
   float shafts = 0.0;
+  float headlights = 0.0;
+  vec3 axis = heading[0].xyz;
+  vec3 origin = cars[0].xyz - eye.xyz + axis * heading[0].w + vec3(0.0,0.78,0.0);
+  float near_field = min(55.0, far);
   for (int i = 0; i < STEPS; i++) {
     float t = (float(i) + turn) / float(STEPS);
     shafts += lit(d * t * reach_to);
+    vec3 pos = d * t * near_field;
+    vec3 q = pos - origin;
+    float z = dot(q,axis);
+    if (z > 0.0) {
+      vec3 off = q - z * axis;
+      vec2 spread = vec2((length(off.xz) - 0.54) / (0.32+0.34*z), (off.y+0.049*z)/(0.20+0.112*z));
+      headlights += exp(-dot(spread,spread)) * beam_clear(shadows,pos) / (1.0+z*z*0.039);
+    }
   }
   shafts /= float(STEPS);
-  float near_through = haze(d, reach_to);
+
   float low = exp(-max(eye.y + d.y * reach_to * 0.5 - 6.0, 0.0) / 60.0);
-  c += SUN * phase * shafts * (1.0 - exp(-reach_to * 0.0011 * low)) * 1.5;
-  c += sky * (1.0 - through) * mix(0.55, 0.85, smoothstep(300.0, 5000.0, far));
-  light = vec4(c, through * near_through);
+  c += SUN * phase * shafts * (1.0 - exp(-reach_to * 0.0040 * low)) * 0.82;
+  c += sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far)) * (1.0 - through);
+  c += vec3(1.0,0.78,0.48) * headlights * near_field * (0.008 / float(STEPS));
+  light = vec4(c, through);
 }

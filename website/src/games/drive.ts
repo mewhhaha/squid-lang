@@ -21,6 +21,7 @@ import sky from "./drive/shaders/sky.frag?raw";
 import solid from "./drive/shaders/solid.vert?raw";
 import surface from "./drive/shaders/surface.frag?raw";
 import taa from "./drive/shaders/taa.frag?raw";
+import windowFragment from "./drive/shaders/window.frag?raw";
 import up from "./drive/shaders/up.frag?raw";
 
 // The page's half of Apex Ink. The Squid program says what there is and where;
@@ -38,6 +39,7 @@ const SKIDS = 7;
 const FLAT = 8;
 const VOICE = 9;
 const INSTRUMENTS = 10;
+const LIGHTS = 11;
 const FASCIA = 268;
 const STEERING = 269;
 const PANEL = 270;
@@ -51,17 +53,33 @@ const LEAD = 0.09;
 const SEEN = 1;
 const SHADOW = [2, 4, 8];
 const MIRRORED = 16;
+const HEADLIGHT = 32;
+const GLAZING = 64;
 
-const SHADOW_SIZE = 2048;
-const RINGS = [10, 44, 210];
-const MIRROR_SIZE = 512;
+const RINGS = [11, 42, 136];
+
+// Layer order is shared with surface.frag. Pack colour and relief in one
+// array so the material pass stays inside WebGL 2's sampler limit.
+const MATERIALS = [
+  "gravel",
+  "gravel-relief",
+  "loam",
+  "loam-relief",
+  "bark",
+  "bark-relief",
+  "lichen",
+  "lichen-relief",
+  "needles",
+  "fern",
+  "grass",
+].map((name) => new URL(`./drive/materials/${name}.webp`, import.meta.url).href);
 
 // Every sampler has a place of its own, so textures are bound once.
 const UNITS = [
   "grain",
   "soil",
   "clouds",
-  "twig",
+  "materials",
   "specks",
   "letters",
   "signs",
@@ -261,11 +279,13 @@ const KINDS = ["", "STAND LEAF", "STAND FAR", "STAND GRASS"];
 class Painter {
   #gl: WebGL2RenderingContext;
   #weak: boolean;
+  #shadowSize: number;
+  #mirrorSize: number;
   #programs = new Map<string, Program>();
   #meshes = new Map<number, Mesh>();
   #herds = new Map<number, Herd>();
   #block: WebGLBuffer;
-  #blockData = new Float32Array(172);
+  #blockData = new Float32Array(236);
   #models = new Float32Array();
   #draws: Draw[] = [];
   #empty: WebGLVertexArrayObject;
@@ -307,13 +327,20 @@ class Painter {
     gl.bufferData(gl.UNIFORM_BUFFER, this.#blockData.byteLength, gl.DYNAMIC_DRAW);
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.#block);
     this.#empty = gl.createVertexArray();
-    this.#heavenSize = this.#weak ? 512 : 1024;
+    this.#shadowSize = this.#weak ? 512 : 2048;
+    this.#mirrorSize = this.#weak ? 128 : 512;
+    this.#heavenSize = this.#weak ? 128 : 512;
     this.#heaven = this.#cube("heaven", this.#heavenSize);
-    this.#mirror = this.#cube("mirror", MIRROR_SIZE);
+    this.#mirror = this.#cube("mirror", this.#mirrorSize);
     this.#mirrorFrame = gl.createFramebuffer();
     const depth = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, MIRROR_SIZE, MIRROR_SIZE);
+    gl.renderbufferStorage(
+      gl.RENDERBUFFER,
+      gl.DEPTH_COMPONENT24,
+      this.#mirrorSize,
+      this.#mirrorSize,
+    );
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.#mirrorFrame);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
     this.#makeShadows();
@@ -349,7 +376,7 @@ class Painter {
     if (found) return found;
     const gl = this.#gl;
     const program = gl.createProgram();
-    const head = `#version 300 es\n${defines
+    const head = `#version 300 es\n${this.#weak ? "#define LOW_COST\n" : ""}${defines
       .split(" ")
       .filter(Boolean)
       .map((word) => `#define ${word}\n`)
@@ -454,9 +481,9 @@ class Painter {
       gl.TEXTURE_2D_ARRAY,
       1,
       gl.DEPTH_COMPONENT32F,
-      SHADOW_SIZE,
-      SHADOW_SIZE,
-      RINGS.length,
+      this.#shadowSize,
+      this.#shadowSize,
+      RINGS.length + 1,
     );
     // One picture, read in two ways: compared, and as it is.
     [gl.COMPARE_REF_TO_TEXTURE, gl.NONE].forEach((mode, i) => {
@@ -470,7 +497,7 @@ class Painter {
       gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.bindSampler(unit(i === 0 ? "shadows" : "shadow_depths"), sampler);
     });
-    this.#shadowFrames = RINGS.map((_, layer) => {
+    this.#shadowFrames = Array.from({ length: RINGS.length + 1 }, (_, layer) => {
       const frame = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
       gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, texture, 0, layer);
@@ -604,11 +631,11 @@ class Painter {
   picture(body: Uint32Array): void {
     const gl = this.#gl;
     const [index = 0, width = 1, height = 1] = body;
-    const names: Unit[] = [
+    const names: (Unit | undefined)[] = [
       "grain",
       "soil",
       "clouds",
-      "twig",
+      undefined,
       "specks",
       "letters",
       "signs",
@@ -626,7 +653,7 @@ class Painter {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
       gl.generateMipmap(gl.TEXTURE_2D);
       const fine = gl.getExtension("EXT_texture_filter_anisotropic");
-      if (fine) {
+      if (fine && !this.#weak) {
         const most = Number(gl.getParameter(fine.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
         gl.texParameterf(gl.TEXTURE_2D, fine.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, most));
       }
@@ -638,7 +665,7 @@ class Painter {
       mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
     );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    const wrap = name === "chart" || name === "twig" ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+    const wrap = name === "chart" ? gl.CLAMP_TO_EDGE : gl.REPEAT;
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
   }
@@ -651,6 +678,10 @@ class Painter {
     if (name === "flat" || name === "instruments") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
+  }
+
+  lights(words: Uint32Array): void {
+    this.#blockData.set(new Float32Array(words.buffer, words.byteOffset, words.length), 172);
   }
 
   models(words: Uint32Array): void {
@@ -676,13 +707,50 @@ class Painter {
 
   // --- Before the first frame ---
 
+  async materials(signal: AbortSignal): Promise<void> {
+    const gl = this.#gl;
+    const texture = gl.createTexture();
+    const target = gl.TEXTURE_2D_ARRAY;
+    const side = 1024;
+    this.#bind("materials", texture, target);
+    gl.texStorage3D(target, 11, gl.RGBA8, side, side, MATERIALS.length);
+    await Promise.all(
+      MATERIALS.map(async (url, layer) => {
+        const response = await fetch(url, { signal });
+        if (!response.ok) throw new Error(`Missing material ${url}`);
+        const map = await createImageBitmap(await response.blob(), {
+          colorSpaceConversion: "none",
+          premultiplyAlpha: "none",
+        });
+        try {
+          if (signal.aborted) return;
+          this.#bind("materials", texture, target);
+          gl.texSubImage3D(target, 0, 0, 0, layer, side, side, 1, gl.RGBA, gl.UNSIGNED_BYTE, map);
+        } finally {
+          map.close();
+        }
+      }),
+    );
+    if (signal.aborted) return;
+    this.#bind("materials", texture, target);
+    gl.generateMipmap(target);
+    const fine = gl.getExtension("EXT_texture_filter_anisotropic");
+    if (fine && !this.#weak) {
+      gl.texParameterf(
+        target,
+        fine.TEXTURE_MAX_ANISOTROPY_EXT,
+        Math.min(8, Number(gl.getParameter(fine.MAX_TEXTURE_MAX_ANISOTROPY_EXT))),
+      );
+    }
+  }
+
   /** The sky takes a while, so it is painted a strip at a time. True when it is done. */
   prepare(sun: V3): boolean {
     const gl = this.#gl;
     if (!this.#skySteps.length) {
       const size = this.#heavenSize;
       const frame = gl.createFramebuffer();
-      const rows = 128;
+      const rows = size;
       for (let side = 0; side < 6; side++) {
         for (let y = 0; y < size; y += rows) {
           this.#skySteps.push(() => {
@@ -721,7 +789,7 @@ class Painter {
       );
       this.#skySteps.reverse();
     }
-    const steps = 1;
+    const steps = 2;
     for (let i = 0; i < steps; i++) this.#skySteps.pop()?.();
     return !this.#skySteps.length;
   }
@@ -905,7 +973,10 @@ class Painter {
       const mesh = this.#meshes.get(draw.mesh);
       const herd = draw.herd === NONE ? undefined : this.#herds.get(draw.herd);
       if (!mesh || (draw.herd !== NONE && !herd?.count)) continue;
-      const program = this.#surface(draw.program, pass);
+      const program =
+        bit === GLAZING
+          ? this.#program("windows", solid, windowFragment)
+          : this.#surface(draw.program, pass);
       if (program !== last) {
         gl.useProgram(program.program);
         if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
@@ -991,7 +1062,7 @@ class Painter {
   #drawMirror(at: V3, sides: number): void {
     const gl = this.#gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.#mirrorFrame);
-    gl.viewport(0, 0, MIRROR_SIZE, MIRROR_SIZE);
+    gl.viewport(0, 0, this.#mirrorSize, this.#mirrorSize);
     for (let n = 0; n < sides; n++) {
       const side = this.#mirrorSide;
       this.#mirrorSide = (side + 1) % 6;
@@ -1067,7 +1138,7 @@ class Painter {
     const over = cross(sun, across);
     const suns = RINGS.map((radius) => {
       const middle = eye.map((value, i) => value - (back[i] ?? 0) * radius * 0.78) as V3;
-      const texel = (radius * 2) / SHADOW_SIZE;
+      const texel = (radius * 2) / this.#shadowSize;
       const snap = (value: number) => Math.round(value / texel) * texel;
       const x = dot(eye, across) - snap(dot(middle, across));
       const y = dot(eye, over) - snap(dot(middle, over));
@@ -1084,6 +1155,22 @@ class Painter {
       m[15] = 1;
       return m;
     });
+    // A fourth shadow map looks out through the two dipped beams. The
+    // lamp is slightly behind the bumper so its projection spans both.
+    const forward = this.#blockData.subarray(196, 200);
+    const rear: V3 = [-forward[0]!, -forward[1]!, -forward[2]!];
+    const side = unitLong(cross([0, 1, 0], rear));
+    const lamp = lensOf(side, cross(rear, side), rear, 1.22, 0.49);
+    const offset = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    eye.forEach((value, i) => {
+      offset[i + 12] =
+        value -
+        (this.#blockData[172 + i] ?? 0) -
+        (forward[i] ?? 0) * ((forward[3] ?? 0) - 0.72) -
+        (i === 1 ? 0.76 : 0);
+    });
+    const beam = times(lamp, offset);
+    this.#blockData.set(beam, 220);
     const mood = [head[19] ?? 1, 6, head[23] ?? 0.5, head[27] ?? 0.1];
     const about = {
       lens,
@@ -1115,10 +1202,13 @@ class Painter {
     const sunward = eye.map((value, i) => value + (sun[i] ?? 0) * 4000) as V3;
     RINGS.forEach((_, ring) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.#shadowFrames[ring] ?? null);
-      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.viewport(0, 0, this.#shadowSize, this.#shadowSize);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       this.#drawAll(SHADOW[ring] ?? 0, "OUTSIDE SHADOW", suns[ring], sunward);
     });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.#shadowFrames[3] ?? null);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    this.#drawAll(HEADLIGHT, "OUTSIDE SHADOW", beam, car);
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
     // What every pixel is made of.
@@ -1166,6 +1256,9 @@ class Painter {
     // Smoke and spray hang in front of what is lit.
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.CULL_FACE);
+    this.#drawAll(GLAZING, "", undefined, eye);
+    gl.disable(gl.CULL_FACE);
     const puffs = this.#program("puff", puffVertex, puffFragment);
     gl.useProgram(puffs.program);
     gl.uniform3fv(puffs.at("right"), right);
@@ -1304,10 +1397,12 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
   leaving?.addEventListener("abort", close, { once: true });
-  const guest = await loadGuest(url, seed).catch((error: unknown) => {
-    close();
-    throw error;
-  });
+  const [guest] = await Promise.all([loadGuest(url, seed), painter.materials(events.signal)]).catch(
+    (error: unknown) => {
+      close();
+      throw error;
+    },
+  );
 
   let ready = false;
   let head = new Float32Array(HEADER);
@@ -1324,6 +1419,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       else if (kind === HERD) painter.herd(body);
       else if (kind === DRAWS) painter.draws(body);
       else if (kind === MODELS) painter.models(body);
+      else if (kind === LIGHTS) painter.lights(body);
       else if (kind === PUFFS) painter.loose("puffs", body);
       else if (kind === SKIDS) painter.loose("skids", body);
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);

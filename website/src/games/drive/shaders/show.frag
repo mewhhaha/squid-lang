@@ -58,8 +58,8 @@ void main() {
     c = mix(c, graphite, edge(min(rubber, arm)));
     c = mix(c, vec3(0.09 + 0.14 * edge(abs(brace + 1.0) - 0.5)),edge(brace));
     c += 0.19 * edge(length(blade - vec2(3.0,328.0))-2.8);
-    vec2 m = vec2(p.x - 195.0, (uv.y - 1.0) * out_size.y / scale + 66.0);
-    m.y += 0.044 * m.x;
+    vec2 m = vec2(p.x + 242.0, (uv.y - 1.0) * out_size.y / scale + 66.0);
+    m.y -= 0.044 * m.x;
     m.x *= 1.0 + m.y * 0.00078;
     float frame = inset(m, vec2(137.0, 37.0), 10.0);
     if (abs(m.x) < 14.0 && m.y > 30.0) c = vec3(0.05);

@@ -68,11 +68,14 @@ state stays in the module, and the module imports nothing.
   WebGL 2 and lights them with the shaders in `drive/shaders/`. The top of
   `drive/main.sq` says what is in the parcels. It starts only when somebody
   presses Play, because it asks a lot of a graphics card.
-  Drive the Squidmobile with WASD or a gamepad. C cycles through the cockpit
-  and two chase views. The left display shows revs, gear, speed and position.
-  Its lower bar shows braking in red and throttle in blue. The centre console
-  carries the map and lap times. Both displays share a live texture on the
-  cockpit meshes in `drive/cabin.sq`.
+  Press Enter or Space to start the two-lap forest rally. Drive the 1985
+  Sprinter Trueno with WASD, arrows or a gamepad. Space applies the handbrake
+  and R recovers the car. C cycles through the cockpit and two chase views.
+  The arrow counts down to the next apex. A 1 is tight and a 6 is fast.
+  The driver’s hands move with the wheel. The analogue gauges and the trip
+  computer share a live texture on the cockpit meshes in `drive/cabin.sq`.
+  See [the rally notes](src/games/drive/README.md) for car data, modelling
+  assumptions and material credits.
   On compatible controllers, the strong motor responds to impacts and gear
   changes, the weak motor to sliding, grass and standing water.
   Run `node scripts/test-drive.mjs` to check the race through the browser's
@@ -83,7 +86,8 @@ To add a game, write its `#process const game`, list its files in
 it in `src/games/catalogue.ts`. Let it play itself behind its title: that is
 what visitors see first, and where its poster comes from.
 
-After editing a game, run `pnpm build:games` and commit the module, the poster
+After editing a game, run `pnpm build:games` for the whole suite or
+`pnpm build:games squid drive` for just the race. Commit the module, the poster
 and `build.json` with the source. `pnpm check` fails if a module is stale.
 Inkblocks and Apex Ink are drawn by WebGL, so take their posters
 (`blocks.webp` and `drive.webp`, 960 by 600) from a browser.

@@ -36,26 +36,43 @@ void main() {
   seed = fract(stand.w) / 0.99;
   float turn = seed * 97.0;
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+  #ifdef LOW_COST
+  const float switch_at = 21.0;
+  #else
+  const float switch_at = 36.0;
+  #endif
+  float distance_xz = distance(stand.xz, eye.xz);
   #ifdef FAR
   float high = floor(stand.w) / 16.0;
   vec3 to = stand.xyz - viewer;
   vec2 side = normalize(vec2(-to.z, to.x) + 1.0e-5);
   #ifndef OUTSIDE
   // The ones close by stand here in full.
-  if (length(to.xz) < 77.0) high = 0.0;
+  if (distance_xz < switch_at || distance_xz > 190.0) high = 0.0;
   #endif
-  p = stand.xyz + vec3(side.x * place.x, place.y, side.y * place.x) * high;
+  float width = 0.75 + seed * 0.56;
+  p = stand.xyz + vec3(side.x * place.x * width, place.y, side.y * place.x * width) * high;
+  p.xz += place.y * high * vec2(fract(seed * 37.0) - 0.5, fract(seed * 103.0) - 0.5) * 0.058;
   n = normalize(vec3(-to.x, 0.0, -to.z));
   #elif defined(GRASS)
   float high = floor(stand.w) / 256.0;
   // The tufts shrink into the ground before they are too small to see.
-  float gone = 1.0 - smoothstep(42.0, 74.0, distance(stand.xyz, eye.xyz));
-  p.xz = spin * p.xz * (0.75 + high);
+  float gone = 1.0 - smoothstep(23.0, 43.0, distance_xz);
+  bool fern = seed < 0.32;
+  p.xz = spin * p.xz * high * (fern ? 1.05 : 0.52);
   p.y *= high * gone;
   p += stand.xyz;
   n = normalize(vec3(0.0, 1.0, 0.0) + vec3(spin * n.xz, 0.0).xzy * 0.35);
   #else
   float high = floor(stand.w) / 16.0;
+  #ifndef CAPTURE
+  if (distance_xz > switch_at) high = 0.0;
+  // Some firs have lost their lowest whorls to shade. Let the crown
+  // vary independently of the height and lean of the trunk.
+  if (trait.z == 1u) p.y += (1.0 - p.y) * fract(seed * 8.67) * 0.31 * smoothstep(7.0, 16.0, high);
+  p.xz *= 0.75 + seed * 0.56;
+  p.xz += p.y * vec2(fract(seed * 37.0) - 0.5, fract(seed * 103.0) - 0.5) * 0.058;
+  #endif
   p.xz = spin * p.xz;
   p = p * high + stand.xyz;
   n.xz = spin * n.xz;
@@ -64,7 +81,7 @@ void main() {
   #ifdef GRASS
   float bend = place.y * place.y * high * 0.22 * gone;
   #else
-  float bend = place.y * place.y * 0.10;
+  float bend = place.y * place.y * min(1.0, high) * 0.10;
   #endif
   p += sway(stand.xyz, bend, seed, eye.w);
   old += sway(stand.xyz, bend, seed, eye.w - reach.w);

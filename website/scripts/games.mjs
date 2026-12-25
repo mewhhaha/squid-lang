@@ -3,6 +3,7 @@
 // are measured, not typed in.
 //
 //   node scripts/games.mjs build [path/to/squid]   compile, time, take posters, write build.json
+//   node scripts/games.mjs build squid drive      refresh only the race
 //   node scripts/games.mjs check                   fail if a committed module is stale
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,9 +19,10 @@ const read = (name) => readFileSync(path(name));
 
 const pixels = "pixels.sq";
 const land = ["kinds", "world", "pictures", "mesh", "life", "rules", "show"];
-const road = "bits shape circuit land body cabin plants pictures trackside motion sound dash".split(
-  " ",
-);
+const road =
+  "bits shape fleet circuit land body cabin driver plants pictures trackside motion sound dash".split(
+    " ",
+  );
 
 /** Each game's files, the one to compile first, and the moment its poster is taken. */
 const games = {
@@ -93,17 +95,20 @@ function takePoster(wasm, frames) {
   ]);
 }
 
-const [mode = "check", squid = "squid"] = process.argv.slice(2);
+const [mode = "check", squid = "squid", ...only] = process.argv.slice(2);
 
 if (mode === "build") {
-  const record = {
+  const machine = {
     squid: execFileSync(squid, ["--version"], { encoding: "utf8" }).match(/\d+\.\d+\.\d+/)?.[0],
     cpu: cpus()[0]
       ?.model.replace(/\s+\d+-Core Processor.*$/, "")
       .trim(),
-    games: {},
   };
+  // Preserve other games' measured timings and binaries on a focused build.
+  const record = only.length ? JSON.parse(read("build.json")) : { ...machine, games: {} };
+  for (const id of only) if (!Object.hasOwn(games, id)) throw new Error(`Unknown game ${id}`);
   for (const [id, { files, poster }] of Object.entries(games)) {
+    if (only.length && !only.includes(id)) continue;
     const wasm = `wasm/${id}.wasm`;
     // Without --no-cache every build but the first would only be looked up.
     const build = () =>
@@ -124,6 +129,7 @@ if (mode === "build") {
     record.games[id] = {
       lines: files.reduce((sum, name) => sum + lines(name), 0),
       bytes: read(wasm).byteLength,
+      ...(machine.cpu !== record.cpu || machine.squid !== record.squid ? machine : {}),
       buildMs: Math.round(times[Math.floor(times.length / 2)]),
       source: digest(...files),
       wasm: digest(wasm),
@@ -145,7 +151,10 @@ if (mode === "build") {
     if (stale.length) {
       failed = true;
       console.error(`${id}: the ${stale.join(" and ")} changed. Run pnpm build:games.`);
-    } else console.log(`ok    ${id}.wasm matches its source (Squid ${record.squid})`);
+    } else
+      console.log(
+        `ok    ${id}.wasm matches its source (Squid ${record.games[id].squid ?? record.squid})`,
+      );
   }
   if (failed) process.exit(1);
 }

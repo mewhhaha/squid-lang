@@ -135,3 +135,10 @@ pub func weave_card (shape: own Shape): Shape =>
   let first = max 4 shape.count - 4
   shape := triangle self first (first + 1) (first + 2)
   return triangle shape first (first + 2) (first + 3)
+
+pub const tail: U32 = 11
+pub const plate: U32 = 12
+pub const badge: U32 = 13
+pub const stone: U32 = 14
+pub const timber: U32 = 15
+pub const flag: U32 = 16

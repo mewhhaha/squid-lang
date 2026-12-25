@@ -20,10 +20,13 @@ layout(std140) uniform Frame {
   vec3 probe_at;
   float start_lights;
   vec4 glow[9];     // light from the whole sky, as nine harmonics
+  vec4 cars[6];     // centre between axles, braking
+  vec4 heading[6];  // direction, distance to nose
+  mat4 beam_lens;
 };
 
 const float PI = 3.14159265;
-const vec3 SUN = vec3(1.0, 0.70, 0.43) * 14.0;
+const vec3 SUN = vec3(1.0, 0.82, 0.59) * 2.9;
 
 float hash12(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -52,11 +55,11 @@ vec3 from_above(vec3 n) {
 }
 // The haze: thick in the valley, thin above it. x: how much light gets through.
 float haze(vec3 to, float far) {
-  float drop = 1.0 / 420.0;
+  float drop = 1.0 / 45.0;
   float slope = to.y * drop;
-  float mist = 0.00019 * exp(-max(eye.y - 10.0, 0.0) * drop);
+  float mist = 0.011 * exp(-max(eye.y - 14.0, 0.0) * 0.009);
   float run = abs(slope * far) > 1.0e-4 ? (1.0 - exp(-slope * far)) / slope : far;
-  return exp(-mist * max(run, 0.0) - 0.000013 * far);
+  return exp(-mist * max(run, 0.0) - 0.0011 * far);
 }
 
 vec3 film(vec3 c) {
@@ -64,4 +67,12 @@ vec3 film(vec3 c) {
   c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
   c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
   return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
+}
+
+// Project the lamp cut-off and ask the fourth depth layer who is in it.
+float beam_clear(sampler2DArrayShadow maps, vec3 point) {
+  vec4 q = beam_lens * vec4(point, 1.0);
+  vec3 u = q.xyz / max(q.w, 0.01) * 0.5 + 0.5;
+  if (q.w < 0.1 || any(greaterThan(abs(u.xy - 0.5), vec2(0.5)))) return 0.0;
+  return texture(maps, vec4(u.xy, 3.0, u.z - 0.00017));
 }

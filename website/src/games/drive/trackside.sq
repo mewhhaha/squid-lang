@@ -1,8 +1,8 @@
-// What people have built along the road: the start gantry, a stand, a pit
-// wall, boards on the outside of the bends and marks to brake by.
+// What people have built along the road: the start gantry, a truss over the timing line and
+// reflective chevrons to read the bends through rain.
 
 import { Vec3 } from "std/vector"
-import { at, chance, hash, vec } from "./bits"
+import { at, vec } from "./bits"
 import * as circuit from "./circuit"
 import * as land from "./land"
 import * as shape from "./shape"
@@ -37,117 +37,44 @@ func gantry (out: own shape.Shape) -> (road: circuit.Circuit) -> (hills: land.La
   let f = stand road hills 150.0 0.0
   let truss = stuff 0x2a2c30 0.42 0.7 shape.plain 0.7
   for way in #[1.0, -1.0]:
-    let foot = f.foot + f.left * (way * 10.4)
+    let foot = f.foot + f.left * (way * 4.92)
     for a in #[-0.35, 0.35]:
-      out := rod self (foot + f.ahead * a + up * (-0.5)) (foot + f.ahead * a + up * 7.4) 0.075 0.075 10 truss
+      out := rod self (foot + f.ahead * a + up * (-0.5)) (foot + f.ahead * a + up * 4.98) 0.075 0.075 10 truss
     for n in 0u32..9u32:
-      let y = U32.to_f32 n * 0.8
+      let y = U32.to_f32 n * 0.56
       let flip = if (n & 1) == 0 then 0.35 else -0.35
-      out := rod self (foot + f.ahead * flip + up * y) (foot - f.ahead * flip + up * (y + 0.8)) 0.03 0.03 6 truss
-  out := box self (f.foot + up * 6.6) (f.left * 10.6) (up * 0.72) (f.ahead * 0.38) (stuff 0x101216 0.35 0.1 shape.plain 0.9)
+      out := rod self (foot + f.ahead * flip + up * y) (foot - f.ahead * flip + up * (y + 0.56)) 0.03 0.03 6 truss
+  out := box self (f.foot + up * 4.61) (f.left * 5.08) (up * 0.39) (f.ahead * 0.38) (stuff 0x101216 0.35 0.1 shape.plain 0.9)
   // Whoever comes round the last bend reads it from behind the line.
-  out := board self (f.foot + up * 6.6 - f.ahead * 0.40) (f.left * (-10.4)) (up * 0.62) 2 0.0 1.0
-  out := board self (f.foot + up * 6.6 + f.ahead * 0.40) (f.left * 10.4) (up * 0.62) 0 0.0 1.0
+  out := board self (f.foot + up * 4.61 - f.ahead * 0.40) (f.left * (-4.92)) (up * 0.34) 2 0.0 1.0
+  out := board self (f.foot + up * 4.61 + f.ahead * 0.40) (f.left * 4.92) (up * 0.34) 0 0.0 1.0
   for n in 0u32..5u32:
-    let x = (2.0 - U32.to_f32 n) * 1.06
-    let at = f.foot + up * 5.39 + f.left * x - f.ahead * 0.2
-    out := box self at (f.left * 0.49) (up * 0.52) (f.ahead * 0.14) (stuff 0x08080a 0.5 0.0 shape.plain 0.8)
+    let x = (2.0 - U32.to_f32 n) * 0.62
+    let at = f.foot + up * 3.94 + f.left * x - f.ahead * 0.2
+    out := box self at (f.left * 0.295) (up * 0.28) (f.ahead * 0.14) (stuff 0x08080a 0.5 0.0 shape.plain 0.8)
     let lens = stuff 0x49120c 0.18 0.0 shape.signal (U32.to_f32 n / 4.0)
-    out := rod self (at - f.ahead * 0.14) (at - f.ahead * 0.18) 0.40 0.0 24 lens
-  return out
-
-// Someone on a bench: thighs, coat, arms and a head. One in six waves.
-func person (out: own shape.Shape) -> (seat: Vec3) -> (side: Vec3) -> (front: Vec3) -> (id: U32): shape.Shape =>
-  let coats = #[
-    0x5a2420, 0x24324a, 0x8d897e, 0x1d1e22, 0x6e5426, 0x2f4030, 0x3c2c38, 0x7c4a30,
-    0x3c4c58, 0x16181c, 0x9a3424, 0x55524a, 0x20262e, 0xa8a498, 0x34383a, 0x2a3c5c,
-  ]
-  let pick = (id >> 5) & 15
-  let coat = stuff (if pick < coats.length then coats[pick] else 0x333333) 0.92 0.0 shape.plain 0.75
-  let skin = stuff (if (id & 1024) == 0 then 0xa87c62 else 0x5c3c2a) 0.6 0.0 shape.plain 0.9
-  let hair = stuff (if (id & 6144) == 0 then 0x9c2f22 else if (id & 2048) == 0 then 0x2a1c12 else 0x14110f) 0.85 0.0 shape.plain 0.8
-  let trousers = stuff 0x1c2028 0.9 0.0 shape.plain 0.55
-  let lean = front * (0.16 * chance id 3 - 0.02) + side * (0.10 * chance id 4 - 0.05)
-  let hip = seat + up * 0.12
-  let chest = hip + up * (0.40 + 0.07 * chance id 2) + lean
-  let neck = chest + up * 0.13 + lean * 0.3
-  let top = neck + up * 0.24 + lean * 0.2
-  let waves = ((id >> 13) & 7) == 0
-  out := rod self hip chest 0.165 0.205 7 coat
-  out := rod self chest neck 0.205 0.065 7 coat
-  out := rod self (neck - up * 0.02) (neck + up * 0.10) 0.055 0.092 7 skin
-  out := rod self (neck + up * 0.10) (neck + up * 0.17) 0.094 0.098 7 hair
-  out := rod self (neck + up * 0.17) top 0.098 0.045 7 hair
-  out := rod self top (top + up * 0.004) 0.045 0.0 7 hair
-  for way in #[1.0, -1.0]:
-    let shoulder = chest + side * (0.20 * way)
-    let elbow = if waves then shoulder + side * (0.16 * way) + up * 0.20 else shoulder + side * (0.05 * way) - up * 0.24 + front * 0.06
-    let hand = if waves then elbow + up * 0.24 - side * (0.06 * way) else hip + front * 0.34 + side * (0.08 * way) + up * 0.08
-    out := rod self shoulder elbow 0.070 0.052 5 coat
-    out := rod self elbow hand 0.052 0.036 5 (if waves then skin else coat)
-    let knee = hip + front * 0.42 + side * (0.11 * way) + up * 0.02
-    out := rod self (hip + side * (0.09 * way)) knee 0.090 0.070 5 trousers
-    out := rod self knee (knee - up * 0.45) 0.066 0.050 5 trousers
-  return out
-
-func seats (out: own shape.Shape) -> (road: circuit.Circuit) -> (hills: land.Land) -> (along: F32) -> (way: F32): shape.Shape =>
-  let concrete = stuff 0x8e8a82 0.85 0.0 shape.plain 0.8
-  let roof = stuff 0xd8d6d0 0.45 0.2 shape.plain 0.7
-  let post = stuff 0x4a4e54 0.45 0.6 shape.plain 0.7
-  let f = stand road hills along (way * 20.0)
-  let away = f.left * way
-  for row in 0u32..9u32:
-    let k = U32.to_f32 row
-    out := box self (f.foot + away * (k * 0.85) + up * (0.35 + k * 0.23)) (f.ahead * 26.0) (up * (0.65 + k * 0.23)) (away * 0.43) concrete
-    // No two dressed or seated alike.
-    for n in 0u32..70u32:
-      let id = hash (row * 1000 + n + F32.to_u32 along * 77)
-      if (id & 7) < 6:
-        let x = (U32.to_f32 n - 34.5) * 0.73 + 0.22 * chance id 1
-        out := person self (f.foot + away * (k * 0.85) + f.ahead * x + up * (1.0 + k * 0.46)) f.ahead (away * (-1.0)) id
-  out := box self (f.foot + away * 4.4 + up * 8.2) (f.ahead * 27.0) (up * 0.09 + away * (-0.02)) (away * 5.2 + up * 0.7) roof
-  out := board self (f.foot - away * 0.84 + up * 7.35) (f.ahead * (26.8 * way)) (up * 0.42) 3 0.0 3.0
-  for n in 0u32..7u32:
-    let x = (U32.to_f32 n - 3.0) * 8.6
-    out := rod self (f.foot + away * 8.4 + f.ahead * x) (f.foot + away * 8.4 + f.ahead * x + up * 8.7) 0.13 0.13 10 post
-    out := rod self (f.foot + away * 8.4 + f.ahead * x + up * 6.5) (f.foot + away * 3.0 + f.ahead * x + up * 7.9) 0.07 0.07 8 post
-  return out
-
-func pits (out: own shape.Shape) -> (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
-  let wall = stuff 0xc9c6be 0.7 0.0 shape.plain 0.8
-  let dark = stuff 0x0c0d10 0.25 0.0 shape.plain 0.6
-  let glass = stuff 0x0a0d12 0.06 0.0 shape.plain 0.9
-  let trim = stuff 0xc8321e 0.35 0.1 shape.plain 0.9
-  let f = stand road hills 165.0 26.0
-  for n in 0u32..9u32:
-    let mid = f.foot + f.ahead * ((U32.to_f32 n - 4.0) * 7.2)
-    out := box self (mid + f.left * 4.0 + up * 1.7) (f.ahead * 3.6) (up * 2.6) (f.left * 4.0) wall
-    out := box self (mid + up * 1.55 - f.left * 0.04) (f.ahead * 2.9) (up * 1.45) (f.left * 0.06) dark
-    out := box self (mid + f.left * 4.2 + up * 5.7) (f.ahead * 3.6) (up * 1.4) (f.left * 3.6) glass
-    out := box self (mid + f.left * 0.55 + up * 5.7) (f.ahead * 0.10) (up * 1.4) (f.left * 0.09) wall
-  out := box self (f.foot + up * 4.32) (f.ahead * 32.6) (up * 0.16) (f.left * 0.5) trim
-  out := box self (f.foot + f.left * 3.8 + up * 7.3) (f.ahead * 33.4) (up * 0.18) (f.left * 5.0) wall
+    out := rod self (at - f.ahead * 0.14) (at - f.ahead * 0.18) 0.202 0.0 24 lens
   return out
 
 pub func all (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
   let out = gantry (shape.blank ()) road hills
-  out := seats self road hills 215.0 (-1.0)
-  out := seats self road hills 95.0 (-1.0)
-  out := pits self road hills
-  // Boards stand where a car would leave the road: outside the bends.
-  let n = 0u32
-  while n + 6 < road.count:
-    let k = at road.bend n
-    if abs k > 0.0075:
-      let way = if k > 0.0 then -1.0 else 1.0
-      let f = stand road hills (U32.to_f32 n * road.step) (way * (circuit.fence + 0.62))
-      let right = f.ahead * way
-      let row = hash n % 8
-      out := board self (f.foot + up * 1.32) (right * 4.8) (up * 0.52) row 0.0 (if row == 3 then 1.0 else 1.0)
-      out := box self (f.foot + up * 1.30 + f.left * (way * 0.05)) (f.ahead * 4.85) (up * 0.56) (f.left * 0.04) (stuff 0x24262a 0.6 0.2 shape.plain 0.7)
-      for x in #[-4.2, 0.0, 4.2]:
-        out := block self (f.foot + f.ahead * x + f.left * (way * 0.14) + up * 0.6) 0.05 0.75 0.05 (stuff 0x5a5e62 0.5 0.7 shape.plain 0.7)
-      n := self + 5
-    else:
-      n := self + 1
+  let backing = stuff 0x101213 0.61 0.18 shape.plain 0.75
+  let yellow = stuff 0xffb92d 0.35 0.0 shape.lamp 0.045
+  for i in 0..road.count / 5:
+    let k = i * 5
+    let bend = at road.bend k
+    if abs bend > 0.018:
+      let way = if bend > 0.0 then -1.0 else 1.0
+      let f = stand road hills (U32.to_f32 k * road.step) (way * (circuit.fence + 0.18))
+      let inward = f.left * (0.0 - way)
+      let to = (inward * 0.68 - f.ahead).normalized
+      let side = (inward + f.ahead * 0.68).normalized
+      let centre = f.foot + up * 1.23
+      out := box self (f.foot + up * 0.65) (f.left * 0.035) (up * 0.82) (f.ahead * 0.04) steel
+      out := box self centre (side * 0.34) (up * 0.37) (to * 0.022) backing
+      for sign in #[-1.0, 1.0]:
+        let mid = centre + to * 0.027 + up * (0.151 * sign)
+        let cross = up * (0.055 * sign) + side * 0.070
+        let long = side * (-0.136) + up * (0.165 * sign)
+        out := quad self (mid - cross - long) (mid + cross - long) (mid + cross + long) (mid - cross + long) yellow
   return out

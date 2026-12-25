@@ -25,6 +25,11 @@ void main() {
   }
   // Part of a ring. how.yz: where it starts and ends; how.w: how thick.
   vec2 q = (spot - 0.5) * wide;
+  if (how.x == 3.0) {
+    q.x = max(0.0,abs(q.x) - (wide.x - wide.y) * 0.5);
+    colour = vec4(ink.rgb, a * clamp((how.w + 1.0) * 0.5 - length(q), 0.0, 1.0));
+    return;
+  }
   float r = length(q);
   float outer = wide.x * 0.5 - 1.0;
   float body = clamp(outer - r + 0.5, 0.0, 1.0) * clamp(r - outer + how.w + 0.5, 0.0, 1.0);

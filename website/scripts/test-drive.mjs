@@ -5,15 +5,26 @@ import { loadGuest } from "../src/games/guest.ts";
 
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
-const cabin = new Set([268, 269, 270]);
+const fleet = Array.from({ length: 18 }, (_, i) => 272 + i);
+const meshes = new Set([268, 269, 270, ...fleet]);
+const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
+const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.555];
 let ready = false;
 for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
     ready = words[0] !== 0;
     for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
-      if (words[i] === 1 && cabin.delete(words[i + 2])) {
+      if (words[i] === 1 && meshes.delete(words[i + 2])) {
         const vertices = words[i + 3] / 8;
         assert(vertices > 0 && Number.isInteger(vertices));
+        const points = new Float32Array(words.buffer, words.byteOffset + 4 * (i + 4), vertices * 8);
+        const kinds = new Set();
+        for (let j = 0; j < points.length; j += 8) {
+          assert(Number.isFinite(points[j] + points[j + 1] + points[j + 2]));
+          kinds.add((words[i + 4 + j + 7] >>> 16) & 255);
+        }
+        // Steering geometry includes both gloves, curled fingers and sleeves.
+        if (words[i + 2] === 269) assert(kinds.has(8) && kinds.has(9) && kinds.has(10));
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
@@ -23,12 +34,12 @@ for (let batch = 0; batch < 64; batch++) {
   if (ready) break;
 }
 assert(ready);
-assert.equal(cabin.size, 0);
+assert.equal(meshes.size, 0);
 
 let rumble = 0;
 let stereo = false;
 function frame(held = 0, pressed = 0) {
-  let head, models, audio, instruments;
+  let head, models, audio, instruments, lights;
   const samples = 533;
   game.step(new Float32Array([1 / 60, held, pressed, 1280, 720, samples, 0, 0, 0]), (reply) => {
     const data = new Float32Array(reply.slice().buffer);
@@ -38,6 +49,7 @@ function frame(held = 0, pressed = 0) {
       if (reply[i] === 5) models = parcel;
       if (reply[i] === 9) audio = parcel;
       if (reply[i] === 10) instruments = parcel;
+      if (reply[i] === 11) lights = parcel;
     }
   });
   assert.equal(Boolean(instruments), head[28] === 1);
@@ -49,6 +61,17 @@ function frame(held = 0, pressed = 0) {
   }
   assert.equal(models.length, 6 * 7 * 24);
   assert(models.every(Number.isFinite));
+  assert.equal(lights.length, 48);
+  for (let car = 0; car < 6; car++) {
+    const start = car * 7 * 24;
+    const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
+    const dir = models.subarray(start + 6, start + 9);
+    const separation = dir.reduce((sum, v, i) => sum + v * (loc(1)[i] - loc(3)[i]), 0);
+    assert(Math.abs(separation - wheelbases[car]) < 0.0002);
+    assert.deepEqual(lights.subarray(4 * car, 4 * car + 3), loc(0));
+    assert.deepEqual(lights.subarray(24 + 4 * car, 27 + 4 * car), dir);
+    assert(Math.abs(lights[27 + 4 * car] * 2 - lengths[car]) < 0.0002);
+  }
   assert.equal(audio.length, samples * 2);
   assert(audio.every((v) => Math.abs(v) < 1));
   stereo ||= audio[0] !== audio[1];
@@ -67,7 +90,10 @@ assert.deepEqual([...lights], [0, 1, 2, 3, 4, 5]);
 for (let i = 0; i < 20; i++) frame(4);
 assert.equal(frame(4).lights, -1);
 for (let i = 0; i < 279; i++) frame(4);
-assert(frame().speed > 30);
+// The 1.6-litre Trueno is about five seconds into its wet uphill start.
+// With no steering input the pack is still fighting for the first bend.
+const rolling = frame().speed;
+assert(rolling > 10 && rolling < 22, `unexpected grid launch at ${rolling} m/s`);
 assert(stereo && rumble > 0);
 for (let i = 0; i < 12; i++) frame(1);
 const { models } = frame(1);
@@ -80,5 +106,5 @@ for (const wheel of [1, 2]) assert.deepEqual(pose(wheel).slice(9), pose(wheel + 
 for (const mode of [0, 0, 1]) assert.equal(frame(0, 32).cockpit, mode);
 assert(frame(0, 128).speed < 0.1);
 console.log(
-  "ok    cockpit meshes, instruments, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    fleet, wheelbases, lights, driver, instruments, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

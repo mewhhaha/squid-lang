@@ -88,14 +88,15 @@ export const games: GameInfo[] = [
     name: "Apex Ink",
     after: "Gran Turismo, 1997",
     pitch:
-      "Take the wheel of the Squidmobile, a purple rally hatch wrapped in turquoise tentacles. Chase a blue tang, koi, lionfish, trout and clownfish through two rainy laps beside a mountain lake. Watch the wiper clear the glass and feel the tyres lose grip in standing water. Each wheel meets the road 240 times a second.",
-    alt: "The Squidmobile’s dashboard and rain-streaked windshield facing fish-themed rally cars and pickups at sunset.",
+      "Start sixth in a 1985 Sprinter Trueno. Find a way past a Trabant, a Peugeot 205 GTI and three more classics on two wet laps through the pines. Read the bends from the arrow above the dash. One is tight, six is fast, and the distance counts down to the apex.",
+    alt: "Gloved hands on the Trueno’s wheel, illuminated analogue gauges and five rivals on a rain-soaked forest road.",
     url: drive,
     poster: drivePoster,
     kind: "road",
     source: "website/src/games/drive",
     keys: [
       ["Arrows or WASD", "steer, throttle and brake"],
+      ["Enter or Space", "start the race"],
       ["Space", "handbrake"],
       ["C", "cockpit or chase cameras"],
       ["R", "back on the road"],

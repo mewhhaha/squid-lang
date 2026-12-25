@@ -24,17 +24,20 @@ float sunlit(vec3 p, vec3 n, float turn) {
   int ring = 0;
   vec3 s;
   for (; ring < 3; ring++) {
-    float texel = reach[ring] * 2.0 / 2048.0;
+    float texel = reach[ring] * 2.0 / float(textureSize(shadows, 0).x);
     vec3 q = p + n * texel * 1.6 + sun.xyz * texel;
     s = (sun_lens[ring] * vec4(q, 1.0)).xyz * 0.5 + 0.5;
     if (all(lessThan(abs(s.xy - 0.5), vec2(0.485))) && s.z < 1.0) break;
   }
   if (ring == 3) return 1.0;
+  #ifdef LOW_COST
+  return texture(shadows, vec4(s.xy, float(ring), s.z));
+  #else
   float a = turn * 6.2831853;
   mat2 spin = mat2(cos(a), sin(a), -sin(a), cos(a));
   float metres = reach[ring] * 2.0;
   // The further away what stands in the light, the softer its edge.
-  float soft = 1.5 / 2048.0;
+  float soft = 1.5 / float(textureSize(shadows, 0).x);
   if (ring < 2) {
     float look = min(0.55 / metres, 0.03);
     float sum = 0.0, hits = 0.0;
@@ -44,11 +47,12 @@ float sunlit(vec3 p, vec3 n, float turn) {
     }
     if (hits < 0.5) return 1.0;
     float off = (s.z - sum / hits) * 900.0;
-    soft = clamp(off * 0.0125 / metres, 1.2 / 2048.0, look);
+    soft = clamp(off * 0.0125 / metres, 1.2 / float(textureSize(shadows, 0).x), look);
   }
   float lit = 0.0;
   for (int i = 0; i < 12; i++) lit += texture(shadows, vec4(s.xy + spin * DISC[i] * soft, float(ring), s.z));
   return lit / 12.0;
+  #endif
 }
 
 float beads(float nh, float a) { float d = nh * nh * (a * a - 1.0) + 1.0; return a * a / (PI * d * d); }
@@ -119,6 +123,53 @@ vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
   return vec4(0.0);
 }
 
+// Two dipped halogen beams, the warm kick off the tail lenses and
+// the penumbra underneath each car. p is relative to the camera.
+vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float contact) {
+  vec3 lit = vec3(0.0);
+  for (int i = 0; i < 6; i++) {
+    vec3 to = p + (eye.xyz - cars[i].xyz);
+    float d2 = dot(to,to);
+    if (d2 > 4900.0 || (i != 0 && d2 > 1200.0)) continue;
+    vec3 axis = heading[i].xyz;
+    vec3 left = normalize(vec3(axis.z,0.0,-axis.x));
+    vec3 up = cross(axis, left);
+    float side = dot(to, left);
+    float along = dot(to, axis);
+    float height = dot(to, up);
+    float nose = heading[i].w;
+    if (abs(along) < nose + 0.6 && height < 0.25) {
+      float under = smoothstep(0.0, 0.49, min(nose + 0.28 - abs(along), 1.10 - abs(side)));
+      contact *= 1.0 - under * 0.86 * (1.0 - smoothstep(0.01, 0.24, height));
+    }
+    float z = along - nose;
+    if (z > 0.0) {
+      float y = height - (i == 0 ? 0.78 : 0.62);
+      float spread = z * 0.38 + 0.48;
+      float extent = (abs(side) - 0.54) / spread;
+      float cone = (1.0 - smoothstep(0.06, 0.18, (y + 0.01 * z) / (z + 0.9)))
+                 * smoothstep(-0.49, -0.17, y / (z + 1.2)) * exp(-extent * extent);
+      if (cone < 0.002) continue;
+      float hot = exp(-12.0 * extent * extent - 110.0 * pow(abs((y + z * 0.042) / (z + 0.6)), 2.0));
+      float power = (67.0 + 165.0 * hot) / (12.0 + z*z);
+      if (i == 0) cone *= beam_clear(shadows, p + n * 0.025);
+      else cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
+      vec3 l = normalize(left * (sign(side) * 0.54 - side) - axis * z - up * y);
+      vec3 h = normalize(l+v);
+      float nl = max(0.0, dot(n,l));
+      float nh = clamp(dot(n,h),0.0,1.0);
+      float spec = min(0.65, beads(nh,max(0.22,rough * rough)) * 0.018);
+      lit += vec3(1.0,0.78,0.49) * power * cone * ((0.12 + nl) * base + nl * spec);
+    } else if (z < -2.0 * nose && height < 1.38 && d2 < 75.0) {
+      vec3 delta = vec3(abs(side) - 0.56, height - 0.67, along + nose);
+      float glow = (0.32 + 1.7 * cars[i].w) / (0.53 + dot(delta,delta));
+      lit += vec3(1.0,0.032,0.004) * glow * (base + 0.017) * max(n.y,0.0)
+         * (1.0 - smoothstep(16.0,75.0,d2));
+    }
+  }
+  return lit;
+}
+
 void main() {
   float depth = textureLod(depths, uv, 0.0).r;
   vec3 p = place(uv, depth);
@@ -126,7 +177,7 @@ void main() {
   if (depth >= 1.0) {
     vec3 c = textureLod(heaven, d, 0.0).rgb;
     float s = dot(d, sun.xyz);
-    c += SUN * 26.0 * smoothstep(0.999955, 0.99997, s) * smoothstep(0.0, 1.0, 3.0 / (1.0 + dot(c, vec3(0.33))));
+    c += SUN * 1.7 * smoothstep(0.999955, 0.99997, s) * smoothstep(0.0, 1.0, 3.0 / (1.0 + dot(c, vec3(0.33))));
     light = vec4(c, 1.0);
     return;
   }
@@ -186,18 +237,18 @@ void main() {
       float glow_through = pow(clamp(dot(d, sun.xyz), 0.0, 1.0), 3.0) * 1.5 + 0.22;
       c += SUN * lit * (base / PI * wrap * 2.6 + base * vec3(1.25, 1.2, 0.45) * glow_through * 0.62 * a.a + shine * max(nl, 0.0) * 0.4);
     } else {
-      c += SUN * lit * max(nl, 0.0) * (base * 0.62 + min(shine, vec3(60.0)));
+      c += SUN * lit * max(nl, 0.0) * (base * 0.46 + min(shine, vec3(60.0)));
     }
 
     // Everything else that shines on it.
-    vec3 sky = from_above(n) * 1.35;
+    vec3 sky = from_above(n) * 0.92;
     vec3 bounced = base * sky * open;
     c += bounced;
     vec3 r = reflect(d, n);
     float shut = clamp(pow(nv + open, exp2(-16.0 * rough - 1.0)) - 1.0 + open, 0.0, 1.0);
     vec2 ab = split(rough, nv);
     vec3 seen = leaf ? sky * 0.4 : around(p, r, rough);
-    if (!leaf && rough < 0.42 && far < 160.0) {
+    if (!leaf && sun.w > 1.0 && rough < 0.42 && far < 160.0) {
       vec4 near = on_screen(p + n * 0.02 * (1.0 + far * 0.05), normalize(r + (vec3(hash12(gl_FragCoord.xy + turn), turn, hash12(gl_FragCoord.yx - turn)) - 0.5) * rough * 0.35), turn, rough);
       seen = mix(seen, near.rgb, near.a * (1.0 - smoothstep(0.30, 0.42, rough)));
     }
@@ -207,10 +258,15 @@ void main() {
       float edge = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
       c *= 1.0 - edge;
       vec3 top = around(p, r, 0.0);
-      vec4 near = far < 40.0 ? on_screen(p + n * 0.03, r, turn, 0.0) : vec4(0.0);
+      vec4 near = far < 40.0 && sun.w > 1.0 ? on_screen(p + n * 0.03, r, turn, 0.0) : vec4(0.0);
       top = mix(top, near.rgb, near.a);
       c += top * edge * mix(open, 1.0, 0.35);
       c += SUN * lit * max(nl, 0.0) * min(edge * beads(nh, 0.004) * 0.25 / max(vh * vh, 0.05), 400.0);
+    }
+    if (far < 100.0) {
+      float contact = 1.0;
+      vec3 beams = rally_lights(p, n, v, base, rough, contact);
+      c = c * contact + beams * mix(0.6, 1.0, open);
     }
     light = vec4(c, 1.0);
   }

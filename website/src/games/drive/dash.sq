@@ -82,13 +82,83 @@ pub func clock (out: own #[F32]) -> (seconds: F32) -> (x: F32) -> (y: F32) -> (s
 
 pub func map (out: own #[F32]) -> (road: circuit.Circuit) -> (x: F32) -> (y: F32) -> (size: F32): #[F32] =>
   let k = size / 1000.0
+  let ink = $Ink { r: 0.95, g: 0.96, b: 1.0, a: 0.75 }
   for n in 0..road.count / 8:
     let i = n * 8
+    let j = (i + 8) % road.count
     let px = x - at road.x i * k
     let py = y - at road.z i * k
-    out := panel self (px - 1.9 * k * 6.0) (py - 1.9 * k * 6.0) (k * 23.0) (k * 23.0) (k * 11.0) ($Ink { r: 0.95, g: 0.96, b: 1.0, a: 0.62 })
+    out := line self px py (x - at road.x j * k) (y - at road.z j * k) (k * 18.0) ink
   return out
 
 pub func dot (out: own #[F32]) -> (x: F32) -> (y: F32) -> (size: F32) -> (px: F32) -> (pz: F32) -> (big: F32) -> (ink: Ink): #[F32] =>
   let k = size / 1000.0
   return panel out (x - px * k - big * 0.5) (y - pz * k - big * 0.5) big big (big * 0.5) ink
+
+// From one point to another, rounded at each end. Only a narrow
+// rectangle around the segment is rasterised, even on a diagonal.
+pub func line (out: own #[F32]) -> (x: F32) -> (y: F32) -> (end_x: F32) -> (end_y: F32) -> (thick: F32) -> (ink: Ink): #[F32] =>
+  let dx = end_x - x
+  let dy = end_y - y
+  let span = max 0.001 (sqrt (dx * dx + dy * dy))
+  return piece out x y (span + thick + 2.0) (thick + 2.0) (0.0, 0.0, 0.0, 0.0) ink (3.0, dx / span, dy / span, thick)
+
+pub const amber: Ink = $Ink { r: 1.0, g: 0.69, b: 0.31, a: 1.0 }
+const backlit: Ink = $Ink { r: 1.0, g: 0.88, b: 0.65, a: 1.0 }
+const orange: Ink = $Ink { r: 1.0, g: 0.24, b: 0.04, a: 1.0 }
+
+// Twin analogue clocks with the Japanese 180 km/h scale on the left.
+// The bottom third sits in the shadow of the steering boss.
+pub func dial (out: own #[F32]) -> (x: F32) -> (tacho: Bool) -> (reading: F32): #[F32] =>
+  let y = 124.0
+  let rim = $Ink { r: 0.30, g: 0.26, b: 0.21, a: 1.0 }
+  let black = $Ink { r: 0.03, g: 0.03, b: 0.04, a: 1.0 }
+  out := panel self (x - 110.0) (y - 110.0) 220.0 220.0 110.0 rim
+  out := panel self (x - 106.0) (y - 106.0) 212.0 212.0 106.0 black
+  let low = -2.31
+  let high = 2.31
+  if tacho:
+    out := arc self x y 104.0 (lerp low high (7600.0 / 9000.0)) high 14.0 orange
+  for i in 0u32..46u32:
+    let (a,b) = sin_cos (lerp low high (U32.to_f32 i / 45.0))
+    let major = i % 5 == 0
+    let r = if major then 84.0 else 94.0
+    let colour = if tacho and i >= 38 then coral else backlit
+    out := line self (x + a * 100.0) (y - b * 100.0) (x + a * r) (y - b * r) (if major then 4.2 else 1.9) colour
+    if major:
+      let digit = if tacho then i / 5 else i * 4
+      let size = if tacho then 24.0 else 17.0
+      let digits = if digit > 99 then 3.0 else if digit > 9 then 2.0 else 1.0
+      out := number self digit 1 (x + a * 67.0 + digits * 0.33 * size) (y - b * 67.0 - size * 0.44) size colour
+  let unit = if tacho then &b"X1000"[..] else &b"KM/H"[..]
+  out := centred self unit x (y + 22.0) 16.0 amber
+  let (s,c) = sin_cos (lerp low high (clamp 0.0 1.0 reading))
+  out := line self (x - s * 21.0) (y + c * 21.0) (x + s * 89.0) (y - c * 89.0) 5.2 orange
+  out := panel self (x - 13.0) (y - 13.0) 26.0 26.0 13.0 rim
+  return panel out (x - 10.0) (y - 10.0) 20.0 20.0 10.0 black
+
+// Rally grades run from 1, tight, to 6, fast. Distance is to the apex.
+// A short straight into a second turn still gets a call before turn-in.
+pub func next_bend (out: own #[F32]) -> (road: circuit.Circuit) -> (along: F32) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
+  for note in road.notes:
+    let distance = wrap road.length (note.apex - along)
+    if distance < 163.0:
+      let way = if note.left then -1.0 else 1.0
+      let col = if note.grade <= 2 then coral else if note.grade <= 4 then amber else $Ink { r: 0.63, g: 0.92, b: 0.66, a: 1.0 }
+      let panel_ink = $Ink { r: 0.018, g: 0.026, b: 0.032, a: 0.63 }
+      out := panel self (x - 81.0 * s) y (162.0 * s) (57.0 * s) (5.0 * s) panel_ink
+      out := panel self (x - 81.0 * s) (y + 53.0 * s) ((1.0 - distance / 163.0) * 162.0 * s) (4.0 * s) s col
+      let ax = x - (57.0 + 11.0 * way) * s
+      let ay = y + 29.0 * s
+      let a = 2.26 - U32.to_f32 note.grade * 0.226
+      let (dx,dy) = sin_cos a
+      let tip_x = ax + way * dx * (28.0 * s)
+      let tip_y = ay - dy * (23.0 * s)
+      out := line self ax (ay + 12.0 * s) ax ay (4.4 * s) col
+      out := line self ax ay tip_x tip_y (4.4 * s) col
+      for sign in #[-1.0,1.0]:
+        out := line self tip_x tip_y (tip_x - way * (dx - sign * dy) * 10.0 * s) (tip_y + (dy + sign * dx) * 10.0 * s) (4.4 * s) col
+      out := number self note.grade 1 (x - 8.0 * s) (y + 11.0 * s) (36.0 * s) col
+      out := number self (F32.to_u32 (distance / 5.0) * 5) 1 (x + 49.0 * s) (y + 17.0 * s) (22.0 * s) white
+      return write out (&b"M"[..]) (x + 53.0 * s) (y + 21.0 * s) (16.0 * s) grey
+  return out
