@@ -1008,7 +1008,7 @@
     "lint": "1dc0d9a5a6ea52a375f0136f71bb7c5e6ca92587633a750e713be46a995cb102"
   },
   "tests/lang/batch_d/batch9_idiomatic_18of18_masked_range.sq": {
-    "fmt": "d05772f64f4b2a5a0ec0c2eca8f80e3e38b6d919ec860644d794749973dec547",
+    "fmt": "68462d7001a90f9ebcbed342151980296b441ef4e4f5c676d80ff2ed50999b3d",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/batch9_idiomatic_18of18_recurrences.sq": {

@@ -1138,7 +1138,8 @@ recursive fn checkVecExpr(
                     if present {
                         let _, is_cell = withCellType(g, f, ref.binding);
                         if is_cell || tagOf(g, bound.ty) != want_tag { return false; }
-                        if findHoistedScalar(plan, m.unit, ref.binding) < 0 && plan.hoisted_len < 32 {
+                        if findHoistedScalar(plan, m.unit, ref.binding) < 0 {
+                            if plan.hoisted_len == plan.hoisted.len { return false; }
                             plan.hoisted[plan.hoisted_len] = SparkHoistedScalar {
                                 unit: m.unit,
                                 node_id: ref.binding,
@@ -8958,6 +8959,10 @@ fn tryEmitMaskedRangeU32ReduceImpl(
         }
         if plan.streams_len != 0 { return Error.none; }
     }
+
+    // Lanes add up separately, so no part may read the running total.
+    let total = g.units[f.unit - 1].loopCarries(loop_id)[acc_ci].iteration;
+    if findHoistedScalar(plan, f.unit, total) >= 0 { return Error.none; }
 
     if has_callee && callee_target.binding != 0 {
         g.recordInlined(callee_target.unit, callee_target.binding);

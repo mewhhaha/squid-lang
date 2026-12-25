@@ -70,3 +70,33 @@ test "polymorphic dispatch and masked range reductions agree with scalar referen
         expected_direct := self + i * 2 + 1
     use test.eq "inline option mask" expected_inline (opt_inline #[start, end_, seed])
     use test.eq "direct mask" expected_direct (direct_masked #[start, end_, seed])
+
+func running (limit: U32): U32 =>
+  let t = 0u32
+  for i in 0..limit:
+    if i % 2 == 1:
+      t := self + (i ^ t)
+  return t
+
+func parity (limit: U32): U32 =>
+  let t = 3u32
+  for i in 0..limit:
+    if i % 2 == t % 2:
+      t := self ^ i
+  return t
+
+func pick (i: U32) -> (t: U32): Maybe U32 => if i % 3 == t % 3 then $Just (i + t) else $Nothing
+
+func chosen (limit: U32): U32 =>
+  let t = 3u32
+  for i in 0..limit:
+    if let $Just step = pick i t:
+      t := self + step
+  return t
+
+// Sixteen steps fill the first vector. The rest run in the scalar tail.
+@[test.suite]
+test "a guarded sum that reads its running total keeps the order of its steps":
+  use test.eq "running total" #[241u32, 495, 2097111] #[running 15, running 16, running 40]
+  use test.eq "parity" #[2u32, 2, 2] #[parity 15, parity 16, parity 40]
+  use test.eq "chosen" #[174u32, 363, 98259] #[chosen 15, chosen 16, chosen 40]
