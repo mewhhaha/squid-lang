@@ -1,0 +1,70 @@
+// These adapters live in the consumer's module. The compiler must check
+// the traversal, the counter and the stop signal under arbitrary names.
+import * as iter from "std/iter"
+
+@[inline]
+func reshape (f: a -> b ! { | e })
+  -> (source: [a])
+  -> (step: own acc -> (b -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    return use source (func (acc: own acc) -> x =>
+      use y <- f x
+      return use step acc y) init
+
+@[inline]
+func retain (pred: a -> Bool ! { | e })
+  -> (source: [a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    return use source (func (acc: own acc) -> x =>
+      use matches <- pred x
+      if matches:
+        return use step acc x
+      return continue_with acc) init
+
+@[inline]
+func limit_to (limit: U32)
+  -> (source: [a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    if limit == 0:
+      return continue_with init
+    use outcome <- source (func (state: own (U32, acc)) -> x =>
+      let (remaining, acc) = state
+      use next <- step acc x
+      if next.more:
+        let left = remaining - 1
+        return $Step { more: left != 0, value: (left, next.value) }
+      return stop_with (remaining, next.value)) (limit, init)
+    let $Step { more, value: (remaining, result) } = outcome
+    return $Step { more: more or remaining == 0, value: result }
+
+@[inline]
+func starting_at (offset: U32) -> source
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    return use Step.drive_from offset source step init
+
+io adapt (n: U32): U32 =>
+  let source = iter.seekable (func offset => iter.range offset (n + 7))
+  return source |> reshape (func x => 3 * x + 2) |> starting_at n |> iter.sum
+
+io cap (n: U32): U32 =>
+  let source = iter.seekable (func offset => iter.range offset (n + 7))
+  return source |> limit_to (n + 3) |> starting_at n |> iter.sum
+
+io mixed (n: U32): U32 =>
+  let source = iter.seekable (func offset => iter.range offset (3 * n + 18))
+  return source |> retain (func x => x % 3 == 2) |> reshape (func x => 2 * x + 1)
+    |> limit_to (n + 5) |> starting_at n |> iter.sum
+
+io two (n: U32): U32 =>
+  let source = iter.seekable (func offset => iter.range offset (3 * n + 18))
+  return source |> reshape (func x => 2 * x + 1)
+    |> starting_at n |> limit_to (n + 3) |> starting_at n |> iter.sum
+
+io multi (n: U32): U32 =>
+  let left = iter.seekable (func offset => iter.range offset n)
+  let right = iter.seekable (func offset => iter.range (n + offset) (n + 7))
+  return iter.chain left right
+    |> reshape (func x => 3 * x + 2) |> starting_at (n + 2) |> iter.sum

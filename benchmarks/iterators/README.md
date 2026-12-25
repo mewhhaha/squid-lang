@@ -77,6 +77,18 @@ the last seven. It compares a standard filter with conditional yields,
 a comparison against a captured limit, a map and a chained input.
 When the matching positions are known, the result can be as cheap as
 the fixed cost of an invocation.
+
+[Suffixes](suffixes.sq) uses local functions to transform, filter and
+limit a stream. The source can open at a given offset. A pure one-to-one
+transform preserves that offset. A filter must count matches, and a chain
+must carry any unspent count into its second input. The tests also check
+a limit whose remaining count is observable.
+
+[Forwarding](forwarding.sq) runs the same stateful handler with a direct
+effect call and through a local helper. At 8,191 purchases the loop finishes
+with money left. At 65,536 purchases it stops on the first unaffordable
+item. Both paths check the receipt and remaining balance.
+
 [Builders](builders.sq) collects a producer whose output count the
 compiler cannot predict. Compare an owned loop, a delegated producer,
 an inferred collection, an explicit initial capacity and a consumer that
@@ -153,6 +165,8 @@ python3 benchmarks/iterators/run.py --suite sequpdate --size 8191
 python3 benchmarks/iterators/run.py --suite choices --size 16385
 python3 benchmarks/iterators/run.py --suite producers --size 16385
 python3 benchmarks/iterators/run.py --suite seeking --size 65536
+python3 benchmarks/iterators/run.py --suite suffixes --size 65536
+python3 benchmarks/iterators/run.py --suite forwarding --size 65536
 ```
 
 For paired measurements save the earlier `squidc-goose` binary before

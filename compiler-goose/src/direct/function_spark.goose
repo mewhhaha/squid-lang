@@ -6598,20 +6598,20 @@ fn streamTakeStep(g: Generator&, m: const Module&, guard_id: u32, ret: u32, coun
     return result.len == 2 && localRef(m, result[0]) == counter && streamField(m, result[1], next, "value");
 }
 
-fn streamCounterTarget(g: Generator&, f: Fn&, kc: const KnownClosure&, stmts: const u32[:], state: u32, x: u32) -> i64, StreamBound {
-    let m .= g.units[kc.unit - 1];
+fn streamCounterTarget(g: Generator&, m: const Module&, stmts: const u32[:], state: u32, x: u32) -> u32, StreamBound {
+    if stmts.len != 4 { return 0, StreamBound.forward; }
     let counter, acc = streamPairBindings(m, stmts[0], state);
     let ret = m.node(stmts[3]);
-    if counter == 0 || ret.tag != core::Tag.return_ { return -1, StreamBound.forward; }
+    if counter == 0 || ret.tag != core::Tag.return_ { return 0, StreamBound.forward; }
     let skip = m.node(stmts[1]).tag == core::Tag.if_stmt;
     let next = m.node(if skip { stmts[2] } else { stmts[1] });
-    if next.tag != core::Tag.bind || next.c != 0 { return -1, StreamBound.forward; }
+    if next.tag != core::Tag.bind || next.c != 0 { return 0, StreamBound.forward; }
     let ok, forward, a, b = matchCurriedApply2(m, next.b);
-    if !ok || localRef(m, a) != acc || localRef(m, b) != x { return -1, StreamBound.forward; }
+    if !ok || localRef(m, a) != acc || localRef(m, b) != x { return 0, StreamBound.forward; }
     if skip {
-        if !streamSkipStep(g, m, stmts[1], ret.a, counter, acc, next.a) { return -1, StreamBound.forward; }
-    } else if !streamTakeStep(g, m, stmts[2], ret.a, counter, next.a) { return -1, StreamBound.forward; }
-    return lookupCapKC(g, f, kc, forward), if skip { StreamBound.skip } else { StreamBound.take };
+        if !streamSkipStep(g, m, stmts[1], ret.a, counter, acc, next.a) { return 0, StreamBound.forward; }
+    } else if !streamTakeStep(g, m, stmts[2], ret.a, counter, next.a) { return 0, StreamBound.forward; }
+    return forward, if skip { StreamBound.skip } else { StreamBound.take };
 }
 
 // Bound the closure walk, including the terminal collector.
@@ -6697,8 +6697,9 @@ fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u3
         if stmts.len == 4 && tagOf(g, ty) == wasmty::Tag.tuple {
             let pair = g.types.tupleItems(ty);
             if pair.len != 2 || pair[0] != wasmty::u32_ { return 0; }
-            let next, kind = streamCounterTarget(g, f, kc, stmts, acc, x);
+            let forward, kind = streamCounterTarget(g, m, stmts, acc, x);
             if kind == StreamBound.forward { return 0; }
+            let next = lookupCapKC(g, f, kc, forward);
             // An earlier take counts raw items and can stop on a rejection.
             if kind == StreamBound.take { selection.consecutive = false; }
             bounds[depth] = kind;
@@ -7078,29 +7079,103 @@ fn singleStreamTraversal(g: Generator&, m: const Module&, root: u32, step: u32, 
         streamField(m, send.a, localRef(m, source.a), "drive_steps"));
 }
 
-// A map or filter binds a driver once, applies it to a new step and
-// the incoming seed, and returns its result. A take wraps the seed with
-// a remaining count. The callback walk checks the actual forwarding.
-fn singleStreamAdapter(m: const Module&, body: const core::Body&, take: bool) -> bool {
+// A counter may be bypassed only if it cannot be observed afterwards.
+// Match the actual Step destructuring and result, including the flag
+// used to resume the caller of a producer stopped by its own limit.
+fn dropsStreamCounter(m: const Module&, items: const u32[:], input: u32, limit: bool) -> bool {
+    if items.len != 2 { return false; }
+    let unpack = m.node(items[0]);
+    let ret = m.node(items[1]);
+    if unpack.tag != core::Tag.pattern_bind || unpack.c != 0 || localRef(m, unpack.b) != input ||
+        ret.tag != core::Tag.return_ || ret.c != 0 { return false; }
+    let ctor = m.pattern(unpack.a);
+    if ctor.tag != core::PatternTag.constructor || ctor.b == 0 { return false; }
+    var payload = ctor.b;
+    if m.pattern(payload).tag == core::PatternTag.record_payload { payload = m.pattern(payload).b; }
+    if m.pattern(payload).tag != core::PatternTag.product { return false; }
+    let fields = m.patternChildren(payload);
+    if fields.len != 2 || m.pattern(fields[0]).tag != core::PatternTag.bind ||
+        m.pattern(fields[1]).tag != core::PatternTag.product { return false; }
+    let pair = m.patternChildren(fields[1]);
+    if pair.len != 2 || m.pattern(pair[1]).tag != core::PatternTag.bind { return false; }
+    let more, value = streamStepFields(m, ret.a);
+    if more == 0 || localRef(m, value) != m.pattern(pair[1]).a { return false; }
+    let flag = m.pattern(fields[0]).a;
+    if !limit { return localRef(m, more) == flag; }
+    let check = m.node(more);
+    let remaining = m.pattern(pair[0]);
+    return check.tag == core::Tag.logical && check.op == core::Op.or_ &&
+        localRef(m, check.a) == flag && remaining.tag == core::PatternTag.bind &&
+        streamCounterOp(m, check.b, core::Op.equal, remaining.a, 0);
+}
+
+// A skip runs its input once with (offset, seed) and discards the
+// remaining offset. Count the traversal only for a proven skip step.
+fn streamSkipDriver(g: Generator&, m: const Module&, body: const core::Body&, items: const u32[:]) -> bool {
+    let params = m.bodyParameters(body);
+    if params.len != 4 || items.len != 2 { return false; }
+    let run = m.node(items[0]);
+    let ret = m.node(items[1]);
+    if run.tag != core::Tag.bind || ret.tag != core::Tag.return_ || ret.c != 0 ||
+        m.node(ret.a).tag != core::Tag.call { return false; }
+    let ok, driver, cb, seed = matchCurriedApply2(m, run.b);
+    if !ok || driver != params[0].binding || m.node(cb).tag != core::Tag.closure || m.node(seed).tag != core::Tag.product { return false; }
+    let pair = m.children(seed);
+    if pair.len != 2 || localRef(m, pair[0]) != params[1].binding || localRef(m, pair[1]) != params[3].binding { return false; }
+    let state, item, closure = binaryStreamBody(m, cb);
+    if closure == 0 { return false; }
+    let step = unwrapStreamBody(m, closure);
+    if m.node(step).tag != core::Tag.suite && m.node(step).tag != core::Tag.block_ { return false; }
+    let forward, kind = streamCounterTarget(g, m, m.children(step), state, item);
+    if kind != StreamBound.skip || forward != params[2].binding { return false; }
+    let call = m.call(ret.a);
+    if call.arguments.len != 1 || localRef(m, call.arguments[0]) != run.a { return false; }
+    let target = recordAliasChain(g, g.resolve(m, call.target));
+    if !g.hasUnit(target.unit) || target.binding == 0 { return false; }
+    let tm .= g.units[target.unit - 1];
+    let drop .= tm.body(target.binding);
+    if !drop || !drop.is_function || drop.runtime || tm.bodyParameters(drop).len != 1 ||
+        squid_parse_ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) { return false; }
+    let root = unwrapStreamBody(tm, drop.root);
+    if tm.node(root).tag != core::Tag.block_ && tm.node(root).tag != core::Tag.suite { return false; }
+    g.recordInlined(target.unit, target.binding);
+    return dropsStreamCounter(tm, tm.children(root), tm.bodyParameters(drop)[0].binding, false);
+}
+
+// A transparent adapter invokes its driver once with a new callback
+// and the incoming seed. A bounded adapter also carries a limit.
+fn singleStreamAdapter(g: Generator&, m: const Module&, body: const core::Body&, allow_limit: bool = false) -> bool {
     let params = m.bodyParameters(body);
     if params.len != 4 { return false; }
     let suite = unwrapStreamBody(m, body.root);
     if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { return false; }
     let stmts = m.children(suite);
-    if stmts.len != (if take { 5 } else { 3 }) { return false; }
+    if stmts.len != 3 && (!allow_limit || stmts.len != 5) { return false; }
     let items = m.node(stmts[0]);
-    let out = m.node(stmts[if take { 2 } else { 1 }]);
+    var at = 1;
+    if stmts.len == 5 {
+        let guard_node = m.node(stmts[1]);
+        if guard_node.tag != core::Tag.if_stmt || guard_node.c != 0 ||
+            !streamCounterOp(m, guard_node.a, core::Op.equal, params[0].binding, 0) { return false; }
+        let exit = m.node(unwrapSingleBody(m, guard_node.b));
+        if exit.tag != core::Tag.return_ { return false; }
+        let empty, _ = streamAdapter(g, m, exit.a, StreamAdapter.forward);
+        if localRef(m, empty) != params[3].binding { return false; }
+        at = 2;
+    }
+    let out = m.node(stmts[at]);
     if items.tag != core::Tag.bind || capturedDriver(m, items.b, params[1].binding) == 0 ||
         out.tag != core::Tag.bind { return false; }
     let ok, driver, cb, seed = matchCurriedApply2(m, out.b);
     if !ok || driver != items.a || m.node(cb).tag != core::Tag.closure { return false; }
-    if !take {
+    if stmts.len == 3 {
         let ret = m.node(stmts[2]);
-        return ret.tag == core::Tag.return_ && localRef(m, ret.a) == out.a && localRef(m, seed) == params[3].binding;
+        return ret.tag == core::Tag.return_ && ret.c == 0 && localRef(m, ret.a) == out.a && localRef(m, seed) == params[3].binding;
     }
-    if m.node(stmts[1]).tag != core::Tag.if_stmt || m.node(seed).tag != core::Tag.product { return false; }
+    if m.node(seed).tag != core::Tag.product { return false; }
     let pair = m.children(seed);
-    return pair.len == 2 && localRef(m, pair[0]) == params[0].binding && localRef(m, pair[1]) == params[3].binding;
+    return pair.len == 2 && localRef(m, pair[0]) == params[0].binding && localRef(m, pair[1]) == params[3].binding &&
+        dropsStreamCounter(m, stmts[3..], out.a, true);
 }
 
 // A suffix does not report how many items preceded it. Only move a
@@ -7113,35 +7188,27 @@ fn wholeStreamSkips(g: Generator&, f: Fn&) -> u32 {
     while at > f.stream_seek_base {
         at -= 1;
         let target = f.inlining_targets[at];
+        if target == bridge || forwardsStreamDriver(g, target) { continue; }
         let m .= g.units[target.unit - 1];
         let body .= m.body(target.binding);
-        if !body { break; }
-        let name = m.name(body.declaration_name);
-        if target.unit == bridge.unit {
-            if name == "Function.stream_from" { count += 1; continue; }
-            if target == bridge || name == "Function.drive_steps" || name == "Iterable.drive_suffix" { continue; }
-            break;
-        }
+        if !body || body.runtime { break; }
         let params = m.bodyParameters(body);
-        if params.len == 3 && forwardsStreamDriver(g, target) { continue; }
         let suite = unwrapStreamBody(m, body.root);
         if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { break; }
         let stmts = m.children(suite);
-        // skip and Seekable.drive_steps delegate once to the same bridge.
-        if stmts.len == 2 && (params.len == 3 || params.len == 4) {
-            let first = m.node(stmts[0]);
-            let ret = m.node(stmts[1]);
-            if first.tag != core::Tag.bind || m.node(first.b).tag != core::Tag.call ||
-                ret.tag != core::Tag.return_ || localRef(m, ret.a) != first.a { break; }
-            let call = m.call(first.b);
-            let args = call.arguments;
-            if g.resolve(m, call.target) != bridge || args.len != 4 ||
-                localRef(m, args[2]) != params[params.len - 2].binding ||
-                localRef(m, args[3]) != params[params.len - 1].binding { break; }
-            continue;
-        }
-        if name != "map" && name != "filter" && name != "take" { break; }
-        if !singleStreamAdapter(m, body, name == "take") { break; }
+        if streamSkipDriver(g, m, body, stmts) { count += 1; continue; }
+        if singleStreamAdapter(g, m, body, true) { continue; }
+        // A forwarding helper must delegate once to the same bridge.
+        if stmts.len != 2 || (params.len != 3 && params.len != 4) { break; }
+        let first = m.node(stmts[0]);
+        let ret = m.node(stmts[1]);
+        if first.tag != core::Tag.bind || m.node(first.b).tag != core::Tag.call ||
+            ret.tag != core::Tag.return_ || ret.c != 0 || localRef(m, ret.a) != first.a { break; }
+        let call = m.call(first.b);
+        let args = call.arguments;
+        if g.resolve(m, call.target) != bridge || args.len != 4 ||
+            localRef(m, args[2]) != params[params.len - 2].binding ||
+            localRef(m, args[3]) != params[params.len - 1].binding { break; }
     }
     return count;
 }
@@ -9290,7 +9357,6 @@ fn tryEmitVec3MaybeReductionLoop(
         return Error.none;
     }
     var arr_b: u32 = 0;
-    var arr_inlined = BindingRef { 0, 0 };
     var p_bs: u32[3] = [0; 3];
     var f_expr_id: u32 = 0;
     var sum_ci: i64 = -1;
@@ -9327,7 +9393,7 @@ fn tryEmitVec3MaybeReductionLoop(
         if !minfo.statement || minputs.len != 1 || marms.len != 2 || marms[0].guard_ != 0 || !isNoopWildcardArm(m, marms[1]) {
             return Error.none;
         }
-        let arr_n, idx_n, inl_ref, rok = resolveLazyVariantArrayRead(g, f, m, minputs[0]);
+        let rok, arr_n, idx_n = resolveLazyVariantArrayRead(g, f, m, minputs[0]);
         if !rok || localRef(m, idx_n) != iter_b { return Error.none; }
         arr_b = localRef(m, arr_n);
         if arr_b == 0 { return Error.none; }
@@ -9375,7 +9441,6 @@ fn tryEmitVec3MaybeReductionLoop(
         if !cok || !checkVec3F32Expr(g, f, m, farg, p_bs, iter_b, sum_iter, 0) {
             return Error.none;
         }
-        arr_inlined = inl_ref;
         f_expr_id = farg;
         is_xor = en.op == core::Op.bit_xor;
         is_signed_conv = csigned;
@@ -9383,7 +9448,6 @@ fn tryEmitVec3MaybeReductionLoop(
     }
     if !matched { return Error.none; }
 
-    if arr_inlined.binding != 0 { g.recordInlined(arr_inlined.unit, arr_inlined.binding); }
     let av, _ = bindGet(g, f, arr_b);
     let ada = findDirectArrayBySlot(f, w(g, av, 0));
     if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }

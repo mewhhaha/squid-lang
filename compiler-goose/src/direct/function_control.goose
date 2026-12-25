@@ -5405,60 +5405,9 @@ fn sameWords(g: const Generator&, left: Val, right: Val) -> bool {
     for at in 0..(left.len as i64) { if g.s.words[left.start + at] != g.s.words[right.start + at] { return false; } }
     return true;
 }
-fn resolveLazyVariantArrayRead(g: Generator&, f: const Fn&, m: const Module&, input_id: u32) -> u32, u32, BindingRef, bool {
-    let n = m.node(input_id);
-    if n.tag == core::Tag.array_op && m.arrayOperation(input_id) == collections::Op.get {
-        let ch = m.children(input_id);
-        if ch.len == 2 && m.types.node(m.typeOf(ch[0])).tag == types::Tag.array {
-            return ch[0], ch[1], BindingRef { 0, 0 }, true;
-        }
-    } else if n.tag == core::Tag.storage {
-        let op_kind, ok = ops::opFromCode(n.c);
-        let ch = m.children(input_id);
-        if ok == err::Error.none && op_kind == ops::Op.read && ch.len == 2 &&
-            m.types.node(m.typeOf(ch[0])).tag == types::Tag.array {
-            return ch[0], ch[1], BindingRef { 0, 0 }, true;
-        }
-    } else if n.tag == core::Tag.apply && m.node(n.a).tag == core::Tag.project {
-        let proj_n = m.node(n.a);
-        let sp = m.fieldSpelling(m.projection(proj_n.b).field);
-        if sp.present && sp.value == "at" && m.types.node(m.typeOf(proj_n.a)).tag == types::Tag.array {
-            let recv_ty, rerr = g.types.lower(m, m.typeOf(proj_n.a), f.env);
-            if rerr == Error.none && tagOf(g, recv_ty) == wasmty::Tag.array {
-                let identity, has_id = g.receiverIdentity(recv_ty);
-                if has_id {
-                    let target, has_t = g.dispatchTarget(m, identity, m.projection(proj_n.b).field, types::Operator.none);
-                    if has_t && g.hasUnit(target.unit) {
-                        let tm .= g.units[target.unit - 1];
-                        let body .= tm.body(target.binding);
-                        if body && body.is_function {
-                            let params = tm.bodyParameters(body);
-                            let inner = scratchReturned(tm, unwrapSingleBody(tm, body.root));
-                            if params.len == 2 && inner != 0 {
-                                let in_n = tm.node(inner);
-                                if in_n.tag == core::Tag.array_op && tm.arrayOperation(inner) == collections::Op.get {
-                                    let ich = tm.children(inner);
-                                    if ich.len == 2 && localRef(tm, ich[0]) == params[0].binding && localRef(tm, ich[1]) == params[1].binding {
-                                        return proj_n.a, n.b, target, true;
-                                    }
-                                } else if in_n.tag == core::Tag.storage {
-                                    let op_k, ok = ops::opFromCode(in_n.c);
-                                    let ich = tm.children(inner);
-                                    if ok == err::Error.none && op_k == ops::Op.read &&
-                                        ich.len == 2 && localRef(tm, ich[0]) == params[0].binding && localRef(tm, ich[1]) == params[1].binding {
-                                        return proj_n.a, n.b, target, true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if rerr != Error.none {
-                g.dropFailure();
-            }
-        }
-    }
-    return 0, 0, BindingRef { 0, 0 }, false;
+fn resolveLazyVariantArrayRead(g: Generator&, f: const Fn&, m: const Module&, input_id: u32) -> bool, u32, u32 {
+    let ok, values, index = matchArrayGetOrAt(g, m, input_id, f.env);
+    return ok && m.types.node(m.typeOf(values)).tag == types::Tag.array, values, index;
 }
 // 5B-1: Extract 3 F32 field pattern bindings mapped to physical layout slots 0..2
 // from `$Just ($Pos { x, y, z })`-shaped single-constructor record patterns.
@@ -5608,11 +5557,9 @@ struct Vec3MaybeMatch {
     pos_arr_node: u32 = 0,
     pos_idx_node: u32 = 0,
     pos_input_id: u32 = 0,
-    pos_inlined: BindingRef = BindingRef { 0, 0 },
     vel_arr_node: u32 = 0,
     vel_idx_node: u32 = 0,
     vel_input_id: u32 = 0,
-    vel_inlined: BindingRef = BindingRef { 0, 0 },
     vec_op: core::Op = core::Op.none,
     merge_count: i64 = 0,
     merge_res: u32[2] = [0; 2],
@@ -5625,7 +5572,6 @@ fn matchVec3MaybeSimdUpdate(
     pos_arr_node: u32,
     pos_idx_node: u32,
     pos_input_id: u32,
-    pos_inlined: BindingRef,
     pos_elem_ty: Ty,
     out: Vec3MaybeMatch&,
 ) -> bool {
@@ -5657,7 +5603,7 @@ fn matchVec3MaybeSimdUpdate(
     let inner_arms = m.matchArms(inner_id);
     if !inner_info.statement || inner_inputs.len != 1 || inner_arms.len != 2 ||
         inner_arms[0].guard_ != 0 || !isNoopWildcardArm(m, inner_arms[1]) { return false; }
-    let v_arr_n, v_idx_n, v_inl, v_ok = resolveLazyVariantArrayRead(g, f, m, inner_inputs[0]);
+    let v_ok, v_arr_n, v_idx_n = resolveLazyVariantArrayRead(g, f, m, inner_inputs[0]);
     if !v_ok || localRef(m, v_idx_n) != idx_b { return false; }
     let vel_b = localRef(m, v_arr_n);
     if vel_b == 0 { return false; }
@@ -5720,11 +5666,9 @@ fn matchVec3MaybeSimdUpdate(
     out.pos_arr_node = pos_arr_node;
     out.pos_idx_node = pos_idx_node;
     out.pos_input_id = pos_input_id;
-    out.pos_inlined = pos_inlined;
     out.vel_arr_node = v_arr_n;
     out.vel_idx_node = v_idx_n;
     out.vel_input_id = inner_inputs[0];
-    out.vel_inlined = v_inl;
     out.vec_op = found_op;
     out.merge_count = omerges.len;
     return true;
@@ -5742,7 +5686,6 @@ fn tryEmitVec3MaybeSimdUpdate(
     pos_arr_node: u32,
     pos_idx_node: u32,
     pos_input_id: u32,
-    pos_inlined: BindingRef,
     pos_elem_ty: Ty,
 ) -> Val, bool, Error {
     if mayFork(g, f) { return neverVal(), false, Error.none; }
@@ -5750,12 +5693,10 @@ fn tryEmitVec3MaybeSimdUpdate(
     var matched = false;
     {
         let m .= g.units[f.unit - 1];
-        matched = matchVec3MaybeSimdUpdate(g, f, m, id, pos_arr_node, pos_idx_node, pos_input_id, pos_inlined, pos_elem_ty, vm);
+        matched = matchVec3MaybeSimdUpdate(g, f, m, id, pos_arr_node, pos_idx_node, pos_input_id, pos_elem_ty, vm);
     }
     if !matched { return neverVal(), false, Error.none; }
 
-    if vm.pos_inlined.binding != 0 { g.recordInlined(vm.pos_inlined.unit, vm.pos_inlined.binding); }
-    if vm.vel_inlined.binding != 0 { g.recordInlined(vm.vel_inlined.unit, vm.vel_inlined.binding); }
 
     let pos_val, perr = expr(g, f, vm.pos_arr_node);
     if perr != Error.none { return pos_val, true, perr; }
@@ -5878,14 +5819,14 @@ fn tryEmitVec3MaybeLoop4x(
         if match_id == 0 { return Error.none; }
         let inputs = m.matchInputs(match_id);
         if inputs.len != 1 { return Error.none; }
-        let p_arr_n, p_idx_n, p_inl, p_ok = resolveLazyVariantArrayRead(g, f, m, inputs[0]);
+        let p_ok, p_arr_n, p_idx_n = resolveLazyVariantArrayRead(g, f, m, inputs[0]);
         if !p_ok || localRef(m, p_idx_n) != target_idx_b { return Error.none; }
         let p_elem_ty, pierr = g.types.lower(m, m.typeOf(inputs[0]), f.env);
         if pierr != Error.none { g.dropFailure(); return Error.none; }
         if tagOf(g, p_elem_ty) != wasmty::Tag.nominal { return Error.none; }
         let p_boxed, pberr = isBoxed(g, f, p_elem_ty, match_id);
         if pberr != Error.none || p_boxed { return Error.none; }
-        if !matchVec3MaybeSimdUpdate(g, f, m, match_id, p_arr_n, p_idx_n, inputs[0], p_inl, p_elem_ty, vm) {
+        if !matchVec3MaybeSimdUpdate(g, f, m, match_id, p_arr_n, p_idx_n, inputs[0], p_elem_ty, vm) {
             return Error.none;
         }
         // Ensure `pos` and `vel` are bound in `f` as arrays (resolving outer loop carries).
@@ -5898,8 +5839,6 @@ fn tryEmitVec3MaybeLoop4x(
     }
     if !matched { return Error.none; }
 
-    if vm.pos_inlined.binding != 0 { g.recordInlined(vm.pos_inlined.unit, vm.pos_inlined.binding); }
-    if vm.vel_inlined.binding != 0 { g.recordInlined(vm.vel_inlined.unit, vm.vel_inlined.binding); }
 
     let pos_val, _ = bindGet(g, f, vm.pos_b);
     let vel_val, _ = bindGet(g, f, vm.vel_b);
@@ -6601,14 +6540,13 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var lazy_arr_node: u32 = 0;
     var lazy_idx_node: u32 = 0;
     var lazy_input_id: u32 = 0;
-    var lazy_inlined = BindingRef { 0, 0 };
     var lazy_input_ty: Ty = 0;
     var use_lazy_variant = false;
     {
         let m .= g.units[f.unit - 1];
         let inputs = m.matchInputs(id);
         if inputs.len == 1 {
-            let arr_n, idx_n, inl_t, ok = resolveLazyVariantArrayRead(g, f, m, inputs[0]);
+            let ok, arr_n, idx_n = resolveLazyVariantArrayRead(g, f, m, inputs[0]);
             if ok {
                 let in_ty, ierr = g.types.lower(m, m.typeOf(inputs[0]), f.env);
                 if ierr == Error.none && tagOf(g, in_ty) == wasmty::Tag.nominal {
@@ -6632,7 +6570,6 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             lazy_arr_node = arr_n;
                             lazy_idx_node = idx_n;
                             lazy_input_id = inputs[0];
-                            lazy_inlined = inl_t;
                             lazy_input_ty = in_ty;
                             use_lazy_variant = true;
                         }
@@ -6644,10 +6581,9 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
     }
     if use_lazy_variant {
-        let v3_val, v3_done, v3_err = tryEmitVec3MaybeSimdUpdate(g, f, id, lazy_arr_node, lazy_idx_node, lazy_input_id, lazy_inlined, lazy_input_ty);
+        let v3_val, v3_done, v3_err = tryEmitVec3MaybeSimdUpdate(g, f, id, lazy_arr_node, lazy_idx_node, lazy_input_id, lazy_input_ty);
         if v3_err != Error.none { return v3_val, v3_err; }
         if v3_done { return v3_val, Error.none; }
-        if lazy_inlined.binding != 0 { g.recordInlined(lazy_inlined.unit, lazy_inlined.binding); }
         let arr_val, aerr = expr(g, f, lazy_arr_node);
         if aerr != Error.none { return arr_val, aerr; }
         let pos_val, perr = expr(g, f, lazy_idx_node);
@@ -9130,12 +9066,11 @@ recursive fn resizeFree(
                 if !is_st { return ok1; }
                 return ok1 && child(a2);
             }
-            if m.node(n.a).tag == core::Tag.project {
-                let sp = m.fieldSpelling(m.projection(m.node(n.a).b).field);
-                if sp.present && sp.value == "at" {
-                    return child(m.node(n.a).a) &&
-                        child(n.b);
-                }
+            var env = Env {};
+            if f && f.unit == m.unit && kc_depth == 0 { env = f.env; }
+            if readsElementMethod(g, m, n.a, env) {
+                return child(m.node(n.a).a) &&
+                    child(n.b);
             }
             if !f || kc_depth >= 8 || f.evidence_context != 0 { return false; }
             var head = n.a;
@@ -9569,7 +9504,10 @@ fn isCheckReadContainer(m: const Module&, tid: TId) -> bool {
     return false;
 }
 // `resized` every direct local `Tag.array` binding that may be pushed/popped/truncated.
-recursive fn scanLoopResize(g: Generator&, m: const Module&, id: u32, resized: u32[16]&, resized_len: i64&, left: i64&) -> bool {
+recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, resized: u32[16]&, resized_len: i64&, left: i64&) -> bool {
+    fn scan(node: u32) -> bool {
+        return scanLoopResize(g, m, env, node, resized, resized_len, left);
+    }
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
@@ -9578,55 +9516,55 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, id: u32, resized: u
         constant, reference, panic => { return true; },
         suite, block_, product, record, array, break_ => {
             for child in m.children(id) {
-                if !scanLoopResize(g, m, child, resized, resized_len, left) { return false; }
+                if !scan(child) { return false; }
             }
             return true;
         },
-        bind => { return scanLoopResize(g, m, n.b, resized, resized_len, left); },
-        construct => { return scanLoopResize(g, m, n.b, resized, resized_len, left); },
-        return_ => { return scanLoopResize(g, m, n.a, resized, resized_len, left); },
+        bind => { return scan(n.b); },
+        construct => { return scan(n.b); },
+        return_ => { return scan(n.a); },
         if_value, if_stmt => {
-            return scanLoopResize(g, m, n.a, resized, resized_len, left) &&
-                scanLoopResize(g, m, n.b, resized, resized_len, left) &&
-                scanLoopResize(g, m, n.c, resized, resized_len, left);
+            return scan(n.a) &&
+                scan(n.b) &&
+                scan(n.c);
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !scanLoopResize(g, m, inp, resized, resized_len, left) { return false; }
+                if !scan(inp) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !scanLoopResize(g, m, arm.guard_, resized, resized_len, left) ||
-                    !scanLoopResize(g, m, arm.body, resized, resized_len, left) { return false; }
+                if !scan(arm.guard_) ||
+                    !scan(arm.body) { return false; }
             }
             return true;
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            return scanLoopResize(g, m, linfo.first, resized, resized_len, left) &&
-                scanLoopResize(g, m, linfo.end, resized, resized_len, left) &&
-                scanLoopResize(g, m, linfo.body, resized, resized_len, left);
+            return scan(linfo.first) &&
+                scan(linfo.end) &&
+                scan(linfo.body);
         },
         pattern_bind => {
-            return scanLoopResize(g, m, n.b, resized, resized_len, left) &&
-                scanLoopResize(g, m, n.c, resized, resized_len, left);
+            return scan(n.b) &&
+                scan(n.c);
         },
         update => {
             let change = m.updateInfo(id);
-            if !scanLoopResize(g, m, change.root, resized, resized_len, left) ||
-                !scanLoopResize(g, m, change.value, resized, resized_len, left) { return false; }
+            if !scan(change.root) ||
+                !scan(change.value) { return false; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == core::UpdateKind.index && !scanLoopResize(g, m, sel.index, resized, resized_len, left) { return false; }
+                if sel.kind == core::UpdateKind.index && !scan(sel.index) { return false; }
             }
             return true;
         },
         project => {
-            if isPureScalarProject(g, m, id) { return scanLoopResize(g, m, n.a, resized, resized_len, left); }
+            if isPureScalarProject(g, m, id) { return scan(n.a); }
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
-            if variants.len != 0 { return scanLoopResize(g, m, n.a, resized, resized_len, left); }
+            if variants.len != 0 { return scan(n.a); }
             let receiver_ty = m.types.node(m.typeOf(n.a)).tag;
             if receiver_ty == types::Tag.record || receiver_ty == types::Tag.product {
-                return scanLoopResize(g, m, n.a, resized, resized_len, left);
+                return scan(n.a);
             }
             let receiver_local = localRef(m, n.a);
             if receiver_local != 0 {
@@ -9644,28 +9582,28 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, id: u32, resized: u
                 let sp = m.fieldSpelling(n.c);
                 let recv_b = localRef(m, n.a);
                 if sp.present && recv_b != 0 && isCheckMutableContainer(m, m.typeOf(n.a)) {
-                    if sp.value == "length" || sp.value == "at" {
-                        return scanLoopResize(g, m, n.a, resized, resized_len, left) &&
-                            scanLoopResize(g, m, n.b, resized, resized_len, left);
+                    if sp.value == "length" || readsElement(g, m, n.a, n.c, env, true) {
+                        return scan(n.a) &&
+                            scan(n.b);
                     }
                     if sp.value == "push" || sp.value == "pop" || sp.value == "truncate" || sp.value == "reserve" ||
                         sp.value == "extend" || sp.value == "push_front" || sp.value == "pop_front" ||
                         sp.value == "insert" || sp.value == "remove" {
                         if !addResizedSet(resized, resized_len, recv_b) { return false; }
-                        return scanLoopResize(g, m, n.a, resized, resized_len, left) &&
-                            scanLoopResize(g, m, n.b, resized, resized_len, left);
+                        return scan(n.a) &&
+                            scan(n.b);
                     }
                 }
                 return false;
             }
-            return scanLoopResize(g, m, n.a, resized, resized_len, left) &&
-                scanLoopResize(g, m, n.b, resized, resized_len, left);
+            return scan(n.a) &&
+                scan(n.b);
         },
         array_op => {
             match m.arrayOperation(id) {
                 length, get => {
                     for child in m.children(id) {
-                        if !scanLoopResize(g, m, child, resized, resized_len, left) { return false; }
+                        if !scan(child) { return false; }
                     }
                     return true;
                 },
@@ -9679,7 +9617,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, id: u32, resized: u
             match op_kind {
                 length, read, view, index, index_value => {
                     for child in ch {
-                        if !scanLoopResize(g, m, child, resized, resized_len, left) { return false; }
+                        if !scan(child) { return false; }
                     }
                     return true;
                 },
@@ -9689,7 +9627,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, id: u32, resized: u
                     if target_b == 0 || !isCheckMutableContainer(m, m.typeOf(ch[0])) { return false; }
                     if !addResizedSet(resized, resized_len, target_b) { return false; }
                     for child in ch {
-                        if !scanLoopResize(g, m, child, resized, resized_len, left) { return false; }
+                        if !scan(child) { return false; }
                     }
                     return true;
                 },
@@ -9698,20 +9636,20 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, id: u32, resized: u
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            if !(scanLoopResize(g, m, sinfo.source, resized, resized_len, left) &&
-                scanLoopResize(g, m, sinfo.end, resized, resized_len, left) &&
-                scanLoopResize(g, m, sinfo.body, resized, resized_len, left)) { return false; }
+            if !(scan(sinfo.source) &&
+                scan(sinfo.end) &&
+                scan(sinfo.body)) { return false; }
             let edims = m.sparkExtraDimCount(id);
             for dim in 0..edims {
-                if !scanLoopResize(g, m, m.sparkExtraDimStart(id, dim), resized, resized_len, left) ||
-                    !scanLoopResize(g, m, m.sparkExtraDimEnd(id, dim), resized, resized_len, left) { return false; }
+                if !scan(m.sparkExtraDimStart(id, dim)) ||
+                    !scan(m.sparkExtraDimEnd(id, dim)) { return false; }
             }
             return true;
         },
         call => {
             let call = m.call(id);
             for arg in call.arguments {
-                if !scanLoopResize(g, m, arg, resized, resized_len, left) { return false; }
+                if !scan(arg) { return false; }
             }
             if scratchScalarCallee(g, m, call) { return true; }
             let target = g.resolve(m, call.target);
@@ -9744,26 +9682,26 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, id: u32, resized: u
             var a1: u32 = 0;
             var a2: u32 = 0;
             if matchDirectArrayMethodApply(m, id, is_st, recv, a1, a2) {
-                let ok1 = scanLoopResize(g, m, recv, resized, resized_len, left) &&
-                    scanLoopResize(g, m, a1, resized, resized_len, left);
+                let ok1 = scan(recv) &&
+                    scan(a1);
                 if !is_st { return ok1; }
-                return ok1 && scanLoopResize(g, m, a2, resized, resized_len, left);
+                return ok1 && scan(a2);
             }
             if m.node(n.a).tag == core::Tag.project {
                 let proj_n = m.node(n.a);
                 let sp = m.fieldSpelling(m.projection(proj_n.b).field);
                 if sp.present {
-                    if sp.value == "at" {
-                        return scanLoopResize(g, m, proj_n.a, resized, resized_len, left) &&
-                            scanLoopResize(g, m, n.b, resized, resized_len, left);
+                    if readsElementMethod(g, m, n.a, env) {
+                        return scan(proj_n.a) &&
+                            scan(n.b);
                     }
                     if (sp.value == "push" || sp.value == "pop" || sp.value == "truncate" || sp.value == "reserve" || sp.value == "extend" || sp.value == "push_front" || sp.value == "pop_front" || sp.value == "insert" || sp.value == "remove") &&
                         isCheckMutableContainer(m, m.typeOf(proj_n.a)) {
                         let target_b = localRef(m, proj_n.a);
                         if target_b == 0 { return false; }
                         if !addResizedSet(resized, resized_len, target_b) { return false; }
-                        return scanLoopResize(g, m, proj_n.a, resized, resized_len, left) &&
-                            scanLoopResize(g, m, n.b, resized, resized_len, left);
+                        return scan(proj_n.a) &&
+                            scan(n.b);
                     }
                 }
             }
@@ -11403,7 +11341,7 @@ recursive fn tryEmitForeverEqBoundLoop(
         var used_b: u32[16] = [0; 16];
         var used_len: i64 = 0;
         var ubud: i64 = 256;
-        collectLoopArrayUses(m, info.body, used_b, used_len, ubud);
+        collectLoopArrayUses(g, m, f.env, info.body, used_b, used_len, ubud);
         for carry, ci in carries {
             if ci < 64 && carry_in_place[ci] {
                 let iv = g.s.vals[iteration.start + ci];
@@ -12094,7 +12032,7 @@ recursive fn tryEmitSingleAppendLoop(
         var ids: u32[16] = [0; 16];
         var len: i64 = 0;
         var budget: i64 = 256;
-        collectLoopArrayUses(m, info.body, ids, len, budget);
+        collectLoopArrayUses(g, m, f.env, info.body, ids, len, budget);
         for at in 0..len {
             let b = ids[at];
             var carried = false;
@@ -12645,19 +12583,18 @@ recursive fn allocationFree(
             let tag = tagOf(g, receiver);
             if tag != wasmty::Tag.array && tag != wasmty::Tag.view && tag != wasmty::Tag.packed { return false; }
             let field = m.projection(method.b).field;
-            let name = m.fieldSpelling(field);
-            if value == 0 && name.present && name.value == "at" {
+            let target, found, _ = g.dispatchTargetForReceiver(m, ty, receiver, field, types::Operator.none);
+            if !found || !g.hasUnit(target.unit) { return false; }
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            if !body || !body.is_function || body.runtime || body.exported { return false; }
+            let arity = if value == 0 { 2 } else { 3 };
+            if tm.bodyParameters(body).len != arity { return false; }
+            if value == 0 && forwardsElementRead(g, target) {
                 if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
             } else {
-                let target, found, _ = g.dispatchTargetForReceiver(m, ty, receiver, field, types::Operator.none);
-                if !found || !g.hasUnit(target.unit) { return false; }
-                let tm .= g.units[target.unit - 1];
-                let body .= tm.body(target.binding);
-                if !body || !body.is_function || body.runtime || body.exported { return false; }
-                let arity = if value == 0 { 2 } else { 3 };
-                if tm.bodyParameters(body).len != arity { return false; }
-                g.recordInlined(target.unit, target.binding);
                 if !forwardsBufferAccess(tm, body) { return false; }
+                g.recordInlined(target.unit, target.binding);
             }
             return check(method.a) &&
                 check(index) &&
@@ -12742,38 +12679,41 @@ fn isViewType(m: const Module&, ty: TId) -> bool {
     let kind = storage::identity(n.a, n.b);
     return kind.present && (kind.value == storage::view || kind.value == storage::sized_view);
 }
-recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len: i64&, left: i64&) {
+recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id: u32, out: u32[16]&, len: i64&, left: i64&) {
+    fn collect(node: u32) {
+        collectLoopArrayUses(g, m, env, node, out, len, left);
+    }
     if id == 0 || left <= 0 || len >= 16 { return; }
     left -= 1;
     let n = m.node(id);
     match n.tag {
         suite, block_, product, record, array, break_ => {
-            for child in m.children(id) { collectLoopArrayUses(m, child, out, len, left); }
+            for child in m.children(id) { collect(child); }
         },
-        construct, bind => { collectLoopArrayUses(m, n.b, out, len, left); },
-        return_, project => { collectLoopArrayUses(m, n.a, out, len, left); },
+        construct, bind => { collect(n.b); },
+        return_, project => { collect(n.a); },
         if_value, if_stmt => {
-            collectLoopArrayUses(m, n.a, out, len, left);
-            collectLoopArrayUses(m, n.b, out, len, left);
-            collectLoopArrayUses(m, n.c, out, len, left);
+            collect(n.a);
+            collect(n.b);
+            collect(n.c);
         },
         match_ => {
-            for inp in m.matchInputs(id) { collectLoopArrayUses(m, inp, out, len, left); }
+            for inp in m.matchInputs(id) { collect(inp); }
             for arm in m.matchArms(id) {
-                collectLoopArrayUses(m, arm.guard_, out, len, left);
-                collectLoopArrayUses(m, arm.body, out, len, left);
+                collect(arm.guard_);
+                collect(arm.body);
             }
         },
         pattern_bind => {
-            collectLoopArrayUses(m, n.b, out, len, left);
-            collectLoopArrayUses(m, n.c, out, len, left);
+            collect(n.b);
+            collect(n.c);
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            collectLoopArrayUses(m, linfo.first, out, len, left);
-            collectLoopArrayUses(m, linfo.end, out, len, left);
+            collect(linfo.first);
+            collect(linfo.end);
             for nc in m.loopCarries(id) { addLoopArrayCandidate(out, len, nc.incoming); }
-            collectLoopArrayUses(m, linfo.body, out, len, left);
+            collect(linfo.body);
         },
         update => {
             let change = m.updateInfo(id);
@@ -12781,11 +12721,11 @@ recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len:
             if sels.len > 0 && sels[0].kind == core::UpdateKind.index {
                 addLoopArrayCandidate(out, len, localRef(m, change.root));
             }
-            collectLoopArrayUses(m, change.root, out, len, left);
-            collectLoopArrayUses(m, change.value, out, len, left);
+            collect(change.root);
+            collect(change.value);
             for sel in sels {
                 if sel.kind == core::UpdateKind.index {
-                    collectLoopArrayUses(m, sel.index, out, len, left);
+                    collect(sel.index);
                 }
             }
         },
@@ -12797,7 +12737,7 @@ recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len:
                 },
                 _ => {},
             }
-            for child in ch { collectLoopArrayUses(m, child, out, len, left); }
+            for child in ch { collect(child); }
         },
         storage => {
             let ch = m.children(id);
@@ -12810,11 +12750,11 @@ recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len:
                     _ => {},
                 }
             }
-            for child in ch { collectLoopArrayUses(m, child, out, len, left); }
+            for child in ch { collect(child); }
         },
         scalar, associated, logical => {
-            collectLoopArrayUses(m, n.a, out, len, left);
-            collectLoopArrayUses(m, n.b, out, len, left);
+            collect(n.a);
+            collect(n.b);
         },
         call => {
             for arg in m.call(id).arguments {
@@ -12822,26 +12762,27 @@ recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len:
                 if atag == types::Tag.array || atag == types::Tag.usage || isViewType(m, m.typeOf(arg)) {
                     addLoopArrayCandidate(out, len, localRef(m, arg));
                 }
-                collectLoopArrayUses(m, arg, out, len, left);
+                collect(arg);
             }
         },
         apply => {
             if m.node(n.a).tag == core::Tag.project {
                 let proj_n = m.node(n.a);
                 let sp = m.fieldSpelling(m.projection(proj_n.b).field);
-                if sp.present && (sp.value == "at" || sp.value == "push" || sp.value == "pop" || sp.value == "truncate" || sp.value == "reserve" || sp.value == "extend") &&
-                    (m.types.node(m.typeOf(proj_n.a)).tag == types::Tag.array || isViewType(m, m.typeOf(proj_n.a))) {
+                if sp.present && (m.types.node(m.typeOf(proj_n.a)).tag == types::Tag.array || isViewType(m, m.typeOf(proj_n.a))) &&
+                    (sp.value == "push" || sp.value == "pop" || sp.value == "truncate" || sp.value == "reserve" ||
+                        sp.value == "extend" || readsElementMethod(g, m, n.a, env)) {
                     addLoopArrayCandidate(out, len, localRef(m, proj_n.a));
                 }
             }
-            collectLoopArrayUses(m, n.a, out, len, left);
-            collectLoopArrayUses(m, n.b, out, len, left);
+            collect(n.a);
+            collect(n.b);
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            collectLoopArrayUses(m, sinfo.source, out, len, left);
-            collectLoopArrayUses(m, sinfo.end, out, len, left);
-            collectLoopArrayUses(m, sinfo.body, out, len, left);
+            collect(sinfo.source);
+            collect(sinfo.end);
+            collect(sinfo.body);
         },
         _ => {},
     }
@@ -14492,7 +14433,7 @@ recursive fn scanDeferLoopDefs(g: const Generator&, m: const Module&, id: u32, c
         _ => { return false; },
     }
 }
-recursive fn isDeferInvariantIndex(m: const Module&, ctx: const DeferLoopContext&, id: u32, depth: i64) -> bool {
+recursive fn isDeferInvariantIndex(g: Generator&, m: const Module&, ctx: const DeferLoopContext&, id: u32, depth: i64) -> bool {
     if id == 0 || depth > 16 { return false; }
     let n = m.node(id);
     match n.tag {
@@ -14503,7 +14444,7 @@ recursive fn isDeferInvariantIndex(m: const Module&, ctx: const DeferLoopContext
             if deferIsInnerVar(ctx, b) { return true; }
             if deferIsOuterCarry(ctx, b) { return false; }
             let rhs, is_loc = deferFindLocalRhs(ctx, b);
-            if is_loc { return isDeferInvariantIndex(m, ctx, rhs, depth + 1); }
+            if is_loc { return isDeferInvariantIndex(g, m, ctx, rhs, depth + 1); }
             return true;
         },
         scalar, associated => {
@@ -14515,8 +14456,8 @@ recursive fn isDeferInvariantIndex(m: const Module&, ctx: const DeferLoopContext
             if m.types.node(m.typeOf(id)).tag != types::Tag.unsigned32 { return false; }
             if n.a != 0 && m.types.node(m.typeOf(n.a)).tag != types::Tag.unsigned32 { return false; }
             if n.b != 0 && m.types.node(m.typeOf(n.b)).tag != types::Tag.unsigned32 { return false; }
-            return isDeferInvariantIndex(m, ctx, n.a, depth + 1) &&
-                (n.b == 0 || isDeferInvariantIndex(m, ctx, n.b, depth + 1));
+            return isDeferInvariantIndex(g, m, ctx, n.a, depth + 1) &&
+                (n.b == 0 || isDeferInvariantIndex(g, m, ctx, n.b, depth + 1));
         },
         array_op => {
             let op_k = m.arrayOperation(id);
@@ -14529,7 +14470,7 @@ recursive fn isDeferInvariantIndex(m: const Module&, ctx: const DeferLoopContext
                 let b = localRef(m, ch[0]);
                 return m.node(ch[0]).tag == core::Tag.reference &&
                     deferIsOuterImmutableBinding(ctx, b) &&
-                    isDeferInvariantIndex(m, ctx, ch[1], depth + 1);
+                    isDeferInvariantIndex(g, m, ctx, ch[1], depth + 1);
             }
             return false;
         },
@@ -14545,20 +14486,17 @@ recursive fn isDeferInvariantIndex(m: const Module&, ctx: const DeferLoopContext
                 let b = localRef(m, ch[0]);
                 return m.node(ch[0]).tag == core::Tag.reference &&
                     deferIsOuterImmutableBinding(ctx, b) &&
-                    isDeferInvariantIndex(m, ctx, ch[1], depth + 1);
+                    isDeferInvariantIndex(g, m, ctx, ch[1], depth + 1);
             }
             return false;
         },
         apply => {
-            if !ctx.mutates_u32 && m.node(n.a).tag == core::Tag.project {
-                let sp = m.fieldSpelling(m.projection(m.node(n.a).b).field);
-                if sp.present && sp.value == "at" {
-                    let arr_node = m.node(n.a).a;
-                    let b = localRef(m, arr_node);
-                    return m.node(arr_node).tag == core::Tag.reference &&
-                        deferIsOuterImmutableBinding(ctx, b) &&
-                        isDeferInvariantIndex(m, ctx, n.b, depth + 1);
-                }
+            if !ctx.mutates_u32 && readsElementMethod(g, m, n.a) {
+                let arr_node = m.node(n.a).a;
+                let b = localRef(m, arr_node);
+                return m.node(arr_node).tag == core::Tag.reference &&
+                    deferIsOuterImmutableBinding(ctx, b) &&
+                    isDeferInvariantIndex(g, m, ctx, n.b, depth + 1);
             }
             return false;
         },
@@ -14568,12 +14506,12 @@ recursive fn isDeferInvariantIndex(m: const Module&, ctx: const DeferLoopContext
                 let b = localRef(m, n.a);
                 return m.node(n.a).tag == core::Tag.reference && deferIsOuterImmutableBinding(ctx, b);
             }
-            return !ctx.mutates_u32 && isDeferInvariantIndex(m, ctx, n.a, depth + 1);
+            return !ctx.mutates_u32 && isDeferInvariantIndex(g, m, ctx, n.a, depth + 1);
         },
         _ => { return false; },
     }
 }
-recursive fn isDeferInvariantRead(m: const Module&, ctx: const DeferLoopContext&, id: u32, depth: i64) -> bool {
+recursive fn isDeferInvariantRead(g: Generator&, m: const Module&, ctx: const DeferLoopContext&, id: u32, depth: i64) -> bool {
     if id == 0 || depth > 8 { return false; }
     let n = m.node(id);
     match n.tag {
@@ -14581,7 +14519,7 @@ recursive fn isDeferInvariantRead(m: const Module&, ctx: const DeferLoopContext&
             let b = localRef(m, id);
             if b == 0 { return true; }
             let rhs, is_loc = deferFindLocalRhs(ctx, b);
-            if is_loc { return isDeferInvariantRead(m, ctx, rhs, depth + 1); }
+            if is_loc { return isDeferInvariantRead(g, m, ctx, rhs, depth + 1); }
             return deferIsOuterImmutableBinding(ctx, b);
         },
         array_op => {
@@ -14590,7 +14528,7 @@ recursive fn isDeferInvariantRead(m: const Module&, ctx: const DeferLoopContext&
             let b = localRef(m, ch[0]);
             return m.node(ch[0]).tag == core::Tag.reference &&
                 (deferIsOuterImmutableBinding(ctx, b) || deferIsOuterCarry(ctx, b)) &&
-                isDeferInvariantIndex(m, ctx, ch[1], 0);
+                isDeferInvariantIndex(g, m, ctx, ch[1], 0);
         },
         storage => {
             let op_k, ok = ops::opFromCode(n.c);
@@ -14599,18 +14537,15 @@ recursive fn isDeferInvariantRead(m: const Module&, ctx: const DeferLoopContext&
             let b = localRef(m, ch[0]);
             return m.node(ch[0]).tag == core::Tag.reference &&
                 (deferIsOuterImmutableBinding(ctx, b) || deferIsOuterCarry(ctx, b)) &&
-                isDeferInvariantIndex(m, ctx, ch[1], 0);
+                isDeferInvariantIndex(g, m, ctx, ch[1], 0);
         },
         apply => {
-            if m.node(n.a).tag == core::Tag.project {
-                let sp = m.fieldSpelling(m.projection(m.node(n.a).b).field);
-                if sp.present && sp.value == "at" {
-                    let arr_node = m.node(n.a).a;
-                    let b = localRef(m, arr_node);
-                    return m.node(arr_node).tag == core::Tag.reference &&
-                        (deferIsOuterImmutableBinding(ctx, b) || deferIsOuterCarry(ctx, b)) &&
-                        isDeferInvariantIndex(m, ctx, n.b, 0);
-                }
+            if readsElementMethod(g, m, n.a) {
+                let arr_node = m.node(n.a).a;
+                let b = localRef(m, arr_node);
+                return m.node(arr_node).tag == core::Tag.reference &&
+                    (deferIsOuterImmutableBinding(ctx, b) || deferIsOuterCarry(ctx, b)) &&
+                    isDeferInvariantIndex(g, m, ctx, n.b, 0);
             }
             return false;
         },
@@ -14618,7 +14553,7 @@ recursive fn isDeferInvariantRead(m: const Module&, ctx: const DeferLoopContext&
     }
 }
 recursive fn bodyValidDeferF32Nan(
-    g: const Generator&,
+    g: Generator&,
     m: const Module&,
     ctx: const DeferLoopContext&,
     id: u32,
@@ -14688,12 +14623,9 @@ recursive fn bodyValidDeferF32Nan(
             return true;
         },
         apply => {
-            if m.node(n.a).tag == core::Tag.project {
-                let sp = m.fieldSpelling(m.projection(m.node(n.a).b).field);
-                if sp.present && sp.value == "at" {
-                    return bodyValidDeferF32Nan(g, m, ctx, m.node(n.a).a, 0xffffffff, false, false, has_f32_write, budget, inline_depth) &&
-                        bodyValidDeferF32Nan(g, m, ctx, n.b, 0xffffffff, false, false, has_f32_write, budget, inline_depth);
-                }
+            if readsElementMethod(g, m, n.a) {
+                return bodyValidDeferF32Nan(g, m, ctx, m.node(n.a).a, 0xffffffff, false, false, has_f32_write, budget, inline_depth) &&
+                    bodyValidDeferF32Nan(g, m, ctx, n.b, 0xffffffff, false, false, has_f32_write, budget, inline_depth);
             }
             return false;
         },
@@ -14703,7 +14635,7 @@ recursive fn bodyValidDeferF32Nan(
             if !allow_carry_spark { return false; }
             let sinfo = m.sparkInfo(id);
             if sinfo.is_range {
-                if !isDeferInvariantIndex(m, ctx, sinfo.source, 0) || !isDeferInvariantIndex(m, ctx, sinfo.end, 0) {
+                if !isDeferInvariantIndex(g, m, ctx, sinfo.source, 0) || !isDeferInvariantIndex(g, m, ctx, sinfo.end, 0) {
                     return false;
                 }
             } else {
@@ -14746,7 +14678,7 @@ recursive fn bodyValidDeferF32Nan(
                 !bodyValidDeferF32Nan(g, m, ctx, uinfo.value, required_ctor, false, false, has_f32_write, budget, inline_depth) { return false; }
             for sel in sels {
                 if sel.kind == core::UpdateKind.index {
-                    if !isDeferInvariantIndex(m, ctx, sel.index, 0) { return false; }
+                    if !isDeferInvariantIndex(g, m, ctx, sel.index, 0) { return false; }
                     if !bodyValidDeferF32Nan(g, m, ctx, sel.index, 0xffffffff, false, false, has_f32_write, budget, inline_depth) { return false; }
                 }
             }
@@ -14760,7 +14692,7 @@ recursive fn bodyValidDeferF32Nan(
                     if !deferIsOuterCarry(ctx, ic.iteration) { return false; }
                 }
             }
-            if !isDeferInvariantIndex(m, ctx, linfo.first, 0) || !isDeferInvariantIndex(m, ctx, linfo.end, 0) { return false; }
+            if !isDeferInvariantIndex(g, m, ctx, linfo.first, 0) || !isDeferInvariantIndex(g, m, ctx, linfo.end, 0) { return false; }
             return bodyValidDeferF32Nan(g, m, ctx, linfo.first, 0xffffffff, false, false, has_f32_write, budget, inline_depth) &&
                 bodyValidDeferF32Nan(g, m, ctx, linfo.end, 0xffffffff, false, false, has_f32_write, budget, inline_depth) &&
                 bodyValidDeferF32Nan(g, m, ctx, linfo.body, required_ctor, false, false, has_f32_write, budget, inline_depth);
@@ -14768,7 +14700,7 @@ recursive fn bodyValidDeferF32Nan(
         match_ => {
             let inputs = m.matchInputs(id);
             if inputs.len != 1 { return false; }
-            if !isDeferInvariantRead(m, ctx, inputs[0], 0) { return false; }
+            if !isDeferInvariantRead(g, m, ctx, inputs[0], 0) { return false; }
             if !bodyValidDeferF32Nan(g, m, ctx, inputs[0], 0xffffffff, false, false, has_f32_write, budget, inline_depth) { return false; }
             let arms = m.matchArms(id);
             var ctor_arms: i64 = 0;
@@ -14931,7 +14863,7 @@ fn canDeferScalarFloatLoop(g: const Generator&, f: const Fn&, m: const Module&, 
     }
     return true;
 }
-fn canDeferLoopF32Nan(g: const Generator&, f: const Fn&, m: const Module&, loop_id: u32, info: core::LoopInfo) -> bool {
+fn canDeferLoopF32Nan(g: Generator&, f: const Fn&, m: const Module&, loop_id: u32, info: core::LoopInfo) -> bool {
     if canDeferScalarFloatLoop(g, f, m, loop_id, info) { return true; }
     if info.kind != core::LoopKind.range || info.body == 0 { return false; }
     if info.pattern != 0 && m.pattern(info.pattern).tag != core::PatternTag.wildcard { return false; }
@@ -14995,7 +14927,10 @@ recursive fn countLoopBodyNodes(m: const Module&, id: u32, count: i64&, limit: i
         _ => { return true; },
     }
 }
-recursive fn collectIndexedByVar(m: const Module&, id: u32, idx_b: u32, out: u32[8]&, len: i64&, left: i64&) {
+recursive fn collectIndexedByVar(g: Generator&, m: const Module&, env: Env, id: u32, idx_b: u32, out: u32[8]&, len: i64&, left: i64&) {
+    fn collect(node: u32) {
+        collectIndexedByVar(g, m, env, node, idx_b, out, len, left);
+    }
     if id == 0 || left <= 0 || len >= 8 { return; }
     left -= 1;
     let n = m.node(id);
@@ -15005,7 +14940,7 @@ recursive fn collectIndexedByVar(m: const Module&, id: u32, idx_b: u32, out: u32
             if m.arrayOperation(id) == collections::Op.get && ch.len == 2 && localRef(m, ch[1]) == idx_b {
                 addHoistCandidate(out, len, localRef(m, ch[0]));
             }
-            for child in ch { collectIndexedByVar(m, child, idx_b, out, len, left); }
+            for child in ch { collect(child); }
         },
         storage => {
             let ch = m.children(id);
@@ -15013,17 +14948,14 @@ recursive fn collectIndexedByVar(m: const Module&, id: u32, idx_b: u32, out: u32
             if ok == err::Error.none && op_k == ops::Op.read && ch.len == 2 && localRef(m, ch[1]) == idx_b {
                 addHoistCandidate(out, len, localRef(m, ch[0]));
             }
-            for child in ch { collectIndexedByVar(m, child, idx_b, out, len, left); }
+            for child in ch { collect(child); }
         },
         apply => {
-            if m.node(n.a).tag == core::Tag.project {
-                let sp = m.fieldSpelling(m.projection(m.node(n.a).b).field);
-                if sp.present && sp.value == "at" && localRef(m, n.b) == idx_b {
-                    addHoistCandidate(out, len, localRef(m, m.node(n.a).a));
-                }
+            if readsElementMethod(g, m, n.a, env) && localRef(m, n.b) == idx_b {
+                addHoistCandidate(out, len, localRef(m, m.node(n.a).a));
             }
-            collectIndexedByVar(m, n.a, idx_b, out, len, left);
-            collectIndexedByVar(m, n.b, idx_b, out, len, left);
+            collect(n.a);
+            collect(n.b);
         },
         update => {
             let uinfo = m.updateInfo(id);
@@ -15031,39 +14963,39 @@ recursive fn collectIndexedByVar(m: const Module&, id: u32, idx_b: u32, out: u32
             if sels.len > 0 && sels[0].kind == core::UpdateKind.index && localRef(m, sels[0].index) == idx_b {
                 addHoistCandidate(out, len, localRef(m, uinfo.root));
             }
-            collectIndexedByVar(m, uinfo.root, idx_b, out, len, left);
-            collectIndexedByVar(m, uinfo.value, idx_b, out, len, left);
+            collect(uinfo.root);
+            collect(uinfo.value);
             for sel in sels {
-                if sel.kind == core::UpdateKind.index { collectIndexedByVar(m, sel.index, idx_b, out, len, left); }
+                if sel.kind == core::UpdateKind.index { collect(sel.index); }
             }
         },
         suite, block_, product, record, array => {
-            for ch in m.children(id) { collectIndexedByVar(m, ch, idx_b, out, len, left); }
+            for ch in m.children(id) { collect(ch); }
         },
-        bind, construct => { collectIndexedByVar(m, n.b, idx_b, out, len, left); },
+        bind, construct => { collect(n.b); },
         pattern_bind => {
-            collectIndexedByVar(m, n.b, idx_b, out, len, left);
-            collectIndexedByVar(m, n.c, idx_b, out, len, left);
+            collect(n.b);
+            collect(n.c);
         },
-        return_, project, result_associated => { collectIndexedByVar(m, n.a, idx_b, out, len, left); },
+        return_, project, result_associated => { collect(n.a); },
         scalar, associated, logical => {
-            collectIndexedByVar(m, n.a, idx_b, out, len, left);
-            collectIndexedByVar(m, n.b, idx_b, out, len, left);
+            collect(n.a);
+            collect(n.b);
         },
         if_value, if_stmt => {
-            collectIndexedByVar(m, n.a, idx_b, out, len, left);
-            collectIndexedByVar(m, n.b, idx_b, out, len, left);
-            collectIndexedByVar(m, n.c, idx_b, out, len, left);
+            collect(n.a);
+            collect(n.b);
+            collect(n.c);
         },
         match_ => {
-            for inp in m.matchInputs(id) { collectIndexedByVar(m, inp, idx_b, out, len, left); }
+            for inp in m.matchInputs(id) { collect(inp); }
             for arm in m.matchArms(id) {
-                collectIndexedByVar(m, arm.guard_, idx_b, out, len, left);
-                collectIndexedByVar(m, arm.body, idx_b, out, len, left);
+                collect(arm.guard_);
+                collect(arm.body);
             }
         },
         call => {
-            for arg in m.call(id).arguments { collectIndexedByVar(m, arg, idx_b, out, len, left); }
+            for arg in m.call(id).arguments { collect(arg); }
         },
         _ => {},
     }
@@ -15492,7 +15424,7 @@ recursive fn collectAffineAndMaskBounds(
 }
 
 fn collectLoopPreBounds(
-    g: const Generator&,
+    g: Generator&,
     f: const Fn&,
     m: const Module&,
     loop_id: u32,
@@ -15521,7 +15453,7 @@ fn collectLoopPreBounds(
         var arr_bs: u32[8] = [0; 8];
         var arr_len: i64 = 0;
         var bud: i64 = 320;
-        collectIndexedByVar(m, info.body, pat.a, arr_bs, arr_len, bud);
+        collectIndexedByVar(g, m, f.env, info.body, pat.a, arr_bs, arr_len, bud);
         for ai in 0..arr_len {
             let av, aok = bindGet(g, f, arr_bs[ai]);
             if !aok { continue; }
@@ -15559,7 +15491,7 @@ fn collectLoopPreBounds(
             var arr_bs: u32[8] = [0; 8];
             var arr_len: i64 = 0;
             var bud: i64 = 128;
-            collectIndexedByVar(m, info.body, idx_bs[gi], arr_bs, arr_len, bud);
+            collectIndexedByVar(g, m, f.env, info.body, idx_bs[gi], arr_bs, arr_len, bud);
             for ai in 0..arr_len {
                 let av, aok = bindGet(g, f, arr_bs[ai]);
                 if !aok || tagOf(g, av.ty) != wasmty::Tag.array { continue; }
@@ -15598,9 +15530,9 @@ fn collectLoopPreBounds(
                             var arr_bs: u32[8] = [0; 8];
                             var arr_len: i64 = 0;
                             var bud1: i64 = 128;
-                            collectIndexedByVar(m, info.body, lo_b, arr_bs, arr_len, bud1);
+                            collectIndexedByVar(g, m, f.env, info.body, lo_b, arr_bs, arr_len, bud1);
                             var bud2: i64 = 128;
-                            collectIndexedByVar(m, info.body, hi_b, arr_bs, arr_len, bud2);
+                            collectIndexedByVar(g, m, f.env, info.body, hi_b, arr_bs, arr_len, bud2);
                             let lo_loc = w(g, lo_v, 0);
                             let hi_loc = w(g, hi_v, 0);
                             for ai in 0..arr_len {
@@ -16370,27 +16302,15 @@ fn tryEmitHalvingBinarySearchLoop(
             return false, Error.none;
         }
         cmp_op = cn.op;
-        // Match `arr.at mid` or `arr[mid]` on either side of `cn`.
+        // Match an element read at the midpoint on either side of the comparison.
         var load_side: i64 = -1;
         for side in 0..2 {
             let cand = if side == 0 { cn.a } else { cn.b };
-            let gok, garr, gidx = matchArrayGet(m, cand);
+            let gok, garr, gidx = matchArrayGetOrAt(g, m, cand, f.env);
             if gok && localRef(m, gidx) == mid_b {
                 arr_b = localRef(m, garr);
                 load_side = side;
                 break;
-            }
-            let cand_n = m.node(cand);
-            if cand_n.tag == core::Tag.apply && localRef(m, cand_n.b) == mid_b {
-                let fn_n = m.node(cand_n.a);
-                if fn_n.tag == core::Tag.project {
-                    let sp = m.fieldSpelling(m.projection(fn_n.b).field);
-                    if sp.present && sp.value == "at" {
-                        arr_b = localRef(m, fn_n.a);
-                        load_side = side;
-                        break;
-                    }
-                }
             }
         }
         if load_side < 0 || arr_b == 0 { return false, Error.none; }
@@ -16882,12 +16802,12 @@ fn tryEmitFastMergeLoop(
         var src_arrs: u32[8] = [0; 8];
         var src_len_c: i64 = 0;
         var b1: i64 = 128;
-        collectIndexedByVar(m, ch[1], i_iter, src_arrs, src_len_c, b1);
-        collectIndexedByVar(m, ch[1], j_iter, src_arrs, src_len_c, b1);
+        collectIndexedByVar(g, m, f.env, ch[1], i_iter, src_arrs, src_len_c, b1);
+        collectIndexedByVar(g, m, f.env, ch[1], j_iter, src_arrs, src_len_c, b1);
         var dst_arrs: u32[8] = [0; 8];
         var dst_len_c: i64 = 0;
         var b2: i64 = 128;
-        collectIndexedByVar(m, ch[1], k_iter, dst_arrs, dst_len_c, b2);
+        collectIndexedByVar(g, m, f.env, ch[1], k_iter, dst_arrs, dst_len_c, b2);
         if src_len_c != 1 || dst_len_c != 1 { return false, Error.none; }
         let sv, sok = bindGet(g, f, src_arrs[0]);
         let dv, dok = bindGet(g, f, dst_arrs[0]);
@@ -17137,7 +17057,7 @@ fn tryEmitFastMergeLoop(
 // (`for _ in 0..N: for k in 0..m: let id = idx_arr[k]; ... A[id] ...`):
 // Scans `idx_arr[0..m]` ONCE before the outer loop to verify every `id < min(A_r.len)`.
 fn tryMatchIndirectIndexScan(
-    g: const Generator&,
+    g: Generator&,
     f: const Fn&,
     m: const Module&,
     outer_body: u32,
@@ -17204,7 +17124,7 @@ fn tryMatchIndirectIndexScan(
     var arr_len: i64 = 0;
     var bud: i64 = 128;
     for si in 1..ich.len {
-        collectIndexedByVar(m, ich[si], id_b, arr_bs, arr_len, bud);
+        collectIndexedByVar(g, m, f.env, ich[si], id_b, arr_bs, arr_len, bud);
     }
     target_len_count = 0;
     for ai in 0..arr_len {
@@ -21608,7 +21528,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     var selective_resize = body_no_resize;
     if !body_no_resize {
         var sel_budget: i64 = 2048;
-        selective_resize = scanLoopResize(g, m, info.body, resized_bindings, resized_len, sel_budget);
+        selective_resize = scanLoopResize(g, m, f.env, info.body, resized_bindings, resized_len, sel_budget);
         if selective_resize && resized_len > 0 {
             var prop_iter: i64 = 0;
             var prop_changed = true;
@@ -22012,7 +21932,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         var used: u32[16] = [0; 16];
         var used_len: i64 = 0;
         var budget: i64 = 2048;
-        collectLoopArrayUses(m, info.body, used, used_len, budget);
+        collectLoopArrayUses(g, m, f.env, info.body, used, used_len, budget);
         for binding in used[..used_len] {
             var replaced = false;
             for carry, ci in carries {
@@ -22031,7 +21951,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         var hoist_ids: u32[16] = [0; 16];
         var hoist_len: i64 = 0;
         var hoist_budget: i64 = 2048;
-        collectLoopArrayUses(m, info.body, hoist_ids, hoist_len, hoist_budget);
+        collectLoopArrayUses(g, m, f.env, info.body, hoist_ids, hoist_len, hoist_budget);
         // Leave room for the views that inner loops read.
         let view_limit = min(max_checked_views, f.checked_views_len + 8);
         for hi in 0..hoist_len {

@@ -2043,7 +2043,8 @@ fn forwardsElementRead(g: Generator&, target: BindingRef) -> bool {
     if !g.hasUnit(target.unit) { return false; }
     let m .= g.units[target.unit - 1];
     let body .= m.body(target.binding);
-    if !body || !body.is_function || body.runtime { return false; }
+    if !body || !body.is_function || body.runtime ||
+        ast::isNoInlineHint(m.binding(target.binding).capability_parameters.inline_hint) { return false; }
     let params = m.bodyParameters(body);
     if params.len != 2 || params[0].binding == 0 || params[1].binding == 0 { return false; }
     let root = scratchReturned(m, unwrapSingleBody(m, body.root));
@@ -2054,20 +2055,29 @@ fn forwardsElementRead(g: Generator&, target: BindingRef) -> bool {
     return true;
 }
 
+// Loop proofs use only direct element accesses. The method name alone
+// says nothing about which element is read or whether the call allocates.
+fn readsElement(g: Generator&, m: const Module&, receiver: u32, field: u32, env: Env, allow_packed_or_seq: bool = false) -> bool {
+    let source = m.typeOf(receiver);
+    let ty, known = lowerInEnv(g, m, source, env);
+    if !known { return false; }
+    let kind = tagOf(g, ty);
+    if kind != wasmty::Tag.array && kind != wasmty::Tag.view &&
+        (!allow_packed_or_seq || (kind != wasmty::Tag.seq && kind != wasmty::Tag.packed)) { return false; }
+    let target, exists, _ = g.dispatchTargetForReceiver(m, source, ty, field, types::Operator.none);
+    return exists && forwardsElementRead(g, target);
+}
+fn readsElementMethod(g: Generator&, m: const Module&, id: u32, env: Env = Env {}) -> bool {
+    let project = m.node(id);
+    return project.tag == core::Tag.project && readsElement(g, m, project.a, m.projection(project.b).field, env, true);
+}
 fn matchArrayGetOrAt(g: Generator&, m: const Module&, inner: u32, env: Env = Env {}) -> bool, u32, u32 {
     let ok, arr_n, idx_n = matchArrayGet(m, inner);
     if ok { return true, arr_n, idx_n; }
     let n = m.node(inner);
     if n.tag == core::Tag.apply && m.node(n.a).tag == core::Tag.project {
         let project = m.node(n.a);
-        let ty, known = lowerInEnv(g, m, m.typeOf(project.a), env);
-        if known && (tagOf(g, ty) == wasmty::Tag.array || tagOf(g, ty) == wasmty::Tag.view) {
-            let identity, present = g.receiverIdentity(ty);
-            if present {
-                let target, exists = g.dispatchTarget(m, identity, m.projection(project.b).field, types::Operator.none);
-                if exists && forwardsElementRead(g, target) { return true, project.a, n.b; }
-            }
-        }
+        if readsElement(g, m, project.a, m.projection(project.b).field, env) { return true, project.a, n.b; }
     } else if n.tag == core::Tag.call {
         let ci = m.call(inner);
         if ci.arguments.len == 2 && forwardsElementRead(g, followAliasTarget(g, g.resolve(m, ci.target))) {
@@ -5046,7 +5056,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if repetitions >= stream_pipeline_limit {
             let owner .= g.units[target.unit - 1];
             let adapter .= owner.body(target.binding);
-            if !adapter || !singleStreamAdapter(owner, adapter, false) { return neverVal(), false, Error.none; }
+            if !adapter || !singleStreamAdapter(g, owner, adapter) { return neverVal(), false, Error.none; }
             linear_driver = true;
         }
         let seed = g.s.vals[direct.start + direct.len - 1];
