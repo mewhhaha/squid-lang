@@ -3999,6 +3999,47 @@
    "wasm_bytes": 4973,
    "wasm_sha256": "db028d2b6fdcd98ee5c61c31a86e625874bec703ea6868e96b93e2080ab4fcde"
   },
+  "effect_members.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 10,
+     "body_lowerings": 10,
+     "check_occurs_steps": 192,
+     "checker": {
+      "associated_steps": 0,
+      "inference_steps": 343,
+      "instantiations": 36,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 3,
+      "obligations_appended": 19,
+      "pending_peak": 19,
+      "projection_memo_hits": 0,
+      "shared_uses": 4,
+      "use_expansions": 4
+     },
+     "core_nodes": 5830,
+     "effect_rows": 214,
+     "emitted_functions": 48,
+     "filename": "effect_members.sq",
+     "files": 2,
+     "imported_schemes": 7,
+     "kind": "compilation",
+     "row_versions": 74,
+     "shared_modules": 0,
+     "source_bytes": 72201,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 337,
+     "type_nodes": 746,
+     "type_versions": 118,
+     "wasm_bytes": 9161
+    }
+   ],
+   "wasm_bytes": 9161,
+   "wasm_sha256": "1b88959ae7bcb0b20a33e312c7405b2e630eb3e2b87daedbb2c86a04c0fa66f2"
+  },
   "fallbacks.sq": {
    "exit": 0,
    "records": [

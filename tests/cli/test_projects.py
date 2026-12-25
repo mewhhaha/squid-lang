@@ -534,6 +534,29 @@ io rows (n: U32): U32 =>
                     with self.session() as cold:
                         self.assertEqual(cold.build(sources={self.entry: edited}).diagnostics, rejected.diagnostics)
 
+    def test_handler_transfers_follow_imported_methods(self):
+        fixture = (ROOT / "compiler-goose/tests/fixtures/effect_members.sq").read_text()
+        methods, body = fixture.split("type Bag", 1)
+        boxes = self.tmp / "boxes.sq"
+        boxes.write_text(methods)
+        self.entry.write_text('import { Box } from "./boxes"\n\ntype Bag' + body)
+        with self.session() as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            for entry in ("run", "received"):
+                self.assertEqual(cli("run", self.wasm, entry, "7"), "7")
+            for name in ("snapshot", "copy"):
+                with self.subTest(method=name):
+                    line = f"Box.{name} (box: Box a) => @copy box"
+                    sources = {boxes: methods.replace(line, line.replace("@copy ", ""))}
+                    edited = server.build(sources=sources)
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], "kept_value")
+                    with self.session() as cold:
+                        self.assertEqual(cold.build(sources=sources).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build(sources={boxes: methods}).wasm, good.wasm)
+
     def test_copy_ownership_follows_the_method_body(self):
         self.entry.write_text("""io run (n: U32): U32 =>
   let input = #[#[n]]

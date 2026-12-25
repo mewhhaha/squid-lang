@@ -1823,13 +1823,7 @@ fn operationOf(m: const Module&, id: u32) -> u32 {
 }
 fn isCopy(m: const Module&, id: u32) -> bool {
     let n = m.node(id);
-    if n.tag == core::Tag.storage {
-        let op, error = ops::opFromCode(n.c);
-        return error == Error.none && op == ops::Op.copy;
-    }
-    if n.tag != core::Tag.project { return false; }
-    let name = m.fieldSpelling(m.projection(n.b).field);
-    return name.present && name.value == "copy" && m.dispatchSignature(id) != 0;
+    return n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.copy);
 }
 // Whether value `id`, or the name that it gets, is only read to copy it.
 fn onlyCopied(self_: Pass&, m: const Module&, id: u32) -> bool {
@@ -2007,7 +2001,16 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
     // The fields that are read first, from the name on.
     var path: u32 = 0;
     while root != 0 && m.node(root).tag != core::Tag.reference {
-        if m.node(root).tag == core::Tag.project && selected(m, root) == Selection.field { path = prepend(self_, projectionKey(m, m.node(root).b), path); } else { path = 0; }
+        if m.node(root).tag == core::Tag.project {
+            // A method can return fresh storage or share its receiver.
+            // Test the selected body, including in `row.snapshot.items`.
+            if selected(m, root) != Selection.field {
+                lendsShared(self_, m, root, m.node(root).a, depth);
+                self_.piece = piece;
+                return false;
+            }
+            path = prepend(self_, projectionKey(m, m.node(root).b), path);
+        } else { path = 0; }
         if root != id {
             self_.piece = true;
             // `(rows.at i).name`
