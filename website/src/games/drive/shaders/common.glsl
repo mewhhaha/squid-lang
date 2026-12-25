@@ -17,7 +17,8 @@ layout(std140) uniform Frame {
   vec4 size;
   vec4 reach;       // radius of each ring of shadow; w: length of a frame
   vec4 mood;        // wetness, probe levels, blur, exposure
-  vec4 probe_at;
+  vec3 probe_at;
+  float start_lights;
   vec4 glow[9];     // light from the whole sky, as nine harmonics
 };
 
@@ -56,4 +57,11 @@ float haze(vec3 to, float far) {
   float mist = 0.00019 * exp(-max(eye.y - 10.0, 0.0) * drop);
   float run = abs(slope * far) > 1.0e-4 ? (1.0 - exp(-slope * far)) / slope : far;
   return exp(-mist * max(run, 0.0) - 0.000013 * far);
+}
+
+vec3 film(vec3 c) {
+  // Stephen Hill's fit of the ACES curve.
+  c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
+  c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
+  return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
 }

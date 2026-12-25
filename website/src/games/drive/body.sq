@@ -229,9 +229,27 @@ func cab (out: own shape.Shape) -> (pickup: Bool): shape.Shape =>
   for x in #[-0.36, -0.12, 0.12, 0.36]:
     let y = if pickup then high + 0.10 else 0.91
     let z = if pickup then 0.18 else 2.04
-    out := rod self (vec x y (z - 0.15)) (vec x y (z - 0.13)) 0.0 0.08 20 trim
-    out := rod self (vec x y (z - 0.13)) (vec x y z) 0.08 0.109 20 trim
-    out := rod self (vec x y z) (vec x y (z + 0.022)) 0.095 0.0 20 (stuff 0xffe6ad 0.1 0.0 shape.lamp 0.22)
+    // Rounded pressed lamp housings, with a clamp ring and mounting foot.
+    out := block self (vec x (y - 0.08) (z - 0.06)) 0.027 0.042 0.035 gun
+    let start = out.count
+    for i in 0u32..9u32:
+      let (u,v) = sin_cos (U32.to_f32 i * 0.19634954)
+      for j in 0u32..33u32:
+        let (s,c) = sin_cos (U32.to_f32 j * 0.19634954)
+        let normal = vec (s * u) (c * u) (0.0 - v)
+        out := corner self (vec x y (z - 0.039) + normal * 0.099) normal 0.0 0.0 trim
+    out := weave self start 9 33 false
+    out := rod self (vec x y (z - 0.039)) (vec x y (z - 0.01)) 0.099 0.104 32 gun
+    out := rod self (vec x y (z - 0.01)) (vec x y z) 0.104 0.099 32 steel
+    out := rod self (vec x y z) (vec x y (z + 0.022)) 0.099 0.0 32 (stuff 0xffe6ad 0.1 0.0 shape.lamp 0.22)
+  // Tailgate latch, tow strap, bumper inserts and flared arch extensions.
+  out := block self (vec 0.0 0.878 (-2.192)) 0.149 0.038 0.014 trim
+  out := block self (vec 0.0 0.886 (-2.209)) 0.112 0.009 0.005 gun
+  out := block self (vec (-0.42) 0.249 (-2.234)) 0.036 0.094 0.014 (stuff 0xe94c0c 0.8 0.0 shape.plain 0.9)
+  for way in #[-1.0, 1.0]:
+    out := block self (vec (way * 0.76) 0.333 (-2.237)) 0.12 0.017 0.005 (stuff 0xb8200e 0.22 0.0 shape.plain 0.9)
+    out := block self (vec (way * 0.76) 0.271 (-2.237)) 0.12 0.015 0.005 gun
+    out := block self (vec (way * 0.95) 0.731 (-0.401)) 0.021 0.02 0.097 trim
   out := block self (vec 0.0 0.301 (-2.135)) 0.94 0.085 0.098 trim
   out := block self (vec 0.0 0.248 (-2.218)) 0.55 0.038 0.019 gun
   for x in #[-0.72, 0.72]:

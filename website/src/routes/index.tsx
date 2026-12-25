@@ -98,8 +98,7 @@ function Home() {
           <p>
             Five more games from the years when they came on floppy disks, rebuilt from nothing. All
             seven together are {totals.lines.toLocaleString("en")} lines of Squid and{" "}
-            {Math.round(totals.bytes / 1024)} KiB of WebAssembly. They would still fit on one
-            floppy.
+            {Math.round(totals.bytes / 1024)} KiB of WebAssembly.
           </p>
           <ul>
             {retro.map((game) => (
