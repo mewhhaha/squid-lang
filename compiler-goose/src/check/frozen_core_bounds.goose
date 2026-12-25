@@ -350,6 +350,7 @@ fn loanGraph(self_: Bounds, mark: u32) -> Error {
             let edge = at + index * 4;
             if words[edge] >= loan_states || words[edge + 1] >= loan_states { return Error.invalid_artifact; }
             if words[edge + 2] != 0 && self_.loanTest(words[edge + 2], words[edge + 3]) != Error.none { return Error.invalid_artifact; }
+            if words[edge + 2] == 0 && self_.node(words[edge + 3], true) != Error.none { return Error.invalid_artifact; }
         }
         at += count * 4;
     }
@@ -359,10 +360,12 @@ let loan_states: u32 = 0x20000;
 fn borrowMark(self_: Bounds, value: core::Node) -> Error {
     let m .= self_.m;
     let receiver = value.tag == core::Tag.project;
-    if value.borrow < core::conditional_borrow { return require((receiver && value.borrow < core::fresh_result) || (value.tag == core::Tag.reference && value.borrow == core::is_borrowed)); }
+    if value.borrow < core::conditional_borrow { return require((receiver && value.borrow < core::fresh_result) || (value.tag == core::Tag.reference && (value.borrow == core::is_borrowed || value.borrow == core::read_again || value.borrow == core::read_repeatedly || value.borrow == core::read_lent))); }
     if !receiver && value.tag != core::Tag.call && value.tag != core::Tag.apply && value.tag != core::Tag.update && value.tag != core::Tag.closure && value.tag != core::Tag.associated && value.tag != core::Tag.result_associated {
         return Error.invalid_artifact;
     }
+    // A closure is judged like a function.
+    if value.tag == core::Tag.closure { return self_.loanGraph(value.borrow); }
     let start = value.borrow - core::conditional_borrow;
     if requiredIndex(m.extra.len, start) != Error.none || range(m.extra.len, start + 1, m.extra[start]) != Error.none {
         return Error.invalid_artifact;

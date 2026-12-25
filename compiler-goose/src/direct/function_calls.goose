@@ -157,6 +157,20 @@ recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error 
     if lent != Error.none { return neverVal(), lent; }
     return callTarget(g, f, target, values, signature, result, id);
 }
+let held_twice: const u8[:] = "The result can hold one array in two places, so a change in one would show in the other. Copy it for one of them with `@copy`";
+// Refuses a function whose result holds one array of its own twice at these
+// types: `func twice (own x: a): (a, a) => (x, x)`.
+fn givesTwice(g: Generator&, f: Fn&, m: const Module&, body: const core::Body&, signature: Ty) -> Error {
+    var env = Env {};
+    g.types.match_(m, m.binding(body.binding).ty, signature, env);
+    if g.solveObligationsPublic(m, body.scheme.obligations, env) != Error.none { g.dropFailure(); }
+    let outer = f.env;
+    f.env = env;
+    let part = heldTwice(g, f, m, body.lent_result);
+    f.env = outer;
+    if part == 0 { return Error.none; }
+    return g.failCode(m, part, squid_check_diagnostic_code::Code.result_not_owned, held_twice);
+}
 // Refuses an implementation's member whose result holds a part of an input
 // at these types. Whoever calls the trait takes the result for its own.
 // `taken` has a bit for each input that the trait's member takes over.
@@ -197,13 +211,16 @@ fn lentMember(g: Generator&, f: Fn&, target: BindingRef, signature: Ty, taken: u
     let computed = body && !body.is_function;
     let result = finalResult(g, signature);
     arrow = g.types.node(signature);
+    var inputs: Ty[>..<] = [];
+    while arrow.tag == wasmty::Tag.function { inputs.push(arrow.a); arrow = g.types.node(arrow.b); }
+    arrow = g.types.node(signature);
     position = 0;
     while arrow.tag == wasmty::Tag.function {
         var budget: i64 = 64;
         let owned = position < 32 && (taken >> position) & 1 != 0;
         var lent = false;
         if !owned && holdsArray(g, arrow.a) {
-            lent = if computed { sharesArray(g, arrow.a, result) } else { squid_check_uniqueness::argumentLoan(g, m, named.binding, position as i64, arrow.a, budget) != 0 };
+            lent = if computed { sharesArray(g, arrow.a, result) } else { squid_check_uniqueness::callArgumentLoan(g, m, named.binding, position as i64, inputs[..], budget) != 0 };
         }
         if lent {
             return g.failCode(owner, member.root, squid_check_diagnostic_code::Code.lent_result_value, "");
@@ -3955,6 +3972,10 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
     if body && body.is_function {
+        if body.lent_result != core::not_borrowed {
+            let error = givesTwice(g, f, tm, body, callee);
+            if error != Error.none { return neverVal(), error; }
+        }
         let parameters = tm.bodyParameters(body);
         let param_count = parameters.len;
         let tail_here = f.tail_call_node == id;

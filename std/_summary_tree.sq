@@ -39,7 +39,7 @@ func branch (combine: s -> s -> s) -> (left: Node s) -> (right: Node s) : Node s
   return $Branch {
     length: @u32.add left_length right_length,
     height: @u32.add height 1,
-    total: combine (nonempty_total left) (nonempty_total right),
+    total: @copy (combine (nonempty_total left) (nonempty_total right)),
     left,
     right,
   }

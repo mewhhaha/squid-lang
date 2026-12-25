@@ -60,7 +60,7 @@ pub type Ring a is data = $Ring {
   fill: a,
 }
 
-pub func new (min_cap: U32) -> (fill: a): Ring a =>
+pub func new (min_cap: U32) -> (own fill: a): Ring a =>
   let p = pow2 min_cap
   let c = cap p
   let buf = @array.fill c fill

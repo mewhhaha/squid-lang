@@ -4,7 +4,7 @@ import support.error;
 import support.structural_adapters;
 
 import support.structural;
-enum Code { missing_associated, type_mismatch, unsupported, no_entry, entry_type, complexity, storage_unsupported, kernel_type, own_argument, aliased_update, result_not_owned, lent_result_value }
+enum Code { missing_associated, type_mismatch, unsupported, no_entry, entry_type, complexity, storage_unsupported, kernel_type, own_argument, aliased_update, result_not_owned, lent_result_value, own_function_value }
 fn message(self_: Code, detail: const u8[:]) -> const u8[:] {
     match self_ {
         storage_unsupported => { if detail.len != 0 { return detail; } return "This program exceeds the current scoped-storage profile"; },
@@ -16,8 +16,9 @@ fn message(self_: Code, detail: const u8[:]) -> const u8[:] {
         complexity => { return "Typed-core lowering exceeds the native compiler limit"; },
         kernel_type => { if detail.len != 0 { return detail; } return "A #kernel or #process wire type does not satisfy FlatNumeric, PersistentSafe, or stride requirements"; },
         own_argument => { return "This operation needs an owner. Mark the input `own` or pass a copy of the borrowed value"; },
-        result_not_owned => { return "This callback returns a borrowed array. Copy the shared part or take the input with `own`"; },
+        result_not_owned => { if detail.len != 0 { return detail; } return "This callback returns a borrowed array. Copy the shared part or take the input with `own`"; },
         lent_result_value => { return "This function may return a borrowed array. Call it directly or pass a callback that copies its result"; },
+        own_function_value => { return "A function that takes over a parameter must be given all its arguments in one call; given only some, it would hold that value for any number of calls"; },
         aliased_update => { return "This update writes through a borrowed value. Copy it before writing"; },
     }
 }
@@ -36,6 +37,7 @@ fn codeCode(value: Code) -> u32 {
         aliased_update => { return 9; },
         result_not_owned => { return 10; },
         lent_result_value => { return 11; },
+        own_function_value => { return 12; },
     }
 }
 

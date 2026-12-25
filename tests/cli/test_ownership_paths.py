@@ -2108,6 +2108,209 @@ io run (n: U32): U32 =>
 """
         self.compile(source, "result_not_owned")
 
+    def test_generic_results_hold_an_owned_value_once(self):
+        main = """
+func write (own rows: #[#[U32]]): U32 =>
+  if rows.length < 2 or rows[0].is_empty: return 0
+  rows[0][0] := 9
+  return rows[1].at 0
+io run (n: U32): U32 => write (make #[#[n], #[2u32], #[3u32]])
+"""
+        for body in [
+            "make (own v: #[a]): #[a] => #[v.at 0, v.at 0]",
+            "make (own v: #[a]): #[a] =>\n  let r = #[v]\n  return @array.concat r[0] r[0]",
+            # Each round puts the same rows into the result.
+            "make (own v: #[a]): #[a] =>\n  let out = #[]\n  for i in 0..2:\n    for row in v:\n      out := self.push row\n  return out",
+            # Without a cut, one row stays in two places.
+            "make (own v: #[a]): #[a] =>\n  if v.length < 2: return v\n  for i in 0..(v.length - 1):\n    v[i] := v[i + 1]\n  return v",
+        ]:
+            with self.subTest(body=body):
+                self.compile("func " + body + main, "result_not_owned")
+        one = main.replace("write (make #[#[n], #[2u32], #[3u32]])", "write (make #[n])")
+        for body in [
+            "make (own v: a): #[a] => #[v, v]",
+            "make (own v: a): #[a] => #[v | i <- 0..3]",
+            "make (own v: a): #[a] => @array.fill 3 v",
+            "make (own v: a): #[a] => @array.fill 3 (@copy v)",
+            "make (own v: a): #[a] => Array.create 3 v",
+            "twice v => #[v, v]\nfunc make (own v: a): #[a] => twice v",
+            "twice v => #[v, v]\nfunc make (own v: a): #[a] => twice (@copy v)",
+            "twice (own f: U32 -> a): #[a] => #[f 0, f 1]\nfunc make (own v: a): #[a] => twice (func _ => v)",
+        ]:
+            with self.subTest(body=body):
+                self.compile("func " + body + one, "result_not_owned")
+        for body, value in [
+            ("make (own v: #[a]): #[a] => #[row | row <- v]", 2),
+            ("make (own v: #[a]): #[a] =>\n  if v.length < 3: return v\n  v := Array.swap self 1 2\n  return v.truncate 2", 3),
+            ("make (own v: #[a]): #[a] =>\n  let copy = @copy v\n  return Array.concat copy v", 2),
+            ("make (own v: #[a]): #[a] =>\n  if v.length == 7: return v\n  return if v.length == 3 then v else #[]", 2),
+        ]:
+            with self.subTest(body=body):
+                self.compile("func " + body + main)
+                self.assertEqual(cli("run", self.module, "run", "7"), str(value))
+        for body in ["make (own v: a): #[a] => #[@copy v, v]", "make (own v: a): #[a] => #[@copy v | i <- 0..3]"]:
+            with self.subTest(body=body):
+                self.compile("func " + body + one)
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        # The same function is fine where the value holds no array.
+        self.compile("func make (own v: a): #[a] => #[v, v]\nio run (n: U32): #[U32] => make n\n")
+        self.assertEqual(cli("run", self.module, "run", "7"), "#[7, 7]")
+
+    def test_generic_helpers_do_not_keep_the_state_they_give_away(self):
+        source = """func write (row: own #[U32]) -> (x: U32): #[U32] =>
+  if row.is_empty: return row
+  row[0] := x
+  return row
+func step (f: own s -> x -> s) -> (state: own (s, #[s])) -> (x: x) =>
+  let (last, all) = state
+  all := self.push KEPT
+  return (f last x, all)
+io run (n: U32): #[U32] =>
+  let (now, all) = step write (#[n], #[]) 99
+  if now.is_empty or all.is_empty: return #[]
+  return #[now[0], all[0].at 0]
+"""
+        self.compile(source.replace("KEPT", "last"), "result_not_owned")
+        self.compile(source.replace("KEPT", "last.copy"))
+        self.assertEqual(cli("run", self.module, "run", "3"), "#[99, 3]")
+        # `run` would write the one array that it took over in each call.
+        source = """func write (row: own #[U32]) -> (x: U32): #[U32] =>
+  if row.is_empty: return row
+  row[0] := x
+  return row
+func hold (f: own s -> r) -> (state: own s) => { run: f state }
+io run (n: U32): #[U32] =>
+  let held = hold write #[n]
+  return #[(held.run 1).at 0, (held.run 2).at 0]
+"""
+        self.compile(source, "own_function_value")
+        self.compile(source.replace("hold write #[n]", "hold (func (r: own #[U32]) => r.length) #[n]")
+                     .replace("#[(held.run 1).at 0, (held.run 2).at 0]", "#[held.run]"))
+        self.assertEqual(cli("run", self.module, "run", "3"), "#[1]")
+
+    def test_streams_functions_and_library_calls_can_repeat_a_generic_value(self):
+        main = """
+func edit (own rows: #[#[U32]]): U32 =>
+  if rows.length < 2 or rows[0].is_empty: return 0
+  rows[0][0] := 9
+  return rows[1].at 0
+io run (n: U32): U32 => edit (make #[n])
+"""
+        iter_, array = 'import * as iter from "std/iter"\n', 'import * as array from "std/array"\n'
+        grid = 'import * as grid from "std/grid"\n'
+        many = "func many (x: a): [a] => [x | _ <- 0..3]\n"
+        hold = "func hold (x: a) => func (_: U32) => x\n"
+        for source in [
+            iter_ + "func make (own x: a): #[a] => #[y | y <- iter.repeat 3 GIVEN]",
+            array + "func make (own x: a): #[a] => array.fill 3 GIVEN",
+            grid + "func make (own x: a): #[a] => (grid.fill 2 2 GIVEN).cells",
+            many + "func make (own x: a): #[a] => #[y | y <- many GIVEN]",
+            many + "func make (own x: a): #[a] => #[z | z <- [y | y <- many GIVEN]]",
+            many + "func make (own x: a): #[a] =>\n  let r = #[]\n  for y in many GIVEN:\n    r := self.push y\n  return r",
+            many + "func make (own x: a): #[a] =>\n  let r = #[]\n  for y in [z | z <- many GIVEN]:\n    r := self.push y\n  return r",
+            "func put (x: a) -> (own r: #[a]): #[a] => (r.push x).push x\nfunc make (own x: a): #[a] => put GIVEN #[]",
+            hold + "func make (own x: a): #[a] =>\n  let f = hold GIVEN\n  return #[f 0, f 1]",
+            hold + "func make (own x: a): #[a] =>\n  let f = hold GIVEN\n  let g = f\n  return #[g 0, g 1]",
+            hold.replace("=> func (_: U32) =>", "-> (_: U32) =>") + "func make (own x: a): #[a] =>\n  let f = hold GIVEN\n  return #[f 0, f 1]",
+        ]:
+            for given in ("x", "(@copy x)"):
+                with self.subTest(source=source, given=given):
+                    self.compile(source.replace("GIVEN", given) + main, "result_not_owned")
+            # A number can be repeated.
+            with self.subTest(source=source):
+                self.compile(source.replace("GIVEN", "x") + "\nio run (n: U32): U32 => (make n).at 1\n")
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        for source in [
+            "func make (own x: a): #[a] => #[@copy x | _ <- 0..3]",
+            many + "func make (own x: a): #[a] => #[@copy y | y <- many x]",
+            hold + "func make (own x: a): #[a] =>\n  let f = hold x\n  return #[@copy (f 0), @copy (f 1)]",
+            # A helper that takes over another input is judged by what it gives.
+            "func put (x: a) -> (own r: #[a]): #[a] => (r.push (@copy x)).push (@copy x)\nfunc make (own x: a): #[a] => put x #[]",
+            "func put (x: a) -> (own r: #[a]): #[a] => (r.push (@copy x)).push (@copy x)\nfunc make (own x: a): #[a] => put (@copy x) #[]",
+        ]:
+            with self.subTest(source=source):
+                self.compile(source + main)
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        # These have one place for it.
+        source = """import * as ring from "std/ring"
+import * as set from "std/set"
+func row (own x: a): ring.Ring a => ring.new 4 x
+func only (own x: a): set.Set a => set.singleton x
+io run (n: U32): U32 =>
+  let rows = ring.push_overwrite (row #[n]) #[n, n]
+  return ring.length rows + (only #[n]).length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "2")
+
+    def test_selected_methods_can_lend_their_other_inputs(self):
+        source = """type Box a is data = $Box { items: a }
+type Tool is data = $Tool { k: U32 }
+METHOD
+func grow (own row: #[U32]): #[U32] =>
+  if row.length > 0: row[0] := 5
+  return row
+HELPER
+io run (n: U32): #[U32] =>
+  let box = $Box { items: #[n, 2] }
+  let grown = grow (GIVEN)
+  return #[grown.at 0, box.items.at 0]
+"""
+        lends = "func Tool.NAME (t: Tool) -> (b: Box a): a => b.items"
+        copies = "func Tool.NAME (t: Tool) -> (b: Box #[U32]): #[U32] => @copy b.items"
+        for name, helper, given in [
+            ("see", "func h t -> x => t.see x", "h ($Tool { k: 3 }) box"),
+            ("see", "func h x -> t => t.see x", "h box ($Tool { k: 3 })"),
+            ("see", "func h t -> x => t.see ($Box { items: x })", "h ($Tool { k: 3 }) box.items"),
+            ("see", "func g t -> x => t.see x\nfunc h t -> x => g t x", "h ($Tool { k: 3 }) box"),
+            ("add", "func h t -> x => t + x", "h ($Tool { k: 3 }) box"),
+        ]:
+            with self.subTest(helper=helper):
+                code = source.replace("HELPER", helper).replace("GIVEN", given)
+                self.compile(code.replace("METHOD", lends.replace("NAME", name)), "own_argument")
+                self.compile(code.replace("METHOD", copies.replace("NAME", name)))
+                self.assertEqual(cli("run", self.module, "run", "7"), "#[5, 7]")
+
+    def test_handler_state_that_an_effect_keeps_is_not_written(self):
+        source = """type Stash is effect = { put: &[U32] -> Unit }
+const keep: Stash = handler run:
+  let kept = &#[0u32][..]
+  func put view =>
+    kept := view
+    return ()
+  try:
+    use r <- run ()
+    return r + kept.at 0
+  catch cost:
+    return 0
+type Tick is effect = { tick: Unit -> Unit }
+func twice (): U32 ! {Tick} =>
+  use Tick.tick ()
+  use Tick.tick ()
+  return 0
+func go (n: U32): U32 ! {Stash} =>
+  let h: Tick = handler run:
+    let rows = #[n, 2, 3]
+    let later = false
+    func tick () =>
+      if later:
+        WRITE
+      else:
+        use Stash.put &rows[..]
+        later := true
+      return ()
+    try:
+      return use run ()
+  return use @handle h twice
+io run (n: U32): U32 => (go.handle keep).run n
+"""
+        self.compile(source.replace("WRITE", "rows[0] := 100"), "aliased_update")
+        self.compile(source.replace("WRITE", "rows := self.push 4"), "own_argument")
+        for write in ("rows := #[100u32]", "rows := #[100u32]\n        rows[0] := 5"):
+            with self.subTest(write=write):
+                self.compile(source.replace("WRITE", write))
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
     def test_tuple_builders_transfer_each_owned_column_once(self):
         source = """func grow (items: own #[U32]): #[U32] =>
   return items.push 9

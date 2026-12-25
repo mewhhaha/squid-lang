@@ -2552,17 +2552,24 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, "");
         }
     }
-    if n.borrow != 0 && n.tag == core::Tag.reference {
-        if returnsLoan(g, f, m, id) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.lent_result_value, ""); }
+    if n.tag == core::Tag.reference {
+        if n.borrow == core::is_borrowed && returnsLoan(g, f, m, id) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.lent_result_value, ""); }
+    } else if n.tag == core::Tag.closure && n.borrow != core::not_borrowed {
+        var part = lentPart(g, f, m, n.borrow);
+        if part == 0 {
+            part = heldTwice(g, f, m, n.borrow);
+            if part != 0 { return neverVal(), g.failCode(m, part, squid_check_diagnostic_code::Code.result_not_owned, held_twice); }
+        }
+        if part != 0 { return neverVal(), g.failCode(m, part, squid_check_diagnostic_code::Code.result_not_owned, ""); }
     } else if n.borrow != 0 && n.tag != core::Tag.project {
         let input = borrowedInput(g, f, m, n.borrow, 0);
         if input != 0 {
             var code = squid_check_diagnostic_code::Code.own_argument;
             if n.tag == core::Tag.update { code = squid_check_diagnostic_code::Code.aliased_update; }
-            if n.tag == core::Tag.closure { code = squid_check_diagnostic_code::Code.result_not_owned; }
             return neverVal(), g.failCode(m, input, code, "");
         }
     }
+    if n.tag == core::Tag.apply && keepsInput(g, f, m, id) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_function_value, ""); }
     match n.tag {
         constant => { return constant(g, f, id, n.a, true, n.b); },
         staging, effect_reflection => { return stagedConstant(g, f, id); },

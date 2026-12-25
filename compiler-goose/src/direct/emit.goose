@@ -496,6 +496,7 @@ root struct State {
     // `dispatchTarget` results by catalog unit, receiver and member.
     dispatch_cache: U64Map = U64Map {},
     dispatch_nodes: DispatchNode[>..] = [],
+    known_inputs: uniq::KnownInput[>..<] = [],
     // O(1) index of all `catalog.associated` entries by `(catalog_unit?, identity, member/op)`.
     assoc_indexed: bool = false,
     assoc_unit_heads: U64Map = U64Map {},
@@ -1085,6 +1086,19 @@ fn dispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, me
     g.s.dispatch_cache.put(hashed, g.s.dispatch_nodes.len as u32);
     return target, found;
 }
+// The types that the inputs of the calls that are looked into have.
+fn knowInput(g: Generator&, unit: u32, binding: u32, variable: u32, ty: u32) { g.s.known_inputs.push(uniq::KnownInput { unit, binding, variable, ty }); }
+fn knownInputs(g: Generator&) -> i64 { return g.s.known_inputs.len; }
+fn forgetInputs(g: Generator&, count: i64) { g.s.known_inputs.resize(count); }
+fn knownInput(g: Generator&, unit: u32, binding: u32, variable: u32) -> u32 {
+    var at = g.s.known_inputs.len;
+    while at > 0 {
+        at -= 1;
+        let input = g.s.known_inputs[at];
+        if input.unit == unit && input.binding == binding && input.variable == variable { return input.ty; }
+    }
+    return 0;
+}
 fn holdsOwner(g: Generator&, m: const Module&, ty: u32) -> bool {
     var walked: Ty[>..<] = [];
     return squid_direct_function::ownsArray(g, ty, walked);
@@ -1152,7 +1166,7 @@ recursive fn borrowedMember(g: Generator&, m: const Module&, receiver: u32, fiel
     g.recordInlined(target.unit, target.binding);
     let owner .= g.units[target.unit - 1];
     if position == 0 { return uniq::argumentLoan(g, owner, target.binding, 0, receiver, budget); }
-    return uniq::argumentLoan(g, owner, target.binding, position, argument, budget);
+    return uniq::memberArgumentLoan(g, owner, target.binding, receiver, position, argument, budget);
 }
 fn dispatchTargetForReceiver(g: Generator&, m: const Module&, core_ty: u32, lowered_ty: Ty, member: u32, operator: Operator) -> BindingRef, bool, bool {
     if core_ty != 0 && core_ty < m.types.nodes.len {
