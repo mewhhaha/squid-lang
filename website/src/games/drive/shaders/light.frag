@@ -1,0 +1,219 @@
+in vec2 uv;
+uniform highp sampler2D depths;
+uniform sampler2D tints;
+uniform sampler2D faces;
+uniform sampler2D opens;
+uniform sampler2D chart;
+uniform sampler2D past;      // the last picture, for reflections of what is on the screen
+uniform samplerCube heaven;
+uniform samplerCube mirror;
+uniform sampler2DArrayShadow shadows;
+uniform sampler2DArray shadow_depths;
+layout(location = 0) out vec4 light;
+
+const vec2 DISC[12] = vec2[](vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457), vec2(-0.203, 0.621),
+  vec2(0.962, -0.195), vec2(0.473, -0.480), vec2(0.519, 0.767), vec2(0.185, -0.893), vec2(0.507, 0.064),
+  vec2(0.896, 0.412), vec2(-0.322, -0.933), vec2(-0.792, -0.598));
+
+vec3 place(vec2 u, float d) {
+  vec4 p = unlens * vec4(u * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+  return p.xyz / p.w;
+}
+
+float sunlit(vec3 p, vec3 n, float turn) {
+  int ring = 0;
+  vec3 s;
+  for (; ring < 3; ring++) {
+    float texel = reach[ring] * 2.0 / 2048.0;
+    vec3 q = p + n * texel * 1.6 + sun.xyz * texel;
+    s = (sun_lens[ring] * vec4(q, 1.0)).xyz * 0.5 + 0.5;
+    if (all(lessThan(abs(s.xy - 0.5), vec2(0.485))) && s.z < 1.0) break;
+  }
+  if (ring == 3) return 1.0;
+  float a = turn * 6.2831853;
+  mat2 spin = mat2(cos(a), sin(a), -sin(a), cos(a));
+  float metres = reach[ring] * 2.0;
+  // The further away what stands in the light, the softer its edge.
+  float soft = 1.5 / 2048.0;
+  if (ring < 2) {
+    float look = min(0.55 / metres, 0.03);
+    float sum = 0.0, hits = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float d = textureLod(shadow_depths, vec3(s.xy + spin * DISC[i] * look, float(ring)), 0.0).r;
+      if (d < s.z) { sum += d; hits += 1.0; }
+    }
+    if (hits < 0.5) return 1.0;
+    float off = (s.z - sum / hits) * 900.0;
+    soft = clamp(off * 0.0125 / metres, 1.2 / 2048.0, look);
+  }
+  float lit = 0.0;
+  for (int i = 0; i < 12; i++) lit += texture(shadows, vec4(s.xy + spin * DISC[i] * soft, float(ring), s.z));
+  return lit / 12.0;
+}
+
+float beads(float nh, float a) { float d = nh * nh * (a * a - 1.0) + 1.0; return a * a / (PI * d * d); }
+float veil(float nv, float nl, float a) {
+  float k = a * 0.5;
+  return 0.25 / ((nv * (1.0 - k) + k) * (nl * (1.0 - k) + k));
+}
+vec3 rim(vec3 f0, float vh) { float f = pow(1.0 - vh, 5.0); return f0 + (1.0 - f0) * f; }
+vec3 rim_rough(vec3 f0, float nv, float rough) {
+  return f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+}
+vec2 split(float rough, float nv) {
+  vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+  float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+  return vec2(-1.04, 1.04) * a + r.zw;
+}
+
+// What a mirror at p sees in direction d: the screen if it is there, the
+// little cube around the car if it is near, and the sky.
+vec3 around(vec3 p, vec3 d, float rough) {
+  vec3 to = p + eye.xyz - probe_at.xyz;
+  // The cube was drawn from the car. Lean the ray so that nearby things line up.
+  float ball = 28.0;
+  float b = dot(to, d);
+  float h = sqrt(max(b * b - dot(to, to) + ball * ball, 0.0));
+  float near = 1.0 - smoothstep(12.0, 60.0, length(to));
+  vec3 leaned = normalize(mix(d, normalize(to + d * max(h - b, 0.0)), near));
+  vec3 c = textureLod(mirror, leaned, rough * mood.y).rgb;
+  return c;
+}
+vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
+  // What a ray towards the eye would meet has its back to us.
+  float away = 1.0 - smoothstep(0.05, 0.40, -dot(d, normalize(p)));
+  if (away <= 0.0) return vec4(0.0);
+  float far = length(p);
+  float step_long = max(0.12, far * 0.03);
+  float t = step_long * (0.3 + turn);
+  float t0 = 0.0;
+  for (int i = 0; i < 26; i++) {
+    vec3 q = p + d * t;
+    vec4 c = lens_still * vec4(q, 1.0);
+    if (c.w <= 0.05) return vec4(0.0);
+    vec2 u = c.xy / c.w * 0.5 + 0.5;
+    if (any(lessThan(u, vec2(0.0))) || any(greaterThan(u, vec2(1.0)))) return vec4(0.0);
+    float z = textureLod(depths, u, 0.0).r;
+    vec3 there = place(u, z);
+    float behind = length(q) - length(there);
+    if (z < 1.0 && behind > 0.0) {
+      if (behind < (t - t0) * 1.6 + 0.35) {
+        float a = t0, b = t;
+        for (int k = 0; k < 5; k++) {
+          float m = (a + b) * 0.5;
+          vec4 e = lens_still * vec4(p + d * m, 1.0);
+          vec2 v = e.xy / e.w * 0.5 + 0.5;
+          if (length(p + d * m) > length(place(v, textureLod(depths, v, 0.0).r))) { b = m; u = v; } else a = m;
+        }
+        // It was there a frame ago too, just a little to the side.
+        vec4 old = lens_before * vec4(p + d * b, 1.0);
+        vec2 w = old.xy / old.w * 0.5 + 0.5;
+        vec2 rim_by = smoothstep(vec2(0.0), vec2(0.08), w) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), w));
+        return vec4(textureLod(past, w, 0.0).rgb, rim_by.x * rim_by.y * away);
+      }
+    }
+    t0 = t;
+    t += step_long;
+    step_long *= 1.22;
+  }
+  return vec4(0.0);
+}
+
+void main() {
+  float depth = textureLod(depths, uv, 0.0).r;
+  vec3 p = place(uv, depth);
+  vec3 d = normalize(p);
+  if (depth >= 1.0) {
+    vec3 c = textureLod(heaven, d, 0.0).rgb;
+    float s = dot(d, sun.xyz);
+    c += SUN * 26.0 * smoothstep(0.999955, 0.99997, s) * smoothstep(0.0, 1.0, 3.0 / (1.0 + dot(c, vec3(0.33))));
+    light = vec4(c, 1.0);
+    return;
+  }
+  vec4 a = textureLod(tints, uv, 0.0);
+  vec4 b = textureLod(faces, uv, 0.0);
+  vec3 tint = a.rgb * a.rgb;
+  vec3 n = unfold(b.xy);
+  float rough = clamp(b.z, 0.02, 1.0);
+  float stuff = b.w;
+  vec3 w = p + eye.xyz;
+  vec3 v = -d;
+  float far = length(p);
+  float turn = scatter(gl_FragCoord.xy, sun.w);
+
+  // Pick the best of four neighbours, so that light does not bleed over edges.
+  vec2 half_texel = size.zw * 2.0;
+  float open = 0.0, weights = 0.0;
+  for (int i = 0; i < 9; i++) {
+    vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * half_texel;
+    vec2 t = textureLod(opens, uv + o, 0.0).rg;
+    float g = 1.0 / (0.002 + abs(t.g * 60000.0 - far) / far);
+    open += t.r * g;
+    weights += g;
+  }
+  open = open / weights * a.a;
+
+  if (stuff > 3.5 && stuff < 4.5) {
+    float peak = min(b.z, 0.98 * 40.0);
+    light = vec4(tint * (1.0 + peak) + vec3(0.02), 1.0);
+  } else {
+    bool leaf = stuff > 1.5 && stuff < 2.5;
+    bool lacquer = stuff > 2.5 && stuff < 3.5;
+    bool wet = stuff > 4.5;
+    float metal = stuff <= 1.01 ? stuff : 0.0;
+    vec3 f0 = mix(vec3(0.04), tint, metal);
+    if (wet) f0 = vec3(0.02);
+    vec3 base = tint * (1.0 - metal);
+    if (lacquer) { f0 = mix(vec3(0.05), tint, 0.55); base = tint * 0.62; }
+    float nv = clamp(dot(n, v), 0.02, 1.0);
+    float nl = dot(n, sun.xyz);
+    vec3 h = normalize(v + sun.xyz);
+    float nh = clamp(dot(n, h), 0.0, 1.0), vh = clamp(dot(v, h), 0.0, 1.0);
+
+    // Is the sun behind a hill, and is anything nearer in its way?
+    vec2 key = (w.xz + 1536.0) / 3072.0;
+    float hill = 1.0;
+    if (all(lessThan(abs(key - 0.5), vec2(0.49)))) hill = smoothstep(-5.0, 0.4, w.y - textureLod(chart, key, 0.0).g);
+    float lit = hill;
+    if (hill > 0.01 && (nl > 0.0 || leaf)) lit *= sunlit(p, leaf ? sun.xyz : n, turn);
+
+    vec3 c = vec3(0.0);
+    float al = max(rough * rough, 0.002);
+    vec3 shine = rim(f0, vh) * beads(nh, max(al, 0.012)) * veil(nv, max(nl, 0.01), al);
+    if (leaf) {
+      // Leaves are lit from behind as well as from the front.
+      float wrap = clamp((nl + 0.45) / 1.45, 0.0, 1.0);
+      float glow_through = pow(clamp(dot(d, sun.xyz), 0.0, 1.0), 3.0) * 1.5 + 0.22;
+      c += SUN * lit * (base / PI * wrap * 2.6 + base * vec3(1.25, 1.2, 0.45) * glow_through * 0.62 * a.a + shine * max(nl, 0.0) * 0.4);
+    } else {
+      c += SUN * lit * max(nl, 0.0) * (base * 0.62 + min(shine, vec3(60.0)));
+    }
+
+    // Everything else that shines on it.
+    vec3 sky = from_above(n) * 1.35;
+    vec3 bounced = base * sky * open;
+    c += bounced;
+    vec3 r = reflect(d, n);
+    float shut = clamp(pow(nv + open, exp2(-16.0 * rough - 1.0)) - 1.0 + open, 0.0, 1.0);
+    vec2 ab = split(rough, nv);
+    vec3 seen = leaf ? sky * 0.4 : around(p, r, rough);
+    if (!leaf && rough < 0.42 && far < 160.0) {
+      vec4 near = on_screen(p + n * 0.02 * (1.0 + far * 0.05), normalize(r + (vec3(hash12(gl_FragCoord.xy + turn), turn, hash12(gl_FragCoord.yx - turn)) - 0.5) * rough * 0.35), turn, rough);
+      seen = mix(seen, near.rgb, near.a * (1.0 - smoothstep(0.30, 0.42, rough)));
+    }
+    c += seen * (f0 * ab.x + ab.y) * shut;
+    if (lacquer) {
+      // Clear lacquer over the colour: a second, sharper mirror.
+      float edge = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
+      c *= 1.0 - edge;
+      vec3 top = around(p, r, 0.0);
+      vec4 near = far < 40.0 ? on_screen(p + n * 0.03, r, turn, 0.0) : vec4(0.0);
+      top = mix(top, near.rgb, near.a);
+      c += top * edge * mix(open, 1.0, 0.35);
+      c += SUN * lit * max(nl, 0.0) * min(edge * beads(nh, 0.004) * 0.25 / max(vh * vh, 0.05), 400.0);
+    }
+    light = vec4(c, 1.0);
+  }
+  if (any(isnan(light.rgb))) light.rgb = vec3(0.0);
+  light.rgb = min(light.rgb, vec3(900.0));
+}

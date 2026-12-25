@@ -791,6 +791,41 @@
     padding-inline: 0;
   }
 
+  .front-shot {
+    display: grid;
+    width: min(100%, calc((100svh - 11rem) * 1.6));
+    margin-inline: auto;
+    text-decoration: none;
+  }
+
+  .front-shot > * {
+    grid-area: 1 / 1;
+  }
+
+  .front-shot img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 1.1rem;
+  }
+
+  .front-shot span {
+    place-self: end center;
+    margin-bottom: clamp(0.8rem, 3vw, 2rem);
+    padding: 0.55rem 1.4rem;
+    border: 3px solid var(--ink);
+    border-radius: 999px;
+    background: var(--sea);
+    color: var(--ink);
+    font-weight: 850;
+    transition: background-color 0.14s;
+  }
+
+  .front-shot:hover span {
+    background: var(--bang);
+  }
+
+  .front + .front,
   .shelf,
   .shelf + .feature,
   .front + .feature {
@@ -915,8 +950,8 @@
     image-rendering: pixelated;
   }
 
-  .game-stage[data-kind="land"],
-  .game-stage[data-kind="land"] canvas {
+  .game-stage:not([data-kind="screen"]),
+  .game-stage:not([data-kind="screen"]) canvas {
     image-rendering: auto;
   }
 
@@ -966,7 +1001,7 @@
     pointer-events: auto;
   }
 
-  .game:fullscreen:not(:has([data-kind="land"])) canvas {
+  .game:fullscreen:has([data-kind="screen"]) canvas {
     width: min(100vw, 160vh);
     height: min(100vh, 62.5vw);
     margin: auto;
@@ -1002,6 +1037,16 @@
 
   .game-play:hover span {
     background: var(--bang);
+  }
+
+  .game-wait {
+    position: absolute;
+    inset: auto 0 clamp(0.8rem, 3vw, 2rem);
+    margin: 0;
+    text-align: center;
+    color: #fff;
+    font-weight: 700;
+    text-shadow: 0 1px 6px #000;
   }
 
   .game-dry {

@@ -1,0 +1,78 @@
+// One fir and one tuft of grass. Every other one is the same, turned and stretched.
+
+import { Vec3 } from "std/vector"
+import { chance, vec } from "./bits"
+import * as shape from "./shape"
+import { corner, stuff, weave } from "./shape"
+
+const needles: U32 = 1
+
+// A fir one metre high: a trunk and whorls of branches that droop and turn up again.
+pub func fir (_: Unit): shape.Shape =>
+  let bark = stuff 0x5a4a3c 0.95 0.0 shape.plain 0.0
+  let out = shape.rod (shape.blank ()) (vec 0.0 (-0.03) 0.0) (vec 0.0 0.98 0.0) 0.013 0.001 7 bark
+  let whorls = 30u32
+  for w in 0..whorls:
+    let t = U32.to_f32 w / U32.to_f32 (whorls - 1)
+    let height = 0.07 + 0.90 * t
+    let arms = if t > 0.85 then 4u32 else 6u32
+    let long = (0.215 * (1.0 - t) + 0.018) * (0.55 + 0.45 * smoothstep 0.0 0.14 t)
+    for a in 0..arms:
+      let id = w * 16 + a
+      let (s, c) = sin_cos ((U32.to_f32 a + 0.7 * chance id 1) / U32.to_f32 arms * 6.2831853 + U32.to_f32 w * 2.4)
+      let reach = long * (0.75 + 0.5 * chance id 2)
+      let droop = lerp 0.42 (-0.75) t + 0.3 * (chance id 3 - 0.5)
+      let away = vec c 0.0 s
+      let side = vec (0.0 - s) 0.0 c
+      let tilt = (chance id 4 - 0.5) * 0.9
+      let first = out.count
+      for n in 0u32..4u32:
+        let f = U32.to_f32 n / 3.0
+        let middle = away * (reach * f) + vec 0.0 (height - reach * droop * (f - 0.35 * f * f)) 0.0
+        let half = reach * 0.46
+        let across = side * half + vec 0.0 (half * tilt) 0.0
+        // Deep inside the tree it is dark.
+        let open = 0.30 + 0.70 * f * (0.6 + 0.4 * t)
+        let shade = shape.byte (sqrt open)
+        let leaf = stuff (shade | (shade << 8) | (shade << 16)) 0.7 0.0 needles 0.0
+        // Light falls on a tree as on a soft cone, not as on flat cards.
+        let n_out = away * (0.35 + 0.5 * f) + vec 0.0 0.62 0.0
+        out := corner self (middle + across) (n_out + side * 0.35) f 0.0 leaf
+        out := corner self (middle - across * 1.0) (n_out - side * 0.35) f 1.0 leaf
+      out := weave self first 4 2 false
+  return out
+
+// What stands in for a fir far away: a card with its picture on it.
+pub func card (_: Unit): shape.Shape =>
+  let made = stuff 0xffffff 0.7 0.0 needles 0.0
+  let up = vec 0.0 0.0 1.0
+  let out = shape.blank ()
+  out := corner self (vec (-0.25) (-0.02) 0.0) up 0.0 0.0 made
+  out := corner self (vec 0.25 (-0.02) 0.0) up 1.0 0.0 made
+  out := corner self (vec 0.25 1.0 0.0) up 1.0 1.0 made
+  out := corner self (vec (-0.25) 1.0 0.0) up 0.0 1.0 made
+  return shape.weave_card out
+
+pub func tuft (_: Unit): shape.Shape =>
+  let blade = stuff 0xffffff 0.7 0.0 0 0.0
+  let out = shape.blank ()
+  for b in 0u32..11u32:
+    let (s, c) = sin_cos (chance b 1 * 6.2831853)
+    let r = 0.34 * sqrt (chance b 2)
+    let (rs, rc) = sin_cos (chance b 3 * 6.2831853)
+    let foot = vec (rc * r) 0.0 (rs * r)
+    let high = 0.55 + 0.45 * chance b 4
+    let lean = 0.10 + 0.30 * chance b 5
+    let first = out.count
+    for n in 0u32..3u32:
+      let t = U32.to_f32 n / 3.0
+      let middle = foot + vec (c * lean * t * t) (high * t) (s * lean * t * t)
+      let half = 0.016 * (1.0 - t * 0.75)
+      let side = vec (0.0 - s) 0.0 c
+      out := corner self (middle + side * half) (vec c 0.4 s + side * 0.5) 0.0 t blade
+      out := corner self (middle - side * half) (vec c 0.4 s - side * 0.5) 1.0 t blade
+    let tip = out.count
+    out := corner self (foot + vec (c * lean) high (s * lean)) (vec c 0.6 s) 0.5 1.0 blade
+    out := weave self first 3 2 false
+    out := shape.triangle self (tip - 2) (tip - 1) tip
+  return out

@@ -14,13 +14,15 @@ export function Game({ game }: { game: GameInfo }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sessionRef = useRef<Promise<Session> | undefined>(undefined);
+  const abortRef = useRef<AbortController | undefined>(undefined);
   const mutedRef = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
   const [begun, setBegun] = useState(false);
   const [resting, setResting] = useState(true);
   const [seen, setSeen] = useState(false);
   const [still, setStill] = useState(
-    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    // The road is a lot of work for a graphics card, so it waits until somebody asks.
+    () => game.kind === "road" || window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
   const [muted, setMuted] = useState(false);
   const { url, kind } = game;
@@ -33,9 +35,15 @@ export function Game({ game }: { game: GameInfo }) {
       const host =
         kind === "land"
           ? import("../games/land").then(({ startLand }) => startLand)
-          : import("../games/screen").then(({ startScreen }) => startScreen);
+          : kind === "road"
+            ? import("../games/drive").then(({ startDrive }) => startDrive)
+            : import("../games/screen").then(({ startScreen }) => startScreen);
+      abortRef.current = new AbortController();
+      const { signal } = abortRef.current;
       const seed = Math.floor(Math.random() * 1_000_000);
-      const starting = host.then((start) => start(canvas, url, { seed, onRest: setResting }));
+      const starting = host.then((start) =>
+        start(canvas, url, { seed, onRest: setResting, onFail: () => setStatus("failed"), signal }),
+      );
       sessionRef.current = starting;
       starting.then(
         (session) => {
@@ -60,6 +68,7 @@ export function Game({ game }: { game: GameInfo }) {
 
   useEffect(
     () => () => {
+      abortRef.current?.abort();
       sessionRef.current?.then((session) => session.dispose()).catch(() => {});
       sessionRef.current = undefined;
     },
@@ -111,10 +120,13 @@ export function Game({ game }: { game: GameInfo }) {
             <span>{begun ? "Keep playing" : `Play ${game.name}`}</span>
           </button>
         )}
+        {begun && status === "loading" && (
+          <output className="game-wait">{game.name} is getting ready</output>
+        )}
         {status === "failed" && (
           <p className="game-dry">
             {game.name} could not start here.
-            {kind === "land" && " It needs a browser with WebGL 2."}
+            {kind !== "screen" && " It needs a browser with WebGL 2."}
           </p>
         )}
       </div>

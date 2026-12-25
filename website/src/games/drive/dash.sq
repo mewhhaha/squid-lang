@@ -1,0 +1,94 @@
+// What is written over the picture: speed, revs, the place in the race and a
+// map. A piece is sixteen numbers: a box in pixels, a cut out of the letters,
+// a colour, and what to do with them.
+
+import { at } from "./bits"
+import * as circuit from "./circuit"
+
+pub type Ink is data = $Ink { r: F32, g: F32, b: F32, a: F32 }
+
+pub const white: Ink = $Ink { r: 1.0, g: 1.0, b: 1.0, a: 0.95 }
+pub const grey: Ink = $Ink { r: 0.78, g: 0.80, b: 0.84, a: 0.80 }
+pub const coral: Ink = $Ink { r: 1.0, g: 0.36, b: 0.26, a: 1.0 }
+pub const gold: Ink = $Ink { r: 1.0, g: 0.78, b: 0.32, a: 1.0 }
+pub const night: Ink = $Ink { r: 0.02, g: 0.025, b: 0.04, a: 0.46 }
+
+func piece (out: own #[F32]) -> (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (cut: (F32, F32, F32, F32)) -> (ink: Ink) -> (how: (F32, F32, F32, F32)): #[F32] =>
+  let (u0, v0, u1, v1) = cut
+  let (a, b, c, d) = how
+  out := self.push x
+  out := self.push y
+  out := self.push w
+  out := self.push h
+  out := self.push u0
+  out := self.push v0
+  out := self.push u1
+  out := self.push v1
+  out := self.push ink.r
+  out := self.push ink.g
+  out := self.push ink.b
+  out := self.push ink.a
+  out := self.push a
+  out := self.push b
+  out := self.push c
+  return out.push d
+
+pub func panel (out: own #[F32]) -> (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (round: F32) -> (ink: Ink): #[F32] =>
+  return piece out x y w h (0.0, 0.0, 0.0, 0.0) ink (1.0, round, 0.0, 0.0)
+
+pub func arc (out: own #[F32]) -> (x: F32) -> (y: F32) -> (r: F32) -> (from: F32) -> (to: F32) -> (thick: F32) -> (ink: Ink): #[F32] =>
+  return piece out (x - r) (y - r) (r * 2.0) (r * 2.0) (0.0, 0.0, 0.0, 0.0) ink (2.0, from, to, thick)
+
+// How wide a line of text is, in units of its size.
+const pitch: F32 = 0.66
+pub func wide (text: &[U8]) -> (size: F32): F32 => U32.to_f32 text.length * pitch * size
+
+pub func letter (out: own #[F32]) -> (code: U32) -> (x: F32) -> (y: F32) -> (size: F32) -> (ink: Ink): #[F32] =>
+  if code < 33 or code > 95:
+    return out
+  let u = U32.to_f32 (code & 15) / 16.0
+  let v = U32.to_f32 ((code >> 4) - 2) / 6.0
+  let e = 0.002
+  return piece out (x - size * 0.17) (y - size * 0.10) size size (u + e, v + e, u + 0.0625 - e, v + 0.16667 - e) ink (0.0, 0.0, 0.0, 0.0)
+
+pub func write (out: own #[F32]) -> (text: &[U8]) -> (x: F32) -> (y: F32) -> (size: F32) -> (ink: Ink): #[F32] =>
+  for i in 0..text.length:
+    out := letter self (U8.to_u32 text[i]) (x + U32.to_f32 i * pitch * size) y size ink
+  return out
+
+pub func centred (out: own #[F32]) -> (text: &[U8]) -> (x: F32) -> (y: F32) -> (size: F32) -> (ink: Ink): #[F32] =>
+  return write out text (x - wide text size * 0.5) y size ink
+
+// Digits that end at `x`, at least `least` of them.
+pub func number (out: own #[F32]) -> (value: U32) -> (least: U32) -> (x: F32) -> (y: F32) -> (size: F32) -> (ink: Ink): #[F32] =>
+  let left = value
+  let at_x = x
+  let done = 0u32
+  while left > 0 or done < least:
+    at_x := self - pitch * size
+    out := letter self (48 + left % 10) at_x y size ink
+    left := self / 10
+    done := self + 1
+  return out
+
+// Minutes, seconds and thousandths, ending at `x`.
+pub func clock (out: own #[F32]) -> (seconds: F32) -> (x: F32) -> (y: F32) -> (size: F32) -> (ink: Ink): #[F32] =>
+  let all = F32.to_u32 (max 0.0 seconds * 1000.0)
+  out := number self (all % 1000) 3 x y size ink
+  out := letter self 46 (x - 4.0 * pitch * size) y size ink
+  out := number self (all / 1000 % 60) 2 (x - 4.0 * pitch * size) y size ink
+  out := letter self 58 (x - 7.0 * pitch * size) y size ink
+  return number out (all / 60000) 1 (x - 7.0 * pitch * size) y size ink
+
+pub func map (out: own #[F32]) -> (road: circuit.Circuit) -> (x: F32) -> (y: F32) -> (size: F32): #[F32] =>
+  let k = size / 1000.0
+  for n in 0..road.count / 8:
+    let i = n * 8
+    let px = x - at road.x i * k
+    let py = y - at road.z i * k
+    out := panel self (px - 1.9 * k * 6.0) (py - 1.9 * k * 6.0) (k * 23.0) (k * 23.0) (k * 11.0) ($Ink { r: 0.95, g: 0.96, b: 1.0, a: 0.62 })
+  return out
+
+pub func dot (out: own #[F32]) -> (x: F32) -> (y: F32) -> (size: F32) -> (px: F32) -> (pz: F32) -> (big: F32) -> (ink: Ink): #[F32] =>
+  let k = size / 1000.0
+  return panel out (x - px * k - big * 0.5) (y - pz * k - big * 0.5) big big (big * 0.5) ink

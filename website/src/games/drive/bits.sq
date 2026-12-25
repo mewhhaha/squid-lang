@@ -1,0 +1,25 @@
+// Small things every part of the game needs.
+
+import { Vec3 } from "std/vector"
+
+// Reads a number, or nothing at all outside the array.
+@[inline] pub func at (values: #[F32]) -> (i: U32): F32 => if i < values.length then values[i] else 0.0
+@[inline] pub func word (values: #[U32]) -> (i: U32): U32 => if i < values.length then values[i] else 0
+
+@[inline] pub func vec (x: F32) -> (y: F32) -> (z: F32): Vec3 => $Vec3 { x, y, z }
+
+@[inline] pub func hash (x: U32): U32 =>
+  let a = (x ^ (x >> 16)) * 0x7feb352d
+  let b = (a ^ (a >> 15)) * 0x846ca68b
+  return b ^ (b >> 16)
+
+// A number between 0 and 1 that is always the same for the same words.
+@[inline] pub func chance (a: U32) -> (b: U32): F32 => U32.to_f32 (hash ((a * 0x9e3779b1) ^ (b * 0x85ebca77)) >> 8) / 16777215.0
+
+// What is left of a number after a while, when it loses `rate` of itself a second.
+@[inline] pub func fade (rate: F32) -> (seconds: F32): F32 =>
+  let x = rate * seconds
+  return 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+
+// A number kept as a word.
+@[inline] pub func real (values: #[U32]) -> (i: U32): F32 => F32.from_bits (word values i)
