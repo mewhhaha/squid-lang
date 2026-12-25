@@ -834,6 +834,7 @@ class Painter {
     sun?: V3;
     dt?: number;
     mood?: number[];
+    lights?: number;
   }): void {
     const data = this.#blockData;
     if (set.lens) data.set(set.lens, 0);
@@ -851,6 +852,7 @@ class Painter {
     if (set.dt !== undefined) data[127] = set.dt;
     if (set.mood) data.set(set.mood, 128);
     data.set(this.#mirrorAt, 132);
+    if (set.lights !== undefined) data[135] = set.lights;
     data.set(this.#glow, 136);
     const gl = this.#gl;
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.#block);
@@ -1091,6 +1093,7 @@ class Painter {
       suns,
       eye,
       time: head[15] ?? 0,
+      lights: head[39] ?? 0,
       sun,
       dt: head[3] ?? 0.016,
       mood,

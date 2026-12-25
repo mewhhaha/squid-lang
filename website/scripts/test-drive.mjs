@@ -53,12 +53,20 @@ function frame(held = 0, pressed = 0) {
   assert(audio.every((v) => Math.abs(v) < 1));
   stereo ||= audio[0] !== audio[1];
   rumble = Math.max(rumble, head[32], head[33]);
-  return { cockpit: head[28], speed: head[31], models };
+  return { cockpit: head[28], speed: head[31], lights: head[39], models };
 }
 
 assert.equal(frame(0, 64).cockpit, 1);
-for (let i = 0; i < 240; i++) assert(frame(4).speed < 0.1);
-for (let i = 0; i < 300; i++) frame(4);
+const lights = new Set();
+for (let i = 0; i < 240; i++) {
+  const start = frame(4);
+  assert(start.speed < 0.1);
+  lights.add(start.lights);
+}
+assert.deepEqual([...lights], [0, 1, 2, 3, 4, 5]);
+for (let i = 0; i < 20; i++) frame(4);
+assert.equal(frame(4).lights, -1);
+for (let i = 0; i < 279; i++) frame(4);
 assert(frame().speed > 30);
 assert(stereo && rumble > 0);
 for (let i = 0; i < 12; i++) frame(1);

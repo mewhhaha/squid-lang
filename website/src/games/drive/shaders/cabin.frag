@@ -80,7 +80,16 @@ void main() {
     float stepAt = float(made.w) / 255.0;
     vec3 lamp = mix(vec3(0.23,1.0,0.54),vec3(1.0,0.57,0.03),step(0.55,stepAt));
     if (stepAt > 0.80) lamp = vec3(1.0,0.16,0.02);
-    result = vec4(lamp * (0.18 + 0.82 * step(3400.0 + 4900.0 * stepAt, driver.z)),1.0);
+    float lit = step(3400.0 + 4900.0 * stepAt, driver.z);
+    if (start_lights > 0.0) {
+      lamp = vec3(1.0,0.10,0.04);
+      lit = step(stepAt * 4.0 + 0.5, start_lights);
+    }
+    if (start_lights < 0.0) {
+      lamp = vec3(0.23,1.0,0.54);
+      lit = 1.0;
+    }
+    result = vec4(lamp * (0.18 + 0.82 * lit),1.0);
     return;
   }
   vec3 light = sun.xyz;

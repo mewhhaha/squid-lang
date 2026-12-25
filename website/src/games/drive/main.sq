@@ -599,7 +599,7 @@ func gear_letter (car: motion.Car): U32 =>
   return 48 + car.gear
 
 // Two 512 x 256 displays share one texture. The right unit is a rally
-// trip computer, so the windscreen stays clear once the start lights fade.
+// trip computer, keeping the windscreen clear.
 func instruments (state: State): #[F32] =>
   let out: #[F32] = #[]
   if state.cars.length == 0:
@@ -726,15 +726,6 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
       out := dash.dot self mx my size other.x other.z (8.0 * s) dash.white
     out := dash.dot self mx my size car.x car.z (12.0 * s) dash.coral
 
-  // The lights go out one by one, and then you may go.
-  if state.mode == $Lights or (state.mode == $Racing and state.since < 1.2):
-    let going = state.mode == $Racing
-    for n in 0u32..5u32:
-      let lit = not going and state.since > 0.6 + U32.to_f32 n * 0.6
-      let x = middle + (U32.to_f32 n - 2.0) * 62.0 * s
-      out := dash.panel self (x - 26.0 * s) (h * 0.16) (52.0 * s) (52.0 * s) (26.0 * s) ($dash.Ink { r: 0.03, g: 0.03, b: 0.04, a: 0.72 })
-      let ink = if going then $dash.Ink { r: 0.25, g: 1.0, b: 0.45, a: 1.0 - state.since * 0.8 } else $dash.Ink { r: 1.0, g: 0.10, b: 0.06, a: if lit then 1.0 else 0.10 }
-      out := dash.panel self (x - 19.0 * s) (h * 0.16 + 7.0 * s) (38.0 * s) (38.0 * s) (19.0 * s) ink
   // Somebody is stuck, or going the wrong way.
   if state.mode == $Racing and state.since > 4.0 and max car.gas car.brake > 0.5 and car.speed < 1.5:
     out := dash.centred self (&b"R PUTS YOU BACK ON THE ROAD"[..]) middle (h * 0.30) (24.0 * s) dash.coral
@@ -900,6 +891,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if onboard state then 1.0 else 0.0, me.steer, me.revs, me.speed,
     if state.mode == $Racing then impact else 0.0, if state.mode == $Racing then buzz else 0.0, me.gas, if state.mode == $Lights then 0.0 else me.brake,
     me.push_side, me.push_long, me.lean,
+    // Number of lit red lamps on the gantry. A negative value means go.
+    if state.mode == $Lights then min 5.0 (floor (state.since / 0.6)) else if state.mode == $Racing and state.since < 1.2 then -1.0 else 0.0,
   ]
   for i in 0..header:
     out := self.push (F32.to_bits (at head i))

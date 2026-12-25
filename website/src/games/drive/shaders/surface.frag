@@ -498,6 +498,12 @@ void main() {
     s.rough = 0.24;
     s.stuff = 3.0;
   }
+  else if (kind == 10u) {
+    if (start_lights < 0.0 || start_lights > 4.0 * extra + 0.5) {
+      s.stuff = 4.0;
+      s.glow = mix(vec3(0.25, 16.0, 1.4), vec3(24.0, 0.15, 0.055), step(0.0, start_lights));
+    }
+  }
   else if (extra > 0.0) s.open = extra;
   #endif
 #endif

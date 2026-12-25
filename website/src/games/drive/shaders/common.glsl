@@ -17,7 +17,8 @@ layout(std140) uniform Frame {
   vec4 size;
   vec4 reach;       // radius of each ring of shadow; w: length of a frame
   vec4 mood;        // wetness, probe levels, blur, exposure
-  vec4 probe_at;
+  vec3 probe_at;
+  float start_lights;
   vec4 glow[9];     // light from the whole sky, as nine harmonics
 };
 
