@@ -2879,6 +2879,7 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             "let g = #[#[1u32, 2]]\n  let d = do:\n    let t = 0u32\n    for k in 0..2:\n      let e = do:\n        for x := in g[0]: x := x + 1\n        return 1u32\n      t := self + e\n    return t + g[0].at 0\n  return d",
             "let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    let d = do:\n      for x := in g[0]: x := 9\n      return 1u32\n    return d + g[0].at 0\n  return f #[#[1u32, 2]]",
             "let g = #[#[1u32, 2]]\n  for k in 0..2:\n    let d = do:\n      let t = g[0].at 0\n      for x := in g[0]: x := x + 9\n      return t\n    out := self.push d\n  return out.at 2",
+            "let g = #[#[1u32, 2], #[3]]\n  for x := in g[1]: x := 7\n  let d = do:\n    for x := in g[0]: x := 9\n    return 1u32\n  return d + g[0].at 0",
             # One path of the arm goes on after the block.
             "let d = do:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      if n > 2: return 5u32\n      return[run] 77u32\n    return 1u32\n  return d + out.length",
             f"for k in 0..3:\n    let mine: #[U32] = #[1]\n    let d = do:\n      if n > 1:\n        for i in 0..3:\n          mine := self.push i\n        if k < n: return 5u32\n        break\n      return 1u32\n    out := self.push (d + mine.length)\n  return out.length",
@@ -2895,6 +2896,8 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length < 2: return 0\n    for x := in g[0]: x := 9\n    for x := in g[1]: x := 8\n    return g[0].at 0 + g[1].at 0\n  return f #[#[1u32], #[2]]", "17"),
             ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return f #[#[1u32, 2]]", "9"),
             ("let g = #[#[1u32, 2]]\n  for k in 0..2:\n    for x := in g[0]: x := x + 9\n  return g[0].at 0", "19"),
+            ("let g = #[#[1u32, 2], #[3]]\n  for x := in g[1]: x := 7\n  let d = do:\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return d", "9"),
+            ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    for x := in g[0]: x := 7\n    return region:\n      for x := in g[0]: x := x + 9\n      return g[0].at 0\n  return f #[#[1u32]]", "16"),
             # What is made in the block may change until the block returns.
             ("return do:\n    let mine: #[U32] = #[1]\n    for k in 0..9:\n      if k == n:\n        for i in 0..3:\n          mine := self.push i\n        return mine.length\n      mine := self.push k\n    return mine.length", "11"),
             ("let d = do:\n    let mine: #[U32] = #[1]\n    if n > 1:\n      for i in 0..3:\n        mine := self.push i\n      if n > 2: return mine.length\n      return[run] 77u32\n    return mine.length\n  return d", "4"),
@@ -2917,12 +2920,17 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             "let d = case n of\n    7 => do:\n      out[0] := 9\n      return out[0]\n    _ => 3u32\n  return d + out[0]",
             "let d = do:\n    case n of\n      7 => out[0] := 9\n      _ => out[0] := 8\n    return out.length\n  return d + out[0]",
             "let d = do:\n    r.a := self.push 1\n    return r.a.length\n  return d + r.a.length",
+            # The update around the block keeps the other parts of the outer array.
+            "out[0] := do:\n    out[1] := 9\n    return 5\n  return out[0] * 10 + out[1]",
+            "out[0] := do:\n    for i in 0..2:\n      out[i] := 9\n    return 5\n  return out[0] * 10 + out[1]",
+            "let g = #[#[1u32], #[2]]\n  g[0] := do:\n    for x := in g[1]: x := 9\n    return self.push 1\n  return g[0].length * 10 + g[1].at 0",
             "let t = 0\n  for i in 0..2:\n    t := self + out[0]\n    let d = do:\n      out[0] := 9\n      return 1u32\n    t := self + d\n  return t",
         ]:
             with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
         for body, answer in [
             # A new array in the record's place leaves the old one alone.
             ("let d = do:\n    r.a := #[5, 6]\n    r.b := self + 1\n    return r.a.length + r.b\n  return d * 10 + r.a.length", "51"),
+            ("out := do:\n    for i in 0..2:\n      out := self.push i\n    return out.push 9\n  return out.length * 10 + out.at 0", "51"),
             # There is no block, so `r.b` may still come from the old record.
             ("let f = func (own r: { a: #[U32], b: #[U32], c: #[U32] }) =>\n    r.a := @storage.truncate self 0\n    let (p, q) = (r.a.push 1, r.b.push 2)\n    r.a := p\n    r.b := q\n    return r\n  let s = f { a: #[1], b: #[2], c: #[3] }\n  return s.a.length * 100 + s.b.length * 10 + s.c.length", "121"),
             # Nothing reads the outer name afterwards.

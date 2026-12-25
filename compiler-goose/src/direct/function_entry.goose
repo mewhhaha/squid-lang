@@ -1133,8 +1133,6 @@ recursive fn scanBodyObservesFloatBits(
                         saw_non_canon_risk = true;
                         return false;
                     }
-                    if rtag == types::Tag.array && (sp.value == "load_u32_le" || sp.value == "load_u64_le" ||
-                        sp.value == "store_u32_le" || sp.value == "store_u64_le") { return false; }
                     if isSafeBuiltinFloatProject(sp.value) { return false; }
                 }
             }

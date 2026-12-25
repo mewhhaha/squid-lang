@@ -109,6 +109,8 @@ struct LoopFrame { id: u32, start: i64, len: i64, trail_mark: i64 = 0, outer_sta
 struct BlockFrame { id: u32, fact: Fact = 0xffffffff, broken: bool = false, weakened_site: u32 = 0, source: u32 = 0, around: i64 = 0 }
 // A `for x := in` loop over a part of `binding`, inside block `at`.
 struct PartUpdate { binding: u32, id: u32, at: i64 }
+// `rows[0] := value` while its value is visited, inside `at` blocks.
+struct OpenUpdate { binding: u32, at: i64 }
 struct Rejection {
     node: u32,
     body: u32 = 0,
@@ -207,6 +209,7 @@ root struct Analyzer {
     last_block: i64 = -1,
     last_field: i64 = -1,
     part_updates: PartUpdate[>..<] = [],
+    open_updates: OpenUpdate[>..<] = [],
     // Whether `lastReads` leaves the reads themselves as they are.
     carries_only: bool = false,
     // Of the arm being visited: the outermost loop, `do:` and `#for` builder
@@ -456,6 +459,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.born.clear();
     a.depth.clear();
     a.part_updates.clear();
+    a.open_updates.clear();
     a.home.clear();
     a.dry = false;
     a.reads.clear();
@@ -1558,9 +1562,16 @@ fn loopsAround(self_: const Analyzer&, binding: u32) -> i64 {
     while inside != 0 && self_.loops[inside - 1].id != self_.born[binding] { inside -= 1; }
     return inside;
 }
+// Whether a block here is in the value of an update of `binding`. The update
+// changes one part after the block, and the outer name keeps the others.
+fn updatedAround(self_: const Analyzer&, binding: u32) -> bool {
+    for open in self_.open_updates { if open.binding == binding && open.at < self_.blocks.len { return true; } }
+    return false;
+}
 // Whether a value from before loop `id` is still read after it, under a name
 // outside a block that keeps its own scope.
 fn keptOutside(self_: const Analyzer&, binding: u32, id: u32) -> bool {
+    if updatedAround(self_, binding) { return true; }
     var last: u32 = 0;
     let found .= self_.last_carries.get(carryKey(id, binding));
     if found { last = found; }
@@ -1588,7 +1599,7 @@ fn partOutsideBlock(self_: Analyzer&, binding: u32, id: u32) -> bool {
     let at = self_.blocks.len - 1;
     if self_.dry { self_.part_updates.push(PartUpdate { binding: binding, id: id, at: at }); return false; }
     let last .= self_.last_carries.get(carryKey(id, binding));
-    return !last || loopsAround(self_, binding) < self_.blocks[at].around;
+    return !last || loopsAround(self_, binding) < self_.blocks[at].around || updatedAround(self_, binding);
 }
 fn endPartUpdates(self_: Analyzer&) {
     if !self_.dry { return; }
@@ -8065,6 +8076,8 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     self_.base_node = info.root;
     let root = visit(self_, m, info.root);
     self_.base_node = 0;
+    let open_mark = self_.open_updates.len;
+    if local(self_, root.origin) && (selectors.len != 0 || m.updatePath(id).len != 0) { self_.open_updates.push(OpenUpdate { binding: root.origin, at: self_.blocks.len }); }
     for step in selectors { if step.kind == core::UpdateKind.index { visitEscaping(self_, m, step.index); } }
     let outside = updatesOutside(self_, root.origin, id, successor);
     // `self` in the value is the old leaf, which this update replaces: it
@@ -8096,6 +8109,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
         if self_.in_fork != 0 { setForkTaint(self_, info.self_binding, nodeTaint(self_, m, info.root, 0)); }
     }
     let value = visit(self_, m, info.value);
+    self_.open_updates.resize(open_mark);
     if self_.dry && successor != 0 && local(self_, root.origin) { self_.reads.push(root.origin); self_.reads.push(id + written); }
     checkStoredStream(self_, m, info.value, value);
     let replacement = taken(self_, m, info.value, value);
@@ -9813,11 +9827,13 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 let old = if local(self_, root_place.binding) { self_.facts[root_place.binding] } else { none };
                 let root_part = partFact(self_, old, root_place.fields[..root_place.len]);
                 let fork_outer = self_.in_fork != 0 && local(self_, root_place.binding) && self_.function_roots.len != 0 && self_.home[root_place.binding] != self_.function_roots[self_.function_roots.len - 1];
+                // The dry run may not know the facts yet, and still has to log this.
+                let outside_block = partOutsideBlock(self_, root_place.binding, id);
                 if root_part == spent {
                     rejectSubject(self_, m, id, core::Code.spent_value, root_place.binding);
                 } else if root_part != deep || fork_outer {
                     rejectSubject(self_, m, id, core::Code.aliased_update, root_place.binding);
-                } else if partOutsideBlock(self_, root_place.binding, id) {
+                } else if outside_block {
                     reject(self_, m, id, core::Code.outer_update);
                 }
                 if root_part == deep { update_container_fact = deep; }

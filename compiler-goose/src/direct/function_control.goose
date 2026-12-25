@@ -1781,46 +1781,98 @@ fn sameCountExpr(m: const Module&, a: u32, b: u32) -> bool {
     let nb = m.node(b);
     return na.tag == core::Tag.constant && nb.tag == core::Tag.constant && na.a == nb.a;
 }
-fn matchDirectArrayMethodApply(
-    m: const Module&,
-    id: u32,
-    is_store: bool&,
-    recv_node: u32&,
-    arg1: u32&,
-    arg2: u32&,
-) -> bool {
-    is_store = false;
-    recv_node = 0;
-    arg1 = 0;
-    arg2 = 0;
-    if id == 0 || m.node(id).tag != core::Tag.apply { return false; }
-    var args: u32[4] = [0; 4];
-    var alen: i64 = 0;
-    var cur = id;
-    while m.node(cur).tag == core::Tag.apply && alen < 4 {
-        args[alen] = m.node(cur).b;
-        alen += 1;
-        cur = m.node(cur).a;
+// Use a method as a primitive only when it passes each parameter through
+// once, in order. A method can read a different index or return a new array.
+fn forwardedCollectionOp(g: Generator&, m: const Module&, receiver: u32, field: u32, arity: i64, env: Env) -> u32, u32 {
+    let source = m.typeOf(receiver);
+    let ty, known = lowerInEnv(g, m, source, env);
+    if !known { return 0, 0; }
+    let kind = tagOf(g, ty);
+    if kind != wasmty::Tag.array && kind != wasmty::Tag.view && kind != wasmty::Tag.seq && kind != wasmty::Tag.packed { return 0, 0; }
+    let target, exists, _ = g.dispatchTargetForReceiver(m, source, ty, field, types::Operator.none);
+    if !exists || !g.hasUnit(target.unit) { return 0, 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) { return 0, 0; }
+    let params = tm.bodyParameters(body);
+    if params.len != arity || arity == 0 { return 0, 0; }
+    var op = forwardingRoot(tm, body.root);
+    if op == 0 { return 0, 0; }
+    let paired = tm.node(op).tag == core::Tag.block_ || tm.node(op).tag == core::Tag.suite;
+    if paired {
+        // A removal returns the owner and the item taken out of it.
+        let steps = tm.children(op);
+        if steps.len != 2 { return 0, 0; }
+        let removed = tm.node(steps[0]);
+        let result = forwardingRoot(tm, steps[1]);
+        if removed.tag != core::Tag.bind || removed.c != 0 || removed.a == 0 ||
+            result == 0 || tm.node(result).tag != core::Tag.product { return 0, 0; }
+        let pair = tm.children(result);
+        if pair.len != 2 || localRef(tm, pair[0]) != params[0].binding || localRef(tm, pair[1]) != removed.a { return 0, 0; }
+        op = removed.b;
     }
-    if m.node(cur).tag != core::Tag.project { return false; }
-    let proj = m.node(cur);
-    if !storage::readableElement(m.types, m.typeOf(proj.a)).present { return false; }
-    let sp = m.fieldSpelling(m.projection(proj.b).field);
-    if !sp.present { return false; }
-    if alen == 1 && (sp.value == "load_u8x16" || sp.value == "load_u32_le" || sp.value == "load_u64_le") {
-        is_store = false;
-        recv_node = proj.a;
-        arg1 = args[0];
-        return true;
+    if op == 0 || (tm.node(op).tag != core::Tag.array_op && tm.node(op).tag != core::Tag.storage) { return 0, 0; }
+    if tm.node(op).tag == core::Tag.storage {
+        let kind, problem = ops::opFromCode(tm.node(op).c);
+        if problem != err::Error.none || paired != (kind == ops::Op.pop || kind == ops::Op.pop_front || kind == ops::Op.remove) { return 0, 0; }
+    } else if paired { return 0, 0; }
+    let args = tm.children(op);
+    if args.len != arity { return 0, 0; }
+    for p, i in params { if p.binding == 0 || localRef(tm, args[i]) != p.binding { return 0, 0; } }
+    g.recordInlined(target.unit, target.binding);
+    return target.unit, op;
+}
+
+// The receiver whose storage this expression resizes. A removal
+// returns it in the first component of a pair.
+fn resizedReceiver(g: Generator&, m: const Module&, id: u32, env: Env = Env {}) -> u32, bool {
+    var head = m.node(id);
+    var arity: i64 = 1;
+    while head.tag == core::Tag.apply && arity <= 3 {
+        arity += 1;
+        head = m.node(head.a);
     }
-    if alen == 2 && (sp.value == "store_u8x16" || sp.value == "store_u32_le" || sp.value == "store_u64_le") {
-        is_store = true;
-        recv_node = proj.a;
-        arg1 = args[1];
-        arg2 = args[0];
-        return true;
+    var field: u32 = 0;
+    if head.tag == core::Tag.project {
+        field = m.projection(head.b).field;
+    } else if head.tag == core::Tag.associated && head.op == core::Op.none {
+        field = head.c;
+        if head.b != 0 { arity += 1; }
+    } else { return 0, false; }
+    let unit, root = forwardedCollectionOp(g, m, head.a, field, arity, env);
+    if root == 0 { return 0, false; }
+    let op = g.units[unit - 1].node(root);
+    if op.tag != core::Tag.storage { return 0, false; }
+    let kind, error = ops::opFromCode(op.c);
+    if error != err::Error.none { return 0, false; }
+    match kind {
+        push, push_front, insert, reserve, extend, truncate => { return head.a, false; },
+        pop, pop_front, remove => { return head.a, true; },
+        _ => { return 0, false; },
     }
-    return false;
+}
+
+// Lane count, container, index, and the stored value (zero for a load).
+fn bufferMethod(g: Generator&, m: const Module&, id: u32, env: Env) -> u32, u32, u32, u32 {
+    let n = m.node(id);
+    if n.tag != core::Tag.apply { return 0, 0, 0, 0; }
+    var op = n;
+    var value: u32 = 0;
+    var arity: i64 = 2;
+    if m.node(n.a).tag == core::Tag.apply {
+        value = n.b;
+        op = m.node(n.a);
+        arity = 3;
+    }
+    let method = m.node(op.a);
+    if method.tag != core::Tag.project { return 0, 0, 0, 0; }
+    let unit, root = forwardedCollectionOp(g, m, method.a, m.projection(method.b).field, arity, env);
+    if root == 0 { return 0, 0, 0, 0; }
+    let tm .= g.units[unit - 1];
+    if tm.node(root).tag != core::Tag.array_op { return 0, 0, 0, 0; }
+    let lanes = simdWindowLanes(tm.arrayOperation(root), value != 0);
+    if lanes == 0 { return 0, 0, 0, 0; }
+    return lanes, method.a, op.b, value;
 }
 
 fn matchDirectArrayForwardCall(
@@ -2303,11 +2355,8 @@ recursive fn collectDirectArrayAliases(
                         if ch.len >= 1 { from_b = localRef(m, ch[0]); }
                     }
                 } else if rn.tag == core::Tag.apply {
-                    var is_st = false;
-                    var recv: u32 = 0;
-                    var a1: u32 = 0;
-                    var a2: u32 = 0;
-                    if matchDirectArrayMethodApply(m, rhs_id, is_st, recv, a1, a2) && is_st {
+                    let _, recv, _, a2 = bufferMethod(g, m, rhs_id, f.env);
+                    if a2 != 0 {
                         from_b = localRef(m, recv);
                     }
                 } else if rn.tag == core::Tag.call {
@@ -2833,11 +2882,8 @@ recursive fn checkDirectArrayUses(
                         }
                     }
                     if rn.tag == core::Tag.apply {
-                        var is_st = false;
-                        var recv: u32 = 0;
-                        var a1: u32 = 0;
-                        var a2: u32 = 0;
-                        if matchDirectArrayMethodApply(m, rhs_id, is_st, recv, a1, a2) && is_st &&
+                        let _, recv, a1, a2 = bufferMethod(g, m, rhs_id, f.env);
+                        if a2 != 0 &&
                             inDirectSet(b_set, b_len, localRef(m, recv)) {
                             needs_addr = true;
                             return checkDirectArrayUses(g, f, m, a1, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
@@ -3073,11 +3119,8 @@ recursive fn checkDirectArrayUses(
                 checkDirectArrayUses(g, f, m, n.b, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
         },
         apply => {
-            var is_st = false;
-            var recv: u32 = 0;
-            var a1: u32 = 0;
-            var a2: u32 = 0;
-            if matchDirectArrayMethodApply(m, id, is_st, recv, a1, a2) && !is_st {
+            let lanes, recv, a1, a2 = bufferMethod(g, m, id, f.env);
+            if lanes != 0 && a2 == 0 {
                 var is_v = false;
                 let base_arg = unwrapDirectViewArg(m, recv, is_v);
                 if extractDirectRefOrProj(g, m, base_arg, b_set, b_len, rset) {
@@ -3154,9 +3197,11 @@ recursive fn checkDirectArrayUses(
             }
             let ri = findDirectRec(rset, localRef(m, n.a));
             if ri >= 0 {
+                // Only a different physical field is disjoint. A method
+                // receives the whole record and can return this array.
+                if m.dispatchSignature(id) != 0 && m.projectionVariants(n.b).len == 0 { return false; }
                 let fid, hfid = projectionFieldId(g, m, n.b);
-                if !hfid || fid != rset.items[ri].field_id { return true; }
-                return false;
+                return hfid && fid != rset.items[ri].field_id;
             }
             return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
         },
@@ -9056,18 +9101,15 @@ recursive fn resizeFree(
             return resizeFree(g, enclosing, tm, body.root, left, kc_depth + 1, next);
         },
         apply => {
-            var is_st = false;
-            var recv: u32 = 0;
-            var a1: u32 = 0;
-            var a2: u32 = 0;
-            if f && matchDirectArrayMethodApply(m, id, is_st, recv, a1, a2) {
-                let ok1 = child(recv) &&
-                    child(a1);
-                if !is_st { return ok1; }
-                return ok1 && child(a2);
-            }
             var env = Env {};
             if f && f.unit == m.unit && kc_depth == 0 { env = f.env; }
+            let lanes, recv, a1, a2 = bufferMethod(g, m, id, env);
+            if f && lanes != 0 {
+                let ok1 = child(recv) &&
+                    child(a1);
+                if a2 == 0 { return ok1; }
+                return ok1 && child(a2);
+            }
             if readsElementMethod(g, m, n.a, env) {
                 return child(m.node(n.a).a) &&
                     child(n.b);
@@ -9321,15 +9363,10 @@ fn resizedRhsOrigin(g: const Generator&, m: const Module&, id: u32) -> u32, bool
                 return 0, false;
             },
             apply => {
-                if m.node(n.a).tag == core::Tag.project {
-                    let proj_n = m.node(n.a);
-                    let sp = m.fieldSpelling(m.projection(proj_n.b).field);
-                    if sp.present && (sp.value == "push" || sp.value == "reserve" || sp.value == "extend" || sp.value == "push_front" || sp.value == "insert") {
-                        let rb = localRef(m, proj_n.a);
-                        return rb, rb != 0;
-                    }
-                }
-                return 0, false;
+                let owner, paired = resizedReceiver(g, m, cur);
+                if owner == 0 || paired { return 0, false; }
+                let rb = localRef(m, owner);
+                return rb, rb != 0;
             },
             call => {
                 let info = m.call(cur);
@@ -9570,10 +9607,8 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
             if receiver_local != 0 {
                 let spelling = m.fieldSpelling(proj.field);
                 if spelling.present && spelling.value == "length" { return true; }
-                if spelling.present && (spelling.value == "pop" || spelling.value == "pop_front") &&
-                    isCheckMutableContainer(m, m.typeOf(n.a)) {
-                    return addResizedSet(resized, resized_len, receiver_local);
-                }
+                let owner, _ = resizedReceiver(g, m, id, env);
+                if owner != 0 { return addResizedSet(resized, resized_len, receiver_local); }
             }
             return false;
         },
@@ -9586,9 +9621,8 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                         return scan(n.a) &&
                             scan(n.b);
                     }
-                    if sp.value == "push" || sp.value == "pop" || sp.value == "truncate" || sp.value == "reserve" ||
-                        sp.value == "extend" || sp.value == "push_front" || sp.value == "pop_front" ||
-                        sp.value == "insert" || sp.value == "remove" {
+                    let owner, _ = resizedReceiver(g, m, id, env);
+                    if owner != 0 {
                         if !addResizedSet(resized, resized_len, recv_b) { return false; }
                         return scan(n.a) &&
                             scan(n.b);
@@ -9677,32 +9711,21 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
             return true;
         },
         apply => {
-            var is_st = false;
-            var recv: u32 = 0;
-            var a1: u32 = 0;
-            var a2: u32 = 0;
-            if matchDirectArrayMethodApply(m, id, is_st, recv, a1, a2) {
+            let lanes, recv, a1, a2 = bufferMethod(g, m, id, env);
+            if lanes != 0 {
                 let ok1 = scan(recv) &&
                     scan(a1);
-                if !is_st { return ok1; }
+                if a2 == 0 { return ok1; }
                 return ok1 && scan(a2);
             }
             if m.node(n.a).tag == core::Tag.project {
-                let proj_n = m.node(n.a);
-                let sp = m.fieldSpelling(m.projection(proj_n.b).field);
-                if sp.present {
-                    if readsElementMethod(g, m, n.a, env) {
-                        return scan(proj_n.a) &&
-                            scan(n.b);
-                    }
-                    if (sp.value == "push" || sp.value == "pop" || sp.value == "truncate" || sp.value == "reserve" || sp.value == "extend" || sp.value == "push_front" || sp.value == "pop_front" || sp.value == "insert" || sp.value == "remove") &&
-                        isCheckMutableContainer(m, m.typeOf(proj_n.a)) {
-                        let target_b = localRef(m, proj_n.a);
-                        if target_b == 0 { return false; }
-                        if !addResizedSet(resized, resized_len, target_b) { return false; }
-                        return scan(proj_n.a) &&
-                            scan(n.b);
-                    }
+                let receiver = m.node(n.a).a;
+                if readsElementMethod(g, m, n.a, env) { return scan(receiver) && scan(n.b); }
+                let owner, _ = resizedReceiver(g, m, id, env);
+                if owner != 0 {
+                    let target_b = localRef(m, owner);
+                    if target_b == 0 || !addResizedSet(resized, resized_len, target_b) { return false; }
+                    return scan(owner) && scan(n.b);
                 }
             }
             return false;
@@ -9996,38 +10019,14 @@ recursive fn propagatePatternTuplePreserve(
     if pat.tag != core::PatternTag.product { return; }
     let rhs_n = m.node(rhs_id);
     let pchildren = m.patternChildren(pat_id);
-    if rhs_n.tag == core::Tag.project {
-        let sp = m.fieldSpelling(m.projection(rhs_n.b).field);
-        if sp.present && (sp.value == "pop" || sp.value == "pop_front") &&
-            isCheckMutableContainer(m, m.typeOf(rhs_n.a)) &&
-            pchildren.len == 2 && m.pattern(pchildren[0]).tag == core::PatternTag.bind &&
-            exprPreservesHandle(g, m, rhs_n.a, same, same_len, 0, false, call_depth) {
+    if rhs_n.tag != core::Tag.call {
+        let receiver, paired = resizedReceiver(g, m, rhs_id);
+        if paired && pchildren.len == 2 && m.pattern(pchildren[0]).tag == core::PatternTag.bind &&
+            exprPreservesHandle(g, m, receiver, same, same_len, 0, false, call_depth) {
             addBindingSet(same, same_len, m.pattern(pchildren[0]).a);
         }
         return;
     }
-    if rhs_n.tag == core::Tag.associated && rhs_n.op == core::Op.none {
-        let sp = m.fieldSpelling(rhs_n.c);
-        if sp.present && (sp.value == "pop" || sp.value == "pop_front" || sp.value == "remove") &&
-            isCheckMutableContainer(m, m.typeOf(rhs_n.a)) &&
-            pchildren.len == 2 && m.pattern(pchildren[0]).tag == core::PatternTag.bind &&
-            exprPreservesHandle(g, m, rhs_n.a, same, same_len, 0, false, call_depth) {
-            addBindingSet(same, same_len, m.pattern(pchildren[0]).a);
-        }
-        return;
-    }
-    if rhs_n.tag == core::Tag.apply && m.node(rhs_n.a).tag == core::Tag.project {
-        let proj_n = m.node(rhs_n.a);
-        let sp = m.fieldSpelling(m.projection(proj_n.b).field);
-        if sp.present && sp.value == "remove" &&
-            isCheckMutableContainer(m, m.typeOf(proj_n.a)) &&
-            pchildren.len == 2 && m.pattern(pchildren[0]).tag == core::PatternTag.bind &&
-            exprPreservesHandle(g, m, proj_n.a, same, same_len, 0, false, call_depth) {
-            addBindingSet(same, same_len, m.pattern(pchildren[0]).a);
-        }
-        return;
-    }
-    if rhs_n.tag != core::Tag.call { return; }
     let info = m.call(rhs_id);
     let target = g.resolve(m, info.target);
     if !g.hasUnit(target.unit) { return; }
@@ -10105,7 +10104,7 @@ recursive fn exprPreservesHandle(
         },
         array_op => {
             let aop = m.arrayOperation(id);
-            if aop != collections::Op.simd_store && aop != collections::Op.simd_store_u8x16 && aop != collections::Op.simd_store_f64x2 && aop != collections::Op.simd_store_u16x8 && aop != collections::Op.simd_store_u64x2 && aop != collections::Op.store_u32_le && aop != collections::Op.store_u64_le { return false; }
+            if !isDirectArraySimdStoreOp(aop) { return false; }
             let ch = m.children(id);
             return ch.len > 0 && exprPreservesHandle(g, m, ch[0], same, same_len, depth + 1, allow_calls, call_depth);
         },
@@ -10145,33 +10144,12 @@ recursive fn exprPreservesHandle(
             }
             return false;
         },
-        apply => {
-            var is_st = false;
-            var recv: u32 = 0;
-            var a1: u32 = 0;
-            var a2: u32 = 0;
-            if matchDirectArrayMethodApply(m, id, is_st, recv, a1, a2) && is_st {
-                return exprPreservesHandle(g, m, recv, same, same_len, depth + 1, allow_calls, call_depth);
-            }
-            if m.node(n.a).tag == core::Tag.project {
-                let proj_n = m.node(n.a);
-                let sp = m.fieldSpelling(m.projection(proj_n.b).field);
-                if sp.present && (sp.value == "push" || sp.value == "reserve" || sp.value == "extend" || sp.value == "push_front" || sp.value == "insert") &&
-                    isCheckMutableContainer(m, m.typeOf(proj_n.a)) {
-                    return exprPreservesHandle(g, m, proj_n.a, same, same_len, depth + 1, allow_calls, call_depth);
-                }
-            }
-            return false;
-        },
-        associated => {
-            if n.op == core::Op.none {
-                let sp = m.fieldSpelling(n.c);
-                if sp.present && (sp.value == "push" || sp.value == "reserve" || sp.value == "extend" || sp.value == "push_front" || sp.value == "insert") &&
-                    isCheckMutableContainer(m, m.typeOf(n.a)) {
-                    return exprPreservesHandle(g, m, n.a, same, same_len, depth + 1, allow_calls, call_depth);
-                }
-            }
-            return false;
+        apply, associated => {
+            let _, recv, _, value = bufferMethod(g, m, id, Env {});
+            if value != 0 { return exprPreservesHandle(g, m, recv, same, same_len, depth + 1, allow_calls, call_depth); }
+            let owner, paired = resizedReceiver(g, m, id);
+            return owner != 0 && !paired &&
+                exprPreservesHandle(g, m, owner, same, same_len, depth + 1, allow_calls, call_depth);
         },
         if_value => {
             return exprPreservesHandle(g, m, n.b, same, same_len, depth + 1, allow_calls, call_depth) &&
@@ -10909,9 +10887,11 @@ recursive fn collectCursorWindows(g: Generator&, f: Fn&, m: const Module&, id: u
     if n.tag != core::Tag.bind { return; }
     var is_simd, array, idx, lanes = extractSimdOpArgs(g, m, n.b);
     if !is_simd {
-        var store = false;
-        var value: u32 = 0;
-        if !matchDirectArrayMethodApply(m, n.b, store, array, idx, value) { return; }
+        let width, receiver, offset, _ = bufferMethod(g, m, n.b, f.env);
+        if width == 0 { return; }
+        lanes = width;
+        array = receiver;
+        idx = offset;
     }
     if lanes > step || localRef(m, idx) != binding { return; }
     let b = localRef(m, array);
@@ -12767,12 +12747,12 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
         },
         apply => {
             if m.node(n.a).tag == core::Tag.project {
-                let proj_n = m.node(n.a);
-                let sp = m.fieldSpelling(m.projection(proj_n.b).field);
-                if sp.present && (m.types.node(m.typeOf(proj_n.a)).tag == types::Tag.array || isViewType(m, m.typeOf(proj_n.a))) &&
-                    (sp.value == "push" || sp.value == "pop" || sp.value == "truncate" || sp.value == "reserve" ||
-                        sp.value == "extend" || readsElementMethod(g, m, n.a, env)) {
-                    addLoopArrayCandidate(out, len, localRef(m, proj_n.a));
+                let receiver = m.node(n.a).a;
+                if m.types.node(m.typeOf(receiver)).tag == types::Tag.array || isViewType(m, m.typeOf(receiver)) {
+                    let owner, _ = resizedReceiver(g, m, id, env);
+                    if owner != 0 || readsElementMethod(g, m, n.a, env) {
+                        addLoopArrayCandidate(out, len, localRef(m, receiver));
+                    }
                 }
             }
             collect(n.a);

@@ -1,7 +1,7 @@
 io const answer = func () => return do:
-  let calls: Array U32 = #[0]
   let values: Array U32 = #[40]
   values[(do:
+    let calls: Array U32 = #[0]
     calls[0] := self + 1
-    return 0) % 1] := self + calls[0] + 1
+    return calls[0] - 1) % 1] := self + 2
   return values[0]

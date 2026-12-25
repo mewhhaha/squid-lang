@@ -1,0 +1,23 @@
+type Pocket a is data = $Pocket { item: a, tag: U32 }
+
+func Pocket.current (p: Pocket a) => p.item
+func Pocket.probe (p: Pocket a) -> (index: U32) => p.item
+
+io run (n: U32): U32 =>
+  let p = $Pocket { item: #[n, n + 1], tag: 4 }
+  let row = p.current
+  return row.length + row.at 1 + p.tag
+
+io with_argument (n: U32): U32 =>
+  let p = $Pocket { item: #[n], tag: 4 }
+  let row = p.probe 0
+  return row.at 0
+
+io explicit_call (n: U32): U32 =>
+  let p = $Pocket { item: #[n], tag: 4 }
+  let row = Pocket.current p
+  return row.at 0
+
+io unrelated (n: U32): U32 =>
+  let p = $Pocket { item: #[n], tag: 4 }
+  return p.item.length + p.tag
