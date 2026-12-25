@@ -1,0 +1,40 @@
+import * as test from "std/test"
+
+// A loop that ends in `if values[i] <cmp> x: ...` may skip blocks where no element passes, but only if the turns it
+// skips change nothing.
+
+func count_all (values: #[U32]): U32 =>
+  let sum = 0u32
+  for i in 0..values.length:
+    sum := self + 1u32
+    if values[i] != 0u32: sum := self + 100u32
+  return sum
+
+type Pair is data = $Pair { places: #[U32], found: #[U32] }
+
+func collect (values: #[U32]): Pair =>
+  let pair = $Pair { places: #[], found: #[] }
+  for i in 0..values.length:
+    pair.places := self.push (if values[i] == 0u32 then 0u32 else pair.found.length)
+    if values[i] != 0u32: pair.found := self.push values[i]
+  return pair
+
+func largest (values: #[U32]): U32 =>
+  let best = 0u32
+  for i in 0..values.length:
+    let value = values[i]
+    if value > best: best := value
+  return best
+
+@[test.suite]
+test "threshold skip keeps the turns that change something":
+  let zeros: #[U32] = #[0u32 | _ <- 0..67]
+  use test.eq "count zeros" 67u32 (count_all zeros)
+  let pair = collect zeros
+  use test.eq "places of zeros" 67u32 pair.places.length
+  let sparse: #[U32] = #[if i % 29u32 == 28u32 then i else 0u32 | i <- 0..67]
+  use test.eq "count sparse" 267u32 (count_all sparse)
+  let found = collect sparse
+  use test.eq "places of sparse" 67u32 found.places.length
+  use test.eq "found" 2u32 found.found.length
+  use test.eq "largest" 57u32 (largest sparse)
