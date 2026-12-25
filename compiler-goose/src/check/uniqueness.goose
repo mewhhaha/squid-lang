@@ -185,6 +185,9 @@ root struct Analyzer {
     // `kept_reads` are the reads of such a value after which it is used
     // again, where only a caller knows its type.
     own_value: bool[>..<] = [],
+    // The `do` blocks that give such a value, and the statements that name them.
+    own_blocks: dictionary<u32, u32> = dictionary<u32, u32> {},
+    block_names: dictionary<u32, u32> = dictionary<u32, u32> {},
     kept_reads: u32[>..<] = [],
     repeated_reads: u32[>..<] = [],
     lent_reads: LentRead[>..<] = [],
@@ -415,6 +418,8 @@ fn resetAnalyzer(a: Analyzer&) {
     a.last_read.clear();
     a.was_owner.clear();
     a.own_value.clear();
+    a.own_blocks.clear();
+    a.block_names.clear();
     a.kept_reads.clear();
     a.repeated_reads.clear();
     a.lent_reads.clear();
@@ -1595,6 +1600,12 @@ fn staysOwn(self_: Analyzer&, to: u32, from: u32) {
 // parts of one, stand for such a value too.
 fn nameParts(self_: Analyzer&, m: const Module&, id: u32) {
     let n = m.node(id);
+    if n.tag == core::Tag.bind || n.tag == core::Tag.pattern_bind {
+        // What a block gives is known at its returns.
+        var value = n.b;
+        while value != 0 && m.node(value).tag != core::Tag.block_ { value = if m.node(value).tag == core::Tag.project { m.node(value).a } else { readBase(m, value) }; }
+        if value != 0 { self_.block_names.insert(value, id); }
+    }
     match n.tag {
         bind => { if local(self_, n.a) && ownRoot(self_, m, n.b) { self_.own_value[n.a] = true; } },
         pattern_bind => { if ownRoot(self_, m, n.b) { ownNames(self_, m, n.a, 0); } },
@@ -1608,7 +1619,7 @@ fn nameParts(self_: Analyzer&, m: const Module&, id: u32) {
         },
         loop_ => {
             let info = m.loopInfo(id);
-            if info.kind == core::LoopKind.array && ownRoot(self_, m, info.first) { ownNames(self_, m, info.pattern, 0); }
+            if (info.kind == core::LoopKind.array || info.kind == core::LoopKind.update_) && ownRoot(self_, m, info.first) { ownNames(self_, m, info.pattern, 0); }
         },
         _ => {},
     }
@@ -1635,6 +1646,7 @@ recursive fn ownParts(self_: Analyzer&, m: const Module&, id: u32, depth: i64) -
         },
         array, product, record => { for child in m.children(id) { if ownRoot(self_, m, child, depth + 1) { return true; } } },
         construct => { return ownRoot(self_, m, n.b, depth + 1); },
+        block_ => { if self_.own_blocks.get(id) { return true; } },
         if_value => { return ownRoot(self_, m, n.b, depth + 1) || ownRoot(self_, m, n.c, depth + 1); },
         match_ => { for arm in m.matchArms(id) { if ownRoot(self_, m, arm.body, depth + 1) { return true; } } },
         update => { return ownRoot(self_, m, m.updateInfo(id).root, depth + 1) || ownRoot(self_, m, m.updateInfo(id).value, depth + 1); },
@@ -2827,6 +2839,13 @@ recursive fn visitHandle(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             let cn = m.node(child);
             if cn.tag == core::Tag.effect_provider {
                 if m.node(cn.a).tag == core::Tag.operation_value { self_.heads[cn.a] = true; }
+                // What an operation gets is for the handler to keep.
+                var function = cn.b;
+                while m.node(function).tag == core::Tag.closure {
+                    let given = m.closure(function).parameter.binding;
+                    if local(self_, given) { self_.own_value[given] = true; }
+                    function = m.closure(function).body;
+                }
                 let alias_mark = self_.with_cell_aliases.len;
                 for wi in mark..self_.with_cells.len { self_.with_cell_latest[wi] = self_.with_cells[wi]; }
                 let outer_with_handler = self_.with_handler_node;
@@ -2981,6 +3000,11 @@ recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     self_.result_node = outer_result;
     self_.leaving_root = outer_leaving;
     if tail { self_.tails.resize(self_.tails.len - 1); }
+    if n.a != 0 && m.node(n.b).tag == core::Tag.block_ && ownRoot(self_, m, n.a) {
+        self_.own_blocks.insert(n.b, 1);
+        let naming .= self_.block_names.get(n.b);
+        if naming { let statement: u32 = naming; nameParts(self_, m, statement); }
+    }
     // Nothing runs after a return: its reads are the last on its path.
     if leaves && self_.dry { lastReads(self_, logged); }
     var fact: Fact = none;

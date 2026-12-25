@@ -2332,6 +2332,64 @@ io run (n: U32): U32 => edit (make #[n] 2)
                 self.compile(source + main)
                 self.assertEqual(cli("run", self.module, "run", "7"), "7")
 
+    def test_a_generic_value_is_followed_through_loops_and_views(self):
+        main = """
+func edit (own rows: #[#[U32]]): U32 =>
+  for i in 0..rows.length:
+    if rows[i].is_empty: return 77
+    rows[i][0] := 100 + i
+  let bad = 0u32
+  for i in 0..rows.length:
+    if rows[i].at 0 != 100 + i: bad := self + 1
+  return bad * 1000 + rows.length
+"""
+        one = main + "io run (n: U32): U32 => edit (make #[n])\n"
+        four = main + "io run (n: U32): U32 => edit (make #[#[n], #[2u32], #[3u32], #[4u32]])\n"
+        rows = "func make (own v: #[a]): #[a] =>\n  if v.length < 4: return v\n  let out: #[a] = #[]\n"
+        make = "func make (own x: a): #[a] =>\n  let out: #[a] = #[]\n  let k = @copy x\n"
+        for source in [
+            rows + "  for i in 0..2:\n    for j in 0..2:\n      out := self.push v[j]\n  return out\n" + four,
+            rows + "  for i in 0..4:\n    out := self.push v[i / 2]\n  return out\n" + four,
+            rows + "  for i in 0..3:\n    if i == 0: out := self.push v[i + 1]\n    else: out := self.push v[i]\n  return out\n" + four,
+            make + "  for i in 0..3:\n    out := self.push k\n    if i == 7: k := @copy x\n  return out\n" + one,
+            make + "  for i in 0..3:\n    out := self.push k\n    if i == 0: continue\n    k := @copy x\n  return out\n" + one,
+            make + "  for i in 0..3:\n    if i == 2: out := self.push k\n    else: k := @copy x\n  return out.push k\n" + one,
+            make + "  let j = @copy x\n  for i in 0..2:\n    if i == 1: j := k\n    else: k := @copy x\n  return #[j, k]\n" + one,
+            make + "  let v = &out[..]\n  let r = #[x]\n  let w = &r[..]\n  return #[w[0], w[0]]\n" + one,
+            "func firsts (v: &[t]): #[t] =>\n  if v.length == 0: return #[]\n  return #[v[0], v[0]]\n" + make + "  let r = #[x]\n  return firsts &r[..]\n" + one,
+            make + "  let r = #[x]\n  return #[y | _ <- 0..3, y <- &r[..]]\n" + one,
+            make + "  let r = #[x, @copy x]\n  for y := in r:\n    k := y\n  return r.push k\n" + one,
+            make.replace(": #[a] =>", " -> w: #[a] =>") + "  out := self.push k\n  for z in w:\n    out := self.push (@copy x)\n  return out.push k\n" + one.replace("#[n])", "#[n] #[1u32])"),
+            make + "  let d = do:\n    if out.length == 1: return[do] k\n    return[do] (@copy x)\n  return #[d, d]\n" + one,
+            make + "  let (d, e) = do:\n    let j = do:\n      return[do] (@copy x)\n    return[do] (j, @copy x)\n  return #[d, d, e]\n" + one,
+        ]:
+            with self.subTest(source=source):
+                self.compile(source, "result_not_owned")
+        for source, expected in [
+            (make + "  for i in 0..3:\n    out := self.push k\n    k := @copy x\n  return out.push k\n" + one, "4"),
+            (make + "  for i in 0..3:\n    if i == 0: continue\n    out := self.push k\n    k := @copy x\n  return out\n" + one, "2"),
+            (make + "  let r = #[x, @copy x]\n  for y := in r:\n    k := y\n    y := @copy x\n  return r.push k\n" + one, "3"),
+        ]:
+            with self.subTest(source=source):
+                self.compile(source)
+                self.assertEqual(cli("run", self.module, "run", "7"), expected)
+        # A loop in a function that takes over a record and gives it back.
+        self.compile("""
+type Log is data = $Log { lines: #[U32], n: U32 }
+func add (own lines) -> i => lines.push i
+func step (own log) -> (tasks: #[U32]) =>
+  log.lines := do:
+    let mine = self
+    let t = log.n
+    for task in tasks:
+      if task == 1: continue
+      mine := add self (task + t)
+    return mine
+  return log
+io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.length
+""")
+        self.assertEqual(cli("run", self.module, "run", "7"), "3")
+
     def test_handlers_keep_only_generic_values_that_nothing_else_holds(self):
         main = """
 func edit (own rows: #[#[U32]]): U32 =>

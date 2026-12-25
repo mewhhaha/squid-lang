@@ -157,7 +157,7 @@ recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error 
     if lent != Error.none { return neverVal(), lent; }
     return callTarget(g, f, target, values, signature, result, id);
 }
-let held_twice: const u8[:] = "The result can hold one array in two places, so a change in one would show in the other. Copy it for one of them with `@copy`";
+let held_twice: const u8[:] = "The result can hold one array in two places, or share one with a function that was only lent it, so a change in one would show in the other. Copy it for one of them with `@copy`, or let that function take it with `own`";
 // Whether `part` is a value that a handler can keep. See `judgeKept`.
 fn keptPart(m: const Module&, mark: u32, part: u32) -> bool {
     let words = m.borrowedIf(mark);

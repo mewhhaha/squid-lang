@@ -2620,7 +2620,10 @@ fn keepsInput(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
 fn canHold(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     let ty, error = g.types.lower(m, m.typeOf(id), f.env);
     if error != Error.none { g.dropFailure(); return true; }
-    return tagOf(g, ty) == wasmty::Tag.function || holdsArray(g, ty);
+    // A view of rows gives the rows.
+    let tag = tagOf(g, ty);
+    if tag == wasmty::Tag.view || tag == wasmty::Tag.ref { return holdsArray(g, g.types.node(ty).a); }
+    return tag == wasmty::Tag.function || holdsArray(g, ty);
 }
 fn holdsArray(g: Generator&, ty: Ty) -> bool {
     var walked: Ty[>..<] = [];
@@ -2855,6 +2858,12 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         if argument == member.a { return holdsArray(g, receiver); }
         let value, problem = g.types.lower(m, m.typeOf(argument), f.env);
         if problem != Error.none { g.dropFailure(); return true; }
+        // The member can put an input that it takes over into its result.
+        var call = id;
+        while m.node(call).tag == core::Tag.apply && m.node(call).b != argument { call = m.node(call).a; }
+        if m.node(call).tag == core::Tag.apply && uniq::typeTaking(m, m.typeOf(m.node(call).a)) & 1 != 0 { return holdsArray(g, value); }
+        let selected, found, _ = g.dispatchTargetForReceiver(m, m.typeOf(member.a), receiver, field, types::Operator.none);
+        if found && count - position < 32 && g.hasUnit(selected.unit) && (uniq::readerOwnMask(g.units[selected.unit - 1], selected.binding) >> ((count - position) as! u32)) & 1 != 0 { return holdsArray(g, value); }
         return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, count - position, value) != 0;
     }
     var target = BindingRef { 0, 0 };
