@@ -65,19 +65,15 @@ pub func is_empty (set: BitSet): Bool => count set == 0
 
 /// Set `index` in `set` (ignored if `index >= set.size`).
 pub func insert (set: own BitSet) -> (index: U32): BitSet =>
-  let $BitSet { size, words } = set
-  if index < size:
-    let slot = index >> 6
-    words[slot] := words[slot] | (1u64 << (index & 63).to_u64)
-  return $BitSet { size, words }
+  if index < set.size:
+    set.words[index >> 6] := self | (1u64 << (index & 63).to_u64)
+  return set
 
 /// Clear `index` in `set` (ignored if `index >= set.size`).
 pub func remove (set: own BitSet) -> (index: U32): BitSet =>
-  let $BitSet { size, words } = set
-  if index < size:
-    let slot = index >> 6
-    words[slot] := words[slot] & (~(1u64 << (index & 63).to_u64))
-  return $BitSet { size, words }
+  if index < set.size:
+    set.words[index >> 6] := self & (~(1u64 << (index & 63).to_u64))
+  return set
 
 /// Set or clear `index` depending on `value`.
 pub func set (set: own BitSet) -> (index: U32) -> (value: Bool): BitSet =>
@@ -85,11 +81,9 @@ pub func set (set: own BitSet) -> (index: U32) -> (value: Bool): BitSet =>
 
 /// Flip bit `index` (ignored if `index >= set.size`).
 pub func toggle (set: own BitSet) -> (index: U32): BitSet =>
-  let $BitSet { size, words } = set
-  if index < size:
-    let slot = index >> 6
-    words[slot] := words[slot] ^ (1u64 << (index & 63).to_u64)
-  return $BitSet { size, words }
+  if index < set.size:
+    set.words[index >> 6] := self ^ (1u64 << (index & 63).to_u64)
+  return set
 
 /// Clear all bits in place while preserving size.
 pub func clear (set: own BitSet): BitSet =>
