@@ -450,6 +450,13 @@ io run (n: U32): U32 =>
             self.assertNotIn(f"call $named.{name}#", wat)
         self.assertIn("call $named.apart#", wat)
 
+    def test_known_functions_are_called_directly(self):
+        for name in ("fields_are_not_taken_for_unknown_methods",
+                     "pipes_call_functions_of_the_evidence_directly"):
+            with self.subTest(program=name):
+                _, wat = self.build("guest/" + name, "--no-cache")
+                self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
+
     def test_returned_consumer_callbacks(self):
         fixtures = "../../compiler-goose/tests/fixtures/"
         for name, cases in [

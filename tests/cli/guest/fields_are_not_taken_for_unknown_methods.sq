@@ -1,0 +1,35 @@
+// The functions in `Steps` are known, so all calls are direct. A field step in a chain, or on
+// a callback parameter whose type is known later, must not count as a call of a method.
+
+type Machine is data = $Machine { log: #[U32] }
+type Steps is data = $Steps { down: own Machine -> Site -> U32 -> (Machine, U32) }
+type Site is data = $Site { steps: Steps, code: #[U32] }
+type Block is data = $Block { extent: U32, start: U32 }
+
+@[noinline]
+func down (m: own Machine) -> (site: Site) -> (n: U32): (Machine, U32) =>
+  if n == 0: return (m, site.code.length)
+  m.log := self.push n
+  return turn m site (n - 1)
+
+@[noinline]
+func turn (m: own Machine) -> (site: Site) -> (n: U32): (Machine, U32) =>
+  let next = site.steps.down
+  (m, let total) := next m site n
+  return (m, total + 1)
+
+// Has the name of a field of `Block`.
+@[noinline]
+func Site.extent (site: Site) -> (m: own Machine): (Machine, U32) => turn m site 3
+
+@[noinline]
+func extent_at (blocks: #[Block]) -> (i: U32): U32 =>
+  blocks.get i |> Maybe.map (func one => one.extent) |> Maybe.unwrap_or 0
+
+io run (n: U32): U32 =>
+  let site = $Site { steps: $Steps { down: down }, code: #[1, 2, 3] }
+  let m = $Machine { log: #[] }
+  (m, let first) := turn m site n
+  (m, let second) := site.extent m
+  let blocks = #[$Block { extent: 40, start: 2 }]
+  return first * 1000 + second * 100 + m.log.length + extent_at blocks 0 + extent_at blocks n
