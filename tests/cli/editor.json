@@ -1127,6 +1127,14 @@
     "fmt": "ae589aa384bdfdcf6df474b6ba2149d5a978e924f06211b7e1d95d4c2ce8e62f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/general_bounds_and_swap.sq": {
+    "fmt": "a82788b300c21fe1c2df5b18ab89f5f924873e0ab6dd5816d9d13fd805d3a72f",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/general_ownership_and_inference.sq": {
+    "fmt": "94f96fd0b8c5870ea9325f979b03b703f24a582384920468daf32b7e6994ef2f",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/handler_cleanup.sq": {
     "fmt": "de03cbfe60efac8b3c6193de9a076c0f4485a6b15f83b3e838008caaff2bf9ac",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
@@ -1354,6 +1362,14 @@
   "tests/lang/batch_d/rejected/break_with_a_value.sq": {
     "fmt": "e266c590b584ffcd7f3a70232a921950f397468637118217859fcc25e086a853",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/case_arm_borrow_conflict.sq": {
+    "fmt": "ed78d0e5cde75c8b2e1489f936ff19eac7b3a84abfad2f4514cdd38bfd00cb86",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/case_arm_escape_borrow.sq": {
+    "fmt": "42eb7fb09667bf2d41f38818ac367563eb7e34405b0129e48508f2b23e212342",
+    "lint": "c73769381ccaadc647020ee52aefe7303f3c4f952a90c64a5e37896058aa7233"
   },
   "tests/lang/batch_d/rejected/case_borrowed_payload.sq": {
     "fmt": "6caaba9a556fc27f987bcee55b19289ef15a2a317865d91379ce1559b52ad608",
@@ -1729,6 +1745,10 @@
   },
   "tests/lang/batch_d/rejected/shell_ring_pop_mutate_aliased.sq": {
     "fmt": "beaa02e94fa5c2e3f7f804eeacc1b7d8c0402c12d5e3f04a818e3d72ed8c4339",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/swap_aliased.sq": {
+    "fmt": "99341b2ecc7efa7a20402cae1d606c42759a8fc3d374b0d3cbfb4029c10e99dd",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/template_adjacent_captures.sq": {

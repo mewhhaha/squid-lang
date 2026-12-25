@@ -1,0 +1,8 @@
+// rejects: aliased_update
+func bad (xs: own #[U32]): U32 =>
+  let alias = xs
+  if xs.length < 2: return 0u32
+  xs := @storage.swap self 0u32 1u32
+  return alias[0] + xs[0]
+
+io main (): U32 => bad #[1u32, 2u32]

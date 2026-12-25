@@ -737,9 +737,25 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
         written = writeFlatPack(g, f, target, offset, replacement, id);
     }
     if written != Error.none { return neverVal(), written; }
-    // Any element mutation invalidates other cached scalar element values,
-    // while retaining the freshly written scalar value for immediate RMW reads.
-    f.checked_elems_len = 0;
+    // Any element mutation invalidates other cached scalar element values for this owner,
+    // while preserving cached elements of unrelated arrays and retaining the written scalar.
+    if f.checked_elems_len != 0 {
+        if tagOf(g, container.ty) == wasmty::Tag.array {
+            let mslot = w(g, container, 0);
+            let mgen = w(g, container, 1);
+            var eout: i64 = 0;
+            for ei in 0..f.checked_elems_len {
+                let ee = f.checked_elems[ei];
+                if !(ee.slot == mslot && ee.generation == mgen) {
+                    f.checked_elems[eout] = ee;
+                    eout += 1;
+                }
+            }
+            f.checked_elems_len = eout;
+        } else {
+            f.checked_elems_len = 0;
+        }
+    }
     if whole_element && tagOf(g, container.ty) == wasmty::Tag.array &&
         replacement.len == 1 && isScalarTag(tagOf(g, replacement.ty)) {
         let elem_step, serr = stride(g, f, replacement.ty, id);

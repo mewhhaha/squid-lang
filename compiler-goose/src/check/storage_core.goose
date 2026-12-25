@@ -461,6 +461,41 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
             if !out_seq.present { return Contract {..}, err::Error.invalid_artifact; }
             same(result, arr_elem.value, out_seq.value);
         },
+        swap => {
+            let arr_elem = storage::arrayElement(m.types, input);
+            if !arr_elem.present { return Contract {..}, err::Error.invalid_artifact; }
+            for idx_arg in [args[1], args[2]] {
+                let idx_ty = m.typeOf(idx_arg);
+                let idx_len = storage::indexLength(m.types, idx_ty);
+                if idx_len.present {
+                    let owner_len = storage::lengthOf(m.types, input);
+                    if !owner_len.present { return Contract {..}, err::Error.invalid_artifact; }
+                    same(result, owner_len.value, idx_len.value);
+                } else {
+                    same(result, types::u32_type, idx_ty);
+                }
+            }
+            same(result, input, n.ty);
+        },
+        replace_at => {
+            let arr_elem = storage::arrayElement(m.types, input);
+            if !arr_elem.present { return Contract {..}, err::Error.invalid_artifact; }
+            let idx_ty = m.typeOf(args[1]);
+            let idx_len = storage::indexLength(m.types, idx_ty);
+            if idx_len.present {
+                let owner_len = storage::lengthOf(m.types, input);
+                if !owner_len.present { return Contract {..}, err::Error.invalid_artifact; }
+                same(result, owner_len.value, idx_len.value);
+            } else {
+                same(result, types::u32_type, idx_ty);
+            }
+            same(result, arr_elem.value, m.typeOf(args[2]));
+            let out_node = m.types.node(n.ty);
+            if out_node.tag != types::Tag.product || out_node.b != 2 { return Contract {..}, err::Error.invalid_artifact; }
+            let out_items = m.types.list(types::List { out_node.a, out_node.b, .. });
+            same(result, input, out_items[0]);
+            same(result, arr_elem.value, out_items[1]);
+        },
     }
     return result, err::Error.none;
 }

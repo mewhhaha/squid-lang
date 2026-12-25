@@ -9,7 +9,7 @@ import support.structural_adapters;
 
 import support.structural;
 import std;
-enum Op { ref, at, link, view, load, length, read, push, pop, truncate, copy, share, with_capacity, reserve, extend, push_front, pop_front, insert, remove, reverse, split, concat, slice, repeat, ramp, from_frozen, index, indices, with_indices, index_value, push_sized, pop_sized, zip, zip_length, zip_step, unzip, map_tuple, sequence, full_view, zeroize, suffix_view, zip_start }
+enum Op { ref, at, link, view, load, length, read, push, pop, truncate, copy, share, with_capacity, reserve, extend, push_front, pop_front, insert, remove, reverse, split, concat, slice, repeat, ramp, from_frozen, index, indices, with_indices, index_value, push_sized, pop_sized, zip, zip_length, zip_step, unzip, map_tuple, sequence, full_view, zeroize, suffix_view, zip_start, swap, replace_at }
 fn formsView(op: Op) -> bool {
     return op == Op.view || op == Op.full_view || op == Op.suffix_view;
 }
@@ -66,17 +66,19 @@ fn lookup(name: const u8[:]) -> opt::Option<Op> {
     if tail == "repeat" { return opt::Option<Op> { true, Op.repeat , ..}; }
     if tail == "ramp" { return opt::Option<Op> { true, Op.ramp , ..}; }
     if tail == "from_frozen" { return opt::Option<Op> { true, Op.from_frozen , ..}; }
+    if tail == "swap" { return opt::some(Op.swap); }
+    if tail == "replace_at" { return opt::some(Op.replace_at); }
     return opt::Option<Op> { false, Op.ref , ..};
 }
 fn arity(op: Op) -> u32 {
     match op {
         zip, unzip, sequence, zip_length, zip_start, zip_step, ref, full_view, load, length, pop, pop_sized, copy, share, zeroize, with_capacity, pop_front, reverse, from_frozen, indices, index_value => { return 1; },
         suffix_view, map_tuple, at, link, read, push, push_sized, truncate, reserve, extend, push_front, remove, split, concat, repeat, index, with_indices => { return 2; },
-        view, insert, slice, ramp => { return 3; },
+        view, insert, slice, ramp, swap, replace_at => { return 3; },
     }
 }
 fn writes(op: Op) -> bool {
-    match op { push, push_sized, pop, pop_sized, truncate, share, reserve, extend, push_front, pop_front, insert, remove => { return true; }, _ => { return false; }, }
+    match op { push, push_sized, pop, pop_sized, truncate, share, reserve, extend, push_front, pop_front, insert, remove, swap, replace_at => { return true; }, _ => { return false; }, }
 }
 
 fn opCode(value: Op) -> u32 {
@@ -123,6 +125,8 @@ fn opCode(value: Op) -> u32 {
         zeroize => { return 40; },
         suffix_view => { return 41; },
         zip_start => { return 42; },
+        swap => { return 43; },
+        replace_at => { return 44; },
     }
 }
 fn opFromCode(code: u32) -> Op, err::Error {
@@ -169,6 +173,8 @@ fn opFromCode(code: u32) -> Op, err::Error {
         40 => { return Op.zeroize, err::Error.none; },
         41 => { return Op.suffix_view, err::Error.none; },
         42 => { return Op.zip_start, err::Error.none; },
+        43 => { return Op.swap, err::Error.none; },
+        44 => { return Op.replace_at, err::Error.none; },
         _ => { return Op.ref, err::Error.invalid_artifact; },
     }
 }

@@ -221,8 +221,8 @@
      "body_lowerings": 3,
      "check_occurs_steps": 63,
      "checker": {
-      "associated_steps": 4597,
-      "inference_steps": 4742,
+      "associated_steps": 4590,
+      "inference_steps": 4735,
       "instantiations": 14,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -262,8 +262,8 @@
      "body_lowerings": 13,
      "check_occurs_steps": 722,
      "checker": {
-      "associated_steps": 15351,
-      "inference_steps": 16001,
+      "associated_steps": 15279,
+      "inference_steps": 15929,
       "instantiations": 99,
       "memo_declined": 0,
       "memo_hits": 2,
@@ -542,11 +542,11 @@
      "syntax_nodes": 228,
      "type_nodes": 493,
      "type_versions": 56,
-     "wasm_bytes": 9459
+     "wasm_bytes": 9452
     }
    ],
-   "wasm_bytes": 9459,
-   "wasm_sha256": "b488ca5e2e7ef1bba3892a3b92ec5e043476285fd811e8f555e81f425ac21363"
+   "wasm_bytes": 9452,
+   "wasm_sha256": "98d1cdc1b1f05b2acbb40d2541065fb559e39b3bdef1396fd703aeaf11d3c8f8"
   },
   "callback_traits/choose.sq": {
    "exit": 1,
@@ -604,8 +604,8 @@
      "body_lowerings": 25,
      "check_occurs_steps": 339,
      "checker": {
-      "associated_steps": 10847,
-      "inference_steps": 11262,
+      "associated_steps": 10829,
+      "inference_steps": 11244,
       "instantiations": 64,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1213,8 +1213,8 @@
      "body_lowerings": 16,
      "check_occurs_steps": 718,
      "checker": {
-      "associated_steps": 21555,
-      "inference_steps": 22342,
+      "associated_steps": 21537,
+      "inference_steps": 22324,
       "instantiations": 140,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1295,8 +1295,8 @@
      "body_lowerings": 12,
      "check_occurs_steps": 1143,
      "checker": {
-      "associated_steps": 27775,
-      "inference_steps": 28518,
+      "associated_steps": 27757,
+      "inference_steps": 28500,
       "instantiations": 131,
       "memo_declined": 0,
       "memo_hits": 1,
@@ -1363,11 +1363,11 @@
      "syntax_nodes": 34335,
      "type_nodes": 8989,
      "type_versions": 557,
-     "wasm_bytes": 24606
+     "wasm_bytes": 24599
     }
    ],
-   "wasm_bytes": 24606,
-   "wasm_sha256": "d562656df945dbc7591176d94b730d31f4190f67b9edc13d82ad5e3abb851fce"
+   "wasm_bytes": 24599,
+   "wasm_sha256": "b91fb887f14d31e80c4b4343f639c16237860c7d425a9a42cfa7d3b7a381a7ea"
   },
   "consumer_extrema.sq": {
    "exit": 0,
@@ -1377,8 +1377,8 @@
      "body_lowerings": 8,
      "check_occurs_steps": 1670,
      "checker": {
-      "associated_steps": 35306,
-      "inference_steps": 35920,
+      "associated_steps": 35072,
+      "inference_steps": 35686,
       "instantiations": 132,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1418,8 +1418,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 203,
      "checker": {
-      "associated_steps": 8181,
-      "inference_steps": 8243,
+      "associated_steps": 8136,
+      "inference_steps": 8198,
       "instantiations": 16,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1459,8 +1459,8 @@
      "body_lowerings": 7,
      "check_occurs_steps": 1072,
      "checker": {
-      "associated_steps": 21664,
-      "inference_steps": 22410,
+      "associated_steps": 21619,
+      "inference_steps": 22365,
       "instantiations": 141,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -1486,11 +1486,11 @@
      "syntax_nodes": 34180,
      "type_nodes": 4583,
      "type_versions": 345,
-     "wasm_bytes": 21684
+     "wasm_bytes": 21677
     }
    ],
-   "wasm_bytes": 21684,
-   "wasm_sha256": "191402e8d3995cf949f2a847d55a2c30ab59971fbec7ef22590d41d3f716b79a"
+   "wasm_bytes": 21677,
+   "wasm_sha256": "7d5f6a738aae49a6ace4feb27924dab6672ad09a7f9d7272a150734d046c1e53"
   },
   "consumer_nested.sq": {
    "exit": 0,
@@ -1500,8 +1500,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 348,
      "checker": {
-      "associated_steps": 10787,
-      "inference_steps": 10859,
+      "associated_steps": 10742,
+      "inference_steps": 10814,
       "instantiations": 18,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -2122,11 +2122,11 @@
      "syntax_nodes": 244,
      "type_nodes": 673,
      "type_versions": 112,
-     "wasm_bytes": 7513
+     "wasm_bytes": 7482
     }
    ],
-   "wasm_bytes": 7513,
-   "wasm_sha256": "3e176bf580fa7cd4afb9010094c8c1fe36d6d44d37affc95a5af0773e2a9383b"
+   "wasm_bytes": 7482,
+   "wasm_sha256": "3b01eab0143f885af8c78f1b062b98aa589fbb786678eb32bd8896a581740019"
   },
   "direct/closures.sq": {
    "exit": 0,
@@ -3475,11 +3475,11 @@
      "syntax_nodes": 156,
      "type_nodes": 430,
      "type_versions": 41,
-     "wasm_bytes": 6351
+     "wasm_bytes": 6319
     }
    ],
-   "wasm_bytes": 6351,
-   "wasm_sha256": "e6f7aab300ef6fe3be6599e648196dd0a715efc7c2b99d2db35acdb3de606395"
+   "wasm_bytes": 6319,
+   "wasm_sha256": "f5afcfc61284ff3a9adbb813f03f427481fb52ae466da97eaff339ad2c23ed82"
   },
   "direct/view_calls.sq": {
    "exit": 0,
@@ -4034,11 +4034,11 @@
      "syntax_nodes": 803,
      "type_nodes": 772,
      "type_versions": 132,
-     "wasm_bytes": 10788
+     "wasm_bytes": 10757
     }
    ],
-   "wasm_bytes": 10788,
-   "wasm_sha256": "6f8a056d471897f98fa50daa3d2a25ad85586c3fe8886f0bbf19834a1fd867d5"
+   "wasm_bytes": 10757,
+   "wasm_sha256": "4cd48e0d44708f4dac01955fe92837aa5f66587d58e02ad29cb7e6ed2965c5ec"
   },
   "flow_limits.sq": {
    "exit": 0,
@@ -5340,11 +5340,11 @@
      "syntax_nodes": 316,
      "type_nodes": 634,
      "type_versions": 93,
-     "wasm_bytes": 8432
+     "wasm_bytes": 8412
     }
    ],
-   "wasm_bytes": 8432,
-   "wasm_sha256": "a3735e3d1b0e47cd71eab1cfeadbec0c6ca9fec6dfb538a0f00283ac8ae80198"
+   "wasm_bytes": 8412,
+   "wasm_sha256": "2d8ec4af951ebecfd82d1b72b2762399f1e97fcd7de1264a7f3882006e9ab4cd"
   },
   "input_alias_borrow_escape.sq": {
    "exit": 0,
@@ -5750,11 +5750,11 @@
      "syntax_nodes": 141,
      "type_nodes": 196,
      "type_versions": 29,
-     "wasm_bytes": 5713
+     "wasm_bytes": 5682
     }
    ],
-   "wasm_bytes": 5713,
-   "wasm_sha256": "dbd15770040188833f3fec74be7aca9d3c28f7cfc449fb7fd5448f0bc47fafd7"
+   "wasm_bytes": 5682,
+   "wasm_sha256": "ed4a3b4aaa2b464e308ee770fcd137c0e458b076f53e5e3c7f74125f65f46efa"
   },
   "mutating_owner_return_truncate.sq": {
    "exit": 1,
@@ -6682,11 +6682,11 @@
      "syntax_nodes": 33839,
      "type_nodes": 2300,
      "type_versions": 153,
-     "wasm_bytes": 17472
+     "wasm_bytes": 17465
     }
    ],
-   "wasm_bytes": 17472,
-   "wasm_sha256": "0586954b3fc6ef0092ddad9ce3ef8c0656921deb9dd19ef1ce48e8e4fbfe3111"
+   "wasm_bytes": 17465,
+   "wasm_sha256": "f22a73dffe053d67d4b2b70fcd99e27091cafcad9083f0a52465db18aeccfea9"
   },
   "owned_callbacks/producers.sq": {
    "exit": 1,
@@ -6853,11 +6853,11 @@
      "syntax_nodes": 85,
      "type_nodes": 262,
      "type_versions": 27,
-     "wasm_bytes": 5436
+     "wasm_bytes": 5416
     }
    ],
-   "wasm_bytes": 5436,
-   "wasm_sha256": "eec1147b8165af00f2919ff2608f05f0d2f5e9f3ce79bd90ad58b83ec3951e87"
+   "wasm_bytes": 5416,
+   "wasm_sha256": "2ad43b363134bc99d537dbcf21e8f81aba750d7c34edc93cc77c1f6f0694d9e1"
   },
   "ownership_multiple.sq": {
    "exit": 0,
@@ -6976,11 +6976,11 @@
      "syntax_nodes": 353,
      "type_nodes": 597,
      "type_versions": 94,
-     "wasm_bytes": 7533
+     "wasm_bytes": 7513
     }
    ],
-   "wasm_bytes": 7533,
-   "wasm_sha256": "ab7ba3d9201c81a9f437ae9ceb3fadd92e5f11e3a38dcfb7f1fa420092e17fbb"
+   "wasm_bytes": 7513,
+   "wasm_sha256": "faa8124d531912dcbf851434d3ea90cad5304a45a6515ec7d6c59dfb9ec0b8b7"
   },
   "ownership_ranges.sq": {
    "exit": 0,
@@ -7332,8 +7332,8 @@
      "body_lowerings": 2,
      "check_occurs_steps": 242,
      "checker": {
-      "associated_steps": 8525,
-      "inference_steps": 8721,
+      "associated_steps": 8516,
+      "inference_steps": 8712,
       "instantiations": 30,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -7414,8 +7414,8 @@
      "body_lowerings": 11,
      "check_occurs_steps": 1917,
      "checker": {
-      "associated_steps": 41105,
-      "inference_steps": 42287,
+      "associated_steps": 41087,
+      "inference_steps": 42269,
       "instantiations": 176,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -7735,11 +7735,11 @@
      "syntax_nodes": 392,
      "type_nodes": 636,
      "type_versions": 93,
-     "wasm_bytes": 7959
+     "wasm_bytes": 7947
     }
    ],
-   "wasm_bytes": 7959,
-   "wasm_sha256": "66ed237dfef397bd590a76458066b30ae157e1620763afdc3793d81a09bcdbd6"
+   "wasm_bytes": 7947,
+   "wasm_sha256": "aca03c0329ca44525c8e70e85782386f10eb1e4921830bcfe8594b11a1c068f9"
   },
   "replaced_record_minimum.sq": {
    "exit": 0,
@@ -8401,8 +8401,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 98,
      "checker": {
-      "associated_steps": 5941,
-      "inference_steps": 6007,
+      "associated_steps": 5932,
+      "inference_steps": 5998,
       "instantiations": 12,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8497,8 +8497,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 94,
      "checker": {
-      "associated_steps": 5871,
-      "inference_steps": 5932,
+      "associated_steps": 5862,
+      "inference_steps": 5923,
       "instantiations": 12,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8536,8 +8536,8 @@
      "body_lowerings": 15,
      "check_occurs_steps": 789,
      "checker": {
-      "associated_steps": 21170,
-      "inference_steps": 22656,
+      "associated_steps": 21172,
+      "inference_steps": 22658,
       "instantiations": 224,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8563,11 +8563,11 @@
      "syntax_nodes": 34755,
      "type_nodes": 4639,
      "type_versions": 426,
-     "wasm_bytes": 28138
+     "wasm_bytes": 28135
     }
    ],
-   "wasm_bytes": 28138,
-   "wasm_sha256": "69932c41383d250893ccddd3d22a4309a770a51a118b5f5590cfaea11548fad5"
+   "wasm_bytes": 28135,
+   "wasm_sha256": "3f56b84619fc36595eb34cc425962ef5dedc46d66c3671a45592d1560dd528b9"
   },
   "stream_borrows/rows.sq": {
    "exit": 1,
@@ -8625,8 +8625,8 @@
      "body_lowerings": 17,
      "check_occurs_steps": 2953,
      "checker": {
-      "associated_steps": 55289,
-      "inference_steps": 56797,
+      "associated_steps": 55239,
+      "inference_steps": 56747,
       "instantiations": 267,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8666,8 +8666,8 @@
      "body_lowerings": 7,
      "check_occurs_steps": 478,
      "checker": {
-      "associated_steps": 12267,
-      "inference_steps": 12825,
+      "associated_steps": 12195,
+      "inference_steps": 12753,
       "instantiations": 115,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8748,8 +8748,8 @@
      "body_lowerings": 14,
      "check_occurs_steps": 1422,
      "checker": {
-      "associated_steps": 32790,
-      "inference_steps": 33797,
+      "associated_steps": 32792,
+      "inference_steps": 33799,
       "instantiations": 145,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8789,8 +8789,8 @@
      "body_lowerings": 11,
      "check_occurs_steps": 583,
      "checker": {
-      "associated_steps": 11235,
-      "inference_steps": 11689,
+      "associated_steps": 11143,
+      "inference_steps": 11597,
       "instantiations": 60,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -8960,8 +8960,8 @@
      "body_lowerings": 12,
      "check_occurs_steps": 1959,
      "checker": {
-      "associated_steps": 38633,
-      "inference_steps": 39399,
+      "associated_steps": 38615,
+      "inference_steps": 39381,
       "instantiations": 141,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9099,8 +9099,8 @@
      "body_lowerings": 1,
      "check_occurs_steps": 95,
      "checker": {
-      "associated_steps": 5780,
-      "inference_steps": 5840,
+      "associated_steps": 5771,
+      "inference_steps": 5831,
       "instantiations": 12,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9138,8 +9138,8 @@
      "body_lowerings": 11,
      "check_occurs_steps": 704,
      "checker": {
-      "associated_steps": 20840,
-      "inference_steps": 21401,
+      "associated_steps": 20813,
+      "inference_steps": 21374,
       "instantiations": 76,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9179,8 +9179,8 @@
      "body_lowerings": 14,
      "check_occurs_steps": 1647,
      "checker": {
-      "associated_steps": 33147,
-      "inference_steps": 33752,
+      "associated_steps": 33089,
+      "inference_steps": 33694,
       "instantiations": 114,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9268,8 +9268,8 @@
      "body_lowerings": 10,
      "check_occurs_steps": 355,
      "checker": {
-      "associated_steps": 10179,
-      "inference_steps": 10509,
+      "associated_steps": 10134,
+      "inference_steps": 10464,
       "instantiations": 60,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9309,8 +9309,8 @@
      "body_lowerings": 5,
      "check_occurs_steps": 233,
      "checker": {
-      "associated_steps": 8200,
-      "inference_steps": 8396,
+      "associated_steps": 8164,
+      "inference_steps": 8360,
       "instantiations": 35,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9350,8 +9350,8 @@
      "body_lowerings": 9,
      "check_occurs_steps": 818,
      "checker": {
-      "associated_steps": 17852,
-      "inference_steps": 18160,
+      "associated_steps": 17816,
+      "inference_steps": 18124,
       "instantiations": 61,
       "memo_declined": 0,
       "memo_hits": 1,
@@ -9391,8 +9391,8 @@
      "body_lowerings": 38,
      "check_occurs_steps": 3596,
      "checker": {
-      "associated_steps": 64426,
-      "inference_steps": 66747,
+      "associated_steps": 64174,
+      "inference_steps": 66495,
       "instantiations": 380,
       "memo_declined": 0,
       "memo_hits": 18,
@@ -9528,8 +9528,8 @@
      "body_lowerings": 19,
      "check_occurs_steps": 1093,
      "checker": {
-      "associated_steps": 19161,
-      "inference_steps": 21049,
+      "associated_steps": 19134,
+      "inference_steps": 21022,
       "instantiations": 189,
       "memo_declined": 1,
       "memo_hits": 0,
@@ -9569,8 +9569,8 @@
      "body_lowerings": 15,
      "check_occurs_steps": 2405,
      "checker": {
-      "associated_steps": 47836,
-      "inference_steps": 48823,
+      "associated_steps": 47791,
+      "inference_steps": 48778,
       "instantiations": 177,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -9651,8 +9651,8 @@
      "body_lowerings": 23,
      "check_occurs_steps": 797,
      "checker": {
-      "associated_steps": 18338,
-      "inference_steps": 19737,
+      "associated_steps": 18230,
+      "inference_steps": 19629,
       "instantiations": 207,
       "memo_declined": 0,
       "memo_hits": 1,
@@ -9760,11 +9760,11 @@
      "syntax_nodes": 2924,
      "type_nodes": 1844,
      "type_versions": 231,
-     "wasm_bytes": 13578
+     "wasm_bytes": 13571
     }
    ],
-   "wasm_bytes": 13578,
-   "wasm_sha256": "bda499282f7f01d4ee1cd51b2d09e8c182609bcd8302c0ba52b2772111b70b34"
+   "wasm_bytes": 13571,
+   "wasm_sha256": "3eeadd146c78d5c30d7dfd0e39164a7447e11e8f1986399e440c099acfb7574d"
   },
   "trait_loops.sq": {
    "exit": 0,
@@ -9815,8 +9815,8 @@
      "body_lowerings": 30,
      "check_occurs_steps": 364,
      "checker": {
-      "associated_steps": 3425,
-      "inference_steps": 3930,
+      "associated_steps": 3423,
+      "inference_steps": 3928,
       "instantiations": 70,
       "memo_declined": 0,
       "memo_hits": 0,
@@ -10239,8 +10239,8 @@
      "body_lowerings": 8,
      "check_occurs_steps": 451,
      "checker": {
-      "associated_steps": 12116,
-      "inference_steps": 12609,
+      "associated_steps": 12088,
+      "inference_steps": 12581,
       "instantiations": 68,
       "memo_declined": 0,
       "memo_hits": 0,

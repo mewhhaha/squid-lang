@@ -789,6 +789,15 @@ fn lengthPreservingStepRoot(m: const Module&, definitions: const u32[:], source:
         let rb = local(m, ch[0]);
         return if rb != 0 && (rb as i64) < definitions.len { definitions[rb] } else { 0 }, true;
     }
+    if sn.tag == core::Tag.storage &&
+        (sn.c == ops::opCode(ops::Op.swap) || sn.c == ops::opCode(ops::Op.reserve) ||
+         sn.c == ops::opCode(ops::Op.copy) || sn.c == ops::opCode(ops::Op.reverse) ||
+         sn.c == ops::opCode(ops::Op.from_frozen)) {
+        let ch = m.children(source);
+        if ch.len == 0 { return 0, false; }
+        let rb = local(m, ch[0]);
+        return if rb != 0 && (rb as i64) < definitions.len { definitions[rb] } else { 0 }, true;
+    }
     if sn.tag == core::Tag.apply {
         var is_st = false;
         var recv: u32 = 0;
@@ -871,6 +880,15 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
                 return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof);
             }
         }
+        if !projected && vn.tag == core::Tag.storage &&
+            (vn.c == ops::opCode(ops::Op.swap) || vn.c == ops::opCode(ops::Op.reserve) ||
+             vn.c == ops::opCode(ops::Op.copy) || vn.c == ops::opCode(ops::Op.reverse) ||
+             vn.c == ops::opCode(ops::Op.from_frozen)) {
+            let ch = m.children(value);
+            if ch.len != 0 {
+                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof);
+            }
+        }
         if !projected && vn.tag == core::Tag.apply {
             var is_st = false;
             var recv: u32 = 0;
@@ -893,6 +911,22 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
         }
     }
     for node, id in m.nodes {
+        // Track slot 0 of `let (arr, old) = @storage.replace_at src i v` as length-preserving.
+        if !projected && node.tag == core::Tag.pattern_bind && node.b != 0 {
+            let rhs = m.node(node.b);
+            if rhs.tag == core::Tag.storage && rhs.c == ops::opCode(ops::Op.replace_at) {
+                let pat = m.pattern(node.a);
+                if pat.tag == core::PatternTag.product {
+                    let pch = m.patternChildren(node.a);
+                    if pch.len >= 1 && m.pattern(pch[0]).tag == core::PatternTag.bind && m.pattern(pch[0]).a == current {
+                        let rch = m.children(node.b);
+                        if rch.len >= 1 {
+                            return keepsLengthWithin(m, definitions, local(m, rch[0]), old, proof);
+                        }
+                    }
+                }
+            }
+        }
         // A #for introduces its own iteration and exit bindings. As with
         // runtime loops, follow them only when every backedge keeps length.
         if node.tag != core::Tag.loop_ && node.tag != core::Tag.comptime_for { continue; }
@@ -1027,20 +1061,36 @@ fn excludesLast(units: const Module[:], m: const Module&, definitions: const u32
     return known && c == 1 && sameTerm(units, m, definitions, lhs, i);
 }
 
+fn sameOwnerLenTarget(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, binding: u32, opath: OwnerPath, len_node: u32) -> bool {
+    let src = origin(m, definitions, len_node);
+    if binding != 0 && keepsLength(m, definitions, binding, lengthOwner(units, m, src)) { return true; }
+    let lt = lengthTargetNode(units, m, src);
+    if lt == 0 { return false; }
+    if sameTerm(units, m, definitions, owner, lt) { return true; }
+    if opath.binding != 0 {
+        let lp = extractOwnerPath(m, definitions, lt);
+        if lp.binding != 0 && sameOwnerPath(m, definitions, opath, lp) { return true; }
+    }
+    return false;
+}
+
 fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, facts: const Fact[:]) -> bool {
     let source = origin(m, definitions, index);
     let node = m.node(source);
     if node.ty != types::u32_type { return false; }
     let binding = local(m, owner);
-    if binding == 0 { return false; }
-    if node.tag == core::Tag.if_value && proven(m, definitions, binding, local(m, node.b), facts) &&
-        proven(m, definitions, binding, local(m, node.c), facts) { return true; }
-    if node.tag == core::Tag.call || node.tag == core::Tag.apply || node.tag == core::Tag.if_value {
-        var budget: i64 = 12;
-        return boundedClampArm(units, m, definitions, binding, source, facts, budget);
+    let opath = if binding == 0 { extractOwnerPath(m, definitions, owner) } else { OwnerPath {} };
+    if binding == 0 && opath.binding == 0 { return false; }
+    if binding != 0 {
+        if node.tag == core::Tag.if_value && proven(m, definitions, binding, local(m, node.b), facts) &&
+            proven(m, definitions, binding, local(m, node.c), facts) { return true; }
+        if node.tag == core::Tag.call || node.tag == core::Tag.apply || node.tag == core::Tag.if_value {
+            var budget: i64 = 12;
+            return boundedClampArm(units, m, definitions, binding, source, facts, budget);
+        }
     }
     let operator = scalarOperator(units, m, node);
-    if operator == core::Op.sub {
+    if operator == core::Op.sub && binding != 0 {
         // All three associations of length - 1 - i are safe for i < length.
         let left = m.node(origin(m, definitions, node.a));
         if left.ty == types::u32_type && scalarOperator(units, m, left) == core::Op.sub &&
@@ -1057,19 +1107,43 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
     }
     if operator == core::Op.rem {
         let divisor = origin(m, definitions, node.b);
-        return keepsLength(m, definitions, binding, lengthOwner(units, m, divisor));
+        if sameOwnerLenTarget(units, m, definitions, owner, binding, opath, divisor) { return true; }
+        var b_rem: i64 = 128;
+        let dr = numberRange(units, m, definitions, node.b, facts, [], b_rem);
+        let lr = lengthRange(units, m, definitions, owner, facts, b_rem);
+        if dr.lo >= 1 && dr.hi <= lr.lo { return true; }
+        if dr.lo >= 1 && isLeOwnerLenTerm(units, m, definitions, owner, binding, node.b, facts) { return true; }
+        return false;
     }
     if operator == core::Op.bit_and {
-        return maskWithinLength(units, m, definitions, binding, node.a, facts) ||
-            maskWithinLength(units, m, definitions, binding, node.b, facts);
+        if binding != 0 && (maskWithinLength(units, m, definitions, binding, node.a, facts) ||
+            maskWithinLength(units, m, definitions, binding, node.b, facts)) { return true; }
+        // For unsigned integers, `a & b <= a` and `a & b <= b`: either operand strictly `< owner.length` suffices.
+        var b_and: i64 = 128;
+        let lr = lengthRange(units, m, definitions, owner, facts, b_and);
+        for opnd in [node.a, node.b] {
+            if binding != 0 && proven(m, definitions, binding, local(m, opnd), facts) { return true; }
+            if opath.binding != 0 && provenPath(units, m, definitions, opath, m.typeOf(owner), opnd, facts) { return true; }
+            let r = numberRange(units, m, definitions, opnd, facts, [], b_and);
+            if r.hi < lr.lo { return true; }
+            let sub = m.node(origin(m, definitions, opnd));
+            if (sub.tag == core::Tag.scalar || sub.tag == core::Tag.associated) &&
+                sub.ty == types::u32_type && scalarOperator(units, m, sub) == core::Op.sub &&
+                sameOwnerLenTarget(units, m, definitions, owner, binding, opath, sub.a) {
+                let off = numberRange(units, m, definitions, sub.b, facts, [], b_and);
+                if off.lo >= 1 && lr.lo >= off.hi { return true; }
+            }
+        }
+        return false;
     }
     // `owner.length - k` where `1 <= k <= min_length(owner)` cannot underflow and stays `< owner.length`.
-    if operator == core::Op.sub && keepsLength(m, definitions, binding, lengthOwner(units, m, origin(m, definitions, node.a))) {
+    if operator == core::Op.sub && sameOwnerLenTarget(units, m, definitions, owner, binding, opath, node.a) {
         var b2: i64 = 128;
         let right = numberRange(units, m, definitions, node.b, facts, [], b2);
         let len_r = lengthRange(units, m, definitions, owner, facts, b2);
         if right.lo >= 1 && right.hi <= len_r.lo { return true; }
     }
+    if binding == 0 { return false; }
     // `a + c < owner.length` when `a < big - d` (`d >= c`), `a <= big - d` (`d > c`),
     // or `big - a >= c + 1` with `a <= big <= owner.length`.
     if operator == core::Op.add {
@@ -3081,6 +3155,7 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
         if (n.c == ops::opCode(ops::Op.copy) ||
             n.c == ops::opCode(ops::Op.reserve) ||
             n.c == ops::opCode(ops::Op.reverse) ||
+            n.c == ops::opCode(ops::Op.swap) ||
             n.c == ops::opCode(ops::Op.from_frozen)) && args.len != 0 {
             return summarizeExprLen(units, m, params, body_root, args[0], depth + 1);
         }
@@ -3320,6 +3395,7 @@ fn ownerExactLengthNode(units: const Module[:], m: const Module&, definitions: c
             if (n.c == ops::opCode(ops::Op.copy) ||
                 n.c == ops::opCode(ops::Op.reserve) ||
                 n.c == ops::opCode(ops::Op.reverse) ||
+                n.c == ops::opCode(ops::Op.swap) ||
                 n.c == ops::opCode(ops::Op.from_frozen)) && args.len != 0 {
                 cur = args[0]; continue;
             }
@@ -3676,7 +3752,8 @@ fn priorLength(units: const Module[:], m: const Module&, definitions: const u32[
             if count > 0 { return args[0], count; }
         }
         if n.c == ops::opCode(ops::Op.copy) || n.c == ops::opCode(ops::Op.reserve) ||
-            n.c == ops::opCode(ops::Op.reverse) || n.c == ops::opCode(ops::Op.from_frozen) { return args[0], 0; }
+            n.c == ops::opCode(ops::Op.reverse) || n.c == ops::opCode(ops::Op.swap) ||
+            n.c == ops::opCode(ops::Op.from_frozen) { return args[0], 0; }
     }
     if n.tag == core::Tag.project || n.tag == core::Tag.call || n.tag == core::Tag.apply {
         let prior, _, added = callLengthExpr(units, m, src);
@@ -5753,10 +5830,35 @@ fn collectLoopCarryFacts(
         if count >= out.len { break; }
         if m.binding(carry.incoming).ty == types::u32_type {
             if !for_outgoing && loop_.kind == core::LoopKind.array &&
-                boundedCursor(units, m, definitions, loop_id, carry) {
+                boundedCursorCarry(units, m, definitions, loop_id, carry, ordinal) {
                 out[count] = Fact {owner: local(m, loop_.first), index: carry.iteration, ..};
                 count++;
-            } else if for_outgoing && loop_.kind == core::LoopKind.range && loop_.can_exit {
+            } else if loop_.kind == core::LoopKind.range && loop_.first != 0 &&
+                boundedCursorCarry(units, m, definitions, loop_id, carry, ordinal) {
+                let c0, k0 = sameConstU32(m, definitions, loop_.first);
+                if k0 && c0 == 0 {
+                    let end_owner = lengthOwner(units, m, origin(m, definitions, loop_.end));
+                    if !for_outgoing {
+                        if end_owner != 0 {
+                            out[count] = Fact {owner: end_owner, index: carry.iteration, ..};
+                            count++;
+                        } else if loop_.end != 0 {
+                            out[count] = Fact {owner: 0, index: carry.iteration, range_end: local(m, loop_.end), loop_end: loop_.end, ..};
+                            count++;
+                        }
+                    } else {
+                        if end_owner != 0 {
+                            out[count] = Fact {owner: end_owner, index: carry.outgoing, upper_only: true, ..};
+                            count++;
+                        } else if loop_.end != 0 {
+                            out[count] = Fact {owner: 0, index: carry.outgoing, upper_only: true, range_end: local(m, loop_.end), loop_end: loop_.end, ..};
+                            count++;
+                        }
+                    }
+                }
+            }
+            if count >= out.len { break; }
+            if for_outgoing && loop_.kind == core::LoopKind.range && loop_.can_exit {
                 let found = searchResult(units, m, definitions, loop_id, carry, ordinal);
                 if found.search_owner != 0 { out[count] = found; count++; }
             }
@@ -6037,6 +6139,15 @@ recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&,
                 for pi in 0..pchildren.len {
                     collectPatternLengthFacts(units, m, definitions, pchildren[pi], vchildren[pi], facts, out, count);
                 }
+            }
+            return;
+        }
+        if vn.tag == core::Tag.storage && vn.c == ops::opCode(ops::Op.replace_at) && pchildren.len >= 1 {
+            let first_pat = m.pattern(pchildren[0]);
+            let rch = m.children(origin(m, definitions, val_id));
+            if first_pat.tag == core::PatternTag.bind && rch.len >= 1 && count < out.len {
+                out[count] = Fact { owner: 0, index: 0, exact_len_owner: first_pat.a, exact_len_node: rch[0], exact_len_start: 0, .. };
+                count++;
             }
             return;
         }
@@ -6754,10 +6865,10 @@ fn indexCandidates(m: const Module&) -> u32 {
     for n, id in m.nodes {
         if n.tag == core::Tag.array_op {
             let op = m.arrayOperation(id as u32);
-            if op == collections::Op.get || op == collections::Op.set { count += 1; }
+            if op == collections::Op.get || op == collections::Op.set || op == collections::Op.slice || simdOpLaneCount(op) != 0 { count += 1; }
         } else if n.tag == core::Tag.storage {
             let op, e = ops::opFromCode(n.c);
-            if e == err::Error.none && (op == ops::Op.read || op == ops::Op.at || op == ops::Op.link || op == ops::Op.view) { count += 1; }
+            if e == err::Error.none && (op == ops::Op.read || op == ops::Op.at || op == ops::Op.link || op == ops::Op.view || op == ops::Op.index || op == ops::Op.swap || op == ops::Op.replace_at) { count += 1; }
         } else if n.tag == core::Tag.update { count += 1; }
     }
     return count;
@@ -6774,53 +6885,54 @@ fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
         total += m.nodes.len;
         if !skip[i] { work += m.nodes.len; }
     }
-    // Charge for module traversal without imposing a cliff at 64 imports.
+    // Charge for module traversal without imposing a cliff on large projects.
     let limited = work > 8192 || total + 16 * units.len > 65536;
-    // Even local proofs revisit project metadata on retained edits.
-    // Reserve a small slice for complete units above the project limits.
-    var budget: i64 = if limited { 512 } else { 8192 };
-    // Reserve a separate bounded walk for counting passes. A small scalar
-    // dependency should not displace proofs for an entire sorting module.
-    var counting_budget: i64 = 4096;
-    var selected: bool[>..<] = [];
-    for m, i in units {
-        var include_unit = false;
-        if !skip[i] && m.nodes.len <= budget {
-            let count = indexCandidates(m);
-            if count != 0 {
-                include_unit = true;
-                budget -= m.nodes.len;
-                candidates += count;
-            }
-        }
-        if limited && !skip[i] && !include_unit && m.nodes.len <= counting_budget && hasCountingPass(m) {
-            counting_budget -= m.nodes.len;
-            candidates += indexCandidates(m);
-            include_unit = true;
-        }
-        if limited { selected.push(include_unit); }
-    }
     var rejected = false;
-    if candidates > 0 {
-        let failure, error = checkProject(units, skip, true, !limited, selected[..]);
-        if error != err::Error.none || failure.node != 0 {
-            squid_direct_proven::reset();
-            if !limited {
+    if !limited {
+        for m, i in units {
+            if !skip[i] { candidates += indexCandidates(m); }
+        }
+        if candidates > 0 {
+            let failure, error = checkProject(units, skip, true, true);
+            if error != err::Error.none || failure.node != 0 {
+                squid_direct_proven::reset();
                 rejected = true;
                 let local_failure, local_error = checkProject(units, skip, true, false);
                 if local_error != err::Error.none || local_failure.node != 0 { squid_direct_proven::reset(); }
             }
         }
-    }
-    // A field scan needs only local bindings and the lengths of its
-    // consumers. It does not need the full project's caller inventory.
-    if limited {
+    } else {
+        // Large projects run local per-unit proofs (`caller_facts = false`) across
+        // each unit independently, keeping total traversal bounded without a 512-node cliff.
+        var local_budget: i64 = 524288;
+        var needs: Requirement[>..<] = [];
+        var heads = dictionary<BindingRef, i64>{};
+        var visited: bool[>..<] = [];
+        var changes: Fact[>..<] = [];
+        var observed: u32[>..<] = [];
+        var pass = ProofPass {changes: changes, observed: observed, opportunistic: true, caller_facts: false, units: units, needs: needs, heads: heads, visited: visited, ..};
         for m, i in units {
-            if skip[i] || selected[i] || !hasFieldScan(m) { continue; }
-            var definitions: u32[>..<] = [];
-            bindingDefinitions(m, definitions);
-            squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32);
-            proveFieldScans(units, m, definitions[..]);
+            if skip[i] {
+                if hasCountingPass(m) {
+                    var definitions: u32[>..<] = [];
+                    bindingDefinitions(m, definitions);
+                    squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32);
+                    proveHistogramWrites(units, m, definitions[..]);
+                }
+                continue;
+            }
+            let count = indexCandidates(m);
+            if count == 0 && !hasFieldScan(m) { continue; }
+            candidates += count;
+            if m.nodes.len <= 65536 && m.nodes.len <= local_budget {
+                local_budget -= m.nodes.len;
+                let _, _ = checkUnit(units, m, pass);
+            } else if hasFieldScan(m) {
+                var definitions: u32[>..<] = [];
+                bindingDefinitions(m, definitions);
+                squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32);
+                proveFieldScans(units, m, definitions[..]);
+            }
         }
     }
     var published: u32 = 0;
@@ -7670,6 +7782,12 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 if failed.node == 0 || (!failed.impossible && inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) {
                     squid_direct_proven::markProven(m.unit, id);
                 } else if !pass.opportunistic { return failed; }
+            } else if op == collections::Op.slice {
+                let args = m.children(id);
+                if args.len >= 3 && !staleLength(pass, m, definitions, facts[..], args[2]) {
+                    let failed = viewAccess(units, m, definitions, id, args[0], args[1], args[2], facts[..]);
+                    if failed.node == 0 { squid_direct_proven::markProven(m.unit, id); }
+                }
             } else {
                 let lc = simdOpLaneCount(op);
                 if lc != 0 {
@@ -7689,7 +7807,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 squid_direct_proven::markProven(m.unit, id);
             }
         }
-        if pass.end == 0 && !pass.opportunistic && n.tag == core::Tag.call {
+        if pass.end == 0 && n.tag == core::Tag.call {
             let ci = m.call(id);
             let target = referenceTarget(units, m, ci.target);
             if target.binding != 0 && target.unit != 0 && (target.unit as i64) <= units.len {
@@ -7747,12 +7865,30 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
         if n.tag == core::Tag.storage {
             let operation, error = ops::opFromCode(n.c);
             if pass.end == 0 && error == err::Error.none && (operation == ops::Op.read ||
-                operation == ops::Op.at || operation == ops::Op.link) {
+                operation == ops::Op.at || operation == ops::Op.link || operation == ops::Op.replace_at) {
                 let args = m.children(id);
                 let failed = access(units, m, definitions, id, args[0], args[1], facts[..]);
                 if failed.node == 0 || (!failed.impossible && inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) {
                     squid_direct_proven::markProven(m.unit, id);
                 } else if !pass.opportunistic { return failed; }
+            }
+            if pass.end == 0 && error == err::Error.none && operation == ops::Op.index {
+                let args = m.children(id);
+                let failed = access(units, m, definitions, id, args[0], args[1], facts[..]);
+                if failed.node == 0 { squid_direct_proven::markProven(m.unit, id); }
+            }
+            if pass.end == 0 && error == err::Error.none && operation == ops::Op.swap {
+                let args = m.children(id);
+                let f1 = access(units, m, definitions, id, args[0], args[1], facts[..]);
+                let ok1 = f1.node == 0 || (!f1.impossible && inferAccess(pass, m, definitions, args[0], args[1], facts[..], id));
+                if !ok1 {
+                    if !pass.opportunistic { return f1; }
+                } else {
+                    let f2 = access(units, m, definitions, id, args[0], args[2], facts[..]);
+                    let ok2 = f2.node == 0 || (!f2.impossible && inferAccess(pass, m, definitions, args[0], args[2], facts[..], id));
+                    if ok2 { squid_direct_proven::markProven(m.unit, id); }
+                    else if !pass.opportunistic { return f2; }
+                }
             }
             if pass.end == 0 && error == err::Error.none && operation == ops::Op.view {
                 let child = visitEdges(pass, units, graph, definitions, vertex, facts, depth);
@@ -8164,7 +8300,7 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
             return failed, err::Error.none;
         }
     }
-    if pass.end != 0 || pass.opportunistic { return Failure {..}, err::Error.none; }
+    if pass.end != 0 { return Failure {..}, err::Error.none; }
     // Propagate proven-in-bounds facts to direct call sites of forwarded single-op getters.
     for n, nid in m.nodes {
         if n.tag != core::Tag.call { continue; }

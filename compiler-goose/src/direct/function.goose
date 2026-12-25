@@ -1782,8 +1782,28 @@ fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val) {
         }
         f.checked_arrays_len = out;
     }
-    f.checked_views_len = 0;
-    f.checked_elems_len = 0;
+    if f.checked_views_len != 0 {
+        var vout: i64 = 0;
+        for i in 0..f.checked_views_len {
+            let entry = f.checked_views[i];
+            if !(entry.slot == slot && entry.generation == gen) {
+                f.checked_views[vout] = entry;
+                vout += 1;
+            }
+        }
+        f.checked_views_len = vout;
+    }
+    if f.checked_elems_len != 0 {
+        var eout: i64 = 0;
+        for i in 0..f.checked_elems_len {
+            let entry = f.checked_elems[i];
+            if !(entry.slot == slot && entry.generation == gen) {
+                f.checked_elems[eout] = entry;
+                eout += 1;
+            }
+        }
+        f.checked_elems_len = eout;
+    }
     if f.checked_simd_len != 0 {
         var sout: i64 = 0;
         for i in 0..f.checked_simd_len {
@@ -2684,7 +2704,9 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         project => {
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
-            return project(g, f, id, elide_narrow);
+            let pv, perr = project(g, f, id, elide_narrow);
+            if perr == Error.none { recordDomainMask(g, f, pv); }
+            return pv, perr;
         },
         match_ => { return match_(g, f, id); },
         pattern_bind => { return patternBind(g, f, id); },
