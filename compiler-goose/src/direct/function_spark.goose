@@ -18431,6 +18431,15 @@ fn prepareThresholdSkipLoop(
         if last_n.tag != core::Tag.if_stmt || last_n.c != 0 { return plan; }
         // Don't duplicate SIMD for pure search/early-exit loops already handled by tryEmitU8EarlyExitLoop.
         if u8BranchSkipsOrExits(m, last_n.b, loop_id) { return plan; }
+        // A skipped turn must change nothing: without the branch, every carry keeps the value the turn began with.
+        let merges = m.branchMerges(last_id);
+        for carry in carries {
+            var skipped = carry.backedge;
+            for merge in merges {
+                if merge.result == carry.backedge { skipped = merge.else_binding; }
+            }
+            if skipped != carry.iteration { return plan; }
+        }
 
         var lbs: u32[4] = [0; 4];
         var lexprs: u32[4] = [0; 4];
@@ -18438,9 +18447,6 @@ fn prepareThresholdSkipLoop(
         for si in 0..(slen - 1) {
             let sn = m.node(stmts[si]);
             if sn.tag != core::Tag.bind || sn.c >= 2 { return plan; }
-            for ci in 0..carries.len {
-                if sn.a == carries[ci].backedge { return plan; }
-            }
             lbs[llen] = sn.a;
             lexprs[llen] = sn.b;
             llen += 1;
