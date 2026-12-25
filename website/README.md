@@ -69,8 +69,10 @@ state stays in the module, and the module imports nothing.
   `drive/main.sq` says what is in the parcels. It starts only when somebody
   presses Play, because it asks a lot of a graphics card.
   Drive the Squidmobile with WASD or a gamepad. C cycles through the cockpit
-  and two chase views. The left dial reads engine speed in thousands of RPM.
-  The orange and green arcs on the right show braking and throttle.
+  and two chase views. The left display shows revs, gear, speed and position.
+  Its lower bar shows braking in red and throttle in blue. The centre console
+  carries the map and lap times. Both displays share a live texture on the
+  cockpit meshes in `drive/cabin.sq`.
   On compatible controllers, the strong motor responds to impacts and gear
   changes, the weak motor to sliding, grass and standing water.
   Run `node scripts/test-drive.mjs` to check the race through the browser's

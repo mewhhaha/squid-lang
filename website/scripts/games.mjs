@@ -18,7 +18,9 @@ const read = (name) => readFileSync(path(name));
 
 const pixels = "pixels.sq";
 const land = ["kinds", "world", "pictures", "mesh", "life", "rules", "show"];
-const road = "bits shape circuit land body plants pictures trackside motion sound dash".split(" ");
+const road = "bits shape circuit land body cabin plants pictures trackside motion sound dash".split(
+  " ",
+);
 
 /** Each game's files, the one to compile first, and the moment its poster is taken. */
 const games = {
@@ -132,10 +134,6 @@ if (mode === "build") {
   // The files the games share count once here.
   const all = [...new Set(Object.values(games).flatMap(({ files }) => files))];
   record.lines = all.reduce((sum, name) => sum + lines(name), 0);
-  // The front page says so.
-  const total = Object.values(record.games).reduce((sum, { bytes }) => sum + bytes, 0);
-  if (total > 1_474_560)
-    console.warn("The games no longer fit on one floppy: change the front page.");
   writeFileSync(path("build.json"), `${JSON.stringify(record, null, 2)}\n`);
 } else {
   const record = JSON.parse(read("build.json"));

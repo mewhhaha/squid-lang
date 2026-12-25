@@ -10,6 +10,7 @@ import { Eq } from "std/equality"
 import { Vec3 } from "std/vector"
 import { at, chance, fade, vec, word } from "./bits"
 import * as body from "./body"
+import * as cabin from "./cabin"
 import * as circuit from "./circuit"
 import * as dash from "./dash"
 import * as land from "./land"
@@ -30,6 +31,7 @@ const the_puffs: U32 = 6
 const the_skids: U32 = 7
 const the_flat: U32 = 8
 const the_voice: U32 = 9
+const the_instruments: U32 = 10
 
 // Programs, and the passes something is drawn in.
 const solid: U32 = 0
@@ -205,6 +207,10 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self stands (trackside.all state.road state.hills)
   else if n == 6:
     out := send_shape self peaks (land.mountains ())
+    // Camera-space mesh IDs shared with drive.ts.
+    out := send_shape self 268 (cabin.fascia ())
+    out := send_shape self 269 (cabin.wheel ())
+    out := send_shape self 270 (cabin.panel ())
   else if n == 7:
     state.firs := land.trees state.hills
     for wood in 0u32..64u32:
@@ -587,6 +593,64 @@ func race (state: own State) -> (told: Told): State =>
 
 // --- The dashboard ---
 
+func gear_letter (car: motion.Car): U32 =>
+  if car.vx * sin car.yaw + car.vz * cos car.yaw < -0.5:
+    return 82
+  return 48 + car.gear
+
+// Two 512 x 256 displays share one texture. The right unit is a rally
+// trip computer, so the windscreen stays clear once the start lights fade.
+func instruments (state: State): #[F32] =>
+  let out: #[F32] = #[]
+  if state.cars.length == 0:
+    return out
+  let car = state.cars[0]
+  let cyan = $dash.Ink { r: 0.53, g: 0.91, b: 0.98, a: 1.0 }
+  let dim = $dash.Ink { r: 0.21, g: 0.35, b: 0.42, a: 0.80 }
+  let kmh = F32.to_u32 (car.speed * 3.6 + 0.5)
+  let gear = gear_letter car
+  let rpm = F32.to_u32 car.revs
+  for i in 0u32..45u32:
+    let ink = if i >= 39 then dash.coral else cyan
+    let x = 25.0 + U32.to_f32 i * 10.3
+    out := dash.panel self x 41.0 8.0 21.0 0.5 (if i * 200 <= rpm then ink else dim)
+    if i % 5 == 0:
+      out := dash.number self (i / 5) 1 (x + 12.0) 12.0 22.0 dash.white
+  out := dash.panel self 151.0 76.0 2.0 103.0 1.0 dim
+  out := dash.letter self gear 49.0 80.0 109.0 dash.gold
+  out := dash.number self kmh 1 381.0 80.0 103.0 dash.white
+  out := dash.write self (&b"KM/H"[..]) 405.0 141.0 26.0 cyan
+  out := dash.panel self 25.0 188.0 460.0 6.0 1.0 dim
+  if state.mode == $Racing:
+    if car.brake > 0.0:
+      out := dash.panel self (250.0 - 225.0 * car.brake) 188.0 (225.0 * car.brake) 6.0 1.0 dash.coral
+    if car.gas > 0.0:
+      out := dash.panel self 260.0 188.0 (225.0 * car.gas) 6.0 1.0 cyan
+  out := dash.write self (&b"RPM"[..]) 26.0 210.0 24.0 cyan
+  out := dash.number self rpm 4 173.0 204.0 34.0 dash.white
+  out := dash.write self (&b"POS"[..]) 214.0 211.0 24.0 cyan
+  out := dash.number self (place_of state.cars) 1 296.0 204.0 34.0 dash.white
+  out := dash.write self (&b"LAP"[..]) 342.0 211.0 24.0 cyan
+  out := dash.number self (min laps (state.lap + 1)) 1 428.0 204.0 34.0 dash.white
+  out := dash.write self (&b"/2"[..]) 434.0 208.0 28.0 dash.grey
+
+  out := dash.write self (&b"SQUIDMOBILE"[..]) 742.0 18.0 25.0 dash.gold
+  out := dash.panel self 742.0 52.0 246.0 2.0 1.0 dim
+  out := dash.write self (&b"LAP TIME"[..]) 742.0 69.0 20.0 cyan
+  let elapsed = if state.mode == $Racing then state.time - state.lap_began else 0.0
+  out := dash.clock self elapsed 973.0 97.0 38.0 dash.white
+  out := dash.write self (&b"BEST"[..]) 742.0 154.0 20.0 cyan
+  out := dash.clock self state.best 973.0 183.0 38.0 dash.grey
+  for i in 0u32..8u32:
+    let x = U32.to_f32 i * 27.0
+    out := dash.panel self (526.0 + x) 19.0 1.0 212.0 0.0 dim
+    out := dash.panel self 526.0 (25.0 + x) 195.0 1.0 0.0 dim
+  out := dash.map self state.road 623.0 129.0 217.0
+  for i in 1..state.cars.length:
+    let other = state.cars[i]
+    out := dash.dot self 623.0 129.0 217.0 other.x other.z 10.0 cyan
+  return dash.dot out 623.0 129.0 217.0 car.x car.z 17.0 dash.coral
+
 func dashboard (state: State) -> (told: Told): #[F32] =>
   let out: #[F32] = #[]
   let w = told.wide
@@ -615,22 +679,10 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     return out
   let car = state.cars[0]
 
-  let cockpit = state.camera == 1
-  let kmh = F32.to_u32 (car.speed * 3.6 + 0.5)
-  let digits = if kmh > 99 then 3.0 else if kmh > 9 then 2.0 else 1.0
-  let gear = if car.vx * sin car.yaw + car.vz * cos car.yaw < -0.5 then 82 else 48 + car.gear
-  if cockpit:
-    let mint = $dash.Ink { r: 0.38, g: 1.0, b: 0.88, a: 1.0 }
-    out := dash.number self kmh 1 (middle + digits * 14.0 * s) (h - 124.0 * s) (42.0 * s) dash.white
-    out := dash.centred self (&b"KM/H"[..]) middle (h - 78.0 * s) (13.0 * s) mint
-    out := dash.centred self (&b"SQUIDMOBILE"[..]) middle (h - 46.0 * s) (12.0 * s) dash.grey
-    out := dash.letter self gear (middle + 91.0 * s) (h - 120.0 * s) (46.0 * s) dash.gold
-    out := dash.centred self (&b"GEAR"[..]) (middle + 106.0 * s) (h - 70.0 * s) (13.0 * s) dash.grey
-    out := dash.centred self (&b"RPM"[..]) (middle - 106.0 * s) (h - 68.0 * s) (11.0 * s) dash.grey
-    for n in 0u32..10u32:
-      let (sa, ca) = sin_cos (-2.25 + 0.5 * U32.to_f32 n)
-      out := dash.number self n 1 (middle + (-102.0 + sa * 45.0) * s) (h - (99.0 + ca * 45.0) * s) (12.0 * s) dash.white
-  else:
+  if state.camera != 1:
+    let kmh = F32.to_u32 (car.speed * 3.6 + 0.5)
+    let digits = if kmh > 99 then 3.0 else if kmh > 9 then 2.0 else 1.0
+    let gear = gear_letter car
     // Revs as a ring, with the gear and the speed inside.
     let cx = w - 128.0 * s
     let cy = h - 122.0 * s
@@ -650,29 +702,29 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     out := dash.centred self (&b"KM/H"[..]) cx (cy + 22.0 * s) (13.0 * s) dash.grey
     out := dash.letter self gear (cx - 9.0 * s) (cy + 46.0 * s) (28.0 * s) dash.gold
 
-  // Place and lap to the left, times to the right.
-  let place = place_of state.cars
-  out := dash.panel self (24.0 * s) (22.0 * s) (212.0 * s) (92.0 * s) (12.0 * s) dash.night
-  out := dash.number self place 1 (82.0 * s) (36.0 * s) (62.0 * s) dash.white
-  out := dash.write self (&b"/6"[..]) (88.0 * s) (66.0 * s) (24.0 * s) dash.grey
-  out := dash.write self (&b"LAP"[..]) (146.0 * s) (38.0 * s) (15.0 * s) dash.grey
-  out := dash.number self (min laps (state.lap + 1)) 1 (172.0 * s) (62.0 * s) (32.0 * s) dash.white
-  out := dash.write self (&b"/2"[..]) (176.0 * s) (72.0 * s) (20.0 * s) dash.grey
-  let right = w - 28.0 * s
-  out := dash.panel self (right - 196.0 * s) (22.0 * s) (200.0 * s) (92.0 * s) (12.0 * s) dash.night
-  out := dash.clock self (if state.mode == $Racing then state.time - state.lap_began else 0.0) (right - 12.0 * s) (36.0 * s) (27.0 * s) dash.white
-  out := dash.write self (&b"BEST"[..]) (right - 182.0 * s) (80.0 * s) (15.0 * s) dash.grey
-  out := dash.clock self state.best (right - 12.0 * s) (80.0 * s) (15.0 * s) dash.grey
+    // Place and lap to the left, times to the right.
+    let place = place_of state.cars
+    out := dash.panel self (24.0 * s) (22.0 * s) (212.0 * s) (92.0 * s) (12.0 * s) dash.night
+    out := dash.number self place 1 (82.0 * s) (36.0 * s) (62.0 * s) dash.white
+    out := dash.write self (&b"/6"[..]) (88.0 * s) (66.0 * s) (24.0 * s) dash.grey
+    out := dash.write self (&b"LAP"[..]) (146.0 * s) (38.0 * s) (15.0 * s) dash.grey
+    out := dash.number self (min laps (state.lap + 1)) 1 (172.0 * s) (62.0 * s) (32.0 * s) dash.white
+    out := dash.write self (&b"/2"[..]) (176.0 * s) (72.0 * s) (20.0 * s) dash.grey
+    let right = w - 28.0 * s
+    out := dash.panel self (right - 196.0 * s) (22.0 * s) (200.0 * s) (92.0 * s) (12.0 * s) dash.night
+    out := dash.clock self (if state.mode == $Racing then state.time - state.lap_began else 0.0) (right - 12.0 * s) (36.0 * s) (27.0 * s) dash.white
+    out := dash.write self (&b"BEST"[..]) (right - 182.0 * s) (80.0 * s) (15.0 * s) dash.grey
+    out := dash.clock self state.best (right - 12.0 * s) (80.0 * s) (15.0 * s) dash.grey
 
-  // The valley from above, the way you came in at the foot of it.
-  let size = (if cockpit then 130.0 else 168.0) * s
-  let mx = if cockpit then middle - 422.0 * s else 116.0 * s
-  let my = h - (if cockpit then 82.0 else 108.0) * s
-  out := dash.map self state.road mx my size
-  for i in 1..state.cars.length:
-    let other = state.cars[i]
-    out := dash.dot self mx my size other.x other.z (8.0 * s) dash.white
-  out := dash.dot self mx my size car.x car.z (12.0 * s) dash.coral
+    // The valley from above, the way you came in at the foot of it.
+    let size = 168.0 * s
+    let mx = 116.0 * s
+    let my = h - 108.0 * s
+    out := dash.map self state.road mx my size
+    for i in 1..state.cars.length:
+      let other = state.cars[i]
+      out := dash.dot self mx my size other.x other.z (8.0 * s) dash.white
+    out := dash.dot self mx my size car.x car.z (12.0 * s) dash.coral
 
   // The lights go out one by one, and then you may go.
   if state.mode == $Lights or (state.mode == $Racing and state.since < 1.2):
@@ -844,9 +896,10 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     view.back.x, view.back.y, view.back.z, 1.0,
     car.x, car.y, car.z, min 0.36 (0.006 / told.dt),
     land.sun_x, land.sun_y, land.sun_z, 0.175,
-    // Cockpit and controller feedback, words 28–35.
+    // Cockpit, controller feedback and chassis motion, words 28–39.
     if onboard state then 1.0 else 0.0, me.steer, me.revs, me.speed,
     if state.mode == $Racing then impact else 0.0, if state.mode == $Racing then buzz else 0.0, me.gas, if state.mode == $Lights then 0.0 else me.brake,
+    me.push_side, me.push_long, me.lean,
   ]
   for i in 0..header:
     out := self.push (F32.to_bits (at head i))
@@ -871,6 +924,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   if state.skids_moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
+  if onboard state:
+    out := parcel self the_instruments (numbers (instruments state))
 
   if told.samples > 0 and state.cars.length > 0:
     // The loudest of the others, by how near it is.

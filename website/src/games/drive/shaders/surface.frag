@@ -113,7 +113,7 @@ void tarmac(inout Skin s, vec3 w, float left, float along, float kerbed, float l
   float wet_noise = soft.r * 0.62 + texture(clouds, w.xz * 0.0061 + 0.41).b * 0.55;
 
   // Stones, tar and the black that tyres leave where everyone drives.
-  float tone = mix(0.085, 0.165, fine.b) * (0.80 + 0.45 * wide.b);
+  float tone = mix(0.063, 0.142, fine.b) * (0.80 + 0.45 * wide.b);
   float aside = (left - line_at) / 1.7;
   float groove = exp(-aside * aside);
   float streaks = smoothstep(0.38, 0.72, long_marks.r);
@@ -160,7 +160,14 @@ void tarmac(inout Skin s, vec3 w, float left, float along, float kerbed, float l
   tint *= mix(1.0, 0.52, damp);
   rough = mix(rough, 0.34, damp * 0.8);
   rough = mix(rough, 0.035, pool);
-  tilt *= mix(1.0, 0.5, damp) * (1.0 - pool);
+  tilt *= mix(0.78, 0.29, damp) * (1.0 - pool);
+  // Capillary rings where rain hits standing water.
+  vec2 cells = w.xz * 4.0;
+  float age = fract(eye.w * 1.9 + hash12(floor(cells)));
+  vec2 ripple = fract(cells) - 0.5;
+  float radius = length(ripple);
+  float wave = radius - age * 0.44;
+  tilt += ripple * sin(wave * 93.0) * exp(-abs(wave)*25.0) * 0.34 * pool * (1.0-age);
 
   // Kerbs, and grass beyond.
   float on_kerb = smoothstep(edge - 0.02, edge + 0.02, side) * (1.0 - smoothstep(7.32, 7.36, side)) * step(0.35, kerbed);
@@ -303,9 +310,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
     float panel = inside(vec2(side, q.y), vec2(0.70, 0.72), vec2(0.148, 0.164), 0.055) * step(m.z, -0.2);
     black = max(black, panel);
     vec2 lamp = vec2(side - 0.70, q.y - 0.72);
-    float led = line(length(lamp), 0.096, 0.019);
+    float led = line(length(lamp), 0.098, 0.013);
+    float lens = line(length(lamp), 0.0, 0.122);
+    float facets = 0.60 + 0.40 * sin(atan(lamp.x,lamp.y) * 18.0);
+    glow_here += panel * lens * facets * vec3(0.48,0.015,0.009);
     float core = line(length(lamp), 0.0, 0.066);
-    glow_here = panel * vec3(11.0, 0.18, 0.055) * (led * (0.8 + coat.w) + core * coat.w);
+    glow_here += panel * vec3(8.0, 0.12, 0.025) * (led * (0.8 + coat.w) + core * coat.w);
     black = max(black, 1.0 - smoothstep(0.385, 0.395, q.y));
     black = max(black, inside(vec2(q.x,q.y), vec2(0.0,0.60), vec2(0.25,0.078),0.018));
     // A plate for the number.
@@ -330,8 +340,13 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
   s.tint *= 1.0 - 0.93 * gap;
   s.open *= 1.0 - 0.7 * gap;
   s.rough = mix(s.rough, 0.7, gap);
-  // Road dirt climbs up from the sills.
-  float dirt = (1.0 - smoothstep(0.12, 0.42, q.y)) * texture(clouds, q.zy * 0.7 + q.x).r;
+  // Road grit thrown back along each sill. Use two scales to break up
+  // the edge of the drying spray and keep individual specks close up.
+  vec2 panelUV = vec2(q.z + q.x, q.y);
+  float dust = texture(grain, panelUV * 0.78).a;
+  float plume = texture(clouds, panelUV * vec2(0.32, 0.61)).b;
+  float dirt = (1.0 - smoothstep(0.15, 0.74, q.y - 0.21 * (plume - 0.5))) * (0.36 + dust * 1.36);
+  s.rough *= 0.77 + 0.18 * plume;
   s.tint = mix(s.tint, vec3(0.055, 0.048, 0.040), dirt * 0.55);
   s.rough = mix(s.rough, 0.6, dirt * 0.6);
   // Drops bead on the clear coat. Fade before the beads become subpixel.
@@ -416,10 +431,15 @@ void main() {
   else if (kind == 3u) bodywork(s, local, normalize(face_local), extra > 0.5);
   else if (kind == 4u) {
     vec3 n = normalize(face_local);
+    // Slightly crowned glass with a rubber seal along the window frame.
+    if (dot(n, local) < 0.0) s.n = -s.n;
+    s.n = normalize(s.n + vec3(0.0, (local.y - 1.16) * 0.32, 0.0));
     float post = line(local.z, -0.82, 0.036) * step(0.5, abs(n.x));
     float sill = 1.0 - smoothstep(0.968, 0.98, local.y);
     s.tint = mix(vec3(0.003, 0.007, 0.012), coat.rgb, sill);
-    s.rough = mix(0.038, 0.28, max(post, sill));
+    float heater = line(mod(local.y, 0.046), 0.023, 0.0007);
+    if (n.z < -0.5) s.tint += vec3(0.054,0.035,0.017) * heater;
+    s.rough = mix(0.059, 0.28, max(post, sill));
     if (sill > 0.5) s.stuff = 3.0;
     if (n.z < -0.5) {
       // Rear glass carries the team emblem.
