@@ -303,6 +303,102 @@ io run (n: U32): U32 =>
                 self.compile(view, "aliased_update")
                 self.compile(view.replace("=> @copy box", "=>\n  return @copy box"), "aliased_update")
 
+    def test_inferred_method_can_borrow_from_either_argument(self):
+        source = """type Box a is data = $Box { rows: a }
+func Box.choose (box: Box a) -> other => PICK
+func select x -> y => x.choose y
+func relay y -> x =>
+  let saved = COPY
+  return select x saved
+
+io run (n: U32): U32 =>
+  let left = #[n]
+  let right = #[n + 1]
+  let box = $Box { rows: #[left] }
+  let rows = #[right]
+  let row = relay INPUT box
+  if row.is_empty: return 0
+  row[0] := 12
+  return 100 * (left.at 0) + 10 * (right.at 0) + (row.at 0)
+"""
+        for rows in ("rows", "~[right]", "(&rows[..])"):
+            guest = source.replace("INPUT", rows)
+            with self.subTest(rows=rows):
+                read = guest.replace("PICK", "other.at 0")
+                self.compile(read.replace("COPY", "y"), "aliased_update")
+                copied = guest.replace("COPY", "@copy y")
+                self.compile(copied.replace("PICK", "box.rows.at 0"), "aliased_update")
+                if rows == "(&rows[..])":
+                    self.compile(read.replace("COPY", "@copy y"), "aliased_update")
+                else:
+                    self.compile(read.replace("COPY", "@copy y"))
+                    self.assertEqual(cli("run", self.module, "run", "7"), "792")
+                self.compile(guest.replace("PICK", "@copy (other.at 0)").replace("COPY", "y"))
+                self.assertEqual(cli("run", self.module, "run", "7"), "792")
+
+        both = source.replace("INPUT", "rows").replace("PICK", "other.at 0")
+        both = both.replace("relay y -> x", "relay b -> y -> x").replace("relay rows", "relay (n > 0) rows")
+        both = both.replace("  let saved = COPY", "  if b: return select x (@copy y)\n  let saved = @copy y")
+        self.compile(both)
+        self.assertEqual(cli("run", self.module, "run", "7"), "792")
+        self.compile(both.replace("(@copy y)", "y"), "aliased_update")
+
+    def test_inferred_method_preserves_a_borrow_inside_its_argument(self):
+        source = """type Box a is data = $Box { rows: a }
+func Box.choose (box: Box a) -> other => PICK
+func select x -> y => x.choose WRAP
+func grow (own row) => row.push 9u32
+func edit x -> y => grow (select x y)
+io run (n: U32): U32 =>
+  let base = #[n]
+  let row = edit ($Box { rows: n }) #[base]
+  return 10 * base.length + row.length
+"""
+        for wrap, pick in (("#[y]", "(other.at 0).at 0"), ("($Box { rows: y })", "other.rows.at 0")):
+            with self.subTest(wrap=wrap):
+                guest = source.replace("WRAP", wrap).replace("PICK", pick)
+                self.compile(guest, "own_argument")
+                self.compile(guest.replace(pick, "@copy (" + pick + ")"))
+                self.assertEqual(cli("run", self.module, "run", "7"), "12")
+
+    def test_copying_the_input_does_not_detach_duplicate_outputs(self):
+        source = """type Box a is data = $Box { value: a }
+func Box.repeat (box: Box a) -> other => #[other.at 0, other.at 0]
+func select x -> y => x.repeat (@copy y)
+
+io run (n: U32): U32 =>
+  let base = #[n]
+  let rows = select ($Box {value: n}) #[base]
+  if rows.is_empty: return 0
+  if rows[0].is_empty: return 0
+  rows[0][0] := 12u32
+  return 100 * (base.at 0) + 10 * ((rows.at 1).at 0) + ((rows.at 0).at 0)
+"""
+        self.compile(source, "aliased_update")
+        self.compile(source.replace("x.repeat (@copy y)", "@copy (x.repeat y)"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "782")
+        separate = source.replace("x.repeat (@copy y)", "x.repeat y")
+        for rows in ("#[base]", "~[base]", "(&#[base][..])"):
+            guest = separate.replace("}) #[base]", "}) " + rows)
+            self.compile(guest.replace("other.at 0", "(@copy (other.at 0))"))
+            self.assertEqual(cli("run", self.module, "run", "7"), "782")
+        self.compile(separate.replace("other.at 0", "(@copy (other.at 0))", 1), "aliased_update")
+
+    def test_unused_polymorphic_field_does_not_borrow_a_returned_owner(self):
+        source = """func identity x => x
+func read (values: #[U32]): U32 => values.at 0
+const codec = {read, encode: identity}
+func restore format -> (own output) -> values =>
+  let count: U32 = format.read values
+  return (output, count)
+func append (own output) -> values =>
+  (output, let count) := restore codec output values
+  return output.push count
+io run (n: U32): U32 => (append #[n] #[n + 1]).at 1
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "8")
+
     def test_taking_a_row_from_a_copied_view_keeps_its_source(self):
         source = """func clone x => @copy x
 func first (xs: &[a]) =>

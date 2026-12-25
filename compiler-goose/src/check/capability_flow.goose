@@ -18,6 +18,5 @@ let direct_append: u8 = 13;
 let copied_result: u8 = 14;
 let direct_empty: u8 = 15;
 let copied_read: u8 = 16;
-let forwarded_read: u8 = 17;
-struct Parameters { own: u32 = 0, own_count: u8 = 0, owned_results: bool = false, direct_op: u8 = 0, scalar_op: squid_check_types::Operator = squid_check_types::Operator.none, inline_hint: u8 = 0 }
+struct Parameters { own: u32 = 0, copied_inputs: u32 = 0, own_count: u8 = 0, owned_results: bool = false, direct_op: u8 = 0, scalar_op: squid_check_types::Operator = squid_check_types::Operator.none, inline_hint: u8 = 0 }
 fn withOwnership(self_: Parameters, previous: Parameters) -> Parameters { return previous; }

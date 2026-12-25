@@ -16,11 +16,12 @@ import parse.ast;
 recursive fn simpleInput(tree: const ast::Tree&, id: u32, depth: u32 = 0) -> bool {
     if depth > 16 { return false; }
     let n = tree.node(id);
-    if n.tag == ast::tag_name || n.tag == ast::tag_integer || n.tag == ast::tag_boolean || n.tag == ast::tag_intrinsic { return true; }
+    if n.tag == ast::tag_name || n.tag == ast::tag_unit || n.tag == ast::tag_integer || n.tag == ast::tag_boolean || n.tag == ast::tag_intrinsic || n.tag == ast::tag_constructor_ref { return true; }
     if n.tag == ast::tag_group || n.tag == ast::tag_field_access { return simpleInput(tree, n.a, depth + 1); }
     if n.tag == ast::tag_apply || n.tag == ast::tag_index_access { return simpleInput(tree, n.a, depth + 1) && simpleInput(tree, n.b, depth + 1); }
     if n.tag == ast::tag_binary { return simpleInput(tree, n.b, depth + 1) && simpleInput(tree, n.c, depth + 1); }
-    if n.tag != ast::tag_product && n.tag != ast::tag_array { return false; }
+    if n.tag == ast::tag_field { return n.b == 0 || simpleInput(tree, n.b, depth + 1); }
+    if n.tag != ast::tag_product && n.tag != ast::tag_array && n.tag != ast::tag_record { return false; }
     for child in tree.children(id) {
         if !simpleInput(tree, child, depth + 1) { return false; }
     }
@@ -28,17 +29,21 @@ recursive fn simpleInput(tree: const ast::Tree&, id: u32, depth: u32 = 0) -> boo
 }
 
 // Look up the selected implementation. A field named copy can alias its receiver.
-fn memberOperation(self_: const Engine&, input: u32, name: u32) -> u8 {
+fn receiverBinding(self_: const Engine&, input: u32, name: u32) -> u32 {
     let receiver = self_.identityOf(input);
     if !receiver.present { return 0; }
     let method .= self_.declaredMember(AssociatedMember { receiver.value, name });
     if !method { return 0; }
     let binding = self_.associated[method].binding;
     if binding == 0 || binding >= self_.bindings.len { return 0; }
-    return self_.bindings[binding].capability_parameters.direct_op;
+    return binding;
 }
-fn copyOperation(self_: const Engine&, id: u32, prefix: i64 = 0) -> u8 {
-    if self_.tree.node(id).tag != ast::tag_name { return 0; }
+fn operationBinding(self_: const Engine&, id: u32, prefix: i64 = 0) -> u32 {
+    let n = self_.tree.node(id);
+    if n.tag == ast::tag_field_access && self_.dispatch_signatures[id] != 0 {
+        return receiverBinding(self_, self_.types.head(self_.expr_types[n.a], 0), n.b);
+    }
+    if n.tag != ast::tag_name { return 0; }
     let path = self_.access_paths[id];
     if path.len != 0 {
         if path.len != prefix + 1 || self_.dispatch_signatures[id] == 0 { return 0; }
@@ -48,10 +53,15 @@ fn copyOperation(self_: const Engine&, id: u32, prefix: i64 = 0) -> u8 {
         if index >= self_.projection_catalog.len { return 0; }
         var input = self_.types.head(arrow.a, 0);
         if self_.types.node(input).tag == types::Tag.usage { input = self_.types.node(input).a; }
-        return memberOperation(self_, input, self_.projection_catalog[index].field);
+        return receiverBinding(self_, input, self_.projection_catalog[index].field);
     }
     let binding = self_.resolved[id];
     if binding == 0 || binding >= self_.bindings.len { return 0; }
+    return binding;
+}
+fn copyOperation(self_: const Engine&, id: u32, prefix: i64 = 0) -> u8 {
+    let binding = operationBinding(self_, id, prefix);
+    if binding == 0 { return 0; }
     return self_.bindings[binding].capability_parameters.direct_op;
 }
 // Only physical fields preserve the path to the parameter. Never
@@ -78,11 +88,11 @@ fn storedRead(self_: const Engine&, read: ast::Node, owner: u32, index: u32) -> 
     }
     if !storedParameter(self_, read.a, owner, 1) { return 0; }
     let prefix = self_.types.list(self_.access_paths[read.a]).len - 1;
-    if self_.dispatch_signatures[read.a] == 0 { return flow::forwarded_read; }
+    if self_.dispatch_signatures[read.a] == 0 { return 0; }
     let arrow = self_.types.node(self_.types.head(self_.dispatch_signatures[read.a], 0));
     if arrow.tag != types::Tag.function { return 0; }
     let ty = self_.types.head(arrow.a, 0);
-    if self_.types.node(ty).tag == types::Tag.variable { return flow::forwarded_read; }
+    if self_.types.node(ty).tag == types::Tag.variable { return 0; }
     if !storage::isArray(self_.types, ty) && !storage::isOwnedSeq(self_.types, ty) { return 0; }
     if copyOperation(self_, read.a, prefix) != flow::direct_read { return 0; }
     return flow::direct_read;
@@ -90,21 +100,25 @@ fn storedRead(self_: const Engine&, read: ast::Node, owner: u32, index: u32) -> 
 fn explicitCopy(self_: const Engine&, value: u32) -> bool {
     let id = unwrapGroupNode(self_.tree, value);
     let n = self_.tree.node(id);
-    if n.tag == ast::tag_name && self_.access_paths[id].len == 1 { return copyOperation(self_, id) == flow::direct_copy; }
-    if n.tag != ast::tag_apply { return false; }
-    let f = self_.tree.node(n.a);
-    if f.tag == ast::tag_intrinsic { return self_.pool.get(f.a) == "@copy" && simpleInput(self_.tree, n.b); }
-    // A receiver adapter reorders the arguments and forwards the result.
+    if n.tag == ast::tag_apply {
+        let f = self_.tree.node(n.a);
+        if f.tag == ast::tag_intrinsic { return self_.pool.get(f.a) == "@copy" && simpleInput(self_.tree, n.b); }
+    }
+    // A partially applied function keeps its arguments. Count the
+    // implicit receiver when checking for a fully applied copy.
     var fn_id = id;
     var argc = 0;
     while self_.tree.node(fn_id).tag == ast::tag_apply {
         fn_id = self_.tree.node(fn_id).a;
         argc += 1;
     }
-    if self_.tree.node(fn_id).tag != ast::tag_name || self_.access_paths[fn_id].len != 0 { return false; }
-    let op = copyOperation(self_, fn_id);
+    let binding = operationBinding(self_, fn_id);
+    if binding == 0 { return false; }
+    let op = self_.bindings[binding].capability_parameters.direct_op;
     if op != flow::direct_copy && op != flow::copied_result { return false; }
-    var ty = self_.bindings[self_.resolved[fn_id]].scheme.root;
+    if self_.tree.node(fn_id).tag == ast::tag_field_access || self_.access_paths[fn_id].len != 0 { argc += 1; }
+    if argc == 0 { return false; }
+    var ty = self_.bindings[binding].scheme.root;
     for _ in 0..argc {
         let arrow = self_.types.node(ty);
         if arrow.tag != types::Tag.function { return false; }
@@ -168,15 +182,15 @@ fn appendsTo(self_: const Engine&, id: u32, target: u32) -> bool {
 // Reading from a copied array transfers its element. For an inferred
 // receiver, postpone this decision until the selected method and the
 // receiver's ownership are both known. A view keeps its original source.
-fn copiedRead(self_: const Engine&, receiver: u32, method: u32, index: u32) -> u8 {
+fn copiedRead(self_: const Engine&, receiver: u32, method: u32) -> u8 {
     let source = self_.types.head(self_.expr_types[receiver], 0);
     if method != 0 && self_.types.node(source).tag == types::Tag.variable {
-        // A user-defined method can also return storage from a
-        // non-scalar argument. Leave such a call to ordinary analysis.
-        if self_.tree.node(index).tag != ast::tag_integer && self_.types.head(self_.expr_types[index], 0) != types::u32_type { return 0; }
         return flow::copied_read;
     }
-    if method != 0 && memberOperation(self_, source, method) != flow::direct_read { return 0; }
+    if method != 0 {
+        let binding = receiverBinding(self_, source, method);
+        if binding == 0 || self_.bindings[binding].capability_parameters.direct_op != flow::direct_read { return 0; }
+    }
     if !storage::isArray(self_.types, source) && !storage::isOwnedSeq(self_.types, source) {
         let node = self_.types.node(source);
         if method == 0 || node.tag != types::Tag.nominal || storage::identity(node.a, node.b).present { return 0; }
@@ -184,12 +198,24 @@ fn copiedRead(self_: const Engine&, receiver: u32, method: u32, index: u32) -> u
     return flow::copied_result;
 }
 // The receiver can be a named copy, a temporary, or an element of
-// an array of copies. An unresolved read can only be the final step.
+// an array of copies.
 recursive fn copiedValue(self_: const Engine&, value: u32, seed: u32 = 0, depth: u32 = 0) -> u8 {
     if depth > 16 { return 0; }
     let id = unwrapGroupNode(self_.tree, value);
     if explicitCopy(self_, id) { return flow::copied_result; }
     let n = self_.tree.node(id);
+    // Each slot must be a separate copy. Repeating one named copy
+    // twice would still give both slots the same writable storage.
+    if n.tag == ast::tag_array || n.tag == ast::tag_product || n.tag == ast::tag_record {
+        let items = self_.tree.children(id);
+        if items.len == 0 { return 0; }
+        for item in items {
+            var value_id = item;
+            if n.tag == ast::tag_record { value_id = self_.tree.node(item).b; }
+            if value_id == 0 || !explicitCopy(self_, value_id) { return 0; }
+        }
+        return flow::copied_result;
+    }
     var name: u32 = 0;
     if seed != 0 { name = self_.tree.node(seed).a; }
     if n.tag == ast::tag_name && name != 0 && n.a == name && self_.access_paths[id].len == 0 { return flow::copied_result; }
@@ -205,14 +231,14 @@ recursive fn copiedValue(self_: const Engine&, value: u32, seed: u32 = 0, depth:
             if name == 0 || base == 0 || self_.bindings[base].name != name || path.len != 1 { return 0; }
             let index = self_.types.list(path)[0];
             if index >= self_.projection_catalog.len { return 0; }
-            return copiedRead(self_, seed, self_.projection_catalog[index].field, n.b);
+            return copiedRead(self_, seed, self_.projection_catalog[index].field);
         }
         if field.tag != ast::tag_field_access { return 0; }
         receiver = field.a;
         method = field.b;
     }
     if copiedValue(self_, receiver, seed, depth + 1) != flow::copied_result { return 0; }
-    return copiedRead(self_, receiver, method, n.b);
+    return copiedRead(self_, receiver, method);
 }
 // The local block of a comprehension returns its accumulator.
 // A source function can return either the collection or one item.
@@ -245,4 +271,73 @@ fn copiedResult(self_: const Engine&, root: u32) -> u8 {
     let value = copiedBody(self_, id, false);
     if value != 0 { return value; }
     return copiedBody(self_, id, true);
+}
+
+fn parameterBit(params: const u32[:], binding: u32) -> u32 {
+    if binding == 0 { return 0; }
+    for param, i in params { if param == binding { return (1 as u32) << (i as! u32); } }
+    return 0;
+}
+// Mark a parameter only when every use goes through a copy. Named
+// temporaries and argument order do not affect that property. Check
+// both branches, and give up on unrecognised expressions.
+recursive fn copyUses(self_: const Engine&, id: u32, params: const u32[:], copied: u32&, shared: u32&, depth: u32 = 0) -> bool {
+    if depth > 16 { return false; }
+    let n = self_.tree.node(id);
+    if n.tag == ast::tag_name {
+        shared |= parameterBit(params, self_.resolved[id]);
+        return true;
+    }
+    if n.tag == ast::tag_apply {
+        let op = self_.tree.node(n.a);
+        let primitive = op.tag == ast::tag_intrinsic && self_.pool.get(op.a) == "@copy";
+        if primitive || (op.tag == ast::tag_name && self_.access_paths[n.a].len == 0 && copyOperation(self_, n.a) == flow::direct_copy) {
+            let item = unwrapGroupNode(self_.tree, n.b);
+            if self_.tree.node(item).tag == ast::tag_name && self_.access_paths[item].len == 0 {
+                copied |= parameterBit(params, self_.resolved[item]);
+                return true;
+            }
+        }
+    }
+    if n.tag == ast::tag_if_stmt || n.tag == ast::tag_if_expr {
+        for child in [n.a, n.b, n.c] {
+            if child != 0 && !copyUses(self_, child, params, copied, shared, depth + 1) { return false; }
+        }
+        return true;
+    }
+    if n.tag == ast::tag_group || n.tag == ast::tag_field_access || n.tag == ast::tag_function_return_stmt {
+        return copyUses(self_, n.a, params, copied, shared, depth + 1);
+    }
+    if n.tag == ast::tag_let_stmt && self_.tree.binding(id).fallback == 0 {
+        return copyUses(self_, self_.tree.binding(id).value, params, copied, shared, depth + 1);
+    }
+    if n.tag == ast::tag_apply || n.tag == ast::tag_index_access {
+        return copyUses(self_, n.a, params, copied, shared, depth + 1) && copyUses(self_, n.b, params, copied, shared, depth + 1);
+    }
+    if n.tag == ast::tag_field && n.b != 0 {
+        return copyUses(self_, n.b, params, copied, shared, depth + 1);
+    }
+    if n.tag == ast::tag_product || n.tag == ast::tag_array || n.tag == ast::tag_record || (n.tag == ast::tag_block && n.c == 0) {
+        for child in self_.tree.children(id) {
+            if !copyUses(self_, child, params, copied, shared, depth + 1) { return false; }
+        }
+        return true;
+    }
+    return n.tag == ast::tag_integer || n.tag == ast::tag_boolean || n.tag == ast::tag_unit || n.tag == ast::tag_intrinsic || n.tag == ast::tag_constructor_ref;
+}
+fn copiedInputs(self_: const Engine&, root: u32) -> u32 {
+    var params: u32[32] = [0;32];
+    var count: i64 = 0;
+    var at = root;
+    while self_.tree.node(at).tag == ast::tag_lambda && count < params.len {
+        let lambda = self_.tree.node(at);
+        params[count] = self_.resolved[lambda.a];
+        count += 1;
+        at = lambda.b;
+    }
+    if count == 0 { return 0; }
+    var copied: u32 = 0;
+    var shared: u32 = 0;
+    if !copyUses(self_, at, params[..count], copied, shared) { return 0; }
+    return copied & ~shared;
 }

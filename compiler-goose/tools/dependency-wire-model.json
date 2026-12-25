@@ -2314,6 +2314,11 @@
           "own"
         ],
         [
+          "copied_inputs",
+          "u32",
+          "copied_inputs"
+        ],
+        [
           "own_count",
           "u8",
           "own_count"

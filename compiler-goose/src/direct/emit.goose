@@ -1088,6 +1088,9 @@ fn dispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, me
 fn copyKeepsLoan(g: Generator&, m: const Module&, ty: u32) -> bool {
     return squid_direct_function::holdsBorrow(g, ty);
 }
+fn elementHolds(g: Generator&, m: const Module&, ty: u32) -> bool {
+    return squid_direct_function::holdsRows(g, ty);
+}
 fn holdsOwner(g: Generator&, m: const Module&, ty: u32) -> bool {
     var walked: Ty[>..<] = [];
     return squid_direct_function::ownsArray(g, ty, walked);
@@ -1131,7 +1134,7 @@ recursive fn reverseMember(g: Generator&, m: const Module&, receiver: u32, name:
     let owner .= g.units[target.unit - 1];
     return uniq::argumentLoan(g, owner, target.binding, 1, receiver, budget);
 }
-recursive fn borrowedMember(g: Generator&, m: const Module&, receiver: u32, field: u32, raw: u32, applied: bool, budget: i64&, copied: bool = false, position: i64 = 0, argument: u32 = 0) -> u32 {
+recursive fn borrowedMember(g: Generator&, m: const Module&, receiver: u32, field: u32, raw: u32, applied: bool, budget: i64&, argument: uniq::MemberArgument = uniq::MemberArgument {}) -> u32 {
     let name, known = g.types.fieldNameOf(m, field, true);
     if known {
         var record = receiver;
@@ -1154,8 +1157,8 @@ recursive fn borrowedMember(g: Generator&, m: const Module&, receiver: u32, fiel
     if !found || !g.hasUnit(target.unit) { return uniq::unknown_borrow; }
     g.recordInlined(target.unit, target.binding);
     let owner .= g.units[target.unit - 1];
-    if position == 0 { return uniq::argumentLoan(g, owner, target.binding, 0, receiver, budget, copied); }
-    return uniq::argumentLoan(g, owner, target.binding, position, argument, budget);
+    if argument.position == 0 { return uniq::argumentLoan(g, owner, target.binding, 0, receiver, budget); }
+    return uniq::memberArgument(g, owner, target.binding, argument, budget);
 }
 fn dispatchTargetForReceiver(g: Generator&, m: const Module&, core_ty: u32, lowered_ty: Ty, member: u32, operator: Operator) -> BindingRef, bool, bool {
     if core_ty != 0 && core_ty < m.types.nodes.len {

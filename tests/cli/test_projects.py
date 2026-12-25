@@ -452,6 +452,36 @@ io run (n: U32): U32 =>
     def test_typed_owner_follows_accessor_edits(self):
         self.follow_accessor_edits("row: #[U32]")
 
+    def test_generic_method_argument_copy_tracks_imported_edits(self):
+        helper = self.tmp / "rows.sq"
+        accessor = """pub func first x -> y =>
+  let saved = @copy y
+  return x.choose saved
+"""
+        helper.write_text(accessor)
+        self.entry.write_text("""import * as rows from "./rows"
+type Box a is data = $Box { value: a }
+func Box.choose (box: Box a) -> other => other.at 0
+func grow (own row) => row.push 9u32
+func edit x -> y => grow (rows.first x y)
+io run (n: U32): U32 =>
+  let base = #[n]
+  let next = edit ($Box { value: n }) #[base]
+  return 10 * base.length + next.length
+""")
+        with self.session() as server:
+            built = server.build()
+            self.assertTrue(built.success, built.diagnostics)
+            self.wasm.write_bytes(built.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), "12")
+            sources = {helper: accessor.replace("@copy y", "y")}
+            edited = server.build(sources=sources)
+            self.assertFalse(edited.success)
+            self.assertEqual(edited.diagnostics[0]["code"], "own_argument")
+            with self.session() as cold:
+                self.assertEqual(cold.build(sources=sources).diagnostics, edited.diagnostics)
+            self.assertEqual(server.build().wasm, built.wasm)
+
     def test_generic_callback_ownership_tracks_imported_edits(self):
         helper = self.tmp / "rows.sq"
         accessor = "pub func first xs => (xs.at 0).copy\n"

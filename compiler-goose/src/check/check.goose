@@ -7702,6 +7702,9 @@ recursive fn finishGlobal(self_:Engine&,frame:const GlobalFrame&,value:u32)->Err
   if selector == 0 && self_.diagnostics.len == frame.initializer_diagnostics { selector = ownershipOperator(self_, definition); }
   if selector == 0 && self_.diagnostics.len == frame.initializer_diagnostics && self_.bindings[binding].named_function {
    selector = copiedResult(self_, definition.body);
+   if selector != squid_check_capability_flow::copied_result {
+    self_.bindings[binding].capability_parameters.copied_inputs = copiedInputs(self_, definition.body);
+   }
   }
   if selector != 0 { self_.bindings[binding].capability_parameters.direct_op = selector; }
  }

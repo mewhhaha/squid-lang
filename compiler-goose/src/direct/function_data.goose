@@ -2666,7 +2666,7 @@ fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
         if !ownsArray(g, given, walked) { continue; }
         if named {
             if uniq::argumentLoan(g, g.units[target.unit - 1], target.binding, at, given, budget) != 0 { return true; }
-        } else if g.borrowedMember(m, receiver, field, raw, true, budget, false, at + 1, given) != 0 { return true; }
+        } else if g.borrowedMember(m, receiver, field, raw, true, budget, uniq::MemberArgument { position: at + 1, source: given }) != 0 { return true; }
     }
     return false;
 }
@@ -2743,7 +2743,7 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         if argument == member.a { return holdsArray(g, receiver); }
         let value, problem = g.types.lower(m, m.typeOf(argument), f.env);
         if problem != Error.none { g.dropFailure(); return true; }
-        return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, false, count - position, value) != 0;
+        return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, uniq::MemberArgument { position: count - position, source: value }) != 0;
     }
     var target = BindingRef { 0, 0 };
     if member.tag == core::Tag.associated {
@@ -2776,6 +2776,30 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
     // The callee can put an input that it takes over into its result.
     if position < 32 && (uniq::readerOwnMask(owner, target.binding) >> (position as! u32)) & 1 != 0 { return holdsArray(g, receiver); }
     if isTraitMember(g, target) { return false; }
+    if member.tag == core::Tag.call && owner.binding(target.binding).scheme.obligations.len != 0 {
+        let arguments = m.call(head).arguments;
+        if arguments.len > 1 {
+            // Some arguments are still generic during inference. Leave
+            // those slots unknown. Only a path that needs one of them
+            // should keep a loan alive.
+            var known: u32[16] = [0;16];
+            var formal = owner.binding(target.binding).scheme.root;
+            for child in arguments {
+                let arrow = owner.types.node(formal);
+                if arrow.tag != types::Tag.function { break; }
+                let ty, problem = g.types.lower(m, m.typeOf(child), f.env);
+                if problem != Error.none { g.dropFailure(); }
+                else { uniq::rememberInput(g, owner, target.binding, uniq::unwrapUsage(owner, arrow.a), ty, known); }
+                formal = arrow.b;
+            }
+            if uniq::borrowVariable(owner, formal) {
+                let result, problem = g.types.lower(m, m.typeOf(head), f.env);
+                if problem != Error.none { g.dropFailure(); }
+                else { uniq::rememberInput(g, owner, target.binding, formal, result, known); }
+            }
+            return uniq::argumentLoan(g, owner, target.binding, position, receiver, budget, known[..]) != 0;
+        }
+    }
     return uniq::argumentLoan(g, owner, target.binding, position, receiver, budget) != 0;
 }
 // Direct field projection from a boxed array element (`arr[i].f1.f2`) without
