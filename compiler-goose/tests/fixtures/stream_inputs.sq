@@ -48,3 +48,20 @@ io adjusted (n: U32): U32 =>
   return do (@effect.provider Adjust.increase (func x => x + 2u32)):
     use total <- sum_if (iter.range 0 n |> iter.map Adjust.increase) true
     return total
+
+type Window is data = $Window { samples: &[U8], bias: U32 }
+
+func Window.drive_steps (window: Window): [U32] => produce:
+  for byte in window.samples:
+    yield byte.to_u32 + window.bias
+
+io readings (input: #[U8]): U32 =>
+  let host = $Window { samples: &input[..], bias: 3 }
+  let local = #[9u8, 4, 7]
+  let guest = $Window { samples: &local[1..], bias: 5 }
+  let sum = 0u32
+  for x in host:
+    sum := self * 31 + x
+  for y in guest:
+    sum := self * 31 + y
+  return sum

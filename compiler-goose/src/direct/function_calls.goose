@@ -3948,7 +3948,7 @@ fn plainFactoryCaptures(g: Generator&, tm: const Module&, params: const core::Pa
         for param, at in params {
             if param.binding != binding { continue; }
             let ty = g.s.vals[direct.start + at].ty;
-            if tagOf(g, ty) != wasmty::Tag.view && !lambdaPlainCapture(g, ty, 0) { return false; }
+            if !lambdaPlainCapture(g, ty, 0, true) { return false; }
             found = true;
             break;
         }

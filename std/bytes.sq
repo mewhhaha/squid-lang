@@ -529,6 +529,18 @@ pub func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
   let next_cbase = if mask != 0 then cbase else if nl_pos < n and cbase <= nl_pos and nl_pos < cbase + 16 then cbase + 16 else next_idx
   return $Just (source.slice_clamped start end, $Lines { source, index: next_idx, chunk_base: next_cbase, mask })
 
+pub func Lines.drive_steps (cursor: Lines): [&[U8]] => produce:
+  let source = cursor.source.slice_clamped cursor.index cursor.source.length
+  let start = 0u32
+  for lf in byte_offsets 10u8 source:
+    let end = lf
+    if lf > start and source[lf - 1] == 13u8:
+      end := self - 1
+    yield &source[start..end]
+    start := lf + 1
+  if start < source.length:
+    yield &source[start..]
+
 // Zero-allocation lazy iterator splitting a borrowed byte view on a single delimiter byte.
 pub type SplitByte is data = $SplitByte { source: &[U8], delim: U8, index: U32, done: Bool }
 
@@ -551,6 +563,15 @@ pub func SplitByte.next (cursor: SplitByte): Maybe (&[U8], SplitByte) =>
       return $Just (source.slice_clamped start hit, $SplitByte { source, delim: cursor.delim, index: hit + 1, done: false })
     $Nothing =>
       return $Just (source.slice_clamped start n, $SplitByte { source, delim: cursor.delim, index: n, done: true })
+
+pub func SplitByte.drive_steps (cursor: SplitByte): [&[U8]] => produce:
+  if not cursor.done:
+    let source = cursor.source.slice_clamped cursor.index cursor.source.length
+    let start = 0u32
+    for hit in byte_offsets cursor.delim source:
+      yield &source[start..hit]
+      start := hit + 1
+    yield &source[start..]
 
 // Zero-allocation lazy iterator splitting a borrowed byte view on ASCII whitespace.
 pub type SplitWhitespace is data = $SplitWhitespace { source: &[U8], index: U32 }
@@ -665,6 +686,7 @@ pub func U64SepTokens.next (cursor: U64SepTokens): Maybe ((U64, U8), U64SepToken
       v := self * 10u64 + d.to_u64
     return $Just ((v, sep), $U64SepTokens { source, cbase: pos, cur_off: 0, sep_mask: 0, digits })
 
+@[inline]
 pub func parse_u32_view (buf: &[U8]): Maybe U32 =>
   let n = buf.length
   if n == 0:
@@ -677,6 +699,10 @@ pub func parse_u32_view (buf: &[U8]): Maybe U32 =>
         return $Nothing
       acc := self * 10 + d
     return $Just acc
+  return parse_wide_u32 buf
+
+@[noinline]
+func parse_wide_u32 (buf: &[U8]): Maybe U32 =>
   let acc: U64 = 0
   for b in buf:
     let d = U8.to_u32 b - 48
@@ -690,15 +716,7 @@ pub func parse_u32_view (buf: &[U8]): Maybe U32 =>
 pub func parse_u32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U32 =>
   if start >= end or end > buf.length:
     return $Nothing
-  let acc: U64 = 0
-  for i in start..end:
-    let d = U8.to_u32 buf[i] - 48
-    if d > 9:
-      return $Nothing
-    acc := self * 10 + U32.to_u64 d
-    if U64.to_u32 (acc >> 32u64) != 0:
-      return $Nothing
-  return $Just (U64.to_u32 acc)
+  return parse_u32_view (&buf[start..end])
 
 pub func parse_i32_view (buf: &[U8]): Maybe I32 =>
   if buf.length == 0:
@@ -1733,6 +1751,21 @@ pub func count_byte_view (needle: U8) -> (buf: &[U8]): U32 =>
 pub func count_byte (needle: U8) -> (buf: Bytes): U32 =>
   return count_byte_view needle (&buf[0..buf.length])
 
+/// Offsets where `needle` occurs, in increasing order.
+@[inline]
+pub func byte_offsets (needle: U8) -> (buf: &[U8]): [U32] => produce:
+  let n = buf.length
+  let v = simd.u8_splat needle
+  let base = 0u32
+  while base <= n and n - base >= 16:
+    let mask = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 base buf) v)
+    for bit in mask.ones:
+      yield base + bit
+    base := self + 16
+  for i in base..n:
+    if buf[i] == needle:
+      yield i
+
 /// Fold over every byte offset in `buf` equal to `needle` using 16-byte SIMD scan + `.ones`.
 @[inline]
 pub func fold_matches_view (needle: U8)
@@ -1740,19 +1773,9 @@ pub func fold_matches_view (needle: U8)
   -> (init: own acc)
   -> (step: own acc -> (U32 -> acc ! {| e})): acc ! {| e} =>
     let state = init
-    let n = buf.length
-    let v = simd.u8_splat needle
-    let blocks = n >> 4
-    for b in 0..blocks:
-      let base = b << 4
-      let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 base buf) v)
-      for bit in m.ones:
-        use next <- step state (base + bit)
-        state := next
-    for i in (blocks << 4)..n:
-      if buf[i] == needle:
-        use next <- step state i
-        state := next
+    for i in byte_offsets needle buf:
+      use next <- step state i
+      state := next
     return state
 
 @[inline]
@@ -1765,17 +1788,8 @@ pub func fold_matches (needle: U8)
 /// Visit every byte offset in `buf` equal to `needle` using 16-byte SIMD scan + `.ones`.
 @[inline]
 pub func for_each_byte_view (needle: U8) -> (buf: &[U8]) -> (visit: U32 -> () ! {| e}): () ! {| e} =>
-  let n = buf.length
-  let v = simd.u8_splat needle
-  let blocks = n >> 4
-  for b in 0..blocks:
-    let base = b << 4
-    let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 base buf) v)
-    for bit in m.ones:
-      use visit (base + bit)
-  for i in (blocks << 4)..n:
-    if buf[i] == needle:
-      use visit i
+  for i in byte_offsets needle buf:
+    use visit i
   return ()
 
 @[inline]
@@ -2095,44 +2109,44 @@ pub func compact_translate_view (lut: AsciiLut) -> (buf: &[U8]): Bytes =>
       pos := self + 1
   return Array.truncate out pos
 
-/// Fold every decimal `U32` line in `input` with a speculative SIMD 3-digit LF fast path
-/// (8 integers per 32-byte iteration) and automatic fallback to general LF/CRLF parsing.
-/// Returns `$Nothing` if any line is not a valid `U32`.
+/// Parse one decimal U32 per line. Blank, malformed and overflowing lines yield
+/// `$Nothing`. A final LF doesn't add a line and CRLF counts as one separator.
+pub func u32_lines (input: &[U8]): [Maybe U32] => produce:
+  let n = input.length
+  // Decode four three-digit records per vector until the first mixed block.
+  let offset = 0u32
+  if n >= 16 and input[3] == 10u8:
+    let sub_mask = (0x0a30_3030_0a30_3030u64, 0x0a30_3030_0a30_3030u64)
+    let upper = (0x0009_0909_0009_0909u64, 0x0009_0909_0009_0909u64)
+    let weights = simd.u32x4_as_i16x8 (simd.u32_splat 0x0001_0064)
+    let block_count = n >> 4
+    offset := block_count << 4
+    for block in 0..block_count:
+      let off = block << 4
+      let d0 = simd.u8_sub (simd.load_u8x16 off input) sub_mask
+      if simd.u64_any_true (simd.u8_gt d0 upper):
+        offset := off
+        break
+      let even = simd.u16_and d0 (simd.u16_splat 255)
+      let odd = simd.u16_shr 8 d0
+      let hundreds_ones = simd.i32_dot_i16 even weights
+      let tens = simd.u16_mul odd (simd.u16_splat 10)
+      let (a, b, c, d) = simd.u32_add hundreds_ones (simd.u16x8_as_u32x4 tens)
+      yield $Just a
+      yield $Just b
+      yield $Just c
+      yield $Just d
+  for line in lines (input.slice_clamped offset n):
+    yield parse_u32_view line
+
+/// Stop at the first invalid line, without calling `step` for it or later lines.
 @[inline]
 pub func fold_u32_lines (input: &[U8])
   -> (init: own acc)
   -> (step: own acc -> (U32 -> acc ! {| e})): Maybe acc ! {| e} =>
     let state = init
-    let n = input.length
-    if n == 0:
-      return $Just state
-    let offset = 0u32
-    if n >= 16 and input[3] == 10u8:
-      let sub_mask = (0x0a30_3030_0a30_3030u64, 0x0a30_3030_0a30_3030u64)
-      let upper = (0x0009_0909_0009_0909u64, 0x0009_0909_0009_0909u64)
-      let shuf_d01 = (0xff0c_ff08_ff04_ff00u64, 0xff0d_ff09_ff05_ff01u64)
-      let shuf_d2 = (0xff0e_ff0a_ff06_ff02u64, 0xffff_ffff_ffff_ffffu64)
-      let weights = (0x0064_0064_0064_0064u64, 0x000a_000a_000a_000au64)
-      let block_count = n >> 4
-      let failed_fast = false
-      for block in 0..block_count:
-        let off = block << 4
-        let d0 = simd.u8_sub (simd.load_u8x16 off input) sub_mask
-        if simd.u64_any_true (simd.u8_gt d0 upper):
-          offset := off
-          failed_fast := true
-          break
-        let s0 = simd.i16_add (simd.i16_mul (simd.u8_swizzle d0 shuf_d01) weights) (simd.u8_swizzle d0 shuf_d2)
-        let (p0, _) = simd.i16_add s0 (simd.u64_shuffle (1, 0) s0 s0)
-        let packed = p0
-        for _ in 0..4:
-          use next <- step state (packed.to_u32 & 0xffff)
-          state := next
-          packed := self >> 16u64
-      if not failed_fast:
-        offset := block_count << 4
-    for line in lines (input.slice_clamped offset n):
-      let $Just v = parse_u32_view line else:
+    for parsed in u32_lines input:
+      let $Just v = parsed else:
         return $Nothing
       use next <- step state v
       state := next

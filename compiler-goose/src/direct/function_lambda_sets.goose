@@ -75,25 +75,25 @@ recursive fn sameTyUpToDomains(g: const Generator&, a: Ty, b: Ty, depth: i64) ->
     }
 }
 
-// Whether a capture of type `ty` has an identical, self-contained closure
-// environment layout independent of the creation context (rejecting `view`
-// because of `host_ro` memory-bank tags, `cell`, providers, `never`, and
-// recursive nominals).
-recursive fn lambdaPlainCapture(g: Generator&, ty: Ty, depth: i64) -> bool {
+// Dispatching a stored closure requires a self-contained layout. A factory
+// inlined at its creation site keeps the original locals and their memory
+// bank tags, including views inside products and nominal payloads.
+recursive fn lambdaPlainCapture(g: Generator&, ty: Ty, depth: i64, at_creation: bool = false) -> bool {
     if depth > 16 || !g.types.concrete(ty, 0) { return false; }
     let n = g.types.node(ty);
     match n.tag {
         unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, domain, function => { return true; },
+        view => { return at_creation; },
         array, packed, seq, ref, link => { return lambdaPlainCapture(g, n.a, depth + 1); },
         tuple => {
             for item in g.types.tupleItems(ty) {
-                if !lambdaPlainCapture(g, item, depth + 1) { return false; }
+                if !lambdaPlainCapture(g, item, depth + 1, at_creation) { return false; }
             }
             return true;
         },
         record => {
             for at in 0..(n.b as i64) {
-                if !lambdaPlainCapture(g, g.types.recordField(ty, at).ty, depth + 1) { return false; }
+                if !lambdaPlainCapture(g, g.types.recordField(ty, at).ty, depth + 1, at_creation) { return false; }
             }
             return true;
         },
@@ -103,7 +103,7 @@ recursive fn lambdaPlainCapture(g: Generator&, ty: Ty, depth: i64) -> bool {
             let cases, cerr = g.types.variants(ty);
             if cerr != Error.none { return false; }
             for payload in g.types.variantPayloads(cases) {
-                if !lambdaPlainCapture(g, payload, depth + 1) { return false; }
+                if !lambdaPlainCapture(g, payload, depth + 1, at_creation) { return false; }
             }
             return true;
         },
