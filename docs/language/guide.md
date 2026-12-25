@@ -517,6 +517,25 @@ that is never read inside that block is rejected with `dead_rebinding`. Rebind
 with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
+A loop inside such a block cannot change an array from outside it either. The
+compiler reports `outer_update`. Build the array in the block and return it:
+
+```squid
+func evens (limit: U32): #[U32] =>
+  let found = do:
+    let kept: #[U32] = #[]
+    for i in 0..limit:
+      if i % 2 == 0: kept := self.push i
+    return kept
+  return found
+```
+
+To add to an array that exists already, start with `@copy` of it inside the
+block, or leave out the `do:`.
+
+The same holds for `region:`. Loops over a producer such as `xs.iter` or
+`(0..6).step 2` are not checked yet, and still change the outer value.
+
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
 `region:` or a field of a `#for ... in #fields` builder); a loop creates no new result scope. `break` / `break[label]`
 exits the target loop and carries its latest local values into the statements

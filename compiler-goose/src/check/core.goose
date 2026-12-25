@@ -494,7 +494,7 @@ struct ProcessDecl {
     reply_type: types::Id = 0,
     span: Span = Span { start: 0, end: 0, .. }
 }
-enum Code { unchecked, unsupported, unresolved_binding, invalid_call, complexity, aliased_update, spent_value, own_argument, own_function_value, result_not_owned, lent_result_value, kept_value, parallel_mutable_capture, stream_escape, stream_state, loop_ownership }
+enum Code { unchecked, unsupported, unresolved_binding, invalid_call, complexity, aliased_update, spent_value, own_argument, own_function_value, result_not_owned, lent_result_value, kept_value, parallel_mutable_capture, stream_escape, stream_state, loop_ownership, outer_update }
 struct Diagnostic {
     code: Code,
     span: Span
@@ -606,6 +606,7 @@ fn message(self_: Diagnostic) -> const u8[:] {
         own_function_value => { return "A function that takes over a parameter must be given all its arguments in one call; given only some, it would hold that value for any number of calls"; },
         stream_state => { return "A consumer can keep borrowed items in the stream state. Use `produce` or keep the state type generic and pass it only to the consumer."; },
         loop_ownership => { return "This loop gets its items from a producer, or may in a generic function, and a producer takes over every value the loop updates. A borrowed parameter or a local that something else holds cannot be given away: update a local copy of the part that changes and rebuild the value after the loop, or mark the parameter `own`. If the parameter is a plain number, annotate its type"; },
+        outer_update => { return "This changes an array from outside a block that keeps its own scope, such as `do:`, so the change would show under the outer name. Return the new value from the block and bind it outside, or start with values.copy inside the block"; },
         stream_escape => { return "A stream or a function that captures it can run only once. Use it locally, collect the items, or create a fresh stream inside the callback."; },
         parallel_mutable_capture => { return "A parallel spark or par_reduce can only capture frozen (*T), borrowed view (&[T]), or scalar values, not mutable owners"; },
     }
@@ -1224,6 +1225,7 @@ fn codeCode(value: Code) -> u32 {
         stream_escape => { return 13; },
         stream_state => { return 14; },
         loop_ownership => { return 15; },
+        outer_update => { return 16; },
     }
 }
 

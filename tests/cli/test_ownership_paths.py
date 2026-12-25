@@ -2836,6 +2836,78 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
 """)
         self.assertEqual(cli("run", self.module, "run", "7"), "3")
 
+    def test_a_loop_in_a_block_leaves_an_outer_array_alone(self):
+        # `do:` keeps its own scope, so the outer name must keep the old array.
+        source = "io run (n: U32): U32 =>\n  let out: #[U32] = #[n]\n  BODY\n"
+        for body, returned, answer in [
+            ("let d = do:\n    for y in 0..3:\n      out := self.push y\n    return out.length\n  return d * 10 + out.length",
+             "let d = do:\n    let mine = @copy out\n    for y in 0..3:\n      mine := self.push y\n    return mine.length\n  return d * 10 + out.length", "41"),
+            ("do:\n    for y in 0..3:\n      out := self.push y\n  return out.length",
+             "let more = do:\n    let more: #[U32] = #[]\n    for y in 0..3:\n      more := self.push y\n    return more\n  return out.length + more.length", "4"),
+            ("let d = do:\n    for y in 0..1:\n      out[y] := 9\n    return 1u32\n  return d + out[0]",
+             "for y in 0..1:\n    out[y] := 9\n  let d = 1u32\n  return d + out[0]", "10"),
+            ("let d = do:\n    for y in 0..2:\n      for z in 0..2:\n        out := self.push z\n    return 1u32\n  return d + out.length",
+             "let d = do:\n    let mine: #[U32] = #[]\n    for y in 0..2:\n      for z in 0..2:\n        mine := self.push z\n    return mine.length\n  return d + out.length", "5"),
+            ("let d = do:\n    let i = 0u32\n    while i < 2:\n      out := self.push i\n      i := self + 1\n    return i\n  return d + out.length",
+             "let d = do:\n    let i = 0u32\n    let mine: #[U32] = #[]\n    while i < 2:\n      mine := self.push i\n      i := self + 1\n    return i\n  return d + out.length", "3"),
+        ]:
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body), "outer_update")
+                self.compile(source.replace("BODY", returned))
+                self.assertEqual(cli("run", self.module, "run", "7"), answer)
+        # Nothing reads the old array after the block, so the loop may take it.
+        self.compile(source.replace("BODY", "let d = do:\n    for y in 0..3:\n      out := self.push y\n    return out\n  return d.length"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "4")
+        # The `else` leaves the function, so what follows never sees its change.
+        maybe = "let $Just x = (if n > 3 then $Nothing else $Just 3) else:"
+        self.compile(source.replace("BODY", f"{maybe}\n    for i in 0..3:\n      out := self.push i\n    return out.length\n  out[0] := x\n  return out[0]"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "4")
+        self.compile(source.replace("BODY", f"let d = do:\n    {maybe}\n      for i in 0..3:\n        out := self.push i\n      return 3u32\n    return x\n  return d + out.length"), "outer_update")
+        again = "let d = do:\n        for i in 0..3:\n          out := self.push i\n        return out.length"
+        for body in [
+            # The outer name is read after the loop that the arm leaves,
+            f"for k in 0..3:\n    if k == n:\n      {again}\n      break\n  return out.length",
+            f"for k in 0..3:\n    if k == n:\n      {again}\n      continue\n  return out.length",
+            f"for k in 0..3:\n    let $Just x = (if n > 3 then $Nothing else $Just 3) else:\n      {again}\n      break\n  return out.length",
+            # when that loop comes back,
+            f"if n > 1:\n    for k in 0..3:\n      {again}\n    return 0u32\n  return 1u32",
+            # and after the region.
+            "let d = region:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      return 3u32\n    return 4u32\n  return d + out.length",
+            "let d = region:\n    if n > 1:\n      for x := in out: x := 9\n      return out[0]\n    return 4u32\n  return d + out[0]",
+            "let g = #[#[1u32, 2]]\n  let d = do:\n    for x := in g[0]: x := 9\n    return 1u32\n  return d + g[0].at 0",
+            "let g = #[#[1u32, 2]]\n  let d = do:\n    let e = do:\n      for x := in g[0]: x := 9\n      return 1u32\n    return e + g[0].at 0\n  return d",
+            "let g = #[#[1u32, 2]]\n  let d = do:\n    let t = 0u32\n    for k in 0..2:\n      let e = do:\n        for x := in g[0]: x := x + 1\n        return 1u32\n      t := self + e\n    return t + g[0].at 0\n  return d",
+            "let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    let d = do:\n      for x := in g[0]: x := 9\n      return 1u32\n    return d + g[0].at 0\n  return f #[#[1u32, 2]]",
+            "let g = #[#[1u32, 2]]\n  for k in 0..2:\n    let d = do:\n      let t = g[0].at 0\n      for x := in g[0]: x := x + 9\n      return t\n    out := self.push d\n  return out.at 2",
+            "let g = #[#[1u32, 2], #[3]]\n  for x := in g[1]: x := 7\n  let d = do:\n    for x := in g[0]: x := 9\n    return 1u32\n  return d + g[0].at 0",
+            # One path of the arm goes on after the block.
+            "let d = do:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      if n > 2: return 5u32\n      return[run] 77u32\n    return 1u32\n  return d + out.length",
+            f"for k in 0..3:\n    let mine: #[U32] = #[1]\n    let d = do:\n      if n > 1:\n        for i in 0..3:\n          mine := self.push i\n        if k < n: return 5u32\n        break\n      return 1u32\n    out := self.push (d + mine.length)\n  return out.length",
+            # The next field sees what the last one left.
+            "let r: { x: U32, y: U32 } = #for f in #fields { x: U32, y: U32 }:\n    if n > 1:\n      let d = do:\n        for i in 0..3:\n          out := self.push i\n        return out.length\n      return d\n    return 0u32\n  return r.x + r.y",
+            "let r = { a: out, b: 1u32 }\n  let d = do:\n    for i in 0..3:\n      r.a := self.push i\n    return r.a.length\n  return d + r.a.length",
+        ]:
+            with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
+        for body, answer in [
+            ("for k in 0..3:\n    if k == 1:\n      for i in 0..3:\n        out := self.push i\n      break\n  return out.length", "4"),
+            ("for k in 0..3:\n    if k == 9: break\n    if k == 1:\n      for i in 0..3:\n        if i == 2: break\n        out := self.push i\n      return out.length\n  return out.length + 9", "3"),
+            ("let g = #[#[1u32, 2]]\n  let d = do:\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return d", "9"),
+            ("let g = #[#[1u32, 2]]\n  let d = do:\n    let e = do:\n      for x := in g[0]: x := 9\n      return g[0].at 0\n    return e + 1\n  return d", "10"),
+            ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length < 2: return 0\n    for x := in g[0]: x := 9\n    for x := in g[1]: x := 8\n    return g[0].at 0 + g[1].at 0\n  return f #[#[1u32], #[2]]", "17"),
+            ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return f #[#[1u32, 2]]", "9"),
+            ("let g = #[#[1u32, 2]]\n  for k in 0..2:\n    for x := in g[0]: x := x + 9\n  return g[0].at 0", "19"),
+            ("let g = #[#[1u32, 2], #[3]]\n  for x := in g[1]: x := 7\n  let d = do:\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return d", "9"),
+            ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    for x := in g[0]: x := 7\n    return region:\n      for x := in g[0]: x := x + 9\n      return g[0].at 0\n  return f #[#[1u32]]", "16"),
+            # What is made in the block may change until the block returns.
+            ("return do:\n    let mine: #[U32] = #[1]\n    for k in 0..9:\n      if k == n:\n        for i in 0..3:\n          mine := self.push i\n        return mine.length\n      mine := self.push k\n    return mine.length", "11"),
+            ("let d = do:\n    let mine: #[U32] = #[1]\n    if n > 1:\n      for i in 0..3:\n        mine := self.push i\n      if n > 2: return mine.length\n      return[run] 77u32\n    return mine.length\n  return d", "4"),
+            ("let r: { x: U32, y: U32 } = #for f in #fields { x: U32, y: U32 }:\n    let mine: #[U32] = #[1]\n    for k in 0..9:\n      if k == n:\n        for i in 0..3:\n          mine := self.push i\n        return mine.length\n    return 0u32\n  return r.x + r.y", "8"),
+            ("return region:\n    let mine: #[U32] = #[1, 2]\n    if n > 1:\n      for i in 0..3:\n        mine := self.push i\n      return mine.length\n    return mine.length + 9", "5"),
+        ]:
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body))
+                self.assertEqual(cli("run", self.module, "run", "7"), answer)
+
     def test_what_a_call_gives_back_is_a_value_of_its_own(self):
         main = """
 func edit (own rows: #[#[U32]]): U32 =>
