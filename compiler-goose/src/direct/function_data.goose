@@ -2601,9 +2601,10 @@ fn heldTwice(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
         let ty, error = g.types.lower(m, m.typeOf(part), f.env);
         if error != Error.none { g.dropFailure(); } else if !holdsArray(g, finalResult(g, ty)) { continue; }
         // A call that gives a handler a part of an input. See `judgeKept`.
-        if edges.len == 8 && edges[2] == part && edges[0] == edges[1] && edges[0..4] == edges[4..8] {
+        if edges.len == 8 && edges[0] == 1 && edges[1] == 1 {
+            let call = edges[2];
             let input = edges[3];
-            if canHold(g, f, m, input) && preservesBorrow(g, f, m, part, input) && givesLent(g, f, m, part) { return input; }
+            if canHold(g, f, m, input) && preservesBorrow(g, f, m, call, input) && givesLent(g, f, m, call) { return input; }
             continue;
         }
         let found = reachesInput(g, f, m, edges, true, given);
@@ -2890,6 +2891,8 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
     } else if member.tag == core::Tag.call {
         let call = m.call(head);
         target = g.resolve(m, call.target);
+        // `(nth rows) 0`
+        if position >= 0 { position = call.arguments.len + count - 1 - position; }
         for child, i in call.arguments { if child == argument { position = i; break; } }
     } else if member.tag == core::Tag.reference && position >= 0 {
         target = g.resolve(m, m.reference(head));

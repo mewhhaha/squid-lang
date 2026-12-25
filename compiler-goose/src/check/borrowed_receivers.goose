@@ -89,8 +89,9 @@ let part_limit: u32 = 32;
 // `node` ends and another name takes over the value, after its first or second
 // branch or after any round, and 3 where loop `node` starts.
 struct Read { binding: u32, node: u32, path: u32, state: u32, side: u32 = 0 }
-// A call that can give a handler a part of `input`, which something else holds.
-struct KeptCall { call: u32, input: u32 }
+// `given` goes to a handler, and `call` in it can give a part of `input`, which
+// something else holds.
+struct KeptCall { given: u32, call: u32, input: u32 }
 let no_binding: u32 = 0xffffffff;
 root struct Pass {
     // Paths, and lists of members, which share the same form.
@@ -130,6 +131,7 @@ root struct Pass {
     // Values that are given to a handler while something else holds them.
     kept: u32[>..<] = [],
     kept_calls: KeptCall[>..<] = [],
+    given: u32 = 0,
     // The prelude's `stop_with`.
     stop: core::BindingRef = core::BindingRef { .. },
     // The node that gives each name its value.
@@ -1768,12 +1770,20 @@ fn staysRead(self_: Pass&, m: const Module&, from: u32) -> bool {
     }
     return false;
 }
-// Notes that method call `call` can give a part of its input `child`, which something
+// Whether `target` is a function of this module or an imported one.
+fn isDeclared(self_: Pass&, m: const Module&, target: core::BindingRef) -> bool {
+    let binding = declaration(self_, m, target);
+    if binding == 0 { return false; }
+    if target.unit != 0 && target.unit != m.unit { return true; }
+    let body .= m.body(binding);
+    return body && body.is_function;
+}
+// Notes that call `call` can give a part of its input `child`, which something
 // else still holds.
 recursive fn lendsShared(self_: Pass&, m: const Module&, call: u32, child: u32, depth: i64) {
     if !staysShared(self_, m, child, depth + 1) { return; }
-    for known in self_.kept_calls { if known.call == call && known.input == child { return; } }
-    self_.kept_calls.push(KeptCall { call: call, input: child });
+    for known in self_.kept_calls { if known.given == self_.given && known.call == call && known.input == child { return; } }
+    self_.kept_calls.push(KeptCall { given: self_.given, call: call, input: child });
 }
 // Whether something else still holds value `id`, or a part of it, after it is
 // given to a handler, which can keep it: the caller, or a name that is read
@@ -1812,10 +1822,13 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
         // Whether `rows.at i` gives a part of `rows` depends on the types.
         apply => {
             let head = operationOf(m, id);
-            if m.node(head).tag == core::Tag.project {
+            let tag = m.node(head).tag;
+            // What a callback gives is the function's own.
+            if tag == core::Tag.project || tag == core::Tag.call || (tag == core::Tag.reference && isDeclared(self_, m, m.reference(head))) {
                 var at = id;
                 while at != head { lendsShared(self_, m, id, m.node(at).b, depth); at = m.node(at).a; }
-                lendsShared(self_, m, id, m.node(head).a, depth);
+                if tag == core::Tag.project { lendsShared(self_, m, id, m.node(head).a, depth); }
+                if tag == core::Tag.call { for child in m.call(head).arguments { lendsShared(self_, m, id, child, depth); } }
             }
         },
         _ => {},
@@ -1851,9 +1864,9 @@ fn judgeKept(self_: Pass&, m: const Module&, span: core::Span, words: u32[>..<]&
         for word in [child, 2, 0, 0, 0, child, 0, 0, 0, child] { words.push(word); }
     }
     for kept in self_.kept_calls {
-        let at = m.span(kept.call).start;
+        let at = m.span(kept.given).start;
         if at < span.start || at >= span.end { continue; }
-        for word in [kept.call, 2, 0, 0, kept.call, kept.input, 0, 0, kept.call, kept.input] { words.push(word); }
+        for word in [kept.given, 2, 1, 1, kept.call, kept.input, 1, 1, kept.call, kept.input] { words.push(word); }
     }
 }
 fn showKept(self_: Pass&, m: const Module&, id: u32) {
@@ -1863,11 +1876,13 @@ fn showKept(self_: Pass&, m: const Module&, id: u32) {
         let result = closureResult(m, n.b);
         if !isOpen(m, m.typeOf(result)) { return; }
         if self_.first_sources.len == 0 { collect(self_, m); }
+        self_.given = result;
         if staysShared(self_, m, result) { self_.kept.push(result); }
         return;
     }
     if n.tag != core::Tag.apply || m.node(operationOf(m, id)).tag != core::Tag.operation_value || !isOpen(m, m.typeOf(n.b)) { return; }
     if self_.first_sources.len == 0 { collect(self_, m); }
+    self_.given = n.b;
     if staysShared(self_, m, n.b) { self_.kept.push(n.b); }
 }
 fn showFresh(self_: Pass&, m: const Module&, id: u32, child: u32, binding: u32, index: i64, count: i64, shown: u32[>..<]&, std: const u32[:]) {
@@ -1918,7 +1933,7 @@ fn mark(owner: payload::Owner&, m: Module&, in_std: bool, std: const u32[:], sto
     var pass = Pass { stop: stop, .. };
     if !in_std { for index in 1..m.nodes.len { showLent(pass, m, index as! u32, shown, std); showKept(pass, m, index as! u32); } }
     shown.append(pass.kept[..]);
-    for kept in pass.kept_calls { shown.push(kept.call); }
+    for kept in pass.kept_calls { shown.push(kept.given); }
     if !needed && shown.len == 0 && members.len == 0 { return Error.none; }
     if shown.len != 0 || members.len != 0 { uniq::sharingTypes(m, pass.kinds); }
     if pass.first_sources.len == 0 { collect(pass, m); }

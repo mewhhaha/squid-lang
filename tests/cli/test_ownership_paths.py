@@ -2441,6 +2441,10 @@ func make (own x: a): #[a] => collect (func () => return use work (@copy x))
             (answer, "use q <- Get.get 0\n  return #[p, q]", None, "kept_value"),
             (put, "use Bag.put (r.at 0)\n  use Bag.put (r.at 0)", "use Bag.put (@copy (r.at 0))\n  use Bag.put (@copy (r.at 0))", "kept_value"),
             (put.replace("#[x]", "#[{ v: x }]"), "use Bag.put (r.at 0).v\n  use Bag.put (r.at 0).v", "use Bag.put (@copy (r.at 0).v)\n  use Bag.put (@copy (r.at 0).v)", "kept_value"),
+            (put.replace("func work", "func nth (r: #[t]) -> (i: U32): t => r.at i\nfunc work"), "use Bag.put (0u32 |> nth r)\n  use Bag.put (0u32 |> nth r)",
+             "use Bag.put (@copy (0u32 |> nth r))\n  use Bag.put (@copy (0u32 |> nth r))", "kept_value"),
+            (put.replace("func work", "func ident (r: t): t => r\nfunc work"), "use Bag.put (x |> ident)\n  use Bag.put (x |> ident)",
+             "use Bag.put (@copy (x |> ident))\n  use Bag.put (@copy (x |> ident))", "kept_value"),
             (put, "for i in 0..2:\n    use Bag.put (r.at 0)", "for i in 0..2:\n    use Bag.put (@copy (r.at 0))", "kept_value"),
         ]:
             source = source.replace("ANSWER", "c.at i")
@@ -2477,6 +2481,20 @@ io run (n: U32): U32 =>
   return rows.length
 """)
         self.assertEqual(cli("run", self.module, "run", "7"), "42")
+        # Numbers out of a row that holds an array.
+        self.compile(put.split("func work")[0] + """func work (r: #[{ id: a, rows: #[#[a]], name: #[U8] }]): Unit ! { Bag a } =>
+  for i in 0..r.length:
+    use Bag.put (r.at i).id
+    let q = r.at i
+    use Bag.put q.id
+    use Bag.put ((q.rows.at 0).at 0)
+  return ()
+io run (n: U32): U32 =>
+  let kept = collect (func () => return use work #[{ id: n, rows: #[#[n + 1]], name: #[] }])
+  if kept.length != 3: return 0
+  return kept[0] + kept[1] + kept[2]
+""")
+        self.assertEqual(cli("run", self.module, "run", "7"), "22")
         # Branches that never meet do not add up.
         self.compile("func make (own x: a) -> (n: U32): #[a] =>\n"
             + "".join(f"  if n == {i + 10}: return #[x, @copy x]\n" for i in range(80))
