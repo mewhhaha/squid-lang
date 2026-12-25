@@ -2611,10 +2611,10 @@ fn heldTwice(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
         // Something else holds this part of what a handler gets, or the input of
         // a call that can give it. See `judgeKept`.
         if edges.len >= 8 && edges[0] == 1 && edges[1] == 1 {
-            var lent = edges[2] == 0 || lendsInput(g, f, m, edges[2], edges[3]);
+            var lent = if edges[2] == 0 { canHold(g, f, m, edges[3]) } else { lendsInput(g, f, m, edges[2], edges[3]) };
             // `clone (first rows)` gives nothing of `rows`.
             for index in 2..edges.len / 4 { lent = lent && lendsInput(g, f, m, edges[index * 4 + 2], edges[index * 4 + 3]); }
-            if lent { return edges[3]; }
+            if lent { return if edges[2] == 0 { part } else { edges[3] }; }
             continue;
         }
         let found = reachesInput(g, f, m, edges, true, given);

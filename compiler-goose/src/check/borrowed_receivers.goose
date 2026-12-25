@@ -1818,6 +1818,49 @@ recursive fn partShared(self_: Pass&, m: const Module&, child: u32, depth: i64) 
     self_.kept_part = part;
     return shared;
 }
+// Whether the part `path` of `id` is a copy: `row` in `(name, @copy row)`.
+recursive fn isCopiedPart(self_: const Pass&, m: const Module&, id: u32, path: u32, depth: i64 = 0) -> bool {
+    if isCopy(m, id) { return true; }
+    if path == 0 || depth > 16 { return false; }
+    let n = m.node(id);
+    let step = self_.steps[path];
+    match n.tag {
+        product => {
+            let values = m.children(id);
+            return stepPart(step.key) == position && step.key / 4 < values.len && isCopiedPart(self_, m, values[step.key / 4], step.next, depth + 1);
+        },
+        record => {
+            let values = m.children(id);
+            let shape = m.types.node(m.typeOf(id));
+            if shape.tag != types::Tag.record || values.len != shape.b { return false; }
+            let destinations = m.extra[n.c..n.c + n.b];
+            for value, index in values {
+                if stepKey(field, m.types.recordField(shape, destinations[index]).name) == step.key { return isCopiedPart(self_, m, value, step.next, depth + 1); }
+            }
+        },
+        construct => {
+            if stepPart(step.key) == field { return isCopiedPart(self_, m, n.b, path, depth + 1); }
+            return step.key == stepKey(payload_of, n.a) && isCopiedPart(self_, m, n.b, step.next, depth + 1);
+        },
+        if_value => { return isCopiedPart(self_, m, n.b, path, depth + 1) && isCopiedPart(self_, m, n.c, path, depth + 1); },
+        match_ => {
+            for arm in m.matchArms(id) { if !isCopiedPart(self_, m, arm.body, path, depth + 1) { return false; } }
+            return true;
+        },
+        block_ => {
+            var exit = exitFor(self_.results, id);
+            if exit == 0 { return false; }
+            while exit != 0 {
+                if !isCopiedPart(self_, m, m.node(exit).a, path, depth + 1) { return false; }
+                exit = exitFor(self_.next_results, exit);
+            }
+            return true;
+        },
+        return_ => { return isCopiedPart(self_, m, n.a, path, depth + 1); },
+        _ => {},
+    }
+    return false;
+}
 // Looks for what something else still holds of value `id` after it is given to
 // a handler, which can keep it: the caller, or a name that is read again. Notes
 // each such part. For the input of a call it says whether there is one.
@@ -1825,7 +1868,7 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
     let n = m.node(id);
     if depth > 16 || !isOpen(m, n.ty) || isCopy(m, id) { return false; }
     self_.kept_steps += 1;
-    if self_.kept_steps > most_kept { return heldPart(self_); }
+    if self_.kept_steps > most_kept { return heldPart(self_, id); }
     var shared = false;
     match n.tag {
         array, product, record => {
@@ -1871,7 +1914,10 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
     }
     let piece = self_.piece;
     var root = id;
+    // The fields that are read first, from the name on.
+    var path: u32 = 0;
     while root != 0 && m.node(root).tag != core::Tag.reference {
+        if m.node(root).tag == core::Tag.project && selected(m, root) == Selection.field { path = prepend(self_, projectionKey(m, m.node(root).b), path); } else { path = 0; }
         if root != id {
             self_.piece = true;
             // `(rows.at i).name`
@@ -1882,7 +1928,7 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
     if root != 0 {
         if root != id { self_.piece = true; }
         let mark = m.node(root).borrow;
-        if mark == core::read_again || (mark == core::read_repeatedly && staysRead(self_, m, root)) { self_.piece = piece; return heldPart(self_); }
+        if mark == core::read_again || (mark == core::read_repeatedly && staysRead(self_, m, root)) { self_.piece = piece; return heldPart(self_, root); }
         // `let y = x`, or a row of `rows`: the other name holds it as well.
         let name = m.localBinding(root);
         var at = if name < self_.first_sources.len { self_.first_sources[name] } else { 0 };
@@ -1891,19 +1937,24 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
             at = source.next;
             if source.origin != Origin.node || source.inside || source.target == root { continue; }
             let whole = self_.piece;
+            var part = path;
+            var left = source.prefix.len;
+            while left > 0 { left -= 1; part = prepend(self_, self_.prefixes[source.prefix.start + left], part); }
+            // In `let (a, b) = (name, @copy row)` nothing else holds `b`.
+            if part != 0 && part != too_deep && isCopiedPart(self_, m, source.target, part) { continue; }
             if source.prefix.len != 0 { self_.piece = true; }
             if staysShared(self_, m, source.target, depth + 4) { shared = true; }
             self_.piece = whole;
         }
     }
     self_.piece = piece;
-    if isBorrowed(self_, m, id) { return heldPart(self_); }
+    if isBorrowed(self_, m, id) { return heldPart(self_, id); }
     return shared;
 }
-// Something else holds the part in question.
-fn heldPart(self_: Pass&) -> bool {
+// Something else holds the part in question, or the value `held` that it is in.
+fn heldPart(self_: Pass&, held: u32) -> bool {
     if self_.of_call { return true; }
-    noteKept(self_, KeptPart { part: self_.kept_part, call: 0, input: self_.kept_part });
+    noteKept(self_, KeptPart { part: self_.kept_part, call: 0, input: held });
     return false;
 }
 // The values that a function gives to operations, or answers one with, while

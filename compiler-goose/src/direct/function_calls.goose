@@ -163,7 +163,7 @@ fn keptPart(m: const Module&, mark: u32, part: u32) -> bool {
     let words = m.borrowedIf(mark);
     var at: i64 = 0;
     while at < words.len {
-        if words[at + 1] >= 2 && words[at + 2] == 1 && words[at + 3] == 1 && words[at + 5] == part { return true; }
+        if words[at + 1] >= 2 && words[at + 2] == 1 && words[at + 3] == 1 && part == (if words[at + 4] == 0 { words[at] } else { words[at + 5] }) { return true; }
         at += 2 + (words[at + 1] as i64) * 4;
     }
     return false;

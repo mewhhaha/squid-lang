@@ -2690,6 +2690,10 @@ func make (own x: a): #[a] => collect (func () => return use work (@copy x))
             (put.replace("func work", "func ident (r: t): t => r\nfunc work"), "use Bag.put (x |> ident)\n  use Bag.put (x |> ident)",
              "use Bag.put (@copy (x |> ident))\n  use Bag.put (@copy (x |> ident))", "kept_value"),
             (put, "for i in 0..2:\n    use Bag.put (r.at 0)", "for i in 0..2:\n    use Bag.put (@copy (r.at 0))", "kept_value"),
+            # One part of a pair does not hold what the other part holds.
+            (put, "let (p, q) = (r.at 0, r.at 0)\n  use Bag.put q\n  use Bag.put (@copy p)", "let (p, q) = (r.at 0, @copy (r.at 0))\n  use Bag.put q\n  use Bag.put (@copy p)", "kept_value"),
+            (put, "let s = { id: r, row: r.at 0 }\n  use Bag.put s.row\n  use Bag.put (@copy (r.at 0))",
+             "let s = { id: r, row: @copy (r.at 0) }\n  use Bag.put s.row\n  use Bag.put (@copy (r.at 0))", "kept_value"),
         ]:
             source = source.replace("ANSWER", "c.at i")
             with self.subTest(body=body):
