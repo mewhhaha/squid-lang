@@ -2661,6 +2661,27 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
         self.compile(source.replace("BODY", f"{maybe}\n    for i in 0..3:\n      out := self.push i\n    return out.length\n  out[0] := x\n  return out[0]"))
         self.assertEqual(cli("run", self.module, "run", "7"), "4")
         self.compile(source.replace("BODY", f"let d = do:\n    {maybe}\n      for i in 0..3:\n        out := self.push i\n      return 3u32\n    return x\n  return d + out.length"), "outer_update")
+        again = "let d = do:\n        for i in 0..3:\n          out := self.push i\n        return out.length"
+        for body in [
+            # The outer name is read after the loop that the arm leaves,
+            f"for k in 0..3:\n    if k == n:\n      {again}\n      break\n  return out.length",
+            f"for k in 0..3:\n    if k == n:\n      {again}\n      continue\n  return out.length",
+            f"for k in 0..3:\n    let $Just x = (if n > 3 then $Nothing else $Just 3) else:\n      {again}\n      break\n  return out.length",
+            # when that loop comes back,
+            f"if n > 1:\n    for k in 0..3:\n      {again}\n    return 0u32\n  return 1u32",
+            # and after the region.
+            "let d = region:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      return 3u32\n    return 4u32\n  return d + out.length",
+            "let r = { a: out, b: 1u32 }\n  let d = do:\n    for i in 0..3:\n      r.a := self.push i\n    return r.a.length\n  return d + r.a.length",
+        ]:
+            with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
+        for body, answer in [
+            ("for k in 0..3:\n    if k == 1:\n      for i in 0..3:\n        out := self.push i\n      break\n  return out.length", "4"),
+            ("for k in 0..3:\n    if k == 9: break\n    if k == 1:\n      for i in 0..3:\n        if i == 2: break\n        out := self.push i\n      return out.length\n  return out.length + 9", "3"),
+            ("return region:\n    let mine: #[U32] = #[1, 2]\n    if n > 1:\n      for i in 0..3:\n        mine := self.push i\n      return mine.length\n    return mine.length + 9", "5"),
+        ]:
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body))
+                self.assertEqual(cli("run", self.module, "run", "7"), answer)
 
     def test_what_a_call_gives_back_is_a_value_of_its_own(self):
         main = """

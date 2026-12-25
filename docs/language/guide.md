@@ -533,6 +533,9 @@ func evens (limit: U32): #[U32] =>
 To add to an array that exists already, start with `@copy` of it inside the
 block, or leave out the `do:`.
 
+The same holds for `region:`. Loops over a producer such as `xs.iter` or
+`(0..6).step 2` are not checked yet, and still change the outer value.
+
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
 `region:` or a field of a `#for ... in #fields` builder); a loop creates no new result scope. `break` / `break[label]`
 exits the target loop and carries its latest local values into the statements
