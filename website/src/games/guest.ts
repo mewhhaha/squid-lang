@@ -68,5 +68,9 @@ export type Start = (
     seed: number;
     /** Told whenever the game stops or starts listening to the person. */
     onRest?: (resting: boolean) => void;
+    /** Told when the game breaks after it has started. */
+    onFail?: () => void;
+    /** Stops a game that is still loading. */
+    signal?: AbortSignal;
   },
 ) => Promise<Session>;

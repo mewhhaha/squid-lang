@@ -1,12 +1,14 @@
 import build from "./build.json";
 import blocks from "./wasm/blocks.wasm?url";
 import bunker from "./wasm/bunker.wasm?url";
+import drive from "./wasm/drive.wasm?url";
 import flyer from "./wasm/flyer.wasm?url";
 import snack from "./wasm/snack.wasm?url";
 import squidlings from "./wasm/squidlings.wasm?url";
 import tide from "./wasm/tide.wasm?url";
 import blocksPoster from "./posters/blocks.webp";
 import bunkerPoster from "./posters/bunker.png";
+import drivePoster from "./posters/drive.webp";
 import flyerPoster from "./posters/flyer.png";
 import snackPoster from "./posters/snack.png";
 import squidlingsPoster from "./posters/squidlings.png";
@@ -27,8 +29,8 @@ export type GameInfo = {
   alt: string;
   url: string;
   poster: string;
-  /** A screen of pixels, or a land drawn with WebGL. */
-  kind: "screen" | "land";
+  /** A screen of pixels, a land of blocks, or a road lit like a photograph. The last two need WebGL. */
+  kind: "screen" | "land" | "road";
   /** Where to start reading, from the root of the repository. */
   source: string;
   keys: Array<[keys: string, action: string]>;
@@ -79,6 +81,36 @@ export const games: GameInfo[] = [
       { label: "Bag", name: "Pockets", button: 128 },
       { label: "Run", name: "Run", button: 64 },
       { label: "Drop", name: "Drop one", button: 256 },
+    ],
+  },
+  {
+    id: "drive",
+    name: "Apex Ink",
+    after: "Gran Turismo, 1997",
+    pitch:
+      "Six cars, two laps and a valley at sunset with the road still wet. Four tyres each work out their own grip 240 times a second. Squid makes everything you see and hear: the mountains, twenty thousand trees, the bodywork, the letters on the boards, the rivals and the sound of the engine. The page lights it with shaders on your graphics card, so bring a decent one.",
+    alt: "A red racing car seen from behind on a wet mountain road at sunset, with rivals, fir trees and a snowy peak ahead.",
+    url: drive,
+    poster: drivePoster,
+    kind: "road",
+    source: "website/src/games/drive",
+    keys: [
+      ["Arrows or WASD", "steer, throttle and brake"],
+      ["Space", "handbrake"],
+      ["C", "change camera"],
+      ["R", "back on the road"],
+      ["Game controller", "stick and triggers"],
+    ],
+    move: [
+      { label: "←", name: "Left", button: 1 },
+      { label: "→", name: "Right", button: 2 },
+    ],
+    act: [
+      { label: "Gas", name: "Throttle", button: 4 },
+      { label: "Brake", name: "Brake", button: 8 },
+      { label: "Slide", name: "Handbrake", button: 16 },
+      { label: "View", name: "Change camera", button: 32 },
+      { label: "Reset", name: "Back on the road", button: 128 },
     ],
   },
   {

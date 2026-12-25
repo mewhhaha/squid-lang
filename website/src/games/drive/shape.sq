@@ -1,0 +1,136 @@
+// Builds shapes out of triangles. A corner is eight words: the place, the way
+// it faces, a spot on the surface, a colour and what the surface is made of.
+
+import { Vec3 } from "std/vector"
+import { at, vec } from "./bits"
+
+pub type Shape is data = $Shape { points: #[U32], corners: #[U32] }
+
+// A colour and four more bytes: roughness, metalness, a kind and one to spare.
+pub type Stuff is data = $Stuff { tint: U32, trait: U32 }
+
+// The kinds of surface the shaders tell apart.
+pub const plain: U32 = 0
+pub const land: U32 = 1
+pub const road: U32 = 2
+pub const paint: U32 = 3
+pub const glass: U32 = 4
+pub const lamp: U32 = 5
+pub const sign: U32 = 6
+pub const water: U32 = 7
+pub const rubber: U32 = 8
+pub const mesh: U32 = 9
+
+pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
+
+@[inline] pub func byte (value: F32): U32 => F32.to_u32 (clamp 0.0 1.0 value * 255.0 + 0.5)
+
+// `rgb` is written as on the web.
+pub func stuff (rgb: U32) -> (rough: F32) -> (metal: F32) -> (kind: U32) -> (extra: F32): Stuff => $Stuff {
+  tint: 0xff000000 | ((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >> 16),
+  trait: byte rough | (byte metal << 8) | (kind << 16) | (byte extra << 24),
+}
+
+@[inline] func ten (value: F32): U32 =>
+  return I32.to_u32 (F32.to_i32 (floor (clamp (-1.0) 1.0 value * 511.0 + 0.5))) & 1023
+
+@[inline] pub func facing (n: Vec3): U32 =>
+  let long = max 1.0e-9 (sqrt (n.x * n.x + n.y * n.y + n.z * n.z))
+  return ten (n.x / long) | (ten (n.y / long) << 10) | (ten (n.z / long) << 20)
+
+pub func Shape.count (self: Shape): U32 => self.points.length / 8
+
+pub func corner (shape: own Shape) -> (p: Vec3) -> (n: Vec3) -> (u: F32) -> (v: F32) -> (made: Stuff): Shape =>
+  shape.points := self.push (F32.to_bits p.x)
+  shape.points := self.push (F32.to_bits p.y)
+  shape.points := self.push (F32.to_bits p.z)
+  shape.points := self.push (facing n)
+  shape.points := self.push (F32.to_bits u)
+  shape.points := self.push (F32.to_bits v)
+  shape.points := self.push made.tint
+  shape.points := self.push made.trait
+  return shape
+
+pub func triangle (shape: own Shape) -> (a: U32) -> (b: U32) -> (c: U32): Shape =>
+  shape.corners := self.push a
+  shape.corners := self.push b
+  shape.corners := self.push c
+  return shape
+
+// Joins corners laid out in `rows` rows of `wide` into a sheet.
+pub func weave (shape: own Shape) -> (first: U32) -> (rows: U32) -> (wide: U32) -> (flip: Bool): Shape =>
+  for r in 0..max 1 rows - 1:
+    for c in 0..max 1 wide - 1:
+      let a = first + r * wide + c
+      let b = a + 1
+      let d = a + wide
+      let e = d + 1
+      if flip:
+        shape := triangle self a d b
+        shape := triangle self b d e
+      else:
+        shape := triangle self a b d
+        shape := triangle self b e d
+  return shape
+
+// A flat piece with four corners, seen from the side they turn left around.
+pub func quad (shape: own Shape) -> (a: Vec3) -> (b: Vec3) -> (c: Vec3) -> (d: Vec3) -> (made: Stuff): Shape =>
+  let n = (b - a).cross (d - a)
+  let first = shape.count
+  shape := corner self a n 0.0 0.0 made
+  shape := corner self b n 1.0 0.0 made
+  shape := corner self c n 1.0 1.0 made
+  shape := corner self d n 0.0 1.0 made
+  shape := triangle self first (first + 1) (first + 2)
+  return triangle shape first (first + 2) (first + 3)
+
+// A box around `middle`; `r`, `u` and `f` reach from there to its faces.
+pub func box (shape: own Shape) -> (middle: Vec3) -> (r: Vec3) -> (u: Vec3) -> (f: Vec3) -> (made: Stuff): Shape =>
+  let m = middle
+  shape := quad self (m - r - u + f) (m + r - u + f) (m + r + u + f) (m - r + u + f) made
+  shape := quad self (m + r - u - f) (m - r - u - f) (m - r + u - f) (m + r + u - f) made
+  shape := quad self (m + r - u + f) (m + r - u - f) (m + r + u - f) (m + r + u + f) made
+  shape := quad self (m - r - u - f) (m - r - u + f) (m - r + u + f) (m - r + u - f) made
+  shape := quad self (m - r + u + f) (m + r + u + f) (m + r + u - f) (m - r + u - f) made
+  return quad shape (m - r - u - f) (m + r - u - f) (m + r - u + f) (m - r - u + f) made
+
+pub func block (shape: own Shape) -> (middle: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (made: Stuff): Shape =>
+  return box shape middle (vec x 0.0 0.0) (vec 0.0 y 0.0) (vec 0.0 0.0 z) made
+
+// A round bar from one place to another.
+pub func rod (shape: own Shape) -> (from: Vec3) -> (to: Vec3) -> (thick: F32) -> (thin: F32) -> (sides: U32) -> (made: Stuff): Shape =>
+  let axis = (to - from).normalized
+  let other = if abs axis.y > 0.9 then vec 1.0 0.0 0.0 else vec 0.0 1.0 0.0
+  let r = (other.cross axis).normalized
+  let u = axis.cross r
+  let first = shape.count
+  for i in 0..sides + 1:
+    let (s, c) = sin_cos (U32.to_f32 i / U32.to_f32 sides * 6.2831853)
+    let n = r * c + u * s
+    shape := corner self (from + n * thick) n 0.0 0.0 made
+    shape := corner self (to + n * thin) n 1.0 0.0 made
+  return weave shape first (sides + 1) 2 true
+
+// Turns an outline around the x axis: pairs of how far along and how far out.
+// Each stretch of the outline gets corners of its own, so its edges stay sharp.
+pub func turned (shape: own Shape) -> (outline: #[F32]) -> (sides: U32) -> (made: Stuff): Shape =>
+  for k in 0..max 1 (outline.length / 2) - 1:
+    let ax = at outline (k * 2)
+    let ar = at outline (k * 2 + 1)
+    let bx = at outline (k * 2 + 2)
+    let br = at outline (k * 2 + 3)
+    let first = shape.count
+    for i in 0..sides + 1:
+      let (s, c) = sin_cos (U32.to_f32 i / U32.to_f32 sides * 6.2831853)
+      let n = vec (ar - br) ((bx - ax) * c) ((bx - ax) * s)
+      let v = U32.to_f32 i / U32.to_f32 sides
+      shape := corner self (vec ax (ar * c) (ar * s)) n ax v made
+      shape := corner self (vec bx (br * c) (br * s)) n bx v made
+    shape := weave self first (sides + 1) 2 false
+  return shape
+
+// Two triangles over the last four corners.
+pub func weave_card (shape: own Shape): Shape =>
+  let first = max 4 shape.count - 4
+  shape := triangle self first (first + 1) (first + 2)
+  return triangle shape first (first + 2) (first + 3)

@@ -1,0 +1,90 @@
+layout(location = 0) in vec3 place;
+layout(location = 1) in vec4 face;
+layout(location = 2) in vec2 spot;
+layout(location = 3) in vec4 tint;
+layout(location = 4) in uvec4 trait;
+// Trees and grass stand here in their thousands.
+layout(location = 5) in vec4 stand;
+
+uniform mat4 model;
+uniform mat4 model_before;
+uniform mat4 view; // the shadow's or the mirror's own lens
+uniform vec3 viewer; // whom flat trees turn to face
+
+out vec3 at;
+out vec3 local;
+out vec3 facing;
+out vec3 face_local;
+out vec2 skin;
+out vec4 colour;
+flat out uvec4 made;
+out vec4 now;
+out vec4 before;
+
+vec3 sway(vec3 p, float high, float seed, float when) {
+  float gust = sin(when * 1.3 + p.x * 0.05 + p.z * 0.04) * 0.5 + 0.5;
+  float a = sin(when * (2.1 + seed) + p.x * 0.7 + seed * 40.0);
+  return vec3(0.8, 0.0, 0.6) * (a * 0.6 + gust) * high;
+}
+
+void main() {
+  vec3 p = place;
+  vec3 n = face.xyz;
+  vec3 old;
+  float seed = 0.0;
+#ifdef STAND
+  seed = fract(stand.w) / 0.99;
+  float turn = seed * 97.0;
+  mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+  #ifdef FAR
+  float high = floor(stand.w) / 16.0;
+  vec3 to = stand.xyz - viewer;
+  vec2 side = normalize(vec2(-to.z, to.x) + 1.0e-5);
+  #ifndef OUTSIDE
+  // The ones close by stand here in full.
+  if (length(to.xz) < 77.0) high = 0.0;
+  #endif
+  p = stand.xyz + vec3(side.x * place.x, place.y, side.y * place.x) * high;
+  n = normalize(vec3(-to.x, 0.0, -to.z));
+  #elif defined(GRASS)
+  float high = floor(stand.w) / 256.0;
+  // The tufts shrink into the ground before they are too small to see.
+  float gone = 1.0 - smoothstep(42.0, 74.0, distance(stand.xyz, eye.xyz));
+  p.xz = spin * p.xz * (0.75 + high);
+  p.y *= high * gone;
+  p += stand.xyz;
+  n = normalize(vec3(0.0, 1.0, 0.0) + vec3(spin * n.xz, 0.0).xzy * 0.35);
+  #else
+  float high = floor(stand.w) / 16.0;
+  p.xz = spin * p.xz;
+  p = p * high + stand.xyz;
+  n.xz = spin * n.xz;
+  #endif
+  old = p;
+  #ifdef GRASS
+  float bend = place.y * place.y * high * 0.22 * gone;
+  #else
+  float bend = place.y * place.y * 0.10;
+  #endif
+  p += sway(stand.xyz, bend, seed, eye.w);
+  old += sway(stand.xyz, bend, seed, eye.w - reach.w);
+#else
+  old = (model_before * vec4(p, 1.0)).xyz;
+  p = (model * vec4(p, 1.0)).xyz;
+  n = mat3(model) * n;
+#endif
+  local = place;
+  face_local = face.xyz;
+  at = p - eye.xyz;
+  facing = n;
+  skin = spot;
+  colour = vec4(tint.rgb * tint.rgb, seed);
+  made = trait;
+#ifdef OUTSIDE
+  gl_Position = view * vec4(p - eye.xyz, 1.0);
+#else
+  gl_Position = lens * vec4(at, 1.0);
+  now = lens_still * vec4(at, 1.0);
+  before = lens_before * vec4(old - eye.xyz, 1.0);
+#endif
+}

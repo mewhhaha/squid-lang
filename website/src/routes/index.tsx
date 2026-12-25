@@ -28,7 +28,8 @@ const SPECS: Array<[name: string, value: string]> = [
 ];
 
 const world = games[0]!;
-const retro = games.slice(1);
+const race = games.find(({ kind }) => kind === "road")!;
+const retro = games.filter(({ kind }) => kind === "screen");
 
 function Home() {
   const [shaken, setShaken] = useState(false);
@@ -76,12 +77,29 @@ function Home() {
           </div>
         </section>
 
+        <section className="front">
+          <h2>So is this one.</h2>
+          <p>
+            Every mountain, tree, tyre and spectator is made by Squid when the page asks for it.
+            There is no model, picture or sound file.
+          </p>
+          <Link className="front-shot" to="/examples" hash={race.id}>
+            <img src={race.poster} alt={race.alt} width={960} height={600} loading="lazy" />
+            <span>Race in {race.name}</span>
+          </Link>
+          <div className="orrery-foot">
+            <p className="hint">In the spirit of {race.after}. It likes a good graphics card.</p>
+            <Tally {...numbers.games[race.id]} />
+          </div>
+        </section>
+
         <section className="shelf">
           <h2>And so are these.</h2>
           <p>
             Five more games from the years when they came on floppy disks, rebuilt from nothing. All
-            six together are {totals.lines.toLocaleString("en")} lines of Squid and{" "}
-            {Math.round(totals.bytes / 1024)} KiB of WebAssembly. A floppy would have room to spare.
+            seven together are {totals.lines.toLocaleString("en")} lines of Squid and{" "}
+            {Math.round(totals.bytes / 1024)} KiB of WebAssembly. They would still fit on one
+            floppy.
           </p>
           <ul>
             {retro.map((game) => (

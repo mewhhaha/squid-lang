@@ -1,0 +1,1488 @@
+import { loadGuest, type Start } from "./guest";
+import ao from "./drive/shaders/ao.frag?raw";
+import blur from "./drive/shaders/blur.frag?raw";
+import common from "./drive/shaders/common.glsl?raw";
+import down from "./drive/shaders/down.frag?raw";
+import flatFragment from "./drive/shaders/flat.frag?raw";
+import flatVertex from "./drive/shaders/flat.vert?raw";
+import light from "./drive/shaders/light.frag?raw";
+import meter from "./drive/shaders/meter.frag?raw";
+import mist from "./drive/shaders/mist.frag?raw";
+import puffFragment from "./drive/shaders/puff.frag?raw";
+import puffVertex from "./drive/shaders/puff.vert?raw";
+import screen from "./drive/shaders/screen.vert?raw";
+import show from "./drive/shaders/show.frag?raw";
+import skidFragment from "./drive/shaders/skid.frag?raw";
+import skidVertex from "./drive/shaders/skid.vert?raw";
+import sky from "./drive/shaders/sky.frag?raw";
+import solid from "./drive/shaders/solid.vert?raw";
+import surface from "./drive/shaders/surface.frag?raw";
+import taa from "./drive/shaders/taa.frag?raw";
+import up from "./drive/shaders/up.frag?raw";
+
+// The page's half of Apex Ink. The Squid program says what there is and where;
+// this file hands it to the graphics card and lights it: what each pixel is
+// made of first, then the sun with its shadows, the sky, reflections, haze and
+// what a camera does to a picture. The parcels are listed in drive/main.sq.
+
+const MESH = 1;
+const PICTURE = 2;
+const HERD = 3;
+const DRAWS = 4;
+const MODELS = 5;
+const PUFFS = 6;
+const SKIDS = 7;
+const FLAT = 8;
+const VOICE = 9;
+
+const HEADER = 40;
+const NONE = 0xffffffff;
+const RATE = 32000;
+// How far ahead of the ear sound is made, in seconds.
+const LEAD = 0.09;
+
+const SEEN = 1;
+const SHADOW = [2, 4, 8];
+const MIRRORED = 16;
+
+const SHADOW_SIZE = 2048;
+const RINGS = [10, 44, 210];
+const MIRROR_SIZE = 256;
+
+// Every sampler has a place of its own, so textures are bound once.
+const UNITS = [
+  "grain",
+  "soil",
+  "clouds",
+  "twig",
+  "specks",
+  "letters",
+  "signs",
+  "chart",
+  "tree_tint",
+  "tree_face",
+  "heaven",
+  "mirror",
+  "depths",
+  "tints",
+  "faces",
+  "opens",
+  "past",
+  "shadows",
+  "shadow_depths",
+  "fresh",
+  "mist",
+  "drift",
+  "sharp",
+  "from",
+  "bright",
+  "glow_map",
+  "metered",
+] as const;
+type Unit = (typeof UNITS)[number];
+const unit = (name: Unit) => UNITS.indexOf(name);
+
+const KEYS: Record<string, number> = {
+  ArrowLeft: 1,
+  KeyA: 1,
+  ArrowRight: 2,
+  KeyD: 2,
+  ArrowUp: 4,
+  KeyW: 4,
+  ArrowDown: 8,
+  KeyS: 8,
+  Space: 16,
+  KeyC: 32,
+  Enter: 64,
+  KeyR: 128,
+};
+
+// --- Four by four matrices, column after column ---
+
+type Matrix = Float64Array;
+
+function times(a: Matrix, b: Matrix): Matrix {
+  const out = new Float64Array(16);
+  for (let c = 0; c < 4; c++)
+    for (let r = 0; r < 4; r++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += (a[k * 4 + r] ?? 0) * (b[c * 4 + k] ?? 0);
+      out[c * 4 + r] = sum;
+    }
+  return out;
+}
+
+function inverse(m: Matrix): Matrix {
+  const a = Array.from({ length: 4 }, (_, r) => [
+    ...Array.from({ length: 4 }, (__, c) => m[c * 4 + r] ?? 0),
+    ...Array.from({ length: 4 }, (__, c) => (c === r ? 1 : 0)),
+  ]);
+  for (let i = 0; i < 4; i++) {
+    let best = i;
+    for (let r = i + 1; r < 4; r++)
+      if (Math.abs(a[r]?.[i] ?? 0) > Math.abs(a[best]?.[i] ?? 0)) best = r;
+    const row = a[best] ?? [];
+    a[best] = a[i] ?? [];
+    a[i] = row;
+    const pivot = row[i] || 1e-12;
+    for (let c = 0; c < 8; c++) row[c] = (row[c] ?? 0) / pivot;
+    a.forEach((other, r) => {
+      if (r === i) return;
+      const by = other[i] ?? 0;
+      for (let c = 0; c < 8; c++) other[c] = (other[c] ?? 0) - by * (row[c] ?? 0);
+    });
+  }
+  const out = new Float64Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) out[c * 4 + r] = a[r]?.[c + 4] ?? 0;
+  return out;
+}
+
+type V3 = [number, number, number];
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: V3, b: V3): V3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const unitLong = (a: V3): V3 => {
+  const long = Math.hypot(...a) || 1;
+  return [a[0] / long, a[1] / long, a[2] / long];
+};
+
+const NEAR = 0.18;
+const FAR = 24000;
+
+/** A lens at the origin that looks against `back`. */
+function lensOf(
+  right: V3,
+  upward: V3,
+  back: V3,
+  wide: number,
+  high: number,
+  nudge = [0, 0],
+): Matrix {
+  const look = new Float64Array(16);
+  [right, upward, back].forEach((axis, r) =>
+    axis.forEach((value, c) => {
+      look[c * 4 + r] = value;
+    }),
+  );
+  look[15] = 1;
+  const lens = new Float64Array(16);
+  lens[0] = 1 / wide;
+  lens[5] = 1 / high;
+  lens[8] = nudge[0] ?? 0;
+  lens[9] = nudge[1] ?? 0;
+  lens[10] = (FAR + NEAR) / (NEAR - FAR);
+  lens[11] = -1;
+  lens[14] = (2 * FAR * NEAR) / (NEAR - FAR);
+  return times(lens, look);
+}
+
+// The six sides of a cube, by how a graphics card lays them out: which way
+// the picture's right, its top and its middle point.
+const SIDES: Array<[V3, V3, V3]> = [
+  [
+    [0, 0, -1],
+    [0, -1, 0],
+    [1, 0, 0],
+  ],
+  [
+    [0, 0, 1],
+    [0, -1, 0],
+    [-1, 0, 0],
+  ],
+  [
+    [1, 0, 0],
+    [0, 0, 1],
+    [0, 1, 0],
+  ],
+  [
+    [1, 0, 0],
+    [0, 0, -1],
+    [0, -1, 0],
+  ],
+  [
+    [1, 0, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+  ],
+  [
+    [-1, 0, 0],
+    [0, -1, 0],
+    [0, 0, -1],
+  ],
+];
+
+const halton = (index: number, base: number) => {
+  let f = 1;
+  let r = 0;
+  for (let i = index; i > 0; i = Math.floor(i / base)) {
+    f /= base;
+    r += f * (i % base);
+  }
+  return r;
+};
+
+/** One of the three colours in a word, the way light adds up. */
+const channel = (word: number, shift: number) => (((word >>> shift) & 255) / 255) ** 2.2;
+
+type Program = { program: WebGLProgram; at: (name: string) => WebGLUniformLocation | null };
+type Mesh = {
+  buffer: WebGLBuffer;
+  corners: WebGLBuffer;
+  count: number;
+  arrays: Map<number, WebGLVertexArrayObject>;
+};
+type Herd = { buffer: WebGLBuffer; count: number; size: number };
+type Draw = {
+  program: number;
+  mesh: number;
+  herd: number;
+  model: number;
+  passes: number;
+  coat: number;
+  badge: number;
+  brake: number;
+};
+type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
+
+const KINDS = ["", "STAND LEAF", "STAND FAR", "STAND GRASS"];
+
+/** Everything that talks to the graphics card. */
+class Painter {
+  #gl: WebGL2RenderingContext;
+  #weak: boolean;
+  #programs = new Map<string, Program>();
+  #meshes = new Map<number, Mesh>();
+  #herds = new Map<number, Herd>();
+  #block: WebGLBuffer;
+  #blockData = new Float32Array(172);
+  #models = new Float32Array();
+  #draws: Draw[] = [];
+  #empty: WebGLVertexArrayObject;
+  #heaven: WebGLTexture;
+  #heavenSize: number;
+  #mirror: WebGLTexture;
+  #mirrorFrame: WebGLFramebuffer;
+  #mirrorSide = 0;
+  #mirrorAt: V3 = [0, 0, 0];
+  #mirrorDone = 0;
+  #shadowFrames: WebGLFramebuffer[] = [];
+  #glow = new Float32Array(36);
+  #gbuffer: Target | undefined;
+  #paint: Target | undefined;
+  #open: Target | undefined;
+  #lit: Target | undefined;
+  #air: Target | undefined;
+  #pasts: Target[] = [];
+  #sharp: Target | undefined;
+  #meter: Target;
+  #bloom: Target[] = [];
+  #width = 0;
+  #height = 0;
+  #frame = 0;
+  #before: { lens: Matrix; eye: V3 } | undefined;
+  #loose = new Map<string, { array: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }>();
+  #skySteps: Array<() => void> = [];
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.#gl = gl;
+    if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("no float pictures");
+    gl.getExtension("OES_texture_float_linear");
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const card = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    this.#weak = /swiftshader|llvmpipe|software/i.test(card);
+    this.#block = gl.createBuffer();
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.#block);
+    gl.bufferData(gl.UNIFORM_BUFFER, this.#blockData.byteLength, gl.DYNAMIC_DRAW);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.#block);
+    this.#empty = gl.createVertexArray();
+    this.#heavenSize = this.#weak ? 512 : 1024;
+    this.#heaven = this.#cube("heaven", this.#heavenSize);
+    this.#mirror = this.#cube("mirror", MIRROR_SIZE);
+    this.#mirrorFrame = gl.createFramebuffer();
+    const depth = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, MIRROR_SIZE, MIRROR_SIZE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.#mirrorFrame);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    this.#makeShadows();
+    this.#meter = this.#target(1, 1, [gl.RGBA16F]);
+    this.#bind("metered", this.#meter.textures[0] as WebGLTexture);
+    for (const [name, strides] of [
+      ["puffs", 1],
+      ["skids", 0],
+      ["flat", 1],
+    ] as const) {
+      const array = gl.createVertexArray();
+      const buffer = gl.createBuffer();
+      gl.bindVertexArray(array);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      const pieces = name === "flat" ? 4 : 2;
+      for (let i = 0; i < pieces; i++) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
+        gl.vertexAttribDivisor(i, strides);
+      }
+      this.#loose.set(name, { array, buffer, count: 0 });
+    }
+    gl.bindVertexArray(null);
+  }
+
+  // --- Making things ---
+
+  #program(name: string, vertex: string, fragment: string, defines = ""): Program {
+    const found = this.#programs.get(name);
+    if (found) return found;
+    const gl = this.#gl;
+    const program = gl.createProgram();
+    const head = `#version 300 es\n${defines
+      .split(" ")
+      .filter(Boolean)
+      .map((word) => `#define ${word}\n`)
+      .join("")}${common}`;
+    const shaders = [
+      [gl.VERTEX_SHADER, vertex],
+      [gl.FRAGMENT_SHADER, fragment],
+    ] as const;
+    const made = shaders.map(([kind, source]) => {
+      const shader = gl.createShader(kind);
+      if (!shader) throw new Error("no shader");
+      gl.shaderSource(shader, `${head}\n${source}`);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      return shader;
+    });
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const why = made.map((shader) => gl.getShaderInfoLog(shader) ?? "").join("\n");
+      throw new Error(`${name}: ${gl.getProgramInfoLog(program) ?? ""}\n${why}`);
+    }
+    const block = gl.getUniformBlockIndex(program, "Frame");
+    if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(program, block, 0);
+    const places = new Map<string, WebGLUniformLocation | null>();
+    const out: Program = {
+      program,
+      at(uniform) {
+        let place = places.get(uniform);
+        if (place === undefined) {
+          place = gl.getUniformLocation(program, uniform);
+          places.set(uniform, place);
+        }
+        return place;
+      },
+    };
+    gl.useProgram(program);
+    UNITS.forEach((sampler, index) => {
+      const place = out.at(sampler);
+      if (place) gl.uniform1i(place, index);
+    });
+    this.#programs.set(name, out);
+    return out;
+  }
+
+  #bind(name: Unit, texture: WebGLTexture, kind: number = this.#gl.TEXTURE_2D): void {
+    this.#gl.activeTexture(this.#gl.TEXTURE0 + unit(name));
+    this.#gl.bindTexture(kind, texture);
+  }
+
+  #cube(name: Unit, size: number): WebGLTexture {
+    const gl = this.#gl;
+    const texture = gl.createTexture();
+    this.#bind(name, texture, gl.TEXTURE_CUBE_MAP);
+    gl.texStorage2D(gl.TEXTURE_CUBE_MAP, Math.log2(size) + 1, gl.RGBA16F, size, size);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    return texture;
+  }
+
+  #target(width: number, height: number, formats: number[], smooth = true): Target {
+    const gl = this.#gl;
+    const frame = gl.createFramebuffer();
+    gl.activeTexture(gl.TEXTURE31);
+    const textures = formats.map((format) => {
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
+      const filter = smooth && format !== gl.DEPTH_COMPONENT24 ? gl.LINEAR : gl.NEAREST;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return texture;
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    const buffers: number[] = [];
+    textures.forEach((texture, i) => {
+      if (formats[i] === gl.DEPTH_COMPONENT24) {
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture, 0);
+      } else {
+        const slot = gl.COLOR_ATTACHMENT0 + buffers.length;
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, slot, gl.TEXTURE_2D, texture, 0);
+        buffers.push(slot);
+      }
+    });
+    gl.drawBuffers(buffers);
+    return { frame, textures, width, height };
+  }
+
+  #drop(target: Target | undefined): void {
+    if (!target) return;
+    this.#gl.deleteFramebuffer(target.frame);
+    for (const texture of target.textures) this.#gl.deleteTexture(texture);
+  }
+
+  #makeShadows(): void {
+    const gl = this.#gl;
+    const texture = gl.createTexture();
+    this.#bind("shadows", texture, gl.TEXTURE_2D_ARRAY);
+    this.#bind("shadow_depths", texture, gl.TEXTURE_2D_ARRAY);
+    gl.texStorage3D(
+      gl.TEXTURE_2D_ARRAY,
+      1,
+      gl.DEPTH_COMPONENT32F,
+      SHADOW_SIZE,
+      SHADOW_SIZE,
+      RINGS.length,
+    );
+    // One picture, read in two ways: compared, and as it is.
+    [gl.COMPARE_REF_TO_TEXTURE, gl.NONE].forEach((mode, i) => {
+      const sampler = gl.createSampler();
+      const filter = i === 0 ? gl.LINEAR : gl.NEAREST;
+      gl.samplerParameteri(sampler, gl.TEXTURE_COMPARE_MODE, mode);
+      gl.samplerParameteri(sampler, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+      gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, filter);
+      gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, filter);
+      gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindSampler(unit(i === 0 ? "shadows" : "shadow_depths"), sampler);
+    });
+    this.#shadowFrames = RINGS.map((_, layer) => {
+      const frame = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, texture, 0, layer);
+      gl.drawBuffers([gl.NONE]);
+      return frame;
+    });
+  }
+
+  resize(width: number, height: number): void {
+    if (width === this.#width && height === this.#height) return;
+    const gl = this.#gl;
+    for (const old of [
+      this.#gbuffer,
+      this.#open,
+      this.#lit,
+      this.#air,
+      this.#sharp,
+      ...this.#pasts,
+      ...this.#bloom,
+    ])
+      this.#drop(old);
+    if (this.#paint) gl.deleteFramebuffer(this.#paint.frame);
+    this.#width = width;
+    this.#height = height;
+    const HDR = gl.RGBA16F;
+    this.#gbuffer = this.#target(
+      width,
+      height,
+      [gl.RGBA8, HDR, gl.RG16F, gl.DEPTH_COMPONENT24],
+      false,
+    );
+    // The same picture of colours alone, for marks that lie on the road.
+    const frame = gl.createFramebuffer();
+    const [tint, , , depth] = this.#gbuffer.textures;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      tint as WebGLTexture,
+      0,
+    );
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.DEPTH_ATTACHMENT,
+      gl.TEXTURE_2D,
+      depth as WebGLTexture,
+      0,
+    );
+    this.#paint = { frame, textures: [], width, height };
+    const half = [Math.ceil(width / 2), Math.ceil(height / 2)] as const;
+    this.#open = this.#target(...half, [HDR], false);
+    this.#air = this.#target(...half, [HDR]);
+    this.#lit = this.#target(width, height, [HDR]);
+    this.#sharp = this.#target(width, height, [HDR]);
+    this.#pasts = [this.#target(width, height, [HDR]), this.#target(width, height, [HDR])];
+    this.#bloom = [];
+    for (let w = half[0], h = half[1], n = 0; n < 6 && Math.min(w, h) > 4; n++) {
+      this.#bloom.push(this.#target(w, h, [gl.R11F_G11F_B10F]));
+      w = Math.ceil(w / 2);
+      h = Math.ceil(h / 2);
+    }
+    this.#before = undefined;
+  }
+
+  // --- Taking parcels ---
+
+  mesh(body: Uint32Array): void {
+    const gl = this.#gl;
+    const [name = 0, words = 0] = body;
+    const points = body.subarray(2, 2 + words);
+    const corners = body.subarray(2 + words);
+    const mesh: Mesh = {
+      buffer: gl.createBuffer(),
+      corners: gl.createBuffer(),
+      count: corners.length,
+      arrays: new Map(),
+    };
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.corners);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, corners, gl.STATIC_DRAW);
+    this.#meshes.set(name, mesh);
+  }
+
+  /** The corners of a mesh, joined with the places where copies of it stand. */
+  #array(mesh: Mesh, herdName: number): WebGLVertexArrayObject {
+    const found = mesh.arrays.get(herdName);
+    if (found) return found;
+    const gl = this.#gl;
+    const array = gl.createVertexArray();
+    gl.bindVertexArray(array);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    for (let i = 0; i < 5; i++) gl.enableVertexAttribArray(i);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribPointer(1, 4, gl.INT_2_10_10_10_REV, true, 32, 12);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 16);
+    gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, 32, 24);
+    gl.vertexAttribIPointer(4, 4, gl.UNSIGNED_BYTE, 32, 28);
+    const herd = this.#herds.get(herdName);
+    if (herd) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, herd.buffer);
+      gl.enableVertexAttribArray(5);
+      gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 16, 0);
+      gl.vertexAttribDivisor(5, 1);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.corners);
+    mesh.arrays.set(herdName, array);
+    return array;
+  }
+
+  herd(body: Uint32Array): void {
+    const gl = this.#gl;
+    const name = body[0] ?? 0;
+    const words = body.subarray(1);
+    let herd = this.#herds.get(name);
+    if (!herd) {
+      herd = { buffer: gl.createBuffer(), count: 0, size: 0 };
+      this.#herds.set(name, herd);
+    }
+    herd.count = words.length / 4;
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, herd.buffer);
+    if (words.length > herd.size) {
+      herd.size = words.length;
+      gl.bufferData(gl.ARRAY_BUFFER, words, gl.DYNAMIC_DRAW);
+    } else if (words.length) gl.bufferSubData(gl.ARRAY_BUFFER, 0, words);
+  }
+
+  picture(body: Uint32Array): void {
+    const gl = this.#gl;
+    const [index = 0, width = 1, height = 1] = body;
+    const names: Unit[] = [
+      "grain",
+      "soil",
+      "clouds",
+      "twig",
+      "specks",
+      "letters",
+      "signs",
+      "chart",
+    ];
+    const name = names[index] ?? "grain";
+    this.#bind(name, gl.createTexture());
+    const words = body.subarray(3);
+    const { byteOffset, byteLength } = words;
+    if (name === "chart") {
+      const heights = new Float32Array(words.buffer, byteOffset, words.length);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, width, height, 0, gl.RG, gl.FLOAT, heights);
+    } else {
+      const bytes = new Uint8Array(words.buffer, byteOffset, byteLength);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      const fine = gl.getExtension("EXT_texture_filter_anisotropic");
+      if (fine) {
+        const most = Number(gl.getParameter(fine.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
+        gl.texParameterf(gl.TEXTURE_2D, fine.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, most));
+      }
+    }
+    const mips = name !== "chart" && name !== "specks";
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const wrap = name === "chart" || name === "twig" ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  }
+
+  loose(name: "puffs" | "skids" | "flat", words: Uint32Array): void {
+    const gl = this.#gl;
+    const kept = this.#loose.get(name);
+    if (!kept) return;
+    kept.count = words.length / (name === "flat" ? 16 : 8);
+    gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
+  }
+
+  models(words: Uint32Array): void {
+    this.#models = new Float32Array(words.slice().buffer);
+  }
+
+  draws(words: Uint32Array): void {
+    const numbers = new Float32Array(words.buffer, words.byteOffset, words.length);
+    this.#draws = [];
+    for (let i = 0; i + 7 < words.length; i += 8) {
+      this.#draws.push({
+        program: words[i] ?? 0,
+        mesh: words[i + 1] ?? 0,
+        herd: words[i + 2] ?? NONE,
+        model: words[i + 3] ?? NONE,
+        passes: words[i + 4] ?? 0,
+        coat: words[i + 5] ?? 0,
+        badge: words[i + 6] ?? 0,
+        brake: numbers[i + 7] ?? 0,
+      });
+    }
+  }
+
+  // --- Before the first frame ---
+
+  /** The sky takes a while, so it is painted a strip at a time. True when it is done. */
+  prepare(sun: V3): boolean {
+    const gl = this.#gl;
+    if (!this.#skySteps.length) {
+      const size = this.#heavenSize;
+      const frame = gl.createFramebuffer();
+      const rows = 128;
+      for (let side = 0; side < 6; side++) {
+        for (let y = 0; y < size; y += rows) {
+          this.#skySteps.push(() => {
+            this.#sendFrame({ sun });
+            gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+            gl.framebufferTexture2D(
+              gl.FRAMEBUFFER,
+              gl.COLOR_ATTACHMENT0,
+              gl.TEXTURE_CUBE_MAP_POSITIVE_X + side,
+              this.#heaven,
+              0,
+            );
+            const { program, at } = this.#program("sky", screen, sky);
+            gl.useProgram(program);
+            gl.uniformMatrix3fv(at("face_turn"), false, (SIDES[side] ?? []).flat());
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(0, y, size, rows);
+            gl.viewport(0, 0, size, size);
+            this.#cover();
+            gl.disable(gl.SCISSOR_TEST);
+          });
+        }
+      }
+      this.#skySteps.push(
+        () => {
+          this.#bind("heaven", this.#heaven, gl.TEXTURE_CUBE_MAP);
+          gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+          this.#measureSky(frame);
+        },
+        () => this.#takeTree(),
+        // Building programs is slow the first time. Do it before anybody watches.
+        () => KINDS.forEach((_, kind) => this.#surface(kind, "")),
+        () => [0, 1, 2].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
+        () => [0, 2].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
+        () => this.#program("light", screen, light),
+      );
+      this.#skySteps.reverse();
+    }
+    const steps = 1;
+    for (let i = 0; i < steps; i++) this.#skySteps.pop()?.();
+    return !this.#skySteps.length;
+  }
+
+  /** Sums the sky up in nine colours: how much light falls on a face turned any way. */
+  #measureSky(frame: WebGLFramebuffer): void {
+    const gl = this.#gl;
+    const size = 16;
+    const level = Math.log2(this.#heavenSize / size);
+    const sums = new Float64Array(27);
+    let all = 0;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    SIDES.forEach(([right, top, middle], side) => {
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_CUBE_MAP_POSITIVE_X + side,
+        this.#heaven,
+        level,
+      );
+      const data = new Float32Array(size * size * 4);
+      gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, data);
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++) {
+          const s = ((x + 0.5) / size) * 2 - 1;
+          const t = ((y + 0.5) / size) * 2 - 1;
+          const long = Math.hypot(s, t, 1);
+          const share = 1 / long ** 3;
+          all += share;
+          const [dx, dy, dz] = [0, 1, 2].map(
+            (k) => ((right[k] ?? 0) * s + (top[k] ?? 0) * t + (middle[k] ?? 0)) / long,
+          ) as V3;
+          const shapes = [
+            0.282095,
+            0.488603 * dy,
+            0.488603 * dz,
+            0.488603 * dx,
+            1.092548 * dx * dy,
+            1.092548 * dy * dz,
+            0.315392 * (3 * dz * dz - 1),
+            1.092548 * dx * dz,
+            0.546274 * (dx * dx - dy * dy),
+          ];
+          shapes.forEach((shape, n) => {
+            for (let c = 0; c < 3; c++)
+              sums[n * 3 + c] =
+                (sums[n * 3 + c] ?? 0) + shape * share * (data[(y * size + x) * 4 + c] ?? 0);
+          });
+        }
+    });
+    const folded = [
+      0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 0.315392, 1.092548, 0.546274,
+    ];
+    folded.forEach((shape, n) => {
+      const soften = n === 0 ? 1 : n < 4 ? 2 / 3 : 1 / 4;
+      for (let c = 0; c < 3; c++)
+        this.#glow[n * 4 + c] = (sums[n * 3 + c] ?? 0) * ((4 * Math.PI) / all) * shape * soften;
+    });
+  }
+
+  /** Takes a picture of a fir from the side. Firs far away are that picture. */
+  #takeTree(): void {
+    const gl = this.#gl;
+    const fir = this.#meshes.get(260);
+    if (!fir) return;
+    const one: Herd = { buffer: gl.createBuffer(), count: 1, size: 4 };
+    this.#herds.set(998, one);
+    gl.bindBuffer(gl.ARRAY_BUFFER, one.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, 16]), gl.STATIC_DRAW);
+    const target = this.#target(256, 512, [gl.RGBA8, gl.RGBA8, gl.RG16F, gl.DEPTH_COMPONENT24]);
+    const { program, at } = this.#program("capture", solid, surface, "STAND LEAF OUTSIDE CAPTURE");
+    gl.useProgram(program);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
+    gl.viewport(0, 0, 256, 512);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    // A flat lens half a metre wide and a little over one high. The eye is at the origin.
+    const flat = [4, 0, 0, 0, 0, 2 / 1.02, 0, 0, 0, 0, -1, 0, 0, -0.98 / 1.02, 0, 1];
+    this.#sendFrame({ eye: [0, 0, 0] });
+    gl.uniformMatrix4fv(at("view"), false, flat);
+    gl.bindVertexArray(this.#array(fir, 998));
+    gl.drawElementsInstanced(gl.TRIANGLES, fir.count, gl.UNSIGNED_INT, 0, 1);
+    gl.disable(gl.DEPTH_TEST);
+    (["tree_tint", "tree_face"] as const).forEach((name, i) => {
+      // Storage with a single level cannot hold smaller copies, so move it.
+      const texture = gl.createTexture();
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.frame);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0 + i);
+      this.#bind(name, texture);
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 0, 0, 256, 512, 0);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    });
+    this.#drop(target);
+  }
+
+  // --- A frame ---
+
+  #sendFrame(set: {
+    lens?: Matrix;
+    unlens?: Matrix;
+    still?: Matrix;
+    before?: Matrix;
+    suns?: Matrix[];
+    eye?: V3;
+    time?: number;
+    sun?: V3;
+    dt?: number;
+    mood?: number[];
+  }): void {
+    const data = this.#blockData;
+    if (set.lens) data.set(set.lens, 0);
+    if (set.unlens) data.set(set.unlens, 16);
+    if (set.still) data.set(set.still, 32);
+    if (set.before) data.set(set.before, 48);
+    set.suns?.forEach((matrix, i) => data.set(matrix, 64 + i * 16));
+    if (set.eye) data.set(set.eye, 112);
+    if (set.time !== undefined) data[115] = set.time % 1000;
+    if (set.sun) data.set(set.sun, 116);
+    data[119] = this.#frame % 4096;
+    const [w, h] = [this.#width || 1, this.#height || 1];
+    data.set([w, h, 1 / w, 1 / h], 120);
+    data.set(RINGS, 124);
+    if (set.dt !== undefined) data[127] = set.dt;
+    if (set.mood) data.set(set.mood, 128);
+    data.set(this.#mirrorAt, 132);
+    data.set(this.#glow, 136);
+    const gl = this.#gl;
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.#block);
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, data);
+  }
+
+  #cover(): void {
+    this.#gl.bindVertexArray(this.#empty);
+    this.#gl.drawArrays(this.#gl.TRIANGLES, 0, 3);
+  }
+
+  #pass(target: Target | null, name: string, fragment: string): Program {
+    const gl = this.#gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target?.frame ?? null);
+    gl.viewport(
+      0,
+      0,
+      target?.width ?? gl.drawingBufferWidth,
+      target?.height ?? gl.drawingBufferHeight,
+    );
+    const made = this.#program(name, screen, fragment);
+    gl.useProgram(made.program);
+    return made;
+  }
+
+  #surface(kind: number, pass: string): Program {
+    return this.#program(`surface ${kind} ${pass}`, solid, surface, `${KINDS[kind] ?? ""} ${pass}`);
+  }
+
+  #model = new Float32Array(16);
+  #sendModel(place: WebGLUniformLocation | null, index: number, late: boolean): void {
+    if (!place) return;
+    const m = this.#model;
+    m.fill(0);
+    m[15] = 1;
+    if (index === NONE) m[0] = m[5] = m[10] = 1;
+    else {
+      const from = index * 24 + (late ? 12 : 0);
+      for (let c = 0; c < 4; c++)
+        for (let r = 0; r < 3; r++) m[c * 4 + r] = this.#models[from + c * 3 + r] ?? 0;
+    }
+    this.#gl.uniformMatrix4fv(place, false, m);
+  }
+
+  #drawAll(bit: number, pass: string, view: Matrix | undefined, viewer: V3): void {
+    const gl = this.#gl;
+    let last: Program | undefined;
+    for (const draw of this.#draws) {
+      if (!(draw.passes & bit)) continue;
+      const mesh = this.#meshes.get(draw.mesh);
+      const herd = draw.herd === NONE ? undefined : this.#herds.get(draw.herd);
+      if (!mesh || (draw.herd !== NONE && !herd?.count)) continue;
+      const program = this.#surface(draw.program, pass);
+      if (program !== last) {
+        gl.useProgram(program.program);
+        if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
+        gl.uniform3fv(program.at("viewer"), viewer);
+        last = program;
+      }
+      this.#sendModel(program.at("model"), draw.model, false);
+      this.#sendModel(program.at("model_before"), draw.model, true);
+      const { coat, badge } = draw;
+      gl.uniform4f(
+        program.at("coat"),
+        channel(coat, 16),
+        channel(coat, 8),
+        channel(coat, 0),
+        draw.brake,
+      );
+      gl.uniform4f(
+        program.at("badge"),
+        channel(badge, 16),
+        channel(badge, 8),
+        channel(badge, 0),
+        badge >>> 24,
+      );
+      gl.bindVertexArray(this.#array(mesh, draw.herd));
+      if (herd) gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, herd.count);
+      else gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    }
+  }
+
+  #drawLoose(name: string, program: Program, shape: number, copies: boolean): void {
+    const gl = this.#gl;
+    const kept = this.#loose.get(name);
+    if (!kept?.count) return;
+    gl.useProgram(program.program);
+    gl.bindVertexArray(kept.array);
+    if (copies) gl.drawArraysInstanced(shape, 0, 4, kept.count);
+    else gl.drawArrays(shape, 0, kept.count);
+  }
+
+  #drawMirror(at: V3, sides: number): void {
+    const gl = this.#gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.#mirrorFrame);
+    gl.viewport(0, 0, MIRROR_SIZE, MIRROR_SIZE);
+    for (let n = 0; n < sides; n++) {
+      const side = this.#mirrorSide;
+      this.#mirrorSide = (side + 1) % 6;
+      const [right, top, middle] = SIDES[side] as [V3, V3, V3];
+      const back: V3 = [-middle[0], -middle[1], -middle[2]];
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_CUBE_MAP_POSITIVE_X + side,
+        this.#mirror,
+        0,
+      );
+      // The sky first, then everything that stands before it.
+      gl.disable(gl.DEPTH_TEST);
+      const backdrop = this.#program(
+        "backdrop",
+        screen,
+        `in vec2 uv; uniform mat3 face_turn; uniform samplerCube heaven;
+        layout(location = 0) out vec4 light;
+        void main() { light = vec4(textureLod(heaven, face_turn * vec3(uv * 2.0 - 1.0, 1.0), 1.0).rgb, 1.0); }`,
+      );
+      gl.useProgram(backdrop.program);
+      gl.uniformMatrix3fv(backdrop.at("face_turn"), false, [right, top, middle].flat());
+      this.#cover();
+      gl.enable(gl.DEPTH_TEST);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      this.#drawAll(MIRRORED, "OUTSIDE MIRROR", lensOf(right, top, back, 1, 1), at);
+      this.#mirrorDone++;
+    }
+    // Smaller copies are blurrier, which is what rough paint reflects.
+    this.#bind("mirror", this.#mirror, gl.TEXTURE_CUBE_MAP);
+    gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+  }
+
+  paint(head: Float32Array, screenWidth: number, screenHeight: number): void {
+    const gl = this.#gl;
+    const [gbuffer, paint, open, lit, air, sharp] = [
+      this.#gbuffer,
+      this.#paint,
+      this.#open,
+      this.#lit,
+      this.#air,
+      this.#sharp,
+    ];
+    if (!gbuffer || !paint || !open || !lit || !air || !sharp) return;
+    this.#frame++;
+    const three = (i: number): V3 => [head[i] ?? 0, head[i + 1] ?? 0, head[i + 2] ?? 0];
+    const cut = head[2] === 1 || !this.#before;
+    const eye = three(4);
+    const [right, upward, back] = [three(8), three(12), three(16)];
+    const high = head[7] ?? 0.5;
+    const wide = head[11] ?? 0.8;
+    const car = three(20);
+    const sun = unitLong(three(24));
+    const nudge = [
+      (halton((this.#frame % 16) + 1, 2) * 2 - 1) / this.#width,
+      (halton((this.#frame % 16) + 1, 3) * 2 - 1) / this.#height,
+    ];
+    const still = lensOf(right, upward, back, wide, high);
+    const lens = lensOf(right, upward, back, wide, high, nudge);
+    // Where the last eye saw a place that is measured from this one.
+    const shift = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const last = cut || !this.#before ? { lens: still, eye } : this.#before;
+    eye.forEach((value, i) => {
+      shift[12 + i] = value - (last.eye[i] ?? 0);
+    });
+    const before = times(last.lens, shift);
+    this.#before = { lens: still, eye };
+
+    // Each ring of shadow is a box around a ball ahead of the eye. It moves by
+    // whole texels, or edges would crawl.
+    const across = unitLong(cross([0, 1, 0], sun));
+    const over = cross(sun, across);
+    const suns = RINGS.map((radius) => {
+      const middle = eye.map((value, i) => value - (back[i] ?? 0) * radius * 0.78) as V3;
+      const texel = (radius * 2) / SHADOW_SIZE;
+      const snap = (value: number) => Math.round(value / texel) * texel;
+      const x = dot(eye, across) - snap(dot(middle, across));
+      const y = dot(eye, over) - snap(dot(middle, over));
+      const z = dot(eye, sun) - dot(middle, sun);
+      const m = new Float64Array(16);
+      for (let c = 0; c < 3; c++) {
+        m[c * 4] = (across[c] ?? 0) / radius;
+        m[c * 4 + 1] = (over[c] ?? 0) / radius;
+        m[c * 4 + 2] = -(sun[c] ?? 0) / 450;
+      }
+      m[12] = x / radius;
+      m[13] = y / radius;
+      m[14] = -z / 450;
+      m[15] = 1;
+      return m;
+    });
+    const mood = [head[19] ?? 1, 6, head[23] ?? 0.5, head[27] ?? 0.1];
+    const about = {
+      lens,
+      unlens: inverse(lens),
+      still,
+      before,
+      suns,
+      eye,
+      time: head[15] ?? 0,
+      sun,
+      dt: head[3] ?? 0.016,
+      mood,
+    };
+
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+
+    // What the paint reflects, two sides of the cube a frame. All six after a cut.
+    this.#mirrorAt = car;
+    this.#sendFrame({ ...about, eye: car });
+    this.#drawMirror(car, cut || this.#mirrorDone < 6 ? 6 : this.#weak ? 1 : 2);
+    this.#sendFrame(about);
+
+    // What the sun sees.
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1.6, 2);
+    const sunward = eye.map((value, i) => value + (sun[i] ?? 0) * 4000) as V3;
+    RINGS.forEach((_, ring) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.#shadowFrames[ring] ?? null);
+      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      this.#drawAll(SHADOW[ring] ?? 0, "OUTSIDE SHADOW", suns[ring], sunward);
+    });
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+
+    // What every pixel is made of.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gbuffer.frame);
+    gl.viewport(0, 0, this.#width, this.#height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    this.#drawAll(SEEN, "", undefined, eye);
+
+    // Rubber on the road.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, paint.frame);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.depthMask(false);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(-2, -4);
+    this.#drawLoose("skids", this.#program("skid", skidVertex, skidFragment), gl.TRIANGLES, false);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+
+    const [tints, faces, drift, depths] = gbuffer.textures as [
+      WebGLTexture,
+      WebGLTexture,
+      WebGLTexture,
+      WebGLTexture,
+    ];
+    this.#bind("tints", tints);
+    this.#bind("faces", faces);
+    this.#bind("drift", drift);
+    this.#bind("depths", depths);
+    const first = (target: Target) => target.textures[0] as WebGLTexture;
+    const [older, newer] = (this.#frame & 1 ? this.#pasts : this.#pasts.toReversed()) as [
+      Target,
+      Target,
+    ];
+    this.#bind("past", first(older));
+
+    this.#pass(open, "ao", ao);
+    this.#cover();
+    this.#bind("opens", first(open));
+    this.#pass(lit, "light", light);
+    this.#cover();
+
+    // Smoke and spray hang in front of what is lit.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    const puffs = this.#program("puff", puffVertex, puffFragment);
+    gl.useProgram(puffs.program);
+    gl.uniform3fv(puffs.at("right"), right);
+    gl.uniform3fv(puffs.at("up"), upward);
+    this.#drawLoose("puffs", puffs, gl.TRIANGLE_STRIP, true);
+    gl.disable(gl.BLEND);
+
+    this.#pass(air, "mist", mist);
+    this.#cover();
+    this.#bind("mist", first(air));
+    this.#bind("fresh", first(lit));
+
+    const join = this.#pass(newer, "taa", taa);
+    gl.uniform1f(join.at("keep"), cut ? 0 : 0.93);
+    this.#cover();
+
+    this.#bind("sharp", first(newer));
+    this.#pass(sharp, "blur", blur);
+    this.#cover();
+
+    // Bright things glow: halve the picture a few times, and add it up again.
+    let from = sharp;
+    this.#bloom.forEach((target, i) => {
+      this.#bind("from", first(from));
+      const { at } = this.#pass(target, "down", down);
+      gl.uniform2f(at("texel"), 1 / from.width, 1 / from.height);
+      gl.uniform1f(at("first"), i === 0 ? 1 : 0);
+      this.#cover();
+      from = target;
+    });
+    // An eye takes a moment to get used to the light.
+    this.#bind("from", first(from));
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    gl.blendColor(0, 0, 0, cut ? 1 : 1 - Math.exp(-(head[3] ?? 0) * 1.6));
+    this.#pass(this.#meter, "meter", meter);
+    this.#cover();
+    gl.blendColor(0, 0, 0, 0.62);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    for (let i = this.#bloom.length - 2; i >= 0; i--) {
+      const target = this.#bloom[i] as Target;
+      this.#bind("from", first(from));
+      const { at } = this.#pass(target, "up", up);
+      gl.uniform2f(at("texel"), 1 / from.width, 1 / from.height);
+      this.#cover();
+      from = target;
+    }
+    gl.disable(gl.BLEND);
+
+    this.#bind("bright", first(sharp));
+    this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
+    const { at } = this.#pass(null, "show", show);
+    gl.uniform1f(at("shade"), 1);
+    this.#cover();
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    const flat = this.#program("flat", flatVertex, flatFragment);
+    gl.useProgram(flat.program);
+    gl.uniform2f(flat.at("screen"), screenWidth, screenHeight);
+    this.#drawLoose("flat", flat, gl.TRIANGLE_STRIP, true);
+    gl.disable(gl.BLEND);
+  }
+}
+
+/** Plays the samples the game makes, one short piece after another. */
+class Speaker {
+  muted = false;
+  #context: AudioContext | undefined;
+  #next = 0;
+
+  wake(): void {
+    this.#context ??= new AudioContext({ sampleRate: RATE });
+    if (this.#context.state === "suspended") void this.#context.resume();
+  }
+
+  /** How many samples are missing until there is enough in store. */
+  get wanted(): number {
+    const context = this.#context;
+    if (!context || context.state !== "running") return 0;
+    if (this.#next < context.currentTime) this.#next = context.currentTime + 0.02;
+    return Math.max(0, Math.min(4096, Math.ceil((context.currentTime + LEAD - this.#next) * RATE)));
+  }
+
+  play(words: Uint32Array): void {
+    const context = this.#context;
+    if (!context || !words.length) return;
+    const wave = new Float32Array(words.buffer, words.byteOffset, words.length);
+    const count = wave.length / 2;
+    const buffer = context.createBuffer(2, count, RATE);
+    for (let ear = 0; ear < 2; ear++) {
+      const samples = buffer.getChannelData(ear);
+      for (let i = 0; i < count; i++) samples[i] = this.muted ? 0 : (wave[i * 2 + ear] ?? 0);
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.start(this.#next);
+    this.#next += count / RATE;
+  }
+
+  dispose(): void {
+    void this.#context?.close();
+    this.#context = undefined;
+  }
+}
+
+export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, signal: leaving }) => {
+  const context = canvas.getContext("webgl2", {
+    antialias: false,
+    alpha: false,
+    depth: false,
+    powerPreference: "high-performance",
+  });
+  if (!context) throw new Error("no WebGL2");
+  const gl = context;
+  const painter = new Painter(gl);
+  const speaker = new Speaker();
+  let disposed = false;
+  let running = false;
+  let frame = 0;
+  const events = new AbortController();
+
+  function close(): void {
+    if (disposed) return;
+    disposed = true;
+    running = false;
+    cancelAnimationFrame(frame);
+    events.abort();
+    speaker.dispose();
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+  leaving?.addEventListener("abort", close, { once: true });
+  const guest = await loadGuest(url, seed).catch((error: unknown) => {
+    close();
+    throw error;
+  });
+
+  let ready = false;
+  let head = new Float32Array(HEADER);
+
+  function take(reply: Uint32Array<ArrayBuffer>): void {
+    ready = reply[0] !== 0;
+    head = new Float32Array(reply.slice(0, HEADER).buffer);
+    for (let at = HEADER; at < reply.length;) {
+      const kind = reply[at] ?? 0;
+      const length = reply[at + 1] ?? 0;
+      const body = reply.subarray(at + 2, at + 2 + length);
+      if (kind === MESH) painter.mesh(body);
+      else if (kind === PICTURE) painter.picture(body);
+      else if (kind === HERD) painter.herd(body);
+      else if (kind === DRAWS) painter.draws(body);
+      else if (kind === MODELS) painter.models(body);
+      else if (kind === PUFFS) painter.loose("puffs", body);
+      else if (kind === SKIDS) painter.loose("skids", body);
+      else if (kind === FLAT) painter.loose("flat", body);
+      else if (kind === VOICE) speaker.play(body);
+      at += 2 + length;
+    }
+  }
+
+  // --- What the driver does ---
+
+  const holding = new Map<string, number>();
+  let tapped = 0;
+  let focused = false;
+  let padBefore = 0;
+  const { signal } = events;
+  const on = <K extends keyof HTMLElementEventMap>(
+    name: K,
+    listener: (event: HTMLElementEventMap[K]) => void,
+  ) => canvas.addEventListener(name, listener, { signal });
+
+  on("pointerdown", () => {
+    speaker.wake();
+    canvas.focus();
+  });
+  on("keydown", (event) => {
+    const key = KEYS[event.code];
+    if (!key || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    speaker.wake();
+    if (!event.repeat) tapped |= key;
+    holding.set(event.code, key);
+  });
+  on("keyup", (event) => {
+    holding.delete(event.code);
+  });
+  on("focus", () => {
+    focused = true;
+  });
+  on("blur", () => {
+    focused = false;
+    holding.clear();
+  });
+  canvas.addEventListener(
+    "pad",
+    (event) => {
+      const { button, held } = (event as CustomEvent<{ button: number; held: boolean }>).detail;
+      speaker.wake();
+      if (held) {
+        tapped |= button;
+        holding.set(`pad${button}`, button);
+      } else holding.delete(`pad${button}`);
+    },
+    { signal },
+  );
+
+  /** A game controller, if one is plugged in: the stick steers, the triggers drive. */
+  function controller(): { steer: number; gas: number; brake: number } {
+    const pad = navigator.getGamepads?.().find((one) => one?.mapping === "standard");
+    if (!pad || !focused) {
+      holding.delete("controller");
+      padBefore = 0;
+      return { steer: 0, gas: 0, brake: 0 };
+    }
+    const stick = pad.axes[0] ?? 0;
+    const steady = Math.abs(stick) < 0.09 ? 0 : stick;
+    const pressed = (index: number) => pad.buttons[index]?.pressed ?? false;
+    let bits = 0;
+    if (pressed(0) || pressed(1)) bits |= 16;
+    if (pressed(3)) bits |= 32;
+    if (pressed(9)) bits |= 64;
+    if (pressed(8)) bits |= 128;
+    tapped |= bits & ~padBefore;
+    padBefore = bits;
+    if (bits & 16) holding.set("controller", 16);
+    else holding.delete("controller");
+    return {
+      steer: -Math.sign(steady) * Math.abs(steady) ** 1.6,
+      gas: pad.buttons[7]?.value ?? 0,
+      brake: pad.buttons[6]?.value ?? 0,
+    };
+  }
+
+  // --- Frames ---
+
+  let resting = true;
+  let last = 0;
+  // The picture is drawn smaller than the screen when the card cannot keep up.
+  let detail = 0.8;
+  let slow = 0;
+  let quick = 0;
+  // What drawing smaller has to beat. Some screens show thirty frames however little there is to draw.
+  let usual = 0;
+  let first: { detail: number; usual: number } | undefined;
+  let capped = false;
+
+  function layout(): boolean {
+    const box = canvas.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1) return false;
+    const fair = Math.sqrt(3_700_000 / (box.width * box.height));
+    const ratio = Math.min(window.devicePixelRatio || 1, fair);
+    const width = Math.round(box.width * ratio);
+    const height = Math.round(box.height * ratio);
+    if (width !== canvas.width || height !== canvas.height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    painter.resize(Math.round(width * detail), Math.round(height * detail));
+    return true;
+  }
+
+  /** Follows the time between frames and picks a size the card can draw in time. */
+  function pace(milliseconds: number): void {
+    slow = milliseconds > 21 ? slow + 1 : Math.max(0, slow - 0.5);
+    quick = milliseconds < 17.5 ? quick + 1 : 0;
+    usual += (Math.min(milliseconds, 200) - usual) * 0.05;
+    if (slow > 40 && !capped) {
+      first ??= { detail, usual };
+      if (detail <= 0.45) {
+        // As small as it gets. If that did not help, the wait is not for the card.
+        if (usual > first.usual * 0.9) detail = first.detail;
+        capped = true;
+        return;
+      }
+      detail = Math.max(0.45, detail * 0.86);
+      slow = 0;
+      quick = -600;
+    } else if (quick > 240 && detail < 1) {
+      detail = Math.min(1, detail * 1.1);
+      first = undefined;
+      quick = 0;
+    }
+  }
+
+  function step(seconds: number): void {
+    if (!layout()) return;
+    const { steer, gas, brake } = controller();
+    let held = tapped;
+    for (const key of holding.values()) held |= key;
+    const input = new Float32Array([
+      seconds,
+      held,
+      tapped,
+      canvas.width,
+      canvas.height,
+      speaker.wanted,
+      steer,
+      gas,
+      brake,
+    ]);
+    tapped = 0;
+    guest.step(input, take);
+    painter.paint(head, canvas.width, canvas.height);
+  }
+
+  function tick(now: number): void {
+    if (!running) return;
+    const passed = now - last;
+    last = now;
+    try {
+      pace(passed);
+      step(Math.min(passed / 1000, 0.05));
+    } catch (error) {
+      close();
+      onFail?.();
+      throw error;
+    }
+    if (focused === resting) onRest?.((resting = !focused));
+    frame = requestAnimationFrame(tick);
+  }
+
+  // The valley is built a piece at a time, so that the page can still scroll.
+  const nothing = new Float32Array(9);
+  // The sun hangs where drive/land.sq puts it.
+  const sun = unitLong([0.5497, 0.247, 0.798]);
+  const built = new Promise<void>((done, fail) => {
+    const build = () => {
+      try {
+        if (disposed) return done();
+        if (!ready) guest.step(nothing, take);
+        else if (painter.prepare(sun)) return done();
+        requestAnimationFrame(build);
+      } catch (error) {
+        fail(error);
+      }
+      return undefined;
+    };
+    build();
+  });
+  try {
+    await built;
+    if (!disposed) step(0.016);
+  } catch (error) {
+    close();
+    throw error;
+  }
+  canvas.addEventListener(
+    "webglcontextlost",
+    () => {
+      close();
+      onFail?.();
+    },
+    { signal },
+  );
+
+  return {
+    play() {
+      if (disposed) return;
+      speaker.wake();
+      canvas.focus({ preventScroll: true });
+      // Pressing Play starts the race; a race that has begun just goes on.
+      tapped |= 64;
+    },
+    setRunning(next) {
+      if (running === next || disposed) return;
+      running = next;
+      if (running) {
+        last = performance.now();
+        frame = requestAnimationFrame(tick);
+      } else cancelAnimationFrame(frame);
+    },
+    setMuted(muted) {
+      speaker.muted = muted;
+    },
+    dispose: close,
+  };
+};

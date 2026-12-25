@@ -1,0 +1,299 @@
+// The circuit: a closed curve through a mountain valley, cut into steps of
+// equal length. Everything else asks this file where the road is: the land is
+// shaped around it, the cars stand on it and the drivers look ahead along it.
+
+import { Vec3 } from "std/vector"
+import { at } from "./bits"
+
+// Half the width of the tarmac, and how far out the barriers stand.
+pub const half: F32 = 6.2
+pub const fence: F32 = 11.4
+// How far out the strip of ground belongs to the road and not to the land.
+pub const verge: F32 = 16.0
+
+pub type Circuit is data = $Circuit {
+  count: U32,
+  step: F32,
+  length: F32,
+  x: #[F32],
+  y: #[F32],
+  z: #[F32],
+  // Which way the road runs, seen from above. Both are of length one.
+  ahead_x: #[F32],
+  ahead_z: #[F32],
+  slope: #[F32],
+  // One over the radius, positive where the road bends left.
+  bend: #[F32],
+  bank: #[F32],
+  // Where the quick way round goes, to the left of the middle, and how fast.
+  line: #[F32],
+  pace: #[F32],
+}
+
+type Post is data = $Post { x: F32, z: F32, y: F32 }
+
+@[inline] func post (x: F32) -> (z: F32) -> (y: F32): Post => $Post { x, z, y }
+
+func posts (_: Unit): #[Post] => #[
+  post (-400.0) (-250.0) 9.0,
+  post (-400.0) (-130.0) 7.0,
+  post (-400.0) 0.0 6.0,
+  post (-400.0) 130.0 7.0,
+  post (-385.0) 260.0 11.0,
+  post (-300.0) 365.0 17.0,
+  post (-175.0) 385.0 22.0,
+  post (-85.0) 310.0 24.0,
+  post (-85.0) 190.0 21.0,
+  post (-20.0) 100.0 19.0,
+  post 85.0 110.0 22.0,
+  post 150.0 200.0 29.0,
+  post 170.0 315.0 37.0,
+  post 255.0 405.0 44.0,
+  post 385.0 400.0 48.0,
+  post 475.0 300.0 47.0,
+  post 465.0 170.0 41.0,
+  post 390.0 65.0 36.0,
+  post 290.0 0.0 33.0,
+  post 225.0 (-85.0) 29.0,
+  post 265.0 (-185.0) 24.0,
+  post 365.0 (-235.0) 21.0,
+  post 440.0 (-300.0) 20.0,
+  post 445.0 (-375.0) 19.0,
+  post 385.0 (-405.0) 18.0,
+  post 300.0 (-385.0) 16.5,
+  post 185.0 (-415.0) 15.0,
+  post 75.0 (-365.0) 15.0,
+  post 15.0 (-250.0) 17.0,
+  post (-80.0) (-185.0) 18.0,
+  post (-185.0) (-235.0) 16.0,
+  post (-235.0) (-345.0) 13.0,
+  post (-335.0) (-375.0) 10.5,
+]
+
+// A uniform cubic B-spline: it keeps clear of its posts, but its bends are smooth.
+func along (posts: #[Post]) -> (t: F32): Vec3 =>
+  let n = posts.length
+  let whole = floor t
+  let i = F32.to_u32 whole % n
+  let f = t - whole
+  let g = 1.0 - f
+  let a = g * g * g / 6.0
+  let b = (3.0 * f * f * f - 6.0 * f * f + 4.0) / 6.0
+  let c = (3.0 * g * g * g - 6.0 * g * g + 4.0) / 6.0
+  let d = f * f * f / 6.0
+  let p = posts[i]
+  let q = posts[(i + 1) % n]
+  let r = posts[(i + 2) % n]
+  let s = posts[(i + 3) % n]
+  return $Vec3 {
+    x: a * p.x + b * q.x + c * r.x + d * s.x,
+    y: a * p.y + b * q.y + c * r.y + d * s.y,
+    z: a * p.z + b * q.z + c * r.z + d * s.z,
+  }
+
+func smooth (values: #[F32]) -> (reach: U32) -> (rounds: U32): #[F32] =>
+  let out = values.copy
+  let n = values.length
+  for _ in 0..rounds:
+    let last = out.copy
+    for i in 0..n:
+      out[i] := (last[(i + n - reach) % n] + last[i] * 2.0 + last[(i + reach) % n]) * 0.25
+  return out
+
+// Pulls a rubber band tight inside the road. What is left is close to the way
+// a good driver goes: wide, in to the apex, and wide again.
+func tighten (x: #[F32]) -> (z: #[F32]) -> (ax: #[F32]) -> (az: #[F32]): #[F32] =>
+  let n = x.length
+  let coarse = 6u32
+  let m = n / coarse
+  let room = half - 1.5
+  let out: #[F32] = Array.create m 0.0
+  for _ in 0..2600:
+    for i in 0..m:
+      let h = (i + m - 1) % m
+      let j = (i + 1) % m
+      let g = (i + m - 2) % m
+      let k = (i + 2) % m
+      // Where this point would sit on the smoothest curve through its four neighbours.
+      let across = (func (p: U32): (F32, F32) =>
+        let c = p * coarse
+        return (at x c + at az c * at out p, at z c - at ax c * at out p))
+      let (hx, hz) = across h
+      let (jx, jz) = across j
+      let (gx, gz) = across g
+      let (kx, kz) = across k
+      let wx = (4.0 * (hx + jx) - (gx + kx)) / 6.0
+      let wz = (4.0 * (hz + jz) - (gz + kz)) / 6.0
+      let c = i * coarse
+      let want = (wx - at x c) * at az c - (wz - at z c) * at ax c
+      // A little of the shortest way as well, or the band never settles.
+      let short = ((hx + jx) * 0.5 - at x c) * at az c - ((hz + jz) * 0.5 - at z c) * at ax c
+      out[i] := clamp (0.0 - room) room (lerp self (want * 0.93 + short * 0.07) 0.7)
+  let fine: #[F32] = Array.create n 0.0
+  for i in 0..n:
+    let p = i / coarse
+    let f = U32.to_f32 (i % coarse) / U32.to_f32 coarse
+    fine[i] := lerp (at out (p % m)) (at out ((p + 1) % m)) f
+  return smooth fine 3 6
+
+// How hard the tyres can push sideways, in metres per second squared.
+pub const grip: F32 = 12.6
+const braking: F32 = 11.0
+
+func paced (x: #[F32]) -> (z: #[F32]) -> (ax: #[F32]) -> (az: #[F32]) -> (line: #[F32]) -> (step: F32): #[F32] =>
+  let n = x.length
+  let pace: #[F32] = Array.create n 88.0
+  let wide = 5u32
+  for i in 0..n:
+    let a = (i + n - wide) % n
+    let b = (i + wide) % n
+    let px = at x a + at az a * at line a
+    let pz = at z a - at ax a * at line a
+    let qx = at x i + at az i * at line i
+    let qz = at z i - at ax i * at line i
+    let rx = at x b + at az b * at line b
+    let rz = at z b - at ax b * at line b
+    let ux = qx - px
+    let uz = qz - pz
+    let vx = rx - qx
+    let vz = rz - qz
+    let reach = (sqrt (ux * ux + uz * uz) + sqrt (vx * vx + vz * vz)) * 0.5
+    let turn = abs (ux * vz - uz * vx) / max 0.01 (reach * reach * reach)
+    pace[i] := min 88.0 (sqrt (grip / max 0.0008 turn))
+  // Nobody can slow down at once, so look back from every bend. Twice, for the lap has no end.
+  for back in 0..n * 2:
+    let i = (n * 2 - 1 - back) % n
+    let next = pace[(i + 1) % n]
+    pace[i] := min self (sqrt (next * next + 2.0 * braking * step))
+  return pace
+
+pub func survey (_: Unit): Circuit =>
+  let posts = posts ()
+  let around = U32.to_f32 posts.length
+  // Walk the curve in tiny steps to learn how long it is.
+  let fine = 12000u32
+  let far: #[F32] = Array.create (fine + 1) 0.0
+  let last = along posts 0.0
+  for i in 1..fine + 1:
+    let here = along posts (around * U32.to_f32 i / U32.to_f32 fine)
+    far[i] := far[i - 1] + (here - last).length
+    last := here
+  let length = far[fine]
+  let count = F32.to_u32 (length / 12.0) * 6
+  let step = length / U32.to_f32 count
+  let x: #[F32] = Array.create count 0.0
+  let y: #[F32] = Array.create count 0.0
+  let z: #[F32] = Array.create count 0.0
+  let p = 0u32
+  for i in 0..count:
+    let want = U32.to_f32 i * step
+    while p + 1 < fine and at far (p + 1) < want:
+      p := self + 1
+    let f = (want - at far p) / max 0.0001 (at far (p + 1) - at far p)
+    let here = along posts (around * (U32.to_f32 p + f) / U32.to_f32 fine)
+    x[i] := here.x
+    y[i] := here.y
+    z[i] := here.z
+  let ahead_x: #[F32] = Array.create count 0.0
+  let ahead_z: #[F32] = Array.create count 0.0
+  let slope: #[F32] = Array.create count 0.0
+  for i in 0..count:
+    let a = (i + count - 1) % count
+    let b = (i + 1) % count
+    let dx = x[b] - x[a]
+    let dz = z[b] - z[a]
+    let long = sqrt (dx * dx + dz * dz)
+    ahead_x[i] := dx / long
+    ahead_z[i] := dz / long
+    slope[i] := (y[b] - y[a]) / long
+  let raw: #[F32] = Array.create count 0.0
+  for i in 0..count:
+    let a = (i + count - 1) % count
+    let b = (i + 1) % count
+    raw[i] := (ahead_z[a] * ahead_x[b] - ahead_x[a] * ahead_z[b]) / (2.0 * step)
+  let bend = smooth raw 2 4
+  let bank = #[clamp (-0.075) 0.075 (0.0 - k * 5.0) | k <- smooth raw 8 12]
+  let line = tighten x z ahead_x ahead_z
+  let pace = paced x z ahead_x ahead_z line step
+  return $Circuit { count, step, length, x, y, z, ahead_x, ahead_z, slope, bend, bank, line, pace }
+
+// --- Finding your way ---
+
+// A place seen from the road: how far along, how far to the left of the middle.
+pub type Spot is data = $Spot { along: F32, left: F32, index: U32, part: F32 }
+
+func beside (road: Circuit) -> (i: U32) -> (x: F32) -> (z: F32): Spot =>
+  let dx = x - at road.x i
+  let dz = z - at road.z i
+  let forth = clamp (0.0 - road.step) road.step (dx * at road.ahead_x i + dz * at road.ahead_z i)
+  let back = forth < 0.0
+  let index = if back then (i + road.count - 1) % road.count else i
+  let part = clamp 0.0 1.0 ((if back then forth + road.step else forth) / road.step)
+  let next = (index + 1) % road.count
+  let mx = lerp (at road.x index) (at road.x next) part
+  let mz = lerp (at road.z index) (at road.z next) part
+  let ax = lerp (at road.ahead_x index) (at road.ahead_x next) part
+  let az = lerp (at road.ahead_z index) (at road.ahead_z next) part
+  return $Spot { along: (U32.to_f32 index + part) * road.step, left: (x - mx) * az - (z - mz) * ax, index, part }
+
+// Looks around `near`, which is where the same car was a moment ago.
+pub func locate (road: Circuit) -> (near: U32) -> (x: F32) -> (z: F32): Spot =>
+  let best = near
+  let least = 1.0e12
+  for n in 0..17:
+    let i = (near + road.count + n - 8) % road.count
+    let dx = x - at road.x i
+    let dz = z - at road.z i
+    let far = dx * dx + dz * dz
+    if far < least:
+      least := far
+      best := i
+  return beside road best x z
+
+// The same for a step so short that the nearest post is `near` or one beside it.
+pub func locate_near (road: Circuit) -> (near: U32) -> (x: F32) -> (z: F32): Spot =>
+  let forth = (x - at road.x near) * at road.ahead_x near + (z - at road.z near) * at road.ahead_z near
+  let steps = F32.to_i32 (floor (forth / road.step + 0.5))
+  return beside road (I32.to_u32 (U32.to_i32 (near + road.count) + steps) % road.count) x z
+
+// The same with no idea where to look.
+pub func find (road: Circuit) -> (x: F32) -> (z: F32): Spot =>
+  let best = 0u32
+  let least = 1.0e12
+  for i in 0..road.count:
+    let dx = x - at road.x i
+    let dz = z - at road.z i
+    let far = dx * dx + dz * dz
+    if far < least:
+      least := far
+      best := i
+  return beside road best x z
+
+@[inline] pub func between (road: Circuit) -> (values: #[F32]) -> (spot: Spot): F32 =>
+  return lerp (at values spot.index) (at values ((spot.index + 1) % road.count)) spot.part
+
+// Kerbs line both sides of the sharper bends.
+@[inline] pub func kerbed (bend: F32): F32 => smoothstep 0.0045 0.0075 (abs bend)
+
+// How high the ground beside the middle of the road is, compared with it.
+pub func profile (left: F32) -> (bank: F32) -> (bend: F32): F32 =>
+  let side = abs left
+  let tarmac = min side half
+  let tilt = clamp (-8.0) 8.0 left * bank
+  let camber = 0.0 - tarmac * tarmac * 0.0011
+  let kerb = kerbed bend * 0.055 * smoothstep 0.0 0.25 (side - half) * (1.0 - smoothstep 0.95 1.15 (side - half))
+  let drop = 0.0 - 0.10 * smoothstep (half + 0.1) (half + 2.5) side
+  return tilt + camber + kerb + drop
+
+pub func height (road: Circuit) -> (spot: Spot): F32 =>
+  return between road road.y spot + profile spot.left (between road road.bank spot) (between road road.bend spot)
+
+pub func place (road: Circuit) -> (along: F32) -> (left: F32): Vec3 =>
+  let far = wrap road.length along / road.step
+  let index = F32.to_u32 far % road.count
+  let spot = $Spot { along, left, index, part: far - floor far }
+  return $Vec3 {
+    x: between road road.x spot + between road road.ahead_z spot * left,
+    y: height road spot,
+    z: between road road.z spot - between road road.ahead_x spot * left,
+  }
