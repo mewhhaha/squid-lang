@@ -2595,7 +2595,7 @@ fn lendsInput(g: Generator&, f: Fn&, m: const Module&, call: u32, input: u32) ->
     while m.node(head).tag == core::Tag.apply { head = m.node(head).a; }
     // 0 is the receiver of a method.
     let argument = if m.node(head).tag == core::Tag.project && m.node(head).a == input { 0 } else { input };
-    return canHold(g, f, m, input) && preservesBorrow(g, f, m, call, argument) && givesLent(g, f, m, call);
+    return leadsToArray(g, f, m, input) && preservesBorrow(g, f, m, call, argument) && givesLent(g, f, m, call);
 }
 // The read or the call that puts one array into two places of a result, or 0.
 fn heldTwice(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {

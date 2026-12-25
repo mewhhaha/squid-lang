@@ -2705,9 +2705,11 @@ func make (own x: a): #[a] => collect (func () => return use work (@copy x))
                     self.assertEqual(cli("run", self.module, "run", "7"), "7")
         # A view inside a record leads to rows that the caller holds.
         lent = put.replace("(own x: a): Unit", "(own s: { rows: &[a], n: U32 }): Unit").replace("  let r = #[x]\n", "").replace("use work (@copy x)", "use work { rows: &#[x][..], n: 1u32 }")
+        lent = lent.replace("func work", "func top (s: { rows: &[t], n: U32 }): t => s.rows.at 0\nfunc work")
         for body, copied in [
             ("use Bag.put s.rows[0]\n  use Bag.put s.rows[0]", "use Bag.put (@copy s.rows[0])\n  use Bag.put (@copy s.rows[0])"),
             ("let (p, q) = (s.n, s.rows[0])\n  use Bag.put q\n  use Bag.put s.rows[0]", "let (p, q) = (s.n, @copy s.rows[0])\n  use Bag.put q\n  use Bag.put (@copy s.rows[0])"),
+            ("use Bag.put (top s)\n  use Bag.put (top s)", "use Bag.put (@copy (top s))\n  use Bag.put (@copy (top s))"),
         ]:
             with self.subTest(body=body):
                 self.compile(lent.replace("BODY", body) + main, "kept_value")
