@@ -147,7 +147,7 @@ struct Changed { binding: u32, fact: Fact, arms: i64, last: i64, previous: i64, 
 // arm that leaves the function contributes nothing. The join's changed
 // bindings start at `changed_start` on the Analyzer's `changed` stack and
 // its merge facts at `merged_start` on `merged`.
-// No jump to a loop.
+// No jump to a loop or to the end of a `do:`.
 let no_jump: i64 = 0x7fffffff;
 // The last read on a path to the end of a `region:` or a `fork`, in the
 // function, and on a path that leaves the function.
@@ -164,6 +164,8 @@ struct Join {
     value: Fact = 0xffffffff,
     exits: bool = true,
     jump: i64 = no_jump,
+    block_exit: i64 = no_jump,
+    ends_field: bool = false,
     ends_scope: bool = false,
     weakened_site: u32 = 0,
     changed_start: i64,
@@ -197,9 +199,12 @@ root struct Analyzer {
     last_carries: dictionary<u64, u32> = dictionary<u64, u32> {},
     // What `lastReads` notes there.
     last_kind: u32 = last_in_body,
-    // Of the arm being visited: the outermost loop that it jumps to, and
-    // whether it ends a `region:` or a `fork`, after which the function goes on.
+    // Of the arm being visited: the outermost loop and the outermost `do:`
+    // that it jumps to, whether it ends a `region:` or a `fork`, after which
+    // the function goes on, and whether it ends a field of a `#for` builder.
     jump: i64 = no_jump,
+    block_exit: i64 = no_jump,
+    ends_field: bool = false,
     ends_scope: bool = false,
     scope_root: u32 = 0,
     // Names that a loop gives to a value which is read after the block around
@@ -1529,6 +1534,30 @@ fn read(self_: Analyzer&, binding: u32, node: u32) {
     if self_.dry && local(self_, binding) { self_.reads.push(binding); self_.reads.push(node); self_.ever_read[binding] = true; }
 }
 fn carryKey(loop_id: u32, binding: u32) -> u64 { return ((loop_id as u64) << 32) | (binding as u64); }
+// Whether a value from before loop `id` is still read after it, under a name
+// outside a block that keeps its own scope.
+fn keptOutside(self_: const Analyzer&, binding: u32, id: u32) -> bool {
+    var last: u32 = 0;
+    let found .= self_.last_carries.get(carryKey(id, binding));
+    if found { last = found; }
+    // `do` keeps what it rebinds to itself. The outer name then still has
+    // the old value: later in the function, or when a loop around comes back.
+    let kept = last == 0 || (last == last_in_scope && self_.home[binding] != self_.function_roots[self_.function_roots.len - 1]);
+    if kept || withCellSlot(self_, binding) >= 0 { return kept; }
+    var inside = self_.loops.len;
+    while inside != 0 && self_.loops[inside - 1].id != self_.born[binding] { inside -= 1; }
+    if last >= last_in_function { inside = max(inside, (last - last_in_function) as i64); }
+    return inside < self_.loops.len;
+}
+// The same for the array that `for x := in` changes. In a `do:` it is spent
+// afterwards, which a `region:` or a `fork` undoes at its end.
+fn outsideScope(self_: Analyzer&, binding: u32, id: u32) -> bool {
+    if self_.function_roots.len == 0 || !local(self_, binding) || self_.home[binding] == self_.function_roots[self_.function_roots.len - 1] { return false; }
+    if !self_.dry { return keptOutside(self_, binding, id); }
+    self_.loop_reads.insert(id, 1);
+    read(self_, binding, id);
+    return false;
+}
 // The fact that loop `id` starts with for a value from before it.
 fn incomingFact(self_: Analyzer&, carry: core::LoopCarry, id: u32) -> Fact {
     let binding = carry.incoming;
@@ -1536,19 +1565,7 @@ fn incomingFact(self_: Analyzer&, carry: core::LoopCarry, id: u32) -> Fact {
     read(self_, binding, id);
     if !local(self_, binding) { return none; }
     if self_.dry { return self_.facts[binding]; }
-    var last: u32 = 0;
-    let found .= self_.last_carries.get(carryKey(id, binding));
-    if found { last = found; }
-    // `do` keeps what it rebinds to itself. The outer name then still has
-    // the old value: later in the function, or when a loop around comes back.
-    var kept = last == 0 || (last == last_in_scope && self_.home[binding] != self_.function_roots[self_.function_roots.len - 1]);
-    if !kept && withCellSlot(self_, binding) < 0 {
-        var inside = self_.loops.len;
-        while inside != 0 && self_.loops[inside - 1].id != self_.born[binding] { inside -= 1; }
-        if last >= last_in_function { inside = max(inside, (last - last_in_function) as i64); }
-        kept = inside < self_.loops.len;
-    }
-    if kept {
+    if keptOutside(self_, binding, id) {
         if local(self_, carry.iteration) && (self_.facts[binding] != none || self_.outside[binding]) { self_.outside[carry.iteration] = true; }
         return none;
     }
@@ -1600,7 +1617,7 @@ recursive fn lastInRange(self_: Analyzer&, start: i64, end: i64, added: u32[>..<
             var last = self_.last_kind;
             let before .= self_.last_carries.get(key);
             if before && before > last { last = before; }
-            self_.last_carries.insert(key, last);
+            if last != 0 { self_.last_carries.insert(key, last); }
         }
     }
 }
@@ -1612,7 +1629,9 @@ fn lastReads(self_: Analyzer&, start: i64) {
 // The same at the end of an arm that does not go on after its join.
 fn lastInArm(self_: Analyzer&, start: i64) {
     let outer = self_.last_kind;
-    if self_.ends_scope { self_.last_kind = last_in_scope; }
+    // Some path in it goes on after a `do:` around it, or with the next field.
+    if self_.ends_field || self_.block_exit < self_.blocks.len { self_.last_kind = 0; }
+    else if self_.ends_scope { self_.last_kind = last_in_scope; }
     else if self_.jump < self_.loops.len { self_.last_kind = last_in_body; }
     else { self_.last_kind = last_in_function + (self_.loops.len as! u32); }
     lastReads(self_, start);
@@ -3173,6 +3192,7 @@ recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     }
     let builder_id = comptimeBreak(self_, m, id);
     let field_break = builder_id != 0;
+    if field_break { self_.ends_field = true; }
     if field_break && n.a != 0 && !holds(self_, m, m.typeOf(n.a)) && !openType(self_, m, m.typeOf(n.a)) { fact = deep; }
     if field_break && !self_.dry && n.a != 0 && !result.exits && openType(self_, m, m.typeOf(builder_id)) {
         let elem_ty = m.typeOf(n.a);
@@ -3188,6 +3208,7 @@ recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     while at != 0 {
         at -= 1;
         if self_.blocks[at].id != n.b { continue; }
+        self_.block_exit = min(self_.block_exit, at);
         let met = meet(self_, self_.blocks[at].fact, fact);
         self_.blocks[at].fact = met;
         self_.blocks[at].broken = true;
@@ -3469,7 +3490,12 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
         if n.c == 8 || n.c == 9 { return visit(self_, m, n.b); }
         return Value { .. };
     },
-    comptime_for => { return comptimeFor(self_, m, id); },
+    comptime_for => {
+        let ends_field = self_.ends_field;
+        let value = comptimeFor(self_, m, id);
+        self_.ends_field = ends_field;
+        return value;
+    },
     match_ => { nameParts(self_, m, id); return match_(self_, m, id, lends_to); },
     pattern_bind => {
         nameParts(self_, m, id);
@@ -3558,14 +3584,20 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
             let log = self_.reads.len;
             let jump = self_.jump;
             let ends_scope = self_.ends_scope;
+            let block_exit = self_.block_exit;
+            let ends_field = self_.ends_field;
             self_.jump = no_jump;
+            self_.block_exit = no_jump;
             self_.ends_scope = false;
+            self_.ends_field = false;
             let fallback = visit(self_, m, n.c);
             self_.tentative -= 1;
             // Like an arm that leaves: what it reads is not read after it.
             if self_.dry && fallback.exits { lastInArm(self_, log); }
             self_.jump = min(self_.jump, jump);
+            self_.block_exit = min(self_.block_exit, block_exit);
             self_.ends_scope = self_.ends_scope || ends_scope;
+            self_.ends_field = self_.ends_field || ends_field;
             if fallback.exits { undo(self_, mark); undoLoanEnded(self_, loan_mark); }
         }
         return Value { .. };
@@ -9653,6 +9685,8 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 rejectSubject(self_, m, id, core::Code.spent_value, target.binding);
             } else if !unique(leaf_fact) || fork_outer {
                 rejectSubject(self_, m, id, core::Code.aliased_update, target.binding);
+            } else if outsideScope(self_, target.binding, id) {
+                reject(self_, m, id, core::Code.outer_update);
             }
             if unique(leaf_fact) { update_container_fact = leaf_fact; }
             if local(self_, target.binding) {
@@ -9691,6 +9725,8 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                     rejectSubject(self_, m, id, core::Code.spent_value, root_place.binding);
                 } else if root_part != deep || fork_outer {
                     rejectSubject(self_, m, id, core::Code.aliased_update, root_place.binding);
+                } else if outsideScope(self_, root_place.binding, id) {
+                    reject(self_, m, id, core::Code.outer_update);
                 }
                 if root_part == deep { update_container_fact = deep; }
                 if local(self_, root_place.binding) && root_part != spent {
@@ -10116,10 +10152,12 @@ fn joinInit(self_: Analyzer&, m: const Module&, id: u32) -> Join {
     let join = Join {
         log: self_.reads.len, begin: self_.reads.len, base: self_.trail.len, node: id,
         changed_start: self_.changed.len, merged_start: self_.merged.len,
-        jump: self_.jump, ends_scope: self_.ends_scope,
+        jump: self_.jump, block_exit: self_.block_exit, ends_scope: self_.ends_scope, ends_field: self_.ends_field,
     };
     self_.jump = no_jump;
+    self_.block_exit = no_jump;
     self_.ends_scope = false;
+    self_.ends_field = false;
     self_.join_loan_base.push(self_.loan_trail_binding.len);
     self_.join_loan_changed_start.push(self_.loan_ended_changed.len);
     for at in 0..m.branchMerges(id).len { self_.merged.push(top); }
@@ -10131,9 +10169,13 @@ fn arm(self_: Analyzer&, m: const Module&, join: Join&, index: i64, result: Valu
         // An arm that only leaves the function reads nothing afterwards.
         if result.exits { lastInArm(self_, join.log); }
         join.jump = min(join.jump, self_.jump);
+        join.block_exit = min(join.block_exit, self_.block_exit);
         join.ends_scope = join.ends_scope || self_.ends_scope;
+        join.ends_field = join.ends_field || self_.ends_field;
         self_.jump = no_jump;
+        self_.block_exit = no_jump;
         self_.ends_scope = false;
+        self_.ends_field = false;
         if index < 2 {
             for merge in m.branchMerges(join.node) {
                 var binding = merge.else_binding;
@@ -10196,7 +10238,9 @@ fn arm(self_: Analyzer&, m: const Module&, join: Join&, index: i64, result: Valu
 }
 fn finish(self_: Analyzer&, m: const Module&, join: Join&) -> Value {
     self_.jump = join.jump;
+    self_.block_exit = join.block_exit;
     self_.ends_scope = join.ends_scope;
+    self_.ends_field = join.ends_field;
     let loan_changed_start = self_.join_loan_changed_start[self_.join_loan_changed_start.len - 1];
     self_.join_loan_base.resize(self_.join_loan_base.len - 1);
     self_.join_loan_changed_start.resize(self_.join_loan_changed_start.len - 1);

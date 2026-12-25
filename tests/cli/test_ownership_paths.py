@@ -2873,6 +2873,12 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             f"if n > 1:\n    for k in 0..3:\n      {again}\n    return 0u32\n  return 1u32",
             # and after the region.
             "let d = region:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      return 3u32\n    return 4u32\n  return d + out.length",
+            "let d = region:\n    if n > 1:\n      for x := in out: x := 9\n      return out[0]\n    return 4u32\n  return d + out[0]",
+            # One path of the arm goes on after the block.
+            "let d = do:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      if n > 2: return 5u32\n      return[run] 77u32\n    return 1u32\n  return d + out.length",
+            f"for k in 0..3:\n    let mine: #[U32] = #[1]\n    let d = do:\n      if n > 1:\n        for i in 0..3:\n          mine := self.push i\n        if k < n: return 5u32\n        break\n      return 1u32\n    out := self.push (d + mine.length)\n  return out.length",
+            # The next field sees what the last one left.
+            "let r: { x: U32, y: U32 } = #for f in #fields { x: U32, y: U32 }:\n    if n > 1:\n      let d = do:\n        for i in 0..3:\n          out := self.push i\n        return out.length\n      return d\n    return 0u32\n  return r.x + r.y",
             "let r = { a: out, b: 1u32 }\n  let d = do:\n    for i in 0..3:\n      r.a := self.push i\n    return r.a.length\n  return d + r.a.length",
         ]:
             with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
