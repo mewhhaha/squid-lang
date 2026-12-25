@@ -2593,6 +2593,12 @@ This example requires at least one enabled row. Returning an input row
 on another path would keep it borrowed. If the rows contain views, the
 views in the copy still borrow their original storage.
 
+For `box.choose rows`, the result may borrow from either `box` or `rows`.
+The selected method determines which input matters. If it returns
+`rows.at 0`, copying `box` leaves that row shared. To edit just that row,
+use `let draft = @copy (box.choose rows)`. Copying the result also works
+when the method returns the same row twice and you need independent rows.
+
 A borrowed value needs no name. The result of a call that borrows its
 arguments is given back as soon as what is written around it is done with
 it, when that keeps nothing:

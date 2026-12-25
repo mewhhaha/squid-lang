@@ -26,6 +26,52 @@ func largest (values: #[U32]): U32 =>
     if value > best: best := value
   return best
 
+type Tick is effect = { tick: U32 -> U32 }
+
+const counter: Tick = handler run:
+  let count = 0u32
+
+  func tick x =>
+    count := self + 1u32
+    return x
+
+  try:
+    use receipt <- run ()
+    return (receipt, count)
+
+func tick_all (values: #[U32]): U32 ! { Tick } =>
+  let sum = 0u32
+  for i in 0..values.length:
+    use place <- Tick.tick i
+    if values[i] != 0u32: sum := self + place
+  return sum
+
+func sum_scaled (values: #[U32]): U32 =>
+  let sum = 0u32
+  for i in 0..values.length:
+    let value = values[i]
+    let scaled = value * 3u32 + 1u32
+    if value != 0u32: sum := self + scaled
+  return sum
+
+func count_low (values: #[U32]): U32 =>
+  let count = 0u32
+  for i in 0..values.length:
+    if U32.to_u8 values[i] == 7u8: count := self + 1u32
+  return count
+
+func count_below (values: #[U32]) -> (limit: U32): U32 =>
+  let count = 0u32
+  for i in 0..values.length:
+    if @u32.to_i32 values[i] < @u32.to_i32 limit: count := self + 1u32
+  return count
+
+func count_wide (values: #[U16]) -> (limit: U32): U32 =>
+  let count = 0u32
+  for i in 0..values.length:
+    if U16.to_u32 values[i] > limit: count := self + 1u32
+  return count
+
 @[test.suite]
 test "threshold skip keeps the turns that change something":
   let zeros: #[U32] = #[0u32 | _ <- 0..67]
@@ -38,3 +84,16 @@ test "threshold skip keeps the turns that change something":
   use test.eq "places of sparse" 67u32 found.places.length
   use test.eq "found" 2u32 found.found.length
   use test.eq "largest" 57u32 (largest sparse)
+  let (ticked, ticks) = (tick_all.handle counter).run sparse
+  use test.eq "ticked" 85u32 ticked
+  use test.eq "ticks" 67u32 ticks
+  use test.eq "sum scaled" 257u32 (sum_scaled sparse)
+
+@[test.suite]
+test "threshold skip compares converted elements by their converted value":
+  let high: #[U32] = #[263u32 | _ <- 0..67]
+  use test.eq "narrowed" 67u32 (count_low high)
+  let negative: #[U32] = #[4294967291u32 | _ <- 0..67]
+  use test.eq "signed" 67u32 (count_below negative 5u32)
+  let wide: #[U16] = #[if i == 40u32 then 9u16 else 1u16 | i <- 0..67]
+  use test.eq "widened" 1u32 (count_wide wide 8u32)

@@ -496,7 +496,6 @@ root struct State {
     // `dispatchTarget` results by catalog unit, receiver and member.
     dispatch_cache: U64Map = U64Map {},
     dispatch_nodes: DispatchNode[>..] = [],
-    known_inputs: uniq::KnownInput[>..<] = [],
     // O(1) index of all `catalog.associated` entries by `(catalog_unit?, identity, member/op)`.
     assoc_indexed: bool = false,
     assoc_unit_heads: U64Map = U64Map {},
@@ -1086,21 +1085,11 @@ fn dispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, me
     g.s.dispatch_cache.put(hashed, g.s.dispatch_nodes.len as u32);
     return target, found;
 }
-// The types that the inputs of the calls that are looked into have.
-fn knowInput(g: Generator&, unit: u32, binding: u32, variable: u32, ty: u32) { g.s.known_inputs.push(uniq::KnownInput { unit, binding, variable, ty }); }
-fn knownInputs(g: Generator&) -> i64 { return g.s.known_inputs.len; }
-fn forgetInputs(g: Generator&, count: i64) { g.s.known_inputs.resize(count); }
-fn knownInput(g: Generator&, unit: u32, binding: u32, variable: u32) -> u32 {
-    var at = g.s.known_inputs.len;
-    while at > 0 {
-        at -= 1;
-        let input = g.s.known_inputs[at];
-        if input.unit == unit && input.binding == binding && input.variable == variable { return input.ty; }
-    }
-    return 0;
-}
 fn copyKeepsLoan(g: Generator&, m: const Module&, ty: u32) -> bool {
     return squid_direct_function::holdsBorrow(g, ty);
+}
+fn elementHolds(g: Generator&, m: const Module&, ty: u32) -> bool {
+    return squid_direct_function::holdsRows(g, ty);
 }
 fn holdsOwner(g: Generator&, m: const Module&, ty: u32) -> bool {
     var walked: Ty[>..<] = [];
@@ -1145,7 +1134,7 @@ recursive fn reverseMember(g: Generator&, m: const Module&, receiver: u32, name:
     let owner .= g.units[target.unit - 1];
     return uniq::argumentLoan(g, owner, target.binding, 1, receiver, budget);
 }
-recursive fn borrowedMember(g: Generator&, m: const Module&, receiver: u32, field: u32, raw: u32, applied: bool, budget: i64&, copied: bool = false, position: i64 = 0, argument: u32 = 0) -> u32 {
+recursive fn borrowedMember(g: Generator&, m: const Module&, receiver: u32, field: u32, raw: u32, applied: bool, budget: i64&, argument: uniq::MemberArgument = uniq::MemberArgument {}) -> u32 {
     let name, known = g.types.fieldNameOf(m, field, true);
     if known {
         var record = receiver;
@@ -1168,8 +1157,8 @@ recursive fn borrowedMember(g: Generator&, m: const Module&, receiver: u32, fiel
     if !found || !g.hasUnit(target.unit) { return uniq::unknown_borrow; }
     g.recordInlined(target.unit, target.binding);
     let owner .= g.units[target.unit - 1];
-    if position == 0 { return uniq::argumentLoan(g, owner, target.binding, 0, receiver, budget, copied); }
-    return uniq::memberArgumentLoan(g, owner, target.binding, receiver, position, argument, budget);
+    if argument.position == 0 { return uniq::argumentLoan(g, owner, target.binding, 0, receiver, budget); }
+    return uniq::memberArgument(g, owner, target.binding, argument, budget);
 }
 fn dispatchTargetForReceiver(g: Generator&, m: const Module&, core_ty: u32, lowered_ty: Ty, member: u32, operator: Operator) -> BindingRef, bool, bool {
     if core_ty != 0 && core_ty < m.types.nodes.len {

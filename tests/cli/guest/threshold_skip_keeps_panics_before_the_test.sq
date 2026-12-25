@@ -1,0 +1,28 @@
+func checked (i: U32) -> (bad: U32): U32 =>
+  if i == bad: @panic "bad place"
+  return i
+
+io count (bad: U32): U32 =>
+  let values: #[U32] = #[0u32 | _ <- 0..64]
+  let sum = 1u32
+  for i in 0..values.length:
+    let place = checked i bad
+    if values[i] != 0u32: sum := self + place
+  return sum
+
+type Meter is data = $Meter { m: U32 }
+
+func Meter.radd (a: U32) -> (b: Meter): U32 =>
+  if b.m == 5u32: @panic "bad meter"
+  return a + b.m
+
+func add_each (values: #[U32]) -> (k: a) -> (q: b): U32 =>
+  let sum = 1u32
+  for i in 0..values.length:
+    let total = k + q
+    if values[i] != 0u32: sum := self + i
+  return sum
+
+io operator (bad: U32): U32 =>
+  let values: #[U32] = #[0u32 | _ <- 0..64]
+  return add_each values 3u32 ($Meter { m: bad })

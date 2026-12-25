@@ -193,7 +193,6 @@ root struct Analyzer {
     kept_reads: u32[>..<] = [],
     repeated_reads: u32[>..<] = [],
     lent_reads: LentRead[>..<] = [],
-    known_inputs: KnownInput[>..<] = [],
     plain_reads: u32[>..<] = [],
     shared_receivers: u32[>..<] = [],
     reader_values: u32[>..<] = [],
@@ -2152,7 +2151,6 @@ fn hash(node: WalkNode) -> u64 {
 }
 // A value that function `binding` gets.
 struct LentRead { node: u32, binding: u32, position: i64, count: i64 }
-struct KnownInput { unit: u32, binding: u32, variable: u32, ty: u32 }
 struct WalkMemo {
     direct_visits: i64 = 16,
     scope: u64 = 0,
@@ -5916,65 +5914,81 @@ fn inputVariable(self_: Analyzer&, m: const Module&, input: u32, variable: u32, 
     if bound[0] { return params[0]; }
     return unknown_borrow;
 }
-recursive fn inputLoan<C>(context: C&, m: const Module&, binding: u32, input: u32, output: u32, receiver: u32, budget: i64&) -> u32 {
+// A selected method may lend a part of any argument. The argument
+// alone cannot identify the implementation. Keep the receiver's type
+// at the call site, indexed like the declaration's public variables.
+fn rememberInput<C>(context: C&, m: const Module&, binding: u32, formal: u32, actual: u32, known: u32[16]&) {
+    if actual == 0 { return; }
+    for variable, i in m.types.list(m.binding(binding).public_variables) {
+        if i >= known.len { break; }
+        if variable == formal { known[i] = actual; }
+        else if occurs(m, variable, formal, true, 0) { known[i] = context.inputVariable(m, formal, variable, actual); }
+    }
+}
+fn knownInput(m: const Module&, binding: u32, variable: u32, known: const u32[:]) -> u32 {
+    for v, i in m.types.list(m.binding(binding).public_variables) {
+        if i >= known.len { break; }
+        if v == variable && known[i] != 0 { return known[i]; }
+    }
+    return unknown_borrow;
+}
+// A forwarded type can occur in more than one argument. Only detach
+// that path when all of the possible inputs have been copied.
+fn copiedInput(m: const Module&, binding: u32, input: u32) -> bool {
+    let mask = m.binding(binding).capability_parameters.copied_inputs;
+    if mask == 0 { return false; }
+    var arrow = m.types.node(m.binding(binding).scheme.root);
+    var position: u32 = 0;
+    var found = false;
+    while arrow.tag == types::Tag.function {
+        let parameter = unwrapUsage(m, arrow.a);
+        if occurs(m, input, parameter, true, 0) {
+            if parameter != input || position >= 32 || (mask >> position) & 1 == 0 { return false; }
+            found = true;
+        }
+        arrow = m.types.node(arrow.b);
+        position += 1;
+    }
+    return found;
+}
+recursive fn parameterLoan<C>(context: C&, m: const Module&, binding: u32, input: u32, output: u32, receiver: u32, budget: i64&, known: const u32[:]) -> u32 {
+    let part = inputLoan(context, m, binding, input, output, receiver, budget, known);
+    if part == 0 || receiver == unknown_borrow || !copiedInput(m, binding, input) || context.copyKeepsLoan(m, receiver) { return part; }
+    // A method can return two references to the same copied row. If
+    // we lost the path, require a flat result with no internal aliases.
+    if part == unknown_borrow {
+        if finalType(m, m.binding(binding).scheme.root) != output { return part; }
+        let result = knownInput(m, binding, output, known);
+        if result == unknown_borrow || context.elementHolds(m, result) || context.copyKeepsLoan(m, result) { return part; }
+    }
+    return 0;
+}
+recursive fn inputLoan<C>(context: C&, m: const Module&, binding: u32, input: u32, output: u32, receiver: u32, budget: i64&, known: const u32[:]) -> u32 {
     if input == 0 || receiver == 0 { return 0; }
-    if borrowVariable(m, input) { return projectedLoan(context, m, binding, input, output, receiver, budget); }
+    if borrowVariable(m, input) { return projectedLoan(context, m, binding, input, output, receiver, budget, known); }
     for variable in m.types.list(m.binding(binding).scheme.variables) {
         if !occurs(m, variable, input, true, 0) { continue; }
         var actual = receiver;
         if actual != unknown_borrow { actual = context.inputVariable(m, input, variable, receiver); }
-        let result = projectedLoan(context, m, binding, variable, output, actual, budget);
+        let result = projectedLoan(context, m, binding, variable, output, actual, budget, known);
         if result != 0 { return result; }
     }
     return 0;
 }
-// The types that the inputs of the calls that are looked into have.
-fn knowInput(self_: Analyzer&, unit: u32, binding: u32, variable: u32, ty: u32) { self_.known_inputs.push(KnownInput { unit, binding, variable, ty }); }
-fn knownInputs(self_: Analyzer&) -> i64 { return self_.known_inputs.len; }
-fn forgetInputs(self_: Analyzer&, count: i64) { self_.known_inputs.resize(count); }
-fn knownInput(self_: Analyzer&, unit: u32, binding: u32, variable: u32) -> u32 {
-    var at = self_.known_inputs.len;
-    while at > 0 {
-        at -= 1;
-        let input = self_.known_inputs[at];
-        if input.unit == unit && input.binding == binding && input.variable == variable { return input.ty; }
-    }
-    return 0;
-}
-// Only a selected method depends on the other inputs of a call. 0 is a type
-// that is not known.
-fn knowGiven<C>(context: C&, m: const Module&, binding: u32, given: const u32[:]) {
-    let scheme = m.binding(binding).scheme;
-    if scheme.obligations.len == 0 { return; }
-    var arrow = m.types.node(scheme.root);
+// `argumentLoan` for a call whose inputs have the types `given`. 0 is one that
+// is not known.
+recursive fn callArgumentLoan<C>(context: C&, m: const Module&, binding: u32, position: i64, given: const u32[:], budget: i64&) -> u32 {
+    if m.binding(binding).scheme.obligations.len == 0 { return argumentLoan(context, m, binding, position, given[position], budget); }
+    var known: u32[16] = [0; 16];
+    var arrow = m.types.node(m.binding(binding).scheme.root);
     for ty in given {
         if arrow.tag != types::Tag.function { break; }
-        let input = unwrapUsage(m, arrow.a);
+        rememberInput(context, m, binding, unwrapUsage(m, arrow.a), ty, known);
         arrow = m.types.node(arrow.b);
-        if ty == 0 || ty == unknown_borrow { continue; }
-        if borrowVariable(m, input) { context.knowInput(m.unit, binding, input, ty); continue; }
-        for variable in m.types.list(scheme.variables) {
-            if !occurs(m, variable, input, false, 0) { continue; }
-            let actual = context.inputVariable(m, input, variable, ty);
-            if actual != 0 && actual != unknown_borrow { context.knowInput(m.unit, binding, variable, actual); }
-        }
     }
+    return argumentLoan(context, m, binding, position, given[position], budget, known[..]);
 }
-fn knowCall(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) {
-    var given: u32[>..<] = [];
-    var arrow = m.types.node(actual);
-    while arrow.tag == types::Tag.function { given.push(unwrapUsage(m, arrow.a)); arrow = m.types.node(arrow.b); }
-    knowGiven(self_, m, binding, given[..]);
-}
-// `argumentLoan` for a call whose inputs have the types `given`.
-recursive fn callArgumentLoan<C>(context: C&, m: const Module&, binding: u32, position: i64, given: const u32[:], budget: i64&) -> u32 {
-    let before = context.knownInputs();
-    knowGiven(context, m, binding, given);
-    let loan = argumentLoan(context, m, binding, position, given[position], budget);
-    context.forgetInputs(before);
-    return loan;
-}
-recursive fn argumentLoan<C>(context: C&, m: const Module&, binding: u32, position: i64, receiver: u32, budget: i64&, copied: bool = false) -> u32 {
+recursive fn argumentLoan<C>(context: C&, m: const Module&, binding: u32, position: i64, receiver: u32, budget: i64&, known: const u32[:] = default<const u32[:]>()) -> u32 {
     let input = readerInput(m, binding, position, true);
     if input == 0 { return 0; }
     let scheme = m.binding(binding).scheme;
@@ -5983,21 +5997,6 @@ recursive fn argumentLoan<C>(context: C&, m: const Module&, binding: u32, positi
     // Box a = { rows: &[a] }. Test the enclosing value before opening
     // its fields. Matching only a would lose the borrow of rows.
     let op = m.binding(binding).capability_parameters.direct_op;
-    if copied {
-        if directRead(m, binding) { return 0; }
-        // A wrapper can forward one read to the concrete container in
-        // its field. Resolve that operation before transferring its row.
-        if op == squid_check_capability_flow::forwarded_read && budget > 0 && scheme.obligations.len == 1 {
-            let goal = m.obligations[scheme.obligations.start];
-            if goal.kind == types::ObligationKind.field && finalType(m, goal.result) == result {
-                let field = context.inputVariable(m, input, goal.ty, receiver);
-                if field != unknown_borrow {
-                    budget -= 1;
-                    return context.borrowedMember(m, field, goal.name, goal.ty, true, budget, true);
-                }
-            }
-        }
-    }
     if copiesStorage(op) {
         let whole = op == squid_check_capability_flow::direct_copy || input == result;
         if whole || !borrowVariable(m, result) {
@@ -6010,11 +6009,11 @@ recursive fn argumentLoan<C>(context: C&, m: const Module&, binding: u32, positi
         }
     }
     if borrowVariable(m, result) {
-        return inputLoan(context, m, binding, input, result, receiver, budget);
+        return parameterLoan(context, m, binding, input, result, receiver, budget, known);
     }
     for variable in m.types.list(scheme.variables) {
         if !occurs(m, variable, result, true, 0) { continue; }
-        let held = inputLoan(context, m, binding, input, variable, receiver, budget);
+        let held = parameterLoan(context, m, binding, input, variable, receiver, budget, known);
         if held == unknown_borrow || (held != 0 && context.holdsOwner(m, held)) { return unknown_borrow; }
     }
     return 0;
@@ -6041,16 +6040,25 @@ fn isReverse(name: const u8[:], operator: const u8[:]) -> bool {
 fn directRead(m: const Module&, binding: u32) -> bool {
     return binding != 0 && m.binding(binding).capability_parameters.direct_op == squid_check_capability_flow::direct_read;
 }
-// `callArgumentLoan` where two inputs are known: the receiver and the one at
-// `position`.
-recursive fn memberArgumentLoan<C>(context: C&, m: const Module&, binding: u32, receiver: u32, position: i64, argument: u32, budget: i64&) -> u32 {
-    if position >= 32 { return unknown_borrow; }
-    var given: u32[32] = [0; 32];
-    given[0] = receiver;
-    given[position] = argument;
-    return callArgumentLoan(context, m, binding, position, given[..position + 1], budget);
+// A method may read an argument other than its receiver. If the
+// caller wrapped our input, the enclosing argument has a different
+// layout. Keep the loan unless the selected method proves a copy.
+struct MemberArgument {
+    position: i64 = 0,
+    source: u32 = 0,
+    nested: bool = false,
+    result: u32 = unknown_borrow,
 }
-recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, member: u32, raw: u32, applied: bool, budget: i64&, copied: bool = false, position: i64 = 0, argument: u32 = 0) -> u32 {
+recursive fn memberArgument<C>(context: C&, m: const Module&, binding: u32, arg: MemberArgument, budget: i64&) -> u32 {
+    if copiesStorage(m.binding(binding).capability_parameters.direct_op) {
+        if arg.result != unknown_borrow && !context.copyKeepsLoan(m, arg.result) { return 0; }
+        if arg.nested && !context.copyKeepsLoan(m, arg.source) { return 0; }
+    }
+    var ty = arg.source;
+    if arg.nested { ty = unknown_borrow; }
+    return argumentLoan(context, m, binding, arg.position, ty, budget);
+}
+recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, member: u32, raw: u32, applied: bool, budget: i64&, argument: MemberArgument = MemberArgument {}) -> u32 {
     let ty = storage::unwrapShared(m.types, receiver);
     let shape = m.types.node(ty);
     var record = shape;
@@ -6078,8 +6086,8 @@ recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, m
     }
     let binding = memberBinding(self_, m, ty, member);
     if binding == 0 { return unknown_borrow; }
-    if position != 0 { return memberArgumentLoan(self_, m, binding, ty, position, argument, budget); }
-    return argumentLoan(self_, m, binding, 0, ty, budget, copied);
+    if argument.position == 0 { return argumentLoan(self_, m, binding, 0, ty, budget); }
+    return memberArgument(self_, m, binding, argument, budget);
 }
 // A generic for loop asks for drive_steps. Its item is the second
 // argument to the consumer. Its result carries the Step state.
@@ -6099,12 +6107,19 @@ fn driverItem(m: const Module&, ty: u32) -> u32 {
     if receive.tag != types::Tag.function { return 0; }
     return receive.a;
 }
+// A concrete selection identifies one part of the argument. Its copy
+// belongs to this call. An aggregate can contain multiple aliases, and
+// copying a view never detaches it from the underlying storage.
+fn afterCopy<C>(context: C&, m: const Module&, source: u32, part: u32) -> u32 {
+    if part == 0 || part == unknown_borrow || context.copyKeepsLoan(m, source) { return part; }
+    return 0;
+}
 // In `func first rows => rows.at 0` the element and receiver have
 // different type variables. Follow member and callee constraints between
 // them. The checker works with source types, the emitter with lowered
 // types. Both ask their own member resolver when a path reaches a call.
 // Zero ends a loan. An unresolved selector conservatively keeps it.
-recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input: u32, output: u32, receiver: u32, budget: i64&) -> u32 {
+recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input: u32, output: u32, receiver: u32, budget: i64&, known: const u32[:]) -> u32 {
     if receiver == 0 { return 0; }
     if input == output {
         // Copying an owned row detaches it. A copied view still
@@ -6122,8 +6137,30 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
         if item != 0 && goal.ty == input && item != input {
             var part = receiver;
             if receiver != unknown_borrow { part = context.borrowedElement(m, receiver, goal); }
-            let carried = inputLoan(context, m, binding, item, output, part, budget);
+            let carried = inputLoan(context, m, binding, item, output, part, budget, known);
             if carried != 0 { return carried; }
+        }
+        // In xs.pick ys, the selected method can return a row of ys.
+        // Count the receiver as position zero of the curried function.
+        if goal.kind == types::ObligationKind.field && item == 0 {
+            var arrow = m.types.node(goal.result);
+            var position: i64 = 1;
+            while arrow.tag == types::Tag.function {
+                let parameter = unwrapUsage(m, arrow.a);
+                if m.types.node(arrow.a).tag != types::Tag.usage && occurs(m, input, parameter, true, 0) {
+                    let result = finalType(m, goal.result);
+                    let owner = knownInput(m, binding, goal.ty, known);
+                    var part = unknown_borrow;
+                    if owner != unknown_borrow && receiver != unknown_borrow {
+                        let arg = MemberArgument { position, receiver, parameter != input, knownInput(m, binding, result, known) };
+                        part = context.borrowedMember(m, owner, goal.name, goal.ty, true, budget, arg);
+                    }
+                    let carried = projectedLoan(context, m, binding, result, output, part, budget, known);
+                    if carried != 0 { return carried; }
+                }
+                arrow = m.types.node(arrow.b);
+                position += 1;
+            }
         }
         // An operator selects a method of its left operand.
         let operator = goal.kind == types::ObligationKind.dispatch;
@@ -6132,47 +6169,28 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
             if result == input || !borrowVariable(m, result) { continue; }
             var part = receiver;
             if receiver != unknown_borrow {
-                var copied = false;
+                part = context.borrowedMember(m, receiver, goal.name, input, operator || result != goal.result, budget);
                 if !operator && result == output && m.binding(binding).capability_parameters.direct_op == squid_check_capability_flow::copied_read {
-                    copied = !context.copyKeepsLoan(m, receiver);
+                    part = afterCopy(context, m, receiver, part);
                 }
-                part = context.borrowedMember(m, receiver, goal.name, input, operator || result != goal.result, budget, copied);
             }
-            let carried = projectedLoan(context, m, binding, result, output, part, budget);
+            let carried = projectedLoan(context, m, binding, result, output, part, budget, known);
             if carried != 0 { return carried; }
         }
         // The method of the left operand can return a part of the right one.
         if operator && goal.other == input && goal.ty != input {
-            let selector = context.knownInput(m.unit, binding, goal.ty);
-            if selector != 0 {
-                let part = context.borrowedMember(m, selector, goal.name, goal.ty, true, budget, false, 1, receiver);
-                let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget);
+            let selector = knownInput(m, binding, goal.ty, known);
+            if selector != unknown_borrow {
+                let part = context.borrowedMember(m, selector, goal.name, goal.ty, true, budget, MemberArgument { position: 1, source: receiver, .. });
+                let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget, known);
                 if carried != 0 { return carried; }
             }
         }
         // In `3 + x` it can be a method of the right operand.
         if operator && goal.other == input && goal.ty != input {
             let part = if receiver == unknown_borrow { receiver } else { context.reverseMember(m, receiver, goal.name, budget) };
-            let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget);
+            let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget, known);
             if carried != 0 { return carried; }
-        }
-        // `n.see x` selects a method of `n` and can return a part of `x`.
-        if goal.kind == types::ObligationKind.field && goal.ty != input {
-            var arrow = m.types.node(goal.result);
-            var position: i64 = 0;
-            while arrow.tag == types::Tag.function {
-                let owned = m.types.node(arrow.a).tag == types::Tag.usage;
-                let parameter = unwrapUsage(m, arrow.a);
-                position += 1;
-                arrow = m.types.node(arrow.b);
-                if owned || !occurs(m, input, parameter, true, 0) { continue; }
-                let selector = context.knownInput(m.unit, binding, goal.ty);
-                if selector == 0 { break; }
-                let argument = if parameter == input { receiver } else { unknown_borrow };
-                let part = context.borrowedMember(m, selector, goal.name, goal.ty, true, budget, false, position, argument);
-                let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget);
-                if carried != 0 { return carried; }
-            }
         }
         if goal.kind != types::ObligationKind.callee_use { continue; }
         let callee = goal.identity.decl;
@@ -6183,19 +6201,22 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
         let actual = m.types.list(types::List { product.a, product.b });
         let result = finalType(m, m.binding(callee).scheme.root);
         for v, i in formal {
-            if i >= actual.len || actual[i] != input || v == result { continue; }
+            if i >= actual.len || v == result || !occurs(m, input, actual[i], true, 0) { continue; }
             // The collected item can occur inside the result. In
             // Array.collect it is the a in #[a], read by a later .at.
             for r, j in formal {
                 if j >= actual.len || actual[j] == input || !occurs(m, r, result, true, 0) { continue; }
-                let before = context.knownInputs();
-                for other, k in formal {
-                    let ty: u32 = if k < actual.len { context.knownInput(m.unit, binding, actual[k]) } else { 0 };
-                    if ty != 0 { context.knowInput(m.unit, callee, other, ty); }
+                var mapped: u32[16] = [0;16];
+                if known.len != 0 {
+                    for param, index in actual {
+                        if index >= mapped.len { break; }
+                        mapped[index] = knownInput(m, binding, param, known);
+                    }
                 }
-                let part = projectedLoan(context, m, callee, v, r, receiver, budget);
-                context.forgetInputs(before);
-                let carried = inputLoan(context, m, binding, actual[j], output, part, budget);
+                var source = unknown_borrow;
+                if actual[i] == input { source = receiver; }
+                let part = parameterLoan(context, m, callee, v, r, source, budget, mapped[..]);
+                let carried = inputLoan(context, m, binding, actual[j], output, part, budget, known);
                 if carried != 0 { return carried; }
             }
         }
@@ -6206,9 +6227,19 @@ fn resultBorrowsField(self_: Analyzer&, m: const Module&, binding: u32, actual: 
     var formal = m.binding(binding).scheme.root;
     var at = actual;
     let mask = readerOwnMask(m, binding);
-    let before = self_.knownInputs();
-    knowCall(self_, m, binding, actual);
-    var found = false;
+    var known: u32[16] = [0;16];
+    if self_.reader_arity[binding] > 1 {
+        for _ in 0..self_.reader_arity[binding] {
+            let arrow = m.types.node(formal);
+            let signature = m.types.node(at);
+            rememberInput(self_, m, binding, unwrapUsage(m, arrow.a), unwrapUsage(m, signature.a), known);
+            formal = arrow.b;
+            at = signature.b;
+        }
+        if borrowVariable(m, formal) { rememberInput(self_, m, binding, formal, at, known); }
+        formal = m.binding(binding).scheme.root;
+        at = actual;
+    }
     for pos in 0..self_.reader_arity[binding] {
         let arrow = m.types.node(formal);
         let signature = m.types.node(at);
@@ -6218,10 +6249,9 @@ fn resultBorrowsField(self_: Analyzer&, m: const Module&, binding: u32, actual: 
         let input = unwrapUsage(m, arrow.a);
         if occurs(m, variable, input, true, 0) { continue; }
         var budget: i64 = 64;
-        if inputLoan(self_, m, binding, input, variable, unwrapUsage(m, signature.a), budget) != 0 { found = true; break; }
+        if parameterLoan(self_, m, binding, input, variable, unwrapUsage(m, signature.a), budget, known[..]) != 0 { return true; }
     }
-    self_.forgetInputs(before);
-    return found;
+    return false;
 }
 fn readerResult(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> u32 {
     var to = actual;
