@@ -643,9 +643,9 @@ recursive fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u
    return self_.make(source,core::Node{tag:core::Tag.closure,ty:to_ty,a:index, ..});
   }
  }
- if to_node.tag==types::Tag.nominal && to_node.a==0xffffffff && to_node.b==storage::view {
+ if to_node.tag==types::Tag.nominal && to_node.a==0xffffffff && (to_node.b==storage::view || to_node.b==storage::sized_view) {
   let from_node=self_.tables.type_nodes[from_ty];
-  if !(from_node.tag==types::Tag.nominal && from_node.a==0xffffffff && from_node.b==storage::view) {
+  if !(from_node.tag==types::Tag.nominal && from_node.a==0xffffffff && (from_node.b==storage::view || from_node.b==storage::sized_view)) {
    var collection=val_node;
    if coreStrDomainRecord(self_,from_ty)!=0 {
     // A literal union is a tag. Decode its code points before borrowing.
@@ -659,6 +659,7 @@ recursive fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u
    if verr!=Error.none {return 0,verr;}
    return self_.make(source,core::Node{tag:core::Tag.storage,ty:to_ty,a:values.start,b:values.len,c:ops::opCode(ops::Op.full_view), ..});
   }
+  return val_node,Error.none;
  }
  if coreIntDomainCarrier(self_,from_ty)!=0 || coreIntDomainCarrier(self_,to_ty)!=0 {
   return self_.make(source,core::Node{tag:core::Tag.scalar,op:core::Op.numeric_convert,ty:to_ty,a:val_node, ..});

@@ -548,19 +548,15 @@ pub func Array.load_u64_le (values: #[U8]) -> (index: U32): U64 => @bytes.load_u
 pub func View.load_u64_le (values: &[U8]) -> (index: U32): U64 => @bytes.load_u64_le values index
 @[inline]
 pub func Array.store_u64_le (values: own #[U8]) -> (index: U32) -> (value: U64): #[U8] => @bytes.store_u64_le values index value
-pub func Array.swap (values: own #[a]) -> (i: U32) -> (j: U32): #[a] =>
+pub func Array.swap (values: own #[?n; a]) -> (i: U32) -> (j: U32): #[?n; a] =>
   if i >= values.length or j >= values.length:
     @panic "Array.swap index out of bounds"
   return @storage.swap values i j
-pub func Array.reverse (values: own #[a]): #[a] =>
+pub func Array.reverse (values: own #[?n; a]): #[?n; a] =>
   let n = values.length
   let half = n >> 1
   for i in 0..half:
-    let j = n - 1 - i
-    if j < values.length:
-      let tmp = @copy values[i]
-      values[i] := @copy values[j]
-      values[j] := tmp
+    values := @storage.swap self i (n - 1 - i)
   return values
 pub func Array.view (values: #[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
 pub func View.view (values: &[a]) -> (start: U32) -> (end: U32) => @storage.view values start end

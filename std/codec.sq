@@ -176,7 +176,13 @@ pub const Array.Codec: Codec #[a] where { Codec a } = {
 }
 
 func packed_encode (values: %[a]): #[U32] where { Codec a } =>
-  return sequence_encode (Packed.to_array values)
+  let out: #[U32] = #[values.length]
+  for value in values:
+    let payload = encode value
+    out := @storage.push self payload.length
+    for word in payload:
+      out := @storage.push self word
+  return out
 
 func packed_decode (words: #[U32]): Maybe %[a] where { Codec a } =>
   let $Just arr = sequence_decode words else:
@@ -189,7 +195,13 @@ pub const Packed.Codec: Codec %[a] where { Codec a } = {
 }
 
 func seq_encode (values: ~[a]): #[U32] where { Codec a } =>
-  return sequence_encode (Seq.to_array values)
+  let out: #[U32] = #[Seq.length values]
+  for value in values:
+    let payload = encode value
+    out := @storage.push self payload.length
+    for word in payload:
+      out := @storage.push self word
+  return out
 
 func seq_decode (words: #[U32]): Maybe ~[a] where { Codec a } =>
   let $Just arr = sequence_decode words else:

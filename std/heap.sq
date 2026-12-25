@@ -38,8 +38,8 @@ func min_sift_up (items: own #[a]) -> (start: U32): #[a] where { Ord a } =>
     if idx == 0:
       return items
     let parent = (idx - 1) >> 1
-    if idx < items.length and parent < items.length and (Ord.cmp items[idx] items[parent]).is_less:
-      items := Array.swap self idx parent
+    if (Ord.cmp items[idx] items[parent]).is_less:
+      items := @storage.swap self idx parent
       idx := parent
     else:
       return items
@@ -55,8 +55,8 @@ func min_sift_down (items: own #[a]) -> (start: U32): #[a] where { Ord a } =>
     let smallest = left
     if right < n and (Ord.cmp items[right] items[left]).is_less:
       smallest := right
-    if idx < items.length and smallest < items.length and (Ord.cmp items[smallest] items[idx]).is_less:
-      items := Array.swap self idx smallest
+    if (Ord.cmp items[smallest] items[idx]).is_less:
+      items := @storage.swap self idx smallest
       idx := smallest
     else:
       return items
@@ -117,9 +117,8 @@ pub func min_push_pop (value: a) -> (h: own MinHeap a): (MinHeap a, a) where { O
   let $MinHeap { items } = h
   if items.length == 0 or not (Ord.cmp items[0] value).is_less:
     return ($MinHeap { items }, value)
-  let top = @copy items[0]
-  items[0] := value
-  let fixed = min_sift_down items 0
+  let (next_items, top) = @storage.replace_at items 0 value
+  let fixed = min_sift_down next_items 0
   return ($MinHeap { items: fixed }, top)
 
 /// Replace the minimum element with `value`, returning the previous minimum (or `$Nothing` if empty).
@@ -128,9 +127,8 @@ pub func min_replace (value: a) -> (h: own MinHeap a): (MinHeap a, Maybe a) wher
   if items.length == 0:
     items := @storage.push self value
     return ($MinHeap { items }, $Nothing)
-  let top = @copy items[0]
-  items[0] := value
-  let fixed = min_sift_down items 0
+  let (next_items, top) = @storage.replace_at items 0 value
+  let fixed = min_sift_down next_items 0
   return ($MinHeap { items: fixed }, $Just top)
 
 /// Merge all elements from `right` into `left` in O(n + m) time.
@@ -200,8 +198,8 @@ func max_sift_up (items: own #[a]) -> (start: U32): #[a] where { Ord a } =>
     if idx == 0:
       return items
     let parent = (idx - 1) >> 1
-    if idx < items.length and parent < items.length and (Ord.cmp items[idx] items[parent]).is_greater:
-      items := Array.swap self idx parent
+    if (Ord.cmp items[idx] items[parent]).is_greater:
+      items := @storage.swap self idx parent
       idx := parent
     else:
       return items
@@ -217,8 +215,8 @@ func max_sift_down (items: own #[a]) -> (start: U32): #[a] where { Ord a } =>
     let largest = left
     if right < n and (Ord.cmp items[right] items[left]).is_greater:
       largest := right
-    if idx < items.length and largest < items.length and (Ord.cmp items[largest] items[idx]).is_greater:
-      items := Array.swap self idx largest
+    if (Ord.cmp items[largest] items[idx]).is_greater:
+      items := @storage.swap self idx largest
       idx := largest
     else:
       return items
@@ -279,9 +277,8 @@ pub func max_push_pop (value: a) -> (h: own MaxHeap a): (MaxHeap a, a) where { O
   let $MaxHeap { items } = h
   if items.length == 0 or not (Ord.cmp items[0] value).is_greater:
     return ($MaxHeap { items }, value)
-  let top = @copy items[0]
-  items[0] := value
-  let fixed = max_sift_down items 0
+  let (next_items, top) = @storage.replace_at items 0 value
+  let fixed = max_sift_down next_items 0
   return ($MaxHeap { items: fixed }, top)
 
 /// Replace the maximum element with `value`, returning the previous maximum (or `$Nothing` if empty).
@@ -290,9 +287,8 @@ pub func max_replace (value: a) -> (h: own MaxHeap a): (MaxHeap a, Maybe a) wher
   if items.length == 0:
     items := @storage.push self value
     return ($MaxHeap { items }, $Nothing)
-  let top = @copy items[0]
-  items[0] := value
-  let fixed = max_sift_down items 0
+  let (next_items, top) = @storage.replace_at items 0 value
+  let fixed = max_sift_down next_items 0
   return ($MaxHeap { items: fixed }, $Just top)
 
 /// Merge all elements from `right` into `left` in O(n + m) time.
@@ -363,8 +359,8 @@ func pq_sift_up (items: own #[PQEntry [p, v]]) -> (start: U32): #[PQEntry [p, v]
     if idx == 0:
       return items
     let parent = (idx - 1) >> 1
-    if idx < items.length and parent < items.length and (Ord.cmp items[idx].priority items[parent].priority).is_less:
-      items := Array.swap self idx parent
+    if (Ord.cmp items[idx].priority items[parent].priority).is_less:
+      items := @storage.swap self idx parent
       idx := parent
     else:
       return items
@@ -380,8 +376,8 @@ func pq_sift_down (items: own #[PQEntry [p, v]]) -> (start: U32): #[PQEntry [p, 
     let smallest = left
     if right < n and (Ord.cmp items[right].priority items[left].priority).is_less:
       smallest := right
-    if idx < items.length and smallest < items.length and (Ord.cmp items[smallest].priority items[idx].priority).is_less:
-      items := Array.swap self idx smallest
+    if (Ord.cmp items[smallest].priority items[idx].priority).is_less:
+      items := @storage.swap self idx smallest
       idx := smallest
     else:
       return items
@@ -516,8 +512,8 @@ func max_pq_sift_up (items: own #[PQEntry [p, v]]) -> (start: U32): #[PQEntry [p
     if idx == 0:
       return items
     let parent = (idx - 1) >> 1
-    if idx < items.length and parent < items.length and (Ord.cmp items[idx].priority items[parent].priority).is_greater:
-      items := Array.swap self idx parent
+    if (Ord.cmp items[idx].priority items[parent].priority).is_greater:
+      items := @storage.swap self idx parent
       idx := parent
     else:
       return items
@@ -533,8 +529,8 @@ func max_pq_sift_down (items: own #[PQEntry [p, v]]) -> (start: U32): #[PQEntry 
     let largest = left
     if right < n and (Ord.cmp items[right].priority items[left].priority).is_greater:
       largest := right
-    if idx < items.length and largest < items.length and (Ord.cmp items[largest].priority items[idx].priority).is_greater:
-      items := Array.swap self idx largest
+    if (Ord.cmp items[largest].priority items[idx].priority).is_greater:
+      items := @storage.swap self idx largest
       idx := largest
     else:
       return items

@@ -67,6 +67,7 @@ const FLAG_I: U8 = 1u8
 const FLAG_M: U8 = 2u8
 const FLAG_S: U8 = 4u8
 
+@[invariant(nfa_tag.length == nfa_a.length and nfa_tag.length == nfa_b.length and dfa_trans.length == dfa_accept.length * 256)]
 pub type Regex is data = $Regex {
   // Thompson NFA (always present for exact fallback / anchors / lazy quantifiers / captures)
   nfa_tag: #[U8],
@@ -984,9 +985,9 @@ func build_dfa (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (csets:
   let match_bit = 1u64 << nfa_match.to_u64
   let state_masks = #[0u64, start_mask]
   let dfa_accept = #[0u8, if (start_mask & match_bit) != 0u64 then 1u8 else 0u8]
-  let empty_row = @array.fill 256 0u32
-  let dfa_trans = empty_row.copy
-  let targets = @array.fill 64 0u64
+  let empty_row: #[256; U32] = @array.fill 256 0u32
+  let dfa_trans: #[U32] = empty_row.copy
+  let targets: #[64; U64] = @array.fill 64 0u64
   let cur = 1u32
   while cur < state_masks.length:
     let states = state_masks[cur]

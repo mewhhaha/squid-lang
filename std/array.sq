@@ -765,51 +765,47 @@ pub func zip_with (f: a -> (b -> c ! {| e})) -> (left: &[a]) -> (right: &[b]): #
 pub func min_by (cmp: a -> a -> order.Ordering) -> (values: &[a]): Maybe a =>
   if values.length == 0:
     return $Nothing
-  let best = @copy values[0]
+  let best = 0u32
   for i in 1..values.length:
-    let item = values[i]
-    if (cmp item best).is_less:
-      best := @copy item
-  return $Just best
+    if (cmp values[i] values[best]).is_less:
+      best := i
+  return $Just (@copy values[best])
 
 /// Return the greatest element according to custom comparator `cmp`, or `$Nothing` if empty.
 pub func max_by (cmp: a -> a -> order.Ordering) -> (values: &[a]): Maybe a =>
   if values.length == 0:
     return $Nothing
-  let best = @copy values[0]
+  let best = 0u32
   for i in 1..values.length:
-    let item = values[i]
-    if (cmp item best).is_greater:
-      best := @copy item
-  return $Just best
+    if (cmp values[i] values[best]).is_greater:
+      best := i
+  return $Just (@copy values[best])
 
 /// Return the element minimizing `key`, or `$Nothing` if empty.
 pub func min_by_key (key: a -> k) -> (values: &[a]): Maybe a where { Ord k } =>
   if values.length == 0:
     return $Nothing
-  let best = @copy values[0]
-  let best_k = key best
+  let best = 0u32
+  let best_k = key values[0]
   for i in 1..values.length:
-    let item = values[i]
-    let k = key item
+    let k = key values[i]
     if (Ord.cmp k best_k).is_less:
-      best := @copy item
+      best := i
       best_k := k
-  return $Just best
+  return $Just (@copy values[best])
 
 /// Return the element maximizing `key`, or `$Nothing` if empty.
 pub func max_by_key (key: a -> k) -> (values: &[a]): Maybe a where { Ord k } =>
   if values.length == 0:
     return $Nothing
-  let best = @copy values[0]
-  let best_k = key best
+  let best = 0u32
+  let best_k = key values[0]
   for i in 1..values.length:
-    let item = values[i]
-    let k = key item
+    let k = key values[i]
     if (Ord.cmp k best_k).is_greater:
-      best := @copy item
+      best := i
       best_k := k
-  return $Just best
+  return $Just (@copy values[best])
 
 /// Return `true` if all elements are equal (vacuously `true` for 0 or 1 elements).
 pub func all_equal (values: &[a]): Bool where { Eq a } =>

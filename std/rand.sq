@@ -256,7 +256,7 @@ pub func with_sys (body: Unit -> a ! { Entropy, sys_wire.Sys | e }): a ! { sys_w
       return case resp of
         $Ok raw =>
           case sys_wire.get_bytes (&raw[..]) 0 of
-            $Just (buf, _) => @copy buf
+            $Just (buf, _) => buf
             $Nothing => #[]
         $Err _ => #[]
   return use @handle system body

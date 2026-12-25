@@ -45,8 +45,8 @@ pub const Point.Format: Format Point = { format: format_point }
 pub const Dir.Format: Format Dir = { format: format_dir }
 pub const Dir8.Format: Format Dir8 = { format: format_dir8 }
 
-pub const dirs4: #[Dir] = #[$North, $East, $South, $West]
-pub const dirs8: #[Dir8] = #[$N, $NE, $E, $SE, $S, $SW, $W, $NW]
+pub const dirs4: #[4; Dir] = #[$North, $East, $South, $West]
+pub const dirs8: #[8; Dir8] = #[$N, $NE, $E, $SE, $S, $SW, $W, $NW]
 
 @[inline]
 pub func Dir8.turn_right (d: Dir8): Dir8 => case d of
@@ -186,6 +186,7 @@ pub func Point.neighbors8 (p: Point): #[Point] =>
 // Grid a (flat row-major storage)
 // ---------------------------------------------------------------------------
 
+@[invariant(cells.length == width * height)]
 pub type Grid a is data = $Grid {
   cells: #[a],
   width: U32,
@@ -198,14 +199,6 @@ func area (width: U32) -> (height: U32): U32 =>
   case U32.checked_mul width height of
     $Just count => count
     $Nothing => @panic "grid dimensions exceed U32 cells"
-
-// Cell count of an existing grid, whose fields a caller may have set directly.
-// Transforms call this first: skipping missing cells would shift the rest.
-func checked_area (g: Grid a): U32 =>
-  let count = area g.width g.height
-  if count != g.cells.length:
-    @panic "grid dimensions do not match its cells"
-  return count
 
 /// Construct a `width x height` grid filled with `value`. Every constructor
 /// panics if the number of cells does not fit in U32.
@@ -271,8 +264,6 @@ pub func get (row: I32) -> (col: I32) -> (g: Grid a): Maybe a =>
   if not (in_bounds row col g):
     return $Nothing
   let idx = row.to_u32 * g.width + col.to_u32
-  if idx >= g.cells.length:
-    return $Nothing
   return $Just (@copy g.cells[idx])
 
 /// Checked `Point` lookup returning `$Nothing` when out of bounds.
@@ -286,8 +277,6 @@ pub func at (row: U32) -> (col: U32) -> (g: Grid a): a =>
   if row >= g.height or col >= g.width:
     @panic "grid.at index out of bounds"
   let idx = row * g.width + col
-  if idx >= g.cells.length:
-    @panic "grid.at index out of bounds"
   return @copy g.cells[idx]
 
 /// Update `(row, col)` in place (traps if out of bounds).
@@ -296,8 +285,6 @@ pub func set (row: U32) -> (col: U32) -> (value: a) -> (g: own Grid a): Grid a =
     @panic "grid.set index out of bounds"
   let $Grid { cells, width, height } = g
   let idx = row * width + col
-  if idx >= cells.length:
-    @panic "grid.set index out of bounds"
   cells[idx] := value
   return $Grid { cells, width, height }
 
@@ -341,8 +328,7 @@ pub func find (target: a) -> (g: Grid a): Maybe (U32, U32) where { Eq a } =>
   for r in 0..g.height:
     let base = r * g.width
     for c in 0..g.width:
-      let idx = base + c
-      if idx < g.cells.length and eq g.cells[idx] target:
+      if eq g.cells[base + c] target:
         return $Just (r, c)
   return $Nothing
 
@@ -352,61 +338,50 @@ pub func find_all (target: a) -> (g: Grid a): #[(U32, U32)] where { Eq a } =>
   for r in 0..g.height:
     let base = r * g.width
     for c in 0..g.width:
-      let idx = base + c
-      if idx < g.cells.length and eq g.cells[idx] target:
+      if eq g.cells[base + c] target:
         out := self.push (r, c)
   return out
 
-/// Transpose rows and columns. Like the other transforms, this panics if the
-/// grid's dimensions do not match its cells (`height x width` -> `width x height`).
+/// Transpose rows and columns (`height x width` -> `width x height`).
 pub func transpose (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity (checked_area g)
+  let out: #[a] = Array.with_capacity g.cells.length
   for c in 0..g.width:
     for r in 0..g.height:
-      let idx = r * g.width + c
-      if idx < g.cells.length:
-        out := @storage.push self (@copy g.cells[idx])
+      out := @storage.push self (@copy g.cells[r * g.width + c])
   return $Grid { cells: out, width: g.height, height: g.width }
 
 /// Rotate 90 degrees clockwise (`height x width` -> `width x height`).
 pub func rotate_cw (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity (checked_area g)
+  let out: #[a] = Array.with_capacity g.cells.length
   for c in 0..g.width:
     for r_inv in 0..g.height:
       let r = g.height - 1 - r_inv
-      let idx = r * g.width + c
-      if idx < g.cells.length:
-        out := @storage.push self (@copy g.cells[idx])
+      out := @storage.push self (@copy g.cells[r * g.width + c])
   return $Grid { cells: out, width: g.height, height: g.width }
 
 /// Rotate 90 degrees counter-clockwise (`height x width` -> `width x height`).
 pub func rotate_ccw (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity (checked_area g)
+  let out: #[a] = Array.with_capacity g.cells.length
   for c_inv in 0..g.width:
     let c = g.width - 1 - c_inv
     for r in 0..g.height:
-      let idx = r * g.width + c
-      if idx < g.cells.length:
-        out := @storage.push self (@copy g.cells[idx])
+      out := @storage.push self (@copy g.cells[r * g.width + c])
   return $Grid { cells: out, width: g.height, height: g.width }
 
 /// Transform every cell with `f`, preserving grid dimensions.
 pub func map (f: a -> b) -> (g: Grid a): Grid b =>
-  let count = checked_area g
-  let out: #[b] = Array.with_capacity count
+  let out: #[b] = Array.with_capacity g.cells.length
   for i in 0..g.cells.length:
     out := @storage.push self (f g.cells[i])
   return $Grid { cells: out, width: g.width, height: g.height }
 
 /// Transform every cell with `f row col value`, preserving grid dimensions.
 pub func map_indexed (f: U32 -> U32 -> a -> b) -> (g: Grid a): Grid b =>
-  let out: #[b] = Array.with_capacity (checked_area g)
+  let out: #[b] = Array.with_capacity g.cells.length
   for r in 0..g.height:
     let base = r * g.width
     for c in 0..g.width:
-      let idx = base + c
-      if idx < g.cells.length:
-        out := @storage.push self (f r c g.cells[idx])
+      out := @storage.push self (f r c g.cells[base + c])
   return $Grid { cells: out, width: g.width, height: g.height }
 
 /// Return a zero-copy view of row `r` (traps if out of bounds).
@@ -414,8 +389,7 @@ pub func row (r: U32) -> (g: Grid a): &[a] =>
   if r >= g.height:
     @panic "grid.row index out of bounds"
   let start = r * g.width
-  let end = start + g.width
-  return g.cells.as_view.slice_clamped start end
+  return &g.cells[start..(start + g.width)]
 
 /// Return a fresh array containing column `c` from top to bottom (traps if out of bounds).
 pub func col (c: U32) -> (g: Grid a): #[a] =>
@@ -423,45 +397,36 @@ pub func col (c: U32) -> (g: Grid a): #[a] =>
     @panic "grid.col index out of bounds"
   let out: #[a] = Array.with_capacity g.height
   for r in 0..g.height:
-    let idx = r * g.width + c
-    if idx < g.cells.length:
-      out := @storage.push self (@copy g.cells[idx])
+    out := @storage.push self (@copy g.cells[r * g.width + c])
   return out
 
 /// Mirror the grid horizontally (reversing every row).
 pub func flip_h (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity (checked_area g)
+  let out: #[a] = Array.with_capacity g.cells.length
   for r in 0..g.height:
     let base = r * g.width
     for c_inv in 0..g.width:
-      let idx = base + (g.width - 1 - c_inv)
-      if idx < g.cells.length:
-        out := @storage.push self (@copy g.cells[idx])
+      out := @storage.push self (@copy g.cells[base + (g.width - 1 - c_inv)])
   return $Grid { cells: out, width: g.width, height: g.height }
 
 /// Mirror the grid vertically (reversing the order of rows).
 pub func flip_v (g: Grid a): Grid a =>
-  let out: #[a] = Array.with_capacity (checked_area g)
+  let out: #[a] = Array.with_capacity g.cells.length
   for r_inv in 0..g.height:
     let base = (g.height - 1 - r_inv) * g.width
     for c in 0..g.width:
-      let idx = base + c
-      if idx < g.cells.length:
-        out := @storage.push self (@copy g.cells[idx])
+      out := @storage.push self (@copy g.cells[base + c])
   return $Grid { cells: out, width: g.width, height: g.height }
 
 /// Extract a rectangular subgrid of size `w x h` starting at `(r0, c0)` (traps if out of bounds).
 pub func subgrid (r0: U32) -> (c0: U32) -> (w: U32) -> (h: U32) -> (g: Grid a): Grid a =>
   if r0 > g.height or h > g.height - r0 or c0 > g.width or w > g.width - c0:
     @panic "grid.subgrid out of bounds"
-  let _ = checked_area g
   let out: #[a] = Array.with_capacity (w * h)
   for dr in 0..h:
     let base = (r0 + dr) * g.width + c0
     for dc in 0..w:
-      let idx = base + dc
-      if idx < g.cells.length:
-        out := @storage.push self (@copy g.cells[idx])
+      out := @storage.push self (@copy g.cells[base + dc])
   return $Grid { cells: out, width: w, height: h }
 
 /// Count cells equal to `target`.
@@ -486,9 +451,9 @@ pub func flood_fill (start_row: U32) -> (start_col: U32) -> (can_enter: a -> Boo
   if start_row >= g.height or start_col >= g.width:
     return #[]
   let start_idx = start_row * g.width + start_col
-  if start_idx >= g.cells.length or not (can_enter g.cells[start_idx]):
+  if not (can_enter g.cells[start_idx]):
     return #[]
-  let seen: #[Bool] = @array.fill (g.width * g.height) false
+  let seen: #[Bool] = @array.fill g.cells.length false
   seen[start_idx] := true
   let q: deque.Deque (U32, U32) = deque.empty ()
   q := self.push_back (start_row, start_col)
@@ -501,7 +466,7 @@ pub func flood_fill (start_row: U32) -> (start_col: U32) -> (can_enter: a -> Boo
     out := @storage.push self (r, c)
     for (nr, nc) in neighbors4 r c g:
       let nidx = nr * g.width + nc
-      if nidx < seen.length and nidx < g.cells.length and not seen[nidx]:
+      if nidx < seen.length and not seen[nidx]:
         if can_enter g.cells[nidx]:
           seen[nidx] := true
           q := self.push_back (nr, nc)
@@ -564,9 +529,7 @@ func format_grid (g: Grid a): Text where { Format a } =>
     for c in 0..g.width:
       if c > 0:
         b := text.append " " self
-      let idx = base + c
-      if idx < g.cells.length:
-        b := text.append (Format.format g.cells[idx]) self
+      b := text.append (Format.format g.cells[base + c]) self
   return text.finish b
 
 pub const Grid.Format: Format (Grid a) where { Format a } = { format: format_grid }

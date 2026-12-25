@@ -258,8 +258,8 @@ fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32, array_arg
     var receiver: u32 = 0xffffffff;
     var receiver_unit: u32 = 0;
     let storage = storage::info(m.types, ty);
-    if storage.present && (storage.value.kind == storage::view || storage.value.kind == storage::seq) {
-        receiver = storage.value.kind;
+    if storage.present && (storage::isView(storage.value.kind) || storage.value.kind == storage::seq) {
+        receiver = if storage::isView(storage.value.kind) { storage::view } else { storage.value.kind };
         receiver_unit = 0xffffffff;
     } else if m.types.node(ty).tag == types::Tag.variable && !array_argument {
         // A field named length on an arbitrary record proves nothing.
@@ -1544,7 +1544,7 @@ fn emptyReceiver(units: const Module[:], m: const Module&, id: u32) -> u32 {
         arg = n.a;
         let ty = withoutUsage(m, m.typeOf(arg));
         let info = storage::info(m.types, ty);
-        if info.present && info.value.kind == storage::view {
+        if info.present && storage::isView(info.value.kind) {
             target = methodTarget(units, m, storage::view, field.field, types::Operator.none, 0xffffffff);
         } else if storage::arrayElement(m.types, ty).present {
             target = methodTarget(units, m, 0xffffffff, field.field, types::Operator.none);
@@ -2919,8 +2919,9 @@ fn collectionCallTarget(units: const Module[:], m: const Module&, id: u32, args:
     if field == 0 || count == 0 { return target; }
     let ty = storage::unwrapShared(m.types, withoutUsage(m, m.typeOf(args[0])));
     let info = storage::info(m.types, ty);
-    if info.present && (info.value.kind == storage::seq || info.value.kind == storage::view) {
-        return methodTarget(units, m, info.value.kind, field, types::Operator.none, 0xffffffff);
+    if info.present && (info.value.kind == storage::seq || storage::isView(info.value.kind)) {
+        let rkind = if storage::isView(info.value.kind) { storage::view } else { info.value.kind };
+        return methodTarget(units, m, rkind, field, types::Operator.none, 0xffffffff);
     }
     if storage::arrayElement(m.types, ty).present {
         return methodTarget(units, m, 0xffffffff, field, types::Operator.none);
@@ -3332,7 +3333,7 @@ recursive fn summarizeCalleeReturnLength(units: const Module[:], target: Binding
 fn viewMaterialization(m: const Module&, receiver: u32, member: const u8[:]) -> bool {
     if member != "to_array" { return false; }
     let kind = storage::info(m.types, m.typeOf(receiver));
-    return kind.present && kind.value.kind == storage::view;
+    return kind.present && storage::isView(kind.value.kind);
 }
 
 fn isCollectionType(m: const Module&, raw_ty: u32) -> bool {
@@ -3342,7 +3343,7 @@ fn isCollectionType(m: const Module&, raw_ty: u32) -> bool {
     ty = storage::unwrapShared(m.types, ty);
     if storage::arrayElement(m.types, ty).present { return true; }
     let info = storage::info(m.types, ty);
-    return info.present && (info.value.kind == storage::seq || info.value.kind == storage::view);
+    return info.present && (info.value.kind == storage::seq || storage::isView(info.value.kind));
 }
 
 fn callLengthExpr(units: const Module[:], m: const Module&, id: u32) -> u32, u32, u32 {
@@ -5209,8 +5210,9 @@ fn preludeDeclName(units: const Module[:], m: const Module&, id: u32, args_out: 
         rty = storage::unwrapShared(m.types, rty);
         let rnode = m.types.node(rty);
         let rsi = storage::info(m.types, rty);
-        if rsi.present && (rsi.value.kind == storage::view || rsi.value.kind == storage::seq) {
-            target = methodTarget(units, m, rsi.value.kind, fsym, types::Operator.none, 0xffffffff);
+        if rsi.present && (storage::isView(rsi.value.kind) || rsi.value.kind == storage::seq) {
+            let rkind = if storage::isView(rsi.value.kind) { storage::view } else { rsi.value.kind };
+            target = methodTarget(units, m, rkind, fsym, types::Operator.none, 0xffffffff);
         } else if rnode.tag == types::Tag.array || storage::arrayElement(m.types, rty).present {
             target = methodTarget(units, m, 0xffffffff, fsym, types::Operator.none, 0);
         } else if rnode.tag == types::Tag.nominal {

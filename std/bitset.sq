@@ -3,6 +3,7 @@ import { Eq } from "./equality"
 import * as bytes from "./bytes"
 import * as simd from "./simd"
 
+@[invariant(words.length >= (size + 63) >> 6)]
 pub type BitSet is opaque = { size: U32, words: #[U64] }
 
 // The two views describe an intersection. A plain view uses its source twice.
@@ -67,8 +68,7 @@ pub func insert (set: own BitSet) -> (index: U32): BitSet =>
   let $BitSet { size, words } = set
   if index < size:
     let slot = index >> 6
-    if slot < words.length:
-      words[slot] := words[slot] | (1u64 << (index & 63).to_u64)
+    words[slot] := words[slot] | (1u64 << (index & 63).to_u64)
   return $BitSet { size, words }
 
 /// Clear `index` in `set` (ignored if `index >= set.size`).
@@ -76,8 +76,7 @@ pub func remove (set: own BitSet) -> (index: U32): BitSet =>
   let $BitSet { size, words } = set
   if index < size:
     let slot = index >> 6
-    if slot < words.length:
-      words[slot] := words[slot] & (~(1u64 << (index & 63).to_u64))
+    words[slot] := words[slot] & (~(1u64 << (index & 63).to_u64))
   return $BitSet { size, words }
 
 /// Set or clear `index` depending on `value`.
@@ -89,8 +88,7 @@ pub func toggle (set: own BitSet) -> (index: U32): BitSet =>
   let $BitSet { size, words } = set
   if index < size:
     let slot = index >> 6
-    if slot < words.length:
-      words[slot] := words[slot] ^ (1u64 << (index & 63).to_u64)
+    words[slot] := words[slot] ^ (1u64 << (index & 63).to_u64)
   return $BitSet { size, words }
 
 /// Clear all bits in place while preserving size.
@@ -136,10 +134,7 @@ pub func union (left: BitSet) -> (right: BitSet): BitSet =>
 pub func intersection (left: BitSet) -> (right: BitSet): BitSet =>
   let size = min left.size right.size
   let n = word_count size
-  let words = @array.generate n (func i =>
-    let a = if i < left.words.length then left.words[i] else 0u64
-    let b = if i < right.words.length then right.words[i] else 0u64
-    return a & b)
+  let words = @array.generate n (func i => left.words[i] & right.words[i])
   return $BitSet { size, words: mask_tail size words }
 
 /// Bitwise difference (`left & ~right`); logical size is `left.size`.
@@ -147,9 +142,8 @@ pub func difference (left: BitSet) -> (right: BitSet): BitSet =>
   let size = left.size
   let n = word_count size
   let words = @array.generate n (func i =>
-    let a = if i < left.words.length then left.words[i] else 0u64
     let b = if i < right.words.length then right.words[i] else 0u64
-    return a & (~b))
+    return left.words[i] & (~b))
   return $BitSet { size, words: mask_tail size words }
 
 /// Bitwise symmetric difference (`left ^ right`); logical size is `max left.size right.size`.
@@ -166,9 +160,7 @@ pub func symmetric_difference (left: BitSet) -> (right: BitSet): BitSet =>
 pub func invert (set: BitSet): BitSet =>
   let size = set.size
   let n = word_count size
-  let words = @array.generate n (func i =>
-    let a = if i < set.words.length then set.words[i] else 0u64
-    return ~a)
+  let words = @array.generate n (func i => ~set.words[i])
   return $BitSet { size, words: mask_tail size words }
 
 /// Borrowing cursor yielding set bit indices in ascending order in O(popcount) time.
@@ -217,9 +209,7 @@ func bitset_eq (left: BitSet) -> (right: BitSet): Bool =>
     return false
   let n = word_count left.size
   for i in 0..n:
-    let a = if i < left.words.length then left.words[i] else 0u64
-    let b = if i < right.words.length then right.words[i] else 0u64
-    if a != b:
+    if left.words[i] != right.words[i]:
       return false
   return true
 
@@ -317,6 +307,7 @@ pub func intersection_count (left: BitView) -> (right: BitView): U32 =>
   return total
 
 /// Packed 1-bit 2D grid (`width x height`), with `words_per_row` `U64` words per row.
+@[invariant(words.length == height * words_per_row and words_per_row >= (width + 63) >> 6)]
 pub type BitGrid is data = $BitGrid {
   width: U32,
   height: U32,
@@ -345,14 +336,12 @@ pub func BitGrid.from_bytes (raw: &[U8]) -> (width: U32) -> (height: U32) -> (st
       for b in 0..blocks:
         let c = b << 4
         let idx = out_base + (c >> 6)
-        if idx < words.length:
-          let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (row_base + c) raw) v_needle)
-          words[idx] := words[idx] | (m.to_u64 << (c & 63).to_u64)
+        let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (row_base + c) raw) v_needle)
+        words[idx] := words[idx] | (m.to_u64 << (c & 63).to_u64)
       for c in tail_start..width:
         if raw[row_base + c] == needle:
           let idx = out_base + (c >> 6)
-          if idx < words.length:
-            words[idx] := words[idx] | (1u64 << (c & 63).to_u64)
+          words[idx] := words[idx] | (1u64 << (c & 63).to_u64)
   return $BitGrid { width, height, words_per_row: wpr, words }
 
 /// Parse a rectangular LF/CRLF byte grid from `raw`, marking bytes equal to `needle`.
@@ -428,13 +417,11 @@ pub func BitGrid.to_array (grid: BitGrid): #[(U32, U32)] =>
   for r in 0..grid.height:
     let base = r * wpr
     for w in 0..wpr:
-      let idx = base + w
-      if idx < grid.words.length:
-        let col_base = w << 6
-        for bit in grid.words[idx].ones:
-          let c = col_base + bit
-          if c < grid.width:
-            out := self.push (r, c)
+      let col_base = w << 6
+      for bit in grid.words[base + w].ones:
+        let c = col_base + bit
+        if c < grid.width:
+          out := self.push (r, c)
   return out
 
 @[inline]
@@ -442,17 +429,14 @@ pub func BitGrid.get (grid: BitGrid) -> (row: U32) -> (col: U32): Bool =>
   if row >= grid.height or col >= grid.width:
     return false
   let idx = row * grid.words_per_row + (col >> 6)
-  if idx >= grid.words.length:
-    return false
   return (grid.words[idx] & (1u64 << (col & 63).to_u64)) != 0u64
 
 pub func BitGrid.set (grid: own BitGrid) -> (row: U32) -> (col: U32) -> (value: Bool): BitGrid =>
   let $BitGrid { width, height, words_per_row, words } = grid
   if row < height and col < width:
     let idx = row * words_per_row + (col >> 6)
-    if idx < words.length:
-      let bit = 1u64 << (col & 63).to_u64
-      words[idx] := if value then words[idx] | bit else words[idx] & (~bit)
+    let bit = 1u64 << (col & 63).to_u64
+    words[idx] := if value then words[idx] | bit else words[idx] & (~bit)
   return $BitGrid { width, height, words_per_row, words }
 
 /// Count total set bits in a `BitGrid` using 128-bit SIMD population count.
@@ -490,8 +474,7 @@ pub func BitGrid.toggle (grid: own BitGrid) -> (row: U32) -> (col: U32): BitGrid
   let $BitGrid { width, height, words_per_row, words } = grid
   if row < height and col < width:
     let idx = row * words_per_row + (col >> 6)
-    if idx < words.length:
-      words[idx] := words[idx] ^ (1u64 << (col & 63).to_u64)
+    words[idx] := words[idx] ^ (1u64 << (col & 63).to_u64)
   return $BitGrid { width, height, words_per_row, words }
 
 pub func BitGrid.clear (grid: own BitGrid): BitGrid =>

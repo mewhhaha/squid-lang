@@ -96,7 +96,7 @@ func step_arg (specs: &[OptionSpec]) -> (argv: &[String]) -> (st: own ParseState
     }
   if string.starts_with "--" arg:
     let rest = case String.slice_bytes arg 2 arg.length of
-      $Just r => r.copy
+      $Just r => r
       $Nothing => ""
     let name = rest.copy
     let inline_val: Maybe String = $Nothing
@@ -113,7 +113,7 @@ func step_arg (specs: &[OptionSpec]) -> (argv: &[String]) -> (st: own ParseState
       let val = ""
       let next_i = index + 1
       if let $Just iv = inline_val:
-        val := iv.copy
+        val := iv
       else:
         if index + 1 >= argv.length:
           return $ParseState {
@@ -163,7 +163,7 @@ func step_arg (specs: &[OptionSpec]) -> (argv: &[String]) -> (st: own ParseState
         let next_i = index + 1
         if j + 1 < raw.length:
           val := case String.slice_bytes arg (j + 1) raw.length of
-            $Just r => r.copy
+            $Just r => r
             $Nothing => ""
         else:
           if index + 1 >= argv.length:
@@ -211,7 +211,7 @@ pub func parse (s: ArgsSpec) -> (argv: &[String]): Result [ParsedArgs, String] =
     state := step_arg specs argv self
   let $ParseState { flags: out_flags, values: out_values, positionals: out_pos, err } = state
   return case err of
-    $Just msg => $Err msg.copy
+    $Just msg => $Err msg
     $Nothing => $Ok ($ParsedArgs { flags: out_flags, values: out_values, positionals: out_pos })
 
 /// Render formatted `--help` usage text for `s`.

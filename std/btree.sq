@@ -415,6 +415,32 @@ pub func BTreeMapCursor.next (cursor: BTreeMapCursor [k, v]): Maybe ((k, v), BTr
         let pushed = push_left_spine nodes right st
         return $Just ((@copy key, @copy value), $BTreeMapCursor { nodes, stack: pushed })
 
+pub func BTreeMap.drive_steps (m: BTreeMap [k, v]): [(k, v)] => produce:
+  let nodes = &m.nodes[..]
+  let st = push_left_spine nodes m.root (Array.with_capacity 48)
+  for ever:
+    if st.length == 0:
+      break
+    let (next_st, idx) = st.pop
+    st := next_st
+    if idx < nodes.length:
+      if let $Live { key, value, right } = nodes[idx]:
+        st := push_left_spine nodes right self
+        yield (@copy key, @copy value)
+
+pub func BTreeMapCursor.drive_steps (cursor: BTreeMapCursor [k, v]): [(k, v)] => produce:
+  let $BTreeMapCursor { nodes, stack } = cursor
+  let st = @copy stack
+  for ever:
+    if st.length == 0:
+      break
+    let (next_st, idx) = st.pop
+    st := next_st
+    if idx < nodes.length:
+      if let $Live { key, value, right } = nodes[idx]:
+        st := push_left_spine nodes right self
+        yield (@copy key, @copy value)
+
 /// Return all entries with `low <= key <= high` in ascending key order.
 pub func range (low: k) -> (high: k) -> (m: BTreeMap [k, v]): #[(k, v)] where { Ord k } =>
   if (Ord.cmp low high).is_greater or m.root == NONE:
@@ -609,6 +635,15 @@ pub func BTreeSetCursor.next (c: BTreeSetCursor a): Maybe (a, BTreeSetCursor a) 
   let $Just ((k, _), rest) = BTreeMapCursor.next inner else:
     return $Nothing
   return $Just (k, $BTreeSetCursor { inner: rest })
+
+pub func BTreeSet.drive_steps (($BTreeSet m): BTreeSet a): [a] => produce:
+  for (k, _) in m:
+    yield k
+
+pub func BTreeSetCursor.drive_steps (c: BTreeSetCursor a): [a] => produce:
+  let $BTreeSetCursor { inner } = c
+  for (k, _) in inner:
+    yield k
 
 pub func set_from_array (items: &[a]): BTreeSet a where { Ord a } =>
   let out: BTreeSet a = set_with_capacity items.length
