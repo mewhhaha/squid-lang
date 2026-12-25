@@ -154,7 +154,9 @@ void tarmac(inout Skin s, vec3 w, float left, float along, float kerbed, float l
   // Water lies in the hollows. It fills the stones first, then covers them.
   float low = wet_noise + (1.0 - fine.a) * 0.13 + smoothstep(3.5, 6.0, side) * 0.07 - groove * 0.05;
   float damp = smoothstep(0.52, 0.70, low) * mood.x;
-  float pool = smoothstep(0.735, 0.775, low) * mood.x;
+  // Keep the larger puddles in step with motion.squeeze at each contact.
+  float hollow = sin(along * 0.19 + left * 0.75) + sin(along * 0.061 - left * 1.65);
+  float pool = max(smoothstep(0.735, 0.775, low), smoothstep(0.86, 1.65, hollow)) * mood.x;
   tint *= mix(1.0, 0.52, damp);
   rough = mix(rough, 0.34, damp * 0.8);
   rough = mix(rough, 0.035, pool);

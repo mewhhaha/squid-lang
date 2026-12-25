@@ -235,6 +235,8 @@ func load (state: own State): (State, #[U32]) =>
     state := line_up self
   return (state, out)
 
+func pickup (n: U32): Bool => (n & 1) == 1
+
 // Everyone on the grid, you at the back of it.
 func line_up (state: own State): State =>
   let cars: #[motion.Car] = #[]
@@ -243,7 +245,7 @@ func line_up (state: own State): State =>
     let slot = if n == 0 then 5u32 else n - 1
     let left = if (slot & 1) == 0 then 2.3 else -2.3
     let nerve = if n == 0 then 0.955 else 0.955 - 0.016 * U32.to_f32 (n - 1)
-    let car = motion.put state.road (143.0 - 8.0 * U32.to_f32 slot) left nerve
+    let car = motion.put state.road (143.0 - 8.0 * U32.to_f32 slot) left nerve (if pickup n then motion.truck else motion.rally)
     let lanes = #[0.0, 0.0, 0.9, -0.8, 0.5, -0.4]
     let racer = @copy car
     racer.lane := at lanes n
@@ -275,37 +277,27 @@ func pose (out: own #[F32]) -> (x: Vec3) -> (y: Vec3) -> (z: Vec3) -> (p: Vec3):
     out := self.push part.z
   return out
 
-// Six matrices for each car: the body, four wheels, and nothing else.
+// Body, four wheels and the two front brake calipers.
 func poses (cars: #[motion.Car]): #[F32] =>
   let out: #[F32] = Array.with_capacity 520
   for car in cars:
     let t = turn_of car
     let middle = vec car.x car.y car.z
     out := pose self t.left t.up t.ahead middle
-    for n in 0u32..4u32:
-      let wheel = if n == 0 then car.a else if n == 1 then car.b else if n == 2 then car.c else car.d
-      let way = if (n & 1) == 0 then 1.0 else -1.0
-      let front = n < 2
-      let wide = if front then 0.845 else 0.825
-      let z = if front then body.axle else 0.0 - body.axle
-      // The wheel stays on the ground; it is the body that moves.
-      let rise = clamp (-0.09) 0.07 (wheel.press - 0.0335)
-      let hub = middle + t.left * (wide * way) + t.up * (body.radius + rise) + t.ahead * z
-      let (ss, cs) = sin_cos (if front then car.steer else 0.0)
+    for n in 0u32..6u32:
+      let k = n % 4
+      let wheel = if k == 0 then car.a else if k == 1 then car.b else if k == 2 then car.c else car.d
+      let way = if (k & 1) == 0 then 1.0 else -1.0
+      let x = motion.track * way
+      let z = if k < 2 then body.axle else 0.0 - body.axle
+      let hub = middle + t.left * x + t.up * (body.radius + min 0.08 wheel.press) + t.ahead * z
+      let (ss, cs) = sin_cos (if k < 2 then motion.steering car.steer x else 0.0)
       let ahead = t.ahead * cs + t.left * ss
       let left = t.left * cs - t.ahead * ss
-      let (sr, cr) = sin_cos wheel.turn
-      // The claw does not turn with the wheel, so it gets the frame before the spin.
+      let (sr, cr) = sin_cos (if n < 4 then wheel.turn else 0.0)
       let up_spun = t.up * cr + ahead * sr
       let ahead_spun = ahead * cr - t.up * sr
-      let out_way = left * way
-      out := pose self out_way up_spun (ahead_spun * way) hub
-    for n in 0u32..2u32:
-      let way = if n == 0 then 1.0 else -1.0
-      let (ss, cs) = sin_cos car.steer
-      let ahead = t.ahead * cs + t.left * ss
-      let left = t.left * cs - t.ahead * ss
-      out := pose self (left * way) t.up (ahead * way) (middle + t.left * (0.845 * way) + t.up * body.radius + t.ahead * body.axle)
+      out := pose self (left * way) up_spun (ahead_spun * way) hub
   return out
 
 // --- The eye ---
@@ -395,17 +387,17 @@ func mess (state: own State) -> (dt: F32): State =>
       let car = state.cars[i]
       let t = turn_of car
       let speed = car.speed
-      let grassy = abs car.spot.left > 7.4
       for side in 0u32..2u32:
         let wheel = if side == 0 then car.c else car.d
         let way = if side == 0 then 1.0 else -1.0
-        let foot = vec car.x car.y car.z + t.left * (0.825 * way) - t.ahead * body.axle
+        let foot = vec car.x car.y car.z + t.left * (motion.track * way) - t.ahead * body.axle
         state.dice := self * 1664525 + 1013904223
         let roll = chance state.dice i
         let hot = wheel.slip > 1.25 and wheel.slide > 3.5 and wheel.load > 300.0
-        let dusty = grassy and speed > 6.0
-        let wet = speed > 22.0 and not grassy
-        if kept.length < 200 and ((hot and roll < 0.8) or (dusty and roll < 0.55) or (wet and roll < 0.40)):
+        let grassy = wheel.turf > 0.5
+        let dusty = grassy and speed > 6.0 and wheel.load > 0.0
+        let wet = speed > 9.0 and not grassy and wheel.load > 0.0
+        if kept.length < 200 and ((hot and roll < 0.8) or (dusty and roll < 0.55) or (wet and roll < 0.18 + wheel.water * 0.78)):
           let kind = if dusty then 2.0 else if hot then 0.0 else 1.0
           let r2 = chance state.dice 7
           let r3 = chance state.dice 8
@@ -414,7 +406,7 @@ func mess (state: own State) -> (dt: F32): State =>
             x: foot.x + (r2 - 0.5) * 0.3, y: car.y + 0.10, z: foot.z + (r3 - 0.5) * 0.3,
             vx: car.vx * drag + (r2 - 0.5) * 2.0, vy: 0.5 + r3 * 1.2, vz: car.vz * drag + (r3 - 0.5) * 2.0,
             size: if hot then 0.30 else 0.22, grow: if hot then 1.9 else 1.25,
-            kind, dark: if hot then 0.34 else if dusty then 0.40 else 0.045 + 0.0011 * speed,
+            kind, dark: if hot then 0.34 else if dusty then 0.40 else 0.045 + 0.0011 * speed + wheel.water * 0.16,
             turn: roll * 6.0, age: 0.0, life: if hot then 1.7 else 0.75,
           })
         // Rubber stays on the road. Marks go round in a ring of five hundred.
@@ -567,7 +559,7 @@ func race (state: own State) -> (told: Told): State =>
   if mine and (told.pressed & key_reset) != 0 and cars.length > 0:
     // Back on the road, pointing the right way.
     let gone = cars[0].gone
-    let fresh = motion.put state.road (wrap state.road.length (gone + 150.0)) 0.0 1.0
+    let fresh = motion.put state.road (wrap state.road.length (gone + 150.0)) 0.0 1.0 motion.rally
     let set = @copy fresh
     set.gone := gone
     cars[0] := set
