@@ -1,0 +1,11 @@
+func checked (i: U32) -> (bad: U32): U32 =>
+  if i == bad: @panic "bad place"
+  return i
+
+io count (bad: U32): U32 =>
+  let values: #[U32] = #[0u32 | _ <- 0..64]
+  let sum = 1u32
+  for i in 0..values.length:
+    let place = checked i bad
+    if values[i] != 0u32: sum := self + place
+  return sum

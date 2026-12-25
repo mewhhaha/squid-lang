@@ -2008,7 +2008,7 @@
     "lint": "d9a1095d561b5337fb0f3482d546271bf00e5ff0a110f0ee0c6202897fbe7f54"
   },
   "tests/lang/batch_d/threshold_skip_carries.sq": {
-    "fmt": "91e4aba508b7e32b5cd57c44c99ea64a95e69eedd7924b0dffd45ace656d301e",
+    "fmt": "fed6c906b5ea6e52837b66efa28a84b0caf30a614dc620c149e47f8fa4d1031c",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/try_adapter_exits.sq": {

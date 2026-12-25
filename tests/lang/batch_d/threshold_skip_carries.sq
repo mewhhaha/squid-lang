@@ -26,6 +26,34 @@ func largest (values: #[U32]): U32 =>
     if value > best: best := value
   return best
 
+type Tick is effect = { tick: U32 -> U32 }
+
+const counter: Tick = handler run:
+  let count = 0u32
+
+  func tick x =>
+    count := self + 1u32
+    return x
+
+  try:
+    use receipt <- run ()
+    return (receipt, count)
+
+func tick_all (values: #[U32]): U32 ! { Tick } =>
+  let sum = 0u32
+  for i in 0..values.length:
+    use place <- Tick.tick i
+    if values[i] != 0u32: sum := self + place
+  return sum
+
+func sum_scaled (values: #[U32]): U32 =>
+  let sum = 0u32
+  for i in 0..values.length:
+    let value = values[i]
+    let scaled = value * 3u32 + 1u32
+    if value != 0u32: sum := self + scaled
+  return sum
+
 @[test.suite]
 test "threshold skip keeps the turns that change something":
   let zeros: #[U32] = #[0u32 | _ <- 0..67]
@@ -38,3 +66,7 @@ test "threshold skip keeps the turns that change something":
   use test.eq "places of sparse" 67u32 found.places.length
   use test.eq "found" 2u32 found.found.length
   use test.eq "largest" 57u32 (largest sparse)
+  let (ticked, ticks) = (tick_all.handle counter).run sparse
+  use test.eq "ticked" 85u32 ticked
+  use test.eq "ticks" 67u32 ticks
+  use test.eq "sum scaled" 257u32 (sum_scaled sparse)
