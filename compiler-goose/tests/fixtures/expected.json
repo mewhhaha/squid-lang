@@ -2122,11 +2122,11 @@
      "syntax_nodes": 244,
      "type_nodes": 673,
      "type_versions": 112,
-     "wasm_bytes": 7513
+     "wasm_bytes": 7524
     }
    ],
-   "wasm_bytes": 7513,
-   "wasm_sha256": "3e176bf580fa7cd4afb9010094c8c1fe36d6d44d37affc95a5af0773e2a9383b"
+   "wasm_bytes": 7524,
+   "wasm_sha256": "37794e113f011a0fe258f1e598c50d563dc689b17d186f3136796ec4506a0cf4"
   },
   "direct/closures.sq": {
    "exit": 0,
@@ -2778,11 +2778,11 @@
      "syntax_nodes": 144,
      "type_nodes": 480,
      "type_versions": 70,
-     "wasm_bytes": 6220
+     "wasm_bytes": 6242
     }
    ],
-   "wasm_bytes": 6220,
-   "wasm_sha256": "b9bc243aa3d3248a55b57fbcda031e20e75709ddee9bafc98389b8b8831d20a6"
+   "wasm_bytes": 6242,
+   "wasm_sha256": "8e15c3c8b82363bfabd1b8744a3d8dfb8fdb1ee42b56f47843b4ab377f9756f6"
   },
   "direct/open_codec.sq": {
    "exit": 0,

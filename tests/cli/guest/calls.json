@@ -403,6 +403,7 @@
   "static_readonly_callbacks_preserve_captures_targets_and_mutable_fallback_2": [["answer", "3", "16"]],
   "static_versions_and_rolling_copies_survive_entry_resets": [["first", "3"]],
   "stored_curried_callbacks_use_callers_provider": [["marker", "42"], ["answer", "39", "42"], ["answer", "7", "10"]],
+  "stores_of_an_owner_in_its_place_release_scratch": [["stored_owner_calls", "10", "255"], ["stored_owner_calls", "2000000", "1347609152"], ["replaced_owner_stays", "10", "192"], ["replaced_owner_stays", "1000", "1009002"]],
   "stream_sources_transformers_consumers_and_effects": [["test_pipelines", "10", "#[170, 4, 36, 36, 120, 10, 72, 130, 26, 12, 35, 4, 5, 1, 1, 5, 10, 35, 40]"]],
   "strict_indexing_proves_matching_borrowed_slice_lengths": [["read", "0", "30"], ["read", "2", "18"], ["read", "4", "6"], ["read", "5", "0"]],
   "structurally_inferred_record_fields_are_indexed_and_updated_in_place": [["run", "4", "772"], ["fixed", "9", "9"]],
