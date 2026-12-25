@@ -6301,6 +6301,8 @@ struct ProofPass {
     observed: u32[>..<]&,
     epoch: u32 = 0,
     may_shrink: bool = false,
+    // Storage operations change lengths in place in this module.
+    may_resize: bool = false,
     caller: u32 = 0,
     start: i64 = 0,
     end: i64 = 0,
@@ -7301,6 +7303,32 @@ fn proveInvariantAtom(units: const Module[:], m: const Module&, definitions: con
         if ok { return 1; }
     }
     return 0;
+}
+
+// Whether the module changes the length of a named array in place. Its value
+// then keeps the name while the facts about its length go stale. An operation
+// that is the whole value of an update gives its result a new name.
+fn resizesInPlace(m: const Module&) -> bool {
+    var named: i64 = 0;
+    for node, id in m.nodes {
+        if resizedPlace(m, node, id as u32) != 0 { named++; }
+        if node.tag == core::Tag.update {
+            let info = m.updateInfo(id as u32);
+            let place = if info.value != 0 { resizedPlace(m, m.node(info.value), info.value) } else { 0 };
+            if place != 0 && info.self_binding != 0 && local(m, place) == info.self_binding { named--; }
+        }
+    }
+    return named != 0;
+}
+// The array that a length-changing storage operation names, or 0.
+fn resizedPlace(m: const Module&, node: core::Node, id: u32) -> u32 {
+    if node.tag != core::Tag.storage { return 0; }
+    let op, error = ops::opFromCode(node.c);
+    if error != err::Error.none { return 0; }
+    match op {
+        pop, pop_sized, pop_front, remove, truncate, push, push_sized, push_front, extend, insert, split, concat => { return m.children(id)[0]; },
+        _ => { return 0; },
+    }
 }
 
 fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:]) -> i32 {
@@ -8817,7 +8845,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
         if pass.end == 0 && n.tag == core::Tag.construct {
             let child = visitEdges(pass, units, graph, definitions, vertex, facts, depth);
             if child.node != 0 { return child; }
-            let inv_status = verifyConstructInvariants(units, m, definitions, id, facts[..]);
+            let inv_status = if pass.may_resize { 0 as i32 } else { verifyConstructInvariants(units, m, definitions, id, facts[..]) };
             if inv_status > 0 { squid_direct_proven::markInvariantProven(m.unit, id); }
             else if inv_status < 0 && !pass.opportunistic { return Failure { node: id, impossible: true, .. }; }
             return Failure {..};
@@ -9269,6 +9297,7 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
         if owner != 0 { shortened[owner] = true; }
     }
     pass.may_shrink = shortened.len != 0;
+    pass.may_resize = resizesInPlace(m);
     if pass.may_shrink {
         pass.observed.resize(m.nodes.len, 0);
         pass.epoch = 1;

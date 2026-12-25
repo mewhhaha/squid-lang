@@ -2790,16 +2790,19 @@ func resize (board: own Board) -> (width: U32) -> (height: U32): Board =>
 
 A fact compares a field, or the `length` of an array field, with a constant,
 another field, or two of them combined with `+`, `-` or `*`. The fields must be
-unsigned integers. Join several facts with `and`. In a type with several
+`U8`, `U16`, `U32` or an `Index`. Join several facts with `and`. In a type with several
 constructors, write the attribute in front of the constructor it belongs to.
 
 The compiler relies on these facts, so it checks them whenever a value is built
 and whenever a field they name changes, also deep inside another record or an
 array. It leaves the check out where it can prove the fact. A value that breaks
-one stops the program, or the build if `#run` or constants make it. Two fields
-that depend on each other can't change one at a time: take the value apart and
-build it again, as `resize` does. Taking an item out of such an array in place,
-as in `@storage.pop board.cells`, is refused for the same reason.
+one stops the program, or the build if `#run` or constants make it. `flat.decode`
+gives `$Nothing` for words that break one.
+
+Two fields that depend on each other can't change one at a time: take the value
+apart and build it again, as `resize` does. Do the same to write at an index that
+only the fact proves. Changing the length of such an array in place, as in
+`@storage.pop board.cells`, is refused.
 
 The compiler treats the borrow as retained if you store it in a record,
 tuple or array, pass it to a function value, or carry an element that

@@ -1567,6 +1567,10 @@
     "fmt": "61f1725554215ceaf8eb504a89da74aeec8f689443dfbb5284d1da613e6d77af",
     "lint": "6f4369cd281ed5ea79115dcc9b37f642936a233deaff1ed38abd63a6308f4602"
   },
+  "tests/lang/batch_d/rejected/invariant_extend_in_field.sq": {
+    "fmt": "e00a1341334404fa2e9993bad0b223ecc23a1dace3e403bdb93c20640f239965",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/rejected/invariant_impossible.sq": {
     "fmt": "5fd099f93c3847e4d75158f8032a959e07675cda9edf31caffe59017ed61db5f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
@@ -1574,6 +1578,10 @@
   "tests/lang/batch_d/rejected/invariant_removal_in_field.sq": {
     "fmt": "18dc828f04016e85781ad9ccc96e19edfab0eb0d72c9c25c4d8a1b321a171abd",
     "lint": "c6753713292b1fc29d0246377b6062cb83b56b87405f1b32403529a25acde04b"
+  },
+  "tests/lang/batch_d/rejected/invariant_resize_in_loop_pattern.sq": {
+    "fmt": "5d36950c093e64dbf1c1b93724bdd812798240f401ac77a41f0699be3ce3711d",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/invariant_unknown_field.sq": {
     "fmt": "dba368fd945c5d2c87565a3c3767b3657db7b7539d62e0c87d825a7001f0d99c",

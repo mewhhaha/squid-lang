@@ -1405,7 +1405,16 @@ fn readsSlot(g: Generator&, owner: const Module&, record: types::Node, slot: u32
     return named && field == name;
 }
 const every_field: u32 = 0xffffffff;
-// Traps unless `payload` satisfies the invariants of the constructor `tag` of
+const no_flag: u32 = 0xffffffff;
+// Consumes a condition: when it holds, traps or sets the local `failed`.
+fn rejectValue(g: Generator&, f: Fn&, id: u32, failed: u32) {
+    if failed == no_flag { trapBounds(g, f, id); return; }
+    let opened = open(g, f, OP_if_);
+    i32Const(g, 1);
+    lset(g, failed);
+    close(g, f);
+}
+// Traps, or sets `failed`, unless `payload` satisfies the invariants of the constructor `tag` of
 // `ty`, or only those that read the field `name`.
 fn checkInvariants(
     g: Generator&,
@@ -1416,6 +1425,7 @@ fn checkInvariants(
     id: u32,
     name: u32 = every_field,
     keeps_length: bool = false,
+    failed: u32 = no_flag,
 ) -> Error {
     let found = invariantOwner(g, ty);
     if found.unit == 0 { return Error.none; }
@@ -1424,21 +1434,33 @@ fn checkInvariants(
     let ctors = du.nominalConstructors(def_nom);
     if (ctor_tag as i64) >= ctors.len { return Error.none; }
     let core_rec = du.types.node(du.constructor(ctors[ctor_tag]).payload);
-    if core_rec.tag != types::Tag.record || tagOf(g, payload.ty) != wasmty::Tag.record { return Error.none; }
+    if core_rec.tag != types::Tag.record { return Error.none; }
+    var fields = payload;
+    if tagOf(g, fields.ty) != wasmty::Tag.record {
+        // A constructor used as a function takes its only field as it is.
+        let cases, error = g.types.variants(ty);
+        if error != Error.none { return g.typeFailure(g.units[f.unit - 1], id); }
+        let position, error = variantPosition(g, f, cases, ctor_tag, id);
+        if error != Error.none { return error; }
+        fields.ty = g.types.variant_payloads[cases.payloads + position];
+        if tagOf(g, fields.ty) != wasmty::Tag.record || g.types.node(fields.ty).b != 1 || g.types.recordField(fields.ty, 0).ty != payload.ty {
+            return g.fail(g.units[f.unit - 1], id, "invariant needs the constructor's record");
+        }
+    }
     for inv in du.invariants {
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
         if name != every_field && !readsField(g, du, core_rec, inv, name, keeps_length) { continue; }
-        let e_lhs = emitInvariantTermI64(g, f, du, core_rec, payload, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
+        let e_lhs = emitInvariantTermI64(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
         if e_lhs != Error.none { return e_lhs; }
         let lhs_loc = local(g, f, VT_i64);
         lset(g, lhs_loc);
-        let e_r1 = emitInvariantTermI64(g, f, du, core_rec, payload, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, id);
+        let e_r1 = emitInvariantTermI64(g, f, du, core_rec, fields, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, id);
         if e_r1 != Error.none { return e_r1; }
         let r1_loc = local(g, f, VT_i64);
         lset(g, r1_loc);
         var rhs_loc = r1_loc;
         if inv.rhs_op != 0 {
-            let e_r2 = emitInvariantTermI64(g, f, du, core_rec, payload, inv.rhs2_slot, inv.rhs2_is_len, inv.rhs2_const, id);
+            let e_r2 = emitInvariantTermI64(g, f, du, core_rec, fields, inv.rhs2_slot, inv.rhs2_is_len, inv.rhs2_const, id);
             if e_r2 != Error.none { return e_r2; }
             let r2_loc = local(g, f, VT_i64);
             lset(g, r2_loc);
@@ -1447,7 +1469,7 @@ fn checkInvariants(
                 lget(g, r1_loc);
                 lget(g, r2_loc);
                 op(g, OP_i64_lt_u);
-                trapBounds(g, f, id);
+                rejectValue(g, f, id, failed);
                 lget(g, r1_loc);
                 lget(g, r2_loc);
                 op(g, OP_i64_sub);
@@ -1478,7 +1500,7 @@ fn checkInvariants(
         else if inv.cmp_op == 5 { op(g, OP_i64_gt_u); }
         else { op(g, OP_i64_ge_u); }
         op(g, OP_i32_eqz);
-        trapBounds(g, f, id);
+        rejectValue(g, f, id, failed);
     }
     return Error.none;
 }
@@ -1521,27 +1543,70 @@ fn checkUpdatedField(g: Generator&, f: Fn&, id: u32, value: Val, step: core::Upd
     }
     return Error.none;
 }
-// A removal changes the length of the array it names, so it cannot reach into
-// a field that an invariant reads.
-fn checkRemovalPlace(g: Generator&, f: Fn&, id: u32, place: u32) -> Error {
+fn refuseResize(g: Generator&, m: const Module&, id: u32) -> Error {
+    return g.failCode(m, id, squid_check_diagnostic_code::Code.aliased_update, "This would change the length of a field that an `@[invariant(...)]` reads. Take the value apart, change its fields and build it again");
+}
+// Whether an invariant of constructor `tag` reads the length of a field, or of
+// the field `name`.
+fn readsLength(g: Generator&, found: InvariantOwner, tag: u32, name: u32) -> bool {
+    let owner .= g.units[found.unit - 1];
+    let constructors = owner.nominalConstructors(found.nominal);
+    for inv in owner.invariants {
+        if inv.nominal_index != found.nominal || (tag != every_field && inv.ctor_tag != tag) { continue; }
+        if name == every_field {
+            if inv.lhs_is_len || inv.rhs1_is_len || inv.rhs2_is_len { return true; }
+            continue;
+        }
+        let record = owner.types.node(owner.constructor(constructors[inv.ctor_tag]).payload);
+        if record.tag == types::Tag.record && readsField(g, owner, record, inv, name, false) { return true; }
+    }
+    return false;
+}
+// Whether `pattern` binds `binding` below a constructor whose invariants read
+// a length.
+recursive fn bindsCheckedPart(g: Generator&, m: const Module&, pattern: u32, binding: u32, checked: bool) -> bool {
+    if pattern == 0 { return false; }
+    let pat = m.pattern(pattern);
+    match pat.tag {
+        bind => { return checked && pat.a == binding; },
+        product => {
+            for child in m.patternChildren(pattern) {
+                if bindsCheckedPart(g, m, child, binding, checked) { return true; }
+            }
+            return false;
+        },
+        constructor => {
+            let constructor = m.constructor(pat.a);
+            let identity = m.nominal(constructor.nominal).identity;
+            let unit = if identity.unit != 0 { identity.unit } else { m.unit };
+            let found = declaredInvariants(g, unit, identity.decl);
+            return bindsCheckedPart(g, m, pat.b, binding, checked || (found.unit != 0 && readsLength(g, found, constructor.tag, every_field)));
+        },
+        record_payload => { return bindsCheckedPart(g, m, pat.b, binding, checked); },
+        _ => { return false; },
+    }
+}
+// Storage operations change the length of the array they name in place, so
+// they cannot reach into a field that an invariant reads.
+fn checkResizePlace(g: Generator&, f: Fn&, id: u32, place: u32) -> Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(place);
+    if n.tag == core::Tag.reference {
+        let binding = localRef(m, place);
+        if binding == 0 { return Error.none; }
+        // `for $Table { buf, mask } := in tables` binds parts of the row.
+        for info in m.loops {
+            if info.kind == core::LoopKind.update_ && bindsCheckedPart(g, m, info.pattern, binding, false) { return refuseResize(g, m, id); }
+        }
+        return Error.none;
+    }
     if n.tag != core::Tag.project { return Error.none; }
     let ty, error = typeOf(g, f, n.a);
     if error != Error.none { return error; }
     let found = invariantOwner(g, ty);
     if found.unit == 0 { return Error.none; }
     let name, named = g.types.fieldNameOf(m, m.projection(n.b).field, true);
-    if !named { return Error.none; }
-    let owner .= g.units[found.unit - 1];
-    let constructors = owner.nominalConstructors(found.nominal);
-    for inv in owner.invariants {
-        if inv.nominal_index != found.nominal { continue; }
-        let record = owner.types.node(owner.constructor(constructors[inv.ctor_tag]).payload);
-        if record.tag == types::Tag.record && readsField(g, owner, record, inv, name, false) {
-            return g.failCode(m, id, squid_check_diagnostic_code::Code.aliased_update, "This removal would change the length of a field that an `@[invariant(...)]` reads. Take the value apart, change its fields and build it again");
-        }
-    }
+    if named && readsLength(g, found, every_field, name) { return refuseResize(g, m, id); }
     return Error.none;
 }
 

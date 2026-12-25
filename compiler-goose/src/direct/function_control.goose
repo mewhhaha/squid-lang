@@ -4531,7 +4531,11 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if error != Error.none { return value, error; }
                 payload = value;
             }
-            if nom_unit != 0 { return wrapVariant(g, f, target_ty, ctor_tag, payload, id); }
+            if nom_unit != 0 {
+                let checked = checkInvariants(g, f, target_ty, ctor_tag, payload, id);
+                if checked != Error.none { return neverVal(), checked; }
+                return wrapVariant(g, f, target_ty, ctor_tag, payload, id);
+            }
             return payload, Error.none;
         }
     } else {

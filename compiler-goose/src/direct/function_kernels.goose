@@ -619,6 +619,9 @@ recursive fn emitUnpackFlatNumeric(
             let payload_val, perr = emitUnpackFlatNumeric(g, f, ident.unit, ctor.payload, g.types.variant_payloads[cases.payloads], src_cursor, allow_zero_copy, trap_on_bad_bool, bad_bool_local, subst, id, depth + 1);
             subst.resize(smark);
             if perr != Error.none { return neverVal(), perr; }
+            let failed = if trap_on_bad_bool { no_flag } else { bad_bool_local };
+            let checked = checkInvariants(g, f, ty, g.types.variant_tags[cases.tags], payload_val, id, every_field, false, failed);
+            if checked != Error.none { return neverVal(), checked; }
             return wrapVariant(g, f, ty, g.types.variant_tags[cases.tags], payload_val, id);
         },
         _ => {

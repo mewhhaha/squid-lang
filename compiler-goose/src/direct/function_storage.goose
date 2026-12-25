@@ -5656,8 +5656,8 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     assert(decoded == squid_error::Error.none);
     let children = m.children(id);
     match operation {
-        pop, pop_sized, pop_front, remove, truncate => {
-            let error = checkRemovalPlace(g, f, id, children[0]);
+        pop, pop_sized, pop_front, remove, truncate, push, push_sized, push_front, extend, insert, split, concat => {
+            let error = checkResizePlace(g, f, id, children[0]);
             if error != Error.none { return neverVal(), error; }
         },
         _ => {},

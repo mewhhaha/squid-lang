@@ -286,7 +286,11 @@ jobs:
 
           - **`grid.dirs4` and `grid.dirs8` have a fixed length.** `let dirs: #[grid.Dir] = grid.dirs4` reports `type_mismatch`. Drop the type, or write `#[...grid.dirs4]` for an array that can grow.
 
-          - **Some correct programs need a type.** With `func mk x => func k => x.fresh k`, where `fresh` returns a new array, passing on the result of `(mk x) k` can now report `own_argument` or `lent_result_value`. Give the parameter its type: `func mk (x: Box) => ...`.
+          - **The fields of `std` collections have to agree.** Changing `cells`, `width` or `height` of a `Grid` by itself so that `cells.length` is no longer `width * height` now stops the program, and `@storage.pop g.cells` reports `aliased_update`. The same goes for `Ring`, `Deque`, `Dsu`, `Pool`, `BitGrid`, `BucketTable`, `JsonDoc`, `Regex` and `Pow2`. Take the value apart, change its fields and build it again. Code that uses the functions of these modules needs no change.
+
+          - **Two names in `std` changed.** `map.buckets_upsert_by` is gone: use `map.buckets_write_by` and wrap the update in `$Just`. `json.HEX_LOWER` is now a `#[16; U8]`, so drop the type in `let digits: #[U8] = json.HEX_LOWER`.
+
+          - **Some correct programs need a type.** With `func mk x => func k => x.all.push k`, where `all` returns a copy, giving `mk x 1` to a function that takes its array over now reports `own_argument`. Give the parameter its type: `func mk (x: Box) => ...`.
 
           **Fixes**
 
@@ -296,10 +300,10 @@ jobs:
 
           **New**
 
-          - `@[invariant(cells.length == width * height)]` in front of a type states a fact about its fields. The compiler checks it when a value is built or one of those fields changes, and uses it as a proof: `board.cells[y * board.width + x]` needs no test of its own after `x < board.width and y < board.height`. See the [guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md).
+          - `@[invariant(cells.length == width * height)]` in front of a type states a fact about its fields. The compiler checks it when a value is built or one of those fields changes, and uses it as a proof: reading `board.cells[y * board.width + x]` needs no test of its own after `x < board.width and y < board.height`. To write there, take the board apart first. See the [guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md).
           - `bytes.u32_lines` gives one `Maybe U32` per line, and `bytes.byte_offsets` the places of a byte.
           - `@storage.swap` exchanges two items and `@storage.replace_at` takes one out for another, without copying. Both keep a fixed length, and so do `Array.swap` and `Array.reverse`.
-          - Lengths can be calculated: `#[N * 2; U32]` with `const N = 4`.
+          - More calculated lengths work, such as `@array.fill (N * 2) 0` as a `#[N * 2; U32]`, with `const N = 4`.
           - An array fits where a view is expected in more places: in a field of a record, and in one arm of an `if` whose other arm is a view.
           - A row read from a temporary array is yours to edit, as in `let row = (#[#[1u32], #[2]]).at 0`. So is a row of an array that `@array.generate` made.
 
@@ -310,8 +314,8 @@ jobs:
           - Swapping rows takes the same short time however long the rows are. With rows of 64 numbers it was 40 times as fast.
           - Walking a `BTreeMap` with `for` is 3.4 times as fast.
           - `bytes.lines` is 2.5 times as fast and `bytes.fold_u32_lines` 1.7 times.
-          - `map.upsert` is 1.9 times as fast with `U32` keys and values, and 1.5 times with pairs as keys.
-          - `grid.set` with `grid.get` is 1.6 times as fast.
+          - `map.upsert` is 1.9 times as fast with `U32` keys and values. With pairs as keys it is up to 1.7 times as fast in small maps, and 1.15 times with 262,144 keys.
+          - `grid.set` with `grid.get` is about 1.5 times as fast.
 
           ### Inside the archive
 
