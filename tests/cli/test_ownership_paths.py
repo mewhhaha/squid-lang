@@ -2904,6 +2904,35 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
                 self.compile(source.replace("BODY", body))
                 self.assertEqual(cli("run", self.module, "run", "7"), answer)
 
+    def test_a_block_leaves_an_outer_array_alone(self):
+        source = "io run (n: U32): U32 =>\n  let out: #[U32] = #[1, 2]\n  let r = { a: #[1u32], b: 2u32 }\n  BODY\n"
+        maybe = "let $Just x = (if n > 3 then $Nothing else $Just 3) else:"
+        for body in [
+            "let d = do:\n    out[0] := 9\n    return 3u32\n  return d + out[0]",
+            "let d = do:\n    if n > 3:\n      out[0] := 9\n      return 3u32\n    return 4u32\n  return d + out[0]",
+            "let d = do:\n    if n > 3:\n      out[0] := 9\n      return 3u32\n    else:\n      return 4u32\n  return d + out[0]",
+            f"let d = do:\n    {maybe}\n      out[0] := 9\n      return 3u32\n    return x\n  return d + out[0]",
+            f"let d = do:\n    {maybe}\n      for i in 0..2:\n        out[i] := 9\n      return 3u32\n    return x\n  return d + out[0]",
+            "let d = case n of\n    7 => do:\n      out[0] := 9\n      return out[0]\n    _ => 3u32\n  return d + out[0]",
+            "let d = do:\n    case n of\n      7 => out[0] := 9\n      _ => out[0] := 8\n    return out.length\n  return d + out[0]",
+            "let d = do:\n    r.a := self.push 1\n    return r.a.length\n  return d + r.a.length",
+            "let t = 0\n  for i in 0..2:\n    t := self + out[0]\n    let d = do:\n      out[0] := 9\n      return 1u32\n    t := self + d\n  return t",
+        ]:
+            with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
+        for body, answer in [
+            # A new array in the record's place leaves the old one alone.
+            ("let d = do:\n    r.a := #[5, 6]\n    r.b := self + 1\n    return r.a.length + r.b\n  return d * 10 + r.a.length", "51"),
+            # Nothing reads the outer name afterwards.
+            ("let d = do:\n    out[0] := out[1] + 1\n    out[1] := self + out[0]\n    return out[0] * 10 + out[1]\n  return d", "35"),
+            # The `else` leaves, so what follows never sees its change.
+            (f"{maybe}\n    out[0] := 5\n    return out[0]\n  out[0] := x\n  return out[0]", "5"),
+            (f"{maybe}\n    for i in 0..3:\n      out := self.push i\n    return out.length\n  out[0] := x\n  return out[0]", "5"),
+            (f"for i in 0..2:\n    {maybe}\n      out[0] := self + 5\n      continue\n    out[0] := x\n  return out[0]", "11"),
+        ]:
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body))
+                self.assertEqual(cli("run", self.module, "run", "7"), answer)
+
     def test_what_a_call_gives_back_is_a_value_of_its_own(self):
         main = """
 func edit (own rows: #[#[U32]]): U32 =>

@@ -517,8 +517,9 @@ that is never read inside that block is rejected with `dead_rebinding`. Rebind
 with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
-A loop inside such a block cannot change an array from outside it either. The
-compiler reports `outer_update`. Build the array in the block and return it:
+Such a block cannot change an array from outside it either, in a loop or
+without one, while the outer name is still read after the block. The compiler
+reports `outer_update`. Build the array in the block and return it:
 
 ```squid
 func evens (limit: U32): #[U32] =>

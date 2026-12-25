@@ -1549,6 +1549,8 @@ fn define(self_: Analyzer&, binding: u32, fact: Fact) {
 fn read(self_: Analyzer&, binding: u32, node: u32) {
     if self_.dry && local(self_, binding) { self_.reads.push(binding); self_.reads.push(node); self_.ever_read[binding] = true; }
 }
+// Marks a node in the log that writes to a value without reading it.
+let written: u32 = 0x80000000;
 fn carryKey(loop_id: u32, binding: u32) -> u64 { return ((loop_id as u64) << 32) | (binding as u64); }
 // How many of the open loops are around the place that defines `binding`.
 fn loopsAround(self_: const Analyzer&, binding: u32) -> i64 {
@@ -1599,6 +1601,13 @@ fn endPartUpdates(self_: Analyzer&) {
     }
     self_.part_updates.resize(kept);
 }
+// Whether update `id` changes an array that a name outside the block around
+// it, such as a `do:`, still stands for.
+fn updatesOutside(self_: Analyzer&, binding: u32, id: u32, successor: u32) -> bool {
+    if !local(self_, binding) || withCellSlot(self_, binding) >= 0 { return false; }
+    if successor == 0 { return partOutsideBlock(self_, binding, id); }
+    return !self_.dry && keptOutside(self_, binding, id);
+}
 // The fact that loop `id` starts with for a value from before it.
 fn incomingFact(self_: Analyzer&, carry: core::LoopCarry, id: u32) -> Fact {
     let binding = carry.incoming;
@@ -1621,6 +1630,15 @@ fn alternatives(self_: Analyzer&, begin: i64, mid: i64) {
     self_.reads.push(begin as! u32);
     self_.reads.push(0);
     self_.reads.push(mid as! u32);
+}
+// Nothing reads `binding` after `node`, a loop or an update, on this path.
+fn noteLast(self_: Analyzer&, node: u32, binding: u32) {
+    let key = carryKey(node, binding);
+    var last = self_.last_kind;
+    if self_.depth[binding] <= self_.last_block || (self_.last_field >= 0 && loopsAround(self_, binding) <= self_.last_field) { last = 0; }
+    let before .= self_.last_carries.get(key);
+    if before && before > last { last = before; }
+    if last != 0 { self_.last_carries.insert(key, last); }
 }
 // A zero binding ends a branch and stores the two arm starts. Walk each
 // arm backwards with the same live-out set, then union the reads before
@@ -1649,18 +1667,12 @@ recursive fn lastInRange(self_: Analyzer&, start: i64, end: i64, added: u32[>..<
             continue;
         }
         if self_.stamp[binding] == self_.generation { continue; }
+        if self_.reads[at + 1] >= written { noteLast(self_, self_.reads[at + 1] - written, binding); continue; }
         self_.stamp[binding] = self_.generation;
         if track { added.push(binding); }
         let node = self_.reads[at + 1];
         if !self_.carries_only { self_.last_read[node] = true; }
-        if self_.loop_reads.count != 0 && self_.loop_reads.get(node) {
-            let key = carryKey(node, binding);
-            var last = self_.last_kind;
-            if self_.depth[binding] <= self_.last_block || (self_.last_field >= 0 && loopsAround(self_, binding) <= self_.last_field) { last = 0; }
-            let before .= self_.last_carries.get(key);
-            if before && before > last { last = before; }
-            if last != 0 { self_.last_carries.insert(key, last); }
-        }
+        if self_.loop_reads.count != 0 && self_.loop_reads.get(node) { noteLast(self_, node, binding); }
     }
 }
 fn lastReads(self_: Analyzer&, start: i64) {
@@ -8048,6 +8060,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     let root = visit(self_, m, info.root);
     self_.base_node = 0;
     for step in selectors { if step.kind == core::UpdateKind.index { visitEscaping(self_, m, step.index); } }
+    let outside = updatesOutside(self_, root.origin, id, successor);
     // `self` in the value is the old leaf, which this update replaces: it
     // is unique when every array the path goes through is, and a value
     // read out of an array is only when the array is unique all the way
@@ -8072,10 +8085,12 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
             if selectors.len == 0 { for projection in m.updatePath(id) { leaf = field(self_, leaf, m.projection(projection).field); } }
         }
         if local(self_, root.origin) { self_.outside[info.self_binding] = self_.outside[root.origin]; }
+        if outside && holds(self_, m, m.typeOf(info.value)) { leaf = none; self_.outside[info.self_binding] = true; }
         define(self_, info.self_binding, leaf);
         if self_.in_fork != 0 { setForkTaint(self_, info.self_binding, nodeTaint(self_, m, info.root, 0)); }
     }
     let value = visit(self_, m, info.value);
+    if self_.dry && successor != 0 && local(self_, root.origin) { self_.reads.push(root.origin); self_.reads.push(id + written); }
     checkStoredStream(self_, m, info.value, value);
     let replacement = taken(self_, m, info.value, value);
     var through_storage = false;
@@ -8119,6 +8134,8 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
         // loan when this record crosses an open-row own boundary.
         let frozen = storage::sharedInner(m.types, leaf);
         let plain = frozen.present || (val_ty != 0 && !holds(self_, m, val_ty) && !openType(self_, m, val_ty));
+        // The outer name keeps the other fields.
+        if outside && old != spent { old = none; if local(self_, successor) { self_.outside[successor] = true; } }
         let replaced = replace(self_, old, self_.fields[mark..], if plain { deep } else { replacement });
         define(self_, successor, replaced);
         if self_.in_fork != 0 && local(self_, successor) { setForkTaint(self_, successor, maxU32(nodeTaint(self_, m, info.root, 0), nodeTaint(self_, m, info.value, 0))); }
@@ -8138,6 +8155,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     var available = old;
     if separate { available = deep; }
     if !accepts(self_, m, available, selectors) || (self_.in_fork != 0 && local(self_, root.origin) && self_.function_roots.len != 0 && self_.home[root.origin] != self_.function_roots[self_.function_roots.len - 1]) { rejectSubject(self_, m, id, core::Code.aliased_update, root.origin, 0, conflict); }
+    else if outside { reject(self_, m, id, core::Code.outer_update); }
     var next = old;
     if (!reflective && shared) || reflective_shared {
         if first_non_field_comptime {
