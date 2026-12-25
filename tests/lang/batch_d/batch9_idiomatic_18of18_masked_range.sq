@@ -132,6 +132,35 @@ func pair (limit: U32): U32 =>
       u := self + t
   return t ^ (u * 3)
 
+func escape (limit: U32): U32 =>
+  let t = 3u32
+  for i in 0..limit:
+    let c = i >> t
+    let z = c
+    let k = 0u32
+    for ever:
+      if k >= 20: break
+      let y = z * z + c
+      if (y & 1) == 1: break
+      z := y >> 1
+      k := self + 1
+    t := self + k
+  return t
+
+func seeded (limit: U32): U32 =>
+  let s = 7u32
+  let a = @array.generate limit (func _ => 0u32)
+  let b = @array.generate limit (func _ => 0u32)
+  for i in 0..limit:
+    let s1 = s * 69069 + 12345
+    a[i] := s1 >> s
+    s := s1 * 69069 + 12345
+    b[i] := s >> 3
+  let h = 0u32
+  for i in 0..limit:
+    h := self * 31 + (a[i] ^ b[i])
+  return h ^ s
+
 // Sixteen steps fill the first vector. The rest run in the scalar tail.
 @[test.suite]
 test "a guarded sum that reads its running total keeps the order of its steps":
@@ -143,3 +172,5 @@ test "a guarded sum that reads its running total keeps the order of its steps":
   use test.eq "shifted view" #[3074735499u32, 3058582923, 3270133131] #[window 15, window 16, window 40]
   use test.eq "shifted bytes" #[8u32, 8, 8] #[bytes 15, bytes 16, bytes 40]
   use test.eq "one total feeds another" #[800u32, 1065, 14725] #[pair 15, pair 16, pair 40]
+  use test.eq "escape time" #[303u32, 323, 746] #[escape 15, escape 16, escape 40]
+  use test.eq "shifted by the seed" #[3019622502u32, 2985323855, 4031601825] #[seeded 15, seeded 16, seeded 40]

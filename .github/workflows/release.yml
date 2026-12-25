@@ -290,7 +290,7 @@ jobs:
 
           **Fixes**
 
-          - `U32` sums and XORs gave wrong results from 16 steps on when a step read the running total. It happened in ranges with an `if`, as in `if i % 2 == 1: t := self + (i ^ t)`, and with shifts over arrays, as in `for x in xs: t := self + (x >> t)`. 0.22 and 0.23 have this bug (#223).
+          - `U32` sums and XORs gave wrong results from 16 steps on when a step read the running total. It happened in ranges with an `if`, as in `if i % 2 == 1: t := self + (i ^ t)`, and with shifts over arrays, as in `for x in xs: t := self + (x >> t)`. Two more loops had it when they shift by a value the loop updates: escape-time loops, and loops that fill arrays from a seed. 0.22 and 0.23 have this bug (#223).
           - A loop with two totals, where one adds up the other, no longer stops the build with `storage_unsupported` (#223).
           - A function that returns arrays in arrays now frees its temporary arrays when it returns. Long recursive walks no longer run out of arrays (#222).
           - Two kinds of correct programs are no longer refused: changing an input after the last read of its `zip` cursor, and `break` or `continue` after moving a row out in `for row := in rows`.

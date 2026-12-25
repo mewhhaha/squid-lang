@@ -3785,6 +3785,7 @@ fn tryEmitVectorForLoop(
 
         plan = SparkVecPlan {
             spark_unit: m.unit,
+            loop_id: loop_id,
             is_range: true,
             iter_binding: iter_binding,
             iter_tag: wasmty::Tag.u32_,
@@ -9619,6 +9620,7 @@ fn tryEmitVectorEscapeLoop(
 
         plan = SparkVecPlan {
             spark_unit: m.unit,
+            loop_id: loop_id,
             is_range: true,
             iter_binding: iter_b,
             iter_tag: wasmty::Tag.u32_,
@@ -10280,6 +10282,7 @@ fn tryEmitAffineInitLoop(
 
         plan = SparkVecPlan {
             spark_unit: m.unit,
+            loop_id: loop_id,
             is_range: true,
             iter_binding: iter_b,
             iter_tag: wasmty::Tag.u32_,
