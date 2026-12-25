@@ -17623,6 +17623,23 @@ fn isPackIterShift(g: const Generator&, m: const Module&, env: const Env&, id_in
     return false;
 }
 
+// Whether converting `from` to the type of `to` keeps every value: both unsigned, and the target at least as wide.
+fn keepsUnsignedValue(g: const Generator&, m: const Module&, env: const Env&, from: u32, to: u32) -> bool {
+    let from_ty, from_ok = lowerInEnv(g, m, m.typeOf(from), env);
+    let to_ty, to_ok = lowerInEnv(g, m, m.typeOf(to), env);
+    if !from_ok || !to_ok { return false; }
+    let target = tagOf(g, to_ty);
+    match tagOf(g, from_ty) {
+        u8_ => {
+            return target == wasmty::Tag.u8_ || target == wasmty::Tag.u16_ || target == wasmty::Tag.u32_ ||
+                target == wasmty::Tag.u64_;
+        },
+        u16_ => { return target == wasmty::Tag.u16_ || target == wasmty::Tag.u32_ || target == wasmty::Tag.u64_; },
+        u32_ => { return target == wasmty::Tag.u32_ || target == wasmty::Tag.u64_; },
+        _ => { return false; },
+    }
+}
+
 fn unwrapIntWidening(g: const Generator&, m: const Module&, env: const Env&, id_in: u32) -> u32 {
     var id = id_in;
     for _ in 0..4 {
@@ -17644,15 +17661,10 @@ fn unwrapIntWidening(g: const Generator&, m: const Module&, env: const Env&, id_
                 }
             }
         }
-        if isScalarOrAssocOp(n) && n.op == core::Op.numeric_convert && n.a != 0 {
-            let ity, iok = lowerInEnv(g, m, m.typeOf(n.a), env);
-            if iok {
-                let tg = tagOf(g, ity);
-                if tg == wasmty::Tag.u8_ || tg == wasmty::Tag.u16_ || tg == wasmty::Tag.u32_ {
-                    id = n.a;
-                    continue;
-                }
-            }
+        if isScalarOrAssocOp(n) && n.op == core::Op.numeric_convert && n.a != 0 &&
+            keepsUnsignedValue(g, m, env, n.a, id) {
+            id = n.a;
+            continue;
         }
         if n.tag == core::Tag.call {
             let ci = m.call(id);
@@ -17661,15 +17673,10 @@ fn unwrapIntWidening(g: const Generator&, m: const Module&, env: const Env&, id_
                 if g.hasUnit(nt.unit) {
                     let tm .= g.units[nt.unit - 1];
                     let alias, found = primitiveAlias(tm, nt.binding);
-                    if found && tm.primitive(alias).op == core::Op.numeric_convert {
-                        let ity, iok = lowerInEnv(g, m, m.typeOf(ci.arguments[0]), env);
-                        if iok {
-                            let tg = tagOf(g, ity);
-                            if tg == wasmty::Tag.u8_ || tg == wasmty::Tag.u16_ || tg == wasmty::Tag.u32_ {
-                                id = ci.arguments[0];
-                                continue;
-                            }
-                        }
+                    if found && tm.primitive(alias).op == core::Op.numeric_convert &&
+                        keepsUnsignedValue(g, m, env, ci.arguments[0], id) {
+                        id = ci.arguments[0];
+                        continue;
                     }
                 }
             }
@@ -18399,9 +18406,12 @@ recursive fn skippableThreshLet(
     let read, element, _ = matchThreshElemAccess(g, f, m, id, iter_b, loop_id, lbs, lexprs, llen);
     if read { return element.start == tested.start && element.ty == tested.ty; }
     if !isScalarOrAssocOp(n) || !isSafeNonTrappingOp(n.op) { return false; }
-    // An operator on any other type may call a function.
-    let ty, known = lowerInEnv(g, m, m.typeOf(n.a), f.env);
-    if !known || !isScalarTag(tagOf(g, ty)) { return false; }
+    // An operator with an operand of any other type may call a function.
+    for operand in [n.a, n.b] {
+        if operand == 0 { continue; }
+        let ty, known = lowerInEnv(g, m, m.typeOf(operand), f.env);
+        if !known || !isScalarTag(tagOf(g, ty)) { return false; }
+    }
     return skippableThreshLet(g, f, m, n.a, tested, iter_b, loop_id, lbs, lexprs, llen, depth + 1) &&
         (n.b == 0 || skippableThreshLet(g, f, m, n.b, tested, iter_b, loop_id, lbs, lexprs, llen, depth + 1));
 }

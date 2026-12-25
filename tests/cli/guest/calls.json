@@ -411,7 +411,7 @@
   "syntactic_func_local_instances_keep_distinct_field_layouts": [["main", "7", "7"], ["fraction", "1.25", "2.5"]],
   "syntax_and_operators": [["test_syntax_and_ops", "#[0, 1, 0, 60, 54, 9, 30, 306, 49, 1705, 1705, 42, 60, 12, 44, 24]"]],
   "three_operand_simd_wrappers_select_and_fuse_lanes": [["run", "2", "84.0"]],
-  "threshold_skip_keeps_panics_before_the_test": [["count", "64", "1"], ["count", "3", "!trap"]],
+  "threshold_skip_keeps_panics_before_the_test": [["count", "64", "1"], ["count", "3", "!trap"], ["operator", "4", "1"], ["operator", "5", "!trap"]],
   "tier5b_maybe_vec3_simd_preserves_layout_nans_aliases_and_bounds": [["vec3_self_alias", "4", "#[48, 96, 144, 192]"]],
   "tier5c_matmul_row_and_column_tails_nans_strides_and_bounds": [["matmul_oob", "16", "!trap"]],
   "trailing_zero_counts_preserve_unsigned_widths_at_runtime_and_in_staging": [["narrow", "0", "32"], ["wide", "0", "64"], ["constants", "#[32, 64, 63]"]],

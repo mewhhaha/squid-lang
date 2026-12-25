@@ -54,6 +54,24 @@ func sum_scaled (values: #[U32]): U32 =>
     if value != 0u32: sum := self + scaled
   return sum
 
+func count_low (values: #[U32]): U32 =>
+  let count = 0u32
+  for i in 0..values.length:
+    if U32.to_u8 values[i] == 7u8: count := self + 1u32
+  return count
+
+func count_below (values: #[U32]) -> (limit: U32): U32 =>
+  let count = 0u32
+  for i in 0..values.length:
+    if @u32.to_i32 values[i] < @u32.to_i32 limit: count := self + 1u32
+  return count
+
+func count_wide (values: #[U16]) -> (limit: U32): U32 =>
+  let count = 0u32
+  for i in 0..values.length:
+    if U16.to_u32 values[i] > limit: count := self + 1u32
+  return count
+
 @[test.suite]
 test "threshold skip keeps the turns that change something":
   let zeros: #[U32] = #[0u32 | _ <- 0..67]
@@ -70,3 +88,12 @@ test "threshold skip keeps the turns that change something":
   use test.eq "ticked" 85u32 ticked
   use test.eq "ticks" 67u32 ticks
   use test.eq "sum scaled" 257u32 (sum_scaled sparse)
+
+@[test.suite]
+test "threshold skip compares converted elements by their converted value":
+  let high: #[U32] = #[263u32 | _ <- 0..67]
+  use test.eq "narrowed" 67u32 (count_low high)
+  let negative: #[U32] = #[4294967291u32 | _ <- 0..67]
+  use test.eq "signed" 67u32 (count_below negative 5u32)
+  let wide: #[U16] = #[if i == 40u32 then 9u16 else 1u16 | i <- 0..67]
+  use test.eq "widened" 1u32 (count_wide wide 8u32)
