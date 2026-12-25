@@ -1596,8 +1596,7 @@ fn endPartUpdates(self_: Analyzer&) {
     for at in 0..self_.part_updates.len {
         let entry = self_.part_updates[at];
         if entry.at < self_.blocks.len { self_.part_updates[kept] = entry; kept += 1; continue; }
-        self_.loop_reads.insert(entry.id, 1);
-        read(self_, entry.binding, entry.id);
+        read(self_, entry.binding, entry.id + written);
     }
     self_.part_updates.resize(kept);
 }
@@ -1606,7 +1605,14 @@ fn endPartUpdates(self_: Analyzer&) {
 fn updatesOutside(self_: Analyzer&, binding: u32, id: u32, successor: u32) -> bool {
     if !local(self_, binding) || withCellSlot(self_, binding) >= 0 { return false; }
     if successor == 0 { return partOutsideBlock(self_, binding, id); }
-    return !self_.dry && keptOutside(self_, binding, id);
+    if self_.dry { return false; }
+    // Next to where the name is made, or in the function's own body, no other
+    // name has the value. `r.b` after `r.a := x` may still read the old `r`.
+    let around = self_.blocks.len;
+    if around == 0 || self_.depth[binding] >= around { return false; }
+    let innermost = self_.blocks[around - 1].id;
+    if innermost != self_.scope_root && self_.function_roots.len != 0 && innermost == self_.function_roots[self_.function_roots.len - 1] { return false; }
+    return keptOutside(self_, binding, id);
 }
 // The fact that loop `id` starts with for a value from before it.
 fn incomingFact(self_: Analyzer&, carry: core::LoopCarry, id: u32) -> Fact {

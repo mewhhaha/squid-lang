@@ -2892,6 +2892,7 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             ("for k in 0..3:\n    if k == 9: break\n    if k == 1:\n      for i in 0..3:\n        if i == 2: break\n        out := self.push i\n      return out.length\n  return out.length + 9", "3"),
             ("let g = #[#[1u32, 2]]\n  let d = do:\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return d", "9"),
             ("let g = #[#[1u32, 2]]\n  let d = do:\n    let e = do:\n      for x := in g[0]: x := 9\n      return g[0].at 0\n    return e + 1\n  return d", "10"),
+            ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length < 2: return 0\n    for x := in g[0]: x := 9\n    for x := in g[1]: x := 8\n    return g[0].at 0 + g[1].at 0\n  return f #[#[1u32], #[2]]", "17"),
             ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return f #[#[1u32, 2]]", "9"),
             ("let g = #[#[1u32, 2]]\n  for k in 0..2:\n    for x := in g[0]: x := x + 9\n  return g[0].at 0", "19"),
             # What is made in the block may change until the block returns.
@@ -2922,6 +2923,8 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
         for body, answer in [
             # A new array in the record's place leaves the old one alone.
             ("let d = do:\n    r.a := #[5, 6]\n    r.b := self + 1\n    return r.a.length + r.b\n  return d * 10 + r.a.length", "51"),
+            # There is no block, so `r.b` may still come from the old record.
+            ("let f = func (own r: { a: #[U32], b: #[U32], c: #[U32] }) =>\n    r.a := @storage.truncate self 0\n    let (p, q) = (r.a.push 1, r.b.push 2)\n    r.a := p\n    r.b := q\n    return r\n  let s = f { a: #[1], b: #[2], c: #[3] }\n  return s.a.length * 100 + s.b.length * 10 + s.c.length", "121"),
             # Nothing reads the outer name afterwards.
             ("let d = do:\n    out[0] := out[1] + 1\n    out[1] := self + out[0]\n    return out[0] * 10 + out[1]\n  return d", "35"),
             # The `else` leaves, so what follows never sees its change.
