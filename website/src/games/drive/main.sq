@@ -19,6 +19,7 @@ import * as motion from "./motion"
 import * as pictures from "./pictures"
 import * as plants from "./plants"
 import * as shape from "./shape"
+import * as rain from "./rain"
 import * as sound from "./sound"
 import * as trackside from "./trackside"
 
@@ -33,6 +34,8 @@ const the_skids: U32 = 7
 const the_flat: U32 = 8
 const the_voice: U32 = 9
 const the_instruments: U32 = 10
+const the_water: U32 = 13    // wiper angle, then one quad per drop
+const the_cues: U32 = 12     // the mixer's driveline and surface readings
 const the_lights: U32 = 11   // six centres with brake, six headings with half length
 
 // Programs, and the passes something is drawn in.
@@ -94,6 +97,7 @@ type State is data = $State {
   skid_next: U32,
   skids_moved: Bool,
   sound: sound.Sound,
+  screen: rain.Screen,
   mode: Mode,
   since: F32,
   time: F32,
@@ -122,7 +126,7 @@ func begin (seed: U32): State =>
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
     firs: #[], flock: #[], cars: #[], poses: #[], puffs: #[], skids: #[],
     skid_next: 0, skids_moved: false,
-    sound: sound.tune (),
+    sound: sound.tune (), screen: rain.empty seed,
     mode: $Title,
     since: 0.0, time: 0.0, frame: 0,
     lap: 0, lap_began: 0.0, best: 0.0, last: 0.0, result: 0,
@@ -916,7 +920,16 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
   if onboard state:
+    state.screen := rain.step self state.time told.dt me.speed me.push_side spray
+    out := parcel self the_water (numbers (rain.patches state.screen))
     out := parcel self the_instruments (numbers (instruments state))
+
+  let far = (vec me.x me.y me.z - view.place).length
+  let mine = 1.0 / (1.0 + max 0.0 (far - 6.0) * 0.045)
+  let right_water = (me.b.water + me.d.water - me.a.water - me.c.water) * 0.5
+  out := parcel self the_cues (numbers #[
+    U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (state.time / rain.period)
+  ])
 
   if told.samples > 0 and state.cars.length > 0:
     // The loudest of the others, by how near it is.
@@ -924,16 +937,14 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let loud = 0u32
     for i in 1..state.cars.length:
       let other = state.cars[i]
-      let far = (vec other.x other.y other.z - view.place).length
-      if far < nearest:
-        nearest := far
+      let away_from = (vec other.x other.y other.z - view.place).length
+      if away_from < nearest:
+        nearest := away_from
         loud := i
     let other = if loud < state.cars.length then state.cars[loud] else me
     let to = vec other.x other.y other.z - view.place
     let pan = clamp (-1.0) 1.0 (to.dot view.right / max 1.0 nearest)
     let level = 0.62 / (1.0 + nearest * nearest * 0.006)
-    let far = (vec me.x me.y me.z - view.place).length
-    let mine = 1.0 / (1.0 + max 0.0 (far - 6.0) * 0.045)
     let relative = vec (other.vx - me.vx) 0.0 (other.vz - me.vz)
     let away = clamp (-80.0) 80.0 (relative.dot to / max 1.0 nearest)
     let noise = $sound.Noise {

@@ -11,14 +11,8 @@ vec3 look(vec2 u) { return textureLod(bright, u, 0.0).rgb; }
 void main() {
   float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
   vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
-  vec2 pivot = p - vec2(-112.0, 143.0);
-  float phase = eye.w * 0.64;
-  vec3 bead = vec3(0.0);
-  if (driver.x > 0.5) {
-    float wet = wiped(pivot, phase);
-    bead = drops(p / 36.0, eye.w, wet) + drops(p / 16.0 + 1.7, eye.w * 1.3, wet);
-  }
-  vec2 glass = uv + bead.xy * 0.32;
+  vec3 bead = driver.x > 0.5 ? water_lens(p) : vec3(0);
+  vec2 glass = clamp(uv - bead.xy * vec2(0.042,0.068),0.0,1.0);
   vec2 px = size.zw;
   vec2 mid = uv - 0.5;
   // Glass bends red and blue a little differently towards the edge.
@@ -39,25 +33,30 @@ void main() {
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.07);
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
   // Falling rain lengthens at speed and catches the low sun.
-  vec2 rain = p + vec2(p.y * 0.16, eye.w * 820.0);
-  vec2 cell = rain / vec2(9.0, 76.0);
-  float streak = edge(abs(fract(cell.x) - 0.5) * 9.0 - 0.35) * step(0.89, hash12(floor(cell)));
-  c += streak * (0.055 + driver.w * 0.001) * edge(abs(fract(cell.y) - 0.5) * 76.0 - 10.0);
+  vec2 vel = vec2(0.17,1.0) + (p-vec2(0,355)) * driver.w * 0.000050;
+  vec2 rain = vec2(p.x-p.y*vel.x, p.y) + vec2(eye.w * 14.0, eye.w * (713.0+driver.w*1.2));
+  vec2 cell = rain / vec2(12.0, 92.0);
+  float ice = hash12(floor(cell));
+  vec2 line = (fract(cell) - vec2(0.15+0.70*hash12(floor(cell)+13.0),0.5))*vec2(12,92);
+  float streak = edge(abs(line.x)-0.21) * smoothstep(0.77,1.0,ice);
+  c += streak * (0.094 + driver.w * 0.0016) * edge(abs(line.y)-6.0-9.0*ice);
   if (driver.x > 0.5) {
-    // A second reflection off the inner glass just above the scuttle.
+    // Reflected sky at the lower lip and a dark rim on the upper side.
+    // Nearby lights refract into small highlights in the rain.
     float scuttle = 1.0 - smoothstep(232.0,328.0,p.y);
-    c = mix(c,vec3(0.30,0.31,0.32),scuttle * 0.14);
-    c *= 1.0 - 0.35 * bead.z;
-    c += vec3(0.97,0.98,1.0) * (max(0.0, bead.y - bead.x * 0.5) * 4.7 + 0.07 * bead.z);
-    vec2 blade = rotateBy(1.55 * cos(phase * 2.0 * PI)) * pivot;
-    float rubber = inset(blade - vec2(0.0, 320.0), vec2(4.5,232.0), 3.0);
-    float arm = inset(blade - vec2(5.5, 160.0), vec2(4.0,165.0), 3.0);
-    float brace = inset(blade - vec2(3.0, 315.0), vec2(7.5,35.0),3.0);
-    float ridge = edge(abs(blade.x - 3.0) - 0.7);
-    vec3 graphite = vec3(0.04,0.042,0.047) + 0.115 * ridge + 0.026 * sin(blade.x);
-    c = mix(c, graphite, edge(min(rubber, arm)));
-    c = mix(c, vec3(0.09 + 0.14 * edge(abs(brace + 1.0) - 0.5)),edge(brace));
-    c += 0.19 * edge(length(blade - vec2(3.0,328.0))-2.8);
+    c = mix(c,vec3(0.30,0.31,0.32),scuttle*0.10);
+    vec2 n = bead.xy;
+    float rim = dot(n,n);
+    float glint = max(0.0,1.0-2.6*length(n-vec2(-0.175,-0.61)));
+    float sky = smoothstep(0.18,0.72,-n.y+0.30*n.x);
+    c *= 1.0 - 0.22*bead.z - 0.35*rim - max(n.y,0.0)*0.28;
+    c += vec3(0.75,0.86,1.0) * (0.44*sky+0.52*glint*glint+0.045*bead.z);
+    c += 0.24*min(vec3(1.0),halo)*rim;
+    float filmLeft = residue(p-vec2(-185.0,154.0),551.0);
+    float filmRight = residue(p-vec2(318.0,164.0),573.0);
+    c += max(filmLeft,filmRight) * (vec3(0.019,0.022,0.025)+min(halo,vec3(1.0))*0.038);
+    c = sweep(c,p-vec2(-185.0,154.0),551.0);
+    c = sweep(c,p-vec2(318.0,164.0),573.0);
     vec2 m = vec2(p.x + 242.0, (uv.y - 1.0) * out_size.y / scale + 66.0);
     m.y -= 0.044 * m.x;
     m.x *= 1.0 + m.y * 0.00078;

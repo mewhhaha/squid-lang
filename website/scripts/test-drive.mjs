@@ -38,8 +38,12 @@ assert.equal(meshes.size, 0);
 
 let rumble = 0;
 let stereo = false;
+let parked = false,
+  extended = false,
+  runningWater = false,
+  shifted = false;
 function frame(held = 0, pressed = 0) {
-  let head, models, audio, instruments, lights;
+  let head, models, audio, instruments, lights, water, cues;
   const samples = 533;
   game.step(new Float32Array([1 / 60, held, pressed, 1280, 720, samples, 0, 0, 0]), (reply) => {
     const data = new Float32Array(reply.slice().buffer);
@@ -50,8 +54,25 @@ function frame(held = 0, pressed = 0) {
       if (reply[i] === 9) audio = parcel;
       if (reply[i] === 10) instruments = parcel;
       if (reply[i] === 11) lights = parcel;
+      if (reply[i] === 12) cues = parcel;
+      if (reply[i] === 13) water = parcel;
     }
   });
+  assert(cues.length >= 9 && cues.every(Number.isFinite));
+  assert(cues[0] >= 1 && cues[0] <= 5);
+  shifted ||= cues[0] > 1 && cues[1] > 0;
+  assert.equal(Boolean(water), head[28] === 1);
+  if (water) {
+    assert.equal((water.length - 1) % 8, 0);
+    assert(water.length > 1 && water.length <= 1 + 8 * 2304 && water.every(Number.isFinite));
+    parked ||= water[0] < -1.5;
+    extended ||= water[0] > 0.25;
+    for (let i = 1; i < water.length; i += 8) {
+      assert(water[i + 2] > 0 && water[i + 2] < 7.21);
+      assert(water[i + 3] >= 0 && water[i + 3] <= 1);
+      runningWater ||= water[i + 5] > 4;
+    }
+  }
   assert.equal(Boolean(instruments), head[28] === 1);
   if (instruments) {
     assert.equal(instruments.length % 16, 0);
@@ -94,7 +115,8 @@ for (let i = 0; i < 279; i++) frame(4);
 // With no steering input the pack is still fighting for the first bend.
 const rolling = frame().speed;
 assert(rolling > 10 && rolling < 22, `unexpected grid launch at ${rolling} m/s`);
-assert(stereo && rumble > 0);
+assert(stereo && rumble > 0 && shifted);
+assert(parked && extended && runningWater);
 for (let i = 0; i < 12; i++) frame(1);
 const { models } = frame(1);
 // Steering left, the inner wheel turns farther than the outer. The calipers
@@ -106,5 +128,5 @@ for (const wheel of [1, 2]) assert.deepEqual(pose(wheel).slice(9), pose(wheel + 
 for (const mode of [0, 0, 1]) assert.equal(frame(0, 32).cockpit, mode);
 assert(frame(0, 128).speed < 0.1);
 console.log(
-  "ok    fleet, wheelbases, lights, driver, instruments, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    fleet, wheelbases, lights, driver, wet glass, shifts, instruments, race start, wheel poses, stereo, rumble, cameras and recovery",
 );
