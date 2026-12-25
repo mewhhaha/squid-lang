@@ -2600,6 +2600,12 @@ fn heldTwice(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
         at += 2 + edges.len;
         let ty, error = g.types.lower(m, m.typeOf(part), f.env);
         if error != Error.none { g.dropFailure(); } else if !holdsArray(g, finalResult(g, ty)) { continue; }
+        // A call that gives a handler a part of an input. See `judgeKept`.
+        if edges.len == 8 && edges[2] == part && edges[0] == edges[1] && edges[0..4] == edges[4..8] {
+            let input = edges[3];
+            if canHold(g, f, m, input) && preservesBorrow(g, f, m, part, input) && givesLent(g, f, m, part) { return input; }
+            continue;
+        }
         let found = reachesInput(g, f, m, edges, true, given);
         if found != 0 { return if found == not_a_read { part } else { found }; }
     }

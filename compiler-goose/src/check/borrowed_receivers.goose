@@ -1768,10 +1768,10 @@ fn staysRead(self_: Pass&, m: const Module&, from: u32) -> bool {
     }
     return false;
 }
-// Notes that call `call` can give a part of its input `child`, which something
+// Notes that method call `call` can give a part of its input `child`, which something
 // else still holds.
 recursive fn lendsShared(self_: Pass&, m: const Module&, call: u32, child: u32, depth: i64) {
-    if m.node(operationOf(m, call)).tag == core::Tag.operation_value || !staysShared(self_, m, child, depth + 1) { return; }
+    if !staysShared(self_, m, child, depth + 1) { return; }
     for known in self_.kept_calls { if known.call == call && known.input == child { return; } }
     self_.kept_calls.push(KeptCall { call: call, input: child });
 }
@@ -1811,14 +1811,21 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
         return_ => { return staysShared(self_, m, n.a, depth + 1); },
         // Whether `rows.at i` gives a part of `rows` depends on the types.
         apply => {
-            var head = id;
-            while m.node(head).tag == core::Tag.apply { lendsShared(self_, m, id, m.node(head).b, depth); head = m.node(head).a; }
-            if m.node(head).tag == core::Tag.project { lendsShared(self_, m, id, m.node(head).a, depth); }
+            let head = operationOf(m, id);
+            if m.node(head).tag == core::Tag.project {
+                var at = id;
+                while at != head { lendsShared(self_, m, id, m.node(at).b, depth); at = m.node(at).a; }
+                lendsShared(self_, m, id, m.node(head).a, depth);
+            }
         },
         _ => {},
     }
     var root = id;
-    while root != 0 && m.node(root).tag != core::Tag.reference { root = if m.node(root).tag == core::Tag.project { m.node(root).a } else { uniq::readBase(m, root) }; }
+    while root != 0 && m.node(root).tag != core::Tag.reference {
+        // `(rows.at i).name`
+        if root != id && (m.node(root).tag == core::Tag.apply || m.node(root).tag == core::Tag.call) && staysShared(self_, m, root, depth + 1) { return true; }
+        root = if m.node(root).tag == core::Tag.project { m.node(root).a } else { uniq::readBase(m, root) };
+    }
     if root != 0 {
         let mark = m.node(root).borrow;
         if mark == core::read_again { return true; }

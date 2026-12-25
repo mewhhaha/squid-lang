@@ -2440,6 +2440,7 @@ func make (own x: a): #[a] => collect (func () => return use work (@copy x))
             (answer_copy, "return #[p, p]", "return #[p, @copy p]", "result_not_owned"),
             (answer, "use q <- Get.get 0\n  return #[p, q]", None, "kept_value"),
             (put, "use Bag.put (r.at 0)\n  use Bag.put (r.at 0)", "use Bag.put (@copy (r.at 0))\n  use Bag.put (@copy (r.at 0))", "kept_value"),
+            (put.replace("#[x]", "#[{ v: x }]"), "use Bag.put (r.at 0).v\n  use Bag.put (r.at 0).v", "use Bag.put (@copy (r.at 0).v)\n  use Bag.put (@copy (r.at 0).v)", "kept_value"),
             (put, "for i in 0..2:\n    use Bag.put (r.at 0)", "for i in 0..2:\n    use Bag.put (@copy (r.at 0))", "kept_value"),
         ]:
             source = source.replace("ANSWER", "c.at i")
@@ -2450,6 +2451,32 @@ func make (own x: a): #[a] => collect (func () => return use work (@copy x))
                 if copied:
                     self.compile(source.replace("BODY", copied) + main)
                     self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        # A handler may keep what a callback makes of a value that is read again.
+        self.compile("""type Emit t is effect = { emit: t -> Unit }
+type Cell t is data = $Cell { v: t }
+func Cell.pick (r: Cell t) -> (own e: t): t => e
+func collect (body: Unit -> Unit ! { Emit t }): #[t] =>
+  let h: Emit t = handler run:
+    let kept: #[t] = #[]
+    func emit q =>
+      kept := self.push q
+      return ()
+    try:
+      use _ <- run ()
+      return kept
+  return use @handle h body
+func each (f: k -> b) -> (rows: #[k]) -> (own x: b): Unit ! { Emit b } =>
+  let r = $Cell { v: x }
+  for row in rows:
+    use Emit.emit (f row)
+    let y = f row
+    use Emit.emit y
+""" + "  use Emit.emit (r.pick (@copy x))\n" * 40 + """  return ()
+io run (n: U32): U32 =>
+  let rows = collect (func () => return use each (func (r: #[U8]) => #[r.length, n]) #[#[1u8]] #[n])
+  return rows.length
+""")
+        self.assertEqual(cli("run", self.module, "run", "7"), "42")
         # Branches that never meet do not add up.
         self.compile("func make (own x: a) -> (n: U32): #[a] =>\n"
             + "".join(f"  if n == {i + 10}: return #[x, @copy x]\n" for i in range(80))
