@@ -366,6 +366,58 @@ io run (n: U32): U32 => if flag n then number n else 0
                     self.assertEqual(rejected.diagnostics, fresh.build(sources=sources).diagnostics)
             self.assertEqual(server.build().wasm, original.wasm)
 
+    def test_loop_reads_follow_the_selected_method_body(self):
+        template = """@[noinline]
+func position (values: #[U32]) -> (needle: U32): U32 =>
+  let size = values.length
+  let base = 0
+  for ever:
+    if size <= 1:
+      break
+    let half = size >> 1
+    let mid = base + half
+    base := if values.at mid <= needle then mid else self
+    size := self - half
+  return base
+
+io run (n: U32): U32 =>
+  let xs = #[1, 3, 5, 7, 9, 11, 13, 15]
+  return position xs n
+"""
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        for kind in ("Array", "View"):
+            source = template
+            if kind == "View":
+                source = source.replace("values: #[", "values: &[").replace(
+                    "position xs n", "position (&xs[..]) n")
+            self.entry.write_text(source)
+            method = next(line for line in original.splitlines()
+                          if line.startswith(f"pub func {kind}.at "))
+            self.assertTrue(method.endswith(" index"))
+            first = method.removesuffix("index") + "0"
+            with self.subTest(kind=kind), self.session() as server:
+                baseline = server.build()
+                self.assertTrue(baseline.success, baseline.diagnostics)
+                self.wasm.write_bytes(baseline.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "6"), "2")
+                # The loop must take every right branch when the selected
+                # method always reads the first element (1 <= 6).
+                changed = {prelude: original.replace(method, first)}
+                edited = server.build(sources=changed)
+                self.assertTrue(edited.success, edited.diagnostics)
+                self.wasm.write_bytes(edited.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "6"), "7")
+                with self.session() as fresh:
+                    self.assertEqual(edited.wasm, fresh.build(sources=changed).wasm)
+                self.assertEqual(server.build(sources={prelude: original}).wasm, baseline.wasm)
+                renamed = server.build(sources={
+                    self.entry: source.replace(".at mid", ".by mid"),
+                    prelude: original + "\n" + method.replace(".at ", ".by ") + "\n",
+                })
+                self.assertTrue(renamed.success, renamed.diagnostics)
+                self.assertEqual(renamed.wasm, baseline.wasm)
+
     def test_copy_ownership_follows_the_method_body(self):
         self.entry.write_text("""io run (n: U32): U32 =>
   let input = #[#[n]]
@@ -2069,6 +2121,40 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
                 for i in range(2, 17):
                     expected = expected * 3 + i
                 self.assertEqual(cli("run", self.wasm, "run", "7"), str(expected))
+
+    def test_local_handler_rechecks_an_imported_operation_forwarder(self):
+        wallet = self.tmp / "wallet.sq"
+        forward = """pub type Wallet is effect = { spend: U32 -> Unit }
+pub func charge (n: U32): Unit ! { Wallet } =>
+  return use Wallet.spend n
+"""
+        wallet.write_text(forward)
+        program = (ROOT / "benchmarks/typed-abort/in_loop.sq").read_text()
+        self.entry.write_text(program.replace("{ Wallet } from", "{ Wallet, charge } from")
+                              .replace("use Wallet.spend cost", "use charge cost"))
+        with self.session() as server:
+            baseline = server.build()
+            self.assertTrue(baseline.success, baseline.diagnostics)
+            self.wasm.write_bytes(baseline.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True, timeout=30)
+            self.assertNotRegex(wat, r"(?m)call \$runtime\.stack$")
+            self.assertNotIn("call $named.charge#", wat)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), "42")
+            self.assertEqual(cli("run", self.wasm, "run", "8"), "80")
+            for changed, expected in [
+                (forward.replace("return use", "use Wallet.spend 1\n  return use"), "10"),
+                (forward.replace("spend n", "spend (n + 1)"), "80"),
+                (forward.replace("pub func", "@[noinline]\npub func"), "42"),
+            ]:
+                with self.subTest(changed=changed):
+                    sources = {wallet: changed}
+                    updated = server.build(sources=sources)
+                    self.assertTrue(updated.success, updated.diagnostics)
+                    with self.session() as cold:
+                        self.assertEqual(cold.build(sources=sources).wasm, updated.wasm)
+                    self.wasm.write_bytes(updated.wasm)
+                    self.assertEqual(cli("run", self.wasm, "run", "7"), expected)
+                    self.assertEqual(server.build().wasm, baseline.wasm)
 
     def test_stream_seek_rechecks_out_of_line_helpers(self):
         rows = self.tmp / "rows.sq"

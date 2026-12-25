@@ -731,7 +731,7 @@ recursive fn scanScalarRecursion(g: Generator&, f: const Fn&, m: const Module&, 
             return true;
         },
         apply => {
-            let arr_n, idx_n, _, ok_read = resolveLazyVariantArrayRead(g, f, m, id);
+            let ok_read, arr_n, idx_n = resolveLazyVariantArrayRead(g, f, m, id);
             if !ok_read || !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
             return scanScalarRecursion(g, f, m, arr_n, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1) &&
                 scanScalarRecursion(g, f, m, idx_n, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1);
@@ -928,7 +928,7 @@ fn isSafeBuiltinFloatProject(name: Chars) -> bool {
         name == "view" || name == "copy" || name == "to_u8" || name == "to_u32" || name == "to_i32" ||
         name == "to_u64" || name == "to_i64" || name == "to_f32" || name == "to_f64" || name == "to_bool" ||
         name == "abs" || name == "neg" || name == "sqrt" || name == "floor" || name == "ceil" ||
-        name == "trunc" || name == "min" || name == "max" || name == "at";
+        name == "trunc" || name == "min" || name == "max";
 }
 // A zero test cannot distinguish NaN payloads, including through bitwise
 // OR. Only bypass wrappers consisting entirely of the forwarded operation.
@@ -1510,7 +1510,7 @@ recursive fn bodyNoScopeAlloc(
                             bodyNoScopeAlloc(g, f, m, pn.a, visited, visited_len, left, body_root) &&
                             bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
                     }
-                    if sp.value == "at" {
+                    if readsElementMethod(g, m, n.a, f.env) {
                         return coreTypeUnboxed(g, f.env, m, m.typeOf(id)) &&
                             bodyNoScopeAlloc(g, f, m, pn.a, visited, visited_len, left, body_root) &&
                             bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
@@ -1676,7 +1676,7 @@ fn sccMemberIndex(spec: const emit::WorkerSpec&, target: BindingRef) -> i64 {
 // True when an inlined helper body only performs operations compatible with
 // Mode-3 `WorkerM` (`entry_ptr` instead of `(slot, gen)`): scalar/control/update
 // ops plus `read`/`length`/`push` (NOT `reserve`/`extend`/`pop`/`truncate`/`copy`).
-recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> bool {
+recursive fn bodyOnlyUsesWorkerMOps(g: Generator&, m: const Module&, id: u32, budget: i64&) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
     budget -= 1;
@@ -1684,16 +1684,16 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
     match n.tag {
         constant, reference, panic, break_ => { return true; },
         suite, block_, product, record, array => {
-            for ch in m.children(id) { if !bodyOnlyUsesWorkerMOps(m, ch, budget) { return false; } }
+            for ch in m.children(id) { if !bodyOnlyUsesWorkerMOps(g, m, ch, budget) { return false; } }
             return true;
         },
-        bind, construct => { return bodyOnlyUsesWorkerMOps(m, n.b, budget); },
+        bind, construct => { return bodyOnlyUsesWorkerMOps(g, m, n.b, budget); },
         pattern_bind => {
-            return bodyOnlyUsesWorkerMOps(m, n.b, budget) && bodyOnlyUsesWorkerMOps(m, n.c, budget);
+            return bodyOnlyUsesWorkerMOps(g, m, n.b, budget) && bodyOnlyUsesWorkerMOps(g, m, n.c, budget);
         },
-        return_, project, result_associated => { return bodyOnlyUsesWorkerMOps(m, n.a, budget); },
+        return_, project, result_associated => { return bodyOnlyUsesWorkerMOps(g, m, n.a, budget); },
         scalar, logical, associated => {
-            return bodyOnlyUsesWorkerMOps(m, n.a, budget) && bodyOnlyUsesWorkerMOps(m, n.b, budget);
+            return bodyOnlyUsesWorkerMOps(g, m, n.a, budget) && bodyOnlyUsesWorkerMOps(g, m, n.b, budget);
         },
         call => {
             let info = m.call(id);
@@ -1702,15 +1702,15 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
                     unit, boolean, unsigned8, signed8, unsigned16, signed16, unsigned32, signed32, unsigned64, signed64, floating32, floating64 => {},
                     _ => { return false; },
                 }
-                if !bodyOnlyUsesWorkerMOps(m, arg, budget) { return false; }
+                if !bodyOnlyUsesWorkerMOps(g, m, arg, budget) { return false; }
             }
             return true;
         },
         apply => {
             if m.node(n.a).tag == core::Tag.project {
                 let sp = m.fieldSpelling(m.projection(m.node(n.a).b).field);
-                if sp.present && (sp.value == "push" || sp.value == "at" || sp.value == "length") {
-                    return bodyOnlyUsesWorkerMOps(m, n.a, budget) && bodyOnlyUsesWorkerMOps(m, n.b, budget);
+                if sp.present && (sp.value == "push" || readsElementMethod(g, m, n.a) || sp.value == "length") {
+                    return bodyOnlyUsesWorkerMOps(g, m, n.a, budget) && bodyOnlyUsesWorkerMOps(g, m, n.b, budget);
                 }
             }
             return false;
@@ -1725,7 +1725,7 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
                 op_k != ops::Op.index_value {
                 return false;
             }
-            for ch in m.children(id) { if !bodyOnlyUsesWorkerMOps(m, ch, budget) { return false; } }
+            for ch in m.children(id) { if !bodyOnlyUsesWorkerMOps(g, m, ch, budget) { return false; } }
             return true;
         },
         array_op => {
@@ -1742,34 +1742,34 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
                 },
                 _ => { return false; },
             }
-            for c in ch { if !bodyOnlyUsesWorkerMOps(m, c, budget) { return false; } }
+            for c in ch { if !bodyOnlyUsesWorkerMOps(g, m, c, budget) { return false; } }
             return true;
         },
         update => {
             let uinfo = m.updateInfo(id);
-            if !bodyOnlyUsesWorkerMOps(m, uinfo.root, budget) || !bodyOnlyUsesWorkerMOps(m, uinfo.value, budget) { return false; }
+            if !bodyOnlyUsesWorkerMOps(g, m, uinfo.root, budget) || !bodyOnlyUsesWorkerMOps(g, m, uinfo.value, budget) { return false; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == core::UpdateKind.index && !bodyOnlyUsesWorkerMOps(m, sel.index, budget) { return false; }
+                if sel.kind == core::UpdateKind.index && !bodyOnlyUsesWorkerMOps(g, m, sel.index, budget) { return false; }
             }
             return true;
         },
         if_stmt, if_value => {
-            return bodyOnlyUsesWorkerMOps(m, n.a, budget) &&
-                bodyOnlyUsesWorkerMOps(m, n.b, budget) &&
-                bodyOnlyUsesWorkerMOps(m, n.c, budget);
+            return bodyOnlyUsesWorkerMOps(g, m, n.a, budget) &&
+                bodyOnlyUsesWorkerMOps(g, m, n.b, budget) &&
+                bodyOnlyUsesWorkerMOps(g, m, n.c, budget);
         },
         match_ => {
-            for inp in m.matchInputs(id) { if !bodyOnlyUsesWorkerMOps(m, inp, budget) { return false; } }
+            for inp in m.matchInputs(id) { if !bodyOnlyUsesWorkerMOps(g, m, inp, budget) { return false; } }
             for arm in m.matchArms(id) {
-                if !bodyOnlyUsesWorkerMOps(m, arm.guard_, budget) || !bodyOnlyUsesWorkerMOps(m, arm.body, budget) { return false; }
+                if !bodyOnlyUsesWorkerMOps(g, m, arm.guard_, budget) || !bodyOnlyUsesWorkerMOps(g, m, arm.body, budget) { return false; }
             }
             return true;
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            return bodyOnlyUsesWorkerMOps(m, linfo.first, budget) &&
-                bodyOnlyUsesWorkerMOps(m, linfo.end, budget) &&
-                bodyOnlyUsesWorkerMOps(m, linfo.body, budget);
+            return bodyOnlyUsesWorkerMOps(g, m, linfo.first, budget) &&
+                bodyOnlyUsesWorkerMOps(g, m, linfo.end, budget) &&
+                bodyOnlyUsesWorkerMOps(g, m, linfo.body, budget);
         },
         _ => { return false; },
     }
@@ -1806,7 +1806,7 @@ fn canInlineWorkerHelper(g: Generator&, target: BindingRef, arg_count: i64) -> b
     if berr != Error.none { g.dropFailure(); return false; }
     if boxed_ret && !canInlineTarget(g, target, 2) { return false; }
     var wbud: i64 = 320;
-    return bodyOnlyUsesWorkerMOps(tm, tbody.root, wbud);
+    return bodyOnlyUsesWorkerMOps(g, tm, tbody.root, wbud);
 }
 
 // Check whether non-inlined `target` (e.g. `@[cold]` or `@[noinline]`) qualifies for an
@@ -2552,8 +2552,7 @@ recursive fn scanSccParamAliases(
         apply => {
             if m.node(n.a).tag == core::Tag.project {
                 let pn = m.node(n.a);
-                let sp = m.fieldSpelling(m.projection(pn.b).field);
-                if sp.present && sp.value == "at" && inBindingSet(same, same_len, localRef(m, pn.a)) {
+                if readsElementMethod(g, m, n.a) && inBindingSet(same, same_len, localRef(m, pn.a)) {
                     scanSccParamAliases(g, m, spec, pi, pty, own_param, n.b, same, same_len, changed, written, resized, escaped, ret_pos, budget);
                     return;
                 }
@@ -3263,7 +3262,7 @@ recursive fn openRecordLeafReturn(g: Generator&, f: Fn&, spec: const emit::Worke
     if ch.len < 3 || ch.len > 8 { return 0, neverVal(), Error.none; }
     let row = m.node(ch[0]);
     if row.tag != core::Tag.bind || row.c >= 2 { return 0, neverVal(), Error.none; }
-    let arr, idx, _, read = resolveLazyVariantArrayRead(g, f, m, row.b);
+    let read, arr, idx = resolveLazyVariantArrayRead(g, f, m, row.b);
     if !read || localRef(m, idx) == 0 { return 0, neverVal(), Error.none; }
     let params = m.bodyParameters(body);
     var has_pool = false;
@@ -3334,7 +3333,7 @@ fn tryDetectTagLeafPeel(
     if m.branchMerges(cur).len != 0 { return false; }
     let inputs = m.matchInputs(cur);
     if inputs.len != 1 { return false; }
-    let arr_n, idx_n, _, ok_read = resolveLazyVariantArrayRead(g, f, m, inputs[0]);
+    let ok_read, arr_n, idx_n = resolveLazyVariantArrayRead(g, f, m, inputs[0]);
     if !ok_read { return false; }
     let arr_b = localRef(m, arr_n);
     let idx_b = localRef(m, idx_n);

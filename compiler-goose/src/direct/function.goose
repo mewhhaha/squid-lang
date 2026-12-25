@@ -2604,6 +2604,9 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
                 f.inline_operation_frame = frame;
                 return result, err;
             }
+            // The closed consumer proof admits only direct operation
+            // forwarders outside the arm itself.
+            if f.handler_state.len != 0 { return threadedOperation(g, f, id, abort_checked); }
             return call(g, f, id, elide_f32_nan, elide_narrow);
         },
         associated => {

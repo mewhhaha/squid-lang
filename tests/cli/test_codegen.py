@@ -680,6 +680,32 @@ io until (n: U32): U32 =>
         self.assertEqual(cli("run", module, "checked", "2"), "0")
         cli("run", module, "checked", "0", status=3)
 
+    def test_local_stream_adapters_seek_only_across_transparent_steps(self):
+        source = ROOT / "benchmarks/iterators/suffixes.sq"
+        module = self.compile_with_decisions(source, stream_seek=3, stream_filter_seek=1)
+        for n in (0, 1, 17, 65536):
+            for name, result in [
+                ("adapt", 21 * n + 77), ("cap", 3 * n + 3), ("mixed", 30 * n + 85),
+                ("two", 12 * n + 9), ("multi", 15 * n + 70),
+            ]:
+                self.assertEqual(cli("run", module, name, str(n)), str(result))
+
+        # A helper named take can observe whether its input actually ran
+        # out. Synthesizing an exhausted limit would trap on short inputs.
+        helpers = source.read_text().split("io adapt", 1)[0].replace("limit_to", "take")
+        observed = self.work / "observed.sq"
+        observed.write_text(helpers.replace("value: result }",
+            'value: if remaining == 0 then @panic "ran out" else result }') + """
+io run (n: U32): U32 =>
+  let source = iter.seekable (func offset => iter.range offset n)
+  return source |> take 4 |> starting_at 5 |> iter.sum
+""")
+        module = self.compile_with_decisions(observed, stream_seek=0)
+        for n in ("0", "2", "3"):
+            self.assertEqual(cli("run", module, "run", n), "0")
+        for n in ("4", "5"):
+            cli("run", module, "run", n, status=3)
+
     def test_skipping_through_a_producer_counts_matches(self):
         source = ROOT / "compiler-goose/tests/fixtures/producer_seek.sq"
         module = self.compile_with_decisions(source, stream_filter_seek=4, stream_seek=2)

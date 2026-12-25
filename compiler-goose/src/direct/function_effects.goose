@@ -343,13 +343,17 @@ fn localSuite(m: const Module&, root: u32) -> u32 {
     return ret.a;
 }
 
-fn localSignal(g: Generator&, m: const Module&, id: u32, receiver: u32) -> bool {
+// An ordinary helper can forward exactly one operation. Read the
+// selected body, including in an imported unit, and require the
+// argument, operation identity and result to be unchanged.
+fn forwardsOperation(g: Generator&, m: const Module&, id: u32, identity: squid_check_types::NominalIdentity, aborting: bool = false) -> bool {
     if m.node(id).tag != core::Tag.call || m.children(id).len != 1 { return false; }
     let ref = g.resolve(m, m.call(id).target);
     if !g.hasUnit(ref.unit) { return false; }
     let sm .= g.units[ref.unit - 1];
     let body .= sm.body(ref.binding);
-    if !body || sm.name(body.declaration_name) != "Abort.signal" || sm.bodyParameters(body).len != 1 { return false; }
+    if !body || !body.is_function || body.runtime || sm.bodyParameters(body).len != 1 ||
+        squid_parse_ast::isNoInlineHint(sm.binding(ref.binding).capability_parameters.inline_hint) { return false; }
     let sequence = localSuite(sm, body.root);
     if sequence == 0 { return false; }
     let parts = sm.children(sequence);
@@ -361,14 +365,14 @@ fn localSignal(g: Generator&, m: const Module&, id: u32, receiver: u32) -> bool 
     let send = sm.node(take.b);
     g.recordInlined(ref.unit, ref.binding);
     return send.tag == core::Tag.apply && plainOperation(sm, send.a) &&
-        sm.operationValue(send.a).identity == m.operationValue(receiver).identity &&
+        sm.operationValue(send.a).identity == identity && (aborting || sm.operationValueArguments(send.a).len == 0) &&
         localRef(sm, send.b) == sm.bodyParameters(body)[0].binding;
 }
 
 // Prove that every effect in this consumer is a direct use of this one
-// operation. A first-class operation, helper call or nested handler can
+// operation. A first-class operation, other call or nested handler can
 // observe the dynamic context even when no closure escapes the call.
-recursive fn closedOperations(m: const Module&, id: u32, op_id: squid_check_types::NominalIdentity, budget: i64&, sites: u32&) -> bool {
+recursive fn closedOperations(g: Generator&, m: const Module&, id: u32, op_id: squid_check_types::NominalIdentity, budget: i64&, sites: u32&) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
     budget -= 1;
@@ -377,31 +381,36 @@ recursive fn closedOperations(m: const Module&, id: u32, op_id: squid_check_type
         constant => { return isScalarCoreType(m, n.ty); },
         reference => { return stateLocal(m, id) && isScalarCoreType(m, n.ty); },
         scalar, logical => {
-            return closedOperations(m, n.a, op_id, budget, sites) && closedOperations(m, n.b, op_id, budget, sites);
+            return closedOperations(g, m, n.a, op_id, budget, sites) && closedOperations(g, m, n.b, op_id, budget, sites);
         },
-        bind => { return m.binding(n.a).scheme.variables.len == 0 && closedOperations(m, n.b, op_id, budget, sites); },
-        return_ => { return closedOperations(m, n.a, op_id, budget, sites); },
+        bind => { return m.binding(n.a).scheme.variables.len == 0 && closedOperations(g, m, n.b, op_id, budget, sites); },
+        return_ => { return closedOperations(g, m, n.a, op_id, budget, sites); },
         if_value, if_stmt => {
-            return closedOperations(m, n.a, op_id, budget, sites) && closedOperations(m, n.b, op_id, budget, sites) &&
-                closedOperations(m, n.c, op_id, budget, sites);
+            return closedOperations(g, m, n.a, op_id, budget, sites) && closedOperations(g, m, n.b, op_id, budget, sites) &&
+                closedOperations(g, m, n.c, op_id, budget, sites);
         },
         block_, suite => {
             if n.c != 0 { return false; }
             for child in m.children(id) {
-                if !closedOperations(m, child, op_id, budget, sites) { return false; }
+                if !closedOperations(g, m, child, op_id, budget, sites) { return false; }
             }
             return true;
         },
         loop_ => {
             let range_info = m.loopInfo(id);
             if range_info.kind != core::LoopKind.range { return false; }
-            return closedOperations(m, range_info.first, op_id, budget, sites) && closedOperations(m, range_info.end, op_id, budget, sites) &&
-                closedOperations(m, range_info.body, op_id, budget, sites);
+            return closedOperations(g, m, range_info.first, op_id, budget, sites) && closedOperations(g, m, range_info.end, op_id, budget, sites) &&
+                closedOperations(g, m, range_info.body, op_id, budget, sites);
+        },
+        call => {
+            sites += 1;
+            return sites <= 8 && isScalarCoreType(m, n.ty) && forwardsOperation(g, m, id, op_id) &&
+                closedOperations(g, m, m.call(id).arguments[0], op_id, budget, sites);
         },
         apply => {
             sites += 1;
             return sites <= 8 && plainOperation(m, n.a) && m.operationValueArguments(n.a).len == 0 &&
-                m.operationValue(n.a).identity == op_id && isScalarCoreType(m, n.ty) && closedOperations(m, n.b, op_id, budget, sites);
+                m.operationValue(n.a).identity == op_id && isScalarCoreType(m, n.ty) && closedOperations(g, m, n.b, op_id, budget, sites);
         },
         _ => { return false; },
     }
@@ -415,9 +424,18 @@ recursive fn threadedOperation(g: Generator&, f: Fn&, id: u32, abort_checked: bo
     let n = m.node(id);
     let spec = g.s.instances[f.instance_id].key.parent;
     let plan = g.s.call_specs[spec - 1].threaded;
-    let signature, serr = lower(g, f, m.operationValue(n.a).signature, n.a);
+    var raw: u32 = 0;
+    var input = n.b;
+    if n.tag == core::Tag.call {
+        let call = m.call(id);
+        raw = call.callee_type;
+        input = call.arguments[0];
+    } else {
+        raw = m.operationValue(n.a).signature;
+    }
+    let signature, serr = lower(g, f, raw, id);
     if serr != Error.none { return neverVal(), serr; }
-    let argument, aerr = expr(g, f, n.b);
+    let argument, aerr = expr(g, f, input);
     if aerr != Error.none || argument.ty == wasmty::never { return argument, aerr; }
     let cell, cerr = g.types.cell(plan.state);
     if cerr != Error.none { return neverVal(), cerr; }
@@ -541,7 +559,7 @@ recursive fn tryStateCall(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     if bindingUses(g, tm, target.binding) > limit { return neverVal(), false, Error.none; }
     var sites: u32 = 0;
     budget = 256;
-    if !closedOperations(tm, body.root, m.operationValue(operation).identity, budget, sites) || sites == 0 {
+    if !closedOperations(g, tm, body.root, m.operationValue(operation).identity, budget, sites) || sites == 0 {
         return neverVal(), false, Error.none;
     }
     let callee, terr = g.types.lower(tm, tm.binding(body.binding).ty, Env {});
@@ -949,7 +967,7 @@ recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&, promote: 
                     if next.tag != core::Tag.return_ || next.a == 0 { return false; }
                     let stop = m.node(next.a);
                     if stop.tag != core::Tag.panic || stop.c != core::abort_transfer { return false; }
-                    if receiver != 0xffffffff && (receiver == 0 || !localSignal(g, m, child, receiver)) { return false; }
+                    if receiver != 0xffffffff && (receiver == 0 || !forwardsOperation(g, m, child, m.operationValue(receiver).identity, true)) { return false; }
                     let args = m.call(child).arguments;
                     // Flush before the signal. A complex payload could still
                     // change the cell during argument evaluation.

@@ -135,6 +135,29 @@ def seeking(size):
     return expected
 
 
+def suffixes(size):
+    return {
+        "adapt": sum(3 * x + 2 for x in range(size, size + 7)),
+        "cap": sum(range(size, size + 3)),
+        "mixed": sum(2 * (3 * i + 2) + 1 for i in range(size, size + 5)),
+        "two": sum(2 * x + 1 for x in range(2 * size, 2 * size + 3)),
+        "multi": sum(3 * x + 2 for x in range(size + 2, size + 7)),
+    }
+
+
+def forwarding(size):
+    balance = 262144
+    for i in range(size):
+        cost = i % 8 + 1
+        if cost > balance:
+            receipt = cost * 10
+            break
+        balance -= cost
+    else:
+        receipt = 42
+    return dict.fromkeys(["helper", "direct"], balance + receipt)
+
+
 def producers(size):
     values = [(i * 73 + 19) & 255 for i in range(size)]
     mixed = sum((x * 3 + 5) ^ (x >> 2) for x in values)
@@ -236,6 +259,8 @@ SUITES = {
     "builders": builders,
     "snapshots": snapshots,
     "seeking": seeking,
+    "suffixes": suffixes,
+    "forwarding": forwarding,
     "producers": producers,
     "sequences": sequences,
     "sequpdate": sequpdate,

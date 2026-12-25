@@ -1,0 +1,32 @@
+type Wallet is effect = { spend: U32 -> Unit }
+
+func charge (n: U32): Unit ! { Wallet } =>
+  return use Wallet.spend n
+
+const budget: Wallet = handler run:
+  let balance = 262144u32
+  func spend cost =>
+    if cost > balance: abort cost
+    balance := self - cost
+    return ()
+  try:
+    use receipt <- run ()
+    return receipt + balance
+  catch cost:
+    return cost * 10 + balance
+
+@[noinline]
+func with_helper (size: U32): U32 ! { Wallet } =>
+  for i in 0..size:
+    use charge ((i & 7) + 1)
+  return 42
+
+io helper (size: U32): U32 => (with_helper.handle budget).run size
+
+@[noinline]
+func without_helper (size: U32): U32 ! { Wallet } =>
+  for i in 0..size:
+    use Wallet.spend ((i & 7) + 1)
+  return 42
+
+io direct (size: U32): U32 => (without_helper.handle budget).run size
