@@ -88,8 +88,8 @@ export const games: GameInfo[] = [
     name: "Apex Ink",
     after: "Gran Turismo, 1997",
     pitch:
-      "Six cars, two laps and a valley at sunset with the road still wet. Four tyres each work out their own grip 240 times a second. Squid makes everything you see and hear: the mountains, twenty thousand trees, the bodywork, the letters on the boards, the rivals and the sound of the engine. The page lights it with shaders on your graphics card, so bring a decent one.",
-    alt: "A red racing car seen from behind on a wet mountain road at sunset, with rivals, fir trees and a snowy peak ahead.",
+      "Take the wheel of the Squidmobile, a purple rally hatch wrapped in turquoise tentacles. Chase a blue tang, koi, lionfish, trout and clownfish through two rainy laps beside a mountain lake. Watch the wiper clear the glass and feel the tyres lose grip in standing water. Each wheel meets the road 240 times a second.",
+    alt: "The Squidmobile’s dashboard and rain-streaked windshield facing fish-themed rally cars and pickups at sunset.",
     url: drive,
     poster: drivePoster,
     kind: "road",
@@ -97,9 +97,9 @@ export const games: GameInfo[] = [
     keys: [
       ["Arrows or WASD", "steer, throttle and brake"],
       ["Space", "handbrake"],
-      ["C", "change camera"],
+      ["C", "cockpit or chase cameras"],
       ["R", "back on the road"],
-      ["Game controller", "stick and triggers"],
+      ["Game controller", "stick, triggers and supported rumble"],
     ],
     move: [
       { label: "←", name: "Left", button: 1 },
