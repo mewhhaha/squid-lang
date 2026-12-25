@@ -418,6 +418,77 @@ io run (n: U32): U32 =>
                 self.assertTrue(renamed.success, renamed.diagnostics)
                 self.assertEqual(renamed.wasm, baseline.wasm)
 
+    def test_generic_element_transfer_follows_the_imported_body(self):
+        library = """pub type Grid a is data = $Grid { rows: #[a] }
+pub func add (b: own Grid a) -> (row: a): Grid a =>
+  b.rows := self.push row
+  return b
+"""
+        source = """import * as boxes from "./grid"
+io run (n: U32): U32 =>
+  let b = boxes.add ($boxes.Grid { rows: #[] }) #[n]
+  b.rows[0][0] := 12
+  return (b.rows.at (b.rows.length - 1)).at 0
+"""
+        for filename, typename in (("grid", "Grid"), ("shelf", "Bin")):
+            path = self.tmp / (filename + ".sq")
+            once = library.replace("Grid", typename)
+            path.write_text(once)
+            self.entry.write_text(source.replace("grid", filename).replace("Grid", typename))
+            with self.subTest(filename=filename), self.session(runtime_index_checks=True) as server:
+                original = server.build()
+                self.assertTrue(original.success, original.diagnostics)
+                self.wasm.write_bytes(original.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "7"), "12")
+                for extra, code in (("row", "aliased_update"), ("(self.at 0)", "result_not_owned")):
+                    twice = once.replace("  return b", f"  b.rows := self.push {extra}\n  return b")
+                    edited = server.build(sources={path: twice})
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], code, edited.diagnostics)
+                    with self.session(runtime_index_checks=True) as cold:
+                        self.assertEqual(cold.build(sources={path: twice}).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build(sources={path: once}).wasm, original.wasm)
+
+    def test_generic_snapshot_with_scalar_fields(self):
+        source = """func remember (x: a) -> (seed: U32): (a, U32) =>
+  if seed == 0: return (@copy x, 1)
+  return (@copy x, seed + 1)
+io run (n: U32): U32 =>
+  let v = 0u32
+  for i in 0..n:
+    let (a, b) = remember i i
+    v := self + a + b
+  return v
+io rows (n: U32): U32 =>
+  let initial = #[n]
+  let (next, z) = remember initial n
+  if next.is_empty: return 0
+  next[0] := 12
+  return (initial.at 0) * 100 + (next.at 0) + z
+"""
+        self.entry.write_text(source)
+        with self.session() as server:
+            for name in ("remember", "save_row"):
+                body = source.replace("remember", name)
+                for hint in ("", "@[noinline]\n"):
+                    with self.subTest(name=name, hint=hint):
+                        module = server.build(sources={self.entry: hint + body})
+                        self.assertTrue(module.success, module.diagnostics)
+                        self.wasm.write_bytes(module.wasm)
+                        self.assertEqual(cli("run", self.wasm, "run", "7"), "49")
+                        self.assertEqual(cli("run", self.wasm, "rows", "0"), "13")
+                        self.assertEqual(cli("run", self.wasm, "rows", "7"), "720")
+                        wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+                        loop = wat.split("(func $named.run#", 1)[1].split("\n  (", 1)[0].split("loop ", 1)[1]
+                        self.assertEqual(f"call $named.{name}#" in loop, bool(hint))
+                for returned in ("@copy x, 1", "@copy x, seed + 1"):
+                    edited = body.replace(returned, returned.replace("@copy x", "x"))
+                    rejected = server.build(sources={self.entry: edited})
+                    self.assertFalse(rejected.success)
+                    self.assertEqual(rejected.diagnostics[0]["code"], "aliased_update")
+                    with self.session() as cold:
+                        self.assertEqual(cold.build(sources={self.entry: edited}).diagnostics, rejected.diagnostics)
+
     def test_copy_ownership_follows_the_method_body(self):
         self.entry.write_text("""io run (n: U32): U32 =>
   let input = #[#[n]]

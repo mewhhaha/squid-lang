@@ -60,7 +60,7 @@ pub func insert (value: a) -> (set: own Set a): Set a where { Hash a, Eq a } =>
     let table = $map.U32Map { keys, values, zero: 0, count, mask, has_zero }
     return with_flat (map.u32_insert (@flat.scalar value) 0 table) buckets
   #else:
-    let table = map.buckets_upsert_by bucket_hash eq value () identity ($map.BucketTable { buckets, count, mask })
+    let table = map.buckets_write_by bucket_hash eq value () $Nothing ($map.BucketTable { buckets, count, mask })
     return $Set { buckets: table.buckets, keys, values, count: table.count, mask: table.mask, has_zero }
 
 /// Insert `value` if absent, returning `(set, true)` if newly added or `(set, false)` if already present.

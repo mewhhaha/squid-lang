@@ -25,3 +25,19 @@ func generic_consumers (): Unit ! { test.Test } =>
   return ()
 
 io test_folds (): test.Report => test.run generic_consumers
+
+func plus (left: #[U32]) -> (right: #[U32]) => #[(left.at 0) + (right.at 0)]
+func invert (value: #[U32]) => #[0u32 - (value.at 0)]
+
+func snapshots (): Unit ! { test.Test } =>
+  let rows = #[#[i] | i <- 1u32..18]
+  for width in 1u32..20:
+    let windows = rolling.group plus invert #[0u32] width rows
+    let sums = rolling.monoid plus #[0u32] width rows
+    let expected = #[(first + first + width - 1) * width / 2 | first <- 1u32..(19 - width)]
+    use test.eq "group snapshots" expected #[row.at 0 | row <- windows]
+    use test.eq "monoid snapshots" expected #[row.at 0 | row <- sums]
+    use test.eq "replay" expected #[row.at 0 | row <- windows]
+  return ()
+
+io test_snapshots (): test.Report => test.run snapshots

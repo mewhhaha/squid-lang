@@ -331,6 +331,25 @@ struct TypeTag {
     value: Id = 0,
     ty: types::Id = 0
 }
+// Checked algebraic/relational representation invariant declared with `@[invariant(...)]`.
+// Slot indices (`0..field_count-1`) name constructor payload fields directly (0xffffffff = constant)
+// so invariants stay invariant across dependency relinking.
+struct Invariant {
+    nominal_index: u32 = 0,
+    ctor_tag: u32 = 0,
+    lhs_slot: u32 = 0xffffffff,
+    lhs_const: u32 = 0,
+    rhs1_slot: u32 = 0xffffffff,
+    rhs1_const: u32 = 0,
+    rhs2_slot: u32 = 0xffffffff,
+    rhs2_const: u32 = 0,
+    rhs2_shift: u32 = 0,
+    cmp_op: u8 = 0,
+    rhs_op: u8 = 0,
+    lhs_is_len: bool = false,
+    rhs1_is_len: bool = false,
+    rhs2_is_len: bool = false
+}
 struct ProjectionVariant {
     tag: u32,
     field: u32
@@ -554,6 +573,7 @@ struct Module {
     handle_effects: HandleEffects[:] = default<HandleEffects[:]>(),
     dispatch_signatures: types::Id[:] = default<types::Id[:]>(),
     type_tags: TypeTag[:] = default<TypeTag[:]>(),
+    invariants: Invariant[:] = default<Invariant[:]>(),
     sparks: SparkInfo[:] = default<SparkInfo[:]>(),
     kernels: KernelDecl[:] = default<KernelDecl[:]>(),
     processes: ProcessDecl[:] = default<ProcessDecl[:]>(),
@@ -1255,6 +1275,7 @@ fn deinit(self_: Module&) {
     self_.handle_effects = default<core::HandleEffects[:]>();
     self_.dispatch_signatures = default<types::Id[:]>();
     self_.type_tags = default<core::TypeTag[:]>();
+    self_.invariants = default<core::Invariant[:]>();
     self_.sparks = default<core::SparkInfo[:]>();
     self_.kernels = default<core::KernelDecl[:]>();
     self_.processes = default<core::ProcessDecl[:]>();
@@ -1344,6 +1365,7 @@ struct StampView {
     handle_effects: const HandleEffects[:] = default<const HandleEffects[:]>(),
     dispatch_signatures: const types::Id[:] = default<const types::Id[:]>(),
     type_tags: const TypeTag[:] = default<const TypeTag[:]>(),
+    invariants: const Invariant[:] = default<const Invariant[:]>(),
     sparks: const SparkInfo[:] = default<const SparkInfo[:]>(),
     kernels: const KernelDecl[:] = default<const KernelDecl[:]>(),
     processes: const ProcessDecl[:] = default<const ProcessDecl[:]>(),
@@ -1351,7 +1373,7 @@ struct StampView {
     body_lowerings: i64
 }
 fn stampView(self_: const Module&) -> StampView {
-    return StampView { self_.field_names, self_.runtime_names, self_.source_names, self_.declaration_dependencies, self_.dependency_references, self_.dependency_members, self_.erased_declaration_references, self_.tag_calls, self_.unit, typesStampView(self_.types), self_.nodes, self_.spans, self_.extra, self_.bindings, self_.bodies, self_.parameters, self_.references, self_.calls, self_.merges, self_.merge_ranges, self_.names, self_.obligations, self_.nominals, self_.operation_names, self_.constructors, self_.projections, self_.projection_variants, self_.patterns, self_.pattern_rows, self_.match_arms, self_.matches, self_.updates, self_.update_steps, self_.closures, self_.associated, self_.contracts, self_.contract_members, self_.implementations, self_.implementation_members, self_.member_templates, self_.primitives, self_.loops, self_.loop_carries, self_.operation_values, self_.handle_effects, self_.dispatch_signatures, self_.type_tags, self_.sparks, self_.kernels, self_.processes, self_.diagnostics, self_.body_lowerings , ..};
+    return StampView { self_.field_names, self_.runtime_names, self_.source_names, self_.declaration_dependencies, self_.dependency_references, self_.dependency_members, self_.erased_declaration_references, self_.tag_calls, self_.unit, typesStampView(self_.types), self_.nodes, self_.spans, self_.extra, self_.bindings, self_.bodies, self_.parameters, self_.references, self_.calls, self_.merges, self_.merge_ranges, self_.names, self_.obligations, self_.nominals, self_.operation_names, self_.constructors, self_.projections, self_.projection_variants, self_.patterns, self_.pattern_rows, self_.match_arms, self_.matches, self_.updates, self_.update_steps, self_.closures, self_.associated, self_.contracts, self_.contract_members, self_.implementations, self_.implementation_members, self_.member_templates, self_.primitives, self_.loops, self_.loop_carries, self_.operation_values, self_.handle_effects, self_.dispatch_signatures, self_.type_tags, self_.invariants, self_.sparks, self_.kernels, self_.processes, self_.diagnostics, self_.body_lowerings , ..};
 }
 
 type ImplementationMemberKind = iface::ImplementationMemberKind;

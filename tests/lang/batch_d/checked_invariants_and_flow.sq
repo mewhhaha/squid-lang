@@ -1,0 +1,253 @@
+// Checked `@[invariant(...)]` across all 8 invariant families (opaque, data, and
+// multi-constructor `$Variant` types), runtime enforcement on unproven violations,
+// general user-defined `tag_guard` narrowing, `while`/`case` narrowing, and general
+// user-defined `single_store` / `unstored_inputs` container ownership.
+import * as test from "std/test"
+
+// 1. Non-empty opaque buffer (`buf.length >= 1`)
+@[invariant(buf.length >= 1)]
+type NonEmpty is opaque = { buf: #[U32] }
+
+func NonEmpty.single (x: U32): NonEmpty =>
+  return $NonEmpty { buf: #[x] }
+
+func NonEmpty.from_raw (xs: own #[U32]): NonEmpty =>
+  return $NonEmpty { buf: xs }
+
+func NonEmpty.first (self: NonEmpty): U32 =>
+  return self.buf[0]
+
+func NonEmpty.first_destructured (self: NonEmpty): U32 =>
+  let $NonEmpty { buf } = self
+  return buf[0]
+
+// 2. Parallel equal-length arrays (`keys.length == vals.length`)
+@[invariant(keys.length == vals.length)]
+type PairTable is data = $PairTable { keys: #[U32], vals: #[U32] }
+
+func PairTable.sum_matched (tbl: PairTable): U32 =>
+  let acc: U32 = 0
+  for i in 0..tbl.keys.length:
+    acc := self + tbl.keys[i] + tbl.vals[i]
+  return acc
+
+func PairTable.sum_destructured (tbl: PairTable): U32 =>
+  let $PairTable { keys, vals } = tbl
+  let acc: U32 = 0
+  for i in 0..keys.length:
+    acc := self + keys[i] + vals[i]
+  return acc
+
+// 3. Cursor + mask ring (`buf.length == mask + 1 and head < buf.length and count <= buf.length`)
+@[invariant(buf.length == mask + 1 and head < buf.length and count <= buf.length)]
+type MiniRing is opaque = { buf: #[U32], mask: U32, head: U32, count: U32 }
+
+func MiniRing.make4 (a: U32) -> (b: U32) -> (c: U32) -> (d: U32): MiniRing =>
+  return $MiniRing { buf: #[a, b, c, d], mask: 3, head: 1, count: 3 }
+
+func MiniRing.peek (r: MiniRing): U32 =>
+  return r.buf[r.head]
+
+func MiniRing.get_wrapped (r: MiniRing) -> (off: U32): U32 =>
+  return r.buf[(r.head + off) & r.mask]
+
+func MiniRing.sum_prefix (r: MiniRing): U32 =>
+  let $MiniRing { buf, count } = r
+  let acc: U32 = 0
+  for i in 0..count:
+    acc := self + buf[i]
+  return acc
+
+// 4. Span invariant (`arena.length >= start + count`)
+@[invariant(arena.length >= start + count)]
+type SpanView is data = $SpanView { arena: #[U32], start: U32, count: U32 }
+
+func SpanView.sum_direct (s: SpanView): U32 =>
+  let acc: U32 = 0
+  for i in 0..s.count:
+    acc := self + s.arena[s.start + i]
+  return acc
+
+func SpanView.as_slice_sum (s: SpanView): U32 =>
+  let v: &[U32] = &s.arena[s.start..s.start + s.count]
+  let acc: U32 = 0
+  for x in v:
+    acc := self + x
+  return acc
+
+// 5. 2D Grid product invariant (`cells.length == width * height`)
+@[invariant(cells.length == width * height)]
+type MiniGrid is opaque = { width: U32, height: U32, cells: #[U32] }
+
+func MiniGrid.make (w: U32) -> (h: U32) -> (v: U32): MiniGrid =>
+  return $MiniGrid { width: w, height: h, cells: @array.fill (w * h) v }
+
+func MiniGrid.sum_all (g: MiniGrid): U32 =>
+  let acc: U32 = 0
+  for y in 0..g.height:
+    for x in 0..g.width:
+      acc := self + g.cells[y * g.width + x]
+  return acc
+
+// 6. Bitset shift invariant (`words.length >= (count + 63) >> 6`)
+@[invariant(words.length >= (count + 63) >> 6)]
+type MiniBits is opaque = { count: U32, words: #[U64] }
+
+func MiniBits.make (n: U32): MiniBits =>
+  return $MiniBits { count: n, words: @array.fill ((n + 63) >> 6) 0x5555555555555555u64 }
+
+func MiniBits.count_set_bits (bs: MiniBits): U32 =>
+  let acc: U32 = 0
+  for i in 0..bs.count:
+    let w = bs.words[i >> 6]
+    if ((w >> (i & 63).to_u64) & 1u64) != 0u64:
+      acc := self + 1
+  return acc
+
+// 7. Multi-constructor `$Variant` with per-variant checked invariants
+type Shape is data =
+  | @[invariant(items.length >= start + count)] $Slice { items: #[U32], start: U32, count: U32 }
+  | @[invariant(buf.length >= 1)] $Single { buf: #[U32] }
+  | $Empty
+
+func shape_sum (s: Shape): U32 =>
+  case s of
+    $Slice { items, start, count } =>
+      let acc: U32 = 0
+      for i in 0..count:
+        acc := self + items[start + i]
+      return acc
+    $Single { buf } =>
+      return buf[0]
+    $Empty =>
+      return 0
+
+// 8. General user-defined sum-type `tag_guard` (3 variants, zero prelude hardcoding!)
+type Mode is data =
+  | $Idle
+  | $Running U32
+  | $Stopped U32
+
+func Mode.is_idle (m: Mode): Bool =>
+  case m of
+    $Idle => true
+    _ => false
+
+func is_running (m: Mode): Bool =>
+  case m of
+    $Running _ => true
+    _ => false
+
+func unwrap_running_via_guard (m: Mode): U32 =>
+  if is_running m:
+    let $Running speed = m
+    return speed
+  if m.is_idle:
+    let $Idle = m
+    return 0
+  let $Stopped code = m
+  return code
+
+// 9. `while` and `case` arm narrowing
+func sum_while_nonempty (xs: #[U32]): U32 =>
+  let i: U32 = 0
+  let acc: U32 = 0
+  while xs.length > 0 and i < 1:
+    acc := self + xs[0]
+    i := self + 1
+  return acc
+
+// 10. General user-defined generic container (`single_store` + `unstored_inputs`)
+type BoxBag a is opaque = { items: #[a] }
+
+func BoxBag.empty (): BoxBag a =>
+  return $BoxBag { items: #[] }
+
+func BoxBag.push_item (bag: own BoxBag a) -> (item: a): BoxBag a =>
+  let $BoxBag { items } = bag
+  return $BoxBag { items: items.push item }
+
+func BoxBag.count_eq (bag: own BoxBag #[U32]) -> (needle: #[U32]): (BoxBag #[U32], U32) =>
+  let $BoxBag { items } = bag
+  let matches: U32 = 0
+  for i in 0..items.length:
+    if items[i].length == needle.length:
+      matches := self + 1
+  return ($BoxBag { items }, matches)
+
+func BoxBag.total_len (bag: BoxBag #[U32]): U32 =>
+  let $BoxBag { items } = bag
+  let acc: U32 = 0
+  for i in 0..items.length:
+    acc := self + items[i].length
+  return acc
+
+func build_bag (): (U32, U32) =>
+  let bag: BoxBag #[U32] = BoxBag.empty ()
+  let r1: #[U32] = #[10, 20]
+  let r2: #[U32] = #[30, 40, 50]
+  bag := self.push_item r1
+  bag := self.push_item r2
+  let probe: #[U32] = #[1, 2]
+  let (bag2, hits) = bag.count_eq probe
+  // `probe` was borrowed, not stored -> `bag2` retains deep ownership and can still be returned/used!
+  return (bag2.total_len + probe.length, hits)
+
+// Runtime enforcement helpers for `test expect_trap`
+func trap_empty_nonempty (xs: own #[U32]): U32 =>
+  let ne = NonEmpty.from_raw xs
+  return ne.first
+
+func trap_bad_span (start: U32) -> (count: U32): U32 =>
+  let s = $SpanView { arena: #[1, 2, 3], start, count }
+  return s.sum_direct
+
+func trap_bad_update (xs: own #[U32]): U32 =>
+  let ne = NonEmpty.single 7
+  ne.buf := xs
+  return ne.first
+
+@[test.suite]
+test "checked invariants prove all 8 families statically":
+  let ne = NonEmpty.single 42
+  use test.eq "nonempty direct" ne.first 42
+  use test.eq "nonempty destructured" ne.first_destructured 42
+
+  let tbl = $PairTable { keys: #[1, 2, 3], vals: #[10, 20, 30] }
+  use test.eq "parallel direct" tbl.sum_matched 66
+  use test.eq "parallel destructured" tbl.sum_destructured 66
+
+  let ring = MiniRing.make4 10 20 30 40
+  use test.eq "ring peek" ring.peek 20
+  use test.eq "ring wrapped" (ring.get_wrapped 5) 30
+  use test.eq "ring prefix" ring.sum_prefix 60
+
+  let sv = $SpanView { arena: #[5, 6, 7, 8, 9], start: 1, count: 3 }
+  use test.eq "span direct" sv.sum_direct 21
+  use test.eq "span slice" sv.as_slice_sum 21
+
+  let grid = MiniGrid.make 3 4 2
+  use test.eq "grid 2d sum" grid.sum_all 24
+
+  let bs = MiniBits.make 70
+  use test.eq "bitset shift sum" bs.count_set_bits 35
+
+  let sh1 = $Slice { items: #[10, 20, 30, 40], start: 1, count: 2 }
+  let sh2 = $Single { buf: #[99, 100] }
+  use test.eq "variant slice" (shape_sum sh1) 50
+  use test.eq "variant single" (shape_sum sh2) 99
+  use test.eq "variant empty" (shape_sum $Empty) 0
+
+@[test.suite]
+test "general tag_guard, while narrowing, and user single_store container":
+  use test.eq "tag_guard idle" (unwrap_running_via_guard $Idle) 0
+  use test.eq "tag_guard running" (unwrap_running_via_guard ($Running 77)) 77
+  use test.eq "tag_guard stopped" (unwrap_running_via_guard ($Stopped 9)) 9
+  use test.eq "while narrowing" (sum_while_nonempty #[12, 34]) 12
+  let (tot, hits) = build_bag ()
+  use test.eq "user single_store container" tot 7
+  use test.eq "user unstored_inputs borrow" hits 1
+
+test expect_trap "unproven invariant violation traps at construct" => trap_empty_nonempty #[]
+test expect_trap "span invariant violation traps at construct" => trap_bad_span 2 2
+test expect_trap "invariant violation traps at field update" => trap_bad_update #[]

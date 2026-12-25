@@ -39,8 +39,8 @@ export "squid_goose_main_with_prelude" fn preludeEntry(
  t60:core::ClosureInfo[:], t61:core::Associated[:], t62:core::Contract[:], t63:iface::ContractMember[:],
  t64:iface::Implementation[:], t65:iface::ImplementationMember[:], t66:iface::MemberTemplate[:],
  t67:core::Primitive[:], t68:core::LoopInfo[:], t69:core::LoopCarry[:], t70:core::OperationValue[:],
- t71:core::HandleEffects[:], t72:u32[:], t73:core::TypeTag[:], t74:core::SparkInfo[:],
- t75:core::KernelDecl[:], t76:core::ProcessDecl[:], t77:core::Diagnostic[:]
+ t71:core::HandleEffects[:], t72:u32[:], t73:core::TypeTag[:], t74:core::Invariant[:], t75:core::SparkInfo[:],
+ t76:core::KernelDecl[:], t77:core::ProcessDecl[:], t78:core::Diagnostic[:]
 )->i32 {
  var seed=default<squid_reuse_frozen_dependency::Module>();
  seed.exports=t2;
@@ -60,8 +60,8 @@ export "squid_goose_main_with_prelude" fn preludeEntry(
  seed.core.match_arms=t56; seed.core.matches=t57; seed.core.updates=t58; seed.core.update_steps=t59; seed.core.closures=t60;
  seed.core.associated=t61; seed.core.contracts=t62; seed.core.contract_members=t63; seed.core.implementations=t64;
  seed.core.implementation_members=t65; seed.core.member_templates=t66; seed.core.primitives=t67; seed.core.loops=t68; seed.core.loop_carries=t69;
- seed.core.operation_values=t70; seed.core.handle_effects=t71; seed.core.dispatch_signatures=t72; seed.core.type_tags=t73;
- seed.core.sparks=t74; seed.core.kernels=t75; seed.core.processes=t76; seed.core.diagnostics=t77;
+ seed.core.operation_values=t70; seed.core.handle_effects=t71; seed.core.dispatch_signatures=t72; seed.core.type_tags=t73; seed.core.invariants=t74;
+ seed.core.sparks=t75; seed.core.kernels=t76; seed.core.processes=t77; seed.core.diagnostics=t78;
  return run(true,raw,t0,t1,seed);
 }
 fn run(exiting:bool,prelude:const u8[:],prelude_lengths:const u32[:],prelude_text:u8[:],prelude_module:const squid_reuse_frozen_dependency::Module?)->i32 {

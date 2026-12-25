@@ -241,6 +241,17 @@ fn executableCatalogs(self_: Bounds) -> Error {
     for value in m.type_tags {
         { let propagated_error = self_.identity(value.nominal,false); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.symbol(value.field_name,true); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.node(value.value,true); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.ty(value.ty); if propagated_error != Error.none { return propagated_error; } }
     }
+    for value in m.invariants {
+        { let propagated_error = requiredIndex(m.nominals.len,value.nominal_index); if propagated_error != Error.none { return propagated_error; } }
+        let nominal=m.nominals[value.nominal_index];
+        { let propagated_error = index(nominal.constructors.len,value.ctor_tag); if propagated_error != Error.none { return propagated_error; } }
+        let ctor=m.constructors[m.extra[nominal.constructors.start+value.ctor_tag]];
+        let rec=m.types.nodes[ctor.payload];
+        { let propagated_error = require(rec.tag == types::Tag.record && value.cmp_op >= 1 && value.cmp_op <= 6 && value.rhs_op <= 4 && value.rhs2_shift <= 31); if propagated_error != Error.none { return propagated_error; } }
+        if value.lhs_slot != 0xffffffff { { let propagated_error = require(value.lhs_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
+        if value.rhs1_slot != 0xffffffff { { let propagated_error = require(value.rhs1_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
+        if value.rhs2_slot != 0xffffffff { { let propagated_error = require(value.rhs2_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
+    }
     for value in m.projections {
         { let propagated_error = self_.span(core::Span{value.diagnostic_point,value.diagnostic_point, ..}); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.identity(value.nominal,true); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.symbol(value.field,true); if propagated_error != Error.none { return propagated_error; } } if value.field != 0 { { let spelling=m.fieldSpelling(value.field); let propagated_error = require(spelling.present); if propagated_error != Error.none { return propagated_error; } } }
         { let propagated_error = self_.ty(value.source_type); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.ty(value.result_type); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = range(m.projection_variants.len,value.variants.start,value.variants.len); if propagated_error != Error.none { return propagated_error; } } let source=m.types.nodes[value.source_type];

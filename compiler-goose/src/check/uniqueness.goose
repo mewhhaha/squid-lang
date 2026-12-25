@@ -412,9 +412,7 @@ root struct Analyzer {
     join_loan_base: i64[>..<] = [],
     join_loan_changed_start: i64[>..<] = [],
     // Per binding: 0 unknown, 1 no comptime reflection, 2 has `#for` / `.(f)`.
-    comptime_reader: u8[>..<] = [],
-    prelude_units_ready: bool = false,
-    prelude_units: u32[>..<] = []
+    comptime_reader: u8[>..<] = []
 }
 
 var reusable_analyzer: Analyzer = Analyzer { .. };
@@ -573,33 +571,30 @@ fn resetAnalyzer(a: Analyzer&) {
     a.join_loan_base.clear();
     a.join_loan_changed_start.clear();
     a.comptime_reader.clear();
-    a.prelude_units_ready = false;
-    a.prelude_units.clear();
 }
 
 // Appends one diagnostic per rejected `:=`, `own` argument and read of a
 // spent name in `module`.
-// `std` has the units of the standard library.
-fn check(module: Module&, out: core::Diagnostic[>..<]&, std: const u32[:] = default<const u32[:]>()) {
+fn check(module: Module&, out: core::Diagnostic[>..<]&) {
     var unused_origins: OriginInfo[>..<] = [];
-    analyzeSelected(module, out, unused_origins, false, default<const bool[:]>(), default<const bool[:]>(), false, module.nodes, std);
+    analyzeSelected(module, out, unused_origins, false, default<const bool[:]>(), default<const bool[:]>(), false, module.nodes);
 }
 // Cone-scoped uniqueness check for spliced single-module edits where all
 // unedited bodies already passed in the previous revision. Computes the exact
 // reverse caller cone `R` of `edited` and forward callee cone `F` of `R`
 // (including associated methods), falling back to full `check` when dependency
 // tables are absent or contract/type-tag defaults may interact.
-fn checkSelected(module: Module&, edited: const u32[:], out: core::Diagnostic[>..<]&, std: const u32[:] = default<const u32[:]>()) {
+fn checkSelected(module: Module&, edited: const u32[:], out: core::Diagnostic[>..<]&) {
     let body_count = module.bodies.len;
     if edited.len == 0 || body_count <= 1 || module.declaration_dependencies.len != body_count {
-        check(module, out, std);
+        check(module, out);
         return;
     }
     for tt in module.type_tags {
         if !tt.has_default || tt.value == 0 || tt.value >= module.nodes.len { continue; }
         if tt.nominal.unit != 0 && tt.nominal.unit != module.unit { continue; }
         if module.node(tt.value).tag != core::Tag.invalid {
-            check(module, out, std);
+            check(module, out);
             return;
         }
     }
@@ -610,14 +605,14 @@ fn checkSelected(module: Module&, edited: const u32[:], out: core::Diagnostic[>.
     }
     for template in module.member_templates {
         if template.binding < is_edited_binding.len && is_edited_binding[template.binding] {
-            check(module, out, std);
+            check(module, out);
             return;
         }
     }
     for member in module.implementation_members {
         if member.target.unit != 0 && member.target.unit != module.unit { continue; }
         if member.target.binding < is_edited_binding.len && is_edited_binding[member.target.binding] {
-            check(module, out, std);
+            check(module, out);
             return;
         }
     }
@@ -740,7 +735,7 @@ fn checkSelected(module: Module&, edited: const u32[:], out: core::Diagnostic[>.
         }
     }
     var unused_origins: OriginInfo[>..<] = [];
-    analyzeSelected(module, out, unused_origins, false, check_body[..], needed_callee[..], true, module.nodes, std);
+    analyzeSelected(module, out, unused_origins, false, check_body[..], needed_callee[..], true, module.nodes);
 }
 // Re-runs the analyzer on an already-rejected module to extract secondary blame
 // origins (move site, borrow holder, alias site) for agent/CLI diagnostics.
@@ -781,13 +776,13 @@ fn moduleIsPureScalar(module: const Module&) -> bool {
 }
 // A type-selected method cannot take a local whose value is still in
 // use. Pure readers remain valid, including the last read in each branch.
-fn markLaterReads(a: Analyzer&, m: const Module&, nodes: core::Node[:], std: const u32[:]) {
+fn markLaterReads(a: Analyzer&, m: const Module&, nodes: core::Node[:]) {
     if nodes.len == 0 { return; }
     for id in a.reader_values { nodes[id].borrow = core::is_borrowed; }
     for id in a.plain_reads { nodes[id].borrow = core::not_borrowed; }
     for id in a.kept_reads { nodes[id].borrow = core::read_again; }
     for id in a.repeated_reads { nodes[id].borrow = core::read_repeatedly; }
-    for read in a.lent_reads { if !givesOnce(m, read.binding, read.position, read.count, std) { nodes[read.node].borrow = core::read_lent; } }
+    for read in a.lent_reads { if !givesOnce(m, read.binding, read.position, read.count) { nodes[read.node].borrow = core::read_lent; } }
     for id in a.shared_receivers { a.last_read[id] = false; }
     for node, index in nodes {
         if node.tag != core::Tag.project || m.dispatchSignature(index as! u32) == 0 { continue; }
@@ -1008,14 +1003,14 @@ fn memberValue(self_: Analyzer&, m: const Module&, id: u32, head: u32) {
     let result = finalType(m, plainType(m, ty));
     if owns(self_, m, result) || openType(self_, m, result) { note(self_, Unsure { node: id, body: self_.body, value: true, .. }); }
 }
-fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins: OriginInfo[>..<]&, collect_origins: bool, check_body: const bool[:], needed_callee: const bool[:], selective: bool, nodes: core::Node[:] = default<core::Node[:]>(), std: const u32[:] = default<const u32[:]>()) {
+fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins: OriginInfo[>..<]&, collect_origins: bool, check_body: const bool[:], needed_callee: const bool[:], selective: bool, nodes: core::Node[:] = default<core::Node[:]>()) {
     if !selective && moduleIsPureScalar(module) { return; }
     if !analyzer_in_use {
         analyzer_in_use = true;
         analyzeSelectedWith(reusable_analyzer, module, collect_origins, check_body, needed_callee, selective);
         if reusable_analyzer.unsure.len != 0 && !collect_origins { settle(reusable_analyzer, module, needed_callee, selective); }
         report(reusable_analyzer, out, origins, collect_origins);
-        markLaterReads(reusable_analyzer, module, nodes, std);
+        markLaterReads(reusable_analyzer, module, nodes);
         markRelied(reusable_analyzer, module, nodes);
         resetAnalyzer(reusable_analyzer);
         analyzer_in_use = false;
@@ -1025,7 +1020,7 @@ fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins:
     analyzeSelectedWith(local_analyzer, module, collect_origins, check_body, needed_callee, selective);
     if local_analyzer.unsure.len != 0 && !collect_origins { settle(local_analyzer, module, needed_callee, selective); }
     report(local_analyzer, out, origins, collect_origins);
-    markLaterReads(local_analyzer, module, nodes, std);
+    markLaterReads(local_analyzer, module, nodes);
     markRelied(local_analyzer, module, nodes);
 }
 fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origins: bool, check_body: const bool[:], needed_callee: const bool[:], selective: bool) {
@@ -5931,29 +5926,19 @@ fn staysHeld(m: const Module&, binding: u32, variable: u32, position: i64, count
     }
     return false;
 }
-// Whether `binding` is a function of the standard library that puts what it
-// gets at `position` into its result once.
-fn givesOnce(m: const Module&, binding: u32, position: i64, count: i64, std: const u32[:]) -> bool {
+// A single transfer has to hold through the call and every use of a
+// returned closure. A stream may hand the same row back on each step.
+fn givesOnce(m: const Module&, binding: u32, position: i64, count: i64) -> bool {
+    if position < 0 || position >= 32 { return false; }
     let shape = m.binding(binding);
-    if !std.contains(shape.target.unit) || shape.capability_parameters.direct_op == squid_check_capability_flow::direct_fill { return false; }
+    let params = shape.capability_parameters;
+    let bit = (1 as u32) << (position as! u32);
+    if ((params.unstored_inputs | params.stores_once) & bit) == 0 { return false; }
     let input = readerInput(m, binding, position);
     for variable in m.types.list(shape.scheme.variables) {
         if occurs(m, variable, input, true, 0) && staysHeld(m, binding, variable, position, count) { return false; }
     }
-    if !borrowVariable(m, input) { return true; }
-    // `rows.push row` has a place for it in what it takes over. `grid.fill`
-    // has nothing else to put into its cells, and `array.intersperse` puts
-    // it between all the others. `set.singleton` has no number to repeat it.
-    var arrow = m.types.node(shape.scheme.root);
-    var index: i64 = 0;
-    while arrow.tag == types::Tag.function {
-        let takes = arrow.a;
-        let kind = m.types.node(unwrapUsage(m, takes)).tag;
-        if index != position && occurs(m, input, takes, false, 0) && (kind == types::Tag.function || (readerOwnMask(m, binding) >> (index as! u32)) & 1 != 0) { return true; }
-        arrow = m.types.node(arrow.b);
-        index += 1;
-    }
-    return index == 1;
+    return true;
 }
 // Whether the result of `binding` can hold what it gets at `position`, and
 // has more than one place for it. A function or a stream gives it each time
@@ -7086,12 +7071,6 @@ recursive fn hasConcreteNestedOwning(self_: Analyzer&, m: const Module&, ty: u32
     }
     return false;
 }
-fn bytesEndsWith(s: const u8[:], suffix: const u8[:]) -> bool {
-    if s.len < suffix.len { return false; }
-    let start = s.len - suffix.len;
-    for i in 0..suffix.len { if s[start + i] != suffix[i] { return false; } }
-    return true;
-}
 recursive fn sameSchemeType(m: const Module&, a_raw: u32, b_raw: u32, depth: i64) -> bool {
     let a = unwrapUsage(m, a_raw);
     let b = unwrapUsage(m, b_raw);
@@ -7167,131 +7146,19 @@ fn sameContainerShellSlot(self_: Analyzer&, m: const Module&, param_raw: u32, re
     }
     return false, -1;
 }
-fn isPreludeUnit(self_: Analyzer&, m: const Module&, target_unit: u32) -> bool {
-    if !self_.prelude_units_ready {
-        self_.prelude_units_ready = true;
-        for nom in m.nominals {
-            var already = false;
-            for u in self_.prelude_units { if u == nom.identity.unit { already = true; break; } }
-            if already { continue; }
-            let origin = m.name(nom.diagnostic_origin);
-            let is_prelude_nom = isPreludeString(m, nom) ||
-                origin == "prelude" || origin == "std/prelude" || origin == "prelude.sq" || bytesEndsWith(origin, "/prelude.sq");
-            if is_prelude_nom {
-                self_.prelude_units.push(nom.identity.unit);
-            }
-        }
-    }
-    for u in self_.prelude_units { if u == target_unit { return true; } }
-    return false;
-}
-fn isPreludeDeepCopyExtend(self_: Analyzer&, m: const Module&, binding: u32, own_mask: u32, param_tys: const u32[:], arity: i64, ret_raw: u32) -> bool {
-    if binding == 0 || binding >= m.bindings.len || arity != 2 || own_mask != 1 { return false; }
-    let target = m.bindings[binding].target;
-    let target_unit = if target.unit == 0 { m.unit } else { target.unit };
-    if !isPreludeUnit(self_, m, target_unit) { return false; }
-    let p0 = unwrapUsage(m, param_tys[0]);
-    let p1 = unwrapUsage(m, param_tys[1]);
-    let r = unwrapUsage(m, ret_raw);
-    if p0 == 0 || p1 == 0 || r == 0 || p0 >= m.types.nodes.len || p1 >= m.types.nodes.len || r >= m.types.nodes.len { return false; }
-    if !sameSchemeType(m, p0, r, 0) { return false; }
-    let e0 = element(self_, m, p0);
-    let e1 = element(self_, m, p1);
-    if !e0.present || !e1.present { return false; }
-    let e0n = m.types.node(e0.value);
-    if e0n.tag != types::Tag.variable { return false; }
-    return sameSchemeType(m, e0.value, e1.value, 0);
-}
-fn isKnownSingleStore(self_: Analyzer&, m: const Module&, binding: u32, ret_raw: u32) -> bool {
-    if binding == 0 || binding >= m.bindings.len { return false; }
-    var r = unwrapUsage(m, ret_raw);
-    if r == 0 || r >= m.types.nodes.len { return false; }
-    let rn = m.types.node(r);
-    if rn.tag == types::Tag.product && rn.b == 2 {
-        let items = m.types.list(types::List { start: rn.a, len: rn.b });
-        if !holds(self_, m, items[1]) && !openType(self_, m, items[1]) {
-            r = unwrapUsage(m, items[0]);
-        } else if !holds(self_, m, items[0]) && !openType(self_, m, items[0]) {
-            r = unwrapUsage(m, items[1]);
-        } else {
-            return false;
-        }
-        if r == 0 || r >= m.types.nodes.len { return false; }
-    }
-    let cn = m.types.node(r);
-    let target = m.bindings[binding].target;
-    let target_unit = if target.unit == 0 { m.unit } else { target.unit };
-    // Built-in storage containers (`#[a]`, `%[a]`, `~[a]`, `#[n; a]`, `#[1..; a]`) owned by prelude methods.
-    if cn.tag == types::Tag.array || (cn.tag == types::Tag.nominal && storage::identity(cn.a, cn.b).present) {
-        return isPreludeUnit(self_, m, target_unit);
-    }
-    // Standard collection modules (`std/map`, `std/set`, `std/btree`, `std/pool`) operating on their own container nominal.
-    if cn.tag == types::Tag.nominal && cn.a != 0xffffffff {
-        let index, found = nominalIndex(self_, m, cn.a, cn.b);
-        if !found { return false; }
-        let nom = m.nominal(index);
-        if nom.identity.unit != target_unit { return false; }
-        let origin = m.name(nom.diagnostic_origin);
-        let name = m.name(nom.diagnostic_name);
-        if (name == "Map" || name == "BucketTable") && (origin.len == 0 || origin == "std/map" || origin == "map.sq" || bytesEndsWith(origin, "/map.sq")) { return true; }
-        if name == "Set" && (origin.len == 0 || origin == "std/set" || origin == "set.sq" || bytesEndsWith(origin, "/set.sq")) { return true; }
-        if (name == "BTreeMap" || name == "BTreeSet") && (origin.len == 0 || origin == "std/btree" || origin == "btree.sq" || bytesEndsWith(origin, "/btree.sq")) { return true; }
-        if name == "Pool" && (origin.len == 0 || origin == "std/pool" || origin == "pool.sq" || bytesEndsWith(origin, "/pool.sq")) { return true; }
-        if (name == "MinHeap" || name == "MaxHeap" || name == "PriorityQueue" || name == "MaxPriorityQueue") && (origin.len == 0 || origin == "std/heap" || origin == "heap.sq" || bytesEndsWith(origin, "/heap.sq")) { return true; }
-        if name == "Deque" && (origin.len == 0 || origin == "std/deque" || origin == "deque.sq" || bytesEndsWith(origin, "/deque.sq")) { return true; }
-        if (name == "Ring" || name == "RingBuffer") && (origin.len == 0 || origin == "std/ring" || origin == "ring.sq" || bytesEndsWith(origin, "/ring.sq")) { return true; }
-        if name == "Grid" && (origin.len == 0 || origin == "std/grid" || origin == "grid.sq" || bytesEndsWith(origin, "/grid.sq")) { return true; }
-    }
-    return false;
-}
-fn isMapKeyRemoval(self_: Analyzer&, m: const Module&, binding: u32, own_mask: u32, param_tys: const u32[:], arity: i64) -> bool {
-    let target = m.bindings[binding].target;
-    let target_unit = if target.unit == 0 { m.unit } else { target.unit };
-    var own_map_pos: i64 = -1;
-    var val_var: u32 = 0;
-    for pos in 0..arity {
-        if ((own_mask >> (pos as! u32)) & 1) == 0 { continue; }
-        let p = unwrapUsage(m, param_tys[pos]);
-        if p == 0 || p >= m.types.nodes.len { continue; }
-        let pn = m.types.node(p);
-        if pn.tag != types::Tag.nominal || pn.a == 0xffffffff { continue; }
-        let index, found = nominalIndex(self_, m, pn.a, pn.b);
-        if !found { continue; }
-        let nom = m.nominal(index);
-        if nom.identity.unit != target_unit { continue; }
-        let origin = m.name(nom.diagnostic_origin);
-        let name = m.name(nom.diagnostic_name);
-        let is_map = ((name == "Map" || name == "BucketTable") && (origin.len == 0 || origin == "std/map" || origin == "map.sq" || bytesEndsWith(origin, "/map.sq"))) ||
-            (name == "BTreeMap" && (origin.len == 0 || origin == "std/btree" || origin == "btree.sq" || bytesEndsWith(origin, "/btree.sq")));
-        if !is_map { continue; }
-        let given = m.types.nominalArguments(pn);
-        var matched: u32[16] = [0; 16];
-        if !matchNominalArgs(m, nom, given, matched) || m.types.list(nom.variables).len < 2 { continue; }
-        own_map_pos = pos;
-        val_var = matched[1];
-        break;
-    }
-    if own_map_pos < 0 || val_var == 0 { return false; }
-    for pos in 0..arity {
-        if pos == own_map_pos { continue; }
-        if occurs(m, val_var, param_tys[pos], false, 0) { return false; }
-    }
-    return true;
-}
 // Computes `(stored_mask, shell_own_mask, single_store)` for an `own` call:
-// - `stored_mask`: bit `i` set when non-`own` param `i` carries a scheme type variable
+// - `stored_mask`: bit `i` set when parameter `i` carries a scheme type variable
 //   that flows into the result and is instantiated to an owning type here.
 // - `shell_own_mask`: bit `i` set when `own` param `i` is a generic container whose outer
 //   shell can safely be mutated without `deep` element ownership (no `own` callback,
 //   no concrete nested owning storage, and result preserves the container shell).
-// - `single_store`: whether the callee is a known single-store stdlib container op that
-//   never duplicates a stored argument across multiple slots.
-fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, own_mask: u32, arguments: const u32[:]) -> u32, u32, bool, i8 {
-    if binding == 0 || binding >= m.bindings.len || !trusted(self_, m, binding) { return 0, 0, false, -1; }
+// - `single_store`: arguments placed at most once on each path through the callee.
+fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, own_mask: u32, arguments: const u32[:]) -> u32, u32, u32, i8 {
+    if binding == 0 || binding >= m.bindings.len || !trusted(self_, m, binding) { return 0, 0, 0, -1; }
     let scheme = m.bindings[binding].scheme;
-    if scheme.root == 0 || scheme.root >= m.types.nodes.len { return 0, 0, false, -1; }
+    if scheme.root == 0 || scheme.root >= m.types.nodes.len { return 0, 0, 0, -1; }
     let variables = m.types.list(scheme.variables);
-    if variables.len == 0 { return 0, 0, false, -1; }
+    if variables.len == 0 { return 0, 0, 0, -1; }
     var param_tys: u32[32] = [0; 32];
     var arity: i64 = 0;
     var cursor = scheme.root;
@@ -7300,20 +7167,20 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
         arity += 1;
         cursor = m.types.node(cursor).b;
     }
-    if arity == 0 || arity != arguments.len { return 0, 0, false, -1; }
+    if arity == 0 || arity != arguments.len { return 0, 0, 0, -1; }
     let ret_ty = cursor;
     var stored_mask: u32 = 0;
+    let params = m.binding(binding).capability_parameters;
+    let single_store = params.stores_once;
     var any_own_callback = false;
-    let map_removal = isMapKeyRemoval(self_, m, binding, own_mask, param_tys[..arity], arity);
-    let deep_extend = isPreludeDeepCopyExtend(self_, m, binding, own_mask, param_tys[..arity], arity, ret_ty);
     for pos in 0..arity {
         if hasOwnCallback(m, param_tys[pos], 0) { any_own_callback = true; }
-        if map_removal || deep_extend { continue; }
-        if ((own_mask >> (pos as! u32)) & 1) != 0 { continue; }
+        let bit = (1 as u32) << (pos as! u32);
+        if ((own_mask | params.unstored_inputs) & bit) != 0 { continue; }
         if !holds(self_, m, m.typeOf(arguments[pos])) { continue; }
         for variable in variables {
             if lentParameter(self_, m, binding, variable, param_tys[pos]) && keeps(m, scheme.root, arity, variable) && instanceOwns(self_, m, scheme.root, used_at, variable) {
-                stored_mask |= (1 as u32) << (pos as! u32);
+                stored_mask |= bit;
                 break;
             }
         }
@@ -7345,7 +7212,6 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
         }
     }
     if shell_slot_conflict { shell_slot = -1; }
-    let single_store = isKnownSingleStore(self_, m, binding, ret_ty);
     return stored_mask, shell_own_mask, single_store, shell_slot;
 }
 // The arguments of a full call of a function that takes over the parameters
@@ -7398,7 +7264,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
                 let given = taken(self_, m, child, value);
                 if emitted {
                     if !ownedAs(self_, m, given, ty, 0) { self_.array_step = 0; }
-                } else if !single_store || !ownedAs(self_, m, given, ty, 0) {
+                } else if (single_store >> (position as! u32)) & 1 == 0 || !ownedAs(self_, m, given, ty, 0) {
                     weakened = true;
                     if weakened_site == 0 { weakened_site = child; }
                 }
@@ -7990,22 +7856,21 @@ fn sameIndex(m: const Module&, left: u32, right: u32) -> bool {
 // Inspect guards only when an update needs proof. For a single element
 // require inequality. A suffix has no explicit end, so only a write
 // strictly below its start can be disjoint.
-recursive fn separates(self_: const Analyzer&, m: const Module&, id: u32, yes: bool, write: u32, start: u32, end: u32, view: bool, depth: i64 = 0) -> bool {
+recursive fn separates(m: const Module&, id: u32, yes: bool, write: u32, start: u32, end: u32, view: bool, depth: i64 = 0) -> bool {
     if depth > 16 { return false; }
     let n = m.node(id);
     if n.tag == core::Tag.logical {
         // A true AND or false OR guarantees both operands, so either
         // proof suffices. Otherwise every alternative must be safe.
-        let left = separates(self_, m, n.a, yes, write, start, end, view, depth + 1);
+        let left = separates(m, n.a, yes, write, start, end, view, depth + 1);
         if (n.op == core::Op.and_) == yes {
-            return left || separates(self_, m, n.b, yes, write, start, end, view, depth + 1);
+            return left || separates(m, n.b, yes, write, start, end, view, depth + 1);
         }
-        return left && separates(self_, m, n.b, yes, write, start, end, view, depth + 1);
+        return left && separates(m, n.b, yes, write, start, end, view, depth + 1);
     }
     if n.tag != core::Tag.scalar { return false; }
-    if n.op == core::Op.not_ { return separates(self_, m, n.a, !yes, write, start, end, view, depth + 1); }
+    if n.op == core::Op.not_ { return separates(m, n.a, !yes, write, start, end, view, depth + 1); }
     if m.typeOf(n.a) != types::u32_type || m.typeOf(n.b) != types::u32_type { return false; }
-    if isWithCell(self_, m.localBinding(n.a)) || isWithCell(self_, m.localBinding(n.b)) { return false; }
     if n.op == core::Op.equal || n.op == core::Op.not_equal {
         let equal = (n.op == core::Op.equal) == yes;
         if equal != view || (view && end == 0) { return false; }
@@ -8046,8 +7911,10 @@ fn outsideRead(self_: const Analyzer&, m: const Module&, read: u32, write: u32) 
         }
         if end != 0 && m.node(end).tag == core::Tag.constant && m.typeOf(end) == types::u32_type && k >= m.node(end).a { return true; }
     }
+    if isWithCell(self_, m.localBinding(write)) || isWithCell(self_, m.localBinding(index)) ||
+        (end != 0 && isWithCell(self_, m.localBinding(end))) { return false; }
     for check in self_.index_guards {
-        if separates(self_, m, check.condition, check.yes, write, index, end, view) { return true; }
+        if separates(m, check.condition, check.yes, write, index, end, view) { return true; }
     }
     return false;
 }

@@ -39,6 +39,208 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_generic_element_moves_are_path_sensitive(self):
+        template = """type Bin a is data = $Bin { rows: #[a] }
+func put (b: own Bin a) -> (row: a): Bin a =>
+  BODY
+  return b
+io run (n: U32): U32 =>
+  let b = put ($Bin { rows: #[#[n], #[n]] }) #[n]
+  if b.rows.length < 2 or b.rows[0].is_empty: return 0
+  b.rows[0][0] := 12
+  return (b.rows.at 1).at 0
+"""
+        for parameter, diagnostic in (("row: a", "aliased_update"), ("row: own a", "result_not_owned")):
+            for body, shared in (
+                ("if b.rows.length > 1:\n    b.rows[0] := row\n    return b\n  b.rows[1] := row", False),
+                ("b.rows[0] := row\n  b.rows[1] := @copy row", False),
+                ("b.rows[0] := row\n  b.rows[1] := row", True),
+                ("if b.rows.length > 1: b.rows[0] := row\n  b.rows[1] := row", True),
+                ("for i in 0..b.rows.length:\n    b.rows[i] := row", True),
+                ("let (other, _) = (row, 0u32)\n  b.rows[1] := other", False),
+                ("let (other, _) = (row, 0u32)\n  b.rows := #[other, other]", True),
+                ("let $Just v = $Just row else: return b\n  b.rows := #[v, v]", True),
+                ("let other = row\n  b.rows := #[other, other]", True),
+                ("let {x} = {x: row}\n  b.rows := #[x, x]", True),
+                ("let x = if b.rows.length > 0 then row else row\n  b.rows := #[x, x]", True),
+                ("if let $Just v = $Just row:\n    b.rows[1] := v", False),
+                ("if let $Just v = $Just row:\n    b.rows := #[v, v]", True),
+                ("for i in 0..1:\n    if i >= b.rows.length: return b\n    b.rows[i] := row", False),
+                ("for i in 0..2:\n    if i >= b.rows.length: return b\n    b.rows[i] := row", True),
+            ):
+                source = template.replace("row: a", parameter).replace("BODY", body)
+                with self.subTest(parameter=parameter, body=body):
+                    if shared:
+                        self.compile(source, diagnostic)
+                    else:
+                        self.compile(source)
+                        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
+    def test_ownership_across_slot_exchange_and_swap(self):
+        template = """func change (xs: own #[a]) -> (i: U32) -> (x: a): (#[a], a) =>
+  if xs.length <= i: return (xs, x)
+  return @storage.replace_at xs i x
+func edit (xs: own #[a]) -> (row: own a): #[a] =>
+  if xs.length < 2: return xs
+  let (first, prior) = EXCHANGE xs 0 row
+  if first.length < 2: return first
+  let (next, _) = EXCHANGE first 1 ITEM
+  if next.length < 2: return next
+  return @storage.swap next 0 1
+io run (n: U32): U32 =>
+  let b = edit #[#[n], #[n + 1]] #[n]
+  if b.length < 2 or b[0].is_empty: return 0
+  b[0][0] := 12
+  return (b.at 1).at 0
+"""
+        for operation in ("@storage.replace_at", "change"):
+            for param in ("row: own a", "row: a"):
+                with self.subTest(operation=operation, param=param):
+                    body = template.replace("EXCHANGE", operation).replace("row: own a", param)
+                    for item in ("prior", "(@copy row)"):
+                        self.compile(body.replace("ITEM", item))
+                        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+                    error = "aliased_update"
+                    if param == "row: own a":
+                        error = "result_not_owned"
+                    self.compile(body.replace("ITEM", "row"), error)
+
+    def test_recursive_helpers_follow_reordered_elements(self):
+        source = """type Bin a is data = $Bin {rows: #[a]}
+func pair (d: U32) -> (x: a) -> (y: a): (a, a) =>
+  if d == 0: return (x, y)
+  return pair (d - 1) y x
+func edit (b: own Bin a) -> (x: a) -> (y: a) -> (d: U32): Bin a =>
+  let (p, q) = pair d x y
+  b.rows := #[p, q]
+  return b
+io run (n: U32): U32 =>
+  let b = edit ($Bin {rows: #[]}) #[n] #[n + 1] n
+  if b.rows.length < 2 or b.rows[0].is_empty: return 0
+  b.rows[0][0] := 12
+  return (b.rows.at 1).at 0
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        self.assertEqual(cli("run", self.module, "run", "8"), "9")
+        for changed in (source.replace("(x, y)", "(x, x)"),
+                        source.replace("(d - 1) y x", "(d - 1) x x")):
+            self.compile(changed, "aliased_update")
+
+    def test_generic_moves_after_rebinding(self):
+        template = """func edit (xs: own #[a]) -> (row: a) -> (flag: Bool): #[a] =>
+  let next = row
+  CHANGE
+  xs := #[next, LAST]
+  return xs
+io run (n: U32): U32 =>
+  let b = edit #[] #[n] (n == 0)
+  if b.length < 2 or b[0].is_empty: return 0
+  b[0][0] := 12
+  return (b.at 1).at 0
+"""
+        for change in (
+            "if flag: next := @copy self",
+            "(next, _) := (row, 0u32)",
+            "next := if flag then self else @copy self",
+        ):
+            with self.subTest(change=change):
+                source = template.replace("CHANGE", change)
+                self.compile(source.replace("LAST", "row"), "aliased_update")
+                self.compile(source.replace("LAST", "@copy row"))
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+                self.assertEqual(cli("run", self.module, "run", "0"), "0")
+
+    def test_generic_moves_around_a_loop(self):
+        template = """func edit (xs: own #[a]) -> (row: a) -> (count: U32): #[a] =>
+  let next = row
+  LOOP
+  return RESULT
+io run (n: U32): U32 =>
+  let b = edit #[] #[n] (n - 7)
+  if b.length < 2 or b[0].is_empty: return 0
+  b[0][0] := 12
+  return (b.at 1).at 0
+"""
+        for loop in (
+            "for _ in 0..count:\n    next := @copy self",
+            "while count > 0:\n    next := @copy self\n    count := self - 1",
+            "for _ in #[i | i <- 0..count]:\n    next := @copy self",
+        ):
+            with self.subTest(loop=loop):
+                source = template.replace("LOOP", loop)
+                self.compile(source.replace("RESULT", "#[next, row]"), "aliased_update")
+                self.compile(source.replace("RESULT", "#[next, @copy row]"))
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+                self.assertEqual(cli("run", self.module, "run", "9"), "9")
+        loop = "for _ in 0..count:\n    xs := self.push next\n    next := @copy self"
+        source = template.replace("LOOP", loop).replace("RESULT", "xs.push next")
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "9"), "9")
+        self.compile(source.replace("next := @copy self", "next := self"), "aliased_update")
+
+    def test_generic_store_checks_the_selected_row_method(self):
+        source = """type Row a is data = $Row { cells: a }
+type Bin a is data = $Bin { rows: #[a] }
+func Row.duplicate (x: Row a): Row a => @copy x
+func edit (xs: own #[U32]): #[U32] =>
+  if xs.length > 0: xs[0] := 12
+  return xs
+func replace (b: own Bin a): Bin a =>
+  let item = (b.rows.at 0).duplicate
+  if b.rows.length >= 2:
+    b.rows[1] := item
+  return b
+io run (n: U32): U32 =>
+  let b = replace ($Bin { rows: #[$Row {cells: #[n]}, $Row {cells: #[n]}] })
+  if b.rows.length == 0: return 0
+  b.rows[0].cells := edit self
+  return (b.rows.at 1).cells.at 0
+"""
+        for name in ("duplicate", "copy"):
+            fresh = source.replace("duplicate", name)
+            self.compile(fresh)
+            self.assertEqual(cli("run", self.module, "run", "7"), "7")
+            self.compile(fresh.replace("@copy x", "x"), "result_not_owned")
+            self.compile(fresh.replace("b.rows[1] := item", "b.rows := #[item, item]"),
+                         "result_not_owned")
+
+    def test_own_parameter_cannot_fill_multiple_result_slots(self):
+        source = """func pair (x: own a) => (x, @copy x)
+io run (n: U32): U32 =>
+  let (a, b) = pair #[n]
+  if a.is_empty: return 0
+  a[0] := 12
+  return b.at 0
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        self.compile(source.replace("@copy x", "x"), "result_not_owned")
+
+    def test_generic_element_selection_requires_a_proof_for_both_indices(self):
+        template = """func select (xs: own #[a]) -> (i: U32) -> (j: U32): #[a] =>
+  if i >= xs.length or j >= xs.length: return #[]
+  if CONDITION:
+    return #[xs[i], xs[j]]
+  return xs
+io run (n: U32): U32 =>
+  let ys = select #[#[n], #[n + 1]] 0 1
+  if ys.length < 2 or ys[0].is_empty: return 0
+  ys[0][0] := 12
+  return (ys.at 1).at 0
+"""
+        for condition in ("i != j", "j > i", "i < j"):
+            with self.subTest(condition=condition):
+                self.compile(template.replace("CONDITION", condition))
+                self.assertEqual(cli("run", self.module, "run", "7"), "8")
+        for condition in ("i == j", "i <= j", "j >= i", "i < xs.length"):
+            with self.subTest(condition=condition):
+                self.compile(template.replace("CONDITION", condition), "result_not_owned")
+
+    def test_generic_container_moves_the_element_on_its_last_use(self):
+        self.compile(MULTIPLE)
+        self.assertEqual(cli("run", self.module, "install", "7"), "#[7, 12]")
+
     def test_regex_cursor_borrows_until_its_last_use(self):
         source = """import * as regex from "std/regex"
 io run (n: U32): U32 =>

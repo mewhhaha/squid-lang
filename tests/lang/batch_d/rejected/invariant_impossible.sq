@@ -1,0 +1,7 @@
+// rejects: array_bounds
+@[invariant(buf.length >= 1)]
+type NonEmpty is opaque = { buf: #[U32] }
+
+pub func main (): U32 =>
+  let x = $NonEmpty { buf: #[] }
+  return x.buf[0]

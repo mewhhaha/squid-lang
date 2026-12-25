@@ -2534,6 +2534,30 @@ that gives `row` each time it is asked, such as `iter.repeat 3 row`. To close
 a gap in an array of arrays, use `rows.swap`, which copies no row:
 `rows[to] := rows[from]` leaves one row in two places.
 
+A helper can store a row once and still let the caller edit it. For
+example, `shelve` takes ownership of the shelf and only reads the row.
+The call below is the last use of `row`, so its storage can move into
+the shelf without a copy.
+
+```squid
+type Shelf a is data = $Shelf { rows: #[a] }
+
+func shelve (s: own Shelf a) -> (row: a): Shelf a =>
+  s.rows := self.push row
+  return s
+
+io example (n: U32): U32 =>
+  let row = #[n]
+  let shelf = shelve ($Shelf { rows: #[] }) row
+  if shelf.rows.is_empty or shelf.rows[0].is_empty: return 0
+  shelf.rows[0][0] := 12
+  return (shelf.rows.at 0).at 0
+```
+
+If `shelve` pushed `row` twice, editing one row would also change the
+other. Use `self.push (@copy row)` for the extra occurrence. A push in
+each arm of an `if` is fine when only one arm can run.
+
 A generic function that gives a value to an effect operation follows the rule
 for kept values below: with an array, the value must be a copy, or an `own`
 input or local that is not read again (`kept_value`). A function that only

@@ -23,6 +23,16 @@ func grid_paths (r: U32) -> (c: U32): U64 ! { memo.Memo [GridKey, U64] } =>
     use left <- grid_paths r (c - 1)
     return up + left)
 
+func edit_cache (): #[U32] ! { memo.Memo [U32, #[U32]] } =>
+  use memo.set 1 #[7]
+  use item <- memo.get 1
+  let $Just row = item else: return #[]
+  if row.is_empty: return #[]
+  row[0] := 12
+  use again <- memo.get 1
+  let $Just original = again else: return #[]
+  return #[row.at 0, original.at 0]
+
 func memo_checks (): Unit ! { test.Test } =>
   // Dense array-backed memoization
   let f50_arr = memo.with_array 51 (func () => return use fib 50)
@@ -43,6 +53,11 @@ func memo_checks (): Unit ! { test.Test } =>
     use got <- memo.get key.copy
     return got)
   use test.eq "manual get/set" ($Just 42u32) manual
+
+  let fresh = memo.with_map edit_cache
+  let supplied = memo.with_map_in (map.empty ()) edit_cache
+  use test.eq "a cache hit owns its row" #[12, 7] fresh
+  use test.eq "a supplied map keeps its cached row" #[12, 7] supplied
 
   // Caller-supplied pre-sized map cache
   let presized = memo.with_map_in (map.with_capacity 32) (func () => return use fib 20)
