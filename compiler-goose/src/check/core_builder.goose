@@ -2569,6 +2569,15 @@ fn memberTemplateBodyValue(self_:Builder&,template_index:u32,arguments:WordBuffe
 fn saveName(self_:Builder&,text:const u8[:])->core::Name,Error {if self_.tables.name_bytes.len>0xffffffff || text.len>0xffffffff-self_.tables.name_bytes.len {return core::Name{..},Error.core_limit;}let result=core::Name{start:self_.tables.name_bytes.len as u32,len:text.len as u32, ..};self_.tables.name_bytes.append(text);return result,Error.none;}
 struct DiagnosticNames {name:core::Name=core::Name{..},origin:core::Name=core::Name{..}}
 fn isStd(self_:const Builder&)->bool {return self_.source.diagnostic_origins.isStd(self_.source.checked.unit);}
+// The function that ends a loop over a stream. The parser writes its name.
+fn stopWith(self_:const Builder&)->core::BindingRef {
+ let name,used=self_.source.names.lookup("stop_with$prelude");
+ if !used {return core::BindingRef{..};}
+ for binding,index in self_.source.checked.bindings {
+  if binding.name==name && binding.external.present {return self_.target(index as! u32);}
+ }
+ return core::BindingRef{..};
+}
 // The units of the standard library that `m` names a binding of.
 fn stdUnits(self_:const Builder&,m:const Module&)->u32[>..<] {
  var seen:u32[>..<]=[];
@@ -3019,7 +3028,7 @@ if error!=Error.none {return default<Module>(),error;
 if error!=Error.none {return default<Module>(),error;
 }var result=finished;
 result.unit=builder.source.checked.unit;
-if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];let std=stdUnits(builder,result);squid_check_uniqueness::check(result,rejected,std[..]);if rejected.len==0 {let error=squid_check_borrowed_receivers::mark(owner,result,isStd(builder),std[..]);if error!=Error.none {return default<Module>(),error;}}if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
+if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];let std=stdUnits(builder,result);squid_check_uniqueness::check(result,rejected,std[..]);if rejected.len==0 {let error=squid_check_borrowed_receivers::mark(owner,result,isStd(builder),std[..],stopWith(builder));if error!=Error.none {return default<Module>(),error;}}if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
 if !declared_signatures_only {
 let error=squid_reuse_declaration_dependencies::capture(result,declarations,references,members);
 if error!=Error.none {return default<Module>(),error;
@@ -3344,7 +3353,7 @@ fn splice(self_:Builder&,owner:payload::Owner&,previous:const Module&,skip_root:
  let std=stdUnits(self_,result);
  squid_check_uniqueness::checkSelected(result,edited[..],rejected,std[..]);
  if rejected.len!=0 {return default<Module>(),Error.invalid_artifact;}
- let mark_error=squid_check_borrowed_receivers::mark(owner,result,isStd(self_),std[..]);
+ let mark_error=squid_check_borrowed_receivers::mark(owner,result,isStd(self_),std[..],stopWith(self_));
  if mark_error!=Error.none {return default<Module>(),mark_error;}
  return result,Error.none;
 }

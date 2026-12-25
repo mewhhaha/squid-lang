@@ -2299,6 +2299,39 @@ io run (n: U32): U32 => edit (make #[n])
                 self.compile(same + source + main)
                 self.assertEqual(cli("run", self.module, "run", "7"), "7")
 
+    def test_loops_and_branches_can_repeat_a_generic_value(self):
+        main = """
+func edit (own rows: #[#[U32]]): U32 =>
+  if rows.length < 2 or rows[0].is_empty: return 0
+  rows[0][0] := 9
+  return rows[1].at 0
+io run (n: U32): U32 => edit (make #[n] 2)
+"""
+        make = "func make (own x: a) -> (n: U32): #[a] =>\n  "
+        # The type of `w.items` is not known here, so its loop is a call.
+        source = "type Items t is data = $Items { items: t }\n" + make + "build x n ($Items { items: #[1u32, 2, 3] })\n"
+        build = source + "func build (own x: a) -> (n: U32) -> w: #[a] =>\n  "
+        early = "let p = do:\n    for y in w.items:\n      if y == n: return[do] x\n    return[do] x\n  "
+        for source in [
+            make + "let k = @copy x\n  if n == 3: k := @copy x\n  return #[k, k]",
+            make + "let k = @copy x\n  for _ in 0..n:\n    k := @copy x\n  return #[k, k]",
+            build + "let out: #[a] = #[]\n  for _ in w.items:\n    out := self.push x\n  return out",
+            build + "for y in w.items:\n    if y == n: return #[x, x]\n  return #[]",
+            build + early + "return #[p, x]",
+            build + "let out: #[a] = #[]\n  for _ in 0..2:\n    let p = do:\n      for y in w.items:\n        if y == n: return[do] x\n      return[do] (@copy x)\n    out := self.push p\n  return out",
+        ]:
+            with self.subTest(source=source):
+                self.compile(source + main, "result_not_owned")
+        # An early `return` leaves the loops, so it gives its value away once.
+        for source in [
+            build + "for y in w.items:\n    if y == n: return #[x, @copy x]\n  return #[@copy x, x]",
+            build + "for y in w.items:\n    for z in w.items:\n      if z == n: return #[@copy x, x]\n      if z == y: return #[x, @copy x]\n  return #[]",
+            build + early + "return #[p, @copy p]",
+        ]:
+            with self.subTest(source=source):
+                self.compile(source + main)
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
     def test_handlers_keep_only_generic_values_that_nothing_else_holds(self):
         main = """
 func edit (own rows: #[#[U32]]): U32 =>

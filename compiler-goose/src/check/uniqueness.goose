@@ -1278,7 +1278,7 @@ fn set(self_: Analyzer&, binding: u32, fact: Fact, defined: bool = false) {
     self_.trail.push(Change { binding: binding, old: self_.facts[binding], defined: defined });
     self_.facts[binding] = fact;
     if !self_.dry && (unique(fact) || fact == deferred) { self_.was_owner[binding] = true; }
-    if !self_.dry && unique(fact) { self_.own_value[binding] = true; }
+    if unique(fact) { self_.own_value[binding] = true; }
     self_.touch[binding] += 1;
     if self_.with_cell_aliases.len != 0 {
         for wi in 0..self_.with_cell_latest.len {
@@ -1587,10 +1587,13 @@ fn taken(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Fact {
     escape(self_, value);
     return none;
 }
+// `to` is `from` after a branch or in another round of a loop.
+fn staysOwn(self_: Analyzer&, to: u32, from: u32) {
+    if local(self_, to) && local(self_, from) && self_.own_value[from] { self_.own_value[to] = true; }
+}
 // The names that statement `id` gives to a value of the function's own, or to
 // parts of one, stand for such a value too.
 fn nameParts(self_: Analyzer&, m: const Module&, id: u32) {
-    if self_.dry { return; }
     let n = m.node(id);
     match n.tag {
         bind => { if local(self_, n.a) && ownRoot(self_, m, n.b) { self_.own_value[n.a] = true; } },
@@ -9021,6 +9024,7 @@ recursive fn comptimeFor(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     for carry, at in carries {
         let met = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
         define(self_, carry.outgoing, met);
+        for from in [carry.incoming, carry.iteration, carry.backedge] { staysOwn(self_, carry.outgoing, from); }
         if self_.collect_origins && met == shell && local(self_, carry.outgoing) && self_.weakened_at[carry.outgoing] == 0 {
             if local(self_, carry.backedge) && self_.weakened_at[carry.backedge] != 0 {
                 self_.weakened_at[carry.outgoing] = self_.weakened_at[carry.backedge];
@@ -9087,6 +9091,7 @@ recursive fn comptimeForPass(self_: Analyzer&, m: const Module&, id: u32, carrie
     self_.loops.push(frame);
     for carry, at in carries {
         define(self_, carry.iteration, self_.loop_facts[assumed + at]);
+        for from in [carry.incoming, carry.backedge] { staysOwn(self_, carry.iteration, from); }
         if self_.in_fork != 0 {
             let ct = maxU32(getForkTaint(self_, carry.incoming), getForkTaint(self_, carry.backedge));
             if ct != 0 { setForkTaint(self_, carry.iteration, maxU32(getForkTaint(self_, carry.iteration), ct)); }
@@ -9619,6 +9624,7 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             source_place.binding = 0;
         }
         define(self_, carry.outgoing, met);
+        for from in [carry.incoming, carry.iteration, carry.backedge] { staysOwn(self_, carry.outgoing, from); }
         if self_.collect_origins && met == shell && local(self_, carry.outgoing) && self_.weakened_at[carry.outgoing] == 0 {
             if local(self_, carry.backedge) && self_.weakened_at[carry.backedge] != 0 {
                 self_.weakened_at[carry.outgoing] = self_.weakened_at[carry.backedge];
@@ -9714,6 +9720,7 @@ recursive fn loopPass(self_: Analyzer&, m: const Module&, id: u32, carries: cons
     // Defined inside the frame: each iteration has its own version.
     for carry, at in carries {
         define(self_, carry.iteration, self_.loop_facts[assumed + at]);
+        for from in [carry.incoming, carry.backedge] { staysOwn(self_, carry.iteration, from); }
         if self_.in_fork != 0 {
             let ct = maxU32(getForkTaint(self_, carry.incoming), getForkTaint(self_, carry.backedge));
             if ct != 0 { setForkTaint(self_, carry.iteration, maxU32(getForkTaint(self_, carry.iteration), ct)); }
@@ -9786,6 +9793,11 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             if value.origin != 0 { fact = none; }
         }
         if !found || position >= frame.len { continue; }
+        if ownRoot(self_, m, child) && position < m.loopCarries(n.a).len {
+            let carry = m.loopCarries(n.a)[position];
+            let next = if n.op == core::Op.continue_ { carry.iteration } else { carry.outgoing };
+            if local(self_, next) { self_.own_value[next] = true; }
+        }
         if self_.in_fork != 0 && n.op != core::Op.continue_ {
             let taint = nodeTaint(self_, m, child, 0);
             if taint != 0 {
@@ -9921,6 +9933,8 @@ fn finish(self_: Analyzer&, m: const Module&, join: Join&) -> Value {
         var fact = self_.merged[join.merged_start + index];
         if fact == top { fact = none; }
         define(self_, merge.result, fact);
+        staysOwn(self_, merge.result, merge.then_binding);
+        staysOwn(self_, merge.result, merge.else_binding);
         if self_.collect_origins && fact == shell && local(self_, merge.result) && self_.weakened_at[merge.result] == 0 {
             if local(self_, merge.then_binding) && self_.weakened_at[merge.then_binding] != 0 {
                 self_.weakened_at[merge.result] = self_.weakened_at[merge.then_binding];
