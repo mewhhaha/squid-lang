@@ -148,3 +148,19 @@ io generic_rows (n: U32): #[U32] =>
   c[0] := self + 3
   d[0] := self + 4
   return #[row.at 0, (xs.at 1).at 0, a.at 0, b.at 0, c.at 0, d.at 0, missing.length]
+
+func copied_row (xs: #[#[a]]) -> flags =>
+  let out = #[(@copy row) | (row, true) <- zip (xs, flags)]
+  return out.at 0
+
+io edited_copies (n: U32): #[U32] =>
+  let original = #[n]
+  let rows = #[#[original]]
+  let first = (copied_row rows ~[true]).at 0
+  let second = (#[original, original].copy).at 1
+  let third = (~[original.copy]).at 0
+  if first.is_empty or second.is_empty or third.is_empty: return #[]
+  first[0] := self + 1
+  second[0] := self + 2
+  third[0] := self + 3
+  return #[original.at 0, first.at 0, second.at 0, third.at 0]

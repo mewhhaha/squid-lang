@@ -2535,8 +2535,8 @@ nothing reads borrows nothing. Several names may borrow from one local at
 once, the whole of it or a field each.
 
 An inferred method or helper can return part of a borrowed input. For
-example, `rows.at 0` still borrows the first row when `rows` is an array
-of arrays. Copy that row before passing it to a function that changes it.
+example, `rows.at 0` borrows the first row when the caller still owns
+`rows`. Copy just that row before passing it to a function that changes it.
 
 ```squid
 func grow (own row) => row.push 9u32
@@ -2550,6 +2550,26 @@ Calling `grow_first #[#[7u32]]` returns `#[7u32, 9u32]`. The input keeps
 its one-element row. Dropping `.copy` gives `own_argument` when the caller
 supplies the array type. That is so too if `grow` names its type, as in
 `own row: #[U32]`, or if the function changes or returns the row itself.
+
+If you already own the collection and its rows, a last read can move
+one row out. A temporary works the same way. In
+`let row = (#[#[7u32]]).at 0`, you can edit `row` directly. In
+`let row = (#[x, x]).at 0`, both slots refer to the same `x` and the
+read borrows it.
+
+A helper can also make the copy for its caller. For instance, each
+row in this comprehension is independent, so the caller can edit the
+returned row even if it keeps using the input.
+
+```squid
+func first_enabled (rows: #[#[a]]) -> flags =>
+  let enabled = #[(@copy row) | (row, true) <- zip (rows, flags)]
+  return enabled.at 0
+```
+
+This example requires at least one enabled row. Returning an input row
+on another path would keep it borrowed. If the rows contain views, the
+views in the copy still borrow their original storage.
 
 A borrowed value needs no name. The result of a call that borrows its
 arguments is given back as soon as what is written around it is done with

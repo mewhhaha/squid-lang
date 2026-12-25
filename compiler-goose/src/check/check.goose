@@ -62,6 +62,7 @@ import support.structural;
 import support.native;
 import .check_owners;
 import .index_scope;
+import .copied_result;
 import .check_factory;
 import std;
 import dictionary;
@@ -7583,24 +7584,37 @@ fn ownershipOperator(self_: const Engine&, decl: ast::ValueDecl) -> u8 {
  var body = self_.tree.node(f.b);
  if body.tag == ast::tag_group && body.b == ast::use_group { body = self_.tree.node(body.a); }
  let call = body;
- if call.tag == ast::tag_lambda && self_.pool.get(decl.name) == "Function.drive_steps" && forwardsStep(self_, f) {
+ if call.tag == ast::tag_lambda && forwardsStep(self_, f) {
   return squid_check_capability_flow::forwards_step;
  }
  if call.tag == ast::tag_lambda {
-  let read = self_.tree.node(call.b);
+  var read = self_.tree.node(call.b);
+  if read.tag == ast::tag_block && read.b == 1 && read.c == 0 {
+   let exit = self_.tree.node(self_.tree.children(call.b)[0]);
+   if exit.tag != ast::tag_function_return_stmt { return 0; }
+   read = self_.tree.node(exit.a);
+  }
+  if read.tag == ast::tag_index_access || (read.tag == ast::tag_apply && self_.tree.node(read.a).tag == ast::tag_name) {
+   return storedRead(self_, read, f.a, call.a);
+  }
   if read.tag != ast::tag_apply || !directParameter(self_, read.b, call.a) { return 0; }
   let base = self_.tree.node(read.a);
-  if base.tag != ast::tag_apply || !directParameter(self_, base.b, f.a) { return 0; }
+  if base.tag != ast::tag_apply { return 0; }
+  let direct = directParameter(self_, base.b, f.a);
+  if !direct && !storedArray(self_, base.b, f.a) { return 0; }
   let target = self_.tree.node(base.a);
   if target.tag != ast::tag_intrinsic { return 0; }
   let op = self_.pool.get(target.a);
+  if direct && op == "@storage.push" { return squid_check_capability_flow::direct_append; }
   if op == "@array.get" || op == "@storage.read" { return squid_check_capability_flow::direct_read; }
   return 0;
  }
  if call.tag == ast::tag_apply && directParameter(self_, call.b, f.a) {
   let target = self_.tree.node(call.a);
-  if target.tag == ast::tag_intrinsic && self_.pool.get(target.a) == "@copy" {
-   return squid_check_capability_flow::direct_copy;
+  if target.tag == ast::tag_intrinsic {
+   let op = self_.pool.get(target.a);
+   if op == "@copy" { return squid_check_capability_flow::direct_copy; }
+   if op == "@storage.with_capacity" { return squid_check_capability_flow::direct_empty; }
   }
   if target.tag == ast::tag_name {
    let callee = self_.resolved[call.a];
@@ -7649,11 +7663,7 @@ fn singleAppend(self_: const Engine&, input: u32, parts: const u32[:], exit_tag:
  if update.tag != ast::tag_rebind_stmt || self_.tree.node(update.a).tag != ast::tag_name || self_.tree.node(update.a).a != out.a { return 0; }
  let append = self_.tree.node(update.b);
  if append.tag != ast::tag_apply || !directParameter(self_, append.b, walk.a) { return 0; }
- let push = self_.tree.node(append.a);
- if push.tag != ast::tag_apply || self_.tree.node(push.b).tag != ast::tag_name ||
-    self_.resolved[push.b] == 0 || self_.resolved[push.b] != self_.resolved[update.a] { return 0; }
- let op = self_.tree.node(push.a);
- if op.tag != ast::tag_intrinsic || self_.pool.get(op.a) != "@storage.push" { return 0; }
+ if !appendsTo(self_, append.a, update.a) { return 0; }
  return squid_check_capability_flow::collect_once;
 }
 // Remember a generic selector only after its binary operator has resolved
@@ -7690,6 +7700,9 @@ recursive fn finishGlobal(self_:Engine&,frame:const GlobalFrame&,value:u32)->Err
   let definition = self_.tree.value_decl(id);
   var selector = selectorKind(self_, definition.body);
   if selector == 0 && self_.diagnostics.len == frame.initializer_diagnostics { selector = ownershipOperator(self_, definition); }
+  if selector == 0 && self_.diagnostics.len == frame.initializer_diagnostics && self_.bindings[binding].named_function {
+   selector = copiedResult(self_, definition.body);
+  }
   if selector != 0 { self_.bindings[binding].capability_parameters.direct_op = selector; }
  }
  if self_.diagnostics.len==frame.initializer_diagnostics {
