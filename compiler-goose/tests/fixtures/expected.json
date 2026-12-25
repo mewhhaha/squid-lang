@@ -4041,8 +4041,17 @@
    "wasm_sha256": "ad05a928b708e3a562d966fb021edb25fa746855c56ad3c9d278ba8b48b17580"
   },
   "fixed_scalar_spans.sq": {
-   "exit": 0,
+   "exit": 1,
    "records": [
+    {
+     "code": "outer_update",
+     "end": 2081,
+     "filename": "fixed_scalar_spans.sq",
+     "kind": "diagnostic",
+     "message": "This changes an array from outside a block that keeps its own scope, such as `do:`, so the change would show under the outer name. Return the new value from the block and bind it outside, or start with values.copy inside the block",
+     "stage": "lower",
+     "start": 2068
+    },
     {
      "body_elaborations": 16,
      "body_lowerings": 16,
@@ -4062,7 +4071,7 @@
      },
      "core_nodes": 6083,
      "effect_rows": 211,
-     "emitted_functions": 50,
+     "emitted_functions": 0,
      "filename": "fixed_scalar_spans.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -4071,15 +4080,13 @@
      "shared_modules": 0,
      "source_bytes": 74790,
      "stage": "build-project",
-     "success": true,
+     "success": false,
      "syntax_nodes": 803,
      "type_nodes": 772,
      "type_versions": 132,
-     "wasm_bytes": 10757
+     "wasm_bytes": 0
     }
-   ],
-   "wasm_bytes": 10757,
-   "wasm_sha256": "4cd48e0d44708f4dac01955fe92837aa5f66587d58e02ad29cb7e6ed2965c5ec"
+   ]
   },
   "flow_limits.sq": {
    "exit": 0,
@@ -8077,8 +8084,17 @@
    "wasm_sha256": "cbd641cc9b1a4e2403e92ecd1870385db994e36e705c1ac5a2a0ecd0665ef53e"
   },
   "scoped-loop-cleanup.sq": {
-   "exit": 0,
+   "exit": 1,
    "records": [
+    {
+     "code": "outer_update",
+     "end": 3159,
+     "filename": "scoped-loop-cleanup.sq",
+     "kind": "diagnostic",
+     "message": "This changes an array from outside a block that keeps its own scope, such as `do:`, so the change would show under the outer name. Return the new value from the block and bind it outside, or start with values.copy inside the block",
+     "stage": "lower",
+     "start": 3146
+    },
     {
      "body_elaborations": 16,
      "body_lowerings": 16,
@@ -8098,7 +8114,7 @@
      },
      "core_nodes": 6041,
      "effect_rows": 145,
-     "emitted_functions": 55,
+     "emitted_functions": 0,
      "filename": "scoped-loop-cleanup.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -8107,15 +8123,13 @@
      "shared_modules": 0,
      "source_bytes": 74277,
      "stage": "build-project",
-     "success": true,
+     "success": false,
      "syntax_nodes": 650,
      "type_nodes": 497,
      "type_versions": 109,
-     "wasm_bytes": 10054
+     "wasm_bytes": 0
     }
-   ],
-   "wasm_bytes": 10054,
-   "wasm_sha256": "4172a2034bced285f83b6cff0b70e7226e35826184186d07cbc27f56bb66fdaa"
+   ]
   },
   "scoped-loop-refinement.sq": {
    "exit": 0,
