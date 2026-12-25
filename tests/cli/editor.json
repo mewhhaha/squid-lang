@@ -96,8 +96,8 @@
     "lint": "65cb66e0f98e699ac6ee7fa34597eba91a3f240e9a6d579fb9eb875000418a25"
   },
   "std/bitset.sq": {
-    "fmt": "484087aade1b6a7168d3be66ad479766e35d0d82c9f1123ccf30c3a4aeb29837",
-    "lint": "13efc4bcdc8301f392e88fe9dbabf91a03888d285918b0bb6fa976aa258a3a9d"
+    "fmt": "38b606e9c255e657f30e78351e71e2e1049e59eda8cd9a1f611441353a9f9506",
+    "lint": "987ee1d21168cdf00a6a47f820b0ad973670c3d31c3b1650ff4583f35297f16b"
   },
   "std/btree.sq": {
     "fmt": "3a5e66a9a654ab9684f03faedc5b99d1322f0bb84272bfa6c7b0d1cb922925a4",
