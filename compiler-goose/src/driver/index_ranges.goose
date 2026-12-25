@@ -1583,6 +1583,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             n.c == ops::opCode(ops::Op.copy) ||
             n.c == ops::opCode(ops::Op.reserve) ||
             n.c == ops::opCode(ops::Op.reverse) ||
+            n.c == ops::opCode(ops::Op.swap) ||
             n.c == ops::opCode(ops::Op.from_frozen) {
             return lengthRange(units, m, definitions, args[0], facts, budget);
         }

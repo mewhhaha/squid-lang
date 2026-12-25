@@ -1410,22 +1410,33 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
         }
         let base, len = ensureCheckedArray(g, f, container);
         var arr_len_ty: TId = 0;
+        var known_min_len: u32 = 0;
         if container_core_ty != 0 {
-            arr_len_ty = coreSizedLength(g.units[f.unit - 1], container_core_ty);
+            let cm .= g.units[f.unit - 1];
+            arr_len_ty = coreSizedLength(cm, container_core_ty);
+            let slen, has_slen = coreSizedLengthConst(cm, container_core_ty);
+            if has_slen {
+                known_min_len = slen;
+            } else {
+                let min_opt = storage::minLengthOf(cm.types, container_core_ty);
+                if min_opt.present { known_min_len = min_opt.value; }
+            }
         }
         var in_bounds = proven_index || isProvenAccess(f, id);
-        if !in_bounds && container_core_ty != 0 {
-            let min_opt = storage::minLengthOf(g.units[f.unit - 1].types, container_core_ty);
-            if min_opt.present && min_opt.value >= 1 {
-                let position, known_position = constU32(f, index);
-                if known_position && position.value < min_opt.value {
-                    useConstU32(position);
+        if !in_bounds && known_min_len >= 1 {
+            let position, known_position = constU32(f, index);
+            if known_position && position.value < known_min_len {
+                useConstU32(position);
+                in_bounds = true;
+            } else {
+                let cm = findCheckedMask(f, index);
+                if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const < known_min_len {
                     in_bounds = true;
                 } else {
                     let ca = findCheckedAdd(f, index);
                     if ca >= 0 {
                         let add_e = f.checked_adds[ca];
-                        if add_e.neg && add_e.base == 0xffffffff && add_e.idx == len && add_e.c >= 1 && add_e.c <= min_opt.value {
+                        if add_e.neg && add_e.base == 0xffffffff && add_e.idx == len && add_e.c >= 1 && add_e.c <= known_min_len {
                             in_bounds = true;
                         }
                     }
@@ -4032,16 +4043,18 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let length, error = lengthOf(g, f, container, id);
             if error != Error.none { return neverVal(), error; }
             // start + count <= length, without overflow.
-            lget(g, start);
-            lget(g, length);
-            op(g, OP_i32_gt_u);
-            lget(g, count);
-            lget(g, length);
-            lget(g, start);
-            op(g, OP_i32_sub);
-            op(g, OP_i32_gt_u);
-            op(g, OP_i32_or);
-            trapBounds(g, f, id);
+            if !isProvenAccess(f, id) {
+                lget(g, start);
+                lget(g, length);
+                op(g, OP_i32_gt_u);
+                lget(g, count);
+                lget(g, length);
+                lget(g, start);
+                op(g, OP_i32_sub);
+                op(g, OP_i32_gt_u);
+                op(g, OP_i32_or);
+                trapBounds(g, f, id);
+            }
             let handle, _, error = createUninit(g, f, ty, count, id);
             if error != Error.none { return handle, error; }
             let zero = constLocal(g, f, 0);
@@ -4206,6 +4219,31 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
                                 in_window = true;
                             }
                         }
+                    }
+                }
+            }
+        }
+        if !in_window {
+            var known_min_len: u32 = 0;
+            if core_ty != 0 {
+                let cm_u .= g.units[f.unit - 1];
+                let slen, has_slen = coreSizedLengthConst(cm_u, core_ty);
+                if has_slen {
+                    known_min_len = slen;
+                } else {
+                    let min_opt = storage::minLengthOf(cm_u.types, core_ty);
+                    if min_opt.present { known_min_len = min_opt.value; }
+                }
+            }
+            if known_min_len >= lane_count {
+                let cpos, kpos = constU32(f, index);
+                if kpos && cpos.value <= known_min_len - lane_count {
+                    useConstU32(cpos);
+                    in_window = true;
+                } else {
+                    let cm = findCheckedMask(f, index);
+                    if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= known_min_len - lane_count {
+                        in_window = true;
                     }
                 }
             }
@@ -5787,7 +5825,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if error != Error.none { return neverVal(), error; }
             let length, error = lengthOf(g, f, container, id);
             if error != Error.none { return neverVal(), error; }
-            if findCheckedBound(f,index_local,length) < 0 {
+            if !isProvenAccess(f, id) && findCheckedBound(f,index_local,length) < 0 {
                 let known_index, has_index = constU32(f,index_local);
                 let known_length, has_length = constU32(f,length);
                 if has_index && has_length && known_index.value < known_length.value {
@@ -6404,6 +6442,111 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let arr, aerr = expr(g, f, children[0]);
             if aerr != Error.none { return arr, aerr; }
             return emitSeqFromFrozenVal(g, f, arr, ty, id);
+        },
+        swap => {
+            let owner_core_ty = m.typeOf(children[0]);
+            let owner_length = collectionProofLength(m, owner_core_ty);
+            let ilen = storage::indexLength(m.types, m.typeOf(children[1]));
+            let jlen = storage::indexLength(m.types, m.typeOf(children[2]));
+            if (ilen.present && !sameSizedLength(m, owner_length, ilen.value)) ||
+               (jlen.present && !sameSizedLength(m, owner_length, jlen.value)) {
+                return neverVal(), g.fail(m, id, "Index requires the same fixed length");
+            }
+            let container, error = expr(g, f, children[0]);
+            if error != Error.none { return container, error; }
+            let pos_i, ierr = expr(g, f, children[1]);
+            if ierr != Error.none { return pos_i, ierr; }
+            let idx_i, iserr = scalarLocal(g, f, pos_i, id);
+            if iserr != Error.none { return neverVal(), iserr; }
+            let pos_j, jerr = expr(g, f, children[2]);
+            if jerr != Error.none { return pos_j, jerr; }
+            let idx_j, jserr = scalarLocal(g, f, pos_j, id);
+            if jserr != Error.none { return neverVal(), jserr; }
+            checkMutableOwner(g, f, container);
+            let element, eerr = elementOf(g, f, container.ty, id);
+            if eerr != Error.none { return neverVal(), eerr; }
+            let proven_all = isProvenAccess(f, id);
+            let addr_i, aierr = elementAddress(g, f, container, idx_i, id, owner_core_ty, false, proven_all || ilen.present);
+            if aierr != Error.none { return neverVal(), aierr; }
+            let addr_j, ajerr = elementAddress(g, f, container, idx_j, id, owner_core_ty, false, proven_all || jlen.present);
+            if ajerr != Error.none { return neverVal(), ajerr; }
+            if mayFork(g, f) {
+                let fb, berr = flatBytes(g, f, element, id);
+                if berr != Error.none { return neverVal(), berr; }
+                recordBeforeWrite(g, f, w(g, container, 0), addr_i, 0, fb);
+                recordBeforeWrite(g, f, w(g, container, 0), addr_j, 0, fb);
+            }
+            let val_i, vierr = loadElement(g, f, addr_i, 0, element, id, 0);
+            if vierr != Error.none { return neverVal(), vierr; }
+            let val_j, vjerr = loadElement(g, f, addr_j, 0, element, id, 0);
+            if vjerr != Error.none { return neverVal(), vjerr; }
+            let w1 = writeElement(g, f, addr_i, 0, val_j, id);
+            if w1 != Error.none { return neverVal(), w1; }
+            let w2 = writeElement(g, f, addr_j, 0, val_i, id);
+            if w2 != Error.none { return neverVal(), w2; }
+            if f.checked_elems_len != 0 {
+                let mslot = w(g, container, 0);
+                let mgen = w(g, container, 1);
+                var eout: i64 = 0;
+                for ei in 0..f.checked_elems_len {
+                    let ee = f.checked_elems[ei];
+                    if !(ee.slot == mslot && ee.generation == mgen) {
+                        f.checked_elems[eout] = ee;
+                        eout += 1;
+                    }
+                }
+                f.checked_elems_len = eout;
+            }
+            return container, Error.none;
+        },
+        replace_at => {
+            let owner_core_ty = m.typeOf(children[0]);
+            let owner_length = collectionProofLength(m, owner_core_ty);
+            let ilen = storage::indexLength(m.types, m.typeOf(children[1]));
+            if ilen.present && !sameSizedLength(m, owner_length, ilen.value) {
+                return neverVal(), g.fail(m, id, "Index requires the same fixed length");
+            }
+            let container, error = expr(g, f, children[0]);
+            if error != Error.none { return container, error; }
+            let pos_i, ierr = expr(g, f, children[1]);
+            if ierr != Error.none { return pos_i, ierr; }
+            let idx_i, iserr = scalarLocal(g, f, pos_i, id);
+            if iserr != Error.none { return neverVal(), iserr; }
+            let replacement, verr = expr(g, f, children[2]);
+            if verr != Error.none { return replacement, verr; }
+            checkMutableOwner(g, f, container);
+            let noted = noteStoreToSlot(g, f, w(g, container, 0), replacement);
+            if noted != Error.none { return neverVal(), noted; }
+            let element, eerr = elementOf(g, f, container.ty, id);
+            if eerr != Error.none { return neverVal(), eerr; }
+            let addr, aerr = elementAddress(g, f, container, idx_i, id, owner_core_ty, false, isProvenAccess(f, id) || ilen.present);
+            if aerr != Error.none { return neverVal(), aerr; }
+            if mayFork(g, f) {
+                let fb, berr = flatBytes(g, f, element, id);
+                if berr != Error.none { return neverVal(), berr; }
+                recordBeforeWrite(g, f, w(g, container, 0), addr, 0, fb);
+            }
+            let old_val, oerr = loadElement(g, f, addr, 0, element, id, 0);
+            if oerr != Error.none { return neverVal(), oerr; }
+            let written = writeElement(g, f, addr, 0, replacement, id);
+            if written != Error.none { return neverVal(), written; }
+            if f.checked_elems_len != 0 {
+                let mslot = w(g, container, 0);
+                let mgen = w(g, container, 1);
+                var eout: i64 = 0;
+                for ei in 0..f.checked_elems_len {
+                    let ee = f.checked_elems[ei];
+                    if !(ee.slot == mslot && ee.generation == mgen) {
+                        f.checked_elems[eout] = ee;
+                        eout += 1;
+                    }
+                }
+                f.checked_elems_len = eout;
+            }
+            let pair = g.reserveVals(2);
+            g.s.vals[pair.start] = container;
+            g.s.vals[pair.start + 1] = old_val;
+            return packProduct(g, f, id, ty, pair);
         },
         _ => { abort("storage operation without a direct lowering"); },
     }

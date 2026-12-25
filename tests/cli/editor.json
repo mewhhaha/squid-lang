@@ -1127,6 +1127,10 @@
     "fmt": "ae589aa384bdfdcf6df474b6ba2149d5a978e924f06211b7e1d95d4c2ce8e62f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/general_bounds_and_swap.sq": {
+    "fmt": "a82788b300c21fe1c2df5b18ab89f5f924873e0ab6dd5816d9d13fd805d3a72f",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/general_ownership_and_inference.sq": {
     "fmt": "94f96fd0b8c5870ea9325f979b03b703f24a582384920468daf32b7e6994ef2f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
@@ -1741,6 +1745,10 @@
   },
   "tests/lang/batch_d/rejected/shell_ring_pop_mutate_aliased.sq": {
     "fmt": "beaa02e94fa5c2e3f7f804eeacc1b7d8c0402c12d5e3f04a818e3d72ed8c4339",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/swap_aliased.sq": {
+    "fmt": "99341b2ecc7efa7a20402cae1d606c42759a8fc3d374b0d3cbfb4029c10e99dd",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/template_adjacent_captures.sq": {

@@ -3942,6 +3942,38 @@ recursive fn storageOperation(self_:Engine&,id:u32,op:ops::Op,first:u32,input:u3
  repeat=>{let err=self_.constrain(input,types::u32_type,first);if err!=Error.none {return 0,err;}let val_ty,err=self_.expression(backwards[0]);if err!=Error.none {return 0,err;}let out_seq,err=storage::make(self_.types,storage::seq,val_ty);if err!=Error.none {return 0,err;}result=out_seq;valid=true;},
  ramp=>{let err=self_.constrain(input,types::u32_type,first);if err!=Error.none {return 0,err;}let step_ty,err=self_.expression(backwards[1]);if err!=Error.none {return 0,err;}let err=self_.constrain(step_ty,types::u32_type,backwards[1]);if err!=Error.none {return 0,err;}let cnt_ty,err=self_.expression(backwards[0]);if err!=Error.none {return 0,err;}let err=self_.constrain(cnt_ty,types::u32_type,backwards[0]);if err!=Error.none {return 0,err;}let out_seq,err=storage::make(self_.types,storage::seq,types::u32_type);if err!=Error.none {return 0,err;}result=out_seq;valid=true;},
  from_frozen=>{var elem_opt=opt::none<u32>();let sh=storage::sharedInner(self_.types,resolved);if sh.present {elem_opt=storage::arrayElement(self_.types,sh.value);}if self_.types.node(resolved).tag==types::Tag.variable {let fresh_elem,err=self_.types.fresh();if err!=Error.none {return 0,err;}let arr_ty,err=self_.types.array(fresh_elem);if err!=Error.none {return 0,err;}let sh_ty,err=storage::make(self_.types,storage::shared,arr_ty);if err!=Error.none {return 0,err;}let err=self_.constrain(resolved,sh_ty,first);if err!=Error.none {return 0,err;}elem_opt=opt::some(fresh_elem);valid=true;}else {valid=elem_opt.present;}let elem_ty,err=self_.knownOrFresh(elem_opt);if err!=Error.none {return 0,err;}let out_seq,err=storage::make(self_.types,storage::seq,elem_ty);if err!=Error.none {return 0,err;}result=out_seq;},
+ swap=>{
+  var arr_elem=storage::arrayElement(self_.types,resolved);
+  var owner_ty=resolved;
+  if self_.types.node(resolved).tag==types::Tag.variable {
+   let fresh_elem,err=self_.types.fresh();if err!=Error.none {return 0,err;}
+   let arr_ty,err=self_.types.array(fresh_elem);if err!=Error.none {return 0,err;}
+   let err=self_.constrain(resolved,arr_ty,first);if err!=Error.none {return 0,err;}
+   arr_elem=opt::some(fresh_elem);owner_ty=arr_ty;valid=true;
+  } else {valid=arr_elem.present;}
+  let i_ty,ierr=self_.expression(backwards[1]);if ierr!=Error.none {return 0,ierr;}
+  let icerr=constrainArrayIndex(self_,owner_ty,i_ty,backwards[1]);if icerr!=Error.none {return 0,icerr;}
+  let j_ty,jerr=self_.expression(backwards[0]);if jerr!=Error.none {return 0,jerr;}
+  let jcerr=constrainArrayIndex(self_,owner_ty,j_ty,backwards[0]);if jcerr!=Error.none {return 0,jcerr;}
+  result=input;
+ },
+ replace_at=>{
+  var arr_elem=storage::arrayElement(self_.types,resolved);
+  var owner_ty=resolved;
+  if self_.types.node(resolved).tag==types::Tag.variable {
+   let fresh_elem,err=self_.types.fresh();if err!=Error.none {return 0,err;}
+   let arr_ty,err=self_.types.array(fresh_elem);if err!=Error.none {return 0,err;}
+   let err=self_.constrain(resolved,arr_ty,first);if err!=Error.none {return 0,err;}
+   arr_elem=opt::some(fresh_elem);owner_ty=arr_ty;valid=true;
+  } else {valid=arr_elem.present;}
+  let i_ty,ierr=self_.expression(backwards[1]);if ierr!=Error.none {return 0,ierr;}
+  let icerr=constrainArrayIndex(self_,owner_ty,i_ty,backwards[1]);if icerr!=Error.none {return 0,icerr;}
+  let elem_ty,eerr=self_.knownOrFresh(arr_elem);if eerr!=Error.none {return 0,eerr;}
+  let v_ty,verr=self_.contextualExpression(backwards[0],elem_ty);if verr!=Error.none {return 0,verr;}
+  let vcerr=self_.constrainValue(backwards[0],v_ty,elem_ty,backwards[0]);if vcerr!=Error.none {return 0,vcerr;}
+  let pair,perr=self_.types.product([input,elem_ty]);if perr!=Error.none {return 0,perr;}
+  result=pair;
+ },
  }if !valid {let err=self_.diagnostic(Code.type_mismatch,first);if err!=Error.none {return 0,err;}if storage::isPacked(self_.types,resolved) {var buf:u8[>..<]=[];buf.append("Packed arrays (%[T]) do not support indexed views, references, links, or truncation; iterate with `for x in values:` or convert with `.to_array`");self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(buf));}else if storage::isSeq(self_.types,resolved) {var buf:u8[>..<]=[];buf.append("Sequences (~[T]) do not support contiguous views, references, links, or truncation; use `.slice`, `.split`, `.remove`, or convert with `.to_array`");self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(buf));}}return result,Error.none;}
 fn knownOrFresh(self_:Engine&,value:opt::Option<u32>)->u32,Error {if value.present {return value.value,Error.none;}return self_.types.fresh();}
 recursive fn stagingApplication(self_:Engine&,id:u32)->opt::Option<u32>,Error {var head=id;var backwards:u32[2]=[0;2];var count:i64=0;while self_.tree.node(head).tag==ast::tag_apply {let application=self_.tree.node(head);if count<backwards.len {backwards[count]=application.b;}count+=1;head=application.a;}let syntax=self_.tree.node(head);if syntax.tag!=ast::tag_intrinsic {return opt::none<u32>(),Error.none;}let op,known=squid_check_typed_staging::lookup(self_.pool.get(syntax.a));if !known {return opt::none<u32>(),Error.none;}if count!=squid_check_typed_staging::arity(op) {let err=self_.diagnostic(Code.call_arity,id);if err!=Error.none {return opt::none<u32>(),err;}let root,err=self_.types.fresh();return opt::some(root),err;}let operand=backwards[count-1];let result,err=stagingApplicationOperation(self_,id,op,operand,backwards[..count]);return opt::some(result),err;}

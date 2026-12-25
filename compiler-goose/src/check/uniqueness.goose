@@ -228,6 +228,7 @@ root struct Analyzer {
     // whose result borrows its arguments lends them to that name.
     let_node: u32 = 0,
     let_holder: u32 = 0,
+    last_closure_result_deep: bool = false,
     // The node whose value is gone when the expression around it has been
     // read: an argument of a call that keeps nothing, or what a plain
     // value is read out of. What its call borrowed for it is given back
@@ -3608,6 +3609,10 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
             for captured, i in m.closureCaptures(id) { read(self_, captured, (sites + i) as! u32); }
         }
         if !value.exits { ownedResult(self_, m, body, value); }
+        let res_ty = m.typeOf(body);
+        self_.last_closure_result_deep = value.exits ||
+            (!isNonUniqueStorage(m, res_ty) && !lends(self_, m, res_ty) &&
+             (value.fact == deep || ownedAs(self_, m, value.fact, res_ty, 0)));
         escape(self_, value);
         self_.rebinding_cell_slot = outer_rebind_slot;
         self_.function_roots.resize(self_.function_roots.len - 1);
@@ -8230,23 +8235,35 @@ recursive fn arrayOp(self_: Analyzer&, m: const Module&, id: u32, bound: bool, b
     }
     if operation == collections::Op.fill || operation == collections::Op.generate {
         var exits = false;
+        var gen_elements_deep = false;
         let cap_base = self_.captured.len;
-        for child in children {
+        for child, ci in children {
             if operation == collections::Op.generate && m.node(child).tag == core::Tag.closure {
                 let from = self_.captured.len;
                 for binding in m.closureCaptures(child) {
                     if local(self_, binding) && self_.facts[binding] != spent { self_.captured.push(Captured { binding: binding, fact: self_.facts[binding], stamp: 0, .. }); }
                 }
+                self_.last_closure_result_deep = false;
                 let value = visitEscaping(self_, m, child);
+                if ci == 1 { gen_elements_deep = self_.last_closure_result_deep; }
                 for at in from..self_.captured.len { self_.captured[at].stamp = self_.touch[self_.captured[at].binding]; }
                 exits = value.exits || exits;
             } else {
                 let value = visitEscaping(self_, m, child);
+                if operation == collections::Op.generate && ci == 1 && m.node(child).tag == core::Tag.reference {
+                    let b = m.node(child).a;
+                    if b != 0 && b < m.bindings.len && trusted(self_, m, b) && m.bindings[b].capability_parameters.owned_results {
+                        let elem = storage::arrayElement(m.types, n.ty);
+                        if elem.present && !isNonUniqueStorage(m, elem.value) && !lends(self_, m, elem.value) && !openType(self_, m, elem.value) {
+                            gen_elements_deep = true;
+                        }
+                    }
+                }
                 exits = value.exits || exits;
             }
         }
         self_.captured.resize(cap_base);
-        let fact = freshContainer(self_, m, n.ty, false);
+        let fact = freshContainer(self_, m, n.ty, gen_elements_deep);
         return Value { fact: fact, exits: exits, .. };
     }
     let exits = visitChildren(self_, m, id);
@@ -8438,6 +8455,92 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let fact = makeRecord(self_, deep, mark);
             self_.scratch.resize(mark);
             return Value { fact: fact, exits: container.exits, .. };
+        }
+        if operation == ops::Op.swap {
+            // Mutates two slots in place and preserves exact array ownership (`deep` or `shell`).
+            let container = visit(self_, m, children[0]);
+            let fresh = container.origin == 0 && unique(container.fact);
+            let place_base = self_.argument_places.len;
+            if local(self_, container.origin) {
+                var locked = Place { binding: container.origin, .. };
+                let src, found = source(self_, m, children[0]);
+                if found && src.binding == container.origin { locked = src; }
+                self_.argument_places.push(locked);
+            }
+            let iv = visitEscaping(self_, m, children[1]);
+            let jv = visitEscaping(self_, m, children[2]);
+            self_.argument_places.resize(place_base);
+            let exits = container.exits || iv.exits || jv.exits;
+            if fresh {
+                return Value { fact: container.fact, exits: exits, weakened_site: container.weakened_site, .. };
+            }
+            let base, ok = ownedInPlacePath(self_, m, children[0], container.origin);
+            if !ok {
+                rejectSubject(self_, m, id, core::Code.aliased_update, container.origin);
+                escape(self_, container);
+                return Value { exits: exits, .. };
+            }
+            let direct_rebind = rebind && base.len == 0 && local(self_, container.origin) && m.node(children[0]).tag == core::Tag.reference;
+            if container.origin != 0 && (direct_rebind || moves(self_, m, children[0], container.origin)) {
+                let fact = self_.facts[container.origin];
+                let wsite: u32 = if local(self_, container.origin) { self_.weakened_at[container.origin] } else { 0 };
+                kill(self_, container.origin);
+                return Value { fact: fact, exits: exits, weakened_site: wsite, .. };
+            }
+            return Value { origin: container.origin, exits: exits, .. };
+        }
+        if operation == ops::Op.replace_at {
+            // Consumes unique ownership of the array, inserts `val` at `i`, and extracts the old element `(arr, old)`.
+            let container = visit(self_, m, children[0]);
+            let fresh = container.origin == 0 && unique(container.fact);
+            let place_base = self_.argument_places.len;
+            if local(self_, container.origin) {
+                var locked = Place { binding: container.origin, .. };
+                let src, found = source(self_, m, children[0]);
+                if found && src.binding == container.origin { locked = src; }
+                self_.argument_places.push(locked);
+            }
+            let iv = visitEscaping(self_, m, children[1]);
+            let val_child = children[2];
+            let value = visit(self_, m, val_child);
+            checkStoredStream(self_, m, val_child, value);
+            let inserted = taken(self_, m, val_child, value);
+            self_.argument_places.resize(place_base);
+            let exits = container.exits || iv.exits || value.exits;
+            let inserted_shared = elementHolds(self_, m, m.typeOf(children[0])) && inserted != deep && !ownedAs(self_, m, inserted, m.typeOf(val_child), 0);
+            if fresh {
+                let orig_fact = container.fact;
+                var arr_fact = orig_fact;
+                if inserted_shared && arr_fact == deep { arr_fact = shell; }
+                let elem_fact = if orig_fact == deep { deep } else { none };
+                let mark = self_.scratch.len;
+                if arr_fact != deep { self_.scratch.push(Entry { field: 0, fact: arr_fact }); }
+                if elem_fact != deep { self_.scratch.push(Entry { field: 1, fact: elem_fact }); }
+                let fact = makeRecord(self_, deep, mark);
+                self_.scratch.resize(mark);
+                return Value { fact: fact, exits: exits, .. };
+            }
+            let base, ok = ownedInPlacePath(self_, m, children[0], container.origin);
+            if !ok || container.origin == 0 || !moves(self_, m, children[0], container.origin) {
+                rejectSubject(self_, m, id, core::Code.aliased_update, container.origin);
+                escape(self_, container);
+                return Value { exits: exits, .. };
+            }
+            if self_.in_fork != 0 && local(self_, base.binding) {
+                let vt = nodeTaint(self_, m, val_child, 0);
+                if vt != 0 { setForkTaint(self_, base.binding, maxU32(getForkTaint(self_, base.binding), vt)); }
+            }
+            let orig_fact = self_.facts[container.origin];
+            kill(self_, container.origin);
+            var arr_fact = orig_fact;
+            if inserted_shared && arr_fact == deep { arr_fact = shell; }
+            let elem_fact = if orig_fact == deep { deep } else { none };
+            let mark = self_.scratch.len;
+            if arr_fact != deep { self_.scratch.push(Entry { field: 0, fact: arr_fact }); }
+            if elem_fact != deep { self_.scratch.push(Entry { field: 1, fact: elem_fact }); }
+            let fact = makeRecord(self_, deep, mark);
+            self_.scratch.resize(mark);
+            return Value { fact: fact, exits: exits, .. };
         }
         if operation == ops::Op.push || operation == ops::Op.push_front || operation == ops::Op.insert {
             // Mutates in place and returns the same storage; requires unique

@@ -1531,7 +1531,7 @@ recursive fn storageOpNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want
         match op {
             length, indices, index, index_value, ramp, zeroize, zip_length => {},
             with_capacity => {},
-            zip_start, zip_step, share, copy, from_frozen, reverse, full_view, suffix_view, view, slice, truncate, reserve, ref, load => {
+            zip_start, zip_step, share, copy, from_frozen, reverse, full_view, suffix_view, view, slice, truncate, reserve, ref, load, swap => {
                 if count >= 1 {
                     if v != 0 { unify(a, v, a.arg_stack[base]); } else { escape(a, a.arg_stack[base]); }
                 } else { handled = false; }
@@ -1554,6 +1554,20 @@ recursive fn storageOpNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want
                             unify(a, child(a, v, SEL_INDEX | 1), child(a, container, SEL_ELEM));
                         }
                     } else { escape(a, container); }
+                } else { handled = false; }
+            },
+            replace_at => {
+                if count == 3 {
+                    let container = a.arg_stack[base];
+                    let elem_in = a.arg_stack[base + 2];
+                    if v != 0 {
+                        if container == 0 { setTop(a, v); escape(a, elem_in); }
+                        else {
+                            unify(a, child(a, v, SEL_INDEX | 0), container);
+                            unify(a, child(a, v, SEL_INDEX | 1), child(a, container, SEL_ELEM));
+                            unify(a, child(a, container, SEL_ELEM), elem_in);
+                        }
+                    } else { escape(a, container); escape(a, elem_in); }
                 } else { handled = false; }
             },
             push, push_sized, push_front => {
