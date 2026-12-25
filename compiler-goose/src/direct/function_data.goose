@@ -169,6 +169,59 @@ fn collectBoundedOwnerLocations(
     return ok, err;
 }
 
+// Records a write into the array at `dst_slot`, over what is at `address + offset`.
+// An owner that is already there, as in `state[0].items := self.push item`, is
+// no new one: what was stored into that owner was recorded with its own slot.
+fn noteElementWrite(g: Generator&, f: Fn&, dst_slot: u32, address: u32, offset: u32, value: Val) -> Error {
+    if value.ty == wasmty::never { return Error.none; }
+    let holds, error = g.contentsHoldMemory(value.ty);
+    if error != Error.none { return error; }
+    if !holds { return Error.none; }
+    let boxed, berr = g.types.boxed(value.ty);
+    if berr != Error.none { return berr; }
+    let rec, rerr = g.types.isRecursive(value.ty);
+    if rerr != Error.none { return rerr; }
+    if rec { return noteStoreToSlot(g, f, dst_slot, value); }
+    var places: u32[16] = [0; 16];
+    var place_count: i64 = 0;
+    let found, ferr = collectBoundedOwnerLocations(g, value.ty, 0, places[..], place_count, OwnerLocationMode.flat_handles);
+    if ferr != Error.none { return ferr; }
+    if !found || place_count == 0 { return noteStoreToSlot(g, f, dst_slot, value); }
+    var slots: u32[16] = [0; 16];
+    var slot_count: i64 = 0;
+    if !boxed {
+        let ok, serr = collectBoundedOwnerLocations(g, value.ty, value.start, slots[..], slot_count, OwnerLocationMode.slot_handles);
+        if serr != Error.none { return serr; }
+        if !ok || slot_count != place_count { return noteStoreToSlot(g, f, dst_slot, value); }
+    }
+    for i in 0..place_count {
+        lget(g, address);
+        loadI32(g, offset + places[i]);
+        if boxed {
+            lget(g, w(g, value, 0));
+            loadI32(g, places[i]);
+        } else {
+            lget(g, slots[i]);
+        }
+        op(g, OP_i32_ne);
+        if i > 0 { op(g, OP_i32_or); }
+    }
+    if boxed {
+        // A block that is the element itself shows nothing of what was there.
+        lget(g, w(g, value, 0));
+        lget(g, address);
+        i32Const(g, offset);
+        op(g, OP_i32_add);
+        op(g, OP_i32_eq);
+        op(g, OP_i32_or);
+    }
+    let changed = open(g, f, OP_if_);
+    let noted = noteStoreToSlot(g, f, dst_slot, value);
+    if noted != Error.none { return noted; }
+    close(g, f);
+    return Error.none;
+}
+
 // Records an in-place write of `replacement` over `old` inside an existing
 // reused boxed block. Because the reused block's pointer does not change, an
 // enclosing loop's `assignCarries` skips its word-by-word scan; if the write
@@ -683,8 +736,6 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     if replacement.ty != ty && reflectiveUpdate(selectors) {
         return neverVal(), g.fail(m, id, "comptime update changes the selected field's type");
     }
-    let noted = noteStoreToSlot(g, f, w(g, container, 0), replacement);
-    if noted != Error.none { return neverVal(), noted; }
     // Only when `info.value` cannot resize storage (compile-time fixed-length
     // `#[N; T]` or proved `noStorageResize` RHS) can we reuse the element
     // address computed before `info.value`.
@@ -697,6 +748,8 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
         if error != Error.none { return neverVal(), error; }
         target = recomputed;
     }
+    let noted = noteElementWrite(g, f, w(g, container, 0), target, offset, replacement);
+    if noted != Error.none { return neverVal(), noted; }
     if mayFork(g, f) {
         let fb, berr = flatBytes(g, f, replacement.ty, id);
         if berr != Error.none { return neverVal(), berr; }

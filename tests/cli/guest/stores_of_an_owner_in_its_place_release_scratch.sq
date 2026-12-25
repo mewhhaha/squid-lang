@@ -1,0 +1,71 @@
+type Store is data = $Store { items: #[U32], sum: U32 }
+type Inner is data = $Inner { all: #[1; Store] }
+type State is data = $State { inner: Inner, rows: #[#[U32]], count: U32 }
+type Book is data = $Book { state: #[1; State] }
+
+func fresh (): Inner => $Inner { all: #[$Store { items: #[], sum: 0 }] }
+
+func Inner.note (inner: own Inner) -> (value: U32): Inner =>
+  let parts: #[U32] = #[]
+  for i in 0..3:
+    parts := self.push (value + i)
+  for part in parts:
+    inner.all[0].sum := self + part
+  if value % 65536 == 0:
+    inner.all[0].items := self.push value
+  return inner
+
+func Book.note (book: own Book) -> (value: U32): Book =>
+  let parts: #[U32] = #[]
+  for i in 0..2:
+    parts := self.push (value ^ i)
+  for part in parts:
+    book.state[0].count := self + part
+  book.state[0].inner := self.note value
+  return book
+
+// A new owner in the same place has to stay.
+func Book.replace (book: own Book) -> (value: U32): Book =>
+  let inner = fresh ()
+  inner := self.note value
+  book.state[0].inner := inner
+  let row: #[U32] = #[]
+  for i in 0..4:
+    row := self.push (value + i)
+  book.state[0].rows := #[row]
+  return book
+
+func churn (seed: U32): U32 =>
+  let parts: #[#[U32]] = #[]
+  for i in 0..8:
+    parts := self.push #[seed, i, seed + i]
+  let total: U32 = 0
+  for part in parts:
+    for one in part:
+      total := self + one
+  return total
+
+func total (book: Book): U32 =>
+  let made = book.state[0].inner.all[0].sum + book.state[0].count
+  for item in book.state[0].inner.all[0].items:
+    made := self + item
+  for row in book.state[0].rows:
+    for item in row:
+      made := self + item
+  return made
+
+/// More temporary arrays than there can be at a time.
+io stored_owner_calls (turns: U32): U32 =>
+  let book = $Book { state: #[$State { inner: fresh (), rows: #[], count: 0 }] }
+  for turn in 0..turns:
+    book := self.note turn
+  return total book
+
+io replaced_owner_stays (turns: U32): U32 =>
+  let book = $Book { state: #[$State { inner: fresh (), rows: #[], count: 0 }] }
+  let noise: U32 = 0
+  for turn in 0..turns:
+    book := self.replace turn
+    noise := self + churn turn
+    book := self.note turn
+  return total book + (noise & 1)
