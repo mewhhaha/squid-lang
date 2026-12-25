@@ -185,8 +185,10 @@ root struct Analyzer {
     // `kept_reads` are the reads of such a value after which it is used
     // again, where only a caller knows its type.
     own_value: bool[>..<] = [],
-    // The `do` blocks that give such a value, and the statements that name them.
+    // The `do` blocks and calls that give such a value, and the statements that
+    // name the blocks.
     own_blocks: dictionary<u32, u32> = dictionary<u32, u32> {},
+    own_calls: dictionary<u32, u32> = dictionary<u32, u32> {},
     block_names: dictionary<u32, u32> = dictionary<u32, u32> {},
     kept_reads: u32[>..<] = [],
     repeated_reads: u32[>..<] = [],
@@ -419,6 +421,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.was_owner.clear();
     a.own_value.clear();
     a.own_blocks.clear();
+    a.own_calls.clear();
     a.block_names.clear();
     a.kept_reads.clear();
     a.repeated_reads.clear();
@@ -1650,13 +1653,19 @@ recursive fn ownParts(self_: Analyzer&, m: const Module&, id: u32, depth: i64) -
         if_value => { return ownRoot(self_, m, n.b, depth + 1) || ownRoot(self_, m, n.c, depth + 1); },
         match_ => { for arm in m.matchArms(id) { if ownRoot(self_, m, arm.body, depth + 1) { return true; } } },
         update => { return ownRoot(self_, m, m.updateInfo(id).root, depth + 1) || ownRoot(self_, m, m.updateInfo(id).value, depth + 1); },
-        call => { for child in m.call(id).arguments { if ownRoot(self_, m, child, depth + 1) { return true; } } },
+        call => {
+            if self_.own_calls.get(id) { return true; }
+            for child in m.call(id).arguments { if ownRoot(self_, m, child, depth + 1) { return true; } }
+        },
         apply => {
+            if self_.own_calls.get(id) { return true; }
             var at = id;
             while m.node(at).tag == core::Tag.apply {
                 if ownRoot(self_, m, m.node(at).b, depth + 1) { return true; }
                 at = m.node(at).a;
             }
+            // A handler gives each answer once.
+            if m.node(at).tag == core::Tag.operation_value { return true; }
             return m.node(at).tag == core::Tag.project && ownRoot(self_, m, m.node(at).a, depth + 1);
         },
         _ => {},
@@ -3104,6 +3113,13 @@ recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
 }
 
 recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0) -> Value {
+    let value = visitNode(self_, m, id, unpack);
+    if id == 0 || id >= m.nodes.len || !unique(value.fact) { return value; }
+    let tag = m.node(id).tag;
+    if (tag == core::Tag.call || tag == core::Tag.apply) && openType(self_, m, m.typeOf(id)) { self_.own_calls.insert(id, 1); }
+    return value;
+}
+recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32) -> Value {
     if id == 0 || id >= m.nodes.len { return Value { .. }; }
     let n = m.node(id);
     let tag = n.tag;

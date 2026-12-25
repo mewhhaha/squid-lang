@@ -2390,6 +2390,72 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
 """)
         self.assertEqual(cli("run", self.module, "run", "7"), "3")
 
+    def test_what_a_call_gives_back_is_a_value_of_its_own(self):
+        main = """
+func edit (own rows: #[#[U32]]): U32 =>
+  if rows.length < 2 or rows[0].is_empty: return 0
+  rows[0][0] := 9
+  return rows[1].at 0
+io run (n: U32): U32 => edit (make #[n])
+"""
+        work = "func work (f: U32 -> a): #[a] =>\n  BODY\nfunc make (own x: a): #[a] => work (func _ => @copy x)\n"
+        rows = "func work (f: U32 -> #[a]): #[a] =>\n  let out: #[a] = #[]\n  BODY\n  return out\nfunc make (own x: a): #[a] => work (func _ => #[@copy x])\n"
+        answer = """type Get t is effect = { get: U32 -> t }
+func give (own x: t) -> (body: Unit -> r ! { Get t }): r =>
+  let h: Get t = handler run:
+    let c = #[x]
+    func get i => return ANSWER
+    try:
+      use r <- run ()
+      return r
+  return use @handle h body
+func make (own x: a): #[a] => give x (func () => return do:
+  use p <- Get.get 0
+  BODY)
+"""
+        put = """type Bag t is effect = { put: t -> Unit }
+func collect (body: Unit -> Unit ! { Bag t }): #[t] =>
+  let h: Bag t = handler run:
+    let kept: #[t] = #[]
+    func put q =>
+      kept := self.push q
+      return ()
+    try:
+      use _ <- run ()
+      return kept
+  return use @handle h body
+func work (own x: a): Unit ! { Bag a } =>
+  let r = #[x]
+  BODY
+  return ()
+func make (own x: a): #[a] => collect (func () => return use work (@copy x))
+"""
+        answer_copy = answer.replace("ANSWER", "@copy (c.at i)")
+        for source, body, copied, code in [
+            (work, "return case f 1 of\n    q => #[q, q]", "return case f 1 of\n    q => #[q, @copy q]", "result_not_owned"),
+            (work, "let k = { p: f 1, q: 2u32 }\n  return #[k.p, k.p]", "let k = { p: f 1, q: 2u32 }\n  return #[k.p, @copy k.p]", "result_not_owned"),
+            (work, "let s = { cur: f 0, all: #[] }\n  s.all := self.push s.cur\n  return s.all.push s.cur",
+             "let s = { cur: f 0, all: #[] }\n  s.all := self.push (@copy s.cur)\n  return s.all.push s.cur", "result_not_owned"),
+            (rows, "for r in f 1:\n    out := self.push r\n    out := self.push r", "for r in f 1:\n    out := self.push r\n    out := self.push (@copy r)", "result_not_owned"),
+            (answer_copy, "return #[p, p]", "return #[p, @copy p]", "result_not_owned"),
+            (answer, "use q <- Get.get 0\n  return #[p, q]", None, "kept_value"),
+            (put, "use Bag.put (r.at 0)\n  use Bag.put (r.at 0)", "use Bag.put (@copy (r.at 0))\n  use Bag.put (@copy (r.at 0))", "kept_value"),
+            (put, "for i in 0..2:\n    use Bag.put (r.at 0)", "for i in 0..2:\n    use Bag.put (@copy (r.at 0))", "kept_value"),
+        ]:
+            source = source.replace("ANSWER", "c.at i")
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body) + main, code)
+                self.compile(source.replace("BODY", body) + "\nio run (n: U32): U32 => (make n).at 1\n")
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+                if copied:
+                    self.compile(source.replace("BODY", copied) + main)
+                    self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        # Branches that never meet do not add up.
+        self.compile("func make (own x: a) -> (n: U32): #[a] =>\n"
+            + "".join(f"  if n == {i + 10}: return #[x, @copy x]\n" for i in range(80))
+            + "  return #[x, @copy x]\n" + main.replace("make #[n]", "make #[n] n"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
     def test_handlers_keep_only_generic_values_that_nothing_else_holds(self):
         main = """
 func edit (own rows: #[#[U32]]): U32 =>

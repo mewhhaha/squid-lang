@@ -89,6 +89,8 @@ let part_limit: u32 = 32;
 // `node` ends and another name takes over the value, after its first or second
 // branch or after any round, and 3 where loop `node` starts.
 struct Read { binding: u32, node: u32, path: u32, state: u32, side: u32 = 0 }
+// A call that can give a handler a part of `input`, which something else holds.
+struct KeptCall { call: u32, input: u32 }
 let no_binding: u32 = 0xffffffff;
 root struct Pass {
     // Paths, and lists of members, which share the same form.
@@ -127,6 +129,7 @@ root struct Pass {
     lent: dictionary<u32, u32> = dictionary<u32, u32> {},
     // Values that are given to a handler while something else holds them.
     kept: u32[>..<] = [],
+    kept_calls: KeptCall[>..<] = [],
     // The prelude's `stop_with`.
     stop: core::BindingRef = core::BindingRef { .. },
     // The node that gives each name its value.
@@ -1300,6 +1303,7 @@ fn reaches(self_: Pass&, m: const Module&, from: u32, to: Read) -> bool {
 }
 let most_reads: u32 = 1024;
 let most_pairs: u32 = 64;
+let most_tries: u32 = 1024;
 // Two reads that put the same part of a value of the function's own into the
 // result. The checker says after which reads the value is read again; only
 // those can come together with another one.
@@ -1323,17 +1327,19 @@ fn pairReads(self_: Pass&, m: const Module&) {
         }
         var at = exitFor(first, read.binding);
         var pairs: u32 = 0;
+        var tries: u32 = 0;
         while at != 0 {
             let other = self_.reads[at - 1];
             at = next[at - 1];
             if (other.side == 0 && other.node == read.node) || !overlap(self_, read.path, other.path) { continue; }
             if other.side == 0 && m.node(other.node).borrow >= core::read_again && other.node < read.node { continue; }
-            pairs += 1;
-            if pairs > most_pairs {
+            tries += 1;
+            if pairs == most_pairs || tries > most_tries {
                 self_.edges.push(core::LoanEdge { from: read.state, to: read.state, test: 0, argument: read.node });
                 break;
             }
             if !reaches(self_, m, read.node, other) && (other.side != 0 || !reaches(self_, m, other.node, read)) { continue; }
+            pairs += 1;
             self_.edges.push(core::LoanEdge { from: read.state, to: other.state, test: 0, argument: read.node });
         }
     }
@@ -1753,14 +1759,21 @@ fn staysRead(self_: Pass&, m: const Module&, from: u32) -> bool {
     while use_ != 0 {
         let read = use_;
         use_ = self_.next_uses[use_];
-        // `rows.length` gives nothing of the value away.
+        // `rows.length` and `rows.count x` give nothing of the value away.
         var top = read;
         var up = parentOf(self_, m, top);
-        while m.node(up).tag == core::Tag.project || (readsPart(m, up) && m.children(up)[0] == top) { top = up; up = parentOf(self_, m, top); }
+        while m.node(up).tag == core::Tag.project || (m.node(up).tag == core::Tag.apply && m.node(up).a == top) || (readsPart(m, up) && m.children(up)[0] == top) { top = up; up = parentOf(self_, m, top); }
         if !isOpen(m, m.typeOf(top)) || isCopy(m, top) || isCopy(m, up) { continue; }
         if reaches(self_, m, from, Read { binding: name, node: read, path: 0, state: 0 }) { return true; }
     }
     return false;
+}
+// Notes that call `call` can give a part of its input `child`, which something
+// else still holds.
+recursive fn lendsShared(self_: Pass&, m: const Module&, call: u32, child: u32, depth: i64) {
+    if m.node(operationOf(m, call)).tag == core::Tag.operation_value || !staysShared(self_, m, child, depth + 1) { return; }
+    for known in self_.kept_calls { if known.call == call && known.input == child { return; } }
+    self_.kept_calls.push(KeptCall { call: call, input: child });
 }
 // Whether something else still holds value `id`, or a part of it, after it is
 // given to a handler, which can keep it: the caller, or a name that is read
@@ -1796,6 +1809,12 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
             return false;
         },
         return_ => { return staysShared(self_, m, n.a, depth + 1); },
+        // Whether `rows.at i` gives a part of `rows` depends on the types.
+        apply => {
+            var head = id;
+            while m.node(head).tag == core::Tag.apply { lendsShared(self_, m, id, m.node(head).b, depth); head = m.node(head).a; }
+            if m.node(head).tag == core::Tag.project { lendsShared(self_, m, id, m.node(head).a, depth); }
+        },
         _ => {},
     }
     var root = id;
@@ -1823,6 +1842,11 @@ fn judgeKept(self_: Pass&, m: const Module&, span: core::Span, words: u32[>..<]&
         let at = m.span(child).start;
         if at < span.start || at >= span.end { continue; }
         for word in [child, 2, 0, 0, 0, child, 0, 0, 0, child] { words.push(word); }
+    }
+    for kept in self_.kept_calls {
+        let at = m.span(kept.call).start;
+        if at < span.start || at >= span.end { continue; }
+        for word in [kept.call, 2, 0, 0, kept.call, kept.input, 0, 0, kept.call, kept.input] { words.push(word); }
     }
 }
 fn showKept(self_: Pass&, m: const Module&, id: u32) {
@@ -1887,6 +1911,7 @@ fn mark(owner: payload::Owner&, m: Module&, in_std: bool, std: const u32[:], sto
     var pass = Pass { stop: stop, .. };
     if !in_std { for index in 1..m.nodes.len { showLent(pass, m, index as! u32, shown, std); showKept(pass, m, index as! u32); } }
     shown.append(pass.kept[..]);
+    for kept in pass.kept_calls { shown.push(kept.call); }
     if !needed && shown.len == 0 && members.len == 0 { return Error.none; }
     if shown.len != 0 || members.len != 0 { uniq::sharingTypes(m, pass.kinds); }
     if pass.first_sources.len == 0 { collect(pass, m); }
