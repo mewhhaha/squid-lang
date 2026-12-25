@@ -831,6 +831,7 @@ struct ProvenLength {
 struct LengthProof {
     remaining: i64,
     path: OwnerPath = OwnerPath {},
+    check_shrinks: bool = false,
     proven: ProvenLength[64] = [ProvenLength {..}; 64],
 }
 
@@ -841,8 +842,9 @@ fn keepsLength(m: const Module&, definitions: const u32[:], current: u32, old: u
     return keepsLengthWithin(m, definitions, current, old, proof);
 }
 
-recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&) -> bool {
+recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&, shortened: const bool[:] = []) -> bool {
     if current == 0 || old == 0 { return false; }
+    if proof.check_shrinks && shortenedInPlace(m, current, shortened) { return false; }
     if current == old { return true; }
     let slot = (current as i64) % proof.proven.len;
     let known = proof.proven[slot];
@@ -855,12 +857,12 @@ recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], curr
     }
     if proof.remaining <= 0 { return false; }
     proof.remaining--;
-    if !proveLength(m, definitions, current, old, proof) { return false; }
+    if !proveLength(m, definitions, current, old, proof, shortened) { return false; }
     proof.proven[slot] = ProvenLength { current, old };
     return true;
 }
 
-recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&) -> bool {
+recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&, shortened: const bool[:] = []) -> bool {
     let projected = proof.path.binding != 0;
     if !projected {
         let cur_len = squid_direct_function::collectionProofLength(m, m.binding(current).ty);
@@ -871,19 +873,19 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
     if value != 0 {
         let vn = m.node(value);
         if !projected && vn.tag == core::Tag.reference {
-            return keepsLengthWithin(m, definitions, local(m, value), old, proof);
+            return keepsLengthWithin(m, definitions, local(m, value), old, proof, shortened);
         }
         if vn.tag == core::Tag.update {
             let path = m.updateSelectors(value);
             if (!projected && path.len != 0 && path[0].kind == core::UpdateKind.index) ||
                 (projected && updatePreservesPath(m, value, proof.path, true)) {
-                return keepsLengthWithin(m, definitions, local(m, m.updateInfo(value).root), old, proof);
+                return keepsLengthWithin(m, definitions, local(m, m.updateInfo(value).root), old, proof, shortened);
             }
         }
         if !projected && vn.tag == core::Tag.array_op && isLengthPreservingArrayOp(m.arrayOperation(value)) {
             let ch = m.children(value);
             if ch.len >= 3 {
-                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof);
+                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof, shortened);
             }
         }
         if !projected && vn.tag == core::Tag.storage &&
@@ -892,7 +894,7 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
              vn.c == ops::opCode(ops::Op.from_frozen)) {
             let ch = m.children(value);
             if ch.len != 0 {
-                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof);
+                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof, shortened);
             }
         }
         if !projected && vn.tag == core::Tag.apply {
@@ -900,20 +902,20 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
             var recv: u32 = 0;
             var idx: u32 = 0;
             if matchMethodSimdApply(m, value, is_st, recv, idx) != 0 && is_st {
-                return keepsLengthWithin(m, definitions, local(m, recv), old, proof);
+                return keepsLengthWithin(m, definitions, local(m, recv), old, proof, shortened);
             }
         }
         if vn.tag == core::Tag.project {
             let sp = m.fieldSpelling(m.projection(vn.b).field);
             if sp.present && ((sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(vn.a)).present) || viewMaterialization(m, vn.a, sp.value)) {
-                return keepsLengthWithin(m, definitions, local(m, vn.a), old, proof);
+                return keepsLengthWithin(m, definitions, local(m, vn.a), old, proof, shortened);
             }
         }
     }
     for merge in m.merges {
         if merge.result == current {
-            return keepsLengthWithin(m, definitions, merge.then_binding, old, proof) &&
-                keepsLengthWithin(m, definitions, merge.else_binding, old, proof);
+            return keepsLengthWithin(m, definitions, merge.then_binding, old, proof, shortened) &&
+                keepsLengthWithin(m, definitions, merge.else_binding, old, proof, shortened);
         }
     }
     for node, id in m.nodes {
@@ -927,7 +929,7 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
                     if pch.len >= 1 && m.pattern(pch[0]).tag == core::PatternTag.bind && m.pattern(pch[0]).a == current {
                         let rch = m.children(node.b);
                         if rch.len >= 1 {
-                            return keepsLengthWithin(m, definitions, local(m, rch[0]), old, proof);
+                            return keepsLengthWithin(m, definitions, local(m, rch[0]), old, proof, shortened);
                         }
                     }
                 }
@@ -942,24 +944,39 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
         } else { m.loopCarries(id as u32) };
         for carry, ordinal in carries {
             if current != carry.iteration && current != carry.outgoing { continue; }
-            return keepsLengthWithin(m, definitions, carry.incoming, old, proof) &&
-                loopKeepsLengthWithin(m, definitions, id as u32, carry, ordinal, current == carry.outgoing, proof);
+            if !keepsLengthWithin(m, definitions, carry.incoming, old, proof, shortened) { return false; }
+            var back = LengthProof { remaining: proof.remaining, path: proof.path, check_shrinks: true, .. };
+            let kept = loopKeepsLengthWithin(m, definitions, id as u32, carry, ordinal, current == carry.outgoing, back, shortened);
+            proof.remaining = back.remaining;
+            return kept;
         }
     }
     return false;
 }
 
-fn loopKeepsLength(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool) -> bool {
-    var proof = LengthProof { remaining: 256, .. };
-    return loopKeepsLengthWithin(m, definitions, id, carry, ordinal, include_breaks, proof);
+// A storage operation can shorten a binding after its last indexed
+// write without creating another binding. A backedge must not propagate
+// the pre-write length through any such version.
+fn shortenedInPlace(m: const Module&, binding: u32, shortened: const bool[:]) -> bool {
+    if shortened.len != 0 { return shortened[binding]; }
+    // Ad hoc comparisons outside the propagation pass have no table.
+    for node, id in m.nodes {
+        if shrinksInPlace(node) && local(m, m.children(id as u32)[0]) == binding { return true; }
+    }
+    return false;
 }
 
-recursive fn loopKeepsLengthWithin(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, proof: LengthProof&) -> bool {
-    if !keepsLengthWithin(m, definitions, carry.backedge, carry.iteration, proof) { return false; }
+fn loopKeepsLength(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, shortened: const bool[:] = [], check_shrinks: bool = true) -> bool {
+    var proof = LengthProof { remaining: 256, check_shrinks: check_shrinks, .. };
+    return loopKeepsLengthWithin(m, definitions, id, carry, ordinal, include_breaks, proof, shortened);
+}
+
+recursive fn loopKeepsLengthWithin(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, proof: LengthProof&, shortened: const bool[:] = []) -> bool {
+    if !keepsLengthWithin(m, definitions, carry.backedge, carry.iteration, proof, shortened) { return false; }
     for node, index in m.nodes {
         if node.tag != core::Tag.break_ || node.a != id || (!include_breaks && node.op != core::Op.continue_) { continue; }
         let values = m.breakValues(index as u32);
-        if ordinal >= values.len || !keepsLengthWithin(m, definitions, local(m, values[ordinal]), carry.iteration, proof) {
+        if ordinal >= values.len || !keepsLengthWithin(m, definitions, local(m, values[ordinal]), carry.iteration, proof, shortened) {
             return false;
         }
     }
@@ -9134,17 +9151,182 @@ fn bindingDefinitions(m: const Module&, definitions: u32[>..<]&) {
     }
 }
 
+// A direct yield takes its new state from the step. In a stream input
+// adapter or 'helper yield', the generated closure passes the step as an
+// argument instead. That driver could substitute a shorter seed.
+recursive fn generatedProducer(units: const Module[:], m: const Module&, root: u32, applied: i64 = 0, depth: u32 = 0) -> bool {
+    if depth > 4 || root == 0 { return false; }
+    let node = m.node(root);
+    if node.tag == core::Tag.closure {
+        if node.b == 0 { return false; }
+        let step = m.closure(root).parameter.binding;
+        for site, id in m.nodes {
+            if site.tag == core::Tag.apply && local(m, site.b) == step { return false; }
+            if site.tag != core::Tag.call && site.tag != core::Tag.contract_method { continue; }
+            for arg in m.children(id as u32) {
+                if local(m, arg) == step { return false; }
+            }
+        }
+        return true;
+    }
+    var args: u32[8] = [0; 8];
+    var count: i64 = 0;
+    var target, field = unwrapCallTarget(units, m, root, args[..], count);
+    if node.tag == core::Tag.call { count = node.c; }
+    else if count == args.len { return false; }
+    if field != 0 && count != 0 {
+        if node.tag != core::Tag.project { return false; }
+        let receiver = m.types.node(withoutUsage(m, m.typeOf(args[0])));
+        if receiver.tag != types::Tag.nominal || m.projection(node.b).variants.len != 0 { return false; }
+        target = methodTarget(units, m, receiver.b, field, types::Operator.none, receiver.a);
+    }
+    if target.binding == 0 || target.unit == 0 || target.unit > units.len { return false; }
+    let owner .= units[target.unit - 1];
+    let body .= owner.body(target.binding);
+    if !body || !body.is_function || owner.bodyParameters(body).len + applied != count { return false; }
+    return generatedProducer(units, owner, squid_direct_function::scratchReturned(owner, body.root), 0, depth + 1);
+}
+
+fn returnedState(units: const Module[:], m: const Module&, id: u32) -> u32 {
+    if m.node(id).tag != core::Tag.call { return 0; }
+    let call = m.call(id);
+    if call.arguments.len != 1 { return 0; }
+    let target = referenceTarget(units, m, call.target);
+    if target.binding == 0 || target.unit == 0 || target.unit > units.len { return 0; }
+    let owner .= units[target.unit - 1];
+    let body .= owner.body(target.binding);
+    if !body || !body.is_function { return 0; }
+    let parameters = owner.bodyParameters(body);
+    let result = squid_direct_function::scratchReturned(owner, body.root);
+    if parameters.len != 1 || local(owner, recordMember(owner, result, "value")) != parameters[0].binding { return 0; }
+    return call.arguments[0];
+}
+
+// A loop carries either one binding or a tuple of bindings. Nonlocal
+// jumps wrap this in another tuple with one flag or payload per exit.
+fn keptStateField(units: const Module[:], m: const Module&, definitions: const u32[:], exit_id: u32,
+    iteration: u32, outer: i64, inner: i64, shortened: const bool[:]) -> bool {
+    var proof = LengthProof { remaining: 256, check_shrinks: shortened.len != 0, .. };
+    var found = false;
+    for n in m.nodes {
+        if n.tag != core::Tag.return_ || n.b != exit_id || m.typeOf(n.a) == types::never { continue; }
+        var state = returnedState(units, m, n.a);
+        for slot in [outer, inner] {
+            if slot < 0 { continue; }
+            if m.node(state).tag != core::Tag.product || slot >= m.children(state).len { return false; }
+            state = m.children(state)[slot];
+        }
+        if !keepsLengthWithin(m, definitions, local(m, state), iteration, proof, shortened) { return false; }
+        found = true;
+    }
+    return found;
+}
+
+recursive fn carryStreamLengths(units: const Module[:], m: const Module&, definitions: u32[:], exit_id: u32, seed: u32,
+    input: u32, output: u32, parameter: u32, shortened: const bool[:], outer: i64 = -1, inner: i64 = -1) -> bool {
+    let result = m.pattern(output);
+    if result.tag == core::PatternTag.product {
+        if inner >= 0 || m.pattern(input).tag != core::PatternTag.product || m.node(seed).tag != core::Tag.product { return false; }
+        let before = m.patternChildren(input);
+        let after = m.patternChildren(output);
+        let items = m.children(seed);
+        if before.len != after.len || before.len != items.len { return false; }
+        var changed = false;
+        for item, i in items {
+            var a = outer;
+            var b = i;
+            if a < 0 { a = i; b = -1; }
+            if carryStreamLengths(units, m, definitions, exit_id, item, before[i], after[i], 0, shortened, a, b) { changed = true; }
+        }
+        return changed;
+    }
+    if result.tag != core::PatternTag.bind || definitions[result.a] != 0 || !storage::arrayElement(m.types, result.ty).present { return false; }
+    let initial = local(m, seed);
+    if initial == 0 || (shortened.len != 0 && shortened[initial]) { return false; }
+    // A caller can establish a length with a guard even if the seed
+    // has no local allocator (for example an owned function argument).
+    var source = definitions[initial];
+    if source == 0 { source = seed; }
+    var iteration = parameter;
+    if input != 0 && m.pattern(input).tag == core::PatternTag.bind { iteration = m.pattern(input).a; }
+    if iteration == 0 { return false; }
+    if definitions[iteration] != 0 || !keptStateField(units, m, definitions[..], exit_id, iteration, outer, inner, shortened) { return false; }
+    definitions[iteration] = source;
+    definitions[result.a] = source;
+    return true;
+}
+
+fn streamLengths(units: const Module[:], m: const Module&, definitions: u32[:], suite: u32, shortened: const bool[:]) -> bool {
+    let statements = m.children(suite);
+    if statements.len < 3 { return false; }
+    let run = m.node(statements[0]);
+    let extract = m.node(statements[1]);
+    if run.tag != core::Tag.bind || extract.tag != core::Tag.pattern_bind || local(m, extract.b) != run.a { return false; }
+    // A fully selected call includes the step and seed as its last
+    // arguments. For a method or a local stream these are two applies.
+    let finish = m.node(run.b);
+    var source = run.b;
+    var step: u32 = 0;
+    var seed: u32 = 0;
+    var applied: i64 = 0;
+    if finish.tag == core::Tag.call {
+        let args = m.children(run.b);
+        if args.len < 2 { return false; }
+        step = args[args.len - 2];
+        seed = args[args.len - 1];
+        applied = 2;
+    } else {
+        if finish.tag != core::Tag.apply { return false; }
+        let open = m.node(finish.a);
+        if open.tag != core::Tag.apply { return false; }
+        source = origin(m, definitions[..], open.a);
+        step = open.b;
+        seed = finish.b;
+    }
+    if m.node(step).tag != core::Tag.closure { return false; }
+    let callback = m.closure(step);
+    if m.node(callback.body).tag != core::Tag.closure { return false; }
+    let body = m.closure(callback.body).body;
+    let pattern = m.pattern(extract.a);
+    if pattern.tag != core::PatternTag.constructor || m.pattern(pattern.b).tag != core::PatternTag.product { return false; }
+    let fields = m.patternChildren(pattern.b);
+    let payload = m.types.node(m.pattern(pattern.b).ty);
+    if fields.len != 2 || payload.tag != types::Tag.record { return false; }
+    let name = m.fieldSpelling(m.types.recordField(payload, 1).name);
+    if !name.present || name.value != "value" { return false; }
+
+    let output = m.pattern(fields[1]);
+    if output.tag == core::PatternTag.bind {
+        if definitions[output.a] != 0 || !storage::arrayElement(m.types, output.ty).present { return false; }
+    } else if output.tag != core::PatternTag.product { return false; }
+    if !generatedProducer(units, m, source, applied) { return false; }
+    var input: u32 = 0;
+    if output.tag == core::PatternTag.product {
+        for n in m.nodes {
+            if n.tag == core::Tag.pattern_bind && n.c == 0 && local(m, n.b) == callback.parameter.binding {
+                input = n.a;
+                break;
+            }
+        }
+        if input == 0 { return false; }
+    }
+    return carryStreamLengths(units, m, definitions, body, seed, input, fields[1], callback.parameter.binding, shortened);
+}
+
 fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Failure, err::Error {
     pass.observed.resize(0, 0);
     pass.epoch = 0;
-    pass.may_shrink = false;
-    for node in m.nodes {
-        if shrinksInPlace(node) {
-            pass.may_shrink = true;
-            pass.observed.resize(m.nodes.len, 0);
-            pass.epoch = 1;
-            break;
-        }
+    var shortened: bool[>..<] = [];
+    for node, id in m.nodes {
+        if !shrinksInPlace(node) { continue; }
+        if shortened.len == 0 { shortened.resize(m.bindings.len, false); }
+        let owner = local(m, m.children(id as u32)[0]);
+        if owner != 0 { shortened[owner] = true; }
+    }
+    pass.may_shrink = shortened.len != 0;
+    if pass.may_shrink {
+        pass.observed.resize(m.nodes.len, 0);
+        pass.epoch = 1;
     }
     let graph, error = squid_check_frozen_core_validation::initGraph(m);
     if error != err::Error.none { return Failure {..}, error; }
@@ -9169,9 +9351,11 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
     for _ in 0..4 {
         var changed = false;
         for node, id in m.nodes {
+            if node.tag == core::Tag.suite && streamLengths(units, m, definitions[..], id as u32, shortened[..]) { changed = true; }
             if node.tag != core::Tag.loop_ { continue; }
             for carry, ordinal in m.loopCarries(id as u32) {
                 let ty = m.binding(carry.incoming).ty;
+                if pass.may_shrink && shortened[carry.incoming] { continue; }
                 var source = definitions[carry.incoming];
                 var hops: i64 = 0;
                 while source != 0 && hops < 32 {
@@ -9182,12 +9366,12 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
                 }
                 let _, still_step = lengthPreservingStepRoot(m, definitions[..], source);
                 if source == 0 || still_step || !storage::arrayElement(m.types, ty).present { continue; }
-                if loopKeepsLength(m, definitions[..], id as u32, carry, ordinal, false) {
+                if loopKeepsLength(m, definitions[..], id as u32, carry, ordinal, false, shortened[..], pass.may_shrink) {
                     if definitions[carry.iteration] == 0 {
                         definitions[carry.iteration] = source;
                         changed = true;
                     }
-                    if definitions[carry.outgoing] == 0 && (!m.loopInfo(id as u32).can_exit || loopKeepsLength(m, definitions[..], id as u32, carry, ordinal, true)) {
+                    if definitions[carry.outgoing] == 0 && (!m.loopInfo(id as u32).can_exit || loopKeepsLength(m, definitions[..], id as u32, carry, ordinal, true, shortened[..], pass.may_shrink)) {
                         definitions[carry.outgoing] = source;
                         changed = true;
                     }

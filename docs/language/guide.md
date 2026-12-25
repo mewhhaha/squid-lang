@@ -2190,6 +2190,26 @@ the source, while `continue` asks for the next item. The compiler handles
 the consumer state and stop signal. Inside the producer, `return ()`
 finishes the source early.
 
+For byte input, `bytes.byte_offsets needle input` produces the positions
+of matching bytes. `bytes.lines input` yields borrowed lines without
+copying them. To parse unsigned decimals, `bytes.u32_lines input` yields
+one `Maybe U32` per line. A blank line, invalid digit or overflow gives
+`$Nothing`. A final newline does not add a row.
+
+```squid
+import * as bytes from "std/bytes"
+
+func sum_valid (input: &[U8]): U32 =>
+  let total = 0u32
+  for $Just n in bytes.u32_lines input:
+    total := self + n
+  return total
+```
+
+The loop skips invalid rows. To stop at the first one, use
+`bytes.fold_u32_lines input 0u32 (func sum -> n => sum + n)`. It returns
+`$Nothing` as soon as parsing fails.
+
 Supply a function after `produce` to transform or consume the source.
 The function receives the whole source once. Here `doubled` uses `iter.map`
 to transform each item lazily. The eager builder `iter.collect_array` runs

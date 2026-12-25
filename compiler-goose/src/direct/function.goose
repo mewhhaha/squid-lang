@@ -346,11 +346,12 @@ struct HandlerStorage {
     body_at: i64 = 0,
     active: bool = false,
 }
+let max_exit_merges = 8;
 struct ExitMerge {
-    saved: u32 = 0,
     count: i64 = 0,
-    starts: i64[4] = [0; 4],
-    ends: i64[4] = [0; 4],
+    saved: u32[max_exit_merges] = [0; max_exit_merges],
+    starts: i64[max_exit_merges] = [0; max_exit_merges],
+    ends: i64[max_exit_merges] = [0; max_exit_merges],
 }
 
 struct SparkBuffer {

@@ -22146,10 +22146,6 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if gcd_err != Error.none { return neverVal(), gcd_err; }
         }
     }
-    if !forever_emitted && info.kind == core::LoopKind.forever && !mayFork(g, f) {
-        let lu32_err = tryEmitLinesParseU32SimdLoop(g, f, id, info, iteration, slots, carry_in_place);
-        if lu32_err != Error.none { return neverVal(), lu32_err; }
-    }
     // Preserve CheckedArray entries for non-resizing in-place carries across OP_loop
     // (assignCarries at the loop backedge writes to the same handle locals and would
     // otherwise clear pre-loop CheckedArray descriptors after loop exit).
@@ -22637,51 +22633,68 @@ fn emitMergeEscapeMin(g: Generator&, f: Fn&, cur_esc: u32, saved_esc: u32) {
     op(g, OP_select);
     gset(g, rt.escape_min_slot);
 }
-// Keep a short run of exits for one loop. Interleaved loop exits,
-// code insertions and additional exits keep the original cleanup.
+// A return from a nested producer can cross several loop labels. Record
+// the cleanups in emission order, keyed by each loop's saved local. Once
+// we lose a site's position, keep all cleanups for that loop.
 fn mergeLoopExit(g: Generator&, f: Fn&, at: i64) {
     let label = g.s.labels[at];
     let start = g.s.code.len;
     emitMergeEscapeMinCurrent(g, f, label.saved_esc);
     g.s.labels[at].used = true;
     let merge .= f.exit_merge;
-    if !label.used {
-        merge.saved = label.saved_esc;
+    if merge.count == merge.ends.len || (merge.count > 0 && merge.ends[merge.count - 1] > start) {
         merge.count = 0;
-    } else if merge.count == 0 || merge.saved != label.saved_esc || merge.count == merge.ends.len {
-        merge.count = 0;
-        return;
     }
+    if label.used {
+        var tracked = false;
+        for i in 0..merge.count {
+            if merge.saved[i] == label.saved_esc { tracked = true; break; }
+        }
+        if !tracked { return; }
+    }
+    merge.saved[merge.count] = label.saved_esc;
     merge.starts[merge.count] = start;
     merge.ends[merge.count] = g.s.code.len;
     merge.count += 1;
 }
 
-// If the inlined body never allocated, the outer escape minimum can
-// stay live. Compact the bytecode and both kinds of offsets together.
+// No allocation means the saved minimum is the unsigned maximum.
+// Delete this loop's redundant merges, keeping outer exits, source sites
+// and parallel patches aligned with the compacted instructions.
 fn removeExitMerges(g: Generator&, f: Fn&, saved: u32, mark: i64) -> bool {
     let merge .= f.exit_merge;
-    if merge.count == 0 || merge.saved != saved { return false; }
     let code .= g.s.code;
-    var last = mark;
+    if merge.count == 0 || merge.ends[merge.count - 1] > code.len { return false; }
     for i in 0..merge.count {
-        if merge.starts[i] < last || merge.ends[i] <= merge.starts[i] { return false; }
-        last = merge.ends[i];
+        if merge.saved[i] == saved && merge.starts[i] < mark { return false; }
     }
-    if last > code.len { return false; }
-    var removed: i64[4] = [0; 4];
-    var bytes: i64 = 0;
+    var ends: i64[max_exit_merges] = [0; max_exit_merges];
+    var removed: i64[max_exit_merges] = [0; max_exit_merges];
+    var count: i64 = 0;
+    var keep: i64 = 0;
+    var shift: i64 = 0;
     for i in 0..merge.count {
-        bytes += merge.ends[i] - merge.starts[i];
-        removed[i] = bytes;
-        var stop = code.len;
-        if i + 1 < merge.count { stop = merge.starts[i + 1]; }
-        for at in merge.ends[i]..stop { code[at - bytes] = code[at]; }
+        if merge.saved[i] != saved {
+            merge.saved[keep] = merge.saved[i];
+            merge.starts[keep] = merge.starts[i] - shift;
+            merge.ends[keep] = merge.ends[i] - shift;
+            keep += 1;
+            continue;
+        }
+        if count > 0 {
+            for at in ends[count - 1]..merge.starts[i] { code[at - shift] = code[at]; }
+        }
+        shift += merge.ends[i] - merge.starts[i];
+        ends[count] = merge.ends[i];
+        removed[count] = shift;
+        count += 1;
     }
-    code.resize(code.len - bytes);
-    reloc::compactPending(f.sites_base, merge.ends[..merge.count], removed[..merge.count]);
-    if g.s.parallel_readonly { emit::compactParallelPatches(merge.ends[..merge.count], removed[..merge.count]); }
-    merge.count = 0;
+    if count == 0 { return false; }
+    for at in ends[count - 1]..code.len { code[at - shift] = code[at]; }
+    code.resize(code.len - shift);
+    merge.count = keep;
+    reloc::compactPending(f.sites_base, ends[..count], removed[..count]);
+    if g.s.parallel_readonly { emit::compactParallelPatches(ends[..count], removed[..count]); }
     return true;
 }
 
