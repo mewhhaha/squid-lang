@@ -1,0 +1,191 @@
+import * as test from "std/test"
+
+const pad16: #[F32] = #run (Array.create 16 0.0)
+const lit_rows: #[F32] = #[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+
+pub func pack_header (buf: own #[F32]) -> (extra: #[F32]): #[F32] =>
+  let start = buf.length
+  buf := @storage.extend self pad16
+  buf := @simd.store self (start + 0) (1.0, 2.0, 3.0, 4.0)
+  buf := @simd.store self (start + 4) (5.0, 6.0, 7.0, 8.0)
+  buf := @simd.store self (start + 8) (9.0, 10.0, 11.0, 12.0)
+  buf := @simd.store self (start + 12) (13.0, 14.0, 15.0, 16.0)
+  buf[start + 15] := 99.0
+  for v in extra:
+    buf := @storage.push self v
+  // Still in bounds after monotonic push loop.
+  buf[start + 2] := U32.to_f32 extra.length
+  return buf
+
+pub func strided_filtered (movers: #[U32]) -> (weights: #[F32]): F32 =>
+  let m = movers.length
+  if m > 0x55555555: return 0.0
+  let lo = Array.create (m * 3) 0.0
+  let mine: #[U32] = #[]
+  for k in 0u32..m:
+    if k < weights.length and weights[k] > 0.0:
+      mine := self.push k
+      lo[k * 3] := weights[k]
+      lo[k * 3 + 1] := weights[k] * 2.0
+      lo[k * 3 + 2] := weights[k] * 3.0
+  let live = mine
+  let sum = 0.0
+  for t in 0u32..live.length:
+    let k = live[t]
+    sum := self + lo[k * 3] + lo[k * 3 + 1] + lo[k * 3 + 2]
+  return sum
+
+@[invariant(pos.length == inv_mass.length * 3 and rot.length == inv_mass.length * 4)]
+type Bodies is data = $Bodies { pos: #[F32], rot: #[F32], inv_mass: #[F32] }
+
+pub func sum_body_lanes (b: Bodies): F32 =>
+  let total = 0.0
+  for i in 0u32..b.inv_mass.length:
+    total := self + b.pos[i * 3 + 0] + b.pos[i * 3 + 1] + b.pos[i * 3 + 2]
+    total := self + b.rot[i * 4 + 0] + b.rot[i * 4 + 1] + b.rot[i * 4 + 2] + b.rot[i * 4 + 3]
+  return total
+
+// Field-projection writes (`b.pos[i * 3 + c] := ...`) and SIMD loads/stores on invariants.
+pub func bump_body_pos (b: own Bodies): Bodies =>
+  for i in 0u32..b.inv_mass.length:
+    b.pos[i * 3] := self + 1.0
+    b.pos[i * 3 + 1] := self + 2.0
+    b.pos[i * 3 + 2] := self + 3.0
+  return b
+
+// Nested pattern destructuring `$Just ($Bodies { ... })` preserves invariant facts.
+pub func sum_maybe_bodies (mb: Maybe Bodies): F32 =>
+  if let $Just ($Bodies { pos, rot, inv_mass }) = mb:
+    let total = 0.0
+    for i in 0u32..inv_mass.length:
+      total := self + pos[i * 3] + rot[i * 4]
+    return total
+  return 0.0
+
+@[invariant(bounds.length >= base * 12)]
+type TreeBounds is data = $TreeBounds { base: U32, bounds: #[F32] }
+
+// Nested radix tree children: `node < t.base` proves `(node * 2) * 6 + c` and `(node * 2 + 1) * 6 + c`.
+pub func sum_tree_children (t: TreeBounds): F32 =>
+  let total = 0.0
+  for node in 0u32..t.base:
+    let a = node * 2
+    let b = a + 1
+    total := self + t.bounds[a * 6] + t.bounds[a * 6 + 5] + t.bounds[b * 6] + t.bounds[b * 6 + 5]
+  return total
+
+// Cyclic remainder indexing `((k + 1) % size) * 3 + c` and non-empty range loop `arr[0]`.
+pub func cyclic_poly_sum (xs: #[F32]): F32 =>
+  let size = xs.length / 3
+  let total = 0.0
+  for k in 0u32..size:
+    let nxt = (k + 1) % size
+    total := self + xs[k * 3] + xs[nxt * 3 + 2] + xs[0]
+  return total
+
+// Clamped F32 -> U32 bilinear lookup (sound even on NaN since trunc_sat_f32_u(NaN) == 0).
+pub func clamped_f32_bilinear (grid: #[16; F32]) -> (x: F32) -> (z: F32): F32 =>
+  let ix = F32.to_u32 (clamp 0.0 2.0 (floor x))
+  let iz = F32.to_u32 (clamp 0.0 2.0 (floor z))
+  let b0 = iz * 4 + ix
+  let b1 = b0 + 4
+  return grid[b0] + grid[b0 + 1] + grid[b1] + grid[b1 + 1]
+
+// Module-level runtime `const` array literal length + `bit_or` / `div` interval arithmetic.
+pub func sum_const_lit_rows (): F32 =>
+  let total = 0.0
+  for i in 0u32..(lit_rows.length / 4):
+    let base = i << 2
+    total := self + lit_rows[base | 0] + lit_rows[base | 1] + lit_rows[base | 2] + lit_rows[base | 3]
+  return total
+
+pub func merge_step (values: own #[U32]) -> (left: U32) -> (width: U32): #[U32] =>
+  let n = values.length
+  let dst = @copy values
+  let mid = min (left + width) n
+  let right = min (left + width * 2) n
+  let i = left
+  let j = mid
+  for k in left..right:
+    if i < mid and (j >= right or values[i] <= values[j]):
+      dst[k] := values[i]
+      i := self + 1
+    else if j < right:
+      dst[k] := values[j]
+      j := self + 1
+  return dst
+
+// Soundness traps: unproven writes past extended span, after truncate, or OOB `@array.slice`.
+func truncated_extend_simd_oob (): U32 =>
+  let buf: #[F32] = #[1.0, 2.0, 3.0, 4.0, 5.0]
+  let start = buf.length
+  buf := self.truncate 0
+  buf := @storage.extend self #[10.0, 20.0]
+  buf := @simd.store self start (1.0, 2.0, 3.0, 4.0)
+  return buf.length
+
+func extend_simd_past_end_oob (buf: own #[F32]): U32 =>
+  let start = buf.length
+  buf := @storage.extend self pad16
+  buf := @simd.store self (start + 13) (1.0, 2.0, 3.0, 4.0)
+  return buf.length
+
+func slice_start_plus_count_oob (): U32 =>
+  let arr: #[U32] = #[1, 2, 3, 4, 5, 6, 7, 8]
+  // start = 5, count = 6: 5 <= 6 <= 8, but 5 + 6 = 11 > 8 — MUST trap!
+  let s = @array.slice arr 5u32 6u32
+  return s.length
+
+func bad_bodies (n: U32): U32 =>
+  let b = $Bodies {
+    pos: Array.create n 0.0,
+    rot: Array.create (n * 4) 0.0,
+    inv_mass: Array.create n 1.0,
+  }
+  return b.inv_mass.length
+
+@[test.suite]
+test "proven extend, strided arrays, SoA invariants, radix trees, clamped f32, and min merge":
+  let packed = pack_header #[7.0] #[100.0, 200.0]
+  use test.holds "packed length" (packed.length == 19u32)
+  if packed.length == 19u32:
+    use test.holds "header preserved prefix" (packed[0] == 7.0)
+    use test.holds "header patched after push loop" (packed[3] == 2.0)
+    use test.holds "header tail write" (packed[16] == 99.0)
+
+  let filtered = strided_filtered #[0u32, 1u32, 2u32] #[1.0, 0.0, 2.0]
+  use test.holds "strided filtered sum" (filtered == 18.0)
+
+  let bodies = $Bodies {
+    pos: #[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+    rot: #[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    inv_mass: #[1.0, 0.5],
+  }
+  use test.holds "SoA body sum" (sum_body_lanes bodies == 23.0)
+  use test.holds "SoA nested Maybe sum" (sum_maybe_bodies ($Just bodies) == 6.0)
+  let bumped = bump_body_pos bodies
+  use test.holds "SoA field write sum" (sum_body_lanes bumped == 35.0)
+
+  let tb = $TreeBounds { base: 1u32, bounds: #[1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 4.0] }
+  use test.holds "radix tree children sum" (sum_tree_children tb == 10.0)
+
+  use test.holds "cyclic poly sum" (cyclic_poly_sum #[1.0, 2.0, 3.0, 4.0, 5.0, 6.0] == 16.0)
+
+  let grid: #[16; F32] = #[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0]
+  use test.holds "clamped f32 bilinear" (clamped_f32_bilinear grid 1.5 1.5 == 34.0)
+  use test.holds "clamped f32 NaN safe" (clamped_f32_bilinear grid (0.0 / 0.0) (0.0 / 0.0) == 14.0)
+
+  use test.holds "const lit rows bit_or sum" (sum_const_lit_rows () == 36.0)
+
+  let merged = merge_step #[3u32, 5u32, 1u32, 4u32] 0u32 2u32
+  use test.holds "merged length" (merged.length == 4u32)
+  if merged.length == 4u32:
+    use test.holds "merged[0]" (merged[0] == 1u32)
+    use test.holds "merged[1]" (merged[1] == 3u32)
+    use test.holds "merged[2]" (merged[2] == 4u32)
+    use test.holds "merged[3]" (merged[3] == 5u32)
+
+test expect_trap "truncate before extend still traps on simd store" => truncated_extend_simd_oob ()
+test expect_trap "simd store past extend end still traps" => extend_simd_past_end_oob #[1.0]
+test expect_trap "array.slice start+count OOB still traps" => slice_start_plus_count_oob ()
+test expect_trap "strided SoA invariant traps when violated" => bad_bodies 2u32

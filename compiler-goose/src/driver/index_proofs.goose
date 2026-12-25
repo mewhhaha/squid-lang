@@ -84,6 +84,10 @@ struct Fact {
     inv_lhs_b: u32 = 0,
     inv_rhs1_b: u32 = 0,
     inv_rhs2_b: u32 = 0,
+    // Monotonic append/extend post-length span: `grow_owner.length >= grow_prev.length + grow_min` without overflow.
+    grow_owner: u32 = 0,
+    grow_prev: u32 = 0,
+    grow_min: u32 = 0,
 }
 
 fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_binding: u32, facts: const Fact[:]) -> i64 {
@@ -832,6 +836,7 @@ struct LengthProof {
     remaining: i64,
     path: OwnerPath = OwnerPath {},
     check_shrinks: bool = false,
+    allow_grow: bool = false,
     proven: ProvenLength[64] = [ProvenLength {..}; 64],
 }
 
@@ -839,6 +844,13 @@ struct LengthProof {
 // rebinding forms, including merges, require evidence of their own.
 fn keepsLength(m: const Module&, definitions: const u32[:], current: u32, old: u32) -> bool {
     var proof = LengthProof { remaining: 256, .. };
+    return keepsLengthWithin(m, definitions, current, old, proof);
+}
+
+// Proves `current.length >= old.length` by following length-preserving and
+// strictly non-shrinking (push/extend/insert) transformations.
+fn growsOrKeepsLength(m: const Module&, definitions: const u32[:], current: u32, old: u32) -> bool {
+    var proof = LengthProof { remaining: 4096, check_shrinks: true, allow_grow: true, .. };
     return keepsLengthWithin(m, definitions, current, old, proof);
 }
 
@@ -891,7 +903,10 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
         if !projected && vn.tag == core::Tag.storage &&
             (vn.c == ops::opCode(ops::Op.swap) || vn.c == ops::opCode(ops::Op.reserve) ||
              vn.c == ops::opCode(ops::Op.copy) || vn.c == ops::opCode(ops::Op.reverse) ||
-             vn.c == ops::opCode(ops::Op.from_frozen)) {
+             vn.c == ops::opCode(ops::Op.from_frozen) ||
+             (proof.allow_grow && (vn.c == ops::opCode(ops::Op.push) ||
+              vn.c == ops::opCode(ops::Op.push_sized) || vn.c == ops::opCode(ops::Op.push_front) ||
+              vn.c == ops::opCode(ops::Op.extend) || vn.c == ops::opCode(ops::Op.insert)))) {
             let ch = m.children(value);
             if ch.len != 0 {
                 return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof, shortened);
@@ -945,7 +960,7 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
         for carry, ordinal in carries {
             if current != carry.iteration && current != carry.outgoing { continue; }
             if !keepsLengthWithin(m, definitions, carry.incoming, old, proof, shortened) { return false; }
-            var back = LengthProof { remaining: proof.remaining, path: proof.path, check_shrinks: true, .. };
+            var back = LengthProof { remaining: proof.remaining, path: proof.path, check_shrinks: true, allow_grow: proof.allow_grow, .. };
             let kept = loopKeepsLengthWithin(m, definitions, id as u32, carry, ordinal, current == carry.outgoing, back, shortened);
             proof.remaining = back.remaining;
             return kept;
@@ -2251,6 +2266,13 @@ recursive fn hasLeOwnerLen(units: const Module[:], m: const Module&, definitions
             hasLeOwnerLen(units, m, definitions, owner_binding, current.loop_end, facts, depth + 1) {
             return true;
         }
+        if current.exact_len_owner != 0 && current.exact_len_start == 0 && current.exact_len_node != 0 &&
+            keepsLength(m, definitions, owner_binding, current.exact_len_owner) {
+            if sameTerm(units, m, definitions, val, current.exact_len_node) ||
+                hasLeFact(units, m, definitions, val, current.exact_len_node, facts) {
+                return true;
+            }
+        }
     }
     let mx, my, is_min = matchMinExpr(units, m, definitions, val);
     if is_min && (hasLeOwnerLen(units, m, definitions, owner_binding, mx, facts, depth + 1) ||
@@ -2370,6 +2392,20 @@ fn matchAddConst(units: const Module[:], m: const Module&, definitions: const u3
     let ca, ka = sameConstU32(m, definitions, n.a);
     if ka && ca > 0 { return n.b, ca, true; }
     return 0, 0, false;
+}
+
+// Strips `+ 0` or `0 +` from a `U32` addition expression.
+fn stripAddZero(units: const Module[:], m: const Module&, definitions: const u32[:], node_id: u32) -> u32 {
+    let src = origin(m, definitions, node_id);
+    if src == 0 { return node_id; }
+    let n = m.node(src);
+    if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) { return node_id; }
+    if scalarOperator(units, m, n) != core::Op.add { return node_id; }
+    let cb, kb = sameConstU32(m, definitions, n.b);
+    if kb && cb == 0 { return n.a; }
+    let ca, ka = sameConstU32(m, definitions, n.a);
+    if ka && ca == 0 { return n.b; }
+    return node_id;
 }
 
 // Proves mathematically non-wrapping `expr < limit` in U32.
@@ -2714,7 +2750,7 @@ fn provenSpan(units: const Module[:], m: const Module&, definitions: const u32[:
     while fi > 0 {
         fi--;
         let current = facts[fi];
-        if current.span_owner != 0 && keepsLength(m, definitions, owner_binding, current.span_owner) {
+        if current.span_owner != 0 && growsOrKeepsLength(m, definitions, owner_binding, current.span_owner) {
             // A literal index need not be written as start + offset.
             let index, known_index = sameConstU32(m, definitions, index_node);
             let start, known_start = sameConstU32(m, definitions, current.span_start);
@@ -2736,6 +2772,19 @@ fn provenSpan(units: const Module[:], m: const Module&, definitions: const u32[:
                 if scalarOperator(units, m, end) == core::Op.add &&
                     sameTerm(units, m, definitions, end.a, current.span_start) &&
                     sameTerm(units, m, definitions, end.b, current.span_len) { return true; }
+            }
+        }
+        if current.grow_owner != 0 && current.grow_min > 0 &&
+            growsOrKeepsLength(m, definitions, owner_binding, current.grow_owner) {
+            let idx_clean = stripAddZero(units, m, definitions, index_node);
+            let add_base, add_k, is_add = matchAddConst(units, m, definitions, idx_clean);
+            let base_expr = if is_add { add_base } else { idx_clean };
+            let off_k: u32 = if is_add { add_k } else { 0 };
+            if off_k < current.grow_min {
+                let base_lo = lengthOwner(units, m, origin(m, definitions, base_expr));
+                if base_lo != 0 && keepsLength(m, definitions, current.grow_prev, base_lo) {
+                    return true;
+                }
             }
         }
         if current.comparison != core::Op.none {
@@ -3458,6 +3507,12 @@ fn ownerExactLengthNode(units: const Module[:], m: const Module&, definitions: c
             }
         }
         if n.tag == core::Tag.project || n.tag == core::Tag.call || n.tag == core::Tag.apply {
+            if n.tag == core::Tag.call {
+                let fsz, _ = arrayConstructor(units, m, src, collections::Op.fill);
+                if fsz != 0 { return fsz; }
+                let gsz, _ = arrayConstructor(units, m, src, collections::Op.generate);
+                if gsz != 0 { return gsz; }
+            }
             let same_o, exact_l, add_c = callLengthExpr(units, m, src);
             if exact_l != 0 { return exact_l; }
             if same_o != 0 && add_c == 0 { cur = same_o; continue; }
@@ -3509,8 +3564,17 @@ fn elementRead(m: const Module&, id: u32) -> u32, u32 {
 fn elementSource(m: const Module&, definitions: const u32[:], value: u32, facts: const Fact[:]) -> u32 {
     let source = origin(m, definitions, value);
     if source == 0 { return 0; }
-    let indices, _ = elementRead(m, source);
-    if indices != 0 { return indices; }
+    let arr_node, _ = readOperands(m, source);
+    if arr_node != 0 {
+        var cur = arr_node;
+        for _ in 0..8 {
+            let b = local(m, cur);
+            if b == 0 || (b as i64) >= definitions.len || definitions[b] == 0 { return b; }
+            if m.node(definitions[b]).tag != core::Tag.reference { return b; }
+            cur = definitions[b];
+        }
+        return local(m, cur);
+    }
     let binding = local(m, source);
     if binding != 0 {
         for &fact in facts {
@@ -3597,6 +3661,30 @@ fn checkProductFitsOwner(
     let r_b = local(m, r);
     let indices = elementSource(m, definitions, r, facts);
     let exact_owner_len = ownerExactLengthNode(units, m, definitions, owner_node);
+
+    // Check `r = x % d` directly (when `d >= 1`, `x % d < d` holds unconditionally).
+    let r_src = origin(m, definitions, r);
+    if r_src != 0 {
+        let rn = m.node(r_src);
+        if rn.ty == types::u32_type && (rn.tag == core::Tag.scalar || rn.tag == core::Tag.associated) &&
+            scalarOperator(units, m, rn) == core::Op.rem {
+            var bd: i64 = 64;
+            let rd = numberRange(units, m, definitions, rn.b, facts, [], bd);
+            if rd.lo >= 1 {
+                if isRowCapacity(units, m, definitions, owner_binding, rn.b, stride) { return true; }
+                var brs: i64 = 64;
+                let rs2 = numberRange(units, m, definitions, stride, facts, [], brs);
+                if rd.hi <= 0xffffffff && rs2.hi <= 0xffffffff && rd.hi * rs2.hi <= 0xffffffff {
+                    if exact_owner_len != 0 && sameMulTerms(units, m, definitions, exact_owner_len, rn.b, stride) {
+                        return true;
+                    }
+                    var bol: i64 = 64;
+                    if rd.hi * rs2.hi <= lengthRange(units, m, definitions, owner_node, facts, bol).lo { return true; }
+                }
+            }
+        }
+    }
+
     var fi: i64 = facts.len;
     while fi > 0 {
         fi--;
@@ -4008,6 +4096,22 @@ fn elementAccess(units: const Module[:], m: const Module&, definitions: const u3
             if exact_len != 0 && isStrictlyLessThanNode(units, m, definitions, index, exact_len, facts[start_fi..]) {
                 return Failure {..};
             }
+            // Any strict bound `index < lim` where `lim <= owner.length` (via min, exact_len, or copy).
+            if owner_binding != 0 {
+                for bf in facts[start_fi..] {
+                    var lim: u32 = 0;
+                    if bf.loop_end != 0 && bf.index != 0 && !bf.upper_only && local(m, index) == bf.index {
+                        lim = bf.loop_end;
+                    } else if bf.comparison == core::Op.less && sameTerm(units, m, definitions, index, bf.left) {
+                        lim = bf.right;
+                    } else if bf.comparison == core::Op.greater && sameTerm(units, m, definitions, index, bf.right) {
+                        lim = bf.left;
+                    }
+                    if lim != 0 && hasLeOwnerLen(units, m, definitions, owner_binding, lim, facts[start_fi..]) {
+                        return Failure {..};
+                    }
+                }
+            }
             let alt, grew = lengthRoot(units, m, definitions, owner, index, facts);
             if grew { return Failure {..}; }
             let alt_b = local(m, alt);
@@ -4116,6 +4220,64 @@ fn boundedByLength(units: const Module[:], m: const Module&, definitions: const 
             matchesOwnerLength(units, m, definitions, path, f.left) && hasLeFact(units, m, definitions, value, f.right, facts) { return true; }
     }
     return false;
+}
+
+// Static bounds proof for `@array.slice owner start count`:
+// requires `start + count <= owner.length` without U32 wraparound.
+fn sliceAccess(units: const Module[:], m: const Module&, definitions: const u32[:], node: u32, owner: u32, start: u32, count: u32, facts: const Fact[:]) -> Failure {
+    if owner == 0 { return Failure {node, false, ..}; }
+    let owner_binding = local(m, owner);
+    let path = extractOwnerPath(m, definitions, owner);
+    let inv_pos = lastPathInvalidation(m, definitions, path, facts);
+    let start_fi: i64 = if inv_pos >= 0 { inv_pos + 1 } else { 0 };
+    let active = facts[start_fi..];
+
+    var budget: i64 = 256;
+    let length = lengthRange(units, m, definitions, owner, facts, budget);
+    let r_start = numberRange(units, m, definitions, start, facts, [], budget);
+    let r_count = numberRange(units, m, definitions, count, facts, [], budget);
+    if r_start.hi <= 0xffffffff && r_count.hi <= 0xffffffff - r_start.hi && r_start.hi + r_count.hi <= length.lo {
+        return Failure {..};
+    }
+    // Constant count: `count == 0` needs `start <= owner.length`; `count > 0` uses `[start .. start + count)`.
+    let kc, known_c = sameConstU32(m, definitions, count);
+    if known_c {
+        if kc == 0 {
+            if isLeOwnerLenTerm(units, m, definitions, owner, owner_binding, start, active) ||
+                boundedByLength(units, m, definitions, path, start, active) {
+                return Failure {..};
+            }
+        } else if provenSimdChunk(units, m, definitions, owner, start, kc, facts) {
+            return Failure {..};
+        }
+    }
+    // Direct guard: `start <= owner.length && count <= owner.length - start`.
+    if isLeOwnerLenTerm(units, m, definitions, owner, owner_binding, start, active) ||
+        boundedByLength(units, m, definitions, path, start, active) {
+        var fi: i64 = active.len;
+        while fi > 0 {
+            fi--;
+            let f = active[fi];
+            if f.comparison == core::Op.none { continue; }
+            var lo_n: u32 = 0;
+            var hi_n: u32 = 0;
+            if f.comparison == core::Op.less_equal || f.comparison == core::Op.less || f.comparison == core::Op.equal {
+                lo_n = f.left; hi_n = f.right;
+            } else if f.comparison == core::Op.greater_equal || f.comparison == core::Op.greater {
+                lo_n = f.right; hi_n = f.left;
+            }
+            if lo_n != 0 && hi_n != 0 && hasLeFact(units, m, definitions, count, lo_n, active) {
+                let hn = m.node(origin(m, definitions, hi_n));
+                if (hn.tag == core::Tag.scalar || hn.tag == core::Tag.associated) &&
+                    scalarOperator(units, m, hn) == core::Op.sub &&
+                    sameTerm(units, m, definitions, start, hn.b) &&
+                    matchesOwnerLength(units, m, definitions, path, hn.a) {
+                    return Failure {..};
+                }
+            }
+        }
+    }
+    return Failure {node, false, ..};
 }
 
 fn viewAccess(units: const Module[:], m: const Module&, definitions: const u32[:], node: u32, owner: u32, start: u32, end: u32, facts: const Fact[:]) -> Failure {
@@ -4481,15 +4643,49 @@ recursive fn provenSimdChunk(units: const Module[:], m: const Module&, definitio
         return true;
     }
 
-    // Offset reduction: `index = a + k` (`k > 0`) stays in `[index .. index + lane_count)`
+    // Offset reduction: `index = a + k` (`k >= 0`) stays in `[index .. index + lane_count)`
     // without wrapping whenever `[a .. a + k + lane_count)` is proven in bounds without wrapping.
     if depth < 4 {
+        let clean_idx = stripAddZero(units, m, definitions, index);
+        if clean_idx != index {
+            if provenSimdChunk(units, m, definitions, owner, clean_idx, lane_count, facts, depth + 1) {
+                return true;
+            }
+        }
         let add_base, add_k, is_add = matchAddConst(units, m, definitions, index);
         if is_add && add_k <= (0xffffffff as u32) - lane_count {
             if provenSimdChunk(units, m, definitions, owner, add_base, add_k + lane_count, facts, depth + 1) {
                 return true;
             }
         }
+    }
+
+    // Monotonic extend/push or validated span facts: `owner.length >= start + count` without overflow.
+    if owner_binding != 0 {
+        var gfi: i64 = active.len;
+        while gfi > 0 {
+            gfi--;
+            let gf = active[gfi];
+            if gf.grow_owner != 0 && gf.grow_min >= lane_count &&
+                growsOrKeepsLength(m, definitions, owner_binding, gf.grow_owner) {
+                let idx_lo = lengthOwner(units, m, origin(m, definitions, index));
+                if idx_lo != 0 && keepsLength(m, definitions, gf.grow_prev, idx_lo) {
+                    return true;
+                }
+            }
+            if gf.span_owner != 0 && growsOrKeepsLength(m, definitions, owner_binding, gf.span_owner) &&
+                sameTerm(units, m, definitions, index, gf.span_start) {
+                var bs: i64 = 64;
+                if numberRange(units, m, definitions, gf.span_len, active, [], bs).lo >= (lane_count as u64) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Also check `@[invariant(...)]` strided chunks `[row * S + c .. row * S + c + lane_count)`.
+    if provenSimdByInvariant(units, m, definitions, owner, index, lane_count, active) {
+        return true;
     }
 
     // Pattern: `index = b * lane_count` or `b << log2(lane_count)` where `b < owner.length >> log2(lane_count)`
@@ -5402,6 +5598,13 @@ fn pushRangeLoopFacts(units: const Module[:], m: const Module&, definitions: con
     let owner = if receiver == 0 { 0 } else { loopOwner(m, definitions, loop_id, receiver) };
     let end = local(m, loop_.end);
     facts.push(Fact {owner: owner, index: pattern.a, range_end: end, loop_first: loop_.first, loop_end: loop_.end, ..});
+    // Entering a range loop body implies `first < end` (and therefore `owner.length >= 1`).
+    if loop_.first != 0 && loop_.end != 0 {
+        facts.push(Fact {owner: 0, index: 0, comparison: core::Op.less, left: loop_.first, right: loop_.end, ..});
+    }
+    if owner != 0 {
+        facts.push(Fact {owner: 0, index: 0, minimum_owner: owner, minimum: 1, ..});
+    }
     var budget: i64 = 12;
     pushMinBounds(units, m, definitions, loop_id, pattern.a, loop_.end, facts, budget);
 }
@@ -6241,6 +6444,10 @@ recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&,
         }
         if pat.b == 0 { return; }
         let inner = m.pattern(pat.b);
+        if inner.tag == core::PatternTag.constructor || inner.tag == core::PatternTag.product {
+            collectPatternLengthFacts(units, m, definitions, pat.b, val_id, facts, out, count);
+            return;
+        }
         if inner.tag != core::PatternTag.bind { return; }
         let src = origin(m, definitions, val_id);
         var cargs: u32[8] = [0; 8];
@@ -6743,24 +6950,38 @@ fn invariantFieldInterval(units: const Module[:], m: const Module&, base_node: u
 }
 
 // Helper: check if `expr` is strictly less than a term represented by `(binding_opt, base_node_opt, def_u, def_nom, ctor_tag, slot)`.
-fn matchesInvSlotNode(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32, binding_opt: u32, base_node_opt: u32, du: const Module&, def_nom: u32, ctor_tag: u32, slot: u32) -> bool {
+fn matchesInvSlotNode(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32, binding_opt: u32, base_node_opt: u32, du: const Module&, def_nom: u32, ctor_tag: u32, slot: u32, is_len: bool = false) -> bool {
     if expr == 0 || slot == 0xffffffff { return false; }
+    var target_expr = expr;
+    if is_len {
+        target_expr = lengthTargetNode(units, m, origin(m, definitions, expr));
+        if target_expr == 0 { return false; }
+    }
     if binding_opt != 0 {
-        let lb = local(m, expr);
-        if lb != 0 && (lb == binding_opt || aliasesBinding(m, definitions, expr, binding_opt)) { return true; }
+        let lb = local(m, target_expr);
+        if lb != 0 && (lb == binding_opt || aliasesBinding(m, definitions, target_expr, binding_opt) ||
+            (is_len && keepsLength(m, definitions, lb, binding_opt))) { return true; }
     }
     if base_node_opt != 0 {
-        let e = origin(m, definitions, expr);
+        let e = origin(m, definitions, target_expr);
         let en = m.node(e);
-        if en.tag == core::Tag.project && sameTerm(units, m, definitions, en.a, base_node_opt) {
+        if en.tag == core::Tag.project {
             let sp = m.fieldSpelling(m.projection(en.b).field);
-            if sp.present && defSlotFromSpelling(du, def_nom, ctor_tag, sp.value) == slot { return true; }
+            if sp.present && defSlotFromSpelling(du, def_nom, ctor_tag, sp.value) == slot {
+                if sameTerm(units, m, definitions, en.a, base_node_opt) { return true; }
+                let bb = local(m, base_node_opt);
+                let eb = local(m, en.a);
+                if bb != 0 && eb != 0 {
+                    var lp = LengthProof { remaining: 256, path: extractOwnerPath(m, definitions, e), .. };
+                    if keepsLengthWithin(m, definitions, bb, eb, lp) { return true; }
+                }
+            }
         }
     }
     return false;
 }
 
-fn ltInvSlot(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32, binding_opt: u32, base_node_opt: u32, du: const Module&, def_nom: u32, ctor_tag: u32, slot: u32, facts: const Fact[:]) -> bool {
+fn ltInvSlot(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32, binding_opt: u32, base_node_opt: u32, du: const Module&, def_nom: u32, ctor_tag: u32, slot: u32, facts: const Fact[:], is_len: bool = false) -> bool {
     if expr == 0 || slot == 0xffffffff { return false; }
     let eb = local(m, expr);
     var fi: i64 = facts.len;
@@ -6768,28 +6989,28 @@ fn ltInvSlot(units: const Module[:], m: const Module&, definitions: const u32[:]
         fi--;
         let f = facts[fi];
         if f.loop_end != 0 && !f.upper_only && eb != 0 && f.index == eb &&
-            matchesInvSlotNode(units, m, definitions, f.loop_end, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot) {
+            matchesInvSlotNode(units, m, definitions, f.loop_end, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len) {
             return true;
         }
         if f.comparison == core::Op.less &&
             (sameTerm(units, m, definitions, f.left, expr) || hasLeFact(units, m, definitions, expr, f.left, facts)) &&
-            matchesInvSlotNode(units, m, definitions, f.right, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot) {
+            matchesInvSlotNode(units, m, definitions, f.right, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len) {
             return true;
         }
         if f.comparison == core::Op.greater &&
             (sameTerm(units, m, definitions, f.right, expr) || hasLeFact(units, m, definitions, expr, f.right, facts)) &&
-            matchesInvSlotNode(units, m, definitions, f.left, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot) {
+            matchesInvSlotNode(units, m, definitions, f.left, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len) {
             return true;
         }
         if f.comparison == core::Op.less_equal && isStrictlyLessThanNode(units, m, definitions, expr, f.left, facts) &&
-            matchesInvSlotNode(units, m, definitions, f.right, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot) {
+            matchesInvSlotNode(units, m, definitions, f.right, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len) {
             return true;
         }
         if f.comparison == core::Op.greater_equal && isStrictlyLessThanNode(units, m, definitions, expr, f.right, facts) &&
-            matchesInvSlotNode(units, m, definitions, f.left, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot) {
+            matchesInvSlotNode(units, m, definitions, f.left, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len) {
             return true;
         }
-        if f.inv_unit != 0 && (f.inv_unit as i64) <= units.len {
+        if !is_len && f.inv_unit != 0 && (f.inv_unit as i64) <= units.len {
             let fdu .= units[f.inv_unit - 1];
             if (f.inv_index as i64) < fdu.invariants.len {
                 let finv = fdu.invariants[f.inv_index];
@@ -6798,6 +7019,58 @@ fn ltInvSlot(units: const Module[:], m: const Module&, definitions: const u32[:]
                     if finv.cmp_op == 5 && eb != 0 && eb == f.inv_rhs1_b && binding_opt != 0 && f.inv_lhs_b == binding_opt { return true; }
                 }
             }
+        }
+    }
+    return false;
+}
+
+recursive fn ltInvSlotScaled(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32, factor: u32, binding_opt: u32, base_node_opt: u32, du: const Module&, def_nom: u32, ctor_tag: u32, slot: u32, facts: const Fact[:], is_len: bool, depth: i64 = 0) -> bool {
+    if depth > 4 { return false; }
+    if factor <= 1 {
+        return ltInvSlot(units, m, definitions, expr, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, facts, is_len);
+    }
+    // Nested radix decomposition: `expr = u * m + r` (or `(u << s) | r`) with `0 <= r < m`, `factor % m == 0`
+    // and `u < (factor / m) * slot` proves `expr < factor * slot` (e.g. tree children `node * 2`, `node * 2 + 1`).
+    let clean = stripAddZero(units, m, definitions, expr);
+    let add_base, add_r, is_add = matchAddConst(units, m, definitions, clean);
+    let mul_part = if is_add { add_base } else { clean };
+    let rem_r: u32 = if is_add { add_r } else { 0 };
+    let u_expr, mult_m, ok_um = matchSmallMultiple(units, m, definitions, mul_part);
+    if ok_um && mult_m > 1 && rem_r < mult_m && (factor % mult_m) == 0 {
+        if ltInvSlotScaled(units, m, definitions, u_expr, factor / mult_m, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, facts, is_len, depth + 1) {
+            return true;
+        }
+    }
+    let clean_n = m.node(origin(m, definitions, clean));
+    if clean_n.ty == types::u32_type && (clean_n.tag == core::Tag.scalar || clean_n.tag == core::Tag.associated) &&
+        scalarOperator(units, m, clean_n) == core::Op.bit_or {
+        let cb, kb = sameConstU32(m, definitions, clean_n.b);
+        if kb {
+            let ou, om, oko = matchSmallMultiple(units, m, definitions, clean_n.a);
+            if oko && om > 1 && (om & (om - 1)) == 0 && cb < om && (factor % om) == 0 {
+                if ltInvSlotScaled(units, m, definitions, ou, factor / om, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, facts, is_len, depth + 1) {
+                    return true;
+                }
+            }
+        }
+    }
+    let eb = local(m, expr);
+    var fi: i64 = facts.len;
+    while fi > 0 {
+        fi--;
+        let f = facts[fi];
+        var lim: u32 = 0;
+        if f.loop_end != 0 && !f.upper_only && eb != 0 && f.index == eb {
+            lim = f.loop_end;
+        } else if f.comparison == core::Op.less && (sameTerm(units, m, definitions, f.left, expr) || hasLeFact(units, m, definitions, expr, f.left, facts)) {
+            lim = f.right;
+        } else if f.comparison == core::Op.greater && (sameTerm(units, m, definitions, f.right, expr) || hasLeFact(units, m, definitions, expr, f.right, facts)) {
+            lim = f.left;
+        }
+        if lim == 0 { continue; }
+        let lbase, lmul, okm = matchSmallMultiple(units, m, definitions, lim);
+        if okm && lmul == factor && matchesInvSlotNode(units, m, definitions, lbase, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len) {
+            return true;
         }
     }
     return false;
@@ -6983,6 +7256,37 @@ fn checkInvProvesIndex(units: const Module[:], m: const Module&, definitions: co
             }
         }
     }
+    // Case F2: Strided SoA product invariant `arr.length >= count_or_len * K` (or `==`, constant `K >= 1`)
+    // => `arr[row * S + c]` (or `arr[row * S]`) for `K % S == 0`, `row < count_or_len * (K / S)`, `0 <= c < S`!
+    if inv.rhs_op == 3 && owner_is_lhs && (inv.cmp_op == 1 || inv.cmp_op == 5 || inv.cmp_op == 6) {
+        var count_slot: u32 = 0xffffffff;
+        var count_b: u32 = 0;
+        var count_is_len = false;
+        var stride_k: u32 = 0;
+        if inv.rhs1_slot != 0xffffffff && inv.rhs2_slot == 0xffffffff && inv.rhs2_const >= 1 {
+            count_slot = inv.rhs1_slot; count_b = b_r1; count_is_len = inv.rhs1_is_len; stride_k = inv.rhs2_const;
+        } else if inv.rhs2_slot != 0xffffffff && inv.rhs1_slot == 0xffffffff && inv.rhs1_const >= 1 {
+            count_slot = inv.rhs2_slot; count_b = b_r2; count_is_len = inv.rhs2_is_len; stride_k = inv.rhs1_const;
+        }
+        if count_slot != 0xffffffff && stride_k >= 1 {
+            let idx_clean = stripAddZero(units, m, definitions, index);
+            let add_base, add_c, is_add = matchAddConst(units, m, definitions, idx_clean);
+            let prod_expr = if is_add { add_base } else { idx_clean };
+            let off_c: u32 = if is_add { add_c } else { 0 };
+            let row_expr, mult_s, okm = matchSmallMultiple(units, m, definitions, prod_expr);
+            if okm && mult_s >= 1 && off_c < mult_s && (stride_k % mult_s) == 0 {
+                let factor = stride_k / mult_s;
+                if ltInvSlotScaled(units, m, definitions, row_expr, factor, count_b, base_node, du, def_nom, ctor_tag, count_slot, facts, count_is_len) {
+                    return true;
+                }
+            } else if !is_add && stride_k >= 1 {
+                // Direct `arr[row]` when `row < count_or_len` and `stride_k >= 1`.
+                if ltInvSlot(units, m, definitions, index, count_b, base_node, du, def_nom, ctor_tag, count_slot, facts, count_is_len) {
+                    return true;
+                }
+            }
+        }
+    }
     // Case G: Bitset / packed-word shift invariant `words.length >= (count + C) >> S` (with `C >= (1 << S) - 1`) => `words[i >> S]` for `i < count`!
     if inv.rhs_op == 4 && owner_is_lhs && (inv.cmp_op == 1 || inv.cmp_op == 5 || inv.cmp_op == 6) &&
         !inv.rhs1_is_len && inv.rhs1_slot != 0xffffffff && inv.rhs2_slot == 0xffffffff && inv.rhs2_shift <= 30 {
@@ -6992,6 +7296,112 @@ fn checkInvProvesIndex(units: const Module[:], m: const Module&, definitions: co
             if sh_ok && sh_c == inv.rhs2_shift &&
                 ltInvSlot(units, m, definitions, idx_n.a, b_r1, base_node, du, def_nom, ctor_tag, inv.rhs1_slot, facts) {
                 return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn provenByInvariantField(units: const Module[:], m: const Module&, definitions: const u32[:], base_node: u32, proj_id: u32, index: u32, facts: const Fact[:]) -> bool {
+    let proj = m.projection(proj_id);
+    let sp = m.fieldSpelling(proj.field);
+    let def_u, def_nom = findNominalDefByType(units, m, m.typeOf(base_node));
+    if def_u == 0 || !sp.present { return false; }
+    let du .= units[def_u - 1];
+    let ctors = du.nominalConstructors(def_nom);
+    var ctor_tag: u32 = 0;
+    var have_tag = ctors.len == 1;
+    if !have_tag && proj.variants.len == 1 {
+        ctor_tag = m.projection_variants[proj.variants.start].tag;
+        have_tag = true;
+    }
+    if !have_tag { return false; }
+    let o_slot = defSlotFromSpelling(du, def_nom, ctor_tag, sp.value);
+    if o_slot == 0xffffffff { return false; }
+    for inv in du.invariants {
+        if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
+        let is_lhs = inv.lhs_is_len && inv.lhs_slot == o_slot;
+        let is_r1 = inv.rhs1_is_len && inv.rhs1_slot == o_slot;
+        if !is_lhs && !is_r1 { continue; }
+        if checkInvProvesIndex(units, m, definitions, inv, du, def_nom, ctor_tag, base_node, 0, 0, 0, is_lhs, is_r1, index, facts) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn checkInvProvesSimd(units: const Module[:], m: const Module&, definitions: const u32[:], inv: core::Invariant, du: const Module&, def_nom: u32, ctor_tag: u32, base_node: u32, b_r1: u32, b_r2: u32, index: u32, lane_count: u32, facts: const Fact[:]) -> bool {
+    if inv.rhs_op == 3 && inv.lhs_is_len && (inv.cmp_op == 1 || inv.cmp_op == 5 || inv.cmp_op == 6) {
+        var count_slot: u32 = 0xffffffff;
+        var count_b: u32 = 0;
+        var count_is_len = false;
+        var stride_k: u32 = 0;
+        if inv.rhs1_slot != 0xffffffff && inv.rhs2_slot == 0xffffffff && inv.rhs2_const >= lane_count {
+            count_slot = inv.rhs1_slot; count_b = b_r1; count_is_len = inv.rhs1_is_len; stride_k = inv.rhs2_const;
+        } else if inv.rhs2_slot != 0xffffffff && inv.rhs1_slot == 0xffffffff && inv.rhs1_const >= lane_count {
+            count_slot = inv.rhs2_slot; count_b = b_r2; count_is_len = inv.rhs2_is_len; stride_k = inv.rhs1_const;
+        }
+        if count_slot != 0xffffffff && stride_k >= lane_count {
+            let idx_clean = stripAddZero(units, m, definitions, index);
+            let add_base, add_c, is_add = matchAddConst(units, m, definitions, idx_clean);
+            let prod_expr = if is_add { add_base } else { idx_clean };
+            let off_c: u32 = if is_add { add_c } else { 0 };
+            let row_expr, mult_s, okm = matchSmallMultiple(units, m, definitions, prod_expr);
+            if okm && mult_s >= lane_count && off_c <= mult_s - lane_count && (stride_k % mult_s) == 0 {
+                let factor = stride_k / mult_s;
+                if ltInvSlotScaled(units, m, definitions, row_expr, factor, count_b, base_node, du, def_nom, ctor_tag, count_slot, facts, count_is_len) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn provenSimdByInvariant(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, lane_count: u32, facts: const Fact[:]) -> bool {
+    let owner_b = local(m, owner);
+    if owner_b != 0 {
+        var fi: i64 = facts.len;
+        while fi > 0 {
+            fi--;
+            let f = facts[fi];
+            if f.inv_unit == 0 || (f.inv_unit as i64) > units.len { continue; }
+            let du .= units[f.inv_unit - 1];
+            if (f.inv_index as i64) >= du.invariants.len { continue; }
+            let inv = du.invariants[f.inv_index];
+            if inv.lhs_is_len && f.inv_lhs_b != 0 && keepsLength(m, definitions, owner_b, f.inv_lhs_b) {
+                if checkInvProvesSimd(units, m, definitions, inv, du, inv.nominal_index, inv.ctor_tag, 0, f.inv_rhs1_b, f.inv_rhs2_b, index, lane_count, facts) {
+                    return true;
+                }
+            }
+        }
+    }
+    let o_src = origin(m, definitions, owner);
+    let on = m.node(o_src);
+    if on.tag == core::Tag.project {
+        let proj = m.projection(on.b);
+        let sp = m.fieldSpelling(proj.field);
+        let def_u, def_nom = findNominalDefByType(units, m, m.typeOf(on.a));
+        if def_u != 0 && sp.present {
+            let du .= units[def_u - 1];
+            let ctors = du.nominalConstructors(def_nom);
+            var ctor_tag: u32 = 0;
+            var have_tag = ctors.len == 1;
+            if !have_tag && proj.variants.len == 1 {
+                ctor_tag = m.projection_variants[proj.variants.start].tag;
+                have_tag = true;
+            }
+            if have_tag {
+                let o_slot = defSlotFromSpelling(du, def_nom, ctor_tag, sp.value);
+                if o_slot != 0xffffffff {
+                    for inv in du.invariants {
+                        if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
+                        if inv.lhs_is_len && inv.lhs_slot == o_slot &&
+                            checkInvProvesSimd(units, m, definitions, inv, du, def_nom, ctor_tag, on.a, 0, 0, index, lane_count, facts) {
+                            return true;
+                        }
+                    }
+                }
             }
         }
     }
@@ -7022,33 +7432,7 @@ fn provenByInvariant(units: const Module[:], m: const Module&, definitions: cons
     let o_src = origin(m, definitions, owner);
     let on = m.node(o_src);
     if on.tag == core::Tag.project {
-        let proj = m.projection(on.b);
-        let sp = m.fieldSpelling(proj.field);
-        let def_u, def_nom = findNominalDefByType(units, m, m.typeOf(on.a));
-        if def_u != 0 && sp.present {
-            let du .= units[def_u - 1];
-            let ctors = du.nominalConstructors(def_nom);
-            var ctor_tag: u32 = 0;
-            var have_tag = ctors.len == 1;
-            if !have_tag && proj.variants.len == 1 {
-                ctor_tag = m.projection_variants[proj.variants.start].tag;
-                have_tag = true;
-            }
-            if have_tag {
-                let o_slot = defSlotFromSpelling(du, def_nom, ctor_tag, sp.value);
-                if o_slot != 0xffffffff {
-                    for inv in du.invariants {
-                        if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
-                        let is_lhs = inv.lhs_is_len && inv.lhs_slot == o_slot;
-                        let is_r1 = inv.rhs1_is_len && inv.rhs1_slot == o_slot;
-                        if !is_lhs && !is_r1 { continue; }
-                        if checkInvProvesIndex(units, m, definitions, inv, du, def_nom, ctor_tag, on.a, 0, 0, 0, is_lhs, is_r1, index, facts) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
+        return provenByInvariantField(units, m, definitions, on.a, on.b, index, facts);
     }
     return false;
 }
@@ -7250,15 +7634,50 @@ fn proveInvariantAtom(units: const Module[:], m: const Module&, definitions: con
             if r2_iv.hi == 0 && boundedByLength(units, m, definitions, extractOwnerPath(m, definitions, ln), r1n, facts) { return 1; }
         }
     }
-    // `cells.length == width * height`: if `cells = @array.fill (width * height) _` and `r1_iv.hi * r2_iv.hi <= 0xffffffff`
-    if inv.rhs_op == 3 && inv.lhs_is_len && ln != 0 && r1n != 0 && r2n != 0 && (inv.cmp_op == 1 || inv.cmp_op == 6) {
-        let fl = arrayFillOrGenLenArg(m, definitions, ln);
+    // `cells.length == width * height` OR `arr.length == count_or_len * K` (constant K):
+    // prove via `ownerExactLengthNode` when U32 multiply cannot overflow (`r1_iv.hi * r2_iv.hi <= 0xffffffff`).
+    if inv.rhs_op == 3 && inv.lhs_is_len && ln != 0 && (inv.cmp_op == 1 || inv.cmp_op == 6) &&
+        r1_iv.hi <= 0xffffffff && r2_iv.hi <= 0xffffffff && r1_iv.hi * r2_iv.hi <= 0xffffffff {
+        var fl = ownerExactLengthNode(units, m, definitions, ln);
+        if fl == 0 {
+            let lb = local(m, ln);
+            if lb != 0 {
+                for ef in facts {
+                    if ef.exact_len_owner != 0 && ef.exact_len_start == 0 && ef.exact_len_node != 0 &&
+                        keepsLength(m, definitions, lb, ef.exact_len_owner) {
+                        fl = ef.exact_len_node;
+                        break;
+                    }
+                }
+            }
+        }
         if fl != 0 {
             let fn_ = m.node(origin(m, definitions, fl));
-            if fn_.ty == types::u32_type && scalarOperator(units, m, fn_) == core::Op.mul && r1_iv.hi * r2_iv.hi <= 0xffffffff {
-                if (sameTerm(units, m, definitions, fn_.a, r1n) && sameTerm(units, m, definitions, fn_.b, r2n)) ||
-                   (sameTerm(units, m, definitions, fn_.a, r2n) && sameTerm(units, m, definitions, fn_.b, r1n)) {
-                    return 1;
+            if fn_.ty == types::u32_type && scalarOperator(units, m, fn_) == core::Op.mul {
+                if r1n != 0 && r2n != 0 && !inv.rhs1_is_len && !inv.rhs2_is_len {
+                    if (sameTerm(units, m, definitions, fn_.a, r1n) && sameTerm(units, m, definitions, fn_.b, r2n)) ||
+                       (sameTerm(units, m, definitions, fn_.a, r2n) && sameTerm(units, m, definitions, fn_.b, r1n)) {
+                        return 1;
+                    }
+                } else {
+                    var cnt_n: u32 = 0;
+                    var cnt_is_len = false;
+                    var k_const: u32 = 0;
+                    if r1n != 0 && inv.rhs2_slot == 0xffffffff { cnt_n = r1n; cnt_is_len = inv.rhs1_is_len; k_const = inv.rhs2_const; }
+                    else if r2n != 0 && inv.rhs1_slot == 0xffffffff { cnt_n = r2n; cnt_is_len = inv.rhs2_is_len; k_const = inv.rhs1_const; }
+                    if cnt_n != 0 && k_const >= 1 {
+                        let mb, mm, okm = matchSmallMultiple(units, m, definitions, fl);
+                        if okm && mm == k_const {
+                            if !cnt_is_len && sameTerm(units, m, definitions, mb, cnt_n) { return 1; }
+                            if cnt_is_len {
+                                let lo = lengthOwner(units, m, origin(m, definitions, mb));
+                                let cb = local(m, cnt_n);
+                                if lo != 0 && cb != 0 && keepsLength(m, definitions, cb, lo) { return 1; }
+                                let ce = ownerExactLengthNode(units, m, definitions, cnt_n);
+                                if ce != 0 && sameTerm(units, m, definitions, mb, ce) { return 1; }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -7774,8 +8193,8 @@ fn indexCandidates(m: const Module&) -> u32 {
             if op == collections::Op.get || op == collections::Op.set || op == collections::Op.slice || simdOpLaneCount(op) != 0 { count += 1; }
         } else if n.tag == core::Tag.storage {
             let op, e = ops::opFromCode(n.c);
-            if e == err::Error.none && (op == ops::Op.read || op == ops::Op.at || op == ops::Op.link || op == ops::Op.view || op == ops::Op.index || op == ops::Op.swap || op == ops::Op.replace_at) { count += 1; }
-        } else if n.tag == core::Tag.update { count += 1; }
+            if e == err::Error.none && (op == ops::Op.read || op == ops::Op.at || op == ops::Op.link || op == ops::Op.view || op == ops::Op.suffix_view || op == ops::Op.index || op == ops::Op.swap || op == ops::Op.replace_at) { count += 1; }
+        } else if n.tag == core::Tag.update || n.tag == core::Tag.construct { count += 1; }
     }
     return count;
 }
@@ -8125,7 +8544,6 @@ fn arrayConstructor(units: const Module[:], m: const Module&, id: u32, op: colle
         let args = info.arguments;
         if args.len != 2 { return 0, 0; }
         if op == collections::Op.generate && m.node(args[1]).tag != core::Tag.closure { return 0, 0; }
-        if op == collections::Op.fill && m.typeOf(args[1]) != types::u32_type { return 0, 0; }
         let target = referenceTarget(units, m, info.target);
         if target.binding == 0 { return 0, 0; }
         let defining .= units[target.unit - 1];
@@ -8197,6 +8615,74 @@ fn positionCount(units: const Module[:], m: const Module&, id: u32) -> u32 {
 // A complete fill of the form out[i] := i is another way to generate
 // indices. Requiring exactly one statement rules out skips and early exits.
 // The allocation and loop must cover exactly the same interval.
+// Verifies that a carried `#[U32]` binding in a range loop only appends
+// the loop variable `idx_b` (via push/push_sized/push_front) or stays unchanged.
+recursive fn onlyPushesLoopIndex(units: const Module[:], m: const Module&, iter_b: u32, cur_b: u32, idx_b: u32, depth: i64 = 0) -> bool {
+    if cur_b == 0 || depth > 12 { return false; }
+    if cur_b == iter_b { return true; }
+    let init = m.binding(cur_b).initializer;
+    if init != 0 {
+        let vn = m.node(init);
+        if vn.tag == core::Tag.reference {
+            return onlyPushesLoopIndex(units, m, iter_b, local(m, init), idx_b, depth + 1);
+        }
+        if vn.tag == core::Tag.storage &&
+            (vn.c == ops::opCode(ops::Op.push) || vn.c == ops::opCode(ops::Op.push_sized) || vn.c == ops::opCode(ops::Op.push_front)) {
+            let ch = m.children(init);
+            if ch.len >= 2 && local(m, ch[1]) == idx_b {
+                return onlyPushesLoopIndex(units, m, iter_b, local(m, ch[0]), idx_b, depth + 1);
+            }
+        }
+        if vn.tag == core::Tag.call || vn.tag == core::Tag.apply {
+            var cargs: u32[8] = [0; 8];
+            var cargc: i64 = 0;
+            let target = collectionCallTarget(units, m, init, cargs[..], cargc);
+            if target.binding != 0 && cargc == 2 && fixedAppend(units, m, target, cargs[..cargc]) == 1 && local(m, cargs[1]) == idx_b {
+                return onlyPushesLoopIndex(units, m, iter_b, local(m, cargs[0]), idx_b, depth + 1);
+            }
+        }
+        return false;
+    }
+    for merge in m.merges {
+        if merge.result == cur_b {
+            return onlyPushesLoopIndex(units, m, iter_b, merge.then_binding, idx_b, depth + 1) &&
+                onlyPushesLoopIndex(units, m, iter_b, merge.else_binding, idx_b, depth + 1);
+        }
+    }
+    return false;
+}
+
+fn collectPushedRangeIndices(units: const Module[:], m: const Module&, id: u32, facts: Fact[>..<]&) {
+    let loop_ = m.loopInfo(id);
+    if loop_.kind != core::LoopKind.range || loop_.pattern == 0 || loop_.end == 0 { return; }
+    let pattern = m.pattern(loop_.pattern);
+    if pattern.tag != core::PatternTag.bind || pattern.a == 0 { return; }
+    let idx_b = pattern.a;
+    for carry, ordinal in m.loopCarries(id) {
+        let elem = storage::readableElement(m.types, m.binding(carry.incoming).ty);
+        if !elem.present || elem.value != types::u32_type { continue; }
+        let inc_init = m.binding(carry.incoming).initializer;
+        if inc_init == 0 { continue; }
+        let inc_n = m.node(inc_init);
+        let starts_empty = (inc_n.tag == core::Tag.array && inc_n.b == 0) ||
+            (inc_n.tag == core::Tag.storage && inc_n.c == ops::opCode(ops::Op.with_capacity));
+        if !starts_empty { continue; }
+        if !onlyPushesLoopIndex(units, m, carry.iteration, carry.backedge, idx_b) { continue; }
+        var breaks_ok = true;
+        for bnode, bid in m.nodes {
+            if bnode.tag != core::Tag.break_ || bnode.a != id { continue; }
+            let vals = m.breakValues(bid as u32);
+            if ordinal >= vals.len || !onlyPushesLoopIndex(units, m, carry.iteration, local(m, vals[ordinal]), idx_b) {
+                breaks_ok = false;
+                break;
+            }
+        }
+        if breaks_ok {
+            facts.push(Fact { owner: 0, index: 0, element_source: carry.outgoing, element_limit: loop_.end, .. });
+        }
+    }
+}
+
 fn filledIndices(units: const Module[:], m: const Module&, id: u32) -> u32, u32 {
     let loop_ = m.loopInfo(id);
     let carries = m.loopCarries(id);
@@ -8527,29 +9013,56 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
         if failure.node != 0 { facts.resize(entry_saved, Fact {0, 0, ..}); return failure; }
         let n = m.node(id);
         if ordered && n.tag == core::Tag.bind && definitions[n.a] == n.b {
+            let bn = m.node(n.b);
+            // Record monotonic post-length spans from `@storage.extend` and `@storage.push*`.
+            if bn.tag == core::Tag.storage {
+                let sargs = m.children(n.b);
+                if (bn.c == ops::opCode(ops::Op.push) || bn.c == ops::opCode(ops::Op.push_sized) ||
+                    bn.c == ops::opCode(ops::Op.push_front)) && sargs.len >= 1 {
+                    let prev_b = local(m, sargs[0]);
+                    if prev_b != 0 {
+                        facts.push(Fact { owner: 0, index: 0, grow_owner: n.a, grow_prev: prev_b, grow_min: 1, .. });
+                    }
+                } else if bn.c == ops::opCode(ops::Op.extend) && sargs.len >= 2 {
+                    let prev_b = local(m, sargs[0]);
+                    if prev_b != 0 {
+                        var b_ext: i64 = 64;
+                        let more_iv = lengthRange(units, m, definitions, sargs[1], facts[..], b_ext);
+                        if more_iv.lo > 0 && more_iv.lo <= 0x10000000 {
+                            facts.push(Fact { owner: 0, index: 0, grow_owner: n.a, grow_prev: prev_b, grow_min: more_iv.lo as u32, .. });
+                        }
+                    }
+                }
+            }
             let count, callback = generator(units, m, n.b);
             var length = count;
             var limit = generatedLimit(units, m, definitions, count, callback, facts[..]);
-            if callback == 0 && m.node(n.b).tag == core::Tag.call {
+            if callback == 0 && bn.tag == core::Tag.call {
                 var budget: i64 = 128;
                 if storage::arrayElement(m.types, m.typeOf(n.b)).present {
                     let source = appendArgument(units, m, n.b);
                     if source != 0 { recordAppend(units, m, definitions, source, n.a, facts); }
                 }
                 limit = returnedPermutationLimit(units, m, n.b, budget, 0);
-                length = limit;
+                if limit != 0 { length = limit; }
             }
-            // Zero is below every nonempty length. Empty arrays have no elements.
+            // Record exact length for any `@array.fill` / `Array.create` (all element types);
+            // additionally record `element_limit = size` when filling a `U32` array with `0u32`.
             if limit == 0 && callback == 0 {
                 let size, seed = arrayConstructor(units, m, n.b, collections::Op.fill);
                 if size != 0 {
-                    let value, known = sameConstU32(m, definitions, seed);
-                    if known && value == 0 { length = size; limit = size; }
+                    length = size;
+                    if m.typeOf(seed) == types::u32_type {
+                        let value, known = sameConstU32(m, definitions, seed);
+                        if known && value == 0 { limit = size; }
+                    }
                 }
             }
             if limit != 0 {
                 facts.push(Fact {owner: 0, index: 0, element_source: n.a, element_limit: limit,
                     exact_len_owner: n.a, exact_len_node: length, ..});
+            } else if length != 0 {
+                facts.push(Fact {owner: 0, index: 0, exact_len_owner: n.a, exact_len_node: length, ..});
             }
         }
         // Independent batch items may execute in parallel. Only subsequent
@@ -8568,6 +9081,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             if ordered && m.loopInfo(id).kind == core::LoopKind.range {
                 let source, limit = filledIndices(units, m, id);
                 if source != 0 { facts.push(Fact {owner: 0, index: 0, element_source: source, element_limit: limit, ..}); }
+                collectPushedRangeIndices(units, m, id, facts);
             }
             if ordered && m.loopInfo(id).kind == core::LoopKind.array {
                 let body .= m.body(pass.caller);
@@ -8691,7 +9205,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             } else if op == collections::Op.slice {
                 let args = m.children(id);
                 if args.len >= 3 && !staleLength(pass, m, definitions, facts[..], args[2]) {
-                    let failed = viewAccess(units, m, definitions, id, args[0], args[1], args[2], facts[..]);
+                    let failed = sliceAccess(units, m, definitions, id, args[0], args[1], args[2], facts[..]);
                     if failed.node == 0 { squid_direct_proven::markProven(m.unit, id); }
                 }
             } else {
@@ -8810,6 +9324,27 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 }
                 return Failure {..};
             }
+            if pass.end == 0 && error == err::Error.none && operation == ops::Op.suffix_view {
+                let child = visitEdges(pass, units, graph, definitions, vertex, facts, depth);
+                if child.node != 0 { return child; }
+                let args = m.children(id);
+                if args.len >= 2 {
+                    let owner = args[0];
+                    let start = args[1];
+                    let owner_b = local(m, owner);
+                    let path = extractOwnerPath(m, definitions, owner);
+                    let inv_pos = lastPathInvalidation(m, definitions, path, facts[..]);
+                    let active = facts[if inv_pos >= 0 { inv_pos + 1 } else { 0 }..];
+                    var bud: i64 = 128;
+                    let lr = lengthRange(units, m, definitions, owner, facts[..], bud);
+                    let sr = numberRange(units, m, definitions, start, facts[..], [], bud);
+                    if sr.hi <= lr.lo || isLeOwnerLenTerm(units, m, definitions, owner, owner_b, start, active) ||
+                        boundedByLength(units, m, definitions, path, start, active) {
+                        squid_direct_proven::markProven(m.unit, id);
+                    }
+                }
+                return Failure {..};
+            }
             if error == err::Error.none {
                 var mutates_len = false;
                 match operation {
@@ -8871,10 +9406,26 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                                 else if pos.lo >= (lit_len as u64) && !pass.opportunistic { return Failure {node: id, impossible: true, selector: ordinal as u32, ..}; }
                             }
                         }
+                        if !step_ok && step.source_type != 0 {
+                            let min_opt = storage::minLengthOf(m.types, step.source_type);
+                            if min_opt.present {
+                                var b_min: i64 = 128;
+                                let pos = numberRange(units, m, definitions, step.index, facts[..], [], b_min);
+                                if pos.hi < (min_opt.value as u64) { step_ok = true; }
+                            }
+                        }
                         if !step_ok {
                             let p = updatePrefixOwnerPath(m, definitions, id, ordinal);
                             if provenPath(units, m, definitions, p, step.source_type, step.index, facts[..]) ||
                                 inferMinimum(pass, m, definitions, p, step.index, facts[..], id) {
+                                step_ok = true;
+                            }
+                        }
+                        if !step_ok && ordinal == 1 && selectors[0].kind == core::UpdateKind.field {
+                            let p = updatePrefixOwnerPath(m, definitions, id, ordinal);
+                            let inv_pos = lastPathInvalidation(m, definitions, p, facts[..]);
+                            let active = facts[if inv_pos >= 0 { inv_pos + 1 } else { 0 }..];
+                            if provenByInvariantField(units, m, definitions, root, selectors[0].projection, step.index, active) {
                                 step_ok = true;
                             }
                         }

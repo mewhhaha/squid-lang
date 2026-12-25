@@ -12,6 +12,7 @@ import check.core;
 import check.types;
 import check.storage_types;
 import check.storage_ops;
+import check.typed_staging;
 import backend.collection_ops;
 import direct.function;
 import reuse.principal_interface;
@@ -102,6 +103,17 @@ fn scalarMethod(units: const Module[:], m: const Module&, carrier: u32, member: 
     return if primitive.kind == core::PrimitiveKind.scalar { primitive.op } else { core::Op.none };
 }
 
+fn bitCover(v: u64) -> u64 {
+    var x = v;
+    x |= x >> 1;
+    x |= x >> 2;
+    x |= x >> 4;
+    x |= x >> 8;
+    x |= x >> 16;
+    x |= x >> 32;
+    return x;
+}
+
 fn arithmetic(op: Op, left: Interval, right: Interval, max_value: u64) -> Interval {
     match op {
         add => {
@@ -117,28 +129,63 @@ fn arithmetic(op: Op, left: Interval, right: Interval, max_value: u64) -> Interv
             if left.hi <= max_value / right.hi { return Interval {left.lo * right.lo, left.hi * right.hi}; }
         },
         div => {
-            if right.lo > 0 { return Interval {left.lo / right.hi, left.hi / right.lo}; }
+            // Evaluation traps on zero, so every resulting divisor is >= max(right.lo, 1).
+            if right.hi > 0 {
+                let d_lo = if right.lo > 0 { right.lo } else { 1 };
+                return Interval {left.lo / right.hi, left.hi / d_lo};
+            }
         },
         rem => {
             // Evaluation can trap on zero, but every resulting value is
             // below its divisor and no greater than the dividend.
-            if right.hi > 0 { return Interval {0, min(left.hi, right.hi - 1)}; }
+            if right.hi > 0 {
+                if left.hi < right.lo { return Interval {left.lo, left.hi}; }
+                return Interval {0, min(left.hi, right.hi - 1)};
+            }
         },
-        bit_and => { return Interval {0, min(left.hi, right.hi)}; },
+        bit_and => {
+            if left.lo == left.hi && right.lo == right.hi {
+                let v = left.lo & right.lo;
+                return Interval {v, v};
+            }
+            return Interval {0, min(left.hi, right.hi)};
+        },
+        bit_or => {
+            if left.lo == left.hi && right.lo == right.hi {
+                let v = left.lo | right.lo;
+                return Interval {v, v};
+            }
+            let hi_cov = bitCover(left.hi | right.hi);
+            let hi_sum = if right.hi <= max_value && left.hi <= max_value - right.hi { left.hi + right.hi } else { max_value };
+            return Interval {max(left.lo, right.lo), min(max_value, min(hi_cov, hi_sum))};
+        },
+        bit_xor => {
+            if left.lo == left.hi && right.lo == right.hi {
+                let v = left.lo ^ right.lo;
+                return Interval {v, v};
+            }
+            return Interval {0, min(max_value, bitCover(left.hi | right.hi))};
+        },
         min => { return Interval {min(left.lo, right.lo), min(left.hi, right.hi)}; },
         max => { return Interval {max(left.lo, right.lo), max(left.hi, right.hi)}; },
         shift_right => {
+            let width_mask: u64 = if max_value == 0xffffffffffffffff { 63 } else { 31 };
             if right.lo == right.hi {
-                let width_mask:u64 = if max_value == 0xffffffffffffffff {63} else {31};
                 let shift = (right.lo & width_mask) as u32;
                 return Interval {left.lo >> shift, left.hi >> shift};
             }
+            if right.hi <= width_mask {
+                return Interval {left.lo >> (right.hi as u32), left.hi >> (right.lo as u32)};
+            }
+            return Interval {0, left.hi};
         },
         shift_left => {
             let width_mask: u64 = if max_value == 0xffffffffffffffff { 63 } else { 31 };
             if right.lo == right.hi {
                 let shift = (right.lo & width_mask) as u32;
                 if left.hi <= max_value >> shift { return Interval {left.lo << shift, left.hi << shift}; }
+            } else if right.hi <= width_mask && left.hi <= (max_value >> (right.hi as u32)) {
+                return Interval {left.lo << (right.lo as u32), left.hi << (right.hi as u32)};
             } else if left.lo == 1 && left.hi == 1 {
                 return Interval {1, (1 as u64) << (width_mask as u32)};
             }
@@ -407,6 +454,189 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
     return value;
 }
 
+// Exact floor upper bound in U32 for an IEEE-754 F32 bit pattern.
+// Returns (floor_hi, valid); NaN and +Inf return (0, false), <= 0.0 returns (0, true).
+fn f32BitsFloorU32(bits: u32) -> u64, bool {
+    let sign = bits >> 31;
+    let exp = (bits >> 23) & 0xff;
+    let mant = bits & 0x7fffff;
+    if exp == 0xff {
+        if sign == 1 && mant == 0 { return 0, true; }
+        return 0, false;
+    }
+    if sign == 1 || exp < 127 { return 0, true; }
+    let shift = (exp as i32) - 127;
+    if shift >= 32 { return 0, false; }
+    let sig: u64 = ((1 as u64) << 23) | (mant as u64);
+    if shift >= 23 { return sig << ((shift - 23) as u32), true; }
+    return sig >> ((23 - shift) as u32), true;
+}
+
+struct FloatArgBound { binding: u32 = 0, hi: u64 = 0, valid: bool = false }
+struct FloatArgBounds { items: FloatArgBound[4] = [FloatArgBound {}; 4], len: i64 = 0 }
+
+// Sound upper bound for `i32.trunc_sat_f32_u(expr)` (maps NaN and <= 0.0 to 0).
+// Every finite upper bound `hi` on `min`/`clamp`/`floor`/`trunc`/literal/exact `U32.to_f32`
+// yields `i32.trunc_sat_f32_u(expr) <= hi` unconditionally, even on NaN inputs.
+recursive fn floatUpperBoundU32(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:], substitutions: ArgumentRanges, fsubs: FloatArgBounds, budget: i64&, depth: i64 = 0) -> u64, bool {
+    if id == 0 || depth > 8 || budget <= 0 { return 0, false; }
+    budget--;
+    let src = origin(m, definitions, id);
+    if src == 0 { return 0, false; }
+    let n = m.node(src);
+    if n.tag == core::Tag.reference {
+        let b = local(m, src);
+        for i in 0..fsubs.len {
+            if fsubs.items[i].binding == b {
+                if fsubs.items[i].valid { return fsubs.items[i].hi, true; }
+                return 0, false;
+            }
+        }
+        let target = referenceTarget(units, m, m.reference(src));
+        if target.binding != 0 {
+            let defining .= units[target.unit - 1];
+            let symbol = defining.binding(target.binding);
+            let body .= defining.body(target.binding);
+            if symbol.kind == iface::Kind.global && body && !body.is_function {
+                let init = squid_direct_function::scratchReturned(defining, body.root);
+                if init != 0 {
+                    return floatUpperBoundU32(units, defining, [], init, [], ArgumentRanges {}, FloatArgBounds {}, budget, depth + 1);
+                }
+            }
+        }
+        return 0, false;
+    }
+    if n.tag == core::Tag.constant && n.ty == types::f32_type {
+        return f32BitsFloorU32(n.a);
+    }
+    if n.tag == core::Tag.scalar || n.tag == core::Tag.associated {
+        let op = scalarOperator(units, m, n);
+        if (op == core::Op.convert_u32_f32 || op == core::Op.numeric_convert) && isUnsignedTypeIn(m.types, m.typeOf(n.a)) {
+            let iv = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget);
+            // U32 values <= 2^24 are exact in IEEE-754 F32 (never round upward).
+            if iv.hi <= 16777216 { return iv.hi, true; }
+            return 0, false;
+        }
+        if op == core::Op.floor || op == core::Op.trunc {
+            return floatUpperBoundU32(units, m, definitions, n.a, facts, substitutions, fsubs, budget, depth + 1);
+        }
+        if op == core::Op.min {
+            let ha, oka = floatUpperBoundU32(units, m, definitions, n.a, facts, substitutions, fsubs, budget, depth + 1);
+            let hb, okb = floatUpperBoundU32(units, m, definitions, n.b, facts, substitutions, fsubs, budget, depth + 1);
+            if oka && okb { return min(ha, hb), true; }
+            if oka { return ha, true; }
+            if okb { return hb, true; }
+            return 0, false;
+        }
+    }
+    if n.tag == core::Tag.if_value {
+        let mx, my, is_min = matchMinExpr(units, m, definitions, src);
+        if is_min {
+            let ha, oka = floatUpperBoundU32(units, m, definitions, mx, facts, substitutions, fsubs, budget, depth + 1);
+            let hb, okb = floatUpperBoundU32(units, m, definitions, my, facts, substitutions, fsubs, budget, depth + 1);
+            if oka && okb { return min(ha, hb), true; }
+            if oka { return ha, true; }
+            if okb { return hb, true; }
+            return 0, false;
+        }
+        // Polymorphic `if a <= b then a else b` (or `a < b`, `b >= a`, `b > a`) inside generic `min`/`clamp`.
+        let cop, ca, cb = genericCmpOp(units, m, n.a, types::f32_type);
+        if cop != core::Op.none {
+            let is_min_if =
+                ((cop == core::Op.less || cop == core::Op.less_equal) &&
+                    sameTerm(units, m, definitions, ca, n.b) && sameTerm(units, m, definitions, cb, n.c)) ||
+                ((cop == core::Op.greater || cop == core::Op.greater_equal) &&
+                    sameTerm(units, m, definitions, cb, n.b) && sameTerm(units, m, definitions, ca, n.c));
+            if is_min_if {
+                let ha, oka = floatUpperBoundU32(units, m, definitions, n.b, facts, substitutions, fsubs, budget, depth + 1);
+                let hb, okb = floatUpperBoundU32(units, m, definitions, n.c, facts, substitutions, fsubs, budget, depth + 1);
+                if oka && okb { return min(ha, hb), true; }
+                if oka { return ha, true; }
+                if okb { return hb, true; }
+                return 0, false;
+            }
+        }
+        let ha, oka = floatUpperBoundU32(units, m, definitions, n.b, facts, substitutions, fsubs, budget, depth + 1);
+        let hb, okb = floatUpperBoundU32(units, m, definitions, n.c, facts, substitutions, fsubs, budget, depth + 1);
+        if oka && okb { return max(ha, hb), true; }
+        return 0, false;
+    }
+    if n.tag == core::Tag.call || n.tag == core::Tag.apply {
+        let mx, my, is_min = matchMinExpr(units, m, definitions, src);
+        if is_min {
+            let ha, oka = floatUpperBoundU32(units, m, definitions, mx, facts, substitutions, fsubs, budget, depth + 1);
+            let hb, okb = floatUpperBoundU32(units, m, definitions, my, facts, substitutions, fsubs, budget, depth + 1);
+            if oka && okb { return min(ha, hb), true; }
+            if oka { return ha, true; }
+            if okb { return hb, true; }
+            return 0, false;
+        }
+        var cargs: u32[4] = [0; 4];
+        var cargc: i64 = 0;
+        var target = BindingRef {binding: 0, ..};
+        if n.tag == core::Tag.call {
+            let call = m.call(src);
+            if call.arguments.len > 4 || call.own != 0 { return 0, false; }
+            for a in call.arguments { cargs[cargc] = a; cargc++; }
+            target = referenceTarget(units, m, call.target);
+        } else {
+            let t, fsym = unwrapCallTarget(units, m, src, cargs[..], cargc);
+            if fsym != 0 || cargc > 4 { return 0, false; }
+            target = t;
+        }
+        if target.binding == 0 { return 0, false; }
+        let defining .= units[target.unit - 1];
+        let alias, found = squid_direct_function::primitiveAlias(defining, target.binding);
+        if found && cargc == 1 {
+            let prim = defining.primitive(alias);
+            if prim.kind == core::PrimitiveKind.scalar {
+                if (prim.op == core::Op.convert_u32_f32 || prim.op == core::Op.numeric_convert) && isUnsignedTypeIn(m.types, m.typeOf(cargs[0])) {
+                    let iv = numberRangeImpl(units, m, definitions, cargs[0], facts, substitutions, budget);
+                    if iv.hi <= 16777216 { return iv.hi, true; }
+                }
+                if prim.op == core::Op.floor || prim.op == core::Op.trunc {
+                    return floatUpperBoundU32(units, m, definitions, cargs[0], facts, substitutions, fsubs, budget, depth + 1);
+                }
+            }
+            return 0, false;
+        }
+        if found && cargc == 2 {
+            let prim = defining.primitive(alias);
+            if prim.kind == core::PrimitiveKind.scalar && prim.op == core::Op.min {
+                let ha, oka = floatUpperBoundU32(units, m, definitions, cargs[0], facts, substitutions, fsubs, budget, depth + 1);
+                let hb, okb = floatUpperBoundU32(units, m, definitions, cargs[1], facts, substitutions, fsubs, budget, depth + 1);
+                if oka && okb { return min(ha, hb), true; }
+                if oka { return ha, true; }
+                if okb { return hb, true; }
+            }
+            return 0, false;
+        }
+        let body .= defining.body(target.binding);
+        if !body || !body.is_function { return 0, false; }
+        let params = defining.bodyParameters(body);
+        if params.len != cargc { return 0, false; }
+        let ret = squid_direct_function::scratchReturned(defining, body.root);
+        if ret == 0 { return 0, false; }
+        var next_u = ArgumentRanges {};
+        var next_f = FloatArgBounds {};
+        for param, pi in params {
+            if isUnsignedTypeIn(m.types, m.typeOf(cargs[pi])) {
+                let iv = numberRangeImpl(units, m, definitions, cargs[pi], facts, substitutions, budget);
+                next_u.items[next_u.len] = ArgumentRange { param.binding, iv };
+                next_u.len++;
+            } else {
+                let fh, fok = floatUpperBoundU32(units, m, definitions, cargs[pi], facts, substitutions, fsubs, budget, depth + 1);
+                if fok {
+                    next_f.items[next_f.len] = FloatArgBound { param.binding, fh, true };
+                    next_f.len++;
+                }
+            }
+        }
+        return floatUpperBoundU32(units, defining, [], ret, [], next_u, next_f, budget, depth + 1);
+    }
+    return 0, false;
+}
+
 recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:], substitutions: ArgumentRanges, budget: i64&, extra: ExtraGuards = ExtraGuards {}) -> Interval {
     let n = m.node(id);
     let ok_dom, _, dom_lo, dom_hi, dom_signed = storage::intDomainBounds(m.types, n.ty);
@@ -429,7 +659,14 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         let sr, is_simd = simdScalarOutputRange(n.op);
         if is_simd { return if is_unsigned_dom { clampToInterval(sr, unknown) } else { sr }; }
     }
-    if n.tag == core::Tag.scalar && n.op == core::Op.numeric_convert {
+    if n.tag == core::Tag.scalar && (n.op == core::Op.numeric_convert || n.op == core::Op.convert_f32_u32) {
+        if m.typeOf(n.a) == types::f32_type && n.ty == types::u32_type {
+            let fhi, fok = floatUpperBoundU32(units, m, definitions, n.a, facts, substitutions, FloatArgBounds {}, budget, 0);
+            if fok && fhi <= limit {
+                let res = Interval {0, fhi};
+                return if is_unsigned_dom { clampToInterval(res, unknown) } else { res };
+            }
+        }
         let inner = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget, extra);
         if inner.hi <= limit { return if is_unsigned_dom { clampToInterval(inner, unknown) } else { inner }; }
         let src_ok, _, src_lo, src_hi, src_signed = storage::intDomainBounds(m.types, m.typeOf(n.a));
@@ -527,6 +764,15 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
                 if isUnsignedTypeIn(m.types, m.typeOf(cargs[0])) && primitive.op == core::Op.numeric_convert {
                     let left = numberRangeImpl(units, m, definitions, cargs[0], facts, substitutions, budget, extra);
                     if left.hi <= limit { return if is_unsigned_dom { clampToInterval(left, unknown) } else { left }; }
+                    return unknown;
+                }
+                if m.typeOf(cargs[0]) == types::f32_type && n.ty == types::u32_type &&
+                    (primitive.op == core::Op.convert_f32_u32 || primitive.op == core::Op.numeric_convert) {
+                    let fhi, fok = floatUpperBoundU32(units, m, definitions, cargs[0], facts, substitutions, FloatArgBounds {}, budget, 0);
+                    if fok && fhi <= limit {
+                        let res = Interval {0, fhi};
+                        return if is_unsigned_dom { clampToInterval(res, unknown) } else { res };
+                    }
                     return unknown;
                 }
             }
@@ -1431,7 +1677,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
                     let defining .= units[target.unit - 1];
                     let symbol = defining.binding(target.binding);
                     let body .= defining.body(target.binding);
-                    if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
+                    if symbol.kind == iface::Kind.global && body && !body.is_function {
                         let init = squid_direct_function::scratchReturned(defining, body.root);
                         if init != 0 {
                             length = lengthRange(units, defining, [], init, [], budget);
@@ -1644,6 +1890,20 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             let prev = lengthRange(units, m, definitions, args[0], facts[..cut], budget);
             return arithmetic(core::Op.add, prev, Interval {1, 1}, 0xffffffff);
         }
+        if n.c == ops::opCode(ops::Op.extend) && args.len >= 2 {
+            var cut: i64 = facts.len;
+            var fi: i64 = 0;
+            while fi < facts.len {
+                if facts[fi].invalidated_by == owner { cut = fi; break; }
+                fi++;
+            }
+            let prev = lengthRange(units, m, definitions, args[0], facts[..cut], budget);
+            let more = lengthRange(units, m, definitions, args[1], facts[..cut], budget);
+            return arithmetic(core::Op.add, prev, more, 0xffffffff);
+        }
+    }
+    if n.tag == core::Tag.staging && n.c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.evaluate) {
+        return lengthRange(units, m, definitions, n.a, facts, budget);
     }
     if n.tag == core::Tag.call || n.tag == core::Tag.apply {
         let same_o, exact_l, add_c = callLengthExpr(units, m, owner);
