@@ -2703,6 +2703,16 @@ func make (own x: a): #[a] => collect (func () => return use work (@copy x))
                 if copied:
                     self.compile(source.replace("BODY", copied) + main)
                     self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        # A view inside a record leads to rows that the caller holds.
+        lent = put.replace("(own x: a): Unit", "(own s: { rows: &[a], n: U32 }): Unit").replace("  let r = #[x]\n", "").replace("use work (@copy x)", "use work { rows: &#[x][..], n: 1u32 }")
+        for body, copied in [
+            ("use Bag.put s.rows[0]\n  use Bag.put s.rows[0]", "use Bag.put (@copy s.rows[0])\n  use Bag.put (@copy s.rows[0])"),
+            ("let (p, q) = (s.n, s.rows[0])\n  use Bag.put q\n  use Bag.put s.rows[0]", "let (p, q) = (s.n, @copy s.rows[0])\n  use Bag.put q\n  use Bag.put (@copy s.rows[0])"),
+        ]:
+            with self.subTest(body=body):
+                self.compile(lent.replace("BODY", body) + main, "kept_value")
+                self.compile(lent.replace("BODY", copied) + main)
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
         # A handler may keep what a callback makes of a value that is read again.
         self.compile("""type Emit t is effect = { emit: t -> Unit }
 type Cell t is data = $Cell { v: t }

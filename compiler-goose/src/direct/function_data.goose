@@ -2611,7 +2611,7 @@ fn heldTwice(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
         // Something else holds this part of what a handler gets, or the input of
         // a call that can give it. See `judgeKept`.
         if edges.len >= 8 && edges[0] == 1 && edges[1] == 1 {
-            var lent = if edges[2] == 0 { canHold(g, f, m, edges[3]) } else { lendsInput(g, f, m, edges[2], edges[3]) };
+            var lent = if edges[2] == 0 { leadsToArray(g, f, m, edges[3]) } else { lendsInput(g, f, m, edges[2], edges[3]) };
             // `clone (first rows)` gives nothing of `rows`.
             for index in 2..edges.len / 4 { lent = lent && lendsInput(g, f, m, edges[index * 4 + 2], edges[index * 4 + 3]); }
             if lent { return if edges[2] == 0 { part } else { edges[3] }; }
@@ -2656,6 +2656,22 @@ fn finalResult(g: const Generator&, ty: Ty) -> Ty {
     var result = ty;
     while tagOf(g, result) == wasmty::Tag.function { result = g.types.node(result).b; }
     return result;
+}
+// Whether an array can be reached from the value of node `id`, also by a view, a
+// link or a function somewhere inside it.
+fn leadsToArray(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    let ty, error = g.types.lower(m, m.typeOf(id), f.env);
+    if error != Error.none { g.dropFailure(); return true; }
+    if holdsArray(g, ty) { return true; }
+    var parts: Ty[>..<] = [];
+    partTypes(g, ty, parts);
+    for part in parts {
+        match tagOf(g, part) {
+            array, packed, seq, ref, view, link, cell, function, provider, state_provider, domain => { return true; },
+            _ => {},
+        }
+    }
+    return false;
 }
 // Lists the types that `ty` is made of.
 fn partTypes(g: Generator&, ty: Ty, parts: Ty[>..<]&) {
