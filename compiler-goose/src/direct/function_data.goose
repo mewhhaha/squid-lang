@@ -2401,15 +2401,15 @@ fn returnsLoan(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     let owner .= g.units[target.unit - 1];
     g.recordInlined(target.unit, target.binding);
     var signature = m.types.node(ty);
-    var pos: i64 = 0;
+    var inputs: Ty[>..<] = [];
     var budget: i64 = 64;
     while signature.tag == types::Tag.function {
         let receiver, error = g.types.lower(m, signature.a, f.env);
         if error != Error.none { g.dropFailure(); return true; }
-        if uniq::argumentLoan(g, owner, target.binding, pos, receiver, budget) != 0 { return true; }
+        inputs.push(receiver);
         signature = m.types.node(signature.b);
-        pos += 1;
     }
+    for _, pos in inputs { if uniq::callArgumentLoan(g, owner, target.binding, pos, inputs[..], budget) != 0 { return true; } }
     return false;
 }
 fn borrowedInput(g: Generator&, f: Fn&, m: const Module&, mark: u32, receiver: u32) -> u32 {
@@ -2465,10 +2465,17 @@ recursive fn ownsArray(g: Generator&, ty: Ty, walked: Ty[>..<]&) -> bool {
         _ => { return false; },
     }
 }
+// Values of a function's own that get into its result by way of `calls`.
+struct GivenReads {
+    calls: u32[64] = [0; 64],
+    values: u32[64] = [0; 64],
+    count: i64 = 0
+}
 // Finds a part of a member's result that can hold a part of an input at these
 // types, or 0. A function counts as what it returns in the end.
 fn lentPart(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
     let words = m.borrowedIf(mark);
+    var given = GivenReads {};
     var at: i64 = 0;
     while at < words.len {
         let part = words[at];
@@ -2476,11 +2483,15 @@ fn lentPart(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
         at += 2 + edges.len;
         let ty, error = g.types.lower(m, m.typeOf(part), f.env);
         if error != Error.none { g.dropFailure(); } else if !holdsArray(g, finalResult(g, ty)) { continue; }
-        if reachesInput(g, f, m, edges) { return part; }
+        let found = reachesInput(g, f, m, edges, false, given);
+        if found != 0 { return if found == not_a_read { part } else { found }; }
     }
     return 0;
 }
-fn reachesInput(g: Generator&, f: Fn&, m: const Module&, edges: const u32[:]) -> bool {
+// Whether an input gets into the result by these edges. With `twice`, a read
+// of a value that gets into it by another read as well. 0 if there is none.
+let not_a_read: u32 = 0xffffffff;
+fn reachesInput(g: Generator&, f: Fn&, m: const Module&, edges: const u32[:], twice: bool, given: GivenReads&) -> u32 {
     var states: i64 = 2;
     for index in 0..edges.len { if index % 4 < 2 { states = max(states, edges[index] as i64 + 1); } }
     // The edges of each state, as a list. 0 ends it.
@@ -2505,13 +2516,131 @@ fn reachesInput(g: Generator&, f: Fn&, m: const Module&, edges: const u32[:]) ->
             let at = (edge as i64 - 1) * 4;
             edge = next[edge - 1];
             let to = edges[at + 1];
-            if seen[to] || (edges[at + 2] != 0 && !preservesBorrow(g, f, m, edges[at + 2], edges[at + 3])) { continue; }
-            if to == 1 { return true; }
+            if seen[to] || (edges[at + 2] == 0 && edges[at + 3] != 0) { continue; }
+            if edges[at + 2] != 0 && (!canHold(g, f, m, edges[at + 2]) || !preservesBorrow(g, f, m, edges[at + 2], edges[at + 3])) { continue; }
+            if to == 1 && !twice { return not_a_read; }
             seen[to] = true;
             open.push(to);
         }
     }
-    return false;
+    if !twice { return 0; }
+    for index in 0..edges.len / 4 {
+        let at = index * 4;
+        let test = edges[at + 2];
+        if edges[at + 3] == 0 || !seen[edges[at]] || !seen[edges[at + 1]] || !canHold(g, f, m, edges[at + 3]) { continue; }
+        if test == 0 { return edges[at + 3]; }
+        if edges[at] != edges[at + 1] { continue; }
+        // Too many to look into: any of the calls can give it back.
+        if given.count == given.calls.len { return edges[at + 3]; }
+        given.calls[given.count] = test;
+        given.values[given.count] = edges[at + 3];
+        given.count += 1;
+    }
+    return 0;
+}
+// Whether call `id` can give a part of what it is lent. The types say so,
+// except for a function that takes over another input, such as `func add
+// (own rows) -> row => rows.push row.copy`: its body does.
+fn givesLent(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    var head = id;
+    while m.node(head).tag == core::Tag.apply { head = m.node(head).a; }
+    let n = m.node(head);
+    var target = BindingRef { 0, 0 };
+    var ty: u32 = 0;
+    var receiver: Ty = 0;
+    if n.tag == core::Tag.call {
+        target = g.resolve(m, m.call(head).target);
+        ty = m.call(head).callee_type;
+    } else if n.tag == core::Tag.reference {
+        target = g.resolve(m, m.reference(head));
+        ty = m.typeOf(head);
+    } else if n.tag == core::Tag.project {
+        let source, error = g.types.lower(m, m.typeOf(n.a), f.env);
+        if error != Error.none { g.dropFailure(); return true; }
+        let found, known, _ = g.dispatchTargetForReceiver(m, m.typeOf(n.a), source, m.projection(n.b).field, types::Operator.none);
+        if !known { return true; }
+        target = found;
+        ty = m.typeOf(head);
+        receiver = source;
+    } else { return true; }
+    if !g.hasUnit(target.unit) { return true; }
+    let owner .= g.units[target.unit - 1];
+    let body .= owner.body(target.binding);
+    if !body || !body.is_function { return true; }
+    // A stream takes over the state of its reader, which is not an input.
+    var inputs: u32 = 0;
+    while inputs < 31 && (inputs as i64) < owner.bodyParameters(body).len && !uniq::isProducer(owner, uniq::typeAfter(owner, body.scheme.root, inputs as i64)) { inputs += 1; }
+    if uniq::readerOwnMask(owner, target.binding) & (((1 as u32) << inputs) - 1) == 0 { return true; }
+    g.recordInlined(target.unit, target.binding);
+    if body.lent_result == core::not_borrowed { return false; }
+    var signature, error = g.types.lower(m, ty, f.env);
+    if error != Error.none { g.dropFailure(); return true; }
+    if receiver != 0 {
+        let whole, error = g.types.function(receiver, signature);
+        if error != Error.none { g.dropFailure(); return true; }
+        signature = whole;
+    }
+    var env = Env {};
+    g.types.match_(owner, owner.binding(target.binding).ty, signature, env);
+    if g.solveObligationsPublic(owner, body.scheme.obligations, env) != Error.none { g.dropFailure(); }
+    let outer = f.env;
+    f.env = env;
+    let part = lentPart(g, f, owner, body.lent_result);
+    f.env = outer;
+    return part != 0;
+}
+// Whether call `call` can give a part of its input `input` at these types.
+fn lendsInput(g: Generator&, f: Fn&, m: const Module&, call: u32, input: u32) -> bool {
+    var head = call;
+    while m.node(head).tag == core::Tag.apply { head = m.node(head).a; }
+    // 0 is the receiver of a method.
+    let argument = if m.node(head).tag == core::Tag.project && m.node(head).a == input { 0 } else { input };
+    return leadsToArray(g, f, m, input) && preservesBorrow(g, f, m, call, argument) && givesLent(g, f, m, call);
+}
+// The read or the call that puts one array into two places of a result, or 0.
+fn heldTwice(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
+    let words = m.borrowedIf(mark);
+    var given = GivenReads {};
+    var at: i64 = 0;
+    while at < words.len {
+        let part = words[at];
+        let edges = words[at + 2..at + 2 + (words[at + 1] as i64) * 4];
+        at += 2 + edges.len;
+        let ty, error = g.types.lower(m, m.typeOf(part), f.env);
+        if error != Error.none { g.dropFailure(); } else if !holdsArray(g, finalResult(g, ty)) { continue; }
+        // Something else holds this part of what a handler gets, or the input of
+        // a call that can give it. See `judgeKept`.
+        if edges.len >= 8 && edges[0] == 1 && edges[1] == 1 {
+            var lent = if edges[2] == 0 { leadsToArray(g, f, m, edges[3]) } else { lendsInput(g, f, m, edges[2], edges[3]) };
+            // `clone (first rows)` gives nothing of `rows`.
+            for index in 2..edges.len / 4 { lent = lent && lendsInput(g, f, m, edges[index * 4 + 2], edges[index * 4 + 3]); }
+            if lent { return if edges[2] == 0 { part } else { edges[3] }; }
+            continue;
+        }
+        let found = reachesInput(g, f, m, edges, true, given);
+        if found != 0 { return if found == not_a_read { part } else { found }; }
+    }
+    for index in 0..given.count { if givesLent(g, f, m, given.calls[index]) { return given.values[index]; } }
+    return 0;
+}
+// Whether `f x` gives a function that took over an array for all its calls.
+// The checker refuses this where the types say so. In `func hold (f: own s
+// -> r) -> (s: own s) => { run: f s }` only the instance does.
+fn keepsInput(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    let n = m.node(id);
+    if uniq::typeTaking(m, m.typeOf(n.a)) & 1 == 0 || !uniq::functionLater(m, n.ty) || uniq::typeTaking(m, n.ty) != 0 { return false; }
+    let result, error = g.types.lower(m, n.ty, f.env);
+    if error != Error.none { g.dropFailure(); return false; }
+    return tagOf(g, result) == wasmty::Tag.function && canHold(g, f, m, n.b);
+}
+// Whether the value of node `id` can hold an array at these types.
+fn canHold(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    let ty, error = g.types.lower(m, m.typeOf(id), f.env);
+    if error != Error.none { g.dropFailure(); return true; }
+    // A view of rows gives the rows.
+    let tag = tagOf(g, ty);
+    if tag == wasmty::Tag.view || tag == wasmty::Tag.ref { return holdsArray(g, g.types.node(ty).a); }
+    return tag == wasmty::Tag.function || holdsArray(g, ty);
 }
 fn holdsArray(g: Generator&, ty: Ty) -> bool {
     var walked: Ty[>..<] = [];
@@ -2527,6 +2656,22 @@ fn finalResult(g: const Generator&, ty: Ty) -> Ty {
     var result = ty;
     while tagOf(g, result) == wasmty::Tag.function { result = g.types.node(result).b; }
     return result;
+}
+// Whether an array can be reached from the value of node `id`, also by a view, a
+// link or a function somewhere inside it.
+fn leadsToArray(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
+    let ty, error = g.types.lower(m, m.typeOf(id), f.env);
+    if error != Error.none { g.dropFailure(); return true; }
+    if holdsArray(g, ty) { return true; }
+    var parts: Ty[>..<] = [];
+    partTypes(g, ty, parts);
+    for part in parts {
+        match tagOf(g, part) {
+            array, packed, seq, ref, view, link, cell, function, provider, state_provider, domain => { return true; },
+            _ => {},
+        }
+    }
+    return false;
 }
 // Lists the types that `ty` is made of.
 fn partTypes(g: Generator&, ty: Ty, parts: Ty[>..<]&) {
@@ -2665,7 +2810,7 @@ fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
         budget = 64;
         if !ownsArray(g, given, walked) { continue; }
         if named {
-            if uniq::argumentLoan(g, g.units[target.unit - 1], target.binding, at, given, budget) != 0 { return true; }
+            if uniq::callArgumentLoan(g, g.units[target.unit - 1], target.binding, at, inputs[..], budget) != 0 { return true; }
         } else if g.borrowedMember(m, receiver, field, raw, true, budget, uniq::MemberArgument { position: at + 1, source: given }) != 0 { return true; }
     }
     return false;
@@ -2681,7 +2826,7 @@ fn targetLends(g: Generator&, target: BindingRef, given: const Ty[:], result: Ty
         if ty == wasmty::never { break; }
         walked.clear();
         var budget: i64 = 64;
-        if ownsArray(g, ty, walked) && uniq::argumentLoan(g, owner, target.binding, position, ty, budget) != 0 { return true; }
+        if ownsArray(g, ty, walked) && uniq::callArgumentLoan(g, owner, target.binding, position, given, budget) != 0 { return true; }
     }
     return false;
 }
@@ -2690,6 +2835,12 @@ fn lendsPart(g: Generator&, f: Fn&, m: const Module&, id: u32, child: u32) -> bo
     if error != Error.none { g.dropFailure(); return false; }
     var walked: Ty[>..<] = [];
     return ownsArray(g, given, walked) && preservesBorrow(g, f, m, id, child);
+}
+// The type of node `id`, or 0.
+fn knownType(g: Generator&, f: Fn&, m: const Module&, id: u32) -> Ty {
+    let ty, error = g.types.lower(m, m.typeOf(id), f.env);
+    if error != Error.none { g.dropFailure(); return 0; }
+    return ty;
 }
 fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u32) -> bool {
     match m.node(id).tag {
@@ -2743,6 +2894,12 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         if argument == member.a { return holdsArray(g, receiver); }
         let value, problem = g.types.lower(m, m.typeOf(argument), f.env);
         if problem != Error.none { g.dropFailure(); return true; }
+        // The member can put an input that it takes over into its result.
+        var call = id;
+        while m.node(call).tag == core::Tag.apply && m.node(call).b != argument { call = m.node(call).a; }
+        if m.node(call).tag == core::Tag.apply && uniq::typeTaking(m, m.typeOf(m.node(call).a)) & 1 != 0 { return holdsArray(g, value); }
+        let selected, found, _ = g.dispatchTargetForReceiver(m, m.typeOf(member.a), receiver, field, types::Operator.none);
+        if found && count - position < 32 && g.hasUnit(selected.unit) && (uniq::readerOwnMask(g.units[selected.unit - 1], selected.binding) >> ((count - position) as! u32)) & 1 != 0 { return holdsArray(g, value); }
         return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, uniq::MemberArgument { position: count - position, source: value }) != 0;
     }
     var target = BindingRef { 0, 0 };
@@ -2763,6 +2920,8 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
     } else if member.tag == core::Tag.call {
         let call = m.call(head);
         target = g.resolve(m, call.target);
+        // `(nth rows) 0`
+        if position >= 0 { position = call.arguments.len + count - 1 - position; }
         for child, i in call.arguments { if child == argument { position = i; break; } }
     } else if member.tag == core::Tag.reference && position >= 0 {
         target = g.resolve(m, m.reference(head));
@@ -2800,7 +2959,20 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
             return uniq::argumentLoan(g, owner, target.binding, position, receiver, budget, known[..]) != 0;
         }
     }
-    return uniq::argumentLoan(g, owner, target.binding, position, receiver, budget) != 0;
+    var given: Ty[>..<] = [];
+    if member.tag == core::Tag.call {
+        for child in m.call(head).arguments { given.push(knownType(g, f, m, child)); }
+    } else if member.tag == core::Tag.associated {
+        given.push(knownType(g, f, m, member.a));
+        given.push(if member.b != 0 { knownType(g, f, m, member.b) } else { 0 });
+    } else {
+        given.resize(max(count, position + 1), 0);
+        var at = id;
+        while m.node(at).tag == core::Tag.apply { count -= 1; given[count] = knownType(g, f, m, m.node(at).b); at = m.node(at).a; }
+    }
+    if position >= given.len { given.resize(position + 1, 0); }
+    given[position] = receiver;
+    return uniq::callArgumentLoan(g, owner, target.binding, position, given[..], budget) != 0;
 }
 // Direct field projection from a boxed array element (`arr[i].f1.f2`) without
 // stack-allocating and `memory.copy`ing the entire outer element block.

@@ -261,6 +261,8 @@ struct Call {
 }
 // A step in the search for inputs that a result can hold. It counts if call
 // or selection `test` preserves the loan of `argument`, or without a test.
+// `argument` without a test is a read: one value gets into both states. With
+// two equal states `test` is the call that the value is given to.
 struct LoanEdge { from: u32, to: u32, test: Id = 0, argument: Id = 0 }
 struct Merge {
     node: Id,
@@ -342,8 +344,15 @@ let unavailable_receiver: u32 = 2;
 // second is an unavailable receiver as well.
 let fresh_result: u32 = 3;
 let fresh_unavailable: u32 = 4;
+// On a reference to a value of the function's own whose type is open: it is
+// read again later, or this read runs more than once for the same value.
+let read_again: u32 = 5;
+let read_repeatedly: u32 = 6;
+// On one that a function gets which does not take it over, but whose result
+// can hold it, any number of times.
+let read_lent: u32 = 7;
 // Plus a place in `extra`. See `borrowedIf`.
-let conditional_borrow: u32 = 5;
+let conditional_borrow: u32 = 8;
 // The first word of a mark in `extra` that says `fresh_result` too.
 let fresh_word: u32 = 0xffffffff;
 struct Projection {

@@ -781,9 +781,11 @@ fn reflectionKindFromCode(code: u32) -> ReflectionKind,bool { match code { 0 => 
 fn squid_structural::equal(left: check::ReflectionKind,right: check::ReflectionKind)->bool {return left==right;}
 fn squid_check_check::squidStructuralHash<S>(value:check::ReflectionKind,sink:S&) {squid_structural::hash(sink,check::reflectionKindCode(value));}
 // Source identity and producer lookups are explicit immutable catalogs.
-struct ModuleOrigin {unit:u32,name:const u8[:],source_available:bool=true}
+struct ModuleOrigin {unit:u32,name:const u8[:],source_available:bool=true,is_std:bool=false}
 struct ModuleOrigins {entries:const ModuleOrigin[:]=default<const ModuleOrigin[:]>(),has_source_available:bool=false,has_lookup:bool=false,failure:Error=Error.none}
 fn name(self_:ModuleOrigins,unit:u32,current_unit:u32)->const u8[:],Error {if self_.failure!=Error.none {return default<const u8[:]>(),self_.failure;}for entry in self_.entries {if entry.unit==unit {return entry.name,Error.none;}}if self_.has_lookup || self_.entries.len!=0 || unit!=current_unit {return default<const u8[:]>(),Error.source_identity_unavailable;}return "main",Error.none;}
+// A module's name is relative to the entry, so it does not say this.
+fn isStd(self_:ModuleOrigins,unit:u32)->bool {for entry in self_.entries {if entry.unit==unit {return entry.is_std;}}return false;}
 fn sourceAvailable(self_:ModuleOrigins,unit:u32)->bool {for entry in self_.entries {if entry.unit==unit {return entry.source_available;}}return false;}
 struct ProducerCapabilityEntry {target:ExternalTarget,value:ProducerCapability}
 // `interface` says the context can give the scheme a producer itself

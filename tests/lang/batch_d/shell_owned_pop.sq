@@ -81,7 +81,7 @@ func pop_result_first (r: own (ring.Ring a)): (Maybe a, ring.Ring a) =>
   let slot = head & ring_mask
   if count == 0 or slot >= buf.length:
     return ($Nothing, $ring.Ring { buf, ring_mask, head, count, fill })
-  let item = buf[slot]
+  let item = @copy buf[slot]
   return ($Just item, $ring.Ring { buf, ring_mask, head: slot + 1, count: count - 1, fill })
 
 func result_first_pop_shell_owned_strings (items: #[String]): U32 =>

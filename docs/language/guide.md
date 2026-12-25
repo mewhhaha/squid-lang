@@ -2500,6 +2500,28 @@ taken to be unique either:
   `{ get: read 3 }`, the type decides: if an array in the result can come
   from an input, write `func box => @copy (read 3 box)`.
 
+A generic function is checked at the types it is used with:
+`func twice (own box: Box a) => (box.items, box.items)` may give a number
+twice, but for an array the second use needs `box.items.copy`. The error
+stands at the place in the generic function and names what is wrong there.
+The check follows branches, loops and early returns. Where it cannot tell two
+reads apart, such as `rows.at i` and `rows.at j`, it counts them as the same row
+and asks for a copy.
+A call can break the rule too: when `keep_both` puts its argument in two
+places of its result, neither place is a value of its own, and the same goes
+for `Array.create 3 row` with an array `row`, which gives one row three
+times (`#[row.copy | _ <- 0..3]` makes three), and for a stream or a function
+that gives `row` each time it is asked, such as `iter.repeat 3 row`. To close
+a gap in an array of arrays, use `rows.swap`, which copies no row:
+`rows[to] := rows[from]` leaves one row in two places.
+
+A generic function that gives a value to an effect operation follows the rule
+for kept values below: with an array, the value must be a copy, or an `own`
+input or local that is not read again (`kept_value`). A function that only
+passes on what it was lent is judged where it is called. A handler that answers
+an operation with the same array each time is refused too; answer with
+`@copy row`.
+
 A result whose type owns no array is not checked: a number, a view, a
 function, a type variable. Every owned array `#[T]` (`Array T`) follows these
 rules: a function returning one returns its own, and an `own` parameter takes

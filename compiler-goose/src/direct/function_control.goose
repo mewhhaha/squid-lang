@@ -21145,7 +21145,12 @@ recursive fn emitArrayUpdateLoop(
             let updated, rerr = rebuildPatternVal(g, f, info.pattern, item, wb_frame, id);
             if rerr != Error.none { return rerr; }
             if elem_bytes != 0 {
-                if da_idx < 0 { recordBeforeWrite(g, f, w(g, source, 0), elem_ptr, 0, elem_bytes); }
+                if da_idx < 0 {
+                    recordBeforeWrite(g, f, w(g, source, 0), elem_ptr, 0, elem_bytes);
+                    // The array can be the caller's, which then keeps `updated`.
+                    let noted = noteStoreToSlot(g, f, w(g, source, 0), updated);
+                    if noted != Error.none { return noted; }
+                }
                 let werr2 = writeElement(g, f, elem_ptr, 0, updated, id);
                 if werr2 != Error.none { return werr2; }
             }
