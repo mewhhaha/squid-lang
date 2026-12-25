@@ -1,0 +1,59 @@
+precision highp float;
+precision highp int;
+precision highp sampler2DShadow;
+precision highp sampler2DArrayShadow;
+precision highp sampler2DArray;
+precision highp samplerCube;
+
+// Every place is measured from the eye, or a car a kilometre away would shiver.
+layout(std140) uniform Frame {
+  mat4 lens;        // to the screen, with this frame's nudge
+  mat4 unlens;      // and back
+  mat4 lens_still;  // the same without the nudge
+  mat4 lens_before; // where the last frame saw it
+  mat4 sun_lens[3];
+  vec4 eye;         // w: seconds
+  vec4 sun;         // w: frame number
+  vec4 size;
+  vec4 reach;       // radius of each ring of shadow; w: length of a frame
+  vec4 mood;        // wetness, probe levels, blur, exposure
+  vec4 probe_at;
+  vec4 glow[9];     // light from the whole sky, as nine harmonics
+};
+
+const float PI = 3.14159265;
+const vec3 SUN = vec3(1.0, 0.70, 0.43) * 14.0;
+
+float hash12(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+// Evenly scattered from pixel to pixel, and from frame to frame.
+float scatter(vec2 pixel, float turn) {
+  pixel += mod(turn, 64.0) * 5.588238;
+  return fract(52.9829189 * fract(0.06711056 * pixel.x + 0.00583715 * pixel.y));
+}
+vec2 fold(vec3 n) {
+  n /= abs(n.x) + abs(n.y) + abs(n.z);
+  return n.y >= 0.0 ? n.xz : (1.0 - abs(n.zx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.z >= 0.0 ? 1.0 : -1.0);
+}
+vec3 unfold(vec2 e) {
+  vec3 n = vec3(e.x, 1.0 - abs(e.x) - abs(e.y), e.y);
+  if (n.y < 0.0) n.xz = (1.0 - abs(n.zx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.z >= 0.0 ? 1.0 : -1.0);
+  return normalize(n);
+}
+vec3 from_above(vec3 n) {
+  return max(vec3(0.0),
+    glow[0].rgb + glow[1].rgb * n.y + glow[2].rgb * n.z + glow[3].rgb * n.x + glow[4].rgb * (n.x * n.y)
+    + glow[5].rgb * (n.y * n.z) + glow[6].rgb * (3.0 * n.z * n.z - 1.0) + glow[7].rgb * (n.x * n.z)
+    + glow[8].rgb * (n.x * n.x - n.y * n.y));
+}
+// The haze: thick in the valley, thin above it. x: how much light gets through.
+float haze(vec3 to, float far) {
+  float drop = 1.0 / 420.0;
+  float slope = to.y * drop;
+  float mist = 0.00019 * exp(-max(eye.y - 10.0, 0.0) * drop);
+  float run = abs(slope * far) > 1.0e-4 ? (1.0 - exp(-slope * far)) / slope : far;
+  return exp(-mist * max(run, 0.0) - 0.000013 * far);
+}

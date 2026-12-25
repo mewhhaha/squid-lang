@@ -21,6 +21,10 @@ const quotes: Record<GameId, { what: string; note: ReactNode }> = {
     what: "decides what an animal leaves behind",
     note: <>Add a sixth animal and this does not compile until you say what it leaves behind.</>,
   },
+  drive: {
+    what: "catches a spin",
+    note: "Three numbers from the tyres, one correction, 240 times a second for each car.",
+  },
   bunker: {
     what: "draws the first floor of the bunker as text",
     note: "A level is a picture made of letters. Change one, build, and there is a door.",
@@ -54,10 +58,9 @@ function Examples() {
       <section className="band intro">
         <h1>Examples.</h1>
         <p className="lede">
-          Six games you may think you recognise, each written from scratch in Squid and running
-          right here. The page passes on your buttons, shows the picture that comes back and plays
-          the sounds the game asks for. The rules, the art and the letters on the screen are the
-          game.
+          Seven games you may think you recognise, each written from scratch in Squid and running
+          right here. The page passes on your buttons, shows what comes back and plays the sounds
+          the game asks for. The rules, the art and the letters on the screen are the game.
         </p>
         <nav className="contents" aria-label="The examples">
           <ul>

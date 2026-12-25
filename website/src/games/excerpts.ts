@@ -7,6 +7,10 @@ export const cuts = {
     file: "blocks/rules.sq",
     runs: [{ from: "func remains", until: "func herd" }],
   },
+  drive: {
+    file: "drive/motion.sq",
+    runs: [{ from: "// Turning faster than", until: "let pitching" }],
+  },
   bunker: {
     file: "bunker/maps.sq",
     runs: [

@@ -18,16 +18,21 @@ const read = (name) => readFileSync(path(name));
 
 const pixels = "pixels.sq";
 const land = ["kinds", "world", "pictures", "mesh", "life", "rules", "show"];
+const road = "bits shape circuit land body plants pictures trackside motion sound dash".split(" ");
 
 /** Each game's files, the one to compile first, and the moment its poster is taken. */
 const games = {
   blocks: { files: ["blocks/main.sq", ...land.map((name) => `blocks/${name}.sq`), pixels] },
+  drive: { files: ["drive/main.sq", ...road.map((name) => `drive/${name}.sq`)] },
   bunker: { files: ["bunker/main.sq", "bunker/art.sq", "bunker/maps.sq", pixels], poster: 1310 },
   flyer: { files: ["flyer.sq", pixels], poster: 420 },
   tide: { files: ["tide.sq", pixels], poster: 560 },
   squidlings: { files: ["squidlings.sq", pixels], poster: 2500 },
   snack: { files: ["snack.sq", pixels], poster: 640 },
 };
+
+/** Apex Ink hands over whole forests in one reply, so it needs more room for that than most. */
+const flags = { drive: ["--transport-mb", "16"] };
 
 const lines = (name) => read(name).toString().trimEnd().split("\n").length;
 
@@ -98,8 +103,15 @@ if (mode === "build") {
   };
   for (const [id, { files, poster }] of Object.entries(games)) {
     const wasm = `wasm/${id}.wasm`;
+    // Without --no-cache every build but the first would only be looked up.
     const build = () =>
-      execFileSync(squid, ["build", path(files[0]), path(wasm)], { stdio: "pipe" });
+      execFileSync(
+        squid,
+        ["build", "--no-cache", path(files[0]), path(wasm), ...(flags[id] ?? [])],
+        {
+          stdio: "pipe",
+        },
+      );
     build();
     // The time a person waits: the whole `squid build` command, start to finish.
     const times = Array.from({ length: 15 }, () => {

@@ -63,6 +63,11 @@ state stays in the module, and the module imports nothing.
 - Inkblocks (`blocks/`) returns parcels of vertices, which `land.ts` hands to
   WebGL 2. The top of `blocks/main.sq` says what is in them. It keeps the
   player's world in `localStorage`.
+- Apex Ink (`drive/`) returns parcels too: meshes, textures, places for trees,
+  what to draw this frame and the sound to play. `drive.ts` hands them to
+  WebGL 2 and lights them with the shaders in `drive/shaders/`. The top of
+  `drive/main.sq` says what is in the parcels. It starts only when somebody
+  presses Play, because it asks a lot of a graphics card.
 
 To add a game, write its `#process const game`, list its files in
 `scripts/games.mjs`, quote a part of it in `src/games/excerpts.ts` and describe
@@ -71,8 +76,8 @@ what visitors see first, and where its poster comes from.
 
 After editing a game, run `pnpm build:games` and commit the module, the poster
 and `build.json` with the source. `pnpm check` fails if a module is stale.
-Inkblocks needs a graphics card for its poster, so take
-`src/games/posters/blocks.webp` (960 by 600) from a browser.
+Inkblocks and Apex Ink are drawn by WebGL, so take their posters
+(`blocks.webp` and `drive.webp`, 960 by 600) from a browser.
 
 The games recreate how the originals play. Keep the code, art, sounds and names
 our own.

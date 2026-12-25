@@ -1,0 +1,152 @@
+// The sound of the engine, one sample after another. Eight cylinders fire in
+// turn, each a little differently, into pipes that ring at tones of their own.
+
+import { at, chance } from "./bits"
+
+pub const rate: F32 = 32000.0
+
+// What the car is doing, as far as one can hear it.
+pub type Noise is data = $Noise { revs: F32, gas: F32, speed: F32, slip: F32, knock: F32, turf: F32, left: F32, right: F32 }
+
+pub type Sound is data = $Sound {
+  // One turn of the camshaft, all eight shots of it.
+  beat: #[F32],
+  phase: F32,
+  revs: F32,
+  gas: F32,
+  slip: F32,
+  other: F32,
+  other_revs: F32,
+  gain: F32,
+  low: F32,
+  ring_a: F32, ring_b: F32,
+  ring_c: F32, ring_d: F32,
+  squeal_a: F32, squeal_b: F32,
+  wind: F32, wind_low: F32,
+  thump: F32, thump_phase: F32,
+  dice: U32,
+}
+
+const slots: U32 = 2048
+
+pub func tune (_: Unit): Sound =>
+  let beat: #[F32] = Array.create slots 0.0
+  for shot in 0u32..8u32:
+    let first = shot * 256 + F32.to_u32 (chance shot 3 * 10.0)
+    let loud = 0.80 + 0.40 * chance shot 4
+    for n in 0u32..1024u32:
+      let t = U32.to_f32 n / 256.0
+      let rise = min 1.0 (t * 14.0)
+      let shape = rise / (1.0 + t * t * 26.0) - 0.45 / (1.0 + (t - 0.42) * (t - 0.42) * 60.0)
+      let i = (first + n) % slots
+      if i < beat.length:
+        beat[i] := self + shape * loud
+  let sum = 0.0
+  for value in beat:
+    sum := self + value
+  let middle = sum / U32.to_f32 slots
+  return $Sound {
+    beat: #[value - middle | value <- beat],
+    phase: 0.0, revs: 1000.0, gas: 0.0, slip: 0.0, other: 0.0, other_revs: 4000.0, gain: 0.0, low: 0.0,
+    ring_a: 0.0, ring_b: 0.0, ring_c: 0.0, ring_d: 0.0, squeal_a: 0.0, squeal_b: 0.0, wind: 0.0, wind_low: 0.0,
+    thump: 0.0, thump_phase: 0.0, dice: 1,
+  }
+
+@[inline] func played (beat: #[F32]) -> (phase: F32): F32 =>
+  let x = phase * 2048.0
+  let i = F32.to_u32 x
+  return lerp (at beat (i & 2047)) (at beat ((i + 1) & 2047)) (x - floor x)
+
+@[inline] func soft (x: F32): F32 => x / (1.0 + abs x)
+
+// `count` moments of sound, left and right in turn.
+pub func Sound.play (self: own Sound) -> (now: Noise) -> (rival_revs: F32) -> (rival_left: F32) -> (rival_right: F32) -> (count: U32): (Sound, #[F32]) =>
+  let me = self
+  let out: #[F32] = Array.with_capacity (count * 2)
+  me.thump := max self (min 1.0 (now.knock * 0.16))
+  let beat = @copy me.beat
+  let dt = 1.0 / rate
+  let ease = 1.0 / max 1.0 (U32.to_f32 count)
+  let revs_step = (now.revs - me.revs) * ease
+  let gas_step = (now.gas - me.gas) * ease
+  let slip_step = (now.slip - me.slip) * ease
+  let other_step = (rival_revs - me.other_revs) * ease
+  let phase = me.phase
+  let other = me.other
+  let revs = me.revs
+  let gas = me.gas
+  let slip = me.slip
+  let other_revs = me.other_revs
+  let low = me.low
+  let ra = me.ring_a
+  let rb = me.ring_b
+  let rc = me.ring_c
+  let rd = me.ring_d
+  let sa = me.squeal_a
+  let sb = me.squeal_b
+  let wind = me.wind
+  let wind_low = me.wind_low
+  let thump = me.thump
+  let thump_phase = me.thump_phase
+  let dice = me.dice
+  let rush = min 1.0 (now.speed / 85.0)
+  for _ in 0..count:
+    revs := self + revs_step
+    gas := self + gas_step
+    slip := self + slip_step
+    other_revs := self + other_step
+    // Two turns of the crank for one of the camshaft.
+    phase := self + revs / 120.0 * dt
+    if phase >= 1.0:
+      phase := self - 1.0
+    other := self + other_revs / 120.0 * dt
+    if other >= 1.0:
+      other := self - 1.0
+    dice := self * 1664525 + 1013904223
+    let hiss = U32.to_f32 (dice >> 8) / 8388608.0 - 1.0
+    let load = 0.30 + 0.70 * gas
+    let raw = played beat phase * load + hiss * 0.035 * load
+    let bite = soft (raw * (1.6 + 2.4 * gas)) * 0.8
+    // Shut the throttle and the edge goes out of the sound.
+    let open = 0.10 + 0.42 * gas + 0.20 * revs / 9000.0
+    low := self + (bite - self) * open
+    // Two pipes: one booms near 140 Hz, one barks near 620.
+    ra := self + 0.0275 * rb
+    rb := self + 0.0275 * (low - ra) - rb * 0.030
+    rc := self + 0.1217 * rd
+    rd := self + 0.1217 * (low - rc) - rd * 0.110
+    let engine = low * 0.55 + ra * 0.55 + rd * 0.50
+    // Tyres sing when they slide.
+    let cry = clamp 0.0 1.0 ((slip - 1.05) * 1.3)
+    sa := self + 0.175 * sb
+    sb := self + 0.175 * (hiss * cry - sa) - sb * 0.012
+    wind := self + (hiss - self) * (0.02 + 0.10 * rush)
+    wind_low := self + (hiss - self) * 0.012
+    thump := self * 0.99965
+    thump_phase := self + (30.0 + 60.0 * thump) * dt
+    if thump_phase >= 1.0:
+      thump_phase := self - 1.0
+    let bang = (sin (thump_phase * 6.2831853) + hiss * 0.5) * thump * thump
+    let mine = engine * 0.42 + sb * 0.085 * cry + wind * rush * rush * 0.55 + wind_low * now.turf * rush * 5.0 + bang * 0.5
+    let theirs = soft (played beat other * 2.4) * 0.5
+    out := self.push (soft ((mine * now.left + theirs * rival_left) * 1.1) * 0.8)
+    out := self.push (soft ((mine * now.right + theirs * rival_right) * 1.1) * 0.8)
+  me.phase := phase
+  me.other := other
+  me.revs := now.revs
+  me.gas := now.gas
+  me.slip := now.slip
+  me.other_revs := rival_revs
+  me.low := low
+  me.ring_a := ra
+  me.ring_b := rb
+  me.ring_c := rc
+  me.ring_d := rd
+  me.squeal_a := sa
+  me.squeal_b := sb
+  me.wind := wind
+  me.wind_low := wind_low
+  me.thump := thump
+  me.thump_phase := thump_phase
+  me.dice := dice
+  return (me, out)
