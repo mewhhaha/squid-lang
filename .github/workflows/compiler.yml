@@ -39,7 +39,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: squid-lang/compiler-goose/build/goosew
-          key: goosew-${{ runner.os }}-${{ runner.arch }}-v2026.6-24
+          key: goosew-${{ runner.os }}-${{ runner.arch }}-v2026.6-25
       - name: Install pinned wtime tools
         run: python3 scripts/goose_wtime.py
       - name: Run the compiler, CLI, host and Squid suites
