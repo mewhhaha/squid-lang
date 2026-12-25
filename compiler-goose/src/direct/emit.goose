@@ -10,6 +10,7 @@
 // of grow-only pools in State, and the function emitter's per-body lists are
 // stacks in State that each body truncates to its own mark.
 namespace squid_direct_emit;
+namespace ast = squid_parse_ast;
 namespace core = squid_check_core;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
@@ -2202,6 +2203,9 @@ var name_scratch: u8[>..<] = [];
 fn nameFunction(g: Generator&, function: u32, key: InstanceKey) {
     if !hasUnit(g, key.unit) { return; }
     let m .= unitModule(g, key.unit);
+    if key.kind == InstanceKind.named && ast::isNoInlineHint(m.binding(key.id).capability_parameters.inline_hint) {
+        g.module.functions[function - g.module.imports.len].separate = true;
+    }
     let mark = name_scratch.len;
     name_scratch.append(kindName(key.kind));
     name_scratch.push('.');

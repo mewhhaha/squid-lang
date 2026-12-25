@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import COMPILER, HERE, ROOT, cli
+from support import COMPILER, HERE, ROOT, cli, with_calls
 
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 
@@ -27,7 +27,7 @@ class RasterLoops(unittest.TestCase):
         module = self.work / f"{name or fixture}.wasm"
         cli("build", source, module, "--no-cache")
         wat = subprocess.check_output(["wasm2wat", "--enable-all", module], text=True)
-        return module, wat
+        return module, with_calls(wat)
 
     def report(self, source):
         result = subprocess.run(

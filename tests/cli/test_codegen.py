@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import CLI, COMPILER, HERE, ROOT, cli
+from support import CLI, COMPILER, HERE, ROOT, cli, with_calls
 
 
 def stack_requests(wat):
@@ -19,6 +19,12 @@ def named_body(wat, name):
     return body
 
 
+def signal_calls(wat, body):
+    """How often a body signals. `Abort.signal` only passes its argument on, so that it goes into its callers."""
+    target, = re.findall(r"call (\S+)", named_body(wat, "Abort.signal"))
+    return re.findall(r"call (\S+)", body).count(target)
+
+
 class Codegen(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -27,7 +33,7 @@ class Codegen(unittest.TestCase):
         wasm = self.work / (Path(fixture).stem + "".join(flags) + ".wasm")
         cli("build", HERE / (fixture + ".sq"), wasm, *flags)
         text = subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True, timeout=30)
-        return wasm, text
+        return wasm, with_calls(text)
 
     def test_callback_packets_memory_and_simd(self):
         subprocess.run(["node", HERE / "abi.mjs", CLI, self.work / "module.wasm"],
@@ -226,7 +232,7 @@ class Codegen(unittest.TestCase):
                 cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
                 # The repeated cart also has one ordinary spend after the loop.
                 self.assertEqual(cart.count("call $lambda."), calls)
-                self.assertEqual(cart.count("call $named.Abort.signal#"), 1)
+                self.assertEqual(signal_calls(wat, cart), 1)
                 self.assertNotIn("call_indirect", cart)
                 prefix, loop = re.split(r"\bloop\b", cart)
                 self.assertIn("i32.load offset=8", prefix)
@@ -240,9 +246,10 @@ class Codegen(unittest.TestCase):
                     r"i32.gt_u\s+if[^\n]*\s+local.get \d+\s+local.get \d+\s+i32.store\s+global.get ",
                 )
                 self.assertIn("i32.store", exit_code)
-                # Only the signal and any post-loop call need pending checks. The
-                # signal's path out also keeps the loop's escape mark.
-                self.assertEqual(len(re.findall(r"global.get \d+\s+(?:br_if|if)\b", cart)), 1 + calls)
+                # Only the signal and any post-loop call need pending checks: the
+                # signal has one itself, and one is after it. The signal's path
+                # out also keeps the loop's escape mark.
+                self.assertEqual(len(re.findall(r"global.get \d+\s+(?:br_if|if)\b", cart)), 2 + calls)
                 for cost, answer in zip(("0", "7", "8", "9"), expected):
                     self.assertEqual(cli("run", module, "run", cost), answer)
 
@@ -256,7 +263,7 @@ class Codegen(unittest.TestCase):
         module, wat = self.build(str(source.with_suffix("")), "--no-cache")
         cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
         self.assertIn("call $lambda.", cart)
-        self.assertNotIn("call $named.Abort.signal#", cart)
+        self.assertEqual(signal_calls(wat, cart), 0)
         self.assertEqual(cli("run", module, "run", "7"), "362")
         self.assertEqual(cli("run", module, "run", "225"), "2474")
 
@@ -266,7 +273,7 @@ class Codegen(unittest.TestCase):
         self.assertEqual(len(bodies), 2)
         for body in bodies:
             self.assertNotIn("call $lambda.", body)
-            self.assertIn("call $named.Abort.signal#", body)
+            self.assertGreater(signal_calls(wat, body), 0)
             # A loop carrying an additional sum keeps ordinary cell accesses.
             self.assertIn("i32.load offset=8", re.split(r"\bloop\b", body)[1])
         # Each operation updates its cell before it can abort. The last two
@@ -435,6 +442,13 @@ io run (n: U32): U32 =>
                     ("#[32, 7, 8, 32, 32, 9]", "#[6, 2, 3, 5]"),
                 ]:
                     self.assertEqual(cli("run", module, "stats", values), expected)
+
+    def test_small_functions_go_into_their_callers(self):
+        _, wat = self.build("guest/small_functions_go_into_their_callers", "--no-cache")
+        for name in ("leaf", "pick", "swap", "half"):
+            self.assertIn(f"(func $named.{name}#", wat)
+            self.assertNotIn(f"call $named.{name}#", wat)
+        self.assertIn("call $named.apart#", wat)
 
     def test_returned_consumer_callbacks(self):
         fixtures = "../../compiler-goose/tests/fixtures/"

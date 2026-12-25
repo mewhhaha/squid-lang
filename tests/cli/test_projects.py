@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from support import COMPILER, HERE, ROOT, ProjectClient, cli
+from support import COMPILER, HERE, ROOT, ProjectClient, cli, with_calls
 
 
 class ProjectTests(unittest.TestCase):
@@ -813,7 +813,7 @@ const U32.Same: Same U32 = { same: differs }""")
         def check(build, scalar, expected):
             self.assertTrue(build.success, build.diagnostics)
             self.wasm.write_bytes(build.wasm)
-            wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+            wat = with_calls(subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True))
             body, = re.findall(r"^  \(func \$named\.aligned#.*?(?=^  \()", wat, re.M | re.S)
             before, loop = body.split("loop ", 1)
             if scalar:
@@ -2168,6 +2168,40 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
                 self.assertNotIn("call_indirect", wat)
                 self.assertEqual(cli("run", self.wasm, "run", "2"), str(2 * mul))
                 self.assertEqual(cli("run", self.wasm, "run", "5"), str(5 + add))
+
+    def test_literal_edits_reach_copies_of_small_functions(self):
+        # `leaf` only goes into its caller when the module is written, so that
+        # its literals are in many places.
+        source = """func leaf (n: U32): U32 => if n < 9 then 77 else n * 3 + 5
+func leaves (n: U32): U32 => leaf (n * 2) + leaf (n + 3)
+func more_leaves (n: U32): U32 => leaves (n + 4) * 2 + leaves n
+func most_leaves (n: U32): U32 => more_leaves (n + 1) + more_leaves (n + 6)
+io run (n: U32): U32 => most_leaves n + most_leaves (n + 1)
+"""
+
+        def expected(n, value):
+            leaf = lambda n: value if n < 9 else n * 3 + 5
+            leaves = lambda n: leaf(n * 2) + leaf(n + 3)
+            more = lambda n: leaves(n + 4) * 2 + leaves(n)
+            most = lambda n: more(n + 1) + more(n + 6)
+            return most(n) + most(n + 1)
+
+        self.entry.write_text(source)
+        with self.session() as server:
+            first = server.build()
+            self.assertTrue(first.success, first.diagnostics)
+            # The last one is longer than what it replaces.
+            for value, path in [(99, "relocate"), (8000, "relocate"), (77, "relocate"), (70000, "replay")]:
+                edits = {self.entry: source.replace("77", str(value))}
+                edit = server.build(sources=edits)
+                self.assertTrue(edit.success, edit.diagnostics)
+                self.assertEqual(edit.stats["analysis"]["path"], path)
+                with self.session() as cold:
+                    self.assertEqual(edit.wasm, cold.build(sources=edits).wasm)
+                self.wasm.write_bytes(edit.wasm)
+                for n in range(8):
+                    self.assertEqual(cli("run", self.wasm, "run", str(n)), str(expected(n, value)))
+            self.assertEqual(server.build().wasm, first.wasm)
 
     def test_parallel_recheck_reuses_lambda_sets(self):
         imports = []

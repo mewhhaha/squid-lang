@@ -1,0 +1,49 @@
+// The deepest calls stay in the caller's source, so that `leaf`, `pick`, `swap`
+// and `half` only go into it when the module is written.
+
+func leaf (n: U32): U32 => if n < 9 then 77 else n * 3 + 5
+func leaves (n: U32): U32 => leaf (n * 2) + leaf (n + 3)
+func more_leaves (n: U32): U32 => leaves (n + 4) * 2 + leaves n
+func most_leaves (n: U32): U32 => more_leaves (n + 1) + more_leaves (n + 6)
+
+io constant (n: U32): U32 => most_leaves n + most_leaves (n + 1)
+
+// An early exit.
+func pick (a: U32) -> (b: U32): U32 =>
+  if a >= b: return b + 1
+  return a * 3
+func picks (a: U32) -> (b: U32): U32 => pick a b * 7 + pick (b + 2) a
+func more_picks (a: U32) -> (b: U32): U32 => picks a (b + 1) + picks (a + 2) b * 2
+func most_picks (a: U32) -> (b: U32): U32 => more_picks a b + more_picks b a
+
+io picked (n: U32): U32 =>
+  let total = 0u32
+  for at in 0 .. 5:
+    total := self * 3 + most_picks n (at * 2)
+  return total
+
+// The arguments change places, and are used again after the call.
+func swap (a: U32) -> (b: U32): U32 => if a < b then b - a else a * 5 + b
+func swaps (a: U32) -> (b: U32): U32 => swap a b * 100 + swap b a * 10 + a - b
+func more_swaps (a: U32) -> (b: U32): U32 => swaps a b + swaps (b + 6) a
+func most_swaps (a: U32) -> (b: U32): U32 => more_swaps a b + more_swaps b (a + 2)
+
+io swapped (n: U32): U32 => most_swaps n 12 + most_swaps 30 (n + 5)
+
+func half (a: U64) -> (b: F64): F64 => if a > 4 then b else a.to_f64
+func halves (a: U64) -> (b: F64): F64 => half a b + half (a + 2) (b + 1.0)
+func more_halves (a: U64) -> (b: F64): F64 => halves a b - halves (a * 2) b
+func most_halves (a: U64) -> (b: F64): F64 => more_halves a b * 3.0 + more_halves (a + 1) b
+
+io mixed (n: U32): F64 => most_halves n.to_u64 8.0 + most_halves 3 n.to_f64
+
+// Functions that call each other are not unrolled without end.
+func down (n: U32): U32 => if n == 0 then 7 else up (n - 1)
+func up (n: U32): U32 => if n == 0 then 9 else down (n - 1)
+
+io either (n: U32): U32 => up n * 10 + down n
+
+@[noinline]
+func apart (n: U32): U32 => n * 5 + 1
+
+io kept (n: U32): U32 => apart n + apart (n + 1)

@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": null
   },
-  "digest": "1824b027aaf0dcaa186249f8507e0b6949b1490718db482f170a1a15f0c5d12a",
+  "digest": "37b2c1f6df3420cfe7d2c945d90c8d591e98b08cfb48b3d629b31b2d1450e206",
   "goose": null,
   "qualification": "unverified source and build inputs",
   "resource_roots": [],
@@ -320,9 +320,9 @@
       "sha256": "d74e08e5752edf4e6e2c58335c19cd791e008f497d7f7198b2ca9b05c83ded5d"
     },
     {
-      "bytes": 246190,
+      "bytes": 246422,
       "path": "src/direct/emit.goose",
-      "sha256": "2fbe9573c306212164149be4d0c31e1625b9bc954d0fb9efc8256efffecc987c"
+      "sha256": "89d6b1e312592864a4f5c7f68e0148a6c124a4128bfcc1fbc3744974a09e9300"
     },
     {
       "bytes": 10358,
@@ -440,9 +440,9 @@
       "sha256": "43291334aacca2456f0cfc943b38458f5be048c11045450a7f02b5f56627a744"
     },
     {
-      "bytes": 7184,
+      "bytes": 9652,
       "path": "src/direct/relocations.goose",
-      "sha256": "9cbfe153fa18d03c0bb9de53a1c03eb79881bc0b2d658bb7f7e6997739b2972a"
+      "sha256": "c479f6cca9478f59c08bd10c076c9a436852edfd238c359f78bfcf21e0792ac1"
     },
     {
       "bytes": 104733,
@@ -455,9 +455,9 @@
       "sha256": "227a95f29b020e7c1a9371221e15ca2566c326a8eca3d57d85a7c6cf013a39c6"
     },
     {
-      "bytes": 39239,
+      "bytes": 54660,
       "path": "src/direct/writer.goose",
-      "sha256": "b3cfb93f5977becd4accc50d5063111d5dfa689356ca1cdc739517c06af5e43f"
+      "sha256": "b3a18d6ba4ec971994007d55f1489abc234f59b4732aaf239012dbde3a38e2d9"
     },
     {
       "bytes": 30775,
@@ -895,9 +895,9 @@
       "sha256": "6b3d946435d8cba1c74824f53dee6740480b1701f3ec1ee4bd720a71c3ef0dd8"
     },
     {
-      "bytes": 423799,
+      "bytes": 425185,
       "path": "src/support/json_adapters.goose",
-      "sha256": "988b5b344d382f6c2293ca73d27651a457023e72b4ad8a6d38c06f3851595b38"
+      "sha256": "05792f855ef6e9e85c022ee5775371c515d951433e377e48d33ac22618fd7a83"
     },
     {
       "bytes": 9599,
@@ -955,9 +955,9 @@
       "sha256": "2b45b129b1cb8c9a64c4ae5d83ae7b70dab628b3420a4849fac0b25d450721c2"
     },
     {
-      "bytes": 293269,
+      "bytes": 294423,
       "path": "src/support/structural_adapters.goose",
-      "sha256": "67b0fe3cea2a0c758a3d83fa7ae815855f8dd01d1299fb5d883301f6cec3d3d2"
+      "sha256": "75f22e91106482bae861fb9ad5093c983c18a7db9bdef357785c28349ab766e4"
     },
     {
       "bytes": 185,
