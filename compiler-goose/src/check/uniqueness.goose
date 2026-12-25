@@ -180,6 +180,14 @@ root struct Analyzer {
     dry: bool = false,
     reads: u32[>..<] = [],
     last_read: bool[>..<] = [],
+    // The loops, and the values from before one that nothing reads again: 1
+    // after it, 2 where the function is left after it.
+    loop_reads: dictionary<u32, u32> = dictionary<u32, u32> {},
+    last_carries: dictionary<u64, u32> = dictionary<u64, u32> {},
+    leaving_arm: bool = false,
+    // Names that a loop gives to a value which is read after the block around
+    // the loop, such as `do:`.
+    outside: bool[>..<] = [],
     was_owner: bool[>..<] = [],
     // Values that the function made or took over, and names for their parts.
     // `kept_reads` are the reads of such a value after which it is used
@@ -416,9 +424,12 @@ fn resetAnalyzer(a: Analyzer&) {
     a.home.clear();
     a.dry = false;
     a.reads.clear();
+    a.loop_reads.clear();
+    a.last_carries.clear();
     a.last_read.clear();
     a.was_owner.clear();
     a.own_value.clear();
+    a.outside.clear();
     a.own_blocks.clear();
     a.own_calls.clear();
     a.block_names.clear();
@@ -1043,6 +1054,7 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origi
     analyzer.ever_read.resize(binding_count, false);
     analyzer.was_owner.resize(binding_count, false);
     analyzer.own_value.resize(binding_count, false);
+    analyzer.outside.resize(binding_count, false);
     analyzer.kills.resize(binding_count, 0);
     analyzer.kept.resize(binding_count, false);
     analyzer.taken_over.resize(binding_count, false);
@@ -1503,6 +1515,26 @@ fn define(self_: Analyzer&, binding: u32, fact: Fact) {
 fn read(self_: Analyzer&, binding: u32, node: u32) {
     if self_.dry && local(self_, binding) { self_.reads.push(binding); self_.reads.push(node); self_.ever_read[binding] = true; }
 }
+fn carryKey(loop_id: u32, binding: u32) -> u64 { return ((loop_id as u64) << 32) | (binding as u64); }
+// The fact that loop `id` starts with for a value from before it.
+fn incomingFact(self_: Analyzer&, carry: core::LoopCarry, id: u32) -> Fact {
+    let binding = carry.incoming;
+    if self_.dry { self_.loop_reads.insert(id, 1); }
+    read(self_, binding, id);
+    if !local(self_, binding) { return none; }
+    if self_.dry { return self_.facts[binding]; }
+    let around: u32 = if self_.loops.len != 0 { self_.loops[self_.loops.len - 1].id } else { 0 };
+    var last: u32 = 0;
+    let found .= self_.last_carries.get(carryKey(id, binding));
+    if found { last = found; }
+    // `do` keeps what it rebinds to itself, so the old value stays in use.
+    if last == 0 || (last == 1 && self_.born[binding] != around && withCellSlot(self_, binding) < 0) {
+        if local(self_, carry.iteration) && (self_.facts[binding] != none || self_.outside[binding]) { self_.outside[carry.iteration] = true; }
+        return none;
+    }
+    if local(self_, carry.iteration) && self_.outside[binding] { self_.outside[carry.iteration] = true; }
+    return self_.facts[binding];
+}
 // Two disjoint paths reach the same continuation. Mark the split only
 // after their reads, so a later use still prevents moving in either arm.
 fn alternatives(self_: Analyzer&, begin: i64, mid: i64) {
@@ -1541,7 +1573,12 @@ recursive fn lastInRange(self_: Analyzer&, start: i64, end: i64, added: u32[>..<
         if self_.stamp[binding] == self_.generation { continue; }
         self_.stamp[binding] = self_.generation;
         if track { added.push(binding); }
-        self_.last_read[self_.reads[at + 1]] = true;
+        let node = self_.reads[at + 1];
+        self_.last_read[node] = true;
+        if self_.loop_reads.count != 0 && self_.loop_reads.get(node) {
+            let key = carryKey(node, binding);
+            if self_.leaving_arm || !self_.last_carries.get(key) { self_.last_carries.insert(key, if self_.leaving_arm { 2 } else { 1 }); }
+        }
     }
 }
 fn lastReads(self_: Analyzer&, start: i64) {
@@ -1790,6 +1827,8 @@ fn reject(self_: Analyzer&, m: const Module&, node: u32, code: core::Code) {
 fn rejectSubject(self_: Analyzer&, m: const Module&, node: u32, code: core::Code, binding: u32, weakened_site: u32 = 0, conflict: u32 = 0) {
     if self_.probing != 0 { return; }
     var rec = Rejection { node: node, body: self_.body, span: m.span(node), code: code };
+    let named = if local(self_, binding) { binding } else { subjectOfNode(self_, m, node) };
+    if conflict == 0 && local(self_, named) && self_.outside[named] && (code == core::Code.aliased_update || code == core::Code.own_argument) { rec.code = core::Code.outer_update; }
     if self_.collect_origins {
         var subject = binding;
         if !local(self_, subject) { subject = subjectOfNode(self_, m, node); }
@@ -9097,10 +9136,7 @@ recursive fn comptimeFor(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let result = assumed + count;
     let outgoing = result + count;
     for carry in carries {
-        var fact: Fact = none;
-        read(self_, carry.incoming, id);
-        if local(self_, carry.incoming) { fact = self_.facts[carry.incoming]; }
-        self_.loop_facts.push(fact);
+        self_.loop_facts.push(incomingFact(self_, carry, id));
     }
     for at in 0..count { let fact = self_.loop_facts[incoming + at]; self_.loop_facts.push(fact); }
     for at in 0..count * 2 { self_.loop_facts.push(none); }
@@ -9644,10 +9680,8 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             self_.loop_facts.push(update_container_fact);
             continue;
         }
-        var fact: Fact = none;
-        read(self_, carry.incoming, id);
-        if local(self_, carry.incoming) && carry.incoming != iterated { fact = self_.facts[carry.incoming]; }
-        self_.loop_facts.push(fact);
+        let fact = incomingFact(self_, carry, id);
+        self_.loop_facts.push(if carry.incoming != iterated { fact } else { none });
     }
     for at in 0..count { let fact = self_.loop_facts[incoming + at]; self_.loop_facts.push(fact); }
     for at in 0..count * 2 { self_.loop_facts.push(none); }
@@ -9994,7 +10028,7 @@ fn arm(self_: Analyzer&, m: const Module&, join: Join&, index: i64, result: Valu
     let loan_base = self_.join_loan_base[self_.join_loan_base.len - 1];
     if self_.dry {
         // An arm that only leaves the function reads nothing afterwards.
-        if result.exits { lastReads(self_, join.log); }
+        if result.exits { self_.leaving_arm = true; lastReads(self_, join.log); self_.leaving_arm = false; }
         if index < 2 {
             for merge in m.branchMerges(join.node) {
                 var binding = merge.else_binding;

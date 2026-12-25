@@ -4496,6 +4496,11 @@
           "loop_ownership",
           15,
           "loop_ownership"
+        ],
+        [
+          "outer_update",
+          16,
+          "outer_update"
         ]
       ]
     },

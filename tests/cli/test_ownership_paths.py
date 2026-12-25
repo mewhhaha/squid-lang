@@ -2634,6 +2634,29 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
 """)
         self.assertEqual(cli("run", self.module, "run", "7"), "3")
 
+    def test_a_loop_in_a_block_leaves_an_outer_array_alone(self):
+        # `do:` keeps its own scope, so the outer name must keep the old array.
+        source = "io run (n: U32): U32 =>\n  let out: #[U32] = #[n]\n  BODY\n"
+        for body, returned, answer in [
+            ("let d = do:\n    for y in 0..3:\n      out := self.push y\n    return out.length\n  return d * 10 + out.length",
+             "let d = do:\n    let mine = @copy out\n    for y in 0..3:\n      mine := self.push y\n    return mine.length\n  return d * 10 + out.length", "41"),
+            ("do:\n    for y in 0..3:\n      out := self.push y\n  return out.length",
+             "let more = do:\n    let more: #[U32] = #[]\n    for y in 0..3:\n      more := self.push y\n    return more\n  return out.length + more.length", "4"),
+            ("let d = do:\n    for y in 0..1:\n      out[y] := 9\n    return 1u32\n  return d + out[0]",
+             "for y in 0..1:\n    out[y] := 9\n  let d = 1u32\n  return d + out[0]", "10"),
+            ("let d = do:\n    for y in 0..2:\n      for z in 0..2:\n        out := self.push z\n    return 1u32\n  return d + out.length",
+             "let d = do:\n    let mine: #[U32] = #[]\n    for y in 0..2:\n      for z in 0..2:\n        mine := self.push z\n    return mine.length\n  return d + out.length", "5"),
+            ("let d = do:\n    let i = 0u32\n    while i < 2:\n      out := self.push i\n      i := self + 1\n    return i\n  return d + out.length",
+             "let d = do:\n    let i = 0u32\n    let mine: #[U32] = #[]\n    while i < 2:\n      mine := self.push i\n      i := self + 1\n    return i\n  return d + out.length", "3"),
+        ]:
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body), "outer_update")
+                self.compile(source.replace("BODY", returned))
+                self.assertEqual(cli("run", self.module, "run", "7"), answer)
+        # Nothing reads the old array after the block, so the loop may take it.
+        self.compile(source.replace("BODY", "let d = do:\n    for y in 0..3:\n      out := self.push y\n    return out\n  return d.length"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "4")
+
     def test_what_a_call_gives_back_is_a_value_of_its_own(self):
         main = """
 func edit (own rows: #[#[U32]]): U32 =>
