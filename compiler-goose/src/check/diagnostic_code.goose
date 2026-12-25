@@ -4,7 +4,7 @@ import support.error;
 import support.structural_adapters;
 
 import support.structural;
-enum Code { missing_associated, type_mismatch, unsupported, no_entry, entry_type, complexity, storage_unsupported, kernel_type, own_argument, aliased_update, result_not_owned, lent_result_value, own_function_value }
+enum Code { missing_associated, type_mismatch, unsupported, no_entry, entry_type, complexity, storage_unsupported, kernel_type, own_argument, aliased_update, result_not_owned, lent_result_value, own_function_value, kept_value }
 fn message(self_: Code, detail: const u8[:]) -> const u8[:] {
     match self_ {
         storage_unsupported => { if detail.len != 0 { return detail; } return "This program exceeds the current scoped-storage profile"; },
@@ -19,6 +19,7 @@ fn message(self_: Code, detail: const u8[:]) -> const u8[:] {
         result_not_owned => { if detail.len != 0 { return detail; } return "This callback returns a borrowed array. Copy the shared part or take the input with `own`"; },
         lent_result_value => { return "This function may return a borrowed array. Call it directly or pass a callback that copies its result"; },
         own_function_value => { return "A function that takes over a parameter must be given all its arguments in one call; given only some, it would hold that value for any number of calls"; },
+        kept_value => { return "A handler can keep this value, or give it as the answer of an operation again, while something else still holds it. Give the operation a copy with `@copy`"; },
         aliased_update => { return "This update writes through a borrowed value. Copy it before writing"; },
     }
 }
@@ -38,6 +39,7 @@ fn codeCode(value: Code) -> u32 {
         result_not_owned => { return 10; },
         lent_result_value => { return 11; },
         own_function_value => { return 12; },
+        kept_value => { return 13; },
     }
 }
 

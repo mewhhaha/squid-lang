@@ -552,8 +552,8 @@ pub func Array.swap (values: own #[a]) -> (i: U32) -> (j: U32): #[a] =>
   if i >= values.length or j >= values.length:
     @panic "Array.swap index out of bounds"
   if i != j:
-    let tmp = @copy values[i]
-    values[i] := @copy values[j]
+    let tmp = values[i]
+    values[i] := values[j]
     values[j] := tmp
   return values
 pub func Array.reverse (values: own #[a]): #[a] =>

@@ -2508,9 +2508,15 @@ A call can break the rule too: when `keep_both` puts its argument in two
 places of its result, neither place is a value of its own, and the same goes
 for `Array.create 3 row` with an array `row`, which gives one row three
 times (`#[row.copy | _ <- 0..3]` makes three), and for a stream or a function
-that gives `row` each time it is asked, such as `iter.repeat 3 row`. To close a gap in an array of
-arrays, use `rows.swap`: `rows[to] := rows[from]` leaves one row in two
-places.
+that gives `row` each time it is asked, such as `iter.repeat 3 row`. To close
+a gap in an array of arrays, use `rows.swap`, which copies no row:
+`rows[to] := rows[from]` leaves one row in two places.
+
+A generic function that gives a value to an effect operation follows the rule
+for kept values below: with an array, the value must be a copy, or an `own`
+input or local that is not read again (`kept_value`). A handler that answers
+an operation with the same array each time is refused too; answer with
+`@copy row`.
 
 A result whose type owns no array is not checked: a number, a view, a
 function, a type variable. Every owned array `#[T]` (`Array T`) follows these

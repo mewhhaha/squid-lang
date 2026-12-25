@@ -556,14 +556,14 @@ fn check(module: Module&, out: core::Diagnostic[>..<]&, std: const u32[:] = defa
 fn checkSelected(module: Module&, edited: const u32[:], out: core::Diagnostic[>..<]&, std: const u32[:] = default<const u32[:]>()) {
     let body_count = module.bodies.len;
     if edited.len == 0 || body_count <= 1 || module.declaration_dependencies.len != body_count {
-        check(module, out);
+        check(module, out, std);
         return;
     }
     for tt in module.type_tags {
         if !tt.has_default || tt.value == 0 || tt.value >= module.nodes.len { continue; }
         if tt.nominal.unit != 0 && tt.nominal.unit != module.unit { continue; }
         if module.node(tt.value).tag != core::Tag.invalid {
-            check(module, out);
+            check(module, out, std);
             return;
         }
     }
@@ -574,14 +574,14 @@ fn checkSelected(module: Module&, edited: const u32[:], out: core::Diagnostic[>.
     }
     for template in module.member_templates {
         if template.binding < is_edited_binding.len && is_edited_binding[template.binding] {
-            check(module, out);
+            check(module, out, std);
             return;
         }
     }
     for member in module.implementation_members {
         if member.target.unit != 0 && member.target.unit != module.unit { continue; }
         if member.target.binding < is_edited_binding.len && is_edited_binding[member.target.binding] {
-            check(module, out);
+            check(module, out, std);
             return;
         }
     }
@@ -1610,12 +1610,41 @@ fn nameParts(self_: Analyzer&, m: const Module&, id: u32) {
         _ => {},
     }
 }
-fn ownRoot(self_: const Analyzer&, m: const Module&, node: u32) -> bool {
+// Whether `node` has a value of the function's own in it, or a part of one. A
+// call can give back what it gets, and a copy is always the function's own.
+recursive fn ownRoot(self_: Analyzer&, m: const Module&, node: u32, depth: i64 = 0) -> bool {
     var at = node;
     while at != 0 {
         let n = m.node(at);
         if n.tag == core::Tag.reference { return local(self_, m.localBinding(at)) && self_.own_value[m.localBinding(at)]; }
+        if depth > 16 || !openType(self_, m, n.ty) { return false; }
+        if ownParts(self_, m, at, depth) { return true; }
         at = if n.tag == core::Tag.project { n.a } else { readBase(m, at) };
+    }
+    return false;
+}
+recursive fn ownParts(self_: Analyzer&, m: const Module&, id: u32, depth: i64) -> bool {
+    let n = m.node(id);
+    match n.tag {
+        storage => {
+            let op, error = ops::opFromCode(n.c);
+            return error == err::Error.none && op == ops::Op.copy;
+        },
+        array, product, record => { for child in m.children(id) { if ownRoot(self_, m, child, depth + 1) { return true; } } },
+        construct => { return ownRoot(self_, m, n.b, depth + 1); },
+        if_value => { return ownRoot(self_, m, n.b, depth + 1) || ownRoot(self_, m, n.c, depth + 1); },
+        match_ => { for arm in m.matchArms(id) { if ownRoot(self_, m, arm.body, depth + 1) { return true; } } },
+        update => { return ownRoot(self_, m, m.updateInfo(id).root, depth + 1) || ownRoot(self_, m, m.updateInfo(id).value, depth + 1); },
+        call => { for child in m.call(id).arguments { if ownRoot(self_, m, child, depth + 1) { return true; } } },
+        apply => {
+            var at = id;
+            while m.node(at).tag == core::Tag.apply {
+                if ownRoot(self_, m, m.node(at).b, depth + 1) { return true; }
+                at = m.node(at).a;
+            }
+            return m.node(at).tag == core::Tag.project && ownRoot(self_, m, m.node(at).a, depth + 1);
+        },
+        _ => {},
     }
     return false;
 }
@@ -1654,9 +1683,9 @@ fn noteLent(self_: Analyzer&, m: const Module&, id: u32, binding: u32, count: i6
     if m.node(at).tag == core::Tag.project { noteLentArgument(self_, m, m.node(at).a, binding, 0, count); }
 }
 fn noteLentArgument(self_: Analyzer&, m: const Module&, child: u32, binding: u32, index: i64, count: i64) {
-    if !openType(self_, m, m.typeOf(child)) || !ownRoot(self_, m, child) || !holdsTwice(m, binding, index, count) { return; }
     var root = child;
-    while m.node(root).tag != core::Tag.reference { root = if m.node(root).tag == core::Tag.project { m.node(root).a } else { readBase(m, root) }; }
+    while root != 0 && m.node(root).tag != core::Tag.reference { root = if m.node(root).tag == core::Tag.project { m.node(root).a } else { readBase(m, root) }; }
+    if root == 0 || !openType(self_, m, m.typeOf(child)) || !ownRoot(self_, m, root) || !holdsTwice(m, binding, index, count) { return; }
     self_.lent_reads.push(LentRead { node: root, binding: binding, position: index, count: count });
 }
 // A later component may own other storage. Check literals one field at
@@ -3264,7 +3293,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32, unpack: u32 = 0)
                 if self_.in_fork != 0 { setForkTaint(self_, outer_b, maxU32(getForkTaint(self_, outer_b), nodeTaint(self_, m, n.b, 0))); }
             }
         }
-        if fact == none && borrows && unresolvedProjection(m, n.b) { define(self_, n.a, deferred); }
+        if fact == none && borrows && (unresolvedProjection(m, n.b) || openCopy(m, n.b)) { define(self_, n.a, deferred); }
         else { define(self_, n.a, fact); }
         if self_.collect_origins && local(self_, n.a) {
             if result.weakened_site != 0 {
@@ -5640,6 +5669,12 @@ fn deferredInput(m: const Module&, child: u32) -> u32 {
     if !unresolvedProjection(m, made) { return 0; }
     return made;
 }
+// Whether `id` is `@copy x` for an `x` whose type only the caller knows.
+fn openCopy(m: const Module&, id: u32) -> bool {
+    if id == 0 || m.node(id).tag != core::Tag.storage || !borrowVariable(m, m.typeOf(id)) { return false; }
+    let op, error = ops::opFromCode(m.node(id).c);
+    return error == err::Error.none && op == ops::Op.copy;
+}
 fn unresolvedProjection(m: const Module&, id: u32) -> bool {
     if id == 0 || m.node(id).tag != core::Tag.project || m.dispatchSignature(id) == 0 { return false; }
     return borrowVariable(m, m.typeOf(id)) || borrowVariable(m, m.typeOf(m.node(id).a));
@@ -7207,7 +7242,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
                 // Handing over `let mine = x.copy` at its last use has the
                 // same obligation as giving `x.copy` directly.
                 let delayed = named_call && nf == deferred && !self_.flows[named] &&
-                    moves(self_, m, child, named) && deferredInput(m, child) != 0;
+                    moves(self_, m, child, named) && (deferredInput(m, child) != 0 || openCopy(m, m.binding(named).initializer));
                 if !delayed { accepted = false; }
             }
             // Nor while a name still borrows one of its fields.
@@ -9168,7 +9203,11 @@ fn pureMember(self_: Analyzer&, m: const Module&, node: u32) -> bool {
     if binding == 0 { return false; }
     let member = m.types.node(m.bindings[binding].scheme.root);
     if member.tag != types::Tag.function { return false; }
-    return member.c == 0 || (m.types.rowLabels(member.c).len == 0 && m.types.row(member.c).tail == squid_check_effects::Tail.closed);
+    return isPure(m, member);
+}
+// Whether a function of type `arrow` has no effects.
+fn isPure(m: const Module&, arrow: types::Node) -> bool {
+    return arrow.c == 0 || (m.types.rowLabels(arrow.c).len == 0 && m.types.row(arrow.c).tail == squid_check_effects::Tail.closed);
 }
 // A copied carry may outlive the cursor if the copy really detaches
 // its storage. In particular copying a view still borrows its owner.

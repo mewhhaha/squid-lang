@@ -2243,6 +2243,161 @@ io run (n: U32): U32 =>
         self.compile(source)
         self.assertEqual(cli("run", self.module, "run", "7"), "2")
 
+    def test_copies_calls_and_wrappers_can_repeat_a_generic_value(self):
+        main = """
+func edit (own rows: #[#[U32]]): U32 =>
+  if rows.length < 2 or rows[0].is_empty: return 0
+  rows[0][0] := 9
+  return rows[1].at 0
+io run (n: U32): U32 => edit (make #[n])
+"""
+        make = "func make (own x: a): #[a] =>\n  "
+        same = "func same (x: a): a => x\n"
+        twice = "func twice (x: a): #[a] => #[x, x]\n"
+        hold = "func hold (x: a) -> (_: U32): a => x\n"
+        two = "func two (f: U32 -> a): #[a] => #[f 0, f 1]\n"
+        cell = "type Cell t is data = $Cell { v: t }\nfunc Cell.both (self: Cell t): #[t] => #[self.v, self.v]\n"
+        reset = "func reset (own v: #[a]) -> (own k: a): #[a] =>\n  for x := in v: x := VALUE\n  return v\n"
+        # A copy, what a call gives back and a value in a wrapper are values
+        # of the function's own, with a name or without one.
+        for source in [
+            make + "let k = GIVEN\n  return #[k, k]",
+            make + "let k = GIVEN\n  return #[k, k, @copy k]",
+            make + "let k = GIVEN\n  let out: #[a] = #[]\n  for _ in 0..3:\n    out := self.push k\n  return out",
+            make + "let k = GIVEN\n  return #[k | _ <- 0..3]",
+            make + "return case GIVEN of\n    q => #[q, q]",
+            make + "let r = { x: GIVEN, y: 1u32 }\n  return #[r.x, r.x]",
+            make + "let r = { x: @copy x, y: 1u32 }\n  r.x := GIVEN\n  let q = r.x\n  return #[q, q]",
+            twice + make + "return twice GIVEN",
+            twice + make + "return twice (if 1u32 == 1u32 then GIVEN else @copy x)",
+            make + "return Array.create 3 GIVEN",
+            "func wrapped (r: Maybe a): #[a] => case r of\n  $Just p => #[p, p]\n  $Nothing => #[]\n" + make + "return wrapped ($Just GIVEN)",
+            "func row (r: #[a]): #[a] => #[r[0], r[0]]\n" + make + "return row #[GIVEN]",
+            "func pair (r: (a, U32)): #[a] =>\n  let (p, _) = r\n  return #[p, p]\n" + make + "return pair (GIVEN, 1u32)",
+            cell + make + "return ($Cell { v: GIVEN }).both",
+            cell + make + "let c = $Cell { v: GIVEN }\n  return c.both",
+            hold + two + make + "return two (hold GIVEN)",
+            hold + make + "return @array.generate 3 (hold GIVEN)",
+        ]:
+            for given in ("(@copy x)", "(same x)", "(same (@copy x))"):
+                with self.subTest(source=source, given=given):
+                    self.compile(same + source.replace("GIVEN", given) + main, "result_not_owned")
+            with self.subTest(source=source):
+                self.compile(same + source.replace("GIVEN", "x") + "\nio run (n: U32): U32 => (make n).at 1\n")
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        slots = make + "let k = @copy x\n  return reset #[@copy x, x] k"
+        self.compile(reset.replace("VALUE", "k") + slots + main, "result_not_owned")
+        for source in [
+            make + "let k = @copy x\n  return #[x, k]",
+            make + "let k = @copy x\n  return #[@copy k, k]",
+            make + "let k = @copy x\n  let out: #[a] = #[]\n  for _ in 0..3:\n    out := self.push (@copy k)\n  return out",
+            make + "let k = same x\n  return #[@copy k, @copy k]",
+            hold.replace("=> x", "=> @copy x") + make + "let f = hold x\n  return #[@copy (f 0), @copy (f 1)]",
+            reset.replace("VALUE", "@copy k") + slots,
+        ]:
+            with self.subTest(source=source):
+                self.compile(same + source + main)
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
+    def test_handlers_keep_only_generic_values_that_nothing_else_holds(self):
+        main = """
+func edit (own rows: #[#[U32]]): U32 =>
+  if rows.length < 2 or rows[0].is_empty: return 0
+  rows[0][0] := 9
+  return rows[1].at 0
+io run (n: U32): U32 => edit (make #[n])
+"""
+        # What a handler keeps, and what it answers with.
+        bag = """type Bag is effect = { put: U32 -> Unit }
+func work (): U32 ! { Bag } =>
+  use Bag.put 1
+  use Bag.put 2
+  return 0
+func make (own x: a): #[a] =>
+  let h: Bag = handler run:
+    let kept: #[a] = #[]
+    let one = x
+    func put _ =>
+      kept := self.push VALUE
+      return ()
+    try:
+      use _ <- run ()
+      return kept
+  return use @handle h work
+"""
+        answer = """type Get t is effect = { get: Unit -> t }
+func work (): #[a] ! { Get a } =>
+  use p <- Get.get ()
+  use q <- Get.get ()
+  return #[p, q]
+func make (own x: a): #[a] =>
+  let h: Get a = handler run:
+    func get _ => return VALUE
+    try:
+      use r <- run ()
+      return r
+  return use @handle h work
+"""
+        # What is given to an operation, which its handler can keep.
+        put = """type Put t is effect = { put: t -> Unit }
+func collect (body: Unit -> Unit ! { Put t }): #[t] =>
+  let h: Put t = handler run:
+    let kept: #[t] = #[]
+    func put q =>
+      kept := self.push q
+      return ()
+    try:
+      use _ <- run ()
+      return kept
+  return use @handle h body
+func work (own x: a): Unit ! { Put a } =>
+  BODY
+  return ()
+func make (own x: a): #[a] => collect (func () => return use work (@copy x))
+"""
+        state = """type St t is effect = { get: Unit -> t, set: t -> Unit }
+const run_state = func initial => return func action => return @effect.run St.get St.set initial action
+func make (own x: a): #[a] =>
+  let (s, p) = run_state x (func () => return do:
+    use q <- St.get ()
+    return VALUE)
+  return #[s, p]
+"""
+        for source, refused, copied, code in [
+            (bag, ["x", "one"], "(@copy x)", "result_not_owned"),
+            (answer, ["x"], "(@copy x)", "kept_value"),
+            (put, ["use Put.put x\n  use Put.put x", "let k = @copy x\n  use Put.put k\n  use Put.put k",
+                   "for _ in 0..2:\n    use Put.put x"], "use Put.put (@copy x)\n  use Put.put x", "kept_value"),
+            (put.replace("work (own", "work ("), ["use Put.put (@copy x)\n  use Put.put x"],
+             "use Put.put (@copy x)\n  use Put.put (@copy x)", "kept_value"),
+            (state, ["q"], None, "result_not_owned"),
+        ]:
+            for value in refused:
+                with self.subTest(source=source, value=value):
+                    self.compile(source.replace("VALUE", value).replace("BODY", value) + main, code)
+                    self.compile(source.replace("VALUE", value).replace("BODY", value) + "\nio run (n: U32): U32 => (make n).at 1\n")
+                    self.assertEqual(cli("run", self.module, "run", "7"), "7")
+            if copied:
+                with self.subTest(source=source, value=copied):
+                    self.compile(source.replace("VALUE", copied).replace("BODY", copied) + main)
+                    self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
+    def test_update_loops_store_new_rows_in_the_callers_array(self):
+        for kind in ("#", "~", "%"):
+            source = f"""func reset (own rows: {kind}[#[U32]]): {kind}[#[U32]] =>
+  for row := in rows: row := #[7u32]
+  return rows
+io run (n: U32): U32 =>
+  let rows: {kind}[#[U32]] = {kind}[#[n], #[2]]
+  let total = 0u32
+  for row in reset rows:
+    total := self * 10 + row.at 0
+  return total
+"""
+            with self.subTest(kind=kind):
+                self.compile(source)
+                self.assertEqual(cli("run", self.module, "run", "3"), "77")
+
     def test_selected_methods_can_lend_their_other_inputs(self):
         source = """type Box a is data = $Box { items: a }
 type Tool is data = $Tool { k: U32 }

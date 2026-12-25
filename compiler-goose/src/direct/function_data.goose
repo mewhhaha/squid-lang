@@ -2606,7 +2606,6 @@ fn heldTwice(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
     for index in 0..given.count { if givesLent(g, f, m, given.calls[index]) { return given.values[index]; } }
     return 0;
 }
-// Whether the value of node `id` can hold an array at these types.
 // Whether `f x` gives a function that took over an array for all its calls.
 // The checker refuses this where the types say so. In `func hold (f: own s
 // -> r) -> (s: own s) => { run: f s }` only the instance does.
@@ -2617,6 +2616,7 @@ fn keepsInput(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     if error != Error.none { g.dropFailure(); return false; }
     return tagOf(g, result) == wasmty::Tag.function && canHold(g, f, m, n.b);
 }
+// Whether the value of node `id` can hold an array at these types.
 fn canHold(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     let ty, error = g.types.lower(m, m.typeOf(id), f.env);
     if error != Error.none { g.dropFailure(); return true; }

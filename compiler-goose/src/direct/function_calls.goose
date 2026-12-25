@@ -158,6 +158,16 @@ recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error 
     return callTarget(g, f, target, values, signature, result, id);
 }
 let held_twice: const u8[:] = "The result can hold one array in two places, so a change in one would show in the other. Copy it for one of them with `@copy`";
+// Whether `part` is a value that a handler can keep. See `judgeKept`.
+fn keptPart(m: const Module&, mark: u32, part: u32) -> bool {
+    let words = m.borrowedIf(mark);
+    var at: i64 = 0;
+    while at < words.len {
+        if words[at] == part && words[at + 1] == 2 && words[at + 5] == part && words[at + 9] == part { return true; }
+        at += 2 + (words[at + 1] as i64) * 4;
+    }
+    return false;
+}
 // Refuses a function whose result holds one array of its own twice at these
 // types: `func twice (own x: a): (a, a) => (x, x)`.
 fn givesTwice(g: Generator&, f: Fn&, m: const Module&, body: const core::Body&, signature: Ty) -> Error {
@@ -169,6 +179,7 @@ fn givesTwice(g: Generator&, f: Fn&, m: const Module&, body: const core::Body&, 
     let part = heldTwice(g, f, m, body.lent_result);
     f.env = outer;
     if part == 0 { return Error.none; }
+    if keptPart(m, body.lent_result, part) { return g.failCode(m, part, squid_check_diagnostic_code::Code.kept_value, ""); }
     return g.failCode(m, part, squid_check_diagnostic_code::Code.result_not_owned, held_twice);
 }
 // Refuses an implementation's member whose result holds a part of an input

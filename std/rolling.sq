@@ -72,8 +72,8 @@ func run_total (run: Run s) => case run of
   $Pair (total, _, _) => total
 func push combine -> (run: Run s) -> (front: Stack (Run s, s)) =>
   let $Push ((_, right), _) = front else:
-    return $Push ((run, @copy (run_total run)), front)
-  return use $Push ((run, @copy (combine (run_total run) right)), front)
+    return $Push ((run, run_total run), front)
+  return use $Push ((run, combine (run_total run) right), front)
 
 func add_run combine -> value -> (count: U32) -> (back: Stack (Run s)) =>
   let run = $Leaf value
@@ -82,7 +82,7 @@ func add_run combine -> value -> (count: U32) -> (back: Stack (Run s)) =>
       break
     let $Push (left, rest) = back else:
       return @panic "missing rolling run"
-    run := $Pair (@copy (combine (run_total left) (run_total run)), left, self)
+    run := $Pair (combine (run_total left) (run_total run), left, self)
     count := @u32.div self 2
     back := rest
   return $Push (run, back)
@@ -126,9 +126,9 @@ pub func Monoid.next (state: Monoid [i, s, f]) =>
     front := remove_first combine run tail
     back := add_run combine value count self
     if @u32.eq count 0:
-      added := @copy value
+      added := value
     else:
-      added := @copy (combine self value)
+      added := combine self value
     count := @u32.add self 1
   else:
     use result <- read_window width cursor
@@ -148,16 +148,16 @@ pub func Monoid.next (state: Monoid [i, s, f]) =>
     count := 0
   let $Push ((_, prefix), _) = front else:
     return @panic "empty rolling window"
-  let total = @copy prefix
+  let total = prefix
   if not (@u32.eq count 0):
-    total := @copy (combine self added)
+    total := combine self added
   return $Just (total, $Monoid { width, cursor, combine, front, back, count, added })
 
 func prepend_total combine -> total -> (back: Stack s) =>
   for ever:
     let $Push (value, rest) = back else:
       return total
-    total := @copy (combine value self)
+    total := combine value self
     back := rest
 
 // While the front drains, reverse at most two items of the middle per
@@ -191,11 +191,11 @@ pub func Group.next (state: Group [i, s, f, g]) =>
       return $Nothing
     total := prepend_total combine self right
     total := prepend_total combine self left
-    return $Just (@copy total, $Group { width, cursor: rest, combine, inverse, front: reverse left, middle: right, ready, back, total })
+    return $Just (total, $Group { width, cursor: rest, combine, inverse, front: reverse left, middle: right, ready, back, total })
   use step <- cursor.next
   let $Just (value, rest) = step else:
     return $Nothing
-  total := @copy (combine (combine (inverse oldest) self) value)
+  total := combine (combine (inverse oldest) self) value
   back := $Push (value, self)
   for _ in 0..2:
     let $Push (item, next) = middle else:
@@ -203,7 +203,7 @@ pub func Group.next (state: Group [i, s, f, g]) =>
     ready := $Push (item, self)
     middle := next
   let $Empty = tail else:
-    return $Just (@copy total, $Group { width, cursor: rest, combine, inverse, front: tail, middle, ready, back, total })
+    return $Just (total, $Group { width, cursor: rest, combine, inverse, front: tail, middle, ready, back, total })
   if @u32.eq width 1:
-    return $Just (@copy total, $Group { width, cursor: rest, combine, inverse, front: back, middle, ready, back: $Empty, total })
-  return $Just (@copy total, $Group { width, cursor: rest, combine, inverse, front: ready, middle: back, ready: $Empty, back: $Empty, total })
+    return $Just (total, $Group { width, cursor: rest, combine, inverse, front: back, middle, ready, back: $Empty, total })
+  return $Just (total, $Group { width, cursor: rest, combine, inverse, front: ready, middle: back, ready: $Empty, back: $Empty, total })
