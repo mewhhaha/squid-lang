@@ -284,13 +284,13 @@ jobs:
 
           - **`ring.new`, `memo.get`, `memo.set` and `memo.memoize` take over what you give them.** A borrowed string or array reports `own_argument`, as in `memo.memoize key` where `key` is a parameter. Write `memo.memoize (@copy key)`. Numbers need no change.
 
-          - **`grid.dirs4` and `grid.dirs8` have a fixed length.** `let dirs: #[grid.Dir] = grid.dirs4` reports `type_mismatch`. Drop the type, or write `#[...grid.dirs4]` for an array that can grow.
+          - **`grid.dirs4` and `grid.dirs8` have a fixed length.** `let dirs: #[grid.Dir] = grid.dirs4` reports `type_mismatch`. Drop the type, or write `grid.dirs4.copy` for an array that can grow.
 
           - **The fields of `std` collections have to agree.** Changing `cells`, `width` or `height` of a `Grid` by itself so that `cells.length` is no longer `width * height` now stops the program, and `@storage.pop g.cells` reports `aliased_update`. The same goes for `Ring`, `Deque`, `Dsu`, `Pool`, `BitGrid`, `BucketTable`, `JsonDoc`, `Regex` and `Pow2`. Take the value apart, change its fields and build it again. Code that uses the functions of these modules needs no change.
 
           - **Two names in `std` changed.** `map.buckets_upsert_by` is gone: use `map.buckets_write_by` and wrap the update in `$Just`. `json.HEX_LOWER` is now a `#[16; U8]`, so drop the type in `let digits: #[U8] = json.HEX_LOWER`.
 
-          - **Some correct programs need a type.** With `func mk x => func k => x.all.push k`, where `all` returns a copy, giving `mk x 1` to a function that takes its array over now reports `own_argument`. Give the parameter its type: `func mk (x: Box) => ...`.
+          - **Some correct programs need a type.** With `func mk x => func k => x.all.push k`, where `all` returns a copy, giving `mk x 1` to a function that takes its array over now reports `own_argument`, or `lent_result_value` in other forms. Give the parameter its type: `func mk (x: Box) => ...`.
 
           **Fixes**
 

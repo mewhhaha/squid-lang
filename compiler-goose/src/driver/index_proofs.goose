@@ -7368,15 +7368,8 @@ fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitio
                     if ds < 64 { slot_nodes[ds] = ch[at]; }
                 }
             }
-        } else {
-            let ctors = du.nominalConstructors(def_nom);
-            if (ctor.tag as i64) < ctors.len {
-                let drec = du.types.node(du.constructor(ctors[ctor.tag]).payload);
-                if drec.tag == types::Tag.record && drec.b == 1 {
-                    slot_nodes[0] = n.b;
-                }
-            }
         }
+        // Any other payload is a whole record, whose fields are unknown here.
     }
     var all_proven: i32 = 1;
     for inv in du.invariants {

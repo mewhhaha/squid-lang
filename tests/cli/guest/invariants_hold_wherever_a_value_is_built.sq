@@ -13,6 +13,12 @@ func read (xs: #[4; U32]) -> (slot: Slot): U32 => xs[slot.at]
 
 func four (): #[4; U32] => #[5, 6, 7, 8]
 
+@[invariant(at < 4)]
+type Hidden is opaque = { at: U32 }
+
+@[invariant(at >= 4)]
+type High is opaque = { at: U32 }
+
 func table (): Table => $Table { buf: #[1, 2, 3, 4], mask: 3 }
 
 func shorten (value: own Table) -> (mask: U32): Table =>
@@ -71,5 +77,23 @@ io decoded_rows (at: U32): U32 =>
   return (case slots of
     $Just found => read (four ()) found[1]
     $Nothing => 99)
+
+io from_record (at: U32): U32 =>
+  let record = { at }
+  let hidden = $Hidden record
+  let values = four ()
+  return values[hidden.at]
+
+io high_record (at: U32): U32 =>
+  let record = { at }
+  let high = $High record
+  return high.at
+
+io record_again (at: U32): U32 =>
+  let $Hidden record = $Hidden { at: 0 }
+  record.at := at
+  let hidden = $Hidden record
+  let values = four ()
+  return values[hidden.at]
 
 #kernel func kernel_input (slot: Slot): U32 => read (four ()) slot
