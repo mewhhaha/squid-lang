@@ -20907,6 +20907,8 @@ recursive fn rebuildPatternVal(
             if uerr != Error.none { return neverVal(), uerr; }
             let new_payload, rerr = rebuildPatternVal(g, f, pat.b, orig_payload, frame, id);
             if rerr != Error.none { return neverVal(), rerr; }
+            let checked = checkInvariants(g, f, orig_val.ty, constructor.tag, new_payload, id);
+            if checked != Error.none { return neverVal(), checked; }
             return wrapVariant(g, f, orig_val.ty, constructor.tag, new_payload, id);
         },
         _ => { return orig_val, Error.none; },
@@ -21256,6 +21258,44 @@ fn indexedIteration(g: Generator&, f: Fn&, m: const Module&, init: u32, id: u32,
     return none, false;
 }
 
+// Forgets the cached length and storage of every array that the loop body resizes.
+fn dropResizedFacts(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    id: u32,
+    carries: const core::LoopCarry[:],
+    iteration: Vals,
+    selective_resize: bool,
+    resized_bindings: const u32[16]&,
+    resized_len: i64,
+) {
+    if selective_resize {
+        for ri in 0..resized_len {
+            let rv, rok = bindGet(g, f, resized_bindings[ri]);
+            if rok && (tagOf(g, rv.ty) == wasmty::Tag.array || tagOf(g, rv.ty) == wasmty::Tag.packed || tagOf(g, rv.ty) == wasmty::Tag.seq) {
+                invalidateCheckedOwner(g, f, rv);
+            }
+        }
+        for carry, ci in carries {
+            if bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len) {
+                let iv = g.s.vals[iteration.start + ci];
+                if tagOf(g, iv.ty) == wasmty::Tag.array || tagOf(g, iv.ty) == wasmty::Tag.packed || tagOf(g, iv.ty) == wasmty::Tag.seq {
+                    invalidateCheckedOwner(g, f, iv);
+                }
+                let inv, inok = bindGet(g, f, carry.incoming);
+                if inok && (tagOf(g, inv.ty) == wasmty::Tag.array || tagOf(g, inv.ty) == wasmty::Tag.packed || tagOf(g, inv.ty) == wasmty::Tag.seq) {
+                    invalidateCheckedOwner(g, f, inv);
+                }
+            }
+        }
+        f.checked_views_len = 0;
+        f.checked_elems_len = 0;
+    } else {
+        invalidateCheckedContainers(f);
+    }
+}
+
 recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> Val, Error {
     if info.kind == core::LoopKind.update_ {
         return emitUpdateLoop(g, f, id, info);
@@ -21536,30 +21576,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
             if prop_changed { selective_resize = false; }
         }
-        if selective_resize {
-            for ri in 0..resized_len {
-                let rv, rok = bindGet(g, f, resized_bindings[ri]);
-                if rok && (tagOf(g, rv.ty) == wasmty::Tag.array || tagOf(g, rv.ty) == wasmty::Tag.packed || tagOf(g, rv.ty) == wasmty::Tag.seq) {
-                    invalidateCheckedOwner(g, f, rv);
-                }
-            }
-            for carry, ci in carries {
-                if bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len) {
-                    let iv = g.s.vals[iteration.start + ci];
-                    if tagOf(g, iv.ty) == wasmty::Tag.array || tagOf(g, iv.ty) == wasmty::Tag.packed || tagOf(g, iv.ty) == wasmty::Tag.seq {
-                        invalidateCheckedOwner(g, f, iv);
-                    }
-                    let inv, inok = bindGet(g, f, carry.incoming);
-                    if inok && (tagOf(g, inv.ty) == wasmty::Tag.array || tagOf(g, inv.ty) == wasmty::Tag.packed || tagOf(g, inv.ty) == wasmty::Tag.seq) {
-                        invalidateCheckedOwner(g, f, inv);
-                    }
-                }
-            }
-            f.checked_views_len = 0;
-            f.checked_elems_len = 0;
-        } else {
-            invalidateCheckedContainers(f);
-        }
+        dropResizedFacts(g, f, m, id, carries, iteration, selective_resize, resized_bindings, resized_len);
     }
     // An opaque body may write local slots on a handler exit. Treat
     // pre-loop facts as unknown on the backedge if the walk cannot rule it out.
@@ -21773,6 +21790,11 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                         }
                     }
                 }
+            }
+            // Reading the bounds caches the length and base of the arrays they
+            // name. A body that resizes one of those must read them again.
+            if !body_no_resize {
+                dropResizedFacts(g, f, m, id, carries, iteration, selective_resize, resized_bindings, resized_len);
             }
             range.length_ty = rangeSizedLength(g, f, info);
             if info.pattern != 0 && m.pattern(info.pattern).tag == core::PatternTag.bind && info.first != 0 {

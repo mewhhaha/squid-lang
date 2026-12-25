@@ -5655,6 +5655,13 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let operation, decoded = ops::opFromCode(n.c);
     assert(decoded == squid_error::Error.none);
     let children = m.children(id);
+    match operation {
+        pop, pop_sized, pop_front, remove, truncate => {
+            let error = checkRemovalPlace(g, f, id, children[0]);
+            if error != Error.none { return neverVal(), error; }
+        },
+        _ => {},
+    }
     var ty: Ty = wasmty::never;
     if operation == ops::Op.with_capacity {
         var lowered_ty, lerr = g.types.lower(m, m.typeOf(id), f.env);

@@ -1,0 +1,9 @@
+// rejects: storage_unsupported
+@[invariant(buf.length == mask + 1)]
+type Table is data = $Table { buf: #[U32], mask: U32 }
+
+func table (mask: U32): Table => $Table { buf: #[1, 2], mask }
+
+io main (n: U32): U32 =>
+  let made = #run (table 9)
+  return made.mask

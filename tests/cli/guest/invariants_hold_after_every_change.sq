@@ -1,0 +1,97 @@
+// A change of a field runs the invariants that read it, wherever the value sits:
+// in a record, an array, a packed array, a loop's row or generic code.
+@[invariant(lo <= hi)]
+type Span is data = $Span { lo: U32, hi: U32 }
+
+type Holder is data = $Holder { span: Span, count: U32 }
+
+type Mark is data =
+  | @[invariant(lo <= hi)] $Wide { lo: U32, hi: U32 }
+  | $Point U32
+
+@[invariant(buf.length == mask + 1)]
+type Table is data = $Table { buf: #[U32], mask: U32 }
+
+type Outer is data = $Outer { table: Table, count: U32 }
+
+@[invariant(lo <= hi)]
+type Tagged a is data = $Tagged { lo: U32, hi: U32, tag: a }
+
+func with_lo (spans: own #[Tagged a]) -> (lo: U32): #[Tagged a] =>
+  for span := in spans:
+    span.lo := lo
+  return spans
+
+func put (table: own Table) -> (index: U32): Table =>
+  let $Table { buf, mask } = table
+  buf[index & mask] := 1000
+  return $Table { buf, mask }
+
+io root (lo: U32): U32 =>
+  let span = $Span { lo: 1, hi: 3 }
+  span.lo := lo
+  return span.lo
+
+io nested (lo: U32): U32 =>
+  let holder = $Holder { span: $Span { lo: 1, hi: 3 }, count: 0 }
+  holder.span.lo := lo
+  return holder.span.lo
+
+io unread (lo: U32): U32 =>
+  let holder = $Holder { span: $Span { lo: 1, hi: 3 }, count: 5 }
+  holder.span.lo := lo
+  return holder.count
+
+io indexed (lo: U32): U32 =>
+  let holders = @array.generate 4 (func q => $Holder { span: $Span { lo: 1, hi: q + 3 }, count: q })
+  for i in 0u32..holders.length:
+    holders[i].span.lo := lo
+  return holders.length
+
+io rows (lo: U32): U32 =>
+  let holders = @array.generate 4 (func q => $Holder { span: $Span { lo: 1, hi: q + 3 }, count: q })
+  for holder := in holders:
+    holder.span.lo := lo
+  return holders.length
+
+io patterns (lo: U32): U32 =>
+  let spans = @array.generate 4 (func q => $Span { lo: 1, hi: q + 3 })
+  for $Span { lo: low, hi } := in spans:
+    low := lo
+  return spans.length
+
+io packed (lo: U32): U32 =>
+  let spans: %[Span] = %[$Span { lo: 1, hi: 3 }, $Span { lo: 1, hi: 4 }]
+  for span := in spans:
+    span.lo := lo
+  return spans.length
+
+io packed_pattern (lo: U32): U32 =>
+  let spans: %[Span] = %[$Span { lo: 1, hi: 3 }, $Span { lo: 1, hi: 4 }]
+  for $Span { lo: low, hi } := in spans:
+    low := lo
+  return spans.length
+
+io packed_variant (lo: U32): U32 =>
+  let marks: %[Mark] = %[$Wide { lo: 1, hi: 3 }, $Point 4, $Wide { lo: 1, hi: 4 }]
+  for $Wide { lo: low, hi } := in marks:
+    low := lo
+  return marks.length
+
+io generic (lo: U32): U32 =>
+  let spans = @array.generate 4 (func q => $Tagged { lo: 1, hi: q + 3, tag: $"{q}" })
+  spans := with_lo self lo
+  return spans.length
+
+// `mask` guards the write in `put`, so a wrong mask would reach `guard`.
+io masked (mask: U32): #[U32] =>
+  let outer = $Outer { table: $Table { buf: #[1, 2, 3, 4], mask: 3 }, count: 0 }
+  let guard = #[7u32, 7, 7, 7]
+  outer.table.mask := mask
+  outer.table := put self 6
+  return guard
+
+io grown (values: #[U32]): U32 =>
+  let outer = $Outer { table: $Table { buf: #[1, 2, 3, 4], mask: 3 }, count: 0 }
+  outer.table.buf := @copy values
+  return outer.table.buf.length

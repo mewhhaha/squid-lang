@@ -4176,7 +4176,8 @@ recursive fn emitPackedUpdateLoop(
     if plan.mode == PACKED_SOA {
         var soa_field_pats: u32[16] = [0; 16];
         var soa_used_fields: u32 = 0;
-        let is_destruct = info.pattern != 0 && matchSoaDestructurePattern(g, m, info.pattern, plan, soa_field_pats, soa_used_fields);
+        let checked_rows = plan.soa_is_nominal && invariantOwner(g, plan.elem_ty).unit != 0;
+        let is_destruct = !checked_rows && info.pattern != 0 && matchSoaDestructurePattern(g, m, info.pattern, plan, soa_field_pats, soa_used_fields);
         var col_bases: u32[16] = [0; 16];
         var col_slots: u32[16] = [0; 16];
         if is_destruct {
@@ -4257,7 +4258,7 @@ recursive fn emitPackedUpdateLoop(
         // Whole-value SoA (`for t := in tokens: t.start := self + delta` or `t := ...`).
         var read_mask: u32 = 0xffffffff;
         var write_mask: u32 = 0xffffffff;
-        if info.pattern != 0 && m.pattern(info.pattern).tag == core::PatternTag.bind && wb_frame.pat_count == 1 {
+        if !checked_rows && info.pattern != 0 && m.pattern(info.pattern).tag == core::PatternTag.bind && wb_frame.pat_count == 1 {
             let rw_ok, rm, wm = analyzeSoaUpdateRW(g, m, info.body, wb_frame.pat_bindings[0], wb_frame.wb_bindings[0], plan);
             if rw_ok {
                 read_mask = rm;
@@ -4387,6 +4388,8 @@ recursive fn emitPackedUpdateLoop(
                 let do_wb = open(g, f, OP_if_);
                 let new_payload, rerr = rebuildPatternVal(g, f, pat.b, orig_payload, wb_frame, id);
                 if rerr != Error.none { return rerr; }
+                let checked = checkInvariants(g, f, elem_ty, ctor.tag, new_payload, id);
+                if checked != Error.none { return checked; }
                 recordBeforeWrite(g, f, s_slot, elem_ptr, 0, s_step);
                 let werr2 = writeElement(g, f, elem_ptr, 0, new_payload, id);
                 if werr2 != Error.none { return werr2; }

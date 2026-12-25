@@ -7360,58 +7360,6 @@ fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitio
     return all_proven;
 }
 
-fn verifyUpdateInvariants(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:]) -> i32 {
-    let info = m.updateInfo(id);
-    let def_u, def_nom = findNominalDefByType(units, m, m.typeOf(info.root));
-    if def_u == 0 { return 1; }
-    let du .= units[def_u - 1];
-    let ctors = du.nominalConstructors(def_nom);
-    if ctors.len != 1 { return 1; }
-    var has_any = false;
-    for inv in du.invariants {
-        if inv.nominal_index == def_nom && inv.ctor_tag == 0 { has_any = true; break; }
-    }
-    if !has_any { return 1; }
-    let selectors = m.updateSelectors(id);
-    // Updating an element inside a collection field (`r.buf[i] := val`) leaves lengths & scalar fields unchanged!
-    if selectors.len >= 2 && selectors[0].kind == core::UpdateKind.field && selectors[1].kind == core::UpdateKind.index {
-        return 1;
-    }
-    var first_proj: u32 = 0;
-    var single_field = false;
-    if selectors.len != 0 {
-        if selectors[0].kind != core::UpdateKind.field { return 0; }
-        first_proj = selectors[0].projection;
-        single_field = selectors.len == 1;
-    } else {
-        let upath = m.updatePath(id);
-        if upath.len == 0 { return 0; }
-        first_proj = upath[0];
-        single_field = upath.len == 1;
-    }
-    let sp = m.fieldSpelling(m.projection(first_proj).field);
-    if !sp.present { return 0; }
-    let updated_slot = defSlotFromSpelling(du, def_nom, 0, sp.value);
-    if updated_slot == 0xffffffff { return 1; }
-    var mentions_slot = false;
-    for inv in du.invariants {
-        if inv.nominal_index != def_nom || inv.ctor_tag != 0 { continue; }
-        if inv.lhs_slot == updated_slot || inv.rhs1_slot == updated_slot || inv.rhs2_slot == updated_slot {
-            mentions_slot = true;
-            // If the field is a collection and only its length is constrained, check if `info.value` preserves length of `r.f`!
-            if single_field && inv.lhs_slot == updated_slot && inv.lhs_is_len && inv.rhs1_slot != updated_slot && inv.rhs2_slot != updated_slot {
-                let vn = m.node(origin(m, definitions, info.value));
-                if vn.tag == core::Tag.storage && vn.c == ops::opCode(ops::Op.swap) {
-                    let vargs = m.children(origin(m, definitions, info.value));
-                    if vargs.len >= 1 && local(m, vargs[0]) == info.self_binding { mentions_slot = false; }
-                }
-            }
-        }
-    }
-    if !mentions_slot { return 1; }
-    return 0;
-}
-
 fn declaredMemberRange(units: const Module[:], m: const Module&, record: u32, fields: const FieldRef[:]) -> Interval {
     var ty = record;
     for field in fields {
@@ -8927,9 +8875,6 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 }
             }
             if complete { squid_direct_proven::markProven(m.unit, id); }
-            let inv_u = verifyUpdateInvariants(units, m, definitions, id, facts[..]);
-            if inv_u > 0 { squid_direct_proven::markInvariantProven(m.unit, id); }
-            else if inv_u < 0 && !pass.opportunistic { return Failure { node: id, impossible: true, .. }; }
             return Failure {..};
         }
         if n.tag == core::Tag.logical {
