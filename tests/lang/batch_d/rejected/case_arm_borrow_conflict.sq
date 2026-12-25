@@ -1,0 +1,13 @@
+// rejects: own_argument
+type Box is data = $Box { buf: #[U32] }
+
+func bad (n: U32): U32 =>
+  let r = $Box { buf: #[n, n + 1] }
+  let out = 0u32
+  case r of
+    $Box { buf } =>
+      r.buf := self.push 9u32
+      out := buf.length
+  return out + r.buf.length
+
+io main (): U32 => bad 1u32

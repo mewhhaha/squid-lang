@@ -3914,7 +3914,8 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
                     exits = exits || value.exits;
                     cursor = m.node(cursor).a;
                 }
-                return Value { exits: exits, .. };
+                let result_fact: Fact = if m.types.node(n.ty).tag != types::Tag.function && !lends(self_, m, n.ty) && !storage::isShared(m.types, n.ty) { deep } else { none };
+                return Value { fact: result_fact, exits: exits, .. };
             }
         }
         var binding: u32 = 0;
@@ -6556,7 +6557,7 @@ recursive fn patternReaders(self_: Analyzer&, m: const Module&, pattern: u32, de
             if !local(self_, shape.a) || self_.flows[shape.a] { return false; }
             if self_.ever_read[shape.a] { self_.children.push(shape.a); }
         },
-        constructor, record_payload => { return patternReaders(self_, m, shape.b, depth + 1); },
+        constructor, record_payload => { return shape.b == 0 || patternReaders(self_, m, shape.b, depth + 1); },
         product => {
             for child in m.patternChildren(pattern) {
                 if !patternReaders(self_, m, child, depth + 1) { return false; }
@@ -8963,10 +8964,37 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) 
         if m.armRows(branch).len != 1 || !observing(self_, m, branch.guard_, 0, ignored, 0) { transfer = false; }
     }
     var exits = false;
+    var borrow_scrutinee: u32 = 0;
+    var borrow_input: u32 = 0;
     for input, col in inputs {
         let value = visit(self_, m, input);
         if matchInputIsReadOnlyCollection(self_, m, id, col) {
             transfer = false;
+        } else if !self_.dry && inputs.len == 1 && col == 0 &&
+            value.origin != 0 && local(self_, value.origin) &&
+            unique(self_.facts[value.origin]) &&
+            !moves(self_, m, input, value.origin) &&
+            !storage::isShared(m.types, m.typeOf(input)) &&
+            (m.node(input).tag == core::Tag.reference || m.node(input).tag == core::Tag.project) {
+            var all_borrowable = true;
+            let probe_mark = self_.children.len;
+            for branch in m.matchArms(id) {
+                if !observing(self_, m, branch.guard_, 0, ignored, 0) { all_borrowable = false; break; }
+                for row in m.armRows(branch) {
+                    let pats = m.rowPatterns(row);
+                    if pats.len != 1 || !patternReaders(self_, m, pats[0], 0) { all_borrowable = false; break; }
+                }
+                self_.children.resize(probe_mark);
+                if !all_borrowable { break; }
+            }
+            if all_borrowable {
+                transfer = false;
+                borrow_scrutinee = value.origin;
+                borrow_input = input;
+            } else {
+                let fact = taken(self_, m, input, value);
+                transfer = transfer && fact == deep && !storage::isShared(m.types, m.typeOf(input));
+            }
         } else {
             let fact = taken(self_, m, input, value);
             transfer = transfer && fact == deep && !storage::isShared(m.types, m.typeOf(input));
@@ -8986,15 +9014,19 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) 
             let after = meet(self_, self_.facts[entry.binding], entry.fact);
             set(self_, entry.binding, after);
         }
+        let arm_readers = self_.children.len;
         for row in m.armRows(case_) {
             let pats = m.rowPatterns(row);
             for pat_id, col in pats {
                 if transfer && col == 0 {
                     let pat = m.pattern(pat_id);
-                    if pat.tag == core::PatternTag.constructor && pat.b != 0 &&
-                        m.pattern(pat.b).tag == core::PatternTag.bind {
+                    if (pat.tag == core::PatternTag.constructor && pat.b != 0) ||
+                        pat.tag == core::PatternTag.product ||
+                        pat.tag == core::PatternTag.record_payload {
                         ownPattern(self_, m, pat_id, 0);
                     }
+                } else if borrow_scrutinee != 0 && col == 0 {
+                    let _ = patternReaders(self_, m, pat_id, 0);
                 }
                 defineCollectionRestPatterns(self_, m, pat_id, 0);
                 if self_.in_fork != 0 && col < inputs.len {
@@ -9003,6 +9035,21 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) 
                 }
             }
         }
+        let arm_loan_mark = self_.loans.len;
+        if borrow_scrutinee != 0 && self_.children.len > arm_readers {
+            for name in self_.children[arm_readers..] { define(self_, name, none); }
+            let primary = self_.children[arm_readers];
+            held(self_, m, borrow_input, Value { origin: borrow_scrutinee, .. }, primary, false);
+            if self_.children.len > arm_readers + 1 && self_.loan_holds[primary] != 0 {
+                for name in self_.children[arm_readers + 1..] {
+                    if !transferLoans(self_, primary, name, false) {
+                        keepLoans(self_, primary, true);
+                        break;
+                    }
+                }
+            }
+        }
+        self_.children.resize(arm_readers);
         var guard_exits = false;
         if case_.guard_ != 0 {
             let mark = self_.trail.len;
@@ -9026,7 +9073,32 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) 
         if case_.body != 0 { body = choiceValue(self_, m, case_.body, holder); }
         body = armValue(self_, m, case_.body, body);
         body.exits = body.exits || guard_exits;
+        if !self_.dry && arm_loan_mark < self_.loans.len && !body.exits {
+            if body.origin != 0 && local(self_, body.origin) && self_.loan_holds[body.origin] != 0 {
+                keepLoans(self_, body.origin, true);
+            }
+            giveBackLoans(self_, arm_loan_mark, LoanEnd.last_read);
+        }
         arm(self_, m, join, index, body);
+        if !self_.dry && arm_loan_mark < self_.loans.len {
+            // Undo any arm-scoped loan entries whose holders are out of scope before the next arm.
+            var all_dead = true;
+            for lat in arm_loan_mark..self_.loans.len {
+                if self_.loans[lat].live {
+                    let h = self_.loans[lat].holder;
+                    if !local(self_, h) || self_.loan_ended[h] {
+                        self_.loans[lat].live = false;
+                        if local(self_, h) && self_.loan_holds[h] != 0 { self_.loan_holds[h] -= 1; }
+                    } else {
+                        all_dead = false;
+                    }
+                }
+            }
+            if all_dead {
+                self_.loan_fields.resize(self_.loans[arm_loan_mark].start);
+                self_.loans.resize(arm_loan_mark);
+            }
+        }
         if self_.dry && begin < join.log {
             self_.case_reads.push(begin);
             self_.case_reads.push(join.log);
