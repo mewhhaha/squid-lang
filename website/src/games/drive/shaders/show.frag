@@ -33,7 +33,7 @@ void main() {
   c *= mix(vec3(0.93, 0.99, 1.10), vec3(1.035, 1.0, 0.95), smoothstep(0.0, 0.5, bright_by));
   c = film(c * 1.35);
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.07);
-  c = pow(c, vec3(1.0 / 2.2));
+  c = pow(max(c, 0.0), vec3(1.0 / 2.2));
   c += (hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0) - 0.5) * 0.016;
   colour = vec4(c * shade, 1.0);
 }

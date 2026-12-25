@@ -23,7 +23,7 @@ const quotes: Record<GameId, { what: string; note: ReactNode }> = {
   },
   drive: {
     what: "catches a spin",
-    note: "Three numbers from the tyres, one correction, 240 times a second for each car.",
+    note: "Speed, steering and how fast the car turns make one correction, 240 times a second for each car.",
   },
   bunker: {
     what: "draws the first floor of the bunker as text",

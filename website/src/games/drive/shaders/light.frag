@@ -108,7 +108,7 @@ vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
         // It was there a frame ago too, just a little to the side.
         vec4 old = lens_before * vec4(p + d * b, 1.0);
         vec2 w = old.xy / old.w * 0.5 + 0.5;
-        vec2 rim_by = smoothstep(vec2(0.0), vec2(0.08), w) * smoothstep(vec2(1.0), vec2(0.92), w);
+        vec2 rim_by = smoothstep(vec2(0.0), vec2(0.08), w) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), w));
         return vec4(textureLod(past, w, 0.0).rgb, rim_by.x * rim_by.y * away);
       }
     }
@@ -165,10 +165,10 @@ void main() {
     if (wet) f0 = vec3(0.02);
     vec3 base = tint * (1.0 - metal);
     if (lacquer) { f0 = mix(vec3(0.05), tint, 0.55); base = tint * 0.62; }
-    float nv = max(dot(n, v), 0.02);
+    float nv = clamp(dot(n, v), 0.02, 1.0);
     float nl = dot(n, sun.xyz);
     vec3 h = normalize(v + sun.xyz);
-    float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
+    float nh = clamp(dot(n, h), 0.0, 1.0), vh = clamp(dot(v, h), 0.0, 1.0);
 
     // Is the sun behind a hill, and is anything nearer in its way?
     vec2 key = (w.xz + 1536.0) / 3072.0;

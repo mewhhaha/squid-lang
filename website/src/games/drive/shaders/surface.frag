@@ -38,11 +38,14 @@ float line(float x, float at_x, float half_wide) {
   float soft = max(fwidth(x), 1.0e-4);
   return 1.0 - smoothstep(half_wide - soft * 0.5, half_wide + soft, abs(x - at_x));
 }
-float inside(vec2 p, vec2 middle, vec2 half_size, float round_by) {
+float box(vec2 p, vec2 middle, vec2 half_size, float round_by) {
   vec2 q = abs(p - middle) - half_size + round_by;
-  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - round_by;
-  float soft = max(fwidth(d), 1.0e-4);
-  return 1.0 - smoothstep(-soft * 0.5, soft * 0.5, d);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - round_by;
+}
+float filled(float d, float soft) { return 1.0 - smoothstep(-soft * 0.5, soft * 0.5, d); }
+float inside(vec2 p, vec2 middle, vec2 half_size, float round_by) {
+  float d = box(p, middle, half_size, round_by);
+  return filled(d, max(fwidth(d), 1.0e-4));
 }
 vec3 bend(vec3 n, vec3 t, vec2 slant) {
   vec3 b = normalize(cross(n, t));
@@ -76,7 +79,9 @@ void ground(inout Skin s, vec3 w, float far, float road_far) {
   vec3 weight = pow(abs(n), vec3(4.0));
   weight /= weight.x + weight.y + weight.z;
   float big = far > 900.0 ? 0.0021 : 0.045;
-  vec4 stone = texture(soil, w.zy * big) * weight.x + texture(soil, w.xz * big) * weight.y + texture(soil, w.xy * big) * weight.z;
+  // The scale jumps, so the slopes are taken before it does.
+  vec3 wx = dFdx(w) * big, wy = dFdy(w) * big;
+  vec4 stone = textureGrad(soil, w.zy * big, wx.zy, wy.zy) * weight.x + textureGrad(soil, w.xz * big, wx.xz, wy.xz) * weight.y + textureGrad(soil, w.xy * big, wx.xy, wy.xy) * weight.z;
   vec4 stone_far = texture(clouds, w.xz * 0.0011 + w.y * 0.0007);
   vec3 rock = mix(vec3(0.115, 0.105, 0.098), vec3(0.23, 0.21, 0.19), stone.b) * (0.7 + 0.6 * stone_far.g);
   // Woods seen from afar are a dark fleece.
@@ -109,7 +114,8 @@ void tarmac(inout Skin s, vec3 w, float left, float along, float kerbed, float l
 
   // Stones, tar and the black that tyres leave where everyone drives.
   float tone = mix(0.085, 0.165, fine.b) * (0.80 + 0.45 * wide.b);
-  float groove = exp(-pow((left - line_at) / 1.7, 2.0));
+  float aside = (left - line_at) / 1.7;
+  float groove = exp(-aside * aside);
   float streaks = smoothstep(0.38, 0.72, long_marks.r);
   tone *= 1.0 - 0.42 * groove * (0.55 + 0.45 * streaks);
   tone *= 0.86 + 0.26 * soft.b;
@@ -119,11 +125,13 @@ void tarmac(inout Skin s, vec3 w, float left, float along, float kerbed, float l
 
   // The seam where two lanes were laid side by side, and repairs across it.
   float seam = line(left + (soft.a - 0.5) * 0.12, 0.15, 0.012);
+  // Shapes that repeat take their soft edge from the road itself, which has no seams.
+  float even = max(max(fwidth(left), fwidth(along)), 1.0e-4);
   float bay = floor(along / 37.0);
-  float patch_in = inside(vec2(left, mod(along, 37.0)), vec2(hash12(vec2(bay, 3.0)) * 7.0 - 3.5, 18.0), vec2(1.3, 2.0 + 9.0 * hash12(vec2(bay, 5.0))), 0.08) * step(0.62, hash12(vec2(bay, 9.0)));
+  float patch_in = filled(box(vec2(left, mod(along, 37.0)), vec2(hash12(vec2(bay, 3.0)) * 7.0 - 3.5, 18.0), vec2(1.3, 2.0 + 9.0 * hash12(vec2(bay, 5.0))), 0.08), even) * step(0.62, hash12(vec2(bay, 9.0)));
   tint = mix(tint, tint * 0.62, patch_in);
   tint *= 1.0 - 0.6 * seam;
-  float crack = smoothstep(0.035, 0.0, abs(texture(clouds, w.xz * 0.043).a - 0.5)) * smoothstep(0.55, 0.7, soft.g);
+  float crack = (1.0 - smoothstep(0.0, 0.035, abs(texture(clouds, w.xz * 0.043).a - 0.5))) * smoothstep(0.55, 0.7, soft.g);
   tint *= 1.0 - 0.55 * crack;
 
   // Paint on the road, worn where it is driven on.
@@ -136,8 +144,8 @@ void tarmac(inout Skin s, vec3 w, float left, float along, float kerbed, float l
   float in_slot = mod(146.0 - along, 8.0);
   if (slot >= 0.0 && slot < 6.0) {
     float where = mod(slot, 2.0) < 0.5 ? 2.3 : -2.3;
-    white = max(white, inside(vec2(left, in_slot), vec2(where, 0.6), vec2(1.15, 0.07), 0.0));
-    white = max(white, inside(vec2(abs(left - where), in_slot), vec2(1.1, 1.0), vec2(0.06, 0.45), 0.0));
+    white = max(white, filled(box(vec2(left, in_slot), vec2(where, 0.6), vec2(1.15, 0.07), 0.0), even));
+    white = max(white, filled(box(vec2(abs(left - where), in_slot), vec2(1.1, 1.0), vec2(0.06, 0.45), 0.0), even));
   }
   tint = mix(tint, vec3(0.62, 0.61, 0.58), white * mix(0.35, 0.95, worn));
   tint = mix(tint, tint * vec3(0.25), start * (1.0 - squares) * 0.6);
@@ -176,12 +184,12 @@ void tarmac(inout Skin s, vec3 w, float left, float along, float kerbed, float l
 
 float digit_ink(vec2 p, float n) {
   // Digits sit in the first row of the letters, one cell each.
-  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 0.0;
   float cell = 16.0 + n;
   vec2 cell_at = vec2(mod(cell, 16.0), floor(cell / 16.0));
-  float d = texture(letters, (cell_at + vec2(p.x, 1.0 - p.y)) / vec2(16.0, 6.0)).r;
+  float d = texture(letters, (cell_at + clamp(vec2(p.x, 1.0 - p.y), 0.0, 1.0)) / vec2(16.0, 6.0)).r;
   float soft = max(fwidth(d), 0.01);
-  return smoothstep(0.5 - soft, 0.5 + soft, d);
+  vec2 out_by = abs(p - 0.5);
+  return max(out_by.x, out_by.y) > 0.5 ? 0.0 : smoothstep(0.5 - soft, 0.5 + soft, d);
 }
 
 // The car's skin. Everything on it is found from where a point is on the car.
@@ -202,7 +210,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
   float gap = 0.0;
   bool flank = side > 0.55 && abs(m.x) > 0.35;
   if (flank) {
-    float front = 0.86 - 0.10 * smoothstep(0.75, 0.2, q.y);
+    float front = 0.86 - 0.10 * (1.0 - smoothstep(0.2, 0.75, q.y));
     float rear = -0.52 - 0.18 * smoothstep(0.3, 0.8, q.y);
     float high = step(0.19, q.y);
     gap = max(gap, line(q.z, front, 0.0028) * high);
@@ -298,7 +306,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
   s.open *= 1.0 - 0.7 * gap;
   s.rough = mix(s.rough, 0.7, gap);
   // Road dirt climbs up from the sills.
-  float dirt = smoothstep(0.42, 0.12, q.y) * texture(clouds, q.zy * 0.7 + q.x).r;
+  float dirt = (1.0 - smoothstep(0.12, 0.42, q.y)) * texture(clouds, q.zy * 0.7 + q.x).r;
   s.tint = mix(s.tint, vec3(0.055, 0.048, 0.040), dirt * 0.55);
   s.rough = mix(s.rough, 0.6, dirt * 0.6);
   s.glow = glow_here;
@@ -374,7 +382,7 @@ void main() {
     float side = abs(local.x);
     float roof = step(0.0, face_local.y - 0.90) * step(-0.80, local.z) * step(local.z, 0.16);
     float post = line(local.z + (local.y - 1.0) * 0.55, -0.42, 0.030) * step(0.45, side);
-    float rim = smoothstep(0.845, 0.835, local.y) * step(0.5, side);
+    float rim = (1.0 - smoothstep(0.835, 0.845, local.y)) * step(0.5, side);
     float louvre = step(local.z, -0.92);
     s.tint = mix(vec3(0.006, 0.007, 0.008), vec3(0.018), max(max(post, rim), louvre));
     s.rough = mix(0.025, 0.28, max(max(roof, rim), louvre));

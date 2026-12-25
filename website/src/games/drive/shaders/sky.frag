@@ -75,7 +75,7 @@ float cloud(vec3 p, int layers) {
   float h = (p.y - LOW) / (HIGH - LOW);
   if (h < 0.0 || h > 1.0) return 0.0;
   float cover = noise3(vec3(p.xz * 0.00016 + 5.3, 2.5)) * 0.65 + noise3(vec3(p.xz * 0.00042 + 1.3, 7.5)) * 0.35;
-  float body = smoothstep(0.0, 0.10, h) * smoothstep(1.0, 0.25, h);
+  float body = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.25, 1.0, h));
   float shape = fluff(p * vec3(0.00085, 0.0011, 0.00085), layers);
   float d = shape * body - 0.62 + 0.62 * smoothstep(0.40, 0.72, cover);
   return clamp(d * 3.2, 0.0, 1.0) * 0.030;
@@ -138,6 +138,6 @@ void main() {
     c = c * through + sum;
   }
   // The ground, for whatever reflects from below.
-  if (d.y < 0.0) c = mix(c, vec3(0.16, 0.14, 0.08) * 1.6, smoothstep(0.0, -0.06, d.y));
+  if (d.y < 0.0) c = mix(c, vec3(0.16, 0.14, 0.08) * 1.6, (1.0 - smoothstep(-0.06, 0.0, d.y)));
   light = vec4(min(c, vec3(90.0)), 1.0);
 }

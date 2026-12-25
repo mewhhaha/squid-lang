@@ -14,6 +14,7 @@ export function Game({ game }: { game: GameInfo }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sessionRef = useRef<Promise<Session> | undefined>(undefined);
+  const abortRef = useRef<AbortController | undefined>(undefined);
   const mutedRef = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
   const [begun, setBegun] = useState(false);
@@ -37,8 +38,12 @@ export function Game({ game }: { game: GameInfo }) {
           : kind === "road"
             ? import("../games/drive").then(({ startDrive }) => startDrive)
             : import("../games/screen").then(({ startScreen }) => startScreen);
+      abortRef.current = new AbortController();
+      const { signal } = abortRef.current;
       const seed = Math.floor(Math.random() * 1_000_000);
-      const starting = host.then((start) => start(canvas, url, { seed, onRest: setResting }));
+      const starting = host.then((start) =>
+        start(canvas, url, { seed, onRest: setResting, onFail: () => setStatus("failed"), signal }),
+      );
       sessionRef.current = starting;
       starting.then(
         (session) => {
@@ -63,6 +68,7 @@ export function Game({ game }: { game: GameInfo }) {
 
   useEffect(
     () => () => {
+      abortRef.current?.abort();
       sessionRef.current?.then((session) => session.dispose()).catch(() => {});
       sessionRef.current = undefined;
     },

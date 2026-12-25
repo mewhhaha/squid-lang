@@ -510,9 +510,11 @@ func place_of (cars: #[motion.Car]): U32 =>
 
 func race (state: own State) -> (told: Told): State =>
   let dt = told.dt
+  // The handbrake starts a race too, but not while somebody is still pulling it over the line.
   let starts = (told.pressed & (key_start | key_hand)) != 0
+  let again = ((told.pressed & key_start) != 0 and state.since > 0.8) or ((told.pressed & key_hand) != 0 and state.since > 2.5)
   let mode = state.mode
-  if (mode == $Title and starts) or (mode == $Home and starts and state.since > 0.8):
+  if (mode == $Title and starts) or (mode == $Home and again):
     state := line_up self
     state.mode := $Lights
     state.eye.cut := true
@@ -671,7 +673,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
       let ink = if going then $dash.Ink { r: 0.25, g: 1.0, b: 0.45, a: 1.0 - state.since * 0.8 } else $dash.Ink { r: 1.0, g: 0.10, b: 0.06, a: if lit then 1.0 else 0.10 }
       out := dash.panel self (x - 19.0 * s) (h * 0.16 + 7.0 * s) (38.0 * s) (38.0 * s) (19.0 * s) ink
   // Somebody is stuck, or going the wrong way.
-  if state.mode == $Racing and state.since > 4.0 and car.gas > 0.5 and car.speed < 1.5:
+  if state.mode == $Racing and state.since > 4.0 and max car.gas car.brake > 0.5 and car.speed < 1.5:
     out := dash.centred self (&b"R PUTS YOU BACK ON THE ROAD"[..]) middle (h * 0.30) (24.0 * s) dash.coral
   let wrong = car.vx * circuit.between state.road state.road.ahead_x car.spot + car.vz * circuit.between state.road state.road.ahead_z car.spot
   if state.mode == $Racing and wrong < -3.0:

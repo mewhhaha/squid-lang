@@ -5,52 +5,52 @@
     "blocks": {
       "lines": 3637,
       "bytes": 382999,
-      "buildMs": 188,
+      "buildMs": 137,
       "source": "e428c4e20a23c585eeccb6c79f7a081898d3bab063d23edc50da5c26bcd89ed3",
       "wasm": "7eb9410ba520bba16de1bc0538a233e96a799d91a69d02be0c713547cfbb05e9"
     },
     "drive": {
-      "lines": 3208,
-      "bytes": 537961,
-      "buildMs": 216,
-      "source": "f0e04c0855f05e75d30a942803b77706bdcde3d2ca92865afb2ec27c8da1d71a",
-      "wasm": "6049b8a21553d6f79b9d191655b4bff59dd78f57ad971d155f8a0e623c921a7f"
+      "lines": 3210,
+      "bytes": 538037,
+      "buildMs": 152,
+      "source": "e1a32ae73263de67c31d9b81618a137f0d156ecc59b6720cff78855088cc5660",
+      "wasm": "995881aac67e59496852c5f988cca8d13c367c2446a618d7c7208c5f07d17ce7"
     },
     "bunker": {
       "lines": 1492,
       "bytes": 169607,
-      "buildMs": 102,
+      "buildMs": 64,
       "source": "a435dd543fe6c0edb61959bfd286138b3b6a184d26afa4b8f0a2ba557b8b7bce",
       "wasm": "70a21f6ebb715bd48c7ac433e876b402c174144f6f730dd19346ce6b4669e0b3"
     },
     "flyer": {
       "lines": 685,
       "bytes": 74162,
-      "buildMs": 54,
+      "buildMs": 44,
       "source": "4af712e554fe8ea9655f4f1c25dc0c73033ee10b59a3a06f0fa580336d23fb2b",
       "wasm": "395977f7f26fc204e1e03116c7442010e833f8a26b99a19b66a95a36d6f060a1"
     },
     "tide": {
       "lines": 991,
       "bytes": 91644,
-      "buildMs": 76,
+      "buildMs": 57,
       "source": "927ca48c5d09ac746b7ff6d77949b4c84e6d673343920a0783f954a8c2aa1b4f",
       "wasm": "aaeb4f00d8358c41f1cf0157152957fce9181fd2cbfcc23310aeb821a1931a91"
     },
     "squidlings": {
       "lines": 1120,
       "bytes": 122263,
-      "buildMs": 59,
+      "buildMs": 49,
       "source": "8ae06e2d48968fd1f52098ad8f078ae1c6f7c5e45c87ad8ecbbff2d4efb27351",
       "wasm": "cbd79161cb29da690952dc2a171ad910fa3f46dccb812f94e77a3e9ab790dc2e"
     },
     "snack": {
       "lines": 854,
       "bytes": 75328,
-      "buildMs": 50,
+      "buildMs": 52,
       "source": "2f8b117f4565ab09d51430b52e13d7785bfdef076869ef762612b5755b5fdc04",
       "wasm": "59d36685666db60bb89164d3cfcb7372984284239bbb8dd026af5ced9cf26ac3"
     }
   },
-  "lines": 10827
+  "lines": 10829
 }

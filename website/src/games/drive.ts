@@ -1210,10 +1210,11 @@ class Speaker {
 
   dispose(): void {
     void this.#context?.close();
+    this.#context = undefined;
   }
 }
 
-export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
+export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, signal: leaving }) => {
   const context = canvas.getContext("webgl2", {
     antialias: false,
     alpha: false,
@@ -1224,10 +1225,27 @@ export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
   const gl = context;
   const painter = new Painter(gl);
   const speaker = new Speaker();
-  const guest = await loadGuest(url, seed);
+  let disposed = false;
+  let running = false;
+  let frame = 0;
+  const events = new AbortController();
+
+  function close(): void {
+    if (disposed) return;
+    disposed = true;
+    running = false;
+    cancelAnimationFrame(frame);
+    events.abort();
+    speaker.dispose();
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+  leaving?.addEventListener("abort", close, { once: true });
+  const guest = await loadGuest(url, seed).catch((error: unknown) => {
+    close();
+    throw error;
+  });
 
   let ready = false;
-  let disposed = false;
   let head = new Float32Array(HEADER);
 
   function take(reply: Uint32Array<ArrayBuffer>): void {
@@ -1256,7 +1274,6 @@ export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
   let tapped = 0;
   let focused = false;
   let padBefore = 0;
-  const events = new AbortController();
   const { signal } = events;
   const on = <K extends keyof HTMLElementEventMap>(
     name: K,
@@ -1301,7 +1318,11 @@ export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
   /** A game controller, if one is plugged in: the stick steers, the triggers drive. */
   function controller(): { steer: number; gas: number; brake: number } {
     const pad = navigator.getGamepads?.().find((one) => one?.mapping === "standard");
-    if (!pad || !focused) return { steer: 0, gas: 0, brake: 0 };
+    if (!pad || !focused) {
+      holding.delete("controller");
+      padBefore = 0;
+      return { steer: 0, gas: 0, brake: 0 };
+    }
     const stick = pad.axes[0] ?? 0;
     const steady = Math.abs(stick) < 0.09 ? 0 : stick;
     const pressed = (index: number) => pad.buttons[index]?.pressed ?? false;
@@ -1323,14 +1344,16 @@ export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
 
   // --- Frames ---
 
-  let running = false;
   let resting = true;
-  let frame = 0;
   let last = 0;
   // The picture is drawn smaller than the screen when the card cannot keep up.
   let detail = 0.8;
   let slow = 0;
   let quick = 0;
+  // What drawing smaller has to beat. Some screens show thirty frames however little there is to draw.
+  let usual = 0;
+  let first: { detail: number; usual: number } | undefined;
+  let capped = false;
 
   function layout(): boolean {
     const box = canvas.getBoundingClientRect();
@@ -1351,12 +1374,21 @@ export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
   function pace(milliseconds: number): void {
     slow = milliseconds > 21 ? slow + 1 : Math.max(0, slow - 0.5);
     quick = milliseconds < 17.5 ? quick + 1 : 0;
-    if (slow > 24 && detail > 0.45) {
+    usual += (Math.min(milliseconds, 200) - usual) * 0.05;
+    if (slow > 40 && !capped) {
+      first ??= { detail, usual };
+      if (detail <= 0.45) {
+        // As small as it gets. If that did not help, the wait is not for the card.
+        if (usual > first.usual * 0.9) detail = first.detail;
+        capped = true;
+        return;
+      }
       detail = Math.max(0.45, detail * 0.86);
       slow = 0;
       quick = -600;
     } else if (quick > 240 && detail < 1) {
       detail = Math.min(1, detail * 1.1);
+      first = undefined;
       quick = 0;
     }
   }
@@ -1386,8 +1418,14 @@ export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
     if (!running) return;
     const passed = now - last;
     last = now;
-    pace(passed);
-    step(Math.min(passed / 1000, 0.05));
+    try {
+      pace(passed);
+      step(Math.min(passed / 1000, 0.05));
+    } catch (error) {
+      close();
+      onFail?.();
+      throw error;
+    }
     if (focused === resting) onRest?.((resting = !focused));
     frame = requestAnimationFrame(tick);
   }
@@ -1396,7 +1434,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
   const nothing = new Float32Array(9);
   // The sun hangs where drive/land.sq puts it.
   const sun = unitLong([0.5497, 0.247, 0.798]);
-  await new Promise<void>((done, fail) => {
+  const built = new Promise<void>((done, fail) => {
     const build = () => {
       try {
         if (disposed) return done();
@@ -1410,17 +1448,32 @@ export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
     };
     build();
   });
-  if (!disposed) step(0.016);
+  try {
+    await built;
+    if (!disposed) step(0.016);
+  } catch (error) {
+    close();
+    throw error;
+  }
+  canvas.addEventListener(
+    "webglcontextlost",
+    () => {
+      close();
+      onFail?.();
+    },
+    { signal },
+  );
 
   return {
     play() {
+      if (disposed) return;
       speaker.wake();
       canvas.focus({ preventScroll: true });
       // Pressing Play starts the race; a race that has begun just goes on.
       tapped |= 64;
     },
     setRunning(next) {
-      if (running === next) return;
+      if (running === next || disposed) return;
       running = next;
       if (running) {
         last = performance.now();
@@ -1430,13 +1483,6 @@ export const startDrive: Start = async (canvas, url, { seed, onRest }) => {
     setMuted(muted) {
       speaker.muted = muted;
     },
-    dispose() {
-      disposed = true;
-      running = false;
-      cancelAnimationFrame(frame);
-      events.abort();
-      speaker.dispose();
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
-    },
+    dispose: close,
   };
 };

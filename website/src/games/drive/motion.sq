@@ -244,7 +244,7 @@ func fenced (road: circuit.Circuit) -> (car: own Car): Car =>
   let hit = max 0.0 into
   let along = car.vx * ahead_x + car.vz * ahead_z
   // Scraping along steel costs speed, and turns the nose along the rail.
-  let scrape = min (abs along) (hit * 0.35 + 0.02) * (if along > 0.0 then 1.0 else -1.0)
+  let scrape = min (abs along) (hit * 0.35 + 0.006) * (if along > 0.0 then 1.0 else -1.0)
   let askew = (sy * ahead_z - cy * ahead_x) * (if sy * ahead_x + cy * ahead_z > 0.0 then 1.0 else -1.0)
   let nose_in = max 0.0 (sy * nx + cy * nz)
   car.x := self - nx * over
