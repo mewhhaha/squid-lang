@@ -100,6 +100,8 @@ root struct Pass {
     // The implementation that is judged. Its own calls can only return a part
     // of an input if one of its other results does.
     member: u32 = 0,
+    // The closure whose body is this closure.
+    outer: dictionary<u32, u32> = dictionary<u32, u32> {},
     // The calls of a producer's hidden step, by the step's binding.
     yields: dictionary<u32, u32> = dictionary<u32, u32> {},
     next_yields: dictionary<u32, u32> = dictionary<u32, u32> {},
@@ -216,6 +218,7 @@ fn collect(self_: Pass&, m: const Module&) {
             closure => {
                 let info = m.closure(id);
                 if !takesOver(m, info.function_type) && !takesOver(m, node.ty) { define(self_, info.parameter.binding, Origin.parameter, 0); }
+                if m.node(info.body).tag == core::Tag.closure { self_.outer.insert(info.body, id); }
             },
             bind => { define(self_, node.a, Origin.node, node.b); },
             // The step takes the accumulator and then the item.
@@ -754,6 +757,18 @@ fn writeLoans(self_: Pass&, m: const Module&, result: u32, words: u32[>..<]&) {
     }
     words[count] = ((words.len - count - 1) / 4) as! u32;
 }
+// Whether `binding` is an input that an earlier arrow of the curried closure
+// `id` takes over: `state` in `func (state: own S) -> x => …`. A call gives
+// all its arguments at once, so each run has a `state` of its own.
+fn tookOver(self_: const Pass&, m: const Module&, id: u32, binding: u32) -> bool {
+    var at = exitFor(self_.outer, id);
+    while at != 0 {
+        let info = m.closure(at);
+        if info.parameter.binding == binding { return takesOver(m, info.function_type) || takesOver(m, m.node(at).ty); }
+        at = exitFor(self_.outer, at);
+    }
+    return false;
+}
 fn isBorrowed(self_: Pass&, m: const Module&, id: u32, parts: bool = false) -> bool {
     self_.search += 1;
     self_.exhausted = false;
@@ -772,7 +787,7 @@ fn isBorrowed(self_: Pass&, m: const Module&, id: u32, parts: bool = false) -> b
         if self_.closure != 0 && !self_.tails.get(self_.closure) {
             var captured = false;
             for held in m.closureCaptures(self_.closure) {
-                if held == query.target { captured = true; break; }
+                if held == query.target { captured = !tookOver(self_, m, self_.closure, held); break; }
             }
             if captured {
                 if query.conditions == 0 { return true; }

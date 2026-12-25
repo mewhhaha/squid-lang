@@ -2078,6 +2078,36 @@ io mixed (n: U32): U32 =>
   return a + b
 """, "type_mismatch")
 
+    def test_consumer_steps_can_name_the_state_they_take_over(self):
+        source = """import * as consume from "std/consume"
+import { Consumer } from "std/consume"
+import * as iter from "std/iter"
+func wrap (leaf: own Consumer [i, s, a]): Consumer [i, Step s, a] =>
+  let (seed, f, g) = leaf
+  let step = func (state: own Step s) -> x =>
+    let l = state
+    if l.more: l := f self.value x
+    return $Step { more: l.more, value: l }
+  let finish = func (state: own Step s) => g state.value
+  return (continue_with seed, step, finish)
+io run (n: U32): #[U32] =>
+  return iter.from_array #[1u32, 2, n] |> iter.reduce (wrap (consume.array ()))
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "#[1, 2, 7]")
+        # Every step would give away the one array that it captures.
+        source = """func make (values: own s) =>
+  let step = func (state: own s) -> (x: U32) =>
+    let l = state
+    return (l, values)
+  return (step, 1u32)
+io run (n: U32): U32 =>
+  let (step, _) = make #[n]
+  let (a, b) = step #[n] 1
+  return a.length + b.length
+"""
+        self.compile(source, "result_not_owned")
+
     def test_tuple_builders_transfer_each_owned_column_once(self):
         source = """func grow (items: own #[U32]): #[U32] =>
   return items.push 9
