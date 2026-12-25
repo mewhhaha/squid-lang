@@ -1549,6 +1549,8 @@ fn define(self_: Analyzer&, binding: u32, fact: Fact) {
 fn read(self_: Analyzer&, binding: u32, node: u32) {
     if self_.dry && local(self_, binding) { self_.reads.push(binding); self_.reads.push(node); self_.ever_read[binding] = true; }
 }
+// Marks a node in the log that writes to a value without reading it.
+let written: u32 = 0x80000000;
 fn carryKey(loop_id: u32, binding: u32) -> u64 { return ((loop_id as u64) << 32) | (binding as u64); }
 // How many of the open loops are around the place that defines `binding`.
 fn loopsAround(self_: const Analyzer&, binding: u32) -> i64 {
@@ -1594,8 +1596,7 @@ fn endPartUpdates(self_: Analyzer&) {
     for at in 0..self_.part_updates.len {
         let entry = self_.part_updates[at];
         if entry.at < self_.blocks.len { self_.part_updates[kept] = entry; kept += 1; continue; }
-        self_.loop_reads.insert(entry.id, 1);
-        read(self_, entry.binding, entry.id);
+        read(self_, entry.binding, entry.id + written);
     }
     self_.part_updates.resize(kept);
 }
@@ -1621,6 +1622,15 @@ fn alternatives(self_: Analyzer&, begin: i64, mid: i64) {
     self_.reads.push(begin as! u32);
     self_.reads.push(0);
     self_.reads.push(mid as! u32);
+}
+// Nothing reads `binding` after loop `node` on this path.
+fn noteLast(self_: Analyzer&, node: u32, binding: u32) {
+    let key = carryKey(node, binding);
+    var last = self_.last_kind;
+    if self_.depth[binding] <= self_.last_block || (self_.last_field >= 0 && loopsAround(self_, binding) <= self_.last_field) { last = 0; }
+    let before .= self_.last_carries.get(key);
+    if before && before > last { last = before; }
+    if last != 0 { self_.last_carries.insert(key, last); }
 }
 // A zero binding ends a branch and stores the two arm starts. Walk each
 // arm backwards with the same live-out set, then union the reads before
@@ -1649,18 +1659,12 @@ recursive fn lastInRange(self_: Analyzer&, start: i64, end: i64, added: u32[>..<
             continue;
         }
         if self_.stamp[binding] == self_.generation { continue; }
+        if self_.reads[at + 1] >= written { noteLast(self_, self_.reads[at + 1] - written, binding); continue; }
         self_.stamp[binding] = self_.generation;
         if track { added.push(binding); }
         let node = self_.reads[at + 1];
         if !self_.carries_only { self_.last_read[node] = true; }
-        if self_.loop_reads.count != 0 && self_.loop_reads.get(node) {
-            let key = carryKey(node, binding);
-            var last = self_.last_kind;
-            if self_.depth[binding] <= self_.last_block || (self_.last_field >= 0 && loopsAround(self_, binding) <= self_.last_field) { last = 0; }
-            let before .= self_.last_carries.get(key);
-            if before && before > last { last = before; }
-            if last != 0 { self_.last_carries.insert(key, last); }
-        }
+        if self_.loop_reads.count != 0 && self_.loop_reads.get(node) { noteLast(self_, node, binding); }
     }
 }
 fn lastReads(self_: Analyzer&, start: i64) {
