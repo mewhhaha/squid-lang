@@ -299,6 +299,12 @@ func bucket_write_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) 
   let table = buckets_write_by hash_fn eq_fn key initial update ($BucketTable { buckets, count, mask })
   return $Map { buckets: table.buckets, count: table.count, mask: table.mask, has_zero, flat32, flat64 }
 
+// A map with flat `U32` or `U64` entries only gets here if its buckets were
+// filled by generic code. A call keeps that loop out of the flat path.
+@[noinline]
+func bucket_write_apart (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: Maybe (v -> v)) -> (map: own Map [k, v]): Map [k, v] =>
+  return bucket_write_by hash_fn eq_fn key initial update map
+
 @[inline]
 func bucket_upsert_own_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: own v) -> (update: own v -> v) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
@@ -471,7 +477,7 @@ pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k
   #if :key == U32 and :initial == U32:
     let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
     if buckets.length != 0:
-      return bucket_write_by hash eq key initial ($Just update) ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+      return bucket_write_apart hash eq key initial ($Just update) ($Map { buckets, count, mask, has_zero, flat32, flat64 })
     let $Flat32 { keys, values, zero } = flat32
     let table = $U32Map { keys, values, zero, count, mask, has_zero }
     let change = func (old: U32): U32 => @flat.scalar (update (@flat.scalar old))
@@ -480,7 +486,7 @@ pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k
     #if :key == U64 and :initial == U64:
       let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
       if buckets.length != 0:
-        return bucket_write_by hash eq key initial ($Just update) ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+        return bucket_write_apart hash eq key initial ($Just update) ($Map { buckets, count, mask, has_zero, flat32, flat64 })
       let $Flat64 { keys, values, zero } = flat64
       let table = $U64Map { keys, values, zero, count, mask, has_zero }
       let change = func (old: U64): U64 => @flat.scalar (update (@flat.scalar old))
@@ -518,7 +524,7 @@ pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] wher
   #if :key == U32 and :value == U32:
     let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
     if buckets.length != 0:
-      return bucket_write_by hash eq key value $Nothing ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+      return bucket_write_apart hash eq key value $Nothing ($Map { buckets, count, mask, has_zero, flat32, flat64 })
     let $Flat32 { keys, values, zero } = flat32
     let table = $U32Map { keys, values, zero, count, mask, has_zero }
     return with_flat32 (u32_insert (@flat.scalar key) (@flat.scalar value) table) buckets flat64
@@ -526,7 +532,7 @@ pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] wher
     #if :key == U64 and :value == U64:
       let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
       if buckets.length != 0:
-        return bucket_write_by hash eq key value $Nothing ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+        return bucket_write_apart hash eq key value $Nothing ($Map { buckets, count, mask, has_zero, flat32, flat64 })
       let $Flat64 { keys, values, zero } = flat64
       let table = $U64Map { keys, values, zero, count, mask, has_zero }
       return with_flat64 (u64_insert (@flat.scalar key) (@flat.scalar value) table) buckets flat32
@@ -735,7 +741,8 @@ pub func Map.get_or (m: Map [k, v]) -> (key: k) -> (fallback: v): v where { Hash
 pub func Map.get_or_else (m: Map [k, v]) -> (key: k) -> (fallback: Unit -> v ! {| e}): v ! {| e} where { Hash k, Eq k } => return use get_or_else fallback key m
 
 // Zero is the empty key marker. Its own binding lives in the map header.
-@[invariant(keys.length == mask + 1 and values.length == mask + 1)]
+// No `@[invariant]` on the flat tables: a map builds one around its arrays for
+// every lookup, and the check would cost as much as the lookup.
 pub type U32Map is data = $U32Map {
   keys: #[U32], values: #[U32], zero: U32, has_zero: Bool, count: U32, mask: U32,
 }
@@ -928,7 +935,6 @@ pub func U32Map.clear (m: own U32Map): U32Map => u32_clear m
 pub func U32Map.entries (m: U32Map): #[(U32, U32)] => u32_entries m
 
 // Zero is the empty key marker. Its own binding lives in the map header.
-@[invariant(keys.length == mask + 1 and values.length == mask + 1)]
 pub type U64Map is data = $U64Map {
   keys: #[U64], values: #[U64], zero: U64, has_zero: Bool, count: U32, mask: U32,
 }

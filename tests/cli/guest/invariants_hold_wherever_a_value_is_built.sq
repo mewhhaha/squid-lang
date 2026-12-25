@@ -1,0 +1,99 @@
+// Indexes rely on `at < 4` and on `mask`, so every way to build a value checks
+// them: taken apart and rebuilt, by a function value, by `#fields` or from words.
+import * as iter from "std/iter"
+import * as flat from "std/flat"
+
+@[invariant(at < 4)]
+type Slot is data = $Slot { at: U32 }
+
+@[invariant(buf.length == mask + 1)]
+type Table is data = $Table { buf: #[U32], mask: U32 }
+
+func read (xs: #[4; U32]) -> (slot: Slot): U32 => xs[slot.at]
+
+func four (): #[4; U32] => #[5, 6, 7, 8]
+
+@[invariant(at < 4)]
+type Hidden is opaque = { at: U32 }
+
+@[invariant(at >= 4)]
+type High is opaque = { at: U32 }
+
+func table (): Table => $Table { buf: #[1, 2, 3, 4], mask: 3 }
+
+func shorten (value: own Table) -> (mask: U32): Table =>
+  let $Table { buf } = value
+  let _ = @storage.pop buf
+  return $Table { buf, mask }
+
+func cut (value: own Table) -> (length: U32): Table =>
+  let $Table { buf, mask } = value
+  let _ = @storage.truncate buf length
+  return $Table { buf, mask }
+
+func lengthen (value: own Table) -> (mask: U32): Table =>
+  let $Table { buf } = value
+  let _ = @storage.push buf 5
+  return $Table { buf, mask }
+
+func each_field (at: U32): t =>
+  return #for field in #fields t:
+    return at
+
+io shortened (mask: U32): U32 => (shorten (table ()) mask).buf.length
+
+io truncated (length: U32): U32 => (cut (table ()) length).buf.length
+
+io lengthened (mask: U32): U32 => (lengthen (table ()) mask).buf.length
+
+io row_pattern (mask: U32): U32 =>
+  let tables = #[table (), table ()]
+  for $Table { buf, mask: last } := in tables:
+    buf := self.push 5
+    last := mask
+  return tables.length
+
+io piped (at: U32): U32 => read (four ()) (at |> $Slot)
+
+io named (at: U32): U32 =>
+  let build = $Slot
+  return read (four ()) (build at)
+
+io mapped (at: U32): U32 =>
+  let slots = #[at] |> iter.map $Slot |> iter.collect_array
+  if slots.length == 0: return 0
+  return read (four ()) (slots.at 0)
+
+io from_fields (at: U32): U32 => read (four ()) (each_field at)
+
+io decoded (at: U32): U32 =>
+  let slot: Maybe Slot = flat.decode #[at]
+  return (case slot of
+    $Just found => read (four ()) found
+    $Nothing => 99)
+
+io decoded_rows (at: U32): U32 =>
+  let slots: Maybe #[2; Slot] = flat.decode #[at, at]
+  return (case slots of
+    $Just found => read (four ()) found[1]
+    $Nothing => 99)
+
+io from_record (at: U32): U32 =>
+  let record = { at }
+  let hidden = $Hidden record
+  let values = four ()
+  return values[hidden.at]
+
+io high_record (at: U32): U32 =>
+  let record = { at }
+  let high = $High record
+  return high.at
+
+io record_again (at: U32): U32 =>
+  let $Hidden record = $Hidden { at: 0 }
+  record.at := at
+  let hidden = $Hidden record
+  let values = four ()
+  return values[hidden.at]
+
+#kernel func kernel_input (slot: Slot): U32 => read (four ()) slot

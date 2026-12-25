@@ -1,0 +1,8 @@
+// rejects: aliased_update
+@[invariant(taken.length <= all.length)]
+type Pick is data = $Pick { taken: #[U32], all: #[U32] }
+
+io main (n: U32): U32 =>
+  let pick = $Pick { taken: #[1], all: #[1] }
+  let _ = @storage.extend pick.taken #[n, n]
+  return pick.taken.length
