@@ -1161,6 +1161,62 @@ fn compareTypes(g: Generator&, f: const Fn&, m: const Module&, id: u32) -> bool,
     return equal != (node.op == core::Op.not_equal), Error.none;
 }
 
+// One operand of an invariant: a constant, a field's value or its length.
+fn stageInvariantTerm(g: Generator&, s: const Stage&, owner: const Module&, record: types::Node, payload: StageAggregate, slot: u32, is_len: bool, constant: u32) -> u64, bool {
+    if slot == 0xffffffff { return constant as u64, true; }
+    let name, named = g.types.fieldNameOf(owner, owner.types.recordField(record, slot).name, true);
+    if !named { return 0, false; }
+    for at in 0..(payload.len as i64) {
+        let part = s.parts.items[payload.start + at];
+        if part.name != name { continue; }
+        if !is_len { return part.value.bits as u64, part.value.ty != stage_aggregate; }
+        if part.value.ty != stage_aggregate { return 0, false; }
+        let array = s.aggregates.items[part.value.bits];
+        return array.len as u64, array.kind == core::Tag.array;
+    }
+    return 0, false;
+}
+// Whether a value built by `#run` satisfies the invariants of its constructor.
+fn stageInvariantsHold(g: Generator&, s: const Stage&, unit: u32, decl: u32, tag: u32, start: u32, count: i64) -> bool {
+    let found = declaredInvariants(g, unit, decl);
+    if found.unit == 0 { return true; }
+    let owner .= g.units[found.unit - 1];
+    let constructors = owner.nominalConstructors(found.nominal);
+    for inv in owner.invariants {
+        if inv.nominal_index != found.nominal || inv.ctor_tag != tag { continue; }
+        let record = owner.types.node(owner.constructor(constructors[tag]).payload);
+        if record.tag != types::Tag.record || count != 1 { return false; }
+        let value = s.parts.items[start].value;
+        if value.ty != stage_aggregate || s.aggregates.items[value.bits].kind != core::Tag.record { return false; }
+        let payload = s.aggregates.items[value.bits];
+        let left, left_known = stageInvariantTerm(g, s, owner, record, payload, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const);
+        let first, first_known = stageInvariantTerm(g, s, owner, record, payload, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const);
+        if !left_known || !first_known { return false; }
+        var right = first;
+        if inv.rhs_op != 0 {
+            let second, known = stageInvariantTerm(g, s, owner, record, payload, inv.rhs2_slot, inv.rhs2_is_len, inv.rhs2_const);
+            if !known || (inv.rhs_op == 2 && first < second) { return false; }
+            match inv.rhs_op {
+                1 => { right = first + second; },
+                2 => { right = first - second; },
+                3 => { right = first * second; },
+                _ => { right = (first + second) >> inv.rhs2_shift; },
+            }
+        }
+        var holds = left >= right;
+        match inv.cmp_op {
+            1 => { holds = left == right; },
+            2 => { holds = left != right; },
+            3 => { holds = left < right; },
+            4 => { holds = left <= right; },
+            5 => { holds = left > right; },
+            _ => {},
+        }
+        if !holds { return false; }
+    }
+    return true;
+}
+
 recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Module&, id: u32, frame: i64, depth: i64) -> StageValue {
     if depth == 0 { stage_global_len = 0; }
     if s.failure.len != 0 || id == 0 { return StageValue {}; }
@@ -1364,6 +1420,9 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
                     name = g.types.fieldName(spelling.value);
                 }
                 s.parts.items[start + at] = StagePart {name, value};
+            }
+            if n.tag == core::Tag.construct && !stageInvariantsHold(g, s, nom_unit, nom_decl, tag, start, count) {
+                return stopStage(s, "#run built a value that breaks an `@[invariant(...)]` of its type");
             }
             let index = s.aggregates.items.len as u32;
             buffers::push(s.aggregates, StageAggregate {n.tag, start, count as u32, tag, nom_unit, nom_decl}, aggregate_runs);

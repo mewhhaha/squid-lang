@@ -1,0 +1,25 @@
+// The end of the range is read once, but the body changes `xs`, so nothing
+// about `xs` that the range's end knew may be used in the body.
+io grown (n: U32): #[U32] =>
+  let xs = @array.generate n (func q => q)
+  for i in 0u32..xs.length:
+    xs := self.push xs.length
+  return xs
+
+io written (n: U32): #[U32] =>
+  let xs = @array.generate n (func q => q)
+  for i in 0u32..xs.length:
+    if xs.length > 0:
+      xs[0] := self + 1
+    for j in 0u32..100:
+      xs := self.push 0
+  return #[(if xs.length > 0 then xs[0] else 99u32)]
+
+io shrunk (n: U32): #[U32] =>
+  let xs = @array.generate n (func q => q)
+  for i in 0u32..xs.length:
+    if xs.length > 2:
+      let last = @storage.pop xs
+      if xs.length > 0:
+        xs[0] := self + last
+  return xs

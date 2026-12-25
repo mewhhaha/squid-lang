@@ -20,7 +20,7 @@ fn message(self_: Code, detail: const u8[:]) -> const u8[:] {
         lent_result_value => { return "This function may return a borrowed array. Call it directly or pass a callback that copies its result"; },
         own_function_value => { return "A function that takes over a parameter must be given all its arguments in one call; given only some, it would hold that value for any number of calls"; },
         kept_value => { return "A handler can keep this value, or give it as the answer of an operation again, while something else still holds it. Give the operation a copy with `@copy`"; },
-        aliased_update => { return "This update writes through a borrowed value. Copy it before writing"; },
+        aliased_update => { if detail.len != 0 { return detail; } return "This update writes through a borrowed value. Copy it before writing"; },
     }
 }
 
