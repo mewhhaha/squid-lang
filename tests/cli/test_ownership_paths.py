@@ -2656,6 +2656,11 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
         # Nothing reads the old array after the block, so the loop may take it.
         self.compile(source.replace("BODY", "let d = do:\n    for y in 0..3:\n      out := self.push y\n    return out\n  return d.length"))
         self.assertEqual(cli("run", self.module, "run", "7"), "4")
+        # The `else` leaves the function, so what follows never sees its change.
+        maybe = "let $Just x = (if n > 3 then $Nothing else $Just 3) else:"
+        self.compile(source.replace("BODY", f"{maybe}\n    for i in 0..3:\n      out := self.push i\n    return out.length\n  out[0] := x\n  return out[0]"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "4")
+        self.compile(source.replace("BODY", f"let d = do:\n    {maybe}\n      for i in 0..3:\n        out := self.push i\n      return 3u32\n    return x\n  return d + out.length"), "outer_update")
 
     def test_what_a_call_gives_back_is_a_value_of_its_own(self):
         main = """

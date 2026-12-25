@@ -3519,8 +3519,15 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
             let mark = self_.trail.len;
             let loan_mark = self_.loan_trail_binding.len;
             self_.tentative += 1;
+            let log = self_.reads.len;
             let fallback = visit(self_, m, n.c);
             self_.tentative -= 1;
+            // Like an arm that leaves: what it reads is not read after it.
+            if self_.dry && fallback.exits {
+                self_.leaving_arm = true;
+                lastReads(self_, log);
+                self_.leaving_arm = false;
+            }
             if fallback.exits { undo(self_, mark); undoLoanEnded(self_, loan_mark); }
         }
         return Value { .. };
