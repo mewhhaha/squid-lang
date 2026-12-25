@@ -1282,6 +1282,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   let padBefore = 0;
   let nextPulse = 0;
   let actuator: GamepadHapticActuator | undefined;
+  const unsupported = new WeakSet<GamepadHapticActuator>();
   const { signal } = events;
   const on = <K extends keyof HTMLElementEventMap>(
     name: K,
@@ -1327,6 +1328,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   function controller(): { steer: number; gas: number; brake: number } {
     const pad = navigator.getGamepads?.().find((one) => one?.mapping === "standard");
     actuator = pad?.vibrationActuator;
+    if (actuator && unsupported.has(actuator)) actuator = undefined;
     if (!pad || !focused) {
       holding.delete("controller");
       padBefore = 0;
@@ -1427,14 +1429,15 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     const now = performance.now();
     if (focused && actuator?.playEffect && now >= nextPulse && impact + slip > 0.05) {
       nextPulse = now + 42;
-      void actuator
+      const motor = actuator;
+      void motor
         .playEffect("dual-rumble", {
           duration: 60,
           strongMagnitude: impact,
           weakMagnitude: slip,
         })
         .catch(() => {
-          actuator = undefined;
+          unsupported.add(motor);
         });
     }
   }

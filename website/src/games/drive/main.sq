@@ -842,11 +842,11 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     view.right.x, view.right.y, view.right.z, view.wide,
     view.up.x, view.up.y, view.up.z, state.time,
     view.back.x, view.back.y, view.back.z, 1.0,
-    car.x, car.y, car.z, 0.42,
+    car.x, car.y, car.z, min 0.36 (0.006 / told.dt),
     land.sun_x, land.sun_y, land.sun_z, 0.175,
     // Cockpit and controller feedback, words 28–35.
     if onboard state then 1.0 else 0.0, me.steer, me.revs, me.speed,
-    if state.mode == $Racing then impact else 0.0, if state.mode == $Racing then buzz else 0.0, me.gas, me.brake,
+    if state.mode == $Racing then impact else 0.0, if state.mode == $Racing then buzz else 0.0, me.gas, if state.mode == $Lights then 0.0 else me.brake,
   ]
   for i in 0..header:
     out := self.push (F32.to_bits (at head i))
@@ -888,12 +888,16 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let level = 0.62 / (1.0 + nearest * nearest * 0.006)
     let far = (vec me.x me.y me.z - view.place).length
     let mine = 1.0 / (1.0 + max 0.0 (far - 6.0) * 0.045)
+    let relative = vec (other.vx - me.vx) 0.0 (other.vz - me.vz)
+    let away = clamp (-80.0) 80.0 (relative.dot to / max 1.0 nearest)
     let noise = $sound.Noise {
-      revs: me.revs, gas: me.gas, speed: me.speed, slip: max (max me.a.slip me.b.slip) (max me.c.slip me.d.slip) * (if me.speed > 4.0 then 1.0 else 0.0),
-      knock: me.knock, turf: if abs me.spot.left > 7.3 then 1.0 else 0.0,
-      left: mine, right: mine,
+      revs: me.revs, gas: me.gas, speed: me.speed, slip: slide,
+      knock: me.knock, turf, spray, shift: me.shift, distance_gain: mine,
+      cabin: onboard state, time: state.time,
+      other_revs: other.revs * 343.0 / (343.0 + away),
+      other_gain: level, other_pan: pan * 0.82, pickup: pickup loud,
     }
-    let (heard, wave) = (@copy state.sound).play noise other.revs (level * (1.0 - pan * 0.7)) (level * (1.0 + pan * 0.7)) (min 4096 told.samples)
+    let (heard, wave) = (@copy state.sound).play noise (min 4096 told.samples)
     state.sound := heard
     out := parcel self the_voice (numbers wave)
   return (state, out)
