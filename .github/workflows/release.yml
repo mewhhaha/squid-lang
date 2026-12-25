@@ -270,60 +270,38 @@ jobs:
 
           **Ownership and indexing.** Squid checks writes against every live borrow and can prove that a write falls outside a borrowed slice. Use `squid check app.sq --explain-proofs` to see which bounds still need proof.
 
-          ### What's new since 0.22.1
+          ### What's new since 0.23.0
 
-          Squid now refuses programs that wrote to data someone else still held. Those programs compiled before and could give wrong results. Some correct programs are refused too. Most edits are one `own` or one copy: `xs.copy` for arrays, `@copy value` for records and opaque types. They also work on 0.22.
+          This release fixes sums that came out wrong, and closes the ownership gap that the 0.23.0 notes describe. It refuses more programs that changed data someone else still held. Most edits are one copy: `xs.copy` for arrays, `@copy value` for records and opaque types. They also work on 0.23.
 
           **Update your code**
 
-          - **An opaque value such as a `BitSet` follows the ownership rules of the array inside it.** `func edit (x: bitset.BitSet) => x.insert 2` changed the set that its caller still held, and `let old = set` followed by `set := self.insert 2` changed `old`. Both now report `own_argument`. Write `func edit (own x: bitset.BitSet) => ...`, and pass `@copy set` if the caller still needs its set. This also holds for opaque types that you declare (#207).
+          - **An untyped function can't change a part of what it was lent.** With `func grow (own row: #[U32]) => row.push 9u32`, `func first rows => grow (rows.at 0)` changed a row of its caller's array. It now reports `own_argument` when the type of `rows` is known. The same holds for writes to such a row, fields, helper functions and operators. A member used as a value, such as `let f = rows.at`, reports `lent_result_value`. Add `.copy`: `grow (rows.at 0).copy` now works here too, where 0.23 refused it (#218).
 
-          - **An array stays shared after a call that may give a view of it to an effect.** The handler may keep the view, so a later write in the caller now reports `own_argument` or `aliased_update`. Write to a copy, or pass a copy (#213):
+          - **A trait implementation must return a value of its own.** `{ get: func box => box.items }` let the caller change the box. It now reports `result_not_owned`, or `lent_result_value` when the implementation names another function. Return `@copy box.items`. Numbers and other values without arrays are not affected (#219).
 
-            ```squid
-            use q <- leak &b[..]      // leak gives its view to an effect
-            b := self.replace 0 100   // the handler saw 100 instead of the old value
-            ```
+          - **Callers of a trait give up what the trait takes with `own`.** This includes `Reader.read_bytes` in `std/io`. Passing a value that you only borrowed reports `own_argument`, and reading it afterwards reports `spent_value` (#219).
 
-            The compiler can't always see that nobody keeps the view, so it also refuses correct programs. The most likely one lends a reused buffer to a callback without a type, or with an open effect row such as `! {| e}`. Give the callback a type without effects, or pass `&row.copy[..]`.
-
-            `test.Test` now takes owned `Text` instead of `&[U32]`. Update handlers for it and any `test.Failure` that you write yourself.
-
-          - **A function can no longer give away a view of an array it was only lent.** Its caller can't see that from the type. Such a function now reports `kept_value`. Take `own`, take a view, or give away a copy. Rows given to an effect in a `for` loop now keep the whole array shared, so a later write reports `aliased_update` (#216):
-
-            ```squid
-            func save (v: #[U32]) => use Stash.put &v[..]       // now kept_value
-            func save (own v: #[U32]) => use Stash.put &v[..]   // works
-            ```
-
-          - **Functions without written types follow more loans.** With `func grow (own row) => row.push 9u32`, `func first rows => grow (rows.at 0)` changed a row of its caller's array. It now reports `own_argument`; pass `(rows.at 0).copy`. The compiler still misses this when `grow` has a written type, such as `own row: #[U32]`, and `rows` has none. Give `rows` a type too.
-
-          - **Two smaller ownership checks.** A function value that would keep an array it was lent reports `lent_result_value`. Reading part of a record that was already given away, from a function that captured the record, reports `spent_value` (#216).
-
-          - **`std/regex` borrows its input.** `find`, `is_match` and the other searches take arrays and views, so `find_view` and `is_match_view` are gone: call `find` and `is_match`. A search passed as a value now has the type `&[U8] -> ...`. Where `#[U8] -> ...` is expected, write `func (row: #[U8]) => regex.count re row`. `FindIter` is opaque and borrows the input. To change the array during the search, loop over `find_all` or pass `hay.copy`.
-
-          - **`own` also holds for methods with pattern parameters.** A method call with a pattern parameter could change a borrowed value. It now reports `own_argument`. An operator with an `own` parameter behind a pattern reports `own_parameter`: drop the `own` and copy inside the operator (#208).
-
-          - **`break` and `continue` in a handler stay in the handler.** In a `try` clause they could leave or repeat a loop of the function that installed the handler. They now report `break_scope` or `continue_scope` (#209).
-
-          - **A local function with `return[name]` can't be called through a large table**, for example from an array of nine or more functions. `squid build` now reports `storage_unsupported`. Such programs trapped when the jump ran, but a program that never jumped worked (#210).
-
-          - **Generic types nested more than 64 levels deep are refused**, and so is a type that contains itself with a larger argument at every level. `squid build` reports `storage_unsupported`. The second kind crashed the compiler (#212).
+          - **A generic callback that returns a lent array is refused**, once its types are known: `func v => v` is fine for numbers, but reports `result_not_owned` or `lent_result_value` for arrays. Write `func v => v.copy`, or `func (own v) => v` when the caller gives the array up.
 
           **Fixes**
 
-          - `std/regex` missed matches, or started them too late, in inputs of 16 bytes or more when the pattern can match nothing, such as `a*`, or combines `(?s).` with a literal. Counting `a*` in 20 bytes of `b` gave 5 instead of 21.
-          - `return $ value` works in `do:` and `do try:` blocks and returns an already wrapped value as it is.
-          - `return[name]` in a large local function, or in one that builds a record with `#for field`, no longer traps (#210).
-          - `if n == 0: return use Tick.read n` works in a `do:` block (#212).
-          - A `for` loop over a cursor whose items hold no storage gives the collection back, so you can change it after the loop (#207).
-          - Rows collected from a named producer in the same module, as in `let source = pairs n` and `collect source`, can be edited in place when every `yield` gives a new row. The first edit used to report `aliased_update`.
+          - Sums and XORs over a range gave wrong results from 16 steps on when the `if` or the added value read the running total, as in `if i % 2 == 1: t := self + (i ^ t)`. This also affected 0.22 (#223).
+          - `return[do]` from a loop or a producer inside a handler now returns from the handler's body.
+          - A function that returns arrays in arrays now frees its temporary arrays when it returns. Long recursive walks no longer run out of arrays (#220).
+          - Fewer correct programs are refused: a cursor or a pattern gives its collection back after the last read, and `break` and `continue` in an `update` loop are checked on their own path.
 
-          **Toolchain**
+          **New**
 
-          - Squid now uses wtime __WTIME__, up from v0.18.46. Native x64 programs keep values in registers across whole functions. Hashing and other integer work can run faster, and squid-font draws about 20% faster.
-          - `squid lint` no longer advises against `Map [U32, U32]` and `Map [U64, U64]`, which already use flat storage.
-          - The compiler is built with goosew __GOOSEW__, which no longer drops some bounds checks (#214).
+          - `zip (a, b, ...)` walks sequences and packed arrays as well as arrays and views, in any mix. Helpers can leave the collection types open.
+          - `Seq.at` works like `at` on arrays and views.
+          - When you read a local collection of rows for the last time, `rows.at 1` moves the row out instead of sharing it, so you can edit the result.
+
+          **Faster**
+
+          - A large `case` over nearby numbers or constructors uses a jump table. A `case` with 79 arms ran 7 times as fast (#221).
+          - Loops such as `for i in 0..n: if i % 1000 == 7: ...` step directly from match to match.
+          - Comparing arrays, views, packed arrays and sequences stops at the first difference and walks sequences in order. Comparing two equal sequences of 100,000 numbers ran 8 times as fast.
 
           ### Inside the archive
 
