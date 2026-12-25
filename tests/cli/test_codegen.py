@@ -642,6 +642,11 @@ io until (n: U32): U32 =>
                     for name in names:
                         self.assertEqual(cli("run", module, name, str(n)), str(total), name)
 
+    def test_array_returned_by_a_record_method(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/collection_access", "--no-cache")
+        for entry, answer in (("run", 14), ("with_argument", 7), ("explicit_call", 7), ("unrelated", 5)):
+            self.assertEqual(cli("run", module, entry, "7"), str(answer))
+
     def test_stream_inputs_open_only_when_demanded(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_inputs", "--no-cache")
         self.assertEqual(cli("run", module, "run", "0"), "7")

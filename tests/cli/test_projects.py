@@ -366,6 +366,51 @@ io run (n: U32): U32 => if flag n then number n else 0
                     self.assertEqual(rejected.diagnostics, fresh.build(sources=sources).diagnostics)
             self.assertEqual(server.build().wasm, original.wasm)
 
+    def test_collection_methods_can_replace_their_receiver(self):
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+
+        def run(build, answer):
+            self.assertTrue(build.success, build.diagnostics)
+            self.wasm.write_bytes(build.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), str(answer))
+
+        def compare(source, method, alternate, name, other_name, expected, changed):
+            self.entry.write_text(source)
+            self.assertEqual(original.count(method), 1)
+            with self.session() as server:
+                baseline = server.build()
+                run(baseline, expected)
+                # Reuse the compiled caller, then change only the callee.
+                edit = {prelude: original.replace(method, alternate)}
+                edited = server.build(sources=edit)
+                run(edited, changed)
+                with self.session() as fresh:
+                    self.assertEqual(edited.wasm, fresh.build(sources=edit).wasm)
+                self.assertEqual(server.build(sources={prelude: original}).wasm, baseline.wasm)
+                renamed = server.build(sources={
+                    self.entry: source.replace(name, other_name),
+                    prelude: original + "\n" + method.replace(name, other_name, 1) + "\n",
+                })
+                run(renamed, expected)
+                self.assertEqual(renamed.wasm, baseline.wasm)
+
+        method = """pub func Array.push (values: own #[a]) -> (value: a): #[a] =>
+  return @storage.push values value"""
+        compare("""func edit (xs: own #[U32]) -> (n: U32) => xs.push n
+io run (n: U32): U32 =>
+  let ys = edit #[3, 4] n
+  return ys.at 0 + 100 * ys.length
+""", method, method.replace("@storage.push values value", "#[value]"), ".push ", ".place ", 303, 107)
+
+        method = next(line for line in original.splitlines() if line.startswith("pub func Array.store_u32_le "))
+        method = "@[inline]\n" + method
+        compare("""func edit (xs: own #[U8]) -> (n: U32) => xs.store_u32_le 0 n
+io run (n: U32): U32 =>
+  let ys = edit #[0u8, 0, 0, 0, 0, 0, 0, 0] n
+  return ys.load_u32_le 0
+""", method, method.split(" => ")[0] + " => #[9u8, 0, 0, 0]", ".store_u32_le ", ".write_word ", 7, 9)
+
     def test_loop_reads_follow_the_selected_method_body(self):
         template = """@[noinline]
 func position (values: #[U32]) -> (needle: U32): U32 =>
