@@ -1008,8 +1008,8 @@
     "lint": "1dc0d9a5a6ea52a375f0136f71bb7c5e6ca92587633a750e713be46a995cb102"
   },
   "tests/lang/batch_d/batch9_idiomatic_18of18_masked_range.sq": {
-    "fmt": "d05772f64f4b2a5a0ec0c2eca8f80e3e38b6d919ec860644d794749973dec547",
-    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    "fmt": "1c245ca5c0e22e9197d6ea5d5af82060424c8320b15e16ae899d647aed8044a2",
+    "lint": "5e96911827381010c0b20717929f85ae4761c9476032366220591bafc8b236c9"
   },
   "tests/lang/batch_d/batch9_idiomatic_18of18_recurrences.sq": {
     "fmt": "c876a32a68322eabee53be9fb5f65ad525f6cd607667b3f98ec991e0a8c2c51d",
