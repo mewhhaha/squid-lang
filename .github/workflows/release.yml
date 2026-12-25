@@ -272,36 +272,41 @@ jobs:
 
           ### What's new since 0.23.0
 
-          This release fixes sums that came out wrong, and closes the ownership gap that the 0.23.0 notes describe. It refuses more programs that changed data someone else still held. Most edits are one copy: `xs.copy` for arrays, `@copy value` for records and opaque types. They also work on 0.23.
+          This release fixes sums that came out wrong, and closes the ownership gap that the 0.23.0 notes describe. It refuses more programs that changed data someone else still held, and some correct ones too. Most edits are one copy: `xs.copy` for arrays, `@copy value` for records and opaque types. Find the places with `squid build` or `squid test`: `squid check` does not report most of these errors yet.
 
           **Update your code**
 
-          - **An untyped function can't change a part of what it was lent.** With `func grow (own row: #[U32]) => row.push 9u32`, `func first rows => grow (rows.at 0)` changed a row of its caller's array. It now reports `own_argument` when the type of `rows` is known. The same holds for writes to such a row, fields, helper functions and operators. A member used as a value, such as `let f = rows.at`, reports `lent_result_value`. Add `.copy`: `grow (rows.at 0).copy` now works here too, where 0.23 refused it (#218).
+          - **An untyped function can't change a part of what it was lent.** With `func grow (own row: #[U32]) => row.push 9u32`, `func first rows => grow (rows.at 0)` changed a row of its caller's array. It now reports `own_argument` when the type of `rows` is known. The same holds when the row first gets a name, or comes from an operator such as `x + x`. Write `grow (rows.at 0).copy`, or `grow (@copy (rows.at 0))` if the code must also build with 0.23 (#218).
+
+          - **A member used as a value can't lend rows.** `let f = rows.at` reports `lent_result_value` when `rows` has no written type, even if you only read the rows. Call `rows.at i` directly (#218).
 
           - **A trait implementation must return a value of its own.** `{ get: func box => box.items }` let the caller change the box. It now reports `result_not_owned`, or `lent_result_value` when the implementation names another function. Return `@copy box.items`. Numbers and other values without arrays are not affected (#219).
 
           - **Callers of a trait give up what the trait takes with `own`.** This includes `Reader.read_bytes` in `std/io`. Passing a value that you only borrowed reports `own_argument`, and reading it afterwards reports `spent_value` (#219).
 
-          - **A generic callback that returns a lent array is refused**, once its types are known: `func v => v` is fine for numbers, but reports `result_not_owned` or `lent_result_value` for arrays. Write `func v => v.copy`, or `func (own v) => v` when the caller gives the array up.
+          - **A generic callback can't return a lent array.** `func v => v` is fine for numbers, but reports `result_not_owned` or `lent_result_value` for arrays. This also stops pipelines that only read, such as `iter.map (func r => r.xs) |> iter.map (func x => x.length)`. Do both steps in one callback, or write `func r => r.xs.copy`. Use `func (own v) => v` when the caller gives the array up.
+
+          - **`ZipCursor` is opaque.** Use `.next` instead of its fields.
 
           **Fixes**
 
-          - Sums and XORs over a range gave wrong results from 16 steps on when the `if` or the added value read the running total, as in `if i % 2 == 1: t := self + (i ^ t)`. This also affected 0.22 (#223).
-          - `return[do]` from a loop or a producer inside a handler now returns from the handler's body.
-          - A function that returns arrays in arrays now frees its temporary arrays when it returns. Long recursive walks no longer run out of arrays (#220).
-          - Fewer correct programs are refused: a cursor or a pattern gives its collection back after the last read, and `break` and `continue` in an `update` loop are checked on their own path.
+          - `U32` sums and XORs gave wrong results from 16 steps on when a step read the running total. It happened in ranges with an `if`, as in `if i % 2 == 1: t := self + (i ^ t)`, and with shifts over arrays, as in `for x in xs: t := self + (x >> t)`. 0.22 and 0.23 have this bug (#223).
+          - A loop with two totals, where one adds up the other, no longer stops the build with `storage_unsupported` (#223).
+          - A function that returns arrays in arrays now frees its temporary arrays when it returns. Long recursive walks no longer run out of arrays (#222).
+          - Two kinds of correct programs are no longer refused: changing an input after the last read of its `zip` cursor, and `break` or `continue` after moving a row out in `for row := in rows`.
 
           **New**
 
           - `zip (a, b, ...)` walks sequences and packed arrays as well as arrays and views, in any mix. Helpers can leave the collection types open.
-          - `Seq.at` works like `at` on arrays and views.
-          - When you read a local collection of rows for the last time, `rows.at 1` moves the row out instead of sharing it, so you can edit the result.
+          - `return[do] value` works in the body of a handler such as `do tally:`, also from a loop or a producer. 0.23 refused it.
+          - `Seq.at` reads one item and traps outside the sequence, like `at` on arrays and views.
+          - On the last read of a local array or sequence of rows, `let row = rows.at 1` or `return rows.at 1` moves the row out, so you can edit it.
 
           **Faster**
 
-          - A large `case` over nearby numbers or constructors uses a jump table. A `case` with 79 arms ran 7 times as fast (#221).
+          - A `case` with 64 or more arms over nearby numbers or constructors now also uses a jump table. One with 79 arms ran 7 times as fast (#221).
           - Loops such as `for i in 0..n: if i % 1000 == 7: ...` step directly from match to match.
-          - Comparing arrays, views, packed arrays and sequences stops at the first difference and walks sequences in order. Comparing two equal sequences of 100,000 numbers ran 8 times as fast.
+          - `Eq.eq` on arrays, views, packed arrays and records stops at the first difference, so your own `Eq` may run for fewer items. Comparing two equal sequences of 100,000 numbers ran 8 times as fast.
 
           ### Inside the archive
 
