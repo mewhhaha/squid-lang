@@ -9,7 +9,7 @@ import { block, box, corner, quad, rod, stuff, turned, weave } from "./shape"
 
 pub const axle: F32 = 1.32
 pub const radius: F32 = 0.345
-const arch: F32 = 0.392
+const arch: F32 = 0.432
 
 const skin = stuff 0xffffff 0.32 0.0 shape.paint 1.0
 const trim = stuff 0x0c0c0e 0.38 0.0 shape.plain 0.6
@@ -24,41 +24,26 @@ const wing_paint = stuff 0xffffff 0.32 0.0 shape.paint 0.0
 // One slice across the car: where it is, then five widths and heights of its outline.
 // z, floor, sill, waist, hip width, hip height, shoulder width, shoulder height, middle height
 const slices: #[F32] = #[
-  -2.325, 0.52, 0.30, 0.32, 0.32, 0.66, 0.20, 0.72, 0.72,
-  -2.315, 0.36, 0.74, 0.82, 0.82, 0.80, 0.66, 0.885, 0.90,
-  -2.25, 0.33, 0.80, 0.89, 0.88, 0.85, 0.72, 0.925, 0.945,
-  -2.02, 0.24, 0.87, 0.965, 0.95, 0.89, 0.77, 0.965, 0.955,
+  -2.19, 0.29, 0.85, 0.87, 0.86, 0.89, 0.76, 0.98, 0.98,
+  -2.18, 0.26, 0.87, 0.92, 0.91, 0.92, 0.78, 1.01, 1.01,
+  -2.15, 0.24, 0.90, 0.96, 0.95, 0.94, 0.79, 1.02, 1.02,
+  -1.99, 0.22, 0.92, 0.98, 0.97, 0.95, 0.80, 1.02, 1.02,
   -1.68, 0.17, 0.92, 1.01, 0.995, 0.905, 0.80, 0.985, 0.945,
   -1.32, 0.14, 0.94, 1.02, 1.01, 0.895, 0.80, 0.965, 0.935,
-  -0.92, 0.12, 0.94, 0.975, 0.985, 0.865, 0.77, 0.925, 0.92,
-  -0.42, 0.12, 0.93, 0.915, 0.945, 0.82, 0.74, 0.875, 0.89,
-  0.08, 0.12, 0.92, 0.90, 0.925, 0.775, 0.73, 0.835, 0.855,
-  0.55, 0.12, 0.92, 0.915, 0.93, 0.76, 0.74, 0.825, 0.825,
-  0.95, 0.12, 0.93, 0.965, 0.955, 0.775, 0.76, 0.85, 0.79,
-  1.32, 0.13, 0.94, 1.00, 0.98, 0.775, 0.77, 0.86, 0.755,
-  1.65, 0.13, 0.94, 0.995, 0.965, 0.73, 0.76, 0.81, 0.705,
-  1.94, 0.12, 0.92, 0.95, 0.91, 0.645, 0.69, 0.715, 0.64,
-  2.16, 0.12, 0.87, 0.88, 0.82, 0.555, 0.60, 0.615, 0.575,
-  2.29, 0.14, 0.80, 0.80, 0.72, 0.47, 0.50, 0.52, 0.515,
-  2.325, 0.20, 0.70, 0.70, 0.60, 0.42, 0.40, 0.455, 0.455,
-  2.335, 0.32, 0.30, 0.30, 0.30, 0.35, 0.20, 0.36, 0.36,
+  -0.92, 0.20, 0.94, 0.975, 0.985, 0.865, 0.77, 0.925, 0.92,
+  -0.42, 0.20, 0.93, 0.915, 0.945, 0.82, 0.74, 0.875, 0.89,
+  0.08, 0.20, 0.92, 0.90, 0.925, 0.775, 0.73, 0.835, 0.855,
+  0.55, 0.20, 0.92, 0.915, 0.93, 0.76, 0.74, 0.91, 0.91,
+  0.95, 0.20, 0.93, 0.965, 0.955, 0.775, 0.76, 0.91, 0.91,
+  1.32, 0.20, 0.94, 1.00, 0.98, 0.775, 0.77, 0.91, 0.90,
+  1.65, 0.20, 0.94, 0.99, 0.97, 0.80, 0.78, 0.89, 0.87,
+  1.94, 0.21, 0.92, 0.95, 0.93, 0.78, 0.72, 0.87, 0.86,
+  2.10, 0.22, 0.89, 0.92, 0.90, 0.77, 0.73, 0.85, 0.84,
+  2.17, 0.23, 0.86, 0.88, 0.86, 0.76, 0.71, 0.82, 0.82,
+  2.19, 0.24, 0.81, 0.84, 0.82, 0.74, 0.70, 0.79, 0.79,
+  2.20, 0.49, 0.79, 0.80, 0.80, 0.53, 0.70, 0.55, 0.55,
 ]
 const slice_words: U32 = 9
-const outline_points: U32 = 11
-
-// The same for the cabin: z, base width, roof width, roof height.
-const hoops: #[F32] = #[
-  -2.10, 0.40, 0.26, 0.90,
-  -1.72, 0.54, 0.38, 0.985,
-  -1.30, 0.67, 0.47, 1.075,
-  -0.85, 0.755, 0.535, 1.155,
-  -0.40, 0.80, 0.57, 1.200,
-  0.02, 0.815, 0.585, 1.195,
-  0.38, 0.81, 0.60, 1.120,
-  0.72, 0.78, 0.61, 0.985,
-  1.06, 0.72, 0.58, 0.830,
-  1.38, 0.62, 0.48, 0.68,
-]
 
 func body_point (s: U32) -> (k: U32): Vec3 =>
   let o = min 17 s * slice_words
@@ -84,22 +69,6 @@ func body_point (s: U32) -> (k: U32): Vec3 =>
     9 => vec (top * 0.62) (lerp top_y mid_y 0.8) z
     _ => vec 0.0 mid_y z
 
-func cabin_point (s: U32) -> (k: U32): Vec3 =>
-  let o = min 9 s * 4
-  let z = at hoops o
-  let base = at hoops (o + 1)
-  let roof = at hoops (o + 2)
-  let y = at hoops (o + 3)
-  let foot = min 0.80 (y - 0.12)
-  return case k of
-    0 => vec (base + 0.01) (foot - 0.12) z
-    1 => vec base foot z
-    2 => vec (lerp base roof 0.36) (lerp foot y 0.44) z
-    3 => vec (lerp base roof 0.84) (lerp foot y 0.88) z
-    4 => vec (roof * 0.86) (y - 0.008) z
-    5 => vec (roof * 0.45) (y + 0.010) z
-    _ => vec 0.0 (y + 0.014) z
-
 // The four weights of a cubic B-spline.
 @[inline] func pull (f: F32) -> (n: U32): F32 =>
   let g = 1.0 - f
@@ -110,9 +79,9 @@ func cabin_point (s: U32) -> (k: U32): Vec3 =>
     _ => f * f * f / 6.0
 
 // A place on the skin. `u` counts slices from the tail, `v` goes from under the car to the top.
-func surface (roof: Bool) -> (u: F32) -> (v: F32): Vec3 =>
-  let ends = if roof then 9i32 else 17i32
-  let last = if roof then 6i32 else 10i32
+func surface (u: F32) -> (v: F32): Vec3 =>
+  let ends = 17i32
+  let last = 10i32
   let iu = F32.to_i32 (floor u)
   let iv = F32.to_i32 (floor v)
   let fu = u - floor u
@@ -126,43 +95,42 @@ func surface (roof: Bool) -> (u: F32) -> (v: F32): Vec3 =>
       // Past the middle the net is its own mirror image, so the seam cannot show.
       let below = k < 0i32
       let over = k > last
-      let folded = if below then (if roof then 0i32 else 0i32 - k) else if over then 2i32 * last - k else k
-      let q = if roof then cabin_point (I32.to_u32 s) (I32.to_u32 folded) else body_point (I32.to_u32 s) (I32.to_u32 folded)
+      let folded = if below then 0i32 - k else if over then 2i32 * last - k else k
+      let q = body_point (I32.to_u32 s) (I32.to_u32 folded)
       let w = wa * pull fv b
-      let x = if (below and not roof) or over then 0.0 - q.x else q.x
+      let x = if below or over then 0.0 - q.x else q.x
       p := self + vec (x * w) (q.y * w) (q.z * w)
   // Seen from above, nose and tail are bows.
   let bow = p.x * p.x
   let nose = smoothstep 0.9 2.3 p.z
   let tail = smoothstep 1.2 2.3 (0.0 - p.z)
-  return vec p.x p.y (p.z - bow * 0.46 * nose + bow * 0.17 * tail)
+  return vec p.x p.y (p.z - bow * 0.135 * nose + bow * 0.045 * tail)
 
-func sheet (out: own shape.Shape) -> (roof: Bool) -> (across: U32) -> (wide: U32) -> (made: shape.Stuff): shape.Shape =>
-  let us = if roof then 9.0 else 17.0
-  let vs = if roof then 6.0 else 10.0
+func sheet (out: own shape.Shape) -> (across: U32) -> (wide: U32) -> (made: shape.Stuff): shape.Shape =>
+  let us = 17.0
+  let vs = 10.0
   for way in #[1.0, -1.0]:
     let first = out.count
     for i in 0..across + 1:
       let u = U32.to_f32 i / U32.to_f32 across * us
       for j in 0..wide + 1:
         let v = U32.to_f32 j / U32.to_f32 wide * vs
-        let p = surface roof u v
+        let p = surface u v
         let e = 0.02
-        let du = surface roof (min us (u + e)) v - surface roof (max 0.0 (u - e)) v
-        let dv = surface roof u (min vs (v + e)) - surface roof u (max 0.0 (v - e))
+        let du = surface (min us (u + e)) v - surface (max 0.0 (u - e)) v
+        let dv = surface u (min vs (v + e)) - surface u (max 0.0 (v - e))
         let n = du.cross dv
         let flat = n.length < 1.0e-9
         let m = if flat then vec 0.0 0.0 (if i == 0 then -1.0 else 1.0) else n * (-1.0)
         out := corner self (vec (p.x * way) p.y p.z) (vec (m.x * way) m.y m.z) (u / us) (v / vs) made
     out := weave self first (across + 1) (wide + 1) (way > 0.0)
-  if not roof:
-    // The sheet ends in a loop around the tail. Close it.
-    let first = out.count
-    for j in 0..wide + 1:
-      let p = surface roof 0.0 (U32.to_f32 j / U32.to_f32 wide * vs)
-      out := corner self p (vec 0.0 0.0 (-1.0)) 0.0 0.0 made
-      out := corner self (vec (0.0 - p.x) p.y p.z) (vec 0.0 0.0 (-1.0)) 0.0 0.0 made
-    out := weave self first (wide + 1) 2 false
+  // The sheet ends in a loop around the tail. Close it.
+  let first = out.count
+  for j in 0..wide + 1:
+    let p = surface 0.0 (U32.to_f32 j / U32.to_f32 wide * vs)
+    out := corner self p (vec 0.0 0.0 (-1.0)) 0.0 0.0 made
+    out := corner self (vec (0.0 - p.x) p.y p.z) (vec 0.0 0.0 (-1.0)) 0.0 0.0 made
+  out := weave self first (wide + 1) 2 false
   return out
 
 // The skin beside a wheel, found from the points of the sheet around it.
@@ -215,77 +183,78 @@ func arches (out: own shape.Shape) -> (skin: shape.Shape): shape.Shape =>
       out := weave self hub (steps + 1) 2 (way < 0.0)
   return out
 
-const foil: #[F32] = #[
-  0.17, 0.000, 0.13, 0.020, 0.05, 0.030, -0.05, 0.034, -0.12, 0.046, -0.17, 0.072,
-  -0.17, 0.066, -0.12, 0.034, -0.05, 0.014, 0.05, 0.004, 0.13, -0.010, 0.17, 0.000,
-]
-
-func spoiler (out: own shape.Shape): shape.Shape =>
-  let count = foil.length / 2
-  let first = out.count
-  for n in 0u32..17u32:
-    let t = U32.to_f32 n / 8.0 - 1.0
-    let x = t * 0.84
-    // The middle of the blade sits a little lower and further back.
-    let y = 1.235 + 0.02 * t * t
-    let z = -2.10 - 0.05 * (1.0 - t * t)
-    for i in 0..count:
-      let a = (i + count - 1) % count
-      let b = (i + 1) % count
-      let dz = at foil (b * 2) - at foil (a * 2)
-      let dy = at foil (b * 2 + 1) - at foil (a * 2 + 1)
-      out := corner self (vec x (y + at foil (i * 2 + 1)) (z + at foil (i * 2))) (vec 0.0 (0.0 - dz) dy) t (U32.to_f32 i / 11.0) weaved
-  out := weave self first 17 count false
+// A shared rally platform. On the pickup the rear pillars move forward,
+// leaving a ribbed load bed and a tubular brace behind the seats.
+func cab (out: own shape.Shape) -> (pickup: Bool): shape.Shape =>
+  let high = if pickup then 1.76 else 1.53
+  let back = if pickup then -0.51 else -1.99
+  let rear = if pickup then -0.42 else -1.57
+  let upper = (func (x: F32) -> (z: F32): Vec3 => vec (x * 0.70) high z)
+  let lower = (func (x: F32) -> (z: F32): Vec3 => vec (x * 0.865) 0.79 z)
+  let front = 0.31
+  out := quad self (lower 1.0 back) (lower (-1.0) back) (upper (-1.0) rear) (upper 1.0 rear) cabin
+  out := quad self (lower (-1.0) 1.13) (lower 1.0 1.13) (upper 1.0 front) (upper (-1.0) front) cabin
+  let middle = (front + rear) * 0.5
+  out := block self (vec 0.0 high middle) 0.71 0.027 ((front - rear) * 0.5) wing_paint
   for way in #[1.0, -1.0]:
-    out := box self (vec (0.845 * way) 1.235 (-2.12)) (vec 0.006 0.0 0.0) (vec 0.0 0.070 0.0) (vec 0.0 0.0 0.185) weaved
-    // Swan necks: they hold the blade from above and leave its belly clean.
-    out := box self (vec (0.42 * way) 1.10 (-2.03)) (vec 0.008 0.0 0.0) (vec 0.0 0.20 (-0.05)) (vec 0.0 0.0 0.045) trim
-    out := box self (vec (0.42 * way) 1.295 (-2.10)) (vec 0.008 0.0 0.0) (vec 0.0 0.016 0.0) (vec 0.0 0.0 0.085) trim
-  return out
-
-func undertray (out: own shape.Shape): shape.Shape =>
-  // The splitter follows the bow of the nose.
-  for face in #[1.0, -1.0]:
-    let first = out.count
-    for n in 0u32..25u32:
-      let t = U32.to_f32 n / 12.0 - 1.0
-      let x = t * 0.93
-      let tip = 2.42 - x * x * 0.50
-      let y = 0.098 + 0.008 * face
-      out := corner self (vec x y tip) (vec 0.0 face 0.0) t 0.0 weaved
-      out := corner self (vec x y (tip - 0.45)) (vec 0.0 face 0.0) t 1.0 weaved
-    out := weave self first 25 2 (face < 0.0)
-  let edge = out.count
-  for n in 0u32..25u32:
-    let t = U32.to_f32 n / 12.0 - 1.0
-    let x = t * 0.93
-    let tip = 2.42 - x * x * 0.50
-    out := corner self (vec x 0.106 tip) (vec x 0.0 1.0) 0.0 0.0 weaved
-    out := corner self (vec x 0.090 tip) (vec x 0.0 1.0) 0.0 0.0 weaved
-  out := weave self edge 25 2 false
-  for way in #[1.0, -1.0]:
-    out := box self (vec (0.93 * way) 0.115 0.0) (vec 0.055 0.0 0.0) (vec 0.0 0.018 0.0) (vec 0.0 0.0 0.92) weaved
-    // The posts of the rear bumper.
-    out := box self (vec (0.80 * way) 0.335 (-2.14)) (vec 0.012 0.0 0.0) (vec 0.0 0.115 0.0) (vec 0.0 0.0 0.17) weaved
-  // The diffuser rises towards the tail between its fins.
-  out := quad self (vec 0.78 0.12 (-1.62)) (vec (-0.78) 0.12 (-1.62)) (vec (-0.78) 0.37 (-2.33)) (vec 0.78 0.37 (-2.33)) weaved
-  out := quad self (vec 0.78 0.375 (-2.33)) (vec 0.78 0.12 (-1.62)) (vec (-0.78) 0.12 (-1.62)) (vec (-0.78) 0.375 (-2.33)) weaved
-  for x in #[-0.52, -0.26, 0.0, 0.26, 0.52]:
-    out := box self (vec x 0.225 (-2.03)) (vec 0.006 0.0 0.0) (vec 0.0 0.030 0.0) (vec 0.0 (-0.10) 0.285) weaved
-  for x in #[-0.115, 0.115]:
-    let pipe = turned (shape.blank ()) #[-0.10, 0.030, -0.10, 0.044, 0.10, 0.046, 0.11, 0.050, 0.10, 0.054, -0.16, 0.054] 28 gun
-    let first = out.count
-    for i in 0..pipe.points.length / 8:
-      let o = i * 8
-      if o + 7 < pipe.points.length:
-        // Lay the turned pipe along the car, its mouth to the rear.
-        let p = vec (x + real pipe.points (o + 1)) (0.455 + real pipe.points (o + 2)) (-2.27 - real pipe.points (o))
-        let n = vec (p.x - x) (p.y - 0.455) 0.0
-        let inner = real pipe.points (o + 4) < 0.105 and n.length < 0.0475
-        out := corner self p (if inner then n * (-1.0) else n) 0.0 0.0 (if inner then dark else gun)
-    for c in pipe.corners:
-      out.corners := self.push (first + c)
-    out := block self (vec x 0.455 (-2.18)) 0.035 0.035 0.004 dark
+    let a = lower way back
+    let b = upper way rear
+    let c = upper way front
+    let d = lower way 1.13
+    out := quad self a b c d cabin
+    out := rod self a b 0.097 0.067 12 wing_paint
+    out := rod self b c 0.055 0.055 12 wing_paint
+    out := rod self c d 0.051 0.066 12 wing_paint
+    out := rod self (lower way (-0.17)) (upper way (-0.17)) 0.042 0.042 10 trim
+    out := block self (vec (way * 0.94) 0.235 0.0) 0.047 0.054 0.84 trim
+    for z in #[-1.78, 0.86]:
+      out := block self (vec (way * 0.835) 0.19 z) 0.151 0.125 0.014 dark
+    if pickup:
+      out := block self (vec (way * 0.84) 1.084 (-1.33)) 0.056 0.10 0.80 wing_paint
+      out := rod self (vec (way * 0.76) 1.07 (-1.75)) (vec (way * 0.65) 1.68 (-0.65)) 0.043 0.043 12 gun
+      out := rod self (vec (way * 0.65) 1.68 (-0.65)) (vec (way * 0.72) 0.94 (-0.65)) 0.043 0.043 12 gun
+    else:
+      out := block self (vec (way * 0.55) 1.555 (-1.57)) 0.038 0.046 0.103 trim
+  if pickup:
+    out := rod self (vec (-0.65) 1.68 (-0.65)) (vec 0.65 1.68 (-0.65)) 0.043 0.043 12 gun
+    out := block self (vec 0.0 1.00 (-1.33)) 0.79 0.023 0.79 dark
+    for n in 0u32..11u32:
+      out := block self (vec (U32.to_f32 n * 0.14 - 0.70) 1.026 (-1.33)) 0.025 0.009 0.78 trim
+    out := block self (vec 0.0 1.08 (-2.11)) 0.86 0.10 0.049 wing_paint
+  else:
+    out := block self (vec 0.0 1.61 (-1.68)) 0.786 0.022 0.147 weaved
+    out := block self (vec 0.0 1.568 (-0.13)) 0.23 0.051 0.20 wing_paint
+    out := block self (vec 0.0 1.58 0.074) 0.20 0.022 0.009 dark
+  // Pairs of auxiliary lamps with recessed lenses.
+  for x in #[-0.36, -0.12, 0.12, 0.36]:
+    let y = if pickup then high + 0.10 else 0.91
+    let z = if pickup then 0.18 else 2.04
+    // Rounded pressed lamp housings, with a clamp ring and mounting foot.
+    out := block self (vec x (y - 0.08) (z - 0.06)) 0.027 0.042 0.035 gun
+    let start = out.count
+    for i in 0u32..9u32:
+      let (u,v) = sin_cos (U32.to_f32 i * 0.19634954)
+      for j in 0u32..33u32:
+        let (s,c) = sin_cos (U32.to_f32 j * 0.19634954)
+        let normal = vec (s * u) (c * u) (0.0 - v)
+        out := corner self (vec x y (z - 0.039) + normal * 0.099) normal 0.0 0.0 trim
+    out := weave self start 9 33 false
+    out := rod self (vec x y (z - 0.039)) (vec x y (z - 0.01)) 0.099 0.104 32 gun
+    out := rod self (vec x y (z - 0.01)) (vec x y z) 0.104 0.099 32 steel
+    out := rod self (vec x y z) (vec x y (z + 0.022)) 0.099 0.0 32 (stuff 0xffe6ad 0.1 0.0 shape.lamp 0.22)
+  // Tailgate latch, tow strap, bumper inserts and flared arch extensions.
+  out := block self (vec 0.0 0.878 (-2.192)) 0.149 0.038 0.014 trim
+  out := block self (vec 0.0 0.886 (-2.209)) 0.112 0.009 0.005 gun
+  out := block self (vec (-0.42) 0.249 (-2.234)) 0.036 0.094 0.014 (stuff 0xe94c0c 0.8 0.0 shape.plain 0.9)
+  for way in #[-1.0, 1.0]:
+    out := block self (vec (way * 0.76) 0.333 (-2.237)) 0.12 0.017 0.005 (stuff 0xb8200e 0.22 0.0 shape.plain 0.9)
+    out := block self (vec (way * 0.76) 0.271 (-2.237)) 0.12 0.015 0.005 gun
+    out := block self (vec (way * 0.95) 0.731 (-0.401)) 0.021 0.02 0.097 trim
+  out := block self (vec 0.0 0.301 (-2.135)) 0.94 0.085 0.098 trim
+  out := block self (vec 0.0 0.248 (-2.218)) 0.55 0.038 0.019 gun
+  for x in #[-0.72, 0.72]:
+    out := rod self (vec x 0.218 (-2.12)) (vec x 0.218 (-2.27)) 0.063 0.062 20 steel
+    out := rod self (vec x 0.218 (-2.27)) (vec x 0.218 (-2.274)) 0.054 0.0 20 dark
   return out
 
 func mirrors (out: own shape.Shape): shape.Shape =>
@@ -303,13 +272,11 @@ func mirrors (out: own shape.Shape): shape.Shape =>
     out := quad self (vec (1.01 * way + 0.09) 0.925 0.552) (vec (1.01 * way - 0.09) 0.925 0.552) (vec (1.01 * way - 0.09) 1.005 0.552) (vec (1.01 * way + 0.09) 1.005 0.552) (stuff 0xc8ccd0 0.03 1.0 shape.plain 0.9)
   return out
 
-pub func car (_: Unit): shape.Shape =>
-  let out = sheet (shape.blank ()) false 150 64 skin
+pub func car (pickup: Bool): shape.Shape =>
+  let out = sheet (shape.blank ()) 112 50 skin
   let outer = @copy out
-  out := sheet self true 72 30 cabin
   out := arches self outer
-  out := spoiler self
-  out := undertray self
+  out := cab self pickup
   return mirrors out
 
 // A wheel around the x axis, its face towards +x. The rear ones are wider.

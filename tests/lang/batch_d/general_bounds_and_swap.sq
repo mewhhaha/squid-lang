@@ -1,0 +1,88 @@
+import * as test from "std/test"
+
+// 1. @storage.swap on dynamic, #[N; T], and nested owning arrays (zero @copy, deep preserved)
+func swap_nested (xs: own #[#[U32]]) -> (i: U32) -> (j: U32): #[#[U32]] =>
+  if i >= xs.length or j >= xs.length: return xs
+  xs := @storage.swap self i j
+  xs[i] := self.push 99u32
+  return xs
+
+func swap_sized (xs: own #[3; U32]): #[3; U32] =>
+  return @storage.swap xs 0u32 2u32
+
+// 2. @storage.replace_at extracts owned element & preserves deep ownership + length
+func replace_nested (xs: own #[#[U32]]) -> (i: U32): (#[#[U32]], #[U32]) =>
+  if i >= xs.length: return (xs, #[])
+  let (next_xs, old) = @storage.replace_at xs i #[42u32]
+  old := self.push 77u32
+  next_xs[i] := self.push 43u32
+  return (next_xs, old)
+
+func replace_sized (xs: own #[2; U32]): (#[2; U32], U32) =>
+  return @storage.replace_at xs 1u32 88u32
+
+// 3. @array.generate with fresh owned elements stays deep (mutable inner rows without @copy)
+func generate_deep_rows (n: U32): #[#[U32]] =>
+  let rows = @array.generate n (func i => #[i, i + 1])
+  if rows.length > 0:
+    rows[0] := self.push 55u32
+  return rows
+
+// 4. Field-path provenArithmetic: track.keys[track.keys.length - 1], % d, & mask
+type Track is data = $Track { keys: #[U32] }
+
+func field_path_bounds (t: Track) -> (x: U32): U32 =>
+  if t.keys.length == 0: return 0u32
+  let last = t.keys[t.keys.length - 1]
+  let modded = t.keys[x % t.keys.length]
+  let masked = t.keys[x & (t.keys.length - 1)]
+  return last + modded + masked
+
+// 5. General x % d and x & mask with d <= owner.length and mask < owner.length
+func rem_and_mask_general (xs: #[4..; U32]) -> (x: U32): U32 =>
+  let a = xs[x % 4u32]
+  let b = xs[x & 3u32]
+  return a + b
+
+// 6. Fork rollback on @storage.swap and @storage.replace_at
+func fork_swap_rollback (): (U32, U32) =>
+  let xs = #[10u32, 20u32, 30u32]
+  let forked = fork xs:
+    xs := @storage.swap self 0u32 2u32
+    let (next_xs, old) = @storage.replace_at xs 1u32 99u32
+    xs := next_xs
+    return xs[0] + xs[1] + old
+  return (forked, xs[0] + xs[1] + xs[2])
+
+// 7. Monotone write-cursor induction in range compaction loops (`write <= i < n`)
+func compact_even (xs: own #[U32]): U32 =>
+  let write = 0u32
+  for i in 0..xs.length:
+    if (xs[i] & 1u32) != 0u32: continue
+    xs[write] := xs[i]
+    write := self + 1u32
+  let kept = &xs[0..write]
+  return kept.length
+
+@[test.suite]
+test "general bounds proofs, deep generate, and linear swap/replace_at":
+  let rows = generate_deep_rows 3u32
+  let swapped = swap_nested rows 0u32 2u32
+  let (after_rep, extracted) = replace_nested swapped 2u32
+  let s3 = swap_sized #[1u32, 2u32, 3u32]
+  let (s2, old2) = replace_sized #[5u32, 6u32]
+  let fp = field_path_bounds ($Track { keys: #[10u32, 20u32, 30u32, 40u32] }) 6u32
+  let rm = rem_and_mask_general #[100u32, 200u32, 300u32, 400u32] 7u32
+  let (fk_in, fk_out) = fork_swap_rollback ()
+  let kept = compact_even #[1u32, 2u32, 3u32, 4u32, 6u32]
+  use test.eq "swap_nested_len" 3u32 after_rep.length
+  use test.eq "extracted_len" 4u32 extracted.length
+  use test.eq "extracted_last" 77u32 (if extracted.length > 3 then extracted[3] else 0u32)
+  use test.eq "replaced_slot_len" 2u32 (if after_rep.length > 2 then after_rep[2].length else 0u32)
+  use test.eq "swap_sized" 4u32 (s3[0] + s3[2])
+  use test.eq "replace_sized" 94u32 (s2[1] + old2)
+  use test.eq "field_path_bounds" 100u32 fp
+  use test.eq "rem_and_mask_general" 800u32 rm
+  use test.eq "fork_swap_in" 149u32 fk_in
+  use test.eq "fork_swap_out" 60u32 fk_out
+  use test.eq "compact_even" 3u32 kept

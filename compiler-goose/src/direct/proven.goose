@@ -38,7 +38,7 @@ fn markProven(unit: u32, node: u32) {
     if idx >= unit_offsets.len { return; }
     let off = unit_offsets[idx];
     if off < 0 || node >= unit_lengths[idx] { return; }
-    bits[off + (node as i64)] = 1;
+    bits[off + (node as i64)] |= 1;
 }
 
 fn isProven(unit: u32, node: u32) -> bool {
@@ -47,5 +47,23 @@ fn isProven(unit: u32, node: u32) -> bool {
     if idx >= unit_offsets.len { return false; }
     let off = unit_offsets[idx];
     if off < 0 || node >= unit_lengths[idx] { return false; }
-    return bits[off + (node as i64)] != 0;
+    return (bits[off + (node as i64)] & 1) != 0;
+}
+
+fn markInvariantProven(unit: u32, node: u32) {
+    if unit == 0 { return; }
+    let idx = (unit - 1) as i64;
+    if idx >= unit_offsets.len { return; }
+    let off = unit_offsets[idx];
+    if off < 0 || node >= unit_lengths[idx] { return; }
+    bits[off + (node as i64)] |= 2;
+}
+
+fn isInvariantProven(unit: u32, node: u32) -> bool {
+    if unit == 0 { return false; }
+    let idx = (unit - 1) as i64;
+    if idx >= unit_offsets.len { return false; }
+    let off = unit_offsets[idx];
+    if off < 0 || node >= unit_lengths[idx] { return false; }
+    return (bits[off + (node as i64)] & 2) != 0;
 }

@@ -195,7 +195,14 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
             var expected = storage::view;
             if op == ops::Op.ref || op == ops::Op.at { expected = storage::ref; }
             else if op == ops::Op.link { expected = storage::link; }
-            if out.value.kind != expected { return Contract {..}, err::Error.invalid_artifact; }
+            let ok_sized_view = op == ops::Op.full_view && out.value.kind == storage::sized_view && storage::lengthOf(m.types, storage::unwrapShared(m.types, input)).present;
+            if out.value.kind != expected && !ok_sized_view { return Contract {..}, err::Error.invalid_artifact; }
+            if ok_sized_view {
+                let in_len = storage::lengthOf(m.types, storage::unwrapShared(m.types, input));
+                let out_len = storage::lengthOf(m.types, n.ty);
+                if !out_len.present { return Contract {..}, err::Error.invalid_artifact; }
+                same(result, in_len.value, out_len.value);
+            }
             if op == ops::Op.ref { let place = m.node(args[0]); if place.tag != core::Tag.reference && place.tag != core::Tag.project { return Contract {..}, err::Error.invalid_artifact; } same(result, input, out.value.element); }
             else { if !element.present || (op == ops::Op.link && kind.present && kind.value.kind != storage::sized_array) { return Contract {..}, err::Error.invalid_artifact; }
                 same(result, element.value, out.value.element); for arg in args[1..] { same(result, types::u32_type, m.typeOf(arg)); } }
@@ -354,7 +361,8 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
             }
         },
         zeroize => {
-            if m.types.node(input).tag != types::Tag.array { return Contract {..}, err::Error.invalid_artifact; }
+            let is_sized = kind.present && (storage::isSized(kind.value.kind) || storage::isMinArray(kind.value.kind));
+            if m.types.node(input).tag != types::Tag.array && !is_sized { return Contract {..}, err::Error.invalid_artifact; }
             same(result, types::unit, n.ty);
         },
         copy => {
@@ -460,6 +468,41 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
             let out_seq = storage::ownedSeqElement(m.types, n.ty);
             if !out_seq.present { return Contract {..}, err::Error.invalid_artifact; }
             same(result, arr_elem.value, out_seq.value);
+        },
+        swap => {
+            let arr_elem = storage::arrayElement(m.types, input);
+            if !arr_elem.present { return Contract {..}, err::Error.invalid_artifact; }
+            for idx_arg in [args[1], args[2]] {
+                let idx_ty = m.typeOf(idx_arg);
+                let idx_len = storage::indexLength(m.types, idx_ty);
+                if idx_len.present {
+                    let owner_len = storage::lengthOf(m.types, input);
+                    if !owner_len.present { return Contract {..}, err::Error.invalid_artifact; }
+                    same(result, owner_len.value, idx_len.value);
+                } else {
+                    same(result, types::u32_type, idx_ty);
+                }
+            }
+            same(result, input, n.ty);
+        },
+        replace_at => {
+            let arr_elem = storage::arrayElement(m.types, input);
+            if !arr_elem.present { return Contract {..}, err::Error.invalid_artifact; }
+            let idx_ty = m.typeOf(args[1]);
+            let idx_len = storage::indexLength(m.types, idx_ty);
+            if idx_len.present {
+                let owner_len = storage::lengthOf(m.types, input);
+                if !owner_len.present { return Contract {..}, err::Error.invalid_artifact; }
+                same(result, owner_len.value, idx_len.value);
+            } else {
+                same(result, types::u32_type, idx_ty);
+            }
+            same(result, arr_elem.value, m.typeOf(args[2]));
+            let out_node = m.types.node(n.ty);
+            if out_node.tag != types::Tag.product || out_node.b != 2 { return Contract {..}, err::Error.invalid_artifact; }
+            let out_items = m.types.list(types::List { out_node.a, out_node.b, .. });
+            same(result, input, out_items[0]);
+            same(result, arr_elem.value, out_items[1]);
         },
     }
     return result, err::Error.none;

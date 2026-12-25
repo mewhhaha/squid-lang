@@ -1,56 +1,56 @@
 {
   "squid": "0.24.0",
-  "cpu": "Intel(R) Xeon(R) Processor @ 2.60GHz",
+  "cpu": "AMD Ryzen 7 3800X",
   "games": {
     "blocks": {
       "lines": 3637,
-      "bytes": 382999,
-      "buildMs": 137,
+      "bytes": 385939,
+      "buildMs": 126,
       "source": "e428c4e20a23c585eeccb6c79f7a081898d3bab063d23edc50da5c26bcd89ed3",
-      "wasm": "7eb9410ba520bba16de1bc0538a233e96a799d91a69d02be0c713547cfbb05e9"
+      "wasm": "aa67d3ef27e28e7ccba593a54caa5bf71d2c23ca809fa67a20479a3654be455b"
     },
     "drive": {
-      "lines": 3210,
-      "bytes": 538037,
-      "buildMs": 152,
-      "source": "e1a32ae73263de67c31d9b81618a137f0d156ecc59b6720cff78855088cc5660",
-      "wasm": "995881aac67e59496852c5f988cca8d13c367c2446a618d7c7208c5f07d17ce7"
+      "lines": 3408,
+      "bytes": 626275,
+      "buildMs": 163,
+      "source": "41140d6256bb59a1abd8a4602dbe6eb0b03401834c00962ae26630517f5a9152",
+      "wasm": "211210d116700b473205d30d8f19a624d0d022f90c2f8b10d8c31623e7b981d6"
     },
     "bunker": {
       "lines": 1492,
-      "bytes": 169607,
-      "buildMs": 64,
+      "bytes": 169009,
+      "buildMs": 58,
       "source": "a435dd543fe6c0edb61959bfd286138b3b6a184d26afa4b8f0a2ba557b8b7bce",
-      "wasm": "70a21f6ebb715bd48c7ac433e876b402c174144f6f730dd19346ce6b4669e0b3"
+      "wasm": "9366ea1f0bb7175e230a251d6d6d3c33566a7867f4fffbca9ca275a7fe2a7937"
     },
     "flyer": {
       "lines": 685,
-      "bytes": 74162,
-      "buildMs": 44,
+      "bytes": 73554,
+      "buildMs": 37,
       "source": "4af712e554fe8ea9655f4f1c25dc0c73033ee10b59a3a06f0fa580336d23fb2b",
-      "wasm": "395977f7f26fc204e1e03116c7442010e833f8a26b99a19b66a95a36d6f060a1"
+      "wasm": "1ff43b96248d03124cfb2389cc0fcb817fedf52855895b56e64c31d1bea07df4"
     },
     "tide": {
       "lines": 991,
-      "bytes": 91644,
-      "buildMs": 57,
+      "bytes": 90373,
+      "buildMs": 46,
       "source": "927ca48c5d09ac746b7ff6d77949b4c84e6d673343920a0783f954a8c2aa1b4f",
-      "wasm": "aaeb4f00d8358c41f1cf0157152957fce9181fd2cbfcc23310aeb821a1931a91"
+      "wasm": "1d02c6ffa2990c08bfe32b78f577984410a0151a773bea1dea34781e82f70853"
     },
     "squidlings": {
       "lines": 1120,
-      "bytes": 122263,
-      "buildMs": 49,
+      "bytes": 121930,
+      "buildMs": 46,
       "source": "8ae06e2d48968fd1f52098ad8f078ae1c6f7c5e45c87ad8ecbbff2d4efb27351",
-      "wasm": "cbd79161cb29da690952dc2a171ad910fa3f46dccb812f94e77a3e9ab790dc2e"
+      "wasm": "97a1db40282477d88abc79704b6ca8d0df03a93de969ce3ae5dec6abee72398b"
     },
     "snack": {
       "lines": 854,
-      "bytes": 75328,
-      "buildMs": 52,
+      "bytes": 73561,
+      "buildMs": 41,
       "source": "2f8b117f4565ab09d51430b52e13d7785bfdef076869ef762612b5755b5fdc04",
-      "wasm": "59d36685666db60bb89164d3cfcb7372984284239bbb8dd026af5ced9cf26ac3"
+      "wasm": "1ca4498619f5d46b01c4213287573ed7e0ec0a5b4a8361400ce6bbdf93f5ce6d"
     }
   },
-  "lines": 10829
+  "lines": 11027
 }

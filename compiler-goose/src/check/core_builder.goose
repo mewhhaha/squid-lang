@@ -99,6 +99,7 @@ operation_values:core::OperationValue[>..<]&,
 handle_effects:core::HandleEffects[>..<]&,
 dispatch_signatures:types::Id[>..<]&,
 type_tags:core::TypeTag[>..<]&,
+invariants:core::Invariant[>..<]&,
 sparks:core::SparkInfo[>..<]&,
 kernels:core::KernelDecl[>..<]&,
 processes:core::ProcessDecl[>..<]&,
@@ -642,9 +643,9 @@ recursive fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u
    return self_.make(source,core::Node{tag:core::Tag.closure,ty:to_ty,a:index, ..});
   }
  }
- if to_node.tag==types::Tag.nominal && to_node.a==0xffffffff && to_node.b==storage::view {
+ if to_node.tag==types::Tag.nominal && to_node.a==0xffffffff && (to_node.b==storage::view || to_node.b==storage::sized_view) {
   let from_node=self_.tables.type_nodes[from_ty];
-  if !(from_node.tag==types::Tag.nominal && from_node.a==0xffffffff && from_node.b==storage::view) {
+  if !(from_node.tag==types::Tag.nominal && from_node.a==0xffffffff && (from_node.b==storage::view || from_node.b==storage::sized_view)) {
    var collection=val_node;
    if coreStrDomainRecord(self_,from_ty)!=0 {
     // A literal union is a tag. Decode its code points before borrowing.
@@ -658,6 +659,7 @@ recursive fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u
    if verr!=Error.none {return 0,verr;}
    return self_.make(source,core::Node{tag:core::Tag.storage,ty:to_ty,a:values.start,b:values.len,c:ops::opCode(ops::Op.full_view), ..});
   }
+  return val_node,Error.none;
  }
  if coreIntDomainCarrier(self_,from_ty)!=0 || coreIntDomainCarrier(self_,to_ty)!=0 {
   return self_.make(source,core::Node{tag:core::Tag.scalar,op:core::Op.numeric_convert,ty:to_ty,a:val_node, ..});
@@ -2568,7 +2570,6 @@ fn memberTemplateBody(self_:Builder&,template_index:u32)->Error {var arguments=W
 fn memberTemplateBodyValue(self_:Builder&,template_index:u32,arguments:WordBuffer&)->Error {self_.scratch.body_lowerings+=1;let template=self_.tables.member_templates[template_index];let source=self_.source.checked.bindings[template.binding].declaration;let span=self_.source.tree.span(source);let body_id=self_.tables.bodies.len as u32;let start=self_.tables.parameters.len as u32;var root=self_.tables.bindings[template.binding].ty;while self_.tables.type_nodes[root].tag==types::Tag.function {let arrow=self_.tables.type_nodes[root];let parameter=self_.tables.bindings.len as u32;self_.tables.bindings.push(core::Binding{kind:iface::Kind.parameter,ty:arrow.a,scheme:types::Scheme{root:arrow.a, ..},target:core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..},span:span, ..});self_.tables.parameters.push(core::Parameter{binding:parameter,ty:arrow.a,span:span, ..});let reference=self_.tables.references.len as u32;self_.tables.references.push(core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..});let value,error=self_.make(source,core::Node{tag:core::Tag.reference,ty:arrow.a,a:reference, ..});if error!=Error.none {return error;}let error=builder::append(arguments,value);if error!=Error.none {return error;}let row=self_.tables.effect_rows[arrow.c];let pure_arrow=row.tail==effects::Tail.closed && row.labels.len==0;root=arrow.b;if !pure_arrow {break;}if arguments.items.len>=256 {return Error.core_limit;}}let list,error=self_.save(arguments.items);if error!=Error.none {return error;}let body,error=self_.make(source,core::Node{tag:core::Tag.contract_method,ty:root,a:template_index,b:list.start,c:list.len, ..});if error!=Error.none {return error;}self_.tables.bodies.push(core::Body{binding:template.binding,root:body,parameters:List{start:start,len:list.len, ..},scheme:self_.tables.bindings[template.binding].scheme,span:span,is_function:true, ..});self_.tables.bindings[template.binding].body_id=body_id;return Error.none;}
 fn saveName(self_:Builder&,text:const u8[:])->core::Name,Error {if self_.tables.name_bytes.len>0xffffffff || text.len>0xffffffff-self_.tables.name_bytes.len {return core::Name{..},Error.core_limit;}let result=core::Name{start:self_.tables.name_bytes.len as u32,len:text.len as u32, ..};self_.tables.name_bytes.append(text);return result,Error.none;}
 struct DiagnosticNames {name:core::Name=core::Name{..},origin:core::Name=core::Name{..}}
-fn isStd(self_:const Builder&)->bool {return self_.source.diagnostic_origins.isStd(self_.source.checked.unit);}
 // The function that ends a loop over a stream. The parser writes its name.
 fn stopWith(self_:const Builder&)->core::BindingRef {
  let name,used=self_.source.names.lookup("stop_with$prelude");
@@ -2577,18 +2578,6 @@ fn stopWith(self_:const Builder&)->core::BindingRef {
   if binding.name==name && binding.external.present {return self_.target(index as! u32);}
  }
  return core::BindingRef{..};
-}
-// The units of the standard library that `m` names a binding of.
-fn stdUnits(self_:const Builder&,m:const Module&)->u32[>..<] {
- var seen:u32[>..<]=[];
- var std:u32[>..<]=[];
- for binding in m.bindings {
-  let unit=binding.target.unit;
-  if unit==0 || seen.contains(unit) {continue;}
-  seen.push(unit);
-  if self_.source.diagnostic_origins.isStd(unit) {std.push(unit);}
- }
- return std;
 }
 fn nominalDiagnosticNames(self_:Builder&,nominal:check::Nominal)->DiagnosticNames,Error {if nominal.name==0 || nominal.identity.decl==0 {return DiagnosticNames{..},Error.none;}let owner,error=self_.source.diagnostic_origins.name(nominal.identity.unit,self_.source.checked.unit);if error==Error.out_of_memory {return DiagnosticNames{..},error;}if error!=Error.none {return DiagnosticNames{..},Error.none;}let name,error=self_.saveName(self_.source.names.get(nominal.name));if error!=Error.none {return DiagnosticNames{..},error;}let origin,error=self_.saveName(owner);return DiagnosticNames{name:name,origin:origin, ..},error;}
 fn memberAlias(self_:Builder&,source:u32,owner:u32,root:u32)->opt::Option<u32>,Error {let node=self_.tables.nodes[root];if node.tag!=core::Tag.reference || self_.tables.type_nodes[node.ty].tag!=types::Tag.function {return opt::none<u32>(),Error.none;}let principal=self_.tables.bindings[owner].scheme;if principal.variables.len==0 && self_.tables.type_nodes[principal.root].tag!=types::Tag.forall {return opt::none<u32>(),Error.none;}let reference=self_.tables.references[node.a];var found=false;var contract=Identity{..};for candidate in self_.tables.member_templates {if self_.target(candidate.binding)==reference {contract=candidate.contract;found=true;break;}}if !found {return opt::none<u32>(),Error.none;}var required=false;for goal in self_.tables.obligations[principal.obligations.start..principal.obligations.start+principal.obligations.len] {if goal.kind==types::ObligationKind.contract && goal.identity==contract {required=true;}}if !required && self_.tables.type_nodes[principal.root].tag!=types::Tag.forall {return opt::none<u32>(),Error.none;}let arrow=self_.tables.type_nodes[node.ty];let parameter=self_.tables.bindings.len as u32;let span=self_.source.tree.span(source);self_.tables.bindings.push(core::Binding{kind:iface::Kind.parameter,ty:arrow.a,scheme:types::Scheme{root:arrow.a, ..},target:core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..},span:span, ..});self_.tables.parameters.push(core::Parameter{binding:parameter,ty:arrow.a,span:span, ..});let operand=self_.tables.references.len as u32;self_.tables.references.push(core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..});let argument,error=self_.make(source,core::Node{tag:core::Tag.reference,ty:arrow.a,a:operand, ..});if error!=Error.none {return opt::none<u32>(),error;}let call=self_.tables.calls.len as u32;self_.tables.calls.push(core::CallInfo{target:reference,callee_type:node.ty, ..});let values,error=self_.save([argument]);if error!=Error.none {return opt::none<u32>(),error;}let value,error=self_.make(source,core::Node{tag:core::Tag.call,ty:arrow.b,a:call,b:values.start,c:values.len, ..});return opt::some(value),error;}
@@ -2776,6 +2765,7 @@ fn finish(self_:Tables&,owner:payload::Owner&,body_lowerings:i64,effect_variable
  let handle_effects,error=payload::copy<core::HandleEffects>(owner,self_.handle_effects[..]);if error!=Error.none {return default<Module>(),error;}result.handle_effects=handle_effects;
  let dispatch_signatures,error=payload::copy<types::Id>(owner,self_.dispatch_signatures[..]);if error!=Error.none {return default<Module>(),error;}result.dispatch_signatures=dispatch_signatures;
  let type_tags,error=payload::copy<core::TypeTag>(owner,self_.type_tags[..]);if error!=Error.none {return default<Module>(),error;}result.type_tags=type_tags;
+ let invariants,error=payload::copy<core::Invariant>(owner,self_.invariants[..]);if error!=Error.none {return default<Module>(),error;}result.invariants=invariants;
  let sparks,error=payload::copy<core::SparkInfo>(owner,self_.sparks[..]);if error!=Error.none {return default<Module>(),error;}result.sparks=sparks;
  let kernels,error=payload::copy<core::KernelDecl>(owner,self_.kernels[..]);if error!=Error.none {return default<Module>(),error;}result.kernels=kernels;
  let processes,error=payload::copy<core::ProcessDecl>(owner,self_.processes[..]);if error!=Error.none {return default<Module>(),error;}result.processes=processes;
@@ -2859,6 +2849,7 @@ root struct BuilderTablesStorage {
  handle_effects:core::HandleEffects[>..<]=[],
  dispatch_signatures:types::Id[>..<]=[],
  type_tags:core::TypeTag[>..<]=[],
+ invariants:core::Invariant[>..<]=[],
  sparks:core::SparkInfo[>..<]=[],
  kernels:core::KernelDecl[>..<]=[],
  processes:core::ProcessDecl[>..<]=[],
@@ -2916,6 +2907,7 @@ fn resetBuilderTables(s:BuilderTablesStorage&) {
  s.handle_effects.clear();
  s.dispatch_signatures.clear();
  s.type_tags.clear();
+ s.invariants.clear();
  s.sparks.clear();
  s.kernels.clear();
  s.processes.clear();
@@ -2936,7 +2928,7 @@ fn lowerTables(tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,chec
 }
 fn lowerTablesWithStorage(s:BuilderTablesStorage&,tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,checked:const check::Checked&,diagnostic_origins:check::ModuleOrigins,declared_signatures_only:bool,previous:const Module?,skip_root:const bool[:],shifts:const SourceShift[:])->payload::Owned<Module>,Error {
  var table_field_names:core::FieldName[>..]=[];
- var builder=Builder{source:Source{tree:tree,names:names,checked:checked,diagnostic_origins:diagnostic_origins, ..},tables:Tables{field_names:table_field_names,tag_calls:s.tag_calls,nodes:s.nodes,spans:s.spans,extra:s.extra,type_nodes:s.type_nodes,type_extra:s.type_extra,effect_rows:s.effect_rows,effect_labels:s.effect_labels,effect_operations:s.effect_operations,bindings:s.bindings,bodies:s.bodies,parameters:s.parameters,runtime_names:s.runtime_names,source_names:s.source_names,erased_declaration_references:s.erased_declaration_references,references:s.references,calls:s.calls,merges:s.merges,merge_ranges:s.merge_ranges,name_bytes:s.name_bytes,obligations:s.obligations,diagnostics:s.diagnostics,nominals:s.nominals,operation_names:s.operation_names,constructors:s.constructors,projections:s.projections,projection_variants:s.projection_variants,patterns:s.patterns,pattern_rows:s.pattern_rows,match_arms:s.match_arms,matches:s.matches,updates:s.updates,update_steps:s.update_steps,closures:s.closures,associated:s.associated,contracts:s.contracts,contract_members:s.contract_members,implementations:s.implementations,implementation_members:s.implementation_members,member_templates:s.member_templates,primitives:s.primitives,loops:s.loops,loop_carries:s.loop_carries,operation_values:s.operation_values,handle_effects:s.handle_effects,dispatch_signatures:s.dispatch_signatures,type_tags:s.type_tags,sparks:s.sparks,kernels:s.kernels,processes:s.processes, ..},scratch:Scratch{..}, ..};
+ var builder=Builder{source:Source{tree:tree,names:names,checked:checked,diagnostic_origins:diagnostic_origins, ..},tables:Tables{field_names:table_field_names,tag_calls:s.tag_calls,nodes:s.nodes,spans:s.spans,extra:s.extra,type_nodes:s.type_nodes,type_extra:s.type_extra,effect_rows:s.effect_rows,effect_labels:s.effect_labels,effect_operations:s.effect_operations,bindings:s.bindings,bodies:s.bodies,parameters:s.parameters,runtime_names:s.runtime_names,source_names:s.source_names,erased_declaration_references:s.erased_declaration_references,references:s.references,calls:s.calls,merges:s.merges,merge_ranges:s.merge_ranges,name_bytes:s.name_bytes,obligations:s.obligations,diagnostics:s.diagnostics,nominals:s.nominals,operation_names:s.operation_names,constructors:s.constructors,projections:s.projections,projection_variants:s.projection_variants,patterns:s.patterns,pattern_rows:s.pattern_rows,match_arms:s.match_arms,matches:s.matches,updates:s.updates,update_steps:s.update_steps,closures:s.closures,associated:s.associated,contracts:s.contracts,contract_members:s.contract_members,implementations:s.implementations,implementation_members:s.implementation_members,member_templates:s.member_templates,primitives:s.primitives,loops:s.loops,loop_carries:s.loop_carries,operation_values:s.operation_values,handle_effects:s.handle_effects,dispatch_signatures:s.dispatch_signatures,type_tags:s.type_tags,invariants:s.invariants,sparks:s.sparks,kernels:s.kernels,processes:s.processes, ..},scratch:Scratch{..}, ..};
 
  let initialized,error=payload::init();if error!=Error.none {return default<payload::Owned<Module>>(),error;}var owner=initialized;
  var module=default<Module>();
@@ -2945,6 +2937,61 @@ fn lowerTablesWithStorage(s:BuilderTablesStorage&,tree:const ast::Tree&,names:co
  if retained {module,failure=builder.splice(owner,retained,skip_root,shifts);}
  else {module,failure=lowerOwned(builder,owner,s.dep_declarations,s.dep_references,s.dep_members,declared_signatures_only);}
  builder.deinit();if failure!=Error.none {owner.deinit();return default<payload::Owned<Module>>(),failure;}return payload::Owned<Module>{value:module,owner:owner, ..},Error.none;
+}
+fn findRecordFieldSlot(self_:const Builder&,rec:types::Node,sym:u32)->u32 {
+ for slot in 0..rec.b {
+  if self_.tables.type_extra[rec.a+slot*2]==sym { return slot; }
+ }
+ return 0xffffffff;
+}
+fn lowerInvariantAttr(self_:Builder&,nominal_ordinal:i64,ctor_tag:u32,attr_id:ast::Id) {
+ let nom=self_.tables.nominals[nominal_ordinal];
+ if ctor_tag>=nom.constructors.len { return; }
+ let ctor_id=self_.tables.extra[nom.constructors.start+ctor_tag];
+ let payload_ty=self_.tables.constructors[ctor_id].payload;
+ if payload_ty==0 { return; }
+ let rec=self_.tables.type_nodes[payload_ty];
+ if rec.tag!=types::Tag.record { return; }
+ let payload_expr=self_.source.tree.node(attr_id).a;
+ if payload_expr==0 || self_.source.tree.node(payload_expr).tag!=ast::tag_apply { return; }
+ let arg_expr=self_.source.tree.node(payload_expr).b;
+ var atoms:ast::ParsedInvariant[32]=[ast::ParsedInvariant{};32];
+ var atom_len:i64=0;
+ if !ast::collectInvariantAtoms(self_.source.tree,self_.source.names,arg_expr,atoms[..],atom_len,0) { return; }
+ for i in 0..atom_len {
+  let atom=atoms[i];
+  var lhs_slot:u32=0xffffffff;
+  if atom.lhs.field!=0 {
+   lhs_slot=self_.findRecordFieldSlot(rec,atom.lhs.field);
+   if lhs_slot==0xffffffff { continue; }
+  }
+  var r1_slot:u32=0xffffffff;
+  if atom.rhs1.field!=0 {
+   r1_slot=self_.findRecordFieldSlot(rec,atom.rhs1.field);
+   if r1_slot==0xffffffff { continue; }
+  }
+  var r2_slot:u32=0xffffffff;
+  if atom.rhs2.field!=0 {
+   r2_slot=self_.findRecordFieldSlot(rec,atom.rhs2.field);
+   if r2_slot==0xffffffff { continue; }
+  }
+  self_.tables.invariants.push(core::Invariant{
+   nominal_index:nominal_ordinal as u32,
+   ctor_tag:ctor_tag,
+   lhs_slot:lhs_slot,
+   lhs_const:atom.lhs.const_val,
+   rhs1_slot:r1_slot,
+   rhs1_const:atom.rhs1.const_val,
+   rhs2_slot:r2_slot,
+   rhs2_const:atom.rhs2.const_val,
+   rhs2_shift:atom.rhs2_shift,
+   cmp_op:atom.cmp_op,
+   rhs_op:atom.rhs_op,
+   lhs_is_len:atom.lhs.is_len,
+   rhs1_is_len:atom.rhs1.is_len,
+   rhs2_is_len:atom.rhs2.is_len,
+  });
+ }
 }
 fn allTypeTags(self_:Builder&)->Error {
  for ordinal in 1..self_.source.checked.nominals.len {
@@ -2955,16 +3002,20 @@ fn allTypeTags(self_:Builder&)->Error {
   let meta=ast::List{dnode.c,4, ..};
   let attr_list=ast::List{self_.source.tree.list(meta)[2],self_.source.tree.list(meta)[3], ..};
   let attr_count=self_.source.tree.list(attr_list).len;
+  let ccount=self_.source.tree.children(dnode.b).len;
   for ai in 0..attr_count {
    let attr_id=self_.source.tree.list(attr_list)[ai];
    if ast::isPackedAttr(self_.source.tree,self_.source.names,attr_id) || ast::isDeriveAttr(self_.source.tree,self_.source.names,attr_id) { continue; }
+   if ast::isInvariantAttr(self_.source.tree,self_.source.names,attr_id) {
+    for ci in 0..ccount { self_.lowerInvariantAttr(ordinal,ci as u32,attr_id); }
+    continue;
+   }
    let expr_id=self_.source.tree.node(attr_id).a;
    if expr_id==0 || expr_id>=self_.source.checked.expr_types.len || self_.source.checked.expr_types[expr_id]==0 { continue; }
    let val_node,verr=self_.expression(expr_id,0);
    if verr!=Error.none { return verr; }
    self_.tables.type_tags.push(core::TypeTag{nominal:nominal.identity,constructor_tag:0xffffffff,field_name:0,has_default:false,value:val_node,ty:self_.tables.nodes[val_node].ty, ..});
   }
-  let ccount=self_.source.tree.children(dnode.b).len;
   for ci in 0..ccount {
    let cid=self_.source.tree.children(dnode.b)[ci];
    let cnode=self_.source.tree.node(cid);
@@ -2973,6 +3024,10 @@ fn allTypeTags(self_:Builder&)->Error {
     let calen=self_.source.tree.list(clist).len;
     for ai in 0..calen {
      let attr_id=self_.source.tree.list(clist)[ai];
+     if ast::isInvariantAttr(self_.source.tree,self_.source.names,attr_id) {
+      self_.lowerInvariantAttr(ordinal,ci as u32,attr_id);
+      continue;
+     }
      let expr_id=self_.source.tree.node(attr_id).a;
      if expr_id==0 || expr_id>=self_.source.checked.expr_types.len || self_.source.checked.expr_types[expr_id]==0 { continue; }
      let val_node,verr=self_.expression(expr_id,0);
@@ -3028,7 +3083,7 @@ if error!=Error.none {return default<Module>(),error;
 if error!=Error.none {return default<Module>(),error;
 }var result=finished;
 result.unit=builder.source.checked.unit;
-if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];let std=stdUnits(builder,result);squid_check_uniqueness::check(result,rejected,std[..]);if rejected.len==0 {let error=squid_check_borrowed_receivers::mark(owner,result,isStd(builder),std[..],stopWith(builder));if error!=Error.none {return default<Module>(),error;}}if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
+if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];squid_check_uniqueness::check(result,rejected);if rejected.len==0 {let error=squid_check_borrowed_receivers::mark(owner,result,stopWith(builder));if error!=Error.none {return default<Module>(),error;}}if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
 if !declared_signatures_only {
 let error=squid_reuse_declaration_dependencies::capture(result,declarations,references,members);
 if error!=Error.none {return default<Module>(),error;
@@ -3131,6 +3186,7 @@ fn seedSpliceTables(self_:Builder&,previous:const Module&) {
  self_.tables.handle_effects.append(previous.handle_effects);
  self_.tables.dispatch_signatures.append(previous.dispatch_signatures);
  self_.tables.type_tags.append(previous.type_tags);
+ self_.tables.invariants.append(previous.invariants);
  self_.tables.sparks.append(previous.sparks);
  self_.tables.kernels.append(previous.kernels);
  self_.tables.processes.append(previous.processes);
@@ -3350,10 +3406,9 @@ fn splice(self_:Builder&,owner:payload::Owner&,previous:const Module&,skip_root:
   result.dependency_members=dm;
  }
  var rejected:core::Diagnostic[>..<]=[];
- let std=stdUnits(self_,result);
- squid_check_uniqueness::checkSelected(result,edited[..],rejected,std[..]);
+ squid_check_uniqueness::checkSelected(result,edited[..],rejected);
  if rejected.len!=0 {return default<Module>(),Error.invalid_artifact;}
- let mark_error=squid_check_borrowed_receivers::mark(owner,result,isStd(self_),std[..],stopWith(self_));
+ let mark_error=squid_check_borrowed_receivers::mark(owner,result,stopWith(self_));
  if mark_error!=Error.none {return default<Module>(),mark_error;}
  return result,Error.none;
 }

@@ -1,0 +1,53 @@
+pub type Box a is data = $Box { items: a }
+
+pub func Box.copy (box: Box a) => @copy box
+pub func Box.snapshot (box: Box a) => @copy box
+
+type Bag t is effect = { put: t -> Unit }
+
+func collect (body: Unit -> Unit ! { Bag t }): #[t] =>
+  let h: Bag t = handler run:
+    let kept: #[t] = #[]
+    func put row =>
+      kept := self.push row
+      return ()
+    try:
+      use _ <- run ()
+      return kept
+  return use @handle h body
+
+func send (own x: Box a): Unit ! { Bag a } =>
+  let rows = #[x]
+  use Bag.put (rows.at 0).snapshot.items
+  use Bag.put (rows.at 0).snapshot.items
+  return ()
+
+func sent (own x: Box a): #[a] =>
+  return collect (func () => return use send (@copy x))
+
+type Get t is effect = { get: U32 -> t }
+
+func give (own x: a) -> (body: Unit -> r ! { Get t }): r =>
+  let h: Get t = handler run:
+    let rows = #[x]
+    func get i => return (rows.at i).copy.items
+    try:
+      use result <- run ()
+      return result
+  return use @handle h body
+
+func answers (own x: a): #[b] =>
+  return give x (func () => return do:
+    use first <- Get.get 0
+    use second <- Get.get 0
+    return #[first, second])
+
+func edit (own rows: #[#[U32]]): U32 =>
+  if rows.length < 2: return 0
+  if rows[0].length == 0: return 0
+  rows[0][0] := 9
+  return rows[1].at 0
+
+io run (n: U32): U32 => edit (sent ($Box { items: #[n] }))
+
+io received (n: U32): U32 => edit (answers ($Box { items: #[n] }))

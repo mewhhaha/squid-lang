@@ -1,0 +1,113 @@
+import * as test from "std/test"
+
+// 1. $Variant case payload move for nested tuple & record sub-patterns (zero @copy)
+type Packet is data = $Pair ( #[U32], U32 ) | $Named { buf: #[U32], tag: U32 } | $Empty
+
+func mutate_tuple_variant (p: own Packet): #[U32] =>
+  case p of
+    $Pair (buf, extra) =>
+      buf := self.push extra
+      return buf
+    $Named { buf, tag } =>
+      buf := self.push tag
+      return buf
+    $Empty =>
+      return #[0u32]
+
+// 2. Arm-scoped Loan borrowing for live scrutinee in `case` (scrutinee remains owned after case)
+func inspect_then_mutate (flag: Bool): U32 =>
+  let box = if flag then $Just #[10u32, 20u32] else $Nothing
+  let extra = case box of
+    $Just xs => xs.length
+    $Nothing => 0u32
+  let out = case box of
+    $Just xs =>
+      xs := self.push extra
+      return if xs.length > 2 then xs[2] else 0u32
+    $Nothing =>
+      return 99u32
+  return out
+
+// 3. Saturated effect operation returning owned storage (zero @copy)
+type Fetch is effect = { get: U32 -> #[U32] }
+
+func fetch_and_append (x: U32): #[U32] ! { Fetch.get } =>
+  use buf <- Fetch.get x
+  buf := self.push (x + 1)
+  return buf
+
+func run_fetch (x: U32): #[U32] =>
+  handler h: Fetch =>
+    get n => return #[n, n * 2]
+  return (fetch_and_append).handle h
+    .run x
+
+// 4. SizedArray / MinArray joins and contextualArrayLocal with #[k..; T]
+func pick_nonempty (flag: Bool): #[2..; U32] =>
+  let a: #[2; U32] = #[10u32, 20u32]
+  let b: #[3; U32] = #[30u32, 40u32, 50u32]
+  return if flag then a else b
+
+func local_literal_to_min (): #[2..; U32] =>
+  let xs = #[7u32, 8u32, 9u32]
+  return xs
+
+// 5. Const arithmetic expression in #[N; T] length annotation
+const BASE_LEN = 3
+const DERIVED_LEN = BASE_LEN * 2 + 1
+type FixedBuf = #[DERIVED_LEN; U32]
+
+func make_fixed_buf (): FixedBuf => #[1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32]
+
+// 6. General array-to-view & string-to-view coercion beyond call arguments
+type LabelRow is data = $LabelRow { title: &[U32], raw: &[U8], nums: &[U32] }
+
+func make_label_row (xs: #[U32]): U32 =>
+  let row = $LabelRow { title: "PLAY", raw: "ok", nums: xs }
+  let pair: (&[U32], &[U8]) = ("AB", "XYZ")
+  let (t, r) = pair
+  return row.title.length + row.raw.length + row.nums.length + t.length + r.length
+
+func view_return (flag: Bool): &[U32] =>
+  let local_v: &[U32] = "LOCAL"
+  if flag:
+    return "ALPHA"
+  return if local_v.length == 5 then "OMEGA" else "NO"
+
+func view_if_join (flag: Bool) -> (xs: #[U32]) -> (v: &[U32]): U32 =>
+  let chosen = if flag then xs else v
+  return chosen.length
+
+func empty_array_as_view (v: &[U32]): U32 => v.length
+
+@[test.suite]
+test "general ownership, view coercion, and array length inference":
+  let p1 = mutate_tuple_variant ($Pair (#[1u32, 2u32], 3u32))
+  let p2 = mutate_tuple_variant ($Named { buf: #[4u32], tag: 5u32 })
+  let borrowed_then_moved = inspect_then_mutate true
+  let fetched = run_fetch 10u32
+  let ne_t = pick_nonempty true
+  let ne_f = pick_nonempty false
+  let lm = local_literal_to_min ()
+  let fb = make_fixed_buf ()
+  let lr = make_label_row #[1u32, 2u32, 3u32]
+  let vr = view_return true
+  let vj1 = view_if_join true #[1u32, 2u32, 3u32, 4u32] (&(#[9u32])[..])
+  let vj2 = view_if_join false #[1u32, 2u32, 3u32, 4u32] (&(#[9u32])[..])
+  let ev = empty_array_as_view #[]
+  use test.eq "tuple_variant_move_len" 3u32 p1.length
+  use test.eq "tuple_variant_move_last" 3u32 (if p1.length > 2 then p1[2] else 0u32)
+  use test.eq "record_variant_move_len" 2u32 p2.length
+  use test.eq "record_variant_move_last" 5u32 (if p2.length > 1 then p2[1] else 0u32)
+  use test.eq "case_arm_borrow_then_move" 2u32 borrowed_then_moved
+  use test.eq "effect_op_owned_len" 3u32 fetched.length
+  use test.eq "effect_op_owned_last" 11u32 (if fetched.length > 2 then fetched[2] else 0u32)
+  use test.eq "sized_join_min_t" 30u32 (ne_t[0] + ne_t[1])
+  use test.eq "sized_join_min_f" 70u32 (ne_f[0] + ne_f[1])
+  use test.eq "local_lit_min" 8u32 lm[1]
+  use test.eq "const_expr_len" 14u32 (fb.length + fb[6])
+  use test.eq "label_row_views" 14u32 lr
+  use test.eq "view_return_len" 5u32 vr.length
+  use test.eq "view_if_join_arr" 4u32 vj1
+  use test.eq "view_if_join_view" 1u32 vj2
+  use test.eq "empty_arr_as_view" 0u32 ev

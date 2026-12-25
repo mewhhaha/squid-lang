@@ -139,41 +139,27 @@ pub type Net is effect = {
   http_request: HttpRequest -> Result [HttpResponse, NetError],
 }
 
-func clone_http_result (res: Result [HttpResponse, NetError]): Result [HttpResponse, NetError] =>
-  return case res of
-    $Err e => $Err (@copy e)
-    $Ok r =>
-      let hdrs: #[(String, String)] = Array.with_capacity r.headers.length
-      for i in 0..r.headers.length:
-        let (k, v) = r.headers[i]
-        hdrs := @storage.push self (k.copy, v.copy)
-      return $Ok ($HttpResponse { status: r.status, headers: hdrs, body: @copy r.body })
-
 /// Convenience HTTP GET request.
 pub func http_get (url: String): Result [HttpResponse, NetError] ! { Net } =>
-  use res <- Net.http_request ($HttpRequest {
+  return use Net.http_request ($HttpRequest {
     method: $Get,
     url: url.copy,
     headers: #[],
     body: #[],
   })
-  return clone_http_result res
 
 /// Convenience HTTP POST request with a raw byte payload.
 pub func http_post (url: String) -> (body: own #[U8]): Result [HttpResponse, NetError] ! { Net } =>
-  use res <- Net.http_request ($HttpRequest {
+  return use Net.http_request ($HttpRequest {
     method: $Post,
     url: url.copy,
     headers: #[],
     body,
   })
-  return clone_http_result res
 
 /// Convenience HTTP response body decoded as UTF-8 `String`.
 pub func HttpResponse.body_string (resp: HttpResponse): Maybe String =>
-  case String.from_bytes resp.body of
-    $Just s => $Just s.copy
-    $Nothing => $Nothing
+  String.from_bytes resp.body
 
 // ---------------------------------------------------------------------------
 // Pure in-memory MockNet handler for zero-network testing
@@ -222,34 +208,34 @@ pub func with_mock_net (tcp_replies: own map.Map [String, #[U8]]) -> (http_handl
       return $Ok ($TcpHandle hid)
     func tcp_read (handle, max_bytes) =>
       let hid = handle.id
-      let $Just conn = mock_lookup_conn hid conns else:
+      let $Just ($MockTcpConn { inbox, read_pos, written, closed }) = mock_lookup_conn hid conns else:
         return $Err $Closed
-      if conn.closed:
+      if closed:
         return $Err $Closed
-      let avail = if conn.read_pos >= conn.inbox.length then 0 else conn.inbox.length - conn.read_pos
+      let avail = if read_pos >= inbox.length then 0 else inbox.length - read_pos
       let take = min max_bytes avail
       let chunk: #[U8] = Array.with_capacity take
       for i in 0..take:
-        chunk := @storage.push self conn.inbox[conn.read_pos + i]
+        chunk := @storage.push self inbox[read_pos + i]
       let updated = $MockTcpConn {
-        inbox: @copy conn.inbox,
-        read_pos: conn.read_pos + take,
-        written: @copy conn.written,
+        inbox,
+        read_pos: read_pos + take,
+        written,
         closed: false,
       }
       conns := map.insert hid updated self
       return $Ok chunk
     func tcp_write (handle, chunk) =>
       let hid = handle.id
-      let $Just conn = mock_lookup_conn hid conns else:
+      let $Just ($MockTcpConn { inbox, read_pos, written, closed }) = mock_lookup_conn hid conns else:
         return $Err $Closed
-      if conn.closed:
+      if closed:
         return $Err $Closed
       let n = chunk.length
-      let next_written = bytes.extend_view (&chunk[..]) (@copy conn.written)
+      let next_written = bytes.extend_view (&chunk[..]) written
       let updated = $MockTcpConn {
-        inbox: @copy conn.inbox,
-        read_pos: conn.read_pos,
+        inbox,
+        read_pos,
         written: next_written,
         closed: false,
       }
@@ -257,12 +243,12 @@ pub func with_mock_net (tcp_replies: own map.Map [String, #[U8]]) -> (http_handl
       return $Ok n
     func tcp_close handle =>
       let hid = handle.id
-      let $Just conn = mock_lookup_conn hid conns else:
+      let $Just ($MockTcpConn { inbox, read_pos, written }) = mock_lookup_conn hid conns else:
         return $Err $Closed
       let updated = $MockTcpConn {
-        inbox: @copy conn.inbox,
-        read_pos: conn.read_pos,
-        written: @copy conn.written,
+        inbox,
+        read_pos,
+        written,
         closed: true,
       }
       conns := map.insert hid updated self
@@ -322,7 +308,7 @@ pub func with_sys (body: Unit -> a ! { Net, sys_wire.Sys | e }): a ! { sys_wire.
         $Err (code, msg) => $Err (decode_net_error code msg)
         $Ok raw =>
           case sys_wire.get_bytes (&raw[..]) 0 of
-            $Just (buf, _) => $Ok (@copy buf)
+            $Just (buf, _) => $Ok buf
             $Nothing => $Err ($Other "malformed tcp_read response")
     func tcp_write (handle, chunk) =>
       let req = sys_wire.put_u32 handle.id #[]

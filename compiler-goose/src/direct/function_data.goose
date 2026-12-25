@@ -509,6 +509,10 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     f.reuse_block = prev_reuse_block;
     f.reuse_ty = prev_reuse_ty;
     f.reuse_preexisting = prev_reuse_preexisting;
+    if uerr == Error.none && result.ty != wasmty::never && !squid_direct_proven::isInvariantProven(f.unit, id) {
+        let ic_err = emitNominalUpdateInvariantChecks(g, f, m, m.typeOf(info.root), result, id);
+        if ic_err != Error.none { return neverVal(), ic_err; }
+    }
     return result, uerr;
 }
 // Pure expressions may carry lanes from `self` into a replacement without
@@ -790,9 +794,25 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
         written = writeFlatPack(g, f, target, offset, replacement, id);
     }
     if written != Error.none { return neverVal(), written; }
-    // Any element mutation invalidates other cached scalar element values,
-    // while retaining the freshly written scalar value for immediate RMW reads.
-    f.checked_elems_len = 0;
+    // Any element mutation invalidates other cached scalar element values for this owner,
+    // while preserving cached elements of unrelated arrays and retaining the written scalar.
+    if f.checked_elems_len != 0 {
+        if tagOf(g, container.ty) == wasmty::Tag.array {
+            let mslot = w(g, container, 0);
+            let mgen = w(g, container, 1);
+            var eout: i64 = 0;
+            for ei in 0..f.checked_elems_len {
+                let ee = f.checked_elems[ei];
+                if !(ee.slot == mslot && ee.generation == mgen) {
+                    f.checked_elems[eout] = ee;
+                    eout += 1;
+                }
+            }
+            f.checked_elems_len = eout;
+        } else {
+            f.checked_elems_len = 0;
+        }
+    }
     if whole_element && tagOf(g, container.ty) == wasmty::Tag.array &&
         replacement.len == 1 && isScalarTag(tagOf(g, replacement.ty)) {
         let elem_step, serr = stride(g, f, replacement.ty, id);
@@ -1334,6 +1354,132 @@ fn productType(g: Generator&, f: Fn&, id: u32, values: Vals) -> Ty, Error {
     refine(g, f, m.typeOf(id), ty);
     return ty, Error.none;
 }
+fn findDefUnitNominalForInvariants(g: Generator&, m: const Module&, core_ty: u32) -> u32, u32 {
+    if core_ty == 0 { return 0, 0; }
+    var tn = m.types.node(core_ty);
+    if tn.tag == types::Tag.usage { tn = m.types.node(tn.a); }
+    if tn.tag != types::Tag.nominal || tn.a == 0 || tn.a == 0xffffffff || !g.hasUnit(tn.a) { return 0, 0; }
+    let du .= g.units[tn.a - 1];
+    if du.invariants.len == 0 { return 0, 0; }
+    for nom, ni in du.nominals {
+        if ni == 0 { continue; }
+        if nom.identity.unit == tn.a && nom.identity.decl == tn.b { return tn.a, ni as u32; }
+    }
+    return 0, 0;
+}
+
+fn hasConstructorInvariants(g: Generator&, m: const Module&, core_ty: u32, ctor_tag: u32) -> bool {
+    let def_u, def_nom = findDefUnitNominalForInvariants(g, m, core_ty);
+    if def_u == 0 { return false; }
+    let du .= g.units[def_u - 1];
+    for inv in du.invariants {
+        if inv.nominal_index == def_nom && inv.ctor_tag == ctor_tag { return true; }
+    }
+    return false;
+}
+
+fn emitInvariantTermI64(g: Generator&, f: Fn&, du: const Module&, core_rec: types::Node, payload: Val, slot: u32, is_len: bool, const_val: u32, id: u32) -> Error {
+    if slot == 0xffffffff {
+        i64Const(g, const_val as i64);
+        return Error.none;
+    }
+    let sym = du.types.recordField(core_rec, slot).name;
+    let fname, has_fn = g.types.fieldNameOf(du, sym, true);
+    if !has_fn { return g.fail(g.units[f.unit - 1], id, "invariant field spelling missing"); }
+    let pos = g.types.findField(payload.ty, fname);
+    if pos < 0 { return g.fail(g.units[f.unit - 1], id, "invariant field missing on payload"); }
+    let fval, ferr = recordField(g, f, payload, pos, id);
+    if ferr != Error.none { return ferr; }
+    if is_len {
+        let len_loc, lerr = lengthOf(g, f, fval, id);
+        if lerr != Error.none { return lerr; }
+        lget(g, len_loc);
+        op(g, OP_i64_extend_i32_u);
+        return Error.none;
+    }
+    let sloc, serr = scalarLocal(g, f, fval, id);
+    if serr != Error.none { return serr; }
+    lget(g, sloc);
+    op(g, OP_i64_extend_i32_u);
+    return Error.none;
+}
+
+fn emitInvariantChecks(g: Generator&, f: Fn&, m: const Module&, core_ty: u32, ctor_tag: u32, payload: Val, id: u32) -> Error {
+    if squid_direct_proven::isInvariantProven(f.unit, id) { return Error.none; }
+    let def_u, def_nom = findDefUnitNominalForInvariants(g, m, core_ty);
+    if def_u == 0 { return Error.none; }
+    let du .= g.units[def_u - 1];
+    let ctors = du.nominalConstructors(def_nom);
+    if (ctor_tag as i64) >= ctors.len { return Error.none; }
+    let core_rec = du.types.node(du.constructor(ctors[ctor_tag]).payload);
+    if core_rec.tag != types::Tag.record || tagOf(g, payload.ty) != wasmty::Tag.record { return Error.none; }
+    for inv in du.invariants {
+        if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
+        let e_lhs = emitInvariantTermI64(g, f, du, core_rec, payload, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
+        if e_lhs != Error.none { return e_lhs; }
+        let lhs_loc = local(g, f, VT_i64);
+        lset(g, lhs_loc);
+        let e_r1 = emitInvariantTermI64(g, f, du, core_rec, payload, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, id);
+        if e_r1 != Error.none { return e_r1; }
+        let r1_loc = local(g, f, VT_i64);
+        lset(g, r1_loc);
+        var rhs_loc = r1_loc;
+        if inv.rhs_op != 0 {
+            let e_r2 = emitInvariantTermI64(g, f, du, core_rec, payload, inv.rhs2_slot, inv.rhs2_is_len, inv.rhs2_const, id);
+            if e_r2 != Error.none { return e_r2; }
+            let r2_loc = local(g, f, VT_i64);
+            lset(g, r2_loc);
+            if inv.rhs_op == 2 {
+                // Subtraction underflow fails the invariant immediately.
+                lget(g, r1_loc);
+                lget(g, r2_loc);
+                op(g, OP_i64_lt_u);
+                trapBounds(g, f, id);
+                lget(g, r1_loc);
+                lget(g, r2_loc);
+                op(g, OP_i64_sub);
+            } else if inv.rhs_op == 1 {
+                lget(g, r1_loc);
+                lget(g, r2_loc);
+                op(g, OP_i64_add);
+            } else if inv.rhs_op == 3 {
+                lget(g, r1_loc);
+                lget(g, r2_loc);
+                op(g, OP_i64_mul);
+            } else {
+                lget(g, r1_loc);
+                lget(g, r2_loc);
+                op(g, OP_i64_add);
+                i64Const(g, inv.rhs2_shift as i64);
+                op(g, OP_i64_shr_u);
+            }
+            rhs_loc = local(g, f, VT_i64);
+            lset(g, rhs_loc);
+        }
+        lget(g, lhs_loc);
+        lget(g, rhs_loc);
+        if inv.cmp_op == 1 { op(g, OP_i64_eq); }
+        else if inv.cmp_op == 2 { op(g, OP_i64_ne); }
+        else if inv.cmp_op == 3 { op(g, OP_i64_lt_u); }
+        else if inv.cmp_op == 4 { op(g, OP_i64_le_u); }
+        else if inv.cmp_op == 5 { op(g, OP_i64_gt_u); }
+        else { op(g, OP_i64_ge_u); }
+        op(g, OP_i32_eqz);
+        trapBounds(g, f, id);
+    }
+    return Error.none;
+}
+
+fn emitNominalUpdateInvariantChecks(g: Generator&, f: Fn&, m: const Module&, core_ty: u32, result: Val, id: u32) -> Error {
+    if !hasConstructorInvariants(g, m, core_ty, 0) { return Error.none; }
+    if tagOf(g, result.ty) != wasmty::Tag.nominal { return Error.none; }
+    let cases, cerr = g.types.variants(result.ty);
+    if cerr != Error.none || cases.len != 1 { return Error.none; }
+    let payload, uerr = unwrapVariant(g, f, result, g.types.variant_tags[cases.tags], id);
+    if uerr != Error.none { return uerr; }
+    return emitInvariantChecks(g, f, m, core_ty, 0, payload, id);
+}
+
 recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let flat_here = f.pending_flat_sum_node == id;
     f.pending_flat_sum_node = 0;
@@ -1341,7 +1487,7 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let n = m.node(id);
     let constructor = m.constructor(n.a);
     // Direct zero-alloc construction for `@[packed]` record constructors (even with > 16 fields).
-    if n.b != 0 && m.node(n.b).tag == core::Tag.record {
+    if n.b != 0 && m.node(n.b).tag == core::Tag.record && !hasConstructorInvariants(g, m, m.typeOf(id), constructor.tag) {
         let direct_ty, direct_err = g.types.lower(m, m.typeOf(id), f.env);
         if direct_err == Error.none {
             let is_pk, pk_bytes, pk_err = g.types.packedBitfieldCarrier(direct_ty);
@@ -1418,6 +1564,8 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if error != Error.none { return neverVal(), error; }
         ty = derived;
     }
+    let ic_err = emitInvariantChecks(g, f, m, m.typeOf(id), constructor.tag, payload, id);
+    if ic_err != Error.none { return neverVal(), ic_err; }
     if flat_here { f.pending_flat_sum_node = id; }
     return wrapVariant(g, f, ty, constructor.tag, payload, id);
 }

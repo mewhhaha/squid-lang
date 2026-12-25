@@ -39,6 +39,208 @@ class OwnershipPaths(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_generic_element_moves_are_path_sensitive(self):
+        template = """type Bin a is data = $Bin { rows: #[a] }
+func put (b: own Bin a) -> (row: a): Bin a =>
+  BODY
+  return b
+io run (n: U32): U32 =>
+  let b = put ($Bin { rows: #[#[n], #[n]] }) #[n]
+  if b.rows.length < 2 or b.rows[0].is_empty: return 0
+  b.rows[0][0] := 12
+  return (b.rows.at 1).at 0
+"""
+        for parameter, diagnostic in (("row: a", "aliased_update"), ("row: own a", "result_not_owned")):
+            for body, shared in (
+                ("if b.rows.length > 1:\n    b.rows[0] := row\n    return b\n  b.rows[1] := row", False),
+                ("b.rows[0] := row\n  b.rows[1] := @copy row", False),
+                ("b.rows[0] := row\n  b.rows[1] := row", True),
+                ("if b.rows.length > 1: b.rows[0] := row\n  b.rows[1] := row", True),
+                ("for i in 0..b.rows.length:\n    b.rows[i] := row", True),
+                ("let (other, _) = (row, 0u32)\n  b.rows[1] := other", False),
+                ("let (other, _) = (row, 0u32)\n  b.rows := #[other, other]", True),
+                ("let $Just v = $Just row else: return b\n  b.rows := #[v, v]", True),
+                ("let other = row\n  b.rows := #[other, other]", True),
+                ("let {x} = {x: row}\n  b.rows := #[x, x]", True),
+                ("let x = if b.rows.length > 0 then row else row\n  b.rows := #[x, x]", True),
+                ("if let $Just v = $Just row:\n    b.rows[1] := v", False),
+                ("if let $Just v = $Just row:\n    b.rows := #[v, v]", True),
+                ("for i in 0..1:\n    if i >= b.rows.length: return b\n    b.rows[i] := row", False),
+                ("for i in 0..2:\n    if i >= b.rows.length: return b\n    b.rows[i] := row", True),
+            ):
+                source = template.replace("row: a", parameter).replace("BODY", body)
+                with self.subTest(parameter=parameter, body=body):
+                    if shared:
+                        self.compile(source, diagnostic)
+                    else:
+                        self.compile(source)
+                        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
+    def test_ownership_across_slot_exchange_and_swap(self):
+        template = """func change (xs: own #[a]) -> (i: U32) -> (x: a): (#[a], a) =>
+  if xs.length <= i: return (xs, x)
+  return @storage.replace_at xs i x
+func edit (xs: own #[a]) -> (row: own a): #[a] =>
+  if xs.length < 2: return xs
+  let (first, prior) = EXCHANGE xs 0 row
+  if first.length < 2: return first
+  let (next, _) = EXCHANGE first 1 ITEM
+  if next.length < 2: return next
+  return @storage.swap next 0 1
+io run (n: U32): U32 =>
+  let b = edit #[#[n], #[n + 1]] #[n]
+  if b.length < 2 or b[0].is_empty: return 0
+  b[0][0] := 12
+  return (b.at 1).at 0
+"""
+        for operation in ("@storage.replace_at", "change"):
+            for param in ("row: own a", "row: a"):
+                with self.subTest(operation=operation, param=param):
+                    body = template.replace("EXCHANGE", operation).replace("row: own a", param)
+                    for item in ("prior", "(@copy row)"):
+                        self.compile(body.replace("ITEM", item))
+                        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+                    error = "aliased_update"
+                    if param == "row: own a":
+                        error = "result_not_owned"
+                    self.compile(body.replace("ITEM", "row"), error)
+
+    def test_recursive_helpers_follow_reordered_elements(self):
+        source = """type Bin a is data = $Bin {rows: #[a]}
+func pair (d: U32) -> (x: a) -> (y: a): (a, a) =>
+  if d == 0: return (x, y)
+  return pair (d - 1) y x
+func edit (b: own Bin a) -> (x: a) -> (y: a) -> (d: U32): Bin a =>
+  let (p, q) = pair d x y
+  b.rows := #[p, q]
+  return b
+io run (n: U32): U32 =>
+  let b = edit ($Bin {rows: #[]}) #[n] #[n + 1] n
+  if b.rows.length < 2 or b.rows[0].is_empty: return 0
+  b.rows[0][0] := 12
+  return (b.rows.at 1).at 0
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        self.assertEqual(cli("run", self.module, "run", "8"), "9")
+        for changed in (source.replace("(x, y)", "(x, x)"),
+                        source.replace("(d - 1) y x", "(d - 1) x x")):
+            self.compile(changed, "aliased_update")
+
+    def test_generic_moves_after_rebinding(self):
+        template = """func edit (xs: own #[a]) -> (row: a) -> (flag: Bool): #[a] =>
+  let next = row
+  CHANGE
+  xs := #[next, LAST]
+  return xs
+io run (n: U32): U32 =>
+  let b = edit #[] #[n] (n == 0)
+  if b.length < 2 or b[0].is_empty: return 0
+  b[0][0] := 12
+  return (b.at 1).at 0
+"""
+        for change in (
+            "if flag: next := @copy self",
+            "(next, _) := (row, 0u32)",
+            "next := if flag then self else @copy self",
+        ):
+            with self.subTest(change=change):
+                source = template.replace("CHANGE", change)
+                self.compile(source.replace("LAST", "row"), "aliased_update")
+                self.compile(source.replace("LAST", "@copy row"))
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+                self.assertEqual(cli("run", self.module, "run", "0"), "0")
+
+    def test_generic_moves_around_a_loop(self):
+        template = """func edit (xs: own #[a]) -> (row: a) -> (count: U32): #[a] =>
+  let next = row
+  LOOP
+  return RESULT
+io run (n: U32): U32 =>
+  let b = edit #[] #[n] (n - 7)
+  if b.length < 2 or b[0].is_empty: return 0
+  b[0][0] := 12
+  return (b.at 1).at 0
+"""
+        for loop in (
+            "for _ in 0..count:\n    next := @copy self",
+            "while count > 0:\n    next := @copy self\n    count := self - 1",
+            "for _ in #[i | i <- 0..count]:\n    next := @copy self",
+        ):
+            with self.subTest(loop=loop):
+                source = template.replace("LOOP", loop)
+                self.compile(source.replace("RESULT", "#[next, row]"), "aliased_update")
+                self.compile(source.replace("RESULT", "#[next, @copy row]"))
+                self.assertEqual(cli("run", self.module, "run", "7"), "7")
+                self.assertEqual(cli("run", self.module, "run", "9"), "9")
+        loop = "for _ in 0..count:\n    xs := self.push next\n    next := @copy self"
+        source = template.replace("LOOP", loop).replace("RESULT", "xs.push next")
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "9"), "9")
+        self.compile(source.replace("next := @copy self", "next := self"), "aliased_update")
+
+    def test_generic_store_checks_the_selected_row_method(self):
+        source = """type Row a is data = $Row { cells: a }
+type Bin a is data = $Bin { rows: #[a] }
+func Row.duplicate (x: Row a): Row a => @copy x
+func edit (xs: own #[U32]): #[U32] =>
+  if xs.length > 0: xs[0] := 12
+  return xs
+func replace (b: own Bin a): Bin a =>
+  let item = (b.rows.at 0).duplicate
+  if b.rows.length >= 2:
+    b.rows[1] := item
+  return b
+io run (n: U32): U32 =>
+  let b = replace ($Bin { rows: #[$Row {cells: #[n]}, $Row {cells: #[n]}] })
+  if b.rows.length == 0: return 0
+  b.rows[0].cells := edit self
+  return (b.rows.at 1).cells.at 0
+"""
+        for name in ("duplicate", "copy"):
+            fresh = source.replace("duplicate", name)
+            self.compile(fresh)
+            self.assertEqual(cli("run", self.module, "run", "7"), "7")
+            self.compile(fresh.replace("@copy x", "x"), "result_not_owned")
+            self.compile(fresh.replace("b.rows[1] := item", "b.rows := #[item, item]"),
+                         "result_not_owned")
+
+    def test_own_parameter_cannot_fill_multiple_result_slots(self):
+        source = """func pair (x: own a) => (x, @copy x)
+io run (n: U32): U32 =>
+  let (a, b) = pair #[n]
+  if a.is_empty: return 0
+  a[0] := 12
+  return b.at 0
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+        self.compile(source.replace("@copy x", "x"), "result_not_owned")
+
+    def test_generic_element_selection_requires_a_proof_for_both_indices(self):
+        template = """func select (xs: own #[a]) -> (i: U32) -> (j: U32): #[a] =>
+  if i >= xs.length or j >= xs.length: return #[]
+  if CONDITION:
+    return #[xs[i], xs[j]]
+  return xs
+io run (n: U32): U32 =>
+  let ys = select #[#[n], #[n + 1]] 0 1
+  if ys.length < 2 or ys[0].is_empty: return 0
+  ys[0][0] := 12
+  return (ys.at 1).at 0
+"""
+        for condition in ("i != j", "j > i", "i < j"):
+            with self.subTest(condition=condition):
+                self.compile(template.replace("CONDITION", condition))
+                self.assertEqual(cli("run", self.module, "run", "7"), "8")
+        for condition in ("i == j", "i <= j", "j >= i", "i < xs.length"):
+            with self.subTest(condition=condition):
+                self.compile(template.replace("CONDITION", condition), "result_not_owned")
+
+    def test_generic_container_moves_the_element_on_its_last_use(self):
+        self.compile(MULTIPLE)
+        self.assertEqual(cli("run", self.module, "install", "7"), "#[7, 12]")
+
     def test_regex_cursor_borrows_until_its_last_use(self):
         source = """import * as regex from "std/regex"
 io run (n: U32): U32 =>
@@ -2633,6 +2835,78 @@ func step (own log) -> (tasks: #[U32]) =>
 io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.length
 """)
         self.assertEqual(cli("run", self.module, "run", "7"), "3")
+
+    def test_a_loop_in_a_block_leaves_an_outer_array_alone(self):
+        # `do:` keeps its own scope, so the outer name must keep the old array.
+        source = "io run (n: U32): U32 =>\n  let out: #[U32] = #[n]\n  BODY\n"
+        for body, returned, answer in [
+            ("let d = do:\n    for y in 0..3:\n      out := self.push y\n    return out.length\n  return d * 10 + out.length",
+             "let d = do:\n    let mine = @copy out\n    for y in 0..3:\n      mine := self.push y\n    return mine.length\n  return d * 10 + out.length", "41"),
+            ("do:\n    for y in 0..3:\n      out := self.push y\n  return out.length",
+             "let more = do:\n    let more: #[U32] = #[]\n    for y in 0..3:\n      more := self.push y\n    return more\n  return out.length + more.length", "4"),
+            ("let d = do:\n    for y in 0..1:\n      out[y] := 9\n    return 1u32\n  return d + out[0]",
+             "for y in 0..1:\n    out[y] := 9\n  let d = 1u32\n  return d + out[0]", "10"),
+            ("let d = do:\n    for y in 0..2:\n      for z in 0..2:\n        out := self.push z\n    return 1u32\n  return d + out.length",
+             "let d = do:\n    let mine: #[U32] = #[]\n    for y in 0..2:\n      for z in 0..2:\n        mine := self.push z\n    return mine.length\n  return d + out.length", "5"),
+            ("let d = do:\n    let i = 0u32\n    while i < 2:\n      out := self.push i\n      i := self + 1\n    return i\n  return d + out.length",
+             "let d = do:\n    let i = 0u32\n    let mine: #[U32] = #[]\n    while i < 2:\n      mine := self.push i\n      i := self + 1\n    return i\n  return d + out.length", "3"),
+        ]:
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body), "outer_update")
+                self.compile(source.replace("BODY", returned))
+                self.assertEqual(cli("run", self.module, "run", "7"), answer)
+        # Nothing reads the old array after the block, so the loop may take it.
+        self.compile(source.replace("BODY", "let d = do:\n    for y in 0..3:\n      out := self.push y\n    return out\n  return d.length"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "4")
+        # The `else` leaves the function, so what follows never sees its change.
+        maybe = "let $Just x = (if n > 3 then $Nothing else $Just 3) else:"
+        self.compile(source.replace("BODY", f"{maybe}\n    for i in 0..3:\n      out := self.push i\n    return out.length\n  out[0] := x\n  return out[0]"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "4")
+        self.compile(source.replace("BODY", f"let d = do:\n    {maybe}\n      for i in 0..3:\n        out := self.push i\n      return 3u32\n    return x\n  return d + out.length"), "outer_update")
+        again = "let d = do:\n        for i in 0..3:\n          out := self.push i\n        return out.length"
+        for body in [
+            # The outer name is read after the loop that the arm leaves,
+            f"for k in 0..3:\n    if k == n:\n      {again}\n      break\n  return out.length",
+            f"for k in 0..3:\n    if k == n:\n      {again}\n      continue\n  return out.length",
+            f"for k in 0..3:\n    let $Just x = (if n > 3 then $Nothing else $Just 3) else:\n      {again}\n      break\n  return out.length",
+            # when that loop comes back,
+            f"if n > 1:\n    for k in 0..3:\n      {again}\n    return 0u32\n  return 1u32",
+            # and after the region.
+            "let d = region:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      return 3u32\n    return 4u32\n  return d + out.length",
+            "let d = region:\n    if n > 1:\n      for x := in out: x := 9\n      return out[0]\n    return 4u32\n  return d + out[0]",
+            "let g = #[#[1u32, 2]]\n  let d = do:\n    for x := in g[0]: x := 9\n    return 1u32\n  return d + g[0].at 0",
+            "let g = #[#[1u32, 2]]\n  let d = do:\n    let e = do:\n      for x := in g[0]: x := 9\n      return 1u32\n    return e + g[0].at 0\n  return d",
+            "let g = #[#[1u32, 2]]\n  let d = do:\n    let t = 0u32\n    for k in 0..2:\n      let e = do:\n        for x := in g[0]: x := x + 1\n        return 1u32\n      t := self + e\n    return t + g[0].at 0\n  return d",
+            "let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    let d = do:\n      for x := in g[0]: x := 9\n      return 1u32\n    return d + g[0].at 0\n  return f #[#[1u32, 2]]",
+            "let g = #[#[1u32, 2]]\n  for k in 0..2:\n    let d = do:\n      let t = g[0].at 0\n      for x := in g[0]: x := x + 9\n      return t\n    out := self.push d\n  return out.at 2",
+            "let g = #[#[1u32, 2], #[3]]\n  for x := in g[1]: x := 7\n  let d = do:\n    for x := in g[0]: x := 9\n    return 1u32\n  return d + g[0].at 0",
+            # One path of the arm goes on after the block.
+            "let d = do:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      if n > 2: return 5u32\n      return[run] 77u32\n    return 1u32\n  return d + out.length",
+            f"for k in 0..3:\n    let mine: #[U32] = #[1]\n    let d = do:\n      if n > 1:\n        for i in 0..3:\n          mine := self.push i\n        if k < n: return 5u32\n        break\n      return 1u32\n    out := self.push (d + mine.length)\n  return out.length",
+            # The next field sees what the last one left.
+            "let r: { x: U32, y: U32 } = #for f in #fields { x: U32, y: U32 }:\n    if n > 1:\n      let d = do:\n        for i in 0..3:\n          out := self.push i\n        return out.length\n      return d\n    return 0u32\n  return r.x + r.y",
+            "let r = { a: out, b: 1u32 }\n  let d = do:\n    for i in 0..3:\n      r.a := self.push i\n    return r.a.length\n  return d + r.a.length",
+        ]:
+            with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
+        for body, answer in [
+            ("for k in 0..3:\n    if k == 1:\n      for i in 0..3:\n        out := self.push i\n      break\n  return out.length", "4"),
+            ("for k in 0..3:\n    if k == 9: break\n    if k == 1:\n      for i in 0..3:\n        if i == 2: break\n        out := self.push i\n      return out.length\n  return out.length + 9", "3"),
+            ("let g = #[#[1u32, 2]]\n  let d = do:\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return d", "9"),
+            ("let g = #[#[1u32, 2]]\n  let d = do:\n    let e = do:\n      for x := in g[0]: x := 9\n      return g[0].at 0\n    return e + 1\n  return d", "10"),
+            ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length < 2: return 0\n    for x := in g[0]: x := 9\n    for x := in g[1]: x := 8\n    return g[0].at 0 + g[1].at 0\n  return f #[#[1u32], #[2]]", "17"),
+            ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return f #[#[1u32, 2]]", "9"),
+            ("let g = #[#[1u32, 2]]\n  for k in 0..2:\n    for x := in g[0]: x := x + 9\n  return g[0].at 0", "19"),
+            ("let g = #[#[1u32, 2], #[3]]\n  for x := in g[1]: x := 7\n  let d = do:\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return d", "9"),
+            ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    for x := in g[0]: x := 7\n    return region:\n      for x := in g[0]: x := x + 9\n      return g[0].at 0\n  return f #[#[1u32]]", "16"),
+            # What is made in the block may change until the block returns.
+            ("return do:\n    let mine: #[U32] = #[1]\n    for k in 0..9:\n      if k == n:\n        for i in 0..3:\n          mine := self.push i\n        return mine.length\n      mine := self.push k\n    return mine.length", "11"),
+            ("let d = do:\n    let mine: #[U32] = #[1]\n    if n > 1:\n      for i in 0..3:\n        mine := self.push i\n      if n > 2: return mine.length\n      return[run] 77u32\n    return mine.length\n  return d", "4"),
+            ("let r: { x: U32, y: U32 } = #for f in #fields { x: U32, y: U32 }:\n    let mine: #[U32] = #[1]\n    for k in 0..9:\n      if k == n:\n        for i in 0..3:\n          mine := self.push i\n        return mine.length\n    return 0u32\n  return r.x + r.y", "8"),
+            ("return region:\n    let mine: #[U32] = #[1, 2]\n    if n > 1:\n      for i in 0..3:\n        mine := self.push i\n      return mine.length\n    return mine.length + 9", "5"),
+        ]:
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body))
+                self.assertEqual(cli("run", self.module, "run", "7"), answer)
 
     def test_what_a_call_gives_back_is_a_value_of_its_own(self):
         main = """

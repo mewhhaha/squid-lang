@@ -796,7 +796,7 @@ fn findEditedBindings(old_units:const Core[:],new_units:const Core[:],unit:u32,e
        a.implementations.len!=b.implementations.len || a.implementation_members.len!=b.implementation_members.len ||
        a.member_templates.len!=b.member_templates.len || a.associated.len!=b.associated.len ||
        a.primitives.len!=b.primitives.len || a.operation_names.len!=b.operation_names.len ||
-       a.type_tags.len!=b.type_tags.len || a.tag_calls.len!=b.tag_calls.len ||
+       a.type_tags.len!=b.type_tags.len || a.invariants.len!=b.invariants.len || a.tag_calls.len!=b.tag_calls.len ||
        a.sparks.len!=b.sparks.len || a.kernels.len!=b.kernels.len || a.processes.len!=b.processes.len {
         return false;
     }
@@ -813,7 +813,7 @@ fn findEditedBindings(old_units:const Core[:],new_units:const Core[:],unit:u32,e
         if aa.identity!=ab.identity || aa.operator!=ab.operator || resolveRef(old_units,a,aa.target)!=resolveRef(new_units,b,ab.target) { return false; }
         if (aa.member!=0 || ab.member!=0) && !core::sameFieldSymbol(a,aa.member,b,ab.member) { return false; }
     }
-    if a.primitives!=b.primitives || a.operation_names!=b.operation_names || a.type_tags!=b.type_tags || a.tag_calls!=b.tag_calls { return false; }
+    if a.primitives!=b.primitives || a.operation_names!=b.operation_names || a.type_tags!=b.type_tags || a.invariants!=b.invariants || a.tag_calls!=b.tag_calls { return false; }
     if a.contracts.len!=0 && (a.contracts!=b.contracts || a.contract_members!=b.contract_members) { return false; }
     if a.implementations.len!=0 && (!squid_reuse_body_shape::same___reuse_principal_interface_Implementation(a.implementations,b.implementations) || a.implementation_members!=b.implementation_members || a.member_templates!=b.member_templates) { return false; }
 

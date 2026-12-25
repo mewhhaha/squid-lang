@@ -19,6 +19,7 @@ recursive fn simpleInput(tree: const ast::Tree&, id: u32, depth: u32 = 0) -> boo
     if n.tag == ast::tag_name || n.tag == ast::tag_unit || n.tag == ast::tag_integer || n.tag == ast::tag_boolean || n.tag == ast::tag_intrinsic || n.tag == ast::tag_constructor_ref { return true; }
     if n.tag == ast::tag_group || n.tag == ast::tag_field_access { return simpleInput(tree, n.a, depth + 1); }
     if n.tag == ast::tag_apply || n.tag == ast::tag_index_access { return simpleInput(tree, n.a, depth + 1) && simpleInput(tree, n.b, depth + 1); }
+    if n.tag == ast::tag_unary { return simpleInput(tree, n.b, depth + 1); }
     if n.tag == ast::tag_binary { return simpleInput(tree, n.b, depth + 1) && simpleInput(tree, n.c, depth + 1); }
     if n.tag == ast::tag_field { return n.b == 0 || simpleInput(tree, n.b, depth + 1); }
     if n.tag != ast::tag_product && n.tag != ast::tag_array && n.tag != ast::tag_record { return false; }
@@ -197,6 +198,22 @@ fn copiedRead(self_: const Engine&, receiver: u32, method: u32) -> u8 {
     }
     return flow::copied_result;
 }
+// Scalars and variants with no payload cannot retain an argument.
+fn readOnlyExpression(self_: const Engine&, id: u32) -> bool {
+    if id >= self_.expr_types.len || self_.expr_types[id] == 0 { return false; }
+    return readOnlyType(self_, self_.expr_types[id]);
+}
+fn readOnlyType(self_: const Engine&, value: u32) -> bool {
+    let ty = self_.types.node(self_.types.head(value, 0));
+    if types::isNumeric(ty.tag) || ty.tag == types::Tag.boolean || ty.tag == types::Tag.unit { return true; }
+    if ty.tag != types::Tag.nominal { return false; }
+    let index = self_.nominalIndex(Identity {ty.a, ty.b});
+    if !index.present || self_.nominals[index.value].constructors.len == 0 { return false; }
+    for ctor in self_.types.list(self_.nominals[index.value].constructors) {
+        if self_.constructors[ctor].payload != 0 { return false; }
+    }
+    return true;
+}
 // The receiver can be a named copy, a temporary, or an element of
 // an array of copies.
 recursive fn copiedValue(self_: const Engine&, value: u32, seed: u32 = 0, depth: u32 = 0) -> u8 {
@@ -204,16 +221,23 @@ recursive fn copiedValue(self_: const Engine&, value: u32, seed: u32 = 0, depth:
     let id = unwrapGroupNode(self_.tree, value);
     if explicitCopy(self_, id) { return flow::copied_result; }
     let n = self_.tree.node(id);
+    if n.tag == ast::tag_apply && self_.tree.node(n.a).tag == ast::tag_constructor_ref {
+        return copiedValue(self_, n.b, 0, depth + 1);
+    }
     // Each slot must be a separate copy. Repeating one named copy
     // twice would still give both slots the same writable storage.
     if n.tag == ast::tag_array || n.tag == ast::tag_product || n.tag == ast::tag_record {
         let items = self_.tree.children(id);
-        if items.len == 0 { return 0; }
+        var copied = false;
         for item in items {
             var value_id = item;
             if n.tag == ast::tag_record { value_id = self_.tree.node(item).b; }
-            if value_id == 0 || !explicitCopy(self_, value_id) { return 0; }
+            if value_id == 0 { return 0; }
+            if readOnlyExpression(self_, value_id) && simpleInput(self_.tree, value_id) { continue; }
+            if copiedValue(self_, value_id, 0, depth + 1) != flow::copied_result { return 0; }
+            copied = true;
         }
+        if !copied { return 0; }
         return flow::copied_result;
     }
     var name: u32 = 0;
@@ -252,6 +276,17 @@ recursive fn copiedBody(self_: const Engine&, id: u32, local_block: bool) -> u8 
         if exit.tag != ast::tag_return_stmt { return 0; }
     } else if exit.tag != ast::tag_function_return_stmt { return 0; }
     if parts.len == 1 { return copiedValue(self_, exit.a); }
+    // An early return is independent only if it and the fallthrough
+    // both detach their result, with no possible exit in the guard.
+    if !local_block && self_.tree.node(parts[0]).tag == ast::tag_if_stmt {
+        for part in parts[..parts.len - 1] {
+            let branch = self_.tree.node(part);
+            if branch.tag != ast::tag_if_stmt || branch.c != 0 || !simpleInput(self_.tree, branch.a) ||
+                copiedBody(self_, branch.b, false) != flow::copied_result { return 0; }
+        }
+        if copiedValue(self_, exit.a) == flow::copied_result { return flow::copied_result; }
+        return 0;
+    }
     if parts.len == 2 && emptyArray(self_, exit.a) && copyTraversal(self_, parts[0], 0) { return flow::copied_result; }
     let seed = self_.tree.node(parts[0]);
     if seed.tag != ast::tag_let_stmt || self_.tree.node(seed.a).tag != ast::tag_pattern_name || self_.tree.binding(parts[0]).fallback != 0 { return 0; }

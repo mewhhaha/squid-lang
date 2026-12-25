@@ -106,6 +106,100 @@ io path (xs: #[U32]): U32 =>
             with self.subTest(replacement=replacement):
                 self.compile(source.replace(original, replacement), rejection="index_proof_required")
 
+    def test_producer_updates_preserve_length_on_every_exit(self):
+        source = """func samples (n: U32): [U32] => produce:
+  for i in 0..n:
+    yield i
+
+func readings (n: U32) => samples n
+
+io run (n: U32): U32 =>
+  let buckets = #[1u32, 3, 5, 7]
+  let count = 0u32
+  for i in readings n:
+    if i == 2: continue
+    buckets[i & 3] := self + 1
+    count := self + 1
+    if i == 8: break
+  return buckets[3] + count
+"""
+        self.compile(source)
+        for n, result in [(0, 7), (3, 9), (12, 17)]:
+            self.assertEqual(cli("run", self.module, "run", str(n)), str(result))
+        for tail in ["continue", "break", "count := self + 1"]:
+            with self.subTest(tail=tail):
+                changed = source.replace("if i == 2: continue",
+                                         f"if i == 2:\n      buckets := #[0u32]\n      {tail}")
+                self.compile(changed, rejection="index_proof_required")
+
+    def test_forwarded_steps_can_receive_a_different_seed(self):
+        driver = """func emit (n: U32)
+    -> (step: own #[U32] -> (U32 -> Step #[U32]))
+    -> (seed: own #[U32]): Step #[U32] => step #[5u32] n
+"""
+        loop = """  let xs = #[1u32, 3, 5, 7]
+  for i in values:
+    xs[3] := i
+  return xs[3]
+"""
+        for source in [
+            "io run (n: U32): U32 =>\n" + loop.replace("values", "emit n"),
+            "io run (n: U32): U32 =>\n  let values = produce:\n    emit yield n\n" + loop,
+            "func read (values: [U32]): U32 =>\n" + loop + "io run (n: U32): U32 => read (emit n)\n",
+        ]:
+            with self.subTest(source=source):
+                self.compile(driver + source, rejection="index_proof_required")
+                self.compile(driver + source, runtime=True)
+                cli("run", self.module, "run", "1", status=3)
+
+    def test_loop_lengths_follow_pops_after_an_indexed_write(self):
+        source = """func samples (n: U32): [U32] => produce:
+  yield 1u32
+  yield n
+
+io run (n: U32): U32 =>
+  let xs = #[1u32, 3, 5]
+  for x in samples n:
+    xs[2] := x
+    let removed = @storage.pop xs
+  return xs.length
+"""
+        for iterable in ["samples n", "0u32..n", "#[1u32, n]"]:
+            for tail in ["", "\n    continue", "\n    break"]:
+                program = source.replace("samples n:", iterable + ":").replace("pop xs", "pop xs" + tail)
+                if tail.endswith("break"):
+                    program = program.replace("return xs.length", "return xs[2]")
+                with self.subTest(iterable=iterable, tail=tail):
+                    self.compile(program, rejection="index_proof_required")
+                    self.compile(program, runtime=True)
+                    cli("run", self.module, "run", "2", status=3)
+            other = source.replace("samples n:", iterable + ":").replace(
+                "let removed = @storage.pop xs", "let ys = #[x]\n    let removed = @storage.pop ys")
+            self.compile(other)
+            self.assertEqual(cli("run", self.module, "run", "2"), "3")
+
+    def test_stream_carries_keep_the_callers_length_guard(self):
+        source = """func samples (n: U32): [U32] => produce:
+  yield 1u32
+  yield n
+
+io run (xs: own #[U32]): U32 =>
+  if xs.length < 4: return 0
+  let count = 0u32
+  for i in samples 4:
+    xs[3] := i
+    count := self + 1
+  return xs[3] + count
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "#[]"), "0")
+        self.assertEqual(cli("run", self.module, "run", "#[1, 2, 3, 4]"), "6")
+        for change in ["", "  if xs.length < 3: return 0\n",
+                       "  if xs.length < 4: return 0\n  let dropped = @storage.pop xs\n"]:
+            with self.subTest(change=change):
+                self.compile(source.replace("  if xs.length < 4: return 0\n", change),
+                             rejection="index_proof_required")
+
     def test_stale_bounds_after_a_pop(self):
         head = "io run (n: U32): U32 =>\n  let xs = #[n]\n  "
         # One test per route by which stale evidence could re-enter the proof.

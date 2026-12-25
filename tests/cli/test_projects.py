@@ -366,6 +366,51 @@ io run (n: U32): U32 => if flag n then number n else 0
                     self.assertEqual(rejected.diagnostics, fresh.build(sources=sources).diagnostics)
             self.assertEqual(server.build().wasm, original.wasm)
 
+    def test_collection_methods_can_replace_their_receiver(self):
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+
+        def run(build, answer):
+            self.assertTrue(build.success, build.diagnostics)
+            self.wasm.write_bytes(build.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "7"), str(answer))
+
+        def compare(source, method, alternate, name, other_name, expected, changed):
+            self.entry.write_text(source)
+            self.assertEqual(original.count(method), 1)
+            with self.session() as server:
+                baseline = server.build()
+                run(baseline, expected)
+                # Reuse the compiled caller, then change only the callee.
+                edit = {prelude: original.replace(method, alternate)}
+                edited = server.build(sources=edit)
+                run(edited, changed)
+                with self.session() as fresh:
+                    self.assertEqual(edited.wasm, fresh.build(sources=edit).wasm)
+                self.assertEqual(server.build(sources={prelude: original}).wasm, baseline.wasm)
+                renamed = server.build(sources={
+                    self.entry: source.replace(name, other_name),
+                    prelude: original + "\n" + method.replace(name, other_name, 1) + "\n",
+                })
+                run(renamed, expected)
+                self.assertEqual(renamed.wasm, baseline.wasm)
+
+        method = """pub func Array.push (values: own #[a]) -> (value: a): #[a] =>
+  return @storage.push values value"""
+        compare("""func edit (xs: own #[U32]) -> (n: U32) => xs.push n
+io run (n: U32): U32 =>
+  let ys = edit #[3, 4] n
+  return ys.at 0 + 100 * ys.length
+""", method, method.replace("@storage.push values value", "#[value]"), ".push ", ".place ", 303, 107)
+
+        method = next(line for line in original.splitlines() if line.startswith("pub func Array.store_u32_le "))
+        method = "@[inline]\n" + method
+        compare("""func edit (xs: own #[U8]) -> (n: U32) => xs.store_u32_le 0 n
+io run (n: U32): U32 =>
+  let ys = edit #[0u8, 0, 0, 0, 0, 0, 0, 0] n
+  return ys.load_u32_le 0
+""", method, method.split(" => ")[0] + " => #[9u8, 0, 0, 0]", ".store_u32_le ", ".write_word ", 7, 9)
+
     def test_loop_reads_follow_the_selected_method_body(self):
         template = """@[noinline]
 func position (values: #[U32]) -> (needle: U32): U32 =>
@@ -417,6 +462,100 @@ io run (n: U32): U32 =>
                 })
                 self.assertTrue(renamed.success, renamed.diagnostics)
                 self.assertEqual(renamed.wasm, baseline.wasm)
+
+    def test_generic_element_transfer_follows_the_imported_body(self):
+        library = """pub type Grid a is data = $Grid { rows: #[a] }
+pub func add (b: own Grid a) -> (row: a): Grid a =>
+  b.rows := self.push row
+  return b
+"""
+        source = """import * as boxes from "./grid"
+io run (n: U32): U32 =>
+  let b = boxes.add ($boxes.Grid { rows: #[] }) #[n]
+  b.rows[0][0] := 12
+  return (b.rows.at (b.rows.length - 1)).at 0
+"""
+        for filename, typename in (("grid", "Grid"), ("shelf", "Bin")):
+            path = self.tmp / (filename + ".sq")
+            once = library.replace("Grid", typename)
+            path.write_text(once)
+            self.entry.write_text(source.replace("grid", filename).replace("Grid", typename))
+            with self.subTest(filename=filename), self.session(runtime_index_checks=True) as server:
+                original = server.build()
+                self.assertTrue(original.success, original.diagnostics)
+                self.wasm.write_bytes(original.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "7"), "12")
+                for extra, code in (("row", "aliased_update"), ("(self.at 0)", "result_not_owned")):
+                    twice = once.replace("  return b", f"  b.rows := self.push {extra}\n  return b")
+                    edited = server.build(sources={path: twice})
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], code, edited.diagnostics)
+                    with self.session(runtime_index_checks=True) as cold:
+                        self.assertEqual(cold.build(sources={path: twice}).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build(sources={path: once}).wasm, original.wasm)
+
+    def test_generic_snapshot_with_scalar_fields(self):
+        source = """func remember (x: a) -> (seed: U32): (a, U32) =>
+  if seed == 0: return (@copy x, 1)
+  return (@copy x, seed + 1)
+io run (n: U32): U32 =>
+  let v = 0u32
+  for i in 0..n:
+    let (a, b) = remember i i
+    v := self + a + b
+  return v
+io rows (n: U32): U32 =>
+  let initial = #[n]
+  let (next, z) = remember initial n
+  if next.is_empty: return 0
+  next[0] := 12
+  return (initial.at 0) * 100 + (next.at 0) + z
+"""
+        self.entry.write_text(source)
+        with self.session() as server:
+            for name in ("remember", "save_row"):
+                body = source.replace("remember", name)
+                for hint in ("", "@[noinline]\n"):
+                    with self.subTest(name=name, hint=hint):
+                        module = server.build(sources={self.entry: hint + body})
+                        self.assertTrue(module.success, module.diagnostics)
+                        self.wasm.write_bytes(module.wasm)
+                        self.assertEqual(cli("run", self.wasm, "run", "7"), "49")
+                        self.assertEqual(cli("run", self.wasm, "rows", "0"), "13")
+                        self.assertEqual(cli("run", self.wasm, "rows", "7"), "720")
+                        wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True)
+                        loop = wat.split("(func $named.run#", 1)[1].split("\n  (", 1)[0].split("loop ", 1)[1]
+                        self.assertEqual(f"call $named.{name}#" in loop, bool(hint))
+                for returned in ("@copy x, 1", "@copy x, seed + 1"):
+                    edited = body.replace(returned, returned.replace("@copy x", "x"))
+                    rejected = server.build(sources={self.entry: edited})
+                    self.assertFalse(rejected.success)
+                    self.assertEqual(rejected.diagnostics[0]["code"], "aliased_update")
+                    with self.session() as cold:
+                        self.assertEqual(cold.build(sources={self.entry: edited}).diagnostics, rejected.diagnostics)
+
+    def test_handler_transfers_follow_imported_methods(self):
+        fixture = (ROOT / "compiler-goose/tests/fixtures/effect_members.sq").read_text()
+        methods, body = fixture.split("type Bag", 1)
+        boxes = self.tmp / "boxes.sq"
+        boxes.write_text(methods)
+        self.entry.write_text('import { Box } from "./boxes"\n\ntype Bag' + body)
+        with self.session() as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            for entry in ("run", "received"):
+                self.assertEqual(cli("run", self.wasm, entry, "7"), "7")
+            for name in ("snapshot", "copy"):
+                with self.subTest(method=name):
+                    line = f"Box.{name} (box: Box a) => @copy box"
+                    sources = {boxes: methods.replace(line, line.replace("@copy ", ""))}
+                    edited = server.build(sources=sources)
+                    self.assertFalse(edited.success)
+                    self.assertEqual(edited.diagnostics[0]["code"], "kept_value")
+                    with self.session() as cold:
+                        self.assertEqual(cold.build(sources=sources).diagnostics, edited.diagnostics)
+                    self.assertEqual(server.build(sources={boxes: methods}).wasm, good.wasm)
 
     def test_copy_ownership_follows_the_method_body(self):
         self.entry.write_text("""io run (n: U32): U32 =>
@@ -1788,6 +1927,31 @@ io answer (n: U32): U32 => return do:
             cli("run", self.wasm, "run", "#[]", status=3)
             self.assertEqual(server.build().wasm, good.wasm)
 
+    def test_producer_lengths_follow_imported_driver_edits(self):
+        helper = self.tmp / "items.sq"
+        source = "pub func samples (n: U32): [U32] => produce:\n  yield n\n"
+        helper.write_text(source)
+        self.entry.write_text("""import * as items from "./items"
+io run (n: U32): U32 =>
+  let xs = #[0u32, 1]
+  for item in items.samples n:
+    xs[1] := item
+  return xs[1]
+""")
+        changed = """func emit (n: U32)
+    -> (step: own #[U32] -> (U32 -> Step #[U32]))
+    -> (seed: own #[U32]): Step #[U32] => step #[] n
+""" + source.replace("yield n", "emit yield n")
+        with self.session() as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "9"), "9")
+            error = server.build(sources={helper: changed})
+            self.assertFalse(error.success)
+            self.assertEqual(error.diagnostics[0]["code"], "index_proof_required")
+            self.assertEqual(server.build().wasm, good.wasm)
+
     def test_borrowed_slice_proof_invalidated(self):
         source = (HERE / "guest/strict_indexing_proves_matching_borrowed_slice_lengths.sq").read_text()
         self.entry.write_text(source)
@@ -2121,6 +2285,50 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
                 for i in range(2, 17):
                     expected = expected * 3 + i
                 self.assertEqual(cli("run", self.wasm, "run", "7"), str(expected))
+
+    def test_line_parsing_calls_the_selected_implementations(self):
+        # The eighth row used to bypass both the parser and the cursor.
+        source = """import * as bytes from "std/bytes"
+
+func parse_u32_view (line: &[U8]): Maybe U32 => $Just 7u32
+
+type Lines is data = $Lines { source: &[U8], index: U32, chunk_base: U32, mask: U32 }
+func Lines.iter (cursor: Lines): Lines => cursor
+func Lines.next (cursor: Lines): Maybe (&[U8], Lines) => $Nothing
+
+func custom_parser (input: &[U8]): U32 =>
+  let total = 0u32
+  for line in bytes.lines input:
+    if let $Just n = parse_u32_view line:
+      total := self + n
+  return total
+
+func custom_cursor (input: &[U8]): U32 =>
+  let total = 0u32
+  let empty = $Lines { source: input, index: 0, chunk_base: 0, mask: 0 }
+  for line in empty:
+    if let $Just n = bytes.parse_u32_view line:
+      total := self + n
+  return total
+
+io run (n: U32): U32 =>
+  let buf = #[if i % 4 == 3 then 10u8 else 49u8 | i <- 0..(n * 4)]
+  return custom_parser (&buf[..]) + custom_cursor (&buf[..])
+"""
+        self.entry.write_text(source)
+        renamed = source.replace("Lines", "Rows").replace("parse_u32_view", "seven")
+        renamed = renamed.replace("bytes.seven", "bytes.parse_u32_view")
+        with self.session() as server:
+            for program, value in [(source, 7), (renamed, 7), (source.replace("7u32", "3u32"), 3)]:
+                with self.subTest(value=value, renamed=program == renamed):
+                    sources = {self.entry: program}
+                    build = server.build(sources=sources)
+                    self.assertTrue(build.success, build.diagnostics)
+                    with self.session() as cold:
+                        self.assertEqual(cold.build(sources=sources).wasm, build.wasm)
+                    self.wasm.write_bytes(build.wasm)
+                    for n in (0, 7, 8, 9, 17):
+                        self.assertEqual(cli("run", self.wasm, "run", str(n)), str(n * value))
 
     def test_local_handler_rechecks_an_imported_operation_forwarder(self):
         wallet = self.tmp / "wallet.sq"

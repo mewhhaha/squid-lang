@@ -11,6 +11,9 @@ import mist from "./drive/shaders/mist.frag?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
 import screen from "./drive/shaders/screen.vert?raw";
+import cabinVertex from "./drive/shaders/cabin.vert?raw";
+import cabinFragment from "./drive/shaders/cabin.frag?raw";
+import cockpit from "./drive/shaders/cockpit.glsl?raw";
 import show from "./drive/shaders/show.frag?raw";
 import skidFragment from "./drive/shaders/skid.frag?raw";
 import skidVertex from "./drive/shaders/skid.vert?raw";
@@ -34,6 +37,10 @@ const PUFFS = 6;
 const SKIDS = 7;
 const FLAT = 8;
 const VOICE = 9;
+const INSTRUMENTS = 10;
+const FASCIA = 268;
+const STEERING = 269;
+const PANEL = 270;
 
 const HEADER = 40;
 const NONE = 0xffffffff;
@@ -47,7 +54,7 @@ const MIRRORED = 16;
 
 const SHADOW_SIZE = 2048;
 const RINGS = [10, 44, 210];
-const MIRROR_SIZE = 256;
+const MIRROR_SIZE = 512;
 
 // Every sampler has a place of its own, so textures are bound once.
 const UNITS = [
@@ -78,6 +85,7 @@ const UNITS = [
   "bright",
   "glow_map",
   "metered",
+  "instruments",
 ] as const;
 type Unit = (typeof UNITS)[number];
 const unit = (name: Unit) => UNITS.indexOf(name);
@@ -278,6 +286,7 @@ class Painter {
   #pasts: Target[] = [];
   #sharp: Target | undefined;
   #meter: Target;
+  #displays: Target;
   #bloom: Target[] = [];
   #width = 0;
   #height = 0;
@@ -308,18 +317,21 @@ class Painter {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.#mirrorFrame);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
     this.#makeShadows();
+    this.#displays = this.#target(1024, 256, [gl.RGBA8]);
     this.#meter = this.#target(1, 1, [gl.RGBA16F]);
     this.#bind("metered", this.#meter.textures[0] as WebGLTexture);
     for (const [name, strides] of [
       ["puffs", 1],
       ["skids", 0],
       ["flat", 1],
+      ["instruments", 1],
     ] as const) {
       const array = gl.createVertexArray();
       const buffer = gl.createBuffer();
       gl.bindVertexArray(array);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      const pieces = name === "flat" ? 4 : 2;
+      let pieces = 2;
+      if (name === "flat" || name === "instruments") pieces = 4;
       for (let i = 0; i < pieces; i++) {
         gl.enableVertexAttribArray(i);
         gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
@@ -631,11 +643,12 @@ class Painter {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
   }
 
-  loose(name: "puffs" | "skids" | "flat", words: Uint32Array): void {
+  loose(name: "puffs" | "skids" | "flat" | "instruments", words: Uint32Array): void {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
-    kept.count = words.length / (name === "flat" ? 16 : 8);
+    kept.count = words.length / 8;
+    if (name === "flat" || name === "instruments") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
   }
@@ -821,6 +834,7 @@ class Painter {
     sun?: V3;
     dt?: number;
     mood?: number[];
+    lights?: number;
   }): void {
     const data = this.#blockData;
     if (set.lens) data.set(set.lens, 0);
@@ -838,6 +852,7 @@ class Painter {
     if (set.dt !== undefined) data[127] = set.dt;
     if (set.mood) data.set(set.mood, 128);
     data.set(this.#mirrorAt, 132);
+    if (set.lights !== undefined) data[135] = set.lights;
     data.set(this.#glow, 136);
     const gl = this.#gl;
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.#block);
@@ -928,6 +943,49 @@ class Painter {
     gl.bindVertexArray(kept.array);
     if (copies) gl.drawArraysInstanced(shape, 0, 4, kept.count);
     else gl.drawArrays(shape, 0, kept.count);
+  }
+
+  // Render the live instruments into a shared LCD texture. Draw the cabin
+  // at native resolution after the rain pass so only the road gets wet.
+  #cabin(head: Float32Array, width: number, height: number): void {
+    const gl = this.#gl;
+    const target = this.#displays;
+    const flat = this.#program("flat", flatVertex, flatFragment);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.clearColor(0.018, 0.028, 0.042, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(flat.program);
+    gl.uniform2f(flat.at("screen"), target.width, target.height);
+    this.#drawLoose("instruments", flat, gl.TRIANGLE_STRIP, true);
+    gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    this.#bind("instruments", target.textures[0] as WebGLTexture);
+    gl.depthMask(true);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    const { program, at } = this.#program("cabin", cabinVertex, cabinFragment);
+    gl.useProgram(program);
+    gl.uniform2f(at("viewport"), width, height);
+    gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    gl.uniform3fv(at("motion"), head.subarray(36, 39));
+    gl.uniformMatrix3fv(at("basis"), false, [
+      ...head.subarray(8, 11),
+      ...head.subarray(12, 15),
+      ...head.subarray(16, 19),
+    ]);
+    for (const id of [FASCIA, PANEL, STEERING]) {
+      const mesh = this.#meshes.get(id);
+      if (!mesh) continue;
+      gl.uniform1i(at("inPanel"), Number(id === PANEL));
+      gl.uniform1i(at("steering"), Number(id === STEERING));
+      gl.bindVertexArray(this.#array(mesh, NONE));
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    }
+    gl.disable(gl.DEPTH_TEST);
   }
 
   #drawMirror(at: V3, sides: number): void {
@@ -1035,6 +1093,7 @@ class Painter {
       suns,
       eye,
       time: head[15] ?? 0,
+      lights: head[39] ?? 0,
       sun,
       dt: head[3] ?? 0.016,
       mood,
@@ -1158,10 +1217,15 @@ class Painter {
 
     this.#bind("bright", first(sharp));
     this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
-    const { at } = this.#pass(null, "show", show);
+    const { at } = this.#pass(null, "show", cockpit + "\n" + show);
+    gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    gl.uniform2f(at("out_size"), screenWidth, screenHeight);
+    gl.uniform3fv(at("rear"), head.subarray(16, 19));
+    gl.uniform3fv(at("across"), head.subarray(8, 11));
     gl.uniform1f(at("shade"), 1);
     this.#cover();
 
+    if (head[28] === 1) this.#cabin(head, screenWidth, screenHeight);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     const flat = this.#program("flat", flatVertex, flatFragment);
@@ -1216,9 +1280,9 @@ class Speaker {
 
 export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, signal: leaving }) => {
   const context = canvas.getContext("webgl2", {
-    antialias: false,
+    antialias: true,
     alpha: false,
-    depth: false,
+    depth: true,
     powerPreference: "high-performance",
   });
   if (!context) throw new Error("no WebGL2");
@@ -1262,6 +1326,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       else if (kind === MODELS) painter.models(body);
       else if (kind === PUFFS) painter.loose("puffs", body);
       else if (kind === SKIDS) painter.loose("skids", body);
+      else if (kind === INSTRUMENTS) painter.loose("instruments", body);
       else if (kind === FLAT) painter.loose("flat", body);
       else if (kind === VOICE) speaker.play(body);
       at += 2 + length;
@@ -1274,6 +1339,9 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   let tapped = 0;
   let focused = false;
   let padBefore = 0;
+  let nextPulse = 0;
+  let actuator: GamepadHapticActuator | undefined;
+  const unsupported = new WeakSet<GamepadHapticActuator>();
   const { signal } = events;
   const on = <K extends keyof HTMLElementEventMap>(
     name: K,
@@ -1318,6 +1386,8 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   /** A game controller, if one is plugged in: the stick steers, the triggers drive. */
   function controller(): { steer: number; gas: number; brake: number } {
     const pad = navigator.getGamepads?.().find((one) => one?.mapping === "standard");
+    actuator = pad?.vibrationActuator;
+    if (actuator && unsupported.has(actuator)) actuator = undefined;
     if (!pad || !focused) {
       holding.delete("controller");
       padBefore = 0;
@@ -1347,7 +1417,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   let resting = true;
   let last = 0;
   // The picture is drawn smaller than the screen when the card cannot keep up.
-  let detail = 0.8;
+  let detail = 1;
   let slow = 0;
   let quick = 0;
   // What drawing smaller has to beat. Some screens show thirty frames however little there is to draw.
@@ -1412,6 +1482,23 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     tapped = 0;
     guest.step(input, take);
     painter.paint(head, canvas.width, canvas.height);
+    // Short pulses expire on their own if the tab loses focus or play stops.
+    const impact = head[32] ?? 0;
+    const slip = head[33] ?? 0;
+    const now = performance.now();
+    if (focused && actuator?.playEffect && now >= nextPulse && impact + slip > 0.05) {
+      nextPulse = now + 42;
+      const motor = actuator;
+      void motor
+        .playEffect("dual-rumble", {
+          duration: 60,
+          strongMagnitude: impact,
+          weakMagnitude: slip,
+        })
+        .catch(() => {
+          unsupported.add(motor);
+        });
+    }
   }
 
   function tick(now: number): void {

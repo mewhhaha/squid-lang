@@ -1,5 +1,6 @@
 //! Disjoint Set Union (Union-Find) with path halving and union by size.
 
+@[invariant(parent.length == size.length)]
 pub type Dsu is data = $Dsu {
   parent: #[U32],
   size: #[U32],
@@ -83,8 +84,7 @@ pub func groups (d: Dsu): #[#[U32]] =>
       out := @storage.push self #[i]
     else:
       if bid < out.length:
-        let grp = @copy out[bid]
-        out[bid] := @storage.push grp i
+        out[bid] := @storage.push self i
   return out
 
 // Receiver methods for Dsu.

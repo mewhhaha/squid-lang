@@ -54,3 +54,16 @@ io cursor_parts (n: U32): #[U32] =>
   xs := self.push #[total]
   ys := self.push #[first]
   return #[xs.length, ys.length, item.at 0, first, total]
+
+type Shelf a is data = $Shelf { rows: #[a] }
+
+func shelve (s: own Shelf a) -> (row: a): Shelf a =>
+  s.rows := self.push row
+  return s
+
+io install (n: U32): #[U32] =>
+  let first = #[n]
+  let shelf = shelve ($Shelf { rows: #[first] }) #[n + 1]
+  if shelf.rows.length < 2 or shelf.rows[1].is_empty: return #[]
+  shelf.rows[1][0] := 12
+  return #[(shelf.rows.at 0).at 0, (shelf.rows.at 1).at 0]

@@ -96,6 +96,7 @@ struct KeptPart { part: u32, call: u32, input: u32, around: i64 = 0, around_len:
 let most_kept: i64 = 4096;
 let no_binding: u32 = 0xffffffff;
 root struct Pass {
+    cells: u32[>..<] = [],
     // Paths, and lists of members, which share the same form.
     steps: Step[>..<] = [],
     step_ids: dictionary<u64, u32> = dictionary<u64, u32> {},
@@ -221,9 +222,9 @@ fn elementKey(self_: const Pass&, m: const Module&, index: u32) -> u32 {
     if !self_.twice { return stepKey(element, 0); }
     let name = m.localBinding(index);
     var identity: u32 = 0;
-    if name != 0 { identity = name * 2 + 1; }
-    else if m.node(index).tag == core::Tag.constant && m.typeOf(index) == types::u32_type { identity = m.node(index).a * 2 + 2; }
-    return stepKey(element, if identity < 0x10000000 { identity } else { 0 });
+    if name != 0 && name < 0x08000000 && !self_.cells.contains(name) { identity = name * 2 + 1; }
+    else if m.node(index).tag == core::Tag.constant && m.typeOf(index) == types::u32_type && m.node(index).a < 0x07ffffff { identity = m.node(index).a * 2 + 2; }
+    return stepKey(element, identity);
 }
 // Another round of a loop has other values for the names in its body.
 recursive fn otherRound(self_: Pass&, path: u32) -> u32 {
@@ -324,12 +325,11 @@ fn collect(self_: Pass&, m: const Module&) {
         }
     }
     // The variables of a handler that its operations change.
-    var cells: u32[>..<] = [];
     for node, index in m.nodes {
         if node.tag != core::Tag.with_handle { continue; }
         for child in m.children(index as! u32) {
             let cell = m.node(child);
-            if cell.tag == core::Tag.bind && cell.c == 1 && m.localBinding(cell.b) != 0 { cells.push(m.localBinding(cell.b)); }
+            if cell.tag == core::Tag.bind && cell.c == 1 && m.localBinding(cell.b) != 0 { self_.cells.push(m.localBinding(cell.b)); }
         }
     }
     var prefix: u32[>..<] = [];
@@ -345,7 +345,7 @@ fn collect(self_: Pass&, m: const Module&) {
             bind => {
                 define(self_, node.a, Origin.node, node.b);
                 // An operation gives the handler's own variable a new value.
-                if node.c >= 2 && cells.contains(node.c - 2) {
+                if node.c >= 2 && self_.cells.contains(node.c - 2) {
                     define(self_, node.c - 2, Origin.binding, node.a);
                     self_.sources[self_.sources.len - 1].earlier = true;
                 }
@@ -531,7 +531,7 @@ fn askUpdated(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u3
     let info = m.updateInfo(id);
     var keys: u32[>..<] = [];
     updateKeys(self_, m, id, keys);
-    if self_.twice { askReplaced(self_, m, id, keys[..], path, conditions); return; }
+    if self_.twice { askReplaced(self_, m, id, info.root, info.value, keys[..], path, conditions); return; }
     var rest = path;
     for key in keys {
         // A pattern names the constructor, an update goes straight to the field.
@@ -550,29 +550,47 @@ fn askUpdated(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u3
 }
 // The same while `twice`: the new value has nothing left of the part of the
 // old one that it replaces.
-fn askReplaced(self_: Pass&, m: const Module&, id: u32, keys: const u32[:], path: u32, conditions: u32) {
-    let info = m.updateInfo(id);
+fn askReplaced(self_: Pass&, m: const Module&, id: u32, root: u32, value: u32, keys: const u32[:], path: u32, conditions: u32) {
     var rest = path;
     for key, depth in keys {
         while rest != 0 && stepPart(self_.steps[rest].key) == payload_of && self_.steps[rest].key < missing { rest = self_.steps[rest].next; }
         var old = path;
         if isWhole(self_, rest) {
-            if lacks(self_, rest, key) { ask(self_, Origin.node, info.root, path, conditions); return; }
+            if lacks(self_, rest, key) { ask(self_, Origin.node, root, path, conditions); return; }
             old = without(self_, rest, key);
             var at = depth;
             while at > 0 { at -= 1; old = prepend(self_, keys[at], old); }
-            ask(self_, Origin.node, info.root, old, conditions);
+            ask(self_, Origin.node, root, old, conditions);
             rest = prepend(self_, contained, 0);
             continue;
         }
-        if rest == 0 { ask(self_, Origin.node, info.root, path, conditions); return; }
+        if rest == 0 { ask(self_, Origin.node, root, path, conditions); return; }
         let step = self_.steps[rest].key;
-        if step != key && (stepPart(step) != element || stepPart(key) != element) { ask(self_, Origin.node, info.root, path, conditions); return; }
+        if step != key && (stepPart(step) != element || stepPart(key) != element) { ask(self_, Origin.node, root, path, conditions); return; }
         // This may be another element than the one that changed.
-        if step != key || key == stepKey(element, 0) { ask(self_, Origin.node, info.root, path, conditions); }
+        if step != key || key == stepKey(element, 0) { ask(self_, Origin.node, root, path, conditions); }
         rest = self_.steps[rest].next;
     }
-    ask(self_, Origin.node, info.value, rest, partConditions(self_, m, id, info.value, conditions));
+    ask(self_, Origin.node, value, rest, partConditions(self_, m, id, value, conditions));
+}
+// replace_at returns (updated array, old element). The new element
+// only enters the first part, and the old one only the second.
+fn askExchanged(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
+    if path == 0 { return; }
+    let inputs = m.children(id);
+    let slot = elementKey(self_, m, inputs[1]);
+    let array_part = stepKey(position, 0);
+    let item_part = stepKey(position, 1);
+    let step = self_.steps[path];
+    var part = step.next;
+    let both = isWhole(self_, path);
+    if both { part = prepend(self_, contained, 0); }
+    if step.key == array_part || (both && !lacks(self_, path, array_part)) {
+        askReplaced(self_, m, id, inputs[0], inputs[2], [slot], part, conditions);
+    }
+    if step.key == item_part || (both && !lacks(self_, path, item_part)) {
+        ask(self_, Origin.node, inputs[0], prepend(self_, slot, part), conditions);
+    }
 }
 fn declaration(self_: Pass&, m: const Module&, target: core::BindingRef) -> u32 {
     if target.unit == 0 || target.unit == m.unit {
@@ -620,6 +638,9 @@ fn askArgument(self_: Pass&, m: const Module&, id: u32, binding: u32, index: i64
     }
     // Who calls a closure knows what the producers that it is given lend.
     if self_.follow && (self_.twice || self_.member != no_binding) && m.types.node(m.typeOf(child)).tag == types::Tag.function { askCallback(self_, m, id, child, conditions); }
+    // A read-only input or deep copy keeps no writable element of
+    // this argument. Views still participate in the ordinary loan check.
+    if self_.twice && index < 32 && (m.binding(binding).capability_parameters.unstored_inputs >> (index as! u32)) & 1 != 0 { return; }
     if self_.member != 0 && binding == self_.member { return; }
     // A declared array result owns its outer storage. An indexed
     // write to that array need not own the elements it replaces.
@@ -710,11 +731,18 @@ recursive fn askInput(self_: Pass&, m: const Module&, id: u32, input: u32, condi
     if m.types.node(m.typeOf(input)).tag == types::Tag.function { askCallback(self_, m, id, input, conditions, depth); }
     else { ask(self_, Origin.node, input, prepend(self_, contained, 0), conditions); }
 }
+// A zero-payload constructor such as $Nothing has no storage to
+// share, even when the element type has other variants with a payload.
+fn repeatedFill(m: const Module&, id: u32) -> bool {
+    if m.node(id).tag != core::Tag.array_op || m.arrayOperation(id) != core::ArrayOp.fill { return false; }
+    let seed = m.node(m.children(id)[1]);
+    return seed.tag != core::Tag.construct || seed.b != 0;
+}
 // Any other operation can take over elements of its operands.
 fn askOperands(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) {
     if !self_.follow || path == 0 { return; }
     // `@array.fill 3 row` puts one row in three places.
-    if self_.twice && m.node(id).tag == core::Tag.array_op && m.arrayOperation(id) == core::ArrayOp.fill {
+    if self_.twice && repeatedFill(m, id) {
         self_.edges.push(core::LoanEdge { from: self_.state, to: self_.state, test: 0, argument: m.children(id)[1] });
     }
     for child in m.children(id) {
@@ -796,7 +824,8 @@ recursive fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditi
         if n.tag == core::Tag.construct { ask(self_, Origin.node, n.b, path, conditions); return; }
         // Any other value is made from the whole of its inputs.
         let passes = n.tag == core::Tag.reference || n.tag == core::Tag.project || n.tag == core::Tag.return_ || n.tag == core::Tag.update ||
-            n.tag == core::Tag.if_value || n.tag == core::Tag.match_ || n.tag == core::Tag.block_ || readsPart(m, id);
+            n.tag == core::Tag.if_value || n.tag == core::Tag.match_ || n.tag == core::Tag.block_ || readsPart(m, id) ||
+            (n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.replace_at));
         if step.key != contained && !passes { askNode(self_, m, id, prepend(self_, contained, 0), conditions); return; }
     }
     match n.tag {
@@ -835,9 +864,17 @@ recursive fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditi
                     ask(self_, Origin.node, m.node(head).a, prepend(self_, contained, 0), needed);
                 }
                 // A method can return one of its other arguments too.
+                let method = methodOf(self_, m, head);
                 var at = id;
                 while at != head {
                     let child = m.node(at).b;
+                    let index = count;
+                    count -= 1;
+                    if self_.twice && method != 0 && index < 32 && m.types.node(m.typeOf(child)).tag != types::Tag.function &&
+                        (m.binding(method).capability_parameters.unstored_inputs >> (index as! u32)) & 1 != 0 {
+                        at = m.node(at).a;
+                        continue;
+                    }
                     if m.typeOf(child) > types::never && m.types.node(m.typeOf(child)).tag != types::Tag.function {
                         ask(self_, Origin.node, child, prepend(self_, contained, 0), condition(self_, conditions, id, child));
                     } else if self_.twice && m.types.node(m.typeOf(child)).tag == types::Tag.function { askCallback(self_, m, id, child, conditions); }
@@ -884,8 +921,14 @@ recursive fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditi
                 read => { ask(self_, Origin.node, m.children(id)[0], prepend(self_, elementKey(self_, m, m.children(id)[1]), path), conditions); },
                 // Row 0 of `rows[2..]` is another row of `rows`.
                 view, full_view, suffix_view => { if self_.twice { ask(self_, Origin.node, m.children(id)[0], otherRound(self_, path), conditions); } },
+                swap => { ask(self_, Origin.node, m.children(id)[0], otherRound(self_, path), conditions); },
+                replace_at => { askExchanged(self_, m, id, path, conditions); },
                 push, push_front, push_sized => { askPush(self_, m, id, path, conditions); },
-                extend, insert, split, concat, slice, reverse, repeat, reserve, truncate, unzip, map_tuple => { askOperands(self_, m, id, path, conditions); },
+                extend => {
+                    if self_.twice { ask(self_, Origin.node, m.children(id)[0], path, conditions); }
+                    else { askOperands(self_, m, id, path, conditions); }
+                },
+                insert, split, concat, slice, reverse, repeat, reserve, truncate, unzip, map_tuple => { askOperands(self_, m, id, path, conditions); },
                 zip => {
                     if path == 0 { return; }
                     // Field k of a zipped row is an element of input k.
@@ -962,8 +1005,39 @@ fn addAlternative(self_: Pass&, conditions: u32) {
     self_.alternatives.append(kept[..]);
 }
 fn numbered(key: u32) -> bool { return key != stepKey(element, 0) && (key / 4) % 2 == 0; }
+// Two names can address the same element. Use the same comparison
+// proof as an indexed write, within one branch and one iteration.
+fn distinctElements(self_: Pass&, m: const Module&, left: u32, right: u32, a: u32, b: u32) -> bool {
+    if left == stepKey(element, 0) || right == stepKey(element, 0) { return false; }
+    let i = readIndex(self_, m, a);
+    let j = readIndex(self_, m, b);
+    if i == 0 || j == 0 || elementKey(self_, m, i) != left || elementKey(self_, m, j) != right { return false; }
+    var at = a;
+    for _ in 0..32 {
+        let up = parentOf(self_, m, at);
+        if up == 0 { return false; }
+        let n = m.node(up);
+        if n.tag == core::Tag.loop_ || n.tag == core::Tag.closure { return false; }
+        if n.tag == core::Tag.if_stmt || n.tag == core::Tag.if_value {
+            let branch = branchWith(m, up, at);
+            if branch != 0 && uniq::separates(m, n.a, branch == 1, i, j, 0, false) {
+                var other = b;
+                for _ in 0..32 {
+                    if other == at { return true; }
+                    if other == 0 || m.node(other).tag == core::Tag.loop_ || m.node(other).tag == core::Tag.closure { return false; }
+                    other = parentOf(self_, m, other);
+                }
+                return false;
+            }
+        }
+        at = up;
+    }
+    return false;
+}
 // Whether parts `left` and `right` of one value have a part in common.
-fn overlap(self_: const Pass&, left: u32, right: u32) -> bool {
+fn overlap(self_: Pass&, m: const Module&, first: Read, second: Read) -> bool {
+    let left = first.path;
+    let right = second.path;
     var a = left;
     var b = right;
     while a != 0 && b != 0 {
@@ -974,7 +1048,7 @@ fn overlap(self_: const Pass&, left: u32, right: u32) -> bool {
         if y < missing && stepPart(y) == payload_of && (x >= missing || stepPart(x) == field) { b = self_.steps[b].next; continue; }
         if x >= missing { return y >= missing || !lacks(self_, a, y); }
         if y >= missing { return !lacks(self_, b, x); }
-        if x != y && (stepPart(x) != element || stepPart(y) != element || (numbered(x) && numbered(y))) { return false; }
+        if x != y && (stepPart(x) != element || stepPart(y) != element || (numbered(x) && numbered(y)) || distinctElements(self_, m, x, y, first.node, second.node)) { return false; }
         a = self_.steps[a].next;
         b = self_.steps[b].next;
     }
@@ -1170,10 +1244,14 @@ fn countedBy(self_: Pass&, m: const Module&, id: u32, up: u32) -> bool {
     return shape.tag == core::PatternTag.bind && shape.a == index;
 }
 fn indexOf(self_: Pass&, m: const Module&, id: u32) -> u32 {
+    return m.localBinding(readIndex(self_, m, id));
+}
+fn readIndex(self_: Pass&, m: const Module&, id: u32) -> u32 {
     var part = id;
     var at = parentOf(self_, m, id);
     while m.node(at).tag == core::Tag.project { part = at; at = parentOf(self_, m, at); }
-    return if readsPart(m, at) && m.children(at)[0] == part { m.localBinding(m.children(at)[1]) } else { 0 };
+    if readsPart(m, at) && m.children(at)[0] == part { return m.children(at)[1]; }
+    return 0;
 }
 // Whether the next round of loop `up` can start with the value that its
 // variable `name` has at `from`.
@@ -1243,6 +1321,18 @@ fn sideOf(self_: Pass&, m: const Module&, id: u32, at: u32) -> u32 {
     return if branch > 2 { 2 } else { branch };
 }
 let most_steps: i64 = 20000;
+// A half-open range with literal bounds may have no path back to
+// its body. A consuming read inside it can still reach later statements.
+fn mayRepeat(m: const Module&, id: u32) -> bool {
+    if m.node(id).tag != core::Tag.loop_ { return true; }
+    let info = m.loopInfo(id);
+    if info.kind != core::LoopKind.range { return true; }
+    let start = m.node(info.first);
+    let end = m.node(info.end);
+    if start.tag != core::Tag.constant || end.tag != core::Tag.constant ||
+       start.ty != types::u32_type || end.ty != types::u32_type { return true; }
+    return end.a > start.a && end.a - start.a > 1;
+}
 // Whether the function can get from read `from` to read `to` of one name while
 // that has the same value: what comes after `from` where it stands, and where
 // each jump after it goes, and all of a loop or function around it again.
@@ -1275,7 +1365,7 @@ fn reaches(self_: Pass&, m: const Module&, from: u32, to: Read) -> bool {
                     if up != made && to.node == up && to.side != 0 { return true; }
                     break;
                 }
-                if self_.around[up] == target && !(same_index && countedBy(self_, m, from, up)) { return true; }
+                if self_.around[up] == target && mayRepeat(m, up) && !(same_index && countedBy(self_, m, from, up)) { return true; }
                 jumpsWithin(self_, m, up, open);
                 at = up;
                 continue;
@@ -1342,7 +1432,7 @@ fn pairReads(self_: Pass&, m: const Module&) {
         while at != 0 {
             let other = self_.reads[at - 1];
             at = next[at - 1];
-            if (other.side == 0 && other.node == read.node) || !overlap(self_, read.path, other.path) { continue; }
+            if (other.side == 0 && other.node == read.node) || !overlap(self_, m, read, other) { continue; }
             if other.side == 0 && m.node(other.node).borrow >= core::read_again && other.node < read.node { continue; }
             tries += 1;
             if pairs == most_pairs || tries > most_tries {
@@ -1668,15 +1758,15 @@ recursive fn givesOwn(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0) -
 // Finds the values of a function's own that get into a result many times at
 // one place: `@array.fill 3 row`, or `twice (make ())` with `func twice x =>
 // (x, x)`.
-fn showLent(self_: Pass&, m: const Module&, id: u32, shown: u32[>..<]&, std: const u32[:]) {
+fn showLent(self_: Pass&, m: const Module&, id: u32, shown: u32[>..<]&) {
     let n = m.node(id);
-    if n.tag == core::Tag.array_op && m.arrayOperation(id) == core::ArrayOp.fill {
+    if repeatedFill(m, id) {
         if isOpen(m, m.typeOf(m.children(id)[1])) { shown.push(id); }
         return;
     }
     if n.tag == core::Tag.call {
         let binding = declaration(self_, m, m.call(id).target);
-        for child, index in m.call(id).arguments { showFresh(self_, m, id, child, binding, index, m.call(id).arguments.len, shown, std); }
+        for child, index in m.call(id).arguments { showFresh(self_, m, id, child, binding, index, m.call(id).arguments.len, shown); }
         return;
     }
     var child = n.a;
@@ -1694,7 +1784,7 @@ fn showLent(self_: Pass&, m: const Module&, id: u32, shown: u32[>..<]&, std: con
     var top = id;
     var up = parentOf(self_, m, top);
     while m.node(up).tag == core::Tag.apply && m.node(up).a == top { top = up; count += 1; up = parentOf(self_, m, top); }
-    showFresh(self_, m, id, child, binding, index, count, shown, std);
+    showFresh(self_, m, id, child, binding, index, count, shown);
 }
 // `run_state x body`: whether `body`, another input of call `id`, can get
 // `child` as the answer of an operation and give it back too.
@@ -1733,13 +1823,7 @@ fn operationOf(m: const Module&, id: u32) -> u32 {
 }
 fn isCopy(m: const Module&, id: u32) -> bool {
     let n = m.node(id);
-    if n.tag == core::Tag.storage {
-        let op, error = ops::opFromCode(n.c);
-        return error == Error.none && op == ops::Op.copy;
-    }
-    if n.tag != core::Tag.project { return false; }
-    let name = m.fieldSpelling(m.projection(n.b).field);
-    return name.present && name.value == "copy" && m.dispatchSignature(id) != 0;
+    return n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.copy);
 }
 // Whether value `id`, or the name that it gets, is only read to copy it.
 fn onlyCopied(self_: Pass&, m: const Module&, id: u32) -> bool {
@@ -1917,7 +2001,16 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
     // The fields that are read first, from the name on.
     var path: u32 = 0;
     while root != 0 && m.node(root).tag != core::Tag.reference {
-        if m.node(root).tag == core::Tag.project && selected(m, root) == Selection.field { path = prepend(self_, projectionKey(m, m.node(root).b), path); } else { path = 0; }
+        if m.node(root).tag == core::Tag.project {
+            // A method can return fresh storage or share its receiver.
+            // Test the selected body, including in `row.snapshot.items`.
+            if selected(m, root) != Selection.field {
+                lendsShared(self_, m, root, m.node(root).a, depth);
+                self_.piece = piece;
+                return false;
+            }
+            path = prepend(self_, projectionKey(m, m.node(root).b), path);
+        } else { path = 0; }
         if root != id {
             self_.piece = true;
             // `(rows.at i).name`
@@ -1992,18 +2085,18 @@ fn showKept(self_: Pass&, m: const Module&, id: u32) {
     if n.tag != core::Tag.apply || m.node(operationOf(m, id)).tag != core::Tag.operation_value || !isOpen(m, m.typeOf(n.b)) { return; }
     giveToHandler(self_, m, n.b);
 }
-fn showFresh(self_: Pass&, m: const Module&, id: u32, child: u32, binding: u32, index: i64, count: i64, shown: u32[>..<]&, std: const u32[:]) {
+fn showFresh(self_: Pass&, m: const Module&, id: u32, child: u32, binding: u32, index: i64, count: i64, shown: u32[>..<]&) {
     if binding == 0 || m.binding(binding).kind == iface::Kind.parameter || !isOpen(m, m.typeOf(child)) { return; }
     if !uniq::holdsTwice(m, binding, index, count) && !answers(self_, m, id, child) { return; }
     if !givesOwn(self_, m, child) { return; }
-    if uniq::givesOnce(m, binding, index, count, std) { return; }
+    if uniq::givesOnce(m, binding, index, count) { return; }
     let n = m.node(child);
     // The checker has marked names and their parts.
     if n.tag == core::Tag.reference && n.borrow > core::is_borrowed { return; }
     self_.lent.insert(child, 1);
     shown.push(child);
 }
-fn mark(owner: payload::Owner&, m: Module&, in_std: bool, std: const u32[:], stop: core::BindingRef) -> Error {
+fn mark(owner: payload::Owner&, m: Module&, stop: core::BindingRef) -> Error {
     var needed = false;
     for node, index in m.nodes { if m.freshResult(node.borrow) || needsMark(m, index as! u32) { needed = true; break; } }
     // A trait's caller takes the result for its own. A result of a type that
@@ -2022,23 +2115,19 @@ fn mark(owner: payload::Owner&, m: Module&, in_std: bool, std: const u32[:], sto
     }
     // A function that takes over one of its inputs can give it back with a
     // part of another. Who gives it a value of its own looks at this too.
-    if !in_std {
-        for index in 1..m.bodies.len {
-            let body = m.bodies[index];
-            if body.root == 0 || !body.is_function || body.scheme.variables.len == 0 || uniq::readerOwnMask(m, body.binding) == 0 || members.contains(index as! u32) { continue; }
-            members.push(index as! u32);
-        }
+    for index in 1..m.bodies.len {
+        let body = m.bodies[index];
+        if body.root == 0 || !body.is_function || body.scheme.variables.len == 0 || uniq::readerOwnMask(m, body.binding) == 0 || members.contains(index as! u32) { continue; }
+        members.push(index as! u32);
     }
     var shown: u32[>..<] = [];
-    // A container of the standard library can leave a value that it gives back
-    // in a slot that is no longer in use, so its reads are not marked.
-    if !in_std { for node, index in m.nodes { if node.tag == core::Tag.reference && node.borrow > core::is_borrowed { shown.push(index as! u32); } } }
+    for node, index in m.nodes { if node.tag == core::Tag.reference && node.borrow > core::is_borrowed { shown.push(index as! u32); } }
     for index in 1..m.bodies.len {
         if m.bodies[index].lent_result == core::not_borrowed || members.contains(index as! u32) { continue; }
         m.bodies[index].lent_result = core::not_borrowed;
     }
     var pass = Pass { stop: stop, .. };
-    if !in_std { for index in 1..m.nodes.len { showLent(pass, m, index as! u32, shown, std); showKept(pass, m, index as! u32); } }
+    for index in 1..m.nodes.len { showLent(pass, m, index as! u32, shown); showKept(pass, m, index as! u32); }
     for kept in pass.kept { shown.push(kept.part); }
     if !needed && shown.len == 0 && members.len == 0 { return Error.none; }
     if shown.len != 0 || members.len != 0 { uniq::sharingTypes(m, pass.kinds); }

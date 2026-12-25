@@ -571,7 +571,7 @@ diffs across all 132 fixtures; only `effect_rows` (-13,378 total) and
 `type_nodes` (-17,178 total) strictly decreased on 121 fixtures.
 
 Stores of an owner in its place (25 December 2026) re-recorded the Wasm bytes
-of `direct/carried_owners.sq` (7513 -> 7524) and
+of `direct/carried_owners.sq` (7482 -> 7493) and
 `direct/nested_updates_indexed.sq` (6220 -> 6242): an update of an array
 element lowers `escape_min_slot` only if it brings an owner that was not in
 that place before. All exit codes, diagnostics, and frontend counters are

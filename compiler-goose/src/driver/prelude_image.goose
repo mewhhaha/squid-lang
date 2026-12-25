@@ -47,7 +47,7 @@ type Symbol=squid_reuse_frozen_dependency::Symbol;
 type Frozen=squid_reuse_frozen_dependency::FrozenDependency;
 let ok=Error.none;
 let magic:const u8[:]="SQPRL2\0\0";
-let table_count:i64=78;
+let table_count:i64=79;
 let dir_offset:i64=104;
 let header_end:i64=dir_offset+table_count*24;
 
@@ -182,6 +182,7 @@ fn tables(packet:u8[>..<]&,image:const u8[:],lengths:const u32[:],text:const u8[
     cursor.table(packet,cv.handle_effects);
     cursor.table(packet,cv.dispatch_signatures);
     cursor.table(packet,cv.type_tags);
+    cursor.table(packet,cv.invariants);
     cursor.table(packet,cv.sparks);
     cursor.table(packet,cv.kernels);
     cursor.table(packet,cv.processes);
@@ -201,7 +202,7 @@ fn prepareLoaded(source:project::Project&,output:const u8[:],worker:const u8[:])
     assert(fieldCount<squid_reuse_principal_interface::Interface>()==17);
     assert(fieldCount<squid_check_frozen_types::Graph>()==6);
     assert(fieldCount<squid_check_frozen_types::PatternGraph>()==2);
-    assert(fieldCount<squid_check_core::Module>()==53);
+    assert(fieldCount<squid_check_core::Module>()==54);
     assert(fieldCount<squid_check_core::Types>()==5);
     assert(fieldCount<squid_check_core::EffectRows>()==3);
     if source.diagnostics.len!=0 || source.units.len!=1 || source.prelude_unit!=1 {return false,ok;}

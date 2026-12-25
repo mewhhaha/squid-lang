@@ -1,0 +1,15 @@
+// rejects: own_argument
+func bad (flag: Bool): U32 =>
+  let box = if flag then $Just #[1u32, 2u32] else $Nothing
+  let leaked = case box of
+    $Just xs => xs
+    $Nothing => #[0u32]
+  let moved = case box of
+    $Just ys =>
+      ys := self.push 9u32
+      return ys.length
+    $Nothing =>
+      return 0u32
+  return leaked.length + moved
+
+io main (): U32 => bad true

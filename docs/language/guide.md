@@ -517,6 +517,25 @@ that is never read inside that block is rejected with `dead_rebinding`. Rebind
 with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
+A loop inside such a block cannot change an array from outside it either. The
+compiler reports `outer_update`. Build the array in the block and return it:
+
+```squid
+func evens (limit: U32): #[U32] =>
+  let found = do:
+    let kept: #[U32] = #[]
+    for i in 0..limit:
+      if i % 2 == 0: kept := self.push i
+    return kept
+  return found
+```
+
+To add to an array that exists already, start with `@copy` of it inside the
+block, or leave out the `do:`.
+
+The same holds for `region:`. Loops over a producer such as `xs.iter` or
+`(0..6).step 2` are not checked yet, and still change the outer value.
+
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
 `region:` or a field of a `#for ... in #fields` builder); a loop creates no new result scope. `break` / `break[label]`
 exits the target loop and carries its latest local values into the statements
@@ -2190,6 +2209,26 @@ the source, while `continue` asks for the next item. The compiler handles
 the consumer state and stop signal. Inside the producer, `return ()`
 finishes the source early.
 
+For byte input, `bytes.byte_offsets needle input` produces the positions
+of matching bytes. `bytes.lines input` yields borrowed lines without
+copying them. To parse unsigned decimals, `bytes.u32_lines input` yields
+one `Maybe U32` per line. A blank line, invalid digit or overflow gives
+`$Nothing`. A final newline does not add a row.
+
+```squid
+import * as bytes from "std/bytes"
+
+func sum_valid (input: &[U8]): U32 =>
+  let total = 0u32
+  for $Just n in bytes.u32_lines input:
+    total := self + n
+  return total
+```
+
+The loop skips invalid rows. To stop at the first one, use
+`bytes.fold_u32_lines input 0u32 (func sum -> n => sum + n)`. It returns
+`$Nothing` as soon as parsing fails.
+
 Supply a function after `produce` to transform or consume the source.
 The function receives the whole source once. Here `doubled` uses `iter.map`
 to transform each item lazily. The eager builder `iter.collect_array` runs
@@ -2514,6 +2553,30 @@ times (`#[row.copy | _ <- 0..3]` makes three), and for a stream or a function
 that gives `row` each time it is asked, such as `iter.repeat 3 row`. To close
 a gap in an array of arrays, use `rows.swap`, which copies no row:
 `rows[to] := rows[from]` leaves one row in two places.
+
+A helper can store a row once and still let the caller edit it. For
+example, `shelve` takes ownership of the shelf and only reads the row.
+The call below is the last use of `row`, so its storage can move into
+the shelf without a copy.
+
+```squid
+type Shelf a is data = $Shelf { rows: #[a] }
+
+func shelve (s: own Shelf a) -> (row: a): Shelf a =>
+  s.rows := self.push row
+  return s
+
+io example (n: U32): U32 =>
+  let row = #[n]
+  let shelf = shelve ($Shelf { rows: #[] }) row
+  if shelf.rows.is_empty or shelf.rows[0].is_empty: return 0
+  shelf.rows[0][0] := 12
+  return (shelf.rows.at 0).at 0
+```
+
+If `shelve` pushed `row` twice, editing one row would also change the
+other. Use `self.push (@copy row)` for the extra occurrence. A push in
+each arm of an `if` is fine when only one arm can run.
 
 A generic function that gives a value to an effect operation follows the rule
 for kept values below: with an array, the value must be a copy, or an `own`

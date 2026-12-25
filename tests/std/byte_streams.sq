@@ -1,0 +1,39 @@
+import * as bytes from "std/bytes"
+import * as test from "std/test"
+
+@[test.suite]
+test "line, field and byte producers resume at the next byte":
+  let raw = b"abc\n\n123456789\r\n\r\nz\r"
+  let input = &raw[..]
+  let $Just (first, rest) = (bytes.lines input).next else:
+    use test.holds "first line" false
+    return ()
+  use test.eq "first length" 3u32 first.length
+  use test.eq "cached LF, CRLF and final standalone CR" #[0u32, 9, 0, 2] #[row.length | row <- rest]
+  use test.eq "LF positions" #[3u32, 4, 15, 17] (collect (bytes.byte_offsets 10u8 input))
+
+  let fields = b",x,,"
+  let $Just (_, tail) = (bytes.split_byte_view ',' fields).next else:
+    use test.holds "first field" false
+    return ()
+  use test.eq "keep trailing empty fields" #[1u32, 0, 0] #[field.length | field <- tail]
+
+@[test.suite]
+test "number lines report one result per row and strict folds stop on errors":
+  let numbers = b"123\n000\n456\n999\n000\n42x\n000\n001\n\n4294967295\r\n4294967296\n7"
+  let parsed: #[Maybe U32] = collect (bytes.u32_lines numbers)
+  use test.eq "full block, mixed block and tail" #[
+    $Just 123u32, $Just 0, $Just 456, $Just 999, $Just 0, $Nothing,
+    $Just 0, $Just 1, $Nothing, $Just 4294967295, $Nothing, $Just 7
+  ] parsed
+
+  let invalid = b"123\n234\n345\n456\n5\r\n\n999"
+  let guarded = func (state: own #[U32]) -> value =>
+    use test.holds "no callbacks past the invalid row" (value < 999u32)
+    return state.push value
+  use result <- bytes.fold_u32_lines invalid #[] guarded
+  use test.is_nothing "strict fold" result
+
+  let valid = b"101\n202\n303\n404\n5\r\n6"
+  let rows = bytes.fold_u32_lines valid #[] (func out -> n => out.push n)
+  use test.eq "owned accumulator" ($Just #[101u32, 202, 303, 404, 5, 6]) rows

@@ -34,17 +34,12 @@ func reverse_range (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
     if j - i <= 1:
       break
     j := self - 1
-    let t = @copy xs[i]
-    xs[i] := @copy xs[j]
-    xs[j] := t
+    xs := @storage.swap self i j
     i := self + 1
   return xs
 
 func exchange (i: U32) -> (j: U32) -> (xs: own #[?n; a]): #[?n; a] =>
-  let t = @copy xs[i]
-  xs[i] := @copy xs[j]
-  xs[j] := t
-  return xs
+  return @storage.swap xs i j
 
 func break_pattern (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
   let len = hi - lo
@@ -91,53 +86,29 @@ func choose_pivot (lo: U32) -> (hi: U32) -> (xs: #[a]): U32 where { Ord a } =>
 // The prefix preceding start is sorted. A non-leftmost leaf inherits xs[lo - 1] as its
 // lower bound. Only physical index zero needs an explicit underflow check.
 func insert (start: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
-  let i = start
-  for ever:
-    if i == hi:
-      break
-    let low = @copy xs[i]
+  for i in start..hi:
     let j = i
-    i := self + 1
-    if i < hi:
-      let high = @copy xs[i]
-      if is_less high low:
-        let t = high
-        high := low
-        low := t
-      // Shift once by two wherever both incoming keys precede the prefix.
-      for ever:
-        if j == 0:
-          break
-        if not (is_less high xs[j - 1]):
-          break
-        xs[j + 1] := @copy xs[j - 1]
-        j := self - 1
-      xs[j + 1] := high
-      i := self + 1
     for ever:
       if j == 0:
         break
-      if not (is_less low xs[j - 1]):
+      if not (is_less xs[j] xs[j - 1]):
         break
-      xs[j] := @copy xs[j - 1]
+      xs := @storage.swap self (j - 1) j
       j := self - 1
-    xs[j] := low
   return xs
 
 func sift (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   let root = start
-  let key = @copy xs[base + start]
   for ever:
     if root >= (len >> 1):
       break
     let child = 2 * root + 1
     if child + 1 < len and is_less xs[base + child] xs[base + child + 1]:
       child := self + 1
-    if not (is_less key xs[base + child]):
+    if not (is_less xs[base + root] xs[base + child]):
       break
-    xs[base + root] := @copy xs[base + child]
+    xs := @storage.swap self (base + root) (base + child)
     root := child
-  xs[base + root] := key
   return xs
 
 func heap_sort (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
@@ -164,35 +135,17 @@ pub func sort (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   if n <= 24:
     if n < 4:
       return insert 0 n xs
-    // Sort four cached values before inserting the remaining pairs.
-    let a0 = @copy xs[0]
-    let a1 = @copy xs[1]
-    let a2 = @copy xs[2]
-    let a3 = @copy xs[3]
-    if is_less a1 a0:
-      let t = a0
-      a0 := a1
-      a1 := t
-    if is_less a3 a2:
-      let t = a2
-      a2 := a3
-      a3 := t
-    if is_less a2 a0:
-      let t = a0
-      a0 := a2
-      a2 := t
-    if is_less a3 a1:
-      let t = a1
-      a1 := a3
-      a3 := t
-    if is_less a2 a1:
-      let t = a1
-      a1 := a2
-      a2 := t
-    xs[0] := a0
-    xs[1] := a1
-    xs[2] := a2
-    xs[3] := a3
+    // Sort four elements in place before inserting the rest.
+    if is_less xs[1] xs[0]:
+      xs := @storage.swap self 0 1
+    if is_less xs[3] xs[2]:
+      xs := @storage.swap self 2 3
+    if is_less xs[2] xs[0]:
+      xs := @storage.swap self 0 2
+    if is_less xs[3] xs[1]:
+      xs := @storage.swap self 1 3
+    if is_less xs[2] xs[1]:
+      xs := @storage.swap self 1 2
     return insert 4 n xs
 
   // Check a monotone prefix. Random inputs leave this scan after a few keys.
@@ -244,7 +197,7 @@ func pdq (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   let n = xs.length
   // One suspended (lo, hi-exclusive, bad) triple per nested smaller side.
   // Each descent at least halves the remaining length, so 32 triples suffice.
-  let frames = @array.fill 96 0
+  let frames: #[96; U32] = @array.fill 96 0
   let sp: U32 = 0
   let lo: U32 = 0
   let hi = n
@@ -256,52 +209,45 @@ func pdq (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
         xs := insert (lo + 1) hi self
     else:
       let pivot_index = choose_pivot lo hi xs
-      let pivot = @copy xs[pivot_index]
-      if lo > 0 and not (is_less xs[lo - 1] pivot):
+      if lo > 0 and not (is_less xs[lo - 1] xs[pivot_index]):
         // The predecessor bounds this range. Compact the minimum class.
         let begin = lo
         for i in lo .. hi:
-          if not (is_less pivot xs[i]):
+          if not (is_less xs[lo - 1] xs[i]):
             if i != begin:
-              let value = @copy xs[i]
-              xs[i] := @copy xs[begin]
-              xs[begin] := value
+              xs := @storage.swap self i begin
             begin := self + 1
         if begin > lo:
           lo := begin
           continue
 
-      // Leave a hole at lo. The saved pivot fills its final slot after the scan.
+      // Place the pivot at lo while partitioning lo+1..hi, then swap it into its cut slot.
       if pivot_index != lo:
-        xs[pivot_index] := @copy xs[lo]
+        xs := @storage.swap self lo pivot_index
       let first = lo + 1
       let last = hi
       let already_partitioned = true
       for ever:
         if first >= last:
           break
-        if is_less xs[first] pivot:
+        if is_less xs[first] xs[lo]:
           first := self + 1
         else:
           for ever:
             last := self - 1
             if first == last:
               break
-            if is_less xs[last] pivot:
-              let left_value = @copy xs[first]
-              xs[first] := @copy xs[last]
-              xs[last] := left_value
+            if is_less xs[last] xs[lo]:
+              xs := @storage.swap self first last
               first := self + 1
               already_partitioned := false
               break
       let cut = first - 1
       if cut != lo:
-        xs[lo] := @copy xs[cut]
-      xs[cut] := pivot
+        xs := @storage.swap self lo cut
       let left = cut - lo
       let right = hi - first
-      // An ordered half can be retired independently. Put the key back even
-      // if the budget expires halfway through a move.
+      // An ordered half can be retired independently.
       if already_partitioned:
         for side in 0 .. 2:
           let begin = if side == 0 then lo else first
@@ -310,21 +256,18 @@ func pdq (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
           let finished = true
           if end > begin:
             for i in (begin + 1) .. end:
-              let key = @copy xs[i]
               let j = i
               for ever:
                 if j == begin:
                   break
-                if not (is_less key xs[j - 1]):
+                if not (is_less xs[j] xs[j - 1]):
                   break
                 if shifts == 0:
                   finished := false
                   break
-                xs[j] := @copy xs[j - 1]
+                xs := @storage.swap self (j - 1) j
                 j := self - 1
                 shifts := self - 1
-              if j != i:
-                xs[j] := key
               if not finished:
                 break
           if finished:
@@ -403,53 +346,29 @@ func choose_pivot_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: #[a]
 // The prefix preceding start is sorted. A non-leftmost leaf inherits xs[lo - 1] as its
 // lower bound. Only physical index zero needs an explicit underflow check.
 func insert_by (cmp: a -> a -> I32) -> (start: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
-  let i = start
-  for ever:
-    if i == hi:
-      break
-    let low = @copy xs[i]
+  for i in start..hi:
     let j = i
-    i := self + 1
-    if i < hi:
-      let high = @copy xs[i]
-      if cmp high low < 0i32:
-        let t = high
-        high := low
-        low := t
-      // Shift once by two wherever both incoming keys precede the prefix.
-      for ever:
-        if j == 0:
-          break
-        if cmp high xs[j - 1] >= 0i32:
-          break
-        xs[j + 1] := @copy xs[j - 1]
-        j := self - 1
-      xs[j + 1] := high
-      i := self + 1
     for ever:
       if j == 0:
         break
-      if cmp low xs[j - 1] >= 0i32:
+      if cmp xs[j] xs[j - 1] >= 0i32:
         break
-      xs[j] := @copy xs[j - 1]
+      xs := @storage.swap self (j - 1) j
       j := self - 1
-    xs[j] := low
   return xs
 
 func sift_by (cmp: a -> a -> I32) -> (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] =>
   let root = start
-  let key = @copy xs[base + start]
   for ever:
     if root >= (len >> 1):
       break
     let child = 2 * root + 1
     if child + 1 < len and cmp xs[base + child] xs[base + child + 1] < 0i32:
       child := self + 1
-    if cmp key xs[base + child] >= 0i32:
+    if cmp xs[base + root] xs[base + child] >= 0i32:
       break
-    xs[base + root] := @copy xs[base + child]
+    xs := @storage.swap self (base + root) (base + child)
     root := child
-  xs[base + root] := key
   return xs
 
 func heap_sort_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
@@ -557,7 +476,7 @@ func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
   let n = xs.length
   // One suspended (lo, hi-exclusive, bad) triple per nested smaller side.
   // Each descent at least halves the remaining length, so 32 triples suffice.
-  let frames = @array.fill 96 0
+  let frames: #[96; U32] = @array.fill 96 0
   let sp: U32 = 0
   let lo: U32 = 0
   let hi = n
@@ -570,24 +489,21 @@ func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
         xs := insert_by cmp (lo + 1) hi self
     else:
       let pivot_index = choose_pivot_by cmp lo hi xs
-      let pivot = @copy xs[pivot_index]
-      if lo > 0 and cmp xs[lo - 1] pivot >= 0i32:
+      if lo > 0 and cmp xs[lo - 1] xs[pivot_index] >= 0i32:
         // The predecessor bounds this range. Compact the minimum class.
         let begin = lo
         for i in lo .. hi:
-          if cmp pivot xs[i] >= 0i32:
+          if cmp xs[lo - 1] xs[i] >= 0i32:
             if i != begin:
-              let value = @copy xs[i]
-              xs[i] := @copy xs[begin]
-              xs[begin] := value
+              xs := @storage.swap self i begin
             begin := self + 1
         if begin > lo:
           lo := begin
           continue
 
-      // Leave a hole at lo. The saved pivot fills its final slot after the scan.
+      // Place the pivot at lo while partitioning lo+1..hi, then swap it into its cut slot.
       if pivot_index != lo:
-        xs[pivot_index] := @copy xs[lo]
+        xs := @storage.swap self lo pivot_index
       let first = lo + 1
       let last = hi
       let already_partitioned = true
@@ -595,7 +511,7 @@ func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
         if first == last:
           break
         for ever:
-          if cmp xs[first] pivot >= 0i32:
+          if cmp xs[first] xs[lo] >= 0i32:
             break
           first := self + 1
           if first == last:
@@ -606,21 +522,17 @@ func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
           last := self - 1
           if first == last:
             break
-          if cmp xs[last] pivot < 0i32:
-            let l = @copy xs[first]
-            xs[first] := @copy xs[last]
-            xs[last] := l
+          if cmp xs[last] xs[lo] < 0i32:
+            xs := @storage.swap self first last
             first := self + 1
             already_partitioned := false
             break
       let cut = first - 1
       if cut != lo:
-        xs[lo] := @copy xs[cut]
-      xs[cut] := pivot
+        xs := @storage.swap self lo cut
       let left = cut - lo
       let right = hi - first
-      // An ordered half can be retired independently. Put the key back even
-      // if the budget expires halfway through a move.
+      // An ordered half can be retired independently.
       if already_partitioned:
         for side in 0 .. 2:
           let begin = if side == 0 then lo else first
@@ -629,21 +541,18 @@ func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
           let finished = true
           if end > begin:
             for i in (begin + 1) .. end:
-              let key = @copy xs[i]
               let j = i
               for ever:
                 if j == begin:
                   break
-                if cmp key xs[j - 1] >= 0i32:
+                if cmp xs[j] xs[j - 1] >= 0i32:
                   break
                 if shifts == 0:
                   finished := false
                   break
-                xs[j] := @copy xs[j - 1]
+                xs := @storage.swap self (j - 1) j
                 j := self - 1
                 shifts := self - 1
-              if j != i:
-                xs[j] := key
               if not finished:
                 break
           if finished:
@@ -710,15 +619,12 @@ pub func sort_stable_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
       break
     let stop = if n - start < run then n else start + run
     for i in (start + 1)..stop:
-      let key = @copy xs[i]
       let j = i
       for ever:
-        if j <= start or cmp key xs[j - 1] >= 0i32:
+        if j <= start or cmp xs[j] xs[j - 1] >= 0i32:
           break
-        xs[j] := @copy xs[j - 1]
+        xs := @storage.swap self (j - 1) j
         j := self - 1
-      if j != i:
-        xs[j] := key
     start := self + run
   if n <= run:
     return xs
@@ -810,7 +716,6 @@ pub func select_nth (k: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
       xs := insert (lo + 1) hi self
       return xs
     let pivot_index = choose_pivot lo hi xs
-    let pivot = @copy xs[pivot_index]
     xs := exchange lo pivot_index self
     let lt = lo
     let gt = hi - 1
@@ -818,7 +723,7 @@ pub func select_nth (k: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
     for ever:
       if i > gt:
         break
-      case Ord.cmp xs[i] pivot of
+      case Ord.cmp xs[i] xs[lt] of
         $ord.Less =>
           xs := exchange lt i self
           lt := self + 1

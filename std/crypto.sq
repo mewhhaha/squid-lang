@@ -216,7 +216,7 @@ pub func fnv1a_64 (input: &[U8]): U64 =>
 // SHA-256 (FIPS 180-4), HMAC-SHA256 (RFC 2104), and HKDF-SHA256 (RFC 5869)
 // ---------------------------------------------------------------------------
 
-const SHA256_K: #[U32] = #[
+const SHA256_K: #[64; U32] = #[
   0x428a2f98u32, 0x71374491u32, 0xb5c0fbcfu32, 0xe9b5dba5u32,
   0x3956c25bu32, 0x59f111f1u32, 0x923f82a4u32, 0xab1c5ed5u32,
   0xd807aa98u32, 0x12835b01u32, 0x243185beu32, 0x550c7dc3u32,
@@ -238,8 +238,8 @@ const SHA256_K: #[U32] = #[
 @[inline]
 func rotr32 (x: U32) -> (k: U32): U32 => U32.rotate_right x k
 
-func sha256_compress (h: own #[U32]) -> (block: &[U8]) -> (offset: U32): #[U32] =>
-  let w: #[U32] = @array.fill 64 0u32
+func sha256_compress (h: own #[8; U32]) -> (block: &[U8]) -> (offset: U32): #[8; U32] =>
+  let w: #[64; U32] = @array.fill 64 0u32
   for i in 0..16:
     let off = offset + (i << 2)
     w[i] := (block[off].to_u32 << 24)
@@ -288,7 +288,7 @@ func sha256_compress (h: own #[U32]) -> (block: &[U8]) -> (offset: U32): #[U32] 
 
 /// Compute the 32-byte SHA-256 digest of `input`. Wipes internal state buffers.
 pub func sha256 (input: &[U8]): #[U8] =>
-  let h: #[U32] = #[
+  let h: #[8; U32] = #[
     0x6a09e667u32, 0xbb67ae85u32, 0x3c6ef372u32, 0xa54ff53au32,
     0x510e527fu32, 0x9b05688cu32, 0x1f83d9abu32, 0x5be0cd19u32,
   ]
@@ -298,7 +298,7 @@ pub func sha256 (input: &[U8]): #[U8] =>
     h := sha256_compress self input (blk << 6)
   let rem_start = full_blocks << 6
   let rem = n - rem_start
-  let tail: #[U8] = @array.fill 128 0u8
+  let tail: #[128; U8] = @array.fill 128 0u8
   for i in 0..rem:
     tail[i] := input[rem_start + i]
   tail[rem] := 0x80u8
@@ -319,7 +319,7 @@ pub func sha256 (input: &[U8]): #[U8] =>
 /// Compute the 32-byte HMAC-SHA256 authentication tag for `message` under `key`.
 /// Wipes key-derived ipad/opad/inner buffers via `@crypto.zeroize`.
 pub func hmac_sha256 (key: &[U8]) -> (message: &[U8]): #[U8] =>
-  let k_block: #[U8] = @array.fill 64 0u8
+  let k_block: #[64; U8] = @array.fill 64 0u8
   if key.length > 64:
     let hashed = sha256 key
     for i in 0..32:
@@ -354,7 +354,7 @@ pub func hmac_sha256_verify (key: &[U8]) -> (message: &[U8]) -> (expected_tag: &
 /// RFC 5869 HKDF-Extract with SHA-256. Empty `salt` defaults to 32 zero bytes.
 pub func hkdf_extract_sha256 (salt: &[U8]) -> (ikm: &[U8]): #[U8] =>
   if salt.length == 0:
-    let zero_salt: #[U8] = @array.fill 32 0u8
+    let zero_salt: #[32; U8] = @array.fill 32 0u8
     let prk = hmac_sha256 (&zero_salt[..]) ikm
     @crypto.zeroize zero_salt
     return prk
@@ -368,7 +368,7 @@ pub func hkdf_expand_sha256 (prk: &[U8]) -> (info: &[U8]) -> (length: U32): Mayb
     return $Just #[]
   let n_blocks = (length + 31) >> 5
   let okm: #[U8] = Array.with_capacity length
-  let prev: #[U8] = @array.fill 32 0u8
+  let prev: #[32; U8] = @array.fill 32 0u8
   let prev_len: U32 = 0
   for counter in 1..(n_blocks + 1):
     let msg: #[U8] = Array.with_capacity (prev_len + info.length + 1)
@@ -400,12 +400,12 @@ pub func hkdf_sha256 (salt: &[U8]) -> (ikm: &[U8]) -> (info: &[U8]) -> (length: 
 // BLAKE3 (unkeyed, keyed, and derive_key; full Merkle tree for arbitrary input)
 // ---------------------------------------------------------------------------
 
-const B3_IV: #[U32] = #[
+const B3_IV: #[8; U32] = #[
   0x6a09e667u32, 0xbb67ae85u32, 0x3c6ef372u32, 0xa54ff53au32,
   0x510e527fu32, 0x9b05688cu32, 0x1f83d9abu32, 0x5be0cd19u32,
 ]
 
-const B3_PERM: #[U32] = #[2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
+const B3_PERM: #[16; 0..<16] = #[2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
 
 const B3_CHUNK_START: U32 = 1
 const B3_CHUNK_END: U32 = 2
@@ -415,7 +415,7 @@ const B3_KEYED_HASH: U32 = 16
 const B3_DERIVE_KEY_CONTEXT: U32 = 32
 const B3_DERIVE_KEY_MATERIAL: U32 = 64
 
-func b3_g (st: own #[U32]) -> (a: U32) -> (b: U32) -> (c: U32) -> (d: U32) -> (mx: U32) -> (my: U32): #[U32] =>
+func b3_g (st: own #[16; U32]) -> (a: 0..<16) -> (b: 0..<16) -> (c: 0..<16) -> (d: 0..<16) -> (mx: U32) -> (my: U32): #[16; U32] =>
   let va = st[a] + st[b] + mx
   let vd = rotr32 (st[d] ^ va) 16
   let vc = st[c] + vd
@@ -430,7 +430,7 @@ func b3_g (st: own #[U32]) -> (a: U32) -> (b: U32) -> (c: U32) -> (d: U32) -> (m
   st[d] := vd
   return st
 
-func b3_round (st: own #[U32]) -> (m: &[U32]): #[U32] =>
+func b3_round (st: own #[16; U32]) -> (m: &[16; U32]): #[16; U32] =>
   st := b3_g self 0 4 8 12 m[0] m[1]
   st := b3_g self 1 5 9 13 m[2] m[3]
   st := b3_g self 2 6 10 14 m[4] m[5]
@@ -441,21 +441,17 @@ func b3_round (st: own #[U32]) -> (m: &[U32]): #[U32] =>
   st := b3_g self 3 4 9 14 m[14] m[15]
   return st
 
-func b3_compress (cv: &[U32]) -> (m_in: &[U32]) -> (counter: U64) -> (block_len: U32) -> (flags: U32): #[U32] =>
-  let st: #[U32] = #[
+func b3_compress (cv: &[8; U32]) -> (m_in: &[16; U32]) -> (counter: U64) -> (block_len: U32) -> (flags: U32): #[16; U32] =>
+  let st: #[16; U32] = #[
     cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
     B3_IV[0], B3_IV[1], B3_IV[2], B3_IV[3],
     counter.to_u32, (counter >> 32u64).to_u32, block_len, flags,
   ]
-  let m: #[U32] = Array.with_capacity 16
-  for i in 0..16:
-    m := self.push m_in[i]
+  let m: #[16; U32] = @array.generate 16 (func i => m_in[i])
   for r in 0..7:
     st := b3_round self (&m[..])
     if r < 6:
-      let next_m: #[U32] = Array.with_capacity 16
-      for i in 0..16:
-        next_m := self.push m[B3_PERM[i]]
+      let next_m: #[16; U32] = @array.generate 16 (func i => m[B3_PERM[i]])
       m := next_m
   @crypto.zeroize m
   for i in 0..8:
@@ -463,40 +459,35 @@ func b3_compress (cv: &[U32]) -> (m_in: &[U32]) -> (counter: U64) -> (block_len:
     st[i + 8] := st[i + 8] ^ cv[i]
   return st
 
-func b3_words_from_slice (input: &[U8]) -> (start: U32) -> (len: U32): #[U32] =>
-  let block: #[U8] = @array.fill 64 0u8
+func b3_words_from_slice (input: &[U8]) -> (start: U32) -> (len: U32): #[16; U32] =>
+  let block: #[64; U8] = @array.fill 64 0u8
   for i in 0..len:
     block[i] := input[start + i]
-  let words: #[U32] = Array.with_capacity 16
-  let bv = &block[..]
+  let words: #[16; U32] = @array.fill 16 0u32
   for i in 0..16:
-    words := self.push (bytes.read_u32_le_view (i << 2) bv)
+    words[i] := bytes.read_u32_le_view (i << 2) (&block[..])
   @crypto.zeroize block
   return words
 
-func b3_first8 (st: own #[U32]): #[U32] =>
-  let out: #[U32] = #[st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]]
+func b3_first8 (st: own #[16; U32]): #[8; U32] =>
+  let out: #[8; U32] = #[st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]]
   @crypto.zeroize st
   return out
 
-func b3_parent_cv (key_words: &[U32]) -> (left: &[U32]) -> (right: &[U32]) -> (base_flags: U32) -> (is_root: Bool): #[U32] =>
-  let m: #[U32] = Array.with_capacity 16
-  for i in 0..8:
-    m := self.push left[i]
-  for i in 0..8:
-    m := self.push right[i]
+func b3_parent_cv (key_words: &[8; U32]) -> (left: &[8; U32]) -> (right: &[8; U32]) -> (base_flags: U32) -> (is_root: Bool): #[8; U32] =>
+  let m: #[16; U32] = @array.generate 16 (func i => if i < 8 then left[i] else right[i - 8])
   let flags = base_flags | B3_PARENT | (if is_root then B3_ROOT else 0u32)
   let st = b3_compress key_words (&m[..]) 0u64 64u32 flags
   @crypto.zeroize m
   return b3_first8 st
 
-func b3_chunk_cv (key_words: &[U32]) -> (base_flags: U32) -> (input: &[U8]) -> (start: U32) -> (chunk_len: U32) -> (chunk_idx: U64) -> (is_root: Bool): #[U32] =>
-  let cv: #[U32] = #[
+func b3_chunk_cv (key_words: &[8; U32]) -> (base_flags: U32) -> (input: &[U8]) -> (start: U32) -> (chunk_len: U32) -> (chunk_idx: U64) -> (is_root: Bool): #[8; U32] =>
+  let cv: #[8; U32] = #[
     key_words[0], key_words[1], key_words[2], key_words[3],
     key_words[4], key_words[5], key_words[6], key_words[7],
   ]
   if chunk_len == 0:
-    let zero_m: #[U32] = @array.fill 16 0u32
+    let zero_m: #[16; U32] = @array.fill 16 0u32
     let flags = base_flags | B3_CHUNK_START | B3_CHUNK_END | (if is_root then B3_ROOT else 0u32)
     let st = b3_compress (&cv[..]) (&zero_m[..]) chunk_idx 0u32 flags
     @crypto.zeroize cv
@@ -518,14 +509,14 @@ func b3_chunk_cv (key_words: &[U32]) -> (base_flags: U32) -> (input: &[U8]) -> (
     offset := self + blen
   return cv
 
-func blake3_with_key_words (key_words: &[U32]) -> (base_flags: U32) -> (input: &[U8]): #[U8] =>
+func blake3_with_key_words (key_words: &[8; U32]) -> (base_flags: U32) -> (input: &[U8]): #[U8] =>
   let n = input.length
-  let root_cv: #[U32] = #[]
+  let root_cv: #[8; U32] = @array.fill 8 0u32
   if n <= 1024:
     root_cv := b3_chunk_cv key_words base_flags input 0 n 0u64 true
   else:
     // Flat stack of up to 64 chaining values (8 U32 words each)
-    let stack: #[U32] = @array.fill 512 0u32
+    let stack: #[512; U32] = @array.fill 512 0u32
     let depth: U32 = 0
     let total_chunks = (n + 1023) >> 10
     for c in 0..total_chunks:
@@ -539,7 +530,11 @@ func blake3_with_key_words (key_words: &[U32]) -> (base_flags: U32) -> (input: &
             break
           depth := self - 1
           let off = depth << 3
-          let next = b3_parent_cv key_words (&stack[off..off + 8]) (&cv[..]) base_flags false
+          let parent_left: #[8; U32] = @array.fill 8 0u32
+          for k in 0..8:
+            parent_left[k] := stack[off + k]
+          let next = b3_parent_cv key_words (&parent_left[..]) (&cv[..]) base_flags false
+          @crypto.zeroize parent_left
           for k in 0..8:
             cv[k] := next[k]
           @crypto.zeroize next
@@ -557,12 +552,16 @@ func blake3_with_key_words (key_words: &[U32]) -> (base_flags: U32) -> (input: &
           depth := self - 1
           let off = depth << 3
           let is_root = depth == 0
-          let next = b3_parent_cv key_words (&stack[off..off + 8]) (&cv[..]) base_flags is_root
+          let parent_left: #[8; U32] = @array.fill 8 0u32
+          for k in 0..8:
+            parent_left[k] := stack[off + k]
+          let next = b3_parent_cv key_words (&parent_left[..]) (&cv[..]) base_flags is_root
+          @crypto.zeroize parent_left
           for k in 0..8:
             cv[k] := next[k]
           @crypto.zeroize next
         for k in 0..8:
-          root_cv := self.push cv[k]
+          root_cv[k] := cv[k]
         @crypto.zeroize cv
     @crypto.zeroize stack
   let out: #[U8] = Array.with_capacity 32
@@ -580,9 +579,7 @@ pub func blake3 (input: &[U8]): #[U8] =>
 pub func blake3_keyed (key: &[U8]) -> (input: &[U8]): Maybe #[U8] =>
   if key.length != 32:
     return $Nothing
-  let key_words: #[U32] = Array.with_capacity 8
-  for i in 0..8:
-    key_words := self.push (bytes.read_u32_le_view (i << 2) key)
+  let key_words: #[8; U32] = @array.generate 8 (func i => bytes.read_u32_le_view (i << 2) key)
   let out = blake3_with_key_words (&key_words[..]) B3_KEYED_HASH input
   @crypto.zeroize key_words
   return $Just out
@@ -590,10 +587,9 @@ pub func blake3_keyed (key: &[U8]) -> (input: &[U8]): Maybe #[U8] =>
 /// Official BLAKE3 key derivation (`derive_key(context, key_material) -> 32-byte key`).
 pub func blake3_derive_key (context: String) -> (material: &[U8]): #[U8] =>
   let ctx_key = blake3_with_key_words (&B3_IV[..]) B3_DERIVE_KEY_CONTEXT context.as_bytes
-  let key_words: #[U32] = Array.with_capacity 8
-  let kv = &ctx_key[..]
+  let key_words: #[8; U32] = @array.fill 8 0u32
   for i in 0..8:
-    key_words := self.push (bytes.read_u32_le_view (i << 2) kv)
+    key_words[i] := bytes.read_u32_le_view (i << 2) (&ctx_key[..])
   @crypto.zeroize ctx_key
   let derived = blake3_with_key_words (&key_words[..]) B3_DERIVE_KEY_MATERIAL material
   @crypto.zeroize key_words
@@ -641,7 +637,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
       return case resp of
         $Ok raw =>
           case sys_wire.get_bytes (&raw[..]) 0 of
-            $Just (buf, _) => @copy buf
+            $Just (buf, _) => buf
             $Nothing => #[]
         $Err _ => #[]
     func hmac_sha256 (key, msg) =>
@@ -651,7 +647,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
       return case resp of
         $Ok raw =>
           case sys_wire.get_bytes (&raw[..]) 0 of
-            $Just (buf, _) => @copy buf
+            $Just (buf, _) => buf
             $Nothing => #[]
         $Err _ => #[]
     func blake3 input =>
@@ -660,7 +656,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
       return case resp of
         $Ok raw =>
           case sys_wire.get_bytes (&raw[..]) 0 of
-            $Just (buf, _) => @copy buf
+            $Just (buf, _) => buf
             $Nothing => #[]
         $Err _ => #[]
     func hkdf_sha256 (salt, ikm, info, len) =>
@@ -672,7 +668,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
       return case resp of
         $Ok raw =>
           case sys_wire.get_bytes (&raw[..]) 0 of
-            $Just (buf, _) => $Just (@copy buf)
+            $Just (buf, _) => $Just buf
             $Nothing => $Nothing
         $Err _ => $Nothing
     func ct_eq (a, b) =>
@@ -691,7 +687,7 @@ pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wi
       return case resp of
         $Ok raw =>
           case sys_wire.get_bytes (&raw[..]) 0 of
-            $Just (buf, _) => @copy buf
+            $Just (buf, _) => buf
             $Nothing => #[]
         $Err _ => #[]
   return use @handle system body

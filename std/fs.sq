@@ -109,7 +109,7 @@ pub type Fs is effect = {
 pub func read_string (p: own String): Result [String, FsError] ! { Fs } =>
   use res <- Fs.read_file p
   return case res of
-    $Err e => $Err (@copy e)
+    $Err e => $Err e
     $Ok raw =>
       case String.from_bytes raw of
         $Just s => $Ok s
@@ -117,13 +117,11 @@ pub func read_string (p: own String): Result [String, FsError] ! { Fs } =>
 
 /// Write a UTF-8 `String` to `p`, creating or truncating the file.
 pub func write_string (p: own String) -> (content: String): Result [Unit, FsError] ! { Fs } =>
-  use res <- Fs.write_file (p, content.to_bytes)
-  return @copy res
+  return use Fs.write_file (p, content.to_bytes)
 
 /// Append a UTF-8 `String` to `p`, creating the file if it does not exist.
 pub func append_string (p: own String) -> (content: String): Result [Unit, FsError] ! { Fs } =>
-  use res <- Fs.append_file (p, content.to_bytes)
-  return @copy res
+  return use Fs.append_file (p, content.to_bytes)
 
 // ---------------------------------------------------------------------------
 // Pure in-memory MemoryFs for zero-IO testing
@@ -256,7 +254,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
         if not (dirs.contains par):
           return $Err $NotFound
       let merged: #[U8] = case mem_lookup_file np files of
-        $Just prev => bytes.extend_view (&content[..]) (@copy prev)
+        $Just prev => bytes.extend_view (&content[..]) prev
         $Nothing => @copy content
       files := map.insert np merged self
       return $Ok ()
@@ -332,7 +330,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
         if dirs.contains ndst:
           return $Err $IsADirectory
         let content: #[U8] = case mem_lookup_file nsrc files of
-          $Just b => @copy b
+          $Just b => b
           $Nothing => #[]
         files := map.remove nsrc self
         files := map.insert ndst content self
@@ -396,7 +394,7 @@ pub func with_sys (body: Unit -> a ! { Fs, sys_wire.Sys | e }): a ! { sys_wire.S
         $Err (code, msg) => $Err (decode_fs_error code msg)
         $Ok raw =>
           case sys_wire.get_bytes (&raw[..]) 0 of
-            $Just (buf, _) => $Ok (@copy buf)
+            $Just (buf, _) => $Ok buf
             $Nothing => $Err ($Other "malformed read_file response")
     func write_file (p, content) =>
       let req = sys_wire.put_string p #[]

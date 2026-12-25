@@ -20,6 +20,7 @@ pub const sign: U32 = 6
 pub const water: U32 = 7
 pub const rubber: U32 = 8
 pub const mesh: U32 = 9
+pub const signal: U32 = 10
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 

@@ -349,6 +349,18 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
         if bound.index == binding && bound.const_hi < 0xffffffffffffffff {
             value = constrainInterval(value, Interval {0, bound.const_hi}, core::Op.less_equal);
         }
+        if bound.inv_unit != 0 && (bound.inv_unit as i64) <= units.len {
+            let du .= units[bound.inv_unit - 1];
+            if (bound.inv_index as i64) < du.invariants.len {
+                let inv = du.invariants[bound.inv_index];
+                if inv.rhs_op == 0 && !inv.lhs_is_len && bound.inv_lhs_b == binding && inv.rhs1_slot == 0xffffffff {
+                    value = constrainInterval(value, Interval { inv.rhs1_const as u64, inv.rhs1_const as u64 }, invariantCmpOp(inv.cmp_op));
+                }
+                if inv.rhs_op == 0 && !inv.rhs1_is_len && bound.inv_rhs1_b == binding && inv.lhs_slot == 0xffffffff {
+                    value = constrainInterval(value, Interval { inv.lhs_const as u64, inv.lhs_const as u64 }, reversedComparison(invariantCmpOp(inv.cmp_op)));
+                }
+            }
+        }
         if bound.index == binding && bound.loop_end != 0 {
             let end = numberRangeImpl(units, m, definitions, bound.loop_end, facts[..fi], substitutions, budget, extra);
             if bound.upper_only {
@@ -582,7 +594,7 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         }
         let owner = lengthOwner(units, m, id);
         if owner != 0 { return lengthRange(units, m, definitions, n.a, facts, budget); }
-        return unknown;
+        return invariantFieldInterval(units, m, n.a, projection, false, unknown);
     }
     if n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.length {
         return lengthRange(units, m, definitions, m.children(id)[0], facts, budget);
@@ -1437,6 +1449,27 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
                 current.minimum > length.lo && current.minimum <= length.hi {
                 length.lo = current.minimum;
             }
+            if current.inv_unit != 0 && (current.inv_unit as i64) <= units.len {
+                let du .= units[current.inv_unit - 1];
+                if (current.inv_index as i64) < du.invariants.len {
+                    let inv = du.invariants[current.inv_index];
+                    if inv.lhs_is_len && current.inv_lhs_b != 0 && keepsLength(m, definitions, binding, current.inv_lhs_b) {
+                        if inv.rhs_op == 0 && inv.rhs1_slot == 0xffffffff {
+                            length = constrainInterval(length, Interval { inv.rhs1_const as u64, inv.rhs1_const as u64 }, invariantCmpOp(inv.cmp_op));
+                        } else if inv.rhs_op == 0 && inv.rhs1_is_len && current.inv_rhs1_b != 0 && current.inv_rhs1_b != binding {
+                            let ob = current.inv_rhs1_b;
+                            if ob < definitions.len && definitions[ob] != 0 {
+                                let other_iv = lengthRange(units, m, definitions, definitions[ob], facts[..fi], budget);
+                                length = constrainInterval(length, other_iv, invariantCmpOp(inv.cmp_op));
+                            }
+                        }
+                    } else if inv.rhs_op == 0 && inv.rhs1_is_len && current.inv_rhs1_b != 0 && keepsLength(m, definitions, binding, current.inv_rhs1_b) {
+                        if inv.lhs_slot == 0xffffffff {
+                            length = constrainInterval(length, Interval { inv.lhs_const as u64, inv.lhs_const as u64 }, reversedComparison(invariantCmpOp(inv.cmp_op)));
+                        }
+                    }
+                }
+            }
             if current.result_binding != 0 && binding == current.result_binding {
                 let bound = selectedLengthRange(units, m, definitions, current.result_call, LengthSelection {slot: current.result_slot as i64, ..}, facts[..fi], budget);
                 length = constrainInterval(length, bound, core::Op.equal);
@@ -1486,6 +1519,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         if !sp.present || m.projectionVariants(n.b).len == 0 || lastPathInvalidation(m, definitions, path, facts) >= 0 { return unknown; }
         let selected = [FieldRef {m.unit, projection.field}];
         var result = fieldLengthRange(units, m, definitions, n.a, selected[..], facts, budget);
+        result = invariantFieldInterval(units, m, n.a, projection, true, result);
         if path.binding == 0 { return result; }
         // Only earlier facts may constrain a bound. This also terminates
         // chains of equalities between the lengths of parallel fields.
@@ -1583,6 +1617,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             n.c == ops::opCode(ops::Op.copy) ||
             n.c == ops::opCode(ops::Op.reserve) ||
             n.c == ops::opCode(ops::Op.reverse) ||
+            n.c == ops::opCode(ops::Op.swap) ||
             n.c == ops::opCode(ops::Op.from_frozen) {
             return lengthRange(units, m, definitions, args[0], facts, budget);
         }

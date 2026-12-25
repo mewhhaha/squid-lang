@@ -642,6 +642,11 @@ io until (n: U32): U32 =>
                     for name in names:
                         self.assertEqual(cli("run", module, name, str(n)), str(total), name)
 
+    def test_array_returned_by_a_record_method(self):
+        module, _ = self.build("../../compiler-goose/tests/fixtures/collection_access", "--no-cache")
+        for entry, answer in (("run", 14), ("with_argument", 7), ("explicit_call", 7), ("unrelated", 5)):
+            self.assertEqual(cli("run", module, entry, "7"), str(answer))
+
     def test_stream_inputs_open_only_when_demanded(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/stream_inputs", "--no-cache")
         self.assertEqual(cli("run", module, "run", "0"), "7")
@@ -656,6 +661,48 @@ io until (n: U32): U32 =>
                 if n:
                     items.append(n)
                 self.assertEqual(cli("run", module, "through", str(n)), "#" + str(items))
+
+    def test_stream_driver_keeps_views_inside_nominal_captures(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/stream_inputs", "--no-cache")
+        body = named_body(wat, "readings")
+        self.assertNotIn("call_indirect", body)
+        self.assertEqual(body.count("loop "), 2)
+        for values in ([], [8, 6, 9], list(range(255, 0, -7))):
+            expected = 0
+            for value in [x + 3 for x in values] + [9, 12]:
+                expected = (31 * expected + value) & 0xFFFFFFFF
+            self.assertEqual(cli("run", module, "readings", "#" + str(values)), str(expected))
+
+    def test_nested_producer_exits_only_restore_marks_that_can_change(self):
+        src = self.work / "offsets"
+        src.with_suffix(".sq").write_text("""import * as bytes from "std/bytes"
+
+@[noinline]
+func total (input: &[U8]): U32 =>
+  return bytes.fold_matches_view 10u8 input 0u32 (func sum -> index => sum + index)
+
+io run (input: #[U8]): U32 => total input
+
+io prefix (input: #[U8]): #[U32] =>
+  let out = #[]
+  for at in bytes.byte_offsets 10u8 input:
+    out := self.push at
+    if out.length == 3:
+      return out
+  return out
+""")
+        module, wat = self.build(str(src), "--no-cache")
+        body = named_body(wat, "total")
+        self.assertIn("i8x16.bitmask", body)
+        self.assertNotIn("call_indirect", body)
+        self.assertNotIn("global.set", body)
+        for period in (1, 7, 17, 64, 128):
+            values = [97] * 65
+            offsets = list(range(period - 1, len(values), period))
+            for i in offsets:
+                values[i] = 10
+            self.assertEqual(cli("run", module, "run", "#" + str(values)), str(sum(offsets)))
+            self.assertEqual(cli("run", module, "prefix", "#" + str(values)), "#" + str(offsets[:3]))
 
     def test_skip_counts_items_in_forward_reverse_and_stepped_ranges(self):
         ranges = ROOT / "compiler-goose/tests/fixtures/stream_ranges.sq"

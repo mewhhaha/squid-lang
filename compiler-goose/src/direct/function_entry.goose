@@ -1133,8 +1133,6 @@ recursive fn scanBodyObservesFloatBits(
                         saw_non_canon_risk = true;
                         return false;
                     }
-                    if rtag == types::Tag.array && (sp.value == "load_u32_le" || sp.value == "load_u64_le" ||
-                        sp.value == "store_u32_le" || sp.value == "store_u64_le") { return false; }
                     if isSafeBuiltinFloatProject(sp.value) { return false; }
                 }
             }
@@ -4341,9 +4339,14 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         for parameter, at in body_parameters {
             let pval = g.s.vals[inputs.start + at];
             bindPut(g, f, parameter.binding, pval);
+            recordDomainMask(g, f, pval);
             if at < 32 && ((own_mask >> (at as u32)) & 1) != 0 {
                 intmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
-                if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, m.binding(parameter.binding).ty, pval.ty) {
+                let param_core_ty = m.binding(parameter.binding).ty;
+                if !body.exported && !storage::isShared(m.types, param_core_ty) {
+                    recordMutable(g, f, pval);
+                }
+                if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                     intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
                 }
             }

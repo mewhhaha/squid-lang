@@ -228,12 +228,15 @@ fn cursorStep(units: const Module[:], m: const Module&, definitions: const u32[:
     return added && amount == 1 && local(m, base) == cursor;
 }
 
-fn boundedCursor(units: const Module[:], m: const Module&, definitions: const u32[:],
-                 id: u32, carry: core::LoopCarry) -> bool {
+fn boundedCursorCarry(units: const Module[:], m: const Module&, definitions: const u32[:],
+                      id: u32, carry: core::LoopCarry, ordinal: i64) -> bool {
     let zero, known = sameConstU32(m, definitions, directDefinition(m, definitions, carry.incoming));
     if !known || zero != 0 { return false; }
-    var budget: i64 = 8192;
-    if skipsIteration(m, id, budget) { return false; }
+    for node, idx in m.nodes {
+        if node.tag != core::Tag.break_ || node.a != id || node.op != core::Op.continue_ { continue; }
+        let args = m.breakValues(idx as u32);
+        if ordinal >= args.len || !cursorStep(units, m, definitions, local(m, args[ordinal]), carry.iteration) { return false; }
+    }
     if cursorStep(units, m, definitions, carry.backedge, carry.iteration) { return true; }
     for merge in m.merges {
         if merge.result == carry.backedge {
