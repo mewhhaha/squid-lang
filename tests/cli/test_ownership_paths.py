@@ -76,6 +76,8 @@ io run (n: U32): U32 =>
             self.assertEqual(cli("run", self.module, "jumps", str(n)), f"#{changed}")
             copies = [(n + delta) & 0xffffffff for delta in (0, 1, 1, 2, 3, 5)] + [0]
             self.assertEqual(cli("run", self.module, "generic_rows", str(n)), f"#{copies}")
+            edited = [(n + delta) & 0xffffffff for delta in range(4)]
+            self.assertEqual(cli("run", self.module, "edited_copies", str(n)), f"#{edited}")
 
         source = """func supply (row: #[U32]): [#[U32]] => produce:
   yield row
@@ -178,6 +180,152 @@ io run (n: U32): U32 =>
                     self.compile(unique.replace("BEFORE", "").replace("OBSERVE", "(rows.at 0).at 0"), "aliased_update")
                     past = unique.replace("BEFORE", "let alias = rows.at 0\n  let value = alias.at 0")
                     self.compile(past.replace("OBSERVE", "value"))
+                    self.assertEqual(cli("run", self.module, "run", "7"), "82")
+
+    def test_temporary_row_requires_a_deep_owner(self):
+        source = """io run (n: U32): U32 =>
+  let x = #[n]
+  let row = READ
+  if row.is_empty: return 0
+  row[0] := 12
+  return 10 * (x.at 0) + (row.at 0)
+"""
+        for read in ("(#[ITEM, ITEM]).at 0", "(@copy ~[ITEM]).at 0",
+                     "@array.get #[ITEM] 0u32", "@storage.read ~[ITEM] 0u32"):
+            with self.subTest(read=read):
+                guest = source.replace("READ", read)
+                self.compile(guest.replace("ITEM", "x.copy"))
+                self.assertEqual(cli("run", self.module, "run", "7"), "82")
+                self.compile(guest.replace("@copy ", "").replace("ITEM", "x"), "aliased_update")
+
+    def test_generic_copy_must_cover_every_exit_and_keep_views(self):
+        template = """func first (xs: #[#[a]]) -> (early: Bool) =>
+  let out = #[]
+  for row in xs:
+    BEFORE
+    out := self.push (@copy row)
+    AFTER
+  return out.at 0
+
+io run (n: U32): U32 =>
+  let base = #[n]
+  let got = first #[#[base]] true
+  let row = got.at 0
+  if row.is_empty: return 0
+  row[0] := 12
+  return 10 * (base.at 0) + (row.at 0)
+"""
+        valid = template.replace("BEFORE", "").replace("AFTER", "")
+        self.compile(valid)
+        self.assertEqual(cli("run", self.module, "run", "7"), "82")
+        for before, after in (("if early: return row", ""), ("out := self.push row", ""),
+                              ("", "if early: return row")):
+            with self.subTest(before=before, after=after):
+                self.compile(template.replace("BEFORE", before).replace("AFTER", after), "result_not_owned")
+        views = valid.replace("#[#[base]]", "#[#[&base[..]]]").replace("row[0] := 12", "base[0] := 12")
+        self.compile(views, "aliased_update")
+        # Reserving capacity still starts empty. A prefilled array can
+        # return an input row even when every later append copies it.
+        reserved = template.replace("let out = #[]", "let out: #[#[a]] = Array.with_capacity xs.length")
+        reserved = reserved.replace("for row in xs:", "for i in 0..xs.length:")
+        reserved = reserved.replace("BEFORE", "let $Just row = xs.get i else: continue").replace("AFTER", "")
+        self.compile(reserved)
+        self.assertEqual(cli("run", self.module, "run", "7"), "82")
+        self.compile(reserved.replace("Array.with_capacity xs.length", "#[xs.at 0]"), "result_not_owned")
+
+    def test_collected_item_crosses_a_generic_consuming_call(self):
+        source = """type Box a is data = $Box { items: a }
+func Box.copy (box: Box a) => box.items
+func all xs => return use #[ITEM | item <- xs]
+func first xs =>
+  use rows <- all xs
+  return rows.at 0
+func change (own row) =>
+  if row.is_empty: return row
+  row[0] := 12
+  return row
+func edit xs => return use change (first xs)
+
+io run (n: U32): U32 =>
+  let base = #[n]
+  let values = #[VALUE]
+  use row <- edit SOURCE
+  return 10 * (base.at 0) + (row.at 0)
+"""
+        for driver in ("values", "&values[..]", "values.iter", "[v | v <- values]"):
+            guest = source.replace("SOURCE", driver)
+            for item, value in (("item", "base"), ("item.copy", "{copy: base}"),
+                                ("item.copy", "$Box {items: base}")):
+                with self.subTest(driver=driver, item=item, value=value):
+                    self.compile(guest.replace("ITEM", item).replace("VALUE", value), "own_argument")
+            for item in ("item.copy", "(@copy item)"):
+                with self.subTest(driver=driver, item=item):
+                    self.compile(guest.replace("ITEM", item).replace("VALUE", "base"))
+                    self.assertEqual(cli("run", self.module, "run", "7"), "82")
+        # A copy of the inner collection detaches an array but preserves a view.
+        nested = source.replace("SOURCE", "values").replace("return rows.at 0", "return (rows.at 0).at 0")
+        nested = nested.replace("  let values", "  let inner = #[base]\n  let values")
+        nested = nested.replace("=> box.items", "=> @copy box.items")
+        for item, value in (("(@copy item)", "inner"), ("item.copy", "$Box {items: inner}")):
+            with self.subTest(nested=item):
+                guest = nested.replace("ITEM", item)
+                self.compile(guest.replace("VALUE", value))
+                self.assertEqual(cli("run", self.module, "run", "7"), "82")
+                self.compile(guest.replace("VALUE", value.replace("inner", "&inner[..]")), "own_argument")
+
+    def test_reading_a_snapshot_uses_the_selected_method_and_its_storage(self):
+        source = """type Box a is data = $Box { rows: STORAGE[a] }
+func Box.snapshot (box: Box a) => @copy box
+func Box.choose (box: Box a) -> (i: U32) => box.rows.at i
+func first xs =>
+  let saved = COPY
+  return saved.choose 0
+
+io run (n: U32): U32 =>
+  let base = #[n]
+  let rows = #[base]
+  let box = $Box {rows: VALUE}
+  let got = first box
+  if got.is_empty: return 0
+  got[0] := 12
+  return 10 * (base.at 0) + (got.at 0)
+"""
+        for field in ("STORAGE[a]", "a"):
+            for copy in ("xs.snapshot", "@copy xs"):
+                guest = source.replace("STORAGE[a]", field).replace("COPY", copy)
+                for kind, values in (("#", "rows"), ("~", "~[base]")):
+                    with self.subTest(field=field, copy=copy, kind=kind):
+                        owned = guest.replace("STORAGE", kind).replace("VALUE", values)
+                        self.compile(owned)
+                        self.assertEqual(cli("run", self.module, "run", "7"), "82")
+                        self.compile(owned.replace("let saved = " + copy, "let saved = xs"), "aliased_update")
+                view = guest.replace("STORAGE", "&").replace("VALUE", "&rows[..]")
+                self.compile(view, "aliased_update")
+                self.compile(view.replace("=> @copy box", "=>\n  return @copy box"), "aliased_update")
+
+    def test_taking_a_row_from_a_copied_view_keeps_its_source(self):
+        source = """func clone x => @copy x
+func first (xs: &[a]) =>
+  let copied = clone xs
+  return READ
+
+io run (n: U32): U32 =>
+  let base = #[n]
+  let values = #[base]
+  let row = first (&values[..])
+  if row.is_empty: return 0
+  row[0] := 12
+  return 10 * (base.at 0) + (row.at 0)
+"""
+        for read in ("copied.at 0", "copied[0]"):
+            with self.subTest(read=read):
+                self.compile(source.replace("READ", read), "aliased_update")
+        for read in ("copied.at 0", "(@copy xs).at 0"):
+            with self.subTest(inferred=read):
+                guest = source.replace("(xs: &[a])", "xs").replace("READ", read)
+                self.compile(guest, "aliased_update")
+                for owned in ("values", "~[base]"):
+                    self.compile(guest.replace("(&values[..])", owned))
                     self.assertEqual(cli("run", self.module, "run", "7"), "82")
 
     def test_collecting_a_shared_row_does_not_transfer_its_storage(self):

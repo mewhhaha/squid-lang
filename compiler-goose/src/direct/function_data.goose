@@ -2785,7 +2785,7 @@ fn memberLends(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
         if !ownsArray(g, given, walked) { continue; }
         if named {
             if uniq::callArgumentLoan(g, g.units[target.unit - 1], target.binding, at, inputs[..], budget) != 0 { return true; }
-        } else if g.borrowedMember(m, receiver, field, raw, true, budget, at + 1, given) != 0 { return true; }
+        } else if g.borrowedMember(m, receiver, field, raw, true, budget, false, at + 1, given) != 0 { return true; }
     }
     return false;
 }
@@ -2841,8 +2841,11 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         count += 1;
     }
     let member = m.node(head);
-    if argument != 0 && member.tag != core::Tag.project {
-        // A producer lends the items that it yields.
+    // A named call taking a generic receiver can select a copy of
+    // the item. Resolve that path below even if the caller supplied a
+    // stream. An explicit producer parameter lends what it yields.
+    if argument != 0 && member.tag != core::Tag.project &&
+        (member.tag != core::Tag.call || !uniq::borrowVariable(m, m.typeOf(argument))) {
         let source, error = g.types.lower(m, m.typeOf(argument), f.env);
         if error != Error.none { g.dropFailure(); return true; }
         if tagOf(g, source) == wasmty::Tag.function {
@@ -2871,7 +2874,7 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         if m.node(call).tag == core::Tag.apply && uniq::typeTaking(m, m.typeOf(m.node(call).a)) & 1 != 0 { return holdsArray(g, value); }
         let selected, found, _ = g.dispatchTargetForReceiver(m, m.typeOf(member.a), receiver, field, types::Operator.none);
         if found && count - position < 32 && g.hasUnit(selected.unit) && (uniq::readerOwnMask(g.units[selected.unit - 1], selected.binding) >> ((count - position) as! u32)) & 1 != 0 { return holdsArray(g, value); }
-        return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, count - position, value) != 0;
+        return g.borrowedMember(m, receiver, field, m.typeOf(member.a), true, budget, false, count - position, value) != 0;
     }
     var target = BindingRef { 0, 0 };
     if member.tag == core::Tag.associated {

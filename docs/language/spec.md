@@ -1335,6 +1335,7 @@ for a container and the storage reachable through its elements.
      also preserves the selected field's ownership.
      A direct binding or return of one element at the last read of a
      deeply owned local array or sequence can transfer that element.
+     A fresh, deeply owned temporary also permits this transfer.
      Indexing and the corresponding `.at` accessor follow the same rule.
      A live alias of the collection or a borrowed element blocks transfer.
      The bodies of `if` and `case` arms are mutually exclusive. A guard may
@@ -1515,7 +1516,11 @@ for a container and the storage reachable through its elements.
      Copying a view, link or closure preserves its borrow, including when
      it is an element of a copied array. A temporary input such as
      `@copy (iter.collect_array source)` releases its loan when the copy
-     finishes if the result retains no borrowers.
+     finishes if the result retains no borrowers. A generic helper may
+     transfer a copied result when the checker can establish that every
+     returning path supplies independent storage. This includes selecting
+     a row from an array built solely by appending copies. A member named
+     `copy` alone supplies no such guarantee.
    - Copy cost depends on the total data copied. A sequence of flat
      elements can share its tree until an edit, so copying it takes
      `O(1)`. Copying a sequence of writable arrays also copies the rows.

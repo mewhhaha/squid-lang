@@ -2567,12 +2567,11 @@ fn freshContainer(self_: Analyzer&, m: const Module&, ty: u32, elements_deep: bo
     return shell;
 }
 
-// A copy recursively detaches owned arrays, including their elements.
-// A view or closure still refers to its input. For an open container
-// check the element, as generic collection operations do.
+// Copying detaches all writable storage, including fields of
+// user-defined types. A view or closure keeps its borrow. For a bare
+// type parameter, wait for the caller to supply the concrete type.
 fn copyKeepsLoan(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
-    if ty == 0 || ty >= m.types.nodes.len || lends(self_, m, ty) { return true; }
-    return openType(self_, m, ty) && elementHolds(self_, m, ty);
+    return ty == 0 || ty >= m.types.nodes.len || borrowVariable(m, ty) || lends(self_, m, ty);
 }
 
 recursive fn copyInput(self_: Analyzer&, m: const Module&, child: u32, ty: u32) -> Value {
@@ -2921,25 +2920,25 @@ recursive fn nonlocalReturn(self_: Analyzer&, m: const Module&, n: core::Node) -
     return Value { exits: true, .. };
 }
 
-// A single element can take its storage out of a deeply owned local at
-// the last read. A view, a shared element or a second live reader blocks it.
-fn canTakeRow(self_: Analyzer&, m: const Module&, id: u32, owner: u32) -> bool {
-    if self_.dry || !local(self_, owner) || self_.facts[owner] != deep || self_.kept[owner] ||
-       self_.flows[owner] || isWithCell(self_, owner) { return false; }
+// A direct storage read has one source and an index. Check the
+// resolved operation even for a method named at.
+fn rowRead(self_: Analyzer&, m: const Module&, id: u32) -> u32, u32 {
     let n = m.node(id);
     var base: u32 = 0;
+    var index = n.b;
     var target: u32 = 0;
     match n.tag {
         storage, array_op => {
-            if n.tag == core::Tag.storage && n.c != ops::opCode(ops::Op.read) { return false; }
-            if n.tag == core::Tag.array_op && m.arrayOperation(id) != collections::Op.get { return false; }
-            base = m.children(id)[0];
+            if n.tag == core::Tag.storage && n.c != ops::opCode(ops::Op.read) { return 0, 0; }
+            if n.tag == core::Tag.array_op && m.arrayOperation(id) != collections::Op.get { return 0, 0; }
+            return m.children(id)[0], m.children(id)[1];
         },
         call => {
             let call = m.call(id);
-            if call.arguments.len != 2 || call.own != 0 { return false; }
+            if call.arguments.len != 2 || call.own != 0 { return 0, 0; }
             target = bindingIndex(self_, call.target);
             base = call.arguments[0];
+            index = call.arguments[1];
         },
         apply => {
             let head = m.node(n.a);
@@ -2949,17 +2948,36 @@ fn canTakeRow(self_: Analyzer&, m: const Module&, id: u32, owner: u32) -> bool {
             } else if head.tag == core::Tag.apply && m.node(head.a).tag == core::Tag.reference {
                 target = calleeBinding(self_, m, head.a);
                 base = head.b;
-            } else { return false; }
+            } else { return 0, 0; }
         },
-        _ => { return false; },
+        _ => { return 0, 0; },
     }
-    if n.tag == core::Tag.apply || n.tag == core::Tag.call {
-        if target == 0 || m.binding(target).capability_parameters.direct_op != squid_check_capability_flow::direct_read { return false; }
-    }
-    if !moves(self_, m, base, owner) || m.localBinding(base) != owner { return false; }
+    if !directRead(m, target) { return 0, 0; }
+    return base, index;
+}
+fn ownedRow(self_: Analyzer&, m: const Module&, base: u32, ty: u32) -> bool {
     let input = m.typeOf(base);
     if !storage::isArray(m.types, input) && !storage::isOwnedSeq(m.types, input) { return false; }
-    return owns(self_, m, n.ty) && !lends(self_, m, n.ty);
+    return owns(self_, m, ty) && !lends(self_, m, ty);
+}
+
+// A single element can take its storage out of a deeply owned local at
+// the last read. A view, a shared element or a second live reader blocks it.
+fn canTakeRow(self_: Analyzer&, m: const Module&, id: u32, owner: u32) -> bool {
+    if self_.dry || !local(self_, owner) || self_.facts[owner] != deep || self_.kept[owner] ||
+       self_.flows[owner] || isWithCell(self_, owner) { return false; }
+    let base, _ = rowRead(self_, m, id);
+    if base == 0 || !moves(self_, m, base, owner) || m.localBinding(base) != owner { return false; }
+    return ownedRow(self_, m, base, m.typeOf(id));
+}
+
+// A fresh temporary has no remaining reader. Its row can be used
+// exactly as if the temporary had been named and read for the last time.
+fn readRow(self_: Analyzer&, m: const Module&, base: u32, ty: u32, source: Value, exits: bool) -> Value {
+    if !self_.dry && source.origin == 0 && source.fact == deep && ownedRow(self_, m, base, ty) {
+        return Value { fact: deep, exits: exits, .. };
+    }
+    return Value { origin: source.origin, exits: exits, .. };
 }
 
 recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
@@ -3939,6 +3957,14 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
         let shared_items = loan == shell;
         if shared_items && tag == core::Tag.apply { self_.lent_arguments[head] = true; }
         if loan == none {
+            if !lent_given && count == 2 && binding != 0 && m.binding(binding).capability_parameters.direct_op == squid_check_capability_flow::direct_read {
+                let base, index = rowRead(self_, m, id);
+                if base != 0 {
+                    let source = visit(self_, m, base);
+                    let pos = visitEscaping(self_, m, index);
+                    return readRow(self_, m, base, n.ty, source, source.exits || pos.exits);
+                }
+            }
             var shared = Value { .. };
             if tag == core::Tag.call {
                 for child in m.call(id).arguments { let value = visit(self_, m, child); sharedWith(self_, shared, value); }
@@ -5434,7 +5460,7 @@ recursive fn lentParameter(self_: Analyzer&, m: const Module&, binding: u32, var
             // A forwarding helper can retain this relationship in a
             // shared instantiation. Match the item and receiver together.
             let callee = goal.identity.decl;
-            if callee == 0 || callee >= m.bindings.len { continue; }
+            if callee == 0 || callee >= m.bindings.len || copiesStorage(m.binding(callee).capability_parameters.direct_op) { continue; }
             let product = m.types.node(goal.ty);
             if product.tag != types::Tag.product { continue; }
             let actual = m.types.list(types::List { product.a, product.b });
@@ -5724,10 +5750,13 @@ fn unresolvedProjection(m: const Module&, id: u32) -> bool {
 }
 // Only a generic parameter the function borrows can lend part of its
 // input to its result. A direct copy and an owned parameter both detach.
-fn readerInput(m: const Module&, binding: u32, position: i64) -> u32 {
+fn copiesStorage(op: u8) -> bool {
+    return op == squid_check_capability_flow::direct_copy || op == squid_check_capability_flow::copied_result;
+}
+fn readerInput(m: const Module&, binding: u32, position: i64, resolve_copy: bool = false) -> u32 {
     if position < 0 || position >= 32 || binding == 0 || binding >= m.bindings.len { return 0; }
     let b = m.binding(binding);
-    if b.scheme.variables.len == 0 || b.capability_parameters.direct_op == squid_check_capability_flow::direct_copy { return 0; }
+    if b.scheme.variables.len == 0 || (!resolve_copy && copiesStorage(b.capability_parameters.direct_op)) { return 0; }
     if (readerOwnMask(m, binding) >> (position as! u32)) & 1 != 0 { return 0; }
     var arrow = m.types.node(b.scheme.root);
     for _ in 0..position {
@@ -5945,11 +5974,41 @@ recursive fn callArgumentLoan<C>(context: C&, m: const Module&, binding: u32, po
     context.forgetInputs(before);
     return loan;
 }
-recursive fn argumentLoan<C>(context: C&, m: const Module&, binding: u32, position: i64, receiver: u32, budget: i64&) -> u32 {
-    let input = readerInput(m, binding, position);
+recursive fn argumentLoan<C>(context: C&, m: const Module&, binding: u32, position: i64, receiver: u32, budget: i64&, copied: bool = false) -> u32 {
+    let input = readerInput(m, binding, position, true);
     if input == 0 { return 0; }
     let scheme = m.binding(binding).scheme;
     let result = finalType(m, scheme.root);
+    // A type variable can sit under a view in the declaration, as in
+    // Box a = { rows: &[a] }. Test the enclosing value before opening
+    // its fields. Matching only a would lose the borrow of rows.
+    let op = m.binding(binding).capability_parameters.direct_op;
+    if copied {
+        if directRead(m, binding) { return 0; }
+        // A wrapper can forward one read to the concrete container in
+        // its field. Resolve that operation before transferring its row.
+        if op == squid_check_capability_flow::forwarded_read && budget > 0 && scheme.obligations.len == 1 {
+            let goal = m.obligations[scheme.obligations.start];
+            if goal.kind == types::ObligationKind.field && finalType(m, goal.result) == result {
+                let field = context.inputVariable(m, input, goal.ty, receiver);
+                if field != unknown_borrow {
+                    budget -= 1;
+                    return context.borrowedMember(m, field, goal.name, goal.ty, true, budget, true);
+                }
+            }
+        }
+    }
+    if copiesStorage(op) {
+        let whole = op == squid_check_capability_flow::direct_copy || input == result;
+        if whole || !borrowVariable(m, result) {
+            if receiver == unknown_borrow { return receiver; }
+            if context.copyKeepsLoan(m, receiver) {
+                if whole { return receiver; }
+                return unknown_borrow;
+            }
+            if whole { return 0; }
+        }
+    }
     if borrowVariable(m, result) {
         return inputLoan(context, m, binding, input, result, receiver, budget);
     }
@@ -5979,6 +6038,9 @@ recursive fn reverseMember(self_: Analyzer&, m: const Module&, receiver: u32, na
 fn isReverse(name: const u8[:], operator: const u8[:]) -> bool {
     return name.len == operator.len + 1 && name[0] == 'r' && name[1..] == operator;
 }
+fn directRead(m: const Module&, binding: u32) -> bool {
+    return binding != 0 && m.binding(binding).capability_parameters.direct_op == squid_check_capability_flow::direct_read;
+}
 // `callArgumentLoan` where two inputs are known: the receiver and the one at
 // `position`.
 recursive fn memberArgumentLoan<C>(context: C&, m: const Module&, binding: u32, receiver: u32, position: i64, argument: u32, budget: i64&) -> u32 {
@@ -5988,7 +6050,7 @@ recursive fn memberArgumentLoan<C>(context: C&, m: const Module&, binding: u32, 
     given[position] = argument;
     return callArgumentLoan(context, m, binding, position, given[..position + 1], budget);
 }
-recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, member: u32, raw: u32, applied: bool, budget: i64&, position: i64 = 0, argument: u32 = 0) -> u32 {
+recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, member: u32, raw: u32, applied: bool, budget: i64&, copied: bool = false, position: i64 = 0, argument: u32 = 0) -> u32 {
     let ty = storage::unwrapShared(m.types, receiver);
     let shape = m.types.node(ty);
     var record = shape;
@@ -6017,7 +6079,7 @@ recursive fn borrowedMember(self_: Analyzer&, m: const Module&, receiver: u32, m
     let binding = memberBinding(self_, m, ty, member);
     if binding == 0 { return unknown_borrow; }
     if position != 0 { return memberArgumentLoan(self_, m, binding, ty, position, argument, budget); }
-    return argumentLoan(self_, m, binding, 0, ty, budget);
+    return argumentLoan(self_, m, binding, 0, ty, budget, copied);
 }
 // A generic for loop asks for drive_steps. Its item is the second
 // argument to the consumer. Its result carries the Step state.
@@ -6043,7 +6105,14 @@ fn driverItem(m: const Module&, ty: u32) -> u32 {
 // types. Both ask their own member resolver when a path reaches a call.
 // Zero ends a loan. An unresolved selector conservatively keeps it.
 recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input: u32, output: u32, receiver: u32, budget: i64&) -> u32 {
-    if input == output || receiver == 0 { return receiver; }
+    if receiver == 0 { return 0; }
+    if input == output {
+        // Copying an owned row detaches it. A copied view still
+        // selects rows from its source, even inside another helper.
+        if receiver != unknown_borrow && copiesStorage(m.binding(binding).capability_parameters.direct_op) &&
+            !context.copyKeepsLoan(m, receiver) { return 0; }
+        return receiver;
+    }
     if !borrowVariable(m, output) { return 0; }
     if budget <= 0 { return unknown_borrow; }
     budget -= 1;
@@ -6062,7 +6131,13 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
             let result = finalType(m, goal.result);
             if result == input || !borrowVariable(m, result) { continue; }
             var part = receiver;
-            if receiver != unknown_borrow { part = context.borrowedMember(m, receiver, goal.name, input, operator || result != goal.result, budget); }
+            if receiver != unknown_borrow {
+                var copied = false;
+                if !operator && result == output && m.binding(binding).capability_parameters.direct_op == squid_check_capability_flow::copied_read {
+                    copied = !context.copyKeepsLoan(m, receiver);
+                }
+                part = context.borrowedMember(m, receiver, goal.name, input, operator || result != goal.result, budget, copied);
+            }
             let carried = projectedLoan(context, m, binding, result, output, part, budget);
             if carried != 0 { return carried; }
         }
@@ -6070,7 +6145,7 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
         if operator && goal.other == input && goal.ty != input {
             let selector = context.knownInput(m.unit, binding, goal.ty);
             if selector != 0 {
-                let part = context.borrowedMember(m, selector, goal.name, goal.ty, true, budget, 1, receiver);
+                let part = context.borrowedMember(m, selector, goal.name, goal.ty, true, budget, false, 1, receiver);
                 let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget);
                 if carried != 0 { return carried; }
             }
@@ -6094,7 +6169,7 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
                 let selector = context.knownInput(m.unit, binding, goal.ty);
                 if selector == 0 { break; }
                 let argument = if parameter == input { receiver } else { unknown_borrow };
-                let part = context.borrowedMember(m, selector, goal.name, goal.ty, true, budget, position, argument);
+                let part = context.borrowedMember(m, selector, goal.name, goal.ty, true, budget, false, position, argument);
                 let carried = projectedLoan(context, m, binding, finalType(m, goal.result), output, part, budget);
                 if carried != 0 { return carried; }
             }
@@ -6109,16 +6184,18 @@ recursive fn projectedLoan<C>(context: C&, m: const Module&, binding: u32, input
         let result = finalType(m, m.binding(callee).scheme.root);
         for v, i in formal {
             if i >= actual.len || actual[i] != input || v == result { continue; }
+            // The collected item can occur inside the result. In
+            // Array.collect it is the a in #[a], read by a later .at.
             for r, j in formal {
-                if r != result || j >= actual.len || actual[j] == input { continue; }
+                if j >= actual.len || actual[j] == input || !occurs(m, r, result, true, 0) { continue; }
                 let before = context.knownInputs();
                 for other, k in formal {
                     let ty: u32 = if k < actual.len { context.knownInput(m.unit, binding, actual[k]) } else { 0 };
                     if ty != 0 { context.knowInput(m.unit, callee, other, ty); }
                 }
-                let part = projectedLoan(context, m, callee, v, result, receiver, budget);
+                let part = projectedLoan(context, m, callee, v, r, receiver, budget);
                 context.forgetInputs(before);
-                let carried = projectedLoan(context, m, binding, actual[j], output, part, budget);
+                let carried = inputLoan(context, m, binding, actual[j], output, part, budget);
                 if carried != 0 { return carried; }
             }
         }
@@ -6146,20 +6223,26 @@ fn resultBorrowsField(self_: Analyzer&, m: const Module&, binding: u32, actual: 
     self_.forgetInputs(before);
     return found;
 }
+fn readerResult(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> u32 {
+    var to = actual;
+    for _ in 0..self_.reader_arity[binding] {
+        if to == 0 || to >= m.types.nodes.len || m.types.node(to).tag != types::Tag.function { return 0; }
+        to = m.types.node(to).b;
+    }
+    return to;
+}
 fn callLoanCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> Fact {
-    if m.binding(binding).capability_parameters.direct_op == squid_check_capability_flow::direct_copy &&
-        actual != 0 && m.types.node(actual).tag == types::Tag.function &&
-        !copyKeepsLoan(self_, m, m.types.node(actual).b) { return deep; }
+    let op = m.binding(binding).capability_parameters.direct_op;
+    if copiesStorage(op) {
+        let copy = readerResult(self_, m, binding, actual);
+        if copy != 0 && !copyKeepsLoan(self_, m, copy) { return deep; }
+    }
     let result = declaredResult(self_, m, binding);
     if self_.reader_state[binding] == 2 && lentHereCompute(self_, m, binding, actual) { return loanFact(self_, m, result); }
     let scheme = m.bindings[binding].scheme;
     if scheme.obligations.len == 0 || scheme.variables.len == 0 { return deep; }
-    var to = actual;
-    for _ in 0..self_.reader_arity[binding] {
-        if to == 0 || to >= m.types.nodes.len || m.types.node(to).tag != types::Tag.function { return deep; }
-        to = m.types.node(to).b;
-    }
-    if !holds(self_, m, to) { return deep; }
+    let to = readerResult(self_, m, binding, actual);
+    if to == 0 || !holds(self_, m, to) { return deep; }
     let vars = m.types.list(scheme.variables);
     var out: u32[16] = [0; 16];
     var bound: bool[16] = [false; 16];
@@ -7454,9 +7537,6 @@ recursive fn ownedAs(self_: Analyzer&, m: const Module&, fact: Fact, ty: u32, de
 // A user-defined member with the same spelling may keep the original.
 fn memberCopy(self_: Analyzer&, m: const Module&, id: u32) -> Fact, bool {
     let n = m.node(id);
-    let spelling = m.fieldSpelling(m.projection(n.b).field);
-    if !spelling.present || spelling.value != "copy" { return none, false; }
-    if isPreludeStringTy(self_, m, m.typeOf(n.a)) && isPreludeStringTy(self_, m, n.ty) { return deep, true; }
     if m.dispatchSignature(id) == 0 { return none, false; }
     // Mirror projectKnownField for a frozen receiver and for a sized
     // array that uses the ordinary Array method.
@@ -8031,7 +8111,7 @@ recursive fn arrayOp(self_: Analyzer&, m: const Module&, id: u32, bound: bool, b
         let container = receiver(self_, m, children[0], element, brief, lends_to);
         let index = visitEscaping(self_, m, children[1]);
         let exits = container.exits || index.exits;
-        if operation == collections::Op.get && holds(self_, m, n.ty) { return Value { origin: container.origin, exits: exits, .. }; }
+        if operation == collections::Op.get && holds(self_, m, n.ty) { return readRow(self_, m, children[0], n.ty, container, exits); }
         return Value { exits: exits, .. };
     }
     if operation == collections::Op.identity { return visit(self_, m, children[0]); }
@@ -8244,7 +8324,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let container = visit(self_, m, children[0]);
             let index = visitEscaping(self_, m, children[1]);
             let exits = container.exits || index.exits;
-            if holds(self_, m, n.ty) { return Value { origin: container.origin, exits: exits, .. }; }
+            if holds(self_, m, n.ty) { return readRow(self_, m, children[0], n.ty, container, exits); }
             return Value { exits: exits, .. };
         }
         if operation == ops::Op.load {
