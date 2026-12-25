@@ -9793,11 +9793,13 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 let old = if local(self_, root_place.binding) { self_.facts[root_place.binding] } else { none };
                 let root_part = partFact(self_, old, root_place.fields[..root_place.len]);
                 let fork_outer = self_.in_fork != 0 && local(self_, root_place.binding) && self_.function_roots.len != 0 && self_.home[root_place.binding] != self_.function_roots[self_.function_roots.len - 1];
+                // The dry run may not know the facts yet, and still has to log this.
+                let outside_block = partOutsideBlock(self_, root_place.binding, id);
                 if root_part == spent {
                     rejectSubject(self_, m, id, core::Code.spent_value, root_place.binding);
                 } else if root_part != deep || fork_outer {
                     rejectSubject(self_, m, id, core::Code.aliased_update, root_place.binding);
-                } else if partOutsideBlock(self_, root_place.binding, id) {
+                } else if outside_block {
                     reject(self_, m, id, core::Code.outer_update);
                 }
                 if root_part == deep { update_container_fact = deep; }
