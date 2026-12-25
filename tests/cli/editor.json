@@ -96,8 +96,8 @@
     "lint": "65cb66e0f98e699ac6ee7fa34597eba91a3f240e9a6d579fb9eb875000418a25"
   },
   "std/bitset.sq": {
-    "fmt": "17a47292fbd0c5a14a542162ec94620c1bc60d73b6f85ea4b6c1b2e8ac59c619",
-    "lint": "874117f9c9de5eed7d41587f941bf3f08e88db66608c30872793553bc7f672f3"
+    "fmt": "484087aade1b6a7168d3be66ad479766e35d0d82c9f1123ccf30c3a4aeb29837",
+    "lint": "13efc4bcdc8301f392e88fe9dbabf91a03888d285918b0bb6fa976aa258a3a9d"
   },
   "std/btree.sq": {
     "fmt": "3a5e66a9a654ab9684f03faedc5b99d1322f0bb84272bfa6c7b0d1cb922925a4",
@@ -228,8 +228,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/map.sq": {
-    "fmt": "ac1f0cebc4b80b00025222568f55754f4452c93cad2caae7a778d286a424199f",
-    "lint": "e1af8549a739a1afef16789b2dec8d9291f3152e6d966005798acc570f6bef32"
+    "fmt": "5f223b563553feea628feb3ec087a3ce5598a926f119944ed579c46a8f866230",
+    "lint": "85dc49e568f755fdcc7b78b55cae164a9b142fb3a034a07eb6ebe5b552d6a180"
   },
   "std/math.sq": {
     "fmt": "b48a2fc2b665eea4535a1474b77523d1c41eece295b63c9f7313b3a83e766a3b",
