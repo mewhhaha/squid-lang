@@ -89,9 +89,11 @@ let part_limit: u32 = 32;
 // `node` ends and another name takes over the value, after its first or second
 // branch or after any round, and 3 where loop `node` starts.
 struct Read { binding: u32, node: u32, path: u32, state: u32, side: u32 = 0 }
-// `given` goes to a handler, and `call` in it can give a part of `input`, which
-// something else holds.
-struct KeptCall { given: u32, call: u32, input: u32 }
+// `part` of what goes to a handler is a value that something else still holds,
+// or `call` in it can give a part of `input`, which something else holds. The
+// calls around that one, each with its input, are at `around` in `kept_around`.
+struct KeptPart { part: u32, call: u32, input: u32, around: i64 = 0, around_len: i64 = 0 }
+let most_kept: i64 = 4096;
 let no_binding: u32 = 0xffffffff;
 root struct Pass {
     // Paths, and lists of members, which share the same form.
@@ -129,9 +131,16 @@ root struct Pass {
     // Fresh values that a function gets which can return them many times.
     lent: dictionary<u32, u32> = dictionary<u32, u32> {},
     // Values that are given to a handler while something else holds them.
-    kept: u32[>..<] = [],
-    kept_calls: KeptCall[>..<] = [],
-    given: u32 = 0,
+    kept: KeptPart[>..<] = [],
+    kept_around: u32[>..<] = [],
+    calls: u32[>..<] = [],
+    // The part of the given value in question, whether only a piece of the
+    // value that is looked at gets into it, and whether that is the input of a
+    // call.
+    kept_part: u32 = 0,
+    piece: bool = false,
+    of_call: bool = false,
+    kept_steps: i64 = 0,
     // The prelude's `stop_with`.
     stop: core::BindingRef = core::BindingRef { .. },
     // The node that gives each name its value.
@@ -1779,46 +1788,73 @@ fn isDeclared(self_: Pass&, m: const Module&, target: core::BindingRef) -> bool 
     return body && body.is_function;
 }
 // Notes that call `call` can give a part of its input `child`, which something
-// else still holds.
+// else still holds. The types tell.
 recursive fn lendsShared(self_: Pass&, m: const Module&, call: u32, child: u32, depth: i64) {
-    if !staysShared(self_, m, child, depth + 1) { return; }
-    for known in self_.kept_calls { if known.given == self_.given && known.call == call && known.input == child { return; } }
-    self_.kept_calls.push(KeptCall { given: self_.given, call: call, input: child });
+    let piece = self_.piece;
+    let of_call = self_.of_call;
+    self_.piece = true;
+    self_.of_call = true;
+    self_.calls.push(call);
+    self_.calls.push(child);
+    let shared = staysShared(self_, m, child, depth + 1);
+    self_.calls.resize(self_.calls.len - 2);
+    self_.piece = piece;
+    self_.of_call = of_call;
+    if shared { noteKept(self_, KeptPart { part: self_.kept_part, call: call, input: child }); }
 }
-// Whether something else still holds value `id`, or a part of it, after it is
-// given to a handler, which can keep it: the caller, or a name that is read
-// again.
+fn noteKept(self_: Pass&, kept: KeptPart) {
+    for known in self_.kept {
+        if known.part == kept.part && known.call == kept.call && known.input == kept.input && self_.kept_around[known.around..known.around + known.around_len] == self_.calls[..] { return; }
+    }
+    let around = self_.kept_around.len;
+    self_.kept_around.append(self_.calls[..]);
+    self_.kept.push(KeptPart { part: kept.part, call: kept.call, input: kept.input, around: around, around_len: self_.calls.len });
+}
+// What `child` gives is the value that is looked at, or a part of it.
+recursive fn partShared(self_: Pass&, m: const Module&, child: u32, depth: i64) -> bool {
+    let part = self_.kept_part;
+    if !self_.piece { self_.kept_part = child; }
+    let shared = staysShared(self_, m, child, depth + 1);
+    self_.kept_part = part;
+    return shared;
+}
+// Looks for what something else still holds of value `id` after it is given to
+// a handler, which can keep it: the caller, or a name that is read again. Notes
+// each such part. For the input of a call it says whether there is one.
 recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0) -> bool {
     let n = m.node(id);
     if depth > 16 || !isOpen(m, n.ty) || isCopy(m, id) { return false; }
+    self_.kept_steps += 1;
+    if self_.kept_steps > most_kept { return heldPart(self_); }
+    var shared = false;
     match n.tag {
         array, product, record => {
-            for child in m.children(id) { if staysShared(self_, m, child, depth + 1) { return true; } }
-            return false;
+            for child in m.children(id) { if partShared(self_, m, child, depth) { shared = true; } }
+            return shared;
         },
-        construct => { return staysShared(self_, m, n.b, depth + 1); },
-        if_value => { return staysShared(self_, m, n.b, depth + 1) || staysShared(self_, m, n.c, depth + 1); },
+        construct => { return partShared(self_, m, n.b, depth); },
+        if_value => {
+            shared = partShared(self_, m, n.b, depth);
+            return partShared(self_, m, n.c, depth) || shared;
+        },
         match_ => {
-            for arm in m.matchArms(id) { if staysShared(self_, m, arm.body, depth + 1) { return true; } }
-            return false;
+            for arm in m.matchArms(id) { if partShared(self_, m, arm.body, depth) { shared = true; } }
+            return shared;
         },
         call => {
-            let binding = declaration(self_, m, m.call(id).target);
-            if binding == 0 { return false; }
-            for child, index in m.call(id).arguments {
-                if (uniq::borrowedResult(m, binding, index) || uniq::inferredReader(m, binding, index)) && staysShared(self_, m, child, depth + 1) { return true; }
-            }
+            if declaration(self_, m, m.call(id).target) == 0 { return false; }
+            for child in m.call(id).arguments { lendsShared(self_, m, id, child, depth); }
             return false;
         },
         block_ => {
             var exit = exitFor(self_.results, id);
             while exit != 0 {
-                if staysShared(self_, m, m.node(exit).a, depth + 1) { return true; }
+                if partShared(self_, m, m.node(exit).a, depth) { shared = true; }
                 exit = exitFor(self_.next_results, exit);
             }
-            return false;
+            return shared;
         },
-        return_ => { return staysShared(self_, m, n.a, depth + 1); },
+        return_ => { return partShared(self_, m, n.a, depth); },
         // Whether `rows.at i` gives a part of `rows` depends on the types.
         apply => {
             let head = operationOf(m, id);
@@ -1833,57 +1869,77 @@ recursive fn staysShared(self_: Pass&, m: const Module&, id: u32, depth: i64 = 0
         },
         _ => {},
     }
+    let piece = self_.piece;
     var root = id;
     while root != 0 && m.node(root).tag != core::Tag.reference {
-        // `(rows.at i).name`
-        if root != id && (m.node(root).tag == core::Tag.apply || m.node(root).tag == core::Tag.call) && staysShared(self_, m, root, depth + 1) { return true; }
+        if root != id {
+            self_.piece = true;
+            // `(rows.at i).name`
+            if (m.node(root).tag == core::Tag.apply || m.node(root).tag == core::Tag.call) && staysShared(self_, m, root, depth + 1) { shared = true; }
+        }
         root = if m.node(root).tag == core::Tag.project { m.node(root).a } else { uniq::readBase(m, root) };
     }
     if root != 0 {
+        if root != id { self_.piece = true; }
         let mark = m.node(root).borrow;
-        if mark == core::read_again { return true; }
-        if mark == core::read_repeatedly && staysRead(self_, m, root) { return true; }
+        if mark == core::read_again || (mark == core::read_repeatedly && staysRead(self_, m, root)) { self_.piece = piece; return heldPart(self_); }
         // `let y = x`, or a row of `rows`: the other name holds it as well.
         let name = m.localBinding(root);
         var at = if name < self_.first_sources.len { self_.first_sources[name] } else { 0 };
         while at != 0 {
             let source = self_.sources[at];
             at = source.next;
-            if source.origin == Origin.node && !source.inside && source.target != root && staysShared(self_, m, source.target, depth + 4) { return true; }
+            if source.origin != Origin.node || source.inside || source.target == root { continue; }
+            let whole = self_.piece;
+            if source.prefix.len != 0 { self_.piece = true; }
+            if staysShared(self_, m, source.target, depth + 4) { shared = true; }
+            self_.piece = whole;
         }
     }
-    return isBorrowed(self_, m, id);
+    self_.piece = piece;
+    if isBorrowed(self_, m, id) { return heldPart(self_); }
+    return shared;
 }
-// The values that function `body` gives to operations, or answers one with,
-// while something else still holds them. They are judged like a result:
-// each has two equal edges.
+// Something else holds the part in question.
+fn heldPart(self_: Pass&) -> bool {
+    if self_.of_call { return true; }
+    noteKept(self_, KeptPart { part: self_.kept_part, call: 0, input: self_.kept_part });
+    return false;
+}
+// The values that a function gives to operations, or answers one with, while
+// something else still holds them. Each has two equal edges, and one for each
+// call around it.
 fn judgeKept(self_: Pass&, m: const Module&, span: core::Span, words: u32[>..<]&) {
-    for child in self_.kept {
-        let at = m.span(child).start;
+    for kept in self_.kept {
+        let at = m.span(kept.part).start;
         if at < span.start || at >= span.end { continue; }
-        for word in [child, 2, 0, 0, 0, child, 0, 0, 0, child] { words.push(word); }
+        let count = (2 + kept.around_len / 2) as! u32;
+        for word in [kept.part, count, 1, 1, kept.call, kept.input, 1, 1, kept.call, kept.input] { words.push(word); }
+        for index in 0..kept.around_len / 2 {
+            words.push(1);
+            words.push(1);
+            words.push(self_.kept_around[kept.around + index * 2]);
+            words.push(self_.kept_around[kept.around + index * 2 + 1]);
+        }
     }
-    for kept in self_.kept_calls {
-        let at = m.span(kept.given).start;
-        if at < span.start || at >= span.end { continue; }
-        for word in [kept.given, 2, 1, 1, kept.call, kept.input, 1, 1, kept.call, kept.input] { words.push(word); }
-    }
+}
+fn giveToHandler(self_: Pass&, m: const Module&, value: u32) {
+    if self_.first_sources.len == 0 { collect(self_, m); }
+    self_.kept_part = value;
+    self_.kept_steps = 0;
+    staysShared(self_, m, value);
 }
 fn showKept(self_: Pass&, m: const Module&, id: u32) {
     let n = m.node(id);
     if n.tag == core::Tag.effect_provider {
-        if m.node(n.b).tag != core::Tag.closure || self_.kept.contains(id) { return; }
+        if m.node(n.b).tag != core::Tag.closure { return; }
         let result = closureResult(m, n.b);
         if !isOpen(m, m.typeOf(result)) { return; }
-        if self_.first_sources.len == 0 { collect(self_, m); }
-        self_.given = result;
-        if staysShared(self_, m, result) { self_.kept.push(result); }
+        giveToHandler(self_, m, result);
         return;
     }
     if n.tag != core::Tag.apply || m.node(operationOf(m, id)).tag != core::Tag.operation_value || !isOpen(m, m.typeOf(n.b)) { return; }
-    if self_.first_sources.len == 0 { collect(self_, m); }
-    self_.given = n.b;
-    if staysShared(self_, m, n.b) { self_.kept.push(n.b); }
+    giveToHandler(self_, m, n.b);
 }
 fn showFresh(self_: Pass&, m: const Module&, id: u32, child: u32, binding: u32, index: i64, count: i64, shown: u32[>..<]&, std: const u32[:]) {
     if binding == 0 || m.binding(binding).kind == iface::Kind.parameter || !isOpen(m, m.typeOf(child)) { return; }
@@ -1932,8 +1988,7 @@ fn mark(owner: payload::Owner&, m: Module&, in_std: bool, std: const u32[:], sto
     }
     var pass = Pass { stop: stop, .. };
     if !in_std { for index in 1..m.nodes.len { showLent(pass, m, index as! u32, shown, std); showKept(pass, m, index as! u32); } }
-    shown.append(pass.kept[..]);
-    for kept in pass.kept_calls { shown.push(kept.given); }
+    for kept in pass.kept { shown.push(kept.part); }
     if !needed && shown.len == 0 && members.len == 0 { return Error.none; }
     if shown.len != 0 || members.len != 0 { uniq::sharingTypes(m, pass.kinds); }
     if pass.first_sources.len == 0 { collect(pass, m); }

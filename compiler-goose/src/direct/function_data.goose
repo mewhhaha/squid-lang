@@ -2589,6 +2589,14 @@ fn givesLent(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     f.env = outer;
     return part != 0;
 }
+// Whether call `call` can give a part of its input `input` at these types.
+fn lendsInput(g: Generator&, f: Fn&, m: const Module&, call: u32, input: u32) -> bool {
+    var head = call;
+    while m.node(head).tag == core::Tag.apply { head = m.node(head).a; }
+    // 0 is the receiver of a method.
+    let argument = if m.node(head).tag == core::Tag.project && m.node(head).a == input { 0 } else { input };
+    return canHold(g, f, m, input) && preservesBorrow(g, f, m, call, argument) && givesLent(g, f, m, call);
+}
 // The read or the call that puts one array into two places of a result, or 0.
 fn heldTwice(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
     let words = m.borrowedIf(mark);
@@ -2600,11 +2608,13 @@ fn heldTwice(g: Generator&, f: Fn&, m: const Module&, mark: u32) -> u32 {
         at += 2 + edges.len;
         let ty, error = g.types.lower(m, m.typeOf(part), f.env);
         if error != Error.none { g.dropFailure(); } else if !holdsArray(g, finalResult(g, ty)) { continue; }
-        // A call that gives a handler a part of an input. See `judgeKept`.
-        if edges.len == 8 && edges[0] == 1 && edges[1] == 1 {
-            let call = edges[2];
-            let input = edges[3];
-            if canHold(g, f, m, input) && preservesBorrow(g, f, m, call, input) && givesLent(g, f, m, call) { return input; }
+        // Something else holds this part of what a handler gets, or the input of
+        // a call that can give it. See `judgeKept`.
+        if edges.len >= 8 && edges[0] == 1 && edges[1] == 1 {
+            var lent = edges[2] == 0 || lendsInput(g, f, m, edges[2], edges[3]);
+            // `clone (first rows)` gives nothing of `rows`.
+            for index in 2..edges.len / 4 { lent = lent && lendsInput(g, f, m, edges[index * 4 + 2], edges[index * 4 + 3]); }
+            if lent { return edges[3]; }
             continue;
         }
         let found = reachesInput(g, f, m, edges, true, given);

@@ -2643,6 +2643,32 @@ io run (n: U32): U32 =>
   return kept[0] + kept[1] + kept[2]
 """)
         self.assertEqual(cli("run", self.module, "run", "7"), "22")
+        # Only the part that is still held counts, and a method or helper that
+        # copies gives a value of its own.
+        self.compile(put.split("func work")[0] + """type Cell t is data = $Cell { v: t }
+func Cell.cp (s: Cell t) -> (i: U32): t => @copy s.v
+func fst (r: #[t]): t => @copy (r.at 0)
+func ident (x: t): t => x
+func clone (x: t): t => @copy x
+func work (k: b) -> (rows: #[{ id: b, v: a }]) -> (own v: a): Unit ! { Bag { k: b, v: a } } =>
+  let c = $Cell { v: @copy v }
+  let all = #[@copy v]
+  use Bag.put { k: k, v: v }
+  for row in rows:
+    use Bag.put { k: row.id, v: @copy row.v }
+  use Bag.put { k: (rows.at 0).id, v: c.cp 0 }
+  use Bag.put { k: k, v: fst all }
+  use Bag.put { k: k, v: fst all }
+  use Bag.put { k: k, v: clone (ident (all.at 0)) }
+  return ()
+io run (n: U32): U32 =>
+  let kept = collect (func () => return use work n #[{ id: 1u32, v: #[n] }] #[n])
+  let sum = 0u32
+  for r in kept:
+    sum := self + r.v.at 0
+  return sum
+""")
+        self.assertEqual(cli("run", self.module, "run", "7"), "42")
         # Branches that never meet do not add up.
         self.compile("func make (own x: a) -> (n: U32): #[a] =>\n"
             + "".join(f"  if n == {i + 10}: return #[x, @copy x]\n" for i in range(80))
