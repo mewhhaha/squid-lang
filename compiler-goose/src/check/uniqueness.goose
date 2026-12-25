@@ -1580,10 +1580,10 @@ fn outsideScope(self_: Analyzer&, binding: u32, id: u32) -> bool {
     return false;
 }
 // For a part such as `rows[0]` the name stays the same, inside the block and
-// after it. Only the reads after the block count.
+// after it. Only the reads after the innermost block count.
 fn partOutsideBlock(self_: Analyzer&, binding: u32, id: u32) -> bool {
     if !local(self_, binding) || self_.depth[binding] >= self_.blocks.len { return false; }
-    let at = self_.depth[binding];
+    let at = self_.blocks.len - 1;
     if self_.dry { self_.part_updates.push(PartUpdate { binding: binding, id: id, at: at }); return false; }
     let last .= self_.last_carries.get(carryKey(id, binding));
     return !last || loopsAround(self_, binding) < self_.blocks[at].around;

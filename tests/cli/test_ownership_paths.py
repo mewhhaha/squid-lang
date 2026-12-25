@@ -2875,6 +2875,9 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             "let d = region:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      return 3u32\n    return 4u32\n  return d + out.length",
             "let d = region:\n    if n > 1:\n      for x := in out: x := 9\n      return out[0]\n    return 4u32\n  return d + out[0]",
             "let g = #[#[1u32, 2]]\n  let d = do:\n    for x := in g[0]: x := 9\n    return 1u32\n  return d + g[0].at 0",
+            "let g = #[#[1u32, 2]]\n  let d = do:\n    let e = do:\n      for x := in g[0]: x := 9\n      return 1u32\n    return e + g[0].at 0\n  return d",
+            "let g = #[#[1u32, 2]]\n  let d = do:\n    let t = 0u32\n    for k in 0..2:\n      let e = do:\n        for x := in g[0]: x := x + 1\n        return 1u32\n      t := self + e\n    return t + g[0].at 0\n  return d",
+            "let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    let d = do:\n      for x := in g[0]: x := 9\n      return 1u32\n    return d + g[0].at 0\n  return f #[#[1u32, 2]]",
             "let g = #[#[1u32, 2]]\n  for k in 0..2:\n    let d = do:\n      let t = g[0].at 0\n      for x := in g[0]: x := x + 9\n      return t\n    out := self.push d\n  return out.at 2",
             # One path of the arm goes on after the block.
             "let d = do:\n    if n > 1:\n      for i in 0..3:\n        out := self.push i\n      if n > 2: return 5u32\n      return[run] 77u32\n    return 1u32\n  return d + out.length",
@@ -2888,6 +2891,8 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             ("for k in 0..3:\n    if k == 1:\n      for i in 0..3:\n        out := self.push i\n      break\n  return out.length", "4"),
             ("for k in 0..3:\n    if k == 9: break\n    if k == 1:\n      for i in 0..3:\n        if i == 2: break\n        out := self.push i\n      return out.length\n  return out.length + 9", "3"),
             ("let g = #[#[1u32, 2]]\n  let d = do:\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return d", "9"),
+            ("let g = #[#[1u32, 2]]\n  let d = do:\n    let e = do:\n      for x := in g[0]: x := 9\n      return g[0].at 0\n    return e + 1\n  return d", "10"),
+            ("let f = func (own g: #[#[U32]]): U32 =>\n    if g.length == 0: return 0\n    for x := in g[0]: x := 9\n    return g[0].at 0\n  return f #[#[1u32, 2]]", "9"),
             ("let g = #[#[1u32, 2]]\n  for k in 0..2:\n    for x := in g[0]: x := x + 9\n  return g[0].at 0", "19"),
             # What is made in the block may change until the block returns.
             ("return do:\n    let mine: #[U32] = #[1]\n    for k in 0..9:\n      if k == n:\n        for i in 0..3:\n          mine := self.push i\n        return mine.length\n      mine := self.push k\n    return mine.length", "11"),
