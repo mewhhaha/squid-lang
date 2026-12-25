@@ -156,7 +156,7 @@ pub func Cursor.read_line (c: own Cursor): (Cursor, Result [Maybe String, IoErro
   let line_end = if end > pos and buf[end - 1] == '\r' then end - 1 else end
   let $Just line = String.from_bytes_view (&buf[pos..line_end]) else:
     return ($Cursor { buf, pos: next_pos }, $Err ($InvalidInput "invalid UTF-8 line"))
-  return ($Cursor { buf, pos: next_pos }, $Ok ($Just line.copy))
+  return ($Cursor { buf, pos: next_pos }, $Ok ($Just line))
 
 /// Write `chunk` at the cursor's current position, overwriting existing bytes and
 /// extending the buffer if `pos + chunk.length > buf.length`.
@@ -223,7 +223,7 @@ pub func print (s: String): Result [Unit, IoError] ! { Stdio } =>
   use res <- Stdio.write_stdout s.to_bytes
   return case res of
     $Ok _ => $Ok ()
-    $Err e => $Err (@copy e)
+    $Err e => $Err e
 
 /// Write a UTF-8 string followed by `\n` to stdout.
 pub func println (s: String): Result [Unit, IoError] ! { Stdio } =>
@@ -235,7 +235,7 @@ pub func eprint (s: String): Result [Unit, IoError] ! { Stdio } =>
   use res <- Stdio.write_stderr s.to_bytes
   return case res of
     $Ok _ => $Ok ()
-    $Err e => $Err (@copy e)
+    $Err e => $Err e
 
 /// Write a UTF-8 string followed by `\n` to stderr.
 pub func eprintln (s: String): Result [Unit, IoError] ! { Stdio } =>
@@ -249,7 +249,7 @@ pub func read_all_stdin (): Result [#[U8], IoError] ! { Stdio } =>
     use res <- Stdio.read_stdin 4096
     case res of
       $Err e =>
-        return $Err (@copy e)
+        return $Err e
       $Ok chunk =>
         if chunk.length == 0:
           return $Ok out
@@ -298,7 +298,7 @@ pub func with_sys (body: Unit -> a ! { Stdio, sys_wire.Sys | e }): a ! { sys_wir
         $Err (code, msg) => $Err (decode_io_error code msg)
         $Ok raw =>
           case sys_wire.get_bytes (&raw[..]) 0 of
-            $Just (buf, _) => $Ok (@copy buf)
+            $Just (buf, _) => $Ok buf
             $Nothing => $Err ($Other "malformed stdio read response")
     func write_stdout chunk =>
       let req = sys_wire.put_bytes (&chunk[..]) #[]

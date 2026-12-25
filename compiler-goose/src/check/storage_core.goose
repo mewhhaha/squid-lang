@@ -195,7 +195,14 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
             var expected = storage::view;
             if op == ops::Op.ref || op == ops::Op.at { expected = storage::ref; }
             else if op == ops::Op.link { expected = storage::link; }
-            if out.value.kind != expected { return Contract {..}, err::Error.invalid_artifact; }
+            let ok_sized_view = op == ops::Op.full_view && out.value.kind == storage::sized_view && storage::lengthOf(m.types, storage::unwrapShared(m.types, input)).present;
+            if out.value.kind != expected && !ok_sized_view { return Contract {..}, err::Error.invalid_artifact; }
+            if ok_sized_view {
+                let in_len = storage::lengthOf(m.types, storage::unwrapShared(m.types, input));
+                let out_len = storage::lengthOf(m.types, n.ty);
+                if !out_len.present { return Contract {..}, err::Error.invalid_artifact; }
+                same(result, in_len.value, out_len.value);
+            }
             if op == ops::Op.ref { let place = m.node(args[0]); if place.tag != core::Tag.reference && place.tag != core::Tag.project { return Contract {..}, err::Error.invalid_artifact; } same(result, input, out.value.element); }
             else { if !element.present || (op == ops::Op.link && kind.present && kind.value.kind != storage::sized_array) { return Contract {..}, err::Error.invalid_artifact; }
                 same(result, element.value, out.value.element); for arg in args[1..] { same(result, types::u32_type, m.typeOf(arg)); } }
@@ -354,7 +361,8 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
             }
         },
         zeroize => {
-            if m.types.node(input).tag != types::Tag.array { return Contract {..}, err::Error.invalid_artifact; }
+            let is_sized = kind.present && (storage::isSized(kind.value.kind) || storage::isMinArray(kind.value.kind));
+            if m.types.node(input).tag != types::Tag.array && !is_sized { return Contract {..}, err::Error.invalid_artifact; }
             same(result, types::unit, n.ty);
         },
         copy => {

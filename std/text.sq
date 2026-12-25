@@ -545,13 +545,31 @@ func format_triple (triple: (x, y, z)): Text where { Format x, Format y, Format 
   out := push 41 self
   return finish out
 
+func format_packed (values: %[a]): Text where { Format a } =>
+  let out = push 91 (builder ())
+  let first = true
+  for value in values:
+    if not first:
+      out := push 44 self
+      out := push 32 self
+    out := append (format value) self
+    first := false
+  return finish (push 93 out)
+
+func format_seq (values: ~[a]): Text where { Format a } =>
+  let out = push 91 (builder ())
+  let first = true
+  for value in values:
+    if not first:
+      out := push 44 self
+      out := push 32 self
+    out := append (format value) self
+    first := false
+  return finish (push 93 out)
+
 pub const View.Format: Format &[a] where { Format a } = { format: format_view }
-pub const Packed.Format: Format %[a] where { Format a } = {
-  format: func values => format_sequence (Packed.to_array values),
-}
-pub const Seq.Format: Format ~[a] where { Format a } = {
-  format: func values => format_sequence (Seq.to_array values),
-}
+pub const Packed.Format: Format %[a] where { Format a } = { format: format_packed }
+pub const Seq.Format: Format ~[a] where { Format a } = { format: format_seq }
 pub const Pair.Format: Format (a, b) where { Format a, Format b } = { format: format_pair }
 pub const Triple.Format: Format (a, b, c) where { Format a, Format b, Format c } = { format: format_triple }
 

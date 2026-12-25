@@ -133,6 +133,7 @@ pub type Bucket [k, v] is data =
   | $Occupied { key: k, value: v, hash: U32 }
 
 // The common bucket layout used by generic maps and sets.
+@[invariant(buckets.length == mask + 1)]
 pub type BucketTable [k, v] is data = $BucketTable { buckets: #[Bucket [k, v]], count: U32, mask: U32 }
 
 pub func buckets_with_capacity (min_entries: U32): BucketTable [k, v] =>
@@ -734,6 +735,7 @@ pub func Map.get_or (m: Map [k, v]) -> (key: k) -> (fallback: v): v where { Hash
 pub func Map.get_or_else (m: Map [k, v]) -> (key: k) -> (fallback: Unit -> v ! {| e}): v ! {| e} where { Hash k, Eq k } => return use get_or_else fallback key m
 
 // Zero is the empty key marker. Its own binding lives in the map header.
+@[invariant(keys.length == mask + 1 and values.length == mask + 1)]
 pub type U32Map is data = $U32Map {
   keys: #[U32], values: #[U32], zero: U32, has_zero: Bool, count: U32, mask: U32,
 }
@@ -878,6 +880,7 @@ pub func u32_remove (key: U32) -> (map: own U32Map): U32Map =>
     count := self - 1
   return $U32Map { keys, values, zero, has_zero, count, mask }
 
+@[invariant(keys.length == values.length)]
 pub type U32MapCursor is opaque = {
   keys: &[U32],
   values: &[U32],
@@ -925,6 +928,7 @@ pub func U32Map.clear (m: own U32Map): U32Map => u32_clear m
 pub func U32Map.entries (m: U32Map): #[(U32, U32)] => u32_entries m
 
 // Zero is the empty key marker. Its own binding lives in the map header.
+@[invariant(keys.length == mask + 1 and values.length == mask + 1)]
 pub type U64Map is data = $U64Map {
   keys: #[U64], values: #[U64], zero: U64, has_zero: Bool, count: U32, mask: U32,
 }
@@ -1078,6 +1082,7 @@ pub func u64_remove (key: U64) -> (map: own U64Map): U64Map =>
     count := self - 1
   return $U64Map { keys, values, zero, has_zero, count, mask }
 
+@[invariant(keys.length == values.length)]
 pub type U64MapCursor is opaque = {
   keys: &[U64],
   values: &[U64],

@@ -174,7 +174,7 @@ pub func unpack_response (resp: &[U32]): Result [#[U8], (U32, String)] =>
   if status == status_ok:
     return $Ok body
   let msg = case String.from_bytes body of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => "host error"
   return $Err (status, msg)
 
@@ -238,29 +238,29 @@ pub func call_batch (items: #[(U32, #[U8])]): Result [#[Result [#[U8], (U32, Str
     buf := put_bytes (&raw[..]) self
   let req = pack_request op_batch (&buf[..])
   use resp <- Sys.call req
-  let $Ok body = unpack_response (&resp[..]) else:
-    return case unpack_response (&resp[..]) of
-      $Err (c, m) => $Err (c, m.copy)
-      $Ok _ => $Err (err_other, "batch failed")
-  let view = &body[..]
-  let $Just (count, pos0) = get_u32 view 0 else:
-    return $Err (err_other, "malformed SSYS1 batch response")
-  let pos = pos0
-  let out: #[Result [#[U8], (U32, String)]] = Array.with_capacity count
-  for _ in 0..count:
-    let $Just (sub_status, p1) = get_u32 view pos else:
-      return $Err (err_other, "truncated SSYS1 batch status")
-    let $Just (sub_body, p2) = get_bytes view p1 else:
-      return $Err (err_other, "truncated SSYS1 batch item")
-    pos := p2
-    if sub_status == status_ok:
-      out := @storage.push self ($Ok (@copy sub_body))
-    else:
-      let msg = case String.from_bytes sub_body of
-        $Just s => s.copy
-        $Nothing => "host error"
-      out := @storage.push self ($Err (sub_status, msg.copy))
-  return $Ok out
+  case unpack_response (&resp[..]) of
+    $Err err =>
+      return $Err err
+    $Ok body =>
+      let view = &body[..]
+      let $Just (count, pos0) = get_u32 view 0 else:
+        return $Err (err_other, "malformed SSYS1 batch response")
+      let pos = pos0
+      let out: #[Result [#[U8], (U32, String)]] = Array.with_capacity count
+      for _ in 0..count:
+        let $Just (sub_status, p1) = get_u32 view pos else:
+          return $Err (err_other, "truncated SSYS1 batch status")
+        let $Just (sub_body, p2) = get_bytes view p1 else:
+          return $Err (err_other, "truncated SSYS1 batch item")
+        pos := p2
+        if sub_status == status_ok:
+          out := @storage.push self ($Ok sub_body)
+        else:
+          let msg = case String.from_bytes sub_body of
+            $Just s => s
+            $Nothing => "host error"
+          out := @storage.push self ($Err (sub_status, msg))
+      return $Ok out
 
 // ---------------------------------------------------------------------------
 // Length-prefixed little-endian binary payload helpers
@@ -313,4 +313,4 @@ pub func get_string (buf: &[U8]) -> (pos: U32): Maybe (String, U32) =>
     return $Nothing
   let $Just s = String.from_bytes raw else:
     return $Nothing
-  return $Just (s.copy, next_pos)
+  return $Just (s, next_pos)

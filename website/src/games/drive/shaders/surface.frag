@@ -154,7 +154,9 @@ void tarmac(inout Skin s, vec3 w, float left, float along, float kerbed, float l
   // Water lies in the hollows. It fills the stones first, then covers them.
   float low = wet_noise + (1.0 - fine.a) * 0.13 + smoothstep(3.5, 6.0, side) * 0.07 - groove * 0.05;
   float damp = smoothstep(0.52, 0.70, low) * mood.x;
-  float pool = smoothstep(0.735, 0.775, low) * mood.x;
+  // Keep the larger puddles in step with motion.squeeze at each contact.
+  float hollow = sin(along * 0.19 + left * 0.75) + sin(along * 0.061 - left * 1.65);
+  float pool = max(smoothstep(0.735, 0.775, low), smoothstep(0.86, 1.65, hollow)) * mood.x;
   tint *= mix(1.0, 0.52, damp);
   rough = mix(rough, 0.34, damp * 0.8);
   rough = mix(rough, 0.035, pool);
@@ -192,7 +194,45 @@ float digit_ink(vec2 p, float n) {
   return max(out_by.x, out_by.y) > 0.5 ? 0.0 : smoothstep(0.5 - soft, 0.5 + soft, d);
 }
 
-// The car's skin. Everything on it is found from where a point is on the car.
+// Racing vinyl wraps over the shoulders and across the tailgate.
+vec3 livery(vec3 q) {
+  float x = abs(q.x);
+  float run = q.z + 0.6 * x;
+  float y = q.y + 0.08 * sin(run * 3.0);
+  vec3 dark = vec3(0.006, 0.009, 0.023);
+  vec3 c = coat.rgb;
+  if (badge.w == 8.0) {
+    // Tentacles, with a row of suckers down each one.
+    float v = x + sin(q.z * 4.0 + q.y * 5.0) * 0.07;
+    float arm = min(abs(v - 0.42), abs(v - 0.66));
+    float spots = length(vec2(arm, mod((q.y + q.z) * 0.94, 0.114) - 0.057));
+    c = mix(c, dark, line(arm, 0.0, 0.10));
+    c = mix(c, badge.rgb, line(arm, 0.0, 0.072));
+    c = mix(c, coat.rgb, line(spots, 0.0, 0.027));
+  } else if (badge.w == 22.0) {
+    c = mix(c, dark, line(y, 0.69, 0.13));
+    c = mix(c, badge.rgb, smoothstep(0.55, 0.57, x - q.z * 0.21 - abs(y - 0.66)));
+  } else if (badge.w == 42.0) {
+    float koi = sin(run * 5.0 + q.x * 5.0) + cos(y * 10.0 - run) + sin(y * 14.0 + x * 7.0);
+    c = mix(c, badge.rgb, smoothstep(0.0, 0.09, koi));
+    c = mix(c, dark, smoothstep(1.7, 1.8, koi));
+  } else if (badge.w == 11.0) {
+    float bars = sin(run * 16.0 + 5.0 * y + x * 10.0);
+    c = mix(c, badge.rgb, smoothstep(0.08, 0.2, bars));
+    c *= 1.0 - 0.6 * line(bars, 0.52, 0.12);
+  } else if (badge.w == 99.0) {
+    c = mix(c, badge.rgb, line(y, 0.60, 0.11));
+    vec2 grid = vec2(q.z + q.x, y) * 6.0;
+    float spot = length(fract(grid) - 0.5);
+    c = mix(c, dark, line(spot, 0.0, 0.13 + hash12(floor(grid)) * 0.12));
+  } else {
+    float bands = sin(run * 5.0 + x * 3.0 + y);
+    c = mix(c, dark, smoothstep(0.13, 0.19, bands));
+    c = mix(c, badge.rgb, smoothstep(0.37, 0.45, bands));
+  }
+  return c;
+}
+
 void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
   s.stuff = 3.0;
   s.rough = 0.30;
@@ -202,9 +242,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
     s.tint = paint;
     return;
   }
-  // Two bands along the roof line and a dark skirt.
-  float band = inside(vec2(side, 0.0), vec2(0.26, 0.0), vec2(0.085, 1.0), 0.0) * step(0.25, m.y);
-  paint = mix(paint, badge.rgb, band);
+  paint = livery(q);
 
   // Gaps between the panels.
   float gap = 0.0;
@@ -227,16 +265,11 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
   float black = 0.0; // unpainted parts
   float hole = 0.0;  // where it is too dark to see in
   vec3 glow_here = vec3(0.0);
-  // Air for the engine, behind the doors.
   if (flank) {
-    vec2 g = vec2(q.z + 0.80 + (q.y - 0.6) * 0.45, q.y - 0.60);
-    hole = max(hole, inside(g, vec2(0.0), vec2(0.075, 0.16), 0.05));
-    black = max(black, inside(g, vec2(0.0), vec2(0.095, 0.18), 0.06));
-    // Gills behind the front wheel.
-    float gill = inside(vec2(q.z, q.y), vec2(0.84, 0.44), vec2(0.045, 0.12), 0.02);
-    hole = max(hole, gill * step(0.45, fract(q.y * 26.0)));
-    black = max(black, gill);
-    black = max(black, 1.0 - smoothstep(0.165, 0.172, q.y));
+    for (int i = 0; i < 3; i++) {
+      float gill = line(q.z + 0.28 * q.y, 0.65 + float(i) * 0.092, 0.019) * line(q.y, 0.57, 0.116);
+      hole = max(hole, gill);
+    }
     // The number on the door.
     vec2 plate = vec2((q.z - 0.10) * -sign(q.x), q.y - 0.50);
     float disc = inside(plate, vec2(0.0), vec2(0.20, 0.165), 0.02);
@@ -247,12 +280,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
   }
   if (q.z > 1.4) {
     // The mouth: one wide opening, with a mesh deep inside.
-    float mouth = inside(vec2(q.x, q.y), vec2(0.0, 0.245), vec2(0.50 , 0.075), 0.05);
+    float mouth = inside(vec2(q.x, q.y), vec2(0.0, 0.395), vec2(0.50 , 0.075), 0.05);
     float cheeks = inside(vec2(side, q.y), vec2(0.70, 0.27), vec2(0.105, 0.085), 0.04) * step(1.55, q.z);
     hole = max(hole, max(mouth, cheeks));
-    black = max(black, max(inside(vec2(q.x, q.y), vec2(0.0, 0.245), vec2(0.525, 0.10), 0.07), 1.0 - smoothstep(0.15, 0.155, q.y)));
+    black = max(black, max(inside(vec2(q.x, q.y), vec2(0.0, 0.395), vec2(0.525, 0.10), 0.07), 1.0 - smoothstep(0.15, 0.155, q.y)));
     // Lamps under a clear lid, slanting back over the wings.
-    vec2 l = vec2(side - 0.62, q.y - 0.515 - (side - 0.62) * 0.30);
+    vec2 l = vec2(side - 0.62, q.y - 0.655 - (side - 0.62) * 0.30);
     float lid = inside(l, vec2(0.0), vec2(0.155, 0.036), 0.025) * step(0.0, m.z + 0.35);
     float bar = inside(l, vec2(0.0, 0.021), vec2(0.135, 0.0045), 0.003);
     vec2 cell = vec2(mod(l.x + 0.10, 0.066) - 0.033, l.y + 0.008);
@@ -267,22 +300,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
     black = max(black, nostril);
   }
   if (q.z < -1.9) {
-    // One long lamp across the tail over a dark grille.
-    float panel = inside(vec2(q.x, q.y), vec2(0.0, 0.685), vec2(0.80, 0.115), 0.07) * step(m.z, -0.2);
-    float slats = step(0.42, fract(q.y * 42.0));
+    float panel = inside(vec2(side, q.y), vec2(0.70, 0.72), vec2(0.148, 0.164), 0.055) * step(m.z, -0.2);
     black = max(black, panel);
-    hole = max(hole, panel * slats * step(side, 0.55) * step(q.y, 0.72));
-    float lamp = inside(vec2(q.x, q.y), vec2(0.0, 0.762), vec2(0.785, 0.0085), 0.006) * step(m.z, -0.05);
-    float hook = inside(vec2(side, q.y), vec2(0.735, 0.715), vec2(0.05, 0.055), 0.03) * step(m.z, -0.05);
-    float hook_in = inside(vec2(side, q.y), vec2(0.735, 0.707), vec2(0.036, 0.036), 0.02);
-    float brake = coat.w;
-    vec3 red_light = vec3(9.0, 0.22, 0.10);
-    glow_here += red_light * (lamp * (0.55 + 2.2 * brake) + hook * (1.0 - hook_in) * (0.5 + 2.6 * brake) + hook_in * brake * 0.9);
-    paint = mix(paint, vec3(0.09, 0.004, 0.003), max(lamp, hook));
-    float skirt = 1.0 - smoothstep(0.515, 0.52, q.y);
-    black = max(black, skirt);
-    float grille = inside(vec2(side, q.y), vec2(0.64, 0.44), vec2(0.13, 0.05), 0.03) * step(m.z, -0.2);
-    hole = max(hole, grille);
+    vec2 lamp = vec2(side - 0.70, q.y - 0.72);
+    float led = line(length(lamp), 0.096, 0.019);
+    float core = line(length(lamp), 0.0, 0.066);
+    glow_here = panel * vec3(11.0, 0.18, 0.055) * (led * (0.8 + coat.w) + core * coat.w);
+    black = max(black, 1.0 - smoothstep(0.385, 0.395, q.y));
+    black = max(black, inside(vec2(q.x,q.y), vec2(0.0,0.60), vec2(0.25,0.078),0.018));
     // A plate for the number.
     float plate = inside(vec2(q.x, q.y), vec2(0.0, 0.60), vec2(0.17, 0.042), 0.006) * step(m.z, -0.2);
     hole *= 1.0 - plate;
@@ -309,6 +334,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool whole) {
   float dirt = (1.0 - smoothstep(0.12, 0.42, q.y)) * texture(clouds, q.zy * 0.7 + q.x).r;
   s.tint = mix(s.tint, vec3(0.055, 0.048, 0.040), dirt * 0.55);
   s.rough = mix(s.rough, 0.6, dirt * 0.6);
+  // Drops bead on the clear coat. Fade before the beads become subpixel.
+  if (s.stuff == 3.0 && length(at) < 8.0) {
+    vec2 cell = (q.xz + q.y * vec2(0.43, 0.79)) * 76.0;
+    vec2 bead = fract(cell) - 0.5;
+    float wet = (1.0 - smoothstep(0.08,0.23,length(bead))) * step(0.72,hash12(floor(cell)));
+    s.n = normalize(s.n + vec3(bead.x,0.0,bead.y) * wet * (1.0 - smoothstep(2.0,8.0,length(at))));
+    s.rough -= 0.08 * wet;
+  }
   s.glow = glow_here;
   if (dot(glow_here, vec3(1.0)) > 0.05) s.stuff = 4.0;
 }
@@ -366,11 +399,15 @@ void main() {
   s.rough = 0.68;
   s.stuff = 2.0;
 #else
+  #ifndef OUTSIDE
+  // The driver sees only the bonnet. Keep the whole shell in shadow passes.
+  if (coat.w > 1.5 && local.z < 1.14) discard;
+  #endif
   if (kind == 3u && extra > 0.5) {
     // Room for the wheels.
     float hub = min(length(vec2(local.z - 1.32, local.y - 0.345)), length(vec2(local.z + 1.32, local.y - 0.345)));
-    if (hub < 0.396 && abs(local.x) > 0.52) discard;
-    if (local.y < 0.36 && hub < 0.42 && abs(local.x) > 0.52) discard;
+    if (hub < 0.436 && abs(local.x) > 0.52) discard;
+    if (local.y < 0.36 && hub < 0.46 && abs(local.x) > 0.52) discard;
   }
   #ifndef CUT_ONLY
   float far = length(at);
@@ -378,21 +415,28 @@ void main() {
   else if (kind == 2u) tarmac(s, w, skin.x, skin.y, extra, sqrt(colour.r) * 12.0 - 6.0, far);
   else if (kind == 3u) bodywork(s, local, normalize(face_local), extra > 0.5);
   else if (kind == 4u) {
-    // The cabin: dark glass, with pillars and a roof.
-    float side = abs(local.x);
-    float roof = step(0.0, face_local.y - 0.90) * step(-0.80, local.z) * step(local.z, 0.16);
-    float post = line(local.z + (local.y - 1.0) * 0.55, -0.42, 0.030) * step(0.45, side);
-    float rim = (1.0 - smoothstep(0.835, 0.845, local.y)) * step(0.5, side);
-    float louvre = step(local.z, -0.92);
-    s.tint = mix(vec3(0.006, 0.007, 0.008), vec3(0.018), max(max(post, rim), louvre));
-    s.rough = mix(0.025, 0.28, max(max(roof, rim), louvre));
-    s.tint = mix(s.tint, coat.rgb, roof);
-    s.stuff = roof > 0.5 ? 3.0 : 0.0;
-    if (louvre > 0.5) {
-      float slot = fract(local.z * 9.0);
-      float in_it = step(side, 0.40) * step(0.55, slot);
-      s.tint *= 1.0 - 0.9 * in_it;
-      s.open = 1.0 - 0.75 * in_it;
+    vec3 n = normalize(face_local);
+    float post = line(local.z, -0.82, 0.036) * step(0.5, abs(n.x));
+    float sill = 1.0 - smoothstep(0.968, 0.98, local.y);
+    s.tint = mix(vec3(0.003, 0.007, 0.012), coat.rgb, sill);
+    s.rough = mix(0.038, 0.28, max(post, sill));
+    if (sill > 0.5) s.stuff = 3.0;
+    if (n.z < -0.5) {
+      // Rear glass carries the team emblem.
+      vec2 p = vec2(local.x, local.y - 1.24);
+      float logo;
+      if (badge.w == 8.0) {
+        float head = max(abs(p.x) + 0.73 * p.y - 0.147, -p.y - 0.018);
+        float arms = abs(mod(p.x + sin(p.y * 46.0) * 0.012, 0.071) - 0.035);
+        logo = max(filled(head, 0.009), line(arms, 0.0, 0.021) * line(p.x, 0.0, 0.14) * line(p.y, -0.086, 0.088));
+        logo *= 1.0 - line(length(vec2(abs(p.x) - 0.058, p.y - 0.034)), 0.0, 0.025);
+      } else {
+        float fish = length(p * vec2(0.52, 1.0)) - 0.115;
+        float fin = max(abs(p.y) - (p.x - 0.14) * 0.8, p.x - 0.34);
+        logo = filled(min(fish, fin), 0.012) * (1.0 - line(length(p + vec2(0.125,-0.024)), 0.0, 0.022));
+      }
+      s.tint = mix(s.tint, badge.rgb, logo);
+      s.rough += 0.36 * logo;
     }
   }
   else if (kind == 5u) { s.glow = colour.rgb * extra * 40.0; s.stuff = 4.0; }
@@ -402,8 +446,14 @@ void main() {
     vec2 b = texture(clouds, w.zx * 0.017 - eye.w * vec2(0.004, 0.003)).ba - texture(clouds, w.zx * 0.017 - eye.w * vec2(0.004, 0.003) + 0.013).ba;
     float calm = 1.0 / (1.0 + far * 0.012);
     s.n = normalize(vec3((a.x + b.x) * 0.55 * calm, 1.0, (a.y + b.y) * 0.55 * calm));
-    s.tint = vec3(0.012, 0.022, 0.022);
-    s.rough = 0.05;
+    // Opposing capillary waves break up the reflection of the far bank.
+    vec2 wave = vec2(sin(dot(w.xz,vec2(0.8,2.1)) + eye.w * 1.4),
+                     cos(dot(w.xz,vec2(-1.6,0.5)) - eye.w));
+    s.n = normalize(s.n + vec3(wave.x,0.0,wave.y) * 0.034);
+    float bed = texture(chart, (w.xz + 1536.0) / 3072.0).r;
+    float shallow = 1.0 - smoothstep(0.0, 3.8, w.y - bed);
+    s.tint = mix(vec3(0.009,0.047,0.058), vec3(0.045,0.155,0.142), shallow);
+    s.rough = 0.08 + 0.09 * shallow;
     s.stuff = 5.0;
   }
   else if (kind == 8u) {

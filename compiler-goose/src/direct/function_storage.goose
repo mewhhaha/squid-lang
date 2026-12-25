@@ -3317,6 +3317,11 @@ fn coreMethodDispatchTarget(g: const Generator&, m: const Module&, core_ty_in: u
             if ok { return t, true; }
             return lookupAssociatedTarget(g, m, types::NominalIdentity { 0, 0xffffffff }, member);
         }
+        if si.value.kind == storage::sized_view {
+            let t, ok = lookupAssociatedTarget(g, m, types::NominalIdentity { 0xffffffff, storage::sized_view }, member);
+            if ok { return t, true; }
+            return lookupAssociatedTarget(g, m, types::NominalIdentity { 0xffffffff, storage::view }, member);
+        }
         if si.value.kind == storage::view || si.value.kind == storage::seq ||
             si.value.kind == storage::ref || si.value.kind == storage::link ||
             si.value.kind == storage::packed {

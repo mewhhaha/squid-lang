@@ -34,8 +34,8 @@ pub func components (path: String): #[String] =>
       if i >= n or raw[i] == '/':
         break
       i := self + 1
-    let seg = case String.from_bytes_view (raw.slice_clamped start i) of
-      $Just s => s.copy
+    let seg = case String.from_bytes_view (&raw[start..i]) of
+      $Just s => s
       $Nothing => ""
     if not seg.is_empty:
       out := @storage.push self seg
@@ -108,8 +108,8 @@ func trim_trailing_slashes (path: String): String =>
     if end <= 1 or raw[end - 1] != '/':
       break
     end := self - 1
-  return case String.from_bytes_view (raw.slice_clamped 0 end) of
-    $Just s => s.copy
+  return case String.from_bytes_view (&raw[0..end]) of
+    $Just s => s
     $Nothing => ""
 
 /// Return the final component of `path`, or `$Nothing` if `path` is empty or `"/"`.
@@ -122,7 +122,7 @@ pub func file_name (path: String): Maybe String =>
   case string.last_index_of "/" clean of
     $Just idx =>
       return case String.slice_bytes clean (idx + 1) clean.length of
-        $Just s => if s.is_empty then $Nothing else $Just s.copy
+        $Just s => if s.is_empty then $Nothing else $Just s
         $Nothing => $Nothing
     $Nothing =>
       return $Just clean
@@ -138,9 +138,7 @@ pub func parent (path: String): Maybe String =>
     $Just idx =>
       if idx == 0:
         return $Just "/"
-      return case String.slice_bytes clean 0 idx of
-        $Just s => $Just s.copy
-        $Nothing => $Nothing
+      return String.slice_bytes clean 0 idx
     $Nothing =>
       return $Just ""
 
@@ -151,10 +149,10 @@ func split_name_ext (name: String): (String, Maybe String) =>
         // Hidden dotfile like ".bashrc" has no extension
         return (name.copy, $Nothing)
       let stem = case String.slice_bytes name 0 dot of
-        $Just s => s.copy
+        $Just s => s
         $Nothing => ""
       let ext = case String.slice_bytes name (dot + 1) name.length of
-        $Just s => s.copy
+        $Just s => s
         $Nothing => ""
       return (stem, $Just ext)
     $Nothing =>

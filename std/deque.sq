@@ -3,6 +3,7 @@
 import { Default } from "./default"
 import { Eq, eq } from "./equality"
 
+@[invariant(buf.length == mask + 1 and head < buf.length and count <= buf.length)]
 pub type Deque a is data = $Deque {
   buf: #[Maybe a],
   head: U32,
@@ -38,8 +39,9 @@ func grow (dq: own Deque a): Deque a =>
   let next: #[Maybe a] = @array.fill new_cap $Nothing
   for i in 0..count:
     let src_idx = (head + i) & mask
-    if src_idx < buf.length and i < next.length:
-      next[i] := @copy buf[src_idx]
+    let (next_buf, item) = @storage.replace_at buf src_idx $Nothing
+    buf := next_buf
+    next[i] := item
   return $Deque { buf: next, head: 0, count, mask: new_cap - 1 }
 
 /// Append `value` to the back of the deque in O(1) amortized time.
@@ -48,8 +50,7 @@ pub func push_back (value: a) -> (dq: own Deque a): Deque a =>
   let cur = if dq.count == dq.mask + 1 then grow dq else dq
   let $Deque { buf, head, count, mask } = cur
   let tail = (head + count) & mask
-  if tail < buf.length:
-    buf[tail] := $Just value
+  buf[tail] := $Just value
   return $Deque { buf, head, count: count + 1, mask }
 
 /// Prepend `value` to the front of the deque in O(1) amortized time.
@@ -58,8 +59,7 @@ pub func push_front (value: a) -> (dq: own Deque a): Deque a =>
   let cur = if dq.count == dq.mask + 1 then grow dq else dq
   let $Deque { buf, head, count, mask } = cur
   let next_head = (head - 1) & mask
-  if next_head < buf.length:
-    buf[next_head] := $Just value
+  buf[next_head] := $Just value
   return $Deque { buf, head: next_head, count: count + 1, mask }
 
 /// Remove and return the front element, or `$Nothing` if empty.
@@ -68,11 +68,9 @@ pub func pop_front (dq: own Deque a): (Deque a, Maybe a) =>
   let $Deque { buf, head, count, mask } = dq
   if count == 0:
     return ($Deque { buf, head, count, mask }, $Nothing)
-  let item: Maybe a = if head < buf.length then @copy buf[head] else $Nothing
-  if head < buf.length:
-    buf[head] := $Nothing
+  let (next_buf, item) = @storage.replace_at buf head $Nothing
   let next_head = (head + 1) & mask
-  return ($Deque { buf, head: next_head, count: count - 1, mask }, item)
+  return ($Deque { buf: next_buf, head: next_head, count: count - 1, mask }, item)
 
 /// Remove and return the back element, or `$Nothing` if empty.
 @[receiver(dq)]
@@ -81,15 +79,13 @@ pub func pop_back (dq: own Deque a): (Deque a, Maybe a) =>
   if count == 0:
     return ($Deque { buf, head, count, mask }, $Nothing)
   let tail = (head + count - 1) & mask
-  let item: Maybe a = if tail < buf.length then @copy buf[tail] else $Nothing
-  if tail < buf.length:
-    buf[tail] := $Nothing
-  return ($Deque { buf, head, count: count - 1, mask }, item)
+  let (next_buf, item) = @storage.replace_at buf tail $Nothing
+  return ($Deque { buf: next_buf, head, count: count - 1, mask }, item)
 
 /// Inspect the front element without removing it.
 @[receiver(dq)]
 pub func peek_front (dq: Deque a): Maybe a =>
-  if dq.count == 0 or dq.head >= dq.buf.length:
+  if dq.count == 0:
     return $Nothing
   return @copy dq.buf[dq.head]
 
@@ -99,8 +95,6 @@ pub func peek_back (dq: Deque a): Maybe a =>
   if dq.count == 0:
     return $Nothing
   let tail = (dq.head + dq.count - 1) & dq.mask
-  if tail >= dq.buf.length:
-    return $Nothing
   return @copy dq.buf[tail]
 
 /// Return the element at logical `index` (`0 <= index < length dq`), or `$Nothing` if out of bounds.
@@ -109,8 +103,6 @@ pub func get (index: U32) -> (dq: Deque a): Maybe a =>
   if index >= dq.count:
     return $Nothing
   let slot = (dq.head + index) & dq.mask
-  if slot >= dq.buf.length:
-    return $Nothing
   return @copy dq.buf[slot]
 
 /// Return the element at logical `index`, panicking if out of bounds.
@@ -127,8 +119,7 @@ pub func set (index: U32) -> (value: a) -> (dq: own Deque a): Deque a =>
     @panic "deque index out of bounds"
   let $Deque { buf, head, count, mask } = dq
   let slot = (head + index) & mask
-  if slot < buf.length:
-    buf[slot] := $Just value
+  buf[slot] := $Just value
   return $Deque { buf, head, count, mask }
 
 /// Clear all elements in place while keeping allocated capacity.
@@ -137,8 +128,7 @@ pub func clear (dq: own Deque a): Deque a =>
   let $Deque { buf, head, count, mask } = dq
   for i in 0..count:
     let slot = (head + i) & mask
-    if slot < buf.length:
-      buf[slot] := $Nothing
+    buf[slot] := $Nothing
   return $Deque { buf, head: 0, count: 0, mask }
 
 /// Ensure the deque has room for at least `additional` more elements without reallocating.
@@ -152,8 +142,9 @@ pub func reserve (additional: U32) -> (dq: own Deque a): Deque a =>
   let next: #[Maybe a] = @array.fill new_cap $Nothing
   for i in 0..count:
     let src_idx = (head + i) & mask
-    if src_idx < buf.length and i < next.length:
-      next[i] := @copy buf[src_idx]
+    let (next_buf, item) = @storage.replace_at buf src_idx $Nothing
+    buf := next_buf
+    next[i] := item
   return $Deque { buf: next, head: 0, count, mask: new_cap - 1 }
 
 /// Push every element of `items` to the back of `dq`.
@@ -207,12 +198,12 @@ pub func to_array (dq: Deque a): #[a] =>
   let out: #[a] = Array.with_capacity dq.count
   for i in 0..dq.count:
     let idx = (dq.head + i) & dq.mask
-    if idx < dq.buf.length:
-      if let $Just v = dq.buf[idx]:
-        out := @storage.push self (@copy v)
+    if let $Just v = dq.buf[idx]:
+      out := @storage.push self (@copy v)
   return out
 
 // Borrowing cursor for `for item in dq:` front-to-back iteration.
+@[invariant(buf.length == mask + 1)]
 pub type DequeCursor a is data = $DequeCursor {
   buf: &[Maybe a],
   head: U32,
@@ -233,8 +224,6 @@ pub func DequeCursor.next (cursor: DequeCursor a): Maybe (a, DequeCursor a) =>
   if cursor.offset >= cursor.count:
     return $Nothing
   let idx = (cursor.head + cursor.offset) & cursor.mask
-  if idx >= cursor.buf.length:
-    return $Nothing
   case cursor.buf[idx] of
     $Just v =>
       return $Just (@copy v, $DequeCursor { buf: cursor.buf, head: cursor.head, offset: cursor.offset + 1, count: cursor.count, mask: cursor.mask })

@@ -27,6 +27,7 @@ pub type JsonKind is data =
   | $Array
   | $Object
 
+@[invariant(tags.length == data_a.length and tags.length == data_b.length)]
 pub type JsonDoc is data = $JsonDoc {
   tags: #[U8],
   data_a: #[U32],
@@ -41,7 +42,7 @@ pub type JsonDoc is data = $JsonDoc {
 func whitespace (ch: U8): Bool =>
   return ch == ' ' or ch == '\t' or ch == '\n' or ch == '\r'
 
-func skip_ws (src: #[U8]) -> (pos: U32): U32 =>
+func skip_ws (src: &[U8]) -> (pos: U32): U32 =>
   let n = src.length
   if pos >= n or not (whitespace src[pos]):
     return pos
@@ -87,7 +88,7 @@ func clean_end (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
   return end
 
 // Width of a validated non-ASCII scalar, or zero at its invalid lead.
-func utf8_width (src: #[U8]) -> (i: U32): U32 =>
+func utf8_width (src: &[U8]) -> (i: U32): U32 =>
   let c = src[i]
   let left = src.length - i
   if c < 0xc2 or c > 0xf4 or left < 2:
@@ -105,7 +106,7 @@ func utf8_width (src: #[U8]) -> (i: U32): U32 =>
     return 0
   return 4
 
-const HEX_VALUE: #[U8] = #[
+const HEX_VALUE: #[256; U8] = #[
   255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
   255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
   255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
@@ -124,7 +125,7 @@ const HEX_VALUE: #[U8] = #[
   255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
 ]
 
-const SIMPLE_ESCAPE: #[U8] = #[
+const SIMPLE_ESCAPE: #[256; U8] = #[
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 47,
@@ -143,7 +144,7 @@ const SIMPLE_ESCAPE: #[U8] = #[
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ]
 
-func parse_hex4 (src: #[U8]) -> (pos: U32): I32 =>
+func parse_hex4 (src: &[U8]) -> (pos: U32): I32 =>
   if pos > src.length or src.length - pos < 4:
     return -1i32
   let a = HEX_VALUE[src[pos].to_u32]
@@ -154,7 +155,7 @@ func parse_hex4 (src: #[U8]) -> (pos: U32): I32 =>
     return -1i32
   return (a.to_i32 << 12i32) | (b.to_i32 << 8i32) | (c.to_i32 << 4i32) | d.to_i32
 
-const STRING_STOP: #[U8] = #[
+const STRING_STOP: #[256; U8] = #[
   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
   0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -175,7 +176,7 @@ const STRING_STOP: #[U8] = #[
 
 // The source and destination advances are equal throughout an ASCII span.
 // Return the number of bytes copied, stopping before any byte needing action.
-func copy_literal (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (w: U32): (#[U8], U32) =>
+func copy_literal (src: &[U8]) -> (start: U32) -> (out: own #[U8]) -> (w: U32): (#[U8], U32) =>
   let left = src.length - start
   let room = out.length - w
   let limit = if room < left then room else left
@@ -207,7 +208,7 @@ func copy_literal (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (w: U32): 
 
 // Consume a run starting at a backslash. Error 11 leaves the cursor on the
 // unconsumed escape so the caller can grow the destination and resume.
-func write_escapes (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
+func write_escapes (src: &[U8]) -> (start: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
   let n = src.length
   let i = start
   let w = used
@@ -271,7 +272,7 @@ func write_escapes (src: #[U8]) -> (start: U32) -> (out: own #[U8]) -> (used: U3
     w := self + width
     i := next
 
-func parse_json_string (src: #[U8]) -> (pos: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
+func parse_json_string (src: &[U8]) -> (pos: U32) -> (out: own #[U8]) -> (used: U32): (#[U8], U32, U32, U32) =>
   let n = src.length
   let i = pos + 1
   let w = used
@@ -341,7 +342,7 @@ func digit (c: U8): Bool => c.to_u32 - 48 <= 9
 
 // Accumulate up to nine integer digits while checking RFC syntax. The
 // sentinel asks bytes.parse_f64 to round fractions, exponents or longer integers.
-func scan_number (src: #[U8]) -> (pos: U32): (U32, U32) =>
+func scan_number (src: &[U8]) -> (pos: U32): (U32, U32) =>
   let n = src.length
   let i = if src[pos] == '-' then pos + 1 else pos
   if i == n or not (digit src[i]):
@@ -382,7 +383,7 @@ func scan_number (src: #[U8]) -> (pos: U32): (U32, U32) =>
   return (i, whole)
 
 // Iterative RFC 8259 parser into flat JsonDoc arena.
-pub func parse (src: #[U8]): Result [JsonDoc, Text] =>
+pub func parse_view (src: &[U8]): Result [JsonDoc, Text] =>
   let n = src.length
   let nodes = 4 + (if n < 4096 then n >> 2 else 1024)
   let strings = if n < 4096 then n else 4096
@@ -524,7 +525,7 @@ pub func parse (src: #[U8]): Result [JsonDoc, Text] =>
                 if not stored_int:
                   let fv = integer.to_f64
                   if integer == 0xffffffff:
-                    let $Just parsed = bytes.parse_f64 src pos next else:
+                    let $Just parsed = bytes.parse_f64_view (&src[pos..next]) else:
                       return $Err "invalid number"
                     fv := parsed
                   else:
@@ -544,12 +545,10 @@ pub func parse (src: #[U8]): Result [JsonDoc, Text] =>
   return $Ok ($JsonDoc { tags, data_a, data_b, nums, ints, str_bytes, children, root: last_val })
 
 
-pub func parse_view (src: &[U8]): Result [JsonDoc, Text] =>
-  let owned: #[U8] = Array.extend_view (Array.with_capacity src.length) src
-  return parse owned
+pub func parse (src: #[U8]): Result [JsonDoc, Text] => parse_view (&src[..])
 
 pub func parse_text (src: Text): Result [JsonDoc, Text] => parse (bytes.from_text src)
-pub func parse_string (src: String): Result [JsonDoc, Text] => parse src.to_bytes
+pub func parse_string (src: String): Result [JsonDoc, Text] => parse_view src.as_bytes
 
 // --- Document inspection ---
 
@@ -676,7 +675,7 @@ pub func object_get_string (doc: JsonDoc) -> (node: U32) -> (key: String): Maybe
 
 // --- Serialization ---
 
-pub const HEX_LOWER: #[U8] = b"0123456789abcdef"
+pub const HEX_LOWER: #[16; U8] = #['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
 
 // Append one quoted JSON string from a valid UTF-8 byte range [s, e).
 pub func append_escaped_range (out: own #[U8]) -> (buf: #[U8]) -> (s: U32) -> (e: U32): #[U8] =>

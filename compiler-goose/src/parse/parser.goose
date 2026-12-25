@@ -924,7 +924,28 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
  }
  if at(p,tokens,t_caret)||(at(p,tokens,t_symbol)&&text(source,current(p,tokens))=="&") {
   let link=advance(p,tokens).tag==t_caret; let view=!link&&eat(p,tokens,t_l_bracket); var storage_name: const u8[:]="@storage.Ref";
-  if link { storage_name="@storage.Link"; } else if view { storage_name="@storage.View"; }
+  if link { storage_name="@storage.Link"; } else if view {
+   var has_semi=false; var nest=0; var scan=p.index;
+   while scan<tokens.len {
+    let st=tokens[scan].tag;
+    if st==t_l_paren||st==t_l_bracket||st==t_l_brace { nest++; }
+    else if st==t_r_paren||st==t_r_bracket||st==t_r_brace { if nest==0 { break; } nest--; }
+    else if st==t_semicolon&&nest==0 { has_semi=true; break; }
+    else if (st==t_newline||st==t_eof)&&nest==0 { break; }
+    scan++;
+   }
+   if has_semi {
+    let len_node=parse_type_length_expr(p,source,tokens);
+    if p.failure!=Error.none { { p.depth--; } return len_node; }
+    expect(p,tokens,t_semicolon);
+    let elem=type_expression(p,source,tokens);
+    expect(p,tokens,t_r_bracket);
+    let head=add(p,tokens,a_type_name,intern(p,tokens,"@storage.SizedView"),0,0,start);
+    let partial=add(p,tokens,a_type_apply,head,len_node,0,start);
+    let __cleanup_result_sview_0: Id = add(p,tokens,a_type_apply,partial,elem,0,start); { p.depth--; } return __cleanup_result_sview_0;
+   }
+   storage_name="@storage.View";
+  }
   let name=add(p,tokens,a_type_name,intern(p,tokens,storage_name),0,0,start); var element: Id=0;
   if view { element=type_expression(p,source,tokens); expect(p,tokens,t_r_bracket); } else { element=type_atom(p,source,tokens); }
   let __cleanup_result_5_0: Id = add(p,tokens,a_type_apply,name,element,0,start); { p.depth--; } return __cleanup_result_5_0;
@@ -4387,7 +4408,7 @@ recursive fn derive_param_is_data_in(tree: const Tree&, pool: const squid_parse_
   let h = tree.node(n.a);
   if h.tag == a_type_name {
    let hs = pool.get(h.a);
-   if hs == "@storage.SizedArray" || hs == "@storage.MinArray" || hs == "@storage.Index" {
+   if hs == "@storage.SizedArray" || hs == "@storage.SizedView" || hs == "@storage.MinArray" || hs == "@storage.Index" {
     return false;
    }
   }

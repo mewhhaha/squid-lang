@@ -5344,7 +5344,12 @@ fn calleeBinding(self_: Analyzer&, m: const Module&, node: u32) -> u32 {
 fn memberBinding(self_: Analyzer&, m: const Module&, ty: u32, name: u32) -> u32 {
     let identity, known = receiverIdentity(m, ty);
     if !known { return 0; }
-    return memberForIdentity(self_, m, identity, name);
+    let direct = memberForIdentity(self_, m, identity, name);
+    if direct != 0 { return direct; }
+    if identity.unit == 0xffffffff && identity.decl == storage::sized_view {
+        return memberForIdentity(self_, m, types::NominalIdentity { unit: 0xffffffff, decl: storage::view }, name);
+    }
+    return 0;
 }
 fn memberForIdentity(self_: Analyzer&, m: const Module&, identity: types::NominalIdentity, name: u32) -> u32 {
     ensureMembers(self_, m);

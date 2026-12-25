@@ -308,7 +308,7 @@ pub func to_text (buf: Bytes): Maybe Text =>
             return $Nothing
     count := self + 1
 
-const BCD_PAIR: #[U8] = #[
+const BCD_PAIR: #[100; U8] = #[
   0x00u8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8, 0x08u8, 0x09u8,
   0x10u8, 0x11u8, 0x12u8, 0x13u8, 0x14u8, 0x15u8, 0x16u8, 0x17u8, 0x18u8, 0x19u8,
   0x20u8, 0x21u8, 0x22u8, 0x23u8, 0x24u8, 0x25u8, 0x26u8, 0x27u8, 0x28u8, 0x29u8,
@@ -407,7 +407,7 @@ pub func append_i64 (value: I64) -> (out: own Builder): Builder =>
     return unsigned_digits (0u64 - value.to_u64) out
   return unsigned_digits value.to_u64 out
 
-const FIVE: #[U64] = #[1u64,5u64,25u64,125u64,625u64,3125u64,15625u64,78125u64,390625u64,1953125u64,9765625u64,48828125u64,244140625u64]
+const FIVE: #[13; U64] = #[1u64,5u64,25u64,125u64,625u64,3125u64,15625u64,78125u64,390625u64,1953125u64,9765625u64,48828125u64,244140625u64]
 
 // round((hi*2^64+lo)/2^shift), half upward. The result is <= 10^12.
 func round_fraction (lo: U64) -> (hi: U64) -> (shift: I32): U64 =>
@@ -775,10 +775,10 @@ pub func parse_i64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I64 =>
     return $Nothing
   return parse_i64_view (buf.slice_clamped start end)
 
-const SMALL_TEN: #[F64] = #[1e0f64, 1e1f64, 1e2f64, 1e3f64, 1e4f64, 1e5f64, 1e6f64, 1e7f64, 1e8f64, 1e9f64, 1e10f64, 1e11f64, 1e12f64, 1e13f64, 1e14f64, 1e15f64, 1e16f64, 1e17f64, 1e18f64, 1e19f64, 1e20f64, 1e21f64, 1e22f64]
+const SMALL_TEN: #[23; F64] = #[1e0f64, 1e1f64, 1e2f64, 1e3f64, 1e4f64, 1e5f64, 1e6f64, 1e7f64, 1e8f64, 1e9f64, 1e10f64, 1e11f64, 1e12f64, 1e13f64, 1e14f64, 1e15f64, 1e16f64, 1e17f64, 1e18f64, 1e19f64, 1e20f64, 1e21f64, 1e22f64]
 
 // floor(10^q * 2^(127-floor(log2(10^q)))), low limb first.
-const DECIMAL_POWERS: #[U64] = #[
+const DECIMAL_POWERS: #[1392; U64] = #[
   0x1732c869cd60e453u64, 0xfa8fd5a0081c0288u64,
   0x0e7fbd42205c8eb4u64, 0x9c99e58405118195u64,
   0x521fac92a873b261u64, 0xc3c05ee50655e1fau64,
@@ -1782,19 +1782,17 @@ pub func for_each_byte_view (needle: U8) -> (buf: &[U8]) -> (visit: U32 -> () ! 
 pub func for_each_byte (needle: U8) -> (buf: Bytes) -> (visit: U32 -> () ! {| e}): () ! {| e} =>
   return use for_each_byte_view needle (&buf[0..buf.length]) visit
 
-func build_compress_lut8 (): #[U64] =>
-  let out: #[U64] = Array.with_capacity 256
-  for mask in 0..256:
+func build_compress_lut8 (): #[256; U64] =>
+  @array.generate 256 (func mask =>
     let w = 0u64
     let shift = 0u32
     for bit in 0..8:
       if (mask & (1 << bit)) != 0:
         w := self | (bit.to_u64 << shift.to_u64)
         shift := self + 8
-    out := self.push w
-  return out
+    return w)
 
-const COMPRESS_LUT_8: #[U64] = #run (build_compress_lut8 ())
+const COMPRESS_LUT_8: #[256; U64] = #run (build_compress_lut8 ())
 
 /// Compact the lanes of `chunk` whose bit is set in the low 16 bits of `mask`
 /// to the front of the returned `U8x16`, returning `(compacted, count)`.
@@ -1804,8 +1802,8 @@ pub func compact_mask_u8x16 (chunk: simd.U8x16) -> (mask: U32): (simd.U8x16, U32
   let hi_mask = (mask >> 8) & 0xff
   let lo_cnt = lo_mask.count_ones
   let hi_cnt = hi_mask.count_ones
-  let lo_idx = COMPRESS_LUT_8.at lo_mask
-  let hi_idx = COMPRESS_LUT_8.at hi_mask + 0x0808_0808_0808_0808u64
+  let lo_idx = COMPRESS_LUT_8[lo_mask]
+  let hi_idx = COMPRESS_LUT_8[hi_mask] + 0x0808_0808_0808_0808u64
   let sh_lo = if lo_cnt == 8 then lo_idx else lo_idx | (hi_idx << (lo_cnt << 3).to_u64)
   let sh_hi = if lo_cnt == 0 then hi_idx else hi_idx >> ((8 - lo_cnt) << 3).to_u64
   return (simd.u8_swizzle chunk (sh_lo, sh_hi), lo_cnt + hi_cnt)
@@ -1886,19 +1884,19 @@ pub type AsciiLut is data = $AsciiLut {
   extra_key: U8,
   extra_val: U8,
   mode: U8,
-  table: #[U8],
+  table: #[256; U8],
 }
 
-func pack_u8x16_from (table: #[U8]) -> (base: U32): simd.U8x16 =>
+func pack_u8x16_from (table: #[256; U8]) -> (base: U32): simd.U8x16 =>
   let lo = 0u64
   let hi = 0u64
   #for i in 0..8:
     let idx = base + i
-    if idx < table.length:
+    if idx < 256:
       lo := self | (table[idx].to_u64 << (i << 3).to_u64)
   #for i in 0..8:
     let idx = base + 8 + i
-    if idx < table.length:
+    if idx < 256:
       hi := self | (table[idx].to_u64 << (i << 3).to_u64)
   return (lo, hi)
 
@@ -1907,16 +1905,13 @@ func pack_u8x16_from (table: #[U8]) -> (base: U32): simd.U8x16 =>
 /// optionally with one outlier byte outside the cluster (such as `'?'`) —
 /// `translate_u8x16` runs in 1–2 `i8x16.swizzle` instructions (plus 1 `u8_eq` if needed).
 pub func ascii_lut (entries: #[(U8, U8)]) -> (default: U8): AsciiLut =>
-  let table: #[U8] = Array.with_capacity 256
-  for _ in 0..256:
-    table := self.push default
+  let table: #[256; U8] = @array.fill 256 default
   let min_k = 255u32
   let max_k = 0u32
   let any_set = false
   for (k, v) in entries:
     let ki = k.to_u32
-    if ki < table.length:
-      table[ki] := v
+    table[ki] := v
     if v != default:
       if not any_set or ki < min_k:
         min_k := ki
@@ -2024,7 +2019,7 @@ pub func ascii_lut (entries: #[(U8, U8)]) -> (default: U8): AsciiLut =>
 
 @[inline]
 pub func AsciiLut.at (lut: AsciiLut) -> (byte: U8): U8 =>
-  return lut.table.at byte.to_u32
+  return lut.table[byte.to_u32]
 
 /// Translate 16 bytes through `lut` using 1 or 2 `i8x16.swizzle` instructions when possible.
 @[inline]
@@ -2768,7 +2763,7 @@ pub func parse_f32_view (buf: &[U8]): Maybe F32 =>
         result := sign | (if order < 0i32 then below else below + 1)
   return if result & 0x7f800000 == 0x7f800000 then $Nothing else $Just (F32.from_bits result)
 
-const TEN: #[U64] = #[1u64, 10u64, 100u64, 1000u64, 10000u64, 100000u64, 1000000u64, 10000000u64, 100000000u64, 1000000000u64, 10000000000u64, 100000000000u64, 1000000000000u64, 10000000000000u64, 100000000000000u64, 1000000000000000u64, 10000000000000000u64, 100000000000000000u64, 1000000000000000000u64]
+const TEN: #[19; U64] = #[1u64, 10u64, 100u64, 1000u64, 10000u64, 100000u64, 1000000u64, 10000000u64, 100000000u64, 1000000000u64, 10000000000u64, 100000000000u64, 1000000000000u64, 10000000000000u64, 100000000000000u64, 1000000000000000u64, 10000000000000000u64, 100000000000000000u64, 1000000000000000000u64]
 
 // High 64 bits of the 192-bit product g*c. A nonzero remainder sets the low
 // bit, which keeps every comparison with an interval bound exact.
@@ -2961,8 +2956,8 @@ pub func parse_i64_radix_view (radix: U32) -> (buf: &[U8]): Maybe I64 =>
     return $Just (0u64 - acc).to_i64
   return $Just acc.to_i64
 
-const RADIX_LOWER: #[U8] = b"0123456789abcdefghijklmnopqrstuvwxyz"
-const RADIX_UPPER: #[U8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const RADIX_LOWER: #[36; U8] = #['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p','q','r','s','t','u','v','w','x','y','z']
+const RADIX_UPPER: #[36; U8] = #['0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z']
 
 /// Format `value` in base `radix` (`2 <= radix <= 36`).
 pub func append_u64_radix (radix: U32) -> (upper: Bool) -> (value: U64) -> (out: own Builder): Builder =>

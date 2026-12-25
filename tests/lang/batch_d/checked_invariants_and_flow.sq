@@ -248,6 +248,30 @@ test "general tag_guard, while narrowing, and user single_store container":
   use test.eq "user single_store container" tot 7
   use test.eq "user unstored_inputs borrow" hits 1
 
+// 11. SizedView (`&[N; T]`) syntax, full_view length preservation, View method
+// inheritance (direct & generic `drive_steps`), and fixed-array `@crypto.zeroize`.
+func sum_sized_view4 (v: &[4; U32]): U32 =>
+  let acc: U32 = v[0] + v[1] + v[2] + v[3]
+  for x in v:
+    acc := self + x
+  return acc + v.length + v.at 2
+
+func generic_drive_sum xs: U32 =>
+  let acc: U32 = 0
+  for x in xs:
+    acc := self + x
+  return acc
+
+func zeroize_fixed4 (): U32 =>
+  let buf: #[4; U32] = #[11, 22, 33, 44]
+  let total = sum_sized_view4 (&buf[..]) + generic_drive_sum (&buf[..])
+  @crypto.zeroize buf
+  return total
+
+@[test.suite]
+test "sized view syntax, View method inheritance, and fixed zeroize":
+  use test.eq "sized view + generic drive + zeroize" (zeroize_fixed4 ()) 367
+
 test expect_trap "unproven invariant violation traps at construct" => trap_empty_nonempty #[]
 test expect_trap "span invariant violation traps at construct" => trap_bad_span 2 2
 test expect_trap "invariant violation traps at field update" => trap_bad_update #[]

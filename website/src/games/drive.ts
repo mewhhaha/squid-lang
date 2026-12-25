@@ -11,6 +11,7 @@ import mist from "./drive/shaders/mist.frag?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
 import screen from "./drive/shaders/screen.vert?raw";
+import cockpit from "./drive/shaders/cockpit.glsl?raw";
 import show from "./drive/shaders/show.frag?raw";
 import skidFragment from "./drive/shaders/skid.frag?raw";
 import skidVertex from "./drive/shaders/skid.vert?raw";
@@ -1158,7 +1159,12 @@ class Painter {
 
     this.#bind("bright", first(sharp));
     this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
-    const { at } = this.#pass(null, "show", show);
+    const { at } = this.#pass(null, "show", cockpit + "\n" + show);
+    gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    gl.uniform4fv(at("feedback"), head.subarray(32, 36));
+    gl.uniform2f(at("out_size"), screenWidth, screenHeight);
+    gl.uniform3fv(at("rear"), head.subarray(16, 19));
+    gl.uniform3fv(at("across"), head.subarray(8, 11));
     gl.uniform1f(at("shade"), 1);
     this.#cover();
 
@@ -1274,6 +1280,9 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   let tapped = 0;
   let focused = false;
   let padBefore = 0;
+  let nextPulse = 0;
+  let actuator: GamepadHapticActuator | undefined;
+  const unsupported = new WeakSet<GamepadHapticActuator>();
   const { signal } = events;
   const on = <K extends keyof HTMLElementEventMap>(
     name: K,
@@ -1318,6 +1327,8 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   /** A game controller, if one is plugged in: the stick steers, the triggers drive. */
   function controller(): { steer: number; gas: number; brake: number } {
     const pad = navigator.getGamepads?.().find((one) => one?.mapping === "standard");
+    actuator = pad?.vibrationActuator;
+    if (actuator && unsupported.has(actuator)) actuator = undefined;
     if (!pad || !focused) {
       holding.delete("controller");
       padBefore = 0;
@@ -1412,6 +1423,23 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     tapped = 0;
     guest.step(input, take);
     painter.paint(head, canvas.width, canvas.height);
+    // Short pulses expire on their own if the tab loses focus or play stops.
+    const impact = head[32] ?? 0;
+    const slip = head[33] ?? 0;
+    const now = performance.now();
+    if (focused && actuator?.playEffect && now >= nextPulse && impact + slip > 0.05) {
+      nextPulse = now + 42;
+      const motor = actuator;
+      void motor
+        .playEffect("dual-rumble", {
+          duration: 60,
+          strongMagnitude: impact,
+          weakMagnitude: slip,
+        })
+        .catch(() => {
+          unsupported.add(motor);
+        });
+    }
   }
 
   function tick(now: number): void {

@@ -174,16 +174,16 @@ pub func trim (value: String): String =>
     if end <= start:
       break
     let prev = end - 1
-    if prev >= raw.length or not (ascii_space raw[prev]):
+    if not (ascii_space raw[prev]):
       break
     end := self - 1
   return case String.slice_bytes value start end of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 func slice_or_empty (value: String) -> (start: U32) -> (end: U32): String =>
   case String.slice_bytes value start end of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func split (delim: String) -> (value: String): #[String] =>
@@ -230,7 +230,7 @@ pub func lines (value: String): #[String] =>
   let out: #[String] = #[]
   for line in bytes.lines value.as_bytes:
     if let $Just s = String.from_bytes_view line:
-      out := @storage.push self s.copy
+      out := @storage.push self s
   return out
 
 // Lazy line iterator yielding borrowed UTF-8 byte views (&[U8]) for zero-alloc line traversal.
@@ -247,7 +247,7 @@ pub func SplitIter.iter (cursor: SplitIter): SplitIter => cursor
 
 func view_to_string (view: &[U8]): String =>
   case String.from_bytes_view view of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func SplitIter.next (cursor: SplitIter): Maybe (String, SplitIter) =>
