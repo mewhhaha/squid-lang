@@ -96,6 +96,20 @@ func ring_queue_and_window (): Unit ! { test.Test } =>
   use test.is_nothing "pop_back on empty" none_back
   r4 := self.push_back 7
   use test.eq "usable after failed pops" #[7u32] r4.to_array
+
+  let nested = ring.new 2 #[7u32]
+  if nested.buf.length >= 2 and not nested.buf[0].is_empty:
+    nested.buf[0][0] := 9
+  use test.eq "fill rows are independent" 7 ((nested.at_wrapped 1).at 0)
+  nested := self.push_back #[3]
+  nested := self.push_back #[4]
+  nested := self.push_back #[5]
+  (nested, let popped) := self.pop_front
+  let $Just row = popped else: return @panic "missing front"
+  if not row.is_empty: row[0] := 12
+  use test.eq "edit the popped row" 12 (row.at 0)
+  use test.eq "raw history survives a pop" #[3] (nested.at_wrapped 0)
+  use test.eq "growth preserves logical order" #[#[4], #[5]] nested.to_array
   return ()
 
 io test_pow2 (): test.Report => test.run pow2_proofs

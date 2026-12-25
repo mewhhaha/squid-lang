@@ -1457,6 +1457,15 @@ for a container and the storage reachable through its elements.
      outer storage and shared elements when its signature preserves the
      container and the operation needs only outer ownership. Storing a
      borrowed element can leave a container in this state.
+   - A generic helper that consumes a container can pass a unique
+     element into its result on the caller's last use of that element.
+     This requires at most one retained occurrence on each possible path.
+     Mutually exclusive branches can each install the element once.
+     Two installations on the same path, including repeated iterations,
+     can share the element. A separate deep copy counts as a fresh value.
+     Where the check cannot establish a single transfer, the caller must
+     treat the element as shared. This rule depends on the selected
+     implementation, including across module boundaries.
    - A borrowed element may also arrive through a stream. For example,
      collecting a stream of arrays gives the caller its own outer array.
      Its rows may still alias the input or each other. While a row can

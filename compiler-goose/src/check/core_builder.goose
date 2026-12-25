@@ -2569,7 +2569,6 @@ fn memberTemplateBody(self_:Builder&,template_index:u32)->Error {var arguments=W
 fn memberTemplateBodyValue(self_:Builder&,template_index:u32,arguments:WordBuffer&)->Error {self_.scratch.body_lowerings+=1;let template=self_.tables.member_templates[template_index];let source=self_.source.checked.bindings[template.binding].declaration;let span=self_.source.tree.span(source);let body_id=self_.tables.bodies.len as u32;let start=self_.tables.parameters.len as u32;var root=self_.tables.bindings[template.binding].ty;while self_.tables.type_nodes[root].tag==types::Tag.function {let arrow=self_.tables.type_nodes[root];let parameter=self_.tables.bindings.len as u32;self_.tables.bindings.push(core::Binding{kind:iface::Kind.parameter,ty:arrow.a,scheme:types::Scheme{root:arrow.a, ..},target:core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..},span:span, ..});self_.tables.parameters.push(core::Parameter{binding:parameter,ty:arrow.a,span:span, ..});let reference=self_.tables.references.len as u32;self_.tables.references.push(core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..});let value,error=self_.make(source,core::Node{tag:core::Tag.reference,ty:arrow.a,a:reference, ..});if error!=Error.none {return error;}let error=builder::append(arguments,value);if error!=Error.none {return error;}let row=self_.tables.effect_rows[arrow.c];let pure_arrow=row.tail==effects::Tail.closed && row.labels.len==0;root=arrow.b;if !pure_arrow {break;}if arguments.items.len>=256 {return Error.core_limit;}}let list,error=self_.save(arguments.items);if error!=Error.none {return error;}let body,error=self_.make(source,core::Node{tag:core::Tag.contract_method,ty:root,a:template_index,b:list.start,c:list.len, ..});if error!=Error.none {return error;}self_.tables.bodies.push(core::Body{binding:template.binding,root:body,parameters:List{start:start,len:list.len, ..},scheme:self_.tables.bindings[template.binding].scheme,span:span,is_function:true, ..});self_.tables.bindings[template.binding].body_id=body_id;return Error.none;}
 fn saveName(self_:Builder&,text:const u8[:])->core::Name,Error {if self_.tables.name_bytes.len>0xffffffff || text.len>0xffffffff-self_.tables.name_bytes.len {return core::Name{..},Error.core_limit;}let result=core::Name{start:self_.tables.name_bytes.len as u32,len:text.len as u32, ..};self_.tables.name_bytes.append(text);return result,Error.none;}
 struct DiagnosticNames {name:core::Name=core::Name{..},origin:core::Name=core::Name{..}}
-fn isStd(self_:const Builder&)->bool {return self_.source.diagnostic_origins.isStd(self_.source.checked.unit);}
 // The function that ends a loop over a stream. The parser writes its name.
 fn stopWith(self_:const Builder&)->core::BindingRef {
  let name,used=self_.source.names.lookup("stop_with$prelude");
@@ -2578,18 +2577,6 @@ fn stopWith(self_:const Builder&)->core::BindingRef {
   if binding.name==name && binding.external.present {return self_.target(index as! u32);}
  }
  return core::BindingRef{..};
-}
-// The units of the standard library that `m` names a binding of.
-fn stdUnits(self_:const Builder&,m:const Module&)->u32[>..<] {
- var seen:u32[>..<]=[];
- var std:u32[>..<]=[];
- for binding in m.bindings {
-  let unit=binding.target.unit;
-  if unit==0 || seen.contains(unit) {continue;}
-  seen.push(unit);
-  if self_.source.diagnostic_origins.isStd(unit) {std.push(unit);}
- }
- return std;
 }
 fn nominalDiagnosticNames(self_:Builder&,nominal:check::Nominal)->DiagnosticNames,Error {if nominal.name==0 || nominal.identity.decl==0 {return DiagnosticNames{..},Error.none;}let owner,error=self_.source.diagnostic_origins.name(nominal.identity.unit,self_.source.checked.unit);if error==Error.out_of_memory {return DiagnosticNames{..},error;}if error!=Error.none {return DiagnosticNames{..},Error.none;}let name,error=self_.saveName(self_.source.names.get(nominal.name));if error!=Error.none {return DiagnosticNames{..},error;}let origin,error=self_.saveName(owner);return DiagnosticNames{name:name,origin:origin, ..},error;}
 fn memberAlias(self_:Builder&,source:u32,owner:u32,root:u32)->opt::Option<u32>,Error {let node=self_.tables.nodes[root];if node.tag!=core::Tag.reference || self_.tables.type_nodes[node.ty].tag!=types::Tag.function {return opt::none<u32>(),Error.none;}let principal=self_.tables.bindings[owner].scheme;if principal.variables.len==0 && self_.tables.type_nodes[principal.root].tag!=types::Tag.forall {return opt::none<u32>(),Error.none;}let reference=self_.tables.references[node.a];var found=false;var contract=Identity{..};for candidate in self_.tables.member_templates {if self_.target(candidate.binding)==reference {contract=candidate.contract;found=true;break;}}if !found {return opt::none<u32>(),Error.none;}var required=false;for goal in self_.tables.obligations[principal.obligations.start..principal.obligations.start+principal.obligations.len] {if goal.kind==types::ObligationKind.contract && goal.identity==contract {required=true;}}if !required && self_.tables.type_nodes[principal.root].tag!=types::Tag.forall {return opt::none<u32>(),Error.none;}let arrow=self_.tables.type_nodes[node.ty];let parameter=self_.tables.bindings.len as u32;let span=self_.source.tree.span(source);self_.tables.bindings.push(core::Binding{kind:iface::Kind.parameter,ty:arrow.a,scheme:types::Scheme{root:arrow.a, ..},target:core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..},span:span, ..});self_.tables.parameters.push(core::Parameter{binding:parameter,ty:arrow.a,span:span, ..});let operand=self_.tables.references.len as u32;self_.tables.references.push(core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..});let argument,error=self_.make(source,core::Node{tag:core::Tag.reference,ty:arrow.a,a:operand, ..});if error!=Error.none {return opt::none<u32>(),error;}let call=self_.tables.calls.len as u32;self_.tables.calls.push(core::CallInfo{target:reference,callee_type:node.ty, ..});let values,error=self_.save([argument]);if error!=Error.none {return opt::none<u32>(),error;}let value,error=self_.make(source,core::Node{tag:core::Tag.call,ty:arrow.b,a:call,b:values.start,c:values.len, ..});return opt::some(value),error;}
@@ -3095,7 +3082,7 @@ if error!=Error.none {return default<Module>(),error;
 if error!=Error.none {return default<Module>(),error;
 }var result=finished;
 result.unit=builder.source.checked.unit;
-if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];let std=stdUnits(builder,result);squid_check_uniqueness::check(result,rejected,std[..]);if rejected.len==0 {let error=squid_check_borrowed_receivers::mark(owner,result,isStd(builder),std[..],stopWith(builder));if error!=Error.none {return default<Module>(),error;}}if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
+if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];squid_check_uniqueness::check(result,rejected);if rejected.len==0 {let error=squid_check_borrowed_receivers::mark(owner,result,stopWith(builder));if error!=Error.none {return default<Module>(),error;}}if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
 if !declared_signatures_only {
 let error=squid_reuse_declaration_dependencies::capture(result,declarations,references,members);
 if error!=Error.none {return default<Module>(),error;
@@ -3418,10 +3405,9 @@ fn splice(self_:Builder&,owner:payload::Owner&,previous:const Module&,skip_root:
   result.dependency_members=dm;
  }
  var rejected:core::Diagnostic[>..<]=[];
- let std=stdUnits(self_,result);
- squid_check_uniqueness::checkSelected(result,edited[..],rejected,std[..]);
+ squid_check_uniqueness::checkSelected(result,edited[..],rejected);
  if rejected.len!=0 {return default<Module>(),Error.invalid_artifact;}
- let mark_error=squid_check_borrowed_receivers::mark(owner,result,isStd(self_),std[..],stopWith(self_));
+ let mark_error=squid_check_borrowed_receivers::mark(owner,result,stopWith(self_));
  if mark_error!=Error.none {return default<Module>(),mark_error;}
  return result,Error.none;
 }

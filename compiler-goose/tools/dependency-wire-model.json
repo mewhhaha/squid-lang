@@ -2349,9 +2349,9 @@
           "inline_hint"
         ],
         [
-          "single_store",
-          "bool",
-          "single_store"
+          "stores_once",
+          "u32",
+          "stores_once"
         ],
         [
           "unstored_inputs",

@@ -9,7 +9,7 @@ fn moduleOrigins(source:const Project&)->check::ModuleOrigins {
  if source.lease==0 || source.lease-1>=squid_reuse_project::projects.len {return check::ModuleOrigins{has_lookup:true,failure:Error.type_limit, ..};}
  let project:squid_reuse_project::ProjectState& =squid_reuse_project::projects[source.lease-1];if project.owner!=source.owner_id {return check::ModuleOrigins{has_lookup:true,failure:Error.type_limit, ..};}
  if project.origin_lease==0 {
- let entries=origin_entries.alloc_slice(source.units.len);for &entry in entries {entry=check::ModuleOrigin{0,default<const u8[:]>(),false,false};}
+ let entries=origin_entries.alloc_slice(source.units.len);for &entry in entries {entry=check::ModuleOrigin{0,default<const u8[:]>(),false, ..};}
  let at=origin_states.alloc_index(OriginState{source_id:source.owner_id,entries:entries,live:true, ..});project.origin_lease=(at+1) as u32;
  origin_states[at].failure=populateOrigins(source,entries);
  }
@@ -20,9 +20,9 @@ fn populateOrigins(source:const Project&,entries:check::ModuleOrigin[:])->Error 
  if unit==source.prelude_unit {name="std/prelude";}else if source.input_mode==squid_reuse_project::InputMode.source && unit==source.entry {name="main";}
  else {
  if source.entry==0 || source.entry>source.units.len {return Error.type_limit;}let directory=squid_support_path::dirnameEnd(source.filename(source.entry));if !directory.present {return Error.type_limit;}
- var relative:u8[>..<]=[];var error=squid_support_path::relative(source.filename(source.entry)[..directory.value],source.filename(unit),relative);if error==Error.invalid_path {relative.clear();error=squid_support_path::normalize(source.filename(unit),relative);}if error!=Error.none {return error;}entries[index]=check::ModuleOrigin{unit,copyOwned(relative[..]),source.compiledModule(unit)==null,unit==source.prelude_unit||source.unit(unit).is_std};continue;
+ var relative:u8[>..<]=[];var error=squid_support_path::relative(source.filename(source.entry)[..directory.value],source.filename(unit),relative);if error==Error.invalid_path {relative.clear();error=squid_support_path::normalize(source.filename(unit),relative);}if error!=Error.none {return error;}entries[index]=check::ModuleOrigin{unit,copyOwned(relative[..]),source.compiledModule(unit)==null, ..};continue;
  }
- entries[index]=check::ModuleOrigin{unit,copyOwned(name),source.compiledModule(unit)==null,unit==source.prelude_unit||source.unit(unit).is_std};
+ entries[index]=check::ModuleOrigin{unit,copyOwned(name),source.compiledModule(unit)==null, ..};
  }return Error.none;
 }
 fn releaseModuleOrigins(slot:u32) {if slot==0 {return;}let at=slot-1;assert(at<origin_states.len && origin_states[at].live);let state:OriginState& =origin_states[at];for entry in state.entries {releaseOwned(entry.name);}if state.entries.len!=0 {origin_entries.free_slice(state.entries);}state=OriginState{..};origin_states.free(at);}

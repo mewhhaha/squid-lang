@@ -86,6 +86,7 @@ func length ($Tree node) => node_length node
 type Forest s is data = $Done | $More (Node s, Forest s)
 func build (combine: s -> s -> s) -> values =>
   let forest: Forest s = $Done
+  let count = 0u32
   use cursor <- values.iter
   for ever:
     use step <- cursor.next
@@ -93,11 +94,11 @@ func build (combine: s -> s -> s) -> values =>
       break
     cursor := rest
     let node: Node s = $Leaf value
-    for ever:
+    // Adding the next leaf merges one run for each carry in the count.
+    count := self + 1
+    for _ in 0..count.trailing_zeros:
       let $More (previous, older) = forest else:
-        break
-      if not (@u32.eq (node_height previous) (node_height node)):
-        break
+        return @panic "invalid summary forest"
       forest := older
       node := branch combine previous node
     forest := $More (node, self)

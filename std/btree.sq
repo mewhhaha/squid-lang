@@ -52,20 +52,23 @@ func node_balance (nodes: &[BNode [k, v]]) -> (idx: U32): I32 =>
 func refresh_height (nodes: own #[BNode [k, v]]) -> (idx: U32): #[BNode [k, v]] =>
   if idx == NONE or idx >= nodes.length:
     return nodes
-  if let $Live { key, value, left, right } = nodes[idx]:
+  if let $Live { left, right } = nodes[idx]:
     let hl = node_height (&nodes[..]) left
     let hr = node_height (&nodes[..]) right
     let h = (if hl > hr then hl else hr) + 1u32
-    nodes[idx] := $Live { key: @copy key, value: @copy value, left, right, height: h }
+    nodes[idx] := case self of
+      $Live { key, value } => $Live { key, value, left, right, height: h }
+      $Dead => $Dead
   return nodes
 
 func set_child (nodes: own #[BNode [k, v]]) -> (parent: U32) -> (is_right: Bool) -> (child: U32): #[BNode [k, v]] =>
   if parent == NONE or parent >= nodes.length:
     return nodes
-  if let $Live { key, value, left, right, height } = nodes[parent]:
-    let nl = if is_right then left else child
-    let nr = if is_right then child else right
-    nodes[parent] := $Live { key: @copy key, value: @copy value, left: nl, right: nr, height }
+  nodes[parent] := case self of
+    $Dead => $Dead
+    $Live { key, value, left, right, height } => do:
+      if is_right: return[do] $Live { key, value, left, right: child, height }
+      return[do] $Live { key, value, left: child, right, height }
   return nodes
 
 func rotate_right (nodes: own #[BNode [k, v]]) -> (y: U32): (#[BNode [k, v]], U32) =>
@@ -172,13 +175,12 @@ pub func get_or (fallback: v) -> (key: k) -> (m: BTreeMap [k, v]): v where { Ord
     $Just v => v
     $Nothing => fallback
 
-/// Insert `initial` if `key` is absent, or replace with `update old` if present.
-pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (m: own BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } =>
+func write (key: k) -> (initial: v) -> (update: Maybe (v -> v)) -> (m: own BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } =>
   let $BTreeMap { nodes, free, root, count } = m
   if root == NONE:
     let (n1, f1, idx) = alloc_node nodes free key initial
     return $BTreeMap { nodes: n1, free: f1, root: idx, count: 1u32 }
-  let path: #[(U32, Bool)] = #[]
+  let path: #[(U32, Bool)] = Array.with_capacity 16
   let cur = root
   let found_idx = NONE
   let parent_idx = NONE
@@ -208,7 +210,9 @@ pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (m: own BTreeMap
       cur := right
   if found_idx != NONE and found_idx < nodes.length:
     if let $Live { value: nv, left, right, height } = nodes[found_idx]:
-      nodes[found_idx] := $Live { key, value: update nv, left, right, height }
+      case update of
+        $Just f => nodes[found_idx] := $Live { key, value: f nv, left, right, height }
+        $Nothing => nodes[found_idx] := $Live { key, value: initial, left, right, height }
     return $BTreeMap { nodes, free, root, count }
   if parent_idx != NONE:
     let (n1, f1, leaf) = alloc_node nodes free key initial
@@ -217,14 +221,18 @@ pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (m: own BTreeMap
     return $BTreeMap { nodes: n3, free: f1, root: new_root, count: count + 1 }
   return $BTreeMap { nodes, free, root, count }
 
+/// Insert `initial` if `key` is absent, or replace with `update old` if present.
+pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (m: own BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } =>
+  write key initial ($Just update) m
+
 /// Insert `(key, value)` in O(log n) time, overwriting any existing binding.
 pub func insert (key: k) -> (value: v) -> (m: own BTreeMap [k, v]): BTreeMap [k, v] where { Ord k } =>
-  upsert key value (always value) m
+  write key value $Nothing m
 
 /// Remove `key` in O(log n) time, returning `(updated_map, removed_value)`.
 pub func remove_entry (key: k) -> (m: own BTreeMap [k, v]): (BTreeMap [k, v], Maybe v) where { Ord k } =>
   let $BTreeMap { nodes, free, root, count } = m
-  let path: #[(U32, Bool)] = #[]
+  let path: #[(U32, Bool)] = Array.with_capacity 16
   let cur = root
   let found = false
   for ever:
@@ -244,9 +252,9 @@ pub func remove_entry (key: k) -> (m: own BTreeMap [k, v]): (BTreeMap [k, v], Ma
       cur := right
   if not found or cur >= nodes.length:
     return ($BTreeMap { nodes, free, root, count }, $Nothing)
-  let $Live { value: removed_val, left: t_left, right: t_right, height: t_height } = nodes[cur] else:
+  (nodes, let removed) := @storage.replace_at self cur $Dead
+  let $Live { value: out_val, left: t_left, right: t_right, height: t_height } = removed else:
     return ($BTreeMap { nodes, free, root, count }, $Nothing)
-  let out_val = @copy removed_val
   let victim = cur
   let replacement = NONE
   if t_left != NONE and t_right != NONE:
@@ -263,8 +271,9 @@ pub func remove_entry (key: k) -> (m: own BTreeMap [k, v]): (BTreeMap [k, v], Ma
       path := @storage.push self (succ, false)
       succ := sl
     if succ < nodes.length:
-      if let $Live { key: sk, value: sv, right: sr } = nodes[succ]:
-        nodes[cur] := $Live { key: @copy sk, value: @copy sv, left: t_left, right: t_right, height: t_height }
+      (nodes, let next) := @storage.replace_at self succ $Dead
+      if let $Live { key: sk, value: sv, right: sr } = next:
+        nodes[cur] := $Live { key: sk, value: sv, left: t_left, right: t_right, height: t_height }
         victim := succ
         replacement := sr
   else:
@@ -276,7 +285,6 @@ pub func remove_entry (key: k) -> (m: own BTreeMap [k, v]): (BTreeMap [k, v], Ma
     let (p_idx, p_right) = path[path.length - 1]
     nodes := set_child self p_idx p_right replacement
   if victim < nodes.length:
-    nodes[victim] := $Dead
     free := @storage.push self victim
   let (n2, final_root) = rebalance_path nodes new_root (&path[..])
   return ($BTreeMap { nodes: n2, free, root: final_root, count: count - 1 }, $Just out_val)

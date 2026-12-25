@@ -4877,9 +4877,11 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
                 length, read, push, pop, push_front, pop_front, insert, remove, truncate,
                 with_capacity, reserve, extend, view, full_view, suffix_view, index, index_value => {},
                 copy => {
-                    // A generic callback can specialize to a scalar. Keep its
-                    // step visible and let deepCopyValue handle the actual type.
-                    if !allow_closures && !isCoreScalar(tm, id) { return false; }
+                    // A generic item can specialize to a scalar. Keep small
+                    // helpers visible, and copy storage at its concrete type.
+                    let tag = tm.types.node(tm.typeOf(id)).tag;
+                    if !allow_closures && !isCoreScalar(tm, id) &&
+                        tag != types::Tag.bound && tag != types::Tag.rigid && tag != types::Tag.variable { return false; }
                 },
                 _ => { return false; },
             }

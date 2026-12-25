@@ -70,10 +70,10 @@ type Run s is data = $Leaf s | $Pair (s, Run s, Run s)
 func run_total (run: Run s) => case run of
   $Leaf value => value
   $Pair (total, _, _) => total
-func push combine -> (run: Run s) -> (front: Stack (Run s, s)) =>
+func push (combine: s -> s -> s) -> (run: Run s) -> (front: Stack (Run s, s)) =>
   let $Push ((_, right), _) = front else:
-    return $Push ((run, run_total run), front)
-  return use $Push ((run, combine (run_total run) right), front)
+    return $Push ((run, @copy (run_total run)), $Empty)
+  return $Push ((run, combine (run_total run) right), front)
 
 func add_run combine -> value -> (count: U32) -> (back: Stack (Run s)) =>
   let run = $Leaf value
@@ -126,7 +126,7 @@ pub func Monoid.next (state: Monoid [i, s, f]) =>
     front := remove_first combine run tail
     back := add_run combine value count self
     if @u32.eq count 0:
-      added := value
+      added := @copy value
     else:
       added := combine self value
     count := @u32.add self 1
@@ -148,9 +148,9 @@ pub func Monoid.next (state: Monoid [i, s, f]) =>
     count := 0
   let $Push ((_, prefix), _) = front else:
     return @panic "empty rolling window"
-  let total = prefix
-  if not (@u32.eq count 0):
-    total := combine self added
+  let total = do:
+    if @u32.eq count 0: return[do] @copy prefix
+    return[do] combine prefix added
   return $Just (total, $Monoid { width, cursor, combine, front, back, count, added })
 
 func prepend_total combine -> total -> (back: Stack s) =>
@@ -181,7 +181,28 @@ pub func group (combine: s -> s -> s) -> (inverse: s -> s) -> (identity: s) -> (
 pub func Group.iter (state: Group [i, s, f, g]) => state
 pub func Group.next (state: Group [i, s, f, g]) =>
   let $Group { width, cursor, combine, inverse, front, middle, ready, back, total } = state
-  let $Push (oldest, tail) = front else:
+  if let $Push (oldest, tail) = front:
+    use step <- cursor.next
+    let $Just (value, rest) = step else:
+      return $Nothing
+    cursor := rest
+    total := combine (combine (inverse oldest) self) value
+    back := $Push (value, self)
+    for _ in 0..2:
+      let $Push (item, next) = middle else:
+        break
+      ready := $Push (item, self)
+      middle := next
+    front := tail
+    if let $Empty = front:
+      if @u32.eq width 1:
+        front := back
+      else:
+        front := ready
+        middle := back
+        ready := $Empty
+      back := $Empty
+  else:
     let half = @u32.div width 2
     use first <- read_window (@u32.sub width half) cursor
     let $Just (left, next) = first else:
@@ -191,19 +212,7 @@ pub func Group.next (state: Group [i, s, f, g]) =>
       return $Nothing
     total := prepend_total combine self right
     total := prepend_total combine self left
-    return $Just (total, $Group { width, cursor: rest, combine, inverse, front: reverse left, middle: right, ready, back, total })
-  use step <- cursor.next
-  let $Just (value, rest) = step else:
-    return $Nothing
-  total := combine (combine (inverse oldest) self) value
-  back := $Push (value, self)
-  for _ in 0..2:
-    let $Push (item, next) = middle else:
-      break
-    ready := $Push (item, self)
-    middle := next
-  let $Empty = tail else:
-    return $Just (total, $Group { width, cursor: rest, combine, inverse, front: tail, middle, ready, back, total })
-  if @u32.eq width 1:
-    return $Just (total, $Group { width, cursor: rest, combine, inverse, front: back, middle, ready, back: $Empty, total })
-  return $Just (total, $Group { width, cursor: rest, combine, inverse, front: ready, middle: back, ready: $Empty, back: $Empty, total })
+    cursor := rest
+    front := reverse left
+    middle := right
+  return $Just (@copy total, $Group { width, cursor, combine, inverse, front, middle, ready, back, total })
