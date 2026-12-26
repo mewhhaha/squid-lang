@@ -174,6 +174,7 @@ const LOWER = 262144;
 const RAISE = 524288;
 const MANUAL = 1048576;
 const ASSISTS = 2097152;
+const CLASS = 4194304;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -202,6 +203,7 @@ const KEYS: Record<string, number> = {
   KeyE: RAISE,
   KeyM: MANUAL,
   KeyT: ASSISTS,
+  KeyB: CLASS,
 };
 
 // --- Four by four matrices, column after column ---
@@ -1969,6 +1971,7 @@ export const startDrive: Start = async (
   let selection = -1;
   let manual = false;
   let assisted = true;
+  let cup = true;
   let ready = false;
   let head = new Float32Array(HEADER);
 
@@ -2004,13 +2007,32 @@ export const startDrive: Start = async (
           panel !== cues[13] ||
           selection !== cues[10] ||
           manual !== (cues[16] === 1) ||
-          assisted !== (cues[20] === 1)
+          assisted !== (cues[20] === 1) ||
+          cup !== (cues[30] === 1)
         ) {
           panel = cues[13] ?? 0;
           selection = cues[10] ?? 0;
           manual = cues[16] === 1;
           assisted = cues[20] === 1;
-          onRoad?.(panels[panel] ?? "garage", selection, manual, assisted);
+          cup = cues[30] === 1;
+          const status = panels[panel] ?? "garage";
+          onRoad?.({
+            panel: status,
+            car: selection,
+            manual,
+            assisted,
+            cup,
+            ...(status === "results" || status === "finish"
+              ? {
+                  result: {
+                    place: cues[34] ?? 0,
+                    time: cues[35] ?? 0,
+                    slides: cues[31] ?? 0,
+                    credit: cues[32] ?? 0,
+                  },
+                }
+              : {}),
+          });
         }
         speaker.update(head, cues);
       } else if (kind === MOTOR) speaker.controls(body);
@@ -2117,7 +2139,7 @@ export const startDrive: Start = async (
     if (pressed(14)) bits |= 1;
     if (pressed(15)) bits |= 2;
     if (pressed(13)) bits |= 1024;
-    if (pressed(8)) bits |= 128;
+    if (pressed(8)) bits |= panel === 0 ? CLASS : 128;
     if (pressed(12)) bits |= 512;
     tapped |= bits & ~padBefore;
     padBefore = bits;

@@ -109,6 +109,61 @@ pub func score (out: own #[F32]) -> (place: U32) -> (lap: U32) -> (elapsed: F32)
     out := timer self best end (106.0 * s) (16.0 * s) amber
   return out
 
+// Time off the clock, in hundredths. Align the decimal points while the
+// integer part changes width. A larger total figure is kept at the top.
+func seconds (out: own #[F32]) -> (amount: F32) -> (x: F32) -> (y: F32) -> (h: F32) -> (ink: Ink): #[F32] =>
+  let n = F32.to_u32 (abs amount * 100.0 + 0.5)
+  out := glyph self 83 (x - 0.23 * h) (y + 0.29 * h) (h * 0.71) ink
+  out := digits self (n % 100) 2 (x - 0.73 * h) y h ink
+  out := glyph self 46 (x - 2.25 * h) y h ink
+  return digits out (n / 100) 1 (x - 2.45 * h) y h ink
+
+pub func slide (out: own #[F32]) -> (car: Car) -> (inside: Bool) -> (replay: Bool) -> (w: F32) -> (s: F32): #[F32] =>
+  let run = car.run
+  let active = run.pending > 0.007
+  let show = active or run.notice > 0.0
+  let x = if inside and fleet.seat car.chassis.id > 0.0 then w - 223.0 * s else 32.0 * s
+  let y = (if inside then 31.0 else if replay then 80.0 else 109.0) * s
+  let end = x + 191.0 * s
+  if inside and not show and run.link <= 0.0 and run.bank == 0.0:
+    return out
+  let centre = y + (if show then 39.0 else 10.0) * s
+  out := darken self (x + 90.0 * s) centre (209.0 * s) ((if show then 81.0 else 34.0) * s) 0.68
+  out := text self (&b"DRIFT CREDIT"[..]) x (y + 4.0 * s) (13.0 * s) soft
+  out := seconds self run.bank end y (19.0 * s) (if run.bank > 0.0 then amber else ice)
+  if not show:
+    return out
+  let live = if abs run.angle > 34.0 then ember else if abs run.angle >= 17.0 then green else ice
+  let colour = if active then live else if run.last > 0.0 then green else ember
+  let row = y + 38.0 * s
+  let fade = if active then 1.0 else smoothstep 0.0 0.24 run.notice
+  let ink = alpha colour fade
+  if active:
+    let degrees = F32.to_u32 (abs run.angle + 0.5)
+    out := digits self degrees 1 (x + 37.0 * s) row (25.0 * s) ink
+    out := arc self (x + 43.0 * s) (row + 4.0 * s) (3.8 * s + 1.0) (-3.5) 3.5 (1.85 * s) ink
+    if run.chain > 1:
+      out := glyph self 88 (x + 66.0 * s) (row + 9.0 * s) (14.0 * s) amber
+      out := digits self run.chain 1 (x + 85.0 * s) (row + 6.0 * s) (17.0 * s) amber
+  else:
+    let label = if run.last > 0.0 then &b"BANKED"[..] else &b"LOST"[..]
+    out := text self label x (row + 5.0 * s) (18.0 * s) ink
+  out := seconds self (if active then run.pending else run.last) end row (25.0 * s) ink
+  let rail = row + 38.0 * s
+  out := panel self x rail (191.0 * s) (3.0 * s) 0.0 (alpha rule fade)
+  if active:
+    let middle = x + 95.5 * s
+    // Project the signed slip angle onto a short horizontal scale.
+    for sign in #[-1.0,1.0]:
+      let low = if sign < 0.0 then -30.0 else 17.0
+      out := panel self (middle + low * 2.25 * s) rail (29.25 * s) (3.0 * s) 0.0 (alpha green 0.65)
+    let marker = middle - clamp (-41.0) 41.0 run.angle * 2.25 * s
+    out := panel self (middle - 0.8 * s) (rail - 2.0 * s) (1.6 * s) (7.0 * s) 0.0 soft
+    out := panel self (marker - 2.1 * s) (rail - 4.0 * s) (4.2 * s) (11.0 * s) 0.0 ink
+  else:
+    out := panel self x rail (191.0 * s * min 1.0 (run.notice / 1.35)) (3.0 * s) 0.0 ink
+  return out
+
 pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (manual: Bool) -> (assisted: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let cx = w - 136.0 * s
   let cy = h - 111.0 * s
@@ -355,23 +410,34 @@ pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (e
   out := strip self (x + (-197.0 + 390.0 * play) * s) (y + 2.0 * s) (4.0 * s) (11.0 * s) ice
   return centre out (&b"<  >  HIGHLIGHTS        C  CAMERA        H  HIDE        R  RESTART        V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
 
-pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let x = w * 0.5
   let y = h * 0.5 - 152.0 * s
   let out: #[F32] = #[]
   out := darken self x (h * 0.5) (640.0 * s) (437.0 * s) 0.72
   out := strip self (x - 232.0 * s) y (464.0 * s) (239.0 * s) shade
   out := strip self (x - 216.0 * s) y (464.0 * s) (4.0 * s) (if place == 1 then amber else ember)
-  out := text self (&b"FOREST RALLY"[..]) (x - 175.0 * s) (y + 30.0 * s) (14.0 * s) amber
+  let event = if car.chassis.cup then &b"DRIFT CUP"[..] else &b"FACTORY"[..]
+  out := text self event (x - 175.0 * s) (y + 30.0 * s) (14.0 * s) amber
   let label = if place == 1 then &b"VICTORY"[..] else &b"FINISHED"[..]
   out := text self label (x - 181.0 * s) (y + 56.0 * s) (45.0 * s) ice
   out := digits self place 1 (x + 130.0 * s) (y + 40.0 * s) (62.0 * s) amber
   out := text self (&b"/ 6"[..]) (x + 138.0 * s) (y + 79.0 * s) (23.0 * s) soft
   out := strip self (x - 184.0 * s) (y + 126.0 * s) (362.0 * s) (1.5 * s) rule
-  out := text self (&b"TOTAL TIME"[..]) (x - 187.0 * s) (y + 150.0 * s) (16.0 * s) soft
-  out := timer self total (x + 174.0 * s) (y + 145.0 * s) (21.0 * s) ice
-  out := text self (&b"BEST LAP"[..]) (x - 192.0 * s) (y + 189.0 * s) (16.0 * s) soft
-  out := timer self best (x + 169.0 * s) (y + 184.0 * s) (21.0 * s) ice
+  if car.chassis.cup:
+    out := text self (&b"ROAD TIME"[..]) (x - 185.0 * s) (y + 139.0 * s) (14.0 * s) soft
+    out := timer self total (x + 176.0 * s) (y + 137.0 * s) (16.0 * s) ice
+    out := digits self car.run.count 1 (x - 162.0 * s) (y + 165.0 * s) (14.0 * s) green
+    out := text self (&b"DRIFTS"[..]) (x - 155.0 * s) (y + 165.0 * s) (14.0 * s) soft
+    out := text self (&b"CREDIT"[..]) (x + 33.0 * s) (y + 165.0 * s) (14.0 * s) soft
+    out := seconds self car.run.bank (x + 173.0 * s) (y + 163.0 * s) (16.0 * s) green
+    out := text self (&b"FINAL TIME"[..]) (x - 192.0 * s) (y + 199.0 * s) (18.0 * s) ice
+    out := timer self (total - car.run.bank) (x + 168.0 * s) (y + 193.0 * s) (24.0 * s) amber
+  else:
+    out := text self (&b"TOTAL TIME"[..]) (x - 187.0 * s) (y + 150.0 * s) (16.0 * s) soft
+    out := timer self total (x + 174.0 * s) (y + 145.0 * s) (21.0 * s) ice
+    out := text self (&b"BEST LAP"[..]) (x - 192.0 * s) (y + 189.0 * s) (16.0 * s) soft
+    out := timer self best (x + 169.0 * s) (y + 184.0 * s) (21.0 * s) ice
   if not can_replay:
     return centre out (&b"ENTER  /  SPACE TO RACE AGAIN"[..]) x (y + 270.0 * s) (18.0 * s) ice
   out := strip self (x - 232.0 * s) (y + 249.0 * s) (248.0 * s) (51.0 * s) amber
@@ -421,10 +487,12 @@ func engine (id: U32): &[U8] => case id of
 func track_width (w: F32) -> (s: F32): F32 => (w - 336.0 * s) / U32.to_f32 fleet.count
 
 // Zero misses, 1–6 choose a car, 7 starts, 8 and 9 toggle the
-// gearbox and aids. Keep the hit areas in the same HUD coordinates.
+// gearbox, aids and class. Keep the hit areas in the same HUD coordinates.
 pub func pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
   let s = min (h / 720.0) (w / 1050.0)
   if y >= h - 157.0 * s and y < h - 109.0 * s:
+    if x >= w - 249.0 * s and x < w - 58.0 * s:
+      return 10
     let dx = x - w * 0.5
     if dx >= -186.0 * s and dx < 0.0:
       return 8
@@ -456,16 +524,20 @@ pub func garage (car: fleet.Chassis) -> (manual: Bool) -> (assisted: Bool) -> (w
   out := darken self w 0.0 (453.0 * s) (210.0 * s) 0.68
   out := racing_stripe self (x + 3.0 * s) (36.0 * s) (35.0 * s)
   out := text self (&b"APEX INK"[..]) (x + 25.0 * s) (36.0 * s) (35.0 * s) ice
-  out := text self (&b"FOREST RALLY"[..]) x (83.0 * s) (14.0 * s) amber
+  let badge = if car.cup then &b"DRIFT CUP   /   TUNED"[..] else &b"FACTORY   /   ROAD CARS"[..]
+  out := text self badge x (83.0 * s) (14.0 * s) amber
   out := right self (&b"WET GRAVEL"[..]) (w - x) (38.0 * s) (22.0 * s) ice
   out := right self (&b"2 LAPS    /    4.08 KM"[..]) (w - x) (74.0 * s) (14.0 * s) soft
+
+  if car.cup:
+    out := right self (&b"CATCH SLIDES TO CUT YOUR TIME"[..]) (w - x) (102.0 * s) (14.0 * s) amber
 
   out := text self (make id) (x + 6.0 * s) y (19.0 * s) amber
   out := text self (model id) x (y + 36.0 * s) (46.0 * s) ice
   out := text self (variant id) (x - 7.0 * s) (y + 95.0 * s) (58.0 * s) ice
   out := text self (engine id) (x - 3.0 * s) (y + 174.0 * s) (16.0 * s) soft
   let spec = y + 224.0 * s
-  let ps = if id == fleet.golf then 112 else F32.to_u32 (car.kw / 0.735499 + 0.5)
+  let ps = if id == fleet.golf and not car.cup then 112 else F32.to_u32 (car.kw / 0.735499 + 0.5)
   out := strip self x (spec - 17.0 * s) (308.0 * s) (1.3 * s) rule
   let values = #[ps, F32.to_u32 (car.torque + 0.5), F32.to_u32 car.mass]
   for i in 0..values.length:
@@ -481,12 +553,13 @@ pub func garage (car: fleet.Chassis) -> (manual: Bool) -> (assisted: Bool) -> (w
 
   let bottom = h - 99.0 * s
   let slot = track_width w s
-  out := text self (&b"SELECT CAR    /    A   D"[..]) x (bottom - 34.0 * s) (14.0 * s) ice
+  out := text self (&b"A  D   SELECT     C   VIEW"[..]) x (bottom - 34.0 * s) (14.0 * s) ice
   let shift = if manual then &b"MANUAL"[..] else &b"AUTO"[..]
   let aids = if assisted then &b"ASSISTS ON"[..] else &b"ASSISTS OFF"[..]
   out := switch self (w * 0.5 - 91.0 * s) (bottom - 40.0 * s) s 77 shift manual
   out := switch self (w * 0.5 + 91.0 * s) (bottom - 40.0 * s) s 84 aids (not assisted)
-  out := right self (&b"C   VIEW"[..]) (w - x) (bottom - 34.0 * s) (14.0 * s) soft
+  let event = if car.cup then &b"DRIFT CUP"[..] else &b"FACTORY"[..]
+  out := switch self (w - 154.0 * s) (bottom - 40.0 * s) s 66 event car.cup
   for i in 0..fleet.count:
     let at = x + U32.to_f32 i * slot
     let current = id == i

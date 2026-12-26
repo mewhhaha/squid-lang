@@ -72,7 +72,10 @@ state stays in the module, and the module imports nothing.
   a separate instance of the same compiled module. This keeps the audio
   clock moving through a late video frame.
   Choose the 1985 Sprinter Trueno or one of five other classics with the
-  arrows or numbers 1 to 6. Press Enter to start the two-lap forest rally.
+  arrows or numbers 1 to 6. Drift Cup pairs the six tuned cars and credits
+  clean slides against your time. B in the garage switches to Factory
+  for original power outputs, gearing and a race to the line.
+  Press Enter to start the two-lap forest rally.
   Use WASD, arrows or a gamepad. Space applies the handbrake and R recovers
   the car. C changes views, N toggles the co-driver and G returns to the garage.
   After the finish, V replays your race. Left and right jump between highlights.

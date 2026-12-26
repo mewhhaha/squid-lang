@@ -5,6 +5,23 @@ a tap on its name. C changes the garage view. Start with Enter, Space, the
 accelerator or the Race button. V lets you watch a demonstration. G or D-pad
 down returns to the garage and ends the current race.
 
+**Drift Cup** starts with six competition builds tuned for close racing.
+Press **B** in the garage, tap the class switch, or press Back on a
+controller to choose **Factory**. Factory keeps the original engine
+outputs and gearing. The first car across the line wins in Factory.
+In Drift Cup the lowest race time after drift credit wins. The position
+shown while driving is your place on the road. Each class keeps separate
+best laps for each car during the session.
+
+For a first slide, turn into a medium bend, tap Space for about a third of a
+second and release. As the rear steps out, point the front wheels back
+towards the direction of travel. Aim for the green band and unwind as the
+car straightens. A shorter tap is often enough with the assists off.
+Try feeding the throttle back in earlier in a front-drive car to pull
+the nose towards the exit. In a rear-drive car, ease off if the tail
+keeps coming round. The steering keys have extra opposite lock during
+unaided slides. H hides the angle scale along with the rest of the overlay.
+
 You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
 the touch pads or a controller. Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
@@ -73,6 +90,8 @@ beat the more powerful BMW through the bends.
 ## Cars
 
 ### Drift Cup preparation
+
+The tuned 601 has a replacement 180 km/h dial. Factory keeps the original 120 km/h dial.
 
 The competition builds in [fleet.sq](fleet.sq) are fictional. Each has
 a limited-slip differential, a new final drive and a scaled torque curve.
