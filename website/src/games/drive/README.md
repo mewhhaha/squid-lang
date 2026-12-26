@@ -91,6 +91,10 @@ the Japanese gross output of the 4A-GEU.
   [Figure 20 on page 17](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=18)
   shows the dash linkage. The grip swings up for second and fourth and
   pulls out from the dash to reach third and fourth.
+  The cover shows the tapered grille and rectangular indicators.
+  [Figure 60 on page 51](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=52)
+  shows the three rear bulbs. Braking lights the lowest bulb and moves
+  the red glare and reflection down with it.
 
 The engine curve interpolates rated power and peak torque. The solver adds
 a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent

@@ -75,6 +75,31 @@ const vegetation = new Set();
 const species = new Set();
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
+
+// Every exterior edge at the nose and tail, except the floor, must
+// have a matching triangle on the other side. Compare actual positions
+// so different normals or material splits cannot hide a gap.
+function checkPanelRims(points, indices, length) {
+  const edges = new Map();
+  const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const position = (i) => [points[i], points[i + 1], points[i + 2]].join(",");
+  for (let k = 0; k < indices.length; k += 3) {
+    if (traits[8 * indices[k] + 7] >>> 16 !== 0xff03) continue; // body panel
+    for (let j = 0; j < 3; j++) {
+      const a = 8 * indices[k + j];
+      const b = 8 * indices[k + ((j + 1) % 3)];
+      if (Math.min(Math.abs(points[a + 2]), Math.abs(points[b + 2])) < length / 2 - 0.0471)
+        continue;
+      if (Math.max(points[a + 1], points[b + 1]) < 0.165) continue;
+      const start = position(a);
+      const end = position(b);
+      const edge = start < end ? start + "/" + end : end + "/" + start;
+      edges.set(edge, (edges.get(edge) ?? 0) + (start < end ? 1 : -1));
+    }
+  }
+  assert(edges.size > 0);
+  for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);
+}
 let ready = false;
 for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
@@ -136,7 +161,7 @@ for (let batch = 0; batch < 64; batch++) {
         if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
         // A helmet, visor and moving controls in every exterior cabin.
         if (words[i + 2] >= 272 && words[i + 2] < 278) {
-          assert([11, 12, 18, 19, 20, 21, 23, 24, 25].every((kind) => kinds.has(kind)));
+          assert([11, 12, 18, 19, 20, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
           const motors = new Set();
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
@@ -161,6 +186,8 @@ for (let batch = 0; batch < 64; batch++) {
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
+        const car = words[i + 2] - 272;
+        if (car >= 0 && car < lengths.length) checkPanelRims(points, indices, lengths[car]);
       }
     }
   });
@@ -408,7 +435,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
     assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
-    assert(Math.abs(tailUp - [0.755, 0.725, 0.731, 0.679, 0.73, 0.667][id]) < 0.0001);
+    const braking = lights[4 * car + 3];
+    assert(braking === 1 || braking === 0);
+    const heights = [0.755, 0.725, 0.731, 0.679, 0.73, braking ? 0.632 : 0.706];
+    assert(Math.abs(tailUp - heights[id]) < 0.0001);
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   if (compare) {
@@ -444,6 +474,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     rpm: head[30],
     speed: head[31],
     lights: head[39],
+    tailHeight: lights[51],
     models,
     condition,
     overlay,
@@ -604,6 +635,15 @@ for (let i = 0; i < moving.models.length; i += 24) {
 assert.equal(late(32, 0.1).cockpit, 0);
 assert.equal(late(32, 0.1).cockpit, 0);
 assert.equal(late(32, 0.1).cockpit, 1);
+// The 601 has separate running and brake bulbs. Even the light sent
+// to the renderer must move when the brake pedal is pressed.
+late(1024);
+late(4096 << 5);
+late(64);
+for (let i = 0; i < 40; i++) late();
+assert(Math.abs(late().tailHeight - 0.706) < 0.0001);
+assert(Math.abs(frame(8).tailHeight - 0.632) < 0.0001);
+assert(Math.abs(frame(4).tailHeight - 0.706) < 0.0001);
 console.log(
   "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
 );

@@ -923,6 +923,9 @@ const stripes: #[U32] = #[0x561b1b1b, 0x17f7f5ea, 0x09d52f1c, 0x1240404a, 0x15c0
 
 func onboard (state: State): Bool => state.camera == 1 and (state.mode == $Lights or state.mode == $Racing)
 
+func stopping (car: motion.Car) -> (mode: Mode): Bool =>
+  car.brake > 0.05 and mode != $Lights and mode != $Garage
+
 func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
   let out: #[U32] = Array.with_capacity 2400
   let me = view.place
@@ -941,7 +944,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     let coat = word coats car.chassis.id
     let badge = word stripes car.chassis.id
     let inside_it = i == 0 and onboard state
-    let brake = if inside_it then 2.0 else if car.brake > 0.05 and state.mode != $Lights and state.mode != $Garage then 1.0 else 0.0
+    let brake = if inside_it then 2.0 else if stopping car state.mode then 1.0 else 0.0
     // The closed shell still has windows, plate, lamps and moving
     // brake lights. Sub-pixel steering, tread and occupants drop out.
     let distant = i > 0 and far > (if economy then 23.0 else 47.0)
@@ -1309,13 +1312,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let lamps: #[F32] = Array.with_capacity 96
   for i in 0..state.cars.length:
     let k = i * 7 * 12 + 9
-    let brake = if state.cars[i].brake > 0.05 and state.mode != $Lights and state.mode != $Garage then 1.0 else 0.0
+    let brake = if stopping state.cars[i] state.mode then 1.0 else 0.0
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), brake]
   for i in 0..state.cars.length:
     let k = i * 7 * 12 + 6
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), state.cars[i].chassis.length * 0.5]
   for car in state.cars:
-    lamps := self.extend (body.lamps car.chassis)
+    lamps := self.extend (body.lamps car.chassis (stopping car state.mode))
   for car in state.cars:
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]

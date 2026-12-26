@@ -1,6 +1,7 @@
 // Run with squid test src/games/drive/checks.sq from website/.
 import * as test from "std/test"
 import * as fleet from "./fleet"
+import * as body from "./body"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
 import * as rain from "./rain"
@@ -19,6 +20,12 @@ func check_fleet (): Unit ! { test.Test } =>
   for i in 0..fleet.count:
     let car = fleet.spec i
     use test.eq "identity" i car.id
+    let tail = body.lamps car false
+    let stop = body.lamps car true
+    use test.eq "two pairs of lamps" 4u32 tail.length
+    if tail.length == 4 and stop.length == 4:
+      use test.near "lateral stop bulb offset" 0.0001 tail[2] stop[2]
+      use test.near "lower stop bulb on the saloon" 0.0001 (if i == fleet.trabant then 0.074 else 0.0) (tail[3] - stop[3])
     use test.eq "driven axle" (i == 2 or i == 4 or i == 5) car.front_drive
     use test.eq "gear count" (if i == 3 or i == 5 then 4u32 else 5u32) car.gears
     if i < kg.length:
