@@ -1,3 +1,4 @@
+import performance;
 import generators;
 import wasm_build;
 import aot;
@@ -18,17 +19,18 @@ import project;
 
 struct Options {
     fmt: bool = false, structured: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
-    json: bool = false, deny: bool = false, simplify: bool = false,
+    json: bool = false, deny: bool = false, performance: bool = false, simplify: bool = false,
 }
 struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
 
 fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -> bool {
     var w: Word[>..] = [];
     var layout: u32[>..] = [];
-    let _ = scan(s,w,layout);
+    let valid = scan(s,w,layout);
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
     lint(s,w,issues,messages,path);
+    if opts.performance && valid && !performance_lint(path,s,w,issues,messages) { return false; }
     var line = 1;
     var col = 1;
     var pos = 0;
@@ -104,13 +106,14 @@ fn editor(argv: u8[:][:]) -> i32 {
     for a in argv[2..] {
         if one_of(a,"--help -h") {
             if opts.fmt { print("Usage: squid fmt [--structured] [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
-            else { print("Usage: squid lint [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
+            else { print("Usage: squid lint [--performance] [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
             return 0;
         }
         if opts.fmt && one_of(a,"--stdin -") { opts.stdin = true; }
         else if opts.fmt && a == "--structured" { opts.structured = true; }
         else if opts.fmt && a == "--check" { opts.check = true; }
         else if opts.fmt && a == "--stdout" { opts.stdout = true; }
+        else if !opts.fmt && a == "--performance" { opts.performance = true; }
         else if !opts.fmt && a == "--json" { opts.json = true; }
         else if !opts.fmt && a == "--deny-warnings" { opts.deny = true; }
         else if !opts.fmt && a == "--simplify" { opts.simplify = true; }

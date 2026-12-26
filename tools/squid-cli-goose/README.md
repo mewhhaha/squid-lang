@@ -366,3 +366,59 @@ lexical scope and direct imports. Complex patterns, re-exports, inferred
 types and specialized refactorings such as handler generation have incomplete
 coverage. Organize imports skips commented or split import blocks to keep
 comments and intervening declarations intact.
+
+## Checking array traffic
+
+Use `squid lint --performance --json main.sq` for a compiler-backed pass.
+The ordinary lint and live editor paths stay fast. To inspect an unsaved
+buffer, explicitly pull `textDocument/diagnostic` with
+`"identifier": "squid-performance"`. This synchronous request returns only
+the performance hints. It overlays the current file, skipping imports when
+other documents are open. Use it on demand, outside the typing loop.
+
+| Hint | What to investigate |
+| --- | --- |
+| `LOOP_ARRAY_COPY` | Both the allocation and bulk transfer are inside a Wasm loop. Read the input directly when possible. |
+| `BORROWED_ARRAY_COPY` | A read, traversal or temporary uses `@copy xs` on a borrowed numeric array. |
+| `FULL_SLICE_READ` | A read or traversal uses `@array.slice xs 0 xs.length`. |
+| `SLICE_TRAVERSAL` | A loop copies the tail of a packet after a literal header. Compare a view such as `&xs[1..]`. |
+
+For example, consider the cost of indexing a copy on every iteration.
+
+```squid
+io sum (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length:
+    total := total + (@copy xs)[i]
+  return total
+```
+
+Compare `total := total + xs[i]` under the same load. A copy can trap on
+allocation, and a view can change bounds checks, vectorization or the
+lifetime of a borrow. Keep these decisions manual. The hints never participate
+in `--simplify`, quick fixes or `--deny-warnings`.
+
+The CLI prefilters direct `io` functions with one explicit borrowed scalar
+array argument and one candidate site. It builds the original using the
+project protocol and compiles each alternative separately in memory. It
+requires a matching typed ABI, a unique named Wasm body, one direct
+`runtime.open_array` call and one decoded `memory.copy`, both absent after
+the change. These are emitted sites. Whether control reaches them and how
+often they run depends on the input. The check concerns ordinary Squid
+output before optional Binaryen or AOT optimizations.
+
+The first version deliberately skips last-use owners (see `moveCopied`),
+sequences, packed or nested types, ambiguous bindings, parallel bodies,
+modules with Wasm imports and unsupported instructions. Failed type or
+bounds checks yield no hint. The pass never invokes project generators.
+A clean report provides no guarantee that a module is allocation-free.
+A matching file costs one build plus one per eligible site. The normal
+linter does no extra builds.
+
+Run `python3 tools/squid-cli-goose/test.py Performance` and
+`node tools/squid-cli-goose/bench_performance.mjs` with Node 24. Optionally
+pass a saved pre-change CLI path to check ordered JSON and measure default
+overhead. Each pair uses the same guest, argument packet, invocation cleanup
+and output assertions. The harness warms both paths, alternates order and
+prints all eleven rounds and medians. Benchmark on the intended engine
+before adopting a change, especially for views.

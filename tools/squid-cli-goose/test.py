@@ -638,6 +638,96 @@ io noop (): Unit => ()
             self.assertEqual(lock["packages"]["helper"]["source"], str(git))
 
 
+class Performance(unittest.TestCase):
+    fixture = Path(__file__).with_name("performance.sq")
+    codes = {"BORROWED_ARRAY_COPY", "FULL_SLICE_READ", "LOOP_ARRAY_COPY", "SLICE_TRAVERSAL"}
+
+    def findings(self, path, *args):
+        return [d for d in json.loads(cli("lint", "--json", "--performance", *args, path))
+                if d["code"] in self.codes]
+
+    def test_stable_locations_and_no_automatic_fixes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cost.sq"
+            original = "// 🦑\n".encode() + self.fixture.read_bytes()
+            path.write_bytes(original)
+            result = self.findings(path, "--deny-warnings")
+            self.assertEqual([(d["line"], d["col"], d["code"]) for d in result], [
+                (5, 12, "BORROWED_ARRAY_COPY"), (11, 12, "FULL_SLICE_READ"),
+                (24, 23, "LOOP_ARRAY_COPY"), (34, 13, "BORROWED_ARRAY_COPY"),
+                (43, 12, "SLICE_TRAVERSAL")])
+            self.assertEqual([original[d["start"]:d["end"]] for d in result],
+                             [b"@copy xs", b"@array.slice xs 0 xs.length", b"@copy xs",
+                              b"@copy xs", b"@array.slice xs 1 (xs.length - 1)"])
+            self.assertTrue(all(d["severity"] == "hint" and "trap" in d["message"] for d in result))
+            self.assertEqual(result, self.findings(tmp, "--simplify"))
+            self.assertEqual(path.read_bytes(), original)
+            self.assertFalse(any(d["code"] in self.codes for d in json.loads(cli("lint", "--json", path))))
+            self.assertIn("hint [LOOP_ARRAY_COPY]", cli("lint", "--performance", path))
+            cli("check", path)
+
+    def test_counterexamples(self):
+        # The owned argument may be moved at its last read. A mutated
+        # snapshot, an escaped owner and a partial slice need distinct storage.
+        src = """io owned (xs: own #[U32]): U32 =>
+  return (@copy xs).length
+io written (xs: #[U32]): U32 =>
+  let tmp = @copy xs
+  if tmp.length > 0:
+    tmp[0] := 1
+  return tmp.length
+io escaped (xs: #[U32]): #[U32] =>
+  return @copy xs
+io prefix (xs: #[U32]): U32 =>
+  if xs.length == 0:
+    return 0
+  return (@array.slice xs 0 1).length
+io ambiguous (xs: #[U32]): U32 =>
+  return (@copy xs).length + (@copy xs).length
+io dead (xs: #[U32]): U32 =>
+  if false:
+    return (@copy xs).length
+  return 0
+io scalar (v: U32): U32 =>
+  return @copy v
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "other.sq"
+            path.write_text(src)
+            cli("build", "--no-cache", path, path.with_suffix(".wasm"))
+            self.assertEqual(self.findings(path), [])
+            for body in ["return (@copy xs).length + undefined_name",
+                         "return (@copy xs).length + true", "return (@copy xs).length +"]:
+                path.write_text("io bad (xs: #[U32]): U32 =>\n  " + body + "\n")
+                self.assertEqual(self.findings(path), [])
+
+    def test_unsaved_performance_pull(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text("io size (xs: #[U32]): U32 => xs.length\n")
+            buffer = "io size (xs: #[U32]): U32 =>\n  return (@copy xs).length\n"
+            replies = editor_session({path.as_uri(): buffer}, {
+                "probe": ("diagnostic", 0, 0, {"identifier": "squid-performance"}),
+            })
+            item, = replies["probe"]["items"]
+            self.assertEqual(item["code"], "BORROWED_ARRAY_COPY")
+            self.assertEqual(item["range"]["start"], {"line": 1, "character": 10})
+            self.assertEqual(item["severity"], 4)
+            self.assertNotIn("@copy", path.read_text())
+
+    def test_manual_recheck_and_cli_equivalence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.sq"
+            path.write_text("io size (xs: #[U8]): U32 =>\n  return (@copy xs).length\n")
+            self.assertEqual(len(self.findings(path)), 1)
+            inputs = ["[]", "[255]", "[0,2,4,255]"]
+            actual = [cli("run", path, "size", arg) for arg in inputs]
+            path.write_text(path.read_text().replace("(@copy xs)", "xs"))
+            cli("check", path)
+            self.assertEqual(self.findings(path), [])
+            self.assertEqual(actual, [cli("run", path, "size", arg) for arg in inputs])
+
+
 class Editor(unittest.TestCase):
     def test_formatter_examples(self):
         cases = json.loads((ROOT / "tests/cli/formatter.json").read_text())

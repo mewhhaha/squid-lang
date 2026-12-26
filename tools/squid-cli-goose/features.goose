@@ -1,3 +1,4 @@
+import performance;
 import actions;
 import live;
 import insight;
@@ -72,12 +73,36 @@ fn diagnostics(s: Text, reports: Text, target: Text, uri: Text) -> u8[>..] {
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
     lint(s,w,issues,messages,uri);
+    append_issues(out,s,issues,messages);
+    out.push(']');
+    return out;
+}
+
+fn append_issues(out: u8[>..]&, s: Text, issues: const Issue[:], messages: Text) {
     for d in issues {
         comma(out);
         let severity = if d.hint { 4 } else { 2 };
         format(out,"{\"severity\":",severity,",\"source\":\"squid\",\"range\":",span(s,d.start,d.end),
                ",\"code\":",quote(d.code),",\"message\":",quote(message(d,messages)),"}");
     }
+}
+
+// An explicit pull never populates the live editor's ordinary diagnostic cache.
+fn pull_performance(server: Session, uri: Text, s: Text) -> u8[>..] {
+    let path = file_path(uri);
+    if path.len == 0 { return str("[]"); }
+    var w: Word[>..] = [];
+    var layout: u32[>..] = [];
+    if !scan(s,w,layout) { return str("[]"); }
+    // Only the entry is overlaid. Avoid stale types from other open files.
+    if server.docs.len > 1 {
+        for t in w { if one_of(t.text,"import export") { return str("[]"); } }
+    }
+    var issues: Issue[>..] = [];
+    var messages: u8[>..] = [];
+    if !performance_lint(path,s,w,issues,messages) { return str(""); }
+    var out = str("[");
+    append_issues(out,s,issues,messages);
     out.push(']');
     return out;
 }

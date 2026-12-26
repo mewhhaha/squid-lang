@@ -34,15 +34,38 @@ fn reference(r: Cursor&, fixes: Fix[>..]&, kind: RefKind) {
     fixes.push(Fix {kind,idx,pos,r.pos});
 }
 
+// Count only decoded instructions. A loop site must have both its array
+// allocation and bulk transfer inside the same loop.
+struct CopyCost {
+    allocator: i64 = -1, allocations: i64 = 0, copies: i64 = 0,
+    depth: i64 = 0, loop_depth: i64 = 0, loop_allocation: bool = false,
+    repeated: bool = false,
+}
+
 // Record index operands at instruction boundaries. The same records drive
 // reachability and rewriting, so an immediate can never be mistaken for a call.
-fn scan_body(data: Text, fixes: Fix[>..]&, direct: i64, adapter: i64) -> bool {
+fn scan_body(data: Text, fixes: Fix[>..]&, direct: i64, adapter: i64, cost: CopyCost? = null) -> bool {
     var r = Cursor {data,..};
     let groups = count(r);
     for i in groups { let _ = leb(r); let _ = byte(r); }
     while r.ok && r.pos < data.len {
         let op = byte(r);
-        if op == 0x10 || op == 0x12 || op == 0xd2 { reference(r,fixes,RefKind.Function); }
+        if cost {
+            if op >= 2 && op <= 4 {
+                cost.depth++;
+                if op == 3 && cost.loop_depth == 0 { cost.loop_depth = cost.depth; }
+            } else if op == 11 {
+                if cost.depth == cost.loop_depth { cost.loop_depth = 0; cost.loop_allocation = false; }
+                cost.depth--;
+            }
+        }
+        if op == 0x10 || op == 0x12 || op == 0xd2 {
+            reference(r,fixes,RefKind.Function);
+            if cost && op == 0x10 && fixes[fixes.len-1].index == cost.allocator {
+                cost.allocations++;
+                cost.loop_allocation = cost.loop_depth > 0;
+            }
+        }
         else if op == 0x23 || op == 0x24 { reference(r,fixes,RefKind.Global); }
         else if op == 0x11 || op == 0x13 {
             let at = r.pos;
@@ -73,6 +96,10 @@ fn scan_body(data: Text, fixes: Fix[>..]&, direct: i64, adapter: i64) -> bool {
         else if op == 0xfc {
             let sub = leb(r);
             if sub > 17 { return false; }
+            if cost && sub == 10 {
+                cost.copies++;
+                cost.repeated = cost.loop_allocation;
+            }
             if sub >= 12 { fixes.push(Fix {RefKind.Table,0,r.pos,r.pos}); }
             if sub >= 8 { let _ = leb(r); }
             if sub == 8 || sub == 10 || sub == 12 || sub == 14 { let _ = leb(r); }

@@ -1,0 +1,51 @@
+// Cost controls, all taking the same borrowed packet.
+io scan_copy (xs: #[U32]): U32 =>
+  let total = 0
+  for x in @copy xs:
+    total := total + x
+  return total
+
+io scan_slice (xs: #[U32]): U32 =>
+  let total = 0
+  for x in @array.slice xs 0 xs.length:
+    total := total + x
+  return total
+
+io scan_direct (xs: #[U32]): U32 =>
+  let total = 0
+  for x in xs:
+    total := total + x
+  return total
+
+io loop_copy (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length:
+    total := total + (@copy xs)[i]
+  return total
+
+io loop_direct (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length:
+    total := total + xs[i]
+  return total
+
+io snapshot (xs: #[U32]): U32 =>
+  let tmp = @copy xs
+  return tmp.length
+
+io size (xs: #[U32]): U32 =>
+  return xs.length
+io framed (xs: #[U32]): U32 =>
+  if xs.length == 0:
+    return 0
+  let total = 0
+  for x in @array.slice xs 1 (xs.length - 1):
+    total := total + x
+  return total
+io viewed (xs: #[U32]): U32 =>
+  if xs.length == 0:
+    return 0
+  let total = 0
+  for x in &xs[1..]:
+    total := total + x
+  return total

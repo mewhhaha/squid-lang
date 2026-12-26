@@ -311,7 +311,11 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
         d.due = clock_ns();
         server.docs[idx] = d;
     } else if method == "textDocument/diagnostic" {
-        if d.due == 0 { report(id,get(server,d.items)); }
+        if string_field(params,"identifier") == "squid-performance" {
+            let findings = pull_performance(server,uri,get(server,d.text));
+            if findings.len == 0 { reject(id,-32603,"Could not run compiler performance checks"); }
+            else { report(id,findings); }
+        } else if d.due == 0 { report(id,get(server,d.items)); }
         else { server.pulls.push(Pull {save(server.data,id),d.uri}); }
     } else if id.len > 0 {
         if method == "textDocument/completion" {
