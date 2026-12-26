@@ -643,7 +643,8 @@ class Performance(unittest.TestCase):
     codes = {"BORROWED_ARRAY_COPY", "FULL_SLICE_READ", "LOOP_ARRAY_COPY", "SLICE_TRAVERSAL",
              "REPEATED_ARRAY_SCAN", "VIEW_MATERIALIZATION", "ARRAY_FILL_SIZE", "CONCAT_LENGTH",
              "IDENTITY_ARRAY_BUILD", "RANGE_MATERIALIZATION", "ITER_COUNT_LENGTH",
-             "DUPLICATE_ARRAY_SCAN", "LOOP_CONCAT_APPEND"}
+             "DUPLICATE_ARRAY_SCAN", "LOOP_CONCAT_APPEND", "FILTER_SIZE", "TRANSFORM_LENGTH",
+             "PIPELINE_MATERIALIZATION", "SLICE_LENGTH"}
 
     def findings(self, path, *args):
         return [d for d in json.loads(cli("lint", "--json", *args, path))
@@ -705,6 +706,97 @@ class Performance(unittest.TestCase):
             self.assertEqual(self.findings(path, "--no-performance"), [])
             cli("check", path)
             cli("fmt", "--check", path)
+
+    def test_consumers_keep_the_real_cost_and_location(self):
+        fixture = self.fixture.with_name("consumers.sq")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / fixture.name
+            data = fixture.read_bytes()
+            path.write_bytes(data)
+            result = self.findings(path, "--deny-warnings")
+            self.assertEqual([(d["line"], d["col"], d["code"], data[d["start"]:d["end"]])
+                              for d in result], [
+                (5, 37, "FILTER_SIZE", b"(ar.filter (func x => x > 10) xs).length"),
+                (7, 38, "FILTER_SIZE", b"(ar.filter (func x => x > 10) xs).is_empty"),
+                (10, 36, "TRANSFORM_LENGTH", b"(ar.map (func x => x * 3u32) xs).length"),
+                (11, 41, "TRANSFORM_LENGTH", b"(@array.generate xs.length (func i => i + 1)).length"),
+                (15, 3, "PIPELINE_MATERIALIZATION", b"|> it.collect_array"),
+                (22, 3, "PIPELINE_MATERIALIZATION", b"|> it.collect_array"),
+                (32, 5, "PIPELINE_MATERIALIZATION", b"|> it.collect_array"),
+                (42, 5, "PIPELINE_MATERIALIZATION", b"|> it.collect_array"),
+                (51, 10, "SLICE_LENGTH", b"(xs.slice 1 5).length"),
+                (59, 10, "SLICE_LENGTH", b"(@array.slice xs 1 (xs.length - 1)).length"),
+            ])
+            self.assertIn("ar.count", result[0]["message"])
+            self.assertIn("not (ar.any", result[1]["message"])
+            self.assertIn("full copy", result[4]["message"])
+            self.assertIn("extra loops", result[5]["message"])
+            self.assertTrue(all(d["severity"] == "hint" and "trap" in d["message"] for d in result))
+            self.assertEqual(self.findings(path, "--simplify"), result)
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(fix_all(path, data.decode()), (data.decode(), 0))
+            self.assertEqual(json.loads(cli("lint", "--json", "--no-performance", path)), [])
+            cli("fmt", "--check", path)
+
+    def test_consumer_controls_keep_effects_traps_and_ownership(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text("""import * as ar from "std/array"
+import * as it from "std/iter"
+
+io selected (xs: #[U32]): #[U32] => ar.filter (func x => x > 10) xs
+io capture (xs: #[U32]): U32 =>
+  let cutoff = xs.length
+  return (ar.filter (func x => x > cutoff) xs).length
+io divide (xs: #[U32]): U32 => (ar.map (func x => 77u32 / x) xs).length
+io calls (xs: #[U32]): U32 => (ar.map identity xs).length
+func inspect (x: U32): U32 =>
+  @trace "inspect"
+  return x
+
+io dynamic (n: U32): U32 => (@array.generate n (func i => 1u32 / i)).length
+io owner (xs: own #[U32]): U32 => (ar.filter (func x => x > 10) xs).length
+io top (xs: #[U32]): U32 => xs |> it.map (func x => 1u32 / x) |> it.collect_array |> it.sum
+io subset (xs: #[U32]): U32 => xs |> it.take 2 |> it.collect_array |> it.sum
+io not_a_reduction (xs: #[U32]): #[U32] => xs |> it.map (func x => x * 2) |> it.collect_array
+io observed (xs: #[U32]): U32 => return use xs |> it.map inspect |> it.collect_array |> it.sum
+io window (xs: #[U32]): U32 =>
+  if xs.length < 6: return 0
+  return (xs.slice 1 5).at 1
+io computed (xs: #[U32]): U32 =>
+  if xs.length < 6: return 0
+  return (xs.slice 1 (xs.length - 2)).length
+""")
+            cli("build", "--no-cache", path, path.with_suffix(".wasm"))
+            self.assertEqual(self.findings(path), [])
+            run = subprocess.run([CLI, "run", path, "observed", "[1,2,3]"],
+                                 text=True, capture_output=True, check=True, timeout=30)
+            self.assertEqual(run.stdout, "6\n")
+            self.assertEqual(run.stderr, "inspect\n" * 3)
+            # A matching method name by itself does not establish a standard consumer.
+            (path.parent / "custom.sq").write_text(
+                'import * as ar from "std/array"\n'
+                'pub func filter f -> xs => ar.filter f xs\n')
+            path.write_text('import * as ar from "./custom"\n'
+                            'io total (xs: #[U32]): U32 => (ar.filter (func x => x > 10) xs).length\n')
+            cli("build", "--no-cache", path, path.with_suffix(".wasm"))
+            self.assertEqual(self.findings(path), [])
+
+    def test_consumers_manual_recheck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            source = ('import * as pipe from "std/iter"\n'
+                      'io main (xs: #[U32]): U32 =>\n'
+                      '  return xs |> pipe.map (func x => x + 3u32) |> pipe.collect_array |> pipe.sum\n')
+            path.write_text(source)
+            hint, = self.findings(path)
+            self.assertEqual(hint["code"], "PIPELINE_MATERIALIZATION")
+            args = ["[]", "[1]", "[7,11,13]", "[4294967295,1]"]
+            before = [cli("run", path, "main", arg) for arg in args]
+            path.write_bytes(source.encode()[:hint["start"]] + source.encode()[hint["end"]:])
+            cli("check", path)
+            self.assertEqual(self.findings(path), [])
+            self.assertEqual([cli("run", path, "main", arg) for arg in args], before)
 
     def test_materialization_counterexamples(self):
         src = """import * as iter from "std/iter"
@@ -1901,11 +1993,13 @@ class LanguageServer(unittest.TestCase):
                     item = request(4)[0]
                     self.assertEqual((item["label"], item["detail"]), ("value", "U32"))
                     self.assertEqual(item["textEdit"]["range"]["start"]["character"], len(prefix)-2)
-                    typed = "func identity (x: U32): U32 =>\n  let value = @u32.add x 1\n  return value\n"
+                    typed = ("func identity (x: U32): U32 =>\n  let value = @u32.add x 1\n"
+                             "  let unused = 0u32\n  return value\n")
                     main["version"] = 3
                     send("textDocument/didChange", {"textDocument": main, "contentChanges": [{"text": typed}]})
                     send("textDocument/diagnostic", {"textDocument": main}, 7)
-                    self.assertEqual([d["code"] for d in request(7)["items"]], ["RAW_INTRINSIC"])
+                    # Lint stays live, but + is unavailable without the prelude.
+                    self.assertEqual([d["code"] for d in request(7)["items"]], ["UNUSED_LOCAL"])
                     send("textDocument/hover", {"textDocument": main,
                          "position": {"line": 1, "character": 7}}, 8)
                     self.assertIn("U32", request(8)["contents"]["value"])

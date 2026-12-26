@@ -54,6 +54,10 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&) -> bool {
             if starts_with(name,"named.Array.slice#") || starts_with(name,"named.View.to_array#") {
                 helpers.push(Helper {idx,1});
             } else if starts_with(name,"named.Array.concat#") { helpers.push(Helper {idx,2}); }
+            else if (p.kind == Pattern.FilterSize && starts_with(name,"named.filter#")) ||
+                    (p.kind == Pattern.TransformSize && starts_with(name,"named.map#")) {
+                helpers.push(Helper {idx,0});
+            }
             if starts_with(name,prefix) {
                 if target >= 0 { return false; }
                 target = idx;
@@ -74,7 +78,13 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&) -> bool {
             if call.index != helper.index { continue; }
             var body = BodyCost {..};
             if !body_cost(wasm,call.index,body) || body.copies != helper.copies ||
-               body.fills != 0 || body.loops != 0 { return false; }
+               body.fills != 0 { return false; }
+            if helper.copies == 0 {
+                if call.in_loop || body.loops != 1 || body.loads == 0 { return false; }
+                cost.loops += body.loops;
+                cost.loads += body.loads;
+                cost.loop_simd = cost.loop_simd || body.loop_simd;
+            } else if body.loops != 0 { return false; }
             for inner in body.calls {
                 if inner.index == open_array || inner.index == create { body.allocations++; }
             }
@@ -132,6 +142,13 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
 
 fn alternative(p: Probe) -> u8[>..] {
     let input = p.owner.input;
+    if p.kind == Pattern.Pipeline { return []; }
+    if p.kind == Pattern.TransformSize && p.owner.storage.len > 0 { return str(input,".length"); }
+    if p.kind == Pattern.FilterSize {
+        if p.empty { return str("not (",p.alias,".any ",p.argument," ",input,")"); }
+        return str(p.alias,".count ",p.argument," ",input);
+    }
+    if p.kind == Pattern.SliceSize { return str(p.argument); }
     if p.kind == Pattern.Window {
         var view = str("&",input,"[",p.argument,"..");
         if p.limit >= 0 { format(view,p.limit); }
@@ -165,6 +182,33 @@ fn evidence(p: Probe, before: const BodyCost&, after: const BodyCost&,
     let loop_allocations = before.loop_allocations-after.loop_allocations;
     let loop_copies = before.loop_copies-after.loop_copies;
     let loop_fills = before.loop_fills-after.loop_fills;
+    if p.kind == Pattern.Pipeline {
+        if allocations != 1 || after.allocations != 0 || before.fills != 0 || after.copies != 0 ||
+           before.loads == 0 || before.loops < after.loops { return ""; }
+        if p.argument.len == 0 {
+            if copies != 1 { return ""; }
+            msg.append("Wasm emits an allocation and a full copy before the reduction.");
+        } else {
+            if copies != 0 || before.loops == after.loops { return ""; }
+            msg.append("Wasm emits an allocation and extra loops before the reduction.");
+        }
+        msg.append(str(" Try removing `",original,"` if changing allocation traps is acceptable"));
+        return "PIPELINE_MATERIALIZATION";
+    }
+    if p.kind == Pattern.FilterSize || p.kind == Pattern.TransformSize {
+        if allocations != 1 || after.allocations != 0 || before.copies != 0 || before.fills != 0 ||
+           before.loops == 0 || loop_allocations != 0 { return ""; }
+        if p.kind == Pattern.FilterSize {
+            if before.loads == 0 || after.loads == 0 || after.loops == 0 { return ""; }
+            msg.append(str("Wasm allocates an array of matches just to read its size.",
+                           " Consider `",replacement,"` after checking short-circuiting and allocation traps"));
+            return "FILTER_SIZE";
+        }
+        if after.loops != 0 { return ""; }
+        msg.append(str("Wasm allocates an array and loops over elements just to read the length.",
+                       " Consider `",replacement,"` if changing evaluation or allocation traps is acceptable"));
+        return "TRANSFORM_LENGTH";
+    }
     if p.kind == Pattern.Duplicate {
         if after.loads == 0 || before.loads != 2*after.loads || before.loops != 2*after.loops ||
            allocations != 0 || copies != 0 || fills != 0 { return ""; }
@@ -219,6 +263,11 @@ fn evidence(p: Probe, before: const BodyCost&, after: const BodyCost&,
         return "RANGE_MATERIALIZATION";
     }
     if copies != 1 || loop_allocations != loop_copies { return ""; }
+    if p.kind == Pattern.SliceSize {
+        msg.append(str("Wasm allocates and copies a slice",where," just to read its length.",
+                       " Consider the count `",replacement,"` if changing bounds or allocation traps is acceptable"));
+        return "SLICE_LENGTH";
+    }
     let use = if p.traversal { "iterating" } else { "reading" };
     let part = if p.kind == Pattern.Window { "a slice" } else if p.kind == Pattern.View || p.owner.storage == "&" {
         "the view"

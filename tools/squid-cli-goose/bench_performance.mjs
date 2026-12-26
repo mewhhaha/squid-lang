@@ -107,17 +107,47 @@ for (const [left, right, expected, size, repeats] of [
   compare(`${left} / ${right}, ${size} ${scalar ? "items" : "U32"}, us`,
     () => execute(left, prepared), () => execute(right, prepared), repeats, 1000);
 }
+const consumers = "tools/squid-cli-goose/consumers.sq";
+const built = "build/lint-consumers.wasm";
+execFileSync(cli, ["build", "--no-cache", consumers, built]);
+const { invoke: reduce } = loadGuest(built);
+const matches = xs => xs.filter(x => x > 10);
+for (const [left, right, expected] of [
+  ["match_total", "count_matches", xs => matches(xs).length],
+  ["match_empty", "no_match", xs => Number(!xs.some(x => x > 10))],
+  ["map_length", "direct_length", length],
+  ["generate_length", "direct_length", length],
+  ["copy_sum", "direct_sum", sum],
+  ["buffered_map", "map_sum", xs => Math.imul(sum(xs), 3) >>> 0],
+  ["buffered_matches", "match_sum", xs => sum(matches(xs))],
+  ["buffered_count", "match_count", xs => matches(xs).length],
+  ["short_slice", "short_length", xs => xs.length < 6 ? 0 : 5],
+  ["tail_slice", "tail_length", xs => Math.max(xs.length - 1, 0)],
+]) {
+  const values = array(65536);
+  const samples = [array(0), array(1), array(5), array(6), Uint32Array.of(0, 9, 10),
+                   Uint32Array.of(0xffffffff, 2, 11), values];
+  for (const xs of samples) {
+    for (const name of [left, right]) assert.equal(reduce(name, xs) >>> 0, expected(xs), name);
+  }
+  compare(`${left} / ${right}, 65536 U32, us`,
+    () => reduce(left, values), () => reduce(right, values), 40, 1000);
+}
 const lint = (bin, paths, flags=[]) => () => execFileSync(bin, ["lint", "--json", ...flags, ...paths]);
 const corpus = ["examples","std","tests/lang","tests/std"];
 if (process.argv[2]) {
-  for (const paths of [corpus, [fixture], [more]]) {
+  for (const paths of [corpus, [fixture], [more], [consumers]]) {
     const baseline = lint(process.argv[2], paths), current = lint(cli, paths);
     const before = JSON.parse(baseline()), after = JSON.parse(current());
     if (paths[0] === fixture) {
       assert.deepEqual(before, after);
     } else {
       const fast = JSON.parse(lint(cli, paths, ["--no-performance"])());
-      if (paths[0] === more) {
+      if (paths[0] === consumers) {
+        assert.deepEqual(before, []);
+        assert.deepEqual(fast, []);
+        assert.equal(after.length, 10);
+      } else if (paths[0] === more) {
         // Only the manual push message changed in the ordinary lint pass.
         const sites = ds => ds.map(({message, ...site}) => site);
         assert.deepEqual(sites(before), sites(fast));
@@ -133,7 +163,7 @@ if (process.argv[2]) {
     compare("baseline / default " + paths.join(" ") + ", ms", baseline, current, 1, 1);
   }
 }
-for (const paths of [corpus, [fixture], [more]]) {
+for (const paths of [corpus, [fixture], [more], [consumers]]) {
   const fast = lint(cli, paths, ["--no-performance"]), normal = lint(cli, paths);
   console.log(JSON.stringify({paths, fast: JSON.parse(fast()).length, normal: JSON.parse(normal()).length}));
   compare("fast / default " + paths.join(" ") + ", ms", fast, normal, 1, 1);

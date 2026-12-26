@@ -6,7 +6,10 @@ import source;
 import parse.token;
 namespace tok = squid_parse_token;
 
-enum Pattern { Copy, Slice, Window, View, Identity, Range, Fill, Count, Concat, ConcatSize, Scan, Duplicate }
+enum Pattern {
+    Copy, Slice, Window, View, Identity, Range, Fill, Count, Concat, ConcatSize, Scan, Duplicate,
+    Pipeline, FilterSize, TransformSize, SliceSize
+}
 
 struct Subject {
     name: Text, input: Text, element: Text, storage: Text,
@@ -14,7 +17,7 @@ struct Subject {
 struct Probe {
     owner: Subject, kind: Pattern, start: i64, end: i64,
     argument: Text = "", limit: i64 = -1, hoist: i64 = -1, empty: bool = false,
-    traversal: bool = false,
+    traversal: bool = false, alias: Text = "",
 }
 
 let numeric_elements = "U8 U16 U32 U64 I8 I16 I32 I64 F32 F64";
@@ -333,6 +336,12 @@ fn copy_candidate(s: Text, all: const Word[:], owner: Subject, w: const Word[:],
     }
     let scan = traversal(w,index,end);
     if offset >= 0 {
+        if at(w,index-1) == "(" && at(w,end) == ")" && at(w,end+1) == "." && at(w,end+2) == "length" {
+            var p = site(owner,Pattern.SliceSize,w,index-1,end+3);
+            p.argument = s[w[offset+1].start..w[end-1].end];
+            probes.push(p);
+            return;
+        }
         if !scan { return; }
         kind = Pattern.Window;
     }
@@ -390,6 +399,64 @@ fn concat_size(owner: Subject, w: const Word[:], i: i64, probes: Probe[>..]&) {
     probes.push(site(owner,Pattern.ConcatSize,w,i,end+3));
 }
 
+// Admit only a closed scalar expression on the element and a literal.
+// Arbitrary callbacks may trap, capture an owner or perform an effect.
+fn scalar_lambda(w: const Word[:], i: i64, filter: bool) -> bool {
+    if at(w,i) != "(" || at(w,i+1) != "func" || at(w,i+3) != "=>" ||
+       w[i+2].tag != tok::identifier || w[i+2].text != at(w,i+4) ||
+       at(w,i+7) != ")" || w[i+6].tag != tok::integer { return false; }
+    if filter { return one_of(w[i+5].text,"== != < <= > >="); }
+    return one_of(w[i+5].text,"+ - * & ^ |");
+}
+
+// Only a complete, single-expression entry may use these callback patterns.
+// The general matcher below continues to reject bodies containing lambdas.
+fn consumer(s: Text, all: const Word[:], owner: Subject, body: const Word[:], probes: Probe[>..]&) -> bool {
+    let first = if at(body,0) == "return" { 1 } else { 0 };
+    if body.len <= first+8 || owner.input.len == 0 { return false; }
+    let w = body[first..];
+    let input = owner.input;
+    if w[0].text == input && owner.storage.len > 0 && at(w,1) == "|>" {
+        let lib = w[2].text;
+        if !imported(all,lib,"\"std/iter\"") || w[3].text != "." { return false; }
+        var collect = 1;
+        if one_of(w[4].text,"map filter") {
+            if !scalar_lambda(w,5,w[4].text == "filter") { return false; }
+            collect = 13;
+        }
+        if w.len != collect+8 || w[collect].text != "|>" || w[collect+1].text != lib ||
+           w[collect+2].text != "." || w[collect+3].text != "collect_array" ||
+           w[collect+4].text != "|>" || w[collect+5].text != lib || w[collect+6].text != "." ||
+           !one_of(w[collect+7].text,"sum product count") { return false; }
+        var p = site(owner,Pattern.Pipeline,w,collect,collect+4);
+        if collect != 1 { p.argument = w[4].text; }
+        probes.push(p);
+        return true;
+    }
+    let close = w.len-3;
+    if w[0].text != "(" || w[close].text != ")" || w[close+1].text != "." ||
+       !one_of(w[close+2].text,"length is_empty") { return false; }
+    let empty = w[close+2].text == "is_empty";
+    var p = site(owner,Pattern.TransformSize,w,0,w.len);
+    if w[1].text == "@array.generate" {
+        let callback = if owner.storage.len == 0 { 3 } else { 5 };
+        if empty || w[2].text != input || (callback == 5 && (w[3].text != "." || w[4].text != "length")) ||
+           close != callback+8 || !scalar_lambda(w,callback,false) { return false; }
+    } else {
+        if owner.storage.len == 0 || close != 13 || w[2].text != "." ||
+           !one_of(w[3].text,"filter map") || w[12].text != input ||
+           !imported(all,w[1].text,"\"std/array\"") || !scalar_lambda(w,4,w[3].text == "filter") { return false; }
+        if w[3].text == "filter" {
+            p.kind = Pattern.FilterSize;
+            p.alias = w[1].text;
+            p.argument = s[w[4].start..w[11].end];
+            p.empty = empty;
+        } else if empty { return false; }
+    }
+    probes.push(p);
+    return true;
+}
+
 fn candidate(s: Text, all: const Word[:], w: const Word[:], probes: Probe[>..]&) {
     var owner = Subject {"","","",""};
     let start = subject(w,owner);
@@ -397,7 +464,11 @@ fn candidate(s: Text, all: const Word[:], w: const Word[:], probes: Probe[>..]&)
     var body = -1;
     for t,i in w {
         if i < start || t.tag == tok::comment { continue; }
-        if body < 0 && t.text == "=>" { body = i+1; continue; }
+        if body < 0 && t.text == "=>" {
+            body = i+1;
+            if consumer(s,all,owner,w[body..],probes) { return; }
+            continue;
+        }
         if one_of(t.text,"true false") && one_of(at(w,i-1),"if while and or") { return; }
         if one_of(t.text,"own fork spark @spark @par_spark @par_reduce func case use handler produce do") ||
            (t.text == "#" && at(w,i+1) != "[") { return; }

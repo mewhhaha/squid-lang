@@ -475,6 +475,10 @@ typing loop.
 | `LOOP_CONCAT_APPEND` | Repeated single-element concat copies a growing accumulator. Compare `buf := self.push x`. |
 | `ITER_COUNT_LENGTH` | `iter.count` emits a loop for a concrete array, view or `0..n`. Compare the length or range bound. |
 | `DUPLICATE_ARRAY_SCAN` | Two identical standard reductions in a scalar expression emit twice as many loop and in-loop load sites as a single binding. |
+| `PIPELINE_MATERIALIZATION` | A reduction reads an intermediate `iter.collect_array`. Removing it saves an allocation and either a full copy or loop sites. |
+| `FILTER_SIZE` | An array of matches exists only for `.length` or `.is_empty`. Compare `array.count` or `not (array.any ...)`. The latter short-circuits. |
+| `TRANSFORM_LENGTH` | `array.map` or `@array.generate` builds an array just to query its length. Compare the original input length or count. |
+| `SLICE_LENGTH` | A fixed slice or packet tail is allocated and copied to read its length. Only use the count directly if the bounds checks can be dropped. |
 
 For example, consider the cost of indexing a copy on every iteration.
 
@@ -507,6 +511,23 @@ loop. It only considers a fresh empty buffer, a single append of the
 unchanged element and an immediate return. Keep other uses of the old
 buffer, allocation limits and trap order in mind.
 
+For a pipeline such as the following, try deleting the collect stage.
+
+```squid
+import * as it from "std/iter"
+
+io selected (xs: #[U32]): U32 =>
+  return xs
+    |> it.filter (func x => x > 10)
+    |> it.collect_array
+    |> it.sum
+```
+
+This changes the order of filtering and adding. The pattern checks only
+closed scalar predicates and arithmetic on the element and a literal,
+with a direct standard consumer. A captured threshold, effectful callback,
+division or unrecognized iterator adapter does not qualify.
+
 The CLI screens explicit `io` functions, including `io const` lambdas, for
 a borrowed numeric array or view, a `U32` count or a unit input. It opens
 one compiler session per matching file. It sends full source overlays,
@@ -527,6 +548,11 @@ diagnostics available.
   `View.to_array` and `Array.concat`, follow the actual direct call index
   and check the specialized helper body. Allocation sites can use the
   stack. These counts make no assumption about heap traffic.
+- For `std/array` map and filter, inspect the actual specialized helper
+  when it remains out of line. It must contain one allocation, one loop
+  with loads and no bulk transfers or fills. A map or generate length
+  comparison must remove the allocation and all loops. A filter
+  comparison must remove the allocation and still read the input.
 - The fill check requires one allocation and one `memory.fill` to
   disappear. It keeps the count expression intact and accepts only a
   literal fill value. For `iter.count`, one loop must disappear with
@@ -558,8 +584,8 @@ implements `Array.is_empty` as a length comparison.
 Run `python3 tools/squid-cli-goose/test.py Performance` and
 `node tools/squid-cli-goose/bench_performance.mjs` with Node 24.
 Pass the release CLI from before this change as the optional first
-argument to compare lint overhead on the ordinary corpus and both
-positive fixtures. Each of the 26 guest pairs uses the same module,
+argument to compare lint overhead on the ordinary corpus and all three
+positive fixtures. Each of the 36 guest pairs uses the same module,
 input, invocation cleanup and result checks. Host views use memory 1,
 array arguments use packets and the append comparison copies both results
 back. The harness warms both paths, alternates order and prints all
