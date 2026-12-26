@@ -422,6 +422,17 @@ types and specialized refactorings such as handler generation have incomplete
 coverage. Organize imports skips commented or split import blocks to keep
 comments and intervening declarations intact.
 
+## Reviewing idiom suggestions
+
+Only plain names qualify for shortening `&xs[0..xs.length]` to `&xs[..]`.
+An expression like `box.values` may run a method twice. The short form
+would drop an evaluation. Before offering a bare prelude helper such as
+`identity` or `abs`, the linter skips files with another unqualified use
+of that name, including possible local bindings. It skips prelude advice
+in projects with a custom prelude or standard library. Converting a manual
+push loop to `collect` requires review of iteration and allocation traps.
+It stays out of quick fixes and Fix All.
+
 ## Checking array traffic
 
 Run `squid lint --json main.sq` for the standard checks, including

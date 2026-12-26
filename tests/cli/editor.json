@@ -41,7 +41,7 @@
   },
   "examples/prelude.sq": {
     "fmt": "fefdd8765265a3e2825847af2216f58207c786f81731441fd26e418de4a21c52",
-    "lint": "662d568d96fb900879a2b7def23d6c80db63c0f292a726975b11154c2f308494"
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "examples/records.sq": {
     "fmt": "3edf2ecd53735a2b1ab03f0c6968489c44123288650229f8c54bf80883be2ade",
@@ -97,11 +97,11 @@
   },
   "std/bitset.sq": {
     "fmt": "921f7af256e1d2fafd3b1c5e39879b9639be826d976755f95643b1f5ceda22fd",
-    "lint": "007567f59164d1d3995cd1bc5a98fc728871d9386ce4569d33139891724e905d"
+    "lint": "8d82361a52452fb453d5ff2547846e819c4668ce1593c3aebe29db9a4d138a3c"
   },
   "std/btree.sq": {
     "fmt": "319ef96d34e1d51983cb8d6a7db9c5c1fe3ccee4e9a438826eb082318d34fcf1",
-    "lint": "a4b95e5bf3f85de8629cfbf2b5d0163a89f25956195e0059092ed837ee4859b4"
+    "lint": "2bee6087c720a371da1961edc8f6caadc305f1db5a3d11f66a1f9a31b00eed1c"
   },
   "std/build.sq": {
     "fmt": "390936161a030733e40917a5d0990b6adb03cedb0a6a7b33465473dcd8e84633",
@@ -185,7 +185,7 @@
   },
   "std/graph.sq": {
     "fmt": "73741bd210963f73caa8eaa73654d66b7b4a496d62f9882c04171f561ee5558e",
-    "lint": "c8258b96f113a57cb86df3aa7c16e7030fabc2b001dcb05ec1ff11756c87fce3"
+    "lint": "c521f1de526b547f520eb3c4006bdd1949bb44ee7a3fc66ddf7d0c892632c9bb"
   },
   "std/grid.sq": {
     "fmt": "12534317c8e67c39b6e5bf4b8c1e746e74213c480412ea121e5c5a8eb205f4d3",
@@ -1005,7 +1005,7 @@
   },
   "tests/lang/batch_d/batch9_idiomatic_18of18_gcd.sq": {
     "fmt": "29fdab05c1ab8f3647ed4022d7c84bf9442fdce39d4f51b56caaa4c4233c2ba8",
-    "lint": "1dc0d9a5a6ea52a375f0136f71bb7c5e6ca92587633a750e713be46a995cb102"
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/batch9_idiomatic_18of18_masked_range.sq": {
     "fmt": "a32808dd9ebc3ff7ed2f50d38aff20cb50d8e9a0917cd92c24f081faf794e86f",
@@ -2121,7 +2121,7 @@
   },
   "tests/std/bitset.sq": {
     "fmt": "688cab8bf2f44f26a2e994d1f2ba5165f5148af689e8e934dcf61995fecba605",
-    "lint": "f4ee69bbca94eaee6fdfce2cb5f69d43acbd309abefaa72a777e8808d2efc665"
+    "lint": "b2cd9a6d80a90c326a1f52de60b8e9e87a015330f48ba5346fc8d99573649c65"
   },
   "tests/std/btree.sq": {
     "fmt": "51bb3715e165d6b50538c21070186f527e924b0d60011e2d6a34d4b169132ef7",

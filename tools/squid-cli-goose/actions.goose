@@ -35,7 +35,7 @@ fn offer(a: Actions, title: Text, kind: Text, edits: Text) {
 fn quick_fixes(a: Actions, w: const Word[:]) {
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(a.s,w,issues,messages,a.uri);
+    lint(a.s,w,issues,messages,file_path(a.uri));
     var fixes: u8[>..] = [];
     var last = 0;
     for d in issues {

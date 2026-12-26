@@ -113,12 +113,27 @@ if (process.argv[2]) {
   for (const paths of [corpus, [fixture], [more]]) {
     const baseline = lint(process.argv[2], paths), current = lint(cli, paths);
     const before = JSON.parse(baseline()), after = JSON.parse(current());
-    if (paths[0] === more) {
-      // Only new performance hints may differ on the new matched controls.
-      assert.deepEqual(before, JSON.parse(lint(cli, paths, ["--no-performance"])()));
-      assert.equal(after.length - before.length, 16);
-    } else {
+    if (paths[0] === fixture) {
       assert.deepEqual(before, after);
+    } else {
+      const fast = JSON.parse(lint(cli, paths, ["--no-performance"])());
+      // The safety fixes intentionally change these six reviewed corpus
+      // sites/files and the wording of manual push advice. Keep checking
+      // every unrelated diagnostic, including its order and text.
+      const unchanged = findings => findings.filter(({file, code}) => {
+        if (file === "std/bitset.sq" && code === "WHOLE_VIEW") return false;
+        return code !== "PREFER_PRELUDE" || ![
+          "examples/prelude.sq", "std/graph.sq", "std/btree.sq", "tests/std/bitset.sq",
+          "tests/lang/batch_d/batch9_idiomatic_18of18_gcd.sq", more,
+        ].includes(file);
+      });
+      assert.deepEqual(unchanged(before), unchanged(fast));
+      if (paths[0] === more) {
+        assert.equal(after.length - fast.length, 16);
+        assert.deepEqual(after.filter(d => d.code === "PREFER_PRELUDE"), fast);
+      } else {
+        assert.deepEqual(after, fast);
+      }
     }
     compare("baseline / default " + paths.join(" ") + ", ms", baseline, current, 1, 1);
   }

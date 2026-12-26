@@ -1,5 +1,6 @@
 import std;
 import source;
+import project;
 import parse.token;
 namespace tok = squid_parse_token;
 
@@ -25,18 +26,23 @@ fn redundant_copy(row: const Word[:]) -> bool {
            (row.len == 2 || one_of(at(row,2),", ) ] }") || row[2].tag == tok::comment);
 }
 
+// A selector may invoke a method. Shortening a view of box.values
+// would remove one evaluation of values, including its effects or traps.
 fn view_range(row: const Word[:]) -> i64,i64 {
-    if row.len < 9 || row[1].tag != tok::identifier || row[0].end != row[1].start { return 0,0; }
-    var open = 2;
-    while at(row,open) == "." && open+1 < row.len && row[open+1].tag == tok::identifier { open += 2; }
-    let repeat = open+3;
-    let tail = repeat+open-1;
-    if at(row,open) != "[" || at(row,open+1) != "0" || at(row,open+2) != ".." ||
-       at(row,tail) != "." || at(row,tail+1) != "length" || at(row,tail+2) != "]" { return 0,0; }
-    for i in open-1 {
-        if row[1+i].text != row[repeat+i].text { return 0,0; }
+    if row.len < 9 || row[1].tag != tok::identifier || row[0].end != row[1].start ||
+       row[2].text != "[" || row[3].text != "0" || row[4].text != ".." ||
+       row[5].text != row[1].text || row[6].text != "." ||
+       row[7].text != "length" || row[8].text != "]" { return 0,0; }
+    return row[2].end,row[8].start;
+}
+
+// A bare replacement could bind to a declaration, import, parameter or
+// pattern in the file. Qualified uses such as F64.abs do not bind abs.
+fn can_introduce(w: const Word[:], name: Text) -> bool {
+    for t,i in w {
+        if t.text == name && at(w,i-1) != "." { return false; }
     }
-    return row[open].end,row[tail+2].start;
+    return true;
 }
 
 fn referenced(w: const Word[:], name: Text, indent: i64, writes: bool = true) -> bool {
@@ -249,7 +255,13 @@ fn follows_if(w: const Word[:], indent: i64) -> bool {
 fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = "") {
     let library = library_path(path);
     let prelude = ends_with(path,"/prelude.sq") && library;
+    var shipped = -1;
     fn emit(start: i64, end: i64, code: Text, msg: Text, hint: bool = false, fix: Text = "") {
+        // Resolve project roots lazily, once per file with prelude advice.
+        if one_of(code,"PREFER_PRELUDE WHOLE_VIEW RAW_INTRINSIC PREFER_IS_EMPTY") {
+            if shipped < 0 { shipped = shipped_library(path) as i64; }
+            if shipped == 0 { return; }
+        }
         issues.push(Issue {start,end,code,messages.len,msg.len,hint,fix.len});
         messages.append(msg);
         messages.append(fix);
@@ -405,13 +417,13 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                     emit(t.start,row[i+2].end,"RAW_INTRINSIC",str("Avoid raw intrinsic `",a,"` in non-library code; use `",b,".at ",c,"`"),false,intrinsic_fix(row,i,i+3,str(b,".at ",c)));
                 }
             }
-            if !prelude && b == "." && alias_for(a,c) && !one_of(prev,"func const io") {
+            if !prelude && b == "." && alias_for(a,c) && !one_of(prev,"func const io .") && can_introduce(w,c) {
                 emit(t.start,row[i+2].end,"PREFER_PRELUDE",str("Prefer prelude `",c,"` over `",a,".",c,"`"),true,c);
             }
             if !prelude && a == "func" && c == "=>" && i+3 < row.len && (i+4 == row.len || one_of(at(row,i+4),") ] , }")) {
-                if row[i+3].text == b && b != "_" && row[i+1].tag == tok::identifier {
+                if row[i+3].text == b && b != "_" && row[i+1].tag == tok::identifier && can_introduce(w,"identity") {
                     emit(t.start,row[i+3].end,"PREFER_PRELUDE",str("Prefer prelude `identity` over `func ",b," => ",b,"`"),true,"identity");
-                } else if b == "_" && scalar(row[i+3]) {
+                } else if b == "_" && scalar(row[i+3]) && can_introduce(w,"always") {
                     emit(t.start,row[i+3].end,"PREFER_PRELUDE",str("Prefer prelude `always ",row[i+3].text,"` over `func _ => ",row[i+3].text,"`"),true,str("always ",row[i+3].text));
                 }
             }
@@ -436,9 +448,13 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 if !prelude && at(w,end) == "for" && at(w,end+2) == "in" && at(w,end+4) == ":" &&
                           at(w,end+5) == b && at(w,end+6) == ":=" && at(w,end+7) == "self" &&
                           at(w,end+8) == "." && at(w,end+9) == "push" && at(w,end+10) == at(w,end+1) &&
-                          row_end(w,end+5) == end+11 && (end+11 == w.len || w[end+11].indent <= t.indent) {
+                          w[end+3].tag == tok::identifier && w[end+3].text != b &&
+                          w[end].indent == t.indent && w[end+5].indent > t.indent &&
+                          row_end(w,end+5) == end+11 && (end+11 == w.len || w[end+11].indent <= t.indent) &&
+                          can_introduce(w,"collect") {
                     let repl = str(s[t.start..row[row.len-4].end]," collect ",w[end+3].text);
-                    emit(t.start,w[end+10].end,"PREFER_PRELUDE",str("Manual push loop can be replaced with prelude `collect` (`",repl,"`)"),true,repl);
+                    emit(t.start,w[end+10].end,"PREFER_PRELUDE",str("Consider prelude `collect` (`",repl,
+                         "`) after checking effects and allocation traps"),true);
                 }
             }
             if a == "case" && row[row.len-1].text == "of" && !prelude {
@@ -466,9 +482,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                    i+7 < row.len && simple(row[i+1]) && simple(row[i+3]) && row[i+5].text == b &&
                    row[i+7].text == row[i+3].text && boundary(at(row,i+8)) && !prelude {
                     let helper = if c == "<" { "min" } else { "max" };
-                    var shadowed = false;
-                    for word in w { if word.text == helper { shadowed = true; break; } }
-                    if !shadowed {
+                    if can_introduce(w,helper) {
                         let repl = str(helper," ",b," ",row[i+3].text);
                         emit(t.start,row[i+7].end,"PREFER_PRELUDE",str("Prefer prelude `",helper,"` (`",repl,"`) over manual comparison conditional"),true,repl);
                     }

@@ -72,7 +72,7 @@ fn diagnostics(s: Text, reports: Text, target: Text, uri: Text) -> u8[>..] {
     let _ = scan(s,w,layout);
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(s,w,issues,messages,uri);
+    lint(s,w,issues,messages,file_path(uri));
     append_issues(out,s,issues,messages);
     out.push(']');
     return out;

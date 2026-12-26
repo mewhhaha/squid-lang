@@ -117,17 +117,7 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
     if probes.len == 0 { return true; }
     let entry = absolute(path);
     var args: u8[:][>..] = [];
-    // A project may replace the prelude or the entire standard library.
-    // Built-in-looking names in such a project need not have their usual meaning.
-    var defaults: u8[>..] = [];
-    project_defaults(defaults,entry,args);
-    let flags = split(defaults,0 as u8);
-    let root = str(home(),"/std");
-    for flag,i in flags {
-        if i+1 == flags.len { break; }
-        if flag == "--std-root" && flags[i+1] != root[..] { return true; }
-        if flag == "--prelude" && flags[i+1] != str(root,"/prelude.sq")[..] { return true; }
-    }
+    if !shipped_library(entry) { return true; }
     var cmd = str(tool("SQUIDC_BIN","squidc"),"\0serve-project\0");
     project_defaults(cmd,entry,args,"serve-project");
     let id = open_channel(cmd,1);

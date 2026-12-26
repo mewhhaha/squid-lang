@@ -873,7 +873,10 @@ io fixed (): U32 => (@array.fill 1024 0u32).length
     def test_nonstandard_library(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "squid.json").write_text(json.dumps({"dependencies": {"std": {"path": "local"}}}))
+            (root / "squid.json").write_text(json.dumps({
+                "dependencies": {"std": {"path": "local"}},
+                "settings": {"runtimeIndexChecks": True},
+            }))
             lib = root / "local"
             lib.mkdir()
             shutil.copyfile(ROOT / "std/prelude.sq", lib / "prelude.sq")
@@ -887,6 +890,16 @@ io fixed (): U32 => (@array.fill 1024 0u32).length
             path.write_text('import * as seq from "std/iter"\nio f (xs: #[U32]): U32 => seq.count xs\n')
             self.assertEqual(cli("run", path, "f", "[1,2,2]"), "1\n")
             self.assertEqual(self.findings(path), [])
+            # A project may also give an array a nonstandard length helper.
+            prelude = lib / "prelude.sq"
+            prelude.write_text(prelude.read_text().replace(
+                "pub func Array.length (values: #[a]): U32 => @array.length values",
+                "pub func Array.length (values: #[a]): U32 => 0u32"))
+            src = "io selected (xs: #[U32]): U32 => (&xs[0..xs.length]).length\n"
+            path.write_text(src)
+            self.assertEqual(cli("run", path, "selected", "[1,2,3]"), "0\n")
+            self.assertEqual(json.loads(cli("lint", "--json", "--simplify", path)), [])
+            self.assertEqual(path.read_text(), src)
 
     def test_independent_sites_and_manual_recheck(self):
         src = """io twice (xs: #[U32]): U32 =>
@@ -1154,6 +1167,91 @@ class Editor(unittest.TestCase):
             src.write_text("let x= + ")
             cli("fmt", src, status=1)
             self.assertEqual(src.read_text(), "let x= + ")
+
+    def test_view_simplification_preserves_evaluations(self):
+        src = """type Box is data = $Box { items: #[U32] }
+
+func Box.values (box: Box): #[U32] =>
+  @trace "values"
+  return box.items.copy
+
+io size (xs: #[U32]): U32 =>
+  let box = $Box { items: xs.copy }
+  return use (&box.values[0..box.values.length]).length
+
+io copies (xs: #[U32]): U32 =>
+  return (&xs.copy[0..xs.copy.length]).length
+
+io direct (xs: #[U32]): U32 =>
+  return (&xs[0..xs.length]).length
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+
+            def run():
+                p = subprocess.run([CLI, "run", path, "size", "[1,2,3]"], capture_output=True,
+                                   text=True, timeout=30, check=True)
+                return p.stdout, p.stderr
+
+            self.assertEqual(run(), ("3\n", "values\nvalues\n"))
+            replies = editor_session({path.as_uri(): src}, {"all": ("codeAction", 0, 0,
+                {"context": {"only": ["source.fixAll"]}, "range": {
+                    "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}})})
+            action, = replies["all"]
+            edit, = action["edit"]["changes"][path.as_uri()]
+            self.assertEqual(edit["newText"], "..")
+            self.assertEqual(edit["range"]["start"]["line"], 14)
+            expected = src.replace("&xs[0..xs.length]", "&xs[..]")
+            self.assertEqual(json.loads(cli("lint", "--json", "--simplify", path)), [])
+            self.assertEqual(path.read_text(), expected)
+            cli("check", path)
+            self.assertEqual(run(), ("3\n", "values\nvalues\n"))
+            cli("lint", "--simplify", path)
+            self.assertEqual(path.read_text(), expected)
+
+    def test_prelude_advice_respects_user_bindings(self):
+        src = """func collect (_: #[U32]): #[U32] => #[42u32]
+
+io appended (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := self.push x
+  return buf
+
+func identity (_: U32): U32 => 42
+func always (_: U32) -> (_: U32): U32 => 42
+func abs (_: F64): F64 => 42.0f64
+
+io same (x: U32): U32 =>
+  let f = func value => value
+  return f x
+
+io constant (x: U32): U32 =>
+  let f = func _ => 7u32
+  return f x
+
+io magnitude (x: F64): F64 => F64.abs x
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            self.assertEqual(cli("run", path, "appended", "[1,2,3]"), "#[1, 2, 3]\n")
+            self.assertEqual(json.loads(cli("lint", "--json", path)), [])
+            # The unqualified name really would resolve to a different function.
+            path.write_text(src.replace("  let buf: #[U32] = #[]\n  for x in xs:\n"
+                                        "    buf := self.push x\n", "  let buf: #[U32] = collect xs\n"))
+            self.assertEqual(cli("run", path, "appended", "[1,2,3]"), "#[42]\n")
+            # With no conflicting declarations this is still an idiom hint.
+            plain = src[src.index("io appended"):src.index("func identity")]
+            path.write_text(plain)
+            advice, = json.loads(cli("lint", "--json", path))
+            self.assertEqual(advice["code"], "PREFER_PRELUDE")
+            self.assertIn("collect", advice["message"])
+            replies = editor_session({path.as_uri(): plain}, {"all": ("codeAction", 1, 2,
+                {"context": {"only": ["quickfix", "source.fixAll"]}, "range": {
+                    "start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 20}}})})
+            self.assertEqual(replies["all"], [])
 
     def test_lints(self):
         with tempfile.TemporaryDirectory() as tmp:
