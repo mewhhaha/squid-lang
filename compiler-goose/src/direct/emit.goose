@@ -479,6 +479,23 @@ struct StorageSummary {
     count: i64,
 }
 
+struct DirectArray {
+    unit: u32 = 0,
+    binding: u32 = 0,
+    slot_local: u32 = 0xffffffff,
+    base: u32 = 0,
+    len_local: u32 = 0,
+    length: u32 = 0,
+    elem_ty: Ty = 0,
+    step: u32 = 0,
+    depth: u32 = 0,
+    // Scalar-packed register mode for tiny <= 16-byte U8/Bool non-escaping buffers.
+    scalar_packed: bool = false,
+    pack_lo: u32 = 0xffffffff,
+    pack_hi: u32 = 0xffffffff,
+    // Non-zero constant byte base for single-shot static .bss arrays (survives loop const_u32 resets).
+    static_addr: u32 = 0,
+}
 root struct State {
     instances: Instance[>..] = [],
     // Hash of a key to its newest index node (id + 1).
@@ -571,6 +588,7 @@ root struct State {
     labels: Label[>..<] = [],
     projected_rows: ProjectedRow[>..<] = [],
     handles: Handle[>..<] = [],
+    held_arrays: DirectArray[>..<] = [],
     handle_cells: HandleCell[>..] = [],
     handle_cells_len: i64 = 0,
     // Binding tables (intmap) of every body.

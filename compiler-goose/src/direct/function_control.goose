@@ -1137,9 +1137,9 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var m_e_wr_ok: bool[16] = [false; 16];
     var m_e_wm_entry: u32[16] = [0; 16];
     var m_e_wm_ok: bool[16] = [false; 16];
-    var m_t_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_t_da_ok: bool[64] = [false; 64];
-    var m_e_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_e_da_ok: bool[64] = [false; 64];
     let if_locals_mark = localCount(g, f);
     let opened = open(g, f, OP_if_);
@@ -1153,6 +1153,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let then_diverges = then.ty == wasmty::never;
     var falls = !then_diverges;
     if falls {
+        armFalls(g, f);
         if n.tag == core::Tag.if_value {
             let delivered = deliver(g, f, then, result, id);
             if delivered != Error.none { return neverVal(), delivered; }
@@ -1161,7 +1162,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let value, present = bindGet(g, f, merge.then_binding);
             if present {
                 if at < 64 {
-                    let da_i = findDirectArray(f, merge.then_binding);
+                    let da_i = heldDirectArray(g, f, merge.then_binding);
                     if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                         m_t_da_ok[at] = true;
                         m_t_da[at] = f.direct_arrays[da_i];
@@ -1198,9 +1199,10 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if all_else_noop {
         else_falls = true;
         falls = true;
+        armFalls(g, f);
         for merge, at in merges {
             if at < 64 {
-                let da_i = findDirectArray(f, merge.else_binding);
+                let da_i = heldDirectArray(g, f, merge.else_binding);
                 if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                     m_e_da_ok[at] = true;
                     m_e_da[at] = f.direct_arrays[da_i];
@@ -1217,6 +1219,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 else_falls = true;
                 else_mutable = knownMutable(g, f, otherwise);
                 falls = true;
+                armFalls(g, f);
                 if n.tag == core::Tag.if_value {
                     let delivered = deliver(g, f, otherwise, result, id);
                     if delivered != Error.none { return neverVal(), delivered; }
@@ -1225,7 +1228,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     let value, present = bindGet(g, f, merge.else_binding);
                     if present {
                         if at < 64 {
-                            let da_i = findDirectArray(f, merge.else_binding);
+                            let da_i = heldDirectArray(g, f, merge.else_binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 m_e_da_ok[at] = true;
                                 m_e_da[at] = f.direct_arrays[da_i];
@@ -1251,11 +1254,12 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         } else {
             else_falls = true;
             falls = true;
+            armFalls(g, f);
             for merge, at in merges {
                 let value, present = bindGet(g, f, merge.else_binding);
                 if present {
                     if at < 64 {
-                        let da_i = findDirectArray(f, merge.else_binding);
+                        let da_i = heldDirectArray(g, f, merge.else_binding);
                         if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                             m_e_da_ok[at] = true;
                             m_e_da[at] = f.direct_arrays[da_i];
@@ -1349,42 +1353,9 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     propagated_da = true;
                 }
             }
-            if !propagated_da && !isMutableOwnerTag(tagOf(g, slot.value.ty)) && f.direct_arrays_len > 0 && slot.value.len >= 2 {
-                var tv_ok = false;
-                var ev_ok = false;
-                var tv = neverVal();
-                var ev = neverVal();
-                if !then_diverges { tv, tv_ok = bindGet(g, f, merge.then_binding); }
-                if else_falls { ev, ev_ok = bindGet(g, f, merge.else_binding); }
-                let has_t = !then_diverges && tv_ok && tv.ty == slot.value.ty && tv.len == slot.value.len;
-                let has_e = else_falls && ev_ok && ev.ty == slot.value.ty && ev.len == slot.value.len;
-                if (has_t && valHasDirectArray(g, f, tv)) || (has_e && valHasDirectArray(g, f, ev)) {
-                    var offs: i64[16] = [0; 16];
-                    var olen: i64 = 0;
-                    collectDirectArrayWordOffsets(g, slot.value.ty, 0, offs, olen, 0);
-                    if olen > 0 {
-                        let start = g.s.words.len as u32;
-                        for wi in 0..(slot.value.len as i64) {
-                            var rep = w(g, slot.value, wi);
-                            for oi in 0..olen {
-                                let p = offs[oi];
-                                if wi == p || wi == p + 1 {
-                                    if has_t && has_e && w(g, tv, p) == w(g, ev, p) && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 {
-                                        rep = w(g, tv, wi);
-                                    } else if has_t && !has_e && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 {
-                                        rep = w(g, tv, wi);
-                                    } else if !has_t && has_e && findDirectArrayBySlot(f, w(g, ev, p)) >= 0 {
-                                        rep = w(g, ev, wi);
-                                    }
-                                    break;
-                                }
-                            }
-                            g.s.words.push(rep);
-                        }
-                        bound_val = Val { ty: slot.value.ty, start: start, len: slot.value.len };
-                        propagated_da = true;
-                    }
-                }
+            if !propagated_da {
+                let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, !then_diverges, merge.else_binding, else_falls);
+                if found { bound_val = kept; propagated_da = true; }
             }
             if !propagated_da && isMutableOwnerTag(tagOf(g, slot.value.ty)) && !then_diverges && else_falls && at < 16 {
                 let tv, tok = bindGet(g, f, merge.then_binding);
@@ -4067,6 +4038,10 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     f.skip_fill_len = saved_skip;
     f.scratch_cut = saved;
+    // The names bound in a block that only its end leaves are known after it,
+    // and so are their arrays. A region's memory ends with it.
+    let held = g.s.held_arrays.len;
+    if last.ty != wasmty::never && !is_region && g.s.slots[result].deliver_count == 0 { holdArrays(g, f, f.depth - 1); }
     let builder = findComptimeBlock(f, id);
     if builder >= 0 && last.ty != wasmty::never {
         let frame = f.comptime_frames[builder];
@@ -4087,6 +4062,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     s.labels.resize(mark);
     close(g, f);
+    restoreArrays(g, f, held);
     if use_flat {
         var final_flat = f.active_flat_sum;
         final_flat.slot = saved_pfs_slot;
@@ -4917,6 +4893,49 @@ fn mergeStateCell(g: Generator&, f: Fn&, result: u32, then_binding: u32, else_bi
         return true;
     }
     return false;
+}
+// The direct array a binding holds. An inner branch that only one arm leaves
+// passes that arm's words on, and its own record of the array ends with it.
+fn heldDirectArray(g: const Generator&, f: const Fn&, binding: u32) -> i64 {
+    let at = findDirectArray(f, binding);
+    if at >= 0 || f.direct_arrays_len == 0 { return at; }
+    let value, present = bindGet(g, f, binding);
+    if !present || value.len < 2 || tagOf(g, value.ty) != wasmty::Tag.array { return -1; }
+    return findDirectArrayBySlot(f, w(g, value, 0));
+}
+// The arrays of a merged record or tuple that have a place of their own in this
+// function. No copied word finds that place, so where every arm that goes on
+// has the same array, the merged value keeps the arm's words.
+fn mergeDirectParts(g: Generator&, f: const Fn&, merged: Val, then_binding: u32, then_falls: bool, else_binding: u32, else_falls: bool) -> Val, bool {
+    if isMutableOwnerTag(tagOf(g, merged.ty)) || f.direct_arrays_len == 0 || merged.len < 2 { return merged, false; }
+    var tv_ok = false;
+    var ev_ok = false;
+    var tv = neverVal();
+    var ev = neverVal();
+    if then_falls { tv, tv_ok = bindGet(g, f, then_binding); }
+    if else_falls { ev, ev_ok = bindGet(g, f, else_binding); }
+    let has_t = tv_ok && tv.ty == merged.ty && tv.len == merged.len;
+    let has_e = ev_ok && ev.ty == merged.ty && ev.len == merged.len;
+    if !(has_t && valHasDirectArray(g, f, tv)) && !(has_e && valHasDirectArray(g, f, ev)) { return merged, false; }
+    var offs: i64[16] = [0; 16];
+    var olen: i64 = 0;
+    collectDirectArrayWordOffsets(g, merged.ty, 0, offs, olen, 0);
+    let start = g.s.words.len as u32;
+    for wi in 0..(merged.len as i64) {
+        var word = w(g, merged, wi);
+        for p in offs[..olen] {
+            if wi != p && wi != p + 1 { continue; }
+            if has_t && has_e {
+                if w(g, tv, p) == w(g, ev, p) && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 { word = w(g, tv, wi); }
+            } else {
+                let only = if has_t { tv } else { ev };
+                if findDirectArrayBySlot(f, w(g, only, p)) >= 0 { word = w(g, only, wi); }
+            }
+            break;
+        }
+        g.s.words.push(word);
+    }
+    return Val { ty: merged.ty, start: start, len: merged.len }, true;
 }
 // Copies `value` into a lazily allocated result slot.
 fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
@@ -6361,9 +6380,9 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
     var falls = false;
     var m_arm0_falls = false;
     var m_arm1_falls = false;
-    var m_t_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_t_da_ok: bool[64] = [false; 64];
-    var m_e_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_e_da_ok: bool[64] = [false; 64];
     var skip_da_deliver: bool[64] = [false; 64];
     var skip_da_ty: Ty[64] = [0; 64];
@@ -6427,6 +6446,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
         if s_err != Error.none { return s_body, true, s_err; }
         if s_body.ty != wasmty::never {
             falls = true;
+            armFalls(g, f);
             if some_arm_idx == 0 { m_arm0_falls = true; } else { m_arm1_falls = true; }
             if !info.statement {
                 let delivered = deliver(g, f, s_body, result, id);
@@ -6439,14 +6459,14 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     if present {
                         var skip_this = false;
                         if at < 64 {
-                            let da_i = findDirectArray(f, binding);
+                            let da_i = heldDirectArray(g, f, binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 let da = f.direct_arrays[da_i];
                                 if some_arm_idx == 0 { m_t_da_ok[at] = true; m_t_da[at] = da; }
                                 else { m_e_da_ok[at] = true; m_e_da[at] = da; }
                                 if null_is_noop {
                                     let nb = if null_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
-                                    let nda = findDirectArray(f, nb);
+                                    let nda = heldDirectArray(g, f, nb);
                                     if nda >= 0 && !f.direct_arrays[nda].scalar_packed &&
                                         f.direct_arrays[nda].base == da.base && f.direct_arrays[nda].length == da.length {
                                         skip_this = true;
@@ -6470,11 +6490,13 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
 
     if omit_done {
         falls = true;
+        armFalls(g, f);
     } else {
         let n_body, n_err = stmt(g, f, null_arm_body);
         if n_err != Error.none { return n_body, true, n_err; }
         if n_body.ty != wasmty::never {
             falls = true;
+            armFalls(g, f);
             if null_arm_idx == 0 { m_arm0_falls = true; } else { m_arm1_falls = true; }
             if !info.statement {
                 let delivered = deliver(g, f, n_body, result, id);
@@ -6486,7 +6508,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     let value, present = bindGet(g, f, binding);
                     if present {
                         if at < 64 {
-                            let da_i = findDirectArray(f, binding);
+                            let da_i = heldDirectArray(g, f, binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 if null_arm_idx == 0 { m_t_da_ok[at] = true; m_t_da[at] = f.direct_arrays[da_i]; }
                                 else { m_e_da_ok[at] = true; m_e_da[at] = f.direct_arrays[da_i]; }
@@ -6525,6 +6547,10 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     bound_val = valOf2(g, slot_ty, da.slot_local, da.slot_local);
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                 }
+            }
+            if slot.present && !is_skipped_da {
+                let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
+                if found { bound_val = kept; }
             }
             bindPut(g, f, merge.result, bound_val);
             if tagOf(g, slot_ty) == wasmty::Tag.array {
@@ -6690,9 +6716,9 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             emitMatchTable(g, g.units[f.unit - 1], id, 0, tbl_span, false, default_depth, false);
             var lm_arm0_falls = false;
         var lm_arm1_falls = false;
-        var lm_t_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
         var lm_t_da_ok: bool[64] = [false; 64];
-        var lm_e_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
         var lm_e_da_ok: bool[64] = [false; 64];
         for arm_index in 0..arms_len {
                 close(g, f);
@@ -6757,6 +6783,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if berr != Error.none { return body, berr; }
                 if body.ty != wasmty::never {
                     falls = true;
+                    armFalls(g, f);
                     if !info.statement {
                         let delivered = deliver(g, f, body, result, id);
                         if delivered != Error.none { return neverVal(), delivered; }
@@ -6776,9 +6803,9 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         var lm_arm0_falls = false;
         var lm_arm1_falls = false;
-        var lm_t_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
         var lm_t_da_ok: bool[64] = [false; 64];
-        var lm_e_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
         var lm_e_da_ok: bool[64] = [false; 64];
         for arm_index in 0..arms_len {
             let next = open(g, f, OP_block);
@@ -6856,6 +6883,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if berr != Error.none { return body, berr; }
             if body.ty != wasmty::never {
                 falls = true;
+                armFalls(g, f);
                 if arm_index == 0 { lm_arm0_falls = true; }
                 else if arm_index == 1 { lm_arm1_falls = true; }
                 if !info.statement {
@@ -6870,7 +6898,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         let value, present = bindGet(g, f, binding);
                         if present {
                             if at < 64 {
-                                let da_i = findDirectArray(f, binding);
+                                let da_i = heldDirectArray(g, f, binding);
                                 if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                     if arm_index == 0 { lm_t_da_ok[at] = true; lm_t_da[at] = f.direct_arrays[da_i]; }
                                     else { lm_e_da_ok[at] = true; lm_e_da[at] = f.direct_arrays[da_i]; }
@@ -6909,6 +6937,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                     }
                 }
+                let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, lm_arm0_falls, merge.else_binding, lm_arm1_falls);
+                if found { bound_val = kept; }
                 bindPut(g, f, merge.result, bound_val);
             }
         }
@@ -7235,6 +7265,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                     let derr = deliver(g, f, valOf1(g, res_ty, out_loc), result, id);
                                     if derr != Error.none { return neverVal(), derr; }
                                     falls = true;
+                                    armFalls(g, f);
                                     if !proven_exhaustive {
                                         popCheckedArraysAt(f, valid_if);
                                         op(g, OP_else_);
@@ -7252,6 +7283,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                             if wberr != Error.none { return wbody, wberr; }
                                             if wbody.ty != wasmty::never {
                                                 falls = true;
+                                                armFalls(g, f);
                                                 let wderr = deliver(g, f, wbody, result, id);
                                                 if wderr != Error.none { return neverVal(), wderr; }
                                             }
@@ -7397,6 +7429,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                         let derr = deliver(g, f, valOf1(g, res_ty, out_loc), result, id);
                                         if derr != Error.none { return neverVal(), derr; }
                                         falls = true;
+                                        armFalls(g, f);
                                     } else {
                                         lget(g, d32_loc);
                                         i32Const(g, 64);
@@ -7427,6 +7460,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                         let derr = deliver(g, f, valOf1(g, res_ty, out_loc), result, id);
                                         if derr != Error.none { return neverVal(), derr; }
                                         falls = true;
+                                        armFalls(g, f);
                                         popCheckedArraysAt(f, valid_if);
                                         op(g, OP_else_);
                                         if need_trap || sw_wild < 0 {
@@ -7443,6 +7477,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                             if wberr != Error.none { return wbody, wberr; }
                                             if wbody.ty != wasmty::never {
                                                 falls = true;
+                                                armFalls(g, f);
                                                 let wderr = deliver(g, f, wbody, result, id);
                                                 if wderr != Error.none { return neverVal(), wderr; }
                                             }
@@ -7472,6 +7507,9 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 let default_depth = if sw_wild >= 0 { sw_wild } else if need_trap { arms.len } else { arms.len - 1 };
                 emitMatchTable(g, m, id, sw_min, span, sw_signed, default_depth, proven_exhaustive);
+                // Where only one arm goes on, its names are the names after it.
+                var falling: i64 = 0;
+                var falling_bindings = f.bindings;
                 for arm, ai in arms {
                     close(g, f);
                     let saved_b = intmap::clone(g.s.map_pool, f.bindings);
@@ -7491,10 +7529,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         }
                     }
                     let body, berr = stmt(g, f, arm.body);
+                    let arm_bindings = f.bindings;
                     f.bindings = saved_b;
                     if berr != Error.none { return body, berr; }
                     if body.ty != wasmty::never {
+                        falling += 1;
+                        falling_bindings = arm_bindings;
                         falls = true;
+                        armFalls(g, f);
                         if !info.statement {
                             let delivered = deliver(g, f, body, result, id);
                             if delivered != Error.none { return neverVal(), delivered; }
@@ -7507,6 +7549,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     op(g, OP_unreachable_);
                 }
                 close(g, f);
+                if falling == 1 { f.bindings = falling_bindings; }
                 if !falls { return neverVal(), Error.none; }
                 if info.statement { return unitVal(), Error.none; }
                 if g.s.slots[result].present { return g.s.slots[result].value, Error.none; }
@@ -7516,9 +7559,9 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     var m_arm0_falls = false;
     var m_arm1_falls = false;
-    var m_t_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_t_da_ok: bool[64] = [false; 64];
-    var m_e_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_e_da_ok: bool[64] = [false; 64];
     for arm, arm_index in arms {
         let rows = m.armRows(arm);
@@ -7655,6 +7698,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if error != Error.none { return body, error; }
         if body.ty != wasmty::never {
             falls = true;
+            armFalls(g, f);
             if arm_index == 0 { m_arm0_falls = true; }
             else if arm_index == 1 { m_arm1_falls = true; }
             if !info.statement {
@@ -7669,7 +7713,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     let value, present = bindGet(g, f, binding);
                     if present {
                         if at < 64 {
-                            let da_i = findDirectArray(f, binding);
+                            let da_i = heldDirectArray(g, f, binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 if arm_index == 0 { m_t_da_ok[at] = true; m_t_da[at] = f.direct_arrays[da_i]; }
                                 else { m_e_da_ok[at] = true; m_e_da[at] = f.direct_arrays[da_i]; }
@@ -7707,6 +7751,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                 }
             }
+            let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
+            if found { bound_val = kept; }
             bindPut(g, f, merge.result, bound_val);
             if tagOf(g, slot.value.ty) == wasmty::Tag.array {
                 let tv, tok = bindGet(g, f, merge.then_binding);
