@@ -23,17 +23,17 @@ func table (): Table => $Table { buf: #[1, 2, 3, 4], mask: 3 }
 
 func shorten (value: own Table) -> (mask: U32): Table =>
   let $Table { buf } = value
-  let _ = @storage.pop buf
+  use _ <- @storage.pop buf
   return $Table { buf, mask }
 
 func cut (value: own Table) -> (length: U32): Table =>
   let $Table { buf, mask } = value
-  let _ = @storage.truncate buf length
+  use _ <- @storage.truncate buf length
   return $Table { buf, mask }
 
 func lengthen (value: own Table) -> (mask: U32): Table =>
   let $Table { buf } = value
-  let _ = @storage.push buf 5
+  use _ <- @storage.push buf 5
   return $Table { buf, mask }
 
 func each_field (at: U32): t =>

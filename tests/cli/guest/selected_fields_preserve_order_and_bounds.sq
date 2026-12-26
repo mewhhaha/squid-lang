@@ -14,7 +14,7 @@ io const ordered = func (input: U32) => return do:
       return @u32.add self 5
   if 0 < rows.length:
     rows := do:
-      let grown = @storage.extend rows (@array.generate 64 row)
+      use grown <- @storage.extend rows (@array.generate 64 row)
       if 64 < grown.length:
         if grown[64].count != 63:
           @panic "Expected appended rows"

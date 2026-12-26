@@ -1,6 +1,6 @@
 // rejects: aliased_update
 func p_init (_: U32): #[U32] => return #[0]
 func p_step (s: own #[U32]) -> (cmd: #[U32]): (#[U32], U32) =>
-  let _ = @simd.store cmd 0 (99, 0, 0, 0)
+  use _ <- @simd.store cmd 0 (99, 0, 0, 0)
   return (s, cmd[0])
 #process const bad_cmd: Process [U32, #[U32], U32] = { init: p_init, step: p_step }

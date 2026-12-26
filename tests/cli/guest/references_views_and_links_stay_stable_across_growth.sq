@@ -2,7 +2,7 @@ const make = func (): Array U32 => return #[40]
 const peek = func (item: &U32) => return @storage.load item
 io const answer = func () => return do:
   let items: Array U32 = make ()
-  let grown = @storage.push items 7
+  use grown <- @storage.push items 7
   if 0 < items.length:
     items[0] := 42
     let first: &U32 = &items[0]
@@ -16,13 +16,13 @@ io const answer = func () => return do:
   return 0
 io const resized = func () => return do:
   let items: Array U32 = #[7, 8]
-  let popped = @storage.pop items
-  let grown = @storage.push items 42
-  let trimmed = @storage.truncate items 1
+  use popped <- @storage.pop items
+  use grown <- @storage.push items 42
+  use trimmed <- @storage.truncate items 1
   return @u32.add popped (@storage.length items)
 io const frozen = func () => return do:
   let items: Array U32 = #[]
-  let grown = @storage.push items 42
+  use grown <- @storage.push items 42
   let fixed: *#[U32] = @storage.share items
   if 0 < @storage.length fixed:
     return fixed[0]

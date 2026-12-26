@@ -170,3 +170,204 @@ io run (n: U32): U32 =>
     sum := self + x
   return 100 * sum + k
 `, [99, 199, 399, 699, 2899])
+
+const initializer = (body, result = 'x') => `
+io run (n: U32): U32 =>
+  let x = 1u32
+  let xs = #[1u32, 2]
+  let answer = do:
+    ${body}
+    return ${result}
+  return answer
+`
+
+// No following read, no special case for dead code, no dependence on lowering.
+for (const source of ['0..2', 'xs', 'xs.iter', '(0..4).step 2', '[i | i <- xs]']) {
+  example(`§9.1 A let cannot carry a captured counter through ${source}`,
+    initializer(`for i in ${source}:
+      x := self + 1`), 'let_capture')
+  example(`§9.1 A let can carry a private counter through ${source}`,
+    initializer(`let count = x
+    for i in ${source}:
+      count := self + 1`, 'count'), 3)
+}
+
+for (const [name, body] of [
+  ['a parameter', 'n := 2'],
+  ['a scalar', 'x := self + n'],
+  ['an unreachable write', 'if false: x := n'],
+  ['a tuple slot', '(x, let other) := (n, 2u32)'],
+  ['an array element', 'xs[0] := 9'],
+  ['an in-place traversal', 'for v := in xs: v := self + 1'],
+  ['a nested statement', 'do:\n      xs[0] := n'],
+  ['a nested use', 'use _ <- @storage.pop xs'],
+  ['an early exit', 'if n > 0:\n      xs[0] := n\n      return[run] n'],
+]) {
+  example(`§9.1 An initializer cannot write through ${name}`, initializer(body), 'let_capture')
+}
+
+for (const op of ['pop xs', 'swap xs 0 1', 'push xs n', 'reserve xs n',
+                  'extend xs #[n]', 'truncate xs 1']) {
+  example(`§9.1 Discarding @storage.${op} still writes`, `
+io run (n: U32): U32 =>
+  let xs = #[1u32, 2]
+  let _ = @storage.${op}
+  return 7u32
+`, 'let_capture')
+}
+
+example('§9.1 A dotted place belongs to its root', `
+io run (n: U32): U32 =>
+  let r = { rows: #[#[n]] }
+  let x = @storage.pop r.rows[0]
+  return x
+`, 'let_capture')
+
+example('§9.1 Each nested let protects its own captures', `
+io run (n: U32): U32 =>
+  let k = do:
+    let x = n
+    let d = do:
+      x := self + 1
+      return x
+    return d
+  return k
+`, 'let_capture')
+
+example('§9.1 A completed let restores the surrounding scope', `
+io run (n: U32): U32 =>
+  let result = do:
+    let x = 10u32
+    let step = x + 1
+    x := self + step
+    return x
+  return result
+`, 21)
+
+example('§9.1 Strict use orders two pops', `
+io run (n: U32): U32 =>
+  let xs = #[1u32, 2]
+  use a <- @storage.pop xs
+  use b <- @storage.pop xs
+  return a * 10 + b
+`, 21)
+
+example('§9.1 An owned parameter permits storage reuse', `
+func append (xs: own #[U32]): #[U32] =>
+  xs := self.push 3
+  return xs
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let ys = append xs
+  return ys.length
+`, 2)
+
+example('§9.1 A field in a tuple assignment is still an outer write', `
+io run (n: U32): U32 =>
+  let r = { x: n, y: 1u32 }
+  let d = do:
+    (r.x, r.y) := (r.y, r.x)
+    return r.x
+  return d
+`, 'let_capture')
+
+example('§9.1 A region cannot mutate its initializer’s input', `
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let d = region:
+    xs[0] := 9
+    return xs.at 0
+  return d
+`, 'let_capture')
+
+example('§9.1 A field builder cannot carry an outer binding through let', `
+io run (n: U32): U32 =>
+  let index = 0u32
+  let pair: { x: U32, y: U32 } = #for f in #fields { x: U32, y: U32 }:
+    index := self + 1
+    return index
+  return pair.y
+`, 'let_capture')
+
+example('§9.1 Explicitly ordered field builders can carry state', `
+io run (n: U32): U32 =>
+  let index = 0u32
+  use pair: { x: U32, y: U32 } <- #for f in #fields { x: U32, y: U32 }:
+    index := self + 1
+    return index
+  return pair.x * 10 + pair.y
+`, 12)
+
+example('§9.1 The fallback is outside its own initializer', `
+io run (n: U32): U32 =>
+  let x = 1u32
+  let empty: Maybe U32 = $Nothing
+  let $Just v = empty else:
+    x := self + 1
+    return x
+  return v
+`, 2)
+
+example('§9.1 An initializer in a handler cannot update the shared cell', `
+type Ask is effect = { ask: U32 -> U32 }
+const counted: Ask = handler:
+  let calls = 0u32
+  func ask start =>
+    let d = do:
+      calls := self + 1
+      return calls
+    return start + d
+io run (n: U32): U32 => n
+`, 'let_capture')
+
+example('§9.1 SIMD stores write the original array', `
+io run (n: U32): U32 =>
+  let xs: #[U32] = #[1, 2, 3, 4]
+  let _ = @simd.store xs 0 (n, 2, 3, 4)
+  return 7u32
+`, 'let_capture')
+
+for (const read of ['@storage.read', '@array.get']) {
+  example(`§9.1 A projection with ${read} still refers to the captured root`, `
+io run (n: U32): U32 =>
+  let rows = #[#[n]]
+  let x = @storage.pop (${read} rows 0)
+  return x
+`, 'let_capture')
+}
+
+example('§9.1 A private copy leaves the input intact', `
+io run (n: U32): U32 =>
+  let xs = #[1u32]
+  let d = do:
+    let mine = @copy xs
+    mine[0] := 9
+    return mine.at 0
+  return d * 10 + xs.at 0
+`, 91)
+
+example('§9.1 A local alias cannot mutate a live input', `
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let d = do:
+    let alias = xs
+    use _ <- @storage.pop alias
+    return n
+  return d + xs.length
+`, 'aliased_update')
+
+example('§9.1 Ordered handler operations share their updates', `
+type Ask is effect = { ask: U32 -> U32 }
+const counted: Ask = handler:
+  let calls = #[1u32]
+  func ask start =>
+    use d <- do:
+      calls[0] := self + 1
+      return start
+    return calls.at 0 + d
+func asked (start: U32): U32 ! { Ask } =>
+  use r <- Ask.ask start
+  use s <- Ask.ask r
+  return s
+io run (n: U32): U32 => return (asked.handle counted).run n
+`, [5, 6, 7, 8, 12])

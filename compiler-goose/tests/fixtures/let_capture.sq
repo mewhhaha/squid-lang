@@ -1,0 +1,6 @@
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let answer = do:
+    xs[0] := 9
+    return xs.at 0
+  return answer

@@ -474,7 +474,7 @@ pub func lane_count (value: t): U32 =>
 // fills `@[$Skip]` fields from their declared `field.default`.
 pub func decode_lanes (values: &[F32]): Maybe t =>
   let at: U32 = 0
-  let built: t = #for field in #fields t:
+  use built: t <- #for field in #fields t:
     #if field.has_tag $Skip:
       return field.default
     #else:
@@ -699,7 +699,7 @@ pub func encode_bytes (value: t): #[U8] =>
 
 pub func decode_bytes (values: &[U8]): Maybe t =>
   let at: U32 = 0
-  let built: t = #for field in #fields t:
+  use built: t <- #for field in #fields t:
     #if field.has_tag $Skip:
       return field.default
     #else:
@@ -775,7 +775,7 @@ pub func decode_record (version: U32) -> (tag: U32) -> (words: &[U32]): Maybe t 
     return $Nothing
   let cursor: U32 = 3
   let ordinal: U32 = 1
-  let built: t = #for field in #fields t:
+  use built: t <- #for field in #fields t:
     let this_ordinal = ordinal
     ordinal := self + 1
     #if field.has_tag $Skip:
