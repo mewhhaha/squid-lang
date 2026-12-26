@@ -3128,11 +3128,11 @@ recursive fn packTyGrow(types: const wasmty::Types&, ty: Ty, out: u8[>..]&) {
             packU32Grow(out, types.words[n.a + 5]);
             packU32Grow(out, types.words[n.a + 6]);
         },
-        array => {
-            out.push(n.b as! u8);
+        array, view => {
+            packU32Grow(out, n.b);
             packTyGrow(types, n.a, out);
         },
-        packed, seq, ref, view, link, provider, cell => {
+        packed, seq, ref, link, provider, cell => {
             packTyGrow(types, n.a, out);
         },
         function => {
@@ -3228,22 +3228,22 @@ recursive fn unpackTy(
         if err != Error.none { ok = false; return 0; }
         return res;
     }
-    if code == 9 {
-        if pos >= pkt.len { ok = false; return 0; }
-        let ro = pkt[pos];
-        pos += 1;
+    if code == 9 || code == 13 {
+        if pos + 4 > pkt.len { ok = false; return 0; }
+        let meta = squid_bytes::get_u32(pkt, pos);
+        pos += 4;
         let a = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok { return 0; }
-        let res, err = if ro != 0 { types.intern(wasmty::Tag.array, [a, 1]) } else { types.intern(wasmty::Tag.array, [a]) };
+        let tag = if code == 9 { wasmty::Tag.array } else { wasmty::Tag.view };
+        let res, err = if meta != 0 { types.intern(tag, [a, meta]) } else { types.intern(tag, [a]) };
         if err != Error.none { ok = false; return 0; }
         return res;
     }
-    if code == 12 || code == 13 || code == 14 || code == 15 || code == 17 || code == 23 || code == 24 {
+    if code == 12 || code == 14 || code == 15 || code == 17 || code == 23 || code == 24 {
         let a = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok { return 0; }
         var tag = wasmty::Tag.ref;
-        if code == 13 { tag = wasmty::Tag.view; }
-        else if code == 14 { tag = wasmty::Tag.link; }
+        if code == 14 { tag = wasmty::Tag.link; }
         else if code == 15 { tag = wasmty::Tag.provider; }
         else if code == 17 { tag = wasmty::Tag.cell; }
         else if code == 23 { tag = wasmty::Tag.packed; }
@@ -3997,11 +3997,11 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, out: u8[>..<]&) {
             domain => {
                 for wi in 0..7 { packU32(out, g.types.words[n.a + wi]); }
             },
-            array => {
-                out.push(n.b as! u8);
+            array, view => {
+                packU32(out, n.b);
                 packU32(out, n.a);
             },
-            packed, seq, ref, view, link, provider, cell => {
+            packed, seq, ref, link, provider, cell => {
                 packU32(out, n.a);
             },
             function => {
@@ -4322,21 +4322,21 @@ fn applySyncDelta(
             let res, err = g.types.function(a, b);
             if err != Error.none { return false; }
             w_ty = res;
-        } else if code == 9 {
-            if pos >= sync.len { return false; }
-            let ro = sync[pos];
-            pos += 1;
+        } else if code == 9 || code == 13 {
+            if pos + 4 > sync.len { return false; }
+            let meta = squid_bytes::get_u32(sync, pos);
+            pos += 4;
             let a = readSyncTy(sync, pos, ok);
             if !ok { return false; }
-            let res, err = if ro != 0 { g.types.intern(wasmty::Tag.array, [a, 1]) } else { g.types.intern(wasmty::Tag.array, [a]) };
+            let tag = if code == 9 { wasmty::Tag.array } else { wasmty::Tag.view };
+            let res, err = if meta != 0 { g.types.intern(tag, [a, meta]) } else { g.types.intern(tag, [a]) };
             if err != Error.none { return false; }
             w_ty = res;
-        } else if code == 12 || code == 13 || code == 14 || code == 15 || code == 17 || code == 23 || code == 24 {
+        } else if code == 12 || code == 14 || code == 15 || code == 17 || code == 23 || code == 24 {
             let a = readSyncTy(sync, pos, ok);
             if !ok { return false; }
             var tag = wasmty::Tag.ref;
-            if code == 13 { tag = wasmty::Tag.view; }
-            else if code == 14 { tag = wasmty::Tag.link; }
+            if code == 14 { tag = wasmty::Tag.link; }
             else if code == 15 { tag = wasmty::Tag.provider; }
             else if code == 17 { tag = wasmty::Tag.cell; }
             else if code == 23 { tag = wasmty::Tag.packed; }

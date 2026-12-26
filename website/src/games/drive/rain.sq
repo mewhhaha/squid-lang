@@ -40,6 +40,7 @@ func edge (surface: Glass) -> (y: F32): F32 =>
 
 pub type Drop is data = $Drop {
   x: F32, y: F32, r: F32, vx: F32, vy: F32,
+  anchor_x: F32, anchor_y: F32, segment: F32,
   // Vector back up the trail left by the moving bead.
   tx: F32, ty: F32, silt: F32, birth: F32, life: F32, seed: F32, carried: Bool,
 }
@@ -81,11 +82,11 @@ pub func strike (drop: Drop) -> (speed: F32) -> (sheet: Glass) -> (drift: F32): 
   }
 
 pub type Screen is data = $Screen {
-  beads: #[Drop], crowns: #[Crown], film: #[Streak], blade: F32, last: F32, carry: F32, next: U32, settled: Bool,
+  runs: #[Run], beads: #[Drop], crowns: #[Crown], film: #[Streak], blade: F32, last: F32, carry: F32, next: U32, settled: Bool,
 }
 
 pub func empty (seed: U32): Screen => $Screen {
-  beads: #[], crowns: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed, settled: false,
+  runs: #[], beads: #[], crowns: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed, settled: false,
 }
 
 // Successive showers, blown across the whole valley. Use world metres
@@ -142,6 +143,7 @@ func splat (i: U32) -> (time: F32) -> (first: Bool) -> (surface: Glass): Drop =>
   return $Drop {
     x: (chance i 4 * 2.0 - 1.0) * edge surface y, y,
     r, vx: 0.0, vy: 0.0, tx: 0.0, ty: 0.0, silt: 0.0,
+    anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
     birth: time - (if first then chance i 12 * 1.9 else 0.0),
     life: 3.2 + chance i 2 * 6.0, seed: chance i 1, carried: false,
   }
@@ -175,6 +177,7 @@ pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (a
       vx: c * fling, vy: s * fling * 0.74 + 80.0 * amount,
       tx: 0.0 - c * reach * 0.34, ty: 0.0 - s * reach * 0.26,
       r: size, birth: time - 0.018, life: 1.6 + chance i 2 * 4.0 + weight * 5.0,
+      anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
       silt: weight, seed, carried: false,
     }
     if glass.beads.length < limit:
@@ -208,7 +211,7 @@ pub func flow (sheet: Glass) -> (seat: F32) -> (left: Vec3) -> (up: Vec3) -> (ah
   // Air nearest the glass is slower than the free stream. Resolve
   // sideslip separately so opposite turns have opposite effects.
   let u = seat * 0.31 * velocity.dot left
-  let v = (0.18 - 0.175 * sheet.run) * velocity.dot ahead
+  let v = (0.164 - 0.164 * sheet.run) * velocity.dot ahead
   let pressure = 0.6125 * sqrt (u*u + v*v)
   return $Flow { x, y, air_x: pressure*u, air_y: pressure*v }
 
@@ -239,8 +242,13 @@ func terminal (forces: Flow) -> (x: F32) -> (y: F32) -> (r: F32) -> (seed: F32) 
   let h = cap r
   let area = 1.33 * h * r * (0.32 + 0.68 * smoothstep 0.35 1.9 h)
   let fx = water * forces.x + area * (forces.air_x + forces.air_y * x * 0.00023)
-  let fy = water * forces.y + area * forces.air_y
-  let adhesion = r * pin
+  // A slow boundary layer low on the glass gives gravity time
+  // to collect runoff. The flow strengthens across the roof edge.
+  let shelter = 0.36 + 0.82 * smoothstep 75.0 850.0 y
+  let fy = water * forces.y + area * forces.air_y * shelter
+  // Once a cap flattens the extra wetted diameter contributes less
+  // to pinning than it does on a small, round bead.
+  let adhesion = r * pin * (1.0 - 0.47 * smoothstep 2.08 4.2 r)
   let force2 = fx*fx + fy*fy
   if force2 <= adhesion*adhesion:
     return (0.0,0.0)
@@ -250,14 +258,14 @@ func terminal (forces: Flow) -> (x: F32) -> (y: F32) -> (r: F32) -> (seed: F32) 
   let hold = adhesion * (1.0 - 0.38*smoothstep adhesion (2.1*adhesion) force)
   let speed = (force - hold) * 1000.0 / (drag * water)
   let scale = speed / (force * sqrt (1.0 + speed*speed / 291600.0))
-  let bend = 0.16 * sin (y * 0.086 - x * 0.037 + seed * 15.0)
+  let bend = 0.21*sin (y*0.095 - x*0.052 + seed*15.0) + 0.09*sin (y*0.243 + x*0.157)
   return ((fx + fy*bend)*scale,(fy - fx*bend)*scale)
 
 pub func slide (d: own Drop) -> (dt: F32) -> (forces: Flow): Drop =>
   // Surface tension (72 mN/m) acting across the wetted diameter with
   // local contact-angle hysteresis. Mud raises retention and drag.
-  let pin = 144.0 * (0.17 + 0.16*d.seed) * (1.0 + 1.6*d.silt)
-  let drag = 24.0 + 57.0*d.silt
+  let pin = 144.0 * (0.139 + 0.114*d.seed) * (1.0 + 1.6*d.silt)
+  let drag = 18.5 + 57.0*d.silt
   let count = max 1u32 (F32.to_u32 (dt * 60.0 + 0.999))
   let step = dt / U32.to_f32 count
   for i in 0..count:
@@ -308,6 +316,9 @@ pub func joined (a: own Drop) -> (b: Drop): Drop =>
   // A fast bead can run into a stationary drop. Its trail should
   // still end at the same place after their centres combine.
   if b.tx * b.tx + b.ty * b.ty > a.tx * a.tx + a.ty * a.ty:
+    a.anchor_x := b.anchor_x
+    a.anchor_y := b.anchor_y
+    a.segment := b.segment
     a.tx := b.tx + b.x - a.x
     a.ty := b.ty + b.y - a.y
   else:
@@ -364,6 +375,33 @@ pub func streaks (glass: Screen): #[F32] =>
       ]
   return out
 
+// Capture the path a rivulet actually travelled. The live drop
+// covers the last short length while the older parts can dry out,
+// even if their head has already merged with another drop.
+pub type Run is data = $Run {
+  x: F32, y: F32, u: F32, v: F32, r: F32, silt: F32, from: F32, to: F32,
+}
+const run_limit: U32 = 3072
+
+func crossed (p: Run) -> (right: Bool) -> (old_s: F32) -> (old_c: F32) -> (s: F32) -> (c: F32) -> (arm: Blade): Bool =>
+  let x = p.x - pivot_x right
+  let y = p.y - pivot_y right
+  return swept x y old_s old_c s c arm or swept (x+p.u) (y+p.v) old_s old_c s c arm
+
+// Choose sample spacing in millimetres. At a stop, finish any short
+// final segment too. The wet tail uses both times, so it can taper
+// gradually instead of losing one whole section at each step.
+func drying (strip: Run): F32 => 0.62 + 0.07*strip.r + 0.63*strip.silt
+
+pub func streams (glass: Screen): #[F32] =>
+  let out: #[F32] = Array.with_capacity (8 * glass.runs.length)
+  for run in glass.runs:
+    let life = drying run
+    let a = clamp 0.0 1.0 ((glass.last - run.from) / life)
+    let b = clamp 0.0 1.0 ((glass.last - run.to) / life)
+    out := self.extend #[run.x,run.y,run.u,run.v,run.r,run.silt,a,b]
+  return out
+
 func cell (d: Drop): U32 =>
   return F32.to_u32 (d.y / 16.0) * width + F32.to_u32 ((d.x + 960.0) / 16.0)
 
@@ -390,6 +428,7 @@ func neighbour (out: #[Drop]) -> (bins: #[U32]) -> (links: #[U32]) -> (d: Drop):
             return n
         n := word links (n - 1)
   return 0
+
 pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (forces: Flow) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass): Screen =>
   let first = glass.last < 0.0 or time - glass.last > 0.25
   let dt = min 0.05 seconds
@@ -405,6 +444,17 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
   glass.carry := self + dt * rate
   let add = F32.to_u32 glass.carry + (if first then F32.to_u32 (1520.0 * area * (0.42 + 0.58 * fall)) else 0)
   glass.carry := self - floor self
+  let keep = 0u32
+  if not first:
+    for j in 0..glass.runs.length:
+      let strip = @copy glass.runs[j]
+      if time - strip.to < drying strip:
+        let cut = moving and (crossed strip true old_s old_c s c near_arm or crossed strip false old_s old_c s c far_arm)
+        if not cut and keep < glass.runs.length:
+          if j != keep:
+            glass.runs[keep] := strip
+          keep := self + 1
+  glass.runs := self.truncate keep
   let strikes: #[Crown] = Array.with_capacity crown_limit
   if not first:
     for ring in glass.crowns:
@@ -449,6 +499,7 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
               water := self - volume r
               let small = $Drop {
                 x: d.x+x*reach, y: d.y+y*reach, r, seed, silt: 0.0,
+                anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
                 vx: x*fling, vy: y*fling, tx: 0.0, ty: 0.0,
                 birth: d.birth, life: 0.34+seed*1.41, carried: false,
               }
@@ -476,6 +527,25 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
     let carry = hit and d.seed > 0.62 and moving
     if hit and moving and not first and not d.carried and (d.r > 2.45 or d.silt > 0.07) and glass.film.length < streak_limit:
       glass.film := self.push (streak d right blade glass.blade)
+    if hit or d.carried or d.r < 1.99:
+      d.segment := 0.0
+    else:
+      if d.segment <= 0.0:
+        d.anchor_x := x0
+        d.anchor_y := y0
+      let dx = d.x - d.anchor_x
+      let dy = d.y - d.anchor_y
+      let length2 = dx*dx + dy*dy
+      if length2 > 0.001:
+        d.segment := self + dt
+      let resting = d.vx*d.vx+d.vy*d.vy < 400.0
+      if length2 >= 196.0 or resting or d.segment > 0.175:
+        if length2 >= 1.0 and glass.runs.length < run_limit:
+          glass.runs := self.push ($Run {
+            x: d.anchor_x, y: d.anchor_y, u: dx, v: dy, r: d.r,
+            from: time - d.segment, to: time, silt: d.silt,
+          })
+        d.segment := 0.0
     d.carried := carry
     if carry:
       let px = pivot_x right

@@ -51,6 +51,7 @@ const the_film: U32 = 16     // arcs left by water and dirt on the blades
 const the_pressure: U32 = 17 // swept tyre contacts on standing water
 const the_sheets: U32 = 18   // water thrown sideways by the tread
 const the_impacts: U32 = 19  // spreading rims of raindrops and wheel spray
+const the_streams: U32 = 20  // rivulets left by mobile beads
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
 // Programs, and the passes something is drawn in.
@@ -314,9 +315,9 @@ func line_up (state: own State): State =>
     let slot = if n == 0 then 5u32 else n - 1
     let left = if (slot & 1) == 0 then 1.45 else -1.45
     let id = if n == 0 then state.choice else if n == state.choice then fleet.trueno else n
-    let nerve = if id == fleet.trueno then 0.975 else 0.891 - 0.014 * U32.to_f32 (id - 1)
+    let setup = fleet.spec id
     let along = if state.mode == $Garage then (if n == 0 then 104.0 else 248.0 + 8.0 * U32.to_f32 n) else 143.0 - 5.2 * U32.to_f32 slot
-    let car = motion.put state.road along (if state.mode == $Garage then 0.0 else left) nerve (fleet.spec id)
+    let car = motion.put state.road along (if state.mode == $Garage then 0.0 else left) (motion.pace setup) setup
     car.wiper := U32.to_f32 n * 0.419
     cars := self.push car
   state.cars := cars
@@ -1524,6 +1525,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let (low, high) = body.front_glass me.chassis
     out := parcel self the_water (numbers (rain.patches state.screen (rain.dimensions low high)))
     out := parcel self the_film (numbers (rain.streaks state.screen))
+    out := parcel self the_streams (numbers (rain.streams state.screen))
     out := parcel self the_impacts (numbers (rain.impacts state.screen))
     out := parcel self the_instruments (numbers (instruments state))
 

@@ -72,6 +72,46 @@ beat the more powerful BMW through the bends.
 
 ## Cars
 
+### Drift Cup preparation
+
+The competition builds in [fleet.sq](fleet.sq) are fictional. Each has
+a limited-slip differential, a new final drive and a scaled torque curve.
+Mass, wheelbase, driven axle, individual gear pairs and engine speeds
+stay with the original car. The 601 needs the most extensive conversion
+to race in this field. Its Cup build also assumes a lower centre of gravity,
+firmer springs and dampers, and reduced aerodynamic drag.
+
+| Cup car         |   kW | Final drive |
+| --------------- | ---: | ----------: |
+| Sprinter Trueno | 96.5 |        4.94 |
+| 325i            |  113 |        4.74 |
+| Golf            |   96 |        4.10 |
+| Escort          |   94 |        3.44 |
+| 205             |   89 |        4.45 |
+| 601             | 66.5 |        2.26 |
+
+The tuning targets roughly nine seconds from idle to 100 km/h on a level,
+dry gravel straight and about 185 km/h in top gear under the same conditions.
+Each car runs the same contact and drivetrain simulation throughout a race.
+Standings have no effect on engine output or tyre grip.
+
+[drift.sq](drift.sq) measures the angle between the nose and the velocity
+of the car. A slide can earn time from 7 to 40 degrees, with the strongest
+reward between 17 and 30. The car must move forward along the bend at
+10 m/s or more. Countersteer, release the handbrake and settle the car
+below 5.5 degrees for 0.23 s to bank it. Turning directly into an opposite
+slide also counts as a catch. Alternating bends within five seconds link
+up to five slides. A spin, impact, excursion off the road or recovery
+loses pending time. Repeating a stretch never earns credit twice.
+
+[timing.sq](timing.sq) records each individual crossing, subtracts banked
+time and ranks the field on corrected time. An unfinished rival can still
+win. Even including pending credit, each second of play adds at most
+0.88 s to the award. The simulation only has to keep running until the
+last threat finishes or its minimum possible time exceeds the player's.
+
+### Factory
+
 These are representative period road trims. [fleet.sq](fleet.sq) holds their
 dimensions, mass, driveline and engine data. The links below identify the
 model families and the output figures used as reference points. PS is metric
@@ -125,7 +165,7 @@ gear except direct fourth. Nominal ratios above are rounded.
 
 The engine curve interpolates rated power and peak torque. The solver adds
 a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
-one setup per car. Centre of gravity, axle split, suspension, grip, drag,
+one production configuration per car. Centre of gravity, axle split, suspension, grip, drag,
 clutch and differential behaviour are estimates. The rally equipment, tyre
 choice, shift scheduling, brake and steering assists are game settings.
 Keyboard and touch steering build up over a short press. Holding a turn
@@ -519,6 +559,12 @@ maximum radius, with tangential velocity displacing the crest along the
 glass. The [broken rim](shaders/impact.frag) distorts the scene until the
 water retracts or the wiper reaches it. The smaller drops thrown off a
 raindrop come from its volume. The transient sheet is a visual approximation.
+
+A moving bead leaves a [rivulet](shaders/stream.frag). Its older sections
+stay where the bead travelled, with separate timestamps at both ends.
+A receding film pinches into stationary pearls before it disappears.
+Near the scuttle the local air pressure is lower. At the same road speed
+a large drop can run down the bottom half and be blown up near the roof.
 
 The rubber sweeps two arcs, gathering water on the leading edges. Each contact
 can leave a short, thinning trail of water and dirt along the blade's

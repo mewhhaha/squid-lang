@@ -1,3 +1,5 @@
+import streamVertex from "./drive/shaders/stream.vert?raw";
+import streamFragment from "./drive/shaders/stream.frag?raw";
 import impactVertex from "./drive/shaders/impact.vert?raw";
 import impactFragment from "./drive/shaders/impact.frag?raw";
 import streakVertex from "./drive/shaders/streak.vert?raw";
@@ -86,6 +88,7 @@ const FILM = 16;
 const PRESSURE = 17;
 const SHEETS = 18;
 const IMPACTS = 19;
+const STREAMS = 20;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -481,6 +484,7 @@ class Painter {
       ["drops", 1],
       ["film", 1],
       ["impacts", 1],
+      ["streams", 1],
       ["pressure", 1],
       ["sheets", 1],
       ["skids", 0],
@@ -826,6 +830,7 @@ class Painter {
       | "drops"
       | "film"
       | "impacts"
+      | "streams"
       | "puffs"
       | "skids"
       | "flat"
@@ -1888,6 +1893,8 @@ class Painter {
       gl.blendFunc(gl.ONE, gl.ONE);
       const film = this.#program("film", streakVertex, streakFragment);
       this.#drawLoose("film", film, gl.TRIANGLE_STRIP, true);
+      const streams = this.#program("streams", streamVertex, streamFragment);
+      this.#drawLoose("streams", streams, gl.TRIANGLE_STRIP, true);
       const impacts = this.#program("impacts", impactVertex, impactFragment);
       this.#drawLoose("impacts", impacts, gl.TRIANGLE_STRIP, true);
       const beads = this.#program("beads", beadVertex, beadFragment);
@@ -1987,6 +1994,7 @@ export const startDrive: Start = async (
       else if (kind === DROPS) painter.rain(body);
       else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === SHEETS) painter.loose("sheets", body);
+      else if (kind === STREAMS) painter.loose("streams", body);
       else if (kind === IMPACTS) painter.loose("impacts", body);
       else if (kind === FILM) painter.loose("film", body);
       else if (kind === CUES) {

@@ -5,6 +5,7 @@ import * as gauges from "./gauges"
 import * as body from "./body"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
+import * as drift from "./drift"
 import * as rack from "./rack"
 import * as rain from "./rain"
 import * as spray from "./spray"
@@ -76,6 +77,107 @@ func check_fleet (): Unit ! { test.Test } =>
   return ()
 
 io test_fleet (): test.Report => test.run check_fleet
+
+func check_cup (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let first = 0.0
+  let last = 1000.0
+  for i in 0..fleet.count:
+    let cup = fleet.cup i
+    let factory = fleet.spec i
+    use test.holds "two distinct classes" (cup.cup and not factory.cup)
+    use test.eq "original layout" factory.front_drive cup.front_drive
+    use test.eq "original gear count" factory.gears cup.gears
+    use test.near "original mass" 0.01 factory.mass cup.mass
+    use test.near "original redline" 0.01 factory.limit cup.limit
+    use test.near "competition output at rated speed" 0.01 cup.kw (fleet.torque cup cup.rated * cup.rated / 9549.297)
+    let top = cup.limit * 0.37699112 * cup.radius / fleet.ratio cup cup.gears
+    use test.holds "overall gearing" (top > 185.0 and top < 203.0)
+    let car = motion.put road 150.0 0.0 1.0 cup
+    for _ in 0..450:
+      car := motion.drive road self (motion.judge road car) (1.0 / 30.0)
+    first := max first car.gone
+    last := min last car.gone
+    use test.holds "stays on the gravel" (abs car.spot.left < circuit.half)
+  use test.holds "comparable pace through the opening bends" (last > 250.0 and first - last < 19.0)
+  return ()
+
+io test_cup (): test.Report => test.run check_cup
+
+func corner (start: drift.Run) -> (sample: drift.Sample) -> (steps: U32) -> (dt: F32): drift.Run =>
+  let run = @copy start
+  let input = @copy sample
+  for _ in 0..steps:
+    input.gone := self + input.forward * dt
+    run := drift.score self input dt
+  return run
+
+func check_drift (): Unit ! { test.Test } =>
+  let slide = $drift.Sample {
+    gone: 0.0, speed: 26.0, forward: 25.0, bend: 0.015, angle: 22.0,
+    steer: -0.15, yaw: 0.38, locked: 0.0, hit: false,
+  }
+  let exit = @copy slide
+  exit.gone := 25.0
+  exit.angle := 2.0
+  exit.steer := 0.0
+  for hz in #[20u32, 24, 30, 60, 120, 144, 240]:
+    let dt = 1.0 / U32.to_f32 hz
+    let live = corner drift.empty slide hz dt
+    use test.near "credit per second of slide" 0.0001 0.68 live.pending
+    use test.near "nothing banked until exit" 0.0001 0.0 live.bank
+    let banked = corner live exit hz dt
+    use test.eq "one caught drift" 1u32 banked.count
+    use test.near "time saved on exit" 0.0001 0.68 banked.bank
+    let next = @copy slide
+    next.gone := banked.farthest
+    next.bend := 0.0 - self
+    next.angle := 0.0 - self
+    next.steer := 0.0 - self
+    next.yaw := 0.0 - self
+    let linked = corner banked next hz dt
+    use test.eq "change of direction links bends" 2u32 linked.chain
+    use test.near "second link" 0.0001 0.73 linked.pending
+    let lost = drift.drop (@copy linked)
+    use test.near "recovery keeps earlier bank" 0.0001 banked.bank lost.bank
+    use test.eq "recovery breaks the link" 0u32 lost.chain
+    let repeat = corner lost next hz dt
+    use test.near "replaying the same metres" 0.001 0.0 repeat.pending
+    let reversed = corner live next hz dt
+    use test.eq "transition without pause" 2u32 reversed.chain
+    use test.near "transition banks the first slide" 0.0001 0.68 reversed.bank
+  for i in 0u32..9u32:
+    let bad = @copy slide
+    if i == 0:
+      bad.bend := 0.0
+    if i == 1:
+      bad.forward := 0.0
+    if i == 2:
+      bad.forward := -25.0
+    if i == 3:
+      bad.bend := -0.02
+    if i == 4:
+      bad.steer := 0.12
+    if i == 5:
+      bad.locked := 0.41
+    if i == 6:
+      bad.angle := 5.0
+    if i == 7:
+      bad.angle := 51.0
+    if i == 8:
+      bad.hit := true
+    let run = corner drift.empty bad 30 (1.0 / 30.0)
+    let done = corner run exit 30 (1.0 / 30.0)
+    use test.eq "no free slide" 0u32 done.count
+    use test.near "no free time" 0.0001 0.0 done.bank
+  let pending = corner drift.empty slide 30 (1.0 / 30.0)
+  let hit = @copy slide
+  hit.hit := true
+  let crash = drift.score pending hit 0.05
+  use test.holds "show the lost credit" (crash.last < -0.6 and crash.notice > 0.0 and crash.pending == 0.0)
+  return ()
+
+io test_drift (): test.Report => test.run check_drift
 
 func check_patch (): Unit ! { test.Test } =>
   // Use one wheel so no suspension, grade or aero term can hide a
@@ -269,6 +371,7 @@ func still_air (glass: rain.Glass) -> (speed: F32): rain.Flow =>
 func bead (r: F32): rain.Drop => $rain.Drop {
   x: 0.0, y: 460.0, r, seed: 0.5, silt: 0.0, vx: 0.0, vy: 0.0,
   tx: 0.0, ty: 0.0, birth: 0.0, life: 9.0, carried: false,
+  anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
 }
 
 func drip (d: own rain.Drop) -> (forces: rain.Flow) -> (hz: U32): rain.Drop =>
@@ -963,6 +1066,30 @@ func check_clock (): Unit ! { test.Test } =>
   let after = #[make 500.75,make 500.9]
   use test.eq "flag before pass" 1u32 (timing.place before after 500.0 part)
   use test.eq "pass before flag" 2u32 (timing.place before after 500.0 0.5)
+  let timed = timing.scored road before (@copy after) 500.0 12.0f64 0.04
+  if timed.length >= 2:
+    use test.near_f64 "personal finish instant" 0.000001f64 12.01f64 timed[0].run.finish
+    use test.eq "time without credit" 1u32 (timing.classification road timed 500.0 12.04f64)
+    timed[1].run.bank := 1.0
+    use test.eq "later arrival wins on drift credit" 2u32 (timing.classification road timed 500.0 12.04f64)
+    timed[1].run.finish := 0.0f64
+    timed[1].run.bank := 0.0
+    timed[1].run.pending := 0.2
+    use test.holds "pending time can matter" (timing.outstanding timed 12.04f64 12.01f64)
+    use test.holds "no longer a threat" (not (timing.outstanding timed 12.22f64 12.01f64))
+  // Finish the simulation for a car still one metre short. The
+  // car travelling at 20 m/s wins by credit. A standing car loses.
+  let line = motion.put road 150.0 1.25 1.0 (fleet.cup fleet.trueno)
+  line.run.finish := 150.0f64
+  line.gone := road.length
+  let late = motion.put road 149.0 (-1.25) 1.0 (fleet.cup fleet.golf)
+  late.run.bank := 0.75
+  late.gone := road.length - 1.0
+  use test.eq "chasing rival too slow" 1u32 (timing.classification road #[line,late] road.length 150.0f64)
+  late.vx := 20.0 * sin late.yaw
+  late.vz := 20.0 * cos late.yaw
+  use test.eq "chasing rival beats leader" 2u32 (timing.classification road #[line,late] road.length 150.0f64)
+  use test.near_f64 "finish frame is immutable" 0.000001f64 0.0f64 late.run.finish
   return ()
 
 io test_clock (): test.Report => test.run check_clock
@@ -1284,3 +1411,49 @@ func check_impacts (): Unit ! { test.Test } =>
   return ()
 
 io test_impacts (): test.Report => test.run check_impacts
+
+func check_streams (): Unit ! { test.Test } =>
+  let (a,b) = body.front_glass (fleet.spec fleet.trueno)
+  let sheet = rain.dimensions a b
+  let calm = still_air sheet 0.0
+  let glass = rain.empty 412
+  glass.last := 0.1
+  let large = bead 4.0
+  large.x := 345.0
+  glass.beads := self.push large
+  let dt = 1.0/60.0
+  for i in 1u32..31u32:
+    glass := rain.step self (0.1 + U32.to_f32 i * dt) dt 0.0 calm 0.0 0.0 0.0 sheet
+  let x = large.x
+  let y = large.y
+  let time = 0.1
+  use test.holds "one continuous rivulet" (glass.runs.length > 4)
+  for strip in glass.runs:
+    use test.near "linked across" 0.001 x strip.x
+    use test.near "linked downhill" 0.001 y strip.y
+    use test.near "travel time" 0.001 time strip.from
+    use test.holds "gravity" (strip.v < 0.0 and strip.from < strip.to)
+    x := self + strip.u
+    y := self + strip.v
+    time := strip.to
+  use test.holds "runs down glass" (y < large.y-72.0)
+  use test.eq "eight values per segment" (glass.runs.length*8) (rain.streams glass).length
+  glass.beads := #[]
+  // Once the head leaves, the trace fades or is cut by the wiper.
+  let dry = @copy glass
+  for i in 1u32..31u32:
+    dry := rain.step self (0.6+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet
+  use test.eq "evaporation" 0u32 dry.runs.length
+  glass.blade := -0.5
+  glass := rain.step self 0.64 0.04 0.0 calm 0.0 0.0 0.855 sheet
+  use test.eq "cleared path" 0u32 glass.runs.length
+  large.y := 230.0
+  let wind = still_air sheet 25.0
+  let low = drip large wind 60
+  large.y := 740.0
+  let high = drip large wind 60
+  use test.holds "water draining at scuttle" (low.y < 165.0)
+  use test.holds "wind carrying water up at roof" (high.y > 795.0)
+  return ()
+
+io test_streams (): test.Report => test.run check_streams
