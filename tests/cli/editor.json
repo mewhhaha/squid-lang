@@ -1215,6 +1215,10 @@
     "fmt": "a9132bb6823adbfa5ae7eb52b308b00ada416e9c09cbc0c702493da4a2f525df",
     "lint": "1907f56210468f031355c6853c9ff4a46fa644de86e2ac0100802631b5b7ed28"
   },
+  "tests/lang/batch_d/loops_in_case_arms.sq": {
+    "fmt": "1ccf8220c901c9c498009960d0f0b332d130643ef86b481cb7fbb9cae0dc242a",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/marked_effects.sq": {
     "fmt": "9ee5e96c465f2cdad52fce5c69e81d245c8c4f2d9c70f2e03353b728b70e9efb",
     "lint": "846d5627a27c9a66cbf5386214f1104d5c5fc3b91cf36315a5828b0ceff64af4"

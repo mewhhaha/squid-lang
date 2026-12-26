@@ -14965,9 +14965,20 @@ recursive fn iteratorStatement(self_:Engine&,id:u32,kind:types::Tag)->Flow,Error
  let flow,error=self_.suite(expansion);
  self_.push_input=saved;
  if error==Error.none {
-  for &entry in base {entry.binding=self_.latestSuccessor(entry.binding);}
+  // Add the new versions after the entries of the enclosing scope. An arm of
+  // a case finds what it changed, and the next arm finds the values from
+  // before, by the length of that scope.
+  let latest=equation_type_ids.alloc_slice(base.len);
+  for entry,index in base {latest[index]=self_.latestSuccessor(entry.binding);}
   self_.env.clear();
   self_.env.append(base);
+  for entry,index in base {
+   if latest[index]==entry.binding {continue;}
+   var shadowed=false;
+   for later in base[index+1..] {if later.name==entry.name {shadowed=true;break;}}
+   if !shadowed {self_.env.push(Entry{entry.name,latest[index], ..});}
+  }
+  if latest.len!=0 {equation_type_ids.free_slice(latest);}
   self_.expr_types[id]=if flow.exits {types::never} else {types::unit};
  }
  if base.len!=0 {global_entry_runs.free_slice(base);}

@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": null
   },
-  "digest": "49aaa984cc568b5c6720130f8fad3efcbcca269615fea5e8a6ba8639a0ead923",
+  "digest": "b143998cdb9773c57ab875eabdb8750985d10567095119bad0b02954bfb5d3ae",
   "goose": null,
   "qualification": "unverified source and build inputs",
   "resource_roots": [],
@@ -120,9 +120,9 @@
       "sha256": "98457fb01b44b24fc36eb1c939e5073a06e45a8626f89a1cba76cad015c83124"
     },
     {
-      "bytes": 1414239,
+      "bytes": 1414807,
       "path": "src/check/check.goose",
-      "sha256": "4147082fdd9f08de47059acc51f24c4afd90b1b2c71b03823e9bcaa3a99d6863"
+      "sha256": "e558bdbada558023ed6ad6740509c214f34d946b8e74af4a6bbcacca12ba50b5"
     },
     {
       "bytes": 59642,
