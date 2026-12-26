@@ -28,6 +28,24 @@ for (const sign of [-1, 1]) {
   assert(!clip.outside(210, 20, -371 + sign * 10, 0, 1, 0));
 }
 
+// One patch straddles the frustum and the three ground cover limits.
+// Its surviving instances keep the exact order and seed words.
+clip.set(new Float64Array([0.01, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 1]), frameBlock);
+const patch = new Float32Array([
+  211, 14, -371, 202.36, 228, 39, -371, 261.93, 210, 14, -351, 75.92, 250, 14, -371, 468.18, 210,
+  14, -312, 890.26, 271, 14, -371, 452.39,
+]);
+const subset = new Float32Array(patch.length);
+for (const [layer, count] of [3, 3, 4, 2, 4, 2].entries()) {
+  const used = clip.cover(layer, patch, subset, false);
+  assert.equal(used, count * 4);
+  assert.deepEqual(
+    subset.slice(0, used),
+    new Float32Array([...patch.slice(0, 4), ...patch.slice(8, used + 4)]),
+  );
+  assert.equal(clip.cover(layer, patch, subset, true), Math.min(3, count) * 4);
+}
+
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
 const fleet = Array.from({ length: 24 }, (_, i) => 272 + i);

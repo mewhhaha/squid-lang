@@ -51,6 +51,9 @@ const LIGHTS = 11;
 const CUES = 12;
 const DROPS = 13;
 const CONDITION = 14;
+const TUFT = 262;
+const PATCHES = 700;
+const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
 const FASCIA = 268;
 const STEERING = 269;
 const PANEL = 270;
@@ -322,6 +325,8 @@ class Painter {
   #programs = new Map<string, Program>();
   #meshes = new Map<number, Mesh>();
   #herds = new Map<number, Herd>();
+  #coverPatches = new Map<number, Float32Array>();
+  #plants = new Float32Array(0);
   #block: WebGLBuffer;
   #blockData = new Float32Array(284);
   #models = new Float32Array();
@@ -689,21 +694,30 @@ class Painter {
   }
 
   herd(body: Uint32Array): void {
-    const gl = this.#gl;
     const name = body[0] ?? 0;
     const words = body.subarray(1);
+    if (name >= PATCHES) {
+      // Static source data must survive the next guest call. Only send
+      // the part visible to the current lens to the graphics card.
+      this.#coverPatches.set(name, new Float32Array(words.slice().buffer));
+      if (this.#plants.length < words.length) this.#plants = new Float32Array(words.length);
+    } else this.#instances(name, words, words.length);
+  }
+
+  #instances(name: number, words: Uint32Array | Float32Array, used: number): Herd {
+    const gl = this.#gl;
     let herd = this.#herds.get(name);
     if (!herd) {
       herd = { buffer: gl.createBuffer(), count: 0, size: 0 };
       this.#herds.set(name, herd);
     }
-    herd.count = words.length / 4;
-    gl.bindVertexArray(null);
+    herd.count = used / 4;
     gl.bindBuffer(gl.ARRAY_BUFFER, herd.buffer);
-    if (words.length > herd.size) {
-      herd.size = words.length;
-      gl.bufferData(gl.ARRAY_BUFFER, words, gl.DYNAMIC_DRAW);
-    } else if (words.length) gl.bufferSubData(gl.ARRAY_BUFFER, 0, words);
+    if (used > herd.size) {
+      herd.size = used;
+      gl.bufferData(gl.ARRAY_BUFFER, words, gl.DYNAMIC_DRAW, 0, used);
+    } else if (used) gl.bufferSubData(gl.ARRAY_BUFFER, 0, words, 0, used);
+    return herd;
   }
 
   picture(body: Uint32Array): void {
@@ -983,7 +997,7 @@ class Painter {
     const cherry = this.#meshes.get(271);
     if (!fir || !cherry) return;
     const one: Herd = { buffer: gl.createBuffer(), count: 1, size: 4 };
-    this.#herds.set(998, one);
+    this.#herds.set(TREE_CAPTURE, one);
     gl.bindBuffer(gl.ARRAY_BUFFER, one.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, 16]), gl.STATIC_DRAW);
     const height = this.#weak ? 448 : 896;
@@ -1012,7 +1026,7 @@ class Painter {
         gl.viewport(x, row * height, pixels, height);
         const flat = [2 / span, 0, 0, 0, 0, 2 / 1.12, 0, 0, 0, 0, -1, 0, 0, -1.01 / 1.12, 0, 1];
         gl.uniformMatrix4fv(at("view"), false, flat);
-        gl.bindVertexArray(this.#array(mesh, 998));
+        gl.bindVertexArray(this.#array(mesh, TREE_CAPTURE));
         gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, 1);
       }
     }
@@ -1116,7 +1130,14 @@ class Painter {
     for (const draw of this.#draws) {
       if (!(draw.passes & bit)) continue;
       const mesh = this.#meshes.get(draw.mesh);
-      const herd = draw.herd === NONE ? undefined : this.#herds.get(draw.herd);
+      let herd = draw.herd === NONE ? undefined : this.#herds.get(draw.herd);
+      if (draw.program === 3) {
+        const patch = this.#coverPatches.get(draw.herd);
+        if (!patch) continue;
+        const used = clip.cover(draw.mesh - TUFT, patch, this.#plants, this.#weak);
+        if (!used) continue;
+        herd = this.#instances(draw.herd, this.#plants, used);
+      }
       if (!mesh || (draw.herd !== NONE && !herd?.count)) continue;
       if (draw.model !== NONE) {
         // Test a rotating car as a whole, including wheels and occupants.
@@ -1165,10 +1186,7 @@ class Painter {
       );
       gl.bindVertexArray(this.#array(mesh, draw.herd));
       if (herd) {
-        // Plants are scattered in random order so a shorter instance
-        // range still covers the whole bank on constrained devices.
-        const count = this.#weak && draw.program === 3 ? Math.ceil(herd.count * 0.58) : herd.count;
-        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, count);
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, herd.count);
       } else gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
     }
   }

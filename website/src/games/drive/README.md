@@ -129,7 +129,10 @@ mask blends the near branches into the distant tree images.
 
 The ground cover, logs and rocks follow the banks in
 [land.sq](land.sq). Each road section has its own patches, so smaller
-details can drop out with distance.
+details can drop out with distance. [frustum.ts](frustum.ts) tests the
+actual six clip planes for each shadow, mirror and view. It keeps whole
+cars, offsets for moving spectators and full plant sizes through the
+distance fade. Patches retain their original ordering and random seeds.
 
 The game serves local WebP textures prepared from [CC0 Poly Haven
 assets](https://polyhaven.com/license). Each ground or bark relief map packs

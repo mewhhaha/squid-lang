@@ -34,6 +34,8 @@ export function bounds(points: Uint32Array): Bounds {
 }
 
 export class Frustum {
+  #eyeX = 0;
+  #eyeZ = 0;
   readonly #planes = new Float64Array(24);
 
   set(matrix: Float64Array | Float32Array, frame: Float32Array): void {
@@ -41,6 +43,8 @@ export class Frustum {
     const eyeX = frame[112]!,
       eyeY = frame[113]!,
       eyeZ = frame[114]!;
+    this.#eyeX = eyeX;
+    this.#eyeZ = eyeZ;
     const p = this.#planes;
     for (let i = 0; i < 6; i++) {
       const row = i >> 1;
@@ -67,5 +71,31 @@ export class Frustum {
       if (far < -0.0001) return true;
     }
     return false;
+  }
+
+  // The plants shrink to zero in solid.vert. Keep the whole fade and
+  // enough room for the widest rotated branch at any phase of the wind.
+  cover(layer: number, patch: Float32Array, out: Float32Array, economy: boolean): number {
+    const reach = layer === 3 || layer === 5 ? 20 : layer === 2 || layer === 4 ? 60 : 42;
+    // The patches are scattered in random order so this prefix still
+    // covers the whole bank on constrained devices.
+    const stop = economy ? Math.ceil(patch.length * 0.25 * 0.58) * 4 : patch.length;
+    let used = 0;
+    for (let i = 0; i < stop; i += 4) {
+      const x = patch[i]!,
+        z = patch[i + 2]!;
+      const dx = x - this.#eyeX,
+        dz = z - this.#eyeZ;
+      if (dx * dx + dz * dz > reach * reach + 0.01) continue;
+      const y = patch[i + 1]!,
+        scale = patch[i + 3]!;
+      const r = scale * (2.25 / 1024) + 0.07;
+      if (this.outside(x, y, z, r, r, r)) continue;
+      out[used++] = x;
+      out[used++] = y;
+      out[used++] = z;
+      out[used++] = scale;
+    }
+    return used;
   }
 }
