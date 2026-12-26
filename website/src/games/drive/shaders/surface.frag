@@ -963,6 +963,7 @@ void main() {
     s.stuff = 0.24;
   }
   else if (kind == 49u) s.open = 0.82;
+  else if (kind == 38u) s.open = 0.75;
   else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u)) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
     if (kind >= 40u) st = skin * vec2(0.25,0.22);
@@ -1006,6 +1007,25 @@ void main() {
       vec3 printColour = mix(vec3(0.015,0.019,0.027),ivory,max(ink,seamLine*0.52));
       s.tint = mix(s.tint,printColour,cloth);
       s.open = 0.94-0.32*line(skin.y,0.857,0.024);
+    } else if (kind == 35u) {
+      // The seam curves over the knee and ends just before the cuff.
+      float centre = 0.688-0.017*smoothstep(8.0,13.0,skin.y);
+      float stripe = abs(skin.x-centre);
+      float leg = 1.0-smoothstep(24.1,24.3,skin.y);
+      s.tint = mix(s.tint,red*0.79,line(stripe,0.0,0.027)*leg);
+      s.tint = mix(s.tint,ivory,line(stripe,0.031,0.0045)*leg);
+      float border = line(skin.y,24.23,0.07);
+      float knee = line(abs(skin.y-11.9),3.7,0.07)*line(seam,0.0,0.21);
+      s.tint *= 1.0-0.49*max(border,knee);
+    } else if ((kind == 36u || kind == 37u) && skin.y > 0.0) {
+      // Raised toe cap, piping and the small contrasting speed stripe.
+      float toe = smoothstep(11.9,12.12,skin.y);
+      float rim = line(seam,0.158,0.010);
+      s.tint *= 1.0-0.18*toe-0.33*line(skin.y,12.2,0.066);
+      s.tint = mix(s.tint,ivory*0.80,rim);
+      float field = line(seam,0.240,0.062);
+      float dash = line(skin.y+16.0*seam,11.9,0.38);
+      s.tint = mix(s.tint,ivory*0.84,field*dash);
     } else if (kind == 41u || kind == 46u) {
       float sleeve = line(skin.x,0.5,0.067);
       float welt = line(seam,0.073,0.009);

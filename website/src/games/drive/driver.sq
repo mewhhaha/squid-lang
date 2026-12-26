@@ -1,5 +1,6 @@
 // The steering rim is 350 mm in diameter. Work in a local frame at
 // each grip, +x outwards, +y along the rim, +z through the wheel.
+import * as shape from "./shape"
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import { Shape, blank, corner, rod, rounded, stuff, turned, weave } from "./shape"
@@ -229,6 +230,58 @@ pub func handle (out: own Shape) -> (kind: U32) -> (outside: Bool): Shape =>
   out := turned self (profile ring outside) sides steel
   return turned out (profile end outside) (if outside then 14 else 24) knob
 
+// The accordion pleats stay round as their centres follow the shaft.
+// Millimetres above the floor pivot and radius at each crease.
+const folds: #[(F32,F32)] = #[
+  (-16.0,66.0), (-10.0,66.0), (-6.0,62.0), (-2.0,41.0),
+  (5.0,56.0), (9.0,57.0), (14.0,37.0), (22.0,49.0), (25.0,48.0),
+  (31.0,32.0), (39.0,41.0), (43.0,40.5), (49.0,25.0),
+  (56.0,33.0), (60.0,32.0), (66.0,19.0), (73.0,24.0), (77.0,23.0),
+  (82.0,12.0), (92.0,11.0), (93.0,8.0), (93.0,7.0),
+]
+
+pub func stick (out: own Shape) -> (kind: U32) -> (outside: Bool): Shape =>
+  let scale = if outside then 0.001 else 1.0
+  let sides = if outside then 16u32 else 24u32
+  let boot = stuff 0x29272b 0.55 0.0 kind 0.50
+  let stem = stuff 0x89887f 0.27 0.80 kind 0.0
+  let cap = stuff 0x19181a 0.35 0.0 kind 1.0
+  let crimp = stuff 0x434344 0.34 0.78 kind 1.0
+  let cuff = stuff 0xca491a 0.37 0.62 kind 1.0
+  let up = vec 0.0 scale 0.0
+  let first = out.count
+  for i in 0..folds.length:
+    let (h,r) = folds[i]
+    let (h0,r0) = folds[max 1 i - 1]
+    let (h1,r1) = folds[min (folds.length-1) (i+1)]
+    for j in 0..sides+1:
+      let u = U32.to_f32 j / U32.to_f32 sides
+      let (s,c) = sin_cos (u*6.2831853)
+      let p = vec (s*r) h (c*r)
+      let n = vec (s*(h1-h0)) (r0-r1) (c*(h1-h0))
+      out := corner self (p*scale) n u h boot
+  out := weave self first folds.length (sides+1) false
+  out := rod self (up*20.0) (up*247.0) (9.0*scale) (6.6*scale) sides stem
+  out := rod self (up*212.0) (up*215.0) (6.5*scale) (9.0*scale) sides crimp
+  out := rod self (up*215.0) (up*218.0) (9.0*scale) (9.0*scale) sides cuff
+  out := rod self (up*218.0) (up*229.0) (9.0*scale) (10.4*scale) sides crimp
+  let ball = out.count
+  for i in 0u32..14u32:
+    let a = 0.449 + U32.to_f32 i * 0.194
+    let (r,h) = sin_cos a
+    for j in 0..sides+1:
+      let u = U32.to_f32 j / U32.to_f32 sides
+      let (s,c) = sin_cos (u * 6.2831853)
+      let n = vec (r*s) (0.0-h) (r*c)
+      out := corner self (up*247.0 + n*(21.0*scale)) n u a cap
+  out := weave self ball 14 (sides+1) false
+  let last = out.count - (sides+1)
+  let centre = out.count
+  out := corner self (up*268.0) up 0.5 3.141593 cap
+  for i in 0..sides:
+    out := shape.triangle self (last+i) (last+i+1) centre
+  return out
+
 // Upright fly-off handbrake. Both viewing distances use millimetres
 // from the centre of its pivot. The pivot, side plates and bracket
 // are fixed while the grip and shaft rotate through the same arc.
@@ -267,7 +320,7 @@ func arms (out: own Shape) -> (outside: Bool): Shape =>
     out := sleeve self side outside
   return out
 
-pub func hands (out: own Shape): Shape => arms (column out) false
+pub func hands (out: own Shape): Shape => arms (stick (column out) 18 false) false
 
 // One shared mesh for the entire field. Keep the cockpit's grip
 // coordinates and joint numbers. Materials 40..46 and 49 distinguish these

@@ -23,6 +23,7 @@ import {
   GRIPS,
   GAZE,
   PEDALS,
+  SHOES,
   FRAMES_PER_CAR,
   POSE_STRIDE,
   type V3,
@@ -373,7 +374,7 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(412);
   #models = new Float32Array();
-  #condition = new Float32Array(PEDALS + 24);
+  #condition = new Float32Array(SHOES + 12);
   #roadUp = new Float32Array(6 * 6);
   #seat = 1;
   #limiter = 7600;
@@ -1398,6 +1399,7 @@ class Painter {
           gl.uniform4fv(program.at("grips"), this.#condition, GRIPS + 4 * car, 4);
           gl.uniform4fv(program.at("gaze"), this.#condition, GAZE + 4 * car, 4);
           gl.uniform4fv(program.at("pedals"), this.#condition, PEDALS + 4 * car, 4);
+          gl.uniform2fv(program.at("shoes"), this.#condition, SHOES + 2 * car, 2);
           gl.uniform4fv(program.at("gears"), this.#condition, 24 + 4 * car, 4);
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);

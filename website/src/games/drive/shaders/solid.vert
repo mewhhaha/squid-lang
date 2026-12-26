@@ -64,6 +64,37 @@ vec3 gust(vec3 p, uint kind, vec2 joint, float t) {
 }
 
 #ifdef CAR
+uniform vec2 shoes; // left clutch travel and movement across to the brake
+
+// Work in the hinged pedal frame, with the driving shoe resting flat
+// against the pad. Lift the toe clear while crossing between pedals.
+void footwell(inout vec3 p, inout vec3 n, uvec2 part) {
+  float across = shoes.y;
+  // The 601 has a shallow pedal box behind its front wheelhouses.
+  float setback = badge.w == 6.0 ? 0.061 : 0.0;
+  if (part.x == 35u) {
+    // Let the lower trouser leg follow the ankle from the knee down.
+    float ankle = smoothstep(0.255,0.493,p.z);
+    if (p.x < 0.0) p.x += 0.097 * across * ankle;
+    p.z -= setback * ankle;
+    return;
+  }
+  bool lever = part.x == 38u;
+  bool left = lever ? part.y == 255u : part.x == 36u;
+  bool brake = lever ? part.y == 128u : across > 0.5;
+  float press = left ? shoes.x : (brake ? pedals.w : pedals.z);
+  float sweep = left ? 0.38 : lever ? (brake ? 0.22 : 0.30) : mix(0.30,0.22,across);
+  float pitch = 1.075 - sweep * press;
+  if (!lever) {
+    p.x += left ? 0.106 : mix(-0.097,0.0,across);
+    if (!left) pitch += 0.50 * across * (1.0-across);
+  }
+  mat2 hinge = rotation(-pitch);
+  p.yz = hinge * p.yz + vec2(0.2544,0.545-setback);
+  if (part.x == 37u) p.y += 0.004*across*(1.0-across);
+  n.yz = hinge * n.yz;
+}
+
 uniform vec4 casing;      // free radius, tyre section, mud and surface water
 uniform vec4 flex;        // now and previous: vertical sag, lateral shear
 uniform vec3 pavement[2]; // normals to the contact plane, in world space
@@ -196,6 +227,7 @@ void main() {
   if (trait.z == 1u && spot.x < 0.0)
     p.y -= 90.0 * (1.0 - smoothstep(92.0,170.0,distance(eye.xz,p.xz)));
   #ifdef CAR
+  if (trait.z >= 35u && trait.z <= 38u) footwell(p,n,trait.zw);
   if (trait.z >= 31u && trait.z < 40u)
     p.x += badge.w == 86.0 ? -0.317 : 0.317;
   // Look into the bend. The neck yields slightly to cornering loads.
@@ -227,9 +259,8 @@ void main() {
       vec3 joint = vec3(0.0,0.398,0.285);
       vec3 handle = floor_knob(-seat,lever);
       vec3 knob = hub + vec3(-handle.x,rake*handle.yz)*0.001;
-      // The boot stays fixed. Tilt only the shaft beneath the ball.
-      float follow = trait.w == 255u ? 1.0 : p.y/0.247;
-      p += joint + (knob-joint-vec3(0,0.247,0))*follow;
+      move_stick(p,n,knob-joint,0.247,trait.w);
+      p += joint;
     } else {
       if (trait.z >= 40u) {
         if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u);

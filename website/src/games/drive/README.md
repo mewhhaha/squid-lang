@@ -217,7 +217,16 @@ of the wheel, wraps the grip and pivots the lever. If a change follows,
 the driver opens the fingers and reaches straight for the selector.
 Gear changes take priority when the controls overlap. Even a short tap
 can play a complete pull. The tyres respond immediately to the actual
-press and release, independently of the animation.
+press and release, independently of the animation. The floor shifter
+has a 42 mm ball, with the centres of the rubber bellows following the
+shaft at each fold. The base stays on the tunnel as the driver changes gear.
+
+[footwell.sq](footwell.sq) fits the suit legs, driving shoes and three
+floor-hinged pedals to the bucket seat. The left foot operates the
+clutch on starts and shifts and disengages it when the driven rear axle
+locks. The right shoe lifts off the accelerator before moving to the
+brake. Braking takes priority in the animation if both pedals are held.
+The 601 pedal box sits 61 mm farther back to clear its front arches.
 
 The eye sits relative to the body, independent of front axle load.
 At speed the driver looks ahead along the road and follows the direction

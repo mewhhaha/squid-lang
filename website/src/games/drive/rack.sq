@@ -80,3 +80,24 @@ pub func operate (r: own Linkage) -> (shift: Bool) -> (pull: Bool) -> (dt: F32):
   else:
     r.stroke := max 0.0 (self-dt*18.5)
   return r
+
+// The left shoe follows clutch pressure. The right shoe lifts before
+// crossing to the brake. The animation never delays an input to the tyres.
+pub type Feet is data = $Feet { clutch: F32, gas: F32, brake: F32, across: F32 }
+pub const waiting: Feet = $Feet { clutch: 1.0, gas: 0.0, brake: 0.0, across: 0.0 }
+
+func travel (at: F32) -> (to: F32) -> (step: F32): F32 =>
+  return if to > at then min to (at+step) else max to (at-step)
+
+pub func press (feet: own Feet) -> (gas: F32) -> (brake: F32) -> (open: Bool) -> (dt: F32): Feet =>
+  let stop = brake > 0.01
+  let across = if stop then 1.0 else 0.0
+  let release = if stop then feet.gas else feet.brake
+  if release == 0.0:
+    feet.across := travel self across (dt*13.8)
+  let toe = if stop or feet.across > 0.0 then 0.0 else gas
+  let ball = if stop and feet.across == 1.0 then brake else 0.0
+  feet.gas := travel self toe (dt*(if stop then 23.0 else 15.0))
+  feet.brake := travel self ball (dt*21.0)
+  feet.clutch := travel self (if open then 1.0 else 0.0) (dt*(if open then 16.0 else 9.0))
+  return feet

@@ -73,6 +73,24 @@ vec3 floor_knob(float side, vec2 lever) {
   return vec3(side*359.0+lever.x,-192.0,-28.0+lever.y);
 }
 
+// A rigid knob rocks with the shaft. Each pleat slides laterally by
+// the shaft offset at that height. Correct the normals for this shear.
+// Use the same throw in millimetres (cabin) and metres (outside).
+void move_stick(inout vec3 p, inout vec3 n, vec3 shaft, float height, uint section) {
+  if (section == 128u) {
+    vec2 tilt = shaft.xz / shaft.y;
+    p.xz += tilt*max(0.0,p.y);
+    if (p.y > 0.0) n = normalize(vec3(n.x,n.y-dot(n.xz,tilt),n.z));
+    return;
+  }
+  vec3 up = vec3(0,1,0);
+  vec3 axis = normalize(shaft);
+  if (section == 255u) p.y += length(shaft)-height;
+  else p.y *= length(shaft)/height;
+  p = aim_arm(up,axis,p);
+  n = aim_arm(up,axis,n);
+}
+
 // x transfers the hand between levers, y pulls the handbrake.
 // z and w are accelerator and service brake travel.
 uniform vec4 pedals;

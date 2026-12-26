@@ -432,7 +432,18 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let plate = stuff 0x484441 0.53 0.71 shape.plain 0.59
   let belly = tunnel car
   let inset = if car.id == fleet.trabant then 0.279 else 0.092
-  out := block self (vec 0.0 0.344 0.0) belly 0.174 (end - inset) dark
+  if simple:
+    out := block self (vec 0.0 0.344 0.0) belly 0.174 (end - inset) dark
+  else:
+    // Keep the deep sections under the engine and the rear deck. A
+    // continuous box at this height used to cut through the footwells.
+    out := block self (vec 0.0 0.191 0.0) belly 0.021 (end - inset) dark
+    let front = if car.id == fleet.trabant then 0.775 else max 0.872 reach
+    for side in #[-1.0,1.0]:
+      let edge = if side < 0.0 then reach else front
+      let length = (end - inset - edge)*0.5
+      let centre = vec 0.0 0.365 (side*(edge+length))
+      out := block self centre (belly-0.002) 0.153 length dark
   out := block self (vec 0.0 0.192 0.0) (half - 0.058) 0.023 reach pan
   out := block self (vec 0.0 0.169 axle) (belly - 0.016) 0.028 0.334 plate
   for way in #[-1.0,1.0]:

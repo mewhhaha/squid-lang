@@ -16,6 +16,7 @@ import {
   GRIPS,
   GAZE,
   PEDALS,
+  SHOES,
   FRAMES_PER_CAR,
   POSE_STRIDE,
 } from "../src/games/drive/view.ts";
@@ -654,7 +655,9 @@ for (let batch = 0; batch < 64; batch++) {
         }
         if (name === 269 || name === 577) {
           const base = name === 577 ? 32 : 0;
-          // Palms, sleeves, fingers, column lever, straps and wrist tabs.
+          // Palms, sleeves, fingers, levers, straps and wrist tabs.
+          if (base) assert([35, 36, 37, 38].every((kind) => kinds.has(kind)));
+          else assert(kinds.has(18));
           assert([8, 9, 10, 12, 13, 17, base ? 14 : 11].every((kind) => kinds.has(base + kind)));
           const grips = new Set();
           const forearm = [],
@@ -1029,9 +1032,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, PEDALS + 24);
+  assert.equal(condition.length, SHOES + 12);
   for (let k = PEDALS; k < condition.length; k++) {
     assert(condition[k] >= 0 && condition[k] <= 1);
+  }
+  for (let i = 0; i < 6; i++) {
+    // When the shoe crosses the gap neither pad can travel.
+    const across = condition[SHOES + 2 * i + 1];
+    if (across > 0) assert.equal(condition[PEDALS + 4 * i + 2], 0);
+    if (across < 1) assert.equal(condition[PEDALS + 4 * i + 3], 0);
   }
   for (let k = GAZE; k < PEDALS; k += 4) {
     const [yaw, pitch, roll] = condition.subarray(k, k + 3);
@@ -1306,6 +1315,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     lever: condition[PEDALS],
     pull: condition[PEDALS + 1],
     foot: condition[PEDALS + 3],
+    clutch: condition[SHOES],
     intercom: cues[9],
     grinding: cues[23],
     choice,
@@ -1460,6 +1470,7 @@ assert.equal(frame(0, raise).gear, 2);
 const change = Array.from({ length: 30 }, () => frame());
 assert(change.every((tick) => tick.gear === 2));
 assert(change[6].reach > 0.99 && change[29].reach < 0.01);
+assert(change[6].clutch > 0.999 && change[29].clutch === 0);
 // Pull the fly-off brake, then go directly from there to the
 // floor shifter. The cable and pedal must return independently.
 const pullBrake = Array.from({ length: 17 }, () => frame(16));

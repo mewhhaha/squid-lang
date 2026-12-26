@@ -1442,6 +1442,20 @@ func check_grips (): Unit ! { test.Test } =>
   use test.near "let go before returning" 0.0001 0.0 hand.stroke
   use test.near "find the rim" 0.0001 0.0 hand.reach
   use test.near "grip restored" 0.001 0.0 pose.right.open
+  let feet = rack.waiting
+  for i in 0u32..256u32:
+    let brake = i >= 80 and i < 144
+    let before = feet.across
+    feet := rack.press self 1.0 (if brake then 0.82 else 0.0) (i>=90 and i<132) (1.0/240.0)
+    use test.holds "one pedal per foot" (feet.gas * feet.brake == 0.0)
+    use test.holds "lift gas before crossing" (feet.across == 0.0 or feet.gas == 0.0)
+    use test.holds "lift brake before crossing" (feet.across == 1.0 or feet.brake == 0.0)
+    use test.holds "shoe travel" (abs (before - feet.across) < 0.058)
+    if i == 127:
+      use test.near "brake pressure" 0.001 0.82 feet.brake
+      use test.near "clutch in" 0.001 1.0 feet.clutch
+  use test.near "back on throttle" 0.001 1.0 feet.gas
+  use test.near "clutch out" 0.001 0.0 feet.clutch
   return ()
 
 io test_grips (): test.Report => test.run check_grips

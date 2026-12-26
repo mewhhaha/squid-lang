@@ -31,6 +31,7 @@ import * as rain from "./rain"
 import * as replay from "./replay"
 import * as suit from "./suit"
 import * as bucket from "./bucket"
+import * as footwell from "./footwell"
 import * as timing from "./timing"
 import * as wake from "./spray"
 import * as sound from "./sound"
@@ -277,7 +278,7 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
     out := send_shape self 270 (cabin.panel ())
-    out := send_shape self occupant (bucket.pair (suit.dress (driver.figure ())))
+    out := send_shape self occupant (footwell.build (bucket.pair (suit.dress (driver.figure ()))))
     out := send_shape self headgear (helmet.build ())
     for i in 0..fleet.count:
       out := send_shape self (540 + i) (cabin.cluster i)
@@ -1558,7 +1559,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let look_at = car.gaze
     condition := self.extend #[look_at.yaw.angle, look_at.pitch.angle, look_at.roll.angle, car.push_long]
   for car in state.cars:
-    condition := self.extend #[smoothstep 0.0 1.0 car.hand.across, smoothstep 0.0 1.0 car.hand.stroke, car.gas, car.brake]
+    condition := self.extend #[smoothstep 0.0 1.0 car.hand.across, smoothstep 0.0 1.0 car.hand.stroke, car.feet.gas, car.feet.brake]
+  for car in state.cars:
+    condition := self.extend #[car.feet.clutch, smoothstep 0.0 1.0 car.feet.across]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)

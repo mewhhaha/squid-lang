@@ -36,7 +36,19 @@ void main() {
     mat2 turn = rotation(angle);
     vec2 lever = travel(gears.xyz,columnShift);
     vec3 hub = vec3(236.0,-12.0,lever.x);
-    if (trait.z == 17u) {
+    if (trait.z == 18u) {
+      if (columnShift) {
+        gl_Position = vec4(2.0,2.0,2.0,1.0);
+        return;
+      }
+      vec3 joint = vec3(-317.0*cluster.x,-444.0,-65.0);
+      vec3 knob = floor_knob(-cluster.x,lever);
+      knob.yz = rotation(0.26)*knob.yz;
+      move_stick(p,n,knob-joint,247.0,trait.w);
+      p += joint;
+      p.yz = rotation(-0.26)*p.yz;
+      n.yz = rotation(-0.26)*n.yz;
+    } else if (trait.z == 17u) {
       parking_lever(p,n,cluster.x,trait.w == 255u);
     } else if (trait.z == 11u) {
       if (!columnShift) {
