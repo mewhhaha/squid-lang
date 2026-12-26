@@ -746,6 +746,11 @@ can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights
 of beads, rivulets and deposits. [view.ts](view.ts) maps each viewing ray
 onto the pane so the water stays attached as the driver moves.
+Spray emitters follow the player car. Switching to chase or trackside
+view keeps the same drops running, colliding and being swept away.
+In close exterior views on the higher setting, the outside surface of
+the player’s windscreen reads that same [height field](shaders/sheet.glsl).
+Its horizontal slope follows the handedness of the car.
 
 [The lens](shaders/show.frag) traces light through the flat pane and the
 curved surface of the water using Snell’s law and a refractive index of
@@ -763,8 +768,8 @@ roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each
 park between strokes in drizzle. The swish follows the signed speed of
 the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.
-A separate [exterior pass](shaders/window.frag) estimates the wetness
-from the time since a blade last passed. [Smaller beads](shaders/pane.glsl)
+An [exterior pass](shaders/window.frag) estimates wetness on the other
+screens from the time since a blade last passed. [Smaller beads](shaders/pane.glsl)
 cling to the window. Heavier drops follow winding paths down the pane,
 leaving narrow trails. Speed and distance pull streaks back along the
 side windows. The exposed wing mirror bends its live rear view under

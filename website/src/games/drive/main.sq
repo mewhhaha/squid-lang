@@ -560,10 +560,13 @@ func mess (state: own State) -> (dt: F32): State =>
   if state.pressure.length > 0:
     state.pressure[0] := start + dt
   state.skids_moved := state.since <= dt
+  // Keep the set of spray emitters independent of the selected lens.
+  if state.cars.length == 0: return state
+  let origin = state.cars[0]
   for i in 0..state.cars.length:
     let car = state.cars[i]
     let t = turn_of car
-    let nearby = (vec car.x car.y car.z - state.eye.place).length < 82.0
+    let nearby = (vec (car.x - origin.x) (car.y - origin.y) (car.z - origin.z)).length < 82.0
     if nearby:
       if car.rub.work > 0.0:
         state.wake := wake.grind self car i dt
@@ -1458,10 +1461,11 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
   state.poses := poses state.cars
   let strike = 0.0
   let side = 0.0
-  if in_car state and state.cars.length > 0:
+  // The pane travels with the chassis even when we watch from the road.
+  if state.cars.length > 0:
     let me = state.cars[0]
     let spray = (me.a.water + me.b.water + me.c.water + me.d.water) * 0.25
-    let steady = before.length == state.poses.length and not state.eye.cut
+    let steady = before.length == state.poses.length and state.since > told.dt
     let seat = fleet.seat me.chassis.id
     let fall = rain.intensity (rain.cover me.x me.z state.time)
     let (low, high) = body.front_glass me.chassis
@@ -1471,13 +1475,13 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
     if steady and (told.pressed & key_reset) == 0:
       let then_pane = wake.pane before low high
       let now_pane = wake.pane state.poses low high
-      let view = driver_view state told
       for hit in wake.strikes state.wake then_pane now_pane:
         if not hit.stone:
           let (x,y) = wake.deposit now_pane hit.place seat
           state.screen := rain.splash self state.time x y hit.amount hit.dirt
         // Pan the loudest strike across the driver's field of view.
-        if hit.amount > abs strike:
+        if in_car state and hit.amount > abs strike:
+          let view = driver_view state told
           let offset = hit.place - view.place
           let z = max 0.10 (0.0 - offset.dot view.back)
           strike := if hit.stone or hit.dirt then 0.0 - hit.amount else hit.amount
@@ -1740,16 +1744,23 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   if moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
-  if in_car state:
-    let (low, high) = body.front_glass me.chassis
+  let here = vec me.x me.y me.z - view.place
+  let far = here.length
+  let axes = turn_of me
+  let in_cabin = in_car state
+  // Only a nearby camera in front of this plane can see its wet side.
+  // The chase cameras usually need neither the packet nor the film pass.
+  let (low, high) = body.front_glass me.chassis
+  let sill = body_origin me axes + axes.up * low.y + axes.ahead * low.z
+  let normal = axes.ahead * (high.y - low.y) + axes.up * (low.z - high.z)
+  if in_cabin or (not told.economy and far < 11.6 and (view.place - sill).dot normal > 0.0):
     out := parcel self the_water (numbers (rain.patches state.screen (rain.dimensions low high)))
     out := parcel self the_film (numbers (rain.streaks state.screen))
     out := parcel self the_streams (numbers (rain.streams state.screen))
     out := parcel self the_impacts (numbers (rain.impacts state.screen))
+  if in_cabin:
     out := parcel self the_instruments (numbers (instruments state))
 
-  let here = vec me.x me.y me.z - view.place
-  let far = here.length
   let speed_of_car = vec me.vx me.vy me.vz
   let ear = microphone state speed_of_car
   let pitch_of_car = sound.doppler here ear speed_of_car
@@ -1758,9 +1769,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   // steering, suspension and lean. In the cabin the arches are
   // just to either side of the listener. Outside, pan them in
   // camera space, including lateral passes from the bank.
-  let in_cabin = in_car state
   let body_pan = if in_cabin then 0.0 else 0.78 * (here.dot view.right / max 1.0 far)
-  let axes = turn_of me
   let across = 0.0 - axes.left.dot view.right
   let along = axes.ahead.dot view.right
   let ear_for = (func (i: U32) -> (tyre: motion.Wheel): sound.Patch =>

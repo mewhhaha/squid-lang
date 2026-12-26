@@ -63,6 +63,7 @@ import steering from "./drive/shaders/steering.glsl?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
 import wetPane from "./drive/shaders/pane.glsl?raw";
 import cabinSurface from "./drive/shaders/cabin.frag?raw";
+import waterSurface from "./drive/shaders/sheet.glsl?raw";
 import cockpit from "./drive/shaders/cockpit.glsl?raw";
 import show from "./drive/shaders/show.frag?raw";
 import skidFragment from "./drive/shaders/skid.frag?raw";
@@ -365,7 +366,8 @@ type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number
 
 const cabinVertex = steering + cabinMesh;
 const cabinFragment = wetPane + cabinSurface;
-const windowFragment = wetPane + windowSurface;
+const windowFragment = waterSurface + wetPane + windowSurface;
+const viewFragment = waterSurface + cockpit + "\n" + show;
 const carVertex = steering + solid;
 
 // Isolate the bonnet cutout. The undisturbed opaque surfaces can then
@@ -424,6 +426,7 @@ class Painter {
   #meter: Target;
   #displays: Target;
   #droplets: Target;
+  #wetFront = false;
   #pressure: Target;
   #reflections: Target;
   #roadViews = new Float32Array(16 * 6);
@@ -1005,6 +1008,7 @@ class Painter {
   }
 
   rain(words: Uint32Array): void {
+    this.#wetFront = true;
     this.#glass.set(new Float32Array(words.buffer, words.byteOffset, 3));
     this.loose("drops", words.subarray(3));
   }
@@ -1037,6 +1041,7 @@ class Painter {
   }
 
   models(words: Uint32Array): void {
+    this.#wetFront = false;
     this.#models = new Float32Array(words.slice().buffer);
   }
 
@@ -1528,8 +1533,10 @@ class Painter {
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
           gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
-          if (bit === GLAZING)
+          if (bit === GLAZING) {
             gl.uniform4fv(program.at("blades"), this.#condition, BLADES + 4 * car, 4);
+            gl.uniform1i(program.at("wet_front"), Number(car === 0 && this.#wetFront));
+          }
           gl.uniform4fv(program.at("scuffs[0]"), this.#condition, 120 + 24 * car, 24);
         }
       }
@@ -1970,6 +1977,27 @@ class Painter {
     ];
     this.#bind("past", first(older));
 
+    if (this.#wetFront) {
+      // Add the depths of the spherical caps and their wakes to the
+      // film left by the blades before tracing through the water.
+      const sheet = this.#droplets;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sheet.frame);
+      gl.viewport(0, 0, sheet.width, sheet.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      const film = this.#program("film", streakVertex, streakFragment);
+      this.#drawLoose("film", film, gl.TRIANGLE_STRIP, true);
+      const streams = this.#program("streams", streamVertex, streamFragment);
+      this.#drawLoose("streams", streams, gl.TRIANGLE_STRIP, true);
+      const impacts = this.#program("impacts", impactVertex, impactFragment);
+      this.#drawLoose("impacts", impacts, gl.TRIANGLE_STRIP, true);
+      const beads = this.#program("beads", beadVertex, beadFragment);
+      this.#drawLoose("drops", beads, gl.TRIANGLE_STRIP, true);
+      gl.disable(gl.BLEND);
+    }
+
     this.#pass(open, "ao", ao);
     this.#cover();
     this.#bind("opens", first(open));
@@ -2095,29 +2123,9 @@ class Painter {
     }
     gl.disable(gl.BLEND);
 
-    if (head[28] !== 0) {
-      // Add the depths of the spherical caps and their wakes to the
-      // film left by the blades before tracing through the water.
-      const sheet = this.#droplets;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, sheet.frame);
-      gl.viewport(0, 0, sheet.width, sheet.height);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      const film = this.#program("film", streakVertex, streakFragment);
-      this.#drawLoose("film", film, gl.TRIANGLE_STRIP, true);
-      const streams = this.#program("streams", streamVertex, streamFragment);
-      this.#drawLoose("streams", streams, gl.TRIANGLE_STRIP, true);
-      const impacts = this.#program("impacts", impactVertex, impactFragment);
-      this.#drawLoose("impacts", impacts, gl.TRIANGLE_STRIP, true);
-      const beads = this.#program("beads", beadVertex, beadFragment);
-      this.#drawLoose("drops", beads, gl.TRIANGLE_STRIP, true);
-      gl.disable(gl.BLEND);
-    }
     this.#bind("bright", first(sharp));
     this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
-    const { at } = this.#pass(null, "show", cockpit + "\n" + show);
+    const { at } = this.#pass(null, "show", viewFragment);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     if (head[28] !== 0) {
       const depth = glassView(
