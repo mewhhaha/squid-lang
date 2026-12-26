@@ -9,6 +9,7 @@ import * as motion from "./motion"
 import * as drift from "./drift"
 import * as school from "./school"
 import * as rack from "./rack"
+import * as wiper from "./wiper"
 import * as rain from "./rain"
 import * as spray from "./spray"
 import * as sound from "./sound"
@@ -383,7 +384,7 @@ func still_air (glass: rain.Glass) -> (speed: F32): rain.Flow =>
 
 func bead (r: F32): rain.Drop => $rain.Drop {
   x: 0.0, y: 460.0, r, seed: 0.5, silt: 0.0, vx: 0.0, vy: 0.0,
-  tx: 0.0, ty: 0.0, birth: 0.0, life: 9.0, carried: false,
+  tx: 0.0, ty: 0.0, birth: 0.0, life: 9.0,
   anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
 }
 
@@ -2020,3 +2021,102 @@ func check_echoes (): Unit ! { test.Test } =>
   return ()
 
 io test_echoes (): test.Report => test.run check_echoes
+
+func check_wipers (): Unit ! { test.Test } =>
+  let calm = $rain.Flow { x: 0.0, y: 0.0, air_x: 0.0, air_y: 0.0 }
+  let top = rain.period*0.5
+  for id in 0..fleet.count:
+    let (a,b) = body.front_glass (fleet.spec id)
+    let sheet = rain.dimensions a b
+    for right in #[false,true]:
+      let arm = rain.linkage sheet right
+      let centre = (arm.heel+arm.tip)*0.5
+      let furthest = 0.0
+      for hz in #[20u32,60u32,120u32]:
+        let line = wiper.catch (wiper.empty ()) arm centre 58.0 0.35
+        let dt = 1.0 / U32.to_f32 hz
+        for _ in 0..hz/2:
+          line := wiper.flow self arm 0.0 0.0 (if right then 4.8 else -4.8) dt
+        let water = 0.0
+        let dirt = 0.0
+        let radius = 0.0
+        for i in 0..line.length:
+          let cell = line[i]
+          use test.holds "nonnegative water and mud" (cell.water >= cell.dirt and cell.dirt >= 0.0)
+          water := self + cell.water
+          dirt := self + cell.dirt
+          radius := self + cell.water*wiper.centre arm i
+        use test.near "water conserved along the rubber" 0.001 58.0 water
+        use test.near "silt follows the water" 0.001 20.3 dirt
+        let position = radius/water
+        use test.holds "rotation moves liquid towards the tip" (position > centre+9.0)
+        if hz == 20:
+          furthest := position
+        else:
+          use test.near "steady flow across refresh rates" 0.35 furthest position
+
+      // Neither displayed frame is at the maximum angle. The ridge
+      // still has to reach it, hold briefly and then feed real drops.
+      let glass = rain.empty (125+id)
+      glass.last := 1.0
+      glass.motor := top-0.032
+      glass.blade := rain.blade_at glass.motor
+      glass.way := 1.0
+      if right:
+        glass.near := wiper.catch self arm centre 52.0 0.6
+      else:
+        glass.far := wiper.catch self arm centre 52.0 0.6
+      glass := rain.step self 1.04 0.04 0.0 calm 0.0 0.0 (top+0.008) sheet
+      use test.near "sweep reaches the top between frames" 0.00001 (rain.blade_at top) glass.spill.blade
+      use test.near "reversal belongs to the correct time" 0.00001 1.032 glass.spill.born
+      use test.holds "two independent leading edges" (glass.spill.way > 0.0 and glass.way < 0.0)
+      use test.holds "the ridge clings before releasing" ((rain.ridges glass sheet).length > 0 and glass.beads.length == 0)
+      for j in 1..10:
+        let t = U32.to_f32 j*0.04
+        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet
+      let total = 0.0
+      for d in glass.beads:
+        total := self + rain.volume d.r
+        use test.near "suspended dirt in released water" 0.001 0.60 d.silt
+      use test.holds "water returns to the pane" (total >= 49.0 and total <= 52.01)
+      // The centre of the far blade's arc is also swept by the
+      // driver's blade on the way back. Follow the same deposit.
+      for j in 10..13:
+        let t = U32.to_f32 j*0.04
+        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet
+      use test.holds "old ridge cleared" (glass.spill.way == 0.0)
+      let caught = 0.0
+      let silt = 0.0
+      for p in glass.near:
+        caught := self+p.water
+        silt := self+p.dirt
+      if right:
+        use test.holds "outside edge stays wet" (glass.beads.length > 0 and caught == 0.0)
+      else:
+        use test.holds "the other blade recaptures the spill" (glass.beads.length == 0 and caught > 0.0)
+        use test.near "allow for film left by the second contact" 0.03 (total*0.78) caught
+        use test.near "mud transfers between blades" 0.001 (caught*0.6) silt
+  let (a,b) = body.front_glass (fleet.spec fleet.trueno)
+  let sheet = rain.dimensions a b
+  let full = rain.empty 433
+  full.last := 1.0
+  full.settled := true
+  for i in 0..2304:
+    let spot = bead 0.85
+    spot.x := U32.to_f32 (i%64)*15.0 - 480.0
+    spot.y := U32.to_f32 (i/64)*9.0 + 181.0
+    full.beads := self.push spot
+  let arm = rain.linkage sheet true
+  let line = wiper.catch (wiper.empty ()) arm ((arm.heel+arm.tip)*0.5) 62.0 0.75
+  full.spill := wiper.stop line (wiper.empty ()) 1.0 (rain.blade_at top) 77
+  for i in 1..13:
+    full := rain.step self (1.0+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet
+    use test.holds "limited height field" (full.beads.length <= 2304)
+  let dirty = false
+  for d in full.beads:
+    if d.r > 2.0 and d.silt > 0.7:
+      dirty := true
+  use test.holds "old pinned specks make room for an incoming splash" dirty
+  return ()
+
+io test_wiper_water (): test.Report => test.run check_wipers

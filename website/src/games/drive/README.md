@@ -813,10 +813,19 @@ A receding film pinches into stationary pearls before it disappears.
 Near the scuttle the local air pressure is lower. At the same road speed
 a large drop can run down the bottom half and be blown up near the roof.
 
-The rubber sweeps two arcs, gathering water on the leading edges. Each contact
-can leave a short, thinning trail of water and dirt along the blade's
-path until the return stroke wipes it away. The renderer sums the heights
-of beads, rivulets and deposits. [view.ts](view.ts) maps each viewing ray
+[Each wiper](wiper.sq) collects water and dirt in 32 sections along
+the rubber. Gravity, wind and centrifugal acceleration move the water.
+A conservative one-dimensional flow calculation transfers suspended
+dirt with it and feeds droplets at the heel and tip. At each reversal
+the [ridge of water](shaders/ridge.frag) clings to the old contact line,
+then breaks into beads at intervals based on the local capillary time.
+The other blade can collect them on the return stroke. This is a thin
+film approximation. A fixed wetting fraction accounts for the residue
+left on the pane. In heavy spray, new splashes and moving beads take
+priority over old clear specks after the contact and merge pass.
+
+The renderer adds the heights of the beads, ridges, rivulets and deposits.
+[view.ts](view.ts) maps each viewing ray
 onto the pane so the water stays attached as the driver moves.
 Spray emitters follow the player car. Switching to chase or trackside
 view keeps the same drops running, colliding and being swept away.

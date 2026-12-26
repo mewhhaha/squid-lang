@@ -1,6 +1,8 @@
 import type { PadSignal } from "./drive/thumb";
 import type { Reduced } from "./drive/distance";
 import { elements, lensRadii } from "./drive/elements";
+import ridgeVertex from "./drive/shaders/ridge.vert?raw";
+import ridgeFragment from "./drive/shaders/ridge.frag?raw";
 import streamVertex from "./drive/shaders/stream.vert?raw";
 import streamFragment from "./drive/shaders/stream.frag?raw";
 import impactVertex from "./drive/shaders/impact.vert?raw";
@@ -107,6 +109,7 @@ const PRESSURE = 17;
 const SHEETS = 18;
 const IMPACTS = 19;
 const STREAMS = 20;
+const RIDGES = 24;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -535,6 +538,7 @@ class Painter {
       ["film", 1],
       ["impacts", 1],
       ["streams", 1],
+      ["ridges", 1],
       ["pressure", 1],
       ["sheets", 1],
       ["skids", 0],
@@ -940,6 +944,7 @@ class Painter {
       | "film"
       | "impacts"
       | "streams"
+      | "ridges"
       | "puffs"
       | "gravel"
       | "skids"
@@ -2021,6 +2026,8 @@ class Painter {
       this.#drawLoose("film", film, gl.TRIANGLE_STRIP, true);
       const streams = this.#program("streams", streamVertex, streamFragment);
       this.#drawLoose("streams", streams, gl.TRIANGLE_STRIP, true);
+      const ridges = this.#program("ridges", ridgeVertex, ridgeFragment);
+      this.#drawLoose("ridges", ridges, gl.TRIANGLE_STRIP, true);
       const impacts = this.#program("impacts", impactVertex, impactFragment);
       this.#drawLoose("impacts", impacts, gl.TRIANGLE_STRIP, true);
       const beads = this.#program("beads", beadVertex, beadFragment);
@@ -2276,6 +2283,7 @@ export const startDrive: Start = async (
       else if (kind === DROPS) painter.rain(body);
       else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === SHEETS) painter.loose("sheets", body);
+      else if (kind === RIDGES) painter.loose("ridges", body);
       else if (kind === STREAMS) painter.loose("streams", body);
       else if (kind === IMPACTS) painter.loose("impacts", body);
       else if (kind === FILM) painter.loose("film", body);

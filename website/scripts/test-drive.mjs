@@ -1090,6 +1090,7 @@ const instructions = [];
 let longestArc = 0;
 let widestSplash = 0;
 let longestStream = 0;
+let mostWetSections = 0;
 let furrows = 0;
 let spraySheets = 0;
 let tracks = 0;
@@ -1200,8 +1201,9 @@ function glassAfterChase(changeView) {
       assert.equal(frameData[28], 1);
       const film = [];
       for (let j = 40; j < words.length; j += 2 + words[j + 1])
-        if ([13, 16, 19, 20].includes(words[j])) film.push(words.slice(j, j + 2 + words[j + 1]));
-      assert.equal(film.length, 4);
+        if ([13, 16, 19, 20, 24].includes(words[j]))
+          film.push(words.slice(j, j + 2 + words[j + 1]));
+      assert.equal(film.length, 5);
       wet.push(film);
     });
   }
@@ -1389,6 +1391,20 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         if (reply[i] === 15) controls = parcel;
         if (reply[i] === 17) pressure = parcel;
         if (reply[i] === 18) sheets = parcel;
+        if (reply[i] === 24) {
+          // A moving edge and the last reversal can coexist on both
+          // blades. Each has 32 cell centres and two half-length ends.
+          assert.equal(parcel.length % 8, 0);
+          assert(parcel.length <= 4 * 33 * 8 && parcel.every(Number.isFinite));
+          mostWetSections = Math.max(mostWetSections, parcel.length / 8);
+          for (let j = 0; j < parcel.length; j += 8) {
+            const [x0, y0, x1, y1, water0, water1, dirt0, dirt1] = parcel.subarray(j, j + 8);
+            const length = Math.hypot(x1 - x0, y1 - y0);
+            assert(length > 3 && length < 20);
+            assert(dirt0 >= 0 && dirt0 <= water0 && dirt1 >= 0 && dirt1 <= water1);
+            assert(water0 + water1 > 0);
+          }
+        }
         if (reply[i] === 20) {
           assert.equal(parcel.length % 8, 0);
           assert(parcel.length <= 3072 * 8 && parcel.every(Number.isFinite));
@@ -1929,6 +1945,7 @@ assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
 assert(longestArc > 0.15);
 assert(widestSplash > 10);
 assert(longestStream > 14);
+assert(mostWetSections > 66);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
 assert.deepEqual(tumbling, new Set([3, 5]));
