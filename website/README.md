@@ -53,7 +53,7 @@ properties at the top of `src/styles.css`. Orange is kept for what Squid adds:
 
 ## The games
 
-Every game on the examples page is one `#process` in `src/games`: `init` makes
+Every game on the examples page has a `#process` in `src/games`. Its `init` makes
 the state from a seed, and `step` takes an array of numbers and returns one. The
 state stays in the module, and the module imports nothing.
 
@@ -68,6 +68,9 @@ state stays in the module, and the module imports nothing.
   WebGL 2 and lights them with the shaders in `drive/shaders/`. The top of
   `drive/main.sq` says what is in the parcels. It starts only when somebody
   presses Play, because it asks a lot of a graphics card.
+  On browsers with AudioWorklet, a second process called `motor` runs in
+  a separate instance of the same compiled module. This keeps the audio
+  clock moving through a late video frame.
   Choose the 1985 Sprinter Trueno or one of five other classics with the
   arrows or numbers 1 to 6. Press Enter to start the two-lap forest rally.
   Use WASD, arrows or a gamepad. Space applies the handbrake and R recovers

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
-import { loadGuest } from "../src/games/guest.ts";
+import { connectProcess, loadGuest } from "../src/games/guest.ts";
 
 // A shadow box and mirrored lenses looking both ways from an offset eye.
 // A car which straddles the edge must still cast a shadow or reflection.
@@ -168,12 +168,32 @@ let parked = false,
   extended = false,
   runningWater = false,
   shifted = false;
+// The worklet gets only a control packet. Compare its independent Squid
+// process with the in-frame PCM throughout car changes and a race start.
+const motor = connectProcess(new WebAssembly.Instance(game.module, {}), "motor", 0);
+let matched = 0;
 function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   const skins = new Map();
   let head, models, audio, instruments, lights, water, cues, condition, overlay;
-  const samples = 533;
+  const compare = matched < 450;
+  const samples = compare ? 256 : 533;
+  let controls;
   game.step(
-    new Float32Array([1 / 60, held, pressed, 1280, 720, samples, 0, 0, 0, +economy, x, y]),
+    new Float32Array([
+      1 / 60,
+      held,
+      pressed,
+      1280,
+      720,
+      samples,
+      0,
+      0,
+      0,
+      +economy,
+      x,
+      y,
+      +compare,
+    ]),
     (reply) => {
       const data = new Float32Array(reply.slice().buffer);
       head = data.subarray(0, 40);
@@ -264,6 +284,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
         if (reply[i] === 12) cues = parcel;
         if (reply[i] === 13) water = parcel;
         if (reply[i] === 14) condition = parcel;
+        if (reply[i] === 15) controls = parcel;
       }
     },
   );
@@ -346,6 +367,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
     assert(Math.abs(tailUp - [0.755, 0.725, 0.731, 0.679, 0.73, 0.667][id]) < 0.0001);
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
+  if (compare) {
+    assert.equal(controls.length, 17);
+    assert.equal(controls[16], choice);
+    assert.equal(controls[0], head[30]);
+    motor.step(controls, (words) => {
+      assert.deepEqual(new Float32Array(words.buffer, words.byteOffset, words.length), audio);
+      matched++;
+    });
+  } else assert.equal(controls, undefined);
   assert.equal(audio.length, samples * 2);
   assert(audio.every((v) => Math.abs(v) < 1));
   stereo ||= audio[0] !== audio[1];
@@ -474,6 +504,7 @@ assert(held.every((v, i) => i === 0 || v >= held[i - 1]));
 const released = Array.from({ length: 25 }, () => frame().turn);
 assert(Math.abs(released[24]) < 0.003);
 assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
+assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7]));
 assert(tracks > 100);
 assert.equal(frame(0, 512).intercom, -1);
@@ -498,5 +529,5 @@ assert.equal(frame(0, assists).assisted, false);
 assert.equal(frame(0, 128).assisted, false);
 assert.equal(frame(0, assists).assisted, true);
 console.log(
-  "ok    frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
 );

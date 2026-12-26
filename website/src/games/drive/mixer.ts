@@ -1,6 +1,8 @@
 // The engine's individual firing pulses and road noise arrive as stereo
 // PCM from sound.sq. These longer recordings play continuously between
 // frames. All offsets are in seconds in one gapless, 48 kHz source.
+// oxlint-disable-next-line import/default -- Vite exports the worker bundle URL as the default.
+import motorURL from "./motor.ts?worker&url";
 import effects from "./forest.mp3?url";
 import calls from "./calls.mp3?url";
 
@@ -43,6 +45,7 @@ export class RallyMix {
   readonly #main: GainNode;
   readonly #motor: BiquadFilterNode;
   readonly #synth: GainNode;
+  readonly #packets: GainNode;
   readonly #room: GainNode;
   readonly #layers = new Map<Loop, Layer>();
   #stands?: StereoPannerNode;
@@ -81,6 +84,8 @@ export class RallyMix {
     this.#synth = context.createGain();
     this.#synth.gain.value = 0.56;
     this.#synth.connect(this.#motor);
+    this.#packets = context.createGain();
+    this.#packets.connect(this.#synth);
     // Short, unequal returns from the banks on either side of the road.
     this.#room = context.createGain();
     this.#room.gain.value = 0.1;
@@ -316,6 +321,18 @@ export class RallyMix {
     this.#last = time;
   }
 
+  // Fade out any queued PCM as the live audio thread takes the load.
+  clock(source?: AudioNode): void {
+    const now = this.#ctx.currentTime;
+    this.#packets.gain.setTargetAtTime(source ? 0 : 1, now, 0.008);
+    if (source) {
+      const feed = this.#ctx.createGain();
+      feed.gain.value = 0;
+      source.connect(feed).connect(this.#synth);
+      feed.gain.setTargetAtTime(1, now, 0.008);
+    }
+  }
+
   wave(samples: Float32Array, when: number): void {
     const count = samples.length / 2;
     const buffer = this.#ctx.createBuffer(2, count, rate);
@@ -325,17 +342,21 @@ export class RallyMix {
     }
     const source = this.#ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.#synth);
+    source.connect(this.#packets);
     source.start(when);
   }
 }
 
-// Short look-ahead for Squid's PCM. The recording loops remain continuous
-// if a frame arrives late. Pause the audio clock while the game is hidden.
+// The worklet runs its own instance of the same compiled Squid module.
+// Until it is ready, or where worklets are unavailable, queue PCM directly
+// from the game. Pause the audio clock while the game is hidden.
 export class Speaker {
   #context?: AudioContext;
   #mix?: RallyMix;
   #next = 0;
+  #worker?: AudioWorkletNode;
+  #ready = false;
+  #connected = false;
   #muted = false;
   #running = false;
   readonly #signal: AbortSignal;
@@ -344,13 +365,70 @@ export class Speaker {
     this.#signal = signal;
   }
 
-  wake(): void {
+  async #startMotor(context: AudioContext, module: WebAssembly.Module): Promise<void> {
+    if (!context.audioWorklet || typeof AudioWorkletNode === "undefined") return;
+    try {
+      await context.audioWorklet.addModule(motorURL);
+      if (this.#signal.aborted || this.#context !== context) return;
+      const worker = new AudioWorkletNode(context, "squid-motor", {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        processorOptions: { module },
+      });
+      this.#worker = worker;
+      worker.port.addEventListener("message", ({ data }) => {
+        if (this.#worker === worker && data === "ready") this.#ready = true;
+      });
+      worker.port.start();
+      const fallback = () => {
+        if (this.#worker !== worker) return;
+        this.#stopMotor();
+        this.#mix?.clock();
+      };
+      // Chromium exposes an ErrorEvent named "error" to onprocessorerror.
+      // Also handle the standard event name used by other engines.
+      worker.onprocessorerror = fallback;
+      worker.addEventListener("processorerror", fallback);
+    } catch {
+      // The browser may block worklets or reject compiled module transfers.
+      this.#stopMotor();
+    }
+  }
+
+  #stopMotor(): void {
+    const worker = this.#worker;
+    this.#ready = this.#connected = false;
+    this.#worker = undefined;
+    if (!worker) return;
+    worker.port.postMessage(null, []);
+    worker.disconnect();
+    worker.port.close();
+  }
+
+  get clocked(): boolean {
+    return this.#ready && this.#context?.state === "running" && !this.#muted;
+  }
+
+  controls(words: Uint32Array): void {
+    const worker = this.#worker;
+    if (!worker || !this.#ready || !this.#mix) return;
+    const packet = new Float32Array(words.slice().buffer);
+    worker.port.postMessage(packet, [packet.buffer]);
+    if (!this.#connected) {
+      this.#mix.clock(worker);
+      this.#connected = true;
+    }
+  }
+
+  wake(module: WebAssembly.Module): void {
     if (this.#signal.aborted || typeof AudioContext === "undefined") return;
     if (!this.#context) {
       const context = new AudioContext();
       this.#context = context;
       this.#mix = new RallyMix(context);
       this.#mix.muted = this.#muted;
+      void this.#startMotor(context, module);
       const load = (url: string, attach: (mix: RallyMix, buffer: AudioBuffer) => void) => {
         void fetch(url, { signal: this.#signal })
           .then((response) => response.arrayBuffer())
@@ -381,7 +459,7 @@ export class Speaker {
 
   get wanted(): number {
     const context = this.#context;
-    if (!context || context.state !== "running" || this.#muted) return 0;
+    if (!context || context.state !== "running" || this.#muted || this.#connected) return 0;
     if (this.#next < context.currentTime) this.#next = context.currentTime + 0.016;
     return Math.max(
       0,
@@ -401,6 +479,7 @@ export class Speaker {
   }
 
   dispose(): void {
+    this.#stopMotor();
     void this.#context?.close();
     this.#mix = undefined;
     this.#context = undefined;

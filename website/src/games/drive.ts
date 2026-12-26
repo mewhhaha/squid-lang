@@ -51,6 +51,7 @@ const LIGHTS = 11;
 const CUES = 12;
 const DROPS = 13;
 const CONDITION = 14;
+const MOTOR = 15;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -1712,7 +1713,8 @@ export const startDrive: Start = async (
           onRoad?.(panels[panel] ?? "garage", selection, manual, assisted);
         }
         speaker.update(head, cues);
-      } else if (kind === VOICE) speaker.play(body);
+      } else if (kind === MOTOR) speaker.controls(body);
+      else if (kind === VOICE) speaker.play(body);
       at += 2 + length;
     }
   }
@@ -1739,7 +1741,7 @@ export const startDrive: Start = async (
     const rect = canvas.getBoundingClientRect();
     touchX = (event.clientX - rect.left) / Math.max(1, rect.width);
     touchY = (event.clientY - rect.top) / Math.max(1, rect.height);
-    speaker.wake();
+    speaker.wake(guest.module);
     canvas.focus();
   });
   on("keydown", (event) => {
@@ -1751,7 +1753,7 @@ export const startDrive: Start = async (
     const key = KEYS[event.code];
     if (!key || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
-    speaker.wake();
+    speaker.wake(guest.module);
     if (!event.repeat) tapped |= key;
     holding.set(event.code, key);
   });
@@ -1781,7 +1783,7 @@ export const startDrive: Start = async (
     "pad",
     (event) => {
       const { button, held } = (event as CustomEvent<{ button: number; held: boolean }>).detail;
-      speaker.wake();
+      speaker.wake(guest.module);
       if (held) {
         tapped |= button;
         if (panel === 1 && button < 32) holding.set(`pad${button}`, button);
@@ -1900,6 +1902,7 @@ export const startDrive: Start = async (
       painter.economy ? 1 : 0,
       touchX * canvas.width,
       touchY * canvas.height,
+      speaker.clocked ? 1 : 0,
     ]);
     touchX = touchY = 0;
     tapped = 0;
@@ -1980,7 +1983,7 @@ export const startDrive: Start = async (
   return {
     play() {
       if (disposed) return;
-      speaker.wake();
+      speaker.wake(guest.module);
       canvas.focus({ preventScroll: true });
       // The service park is interactive. Focus and resume without joining a grid.
     },

@@ -208,10 +208,18 @@ beads until fresh rain dilutes them or the blades carry them away.
 noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
 original sound effects generated with OpenAI Sound. The local `forest.mp3`
 contains looped idle, intake, exhaust, rain, gravel and crowds, plus
-individual
-wiper, gear, water, impact and stone sounds. The recordings were filtered,
+individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
 pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
+
+When AudioWorklet is available, [motor.ts](motor.ts) receives 17 control
+values per update and runs the Squid `motor` process on the audio thread.
+The browser shares the compiled code and gives the synthesizer its own
+memory. Each call generates 256 stereo samples at 32 kHz. Cubic
+interpolation adapts that stream to the output device. On a slow
+graphics frame the engine keeps firing at its last rpm. The game also
+generates PCM directly while the worklet starts, if it fails or if the
+browser lacks the API.
 
 Each viewing area contributes to the level, stereo position and Doppler
 shift of the crowd. The cockpit filters the cheers and the co-driver

@@ -38,6 +38,7 @@ const the_flat: U32 = 8
 const the_voice: U32 = 9
 const the_instruments: U32 = 10
 const the_water: U32 = 13    // wiper angle, then one quad per drop
+const the_motor: U32 = 15    // controls for synthesis on the audio thread
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
 const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage and windscreen
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
@@ -537,7 +538,7 @@ func skid_words (skids: #[Skid]) -> (next: U32): #[U32] =>
 
 // --- The race ---
 
-type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, steer: F32, gas: F32, brake: F32, economy: Bool, touch_x: F32, touch_y: F32 }
+type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, economy: Bool, touch_x: F32, touch_y: F32 }
 
 const key_left: U32 = 1
 const key_right: U32 = 2
@@ -1171,7 +1172,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if state.assisted then 1.0 else 0.0,
   ])
 
-  if told.samples > 0 and state.cars.length > 0:
+  if (told.clocked or told.samples > 0) and state.cars.length > 0:
     // The loudest of the others, by how near it is.
     let nearest = 1.0e9
     let loud = 0u32
@@ -1197,9 +1198,12 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       other_twin: other.chassis.id == fleet.trabant,
       engine: me.chassis.id,
     }
-    let (heard, wave) = (@copy state.sound).play noise (min 4096 told.samples)
-    state.sound := heard
-    out := parcel self the_voice (numbers wave)
+    if told.clocked:
+      out := parcel self the_motor (numbers (sound.controls noise))
+    if told.samples > 0:
+      let (heard, wave) = (@copy state.sound).play noise (min 4096 told.samples)
+      state.sound := heard
+      out := parcel self the_voice (numbers wave)
   return (state, out)
 
 func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
@@ -1219,7 +1223,7 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
     pressed: F32.to_u32 (at input 2),
     wide: max 64.0 (at input 3),
     high: max 64.0 (at input 4),
-    samples: F32.to_u32 (at input 5),
+    samples: F32.to_u32 (at input 5), clocked: at input 12 > 0.5,
     steer: clamp (-1.0) 1.0 (at input 6),
     gas: clamp 0.0 1.0 (at input 7),
     brake: clamp 0.0 1.0 (at input 8),
@@ -1230,4 +1234,11 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
 #process const game: Process [U32, #[F32], #[U32]] = {
   init: begin,
   step: step,
+}
+
+// A second instance of this module runs only the synthesizer. Its
+// clock advances independently of shader compilation and GPU stalls.
+#process const motor: Process [U32, #[F32], #[F32]] = {
+  init: sound.begin,
+  step: sound.block,
 }

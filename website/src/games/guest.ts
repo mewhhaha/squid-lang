@@ -1,11 +1,11 @@
-// Every game on the examples page is one Squid `#process`: a function that
+// Every game on the examples page has a Squid `#process`: a function that
 // makes the first state and a function that takes a step. The state lives in
 // the module. The page only ever sends an array of numbers and gets one back,
 // by Squid's guest ABI 8 (docs/host/guest-abi.md).
 
 type Exports = {
-  "squid:proc_init:game": (seed: number) => void;
-  "squid:proc_step:game": (packet: number) => number;
+  [key: `squid:proc_init:${string}`]: (seed: number) => void;
+  [key: `squid:proc_step:${string}`]: (packet: number) => number;
   "squid:memory": WebAssembly.Memory;
   "squid:allocate": (bytes: number) => number;
   "squid:reset": (ignored: number) => void;
@@ -20,14 +20,26 @@ export type Guest = {
   step(input: Uint32Array | Float32Array, read: (reply: Uint32Array<ArrayBuffer>) => void): void;
 };
 
-export async function loadGuest(url: string, seed: number): Promise<Guest> {
+export async function loadGuest(
+  url: string,
+  seed: number,
+): Promise<Guest & { module: WebAssembly.Module }> {
   // The module asks its host for nothing, so there is nothing to import.
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+  const { module, instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+  return { module, ...connectProcess(instance, "game", seed) };
+}
+
+/** Attach to one numeric array process. The rally also attaches to a
+ * separate instance on the audio thread, using the same compiled module. */
+export function connectProcess(instance: WebAssembly.Instance, name: string, seed: number): Guest {
   const guest = instance.exports as unknown as Exports;
   const memory = guest["squid:memory"];
+  const init = guest[`squid:proc_init:${name}`];
+  const step = guest[`squid:proc_step:${name}`];
+  if (!init || !step) throw new Error(`Missing Squid process ${name}`);
 
   guest["squid:reset"](0);
-  guest["squid:proc_init:game"](seed);
+  init(seed);
   guest["squid:finish_invocation"]();
 
   return {
@@ -39,7 +51,7 @@ export async function loadGuest(url: string, seed: number): Promise<Guest> {
         new Uint32Array(memory.buffer, packet, 1)[0] = input.length;
         const words = new Uint32Array(input.buffer, input.byteOffset, input.length);
         new Uint32Array(memory.buffer, packet + 4, input.length).set(words);
-        const reply = guest["squid:proc_step:game"](packet);
+        const reply = step(packet);
         // The step may have grown the memory, so look at it afresh.
         const buffer = memory.buffer as ArrayBuffer;
         const length = new Uint32Array(buffer, reply, 1)[0] ?? 0;

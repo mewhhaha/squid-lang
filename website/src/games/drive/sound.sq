@@ -1,5 +1,6 @@
 // Stereo cockpit synthesis at 32 kHz. Keep oscillators, resonators and
 // envelopes between packets, even when the browser asks for uneven blocks.
+import { at } from "./bits"
 import * as fleet from "./fleet"
 
 pub const rate: F32 = 32000.0
@@ -127,3 +128,25 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
   s.road := roar
   s.wiper := sweep
   return (s, out)
+
+// A control packet describes a single instant of the race. Keep the
+// oscillator phases and acoustic resonators on the receiving side.
+pub func controls (v: Noise): #[F32] => #[
+  v.revs, v.gas, v.speed, v.slip, v.knock, v.turf, v.spray,
+  v.shift, v.distance_gain, if v.cabin then 1.0 else 0.0, v.time,
+  v.other_revs, v.other_pan, v.other_gain, v.other_cylinders,
+  if v.other_twin then 1.0 else 0.0, U32.to_f32 v.engine,
+]
+
+pub func begin (_: U32): Sound => tune ()
+
+// Eight milliseconds of stereo PCM, even if the picture has not moved.
+pub func block (s: own Sound) -> (p: #[F32]): (Sound, #[F32]) =>
+  let now = $Noise {
+    revs: at p 0, gas: at p 1, speed: at p 2, slip: at p 3, knock: at p 4,
+    turf: at p 5, spray: at p 6, shift: at p 7, distance_gain: at p 8,
+    cabin: at p 9 > 0.5, time: at p 10,
+    other_revs: at p 11, other_pan: at p 12, other_gain: at p 13,
+    other_cylinders: at p 14, other_twin: at p 15 > 0.5, engine: F32.to_u32 (at p 16),
+  }
+  return s.play now 256
