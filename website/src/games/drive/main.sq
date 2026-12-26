@@ -315,9 +315,9 @@ func line_up (state: own State): State =>
     let slot = if n == 0 then 5u32 else n - 1
     let left = if (slot & 1) == 0 then 1.45 else -1.45
     let id = if n == 0 then state.choice else if n == state.choice then fleet.trueno else n
-    let nerve = if id == fleet.trueno then 0.975 else 0.891 - 0.014 * U32.to_f32 (id - 1)
+    let setup = fleet.spec id
     let along = if state.mode == $Garage then (if n == 0 then 104.0 else 248.0 + 8.0 * U32.to_f32 n) else 143.0 - 5.2 * U32.to_f32 slot
-    let car = motion.put state.road along (if state.mode == $Garage then 0.0 else left) nerve (fleet.spec id)
+    let car = motion.put state.road along (if state.mode == $Garage then 0.0 else left) (motion.pace setup) setup
     car.wiper := U32.to_f32 n * 0.419
     cars := self.push car
   state.cars := cars

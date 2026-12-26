@@ -95,6 +95,21 @@ dry gravel straight and about 185 km/h in top gear under the same conditions.
 Each car runs the same contact and drivetrain simulation throughout a race.
 Standings have no effect on engine output or tyre grip.
 
+[drift.sq](drift.sq) measures the angle between the nose and the velocity
+of the car. A slide can earn time from 7 to 40 degrees, with the strongest
+reward between 17 and 30. The car must move forward along the bend at
+10 m/s or more. Countersteer, release the handbrake and settle the car
+below 5.5 degrees for 0.23 s to bank it. Turning directly into an opposite
+slide also counts as a catch. Alternating bends within five seconds link
+up to five slides. A spin, impact, excursion off the road or recovery
+loses pending time. Repeating a stretch never earns credit twice.
+
+[timing.sq](timing.sq) records each individual crossing, subtracts banked
+time and ranks the field on corrected time. An unfinished rival can still
+win. Even including pending credit, each second of play adds at most
+0.88 s to the award. The simulation only has to keep running until the
+last threat finishes or its minimum possible time exceeds the player's.
+
 ### Factory
 
 These are representative period road trims. [fleet.sq](fleet.sq) holds their

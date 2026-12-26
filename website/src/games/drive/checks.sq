@@ -5,6 +5,7 @@ import * as gauges from "./gauges"
 import * as body from "./body"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
+import * as drift from "./drift"
 import * as rack from "./rack"
 import * as rain from "./rain"
 import * as spray from "./spray"
@@ -102,6 +103,81 @@ func check_cup (): Unit ! { test.Test } =>
   return ()
 
 io test_cup (): test.Report => test.run check_cup
+
+func corner (start: drift.Run) -> (sample: drift.Sample) -> (steps: U32) -> (dt: F32): drift.Run =>
+  let run = @copy start
+  let input = @copy sample
+  for _ in 0..steps:
+    input.gone := self + input.forward * dt
+    run := drift.score self input dt
+  return run
+
+func check_drift (): Unit ! { test.Test } =>
+  let slide = $drift.Sample {
+    gone: 0.0, speed: 26.0, forward: 25.0, bend: 0.015, angle: 22.0,
+    steer: -0.15, yaw: 0.38, locked: 0.0, hit: false,
+  }
+  let exit = @copy slide
+  exit.gone := 25.0
+  exit.angle := 2.0
+  exit.steer := 0.0
+  for hz in #[20u32, 24, 30, 60, 120, 144, 240]:
+    let dt = 1.0 / U32.to_f32 hz
+    let live = corner drift.empty slide hz dt
+    use test.near "credit per second of slide" 0.0001 0.68 live.pending
+    use test.near "nothing banked until exit" 0.0001 0.0 live.bank
+    let banked = corner live exit hz dt
+    use test.eq "one caught drift" 1u32 banked.count
+    use test.near "time saved on exit" 0.0001 0.68 banked.bank
+    let next = @copy slide
+    next.gone := banked.farthest
+    next.bend := 0.0 - self
+    next.angle := 0.0 - self
+    next.steer := 0.0 - self
+    next.yaw := 0.0 - self
+    let linked = corner banked next hz dt
+    use test.eq "change of direction links bends" 2u32 linked.chain
+    use test.near "second link" 0.0001 0.73 linked.pending
+    let lost = drift.drop (@copy linked)
+    use test.near "recovery keeps earlier bank" 0.0001 banked.bank lost.bank
+    use test.eq "recovery breaks the link" 0u32 lost.chain
+    let repeat = corner lost next hz dt
+    use test.near "replaying the same metres" 0.001 0.0 repeat.pending
+    let reversed = corner live next hz dt
+    use test.eq "transition without pause" 2u32 reversed.chain
+    use test.near "transition banks the first slide" 0.0001 0.68 reversed.bank
+  for i in 0u32..9u32:
+    let bad = @copy slide
+    if i == 0:
+      bad.bend := 0.0
+    if i == 1:
+      bad.forward := 0.0
+    if i == 2:
+      bad.forward := -25.0
+    if i == 3:
+      bad.bend := -0.02
+    if i == 4:
+      bad.steer := 0.12
+    if i == 5:
+      bad.locked := 0.41
+    if i == 6:
+      bad.angle := 5.0
+    if i == 7:
+      bad.angle := 51.0
+    if i == 8:
+      bad.hit := true
+    let run = corner drift.empty bad 30 (1.0 / 30.0)
+    let done = corner run exit 30 (1.0 / 30.0)
+    use test.eq "no free slide" 0u32 done.count
+    use test.near "no free time" 0.0001 0.0 done.bank
+  let pending = corner drift.empty slide 30 (1.0 / 30.0)
+  let hit = @copy slide
+  hit.hit := true
+  let crash = drift.score pending hit 0.05
+  use test.holds "show the lost credit" (crash.last < -0.6 and crash.notice > 0.0 and crash.pending == 0.0)
+  return ()
+
+io test_drift (): test.Report => test.run check_drift
 
 func check_patch (): Unit ! { test.Test } =>
   // Use one wheel so no suspension, grade or aero term can hide a
@@ -990,6 +1066,30 @@ func check_clock (): Unit ! { test.Test } =>
   let after = #[make 500.75,make 500.9]
   use test.eq "flag before pass" 1u32 (timing.place before after 500.0 part)
   use test.eq "pass before flag" 2u32 (timing.place before after 500.0 0.5)
+  let timed = timing.scored road before (@copy after) 500.0 12.0f64 0.04
+  if timed.length >= 2:
+    use test.near_f64 "personal finish instant" 0.000001f64 12.01f64 timed[0].run.finish
+    use test.eq "time without credit" 1u32 (timing.classification road timed 500.0 12.04f64)
+    timed[1].run.bank := 1.0
+    use test.eq "later arrival wins on drift credit" 2u32 (timing.classification road timed 500.0 12.04f64)
+    timed[1].run.finish := 0.0f64
+    timed[1].run.bank := 0.0
+    timed[1].run.pending := 0.2
+    use test.holds "pending time can matter" (timing.outstanding timed 12.04f64 12.01f64)
+    use test.holds "no longer a threat" (not (timing.outstanding timed 12.22f64 12.01f64))
+  // Finish the simulation for a car still one metre short. The
+  // car travelling at 20 m/s wins by credit. A standing car loses.
+  let line = motion.put road 150.0 1.25 1.0 (fleet.cup fleet.trueno)
+  line.run.finish := 150.0f64
+  line.gone := road.length
+  let late = motion.put road 149.0 (-1.25) 1.0 (fleet.cup fleet.golf)
+  late.run.bank := 0.75
+  late.gone := road.length - 1.0
+  use test.eq "chasing rival too slow" 1u32 (timing.classification road #[line,late] road.length 150.0f64)
+  late.vx := 20.0 * sin late.yaw
+  late.vz := 20.0 * cos late.yaw
+  use test.eq "chasing rival beats leader" 2u32 (timing.classification road #[line,late] road.length 150.0f64)
+  use test.near_f64 "finish frame is immutable" 0.000001f64 0.0f64 late.run.finish
   return ()
 
 io test_clock (): test.Report => test.run check_clock
