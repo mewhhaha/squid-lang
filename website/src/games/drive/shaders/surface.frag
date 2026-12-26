@@ -273,15 +273,66 @@ void main() {
   s.stuff = way.a >= 0.5 ? 2.0 : 0.0;
   #endif
 #elif defined(GRASS)
-  bool fern = colour.a < 0.32;
-  vec2 blade = mix(vec2(0.08,0.939), vec2(0.24,0.109), skin);
-  vec2 grass = mix(vec2(0.211,0.888), vec2(0.470,0.722), skin);
-  vec4 leaf = texture(materials, vec3(fern ? blade : grass, fern ? 9.0 : 10.0));
-  if (leaf.a < (fern ? 0.31 : 0.17)) discard;
-  s.tint = leaf.rgb * leaf.rgb * mix(vec3(0.51, 0.74, 0.65), vec3(1.14, 1.1, 0.82), colour.a);
-  s.open = 0.24 + 0.67 * skin.y;
-  s.rough = 0.72;
-  s.stuff = 2.0;
+  float seed = colour.a;
+  if (kind == 14u) {
+    #ifndef CUT_ONLY
+    // Wet scree is chipped along a plane. Moss grows on the upper side.
+    vec3 plane = normalize(cross(dFdx(at), dFdy(at)));
+    if (dot(plane, s.n) < 0.0) plane = -plane;
+    s.n = normalize(mix(s.n, plane, 0.49));
+    vec2 uv = (w.xz + w.y * vec2(0.78, -0.51)) * 0.68;
+    vec3 relief = material(uv, 7.0);
+    vec3 rock = albedo(uv, 6.0);
+    float layers = smoothstep(0.05, 0.83, s.n.y + seed - 0.47);
+    float grey = dot(rock, vec3(0.34,0.44,0.22));
+    s.tint = mix(grey * vec3(0.67,0.59,0.51), rock * vec3(0.71,0.81,0.65), layers);
+    s.tint *= 0.35 + 0.63 * seed;
+    s.n = bend(s.n, vec3(1.0, 0.014, 0.1), (relief.xy - 0.5) * 0.89);
+    s.open = (0.32 + 0.59 * smoothstep(-0.14, 0.65, local.y)) * relief.b;
+    s.rough = mix(0.35, 0.72, layers);
+    #endif
+  } else {
+    vec2 st = skin;
+    if (seed < 0.47) st.x = 1.0 - st.x;
+    vec2 uv;
+    float layer;
+    float cutoff;
+    vec3 sunburn = mix(vec3(0.48,0.68,0.46), vec3(1.3,1.14,0.75), seed);
+    if (kind == 0u) {
+      // Three different clumps of fine blades, kept upright.
+      if (seed < 0.48) uv = mix(vec2(0.20,0.893), vec2(0.477,0.730), st);
+      else if (seed < 0.80) uv = mix(vec2(0.576,0.860), vec2(0.805,0.740), st);
+      else uv = mix(vec2(0.237,0.997), vec2(0.488,0.893), st);
+      layer = 10.0;
+      cutoff = 0.28;
+      sunburn *= mix(vec3(0.94,1.02,0.9),vec3(1.36,0.82,0.58),smoothstep(0.68,0.97,seed));
+    } else if (kind == 1u) {
+      if (seed < 0.54) uv = mix(vec2(0.08,0.939), vec2(0.24,0.109), st);
+      else uv = mix(vec2(0.711,0.89), vec2(0.846,0.10), st);
+      layer = 9.0;
+      cutoff = 0.48;
+      sunburn *= vec3(0.62,0.92,0.59);
+    } else if (kind == 2u) {
+      uv = mix(vec2(0.515,0.654), vec2(0.842,0.042), st);
+      layer = 11.0;
+      cutoff = 0.46;
+      sunburn *= mix(vec3(0.66,0.83,0.91), vec3(2.42,0.66,0.29),smoothstep(0.72,0.94,seed));
+    } else {
+      uv = mix(vec2(0.707,0.730),vec2(0.939,0.394),st);
+      layer = 12.0;
+      cutoff = 0.47;
+      sunburn = mix(vec3(0.66,0.21,0.098),vec3(1.40,0.66,0.26),seed);
+    }
+    vec4 leaf = texture(materials, vec3(uv, layer));
+    float lod = max(0.0, log2(length(fwidth(uv)) * 1024.0));
+    if (leaf.a < cutoff * mix(1.0,0.41,smoothstep(1.8,5.6,lod))) discard;
+    vec3 green = leaf.rgb * leaf.rgb * sunburn;
+    vec3 grey = vec3(dot(green, vec3(0.30, 0.59, 0.11)));
+    s.tint = mix(grey, green, 0.63) * vec3(0.78,0.82,0.91);
+    s.open = (kind == 3u) ? 0.75 : 0.28 + 0.68 * smoothstep(0.0,0.82,skin.y);
+    s.rough = kind == 3u ? 0.43 : 0.64;
+    s.stuff = kind == 3u ? 0.0 : 2.0;
+  }
 #else
   #ifndef OUTSIDE
   // The driver sees only the bonnet. Keep the whole shell in shadow passes.
@@ -365,6 +416,24 @@ void main() {
     s.tint = vec3(mix(0.016, mix(0.010, 0.030, over), fade_out));
     s.rough = 0.24;
     s.stuff = 3.0;
+  }
+  else if (kind == 15u) {
+    vec2 uv = skin + extra * 3.7;
+    vec3 relief = material(uv, 5.0);
+    s.tint = albedo(uv, 4.0) * vec3(0.77,0.74,0.61);
+    s.n = normalize(s.n + (relief.xyx - 0.5) * 0.63);
+    s.open = 0.71 * relief.b;
+  }
+  else if (kind == 16u) {
+    vec2 p = skin + 0.08 * (extra - 0.5);
+    float r = length(p);
+    float a = atan(p.y,p.x);
+    float grain = sin(r * (104.0 + extra * 63.0) + 2.8 * cos(a*3.0) * r);
+    float cut = smoothstep(0.17,0.94,r) * smoothstep(0.998,1.0,cos(a*5.0+r*0.52));
+    vec3 end = mix(vec3(0.16,0.079,0.028),vec3(0.45,0.273,0.125),extra);
+    s.tint = mix(end,vec3(0.037,0.024,0.019),smoothstep(0.82,0.92,r));
+    s.tint *= (0.79 + 0.11 * grain) * (1.0 - cut * 0.83);
+    s.open = 0.76;
   }
   else if (kind == 10u) {
     if (start_lights < 0.0 || start_lights > 4.0 * extra + 0.5) {

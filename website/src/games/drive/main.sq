@@ -43,7 +43,7 @@ const the_lights: U32 = 11   // six centres with brake, six headings with half l
 const solid: U32 = 0
 const tree: U32 = 1
 const far_tree: U32 = 2
-const grass: U32 = 3
+const understory: U32 = 3
 const seen: U32 = 1
 const near_shadow: U32 = 2
 const mid_shadow: U32 = 4
@@ -63,10 +63,11 @@ const tuft: U32 = 262
 const shell: U32 = 272
 const wheel_mesh: U32 = 278
 const glass: U32 = 284
-const claw: U32 = 266
+const claw: U32 = 267
 const strips: U32 = 300
 const fences: U32 = 400
-const meadows: U32 = 500
+const patches: U32 = 700
+const layers: U32 = 5
 const woods: U32 = 600
 const near_woods: U32 = 599
 
@@ -204,6 +205,10 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self fir (plants.fir ())
     out := send_shape self fir_card (plants.card ())
     out := send_shape self tuft (plants.tuft ())
+    out := send_shape self (tuft + 1) (plants.bush true)
+    out := send_shape self (tuft + 2) (plants.bush false)
+    out := send_shape self (tuft + 3) (plants.litter ())
+    out := send_shape self (tuft + 4) (land.rock ())
     for i in 0..fleet.count:
       let type_of_car = fleet.spec i
       out := send_shape self (shell + i) (body.car type_of_car)
@@ -244,7 +249,8 @@ func load (state: own State): (State, #[U32]) =>
       if i % 12 == n - 24:
         out := send_shape self (strips + i) (land.strip state.road state.hills (i * stretch) stretch)
         out := send_shape self (fences + i) (land.rails state.road state.hills (i * stretch) stretch)
-        out := send_herd self (meadows + i) (land.grass state.road state.hills (i * stretch) stretch)
+        for layer in 0..layers:
+          out := send_herd self (patches + i * layers + layer) (land.scatter state.road state.hills (i * stretch) stretch layer)
   state.loaded := self + 1
   if state.loaded == steps_to_load:
     state := line_up self
@@ -752,8 +758,12 @@ func draws (state: State) -> (view: View): #[U32] =>
     out := draw self solid (strips + i) no_herd no_model ((if shows then seen else 0) | mirror) 0 0 0.0
     let shade = (if far < 60.0 then near_shadow else 0) | (if far < 90.0 then mid_shadow else 0) | (if far < 260.0 then far_shadow else 0)
     out := draw self solid (fences + i) no_herd no_model ((if shows then seen else 0) | shade | mirror) 0 0 0.0
-    if shows and far < 68.0:
-      out := draw self grass tuft (meadows + i) no_model seen 0 0 0.0
+    if far < 88.0:
+      for layer in 0..layers:
+        let range = if layer == 3 then 46.0 else if layer == 2 or layer == 4 then 88.0 else 68.0
+        let cast = if layer == 2 or layer == 4 then shade & (near_shadow | mid_shadow) else 0
+        let visible = if shows and far < range then seen else 0
+        out := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast) 0 0 0.0
   out := draw self tree fir near_woods no_model (seen | near_shadow | mid_shadow | headlight) 0 0 0.0
   for i in 0..state.flock.length:
     if word state.flock i > 0:

@@ -21,6 +21,12 @@ pub const water: U32 = 7
 pub const rubber: U32 = 8
 pub const mesh: U32 = 9
 pub const signal: U32 = 10
+pub const tail: U32 = 11
+pub const plate: U32 = 12
+pub const badge: U32 = 13
+pub const stone: U32 = 14
+pub const timber: U32 = 15
+pub const end_grain: U32 = 16
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 
@@ -135,10 +141,3 @@ pub func weave_card (shape: own Shape): Shape =>
   let first = max 4 shape.count - 4
   shape := triangle self first (first + 1) (first + 2)
   return triangle shape first (first + 2) (first + 3)
-
-pub const tail: U32 = 11
-pub const plate: U32 = 12
-pub const badge: U32 = 13
-pub const stone: U32 = 14
-pub const timber: U32 = 15
-pub const flag: U32 = 16

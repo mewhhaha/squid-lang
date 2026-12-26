@@ -53,6 +53,11 @@ race has no catch-up boost or scripted finish.
 
 ## Materials
 
+[plants.sq](plants.sq) builds firs, grass clumps, arching ferns and
+broadleaf shrubs. The ground cover, logs and rocks follow the banks in
+[land.sq](land.sq). Each road section has its own patches, so smaller
+details can drop out with distance.
+
 The game serves local WebP textures prepared from [CC0 Poly Haven
 assets](https://polyhaven.com/license). Each ground or bark relief map packs
 the X and Y tangent-space normals with ambient occlusion. Plant maps combine
@@ -64,6 +69,7 @@ were made for this example.
 - [Pine Bark](https://polyhaven.com/a/pine_bark), Dimitrios Savva
 - [Mossy Rock](https://polyhaven.com/a/mossy_rock), Rob Tuytel
 - [Fir Tree 01](https://polyhaven.com/a/fir_tree_01), [Fern 02](https://polyhaven.com/a/fern_02) and [Grass Medium 01](https://polyhaven.com/a/grass_medium_01), Rob Tuytel and Rico Cilliers
+- [Small Tree 02](https://polyhaven.com/a/tree_small_02) and [Shrub 01](https://polyhaven.com/a/shrub_01), Rico Cilliers
 
 ## Wet glass and sound
 

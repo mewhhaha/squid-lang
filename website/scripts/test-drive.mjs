@@ -6,7 +6,8 @@ import { loadGuest } from "../src/games/guest.ts";
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
 const fleet = Array.from({ length: 18 }, (_, i) => 272 + i);
-const meshes = new Set([268, 269, 270, ...fleet]);
+const meshes = new Set([260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, ...fleet]);
+const vegetation = new Set();
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.555];
 let ready = false;
@@ -14,6 +15,20 @@ for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
     ready = words[0] !== 0;
     for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
+      if (words[i] === 3 && words[i + 2] >= 700) {
+        const plants = new Float32Array(
+          words.buffer,
+          words.byteOffset + 4 * (i + 3),
+          words[i + 1] - 1,
+        );
+        assert.equal(plants.length % 4, 0);
+        assert(plants.every(Number.isFinite));
+        if (plants.length) vegetation.add((words[i + 2] - 700) % 5);
+        for (let j = 0; j < plants.length; j += 4) {
+          const size = Math.floor(plants[j + 3]) / 1024;
+          assert(size > 0 && size < 2.2);
+        }
+      }
       if (words[i] === 1 && meshes.delete(words[i + 2])) {
         const vertices = words[i + 3] / 8;
         assert(vertices > 0 && Number.isInteger(vertices));
@@ -35,6 +50,7 @@ for (let batch = 0; batch < 64; batch++) {
 }
 assert(ready);
 assert.equal(meshes.size, 0);
+assert.equal(vegetation.size, 5);
 
 const debris = new Set();
 let tracks = 0;
@@ -155,5 +171,5 @@ assert(frame(0, 128).speed < 0.1);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5]));
 assert(tracks > 100);
 console.log(
-  "ok    fleet, wheelbases, lights, driver, wet glass, wheel spray, tyre tracks, shifts, instruments, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    forest, fleet, wheelbases, lights, driver, wet glass, wheel spray, tyre tracks, shifts, instruments, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

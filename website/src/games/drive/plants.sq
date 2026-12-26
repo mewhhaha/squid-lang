@@ -84,22 +84,67 @@ pub func card (_: Unit): shape.Shape =>
   out := corner self (vec (-0.25) 1.0 0.0) front 0.0 1.0 made
   return shape.weave_card out
 
-// Grass and ferns share one stand buffer. The seed picks one of the
-// species in solid.vert. Each frond bends back under its own weight.
+// The shapes below share the understory program. The material kinds
+// 0-3 select grass, fern, broadleaf stems and fallen leaves.
 pub func tuft (_: Unit): shape.Shape =>
   let out = shape.blank ()
-  for b in 0u32..6u32:
-    let (s, c) = sin_cos (U32.to_f32 b * 2.4)
+  let made = stuff 0xffffff 0.71 0.0 0 0.0
+  for i in 0u32..3u32:
+    let (s,c) = sin_cos (U32.to_f32 i * 2.0943951)
+    let side = vec c 0.0 s
+    let facing = vec (0.0 - s) 0.0 c
+    let root = facing * 0.094
+    let tip = root + up * (0.68 - 0.07 * U32.to_f32 i) + facing * 0.15
+    let n = facing * 0.34 + up
+    out := corner self (root - side * 0.53) n 0.0 0.0 made
+    out := corner self (root + side * 0.53) n 1.0 0.0 made
+    out := corner self (tip + side * 0.56) n 1.0 1.0 made
+    out := corner self (tip - side * 0.56) n 0.0 1.0 made
+    out := shape.weave_card self
+  return out
+
+// Bracken arches out from a single root. Shrubs carry smaller shoots
+// further up the stem, arranged in a spiral around it.
+pub func bush (fern: Bool): shape.Shape =>
+  let out = shape.blank ()
+  let count = if fern then 8u32 else 15u32
+  let made = stuff 0xffffff 0.69 0.0 (if fern then 1 else 2) 0.0
+  for b in 0..count:
+    let (s, c) = sin_cos (U32.to_f32 b * 2.4 + chance b 0 * 0.33)
     let first = out.count
-    let high = 0.59 + 0.42 * chance b 2
+    let tier = U32.to_f32 b / U32.to_f32 count
+    let width = if fern then 0.135 else 0.17 - tier * 0.043
+    let high = (0.51 + 0.55 * chance b 2) * (if fern then 0.84 + tier * 0.29 else 0.44)
+    let radius = (0.62 + 0.40 * chance b 1) * (if fern then 0.96 - tier * 0.54 else 0.69 - tier * 0.42)
     let reach = vec c 0.0 s
+    let across = vec (0.0 - s) (0.56 * chance b 9 - 0.28) c
+    let root = if fern then up * (-0.012) else up * (tier * 0.76) + reach * 0.043
+    let steps = if fern then 4u32 else 3u32
+    for j in 0..steps:
+      let t = U32.to_f32 j / U32.to_f32 (steps - 1)
+      let h = if fern then high * t * (2.1 - (1.84 - 0.69 * tier) * t) else high * t * (1.2 - t * 0.26)
+      let p = root + reach * (t * radius) + up * h
+      let normal = reach * (1.0 - t) + up * (0.42 + t)
+      out := corner self (p - across * width) (normal - across * 0.23) 0.0 t made
+      out := corner self (p + across * width) (normal + across * 0.23) 1.0 t made
+    out := weave self first steps 2 false
+  return out
+
+pub func litter (_: Unit): shape.Shape =>
+  let out = shape.blank ()
+  let made = stuff 0xffffff 0.45 0.0 3 0.0
+  for b in 0u32..4u32:
+    let first = out.count
+    let (s,c) = sin_cos (chance b 7 * 6.2831853)
+    let p = vec (chance b 2 - 0.5) (chance b 3 * 0.039) (chance b 5 - 0.5)
+    let reach = vec c (chance b 8 * 0.12) s
     let across = vec (0.0 - s) 0.0 c
-    let blade = stuff 0xffffff 0.7 0.0 0 0.0
-    for j in 0u32..3u32:
-      let t = U32.to_f32 j * 0.5
-      let p = reach * (t * (0.65 + 0.3 * chance b 1)) + up * (high * (1.96 * t - 1.18 * t * t))
-      let normal = reach * (1.0 - t) + up * (0.36 + t)
-      out := corner self (p - across * 0.125) normal 0.0 t blade
-      out := corner self (p + across * 0.125) normal 1.0 t blade
+    let size = 0.26 + 0.20 * chance b 11
+    for i in 0u32..3u32:
+      let x = U32.to_f32 i - 1.0
+      let offset = across * (x * size * 0.34) + up * (abs x * 0.019)
+      let n = up - across * (x * 0.38)
+      out := corner self (p + offset) n (x * 0.5 + 0.5) 0.0 made
+      out := corner self (p + offset + reach * size) n (x * 0.5 + 0.5) 1.0 made
     out := weave self first 3 2 false
   return out

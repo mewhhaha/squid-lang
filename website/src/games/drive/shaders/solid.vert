@@ -55,14 +55,28 @@ void main() {
   p.xz += place.y * high * vec2(fract(seed * 37.0) - 0.5, fract(seed * 103.0) - 0.5) * 0.058;
   n = normalize(vec3(-to.x, 0.0, -to.z));
   #elif defined(GRASS)
-  float high = floor(stand.w) / 256.0;
-  // The tufts shrink into the ground before they are too small to see.
-  float gone = 1.0 - smoothstep(23.0, 43.0, distance_xz);
-  bool fern = seed < 0.32;
-  p.xz = spin * p.xz * high * (fern ? 1.05 : 0.52);
-  p.y *= high * gone;
-  p += stand.xyz;
-  n = normalize(vec3(0.0, 1.0, 0.0) + vec3(spin * n.xz, 0.0).xzy * 0.35);
+  float high = floor(stand.w) / 1024.0;
+  bool stone = trait.z == 14u;
+  bool litter = trait.z == 3u;
+  bool shrub = trait.z == 2u;
+  bool chip = stone && high < 0.13;
+  float end = litter || chip ? 20.0 : (shrub || stone ? 60.0 : 42.0);
+  float gone = 1.0 - smoothstep(end * 0.62, end, distance_xz);
+  if (stone) {
+    vec3 scale = vec3(0.66 + seed * 0.79, 0.39 + fract(seed * 78.9) * 0.68,
+                      0.61 + fract(seed * 81.1) * 0.59);
+    p.xz += p.y * vec2(fract(seed*12.7), fract(seed*31.4)) * 0.37;
+    p.y += place.z * (fract(seed*18.31)-0.5) * 0.31;
+    p *= scale;
+    n = normalize(n / scale);
+  } else if (!litter) {
+    p.xz *= 0.81 + fract(seed * 27.1) * 0.54;
+    p.y *= 0.82 + fract(seed * 53.0) * 0.38;
+    p.xz += p.y * vec2(fract(seed * 9.91) - 0.5, fract(seed * 29.8) - 0.5) * 0.28;
+  }
+  p.xz = spin * p.xz;
+  p = stand.xyz + p * (high * gone);
+  n.xz = spin * n.xz;
   #else
   float high = floor(stand.w) / 16.0;
   #ifndef CAPTURE
@@ -79,7 +93,7 @@ void main() {
   #endif
   old = p;
   #ifdef GRASS
-  float bend = place.y * place.y * high * 0.22 * gone;
+  float bend = stone || litter ? 0.0 : place.y * place.y * high * 0.085 * gone;
   #else
   float bend = place.y * place.y * min(1.0, high) * 0.10;
   #endif

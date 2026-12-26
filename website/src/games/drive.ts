@@ -73,6 +73,8 @@ const MATERIALS = [
   "needles",
   "fern",
   "grass",
+  "sprig",
+  "birch",
 ].map((name) => new URL(`./drive/materials/${name}.webp`, import.meta.url).href);
 
 // Every sampler has a place of its own, so textures are bound once.
