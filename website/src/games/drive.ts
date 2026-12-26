@@ -334,7 +334,7 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(284);
   #models = new Float32Array();
-  #condition = new Float32Array(120);
+  #condition = new Float32Array(264);
   #seat = 1;
   #limiter = 7600;
   #column = false;
@@ -1195,6 +1195,7 @@ class Painter {
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
           gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
+          gl.uniform4fv(program.at("scuffs[0]"), this.#condition, 120 + 24 * car, 24);
         }
       }
       const { coat, badge } = draw;

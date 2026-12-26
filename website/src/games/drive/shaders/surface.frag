@@ -31,6 +31,7 @@ uniform sampler2D chart;
 uniform vec4 coat;   // the car's colour; w: how hard it brakes
 uniform mat4 model;
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
+uniform vec4 scuffs[6]; // start, end, height, paint removed
 uniform vec4 condition; // wheel angle, mud on each side, lateral acceleration
 uniform vec4 badge;  // the car's second colour; w: its number
 
@@ -192,6 +193,13 @@ float race_number(vec2 p) {
   return min(1.0, digit_ink(p, tens) + digit_ink(p - vec2(1.0, 0.0), badge.w - tens * 10.0));
 }
 
+// Keep distinct front and rear hits apart. Where two marks overlap,
+// favour the deeper cut. A clean patch never hides a scored one.
+float coverage_at(vec4 scar, float z) {
+  float edge = min(z-scar.x,scar.y-z);
+  return scar.w * smoothstep(-0.25,0.07,edge);
+}
+
 // Enamel, mouldings, panel joints and a simple period door number.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
@@ -263,6 +271,37 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     s.n = normalize(s.n + (grainy.xyy-0.5) * 0.21 * dirt);
     s.rough = mix(s.rough,0.72-0.13*spray.g,dirt);
     if (dirt > 0.69) s.stuff = 0.0;
+    vec4 scar = q.x > 0.0 ? scuffs[0] : scuffs[3];
+    vec4 nose = q.x > 0.0 ? scuffs[1] : scuffs[4];
+    vec4 tail = q.x > 0.0 ? scuffs[2] : scuffs[5];
+    if (coverage_at(nose,q.z)>coverage_at(scar,q.z)) scar = nose;
+    if (coverage_at(tail,q.z)>coverage_at(scar,q.z)) scar = tail;
+    if (scar.w > 0.001 && flank > 0.25) {
+      // The two raised ribs polish off streaks of mud, then cut into
+      // the finish. Broken ends and thin lines follow the slide.
+      float span = min(q.z-scar.x,scar.y-q.z);
+      float y = q.y - scar.z - 0.013*q.z + 0.004*(spray.g-0.5);
+      vec3 cut = texture(clouds,vec2(q.z*0.36+1.6,y*18.7)).rgb;
+      float pressure = smoothstep(-0.15,0.12,span + (cut.g-0.5)*0.46)
+        * smoothstep(0.25,0.76,flank) * sqrt(scar.w);
+      float ridge = abs(y)-0.098;
+      float width = 0.023 + 0.042 * scar.w;
+      float band = 1.0-smoothstep(0.0,width,abs(ridge) + 0.054*(cut.b-0.52));
+      // Fine grooves sit in the wider abrasion. Soften them according
+      // to their projected width and break them up along the door.
+      float pixel = max(0.0015,fwidth(y));
+      float dist = min(abs(ridge-0.014),abs(ridge+0.006)) + 0.002*(grainy.r-0.5);
+      float groove = (1.0-smoothstep(0.001,0.0027+pixel,dist)) * min(1.0,0.005/pixel);
+      groove *= smoothstep(0.22,0.62,cut.r-0.22*grainy.b);
+      float streak = pressure * max(band * smoothstep(0.18,0.46,cut.g),groove);
+      float raw = max(groove,smoothstep(0.53,0.70,cut.r*0.89+grainy.b*0.21));
+      vec3 exposed = mix(vec3(0.014,0.012,0.009),vec3(0.59,0.55,0.51),raw);
+      if (trabi) exposed = mix(vec3(0.067,0.034,0.013),vec3(0.34,0.20,0.093),raw);
+      s.tint = mix(s.tint,exposed,streak * (0.50 + 0.49*scar.w));
+      s.rough = mix(s.rough,0.67-raw*0.43,streak);
+      s.n = normalize(s.n + vec3(0,(cut.g-0.5)*0.34*streak,0));
+      if (streak > 0.6) s.stuff = trabi ? 0.0 : raw*0.79;
+    }
   }
   if (length(at) < 9.0) {
     vec2 drop = (q.xz + q.y * vec2(0.65, 0.89)) * 48.0;

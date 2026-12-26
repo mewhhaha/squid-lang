@@ -315,13 +315,20 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   );
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, 120);
+  assert.equal(condition.length, 264);
   assert(condition.every(Number.isFinite));
   assert.equal(condition[0], head[29]);
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 21 && cues.every(Number.isFinite));
+  assert(cues.length === 26 && cues.every(Number.isFinite));
+  assert(Math.abs(cues[21]) <= 1 && (cues[22] === 0 || cues[22] === 1));
+  assert(cues[23] >= 0 && cues[23] <= 1 && Math.abs(cues[24]) <= 1 && cues[25] >= 0);
+  for (let k = 120; k < condition.length; k += 4) {
+    const [low, high, height, wear] = condition.subarray(k, k + 4);
+    assert(wear >= 0 && wear <= 1 && low <= high);
+    if (wear) assert(height >= 0.289 && height <= 0.731);
+  }
   assert(cues[20] === 0 || cues[20] === 1);
   assert(cues[17] >= 0 && cues[17] <= 1);
   assert(Math.abs(cues[18]) <= 1 && cues[19] > 0.87 && cues[19] < 1.18);
@@ -427,6 +434,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     changing: condition[26],
     reach: condition[27],
     intercom: cues[9],
+    grinding: cues[23],
     choice,
     eye: head.subarray(4, 7),
     turn: head[29],
@@ -519,6 +527,8 @@ const muddy = frame().condition;
 assert(muddy[1] > 0.025 && muddy[2] > 0.025);
 assert(Math.abs(muddy[1] - muddy[2]) > 0.002);
 const recovery = frame(0, 128, true);
+assert.deepEqual(recovery.condition.subarray(120, 128), muddy.subarray(120, 128));
+assert.equal(recovery.grinding, 0);
 assert(recovery.speed < 0.1);
 assert(
   Math.abs(recovery.condition[1] - muddy[1]) < 0.005 &&

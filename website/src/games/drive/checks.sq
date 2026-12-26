@@ -460,9 +460,41 @@ func check_edge (): Unit ! { test.Test } =>
   let steel = @copy road
   if steel.bend.length > 12:
     steel.bend[12] := -0.02
-  let rail = motion.fenced steel slide
+  let rail = motion.fenced steel (@copy slide)
   use test.holds "steel gives a stronger rebound" (rail.vx < bank.vx and bank.vx < 0.0)
   use test.holds "bank has more drag" (rail.vz > bank.vz and rail.vz < 18.0)
+  use test.holds "soft shoulder leaves enamel intact" (bank.paint_left.door.wear == 0.0 and bank.rub.grind == 0.0 and not bank.rub.steel)
+  use test.holds "left shoulder impact" (rail.rub.steel and rail.rub.pan < -0.9 and rail.rub.grind > 0.1)
+  use test.holds "scraped flank" (rail.paint_left.door.wear > 0.0 and rail.paint_right.door.wear == 0.0)
+  use test.holds "paint follows the height of the beam" (rail.paint_left.door.height > 0.28 and rail.paint_left.door.height < 0.74)
+  use test.holds "mark surrounds point" (rail.paint_left.door.low < rail.rub.along and rail.paint_left.door.high > rail.rub.along)
+  if steel.bend.length > 12:
+    steel.bend[12] := 0.02
+  let opposite = motion.put steel 32.0 (0.78 - wall) 1.0 (fleet.spec fleet.trueno)
+  opposite.vx := -4.0
+  opposite.vz := 18.0
+  let right = motion.fenced steel opposite
+  use test.holds "right shoulder impact" (right.rub.steel and right.rub.pan > 0.9 and right.rub.grind > 0.1)
+  use test.holds "other flank" (right.paint_right.door.wear > 0.0 and right.paint_left.door.wear == 0.0)
+  use test.near "symmetric scrape" 0.001 rail.rub.grind right.rub.grind
+  if steel.bend.length > 12:
+    for k in 8..17:
+      if k < steel.bend.length:
+        steel.bend[k] := -0.02
+  let first = motion.put steel 32.0 (wall - 1.20) 1.0 (fleet.spec fleet.trueno)
+  first.yaw := 0.25
+  first.vx := 6.0
+  first.vz := 18.0
+  let marked = motion.fenced steel first
+  use test.holds "front corner" (marked.paint_left.nose.wear > 0.0 and marked.paint_left.nose.low > 0.76)
+  let second = motion.put steel 32.0 (wall - 1.20) 1.0 (fleet.spec fleet.trueno)
+  second.paint_left := marked.paint_left
+  second.yaw := -0.25
+  second.vx := 6.0
+  second.vz := 18.0
+  let both = motion.fenced steel second
+  use test.holds "rear corner" (both.paint_left.tail.wear > 0.0 and both.paint_left.tail.high < -0.76)
+  use test.holds "two corner hits spare the door" (both.paint_left.nose.wear > 0.0 and both.paint_left.door.wear == 0.0)
   return ()
 
 io test_edge (): test.Report => test.run check_edge

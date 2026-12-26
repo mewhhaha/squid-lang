@@ -136,6 +136,12 @@ outsides of fast bends give a more elastic hit than the open bank.
 The open bank uses a continuous soft boundary at the post line.
 Individual trees, posts, people and logs are scenery.
 
+Impacts pan towards the contact point. Frictional work against steel
+drives a sustained scraping sound and two cosmetic streaks at the
+height of the rail. Each side keeps separate marks on the door and
+the two corners, even after recovery. The Trabant shows brown composite under the
+paint. Starting a new race restores the finish.
+
 The opponents steer, brake and accelerate through the same tyre model.
 They choose a passing side, hold it while the cars overlap, and reduce
 their corner speed to leave a lane free. Driver pace targets differ. The
@@ -250,8 +256,8 @@ beads until fresh rain dilutes them or the blades carry them away.
 [sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
 noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
 original sound effects generated with OpenAI Sound. The local `forest.mp3`
-contains looped idle, intake, exhaust, rain, gravel and crowds, plus
-individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
+contains looped idle, intake, exhaust, rain, gravel, crowd and steel
+scrape sounds, plus individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
 pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
 

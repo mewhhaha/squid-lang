@@ -716,6 +716,8 @@ func race (state: own State) -> (told: Told): State =>
     set.gone := gone
     set.soil_left := cars[0].soil_left
     set.soil_right := cars[0].soil_right
+    set.paint_left := cars[0].paint_left
+    set.paint_right := cars[0].paint_right
     cars[0] := set
     state.turn_key := 0.0
     for j in 0u32..4u32:
@@ -1168,7 +1170,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 120
+  let condition: #[F32] = Array.with_capacity 264
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   // One identical lever motion for the outside and cockpit views.
@@ -1191,6 +1193,10 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       condition := self.extend #[low.y, low.z, slope.y, slope.z]
     else:
       condition := self.extend #[0.0, 0.0, 0.0, 0.0]
+  for car in state.cars:
+    for side in #[car.paint_left, car.paint_right]:
+      for patch in #[side.door, side.nose, side.tail]:
+        condition := self.extend #[patch.low, patch.high, patch.height, patch.wear]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)
@@ -1217,6 +1223,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if state.manual then 1.0 else 0.0,
     if state.mode == $Garage then 0.0 else crowd, position, pitch,
     if state.assisted then 1.0 else 0.0,
+    me.rub.pan, if me.rub.steel then 1.0 else 0.0,
+    me.rub.grind, clamp (-1.0) 1.0 (0.0 - me.rub.cross * 2.0 / me.chassis.width), me.rub.pace,
   ])
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:
