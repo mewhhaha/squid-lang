@@ -15,12 +15,15 @@ pub const resting: Grip = $Grip { left: neutral, right: neutral }
 // is short, then the strokes alternate with a little overlap.
 pub func contact (wheel: F32) -> (side: F32): (F32, F32) =>
   let push = wheel * side > 0.0
-  let t = abs wheel
+  // Feed a fresh grip before the lower hand reaches the lap.
+  // Scale the entire push-pull cycle, keeping a 1:1 working stroke.
+  let stroke = 0.77
+  let t = abs wheel / stroke
   let start = if push then 2.26 else 1.03
   let cycle = max 0.0 (floor ((t - start) / 2.46))
   let x = clamp 0.0 1.0 ((t - start - 2.46 * cycle) / 1.07)
   let y = if push then clamp 0.0 1.0 ((t - 0.24) / 0.67) else 0.0
-  let reset = 1.90*smoothstep 0.0 1.0 y + 2.46*(cycle+smoothstep 0.0 1.0 x)
+  let reset = stroke * (1.90*smoothstep 0.0 1.0 y + 2.46*(cycle+smoothstep 0.0 1.0 x))
   let open = smoothstep 0.0 0.14 (max (x*(1.0-x)) (y*(1.0-y)))
   return (wheel + (if wheel < 0.0 then reset else 0.0 - reset), open)
 
@@ -46,3 +49,34 @@ pub func turn (hands: Grip) -> (steer: F32) -> (dt: F32): Grip =>
     left: move hands.left l (a * slip) dt,
     right: move hands.right r (b * slip) dt,
   }
+
+// The hand nearest the tunnel can use either lever. Reach is the
+// trip from rim to lever, across is the transfer between the two,
+// and stroke is the rotation of the handbrake about its pivot.
+pub type Linkage is data = $Linkage { reach: F32, across: F32, stroke: F32, tap: F32 }
+pub const idle: Linkage = $Linkage { reach: 0.0, across: 0.0, stroke: 0.0, tap: 0.0 }
+
+// A tap can be shorter than the trip from rim to lever. Play one
+// complete pull for that gesture. The tyre solver still receives the
+// actual button duration. A shift in progress has use of the hand.
+pub func operate (r: own Linkage) -> (shift: Bool) -> (pull: Bool) -> (dt: F32): Linkage =>
+  if pull and r.tap <= 0.0 and r.stroke == 0.0:
+    r.tap := 0.218
+  let brake = not shift and (pull or r.tap > 0.0)
+  if shift:
+    if not pull:
+      r.tap := 0.0
+  else:
+    r.tap := max 0.0 (self - dt)
+  if shift or brake:
+    let to = if brake then 1.0 else 0.0
+    let step = dt * (if brake then 7.2 else 9.81)
+    r.across := if r.reach == 0.0 then to else self + clamp (0.0-step) step (to-self)
+    r.reach := min 1.0 (self+step)
+  else if r.stroke <= 0.0:
+    r.reach := max 0.0 (self-4.15*dt)
+  if brake and r.across*r.reach >= 0.985:
+    r.stroke := min 1.0 (self+dt*14.5)
+  else:
+    r.stroke := max 0.0 (self-dt*18.5)
+  return r

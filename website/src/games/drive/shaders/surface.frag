@@ -962,6 +962,7 @@ void main() {
     s.rough = 0.52 - 0.19 * wire;
     s.stuff = 0.24;
   }
+  else if (kind == 49u) s.open = 0.82;
   else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u)) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
     if (kind >= 40u) st = skin * vec2(0.25,0.22);

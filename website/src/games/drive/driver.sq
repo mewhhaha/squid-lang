@@ -2,7 +2,7 @@
 // each grip, +x outwards, +y along the rim, +z through the wheel.
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
-import { Shape, blank, corner, rod, stuff, turned, weave } from "./shape"
+import { Shape, blank, corner, rod, rounded, stuff, turned, weave } from "./shape"
 
 const leather = stuff 0x222029 0.65 0.0 8 0.0
 const patch = stuff 0xd2c7af 0.60 0.0 10 1.0
@@ -229,7 +229,37 @@ pub func handle (out: own Shape) -> (kind: U32) -> (outside: Bool): Shape =>
   out := turned self (profile ring outside) sides steel
   return turned out (profile end outside) (if outside then 14 else 24) knob
 
+// Upright fly-off handbrake. Both viewing distances use millimetres
+// from the centre of its pivot. The pivot, side plates and bracket
+// are fixed while the grip and shaft rotate through the same arc.
+func handbrake (out: own Shape) -> (outside: Bool): Shape =>
+  let plate = stuff 0x343841 0.39 0.68 17 0.0
+  let bolt = stuff 0xb9b8ad 0.25 0.82 17 0.0
+  let post = stuff 0x36393c 0.32 0.78 17 1.0
+  let steel = stuff 0xa39e92 0.26 0.87 17 1.0
+  let ring = stuff 0xd14318 0.31 0.59 17 1.0
+  let grip = stuff 0x18181e 0.62 0.0 17 1.0
+  let sides = if outside then 12u32 else 20u32
+  let up = vec 0.0 1.0 0.0
+  let across = vec 1.0 0.0 0.0
+  out := rounded self (vec 0.0 (-63.0) 0.0) 36.0 12.0 76.0 6.0 plate
+  for sign in #[-1.0,1.0]:
+    let edge = across*sign
+    out := rounded self (vec (sign*15.0) (-19.0) 0.0) 4.0 38.0 25.0 3.0 plate
+    out := rod self (edge*18.0) (edge*24.0) 10.0 10.0 6 bolt
+    out := rod self (edge*24.0) (edge*24.6) 10.0 0.0 6 bolt
+  out := rod self (across*(-19.5)) (across*19.5) 9.0 9.0 12 bolt
+  out := rod self (up*(-10.0)) (up*203.0) 10.4 7.5 sides post
+  out := rod self (up*200.0) (up*227.0) 7.3 14.0 sides steel
+  out := rod self (up*223.0) (up*228.0) 14.1 18.3 sides ring
+  out := rod self (up*228.0) (up*235.0) 18.3 18.8 sides grip
+  out := rod self (up*235.0) (up*356.0) 18.8 18.8 sides grip
+  out := rod self (up*356.0) (up*361.0) 18.8 18.7 sides ring
+  out := rod self (up*361.0) (up*365.0) 18.7 14.0 sides post
+  return rod out (up*365.0) (up*366.0) 14.0 0.0 sides steel
+
 func arms (out: own Shape) -> (outside: Bool): Shape =>
+  out := handbrake self outside
   for side in #[-1.0, 1.0]:
     out := fingers self side outside
     out := thumb self side outside
@@ -240,7 +270,7 @@ func arms (out: own Shape) -> (outside: Bool): Shape =>
 pub func hands (out: own Shape): Shape => arms (column out) false
 
 // One shared mesh for the entire field. Keep the cockpit's grip
-// coordinates and joint numbers. Material 40..46 distinguishes these
+// coordinates and joint numbers. Materials 40..46 and 49 distinguish these
 // millimetre-based parts from the rest of the car, which is in metres.
 pub func figure (_: Unit): Shape =>
   let out = arms (blank ()) true

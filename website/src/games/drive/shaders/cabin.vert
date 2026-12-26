@@ -36,7 +36,9 @@ void main() {
     mat2 turn = rotation(angle);
     vec2 lever = travel(gears.xyz,columnShift);
     vec3 hub = vec3(236.0,-12.0,lever.x);
-    if (trait.z == 11u) {
+    if (trait.z == 17u) {
+      parking_lever(p,n,cluster.x,trait.w == 255u);
+    } else if (trait.z == 11u) {
       if (!columnShift) {
         gl_Position = vec4(2.0,2.0,2.0,1.0);
         return;

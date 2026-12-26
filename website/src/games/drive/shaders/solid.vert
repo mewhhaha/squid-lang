@@ -232,7 +232,8 @@ void main() {
       p += joint + (knob-joint-vec3(0,0.247,0))*follow;
     } else {
       if (trait.z >= 40u) {
-        steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever);
+        if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u);
+        else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever);
         p *= 0.001;
         p.x = -p.x;
         n.x = -n.x;

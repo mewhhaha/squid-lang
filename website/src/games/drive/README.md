@@ -207,8 +207,17 @@ accepts a continuous position. Neither control reads the racing line.
 The rally rack has a 9.4 to 1 ratio. [rack.sq](rack.sq) moves the hands
 independently. During a long turn, one hand guides the leather while the
 other grips it. Both settle when the driver holds the wheel steady.
-The elbows follow the moving wrists with a fixed arm span. The column
-lever and the fingers use the same path in the exterior and cabin views.
+The palms roll about the rim as the elbows rise, feeding a fresh grip
+before the lower hand reaches the lap. A two-bone solve keeps each cuff
+in line with the forearm. The column lever and the fingers use the same
+path in the exterior and cabin views.
+
+All six rally builds have an upright handbrake. The inboard hand lets go
+of the wheel, wraps the grip and pivots the lever. If a change follows,
+the driver opens the fingers and reaches straight for the selector.
+Gear changes take priority when the controls overlap. Even a short tap
+can play a complete pull. The tyres respond immediately to the actual
+press and release, independently of the animation.
 
 The eye sits relative to the body, independent of front axle load.
 At speed the driver looks ahead along the road and follows the direction

@@ -1427,9 +1427,20 @@ func check_grips (): Unit ! { test.Test } =>
       use test.holds "hand speed" (abs (last.angle - pose.right.angle) < rack.rate*dt + 0.0001)
       use test.holds "change of speed" (abs (last.velocity - pose.right.velocity) < rack.acceleration*dt + 0.0001)
   use test.holds "push then pull" (high > 0.28 and low < -0.75)
-  use test.holds "stay within reach" (high < 0.56 and low > -1.12)
+  use test.holds "stay within reach" (high < 0.34 and low > -0.85)
   use test.holds "feed the rim" (feel > 0.65)
   use test.near "hands at rest" 0.001 0.0 pose.left.angle
+  let hand = rack.idle
+  let peak = 0.0
+  for i in 0u32..151u32:
+    let before = hand.stroke
+    hand := rack.operate self false (i<5) dt
+    if hand.stroke > before:
+      use test.holds "grip before pull" (hand.reach >= 0.985 and hand.across >= 0.985)
+    peak := max peak hand.stroke
+  use test.near "tap pulls lever" 0.0001 1.0 peak
+  use test.near "let go before returning" 0.0001 0.0 hand.stroke
+  use test.near "find the rim" 0.0001 0.0 hand.reach
   use test.near "grip restored" 0.001 0.0 pose.right.open
   return ()
 

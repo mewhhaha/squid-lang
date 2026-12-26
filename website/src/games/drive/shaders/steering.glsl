@@ -31,13 +31,17 @@ vec3 aim_arm(vec3 a, vec3 b, vec3 v) {
 // The elbow tracks downwards and outwards about the line of reach.
 vec3 shoulder_at(float side) { return vec3(side*190.0,-29.0,-512.0); }
 
-vec3 elbow_at(vec3 wrist, float side) {
+vec3 elbow_at(vec3 wrist, float side, vec3 neutral, float align) {
   vec3 shoulder = shoulder_at(side);
   vec3 reach = shoulder - wrist;
   float span = length(reach);
   vec3 axis = reach/span;
   vec3 pole = vec3(side*0.52,-1.0,-0.23);
   vec3 down = normalize(pole-axis*dot(pole,axis));
+  // Share the turn between wrist and shoulder without allowing the
+  // elbow to swing through the chest or rise through the door glass.
+  vec3 target = neutral-axis*dot(neutral,axis);
+  down = normalize(mix(down,target/max(length(target),0.15),align));
   const float arm = 317.0;
   const float forearm = 307.0;
   float at = (span*span + forearm*forearm - arm*arm) / (2.0*span);
@@ -69,18 +73,54 @@ vec3 floor_knob(float side, vec2 lever) {
   return vec3(side*359.0+lever.x,-192.0,-28.0+lever.y);
 }
 
+// x transfers the hand between levers, y pulls the handbrake.
+// z and w are accelerator and service brake travel.
+uniform vec4 pedals;
+
+float handle_pitch() { return mix(0.67,0.43,pedals.y)-0.26; }
+vec3 handle_pivot(float side) {
+  return vec3(250.0*side,rotation(-0.26)*vec2(-451.0,-350.0));
+}
+
+void parking_lever(inout vec3 p, inout vec3 n, float seat, bool moves) {
+  mat2 pitch = rotation(moves ? handle_pitch() : -0.26);
+  p.yz = pitch * p.yz;
+  n.yz = pitch * n.yz;
+  p += handle_pivot(-seat);
+}
+
 void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
                float seat, bool columnShift, vec4 gears, vec4 grips, vec2 lever) {
   vec3 hub = vec3(236.0,-12.0,lever.x);
   bool upper = part.x == 14u;
   bool sleeve = part.x == 9u || upper;
   float side = sleeve ? (part.y > 0u ? 1.0 : -1.0) : sign(p.x);
-  Reach reach = reach_for(side * seat < 0.0 ? gears.w : 0.0,columnShift);
+  float extension = side * seat < 0.0 ? gears.w : 0.0;
+  float crossGate = extension>0.0 ? pedals.x : 0.0;
+  // Open the fingers before the wrist departs either handle.
+  float release = smoothstep(0.0,0.076,min(crossGate,1.0-crossGate));
+  float brake = smoothstep(0.057,0.943,crossGate);
+  Reach reach = reach_for(extension,columnShift);
+  if (brake>0.0) {
+    Reach lower = reach_for(extension,false);
+    reach.across = mix(reach.across,lower.across,brake);
+    reach.forward = mix(reach.forward,lower.forward,brake);
+    reach.lift = mix(reach.lift,lower.lift,brake);
+    reach.spread = mix(reach.spread,lower.spread,brake);
+  }
   float take = reach.across;
   // Let go, lift clear of the rim, then reach for the knob.
   vec3 grip = vec3(side*161.63,58.83,0.0);
   vec3 knob = columnShift ? hub + vec3(rotation(lever.y)*vec2(92.43,-4.61),1.57)
                           : floor_knob(side,lever);
+  vec3 handle = handle_pivot(side) + vec3(0,rotation(handle_pitch())*vec2(296.0,0));
+  vec3 target = mix(knob,handle,brake);
+  float transfer = 4.0*brake*(1.0-brake)*take;
+  // A transfer starts with the same small lift off the knob as a
+  // return to the wheel. Do this before swinging across the tunnel.
+  float spread = max(reach.spread,release*take);
+  reach.lift += (columnShift ? 4.0 : 6.8) * (spread*spread - reach.spread*reach.spread) * (1.0-brake);
+  reach.spread = spread;
   Hold hold = hand_angle(grips,side);
   mat2 wind = rotation(hold.angle);
   // A guiding hand cups the rim lightly. Keep the outside hand
@@ -88,28 +128,43 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   float feed = hold.feed*(1.0-smoothstep(0.0,0.28,gears.w));
   reach.spread = max(reach.spread,0.41*feed);
   vec2 raised = grip.xy + vec2(side*8.0,2.91)*reach.spread*reach.spread;
-  vec3 contact = vec3(mix(wind*raised,knob.xy,take),knob.z*reach.forward-reach.lift-6.0*feed);
+  vec3 contact = vec3(mix(wind*raised,target.xy,take),target.z*reach.forward-reach.lift-6.0*feed);
+  // Come round the back of the upright post. A downshift on release
+  // goes directly to the other lever, clearing the tops of both grips.
+  contact.z += handle.z*brake*smoothstep(0.10,0.46,extension)*(1.0-reach.forward);
+  vec3 over = vec3(side*63.0,129.0,-87.0);
+  // A low gate can sit beside the fingers even once the palm
+  // is over the post. Withdraw into the space behind both levers.
+  if (!columnShift) over += vec3(-side*92.0,0.0,-133.0)*smoothstep(0.39,0.83,brake);
+  contact += over*transfer;
   mat3 palm = mat3(wind);
   if (take > 0.0) {
     contact.x += side*288.0*take*(1.0-take);
     // From a low hold, arc over the knob on the way to second or fourth.
-    if (!columnShift) contact.yz += vec2(210.0,-96.0)*take*(1.0-take);
+    contact.yz += vec2(210.0,-96.0)*take*(1.0-take)*(columnShift ? brake : 1.0);
     // Align the row of knuckles with the actual lever. Convert the
     // floor pivot to this frame before measuring the two angles.
     vec3 shaft = knob - vec3(side*317.0,rotation(-0.26)*vec2(-444.0,-65.0));
     float tilt = -side*0.349-atan(shaft.x,length(shaft.yz));
-    float roll = mix(hold.angle,columnShift ? lever.y-1.663 : tilt,take);
-    mat2 pitch = rotation(columnShift ? 0.0 : atan(shaft.z,shaft.y)*take);
+    float roll = mix(hold.angle,mix(columnShift ? lever.y-1.663 : tilt,-side*0.349,brake),take);
+    mat2 pitch = rotation(mix(columnShift ? 0.0 : atan(shaft.z,shaft.y),handle_pitch(),brake)*take);
     palm = mat3(1,0,0, 0,pitch[0], 0,pitch[1])*mat3(rotation(roll));
     contact += palm*vec3(side*8.0,2.91,0.0)*reach.spread*reach.spread*take;
   }
 
   // Steer the gauntlet from the base of the palm. The cuff and
   // forearm stay on one line even when changing to opposite lock.
+  // Roll the palm about the tangent to the grip as the arm rises.
+  // This retains contact without hinging the wrist sideways.
+  float follow = 1.0-smoothstep(0.0,0.40,extension);
+  float curl = side*clamp(-0.54*(side*hold.angle+0.04),-0.19,0.158)*follow;
+  mat2 twist = rotation(curl);
+  mat3 hinge = mat3(rotation(0.34906585*side));
+  palm = palm * hinge * mat3(twist[0].x,0,twist[0].y, 0,1,0, twist[1].x,0,twist[1].y) * transpose(hinge);
   vec3 original = contact + palm * vec3(vec2(side*234.35,-9.41)-grip.xy, -103.0);
   vec3 outward = normalize(palm*vec3(side*0.40994,-0.51026,-0.75603));
   vec3 joint = original - outward*63.0;
-  vec3 elbow = elbow_at(joint,side);
+  vec3 elbow = elbow_at(joint,side,outward,0.27*follow);
   vec3 axis = normalize(elbow-joint);
   if (sleeve) {
     vec3 cuffX = aim_arm(outward,axis,palm*vec3(side*0.77958,0.62630,0.0));
@@ -142,7 +197,7 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
       if (part.y == 255u) {
         // Clear the inner lip, then close a little tighter around
         // the 601's narrower handle.
-        float lift = reach.spread - (columnShift ? 0.0577*take : 0.0);
+        float lift = reach.spread - (columnShift ? 0.0577*take*(1.0-brake) : 0.0);
         delta += vec3(-30.0*side,3.0,-9.0) * lift * smoothstep(0.27,0.73,row);
       } else if (reach.spread > 0.0) {
         open_finger(delta,n,side,reach.spread,float(part.y),row);

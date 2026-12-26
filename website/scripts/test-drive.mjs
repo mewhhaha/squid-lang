@@ -15,6 +15,7 @@ import {
   BLADES,
   GRIPS,
   GAZE,
+  PEDALS,
   FRAMES_PER_CAR,
   POSE_STRIDE,
 } from "../src/games/drive/view.ts";
@@ -654,7 +655,7 @@ for (let batch = 0; batch < 64; batch++) {
         if (name === 269 || name === 577) {
           const base = name === 577 ? 32 : 0;
           // Palms, sleeves, fingers, column lever, straps and wrist tabs.
-          assert([8, 9, 10, 12, 13, base ? 14 : 11].every((kind) => kinds.has(base + kind)));
+          assert([8, 9, 10, 12, 13, 17, base ? 14 : 11].every((kind) => kinds.has(base + kind)));
           const grips = new Set();
           const forearm = [],
             upperArm = [];
@@ -1028,8 +1029,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, GAZE + 24);
-  for (let k = GAZE; k < condition.length; k += 4) {
+  assert.equal(condition.length, PEDALS + 24);
+  for (let k = PEDALS; k < condition.length; k++) {
+    assert(condition[k] >= 0 && condition[k] <= 1);
+  }
+  for (let k = GAZE; k < PEDALS; k += 4) {
     const [yaw, pitch, roll] = condition.subarray(k, k + 3);
     assert(Math.abs(yaw) < 0.545 && Math.abs(pitch) < 0.123 && Math.abs(roll) < 0.113);
   }
@@ -1299,6 +1303,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     previous: condition[24],
     changing: condition[26],
     reach: condition[27],
+    lever: condition[PEDALS],
+    pull: condition[PEDALS + 1],
+    foot: condition[PEDALS + 3],
     intercom: cues[9],
     grinding: cues[23],
     choice,
@@ -1453,7 +1460,17 @@ assert.equal(frame(0, raise).gear, 2);
 const change = Array.from({ length: 30 }, () => frame());
 assert(change.every((tick) => tick.gear === 2));
 assert(change[6].reach > 0.99 && change[29].reach < 0.01);
+// Pull the fly-off brake, then go directly from there to the
+// floor shifter. The cable and pedal must return independently.
+const pullBrake = Array.from({ length: 17 }, () => frame(16));
+assert(pullBrake[0].lever > 0.99 && pullBrake[0].pull === 0);
+assert(pullBrake[16].pull > 0.99 && pullBrake[16].reach === 1);
+assert(pullBrake.every(({ foot }) => foot === 0));
 assert.equal(frame(0, lower).gear, 1);
+const transfer = Array.from({ length: 9 }, () => frame());
+assert(transfer.every(({ reach }) => reach > 0.99));
+assert(transfer[0].lever > 0 && transfer[0].lever < 1);
+assert.equal(transfer[8].lever + transfer[8].pull, 0);
 assert(frame(0, 128).manual);
 assert.equal(frame(0, manual).manual, false);
 assert.equal(frame(0, assists).assisted, false);
