@@ -462,8 +462,15 @@ obstructs its own. Wet reflections, spray and falling raindrops all
 test this layer. In the lighter renderer only cars cast into an
 opponent's tile. Distant shadows fade between 56 and 73 metres.
 
+Two tripod lights share the last half-row. [trackside.sq](trackside.sq)
+supplies the centres of their reflector bars and the spot on the road
+between them. Their warm and cool beams illuminate the inspection area.
+Chrome, wet panels and car windows reflect the lights. Each view clips
+its contribution against the actual cars and rails, including in the
+mist. Beyond 72 metres the renderer skips both views.
+
 [beam.vert](shaders/beam.vert) projects the twelve pairs of front and rear
-lamps. It clips the edges of each light volume at the camera before
+lamps and the nearby work lights. It clips the edges of each light volume at the camera before
 sizing its rectangle. [beam.frag](shaders/beam.frag) clips the viewing ray
 again at the sides of the beam and at opaque surfaces. It samples more
 densely near the source, integrates the two cones through the mist, then

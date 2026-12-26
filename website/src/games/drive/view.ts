@@ -176,25 +176,53 @@ export function beamView(lights: Float32Array, car: number, eye: V3): Float64Arr
   const delta = eye.map(
     (v, i) => v - lights[k + i]! - length * forward[i]! - height * up[i]!,
   ) as V3;
-  const near = 0.28,
-    far = car === 0 ? 74 : 38;
+  return spotlight(forward, right, up, delta, 1.22, 0.49, car === 0 ? 74 : 38);
+}
+
+// Split the last half-row into a pair of views from the service park.
+export function workTile(light: number, side: number): [number, number, number, number] {
+  const [x, y, w, h] = beamTile(6, side);
+  return [x + (light * w) / 2, y, w / 2, h];
+}
+export function workView(lights: Float32Array, light: number, eye: V3): Float64Array {
+  const k = light * 4;
+  const forward = unitLong([
+    lights[8]! - lights[k]!,
+    lights[9]! - lights[k + 1]!,
+    lights[10]! - lights[k + 2]!,
+  ]);
+  const right = unitLong([-forward[2], 0, forward[0]]);
+  const delta = eye.map((v, i) => v - lights[k + i]!) as V3;
+  return spotlight(forward, right, cross(right, forward), delta, 0.89, 0.62, 24);
+}
+
+function spotlight(
+  forward: V3,
+  right: V3,
+  up: V3,
+  delta: V3,
+  wide: number,
+  high: number,
+  far: number,
+) {
+  const near = 0.28;
   const a = (far + near) / (far - near),
     b = (-2 * far * near) / (far - near);
   return new Float64Array([
-    right[0] / 1.22,
-    up[0] / 0.49,
+    right[0] / wide,
+    up[0] / high,
     forward[0] * a,
     forward[0],
-    right[1] / 1.22,
-    up[1] / 0.49,
+    right[1] / wide,
+    up[1] / high,
     forward[1] * a,
     forward[1],
-    right[2] / 1.22,
-    up[2] / 0.49,
+    right[2] / wide,
+    up[2] / high,
     forward[2] * a,
     forward[2],
-    dot(delta, right) / 1.22,
-    dot(delta, up) / 0.49,
+    dot(delta, right) / wide,
+    dot(delta, up) / high,
     a * dot(delta, forward) + b,
     dot(delta, forward),
   ]);

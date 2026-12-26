@@ -5,6 +5,8 @@ import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
   beamTile,
   beamView,
+  workTile,
+  workView,
   reflectedView,
   roadNormal,
   glassView,
@@ -20,7 +22,7 @@ import { connectProcess, loadGuest } from "../src/games/guest.ts";
 // A shadow box and mirrored lenses looking both ways from an offset eye.
 // A car which straddles the edge must still cast a shadow or reflection.
 const clip = new Frustum();
-const frameBlock = new Float32Array(368);
+const frameBlock = new Float32Array(412);
 frameBlock.set([210, 14, -371], 112);
 for (const sign of [-1, 1]) {
   clip.set(new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), frameBlock);
@@ -68,12 +70,12 @@ const roots = new Float32Array([
 assert.equal(clip.cover(2, roots, subset, false), 8);
 assert.equal(clip.cover(4, roots, subset, false), 4);
 
-// Six headlamp views share the same shadow layer. The small views
+// Six headlamp views and two stationary lights share the same shadow layer. The small views
 // have integral rows even when the height is not divisible by six.
 for (const side of [512, 2048]) {
   const tiles = [];
-  for (let i = 0; i < 6; i++) {
-    const [x, y, w, h] = beamTile(i, side);
+  for (let i = 0; i < 8; i++) {
+    const [x, y, w, h] = i < 6 ? beamTile(i, side) : workTile(i - 6, side);
     assert([x, y, w, h].every(Number.isInteger));
     assert(w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= side && y + h <= side);
     for (const [u, v, r, t] of tiles) assert(x >= u + r || x + w <= u || y >= v + t || y + h <= v);
@@ -363,11 +365,32 @@ function checkSideGlass(car, points, indices) {
   windowFrames.delete(car);
 }
 
+let workLights = 0;
 let ready = false;
 for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
     ready = words[0] !== 0;
     for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
+      if (words[i] === 21) {
+        const park = new Float32Array(words.buffer, words.byteOffset + 4 * (i + 2), words[i + 1]);
+        assert.equal(park.length, 12);
+        // Both views should agree on the target, independent of the camera.
+        for (const eye of [
+          [6, -10, 29],
+          [-396, 11, -52],
+        ]) {
+          const [a, b, c] = park.subarray(8, 11).map((v, j) => v - eye[j]);
+          for (const light of [0, 1]) {
+            assert(park[light * 4 + 3] > 0);
+            const m = workView(park, light, eye);
+            const [x, y, z, w] = [0, 1, 2, 3].map(
+              (k) => a * m[k] + b * m[k + 4] + c * m[k + 8] + m[k + 12],
+            );
+            assert(Math.abs(x) < 0.00006 && Math.abs(y) < 0.00006 && w > 6 && w < 10 && z < w);
+          }
+        }
+        workLights++;
+      }
       if (words[i] === 3 && words[i + 2] >= 600 && words[i + 2] < 664) {
         const forest = new Float32Array(
           words.buffer,
@@ -581,6 +604,7 @@ for (const [part, id] of summits.entries()) {
 }
 ridge.clear();
 assert.equal(vegetation.size, 6);
+assert.equal(workLights, 1);
 assert.deepEqual(species, new Set([-1, 1]));
 
 const debris = new Set();

@@ -256,7 +256,10 @@ root struct Analyzer {
     repeated_reads: u32[>..<] = [],
     lent_reads: LentRead[>..<] = [],
     plain_reads: u32[>..<] = [],
-    shared_receivers: u32[>..<] = [],
+    observations: u32[>..<] = [],
+    // A receiver that is shared when read, and the sole local borrowing
+    // it if there is one. Zero rules out a transfer unconditionally.
+    shared_receivers: dictionary<u32, u32> = dictionary<u32, u32> {},
     reader_values: u32[>..<] = [],
     stamp: u32[>..<] = [],
     generation: u32 = 0,
@@ -329,6 +332,7 @@ root struct Analyzer {
     entries: Entry[>..<] = [],
     open_cache: u8[>..<] = [],
     holds_cache: u8[>..<] = [],
+    write_item: dictionary<u32, u32> = dictionary<u32, u32> {},
     nominal_index: dictionary<u64, u32> = dictionary<u64, u32> {},
     expanding: Expansion[>..<] = [],
     loops: LoopFrame[>..<] = [],
@@ -498,6 +502,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.repeated_reads.clear();
     a.lent_reads.clear();
     a.plain_reads.clear();
+    a.observations.clear();
     a.shared_receivers.clear();
     a.reader_values.clear();
     a.stamp.clear();
@@ -537,6 +542,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.entries.clear();
     a.open_cache.clear();
     a.holds_cache.clear();
+    a.write_item.clear();
     resetUniqDict(a.nominal_index);
     a.expanding.clear();
     a.loops.clear();
@@ -819,6 +825,97 @@ fn moduleIsPureScalar(module: const Module&) -> bool {
     }
     return true;
 }
+// A method may observe its receiver before taking it over, as in
+// x.edit (x.read i). Return the competing read, the selector whose
+// result might still hold the receiver, and any local holding the read.
+fn observation(m: const Module&, argument: u32, owner: u32) -> u32, u32, u32 {
+    var id = argument;
+    var holder: u32 = 0;
+    var copy: u32 = 0;
+    for _ in 0..8 {
+        if id == 0 { return 0, 0, 0; }
+        let n = m.node(id);
+        if n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.copy) {
+            // A copy still holds the views and closures it contains.
+            copy = id;
+            id = m.children(id)[0];
+        } else if n.tag == core::Tag.call && m.call(id).own == 0 && m.call(id).arguments.len == 1 {
+            id = m.call(id).arguments[0];
+        } else if m.localBinding(id) != 0 && m.localBinding(id) != owner {
+            if holder == 0 { holder = id; }
+            id = m.binding(m.localBinding(id)).initializer;
+        } else { break; }
+    }
+    var head = id;
+    while m.node(head).tag == core::Tag.apply { head = m.node(head).a; }
+    let method = m.node(head);
+    var input: u32 = 0;
+    if method.tag == core::Tag.project && selectedByCaller(m, head) { input = method.a; }
+    else if method.tag == core::Tag.array_op && m.arrayOperation(head) == collections::Op.get { input = m.children(head)[0]; }
+    else if method.tag == core::Tag.storage && method.c == ops::opCode(ops::Op.read) { input = m.children(head)[0]; }
+    else if copy != 0 { input = head; }
+    if copy != 0 { id = copy; }
+    while m.node(input).tag == core::Tag.project { input = m.node(input).a; }
+    if input == 0 || m.localBinding(input) != owner { return 0, 0, 0; }
+    return input, id, holder;
+}
+
+// One loan can be discharged by the same call, provided giving it
+// back would restore the entire owner. A reassignment invalidates it.
+fn soleHolder(a: Analyzer&, binding: u32) -> u32 {
+    var saved = default<Loan>();
+    for loan in a.loans {
+        if !loan.live || loan.source != binding { continue; }
+        if saved.holder != 0 || loan.fact != deep || loan.kills != a.kills[binding] || a.flows[loan.holder] { return 0; }
+        saved = loan;
+    }
+    if saved.holder == 0 || replace(a, a.facts[binding], loanPath(a, saved), deep) != deep { return 0; }
+    return saved.holder;
+}
+
+// A remaining loan can be the count in `emit (own x) count`. Check
+// the type of the other argument before trusting it to be independent.
+fn observedArgument(a: Analyzer&, m: const Module&, owner: u32, arguments: const u32[:]) -> bool {
+    let holder = soleHolder(a, owner);
+    if holder == 0 { return false; }
+    for child in arguments {
+        if m.localBinding(child) != holder { continue; }
+        if !a.dry && a.probing == 0 { a.observations.push(child); }
+        return true;
+    }
+    return false;
+}
+
+// The head is evaluated first. Delay only the transfer of a bare
+// local until the argument has been read, never the evaluation.
+fn markObservations(a: Analyzer&, m: const Module&, nodes: core::Node[:]) {
+    for call in nodes {
+        if call.tag != core::Tag.apply { continue; }
+        let edit = nodes[call.a];
+        if edit.tag != core::Tag.project || m.dispatchSignature(call.a) == 0 { continue; }
+        let binding = m.localBinding(edit.a);
+        if binding == 0 || !borrowVariable(m, unwrapUsage(m, m.typeOf(edit.a))) { continue; }
+        let shared .= a.shared_receivers.get(edit.a);
+        if nodes[edit.a].borrow == core::read_again && !shared {
+            let input, _, holder = observation(m, call.b, binding);
+            if input == 0 || holder != 0 || !a.last_read[input] || nodes[input].borrow != core::not_borrowed { continue; }
+            a.last_read[input] = false;
+            a.last_read[edit.a] = true;
+        } else if shared && a.last_read[edit.a] && nodes[edit.a].borrow == core::not_borrowed {
+            let loan: u32 = shared;
+            if loan == 0 { continue; }
+            let input, _, holder = observation(m, call.b, binding);
+            if input == 0 || m.localBinding(holder) != loan { continue; }
+            if !a.last_read[holder] {
+                if nodes[call.b].tag == core::Tag.storage && nodes[call.b].c == ops::opCode(ops::Op.copy) {
+                    nodes[holder].borrow = core::read_again;
+                } else { nodes[holder].borrow = core::read_plain; }
+            }
+            nodes[edit.a].borrow = core::read_again;
+        }
+    }
+}
+
 // A type-selected method cannot take a local whose value is still in
 // use. Pure readers remain valid, including the last read in each branch.
 fn markLaterReads(a: Analyzer&, m: const Module&, nodes: core::Node[:]) {
@@ -828,13 +925,14 @@ fn markLaterReads(a: Analyzer&, m: const Module&, nodes: core::Node[:]) {
     for id in a.kept_reads { nodes[id].borrow = core::read_again; }
     for id in a.repeated_reads { nodes[id].borrow = core::read_repeatedly; }
     for read in a.lent_reads { if !givesOnce(m, read.binding, read.position, read.count) { nodes[read.node].borrow = core::read_lent; } }
-    for id in a.shared_receivers { a.last_read[id] = false; }
+    for ref in a.observations { nodes[ref].borrow = core::read_plain; }
+    markObservations(a, m, nodes);
     for node, index in nodes {
         if node.tag != core::Tag.project || m.dispatchSignature(index as! u32) == 0 { continue; }
         let binding = m.localBinding(node.a);
         if binding == 0 || !a.ever_read[binding] { continue; }
         if !borrowVariable(m, unwrapUsage(m, m.typeOf(node.a))) { continue; }
-        if !a.last_read[node.a] { nodes[index].borrow = core::unavailable_receiver; }
+        if !a.last_read[node.a] || (nodes[node.a].borrow != core::read_again && a.shared_receivers.get(node.a)) { nodes[index].borrow = core::unavailable_receiver; }
         else if node.borrow == core::unavailable_receiver { nodes[index].borrow = core::not_borrowed; }
     }
 }
@@ -991,9 +1089,18 @@ fn isWritten(self_: Analyzer&, m: const Module&, id: u32) -> bool {
     return false;
 }
 // Whether only the caller knows what call `id` gives a part of.
+// An indexed write already establishes storage. When that same type
+// occurs in an input, forwarding it does not end the loan.
 fn givesPartLater(self_: Analyzer&, m: const Module&, id: u32) -> bool {
-    for child in m.call(id).arguments { if openType(self_, m, m.typeOf(child)) { return true; } }
-    return false;
+    let result = m.typeOf(id);
+    let writes .= self_.write_item.get(result);
+    var open = false;
+    for child in m.call(id).arguments {
+        let input = m.typeOf(child);
+        if writes && occurs(m, result, input, false, 0) { return false; }
+        if openType(self_, m, input) { open = true; }
+    }
+    return open;
 }
 // Whether call `id` of such a member, with a result of type `ty`, is taken to
 // give a value of its own. For `member` see `Unsure`. An array can
@@ -1138,6 +1245,7 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origi
     analyzer.owns_cache.resize(type_count, 0);
     analyzer.lends_cache.resize(type_count, 0);
     analyzer.calls_cache.resize(type_count, 0);
+    indexedStorage(analyzer, module);
     // A summary can only help a complete call with a non-scalar argument.
     // Record eligible local functions here. Most modules never request one.
     for body, bi in module.bodies {
@@ -2254,7 +2362,7 @@ recursive fn partSpent(self_: const Analyzer&, fact: Fact) -> bool {
 // Whether a field of a value with `fact` is lent or shared: a name still
 // borrows it, or something else holds it.
 recursive fn partShared(self_: const Analyzer&, fact: Fact) -> bool {
-    if fact < first_record || fact == top { return false; }
+    if fact < first_record || fact >= spent { return false; }
     let value = self_.records[fact - first_record];
     for at in 0..value.len {
         let part = self_.entries[value.start + at].fact;
@@ -2569,8 +2677,11 @@ recursive fn holdsInNode(self_: Analyzer&, m: const Module&, ty: u32, variables:
     }
     let n = m.types.node(ty);
     if n.tag == types::Tag.unit || n.tag == types::Tag.boolean || types::isNumeric(n.tag) || n.tag == types::Tag.never { return false; }
-    // Inside a generic body a type variable is plain data.
-    if (n.tag == types::Tag.variable || n.tag == types::Tag.rigid || n.tag == types::Tag.bound) { return false; }
+    // An indexed write proves that this parameter denotes storage.
+    if n.tag == types::Tag.variable || n.tag == types::Tag.rigid || n.tag == types::Tag.bound {
+        if self_.write_item.get(ty) { return true; }
+        return false;
+    }
     if n.tag == types::Tag.array || n.tag == types::Tag.function { return true; }
     if n.tag == types::Tag.product {
         for item in m.types.list(types::List { start: n.a, len: n.b }) {
@@ -2628,7 +2739,7 @@ recursive fn holdsInNode(self_: Analyzer&, m: const Module&, ty: u32, variables:
 }
 // Whether a value of `ty` can hold an array it owns (`want_owned`), or a
 // part that only borrows: a view, a reference, a link, a cursor or a
-// function. Type variables do neither. A shape this cannot read (an opaque
+// function. Unconstrained variables do neither. A shape this cannot read (an opaque
 // type, an effect type) counts as borrowing: its results are not checked
 // and not promised. So does growable storage, until `=` is gone.
 fn owns(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
@@ -2728,7 +2839,10 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: Part
     for variable, at in variables { if variable == ty { return arguments[at]; } }
     let n = m.types.node(ty);
     if n.tag == types::Tag.unit || n.tag == types::Tag.boolean || types::isNumeric(n.tag) || n.tag == types::Tag.never { return false; }
-    if n.tag == types::Tag.variable || n.tag == types::Tag.rigid || n.tag == types::Tag.bound { return false; }
+    if n.tag == types::Tag.variable || n.tag == types::Tag.rigid || n.tag == types::Tag.bound {
+        if want_owned && self_.write_item.get(ty) { return true; }
+        return false;
+    }
     if n.tag == types::Tag.function { return want == Part.borrower || want == Part.callable; }
     if n.tag == types::Tag.usage { return partsInMemo(self_, m, n.a, want, variables, arguments, depth + 1, memo); }
     if n.tag == types::Tag.array {
@@ -2856,17 +2970,23 @@ fn freshContainer(self_: Analyzer&, m: const Module&, ty: u32, elements_deep: bo
 // user-defined types. A view or closure keeps its borrow. For a bare
 // type parameter, wait for the caller to supply the concrete type.
 fn copyKeepsLoan(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
-    return ty == 0 || ty >= m.types.nodes.len || borrowVariable(m, ty) || lends(self_, m, ty);
+    if ty == 0 || ty >= m.types.nodes.len { return true; }
+    if borrowVariable(m, ty) {
+        let item .= self_.write_item.get(ty);
+        return !item || item == 0 || item > types::never;
+    }
+    return lends(self_, m, ty);
 }
 
-recursive fn copyInput(self_: Analyzer&, m: const Module&, child: u32, ty: u32) -> Value {
+recursive fn copyInput(self_: Analyzer&, m: const Module&, child: u32, ty: u32, lends_to: u32) -> Value {
     let keeps = copyKeepsLoan(self_, m, ty);
     let ends = self_.briefs.len;
     if !keeps { self_.brief_node = child; }
+    else if lends_to != 0 { self_.let_node = child; self_.let_holder = lends_to; }
     let input = visit(self_, m, child);
     self_.brief_node = 0;
     if !keeps { endBriefs(self_, ends); }
-    else if input.fact != once && !storage::isShared(m.types, m.typeOf(child)) { escape(self_, input); }
+    else if input.fact != once && !storage::isShared(m.types, m.typeOf(child)) { held(self_, m, child, input, lends_to, false); }
     return input;
 }
 
@@ -2937,6 +3057,12 @@ fn place(self_: const Analyzer&, m: const Module&, id: u32) -> Place, bool {
             return result, true;
         }
         if n.tag != core::Tag.project || count == 8 { return Place { .. }, false; }
+        // A method can borrow any field of its receiver. Its name
+        // does not designate a field that can be held separately.
+        if m.dispatchSignature(cursor) != 0 && m.projectionVariants(n.b).len == 0 &&
+            m.types.node(unwrapUsage(m, m.typeOf(n.a))).tag != types::Tag.record && !selectedByCaller(m, cursor) {
+            return Place { .. }, false;
+        }
         reverse[count] = m.projection(n.b).field;
         count += 1;
         cursor = n.a;
@@ -3511,9 +3637,11 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
         if !local(self_, target.binding) { return Value { .. }; }
         read(self_, target.binding, id);
         if !self_.dry && self_.probing == 0 { noteRead(self_, m, id, target.binding, n.borrow); }
-        if !self_.dry && self_.probing == 0 && self_.last_read[id] &&
-            self_.was_owner[target.binding] && self_.facts[target.binding] == none && borrowVariable(m, unwrapUsage(m, n.ty)) {
-            self_.shared_receivers.push(id);
+        if !self_.dry && self_.probing == 0 &&
+            self_.was_owner[target.binding] && (self_.facts[target.binding] == none || partShared(self_, self_.facts[target.binding])) && borrowVariable(m, unwrapUsage(m, n.ty)) {
+            var holder: u32 = 0;
+            if self_.last_read[id] { holder = soleHolder(self_, target.binding); }
+            self_.shared_receivers.insert(id, holder);
         }
         // The last read inside a closure belongs to its invocation. A
         // capture can still be read later by the enclosing function.
@@ -3986,7 +4114,7 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
         let copied, is_copy = memberCopy(self_, m, id);
         if is_copy {
             // `values.copy` is the prelude's spelling of `@copy values`.
-            let value = copyInput(self_, m, n.a, n.ty);
+            let value = copyInput(self_, m, n.a, n.ty, lends_to);
             if value.fact == once { return value; }
             return Value { fact: copied, exits: value.exits, .. };
         }
@@ -4046,7 +4174,10 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
                 return Value { exits: value.exits, .. };
             }
         }
-        if !based && !holds(self_, m, n.ty) && !(value.origin == 0 && value.fact == deep && borrowVariable(m, n.ty)) {
+        // The chosen member can be a physical field, including one
+        // whose type is still open. Keep its parent until the last read.
+        let open_part = borrowVariable(m, n.ty) && (value.origin != 0 && self_.was_owner[value.origin] && selectedByCaller(m, id) || value.origin == 0 && value.fact == deep);
+        if !based && !holds(self_, m, n.ty) && !open_part {
             return Value { exits: value.exits, .. };
         }
         // A physical projection consumes just the selected part of a fresh
@@ -4282,7 +4413,8 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
             let at_call = callLoan(self_, m, binding, used_at);
             if count >= self_.reader_arity[binding] as i64 { loan = at_call; }
             // `first rows` gives what a member selected in `first` does.
-            if loan == none && tag == core::Tag.call && givesPartLater(self_, m, id) && givesOwn(self_, m, id, n.ty, true) { loan = deep; }
+            // This also applies to an owned container of borrowed rows.
+            if loan != deep && tag == core::Tag.call && givesPartLater(self_, m, id) && givesOwn(self_, m, id, n.ty, true) { loan = deep; }
         }
         if tag == core::Tag.apply { memberValue(self_, m, id, head); readerValue(self_, m, id, head, binding); }
         if tag == core::Tag.apply && binding == 0 && !self_.inner[id] && selectedByCaller(m, head) && !givesOwn(self_, m, id, n.ty, false) { loan = none; }
@@ -6139,6 +6271,46 @@ fn collectsOnce(self_: Analyzer&, m: const Module&, binding: u32, result: u32, p
 }
 
 let unknown_borrow: u32 = 0xffffffff;
+
+// A type variable that supports indexed writes must be an owned
+// array or sequence. This requirement also follows calls to a writer.
+fn indexedStorage(a: Analyzer&, m: const Module&) {
+    var changed = false;
+    for goal in m.obligations {
+        if goal.kind != types::ObligationKind.collection || goal.signature != storage::indexed_write { continue; }
+        let ty = unwrapUsage(m, goal.ty);
+        if !borrowVariable(m, ty) { continue; }
+        a.write_item.insert(ty, goal.result);
+        changed = true;
+    }
+    while changed {
+        changed = false;
+        for goal in m.obligations {
+            if goal.kind != types::ObligationKind.callee_use { continue; }
+            let callee = goal.identity.decl;
+            if callee == 0 || callee >= m.bindings.len { continue; }
+            let product = m.types.node(goal.ty);
+            if product.tag != types::Tag.product { continue; }
+            let actual = m.types.list(types::List { product.a, product.b });
+            let variables = inputVariables(m, callee);
+            for formal, i in variables {
+                if i >= actual.len { break; }
+                let found .= a.write_item.get(formal);
+                if !found { continue; }
+                let ty = unwrapUsage(m, actual[i]);
+                if !borrowVariable(m, ty) || a.write_item.get(ty) { continue; }
+                let item: u32 = found;
+                var value = item;
+                for param, j in variables {
+                    if param == item && j < actual.len { value = actual[j]; break; }
+                }
+                a.write_item.insert(ty, value);
+                changed = true;
+            }
+        }
+    }
+}
+
 fn borrowVariable(m: const Module&, ty: u32) -> bool {
     if ty == 0 || ty >= m.types.nodes.len { return false; }
     let tag = m.types.node(ty).tag;
@@ -6322,16 +6494,21 @@ fn inputVariable(self_: Analyzer&, m: const Module&, input: u32, variable: u32, 
 // A selected method may lend a part of any argument. The argument
 // alone cannot identify the implementation. Keep the receiver's type
 // at the call site, indexed like the declaration's public variables.
+fn inputVariables(m: const Module&, binding: u32) -> const u32[:] {
+    let b = m.binding(binding);
+    if b.public_variables.len == 0 { return m.types.list(b.scheme.variables); }
+    return m.types.list(b.public_variables);
+}
 fn rememberInput<C>(context: C&, m: const Module&, binding: u32, formal: u32, actual: u32, known: u32[16]&) {
     if actual == 0 { return; }
-    for variable, i in m.types.list(m.binding(binding).public_variables) {
+    for variable, i in inputVariables(m, binding) {
         if i >= known.len { break; }
         if variable == formal { known[i] = actual; }
         else if occurs(m, variable, formal, true, 0) { known[i] = context.inputVariable(m, formal, variable, actual); }
     }
 }
 fn knownInput(m: const Module&, binding: u32, variable: u32, known: const u32[:]) -> u32 {
-    for v, i in m.types.list(m.binding(binding).public_variables) {
+    for v, i in inputVariables(m, binding) {
         if i >= known.len { break; }
         if v == variable && known[i] != 0 { return known[i]; }
     }
@@ -7746,6 +7923,10 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
             }
             // Nor while a name still borrows one of its fields.
             if open && partShared(self_, nf) { accepted = false; }
+            if !accepted && open && borrowVariable(m, unwrapUsage(m, ty)) && self_.was_owner[named] &&
+                self_.born[named] == loop_id && moves(self_, m, child, named) {
+                accepted = observedArgument(self_, m, named, arguments);
+            }
         } else if part.len != 0 && value.origin == part.binding {
             let fact = partFact(self_, self_.facts[part.binding], part.fields[..part.len]);
             let in_scope = ownedInScope(self_, part.binding, loop_id);
@@ -9117,7 +9298,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             return Value { origin: container.origin, exits: exits, .. };
         }
         if operation == ops::Op.copy {
-            let container = copyInput(self_, m, children[0], n.ty);
+            let container = copyInput(self_, m, children[0], n.ty, lends_to);
             if container.fact == once { return container; }
             var fact = copyResultFact(self_, m, n.ty, 0);
             let input = m.node(children[0]);

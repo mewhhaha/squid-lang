@@ -2100,6 +2100,24 @@ fn showFresh(self_: Pass&, m: const Module&, id: u32, child: u32, binding: u32, 
     self_.lent.insert(child, 1);
     shown.push(child);
 }
+// The method is allowed to take its receiver only when the earlier
+// observation no longer holds it. Encode that test like any other loan.
+fn writeObservation(pass: Pass&, m: const Module&, id: u32, words: u32[>..<]&) {
+    let call = m.node(parentOf(pass, m, id));
+    if call.tag != core::Tag.apply || call.a != id { words.push(0); return; }
+    let owner = m.localBinding(m.node(id).a);
+    var input, selector, holder = uniq::observation(m, call.b, owner);
+    if holder != 0 && m.node(holder).borrow == core::read_again {
+        let source, made, _ = uniq::observation(m, holder, owner);
+        input = source;
+        selector = made;
+    }
+    if input == 0 { words.push(0); return; }
+    let tag = m.node(selector).tag;
+    var argument: u32 = 0;
+    if tag == core::Tag.array_op || tag == core::Tag.storage { argument = input; }
+    words.append([selector, argument, 0]);
+}
 fn mark(owner: payload::Owner&, m: Module&, stop: core::BindingRef) -> Error {
     var needed = false;
     for node, index in m.nodes { if m.freshResult(node.borrow) || needsMark(m, index as! u32) { needed = true; break; } }
@@ -2152,7 +2170,12 @@ fn mark(owner: payload::Owner&, m: Module&, stop: core::BindingRef) -> Error {
             // An empty condition always holds.
             if node.borrow == core::fresh_unavailable { words.push(0); }
             else if isBorrowed(pass, m, node.a) { if fresh { words.push(0); } else { lender = core::is_borrowed; } }
-            else { writeAlternatives(pass, words, 0); }
+            else {
+                writeAlternatives(pass, words, 0);
+                if m.node(node.a).borrow == core::read_again && selectedLater(m, id) {
+                    writeObservation(pass, m, id, words);
+                }
+            }
         } else if node.tag == core::Tag.call {
             let call = m.call(id);
             for child, i in call.arguments {
