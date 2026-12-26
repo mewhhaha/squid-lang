@@ -2,7 +2,6 @@
 // before it, every pixel is made of many looks.
 in vec2 uv;
 uniform sampler2D fresh;
-uniform sampler2D mist;
 uniform sampler2D past;
 uniform sampler2D drift;
 uniform highp sampler2D depths;
@@ -39,8 +38,7 @@ void main() {
   ivec2 near_at = at;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec2 q = clamp(at + ivec2(x, y), ivec2(0), ivec2(size.xy) - 1);
-    vec3 shafts = textureLod(mist, (vec2(q) + 0.5) * size.zw, 0.0).rgb;
-    vec3 c = ycc(squash(texelFetch(fresh, q, 0).rgb + shafts));
+    vec3 c = ycc(squash(texelFetch(fresh, q, 0).rgb));
     if (x == 0 && y == 0) here = c;
     m1 += c;
     m2 += c * c;

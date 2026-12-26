@@ -338,6 +338,7 @@ pub func Maybe.iterate initial -> step =>
     let $Just ($Continue next) = candidate else:
       return $Nothing
     state := next
+@[inline]
 pub func Maybe.unwrap_or fallback -> candidate => case candidate of
   $Just value => value
   $Nothing => fallback
@@ -451,10 +452,12 @@ pub func View.is_empty (values: &[a]): Bool => View.length values == 0
 pub func View.to_array (values: &[a]): #[a] =>
   return #[value | value <- values]
 pub func Array.is_empty (values: #[a]): Bool => Array.length values == 0
+@[inline]
 pub func Array.get (values: #[a]) -> (index: U32): Maybe a =>
   if index < Array.length values:
     return $Just (@array.get values index)
   return $Nothing
+@[inline]
 pub func View.get (values: &[a]) -> (index: U32): Maybe a =>
   if index < View.length values:
     return $Just (@storage.read values index)

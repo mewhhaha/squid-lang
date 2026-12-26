@@ -1096,20 +1096,20 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
         return f.direct_arrays[da_idx].base, f.direct_arrays[da_idx].len_local;
     }
     let generation = w(g, container, 1);
-    let wr = findWorkerR(f, slot, generation);
+    let wr = findWorkerR(g, f, slot, generation);
     if wr >= 0 {
-        return f.worker_r[wr].base, f.worker_r[wr].length;
+        return g.s.worker_facts[wr].base, g.s.worker_facts[wr].length;
     }
     let cached = findCheckedArray(f, slot, generation);
     if cached >= 0 {
         let entry = f.checked_arrays[cached];
         return entry.base, entry.length;
     }
-    let wm = findWorkerM(f, slot, generation);
+    let wm = findWorkerM(g, f, slot, generation);
     let cg = if wm >= 0 { -1 } else { findCheckedGrow(f, slot, generation) };
     var entry: u32 = 0;
     if wm >= 0 {
-        entry = f.worker_m[wm].entry;
+        entry = g.s.worker_facts[wm].entry;
         lget(g, entry);
     } else if cg >= 0 {
         entry = f.checked_grows[cg].entry;
@@ -1245,7 +1245,7 @@ fn emitResponseArrayBase(g: Generator&, bytes: u32, base: u32) {
     lset(g, base);
 }
 // A fresh fixed array without zero-filling: caller overwrites all `length` elements.
-fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, u32, Error {
+fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32, proven_len: bool = false) -> Val, u32, Error {
     if tagOf(g, ty) != wasmty::Tag.array {
         let handle, error = create(g, f, ty, length, id);
         if error != Error.none { return handle, 0, error; }
@@ -1258,8 +1258,22 @@ fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, u32
     if error != Error.none { return neverVal(), 0, error; }
     let step, error = stride(g, f, element, id);
     if error != Error.none { return neverVal(), 0, error; }
-    if step > 0 {
-        let max_count = if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
+    let max_count = if step > 0 && rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
+    var len_ok = proven_len;
+    if !len_ok {
+        let clen, klen = constU32(f, length, true);
+        if klen && clen.value <= max_count {
+            useConstU32(clen);
+            len_ok = true;
+        }
+    }
+    if !len_ok {
+        let cm = findCheckedMask(f, length);
+        if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= max_count {
+            len_ok = true;
+        }
+    }
+    if !len_ok {
         lget(g, length);
         i32Const(g, max_count);
         op(g, OP_i32_gt_u);
@@ -1293,8 +1307,8 @@ fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, u32
 fn ensureCheckedGrow(g: Generator&, f: Fn&, container: Val) -> u32 {
     let slot = w(g, container, 0);
     let generation = w(g, container, 1);
-    let wm = findWorkerM(f, slot, generation);
-    if wm >= 0 { return f.worker_m[wm].entry; }
+    let wm = findWorkerM(g, f, slot, generation);
+    if wm >= 0 { return g.s.worker_facts[wm].entry; }
     let cached = findCheckedGrow(f, slot, generation);
     if cached >= 0 { return f.checked_grows[cached].entry; }
     let entry = local32(g, f);
@@ -1410,16 +1424,16 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
         }
         let base, len = ensureCheckedArray(g, f, container);
         var arr_len_ty: TId = 0;
-        var known_min_len: u32 = 0;
+        var known_min_len: u32 = g.types.containerMinLen(container.ty);
         if container_core_ty != 0 {
             let cm .= g.units[f.unit - 1];
             arr_len_ty = coreSizedLength(cm, container_core_ty);
             let slen, has_slen = coreSizedLengthConst(cm, container_core_ty);
             if has_slen {
-                known_min_len = slen;
+                if slen > known_min_len { known_min_len = slen; }
             } else {
                 let min_opt = storage::minLengthOf(cm.types, container_core_ty);
-                if min_opt.present { known_min_len = min_opt.value; }
+                if min_opt.present && min_opt.value > known_min_len { known_min_len = min_opt.value; }
             }
         }
         var in_bounds = proven_index || isProvenAccess(f, id);
@@ -1659,19 +1673,31 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
         let vstart = w(g, container, 2);
         let vlen = w(g, container, 3);
         var in_bounds = proven_index || isProvenAccess(f, id);
-        if !in_bounds && container_core_ty != 0 {
-            let min_opt = storage::minLengthOf(g.units[f.unit - 1].types, container_core_ty);
-            if min_opt.present && min_opt.value >= 1 {
+        if !in_bounds {
+            var known_min_v: u32 = g.types.containerMinLen(container.ty);
+            if container_core_ty != 0 {
+                let cm_v .= g.units[f.unit - 1];
+                let slen_v, has_slen_v = coreSizedLengthConst(cm_v, container_core_ty);
+                if has_slen_v && slen_v > known_min_v { known_min_v = slen_v; }
+                let min_opt = storage::minLengthOf(cm_v.types, container_core_ty);
+                if min_opt.present && min_opt.value > known_min_v { known_min_v = min_opt.value; }
+            }
+            if known_min_v >= 1 {
                 let pos_c, known_pos = constU32(f, index);
-                if known_pos && pos_c.value < min_opt.value {
+                if known_pos && pos_c.value < known_min_v {
                     useConstU32(pos_c);
                     in_bounds = true;
                 } else {
-                    let ca = findCheckedAdd(f, index);
-                    if ca >= 0 {
-                        let add_e = f.checked_adds[ca];
-                        if add_e.neg && add_e.base == 0xffffffff && add_e.idx == vlen && add_e.c >= 1 && add_e.c <= min_opt.value {
-                            in_bounds = true;
+                    let cm_idx = findCheckedMask(f, index);
+                    if cm_idx >= 0 && f.checked_masks[cm_idx].has_const && f.checked_masks[cm_idx].max_const < known_min_v {
+                        in_bounds = true;
+                    } else {
+                        let ca = findCheckedAdd(f, index);
+                        if ca >= 0 {
+                            let add_e = f.checked_adds[ca];
+                            if add_e.neg && add_e.base == 0xffffffff && add_e.idx == vlen && add_e.c >= 1 && add_e.c <= known_min_v {
+                                in_bounds = true;
+                            }
                         }
                     }
                 }
@@ -1820,20 +1846,29 @@ fn trapBounds(g: Generator&, f: Fn&, id: u32) {
 // Matches runtime.push/pop/truncate while leaving temporary transport pins (`slot < persistent_split`) untouched.
 fn checkMutableOwner(g: Generator&, f: Fn&, container: Val) {
     if tagOf(g, container.ty) != wasmty::Tag.array || knownMutable(g, f, container) || findDirectArrayBySlot(f, w(g, container, 0)) >= 0 { return; }
+    let slot = w(g, container, 0);
+    let gen = w(g, container, 1);
+    if findWorkerM(g, f, slot, gen) >= 0 { return; }
     let rt = g.runtime_();
-    lget(g, w(g, container, 0));
+    let cg = findCheckedGrow(f, slot, gen);
+    lget(g, slot);
     i32Const(g, rt.layout.persistent_split);
     op(g, OP_i32_ge_u);
     let opened = open(g, f, OP_if_);
-    lget(g, w(g, container, 0));
-    lget(g, w(g, container, 1));
-    callf(g, rt.check);
+    if cg >= 0 {
+        lget(g, f.checked_grows[cg].entry);
+    } else {
+        let entry = local32(g, f);
+        emitOwnerEntry(g, f, slot, gen, entry);
+        recordCheckedGrow(f, slot, gen, entry);
+    }
     loadI32(g, rt::entry_capacity);
     i32Const(g, rt::mutable_flag);
     op(g, OP_i32_and);
     op(g, OP_i32_eqz);
     trap(g, f);
     close(g, f);
+    recordMutableScoped(g, f, container);
 }
 fn scalarLocal(g: Generator&, f: const Fn&, value: Val, id: u32) -> u32, Error {
     if value.len != 1 { return 0, g.fail(g.units[f.unit - 1], id, "expected a scalar"); }
@@ -2012,6 +2047,7 @@ fn readElement(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, conta
     if error != Error.none { return neverVal(), error; }
     let loaded, lerr = readElementAt(g, f, address, 0, element, id);
     if lerr != Error.none { return neverVal(), lerr; }
+    if g.types.isDomain(loaded.ty) { recordDomainMask(g, f, loaded); }
     if cache_elem && tagOf(g, container.ty) == wasmty::Tag.array && isScalarTag(tagOf(g, element)) && loaded.len == 1 {
         recordCheckedElemVal(f, w(g, container, 0), w(g, container, 1), index, step, w(g, loaded, 0), element);
     }
@@ -2064,7 +2100,7 @@ fn prepareZipLoop(g: Generator&, f: Fn&, views: Vals, shortest: u32, id: u32,
             let err = zippedPackedStart(g, f, view, id, g.s.zip_columns[columns + at].packed);
             if err != Error.none { return err; }
         } else {
-            let base, err = elementAddress(g, f, view, constLocal(g, f, 0), id, 0, false);
+            let base, err = elementAddress(g, f, view, constLocal(g, f, 0), id, 0, false, true);
             if err != Error.none { return err; }
             g.s.zip_columns[columns + at].base = base;
         }
@@ -2079,7 +2115,7 @@ fn readZippedField(g: Generator&, f: Fn&, views: Vals, columns: u32, at: i64, in
     if base != 0xffffffff { return readZippedElement(g, f, view, base, index, id); }
     if tagOf(g, view.ty) == wasmty::Tag.seq { return readZippedSeq(g, f, view, g.s.zip_columns[columns + at].seq, index, id); }
     if tagOf(g, view.ty) == wasmty::Tag.packed { return readZippedPacked(g, f, view, g.s.zip_columns[columns + at].packed[..], index, id); }
-    return readElement(g, f, view, index, id, 0, false);
+    return readElement(g, f, view, index, id, 0, false, true);
 }
 
 fn readZippedFields(g: Generator&, f: Fn&, views: Vals, columns: u32, index: u32, id: u32) -> Vals, Error {
@@ -2175,7 +2211,7 @@ fn constLocal(g: Generator&, f: const Fn&, value: u32) -> u32 {
     return made;
 }
 
-fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32, proven: bool = false) {
+fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, id: u32, proven: bool = false) {
     var skip_bounds = proven || isProvenAccess(f, id);
     let cf, known = constU32(f, index);
     if known && cf.value < da.length {
@@ -2209,7 +2245,7 @@ fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index: u32
     }
 }
 
-fn directArrayAddrOffset(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32, proven: bool = false) -> u32, u32 {
+fn directArrayAddrOffset(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, id: u32, proven: bool = false) -> u32, u32 {
     emitDirectArrayBoundsCheck(g, f, da, index, id, proven);
     if !wasm::memory64Enabled() && da.length <= 65536 && da.length * da.step <= 65536 {
         var const_base: u32 = 0;
@@ -2270,7 +2306,7 @@ fn hasConstantBound(f: const Fn&, index: u32, limit: u32) -> bool {
     return false;
 }
 
-fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index: u32, lane_count: u32, id: u32) {
+fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, lane_count: u32, id: u32) {
     var skip_bounds = isProvenAccess(f, id);
     if !skip_bounds && da.length >= lane_count {
         let max_idx = da.length - lane_count;
@@ -2334,7 +2370,7 @@ fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index:
     }
 }
 
-fn directArraySimdAddrOffset(g: Generator&, f: Fn&, da: DirectArray, index: u32, lane_count: u32, id: u32) -> u32, u32 {
+fn directArraySimdAddrOffset(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, lane_count: u32, id: u32) -> u32, u32 {
     emitDirectArraySimdBoundsCheck(g, f, da, index, lane_count, id);
     if !wasm::memory64Enabled() && da.length <= 65536 && da.length * da.step <= 65536 {
         var const_base: u32 = 0;
@@ -2366,7 +2402,7 @@ fn directArraySimdAddrOffset(g: Generator&, f: Fn&, da: DirectArray, index: u32,
 fn emitDirectArraySimdLoad(
     g: Generator&,
     f: Fn&,
-    da: DirectArray,
+    da: emit::DirectArray,
     operation: collections::Op,
     index: u32,
     lane_count: u32,
@@ -2386,7 +2422,7 @@ fn emitDirectArraySimdLoad(
 fn emitDirectArraySimdStore(
     g: Generator&,
     f: Fn&,
-    da: DirectArray,
+    da: emit::DirectArray,
     container: Val,
     operation: collections::Op,
     index: u32,
@@ -2430,7 +2466,7 @@ fn emitDirectArraySimdStore(
     return container, Error.none;
 }
 
-fn emitDirectArrayRead(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32, proven: bool = false) -> Val, Error {
+fn emitDirectArrayRead(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, id: u32, proven: bool = false) -> Val, Error {
     if !da.scalar_packed {
         let addr, off = directArrayAddrOffset(g, f, da, index, id, proven);
         return readElementAt(g, f, addr, off, da.elem_ty, id);
@@ -2485,7 +2521,7 @@ fn emitDirectArrayRead(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u
     return rv, Error.none;
 }
 
-fn emitDirectArrayWrite(g: Generator&, f: Fn&, da: DirectArray, index: u32, replacement: Val, id: u32) -> Error {
+fn emitDirectArrayWrite(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, replacement: Val, id: u32) -> Error {
     if !da.scalar_packed {
         let addr, off = directArrayAddrOffset(g, f, da, index, id);
         return writeElement(g, f, addr, off, replacement, id);
@@ -3041,13 +3077,34 @@ fn emitRodataRead(g: Generator&, f: Fn&, rd: emit::RodataEntry, idx_node: u32, i
     return readElementAt(g, f, scaled, rd.addr, rd.elem_ty, id);
 }
 
+// Calls the runtime to grow an array to `next_len` elements. A mutable worker
+// has the array's entry where others have a slot and a generation.
+fn growArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_len: u32, need: u32, cap: u32, step: u32) {
+    let rt = g.runtime_();
+    if findWorkerM(g, f, w(g, dst, 0), w(g, dst, 1)) >= 0 {
+        // Only fork-free code can use a worker. push_grow never
+        // consults the slot for that runtime.
+        i32Const(g, 0);
+        lget(g, entry);
+        lget(g, need);
+        lget(g, length);
+        i32Const(g, step);
+        lget(g, cap);
+        callf(g, rt.push_grow);
+    } else {
+        lget(g, w(g, dst, 0));
+        lget(g, w(g, dst, 1));
+        lget(g, next_len);
+        i32Const(g, step);
+        callf(g, rt.reserve);
+    }
+}
 // Growth can relocate the payload. Keep only the entry across the
 // call, then reload the base before storing. A mutable worker receives
 // the checked entry instead of a (slot, generation) pair.
 fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_len: u32, step: u32) {
-    let rt = g.runtime_();
     let fast = entry != 0xffffffff;
-    let worker = fast && findWorkerM(f, w(g, dst, 0), w(g, dst, 1)) >= 0;
+    let worker = fast && findWorkerM(g, f, w(g, dst, 0), w(g, dst, 1)) >= 0;
     var need: u32 = 0;
     var cap: u32 = 0;
     var grow: u32 = 0;
@@ -3085,23 +3142,7 @@ fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_l
         }
         grow = open(g, f, OP_if_);
     }
-    if worker {
-        // Only fork-free code can use a worker. push_grow never
-        // consults the slot for that runtime.
-        i32Const(g, 0);
-        lget(g, entry);
-        lget(g, need);
-        lget(g, length);
-        i32Const(g, step);
-        lget(g, cap);
-        callf(g, rt.push_grow);
-    } else {
-        lget(g, w(g, dst, 0));
-        lget(g, w(g, dst, 1));
-        lget(g, next_len);
-        i32Const(g, step);
-        callf(g, rt.reserve);
-    }
+    growArray(g, f, dst, entry, length, next_len, need, cap, step);
     if fast {
         popCheckedArraysAt(f, grow);
         close(g, f);
@@ -3134,10 +3175,14 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         lget(g, dst_len);
         i32Const(g, rd.count);
         op(g, OP_i32_add);
-        ltee(g, next_len);
-        lget(g, dst_len);
-        op(g, OP_i32_lt_u);
-        trap(g, f);
+        if step > 0 && rd.count <= 0x7fffffff {
+            lset(g, next_len);
+        } else {
+            ltee(g, next_len);
+            lget(g, dst_len);
+            op(g, OP_i32_lt_u);
+            trap(g, f);
+        }
     }
     reserveArray(g, f, dst, dst_entry, dst_len, next_len, step);
     if rd.count > 0 {
@@ -3228,7 +3273,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
     if is_direct && tagOf(g, dst.ty) == wasmty::Tag.array {
         invalidateCheckedOwner(g, f, dst);
     } else {
-        invalidateCheckedContainers(f);
+        invalidateCheckedArrayState(f);
     }
     return dst, Error.none;
 }
@@ -4064,10 +4109,10 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 op(g, OP_i32_or);
                 trapBounds(g, f, id);
             }
-            let handle, _, error = createUninit(g, f, ty, count, id);
+            let handle, _, error = createUninit(g, f, ty, count, id, true);
             if error != Error.none { return handle, error; }
             let zero = constLocal(g, f, 0);
-            let copied = copyElements(g, f, container, start, handle, zero, count, id);
+            let copied = copyElements(g, f, container, start, handle, zero, count, id, true);
             if copied != Error.none { return neverVal(), copied; }
             return handle, Error.none;
         },
@@ -4233,15 +4278,15 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
             }
         }
         if !in_window {
-            var known_min_len: u32 = 0;
+            var known_min_len: u32 = g.types.containerMinLen(container.ty);
             if core_ty != 0 {
                 let cm_u .= g.units[f.unit - 1];
                 let slen, has_slen = coreSizedLengthConst(cm_u, core_ty);
                 if has_slen {
-                    known_min_len = slen;
+                    if slen > known_min_len { known_min_len = slen; }
                 } else {
                     let min_opt = storage::minLengthOf(cm_u.types, core_ty);
-                    if min_opt.present { known_min_len = min_opt.value; }
+                    if min_opt.present && min_opt.value > known_min_len { known_min_len = min_opt.value; }
                 }
             }
             if known_min_len >= lane_count {
@@ -4631,7 +4676,7 @@ fn simdStoreAt(g: Generator&, f: Fn&, container: Val, index: u32, address: u32, 
 }
 
 // Copies `count` elements from `source[from..]` to `target[to..]`.
-fn copyElements(g: Generator&, f: Fn&, source: Val, from: u32, target: Val, to: u32, count: u32, id: u32) -> Error {
+fn copyElements(g: Generator&, f: Fn&, source: Val, from: u32, target: Val, to: u32, count: u32, id: u32, proven_bounds: bool = false) -> Error {
     let element, error = elementOf(g, f, target.ty, id);
     if error != Error.none { return error; }
     let step, error = stride(g, f, element, id);
@@ -4640,30 +4685,33 @@ fn copyElements(g: Generator&, f: Fn&, source: Val, from: u32, target: Val, to: 
     lget(g, count);
     op(g, OP_i32_eqz);
     opIndex(g, OP_br_if, 0);
-    let destination, error = elementAddress(g, f, target, to, id);
+    let destination, error = elementAddress(g, f, target, to, id, 0, false, proven_bounds);
     if error != Error.none { return error; }
-    // Both ranges end inside their owners: check the last elements too.
-    let last = local32(g, f);
-    lget(g, count);
-    i32Const(g, 1);
-    op(g, OP_i32_sub);
-    lset(g, last);
-    let end_target = local32(g, f);
-    lget(g, to);
-    lget(g, last);
-    op(g, OP_i32_add);
-    lset(g, end_target);
-    let checked_target, error = elementAddress(g, f, target, end_target, id);
-    if error != Error.none { return error; }
-    let end_source = local32(g, f);
-    lget(g, from);
-    lget(g, last);
-    op(g, OP_i32_add);
-    lset(g, end_source);
+    var end_source: u32 = 0;
+    if !proven_bounds {
+        // Both ranges end inside their owners: check the last elements too.
+        let last = local32(g, f);
+        lget(g, count);
+        i32Const(g, 1);
+        op(g, OP_i32_sub);
+        lset(g, last);
+        let end_target = local32(g, f);
+        lget(g, to);
+        lget(g, last);
+        op(g, OP_i32_add);
+        lset(g, end_target);
+        let checked_target, error = elementAddress(g, f, target, end_target, id);
+        if error != Error.none { return error; }
+        end_source = local32(g, f);
+        lget(g, from);
+        lget(g, last);
+        op(g, OP_i32_add);
+        lset(g, end_source);
+    }
     let svm = viewMemKind(g, f, source);
     if svm == 1 {
-        let ro_origin = hostRoViewAddress(g, f, source, from, step, id);
-        let _ = hostRoViewAddress(g, f, source, end_source, step, id);
+        let ro_origin = hostRoViewAddress(g, f, source, from, step, id, proven_bounds);
+        if !proven_bounds { let _ = hostRoViewAddress(g, f, source, end_source, step, id); }
         lget(g, destination);
         lget(g, ro_origin);
         lget(g, count);
@@ -4678,8 +4726,8 @@ fn copyElements(g: Generator&, f: Fn&, source: Val, from: u32, target: Val, to: 
         i32Const(g, host_ro_view_slot);
         op(g, OP_i32_eq);
         let branch = open(g, f, OP_if_);
-        let ro_origin = hostRoViewAddress(g, f, source, from, step, id);
-        let _ = hostRoViewAddress(g, f, source, end_source, step, id);
+        let ro_origin = hostRoViewAddress(g, f, source, from, step, id, proven_bounds);
+        if !proven_bounds { let _ = hostRoViewAddress(g, f, source, end_source, step, id); }
         lget(g, destination);
         lget(g, ro_origin);
         lget(g, count);
@@ -4688,10 +4736,12 @@ fn copyElements(g: Generator&, f: Fn&, source: Val, from: u32, target: Val, to: 
         memoryCopyMemOp(g, 0, 1);
         popCheckedArraysAt(f, branch);
         op(g, OP_else_);
-        let origin, gerr = elementAddress(g, f, source, from, id);
+        let origin, gerr = elementAddress(g, f, source, from, id, 0, false, proven_bounds);
         if gerr != Error.none { return gerr; }
-        let checked_source, gerr2 = elementAddress(g, f, source, end_source, id);
-        if gerr2 != Error.none { return gerr2; }
+        if !proven_bounds {
+            let checked_source, gerr2 = elementAddress(g, f, source, end_source, id);
+            if gerr2 != Error.none { return gerr2; }
+        }
         lget(g, destination);
         lget(g, origin);
         lget(g, count);
@@ -4702,10 +4752,12 @@ fn copyElements(g: Generator&, f: Fn&, source: Val, from: u32, target: Val, to: 
         close(g, f);
         return Error.none;
     }
-    let origin, error = elementAddress(g, f, source, from, id);
+    let origin, error = elementAddress(g, f, source, from, id, 0, false, proven_bounds);
     if error != Error.none { return error; }
-    let checked_source, error = elementAddress(g, f, source, end_source, id);
-    if error != Error.none { return error; }
+    if !proven_bounds {
+        let checked_source, error = elementAddress(g, f, source, end_source, id);
+        if error != Error.none { return error; }
+    }
     lget(g, destination);
     lget(g, origin);
     lget(g, count);
@@ -5097,10 +5149,14 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
     lget(g, dst_len);
     lget(g, src_len);
     op(g, OP_i32_add);
-    ltee(g, next_len);
-    lget(g, dst_len);
-    op(g, OP_i32_lt_u);
-    trap(g, f);
+    if step > 0 && viewMemKind(g, f, src) == 0 {
+        lset(g, next_len);
+    } else {
+        ltee(g, next_len);
+        lget(g, dst_len);
+        op(g, OP_i32_lt_u);
+        trap(g, f);
+    }
     reserveArray(g, f, dst, dst_entry, dst_len, next_len, step);
     if !holdsContainer(g, element, 0) {
         if !nonempty {
@@ -5175,7 +5231,7 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
         lget(g, src_len);
         op(g, OP_i32_ge_u);
         br(g, f, OP_br_if, exit);
-        let elem_val, rerr = readElement(g, f, src, idx, id, src_ty, false);
+        let elem_val, rerr = readElement(g, f, src, idx, id, src_ty, false, true);
         if rerr != Error.none { return neverVal(), rerr; }
         let copied_elem, cerr = deepCopyValue(g, f, elem_val, element, id, 0);
         if cerr != Error.none { return neverVal(), cerr; }
@@ -5192,7 +5248,7 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
     if is_direct && tagOf(g, dst.ty) == wasmty::Tag.array {
         invalidateCheckedOwner(g, f, dst);
     } else {
-        invalidateCheckedContainers(f);
+        invalidateCheckedArrayState(f);
     }
     return dst, Error.none;
 }
@@ -5248,7 +5304,7 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
             close(g, f);
         }
     } else if !mayFork(g, f) && step > 0 && step <= 65536 && ctag == wasmty::Tag.array {
-        let wm = findWorkerM(f, w(g, container, 0), w(g, container, 1));
+        let wm = findWorkerM(g, f, w(g, container, 0), w(g, container, 1));
         let entry = ensureCheckedGrow(g, f, container);
         let len = local32(g, f);
         let next_len = local32(g, f);
@@ -5336,7 +5392,7 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
     if selective && tagOf(g, container.ty) == wasmty::Tag.array {
         invalidateCheckedOwner(g, f, container);
     } else {
-        invalidateCheckedContainers(f);
+        invalidateCheckedArrayState(f);
     }
     return container, Error.none;
 }
@@ -5430,6 +5486,10 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
             op(g, OP_i32_add);
         } else { lget(g, start); }
         lset(g, w(g, result, 2));
+        if ks && cs.value == 0 && ctag_v == wasmty::Tag.array {
+            useConstU32(cs);
+            recordConstU32(f, w(g, result, 2), 0);
+        }
         lget(g, end);
         lget(g, start);
         op(g, OP_i32_sub);
@@ -5442,7 +5502,7 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
         if elem_err == Error.none {
             let step, step_err = stride(g, f, element, id);
             if step_err == Error.none {
-                let view_base = emitOffsetAddress(g, f, base, start, step);
+                let view_base = if ks && cs.value == 0 { useConstU32(cs); base } else { emitOffsetAddress(g, f, base, start, step) };
                 recordCheckedView(f, w(g, result, 0), w(g, result, 1), w(g, result, 2), w(g, result, 3), view_base);
             }
         }
@@ -5489,20 +5549,30 @@ fn joined(g: Generator&, f: Fn&, ty: Ty, element: Ty, parts: Vals, containers: b
         op(g, OP_i32_add);
         lset(g, total);
     }
-    let handle, error = create(g, f, ty, total, id);
-    if error != Error.none { return handle, error; }
+    let jstep, jserr = stride(g, f, element, id);
+    let join_proven = jserr == Error.none && jstep > 0 && parts.len <= 15 && tagOf(g, ty) == wasmty::Tag.array;
+    var handle = neverVal();
+    if join_proven {
+        let made, _, cerr = createUninit(g, f, ty, total, id);
+        if cerr != Error.none { return made, cerr; }
+        handle = made;
+    } else {
+        let made, cerr = create(g, f, ty, total, id);
+        if cerr != Error.none { return made, cerr; }
+        handle = made;
+    }
     let at = constLocal(g, f, 0);
     for index in 0..(parts.len as i64) {
         let part = g.s.vals[parts.start + index];
         if g.s.words[lengths.start + index * 2] != 0 {
             let count = g.s.words[lengths.start + index * 2 + 1];
             let zero = constLocal(g, f, 0);
-            let copied = copyElements(g, f, part, zero, handle, at, count, id);
+            let copied = copyElements(g, f, part, zero, handle, at, count, id, join_proven);
             if copied != Error.none { return neverVal(), copied; }
             lget(g, at);
             lget(g, count);
         } else {
-            let address, error = elementAddress(g, f, handle, at, id);
+            let address, error = elementAddress(g, f, handle, at, id, 0, false, join_proven);
             if error != Error.none { return neverVal(), error; }
             let written = writeElement(g, f, address, 0, part, id);
             if written != Error.none { return neverVal(), written; }
@@ -5518,11 +5588,11 @@ fn joined(g: Generator&, f: Fn&, ty: Ty, element: Ty, parts: Vals, containers: b
 fn copyContainer(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32) -> Val, Error {
     let length, error = lengthOf(g, f, value, id);
     if error != Error.none { return neverVal(), error; }
-    let handle, _, error = createUninit(g, f, ty, length, id);
+    let handle, _, error = createUninit(g, f, ty, length, id, true);
     if error != Error.none { return handle, error; }
     let from = constLocal(g, f, 0);
     let to = constLocal(g, f, 0);
-    let copied = copyElements(g, f, value, from, handle, to, length, id);
+    let copied = copyElements(g, f, value, from, handle, to, length, id, true);
     if copied != Error.none { return neverVal(), copied; }
     return handle, Error.none;
 }
@@ -5573,7 +5643,7 @@ fn emitUnzip(g: Generator&, f: Fn&, source: Val, ty: Ty, id: u32) -> Val, Error 
     lget(g, length);
     op(g, OP_i32_ge_u);
     br(g, f, OP_br_if, done);
-    let row, error = readElement(g, f, source, index, id, 0, false);
+    let row, error = readElement(g, f, source, index, id, 0, false, true);
     if error != Error.none { return row, error; }
     for column in 0..count {
         let cell, error = tupleItem(g, f, row, column, id);
@@ -5923,7 +5993,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if is_direct && tagOf(g, container.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, container);
             } else {
-                invalidateCheckedContainers(f);
+                invalidateCheckedArrayState(f);
             }
             let popped, perr = loadElement(g, f, address, 0, element, id);
             if perr != Error.none { return neverVal(), perr; }
@@ -5955,7 +6025,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if is_direct && tagOf(g, container.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, container);
             } else {
-                invalidateCheckedContainers(f);
+                invalidateCheckedArrayState(f);
             }
             return loadElement(g, f, address, 0, ty, id);
         },
@@ -5974,7 +6044,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if is_direct && tagOf(g, container.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, container);
             } else {
-                invalidateCheckedContainers(f);
+                invalidateCheckedArrayState(f);
             }
             return container, Error.none;
         },
@@ -6039,7 +6109,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if is_direct && tagOf(g, container.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, container);
             } else {
-                invalidateCheckedContainers(f);
+                invalidateCheckedArrayState(f);
             }
             return unitVal(), Error.none;
         },
@@ -6067,13 +6137,22 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if serr != Error.none { return neverVal(), serr; }
             let rt = g.runtime_();
             noteAllocation(f);
-            lget(g, cap);
-            i32Const(g, rt::max_elements);
-            op(g, OP_i32_gt_u);
-            trap(g, f);
-            if step != 0 {
+            let max_count = if step > 0 && rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
+            var cap_ok = false;
+            let ccap, kcap = constU32(f, cap, true);
+            if kcap && ccap.value <= max_count {
+                useConstU32(ccap);
+                cap_ok = true;
+            }
+            if !cap_ok {
+                let cm = findCheckedMask(f, cap);
+                if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= max_count {
+                    cap_ok = true;
+                }
+            }
+            if !cap_ok {
                 lget(g, cap);
-                i32Const(g, rt::capacity_mask / step);
+                i32Const(g, max_count);
                 op(g, OP_i32_gt_u);
                 trap(g, f);
             }
@@ -6162,10 +6241,27 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             lget(g, cur_len);
             lget(g, additional);
             op(g, OP_i32_add);
-            ltee(g, need_elems);
-            lget(g, cur_len);
-            op(g, OP_i32_lt_u);
-            trap(g, f);
+            var add_no_wrap = false;
+            if step > 0 {
+                let cadd, kadd = constU32(f, additional, true);
+                if kadd && cadd.value <= 0x7fffffff {
+                    useConstU32(cadd);
+                    add_no_wrap = true;
+                } else {
+                    let cm = findCheckedMask(f, additional);
+                    if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= 0x7fffffff {
+                        add_no_wrap = true;
+                    }
+                }
+            }
+            if add_no_wrap {
+                lset(g, need_elems);
+            } else {
+                ltee(g, need_elems);
+                lget(g, cur_len);
+                op(g, OP_i32_lt_u);
+                trap(g, f);
+            }
             var entry: u32 = 0xffffffff;
             if !mayFork(g, f) && step > 0 && step <= 65536 && tagOf(g, container.ty) == wasmty::Tag.array {
                 entry = ensureCheckedGrow(g, f, container);
@@ -6174,7 +6270,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if is_direct && tagOf(g, container.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, container);
             } else {
-                invalidateCheckedContainers(f);
+                invalidateCheckedArrayState(f);
             }
             return container, Error.none;
         },
@@ -6682,11 +6778,15 @@ recursive fn deepCopyNominalInline(g: Generator&, f: Fn&, value: Val, ty: Ty, id
     for pos in 0..(cases.len as i64) {
         let vtag = g.types.variant_tags[cases.tags + pos];
         let payload_ty = g.types.variant_payloads[cases.payloads + pos];
-        let next = open(g, f, OP_block);
-        lget(g, vtag_local);
-        i32Const(g, vtag);
-        op(g, OP_i32_ne);
-        br(g, f, OP_br_if, next);
+        let is_final = pos == (cases.len as i64) - 1;
+        var next: u32 = 0;
+        if !is_final {
+            next = open(g, f, OP_block);
+            lget(g, vtag_local);
+            i32Const(g, vtag);
+            op(g, OP_i32_ne);
+            br(g, f, OP_br_if, next);
+        }
         let unwrapped, error = unwrapVariant(g, f, value, vtag, id);
         if error != Error.none { return neverVal(), error; }
         let copied, error = deepCopyValue(g, f, unwrapped, payload_ty, id, depth + 1);
@@ -6695,10 +6795,11 @@ recursive fn deepCopyNominalInline(g: Generator&, f: Fn&, value: Val, ty: Ty, id
         if error != Error.none { return neverVal(), error; }
         let stored = copy(g, f, wrapped, result, id);
         if stored != Error.none { return neverVal(), stored; }
-        br(g, f, OP_br, exit);
-        close(g, f);
+        if !is_final {
+            br(g, f, OP_br, exit);
+            close(g, f);
+        }
     }
-    op(g, OP_unreachable_);
     close(g, f);
     return result, Error.none;
 }
@@ -6707,7 +6808,7 @@ recursive fn deepCopyNominalInline(g: Generator&, f: Fn&, value: Val, ty: Ty, id
 // hands the array over. Storage that is not writable, such as a constant,
 // still needs the copy.
 fn moveCopied(g: Generator&, f: Fn&, source: u32, value: Val, ty: Ty, id: u32) -> Val, bool, Error {
-    if mayFork(g, f) || value.ty != ty || value.len != 2 || tagOf(g, ty) != wasmty::Tag.array || isShadowVal(g, value) {
+    if mayFork(g, f) || !g.types.sameImplType(value.ty, ty) || value.len != 2 || tagOf(g, ty) != wasmty::Tag.array || isShadowVal(g, value) {
         return neverVal(), false, Error.none;
     }
     let holds, error = g.contentsHoldMemory(g.types.node(ty).a);
@@ -6719,7 +6820,7 @@ fn moveCopied(g: Generator&, f: Fn&, source: u32, value: Val, ty: Ty, id: u32) -
     }
     let _, is_cell = withCellType(g, f, binding);
     if is_cell { return neverVal(), false, Error.none; }
-    if knownMutable(g, f, value) { return value, true, Error.none; }
+    if knownMutable(g, f, value) { return Val { ty, value.start, value.len }, true, Error.none; }
     let result, error = fresh(g, f, ty, id);
     if error != Error.none { return neverVal(), false, error; }
     lget(g, w(g, value, 0));
@@ -6747,7 +6848,7 @@ recursive fn deepCopyValue(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, d
     if depth > 256 { return neverVal(), g.fail(g.units[f.unit - 1], id, "deep copy type nesting exceeds 256"); }
     let tag = tagOf(g, ty);
     // Nothing can write to a frozen array, so the copied slot names the same one.
-    if depth > 0 && tag == wasmty::Tag.array && g.types.node(ty).b != 0 { return Val { ty, value.start, value.len }, Error.none; }
+    if depth > 0 && tag == wasmty::Tag.array && g.types.arrayFrozen(ty) { return Val { ty, value.start, value.len }, Error.none; }
     if tag == wasmty::Tag.packed {
         return emitPackedDeepCopy(g, f, value, ty, id, depth);
     }
@@ -6756,8 +6857,7 @@ recursive fn deepCopyValue(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, d
         if error != Error.none { return neverVal(), error; }
         // Header CoW isolates sequence edits. An immutable array element
         // has no writable payload to detach, including through Seq.copy.
-        let element = g.types.node(elem_ty);
-        if (element.tag == wasmty::Tag.array && element.b != 0) || !holdsContainer(g, elem_ty, 0) {
+        if g.types.arrayFrozen(elem_ty) || !holdsContainer(g, elem_ty, 0) {
             return emitSeqCopyVal(g, f, value, ty, id);
         }
         let length, lerr = lengthOf(g, f, value, id);

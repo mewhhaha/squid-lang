@@ -398,9 +398,12 @@ squid test path/to/tests
 
 # Inspect diagnostics and browse built-in guides
 squid explain SPENT_VALUE
+squid guide                 # short tour on main
+squid guide --full          # complete reference (v0.25.0 uses squid guide)
 squid guide --cheatsheet
-squid guide --idioms
 squid guide --list
+squid idioms ownership      # a single pattern on main
+squid guide --idioms        # all patterns, also available in v0.25.0
 ```
 
 The optional `--wasm-opt` / `--wasm-opt=<level>` flag (`O2`, `O3`, `O4`, `Os`, `Oz`, `none`)

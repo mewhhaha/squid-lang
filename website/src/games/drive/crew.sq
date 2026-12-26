@@ -157,7 +157,10 @@ pub func build (out: own Shape) -> (car: Chassis): Shape =>
   let top = vec 0.548 high (-0.542)
   let cowl = vec 0.0 0.787 0.629
   out := block self cowl (car.width * 0.385) 0.052 0.135 rubber
-  out := block self (vec 0.0 0.211 0.0) (car.width * 0.411) 0.053 (car.length * 0.385) seat
+  // End the carpet before the wheel wells. It must not cross the
+  // steering envelope of the front rim, or cover the rear brakes.
+  let footwell = 0.5 * car.wheelbase - car.radius - 0.078
+  out := block self (vec 0.0 0.211 0.0) (car.width * 0.411) 0.053 footwell seat
   for way in #[-1.0,1.0]:
     let x = way * 0.317
     let brace = vec (top.x * way) top.y top.z

@@ -13,6 +13,6 @@ void main() {
   offset = trail * 0.5 + c * box;
   shape = vec4(trail, drop.z, drop.w);
   variation = wake.zw;
-  vec2 uv = (drop.xy + offset) / vec2(1920.0,896.0) + vec2(0.5,0.0);
+  vec2 uv = (drop.xy + offset) / vec2(1920.0,1024.0) + vec2(0.5,0.0);
   gl_Position = vec4(uv*2.0 - 1.0,0.0,1.0);
 }

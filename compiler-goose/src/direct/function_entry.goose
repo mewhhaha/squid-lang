@@ -3770,7 +3770,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             let entry_loc = local(g, f, VT_i32);
             let pval = valOf2(g, pty, entry_loc, entry_loc);
             g.s.vals[inputs.start + at] = pval;
-            recordWorkerM(f, entry_loc, entry_loc, entry_loc);
+            recordWorkerM(g, f, entry_loc, entry_loc, entry_loc);
             recordCheckedGrow(f, entry_loc, entry_loc, entry_loc);
             recordMutable(g, f, pval);
         } else if pmode == 1 || pmode == 2 {
@@ -3778,7 +3778,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             let len_loc = local(g, f, VT_i32);
             let pval = valOf2(g, pty, base_loc, len_loc);
             g.s.vals[inputs.start + at] = pval;
-            recordWorkerR(f, base_loc, len_loc, base_loc, len_loc);
+            recordWorkerR(g, f, base_loc, len_loc, base_loc, len_loc);
             recordCheckedArray(f, base_loc, len_loc, base_loc, len_loc);
             if pmode == 2 { recordMutable(g, f, pval); }
             if at < 8 { arr_mask |= ((1 as u32) << (at as u32)); }
@@ -4721,6 +4721,7 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&, collect_locals: bool) -> 
         local_uses.resize(local_count, 0);
         local_sites.clear();
         local_site_olds.clear();
+        local_marks.clear();
     }
     var non_minimal = false;
     fwd_epoch += 1;
@@ -4737,6 +4738,7 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&, collect_locals: bool) -> 
         at += 1;
         let kind = fwd_op_kind[opcode as i64];
         if kind == 0 {
+            if collect_locals { addMark(opcode, start); }
             prev_set = -1;
             continue;
         }
@@ -4798,6 +4800,7 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&, collect_locals: bool) -> 
             prev_set = -1;
             continue;
         }
+        if collect_locals { addMark(opcode, start); }
         if kind == 1 {
             if at < end && code[at] < 128 {
                 at += 1;
@@ -4884,6 +4887,312 @@ fn localDeclBytes(types_: const u8[:]) -> i64 {
     return size + wasm::ulebLen(runs);
 }
 
+// Locals of one type share a slot when no part of the code needs both of them.
+// The emitter gives each intermediate value a local of its own, thousands in a
+// large function. An engine clears all of them on each call and keeps a place
+// on the stack for each that it can't keep in a register.
+struct ControlMark { at: i64, sites: i64 }
+// A block, a loop, or one arm of an `if`. `begin` and `end` count events: uses of locals and control marks.
+struct Construct { parent: u32 = 0, begin: i64 = 0, end: i64 = 0, is_loop: bool = false, open: bool = true }
+// The part of the code in which a local holds a value that is still read.
+struct LocalRange {
+    // At its first use, or where the outermost loop around that begins if later uses are outside of the loop.
+    begin: i64 = -1,
+    // The same for all kinds of constructs. The code there runs before any of its uses.
+    outer_begin: i64 = -1,
+    last: i64 = 0,
+    // The innermost construct with all of its uses, and the one of its last use.
+    construct: u32 = 0,
+    last_construct: u32 = 0,
+    // Whether it may be read before it is written. Then it has to start at 0.
+    starts_at_zero: bool = false
+}
+struct Label {
+    // The count of `assigned_locals` where it begins.
+    assigned: i64 = 0,
+    is_loop: bool = false,
+    is_if: bool = false,
+    dead: bool = false,
+    // The locals that all jumps to the end so far have written, in `joined_locals`.
+    reached: bool = false,
+    joined: i64 = 0,
+    joined_count: i64 = 0
+}
+var local_marks: ControlMark[>..<] = [];
+var local_constructs: Construct[>..<] = [];
+var local_ranges: LocalRange[>..<] = [];
+var local_labels: Label[>..<] = [];
+var local_assigned: bool[>..<] = [];
+var assigned_locals: u32[>..<] = [];
+var joined_locals: u32[>..<] = [];
+// The first local of the slot that a local is in, and the uses of all locals of a slot at its first local.
+var local_slots: u32[>..<] = [];
+// Where a local that has to start at 0 begins, when its slot had another value before.
+struct ZeroedLocal { at: i64, local: u32 }
+var zeroed_locals: ZeroedLocal[>..<] = [];
+// A function with fewer of such locals keeps a slot for each.
+let shared_zeros: i64 = 16;
+// So does a function with no more locals than one byte can name. The native backend of wtime proves most about
+// locals that are written once, for example that an index was checked before.
+let shared_locals: i64 = 128;
+var slot_uses: u32[>..<] = [];
+// Lists of locals plus one, by the event where their range begins or ends.
+var range_begins: u32[>..<] = [];
+var range_ends: u32[>..<] = [];
+var next_begin: u32[>..<] = [];
+var next_end: u32[>..<] = [];
+
+// Only instructions that change the flow of control matter.
+inline fn addMark(opcode: u8, at: i64) {
+    if opcode <= OP_return_call_indirect && opcode != OP_nop && opcode != OP_call && opcode != OP_call_indirect {
+        local_marks.push(ControlMark { at: at, sites: local_sites.len });
+    }
+}
+
+fn joinLabel(depth: u32) {
+    let index = local_labels.len - 1 - depth;
+    let label = local_labels[index];
+    if label.is_loop { return; }
+    if !label.reached {
+        local_labels[index].reached = true;
+        local_labels[index].joined = joined_locals.len;
+        local_labels[index].joined_count = assigned_locals.len - label.assigned;
+        joined_locals.append(assigned_locals[label.assigned..]);
+        return;
+    }
+    var kept = label.joined;
+    for i in label.joined..label.joined + label.joined_count {
+        let local = joined_locals[i];
+        if local_assigned[local] { joined_locals[kept] = local; kept++; }
+    }
+    local_labels[index].joined_count = kept - label.joined;
+}
+
+fn forgetAssigned(count: i64) {
+    for local in assigned_locals[count..] { local_assigned[local] = false; }
+    assigned_locals.resize(count);
+}
+
+fn findRanges(code: const u8[:]) {
+    local_constructs.clear();
+    local_constructs.push(Construct {});
+    local_labels.clear();
+    local_labels.push(Label {});
+    assigned_locals.clear();
+    joined_locals.clear();
+    var current: u32 = 0;
+    var dead = false;
+    var site: i64 = 0;
+    for mark_index in 0..local_marks.len + 1 {
+        let sites = if mark_index == local_marks.len { local_sites.len } else { local_marks[mark_index].sites };
+        while site < sites {
+            let local = local_site_olds[site];
+            let event = site + mark_index;
+            var range = local_ranges[local];
+            if range.begin < 0 {
+                range.begin = event;
+                range.outer_begin = event;
+                range.construct = current;
+            }
+            while !local_constructs[range.construct].open {
+                let closed = local_constructs[range.construct];
+                if closed.is_loop { range.begin = closed.begin; }
+                range.outer_begin = closed.begin;
+                range.construct = closed.parent;
+            }
+            range.last = event;
+            range.last_construct = current;
+            if !dead && !local_assigned[local] {
+                if code[local_sites[site] - 1] == OP_local_get {
+                    range.starts_at_zero = true;
+                } else {
+                    local_assigned[local] = true;
+                    assigned_locals.push(local);
+                }
+            }
+            local_ranges[local] = range;
+            site++;
+        }
+        if mark_index == local_marks.len { return; }
+        let event = site + mark_index;
+        var at = local_marks[mark_index].at;
+        let opcode = code[at];
+        at++;
+        if opcode == OP_block || opcode == OP_loop || opcode == OP_if_ {
+            local_constructs.push(Construct { parent: current, begin: event, is_loop: opcode == OP_loop, .. });
+            current = (local_constructs.len - 1) as u32;
+            local_labels.push(Label { assigned: assigned_locals.len, is_loop: opcode == OP_loop, is_if: opcode == OP_if_, dead: dead, .. });
+        } else if opcode == OP_else_ {
+            local_constructs[current].open = false;
+            local_constructs[current].end = event;
+            // It begins where the `if` does, so that a value can be written there.
+            local_constructs.push(Construct { parent: local_constructs[current].parent, begin: local_constructs[current].begin, .. });
+            current = (local_constructs.len - 1) as u32;
+            if !dead { joinLabel(0); }
+            let index = local_labels.len - 1;
+            forgetAssigned(local_labels[index].assigned);
+            dead = local_labels[index].dead;
+            local_labels[index].is_if = false;
+        } else if opcode == OP_end {
+            // The last `end` of the body.
+            if current == 0 { return; }
+            local_constructs[current].open = false;
+            local_constructs[current].end = event;
+            current = local_constructs[current].parent;
+            if !dead { joinLabel(0); }
+            let index = local_labels.len - 1;
+            if !local_labels[index].is_loop {
+                forgetAssigned(local_labels[index].assigned);
+                if local_labels[index].is_if {
+                    // Without an `else` the condition can skip it all.
+                    dead = local_labels[index].dead;
+                    if !dead { joinLabel(0); }
+                }
+                let label = local_labels[index];
+                dead = !label.reached;
+                for i in label.joined..label.joined + label.joined_count {
+                    let local = joined_locals[i];
+                    local_assigned[local] = true;
+                    assigned_locals.push(local);
+                }
+            }
+            local_labels.pop();
+        } else if opcode == OP_br || opcode == OP_br_if {
+            let depth, _ = wasm::codeU32(code, at);
+            if !dead { joinLabel(depth); }
+            if opcode == OP_br { dead = true; }
+        } else if opcode == OP_br_table {
+            let targets, _ = wasm::codeU32(code, at);
+            for _ in 0..(targets as i64) + 1 {
+                let depth, _ = wasm::codeU32(code, at);
+                if !dead { joinLabel(depth); }
+            }
+            dead = true;
+        } else {
+            // `unreachable`, `return` and calls in place of a return.
+            dead = true;
+        }
+    }
+}
+
+fn shareLocals(code: const u8[:], types_: const u8[:], params: i64, count: i64, release: bool, owner: u32, stack: u32, saved: u32) {
+    local_slots.resize(count, 0);
+    slot_uses.clear();
+    zeroed_locals.clear();
+    if count <= shared_locals {
+        for i in params..count { local_slots[i] = i as u32; }
+        slot_uses.append(local_uses[..count]);
+        return;
+    }
+    slot_uses.resize(count, 0);
+    local_ranges.clear();
+    local_ranges.resize(count, LocalRange {});
+    local_assigned.clear();
+    local_assigned.resize(count, false);
+    findRanges(code);
+    let events = local_sites.len + local_marks.len;
+    range_begins.clear();
+    range_begins.resize(events, 0);
+    range_ends.clear();
+    range_ends.resize(events, 0);
+    next_begin.resize(count, 0);
+    next_end.resize(count, 0);
+    var zeros: i64 = 0;
+    for range in local_ranges[params..] { if range.starts_at_zero { zeros++; } }
+    for i in params..count {
+        local_slots[i] = i as u32;
+        var range = local_ranges[i];
+        if range.begin < 0 || (range.starts_at_zero && (zeros < shared_zeros || types_[i] < VT_v128)) ||
+            (release && (i == owner || i == stack || i == saved)) { continue; }
+        // A loop that runs again reads the value again.
+        var end = range.last;
+        var construct = range.last_construct;
+        while construct != range.construct {
+            if local_constructs[construct].is_loop { end = local_constructs[construct].end; }
+            construct = local_constructs[construct].parent;
+        }
+        // It starts at 0 once, and not each time that a loop runs.
+        if range.starts_at_zero { range.begin = range.outer_begin; }
+        while range.starts_at_zero && construct != 0 {
+            if local_constructs[construct].is_loop {
+                range.begin = local_constructs[construct].begin;
+                end = local_constructs[construct].end;
+            }
+            construct = local_constructs[construct].parent;
+        }
+        next_begin[i] = range_begins[range.begin];
+        range_begins[range.begin] = (i + 1) as u32;
+        next_end[i] = range_ends[end];
+        range_ends[end] = (i + 1) as u32;
+    }
+    // Free slots plus one for each type, linked through `next_begin`, which a slot no longer needs.
+    var free: u32[256] = [0; 256];
+    var marks: i64 = 0;
+    for event in 0..events {
+        let is_mark = marks < local_marks.len && local_marks[marks].sites + marks == event;
+        let at = if is_mark { local_marks[marks].at } else { local_sites[event - marks] - 1 };
+        if is_mark { marks++; }
+        var local = range_begins[event];
+        while local != 0 {
+            let index = local - 1;
+            local = next_begin[index];
+            let ty = types_[index];
+            if free[ty] == 0 { continue; }
+            let slot = free[ty] - 1;
+            local_slots[index] = slot;
+            if local_ranges[index].starts_at_zero { zeroed_locals.push(ZeroedLocal { at: at, local: index }); }
+            free[ty] = next_begin[slot];
+        }
+        local = range_ends[event];
+        while local != 0 {
+            let index = local - 1;
+            local = next_end[index];
+            let slot = local_slots[index];
+            next_begin[slot] = free[types_[index]];
+            free[types_[index]] = slot + 1;
+        }
+    }
+    for i in params..count { slot_uses[local_slots[i]] += local_uses[i]; }
+}
+
+fn zeroLocal(ty: u8, local: u32) {
+    if ty == VT_i32 || ty == VT_i64 {
+        local_code.push(if ty == VT_i32 { OP_i32_const } else { OP_i64_const });
+        local_code.push(0);
+    } else if ty == VT_f32 || ty == VT_f64 {
+        local_code.push(if ty == VT_f32 { OP_f32_const } else { OP_f64_const });
+        for _ in 0..(if ty == VT_f32 { 4 } else { 8 }) { local_code.push(0); }
+    } else {
+        local_code.push(OP_prefix_fd);
+        wasm::uleb(local_code, SIMD_v128_const);
+        for _ in 0..16 { local_code.push(0); }
+    }
+    local_code.push(OP_local_set);
+    wasm::uleb(local_code, local);
+}
+
+// Operands from `end` on are `removed` closer to the start of the body than they were.
+fn addShift(count: i64&, end: i64, removed: i64) {
+    if count < fwd_ends.len {
+        fwd_ends[count] = end;
+        fwd_removed[count] = removed;
+    } else {
+        fwd_ends.push(end);
+        fwd_removed.push(removed);
+    }
+    count++;
+}
+
+// Whether a use reads a local, only for the next instruction to write it back to the same slot.
+fn isSelfCopy(code: const u8[:], site: i64) -> bool {
+    if site + 1 >= local_sites.len || local_ids[local_site_olds[site]] != local_ids[local_site_olds[site + 1]] { return false; }
+    let next = local_sites[site + 1] - 1;
+    var end = local_sites[site];
+    if next > end + 5 || code[end - 1] != OP_local_get || code[next] != OP_local_set { return false; }
+    let _, valid = wasm::codeU32(code, end);
+    return valid && end == next;
+}
+
 fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: u32, saved: u32, pre_scanned: bool, pre_non_minimal: bool) -> bool {
     let count = localCount(g, f) as i64;
     let params = f.parameter_words as i64;
@@ -4895,12 +5204,14 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
         local_uses.resize(count, 0);
         local_sites.clear();
         local_site_olds.clear();
+        local_marks.clear();
         let end = code.len;
         var at = f.code_base;
         while at < end {
             let opcode = code[at];
             at += 1;
             let kind = fwd_op_kind[opcode as i64];
+            if kind != 5 && kind != 7 { addMark(opcode, at - 1); }
             if kind == 0 { continue; }
             if kind == 5 || kind == 7 {
                 let start = at;
@@ -4952,11 +5263,14 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
         }
     }
 
+    let types_ = g.s.locals[f.locals_base..];
+    shareLocals(code, types_, params, count, release, owner, stack, saved);
+
     // Find the use-count cut for single-byte indices. Ties take the
     // original index order. Group types independently on each side.
     var live: i64 = 0;
     var high: u32 = 0;
-    for uses in local_uses[params..] {
+    for uses in slot_uses[params..] {
         if uses != 0 { live++; high = max(high, uses); }
     }
     let slots = min(live, max(0, 128 - params));
@@ -4965,18 +5279,17 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
         while cut < high {
             let mid = cut + (high - cut + 1) / 2;
             var above: i64 = 0;
-            for uses in local_uses[params..] { if uses >= mid { above++; } }
+            for uses in slot_uses[params..] { if uses >= mid { above++; } }
             if above >= slots { cut = mid; } else { high = mid - 1; }
         }
     }
     var ties = slots;
-    for uses in local_uses[params..] { if uses > cut { ties--; } }
+    for uses in slot_uses[params..] { if uses > cut { ties--; } }
     var offsets: u32[34] = [0; 34];
     local_ids.resize(count, 0);
     for i in 0..params { local_ids[i] = i as u32; }
-    let types_ = g.s.locals[f.locals_base..];
     for i in params..count {
-        let uses = local_uses[i];
+        let uses = slot_uses[i];
         if uses == 0 { continue; }
         let ty = types_[i];
         if ty < 0x6f || ty > 0x7f { return false; }
@@ -4997,12 +5310,17 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
     var any_remapped = false;
     var width_changed = false;
     for i in params..count {
-        let uses = local_uses[i];
-        if uses == 0 { continue; }
+        if slot_uses[i] == 0 { continue; }
         let bucket = local_ids[i];
         let index = offsets[bucket];
         offsets[bucket]++;
         local_types[index - params] = types_[i];
+        local_ids[i] = index;
+    }
+    for i in params..count {
+        let uses = local_uses[i];
+        if uses == 0 { continue; }
+        let index = local_ids[local_slots[i]];
         local_ids[i] = index;
         if index != (i as u32) {
             any_remapped = true;
@@ -5015,7 +5333,11 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
     }
     if delta + localDeclBytes(local_types[..]) > localDeclBytes(types_[params..]) { return false; }
     if !any_remapped { return true; }
-    if !width_changed && !non_minimal {
+    var copies_itself = false;
+    for si in 0..local_sites.len {
+        if isSelfCopy(code, si) { copies_itself = true; break; }
+    }
+    if zeroed_locals.len == 0 && !copies_itself && !width_changed && !non_minimal {
         for si in 0..local_sites.len {
             let old = local_site_olds[si];
             let index = local_ids[old];
@@ -5041,8 +5363,29 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
     local_code.clear();
     var read = f.code_base;
     var changes: i64 = 0;
-    for si in 0..local_sites.len {
-        let site = local_sites[si];
+    var zeroed: i64 = 0;
+    var si: i64 = -1;
+    while si < local_sites.len {
+        si++;
+        let site = if si == local_sites.len { code.len } else { local_sites[si] };
+        while zeroed < zeroed_locals.len && zeroed_locals[zeroed].at < site {
+            let zero = zeroed_locals[zeroed];
+            zeroed++;
+            local_code.append(code[read..zero.at]);
+            zeroLocal(types_[zero.local], local_ids[zero.local]);
+            read = zero.at;
+            addShift(changes, read, read - f.code_base - local_code.len);
+        }
+        if si == local_sites.len { break; }
+        if isSelfCopy(code, si) {
+            local_code.append(code[read..site - 1]);
+            si++;
+            read = local_sites[si];
+            let _, valid = wasm::codeU32(code, read);
+            if !valid { return false; }
+            addShift(changes, read, read - f.code_base - local_code.len);
+            continue;
+        }
         let old = local_site_olds[si];
         let index = local_ids[old];
         if index == old { continue; }
@@ -5057,15 +5400,7 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
         wasm::uleb(local_code, index);
         read = end;
         if end - site == wasm::ulebLen(index) { continue; }
-        let shift = end - f.code_base - local_code.len;
-        if changes < fwd_ends.len {
-            fwd_ends[changes] = end;
-            fwd_removed[changes] = shift;
-        } else {
-            fwd_ends.push(end);
-            fwd_removed.push(shift);
-        }
-        changes++;
+        addShift(changes, end, end - f.code_base - local_code.len);
     }
     if read != f.code_base {
         local_code.append(code[read..]);

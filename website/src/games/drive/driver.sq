@@ -5,36 +5,54 @@ import { vec } from "./bits"
 import { Shape, corner, rod, stuff, turned, weave } from "./shape"
 
 const leather = stuff 0x222029 0.65 0.0 8 0.0
-const finger = stuff 0x342f32 0.56 0.0 10 0.0
 const patch = stuff 0xd2c7af 0.60 0.0 10 1.0
 
 func grip (side: F32) -> (p: Vec3): Vec3 =>
   let x = p.x + 172.0
   return vec ((x * 0.93969 - p.y * 0.34202) * side) (p.y * 0.93969 + x * 0.34202) p.z
 
+// Follow the same oval as cabin.wheel, including its palm swells.
+// Allow a fraction of a millimetre where the leather compresses.
+func contact (p: Vec3): Vec3 =>
+  let r = sqrt (p.x * p.x + p.y * p.y)
+  let pad = 1.0 - smoothstep 0.04 0.26 (abs (p.y / r - 0.3))
+  let centre = 175.0 - 3.0 * pad
+  let x = (r - centre) / (18.5 + 5.0 * pad)
+  let z = p.z / 21.0
+  let scale = max 1.0 (0.979 / max 0.2 (sqrt (x*x + z*z)))
+  let ratio = (centre + (r - centre) * scale) / r
+  return vec (p.x * ratio) (p.y * ratio) (p.z * scale)
+
 // Each finger hooks over the rim. The shallow grooves sit at the joints.
 func fingers (out: own Shape) -> (side: F32): Shape =>
   for k in 0u32..4u32:
     let j = U32.to_f32 k
+    // cabin.vert uses the finger index to place three separate joints.
+    let finger = stuff 0x342f32 0.56 0.0 10 (j / 255.0)
     let r = 11.6 - j * 0.69
     let y = 33.5 - j * 21.3
     let start = out.count
-    for i in 0u32..18u32:
-      let t = U32.to_f32 i / 17.0
+    for i in 0u32..23u32:
+      let t = U32.to_f32 i / 22.0
       let angle = -1.60 + t * (4.72 - j * 0.11)
       let (s,c) = sin_cos angle
       let knuckle = smoothstep 0.06 0.21 t * (1.0 - smoothstep 0.25 0.40 t)
       let crease = abs (sin (t * 13.0 + 1.6))
-      let radius = r * (0.90 + 0.08 * crease + 0.12 * knuckle) * (1.0 - smoothstep 0.91 1.0 t)
+      let radius = smoothstep 0.0 0.167 t * r * (0.90 + 0.08 * crease + 0.12 * knuckle) * (1.0 - smoothstep 0.91 1.0 t)
       let axis = vec c 0.0 s
-      let centre = axis * (29.0 - j * 0.4) + vec (6.0 - 4.0 * t) (y * (1.0 + t * 0.11)) (-2.0)
+      // Taper the base inside the back of the hand. A blunt open
+      // cylinder would protrude through the index knuckle.
+      let root = vec (13.0 + 1.54*j) (y * 0.75) (-28.0 - 3.45*j)
+      let hook = axis * (29.0 - j * 0.4) + vec (6.0 - 4.0 * t) (y * (1.0 + t * 0.11)) (-2.0)
+      let joint = smoothstep 0.0 0.24 t
+      let centre = root * (1.0-joint) + hook * joint
       for q in 0u32..13u32:
         let u = U32.to_f32 q / 12.0
         let (a,b) = sin_cos (u * 6.2831853)
         let n = axis * a + vec 0.0 b 0.0
-        let p = grip side (centre + n * radius)
+        let p = contact (grip side (centre + n * radius))
         out := corner self p (grip side n - grip side (vec 0.0 0.0 0.0)) u t finger
-    out := weave self start 18 13 (side < 0.0)
+    out := weave self start 23 13 (side < 0.0)
   return out
 
 // A curved thumb rests over the inside of the rim, across the spoke.
@@ -59,13 +77,12 @@ func thumb (out: own Shape) -> (side: F32): Shape =>
       let u = U32.to_f32 k / 16.0
       let (s,c) = sin_cos (u * 6.2831853)
       let n = across * c + up * s
-      let p = grip side (path[i] + n * r)
+      let p = contact (grip side (path[i] + n * r + vec (2.54 * smoothstep 0.39 0.79 t) 0.0 0.0))
       out := corner self p (grip side n - grip side (vec 0.0 0.0 0.0)) u t patch
   return weave out start path.length 17 (side < 0.0)
 
 // The seam running down the back of the glove continues to the cuff.
 func palm (out: own Shape) -> (side: F32): Shape =>
-  let start = out.count
   let sections = #[
     (45.0, -89.0, -103.0, 40.0, 34.0), (43.0, -83.0, -94.0, 43.0, 36.0),
     (40.0, -72.0, -82.0, 40.0, 35.0), (37.0, -67.0, -75.0, 36.0, 32.0),
@@ -76,20 +93,50 @@ func palm (out: own Shape) -> (side: F32): Shape =>
     (12.0, 28.0, -27.0, 25.0, 14.0), (12.0, 35.0, -26.0, 18.0, 12.0),
     (12.0, 41.0, -25.0, 10.0, 9.0), (12.0, 44.0, -26.0, 0.0, 0.0)
   ]
-  for i in 0..sections.length:
-    let t = U32.to_f32 i / 15.0
-    let (x,y,z,wide,deep) = sections[i]
-    let axis = (vec (-0.34) 1.0 (1.22 - t)).normalized
-    let across = (vec 1.0 0.34 0.0).normalized
-    let back = axis.cross across
-    for k in 0u32..33u32:
-      let u = U32.to_f32 k / 32.0
-      let (s,c) = sin_cos ((u - 0.5) * 6.2831853)
-      let n = (across * s + back * (c * 1.47)).normalized
-      let swell = 1.0 + 0.032 * sin (u * 25.13 + t * 19.0)
-      let surface = vec x y z + (across * (s * wide) + back * (c * deep)) * swell
-      out := corner self (grip side surface) (grip side n - grip side (vec 0.0 0.0 0.0)) u t leather
-  return weave out start sections.length 33 (side > 0.0)
+  // Cut the strap and its fastening tab over the very same sections
+  // as the leather beneath. Turn their outer edges down into the cuff.
+  let strap = stuff 0x931c12 0.79 0.0 12 0.0
+  let tab = stuff 0x222029 0.85 0.0 13 0.0
+  for layer in 0u32..3u32:
+    let start = out.count
+    let band = layer == 1
+    let flap = layer == 2
+    let rows = if band then 15u32 else if flap then 13u32 else 16u32
+    let columns = if band then 49u32 else if flap then 29u32 else 33u32
+    let fabric = if band then strap else if flap then tab else leather
+    for i in 0..rows:
+      let v = U32.to_f32 i / U32.to_f32 (rows - 1)
+      let along = if band then lerp 0.25 3.75 v else if flap then lerp 0.8 3.2 v else U32.to_f32 i
+      let index = min 14u32 (F32.to_u32 along)
+      let h = along - U32.to_f32 index
+      let (x0,y0,z0,w0,d0) = sections[index]
+      let (x1,y1,z1,w1,d1) = sections[index + 1]
+      let centre = vec x0 y0 z0 * (1.0 - h) + vec x1 y1 z1 * h
+      let wide = lerp w0 w1 h
+      let deep = lerp d0 d1 h
+      let t = along / 15.0
+      let axis = (vec (-0.34) 1.0 (1.22 - t)).normalized
+      let across = (vec 1.0 0.34 0.0).normalized
+      let back = axis.cross across
+      let end = abs (2.0 * v - 1.0)
+      let ease = end * end * end
+      for k in 0..columns:
+        let f = U32.to_f32 k / U32.to_f32 (columns - 1)
+        let u = if flap then 0.50 + (f - 0.5) * (0.265 - 0.043 * ease * ease) else f
+        let (s,c) = sin_cos ((u - 0.5) * 6.2831853)
+        let n = (across * s + back * (c * 1.47)).normalized
+        let swell = 1.0 + 0.032 * sin (u * 25.13 + t * 19.0)
+        let edge = min v (1.0 - v)
+        let margin = if flap then min edge (min f (1.0 - f) * 2.0) else edge
+        let bevel = smoothstep 0.0 0.12 margin
+        let lift = if band then lerp (-0.25) 2.20 bevel else if flap then lerp 1.30 4.4 bevel else 0.0
+        let surface = centre + (across * (s * wide) + back * (c * deep)) * swell + n * lift
+        let seam = if edge == margin then axis * (v - 0.5) else across * (f - 0.5)
+        let facing = if layer == 0 then n else (n + seam * (3.0 - 3.0 * bevel)).normalized
+        let label = if flap and side < 0.0 then 1.0 - f else f
+        out := corner self (contact (grip side surface)) (grip side facing - grip side (vec 0.0 0.0 0.0)) label v fabric
+    out := weave self start rows columns (side > 0.0)
+  return out
 
 // Radial coordinates are skinned from the moving wrist to the elbow
 // in cabin.vert. A few deep folds gather where the gauntlet ends.

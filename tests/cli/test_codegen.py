@@ -495,6 +495,22 @@ io run (n: U32): U32 =>
             self.assertNotIn(f"call $named.{name}#", wat)
         self.assertIn("call $named.apart#", wat)
 
+    def test_known_functions_are_called_directly(self):
+        for name in ("fields_are_not_taken_for_unknown_methods",
+                     "pipes_call_functions_of_the_evidence_directly"):
+            with self.subTest(program=name):
+                _, wat = self.build("guest/" + name, "--no-cache")
+                self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
+
+    def test_array_reads_go_into_their_callers(self):
+        _, wat = self.build("guest/array_reads_go_into_their_callers", "--no-cache")
+        self.assertNotRegex(wat, r"\$named\.(?:Array\.get|Maybe\.unwrap_or)\b")
+
+    def test_locals_share_a_slot(self):
+        _, wat = self.build("guest/locals_share_a_slot_when_their_uses_do_not_overlap", "--no-cache")
+        declared, = re.findall(r"^    \(local ([^)]*)\)", named_body(wat, "measure"), re.M)
+        self.assertLess(len(declared.split()), 40)
+
     def test_returned_consumer_callbacks(self):
         fixtures = "../../compiler-goose/tests/fixtures/"
         for name, cases in [
@@ -1634,6 +1650,21 @@ io run (n: U32): U32 =>
                                   "--single-shot")
         for depth in (0, 1, 2, 10, 100):
             self.assertEqual(cli("run", recursive, "rec_sum", str(depth)), str((depth + 1) * (2 * depth + 11)))
+
+    def test_parallel_workers_capture_local_views(self):
+        module, wat = self.build("compiler/parallel_local_views", "--no-cache")
+        # Require actual worker dispatch, and keep the direct-array optimization
+        # for the same read in an ordinary spark.
+        dispatch, = re.findall(r'\(import "squid:par" "dispatch" \(func \(;(\d+);\)', wat)
+        for name, count in (("single", 1), ("compose", 2), ("sum_slice", 1), ("sequential", 0)):
+            self.assertEqual(len(re.findall(rf"\bcall {dispatch}\b", named_body(wat, name))), count, name)
+        self.assertNotIn("call $runtime.check", named_body(wat, "sequential"))
+        for flags in ((), ("--aot",)):
+            with self.subTest(flags=flags):
+                self.assertEqual(cli("run", *flags, module, "single"), "#[1]")
+                self.assertEqual(cli("run", *flags, module, "compose"), "56")
+                self.assertEqual(cli("run", *flags, module, "sum_slice", "18"), "42")
+                self.assertEqual(cli("run", *flags, module, "sequential"), "#[2, 4, 6]")
 
     def test_memory64_matches_memory32(self):
         name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"

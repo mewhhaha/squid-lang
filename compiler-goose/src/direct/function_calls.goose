@@ -10,6 +10,7 @@ namespace reloc = squid_direct_relocations;
 namespace wasmty = squid_direct_types;
 namespace ast = squid_parse_ast;
 namespace intmap = squid_support_intmap;
+namespace iface = squid_reuse_principal_interface;
 import .function;
 
 // Generic requirements specialize in the caller's evidence context. A
@@ -388,6 +389,23 @@ fn methodCallee(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, id: 
     return calleeOf(g, f, target, arguments, id);
 }
 
+// The function that `id` names, if it takes `count` arguments, and its type here. A function
+// with evidence keeps no known closures, because they could be used where other evidence
+// holds. An application of the name itself still knows its target: `x |> Word.from_word`.
+fn namedHead(g: Generator&, f: Fn&, id: u32, count: i64) -> BindingRef, Ty, bool {
+    let none = BindingRef { 0, 0 };
+    let m .= g.units[f.unit - 1];
+    if m.node(id).tag != core::Tag.reference { return none, 0, false; }
+    let target = g.resolve(m, m.reference(id));
+    if !g.hasUnit(target.unit) { return none, 0, false; }
+    let tm .= g.units[target.unit - 1];
+    if target.binding == 0 || target.binding >= (tm.bindings.len as u32) || tm.binding(target.binding).kind != iface::Kind.global { return none, 0, false; }
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || tm.bodyParameters(body).len != count { return none, 0, false; }
+    let ty, known = lowerInEnv(g, m, m.typeOf(id), f.env);
+    return target, ty, known && g.types.concrete(ty, 0);
+}
+
 recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val, Error {
     let is_tail = f.tail_call_node == id;
     f.tail_call_node = 0;
@@ -440,6 +458,24 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
             return res_v, res_err;
         }
         return applyChain(g, f, field_val, chain_args, chain_len, id, is_tail, cursor);
+    }
+    if chain_len > 0 && f.evidence_context != 0 {
+        let target, callee, is_named = namedHead(g, f, cursor, chain_len);
+        if is_named {
+            let arguments = g.reserveVals(chain_len);
+            for step in 0..chain_len {
+                let value, error = expr(g, f, chain_args[chain_len - 1 - step]);
+                if error != Error.none { return value, error; }
+                g.s.vals[arguments.start + step] = value;
+            }
+            let rest, error = restType(g, f, callee, chain_len, id);
+            if error != Error.none { return neverVal(), error; }
+            // The type at the name selects the evidence.
+            if is_tail { f.tail_call_node = cursor; }
+            let res, cerr = callTarget(g, f, target, arguments, callee, rest, cursor);
+            f.tail_call_node = 0;
+            return res, cerr;
+        }
     }
     if chain_len > 0 && m.node(cursor).tag != core::Tag.operation_value {
         let head_val, herr = expr(g, f, cursor);
@@ -1220,6 +1256,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             if param_bs[pi] == 0 { continue; }
             let aval = g.s.vals[eval_args.start + pi];
             if isMutableOwnerTag(tagOf(g, aval.ty)) && calleeReturnsParamHandle(g, lm, final_body, param_bs[pi], 0) {
+                if !lengthFollowsBody(g, lm, final_body) { invalidateCheckedOwner(g, f, aval); }
                 propagateArrayFacts(g, f, aval, ret_val);
                 break;
             }
@@ -4195,8 +4232,8 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 for at in 0..(direct.len as i64) {
                     let arg_v = g.s.vals[direct.start + at];
                     if tagOf(g, arg_v.ty) == wasmty::Tag.array &&
-                        (findWorkerR(f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0 ||
-                         findWorkerM(f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0) {
+                        (findWorkerR(g, f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0 ||
+                         findWorkerM(g, f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0) {
                         has_worker_arr_arg = true;
                         break;
                     }
@@ -5784,6 +5821,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             let aval = g.s.vals[direct.start + at];
             if tagOf(g, aval.ty) != wasmty::Tag.array || aval.len < 2 { continue; }
             if calleeReturnsParamHandle(g, tm, body_root, param_bindings[at], 0) {
+                if !lengthFollowsBody(g, tm, body_root) { invalidateCheckedOwner(g, f, aval); }
                 propagateArrayFacts(g, f, aval, ret_val);
                 if aval.ty == ret_val.ty {
                     return aval, true, Error.none;
@@ -5821,6 +5859,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                         let aval = g.s.vals[direct.start + at];
                         if tagOf(g, aval.ty) != wasmty::Tag.array || aval.len < 2 { continue; }
                         if calleeReturnsParamAt(g, tm, body_root, param_bindings[at], ei, 0) {
+                            if !lengthFollowsBody(g, tm, body_root) { invalidateCheckedOwner(g, f, aval); }
                             propagateArrayFacts(g, f, aval, elem_val);
                             break;
                         }
@@ -5831,6 +5870,64 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         }
     }
     return ret_val, true, Error.none;
+}
+
+// What is known of an argument's length after an inlined body is what held at
+// the end of the body. An early return leaves from another place, where the
+// body may have resized the array.
+fn lengthFollowsBody(g: Generator&, m: const Module&, body_root: u32) -> bool {
+    var left: i64 = 1024;
+    if !returnsEarly(m, body_root, true, left) { return true; }
+    left = 1024;
+    return noStorageResize(g, m, body_root, left);
+}
+// Whether `id` may return from another place than its end. `tail`: `id` is there.
+recursive fn returnsEarly(m: const Module&, id: u32, tail: bool, left: i64&) -> bool {
+    if id == 0 { return false; }
+    if left <= 0 { return true; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference, panic, closure => { return false; },
+        return_ => { return !tail || returnsEarly(m, n.a, true, left); },
+        suite, block_ => {
+            let children = m.children(id);
+            for child, at in children { if returnsEarly(m, child, tail && at + 1 == children.len, left) { return true; } }
+            return false;
+        },
+        product, record, array, array_op, storage => {
+            for child in m.children(id) { if returnsEarly(m, child, false, left) { return true; } }
+            return false;
+        },
+        bind, construct => { return returnsEarly(m, n.b, false, left); },
+        project => { return returnsEarly(m, n.a, false, left); },
+        scalar, logical, apply, associated => { return returnsEarly(m, n.a, false, left) || returnsEarly(m, n.b, false, left); },
+        if_stmt, if_value => {
+            return returnsEarly(m, n.a, false, left) || returnsEarly(m, n.b, false, left) || returnsEarly(m, n.c, false, left);
+        },
+        call => {
+            for argument in m.call(id).arguments { if returnsEarly(m, argument, false, left) { return true; } }
+            return false;
+        },
+        loop_ => {
+            let info = m.loopInfo(id);
+            return returnsEarly(m, info.first, false, left) || returnsEarly(m, info.end, false, left) || returnsEarly(m, info.body, false, left);
+        },
+        match_ => {
+            for input in m.matchInputs(id) { if returnsEarly(m, input, false, left) { return true; } }
+            for arm in m.matchArms(id) {
+                if returnsEarly(m, arm.guard_, false, left) || returnsEarly(m, arm.body, false, left) { return true; }
+            }
+            return false;
+        },
+        update => {
+            for selector in m.updateSelectors(id) {
+                if selector.kind == core::UpdateKind.index && returnsEarly(m, selector.index, false, left) { return true; }
+            }
+            return returnsEarly(m, m.updateInfo(id).value, false, left);
+        },
+        _ => { return true; },
+    }
 }
 
 fn propagateArrayFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
@@ -5848,13 +5945,13 @@ fn propagateArrayFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
     if cg >= 0 {
         recordCheckedGrow(f, d0, d1, f.checked_grows[cg].entry);
     }
-    let wr = findWorkerR(f, s0, s1);
+    let wr = findWorkerR(g, f, s0, s1);
     if wr >= 0 {
-        recordWorkerR(f, d0, d1, f.worker_r[wr].base, f.worker_r[wr].length);
+        recordWorkerR(g, f, d0, d1, g.s.worker_facts[wr].base, g.s.worker_facts[wr].length);
     }
-    let wm = findWorkerM(f, s0, s1);
+    let wm = findWorkerM(g, f, s0, s1);
     if wm >= 0 {
-        recordWorkerM(f, d0, d1, f.worker_m[wm].entry);
+        recordWorkerM(g, f, d0, d1, g.s.worker_facts[wm].entry);
     }
 }
 
@@ -6172,7 +6269,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 let holds, herr = g.contentsHoldMemory(pushed.ty);
                 if herr != Error.none { return neverVal(), false, herr; }
                 if holds { return neverVal(), false, Error.none; }
-                let value, error = emitStoragePushVal(g, f, g.s.vals[forwarded.start], pushed, id);
+                let value, error = emitStoragePushVal(g, f, g.s.vals[forwarded.start], pushed, id, false);
                 return value, true, error;
             },
             truncate => {
@@ -6184,7 +6281,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 lget(g, w(g, container, 1));
                 lget(g, count);
                 callf(g, g.runtime_().truncate);
-                invalidateCheckedContainers(f);
+                invalidateCheckedArrayState(f);
                 return container, true, Error.none;
             },
             copy => {

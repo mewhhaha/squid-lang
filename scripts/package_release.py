@@ -57,7 +57,12 @@ def verify(bundle, work):
     wallet = bundle / "examples/effects.sq"
     run("run", wallet, "run", "2", expected="#[42, 5]")
     run("run", wallet, "run", "8", expected="#[8, 7]")
-    for topic in ("--list", "--cheatsheet", "--idioms", "streams", "effects"):
+    tour = run("guide")
+    if not tour or not run("guide", "--full").startswith(tour):
+        raise SystemExit("Missing language tour in packaged guide")
+    run("idioms", expected=run("guide", "--idioms"))
+    run("idioms", "ownership", expected=run("guide", "ownership"))
+    for topic in ("--list", "--cheatsheet", "streams", "effects"):
         run("guide", topic)
     run("explain", "SPENT_VALUE")
     source = work / "smoke.sq"

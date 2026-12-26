@@ -1,0 +1,200 @@
+export const FRAMES_PER_CAR = 9;
+export const POSE_STRIDE = FRAMES_PER_CAR * 24;
+
+export type V3 = [number, number, number];
+export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const cross = (a: V3, b: V3): V3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+export const unitLong = (a: V3): V3 => {
+  const long = Math.hypot(...a) || 1;
+  return [a[0] / long, a[1] / long, a[2] / long];
+};
+
+// A ray from the driver's eye meets the sheet at
+// P = eye - ray * dot(eye, normal) / dot(ray, normal).
+// Work relative to the scuttle. Fold the camera and both panel axes into
+// a single projective transform from screen coordinates to millimetres.
+export function glassView(
+  head: Float32Array,
+  poses: Float32Array,
+  condition: Float32Array,
+  seat: number,
+  out: Float32Array,
+  basis: Float32Array,
+) {
+  const offset = (axis: number) =>
+    head[4 + axis]! -
+    poses[9 + axis]! -
+    poses[3 + axis]! * condition[72]! -
+    poses[6 + axis]! * condition[73]!;
+  const eye: V3 = [offset(0), offset(1), offset(2)];
+  const across: V3 = [-seat * poses[0]!, -seat * poses[1]!, -seat * poses[2]!];
+  const component = (axis: number, rise: number, run: number) =>
+    poses[3 + axis]! * rise + poses[6 + axis]! * run;
+  const axis = (rise: number, run: number): V3 => [
+    component(0, rise, run),
+    component(1, rise, run),
+    component(2, rise, run),
+  ];
+  const along = axis(condition[74]!, condition[75]!);
+  const normal = axis(-condition[75]!, condition[74]!);
+  // Columns rotate the local slope of each water surface into the
+  // world for optical rays. The normal points from the seat to the road.
+  basis.set(across);
+  basis.set(along, 3);
+  basis.set(normal, 6);
+  const x = dot(eye, across),
+    y = dot(eye, along),
+    z = dot(eye, normal);
+  for (let i = 0; i < 3; i++) {
+    const j = 8 + 4 * i;
+    const ray: V3 = [head[j]!, head[j + 1]!, head[j + 2]!];
+    const scale = i === 0 ? head[11]! : i === 1 ? head[7]! : -1;
+    const w = dot(ray, normal);
+    out[3 * i] = scale * 1000 * (x * w - z * dot(ray, across));
+    out[3 * i + 1] = scale * 1000 * (y * w - z * dot(ray, along));
+    out[3 * i + 2] = scale * w;
+  }
+}
+
+// The four loaded hubs do not sit at equal heights above the road.
+// Restore the different compression at each corner along the body's
+// up axis before fitting a plane to the two contact diagonals.
+export const TREADS = 264;
+export const TYRE_FLOATS = 8;
+export const BLADES = TREADS + 6 * 4 * TYRE_FLOATS;
+export function roadNormal(
+  poses: Float32Array,
+  car: number,
+  condition?: Float32Array,
+  previous = 0,
+): V3 {
+  const base = car * POSE_STRIDE + previous * 12;
+  const restored = (wheel: number) =>
+    condition?.[TREADS + (car * 4 + wheel) * TYRE_FLOATS + 4 + previous] ?? 0;
+  const diagonal = (near: number, far: number): V3 => {
+    const bend = restored(near) - restored(far);
+    const difference = (d: number) =>
+      poses[base + 33 + near * 24 + d]! -
+      poses[base + 33 + far * 24 + d]! +
+      poses[base + 3 + d]! * bend;
+    return [difference(0), difference(1), difference(2)];
+  };
+  return unitLong(cross(diagonal(1, 2), diagonal(0, 3)));
+}
+
+// The road around each vehicle has its own pitch and camber. Reflect the
+// eye across the four contact patches to capture the sides and underside.
+// The input poses are body, four wheels and four brake assemblies, 24 floats each.
+export function reflectedView(
+  view: Float32Array,
+  poses: Float32Array,
+  car: number,
+  eye: V3,
+  nose: number,
+  condition?: Float32Array,
+): boolean {
+  const index = car * POSE_STRIDE;
+  const point = (k: number): V3 => [
+    poses[index + k]!,
+    poses[index + k + 1]!,
+    poses[index + k + 2]!,
+  ];
+  const left = point(0);
+  const up = point(3);
+  const ahead = point(6);
+  const origin = point(9);
+  const from: V3 = [eye[0] - origin[0], eye[1] - origin[1], eye[2] - origin[2]];
+  const distance = dot(from, from);
+  view.fill(0);
+  if (distance < 1.85 * 1.85 || distance > 36 * 36) return false;
+
+  const normal = roadNormal(poses, car, condition);
+  const altitude = dot(normal, from);
+  const down = altitude + Math.max(0.18, altitude);
+  const delta: V3 = [normal[0] * down, normal[1] * down, normal[2] * down];
+  const offset: V3 = [delta[0] - from[0], delta[1] - from[1], delta[2] - from[2]];
+  const axis = unitLong([offset[0], offset[1] + 0.66, offset[2]]);
+  const right = unitLong(cross(axis, Math.abs(dot(axis, normal)) > 0.97 ? ahead : normal));
+  const top = cross(right, axis);
+
+  // Fit the chassis, mirrors and roof to this car's rectangle. The
+  // gutter keeps mip filtering away from the adjacent vehicle.
+  let wide = 0.001,
+    high = 0.001;
+  for (let corner = 0; corner < 8; corner++) {
+    const x = corner & 1 ? 1.025 : -1.025;
+    const y = corner & 2 ? 1.56 : -0.12;
+    const z = (corner & 4 ? 1 : -1) * (nose + 0.12);
+    const at = (i: 0 | 1 | 2) => offset[i] + left[i] * x + up[i] * y + ahead[i] * z;
+    const p: V3 = [at(0), at(1), at(2)];
+    const depth = Math.max(0.25, dot(axis, p));
+    wide = Math.max(wide, Math.abs(dot(right, p)) / depth);
+    high = Math.max(high, Math.abs(dot(top, p)) / depth);
+  }
+  // Eye-relative perspective, facing forward. light.frag also uses
+  // these near/far planes when reconstructing depth along a wet ray.
+  const near = 0.1,
+    far = 64;
+  const row = (k: number, along: V3, scale: number) => {
+    view[k] = along[0] * scale;
+    view[k + 4] = along[1] * scale;
+    view[k + 8] = along[2] * scale;
+    view[k + 12] = dot(along, delta) * scale;
+  };
+  row(0, right, 0.91 / wide);
+  row(1, top, 0.91 / high);
+  row(2, axis, (far + near) / (far - near));
+  view[14]! -= (2 * far * near) / (far - near);
+  row(3, axis, 1);
+  return true;
+}
+
+// The fourth depth layer holds one wide view from the player and
+// five smaller ones, two per row. Keep the viewport edges integral.
+export function beamTile(car: number, side: number): [number, number, number, number] {
+  const half = side >> 1;
+  if (!car) return [0, 0, side, half];
+  const row = Math.floor(side / 6);
+  return [((car - 1) & 1) * half, half + ((car - 1) >> 1) * row, half, row];
+}
+
+// Project from a point slightly inside the nose to include both lamps.
+// One matrix is shared by the depth pass, wet road and suspended spray.
+// In light space +w is forward and the origin is relative to the viewer.
+export function beamView(lights: Float32Array, car: number, eye: V3): Float64Array {
+  const k = car * 4;
+  const forward: V3 = [lights[k + 24]!, lights[k + 25]!, lights[k + 26]!];
+  const right = unitLong([-forward[2], 0, forward[0]]);
+  const up = cross(right, forward);
+  const height = lights[k + 49]!,
+    length = lights[k + 27]! - 0.72;
+  const delta = eye.map(
+    (v, i) => v - lights[k + i]! - length * forward[i]! - height * up[i]!,
+  ) as V3;
+  const near = 0.28,
+    far = car === 0 ? 74 : 38;
+  const a = (far + near) / (far - near),
+    b = (-2 * far * near) / (far - near);
+  return new Float64Array([
+    right[0] / 1.22,
+    up[0] / 0.49,
+    forward[0] * a,
+    forward[0],
+    right[1] / 1.22,
+    up[1] / 0.49,
+    forward[1] * a,
+    forward[1],
+    right[2] / 1.22,
+    up[2] / 0.49,
+    forward[2] * a,
+    forward[2],
+    dot(delta, right) / 1.22,
+    dot(delta, up) / 0.49,
+    a * dot(delta, forward) + b,
+    dot(delta, forward),
+  ]);
+}

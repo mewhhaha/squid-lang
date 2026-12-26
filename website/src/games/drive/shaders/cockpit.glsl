@@ -1,5 +1,4 @@
-// Final camera pass. Coordinates are in the same design pixels as dash.sq,
-// measured from the bottom centre of the glass, with +y pointing up.
+// The mirrors use the dash coordinates. The rain uses the sloping panel.
 uniform vec4 driver; // in seat, steering angle, revs, metres/second
 uniform sampler2D rearview;
 uniform vec3 motion;
@@ -10,50 +9,44 @@ float inset(vec2 p, vec2 halfSize, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 float edge(float d) { return 1.0 - smoothstep(-0.9, 0.9, d); }
-mat2 rotateBy(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 
 uniform sampler2D droplets;
 uniform float seat;
-uniform float wiper; // angle from rain.sq
+uniform mat3 panel_view;
+uniform mat3 panel_basis;
+uniform vec3 outline; // sill and roof half-widths, distance between them
 
 // The central difference of the summed water heights gives one smooth
 // optical surface. The trail is much shallower than the bead pulling it.
-vec4 water_lens(vec2 p) {
-  vec2 stepBy = 1.0 / vec2(textureSize(droplets,0));
-  vec2 st = p * stepBy + vec2(0.5,0.0);
-  if (any(greaterThan(abs(st-0.5),vec2(0.499)))) return vec4(0);
+vec4 film_sample(vec2 st) {
   vec2 layer = textureLod(droplets,st,0.0).rg;
-  vec2 slope = vec2(
-    textureLodOffset(droplets,st,0.0,ivec2(-1,0)).r - textureLodOffset(droplets,st,0.0,ivec2(1,0)).r,
-    textureLodOffset(droplets,st,0.0,ivec2(0,-1)).r - textureLodOffset(droplets,st,0.0,ivec2(0,1)).r);
-  float cover = smoothstep(0.008,0.104,layer.x);
-  return vec4(normalize(vec3(2.84 * slope,1.0)).xy * cover,cover,smoothstep(0.018,0.41,layer.y));
+  if (layer.x<0.004) return vec4(0);
+  vec2 a = vec2(textureLodOffset(droplets,st,0.0,ivec2(-1,0)).r,
+                textureLodOffset(droplets,st,0.0,ivec2(0,-1)).r);
+  vec2 b = vec2(textureLodOffset(droplets,st,0.0,ivec2(1,0)).r,
+                textureLodOffset(droplets,st,0.0,ivec2(0,1)).r);
+  // Close to the perimeter the outer sample can miss the whole
+  // cap. Lean towards the one-sided derivative on the wet side.
+  vec2 outer = smoothstep(vec2(0.0),vec2(0.065),a+b-2.0*layer.x);
+  vec2 slope = (a-b)*(1.0+0.69*outer);
+  // Heights are encoded in units of 2.4 mm. The stencil spans 2 mm.
+  return vec4(slope * 1.2, smoothstep(0.004,0.096,layer.x), smoothstep(0.018,0.41,layer.y));
+}
+
+vec4 water_lens(vec2 at, out vec2 centre) {
+  centre = vec2(0);
+  vec3 ray = panel_view * vec3(at*2.0-1.0,1.0);
+  vec2 p = ray.xy / max(0.001,ray.z);
+  float limit = mix(outline.x,outline.y,p.y/outline.z);
+  if (ray.z<=0.0 || p.y<=0.0 || p.y>=outline.z || abs(p.x)>=limit) return vec4(0);
+  vec2 stepBy = 1.0 / vec2(textureSize(droplets,0));
+  centre = p * stepBy + vec2(0.5,0.0);
+  return film_sample(centre);
 }
 
 float segment(vec2 p, vec2 a, vec2 b) {
   vec2 d = b - a;
   return length(p-a-d*clamp(dot(p-a,d)/dot(d,d),0.0,1.0));
-}
-
-// A rubber insert, steel backing rail and riveted yoke for each blade.
-vec3 sweep(vec3 c, vec2 p, float tip) {
-  vec2 q = rotateBy(wiper) * p;
-  if (abs(q.x)>28.0 || q.y>tip+6.0 || q.y<0.0) return c;
-  float mid = 0.5*(tip+88.0);
-  vec2 blade = q - vec2(0.0,mid);
-  float rubber = inset(blade,vec2(4.0,mid-88.0),2.8);
-  float rib = inset(blade-vec2(-1.35,0.0),vec2(1.0,mid-91.0),0.8);
-  vec2 end = vec2(12.0,mid-64.0);
-  float arm = min(segment(q,vec2(-7.0,-3.0),end)-4.5,segment(q,end,vec2(4.0,mid))-4.4);
-  float yoke = min(segment(vec2(q.x,abs(blade.y)),vec2(6.6,0.0),vec2(1.6,132.0))-3.2,
-                   inset(blade-vec2(3.0,0.0),vec2(7.5,25.0),3.0));
-  vec3 graphite = vec3(0.031,0.034,0.042);
-  c = mix(c,graphite + edge(rib)*0.111,edge(rubber));
-  float black = min(arm,yoke);
-  float ridge = edge(abs(black+1.25)-0.58);
-  c = mix(c,graphite*1.77 + ridge*(0.082+0.036*cos(wiper)),edge(black));
-  c += (0.25-0.14*edge(length(blade-vec2(5,14))-1.0))*edge(length(blade-vec2(5,14))-2.8);
-  return c;
 }
 
 // The centre and outside mirrors sample different angular ranges of

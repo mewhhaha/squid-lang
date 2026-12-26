@@ -1,0 +1,45 @@
+// Each step below has values of its own. They are not needed after it, so that the steps share their locals. The payload
+// of a sum is only written in one arm, also in a loop, where the value of the round before must not come back.
+
+type Shape is data = $Dot | $Line U32 | $Box { width: U32, height: U32 } | $Disc F32 | $Tagged (U64, U32)
+
+@[noinline]
+func shape (n: U32): Shape =>
+  case n % 5 of
+    0 => $Dot
+    1 => $Line n
+    2 => $Box { width: n, height: n + 1 }
+    3 => $Disc (n.to_f32 * 0.5)
+    _ => $Tagged (n.to_u64 * 3, n)
+
+func area (one: Shape): U32 =>
+  case one of
+    $Dot => 1
+    $Line n => n * 2
+    $Box { width, height } => width * height
+    $Disc r => (r * r).to_u32
+    $Tagged (big, n) => big.to_u32 + n
+
+@[noinline]
+func measure (sizes: #[U32]) -> (n: U32): U32 =>
+  let total: U32 = 0
+  for i in 0..n:
+    let a = area (shape i)
+    if a % 7 == 3: continue
+    let b = area (shape (i + a))
+    let c = sizes.get (b % 8) |> Maybe.unwrap_or a
+    let d = sizes.get (c % 8) |> Maybe.unwrap_or b
+    let e = area (shape (c + d))
+    for j in 0..(e % 4):
+      let f = sizes.get (j + e % 6) |> Maybe.unwrap_or total
+      let g = area (shape (f + j))
+      total := total * 3 + g
+      if g % 11 == 5: break
+    let h = area (shape (total % 1000))
+    let k = sizes.get (h % 8) |> Maybe.unwrap_or h
+    let l = area (shape (k + h % 50))
+    total := total + a + b * 2 + c * 3 + d * 5 + e * 7 + h * 11 + k * 13 + l * 17
+  let last = area (shape (total % 100))
+  return total * 2 + last
+
+io run (n: U32): U32 => measure #[5, 8, 13, 21, 34] n

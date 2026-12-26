@@ -3,26 +3,91 @@ in vec2 uv;
 uniform sampler2D bright;
 uniform sampler2D glow_map;
 uniform sampler2D metered;
+uniform samplerCube mirror;
 uniform float shade;
 
 layout(location = 0) out vec4 colour;
 
 vec3 look(vec2 u) { return textureLod(bright, u, 0.0).rgb; }
+// Trace from air through the parallel faces of the glass into a film
+// of water. Its index relative to air alone sets the final direction.
+// The curved outer face can send light back into the water.
+vec3 through_water(vec3 dry, vec2 at, vec4 bead) {
+  const float water = 1.333;
+  vec3 incoming = normalize((unlens*vec4(at*2.0-1.0,0.0,1.0)).xyz);
+  vec3 normal = panel_basis[2];
+  vec3 meniscus = normalize(panel_basis * vec3(bead.xy,1.0));
+  vec3 inside = refract(incoming,-normal,1.0/water);
+  float incidence = max(0.0,dot(inside,meniscus));
+  float transmitted = 1.0-water*water*(1.0-incidence*incidence);
+  vec3 bounced = reflect(inside,meniscus);
+  // A return towards the headlining or dashboard is much darker.
+  vec3 reflected = textureLod(mirror,bounced,mood.y*0.52).rgb;
+  vec3 back = reflected * mix(0.053,0.72,smoothstep(-0.74,0.07,dot(bounced,normal)));
+  vec3 c = back;
+  if (transmitted > 0.0) {
+    float cosine = sqrt(transmitted);
+    vec3 ray = water*inside + (cosine - water*incidence)*meniscus;
+    vec4 clip = lens_still * vec4(ray,0.0);
+    vec4 base = lens_still * vec4(incoming,0.0);
+    vec2 shift = 0.5*(clip.xy/max(0.001,clip.w) - base.xy/base.w);
+    vec2 p = at + shift;
+    vec2 edge = min(p,1.0-p);
+    float field = smoothstep(0.0,0.055,min(edge.x,edge.y))*smoothstep(0.01,0.1,clip.w);
+    float blur = smoothstep(0.0,0.13,length(shift));
+    vec3 light = mix(look(p),textureLod(glow_map,p,0.0).rgb,blur*0.68);
+    vec3 offscreen = textureLod(mirror,ray,mood.y*0.34).rgb;
+    light = mix(offscreen,light,field);
+    float lip = smoothstep(0.065,0.7,dot(bead.xy,bead.xy));
+    vec3 skylight = from_above(vec3(0,1,0));
+    // A small spread of angles around the refracted view gathers
+    // skylight at the lip, even between narrow gaps in the trees.
+    vec3 up = normalize(vec3(0,1,0)+0.29*sun.xyz);
+    float cone = smoothstep(0.0,0.23,dot(up,ray-incoming));
+    float glint = max(dot(normalize(incoming+0.256*up),ray),0.0);
+    light += skylight * pow(glint,210.0) * (1.7*lip + 1.2*cone);
+    light += skylight * (1.28*cone + 0.47*lip) * cone;
+    // Average perpendicular and parallel Fresnel reflectance.
+    float s = (water*incidence-cosine)/(water*incidence+cosine);
+    float t = (incidence-water*cosine)/(incidence+water*cosine);
+    c = mix(light,back,0.5*(s*s+t*t));
+  }
+  float sky = smoothstep(-0.66,0.51,meniscus.y);
+  vec3 clay = vec3(0.024,0.009,0.004) * (0.65+0.58*sky);
+  c = mix(c,clay,bead.w*0.91);
+  return mix(dry,c,bead.z*0.81);
+}
+
 void main() {
   float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
   vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
   vec2 pane = vec2(p.x * seat, p.y);
-  vec4 bead = driver.x > 0.5 ? water_lens(pane) : vec4(0);
-  bead.x *= seat;
-  vec2 glass = clamp(uv - bead.xy * vec2(0.042,0.068),0.0,1.0);
+  vec2 centre;
+  vec4 bead = driver.x > 0.5 ? water_lens(uv,centre) : vec4(0);
   vec2 px = size.zw;
   vec2 mid = uv - 0.5;
   // Glass bends red and blue a little differently towards the edge.
   vec2 fringe = mid * dot(mid, mid) * 0.0035;
-  vec3 c = vec3(look(glass - fringe).r, look(glass).g, look(glass + fringe).b);
-  vec3 soft = (look(glass + vec2(px.x, 0.0)) + look(glass - vec2(px.x, 0.0)) + look(glass + vec2(0.0, px.y)) + look(glass - vec2(0.0, px.y))) * 0.25;
+  vec3 c = vec3(look(uv - fringe).r, look(uv).g, look(uv + fringe).b);
+  vec3 soft = (look(uv + vec2(px.x, 0.0)) + look(uv - vec2(px.x, 0.0)) + look(uv + vec2(0.0, px.y)) + look(uv - vec2(0.0, px.y))) * 0.25;
   vec3 crisp = c + (c - soft) * 0.38;
   c = clamp(crisp, min(c, soft) * 0.6, max(c, soft) * 1.35);
+  if (bead.z > 0.0) {
+    vec3 drop = through_water(c,uv,bead);
+#ifndef LOW_COST
+    // Focus stays on the road. Approximate a small aperture by
+    // sampling the surrounding cap as well as the centre ray.
+    vec2 spread = vec2(0.51) / vec2(textureSize(droplets,0));
+    vec3 rim = vec3(0);
+    for (int i=0; i<4; i++) {
+      vec2 around = vec2((i&1)==0 ? -1.0 : 1.0,(i&2)==0 ? -1.0 : 1.0);
+      vec4 spot = film_sample(centre+around*spread);
+      rim += spot.z>0.0 ? through_water(c,uv,spot) : c;
+    }
+    drop = mix(drop,rim*0.25,0.72);
+#endif
+    c = drop;
+  }
   vec3 halo = textureLod(glow_map, uv, 0.0).rgb;
   c = mix(c, halo, 0.055);
   // The lens opens in the woods and closes against the sun, but not all the way.
@@ -34,38 +99,9 @@ void main() {
   c = film(c * 1.35);
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.07);
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
-  // Falling rain lengthens at speed and catches the low sun.
-  vec2 vel = vec2(0.17,1.0) + (p-vec2(0,355)) * driver.w * 0.000050;
-  vec2 rain = vec2(p.x-p.y*vel.x, p.y) + vec2(eye.w * 14.0, eye.w * (713.0+driver.w*1.2));
-  vec2 cell = rain / vec2(12.0, 92.0);
-  float ice = hash12(floor(cell));
-  vec2 line = (fract(cell) - vec2(0.15+0.70*hash12(floor(cell)+13.0),0.5))*vec2(12,92);
-  float streak = edge(abs(line.x)-0.21) * smoothstep(0.77,1.0,ice);
-  c += streak * (0.094 + driver.w * 0.0016) * edge(abs(line.y)-6.0-9.0*ice);
   if (driver.x > 0.5) {
-    // Reflected sky at the lower lip and a dark rim on the upper side.
-    // Nearby lights refract into small highlights in the rain.
     float scuttle = 1.0 - smoothstep(232.0,328.0,p.y);
     c = mix(c,vec3(0.30,0.31,0.32),scuttle*0.10);
-    vec2 n = bead.xy;
-    float rim = dot(n,n);
-    float glint = max(0.0,1.0-2.6*length(n-vec2(-0.175,-0.61)));
-    float sky = smoothstep(0.18,0.72,-n.y+0.30*n.x);
-    c *= 1.0 - 0.22*bead.z - 0.35*rim - max(n.y,0.0)*0.28;
-    c += vec3(0.75,0.86,1.0) * (0.44*sky+0.52*glint*glint+0.045*bead.z);
-    if (bead.z > 0.0) {
-      // The opposite rim of a drop gathers a wide inverted view of
-      // the sky, brake lamps and nearby headlights. Keep the light's
-      // colour as the meniscus passes across it.
-      vec2 spread = vec2(0.18 * out_size.y / out_size.x, 0.18);
-      vec3 source = textureLod(glow_map, clamp(uv - n * spread,0.0,1.0), 0.0).rgb;
-      vec3 light = source * lens_open * mood.w;
-      c += (0.18*min(vec3(1.0),halo) + 0.58*light/(light+0.38)) * rim;
-    }
-    vec3 clay = vec3(0.178,0.108,0.066) * (0.73 + 0.42*sky + 0.54*rim);
-    c = mix(c,clay,bead.w * (0.89 - 0.35*glint));
-    c = sweep(c,pane-vec2(-185.0,154.0),551.0);
-    c = sweep(c,pane-vec2(318.0,164.0),573.0);
     float exposure = mood.w * mix(1.34,lens_open,0.64);
     vec2 m = vec2(p.x + 242.0 * seat, (uv.y - 1.0) * out_size.y / scale + 66.0);
     c = inside_mirror(c,m,exposure);

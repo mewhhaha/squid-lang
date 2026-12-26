@@ -54,8 +54,8 @@ fn resolveBoundLocal(g: Generator&, f: const Fn&, m: const Module&, node_id: u32
                 if da_i >= 0 {
                     return f.direct_arrays[da_i].len_local, true;
                 }
-                let worker = findWorkerR(f, w(g, hv, 0), w(g, hv, 1));
-                if worker >= 0 { return f.worker_r[worker].length, true; }
+                let worker = findWorkerR(g, f, w(g, hv, 0), w(g, hv, 1));
+                if worker >= 0 { return g.s.worker_facts[worker].length, true; }
                 let ca = findCheckedArray(f, w(g, hv, 0), w(g, hv, 1));
                 if ca >= 0 {
                     return f.checked_arrays[ca].length, true;
@@ -1114,6 +1114,18 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     let incoming_arrays = f.checked_arrays;
     let incoming_arrays_len = f.checked_arrays_len;
+    let incoming_views = f.checked_views;
+    let incoming_views_len = f.checked_views_len;
+    let incoming_fields = f.checked_field_vals;
+    let incoming_fields_len = f.checked_field_vals_len;
+    let incoming_bounds = f.checked_bounds;
+    let incoming_bounds_len = f.checked_bounds_len;
+    let incoming_le = f.checked_le;
+    let incoming_le_len = f.checked_le_len;
+    let incoming_ge = f.checked_ge_const;
+    let incoming_ge_len = f.checked_ge_const_len;
+    let incoming_simd = f.checked_simd;
+    let incoming_simd_len = f.checked_simd_len;
     var saved_ce: CheckedElem[8] = [CheckedElem {}; 8];
     let saved_ce_len = f.checked_elems_len;
     for ci in 0..saved_ce_len { saved_ce[ci] = f.checked_elems[ci]; }
@@ -1122,24 +1134,14 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var m_t_ca_ok: bool[16] = [false; 16];
     var m_t_cg_entry: u32[16] = [0; 16];
     var m_t_cg_ok: bool[16] = [false; 16];
-    var m_t_wr_base: u32[16] = [0; 16];
-    var m_t_wr_len: u32[16] = [0; 16];
-    var m_t_wr_ok: bool[16] = [false; 16];
-    var m_t_wm_entry: u32[16] = [0; 16];
-    var m_t_wm_ok: bool[16] = [false; 16];
     var m_e_ca_base: u32[16] = [0; 16];
     var m_e_ca_len: u32[16] = [0; 16];
     var m_e_ca_ok: bool[16] = [false; 16];
     var m_e_cg_entry: u32[16] = [0; 16];
     var m_e_cg_ok: bool[16] = [false; 16];
-    var m_e_wr_base: u32[16] = [0; 16];
-    var m_e_wr_len: u32[16] = [0; 16];
-    var m_e_wr_ok: bool[16] = [false; 16];
-    var m_e_wm_entry: u32[16] = [0; 16];
-    var m_e_wm_ok: bool[16] = [false; 16];
-    var m_t_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_t_da_ok: bool[64] = [false; 64];
-    var m_e_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_e_da_ok: bool[64] = [false; 64];
     let if_locals_mark = localCount(g, f);
     let opened = open(g, f, OP_if_);
@@ -1153,6 +1155,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let then_diverges = then.ty == wasmty::never;
     var falls = !then_diverges;
     if falls {
+        armFalls(g, f);
         if n.tag == core::Tag.if_value {
             let delivered = deliver(g, f, then, result, id);
             if delivered != Error.none { return neverVal(), delivered; }
@@ -1161,7 +1164,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let value, present = bindGet(g, f, merge.then_binding);
             if present {
                 if at < 64 {
-                    let da_i = findDirectArray(f, merge.then_binding);
+                    let da_i = heldDirectArray(g, f, merge.then_binding);
                     if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                         m_t_da_ok[at] = true;
                         m_t_da[at] = f.direct_arrays[da_i];
@@ -1176,10 +1179,6 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if ca >= 0 { m_t_ca_ok[at] = true; m_t_ca_base[at] = f.checked_arrays[ca].base; m_t_ca_len[at] = f.checked_arrays[ca].length; }
                     let cg = findCheckedGrow(f, s0, s1);
                     if cg >= 0 { m_t_cg_ok[at] = true; m_t_cg_entry[at] = f.checked_grows[cg].entry; }
-                    let wr = findWorkerR(f, s0, s1);
-                    if wr >= 0 { m_t_wr_ok[at] = true; m_t_wr_base[at] = f.worker_r[wr].base; m_t_wr_len[at] = f.worker_r[wr].length; }
-                    let wm = findWorkerM(f, s0, s1);
-                    if wm >= 0 { m_t_wm_ok[at] = true; m_t_wm_entry[at] = f.worker_m[wm].entry; }
                 }
             }
         }
@@ -1187,10 +1186,34 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     popCheckedArraysAt(f, opened);
     let then_arrays = f.checked_arrays;
     let then_arrays_len = f.checked_arrays_len;
+    let then_views = f.checked_views;
+    let then_views_len = f.checked_views_len;
+    let then_fields = f.checked_field_vals;
+    let then_fields_len = f.checked_field_vals_len;
+    let then_bounds = f.checked_bounds;
+    let then_bounds_len = f.checked_bounds_len;
+    let then_le = f.checked_le;
+    let then_le_len = f.checked_le_len;
+    let then_ge = f.checked_ge_const;
+    let then_ge_len = f.checked_ge_const_len;
+    let then_simd = f.checked_simd;
+    let then_simd_len = f.checked_simd_len;
     // The else arm starts from the same dominating descriptors as the then
     // arm. Keep only descriptors valid on every continuing path at the join.
     f.checked_arrays = incoming_arrays;
     f.checked_arrays_len = incoming_arrays_len;
+    f.checked_views = incoming_views;
+    f.checked_views_len = incoming_views_len;
+    f.checked_field_vals = incoming_fields;
+    f.checked_field_vals_len = incoming_fields_len;
+    f.checked_bounds = incoming_bounds;
+    f.checked_bounds_len = incoming_bounds_len;
+    f.checked_le = incoming_le;
+    f.checked_le_len = incoming_le_len;
+    f.checked_ge_const = incoming_ge;
+    f.checked_ge_const_len = incoming_ge_len;
+    f.checked_simd = incoming_simd;
+    f.checked_simd_len = incoming_simd_len;
     f.checked_elems_len = saved_ce_len;
     for ci in 0..saved_ce_len { f.checked_elems[ci] = saved_ce[ci]; }
     var else_falls = false;
@@ -1198,9 +1221,10 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if all_else_noop {
         else_falls = true;
         falls = true;
+        armFalls(g, f);
         for merge, at in merges {
             if at < 64 {
-                let da_i = findDirectArray(f, merge.else_binding);
+                let da_i = heldDirectArray(g, f, merge.else_binding);
                 if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                     m_e_da_ok[at] = true;
                     m_e_da[at] = f.direct_arrays[da_i];
@@ -1217,6 +1241,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 else_falls = true;
                 else_mutable = knownMutable(g, f, otherwise);
                 falls = true;
+                armFalls(g, f);
                 if n.tag == core::Tag.if_value {
                     let delivered = deliver(g, f, otherwise, result, id);
                     if delivered != Error.none { return neverVal(), delivered; }
@@ -1225,7 +1250,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     let value, present = bindGet(g, f, merge.else_binding);
                     if present {
                         if at < 64 {
-                            let da_i = findDirectArray(f, merge.else_binding);
+                            let da_i = heldDirectArray(g, f, merge.else_binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 m_e_da_ok[at] = true;
                                 m_e_da[at] = f.direct_arrays[da_i];
@@ -1240,10 +1265,6 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             if ca >= 0 { m_e_ca_ok[at] = true; m_e_ca_base[at] = f.checked_arrays[ca].base; m_e_ca_len[at] = f.checked_arrays[ca].length; }
                             let cg = findCheckedGrow(f, s0, s1);
                             if cg >= 0 { m_e_cg_ok[at] = true; m_e_cg_entry[at] = f.checked_grows[cg].entry; }
-                            let wr = findWorkerR(f, s0, s1);
-                            if wr >= 0 { m_e_wr_ok[at] = true; m_e_wr_base[at] = f.worker_r[wr].base; m_e_wr_len[at] = f.worker_r[wr].length; }
-                            let wm = findWorkerM(f, s0, s1);
-                            if wm >= 0 { m_e_wm_ok[at] = true; m_e_wm_entry[at] = f.worker_m[wm].entry; }
                         }
                     }
                 }
@@ -1251,11 +1272,12 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         } else {
             else_falls = true;
             falls = true;
+            armFalls(g, f);
             for merge, at in merges {
                 let value, present = bindGet(g, f, merge.else_binding);
                 if present {
                     if at < 64 {
-                        let da_i = findDirectArray(f, merge.else_binding);
+                        let da_i = heldDirectArray(g, f, merge.else_binding);
                         if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                             m_e_da_ok[at] = true;
                             m_e_da[at] = f.direct_arrays[da_i];
@@ -1270,10 +1292,6 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if ca >= 0 { m_e_ca_ok[at] = true; m_e_ca_base[at] = f.checked_arrays[ca].base; m_e_ca_len[at] = f.checked_arrays[ca].length; }
                         let cg = findCheckedGrow(f, s0, s1);
                         if cg >= 0 { m_e_cg_ok[at] = true; m_e_cg_entry[at] = f.checked_grows[cg].entry; }
-                        let wr = findWorkerR(f, s0, s1);
-                        if wr >= 0 { m_e_wr_ok[at] = true; m_e_wr_base[at] = f.worker_r[wr].base; m_e_wr_len[at] = f.worker_r[wr].length; }
-                        let wm = findWorkerM(f, s0, s1);
-                        if wm >= 0 { m_e_wm_ok[at] = true; m_e_wm_entry[at] = f.worker_m[wm].entry; }
                     }
                 }
             }
@@ -1283,6 +1301,18 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if !else_falls {
         f.checked_arrays = then_arrays;
         f.checked_arrays_len = then_arrays_len;
+        f.checked_views = then_views;
+        f.checked_views_len = then_views_len;
+        f.checked_field_vals = then_fields;
+        f.checked_field_vals_len = then_fields_len;
+        f.checked_bounds = then_bounds;
+        f.checked_bounds_len = then_bounds_len;
+        f.checked_le = then_le;
+        f.checked_le_len = then_le_len;
+        f.checked_ge_const = then_ge;
+        f.checked_ge_const_len = then_ge_len;
+        f.checked_simd = then_simd;
+        f.checked_simd_len = then_simd_len;
     } else if !then_diverges {
         var out: i64 = 0;
         for at in 0..f.checked_arrays_len {
@@ -1297,6 +1327,82 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
         f.checked_arrays_len = out;
+        var vout: i64 = 0;
+        for at in 0..f.checked_views_len {
+            let right = f.checked_views[at];
+            for left in then_views[..then_views_len] {
+                if left.slot == right.slot && left.generation == right.generation &&
+                    left.start == right.start && left.length == right.length && left.base == right.base {
+                    f.checked_views[vout] = right;
+                    vout += 1;
+                    break;
+                }
+            }
+        }
+        f.checked_views_len = vout;
+        var fout: i64 = 0;
+        for at in 0..f.checked_field_vals_len {
+            let right = f.checked_field_vals[at];
+            for left in then_fields[..then_fields_len] {
+                if left.ptr == right.ptr && left.offset == right.offset && left.val.ty == right.val.ty &&
+                    sameWords(g, left.val, right.val) {
+                    f.checked_field_vals[fout] = right;
+                    fout += 1;
+                    break;
+                }
+            }
+        }
+        f.checked_field_vals_len = fout;
+        var bout: i64 = 0;
+        for at in 0..f.checked_bounds_len {
+            let right = f.checked_bounds[at];
+            for left in then_bounds[..then_bounds_len] {
+                if left.index == right.index && left.bound == right.bound && left.sized_len_ty == right.sized_len_ty {
+                    f.checked_bounds[bout] = right;
+                    bout += 1;
+                    break;
+                }
+            }
+        }
+        f.checked_bounds_len = bout;
+        var lout: i64 = 0;
+        for at in 0..f.checked_le_len {
+            let right = f.checked_le[at];
+            for left in then_le[..then_le_len] {
+                if left.a == right.a && left.b == right.b {
+                    f.checked_le[lout] = right;
+                    lout += 1;
+                    break;
+                }
+            }
+        }
+        f.checked_le_len = lout;
+        var gout: i64 = 0;
+        for at in 0..f.checked_ge_const_len {
+            let right = f.checked_ge_const[at];
+            for left in then_ge[..then_ge_len] {
+                if left.local == right.local && left.min_const == right.min_const {
+                    f.checked_ge_const[gout] = right;
+                    gout += 1;
+                    break;
+                }
+            }
+        }
+        f.checked_ge_const_len = gout;
+        var sout: i64 = 0;
+        for at in 0..f.checked_simd_len {
+            let right = f.checked_simd[at];
+            for left in then_simd[..then_simd_len] {
+                if left.slot == right.slot && left.generation == right.generation &&
+                    left.base_local == right.base_local && left.idx_local == right.idx_local &&
+                    left.min_delta == right.min_delta && left.max_end_delta == right.max_end_delta {
+                    f.checked_simd[sout] = right;
+                    sout += 1;
+                    break;
+                }
+            }
+        }
+        f.checked_simd_len = sout;
     }
     let result_slot = g.s.slots[result];
     if result_slot.present && (then_diverges || knownMutable(g, f, then)) && (!else_falls || else_mutable) {
@@ -1349,42 +1455,9 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     propagated_da = true;
                 }
             }
-            if !propagated_da && !isMutableOwnerTag(tagOf(g, slot.value.ty)) && f.direct_arrays_len > 0 && slot.value.len >= 2 {
-                var tv_ok = false;
-                var ev_ok = false;
-                var tv = neverVal();
-                var ev = neverVal();
-                if !then_diverges { tv, tv_ok = bindGet(g, f, merge.then_binding); }
-                if else_falls { ev, ev_ok = bindGet(g, f, merge.else_binding); }
-                let has_t = !then_diverges && tv_ok && tv.ty == slot.value.ty && tv.len == slot.value.len;
-                let has_e = else_falls && ev_ok && ev.ty == slot.value.ty && ev.len == slot.value.len;
-                if (has_t && valHasDirectArray(g, f, tv)) || (has_e && valHasDirectArray(g, f, ev)) {
-                    var offs: i64[16] = [0; 16];
-                    var olen: i64 = 0;
-                    collectDirectArrayWordOffsets(g, slot.value.ty, 0, offs, olen, 0);
-                    if olen > 0 {
-                        let start = g.s.words.len as u32;
-                        for wi in 0..(slot.value.len as i64) {
-                            var rep = w(g, slot.value, wi);
-                            for oi in 0..olen {
-                                let p = offs[oi];
-                                if wi == p || wi == p + 1 {
-                                    if has_t && has_e && w(g, tv, p) == w(g, ev, p) && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 {
-                                        rep = w(g, tv, wi);
-                                    } else if has_t && !has_e && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 {
-                                        rep = w(g, tv, wi);
-                                    } else if !has_t && has_e && findDirectArrayBySlot(f, w(g, ev, p)) >= 0 {
-                                        rep = w(g, ev, wi);
-                                    }
-                                    break;
-                                }
-                            }
-                            g.s.words.push(rep);
-                        }
-                        bound_val = Val { ty: slot.value.ty, start: start, len: slot.value.len };
-                        propagated_da = true;
-                    }
-                }
+            if !propagated_da {
+                let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, !then_diverges, merge.else_binding, else_falls);
+                if found { bound_val = kept; propagated_da = true; }
             }
             if !propagated_da && isMutableOwnerTag(tagOf(g, slot.value.ty)) && !then_diverges && else_falls && at < 16 {
                 let tv, tok = bindGet(g, f, merge.then_binding);
@@ -1418,22 +1491,12 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if m_t_cg_ok[at] && m_e_cg_ok[at] && m_t_cg_entry[at] == m_e_cg_entry[at] {
                             recordCheckedGrow(f, s0, s1, m_t_cg_entry[at]);
                         }
-                        if m_t_wr_ok[at] && m_e_wr_ok[at] && m_t_wr_base[at] == m_e_wr_base[at] && m_t_wr_len[at] == m_e_wr_len[at] {
-                            recordWorkerR(f, s0, s1, m_t_wr_base[at], m_t_wr_len[at]);
-                        }
-                        if m_t_wm_ok[at] && m_e_wm_ok[at] && m_t_wm_entry[at] == m_e_wm_entry[at] {
-                            recordWorkerM(f, s0, s1, m_t_wm_entry[at]);
-                        }
                     } else if !then_diverges {
                         if m_t_ca_ok[at] { recordCheckedArray(f, s0, s1, m_t_ca_base[at], m_t_ca_len[at]); }
                         if m_t_cg_ok[at] { recordCheckedGrow(f, s0, s1, m_t_cg_entry[at]); }
-                        if m_t_wr_ok[at] { recordWorkerR(f, s0, s1, m_t_wr_base[at], m_t_wr_len[at]); }
-                        if m_t_wm_ok[at] { recordWorkerM(f, s0, s1, m_t_wm_entry[at]); }
                     } else if else_falls {
                         if m_e_ca_ok[at] { recordCheckedArray(f, s0, s1, m_e_ca_base[at], m_e_ca_len[at]); }
                         if m_e_cg_ok[at] { recordCheckedGrow(f, s0, s1, m_e_cg_entry[at]); }
-                        if m_e_wr_ok[at] { recordWorkerR(f, s0, s1, m_e_wr_base[at], m_e_wr_len[at]); }
-                        if m_e_wm_ok[at] { recordWorkerM(f, s0, s1, m_e_wm_entry[at]); }
                     }
                 }
                 var uo_ok = true;
@@ -3256,6 +3319,14 @@ recursive fn checkDirectArrayUses(
         spark => {
             needs_addr = true;
             let sinfo = m.sparkInfo(id);
+            // A direct array's base lives in the current function. Workers
+            // receive only the captured words and need a real owner handle
+            // to resolve a view, including aliases of the original array.
+            if sinfo.is_parallel {
+                for cap in m.sparkCaptures(id) {
+                    if inDirectSet(b_set, b_len, cap) || findDirectRec(rset, cap) >= 0 { return false; }
+                }
+            }
             if !(checkDirectArrayUses(g, f, m, sinfo.source, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
                 checkDirectArrayUses(g, f, m, sinfo.end, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
                 checkDirectArrayUses(g, f, m, sinfo.body, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff)) { return false; }
@@ -3517,7 +3588,7 @@ fn windowAccess(g: Generator&, m: const Module&, id: u32) -> u32, u32, u32, bool
 }
 
 fn guardAccessRun(g: Generator&, f: Fn&, m: const Module&, statements: const u32[:]) -> i64 {
-    if statements.len < 2 || f.checked_simd_len >= 8 { return 0; }
+    if statements.len < 2 || f.checked_simd_len >= 32 { return 0; }
     let first = m.node(statements[0]);
     if first.tag != core::Tag.bind { return 0; }
     let source, start, lanes, store = windowAccess(g, m, first.b);
@@ -3758,49 +3829,15 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     ltee(g, len);
     i32Const(g, count as u32);
     op(g, OP_i32_add);
-    ltee(g, next_len);
-    lget(g, len);
-    op(g, OP_i32_lt_u);
-    trap(g, f);
-    let max_elems = if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
-    let need_bytes = emitScaledBytes(g, f, next_len, step);
-    let cap = local32(g, f);
-    let wm = findWorkerM(f, w(g, dest, 0), w(g, dest, 1));
-    lget(g, entry);
-    loadI32(g, rt::entry_capacity);
-    if wm >= 0 || knownMutable(g, f, dest) {
-        i32Const(g, rt::capacity_mask);
-        op(g, OP_i32_and);
-        lget(g, need_bytes);
-        op(g, OP_i32_lt_u);
-        lget(g, next_len);
-        i32Const(g, max_elems);
-        op(g, OP_i32_gt_u);
-        op(g, OP_i32_or);
+    if step > 0 {
+        lset(g, next_len);
     } else {
-        ltee(g, cap);
-        i32Const(g, 0);
-        op(g, OP_i32_lt_s);
-        lget(g, next_len);
-        i32Const(g, max_elems);
-        op(g, OP_i32_le_u);
-        op(g, OP_i32_and);
-        lget(g, need_bytes);
-        lget(g, cap);
-        i32Const(g, rt::capacity_mask);
-        op(g, OP_i32_and);
-        op(g, OP_i32_le_u);
-        op(g, OP_i32_and);
-        op(g, OP_i32_eqz);
+        ltee(g, next_len);
+        lget(g, len);
+        op(g, OP_i32_lt_u);
+        trap(g, f);
     }
-    let need_grow = open(g, f, OP_if_);
-    lget(g, w(g, dest, 0));
-    lget(g, w(g, dest, 1));
-    lget(g, next_len);
-    i32Const(g, step);
-    callf(g, rt.reserve);
-    popCheckedArraysAt(f, need_grow);
-    close(g, f);
+    reserveArray(g, f, dest, entry, len, next_len, step);
     let base = local32(g, f);
     lget(g, entry);
     loadI32(g, rt::entry_base);
@@ -4067,6 +4104,10 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     f.skip_fill_len = saved_skip;
     f.scratch_cut = saved;
+    // The names bound in a block that only its end leaves are known after it,
+    // and so are their arrays. A region's memory ends with it.
+    let held = g.s.held_arrays.len;
+    if last.ty != wasmty::never && !is_region && g.s.slots[result].deliver_count == 0 { holdArrays(g, f, f.depth - 1); }
     let builder = findComptimeBlock(f, id);
     if builder >= 0 && last.ty != wasmty::never {
         let frame = f.comptime_frames[builder];
@@ -4087,6 +4128,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     s.labels.resize(mark);
     close(g, f);
+    restoreArrays(g, f, held);
     if use_flat {
         var final_flat = f.active_flat_sum;
         final_flat.slot = saved_pfs_slot;
@@ -4918,6 +4960,72 @@ fn mergeStateCell(g: Generator&, f: Fn&, result: u32, then_binding: u32, else_bi
     }
     return false;
 }
+// The direct array a binding holds. An inner branch that only one arm leaves
+// passes that arm's words on, and its own record of the array ends with it.
+fn heldDirectArray(g: const Generator&, f: const Fn&, binding: u32) -> i64 {
+    let at = findDirectArray(f, binding);
+    if at >= 0 || f.direct_arrays_len == 0 { return at; }
+    let value, present = bindGet(g, f, binding);
+    if !present || value.len < 2 || tagOf(g, value.ty) != wasmty::Tag.array { return -1; }
+    return findDirectArrayBySlot(f, w(g, value, 0));
+}
+// The arrays of a merged record or tuple that have a place of their own in this
+// function. No copied word finds that place, so where every arm that goes on
+// has the same array, the merged value keeps the arm's words.
+fn mergeDirectParts(g: Generator&, f: const Fn&, merged: Val, then_binding: u32, then_falls: bool, else_binding: u32, else_falls: bool) -> Val, bool {
+    if isMutableOwnerTag(tagOf(g, merged.ty)) || f.direct_arrays_len == 0 || merged.len < 2 { return merged, false; }
+    var tv_ok = false;
+    var ev_ok = false;
+    var tv = neverVal();
+    var ev = neverVal();
+    if then_falls { tv, tv_ok = bindGet(g, f, then_binding); }
+    if else_falls { ev, ev_ok = bindGet(g, f, else_binding); }
+    let has_t = tv_ok && tv.ty == merged.ty && tv.len == merged.len;
+    let has_e = ev_ok && ev.ty == merged.ty && ev.len == merged.len;
+    if !(has_t && valHasDirectArray(g, f, tv)) && !(has_e && valHasDirectArray(g, f, ev)) { return merged, false; }
+    var offs: i64[16] = [0; 16];
+    var olen: i64 = 0;
+    collectDirectArrayWordOffsets(g, merged.ty, 0, offs, olen, 0);
+    let start = g.s.words.len as u32;
+    for wi in 0..(merged.len as i64) {
+        var word = w(g, merged, wi);
+        for p in offs[..olen] {
+            if wi != p && wi != p + 1 { continue; }
+            if has_t && has_e {
+                if w(g, tv, p) == w(g, ev, p) && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 { word = w(g, tv, wi); }
+            } else {
+                let only = if has_t { tv } else { ev };
+                if findDirectArrayBySlot(f, w(g, only, p)) >= 0 { word = w(g, only, wi); }
+            }
+            break;
+        }
+        g.s.words.push(word);
+    }
+    return Val { ty: merged.ty, start: start, len: merged.len }, true;
+}
+// A worker has some arrays in another form than a slot and a generation. The
+// value of a branch or block is known as such an array while every arm that
+// reaches it brings the same one.
+fn deliverWorkerArray(g: Generator&, f: Fn&, value: Val, dst: Val, first: bool) {
+    if (f.worker_r < 0 && f.worker_m < 0) || value.len < 2 || dst.len < 2 || !isMutableOwnerTag(tagOf(g, value.ty)) { return; }
+    let r = findWorkerR(g, f, w(g, value, 0), w(g, value, 1));
+    let m = findWorkerM(g, f, w(g, value, 0), w(g, value, 1));
+    let slot = w(g, dst, 0);
+    let generation = w(g, dst, 1);
+    if first {
+        if r >= 0 { recordWorkerR(g, f, slot, generation, g.s.worker_facts[r].base, g.s.worker_facts[r].length); }
+        if m >= 0 { recordWorkerM(g, f, slot, generation, g.s.worker_facts[m].entry); }
+        return;
+    }
+    let known_r = findWorkerR(g, f, slot, generation);
+    if known_r >= 0 && (r < 0 || g.s.worker_facts[r].base != g.s.worker_facts[known_r].base || g.s.worker_facts[r].length != g.s.worker_facts[known_r].length) {
+        forgetWorkerFact(g, known_r);
+    }
+    let known_m = findWorkerM(g, f, slot, generation);
+    if known_m >= 0 && (m < 0 || g.s.worker_facts[m].entry != g.s.worker_facts[known_m].entry) {
+        forgetWorkerFact(g, known_m);
+    }
+}
 // Copies `value` into a lazily allocated result slot.
 fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
@@ -5020,6 +5128,7 @@ fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if in_place {
         return copyParallel(g, f, value, dst, id);
     }
+    deliverWorkerArray(g, f, value, dst, first_delivery);
     // Delivering a statically known unit variant of a pure-scalar flat nominal sum
     // only needs its tag word; payload words are never read on unit-variant matches.
     if is_unit_flat_nominal && dst.len == value.len && !isShadowVal(g, dst) {
@@ -6361,9 +6470,9 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
     var falls = false;
     var m_arm0_falls = false;
     var m_arm1_falls = false;
-    var m_t_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_t_da_ok: bool[64] = [false; 64];
-    var m_e_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_e_da_ok: bool[64] = [false; 64];
     var skip_da_deliver: bool[64] = [false; 64];
     var skip_da_ty: Ty[64] = [0; 64];
@@ -6427,6 +6536,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
         if s_err != Error.none { return s_body, true, s_err; }
         if s_body.ty != wasmty::never {
             falls = true;
+            armFalls(g, f);
             if some_arm_idx == 0 { m_arm0_falls = true; } else { m_arm1_falls = true; }
             if !info.statement {
                 let delivered = deliver(g, f, s_body, result, id);
@@ -6439,14 +6549,14 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     if present {
                         var skip_this = false;
                         if at < 64 {
-                            let da_i = findDirectArray(f, binding);
+                            let da_i = heldDirectArray(g, f, binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 let da = f.direct_arrays[da_i];
                                 if some_arm_idx == 0 { m_t_da_ok[at] = true; m_t_da[at] = da; }
                                 else { m_e_da_ok[at] = true; m_e_da[at] = da; }
                                 if null_is_noop {
                                     let nb = if null_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
-                                    let nda = findDirectArray(f, nb);
+                                    let nda = heldDirectArray(g, f, nb);
                                     if nda >= 0 && !f.direct_arrays[nda].scalar_packed &&
                                         f.direct_arrays[nda].base == da.base && f.direct_arrays[nda].length == da.length {
                                         skip_this = true;
@@ -6470,11 +6580,13 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
 
     if omit_done {
         falls = true;
+        armFalls(g, f);
     } else {
         let n_body, n_err = stmt(g, f, null_arm_body);
         if n_err != Error.none { return n_body, true, n_err; }
         if n_body.ty != wasmty::never {
             falls = true;
+            armFalls(g, f);
             if null_arm_idx == 0 { m_arm0_falls = true; } else { m_arm1_falls = true; }
             if !info.statement {
                 let delivered = deliver(g, f, n_body, result, id);
@@ -6486,7 +6598,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     let value, present = bindGet(g, f, binding);
                     if present {
                         if at < 64 {
-                            let da_i = findDirectArray(f, binding);
+                            let da_i = heldDirectArray(g, f, binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 if null_arm_idx == 0 { m_t_da_ok[at] = true; m_t_da[at] = f.direct_arrays[da_i]; }
                                 else { m_e_da_ok[at] = true; m_e_da[at] = f.direct_arrays[da_i]; }
@@ -6526,26 +6638,16 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                 }
             }
+            if slot.present && !is_skipped_da {
+                let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
+                if found { bound_val = kept; }
+            }
             bindPut(g, f, merge.result, bound_val);
             if tagOf(g, slot_ty) == wasmty::Tag.array {
                 let tv, tok = bindGet(g, f, merge.then_binding);
                 let ev, eok = bindGet(g, f, merge.else_binding);
                 if tok && eok && knownMutable(g, f, tv) && knownMutable(g, f, ev) {
                     recordMutable(g, f, bound_val);
-                }
-                if tok && eok && tagOf(g, tv.ty) == wasmty::Tag.array && tagOf(g, ev.ty) == wasmty::Tag.array {
-                    let s0 = w(g, bound_val, 0);
-                    let s1 = w(g, bound_val, 1);
-                    let wr_t = findWorkerR(f, w(g, tv, 0), w(g, tv, 1));
-                    let wr_e = findWorkerR(f, w(g, ev, 0), w(g, ev, 1));
-                    if wr_t >= 0 && wr_e >= 0 && f.worker_r[wr_t].base == f.worker_r[wr_e].base && f.worker_r[wr_t].length == f.worker_r[wr_e].length {
-                        recordWorkerR(f, s0, s1, f.worker_r[wr_t].base, f.worker_r[wr_t].length);
-                    }
-                    let wm_t = findWorkerM(f, w(g, tv, 0), w(g, tv, 1));
-                    let wm_e = findWorkerM(f, w(g, ev, 0), w(g, ev, 1));
-                    if wm_t >= 0 && wm_e >= 0 && f.worker_m[wm_t].entry == f.worker_m[wm_e].entry {
-                        recordWorkerM(f, s0, s1, f.worker_m[wm_t].entry);
-                    }
                 }
                 let tb = merge.then_binding;
                 let eb = merge.else_binding;
@@ -6662,6 +6764,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         var use_br_table = arms_len >= 3 && merges_len == 0;
         var tbl_span: i64 = 0;
         var tbl_wild: i64 = -1;
+        var tbl_cov_mask: u64 = 0;
+        var tbl_cov_ok = (cases.len as i64) <= 64;
         if use_br_table {
             let pm .= g.units[f.unit - 1];
             for ai in 0..arms_len {
@@ -6675,6 +6779,11 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if !isIrrefutableSubpat(pm, pat.b) { use_br_table = false; break; }
                     let ctag = pm.constructor(pat.a).tag as i64;
                     if ctag >= tbl_span { tbl_span = ctag + 1; }
+                    if tbl_cov_ok {
+                        let vp, vpe = variantPosition(g, f, cases, ctag as u32, id);
+                        if vpe == Error.none && vp < 64 { tbl_cov_mask |= (1 as u64) << (vp as u64); }
+                        else { tbl_cov_ok = false; }
+                    }
                 } else {
                     use_br_table = false;
                     break;
@@ -6683,16 +6792,19 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if tbl_span == 0 || !jumpTableFits(tbl_span, arms_len) { use_br_table = false; }
         }
         if use_br_table {
-            if tbl_wild < 0 { let _ = open(g, f, OP_block); }
+            let lazy_all_cov = tbl_wild < 0 && tbl_cov_ok && (cases.len as i64) > 0 &&
+                (if cases.len == 64 { tbl_cov_mask == 0xffffffffffffffff } else { tbl_cov_mask == ((1 as u64) << (cases.len as u64)) - 1 });
+            let lazy_need_trap = tbl_wild < 0 && !lazy_all_cov;
+            if lazy_need_trap { let _ = open(g, f, OP_block); }
             for _ in 0..arms_len { let _ = open(g, f, OP_block); }
             lget(g, tag_local);
-            let default_depth = if tbl_wild >= 0 { tbl_wild } else { arms_len };
-            emitMatchTable(g, g.units[f.unit - 1], id, 0, tbl_span, false, default_depth, false);
+            let default_depth = if tbl_wild >= 0 { tbl_wild } else if lazy_need_trap { arms_len } else { arms_len - 1 };
+            emitMatchTable(g, g.units[f.unit - 1], id, 0, tbl_span, false, default_depth, lazy_all_cov);
             var lm_arm0_falls = false;
         var lm_arm1_falls = false;
-        var lm_t_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
         var lm_t_da_ok: bool[64] = [false; 64];
-        var lm_e_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
         var lm_e_da_ok: bool[64] = [false; 64];
         for arm_index in 0..arms_len {
                 close(g, f);
@@ -6757,6 +6869,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if berr != Error.none { return body, berr; }
                 if body.ty != wasmty::never {
                     falls = true;
+                    armFalls(g, f);
                     if !info.statement {
                         let delivered = deliver(g, f, body, result, id);
                         if delivered != Error.none { return neverVal(), delivered; }
@@ -6764,7 +6877,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 br(g, f, OP_br, done);
             }
-            if tbl_wild < 0 {
+            if lazy_need_trap {
                 close(g, f);
                 op(g, OP_unreachable_);
             }
@@ -6776,16 +6889,19 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         var lm_arm0_falls = false;
         var lm_arm1_falls = false;
-        var lm_t_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
         var lm_t_da_ok: bool[64] = [false; 64];
-        var lm_e_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
         var lm_e_da_ok: bool[64] = [false; 64];
+        var lm_cov_mask: u64 = 0;
+        let lm_full_mask: u64 = if cases.len == 64 { 0xffffffffffffffff } else if cases.len < 64 { ((1 as u64) << (cases.len as u64)) - 1 } else { 0 };
+        var lm_exhaustive_end = false;
         for arm_index in 0..arms_len {
-            let next = open(g, f, OP_block);
             var pat_tag = core::PatternTag.wildcard;
             var ctor_tag: u32 = 0;
             var subpat: u32 = 0;
             var subpat_is_wild = true;
+            var subpat_irref = true;
             var guard_id: u32 = 0;
             var body_id: u32 = 0;
             {
@@ -6798,18 +6914,40 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if pat_tag == core::PatternTag.constructor {
                     ctor_tag = pm.constructor(pat.a).tag;
                     subpat = pat.b;
+                    subpat_irref = isIrrefutableSubpat(pm, subpat);
                     if subpat != 0 && pm.pattern(subpat).tag != core::PatternTag.wildcard {
                         subpat_is_wild = false;
                     }
                 }
             }
+            var skip_tag_cmp = false;
+            var is_final_irref = false;
+            if arm_index == arms_len - 1 && guard_id == 0 {
+                if pat_tag == core::PatternTag.wildcard || pat_tag == core::PatternTag.bind {
+                    is_final_irref = true;
+                } else if pat_tag == core::PatternTag.constructor && (cases.len as i64) > 0 && (cases.len as i64) <= 64 {
+                    let vp, vpe = variantPosition(g, f, cases, ctor_tag, id);
+                    if vpe == Error.none && vp < 64 && (lm_cov_mask | ((1 as u64) << (vp as u64))) == lm_full_mask {
+                        skip_tag_cmp = true;
+                        if subpat_irref { is_final_irref = true; }
+                    }
+                }
+            }
+            var next: u32 = 0;
+            if !is_final_irref { next = open(g, f, OP_block); }
             var saved_tag_idx: i64 = -1;
             var saved_tag_prev: u32 = 0xffffffff;
             if pat_tag == core::PatternTag.constructor {
-                lget(g, tag_local);
-                i32Const(g, ctor_tag);
-                op(g, OP_i32_ne);
-                failIf(g, f, true, next);
+                if !skip_tag_cmp {
+                    lget(g, tag_local);
+                    i32Const(g, ctor_tag);
+                    op(g, OP_i32_ne);
+                    failIf(g, f, true, next);
+                }
+                if guard_id == 0 && subpat_irref && (cases.len as i64) <= 64 {
+                    let vp, vpe = variantPosition(g, f, cases, ctor_tag, id);
+                    if vpe == Error.none && vp < 64 { lm_cov_mask |= (1 as u64) << (vp as u64); }
+                }
                 if tagOf(g, arr_val.ty) == wasmty::Tag.array {
                     let elem_step, sterr = stride(g, f, lazy_input_ty, id);
                     if sterr == Error.none {
@@ -6838,7 +6976,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if lerr != Error.none { return neverVal(), lerr; }
                         payload_val = loaded;
                     }
-                    let tested = test_(g, f, subpat, payload_val, true, next, id);
+                    let tested = test_(g, f, subpat, payload_val, !is_final_irref, next, id);
                     if tested != Error.none { return neverVal(), tested; }
                 }
             }
@@ -6856,6 +6994,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if berr != Error.none { return body, berr; }
             if body.ty != wasmty::never {
                 falls = true;
+                armFalls(g, f);
                 if arm_index == 0 { lm_arm0_falls = true; }
                 else if arm_index == 1 { lm_arm1_falls = true; }
                 if !info.statement {
@@ -6870,7 +7009,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         let value, present = bindGet(g, f, binding);
                         if present {
                             if at < 64 {
-                                let da_i = findDirectArray(f, binding);
+                                let da_i = heldDirectArray(g, f, binding);
                                 if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                     if arm_index == 0 { lm_t_da_ok[at] = true; lm_t_da[at] = f.direct_arrays[da_i]; }
                                     else { lm_e_da_ok[at] = true; lm_e_da[at] = f.direct_arrays[da_i]; }
@@ -6882,10 +7021,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     }
                 }
             }
-            br(g, f, OP_br, done);
-            close(g, f);
+            if is_final_irref {
+                lm_exhaustive_end = true;
+            } else {
+                br(g, f, OP_br, done);
+                close(g, f);
+            }
         }
-        op(g, OP_unreachable_);
+        if !lm_exhaustive_end { op(g, OP_unreachable_); }
         close(g, f);
         let pm .= g.units[f.unit - 1];
         for merge, at in pm.branchMerges(id) {
@@ -6909,6 +7052,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                     }
                 }
+                let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, lm_arm0_falls, merge.else_binding, lm_arm1_falls);
+                if found { bound_val = kept; }
                 bindPut(g, f, merge.result, bound_val);
             }
         }
@@ -7063,12 +7208,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let is_int_switch = in_tag == wasmty::Tag.u32_ || in_tag == wasmty::Tag.u8_ || in_tag == wasmty::Tag.i32_ || in_tag == wasmty::Tag.i8_ || in_tag == wasmty::Tag.u16_ || in_tag == wasmty::Tag.i16_;
         var is_nom_switch = false;
         var nom_boxed = false;
+        var nom_cases = wasmty::Variants {};
         if in_tag == wasmty::Tag.nominal {
             let nb, nberr = isBoxed(g, f, in_val.ty, id);
             let nc, ncerr = g.types.variants(in_val.ty);
             if nberr == Error.none && ncerr == Error.none && nc.len > 1 {
                 is_nom_switch = true;
                 nom_boxed = nb;
+                nom_cases = nc;
             }
         }
         if is_int_switch || is_nom_switch {
@@ -7079,6 +7226,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             var sw_wild: i64 = -1;
             var sw_wild_bind: u32 = 0;
             var sw_tests: i64 = 0;
+            var sw_nom_mask: u64 = 0;
+            var sw_nom_cov_ok = is_nom_switch && (nom_cases.len as i64) <= 64;
             for arm, ai in arms {
                 if arm.guard_ != 0 { sw_ok = false; break; }
                 let rows = m.armRows(arm);
@@ -7106,6 +7255,11 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         let ctag = m.constructor(pat.a).tag as i64;
                         if ctag < sw_min { sw_min = ctag; }
                         if ctag > sw_max { sw_max = ctag; }
+                        if sw_nom_cov_ok {
+                            let vp, vpe = variantPosition(g, f, nom_cases, ctag as u32, id);
+                            if vpe == Error.none && vp < 64 { sw_nom_mask |= (1 as u64) << (vp as u64); }
+                            else { sw_nom_cov_ok = false; }
+                        }
                     } else {
                         sw_ok = false;
                         break;
@@ -7124,7 +7278,9 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 // The constant lookups below cover at most 64 values.
                 var tbl_arm: i64[64] = [-1; 64];
                 if span <= 64 { fillMatchTable(m, id, sw_min, sw_signed, tbl_arm[..]); }
-                let proven_exhaustive = is_int_switch && sw_wild < 0 && g.types.isDomain(in_val.ty);
+                let nom_all_cov = is_nom_switch && sw_wild < 0 && sw_nom_cov_ok && (nom_cases.len as i64) > 0 &&
+                    (if nom_cases.len == 64 { sw_nom_mask == 0xffffffffffffffff } else { sw_nom_mask == ((1 as u64) << (nom_cases.len as u64)) - 1 });
+                let proven_exhaustive = (is_int_switch && sw_wild < 0 && g.types.isDomain(in_val.ty)) || nom_all_cov;
                 let need_trap = sw_wild < 0 && !proven_exhaustive;
                 // Branchless bitmask + popcnt packed constant lookup for compact
                 // integer switches (span <= 32, 3..=16 active cases, 4-bit constant values).
@@ -7235,6 +7391,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                     let derr = deliver(g, f, valOf1(g, res_ty, out_loc), result, id);
                                     if derr != Error.none { return neverVal(), derr; }
                                     falls = true;
+                                    armFalls(g, f);
                                     if !proven_exhaustive {
                                         popCheckedArraysAt(f, valid_if);
                                         op(g, OP_else_);
@@ -7252,6 +7409,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                             if wberr != Error.none { return wbody, wberr; }
                                             if wbody.ty != wasmty::never {
                                                 falls = true;
+                                                armFalls(g, f);
                                                 let wderr = deliver(g, f, wbody, result, id);
                                                 if wderr != Error.none { return neverVal(), wderr; }
                                             }
@@ -7397,6 +7555,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                         let derr = deliver(g, f, valOf1(g, res_ty, out_loc), result, id);
                                         if derr != Error.none { return neverVal(), derr; }
                                         falls = true;
+                                        armFalls(g, f);
                                     } else {
                                         lget(g, d32_loc);
                                         i32Const(g, 64);
@@ -7427,6 +7586,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                         let derr = deliver(g, f, valOf1(g, res_ty, out_loc), result, id);
                                         if derr != Error.none { return neverVal(), derr; }
                                         falls = true;
+                                        armFalls(g, f);
                                         popCheckedArraysAt(f, valid_if);
                                         op(g, OP_else_);
                                         if need_trap || sw_wild < 0 {
@@ -7443,6 +7603,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                             if wberr != Error.none { return wbody, wberr; }
                                             if wbody.ty != wasmty::never {
                                                 falls = true;
+                                                armFalls(g, f);
                                                 let wderr = deliver(g, f, wbody, result, id);
                                                 if wderr != Error.none { return neverVal(), wderr; }
                                             }
@@ -7472,6 +7633,9 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 let default_depth = if sw_wild >= 0 { sw_wild } else if need_trap { arms.len } else { arms.len - 1 };
                 emitMatchTable(g, m, id, sw_min, span, sw_signed, default_depth, proven_exhaustive);
+                // Where only one arm goes on, its names are the names after it.
+                var falling: i64 = 0;
+                var falling_bindings = f.bindings;
                 for arm, ai in arms {
                     close(g, f);
                     let saved_b = intmap::clone(g.s.map_pool, f.bindings);
@@ -7491,10 +7655,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         }
                     }
                     let body, berr = stmt(g, f, arm.body);
+                    let arm_bindings = f.bindings;
                     f.bindings = saved_b;
                     if berr != Error.none { return body, berr; }
                     if body.ty != wasmty::never {
+                        falling += 1;
+                        falling_bindings = arm_bindings;
                         falls = true;
+                        armFalls(g, f);
                         if !info.statement {
                             let delivered = deliver(g, f, body, result, id);
                             if delivered != Error.none { return neverVal(), delivered; }
@@ -7507,6 +7675,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     op(g, OP_unreachable_);
                 }
                 close(g, f);
+                if falling == 1 { f.bindings = falling_bindings; }
                 if !falls { return neverVal(), Error.none; }
                 if info.statement { return unitVal(), Error.none; }
                 if g.s.slots[result].present { return g.s.slots[result].value, Error.none; }
@@ -7516,24 +7685,150 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     var m_arm0_falls = false;
     var m_arm1_falls = false;
-    var m_t_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_t_da_ok: bool[64] = [false; 64];
-    var m_e_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_e_da_ok: bool[64] = [false; 64];
+    var seq_nom_cases = wasmty::Variants {};
+    var seq_has_nom = false;
+    var seq_nom_full: u64 = 0;
+    var seq_nom_cov: u64 = 0;
+    var seq_flat_cov: u8 = 0;
+    var seq_bool_cov: u8 = 0;
+    let seq_single_bool = !has_flat_input && split_input.len == 0 && inputs.len == 1 && tagOf(g, g.s.vals[values.start].ty) == wasmty::Tag.boolean;
+    if !has_flat_input && split_input.len == 0 && inputs.len == 1 && tagOf(g, g.s.vals[values.start].ty) == wasmty::Tag.nominal {
+        let sc, scerr = g.types.variants(g.s.vals[values.start].ty);
+        if scerr == Error.none && (sc.len as i64) > 0 && (sc.len as i64) <= 64 {
+            seq_nom_cases = sc;
+            seq_has_nom = true;
+            seq_nom_full = if sc.len == 64 { 0xffffffffffffffff } else { ((1 as u64) << (sc.len as u64)) - 1 };
+        }
+    }
+    var seq_exhaustive_end = false;
+    var match_in_arrays = f.checked_arrays;
+    var match_in_arrays_len = f.checked_arrays_len;
+    var match_in_views = f.checked_views;
+    var match_in_views_len = f.checked_views_len;
+    var match_in_fields = f.checked_field_vals;
+    var match_in_fields_len = f.checked_field_vals_len;
+    var match_in_bounds = f.checked_bounds;
+    var match_in_bounds_len = f.checked_bounds_len;
+    var match_in_le = f.checked_le;
+    var match_in_le_len = f.checked_le_len;
+    var match_in_ge = f.checked_ge_const;
+    var match_in_ge_len = f.checked_ge_const_len;
+    var match_in_simd = f.checked_simd;
+    var match_in_simd_len = f.checked_simd_len;
+    var match_join_init = false;
+    var match_join_arrays = match_in_arrays;
+    var match_join_arrays_len: i64 = 0;
+    var match_join_views = match_in_views;
+    var match_join_views_len: i64 = 0;
+    var match_join_fields = match_in_fields;
+    var match_join_fields_len: i64 = 0;
     for arm, arm_index in arms {
+        if arm_index > 0 {
+            f.checked_arrays = match_in_arrays;
+            f.checked_arrays_len = match_in_arrays_len;
+            f.checked_views = match_in_views;
+            f.checked_views_len = match_in_views_len;
+            f.checked_field_vals = match_in_fields;
+            f.checked_field_vals_len = match_in_fields_len;
+            f.checked_bounds = match_in_bounds;
+            f.checked_bounds_len = match_in_bounds_len;
+            f.checked_le = match_in_le;
+            f.checked_le_len = match_in_le_len;
+            f.checked_ge_const = match_in_ge;
+            f.checked_ge_const_len = match_in_ge_len;
+            f.checked_simd = match_in_simd;
+            f.checked_simd_len = match_in_simd_len;
+            f.checked_elems_len = 0;
+        }
         let rows = m.armRows(arm);
-        let next = open(g, f, OP_block);
+        var is_final_irref = false;
+        var final_skip_nom_tag = false;
+        var final_skip_flat_tag = false;
+        var final_skip_bool_cmp = false;
+        if arm_index == arms.len - 1 && arm.guard_ == 0 && rows.len == 1 {
+            let patterns = m.rowPatterns(rows[0]);
+            var all_irref = true;
+            for pat_id in patterns {
+                if !isIrrefutableSubpat(m, pat_id) { all_irref = false; break; }
+            }
+            if all_irref {
+                is_final_irref = true;
+            } else if patterns.len == 1 {
+                let pat = m.pattern(patterns[0]);
+                if has_flat_input && pat.tag == core::PatternTag.constructor {
+                    let ctag = m.constructor(pat.a).tag;
+                    let bit: u8 = if ctag == flat_input.null_tag { 1 } else if ctag == flat_input.some_tag { 2 } else { 0 };
+                    if bit != 0 && (seq_flat_cov | bit) == 3 {
+                        final_skip_flat_tag = true;
+                        if isIrrefutableSubpat(m, pat.b) { is_final_irref = true; }
+                    }
+                } else if seq_has_nom && pat.tag == core::PatternTag.constructor {
+                    let ctag = m.constructor(pat.a).tag;
+                    let vp, vpe = variantPosition(g, f, seq_nom_cases, ctag, id);
+                    if vpe == Error.none && vp < 64 && (seq_nom_cov | ((1 as u64) << (vp as u64))) == seq_nom_full {
+                        final_skip_nom_tag = true;
+                        if isIrrefutableSubpat(m, pat.b) { is_final_irref = true; }
+                    }
+                } else if seq_single_bool && pat.tag == core::PatternTag.constant && pat.c == 0 && pat.a <= 1 {
+                    let bit: u8 = (1 as u8) << (pat.a as u8);
+                    if (seq_bool_cov | bit) == 3 {
+                        final_skip_bool_cmp = true;
+                        is_final_irref = true;
+                    }
+                }
+            }
+        }
+        var next: u32 = 0;
+        if !is_final_irref { next = open(g, f, OP_block); }
         if rows.len == 1 {
             let patterns = m.rowPatterns(rows[0]);
-            for pattern, at in patterns {
-                let tested = if has_flat_input && at == 0 {
-                    emitTestFlatSumPattern(g, f, pattern, flat_input, true, next, id)
-                } else if split_input.len != 0 {
-                    testTupleFields(g, f, pattern, split_input, true, next, id)
-                } else {
-                    test_(g, f, pattern, g.s.vals[values.start + at], true, next, id)
-                };
-                if tested != Error.none { return neverVal(), tested; }
+            if final_skip_bool_cmp {
+                // Both Bool cases covered; no comparison needed on the final arm.
+            } else if final_skip_flat_tag {
+                let pat = m.pattern(patterns[0]);
+                let ctag = m.constructor(pat.a).tag;
+                if pat.b != 0 {
+                    let pay = if ctag == flat_input.some_tag { flat_input.payload } else { unitVal() };
+                    let tested = test_(g, f, pat.b, pay, !is_final_irref, next, id);
+                    if tested != Error.none { return neverVal(), tested; }
+                }
+            } else if final_skip_nom_tag {
+                let pat = m.pattern(patterns[0]);
+                let ctag = m.constructor(pat.a).tag;
+                if pat.b != 0 && m.pattern(pat.b).tag != core::PatternTag.wildcard {
+                    let payload, uerr = unwrapVariant(g, f, g.s.vals[values.start], ctag, id);
+                    if uerr != Error.none { return neverVal(), uerr; }
+                    let tested = test_(g, f, pat.b, payload, !is_final_irref, next, id);
+                    if tested != Error.none { return neverVal(), tested; }
+                }
+            } else {
+                for pattern, at in patterns {
+                    let tested = if has_flat_input && at == 0 {
+                        emitTestFlatSumPattern(g, f, pattern, flat_input, !is_final_irref, next, id)
+                    } else if split_input.len != 0 {
+                        testTupleFields(g, f, pattern, split_input, !is_final_irref, next, id)
+                    } else {
+                        test_(g, f, pattern, g.s.vals[values.start + at], !is_final_irref, next, id)
+                    };
+                    if tested != Error.none { return neverVal(), tested; }
+                }
+            }
+            if arm.guard_ == 0 && patterns.len == 1 {
+                let pat = m.pattern(patterns[0]);
+                if has_flat_input && pat.tag == core::PatternTag.constructor && isIrrefutableSubpat(m, pat.b) {
+                    let ctag = m.constructor(pat.a).tag;
+                    if ctag == flat_input.null_tag { seq_flat_cov |= 1; }
+                    else if ctag == flat_input.some_tag { seq_flat_cov |= 2; }
+                } else if seq_has_nom && pat.tag == core::PatternTag.constructor && isIrrefutableSubpat(m, pat.b) {
+                    let vp, vpe = variantPosition(g, f, seq_nom_cases, m.constructor(pat.a).tag, id);
+                    if vpe == Error.none && vp < 64 { seq_nom_cov |= (1 as u64) << (vp as u64); }
+                } else if seq_single_bool && pat.tag == core::PatternTag.constant && pat.c == 0 && pat.a <= 1 {
+                    seq_bool_cov |= (1 as u8) << (pat.a as u8);
+                }
             }
         } else {
             // Alternatives bind the same names; later rows copy into the first row's locals.
@@ -7598,6 +7893,83 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if arm.guard_ != 0 {
             let guard_value, error = expr(g, f, arm.guard_);
             if error != Error.none { return guard_value, error; }
+            // A failing guard falls through to later arms after running its side effects,
+            // so drop any pre-match fact invalidated by the guard.
+            var ga: i64 = 0;
+            for at in 0..match_in_arrays_len {
+                let left = match_in_arrays[at];
+                for right in f.checked_arrays[..f.checked_arrays_len] {
+                    if left.slot == right.slot && left.generation == right.generation &&
+                        left.base == right.base && left.length == right.length {
+                        match_in_arrays[ga] = left; ga += 1; break;
+                    }
+                }
+            }
+            match_in_arrays_len = ga;
+            var gv: i64 = 0;
+            for at in 0..match_in_views_len {
+                let left = match_in_views[at];
+                for right in f.checked_views[..f.checked_views_len] {
+                    if left.slot == right.slot && left.generation == right.generation &&
+                        left.start == right.start && left.length == right.length && left.base == right.base {
+                        match_in_views[gv] = left; gv += 1; break;
+                    }
+                }
+            }
+            match_in_views_len = gv;
+            var gf: i64 = 0;
+            for at in 0..match_in_fields_len {
+                let left = match_in_fields[at];
+                for right in f.checked_field_vals[..f.checked_field_vals_len] {
+                    if left.ptr == right.ptr && left.offset == right.offset && left.val.ty == right.val.ty &&
+                        sameWords(g, left.val, right.val) {
+                        match_in_fields[gf] = left; gf += 1; break;
+                    }
+                }
+            }
+            match_in_fields_len = gf;
+            var gb: i64 = 0;
+            for at in 0..match_in_bounds_len {
+                let left = match_in_bounds[at];
+                for right in f.checked_bounds[..f.checked_bounds_len] {
+                    if left.index == right.index && left.bound == right.bound && left.sized_len_ty == right.sized_len_ty {
+                        match_in_bounds[gb] = left; gb += 1; break;
+                    }
+                }
+            }
+            match_in_bounds_len = gb;
+            var gl: i64 = 0;
+            for at in 0..match_in_le_len {
+                let left = match_in_le[at];
+                for right in f.checked_le[..f.checked_le_len] {
+                    if left.a == right.a && left.b == right.b {
+                        match_in_le[gl] = left; gl += 1; break;
+                    }
+                }
+            }
+            match_in_le_len = gl;
+            var gg: i64 = 0;
+            for at in 0..match_in_ge_len {
+                let left = match_in_ge[at];
+                for right in f.checked_ge_const[..f.checked_ge_const_len] {
+                    if left.local == right.local && left.min_const == right.min_const {
+                        match_in_ge[gg] = left; gg += 1; break;
+                    }
+                }
+            }
+            match_in_ge_len = gg;
+            var gs: i64 = 0;
+            for at in 0..match_in_simd_len {
+                let left = match_in_simd[at];
+                for right in f.checked_simd[..f.checked_simd_len] {
+                    if left.slot == right.slot && left.generation == right.generation &&
+                        left.base_local == right.base_local && left.idx_local == right.idx_local &&
+                        left.min_delta == right.min_delta && left.max_end_delta == right.max_end_delta {
+                        match_in_simd[gs] = left; gs += 1; break;
+                    }
+                }
+            }
+            match_in_simd_len = gs;
             push(g, guard_value);
             op(g, OP_i32_eqz);
             br(g, f, OP_br_if, next);
@@ -7655,6 +8027,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if error != Error.none { return body, error; }
         if body.ty != wasmty::never {
             falls = true;
+            armFalls(g, f);
             if arm_index == 0 { m_arm0_falls = true; }
             else if arm_index == 1 { m_arm1_falls = true; }
             if !info.statement {
@@ -7669,7 +8042,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     let value, present = bindGet(g, f, binding);
                     if present {
                         if at < 64 {
-                            let da_i = findDirectArray(f, binding);
+                            let da_i = heldDirectArray(g, f, binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 if arm_index == 0 { m_t_da_ok[at] = true; m_t_da[at] = f.direct_arrays[da_i]; }
                                 else { m_e_da_ok[at] = true; m_e_da[at] = f.direct_arrays[da_i]; }
@@ -7680,12 +8053,74 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     }
                 }
             }
+            if !is_final_irref { popCheckedArraysAt(f, next); } else { popCheckedArraysAt(f, done); }
+            if !match_join_init {
+                match_join_init = true;
+                match_join_arrays = f.checked_arrays;
+                match_join_arrays_len = f.checked_arrays_len;
+                match_join_views = f.checked_views;
+                match_join_views_len = f.checked_views_len;
+                match_join_fields = f.checked_field_vals;
+                match_join_fields_len = f.checked_field_vals_len;
+            } else {
+                var aout: i64 = 0;
+                for at in 0..match_join_arrays_len {
+                    let left = match_join_arrays[at];
+                    for right in f.checked_arrays[..f.checked_arrays_len] {
+                        if left.slot == right.slot && left.generation == right.generation &&
+                            left.base == right.base && left.length == right.length {
+                            match_join_arrays[aout] = left;
+                            aout += 1;
+                            break;
+                        }
+                    }
+                }
+                match_join_arrays_len = aout;
+                var vout: i64 = 0;
+                for at in 0..match_join_views_len {
+                    let left = match_join_views[at];
+                    for right in f.checked_views[..f.checked_views_len] {
+                        if left.slot == right.slot && left.generation == right.generation &&
+                            left.start == right.start && left.length == right.length && left.base == right.base {
+                            match_join_views[vout] = left;
+                            vout += 1;
+                            break;
+                        }
+                    }
+                }
+                match_join_views_len = vout;
+                var fout: i64 = 0;
+                for at in 0..match_join_fields_len {
+                    let left = match_join_fields[at];
+                    for right in f.checked_field_vals[..f.checked_field_vals_len] {
+                        if left.ptr == right.ptr && left.offset == right.offset && left.val.ty == right.val.ty &&
+                            sameWords(g, left.val, right.val) {
+                            match_join_fields[fout] = left;
+                            fout += 1;
+                            break;
+                        }
+                    }
+                }
+                match_join_fields_len = fout;
+            }
         }
-        br(g, f, OP_br, done);
-        close(g, f);
+        if is_final_irref {
+            seq_exhaustive_end = true;
+        } else {
+            br(g, f, OP_br, done);
+            close(g, f);
+        }
     }
-    op(g, OP_unreachable_);
+    if !seq_exhaustive_end { op(g, OP_unreachable_); }
     close(g, f);
+    if match_join_init {
+        f.checked_arrays = match_join_arrays;
+        f.checked_arrays_len = match_join_arrays_len;
+        f.checked_views = match_join_views;
+        f.checked_views_len = match_join_views_len;
+        f.checked_field_vals = match_join_fields;
+        f.checked_field_vals_len = match_join_fields_len;
+    }
     for merge, at in merges {
         if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
         let slot = g.s.slots[merged + at];
@@ -7707,26 +8142,14 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                 }
             }
+            let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
+            if found { bound_val = kept; }
             bindPut(g, f, merge.result, bound_val);
             if tagOf(g, slot.value.ty) == wasmty::Tag.array {
                 let tv, tok = bindGet(g, f, merge.then_binding);
                 let ev, eok = bindGet(g, f, merge.else_binding);
                 if tok && eok && knownMutable(g, f, tv) && knownMutable(g, f, ev) {
                     recordMutable(g, f, bound_val);
-                }
-                if tok && eok && tagOf(g, tv.ty) == wasmty::Tag.array && tagOf(g, ev.ty) == wasmty::Tag.array {
-                    let s0 = w(g, slot.value, 0);
-                    let s1 = w(g, slot.value, 1);
-                    let wr_t = findWorkerR(f, w(g, tv, 0), w(g, tv, 1));
-                    let wr_e = findWorkerR(f, w(g, ev, 0), w(g, ev, 1));
-                    if wr_t >= 0 && wr_e >= 0 && f.worker_r[wr_t].base == f.worker_r[wr_e].base && f.worker_r[wr_t].length == f.worker_r[wr_e].length {
-                        recordWorkerR(f, s0, s1, f.worker_r[wr_t].base, f.worker_r[wr_t].length);
-                    }
-                    let wm_t = findWorkerM(f, w(g, tv, 0), w(g, tv, 1));
-                    let wm_e = findWorkerM(f, w(g, ev, 0), w(g, ev, 1));
-                    if wm_t >= 0 && wm_e >= 0 && f.worker_m[wm_t].entry == f.worker_m[wm_e].entry {
-                        recordWorkerM(f, s0, s1, f.worker_m[wm_t].entry);
-                    }
                 }
                 let tb = merge.then_binding;
                 let eb = merge.else_binding;
@@ -9737,8 +10160,8 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
         _ => { return false; },
     }
 }
-recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_len: i64&, budget: i64&) {
-    if id == 0 || budget <= 0 || out_len >= 4 { return; }
+recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[16]&, out_len: i64&, budget: i64&) {
+    if id == 0 || budget <= 0 || out_len >= 16 { return; }
     budget -= 1;
     let n = m.node(id);
     match n.tag {
@@ -9753,7 +10176,7 @@ recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_
                 if b != 0 && isCheckReadContainer(m, m.typeOf(ch[0])) {
                     var seen = false;
                     for i in 0..out_len { if out[i] == b { seen = true; break; } }
-                    if !seen && out_len < 4 { out[out_len] = b; out_len += 1; }
+                    if !seen && out_len < 16 { out[out_len] = b; out_len += 1; }
                 }
             }
             for c in ch { collectLoopReadArrays(m, c, out, out_len, budget); }
@@ -9768,7 +10191,7 @@ recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_
                 if b != 0 && isCheckReadContainer(m, m.typeOf(ch[0])) {
                     var seen = false;
                     for i in 0..out_len { if out[i] == b { seen = true; break; } }
-                    if !seen && out_len < 4 { out[out_len] = b; out_len += 1; }
+                    if !seen && out_len < 16 { out[out_len] = b; out_len += 1; }
                 }
             }
             for c in ch { collectLoopReadArrays(m, c, out, out_len, budget); }
@@ -9805,7 +10228,7 @@ recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_
                 if b != 0 && isCheckReadContainer(m, m.typeOf(arg)) {
                     var seen = false;
                     for i in 0..out_len { if out[i] == b { seen = true; break; } }
-                    if !seen && out_len < 4 { out[out_len] = b; out_len += 1; }
+                    if !seen && out_len < 16 { out[out_len] = b; out_len += 1; }
                 }
                 collectLoopReadArrays(m, arg, out, out_len, budget);
             }
@@ -11322,7 +11745,7 @@ recursive fn tryEmitForeverEqBoundLoop(
             (localRef(m, inc_n.b) == r_b && m.node(inc_n.a).tag == core::Tag.constant && m.node(inc_n.a).a == 1);
         if !is_inc1 { return false, Error.none; }
         // Collect arrays used in the loop body (including non-resizing carries).
-        var used_b: u32[16] = [0; 16];
+        var used_b: u32[64] = [0; 64];
         var used_len: i64 = 0;
         var ubud: i64 = 256;
         collectLoopArrayUses(g, m, f.env, info.body, used_b, used_len, ubud);
@@ -11448,7 +11871,7 @@ fn matchWideByteSpanRead(
     if av_tag == wasmty::Tag.array {
         // A zero-trip range does not validate either array. Use only a dominating receipt.
         if findDirectArrayBySlot(f, w(g, av, 0)) >= 0 { return false; }
-        if findWorkerR(f, w(g, av, 0), w(g, av, 1)) < 0 && findCheckedArray(f, w(g, av, 0), w(g, av, 1)) < 0 { return false; }
+        if findWorkerR(g, f, w(g, av, 0), w(g, av, 1)) < 0 && findCheckedArray(f, w(g, av, 0), w(g, av, 1)) < 0 { return false; }
         let bl, ll = ensureCheckedArray(g, f, av);
         base_loc = bl;
         len_loc = ll;
@@ -11463,7 +11886,7 @@ fn matchWideByteSpanRead(
             let vslot = w(g, av, 0);
             let vgen = w(g, av, 1);
             if findDirectArrayBySlot(f, vslot) >= 0 { return false; }
-            if findWorkerR(f, vslot, vgen) < 0 && findCheckedArray(f, vslot, vgen) < 0 { return false; }
+            if findWorkerR(g, f, vslot, vgen) < 0 && findCheckedArray(f, vslot, vgen) < 0 { return false; }
             let bl = tryHoistViewBase(g, f, vslot, vgen, w(g, av, 2), w(g, av, 3), 1, false);
             if bl == 0xffffffff { return false; }
             base_loc = bl;
@@ -11940,7 +12363,7 @@ recursive fn tryEmitSingleAppendLoop(
         let sl = w(g, iv, 0);
         let gen = w(g, iv, 1);
         let checked = findCheckedGrow(f, sl, gen);
-        let worker = findWorkerM(f, sl, gen);
+        let worker = findWorkerM(g, f, sl, gen);
         if checked < 0 && worker < 0 { continue; }
         if packed {
             if worker >= 0 || holdsContainer(g, elem_ty, 0) { continue; }
@@ -11948,7 +12371,7 @@ recursive fn tryEmitSingleAppendLoop(
             if err != Error.none || plan.mode != PACKED_SOA { continue; }
             columns = plan;
         }
-        entry = if worker >= 0 { f.worker_m[worker].entry } else { f.checked_grows[checked].entry };
+        entry = if worker >= 0 { g.s.worker_facts[worker].entry } else { f.checked_grows[checked].entry };
         target_ci = ci;
         target_step = if packed { 1 } else { step };
         target_val = iv;
@@ -12013,7 +12436,7 @@ recursive fn tryEmitSingleAppendLoop(
     var view = neverVal();
     var view_base: u32 = 0;
     if filtered && f.checked_views_len < max_checked_views {
-        var ids: u32[16] = [0; 16];
+        var ids: u32[64] = [0; 64];
         var len: i64 = 0;
         var budget: i64 = 256;
         collectLoopArrayUses(g, m, f.env, info.body, ids, len, budget);
@@ -12651,8 +13074,8 @@ fn addHoistCandidate(out: u32[8]&, len: i64&, b: u32) {
     out[len] = b;
     len += 1;
 }
-fn addLoopArrayCandidate(out: u32[16]&, len: i64&, b: u32) {
-    if b == 0 || len >= 16 { return; }
+fn addLoopArrayCandidate(out: u32[64]&, len: i64&, b: u32) {
+    if b == 0 || len >= 64 { return; }
     for i in 0..len { if out[i] == b { return; } }
     out[len] = b;
     len += 1;
@@ -12663,11 +13086,11 @@ fn isViewType(m: const Module&, ty: TId) -> bool {
     let kind = storage::identity(n.a, n.b);
     return kind.present && (kind.value == storage::view || kind.value == storage::sized_view);
 }
-recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id: u32, out: u32[16]&, len: i64&, left: i64&) {
+recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id: u32, out: u32[64]&, len: i64&, left: i64&) {
     fn collect(node: u32) {
         collectLoopArrayUses(g, m, env, node, out, len, left);
     }
-    if id == 0 || left <= 0 || len >= 16 { return; }
+    if id == 0 || left <= 0 || len >= 64 { return; }
     left -= 1;
     let n = m.node(id);
     match n.tag {
@@ -21293,10 +21716,29 @@ fn dropResizedFacts(
                 }
             }
         }
-        f.checked_views_len = 0;
         f.checked_elems_len = 0;
     } else {
-        invalidateCheckedContainers(f);
+        invalidateCheckedArrayState(f);
+        // Boxed structs mutated via carries or FBIP cannot reuse cached fields across backedges;
+        // read-only outer boxed structs remain invariant across the loop.
+        if f.checked_field_vals_len != 0 {
+            var kept_f: i64 = 0;
+            for fi in 0..f.checked_field_vals_len {
+                let entry = f.checked_field_vals[fi];
+                var clobbered = false;
+                for carry, ci in carries {
+                    let iv = g.s.vals[iteration.start + ci];
+                    if hasWord(g, iv, entry.ptr) || hasWord(g, iv, w(g, entry.val, 0)) { clobbered = true; break; }
+                    let inv, inok = bindGet(g, f, carry.incoming);
+                    if inok && (hasWord(g, inv, entry.ptr) || hasWord(g, inv, w(g, entry.val, 0))) { clobbered = true; break; }
+                }
+                if !clobbered {
+                    f.checked_field_vals[kept_f] = entry;
+                    kept_f += 1;
+                }
+            }
+            f.checked_field_vals_len = kept_f;
+        }
     }
 }
 
@@ -21344,8 +21786,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let ctag = tagOf(g, value.ty);
             var in_place = false;
             if !held && isMutableOwnerTag(ctag) {
-                if findWorkerR(f, w(g, value, 0), w(g, value, 1)) >= 0 ||
-                    findWorkerM(f, w(g, value, 0), w(g, value, 1)) >= 0 {
+                if findWorkerR(g, f, w(g, value, 0), w(g, value, 1)) >= 0 ||
+                    findWorkerM(g, f, w(g, value, 0), w(g, value, 1)) >= 0 {
                     in_place = true;
                 } else {
                     var cbudget: i64 = 8192;
@@ -21628,7 +22070,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let s0 = w(g, iv, 0);
             if findDirectArrayBySlot(f, s0) >= 0 { continue; }
             let s1 = w(g, iv, 1);
-            if findWorkerM(f, s0, s1) >= 0 || findWorkerR(f, s0, s1) >= 0 { continue; }
+            if findWorkerM(g, f, s0, s1) >= 0 || findWorkerR(g, f, s0, s1) >= 0 { continue; }
             if !body_no_resize && (!selective_resize || bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len)) {
                 if findCheckedGrow(f, s0, s1) < 0 {
                     let _ = ensureCheckedGrow(g, f, iv);
@@ -21638,7 +22080,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
         if selective_resize {
-            var read_arrs: u32[4] = [0; 4];
+            var read_arrs: u32[16] = [0; 16];
             var read_len: i64 = 0;
             var rbud: i64 = 512;
             collectLoopReadArrays(m, info.body, read_arrs, read_len, rbud);
@@ -21665,7 +22107,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                     if hasWord(g, iv, s0) || hasWord(g, iv, s1) { is_mut_carry = true; break; }
                 }
                 if is_mut_carry { continue; }
-                if findWorkerR(f, s0, s1) >= 0 || findCheckedArray(f, s0, s1) >= 0 { continue; }
+                if findWorkerR(g, f, s0, s1) >= 0 || findCheckedArray(f, s0, s1) >= 0 { continue; }
                 let _, _ = ensureCheckedArray(g, f, rv);
             }
         }
@@ -21935,7 +22377,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     if !selective_resize {
         // The body may resize or replace anything, but an owner that is open
         // around the loop keeps its table entry. Look those up only once.
-        var used: u32[16] = [0; 16];
+        var used: u32[64] = [0; 64];
         var used_len: i64 = 0;
         var budget: i64 = 2048;
         collectLoopArrayUses(g, m, f.env, info.body, used, used_len, budget);
@@ -21944,22 +22386,22 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             for carry, ci in carries {
                 if carry.iteration == binding && (ci >= 64 || !carry_in_place[ci]) { replaced = true; break; }
             }
-            if replaced || f.checked_grows_len >= 8 { continue; }
+            if replaced || f.checked_grows_len >= 60 { continue; }
             let owner, found = bindGet(g, f, binding);
             if !found || !isMutableOwnerTag(tagOf(g, owner.ty)) { continue; }
             // A worker gets the base and length of an array that it only reads.
-            if findWorkerR(f, w(g, owner, 0), w(g, owner, 1)) >= 0 { continue; }
+            if findWorkerR(g, f, w(g, owner, 0), w(g, owner, 1)) >= 0 { continue; }
             if findDirectArray(f, binding) >= 0 || findDirectArrayBySlot(f, w(g, owner, 0)) >= 0 { continue; }
             let _ = ensureCheckedGrow(g, f, owner);
         }
     }
-    if selective_resize && f.checked_arrays_len < 14 {
-        var hoist_ids: u32[16] = [0; 16];
+    if selective_resize && f.checked_arrays_len < 56 {
+        var hoist_ids: u32[64] = [0; 64];
         var hoist_len: i64 = 0;
         var hoist_budget: i64 = 2048;
         collectLoopArrayUses(g, m, f.env, info.body, hoist_ids, hoist_len, hoist_budget);
         // Leave room for the views that inner loops read.
-        let view_limit = min(max_checked_views, f.checked_views_len + 8);
+        let view_limit = min(max_checked_views, f.checked_views_len + 32);
         for hi in 0..hoist_len {
             let b = hoist_ids[hi];
             var mutating_carry = false;
@@ -21973,12 +22415,33 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let val, found = bindGet(g, f, b);
             if !found { continue; }
             if tagOf(g, val.ty) == wasmty::Tag.view {
-                if body_no_resize && f.checked_views_len < view_limit && viewMemKind(g, f, val) == 0 {
+                if f.checked_views_len < view_limit && viewMemKind(g, f, val) == 0 {
                     let vslot = w(g, val, 0);
                     let vgen = w(g, val, 1);
                     let vstart = w(g, val, 2);
                     let vlen = w(g, val, 3);
-                    if findCheckedView(f, vslot, vgen, vstart, vlen) < 0 {
+                    var view_owner_resized = false;
+                    if !body_no_resize {
+                        for ri in 0..resized_len {
+                            let rv, rok = bindGet(g, f, resized_bindings[ri]);
+                            if rok && isMutableOwnerTag(tagOf(g, rv.ty)) && w(g, rv, 0) == vslot && w(g, rv, 1) == vgen {
+                                view_owner_resized = true;
+                                break;
+                            }
+                        }
+                        if !view_owner_resized {
+                            for carry, ci in carries {
+                                if bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len) {
+                                    let iv = g.s.vals[iteration.start + ci];
+                                    if isMutableOwnerTag(tagOf(g, iv.ty)) && w(g, iv, 0) == vslot && w(g, iv, 1) == vgen {
+                                        view_owner_resized = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !view_owner_resized && findCheckedView(f, vslot, vgen, vstart, vlen) < 0 {
                         let elem_ty, elem_err = elementOf(g, f, val.ty, id);
                         if elem_err == Error.none {
                             let step, step_err = stride(g, f, elem_ty, id);
@@ -22003,12 +22466,12 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if !isMutableOwnerTag(tagOf(g, val.ty)) { continue; }
             if findDirectArray(f, b) >= 0 || findDirectArrayBySlot(f, w(g, val, 0)) >= 0 { continue; }
             if bindingResizedInLoop(m, id, b, resized_bindings, resized_len) {
-                if f.checked_grows_len < 8 {
+                if f.checked_grows_len < 60 {
                     let _ = ensureCheckedGrow(g, f, val);
                 }
                 continue;
             }
-            if f.checked_arrays_len >= 14 { continue; }
+            if f.checked_arrays_len >= 56 { continue; }
             if findCheckedArray(f, w(g, val, 0), w(g, val, 1)) >= 0 { continue; }
             let _ec1, _ec2 = ensureCheckedArray(g, f, val);
         }
@@ -22022,10 +22485,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if !isMutableOwnerTag(tagOf(g, iv.ty)) { continue; }
             if findDirectArray(f, carry.incoming) >= 0 || findDirectArrayBySlot(f, w(g, iv, 0)) >= 0 { continue; }
             if bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len) {
-                if f.checked_grows_len < 8 {
+                if f.checked_grows_len < 60 {
                     let _ = ensureCheckedGrow(g, f, iv);
                 }
-            } else if f.checked_arrays_len < 14 && findCheckedArray(f, w(g, iv, 0), w(g, iv, 1)) < 0 {
+            } else if f.checked_arrays_len < 56 && findCheckedArray(f, w(g, iv, 0), w(g, iv, 1)) < 0 {
                 let _ec1, _ec2 = ensureCheckedArray(g, f, iv);
             }
         }
@@ -23797,7 +24260,7 @@ recursive fn emitFlatPatternBindBody(g: Generator&, f: Fn&, pat_bind_id: u32, de
     close(g, f);
     let otherwise, error = stmt(g, f, n.c);
     if error != Error.none { return otherwise, error; }
-    op(g, OP_unreachable_);
+    if otherwise.ty != wasmty::never { op(g, OP_unreachable_); }
     close(g, f);
     return unitVal(), Error.none;
 }
@@ -23987,7 +24450,7 @@ recursive fn tryFuseBinding(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u3
         close(g, f);
         let otherwise, oerr = stmt(g, f, pn.c);
         if oerr != Error.none { return otherwise, true, oerr; }
-        op(g, OP_unreachable_);
+        if otherwise.ty != wasmty::never { op(g, OP_unreachable_); }
         close(g, f);
         if used && filled.returned_null {
             return neverVal(), true, Error.none;
@@ -24086,7 +24549,7 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
                         close(g, f);
                         let otherwise, oerr = stmt(g, f, n.c);
                         if oerr != Error.none { return otherwise, oerr; }
-                        op(g, OP_unreachable_);
+                        if otherwise.ty != wasmty::never { op(g, OP_unreachable_); }
                         close(g, f);
                         if used && filled.returned_null {
                             return neverVal(), Error.none;
@@ -24196,7 +24659,7 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
     close(g, f);
     let otherwise, error = stmt(g, f, n.c);
     if error != Error.none { return otherwise, error; }
-    op(g, OP_unreachable_);
+    if otherwise.ty != wasmty::never { op(g, OP_unreachable_); }
     close(g, f);
     return unitVal(), Error.none;
 }

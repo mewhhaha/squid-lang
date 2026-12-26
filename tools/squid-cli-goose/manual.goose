@@ -9,49 +9,66 @@ fn manual(argv: u8[:][:]) -> i32 {
     var query: u8[>..] = [];
     if argv.len == 3 { query.append(argv[2]); }
     let list = one_of(query,"--list --help -h");
-    let topics = "rules types control collections ownership simd operators effects comptime errors cli";
-    var file = str("/docs/language/guide.md");
+    let patterns = "collections streams ownership blocks simd parallel batches operators effects comptime errors";
+    let basics = "rules types control cli";
+    let idioms = argv[1] == "idioms";
+    var file: Text = "/docs/language/guide.md";
     var heading: u8[>..] = [];
     if explain {
-        file.resize(0);
-        file.append("/skills/squid-diagnostics/SKILL.md");
+        file = "/skills/squid-diagnostics/SKILL.md";
         if !list && query.len > 0 {
             to_upper(query);
             for i in query.len { if query[i] == '-' { query[i] = '_'; } }
             format(heading,query,"\n");
         }
     } else if list {
-        print(str("Usage: squid guide [--cheatsheet | --idioms | --list | <topic>]\n",topics," streams"));
-        return 0;
-    } else if query.len > 0 {
-        to_lower(query);
-        if query[..] == "streams" { heading.append("Single-use streams"); }
-        else {
-            var index = -1;
-            for topic,i in split(topics,' ') { if topic == query[..] { index = i; } }
-            let ids = [1,2,3,1,2,4,5,6,7,8,7];
-            var idioms = one_of(query,"--idioms idioms");
-            if index >= 0 {
-                format(heading,ids[index],". ");
-                idioms = index >= 3 && index <= 9;
-            } else if !idioms && !one_of(query,"--cheatsheet cheatsheet") { return fail(str("Unknown topic: ",query)); }
-            file.resize(0);
-            if idioms { file.append("/IDIOMS.md"); } else { file.append("/CHEATSHEET.md"); }
+        if idioms {
+            print(str("Usage: squid idioms [--list | <topic>]\n",patterns));
+        } else {
+            print(str("Usage: squid guide [--full | --cheatsheet | --idioms | --list | <topic>]\n",basics," ",patterns));
         }
+        if query[..] != "--list" {
+            print("Run squid guide for the language tour or squid guide --full for the reference.");
+            print("Run squid idioms for recipes. Shared topics print the same recipe in both commands.");
+        }
+        return 0;
+    } else {
+        to_lower(query);
+        let pattern = one_of(query,patterns);
+        let basic = !idioms && one_of(query,basics);
+        if pattern || (idioms && query.len == 0) || (!idioms && one_of(query,"--idioms idioms")) {
+            file = "/IDIOMS.md";
+        } else if basic || (!idioms && one_of(query,"--cheatsheet cheatsheet")) {
+            file = "/CHEATSHEET.md";
+        } else if idioms || (query.len > 0 && query[..] != "--full") {
+            return fail(str("Unknown topic: ",query));
+        }
+        if pattern || basic { heading.append(query); }
     }
     var text: u8[>..] = [];
     if !read_file(str(home(),file),text) { return fail(str("Cannot read ",file)); }
-    if heading.len == 0 && !explain { write_stdout(text); return 0; }
-    if query[..] == "streams" {
-        for section in split(text,"\n### ") {
-            if starts_with(section,heading) { print(str("### ",trim_end(section))); return 0; }
-        }
+    if heading.len == 0 && !explain {
+        if !idioms && query.len == 0 {
+            let end = find(text,"\n## Quick reference");
+            if end < 0 { return fail("Missing guide reference heading"); }
+            write_stdout(text[..end]);
+        } else { write_stdout(text); }
+        return 0;
     }
     for section in split(text,"\n## ") {
         let title,_,_ = split_once(section,'\n');
         if heading.len == 0 {
             if title.len > 0 && title[0] >= 'A' && title[0] <= 'Z' { print(title); }
-        } else if starts_with(section,heading) {
+        } else {
+            // The first word of each guide or idiom heading is its topic key.
+            if explain {
+                if !starts_with(section,heading) { continue; }
+            } else {
+                let key,_,_ = split_once(title,' ');
+                var topic = str(key);
+                to_lower(topic);
+                if topic[..] != heading[..] { continue; }
+            }
             print(str("## ",trim_end(section)));
             return 0;
         }

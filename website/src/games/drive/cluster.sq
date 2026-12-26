@@ -1,0 +1,349 @@
+// The driver's half of the instruments texture. Coordinates run from
+// 0 to 512 across and from 0 to 256 down, even on left-hand drive cars.
+import { Ink, centred, line, panel } from "./dash"
+import * as dash from "./dash"
+import * as fleet from "./fleet"
+import * as gauges from "./gauges"
+import * as motion from "./motion"
+
+const dial = $Ink { r: 0.048, g: 0.054, b: 0.051, a: 1.0 }
+const recess = $Ink { r: 0.014, g: 0.024, b: 0.032, a: 1.0 }
+const frame = $Ink { r: 0.53, g: 0.53, b: 0.49, a: 1.0 }
+const jade = $Ink { r: 0.27, g: 1.0, b: 0.88, a: 1.0 }
+const off = $Ink { r: 0.075, g: 0.137, b: 0.122, a: 1.0 }
+
+// The seven segments lean together. Keep the unpowered phosphor faintly
+// visible through the smoked lens, including suppressed leading zeroes.
+func digit (out: own #[F32]) -> (x: F32) -> (y: F32) -> (scale: F32) -> (digit: U32) -> (ink: Ink): #[F32] =>
+  let segments = #[63u32,6u32,91u32,79u32,102u32,109u32,125u32,7u32,127u32,111u32]
+  let bits = if digit < segments.length then segments[digit] else 0
+  for i in 0u32..7u32:
+    let across = i == 0 or i == 3 or i == 6
+    let a = if i == 0 or i == 1 or i == 5 then 0.0 else if i == 3 then 60.0 else 30.0
+    let b = if i == 1 or i == 2 then 32.0 else 0.0
+    let colour = if (bits & (1u32 << i)) != 0 then ink else off
+    let x0 = b + (60.0 - a) * 0.12
+    if across:
+      out := line self (x + (x0 + 5.0) * scale) (y + a * scale) (x + (x0 + 27.0) * scale) (y + a * scale) (6.2 * scale) colour
+    else:
+      out := line self (x + (x0 - 0.6) * scale) (y + (a + 5.0) * scale) (x + (x0 - 3.0) * scale) (y + (a + 25.0) * scale) (6.0 * scale) colour
+  return out
+
+func bar (out: own #[F32]) -> (x: F32) -> (fraction: F32) -> (fuel: Bool): #[F32] =>
+  out := panel self (x - 26.0) 96.0 52.0 103.0 3.0 frame
+  out := panel self (x - 24.0) 98.0 48.0 99.0 2.0 recess
+  out := centred self (if fuel then &b"FUEL"[..] else &b"TEMP"[..]) x 75.0 15.0 dash.white
+  for i in 0u32..10u32:
+    let t = (U32.to_f32 i + 0.5) * 0.1
+    let on = if fuel then t <= fraction else abs (t - fraction) <= 0.067
+    let colour = if not on then off else if (fuel and fraction < 0.1) or (not fuel and fraction > 0.87) then dash.coral else jade
+    out := panel self (x - 8.0) (184.0 - 8.7 * U32.to_f32 i) 23.0 6.7 1.3 colour
+  out := centred self (if fuel then &b"F"[..] else &b"H"[..]) (x - 16.0) 103.0 13.0 frame
+  return centred out (if fuel then &b"E"[..] else &b"C"[..]) (x - 16.0) 176.0 13.0 frame
+
+func curve (t: F32): (F32, F32) =>
+  let u = max 0.0 (1.0 - t / 0.68)
+  return (114.0 + 298.0 * t - 54.0 * t * (1.0 - t), 63.0 + 127.0 * u * u)
+
+// Early Japanese GT Apex. The closely spaced low-rev divisions curve
+// up to the horizontal high-rev band on the vacuum fluorescent display.
+func apex (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (gear: U32) -> (manual: Bool) -> (assisted: Bool) -> (braking: Bool): #[F32] =>
+  let lime = $Ink { r: 0.94, g: 1.0, b: 0.33, a: 1.0 }
+  let lit = $Ink { r: 0.64, g: 1.0, b: 0.29, a: 1.0 }
+  out := panel self 0.0 0.0 512.0 256.0 4.0 dial
+  out := bar self 43.0 (gauges.left s fleet.trueno) true
+  out := bar self 469.0 (clamp 0.0 1.0 ((s.coolant - 50.0) / 70.0)) false
+  let revs = car.revs / 8000.0
+  for i in 0u32..81u32:
+    let t = U32.to_f32 i / 80.0
+    let (x,y) = curve t
+    let (a,b) = curve (t + 0.001)
+    let h = sqrt ((a - x) * (a - x) + (b - y) * (b - y))
+    let u = (b - y) / h
+    let v = (x - a) / h
+    let warning = i >= 70
+    let major = i % 10 == 0
+    let ink = if warning then dash.coral else if i > 50 then dash.amber else if i > 20 then lime else lit
+    let colour = if t <= revs then ink else off
+    out := line self (x - u * 5.0) (y - v * 5.0) (x + u * 4.0) (y + v * 4.0) 3.8 colour
+    if i % 2 == 0:
+      let r = if major then 22.0 else 15.0
+      out := line self (x + 11.0 * u) (y + 11.0 * v) (x + r * u) (y + r * v) (if major then 2.8 else 1.7) (if warning then dash.coral else frame)
+    if major:
+      out := dash.scale_label self (i / 10) (x + 35.0 * u) (y + 35.0 * v) 20.0 dash.white
+
+  out := panel self 211.0 89.0 215.0 106.0 5.0 frame
+  out := panel self 213.0 91.0 211.0 102.0 4.0 recess
+  let kmh = F32.to_u32 (car.speed * 3.6 + 0.5)
+  for i in 0u32..3u32:
+    let pos = if i == 0 then 1u32 else if i == 1 then 10u32 else 100u32
+    let value = if i > 0 and kmh < pos then 10 else (kmh / pos) % 10
+    out := digit self (317.0 - 46.0 * U32.to_f32 i) 109.0 1.07 value jade
+  out := centred self (&b"KM/H"[..]) 391.0 153.0 18.0 jade
+  out := centred self (&b"X1000"[..]) 57.0 35.0 15.0 dash.white
+  out := centred self (if manual then &b"MAN"[..] else &b"AUTO"[..]) 177.0 179.0 14.0 frame
+  out := dash.letter self gear 162.0 135.0 45.0 dash.amber
+  out := line self 22.0 208.0 489.0 208.0 2.0 frame
+  out := centred self (&b"BRAKE"[..]) 68.0 219.0 18.0 (if braking then dash.coral else frame)
+  if not assisted:
+    out := centred self (&b"ASSISTS OFF"[..]) 59.0 55.0 13.0 dash.amber
+  out := centred self (&b"AE86"[..]) 136.0 218.0 20.0 dash.grey
+  out := centred self (&b"TRIP"[..]) 355.0 218.0 14.0 frame
+  return dash.trip out 424.0 225.0 car.gone
+
+const bronze = $Ink { r: 0.26, g: 0.21, b: 0.13, a: 1.0 }
+const green = $Ink { r: 0.27, g: 1.0, b: 0.36, a: 1.0 }
+const yellow = $Ink { r: 1.0, g: 0.82, b: 0.04, a: 1.0 }
+const dim_red = $Ink { r: 0.34, g: 0.06, b: 0.03, a: 1.0 }
+const linen = $Ink { r: 0.95, g: 0.96, b: 0.74, a: 1.0 }
+
+// The 601 has a separate instantaneous consumption indicator. Seven
+// windows climb around the edge of its own lens. The reserve lamp sits
+// in the lower right, next to the light sensor.
+func economy (out: own #[F32]) -> (s: gauges.Readings): #[F32] =>
+  let x = 418.0
+  let y = 130.0
+  out := panel self (x - 66.0) (y - 66.0) 132.0 132.0 66.0 dial
+  for i in 0u32..7u32:
+    let (a,b) = sin_cos (-2.47 + U32.to_f32 i * 0.315)
+    let lit = s.flow > 0.3 + U32.to_f32 i * 1.7
+    let colour = if i < 4 then (if lit then green else off) else if lit then yellow else bronze
+    out := line self (x + a * 45.0) (y - b * 45.0) (x + a * 56.0) (y - b * 56.0) 10.4 colour
+  out := centred self (&b"L/H"[..]) (x + 12.0) (y - 27.0) 18.0 dash.grey
+  out := line self (x - 5.0) y (x + 62.0) y 2.0 frame
+  out := line self (x - 5.0) y (x - 5.0) (y + 62.0) 2.0 frame
+  out := panel self (x + 17.0) (y + 14.0) 17.0 17.0 8.5 bronze
+  out := panel self (x + 19.0) (y + 16.0) 13.0 13.0 6.5 (if gauges.left s fleet.trabant < 4.0 / 26.0 then dash.coral else dim_red)
+  return panel out (x + 8.0) (y + 35.0) 6.0 6.0 3.0 frame
+
+func trabi (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (gear: U32) -> (manual: Bool) -> (assisted: Bool) -> (braking: Bool): #[F32] =>
+  let x = 225.0
+  let y = 124.0
+  let light = $Ink { r: 0.86, g: 1.0, b: 0.77, a: 1.0 }
+  let edge = $Ink { r: 0.32, g: 0.33, b: 0.29, a: 1.0 }
+  out := panel self 2.0 0.0 508.0 256.0 1.0 edge
+  out := panel self (x - 110.0) (y - 110.0) 220.0 220.0 110.0 dial
+  // The six divisions cover 120 km/h, with 60 at twelve o'clock.
+  for i in 0u32..25u32:
+    let (a,b) = sin_cos (-2.3561945 + U32.to_f32 i * 0.19634954)
+    let mark = i % 4 == 0
+    let r = if mark then 83.0 else if i % 2 == 0 then 87.0 else 93.0
+    out := line self (x + a * 98.0) (y - b * 98.0) (x + a * r) (y - b * r) (if mark then 5.3 else 2.8) light
+    if mark:
+      // Set the end numerals further out to clear the trip drums.
+      let end = i == 0 or i == 24
+      let place = if end then 75.0 else 63.0
+      let size = if end then 16.0 else 18.0
+      out := dash.scale_label self (i * 5) (x + a * place) (y - b * 63.0) size linen
+  out := centred self (&b"KM/H"[..]) x (y - 38.0) 15.0 light
+  out := dash.trip self (x - 3.0) (y + 40.0) car.gone
+  for i in 0u32..3u32:
+    let colour = if i == 0 then off else if i == 1 then dim_red else $Ink { r: 0.09, g: 0.22, b: 0.48, a: 1.0 }
+    let at = x + (U32.to_f32 i - 1.0) * 28.0
+    let high = if i == 1 then 88.0 else 82.0
+    out := panel self (at - 9.0) (y + high - 9.0) 18.0 18.0 9.0 frame
+    out := panel self (at - 7.0) (y + high - 7.0) 14.0 14.0 7.0 colour
+  let (a,b) = sin_cos (lerp (-2.3561945) 2.3561945 (clamp 0.0 1.0 (car.speed * 0.03)))
+  out := line self (x - a * 23.0 + 1.0) (y + b * 23.0 + 3.0) (x + a * 96.0 + 1.0) (y - b * 96.0 + 3.0) 6.5 recess
+  out := line self (x - a * 23.0) (y + b * 23.0) (x + a * 95.0) (y - b * 95.0) 4.0 linen
+  out := panel self (x - 14.0) (y - 14.0) 28.0 28.0 14.0 edge
+  out := panel self (x - 11.0) (y - 11.0) 22.0 22.0 11.0 dial
+  out := economy self s
+  out := panel self 26.0 68.0 77.0 116.0 7.0 frame
+  out := panel self 29.0 71.0 71.0 110.0 5.0 dial
+  out := dash.letter self gear 42.0 83.0 68.0 dash.amber
+  out := centred self (if manual then &b"MAN"[..] else &b"AUTO"[..]) 64.0 151.0 18.0 linen
+  if not assisted:
+    out := centred self (&b"ASSISTS OFF"[..]) 418.0 35.0 16.0 dash.amber
+  if braking:
+    out := centred self (&b"BRAKE"[..]) 64.0 193.0 18.0 dash.coral
+  return centred out (&b"601"[..]) 417.0 206.0 23.0 linen
+
+const scarlet = $Ink { r: 1.0, g: 0.21, b: 0.055, a: 1.0 }
+const rust = $Ink { r: 0.94, g: 0.23, b: 0.13, a: 1.0 }
+const cream = $Ink { r: 1.0, g: 0.89, b: 0.64, a: 1.0 }
+const apricot = $Ink { r: 1.0, g: 0.49, b: 0.16, a: 1.0 }
+const mint = $Ink { r: 0.57, g: 1.0, b: 0.66, a: 1.0 }
+const shadow = $Ink { r: 0.011, g: 0.009, b: 0.008, a: 0.77 }
+
+func print (id: U32): Ink => case id of
+  1 => apricot
+  2 => mint
+  3 => linen
+  _ => cream
+
+func paint_hand (id: U32): Ink => if id == fleet.escort or id == fleet.bmw then cream else scarlet
+
+func needle (out: own #[F32]) -> (x: F32) -> (y: F32) -> (length: F32) -> (angle: F32) -> (width: F32) -> (ink: Ink): #[F32] =>
+  let (s,c) = sin_cos angle
+  let r = 2.25 * width
+  let ax = x - s * length * 0.21
+  let ay = y + c * length * 0.21
+  let bx = x + s * length
+  let by = y - c * length
+  out := line self (ax + 1.3) (ay + 2.8) (bx + 1.3) (by + 2.8) (width * 1.22) shadow
+  out := line self ax ay bx by width ink
+  out := line self x y (x + (bx - x) * 1.05) (y + (by - y) * 1.05) (width * 0.34) cream
+  out := panel self (x - r) (y - r) (2.0 * r) (2.0 * r) r bronze
+  return panel out (x - 0.78 * r) (y - 0.78 * r) (1.56 * r) (1.56 * r) (0.78 * r) dial
+
+func aux (out: own #[F32]) -> (id: U32) -> (x: F32) -> (y: F32) -> (r: F32) -> (label: &[U8]) -> (value: F32) -> (warning_low: Bool): #[F32] =>
+  out := panel self (x - r) (y - r) (r * 2.0) (r * 2.0) r dial
+  for i in 0u32..5u32:
+    let (a,b) = sin_cos (-1.20 + U32.to_f32 i * 0.60)
+    let danger = if warning_low then i == 0 else i == 4
+    let colour = if danger then rust else print id
+    let start = if i % 2 == 0 then 0.57 else 0.70
+    out := line self (x + a * r * start) (y - b * r * start) (x + a * r * 0.87) (y - b * r * 0.87) (if danger then 4.3 else 2.6) colour
+  out := centred self label x (y + 0.28 * r) 13.0 (print id)
+  return needle out x y (0.78 * r) (lerp (-1.2) 1.2 (clamp 0.0 1.0 value)) 3.2 (paint_hand id)
+
+// Instantaneous consumption, below the E30 rev counter.
+func economy_needle (out: own #[F32]) -> (x: F32) -> (y: F32) -> (litres: F32): #[F32] =>
+  for i in 0u32..7u32:
+    let t = U32.to_f32 i / 6.0
+    let h = 63.0 - 20.0 * (t - 0.5) * (t - 0.5)
+    let at = x + (t - 0.5) * 73.0
+    out := line self at (y + h) at (y + h + 5.0) 2.4 apricot
+    if i % 4 == 0:
+      out := dash.scale_label self (5 * i) at (y + h - 10.0) 11.0 apricot
+  let k = litres / 30.0 - 0.5
+  out := line self (x + k * 40.0) (y + 41.0) (x + k * 75.0) (y + 68.0 - 20.0 * k * k) 3.8 cream
+  return out
+
+// The big clocks share their printing process but have different faces,
+// scales, colours, sweeps and needle stops. Peugeot marks tens of 100 rpm.
+func big (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (face: gauges.Layout) -> (tach: Bool): #[F32] =>
+  let id = car.chassis.id
+  let orange = id == fleet.bmw
+  let vw = id == fleet.golf
+  let gti = id == fleet.peugeot
+  let x = if tach then 512.0 - face.x else face.x
+  let y = 124.0
+  let r = face.radius
+  let shades = print id
+  let top = if tach then (if orange then 7u32 else fleet.thousands id) else fleet.speed_scale id
+  let high = U32.to_f32 top
+  let step = if tach then 1u32 else 20u32
+  let groups = top / step
+  let divisions = if tach then 5u32 else 2u32
+  let n = groups * divisions
+  let rpm = high * 1000.0
+  let reading = if tach then car.revs / rpm else car.speed * 3.6 / high
+  let limit = if tach then car.chassis.limit / rpm else 1.0
+  let sweep = if gti then 2.13 else if orange then 2.24 else if vw then 2.36 else 2.31
+  let begin = 0.0 - sweep
+  let red = lerp begin sweep limit
+  out := panel self (x - r) (y - r) (2.0 * r) (2.0 * r) r dial
+  if tach:
+    out := dash.arc self x y (r * 0.964) red sweep (r * (if gti then 0.16 else 0.094)) rust
+  for i in 0..n + 1:
+    let at = U32.to_f32 i / U32.to_f32 n
+    let (a,b) = sin_cos (lerp begin sweep at)
+    let major = i % divisions == 0
+    let ink = if tach and at >= limit and not gti then dash.coral else shades
+    let inner = if major then 0.78 else 0.87
+    let thick = if major then (if gti then 2.3 else 3.5) else 1.6
+    out := line self (x + a * 0.94 * r) (y - b * 0.94 * r) (x + a * inner * r) (y - b * inner * r) thick ink
+    // The full-speed markings still resolve 10 km/h. Alternate the
+    // numbered ticks to leave enough room for the three-digit labels.
+    if major and (tach or ((i / divisions) & 1) == (groups & 1)):
+      let value = (i / divisions) * (if tach and gti then 10u32 else step)
+      let size = if tach then (if gti then 15.0 else 18.0) else if vw then 16.0 else 15.1
+      let place = if tach then r * 0.62 else r * 0.598
+      let offset = if not tach and i == n then 4.0 else 0.0
+      out := dash.scale_label self value (x + a * place + offset) (y - b * place - offset) size ink
+  let unit = if not tach then &b"KM/H"[..] else if gti then &b"X100"[..] else &b"X1000"[..]
+  out := centred self unit x (y - 27.0) 12.0 shades
+  if not tach:
+    out := dash.drums self (x - 3.0) (y + 0.62 * r) car.gone (if vw then 0.94 else 0.80)
+  else if orange:
+    out := economy_needle self x y (gauges.per_hundred s car.speed)
+  else:
+    out := centred self (fleet.badge id) x (y + 0.52 * r) 16.0 (if gti then rust else shades)
+  return needle out x y (r * 0.842) (lerp begin sweep (clamp 0.0 1.0 reading)) 4.7 (paint_hand id)
+
+// The four smaller gauges on the early 205 are oil pressure and fuel
+// to the left, then oil and coolant temperatures on the right.
+func sides (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (face: gauges.Layout): #[F32] =>
+  let id = car.chassis.id
+  let x = face.small_x
+  let y = face.small_y
+  let r = face.small_r
+  let level = gauges.left s id
+  let heat = gauges.temperature s id
+  if id == fleet.bmw:
+    out := aux self id x y r (&b"L"[..]) level true
+    out := aux self id (512.0 - x) y r (&b"C"[..]) heat false
+    out := panel self (x - 6.0) (y - 54.0) 12.0 12.0 6.0 (if level * gauges.tank id < 8.0 then dash.amber else bronze)
+  else if id == fleet.escort:
+    let volts = 12.3 + 1.8 * smoothstep 480.0 1500.0 car.revs
+    out := aux self id x y r (&b"V"[..]) ((volts - 9.0) / 7.0) true
+    out := aux self id x (248.0 - y) r (&b"GAL"[..]) level true
+    out := aux self id (512.0 - x) y r (&b"OIL"[..]) (s.pressure / 6.0) true
+    out := aux self id (512.0 - x) (248.0 - y) r (&b"C"[..]) heat false
+  else if id == fleet.peugeot:
+    out := aux self id x y r (&b"BAR"[..]) (s.pressure / 8.0) true
+    out := aux self id x (248.0 - y) r (&b"L"[..]) level true
+    out := aux self id (512.0 - x) y r (&b"OIL"[..]) ((s.oil - 50.0) / 100.0) false
+    out := aux self id (512.0 - x) (248.0 - y) r (&b"C"[..]) heat false
+  return out
+
+// The Golf's green multifunction readout doubles as a lap stopwatch.
+// The two narrow bars above and below follow the temperature and fuel.
+func computer (out: own #[F32]) -> (s: gauges.Readings) -> (elapsed: F32): #[F32] =>
+  let lcd = $Ink { r: 0.63, g: 0.91, b: 0.49, a: 1.0 }
+  let ink = $Ink { r: 0.09, g: 0.12, b: 0.08, a: 1.0 }
+  let seconds = F32.to_u32 elapsed
+  out := panel self 218.0 85.0 76.0 36.0 3.0 lcd
+  out := dash.number self (seconds / 60) 2 252.0 93.0 21.0 ink
+  out := dash.letter self 58 249.0 93.0 21.0 ink
+  out := dash.number self (seconds % 60) 2 289.0 93.0 21.0 ink
+  for i in 0u32..2u32:
+    let temp = i == 0
+    let y = if temp then 70.0 else 178.0
+    let v = if temp then gauges.temperature s fleet.golf else gauges.left s fleet.golf
+    let p = 222.0 + 68.0 * v
+    out := line self 222.0 y 290.0 y 2.4 mint
+    out := line self p (y - 6.0) p (y + 6.0) 4.0 scarlet
+    for end in 0u32..2u32:
+      let label = if temp then (if end == 0 then &b"C"[..] else &b"H"[..]) else if end == 0 then &b"E"[..] else &b"F"[..]
+      out := centred self label (if end == 0 then 224.0 else 288.0) (if temp then y - 18.0 else y + 6.0) 11.0 mint
+  return out
+
+func between (out: own #[F32]) -> (id: U32) -> (s: gauges.Readings) -> (gear: U32) -> (manual: Bool) -> (assisted: Bool) -> (braking: Bool): #[F32] =>
+  let position = if id == fleet.golf then 127.0 else if id == fleet.bmw then 14.0 else 79.0
+  let size = if id == fleet.golf then 40.0 else if id == fleet.peugeot then 53.0 else 48.0
+  let colour = print id
+  if id == fleet.peugeot:
+    let hot = s.coolant > 112.0 or s.oil > 145.0 or s.pressure < 0.65
+    out := panel self 237.0 34.0 38.0 25.0 4.0 (if hot then scarlet else dim_red)
+    out := centred self (&b"STOP"[..]) 256.0 42.0 12.0 (if hot then dash.white else rust)
+    out := panel self 238.0 64.0 36.0 7.0 2.0 (if braking then scarlet else dim_red)
+    out := panel self 238.0 162.0 36.0 8.0 2.0 off
+  else:
+    let y = if id == fleet.golf then 38.0 else if id == fleet.bmw then 108.0 else 51.0
+    out := panel self 249.0 (y - 7.0) 14.0 14.0 7.0 (if braking then scarlet else dim_red)
+  out := dash.letter self gear (256.0 - 0.33 * size) position size (if id == fleet.peugeot then cream else colour)
+  if manual:
+    let x = if id == fleet.golf then 282.0 else 256.0
+    let y = if id == fleet.golf then 137.0 else position + size + 3.0
+    out := centred self (&b"M"[..]) x y 17.0 colour
+  if not assisted:
+    out := centred self (&b"ASSISTS OFF"[..]) 154.0 10.0 13.0 dash.amber
+  return out
+
+pub func paint (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (gear: U32) -> (manual: Bool) -> (assisted: Bool) -> (braking: Bool) -> (elapsed: F32): #[F32] =>
+  if car.chassis.id == fleet.trueno:
+    return apex out car s gear manual assisted braking
+  if car.chassis.id == fleet.trabant:
+    return trabi out car s gear manual assisted braking
+  let id = car.chassis.id
+  let face = gauges.layout id
+  out := big self car s face false
+  out := big self car s face true
+  if id == fleet.golf:
+    out := computer self s elapsed
+  else:
+    out := sides self car s face
+  return between out id s gear manual assisted braking

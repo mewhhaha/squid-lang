@@ -15,16 +15,6 @@ flat out vec3 lighting;
 out vec2 bead;
 flat out float exposed_to_sun;
 
-float sunlight(vec3 center, float distance_to_eye) {
-  for (int ring=0;ring<2;ring++) {
-    vec3 pos = (sun_lens[ring] * vec4(center+sun.xyz*0.03,1)).xyz*0.5+0.5;
-    if (sun_coverage(ring,pos,distance_to_eye)>0.3) {
-      return texture(shadows,vec4(pos.xy,float(ring),pos.z));
-    }
-  }
-  return 1.0;
-}
-
 void main() {
   vec2 c = vec2(gl_VertexID % 2, gl_VertexID / 2) * 2.0 - 1.0;
   spot = c;
@@ -41,7 +31,7 @@ void main() {
   float radius = drop ? a.w*(0.39+0.29*velocity.w) : a.w;
   bead = q;
   exposed_to_sun = 1.0;
-  if (drop) exposed_to_sun = sunlight(center,length(center));
+  if (drop) exposed_to_sun = sunlight(shadows,center,length(center));
   bool chip = b.x > 8.5;
   if ((b.x > 2.5 && b.x < 5.5) || chip) {
     vec4 here = lens_still * vec4(center,1);
@@ -76,28 +66,10 @@ void main() {
     vec3 normal = cross(stem,wide);
     at = center + (wide*(c.x*0.62) + stem*c.y) * radius;
     float distance_to_eye = length(center);
-    float exposed = sunlight(center,distance_to_eye);
+    float exposed = sunlight(shadows,center,distance_to_eye);
     shape.xy = vec2(abs(normal.y),abs(dot(sun.xyz,normal))*exposed);
     puff.y *= 1.0-smoothstep(21.0,40.0,distance_to_eye);
   }
-  // Light the suspended water from either side. Brake filaments put a
-  // faint red pool into the wake immediately behind the rear wheels.
-  vec3 light = vec3(0);
-  for (int i=0;i<6;i++) {
-    vec3 delta = a.xyz-cars[i].xyz;
-    float d2 = dot(delta,delta);
-    if (d2>900.0) continue;
-    vec3 axis = heading[i].xyz;
-    float z = dot(delta,axis);
-    vec3 off = delta-axis*z;
-    float back = max(0.0,-z-heading[i].w);
-    if (z>heading[i].w) {
-      vec2 extent = vec2((length(off.xz)-lamps[i].x)/(0.52+z*0.32),(off.y-lamps[i].y+z*0.034)/(0.21+z*0.112));
-      light += vec3(1.0,0.74,0.45)*exp(-dot(extent,extent)) * 12.0/(13.0+d2);
-    } else if (z < -heading[i].w+0.48) {
-      light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + dot(off,off));
-    }
-  }
-  lighting = light;
+  lighting = spray_light(shadows,a.xyz);
   gl_Position = lens * vec4(at, 1.0);
 }

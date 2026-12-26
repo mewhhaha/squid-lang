@@ -96,6 +96,7 @@ export const games: GameInfo[] = [
     source: "website/src/games/drive",
     keys: [
       ["← → or 1–6", "choose a car"],
+      ["← → in replay", "jump between highlights or tap the timeline to seek"],
       ["Arrows or WASD", "steer, throttle and brake"],
       ["Enter or Space", "start the race"],
       ["Space", "handbrake"],
