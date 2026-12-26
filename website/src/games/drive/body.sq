@@ -42,11 +42,9 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
   let axle = car.wheelbase * 0.5
   let arch = car.radius + 0.071
   out := coach.side self car p way
-  let inner = (w - 0.098) * way
   let brow = car.radius + arch + 0.018
   let span = axle - arch
-  out := quad self (vec inner brow p.hatch_z) (vec inner p.tail p.hatch_z) (vec inner p.waist p.sill_z) (vec inner brow p.sill_z) trim
-  out := quad self (vec inner 0.213 (0.0 - span)) (vec inner brow (0.0 - span)) (vec inner brow span) (vec inner 0.213 span) trim
+  out := interior.door self car p way brow span
   for centre in #[0.0 - axle, axle]:
     let pad = vec ((w - 0.119) * way) 0.196 (centre - arch - 0.023)
     out := box self pad (vec 0.106 0.0 0.0) (vec 0.0 0.114 0.024) (vec 0.0 0.0 0.006) (if centre < 0.0 then flap else trim)

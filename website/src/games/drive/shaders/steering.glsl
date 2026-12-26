@@ -47,12 +47,12 @@ vec3 aim_arm(vec3 a, vec3 b, vec3 v) {
 // The elbow tracks downwards and outwards about the line of reach.
 vec3 shoulder_at(float side) { return vec3(side*190.0,-29.0,-512.0); }
 
-vec3 elbow_at(vec3 wrist, float side, vec3 neutral, float align) {
+vec3 elbow_at(vec3 wrist, float side, vec3 neutral, float align, float spread) {
   vec3 shoulder = shoulder_at(side);
   vec3 reach = shoulder - wrist;
   float span = length(reach);
   vec3 axis = reach/span;
-  vec3 pole = vec3(side*0.52,-1.0,-0.23);
+  vec3 pole = vec3(side*spread,-1.0,-0.23);
   vec3 down = normalize(pole-axis*dot(pole,axis));
   // Share the turn between wrist and shoulder without allowing the
   // elbow to swing through the chest or rise through the door glass.
@@ -191,14 +191,21 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   // Roll the palm about the tangent to the grip as the arm rises.
   // This retains contact without hinging the wrist sideways.
   float follow = 1.0-smoothstep(0.0,0.40,extension);
-  float curl = side*clamp(-0.54*(side*hold.angle+0.04),-0.19,0.158)*follow;
+  // Tuck the outside elbow under the window as the hand rises.
+  // The door is closer in the 601. Roll the palm around the tangent
+  // so the adjustment comes from the shoulder and not the wrist.
+  bool outsideArm = side * seat > 0.0;
+  float raisedHand = smoothstep(-0.79,-0.07,side*hold.angle);
+  float room = 0.42-(columnShift ? 0.16 : 0.10)*raisedHand;
+  float resting = outsideArm ? 0.29 : 0.04;
+  float curl = side*clamp(-0.54*(side*hold.angle+resting),-0.19,0.158)*follow;
   mat2 twist = rotation(curl);
   mat3 hinge = mat3(rotation(0.34906585*side));
   palm = palm * hinge * mat3(twist[0].x,0,twist[0].y, 0,1,0, twist[1].x,0,twist[1].y) * transpose(hinge);
   vec3 original = contact + palm * vec3(vec2(side*234.35,-9.41)-grip.xy, -103.0);
   vec3 outward = normalize(palm*vec3(side*0.40994,-0.51026,-0.75603));
   vec3 joint = original - outward*63.0;
-  vec3 elbow = elbow_at(joint,side,outward,0.27*follow);
+  vec3 elbow = elbow_at(joint,side,outward,0.27*follow,outsideArm ? room : 0.52);
   vec3 axis = normalize(elbow-joint);
   if (sleeve) {
     vec3 cuffX = aim_arm(outward,axis,palm*vec3(side*0.77958,0.62630,0.0));

@@ -2,6 +2,7 @@
 // wheel, wrist and elbow positions. driver.sq supplies the full arms.
 import { vec } from "./bits"
 import * as driver from "./driver"
+import * as interior from "./interior"
 import * as shape from "./shape"
 import { Shape, block, corner, rod, stuff, weave } from "./shape"
 import { Chassis } from "./fleet"
@@ -63,7 +64,26 @@ func bulkhead (out: own Shape) -> (car: Chassis): Shape =>
     let (c,d) = path[min (i+1) (path.length-1)]
     for x in #[0.0-half,half]:
       out := corner self (vec x h (z+offset)) (vec 0.0 (d-b) (a-c)) x h seat
-  return weave out first path.length 2 true
+  out := weave self first path.length 2 true
+  // Return the kick panels to the door ahead of the feet. The sheet
+  // folds back at the 601 wheelhouse, at the same height as the arch.
+  let edge = interior.side_wall car
+  let limit = 0.5*car.wheelbase - car.radius - 0.077
+  let kick = stuff 0x191c24 0.81 0.0 shape.cloth 0.66
+  for way in #[-1.0,1.0]:
+    let start = out.count
+    for i in 0..path.length:
+      let (h,z) = path[i]
+      let (a,b) = path[max i 1 - 1]
+      let (c,d) = path[min (i+1) (path.length-1)]
+      let at = z+offset
+      let inside = vec (way*half) h at
+      let outside = vec (way*edge) h (min at limit)
+      let normal = (vec 0.0 (c-a) (d-b)).cross (outside-inside) * way
+      out := corner self inside normal inside.x h kick
+      out := corner self outside normal outside.x h kick
+    out := weave self start path.length 2 (way > 0.0)
+  return out
 
 pub func build (out: own Shape) -> (car: Chassis): Shape =>
   let high = car.height - 0.091
@@ -76,7 +96,7 @@ pub func build (out: own Shape) -> (car: Chassis): Shape =>
   // steering envelope of the front rim, or cover the rear brakes.
   out := bulkhead self car
   let footwell = 0.5 * car.wheelbase - car.radius - 0.078
-  out := block self (vec 0.0 0.211 0.0) (car.width * 0.411) 0.053 footwell seat
+  out := block self (vec 0.0 0.211 0.0) (interior.side_wall car) 0.053 footwell seat
   for way in #[-1.0,1.0]:
     let x = way * 0.317
     let brace = vec (top.x * way) top.y top.z

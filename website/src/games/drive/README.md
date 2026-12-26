@@ -219,7 +219,8 @@ independently. During a long turn, one hand guides the leather while the
 other grips it. Both settle when the driver holds the wheel steady.
 The palms roll about the rim as the elbows rise, feeding a fresh grip
 before the lower hand reaches the lap. A two-bone solve keeps each cuff
-in line with the forearm. The column lever and the fingers use the same
+in line with the forearm. The driver tucks the outer elbow under the
+window on the upstroke, allowing for the narrower 601 door. The column lever and the fingers use the same
 path in the exterior and cabin views.
 
 All six rally builds have an upright handbrake. The inboard hand lets go

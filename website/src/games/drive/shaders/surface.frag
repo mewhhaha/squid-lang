@@ -995,7 +995,21 @@ void main() {
     float seam = abs(skin.x-0.5);
     vec3 ivory = vec3(0.69,0.61,0.49);
     vec3 red = vec3(0.53,0.046,0.016);
-    if (kind == 17u && made.w == 237u) {
+    if (kind == 17u && made.w == 224u) {
+      // The GTI has thin red threads over a tartan insert. The 601
+      // and Escort use closely spaced pleats in the vinyl instead.
+      float rib = badge.w == 6.0 || badge.w == 18.0 ? 0.036 : 0.062;
+      vec2 cell = local.zy / rib;
+      vec2 fade = 1.0-smoothstep(vec2(0.20),vec2(0.71),fwidth(cell));
+      vec2 pitch = fract(cell)-0.5;
+      float groove = line(pitch.x,0.0,0.025)*fade.x;
+      s.tint *= 1.0-0.44*groove+0.12*line(pitch.x,0.055,0.028)*fade.x;
+      if (badge.w == 9.0) {
+        float check = line(pitch.y,0.0,0.14)*fade.y+line(pitch.x,0.0,0.14)*fade.x;
+        float stripe = max(line(pitch.y,0.35,0.023)*fade.y,line(pitch.x,0.35,0.023)*fade.x);
+        s.tint = mix(s.tint*(1.0+0.62*check),red*0.49,stripe);
+      }
+    } else if (kind == 17u && made.w == 237u) {
       // The centre pad has a sewn perimeter and an embroidered crest.
       float edge = inside(skin,vec2(0.5),vec2(0.423,0.40),0.112);
       float inner = inside(skin,vec2(0.5),vec2(0.414,0.39),0.109);

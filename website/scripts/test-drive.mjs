@@ -300,6 +300,8 @@ function lensFaces(points, indices) {
   };
 }
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
+const outerRadii = [0.2888, 0.30455, 0.2888, 0.2971, 0.2888, 0.2811];
+const sections = [0.185, 0.195, 0.185, 0.165, 0.185, 0.145];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
 const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
 const glassTop = (car) => heights[car] - (car === 5 ? 0.072 : 0.042);
@@ -715,6 +717,13 @@ for (let batch = 0; batch < 64; batch++) {
         if (words[i + 2] >= 272 && words[i + 2] < 278) {
           assert([11, 12, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
           const motors = new Set();
+          const id = name - 272;
+          const floorEdges = new Map(),
+            kickEdges = new Map();
+          const lining = new Set();
+          const radius = outerRadii[id];
+          const sweep = Math.hypot(radius, sections[id] * 0.5);
+          const reach = 0.5 * wheelbases[id];
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
             if (((trait >>> 16) & 255) === 25) {
@@ -730,10 +739,27 @@ for (let batch = 0; batch < 64; batch++) {
             // The low carpet must stop between the two wheel wells.
             // At full lock even the inner edge of the rim is visible.
             if (((trait >>> 16) & 255) === 17 && points[j + 1] < 0.3) {
-              const reach = 0.5 * wheelbases[words[i + 2] - 272];
               assert(Math.abs(points[j + 2]) < reach - 0.34);
             }
+            if (((trait >>> 16) & 255) !== 17) continue;
+            const x = points[j],
+              y = points[j + 1],
+              z = points[j + 2];
+            const side = Math.sign(x);
+            const finish = trait >>> 24;
+            if (finish === 224) lining.add(side);
+            if (finish === 181 && y < 0.2) floorEdges.set(side, x);
+            if (finish === 168) {
+              // Enclose the steered tyre in a sphere, with room for
+              // the full 80 mm of upwards suspension travel.
+              const top = Math.max(0, y - radius - 0.08);
+              assert(Math.hypot(top, reach - z) > sweep + 0.006);
+              if (Math.abs(x) > Math.abs(kickEdges.get(side) ?? 0)) kickEdges.set(side, x);
+            }
           }
+          assert.deepEqual(lining, new Set([-1, 1]));
+          assert.equal(floorEdges.size, 2);
+          assert.deepEqual(kickEdges, floorEdges);
           const rear = [272, 274, 276].includes(words[i + 2]);
           assert.deepEqual(motors, new Set(rear ? [0, 255, 128] : [0, 255]));
           assert.equal(rearEdges[name - 272].length >= 4, rear);
@@ -1251,8 +1277,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         wheel,
         wheel + TYRE_FLOATS,
       );
-      assert(Math.abs(radius - [0.2888, 0.30455, 0.2888, 0.2971, 0.2888, 0.2811][id]) < 1e-6);
-      assert(Math.abs(width - [0.185, 0.195, 0.185, 0.165, 0.185, 0.145][id]) < 1e-6);
+      assert(Math.abs(radius - outerRadii[id]) < 1e-6);
+      assert(Math.abs(width - sections[id]) < 1e-6);
       assert(mud >= 0 && mud <= 1 && film >= 0 && film <= 1);
       for (const depth of [dent, oldDent]) assert(depth >= 0 && depth <= 0.033001);
       for (const movement of [shear, oldShear]) assert(Math.abs(movement) <= 0.016001);
