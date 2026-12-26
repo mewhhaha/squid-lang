@@ -152,6 +152,37 @@ func new_for_maybe (n: U32): U32 =>
     return 5
   return a[3]
 
+func new_in_inner_case (n: U32): U32 =>
+  let a = #[10u32, 21, 13]
+  case n < 2 of
+    true =>
+      return 16
+    false =>
+      case n of
+        7 => a := #[15, 39, 21, 35]
+        _ =>
+          return n + 3
+  a[0] := self + 1
+  return a[0] + a[3]
+
+// Four numbers and more jump through a table.
+func table_arm (n: U32): U32 =>
+  let a = #[29u32, 24]
+  let t = 0u32
+  case n < 9 of
+    false => t := 2
+    true =>
+      case n of
+        1 =>
+          return 4
+        7 => a[0] := n
+        2 =>
+          return 4
+        _ =>
+          return 5
+  a[1] := 5 + t
+  return a[0] * 10 + a[1]
+
 @[test.suite]
 test "a record keeps its arrays after a case":
   use test.eq "first of two arms" 235u32 (two_arms 7)
@@ -180,3 +211,8 @@ test "a record keeps its arrays after a case":
   use test.eq "new bytes" 1u32 (new_bytes 7)
   use test.eq "new array for a value" 42u32 (new_for_maybe 7)
   use test.eq "no value" 5u32 (new_for_maybe 1)
+  use test.eq "new array in a case in a case" 51u32 (new_in_inner_case 7)
+  use test.eq "inner case leaves" 11u32 (new_in_inner_case 8)
+  use test.eq "one arm of a table" 75u32 (table_arm 7)
+  use test.eq "table arm leaves" 5u32 (table_arm 3)
+  use test.eq "around the table" 297u32 (table_arm 9)

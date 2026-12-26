@@ -4038,6 +4038,10 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     f.skip_fill_len = saved_skip;
     f.scratch_cut = saved;
+    // The names bound in a block that only its end leaves are known after it,
+    // and so are their arrays. A region's memory ends with it.
+    let held = g.s.held_arrays.len;
+    if last.ty != wasmty::never && !is_region && g.s.slots[result].deliver_count == 0 { holdArrays(g, f, f.depth - 1); }
     let builder = findComptimeBlock(f, id);
     if builder >= 0 && last.ty != wasmty::never {
         let frame = f.comptime_frames[builder];
@@ -4058,6 +4062,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     s.labels.resize(mark);
     close(g, f);
+    restoreArrays(g, f, held);
     if use_flat {
         var final_flat = f.active_flat_sum;
         final_flat.slot = saved_pfs_slot;
@@ -7502,6 +7507,9 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 let default_depth = if sw_wild >= 0 { sw_wild } else if need_trap { arms.len } else { arms.len - 1 };
                 emitMatchTable(g, m, id, sw_min, span, sw_signed, default_depth, proven_exhaustive);
+                // Where only one arm goes on, its names are the names after it.
+                var falling: i64 = 0;
+                var falling_bindings = f.bindings;
                 for arm, ai in arms {
                     close(g, f);
                     let saved_b = intmap::clone(g.s.map_pool, f.bindings);
@@ -7521,9 +7529,12 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         }
                     }
                     let body, berr = stmt(g, f, arm.body);
+                    let arm_bindings = f.bindings;
                     f.bindings = saved_b;
                     if berr != Error.none { return body, berr; }
                     if body.ty != wasmty::never {
+                        falling += 1;
+                        falling_bindings = arm_bindings;
                         falls = true;
                         armFalls(g, f);
                         if !info.statement {
@@ -7538,6 +7549,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     op(g, OP_unreachable_);
                 }
                 close(g, f);
+                if falling == 1 { f.bindings = falling_bindings; }
                 if !falls { return neverVal(), Error.none; }
                 if info.statement { return unitVal(), Error.none; }
                 if g.s.slots[result].present { return g.s.slots[result].value, Error.none; }

@@ -592,11 +592,9 @@ struct Fn {
     // Backend-only stack-inlined small fixed local arrays (skip owner table open/check/release).
     direct_arrays: emit::DirectArray[192] = [emit::DirectArray {}; 192],
     direct_arrays_len: i64 = 0,
-    // The innermost `if` or `case`: its depth, how many arms went on so far, and
-    // where the direct arrays of the first such arm start in `g.s.held_arrays`.
+    // The innermost `if` or `case`: its depth, and how many arms went on so far.
     arms_depth: u32 = 0,
     arms_falling: u32 = 0,
-    arms_held: i64 = 0,
     // Active specialized recursive worker state (never cleared by invalidateCheckedContainers).
     worker_spec: i64 = -1,
     worker_scc_idx: i64 = -1,
@@ -754,37 +752,41 @@ fn recordDirectArray(f: Fn&, binding: u32, slot_local: u32, base: u32, len_local
     f.direct_arrays[f.direct_arrays_len] = entry;
     f.direct_arrays_len += 1;
 }
+// Saves the direct arrays made deeper than `depth` for `restoreArrays`.
+fn holdArrays(g: Generator&, f: const Fn&, depth: u32) {
+    for at in 0..f.direct_arrays_len {
+        if f.direct_arrays[at].depth > depth { g.s.held_arrays.push(f.direct_arrays[at]); }
+    }
+}
+// Makes the arrays saved since `mark` known again at this depth.
+fn restoreArrays(g: Generator&, f: Fn&, mark: i64) {
+    for at in mark..g.s.held_arrays.len {
+        if f.direct_arrays_len >= 192 { break; }
+        var entry = g.s.held_arrays[at];
+        entry.depth = f.depth;
+        f.direct_arrays[f.direct_arrays_len] = entry;
+        f.direct_arrays_len += 1;
+    }
+    g.s.held_arrays.resize(mark);
+}
 // Called where an arm of the innermost `if` or `case` goes on after it.
 fn armFalls(g: Generator&, f: Fn&) {
     f.arms_falling += 1;
-    if f.arms_falling != 1 { return; }
-    for at in 0..f.direct_arrays_len {
-        if f.direct_arrays[at].depth > f.arms_depth { g.s.held_arrays.push(f.direct_arrays[at]); }
-    }
+    if f.arms_falling == 1 { holdArrays(g, f, f.arms_depth); }
 }
 // An `if` or `case`. Where only one arm goes on, the names it binds are the
 // names after it, so the direct arrays it made stay known.
 recursive fn branch(g: Generator&, f: Fn&, id: u32, is_if: bool) -> Val, Error {
     let depth = f.arms_depth;
     let falling = f.arms_falling;
-    let held = f.arms_held;
+    let mark = g.s.held_arrays.len;
     f.arms_depth = f.depth;
     f.arms_falling = 0;
-    f.arms_held = g.s.held_arrays.len;
     let value, error = if is_if { ifNode(g, f, id) } else { match_(g, f, id) };
-    if error == Error.none && f.arms_falling == 1 {
-        for at in f.arms_held..g.s.held_arrays.len {
-            if f.direct_arrays_len >= 192 { break; }
-            var entry = g.s.held_arrays[at];
-            entry.depth = f.depth;
-            f.direct_arrays[f.direct_arrays_len] = entry;
-            f.direct_arrays_len += 1;
-        }
-    }
-    g.s.held_arrays.resize(f.arms_held);
+    if error != Error.none || f.arms_falling != 1 { g.s.held_arrays.resize(mark); }
+    restoreArrays(g, f, mark);
     f.arms_depth = depth;
     f.arms_falling = falling;
-    f.arms_held = held;
     return value, error;
 }
 fn findWorkerR(f: const Fn&, slot: u32, generation: u32) -> i64 {
