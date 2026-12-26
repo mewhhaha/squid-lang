@@ -457,6 +457,55 @@ io run (n: U32): U32 =>
                 _, wat = self.build("guest/" + name, "--no-cache")
                 self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
 
+    def test_named_visitors_through_helpers(self):
+        # The ninth pass used to fall back to three curried table calls.
+        # Both helpers need the visitor identity, including at the boundary.
+        for count, captured in ((16, False), (17, False), (9, True)):
+            with self.subTest(count=count, captured=captured):
+                # A partially applied function keeps its runtime environment
+                # and the ordinary eight-context budget.
+                prefix = "(k: U32) -> " if captured else ""
+                extra = " + k" if captured else ""
+                passes = "".join(f"""
+func pass{i} {prefix}(w: own Work) -> (base: U32) -> (x: U32): Work =>
+  w.log := self.push (base + x + {i}{extra})
+  return w
+""" for i in range(count))
+                arms = []
+                for i in range(count):
+                    pattern = i if i < count - 1 else "_"
+                    callback = f"(pass{i} n)" if captured else f"pass{i}"
+                    arms.append(f"      {pattern} => walk self {callback} n")
+                source = self.work / f"visitors{count}"
+                source.with_suffix(".sq").write_text("""type Work is data = $Work { log: #[U32] }
+
+@[noinline]
+func each (w: own Work) -> (visit: own Work -> U32 -> U32 -> Work) -> (base: U32): Work =>
+  for x in #[1u32, 2]:
+    w := visit self base x
+  return w
+
+@[noinline]
+func walk (w: own Work) -> (visit: own Work -> U32 -> U32 -> Work) -> (base: U32): Work =>
+  return each w visit base
+""" + passes + """
+io run (n: U32): #[U32] =>
+  let w = $Work { log: #[] }
+  w := (
+    case n of
+""" + "\n".join(arms) + ")\n  return w.log\n")
+                module, wat = self.build(str(source), "--no-cache")
+                serial, _ = self.build(str(source), "--no-cache", "--frontend-workers", "1")
+                self.assertEqual(module.read_bytes(), serial.read_bytes())
+                indirect = r"\b(?:return_)?call_indirect\b"
+                if count == 16:
+                    self.assertNotRegex(wat, indirect)
+                else:
+                    self.assertRegex(wat, indirect)
+                for n in (0, 7, 8, 15, 16, 42):
+                    start = n + min(n, count - 1) + (n if captured else 0)
+                    self.assertEqual(cli("run", module, "run", str(n)), f"#[{start + 1}, {start + 2}]")
+
     def test_array_reads_go_into_their_callers(self):
         _, wat = self.build("guest/array_reads_go_into_their_callers", "--no-cache")
         self.assertNotRegex(wat, r"\$named\.(?:Array\.get|Maybe\.unwrap_or)\b")
