@@ -274,6 +274,12 @@ The early Japanese GT Apex gets a fluorescent digital speedometer, a curved
 0–8000 rpm band and vertical fuel and temperature gauges. See Toyota's
 [cockpit spread and display detail on pages 12–13 and 22](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=22).
 
+The 601 uses a single 120 km/h speedometer beside the separate bank of
+economy lights. [Figures 2, 19 and 22 in the 1987 handbook](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=19)
+show the instruments, indicator colours and reserve lamp. The lamp comes
+on at an estimated four litres left in its 26-litre tank. The seven light
+thresholds are tuned to the fuel flow of the simulated P65/66.
+
 [gauges.sq](gauges.sq) estimates fuel flow from the torque curve, engine
 speed, throttle, gear changes and fuel cut. The tank starts at 72%.
 For the water-cooled engines, a thermostat, fan and road speed influence

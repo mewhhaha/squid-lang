@@ -111,6 +111,7 @@ void main() {
     if (kind == 1u) {
       // Burgundy upper trim on the early GT Apex.
       if (chassis == 0) base *= vec3(1.43,0.64,0.61);
+      if (chassis == 5) base *= vec3(1.38,1.31,1.07);
       // Stitched seam along the leading edge of the dash.
       float edge = skin.y - 10.0;
       base *= 0.39 + 0.61 * smoothstep(0.0,0.52,abs(edge));
@@ -216,6 +217,15 @@ void main() {
     float brightness = 0.91 + 0.035 * sin(skin.y * 690.0);
     vec3 glass = env * fresnel * exposure * 0.76 + vec3(0.004,0.007,0.010);
     glass += vec3(0.024,0.029,0.036) * smoothstep(0.60, 1.35, skin.y + skin.x * 0.32);
+    if (kind == 4u && chassis == 5 && !clock) {
+      // The 601 clocks are mounted on a painted steel plate. Preserve
+      // the markings but lose the LCD scan lines on its stippled finish.
+      float chip = texture(grain, st / 38.0).g;
+      float falloff = smoothstep(0.0,0.12,bezel);
+      brightness = (0.66 + 0.18*chip) * (0.84+0.16*falloff);
+      glass *= 0.39;
+      glass += 0.043 * env * exposure * (0.55 + chip);
+    }
     if (kind == 4u && chassis == 0) {
       // The GT Apex uses a single smoked window over the phosphors.
       // Let the bright bars scatter a little onto their unlit neighbours.
@@ -229,7 +239,7 @@ void main() {
     if (clock) {
       // The top of the bezel shades the dial. Light from the bulbs
       // spreads into the printed face beneath the curved glass.
-      vec2 p = vec2(abs(skin.x*512.0-256.0)-134.0,skin.y*256.0-132.0) / 110.0;
+      vec2 p = local.xy;
       float r = length(p);
       vec2 texel = 1.7/vec2(textureSize(instruments,0));
       vec3 scatter = texture(instruments,uv+texel).rgb + texture(instruments,uv-texel).rgb
