@@ -67,7 +67,7 @@ io main (): U32 =>  // 6
   write `xs := append_one self`. Finish reading aliases before editing.
 - `@copy rows` separates nested writable arrays, including repeated rows.
   A copied view still borrows. `@freeze` consumes a suitable owner.
-- Loop and statement branch rebindings carry forward. In a nested `do:`
+- A `let` initializer can only read earlier bindings. In a nested `do:`
   or `region:`, edit a local copy and return it. Put a fixed length on
   the original or check the result's length before indexing it.
   See `squid idioms blocks`.

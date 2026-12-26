@@ -2,7 +2,7 @@ const apply = func transform -> value => return use transform value
 const add = func (left: U32) -> (right: U32) => return @u32.add left right
 io const answer = func () => return do:
   let items: Array U32 = #[40]
-  let grown = @storage.push items 99
+  use grown <- @storage.push items 99
   if 0 < items.length:
     let reference = &items[0]
     let read = func (offset: U32) => return @u32.add (@storage.load reference) offset

@@ -6,7 +6,7 @@ const choose = func (flag: Bool): Array U32 => return
 io const grow = func () => return do:
   let items: Array U32 = #[42]
   for i in 0..5000:
-    let pushed = @storage.push items i
+    use pushed <- @storage.push items i
     let used = temporary i
   if 0 < items.length:
     let reference = &items[0]
@@ -16,10 +16,10 @@ io const shrink = func () => return do:
   let items: Array U32 = #[42, 7]
   let reference = &items[0]
   let saved = @storage.load reference
-  let removed = @storage.pop items
+  use removed <- @storage.pop items
   return @u32.add saved removed
 io const returned = func (flag: Bool) => return do:
   let items = choose flag
-  let grown = @storage.push items 1
+  use grown <- @storage.push items 1
   let holder = {items: items, value: 1}
   return holder.items.at 0

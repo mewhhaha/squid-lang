@@ -47,15 +47,15 @@ back. A call to an `own` parameter spends the input. Rebind the result
 with `:=`. A read alias or view can prevent updates until its last read.
 
 ```squid
-func bump (xs: own #[U32]): #[U32] =>
-  if xs.length > 0: xs[0] := self + 1
+func bump_by (xs: own #[U32]) -> (amount: U32): #[U32] =>
+  if xs.length > 0: xs[0] := self + amount
   return xs
 
-io main (): #[U32] =>  // #[4, 5]
+io main (): #[U32] =>  // #[4, 7]
   let xs = #[4u32]
   let view = &xs[..]
   let before = view[0]
-  xs := bump self
+  xs := bump_by self 3
   return #[before, xs[0]]
 ```
 
@@ -85,17 +85,18 @@ views preserves their borrows. Collecting borrowed rows or calling
 
 ## Blocks — return a local edit
 
-A statement `if`, statement `case` or loop can carry updates forward.
-To preserve an array across a nested `do:` or `region:`, copy it inside
-the block, edit the copy and return it.
+Inside `let raised = do:`, bindings that already exist are read-only.
+Writing `original[0] := 9` there gives `let_capture`, even on its last
+use or inside a producer loop. Create the working array inside the
+block and return it. The same rule applies to `region:`.
 
-If you read the outer array later, a direct write such as `xs[0] := 9`
-inside `let x = do:` now fails with `outer_update`. A standalone `do:`
-statement can still change the array with a single write. With that later
-read, a range loop that writes the outer array fails in either block.
+Outside a `let` initializer, a direct write in `use x <- do:` gives
+`outer_update` if you read the outer array later. A producer loop over
+`(0u32..1u32).step 1` in that `use` block can still change the array.
+So can a single write in a standalone `do:` statement. In v0.25.0 even
+a direct write in `let x = do:` can change the input.
 
-A producer loop over `(0u32..1u32).step 1` can still change the input.
-In v0.25.0 even the direct write can change it inside `let x = do:`.
+To preserve the original in all these cases, work on a local `@copy`.
 
 If you index the result, put the length on the **original** array.
 Here `@copy` preserves `#[3; U32]` through the block. The final read
@@ -142,8 +143,10 @@ io main (): #[U32] =>  // #[0, 1, 4, 9]
 ```
 
 ```squid
-io main (): U32 =>  // 14
-  return @par_reduce 0u32 (+) #[i * i | i <- 0u32..4u32]
+func square_sum (limit: U32): U32 =>
+  return @par_reduce 0u32 (+) #[i * i | i <- 0u32..limit]
+
+io main (): U32 => square_sum 4  // 14
 ```
 
 Here `@par_reduce` folds the squares as it computes them, without building

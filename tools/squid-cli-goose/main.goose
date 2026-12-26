@@ -177,7 +177,12 @@ fn project_command(argv: u8[:][:], aot: Aot, build: WasmBuild) -> i32 {
 
 fn main() {
     let argv = args();
-    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <run|test|exports|validate|check|build|dependencies|fmt|lint|lsp|guide|idioms|explain|doc|pkg|aot> [options]"); return; }
+    if argv.len < 2 || one_of(argv[1],"--help -h") {
+        print("Usage: squid <run|test|exports|validate|check|build|dependencies|fmt|lint|lsp|guide|idioms|explain|doc|pkg|aot> [options]");
+        print("  squid guide     Learn the language with runnable examples");
+        print("  squid idioms    Find a recipe by topic");
+        return;
+    }
     if one_of(argv[1],"--version -V") { print(str("squid ",cli_version," (Goose wtime)")); return; }
     if argv[1] == "doc" { exit(doc_command(argv)); }
     if argv[1] == "aot" {

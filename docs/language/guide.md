@@ -7,7 +7,7 @@ shows the expected result.
 
 ## Functions and values
 
-Use `io main` for a runnable entry point. Use `func` for helpers.
+`io main` exports a runnable entry point. Use `func` for helpers.
 Call a function by writing its arguments after its name. Each `->`
 introduces another argument. Use `=>` for the body.
 
@@ -59,9 +59,11 @@ An outer array can hold shared rows. Replacing a row and editing a cell
 require different access. `squid idioms ownership` shows how `@copy` makes
 rows independent.
 
-To index a copy returned by `do:`, give the original a fixed length
-such as `let pair: #[2; U32] = #[3, 5]`. For dynamic lengths, guard the
-index against `.length` before reading. See `squid idioms blocks`.
+In a `let` initializer, existing bindings are read-only. Create or copy
+the array inside the block before editing it. To index the result of a
+`do:` block, give the original a fixed length such as
+`let pair: #[2; U32] = #[3, 5]`. For dynamic lengths, guard the index
+against `.length` before reading. See `squid idioms blocks`.
 
 ## Patterns and effects
 
@@ -361,6 +363,26 @@ allows `_` discard slots and inline irrefutable `let <pattern>` slots (such as
 `(q, let popped) := self.pop_front` or `(let plan, world) := step self dt`),
 binding `self` on the RHS whenever exactly one slot is rebound.
 
+An initializer can read the names it starts with, but it cannot write to
+them. This applies even when the name is never used again. The compiler
+may reorder independent pure definitions when that preserves control
+flow, traps and observable results. Use `use` to specify an order.
+
+```squid
+func digits (n: U32): U32 =>
+  let tens = n * 10
+  let ones = n + 1
+  let items = #[ones, tens]
+  use a <- @storage.pop items
+  use b <- @storage.pop items
+  return a + b
+```
+
+Either of the first two definitions can run first. Both must precede
+`items`, and the first pop gets `tens`. Writing `let a = @storage.pop items`
+would give `let_capture`. Putting that pop inside a nested `do:` or changing
+the loop that surrounds it cannot make it a pure definition.
+
 `return value` finishes the nearest result scope in the current call (a
 block-bodied function, `do:`, `fork`, or `region:`). Conditions and loops inside
 it share that scope. A callback has its own function body and result scope.
@@ -565,13 +587,8 @@ that is never read inside that block is rejected with `dead_rebinding`. Rebind
 with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
-If you read an outer array again after the block, the checker reports
-`outer_update` for an indexed write inside a block whose value you use,
-such as `let x = do:` or `f (do: ...)`. In v0.25.0 a single write there
-can still change the outer array. A range loop that writes the outer
-array can trigger the diagnostic even in a standalone block.
-
-Build the array inside the block and return it.
+Inside a `let` initializer, build the array locally and return it. The loop
+can update `kept` because the initializer introduces it.
 
 ```squid
 func evens (limit: U32): #[U32] =>
@@ -583,17 +600,22 @@ func evens (limit: U32): #[U32] =>
   return found
 ```
 
-To add to an array that exists already, start with `@copy` of it inside the
-block, or leave out the `do:`. Single writes such as `out[0] := 9` stay
-allowed in a block that is a statement of its own, and in a `#for` builder. A
+To extend an existing array, update it in the surrounding suite, or pass
+it to a function taking an `own` parameter and bind the returned successor.
+Use `@copy` when you need two independent versions.
+
+Outside a `let` initializer, the separate `outer_update` ownership check
+protects live arrays in value blocks such as `f (do: ...)` and in loops.
+Single writes such as `out[0] := 9` stay allowed in a block that is a
+statement of its own, and in an ordered `#for` builder. A
 loop around that block, inside another one, counts as a loop in the outer
 block. After such a write the outer name still shows the array, so in the rest
 of the block a loop, a call or another name cannot change it.
 
-The same rules apply to `region:`. Handler operations share state, so a
-block inside one can still change that state. A loop over a producer such
-as `(0u32..1u32).step 1` can still change the outer array. To preserve the
-input, follow the local copy pattern in `squid idioms blocks`.
+The same holds for `region:`. Handler operations share state, but their
+`let` initializers can only read that state. The initializer rule applies
+equally to ranges, cursors such as `xs.iter`, and push producers. Outside
+initializers, the older loop ownership check still has gaps for iterators.
 
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
 `region:` or a field of a `#for ... in #fields` builder); a loop creates no new result scope. `break` / `break[label]`
@@ -3251,12 +3273,11 @@ Ordinary arguments are eager, including `Maybe.unwrap_or` fallbacks. `and` and
 right operand runs only when needed. They cannot be rebound or given a fixity.
 `Maybe.unwrap_or_else fallback candidate` and
 `Result.unwrap_or_else fallback candidate` also defer their fallbacks. Local
-`let` initializers are eager too. The compiler may place single-use, total
-scalar work at its only use when this preserves observable behavior; trapping,
-effectful and unknown work stays in source order. A value consumed directly by
-the next `if` or `return` can avoid a temporary without changing that order. Use
-a demand parameter or unit thunk when delayed evaluation is part of the
-program's intended behavior.
+`let` initializers are eager too. Independent pure definitions may be
+reordered when this preserves dependencies, control flow, traps and
+observable effects. Use strict `use` statements for ordered operations.
+For delayed evaluation, pass a function taking `Unit` and call it with
+`()` only when needed.
 
 `std/array` also supplies `map`, `filter`, `filter_map`, `slice start count`,
 `concat`, `flatten`, `push`, and `zip`. Collection arguments

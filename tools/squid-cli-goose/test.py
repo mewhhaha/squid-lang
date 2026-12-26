@@ -608,9 +608,11 @@ io noop (): Unit => ()
         for alias in ("--idioms", "idioms"):
             self.assertEqual(cli("guide", alias), patterns)
         self.assertEqual(cli("guide", "--cheatsheet"), cli("guide", "cheatsheet"))
-        self.assertIn("idioms", cli("--help"))
+        overview = cli("--help")
+        self.assertEqual(cli("-h"), overview)
         for command in ("guide", "idioms"):
             with self.subTest(command=command):
+                self.assertIn(f"squid {command}", overview)
                 help_text = cli(command, "--help")
                 self.assertIn(f"Usage: squid {command}", help_text)
                 self.assertEqual(cli(command, "-h"), help_text)
