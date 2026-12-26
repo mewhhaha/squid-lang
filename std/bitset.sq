@@ -63,19 +63,16 @@ pub func length (set: BitSet): U32 => set.size
 @[inline]
 pub func is_empty (set: BitSet): Bool => count set == 0
 
-// The two tests below stay nested: joined with `and` they take 40% longer.
 /// Set `index` in `set` (ignored if `index >= set.size`).
 pub func insert (set: own BitSet) -> (index: U32): BitSet =>
   if index < set.size:
-    if index >> 6 < set.words.length:
-      set.words[index >> 6] := self | (1u64 << (index & 63).to_u64)
+    set.words[index >> 6] := self | (1u64 << (index & 63).to_u64)
   return set
 
 /// Clear `index` in `set` (ignored if `index >= set.size`).
 pub func remove (set: own BitSet) -> (index: U32): BitSet =>
   if index < set.size:
-    if index >> 6 < set.words.length:
-      set.words[index >> 6] := self & (~(1u64 << (index & 63).to_u64))
+    set.words[index >> 6] := self & (~(1u64 << (index & 63).to_u64))
   return set
 
 /// Set or clear `index` depending on `value`.
@@ -85,8 +82,7 @@ pub func set (set: own BitSet) -> (index: U32) -> (value: Bool): BitSet =>
 /// Flip bit `index` (ignored if `index >= set.size`).
 pub func toggle (set: own BitSet) -> (index: U32): BitSet =>
   if index < set.size:
-    if index >> 6 < set.words.length:
-      set.words[index >> 6] := self ^ (1u64 << (index & 63).to_u64)
+    set.words[index >> 6] := self ^ (1u64 << (index & 63).to_u64)
   return set
 
 /// Clear all bits in place while preserving size.

@@ -909,6 +909,7 @@ pub func stringify_pretty (indent_spaces: U32) -> (doc: JsonDoc): String =>
 // Programmatic JsonBuilder for constructing JsonDoc values directly
 // ---------------------------------------------------------------------------
 
+@[invariant(tags.length == data_a.length and tags.length == data_b.length)]
 pub type JsonBuilder is data = $JsonBuilder {
   tags: #[U8],
   data_a: #[U32],

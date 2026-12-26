@@ -261,6 +261,7 @@ func parse_counted_quant (pat: &[U8]) -> (pos: U32): (U32, U32, U32, U32) =>
 
 // --- Iterative regex parser -> flat AST ---
 
+@[invariant(ast_tag.length == ast_a.length and ast_tag.length == ast_b.length)]
 pub type ParseOut is data = $ParseOut {
   ast_tag: #[U8],
   ast_a: #[U32],
@@ -752,6 +753,7 @@ func parse_regex (pat: &[U8]): ParseOut =>
 
 // --- Thompson NFA construction (bottom-up over flat AST; children < parent) ---
 
+@[invariant(nfa_tag.length == nfa_a.length and nfa_tag.length == nfa_b.length)]
 pub type NfaOut is data = $NfaOut {
   nfa_tag: #[U8],
   nfa_a: #[U32],
@@ -1492,7 +1494,7 @@ func pike_add (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (hay: &[
           if t == NFA_SPLIT:
             if nfa_b[s] != NO_STATE:
               w_state := self.push nfa_b[s]
-              w_slots := Array.extend self (@copy cur_sl)
+              w_slots := Array.extend self cur_sl
             if nfa_a[s] != NO_STATE:
               w_state := self.push nfa_a[s]
               w_slots := Array.extend self cur_sl

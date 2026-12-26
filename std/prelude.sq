@@ -1473,18 +1473,18 @@ func suffix_search (needle: &[a]) -> (buf: &[a]): Maybe U32 =>
   let end = needle.length
   let k = 0u32
   for i in 1..needle.length:
-    while k > 0 and k < end and needle.at (end - 1 - k) != needle.at (end - 1 - i):
-      k := border.at (self - 1)
-    if k < end and needle.at (end - 1 - k) == needle.at (end - 1 - i):
+    while k > 0 and k < end and needle[end - 1 - k] != needle[end - 1 - i]:
+      k := border[self - 1]
+    if k < end and needle[end - 1 - k] == needle[end - 1 - i]:
       k := self + 1
     border[i] := k
   k := 0
   let i = buf.length
   while i > 0:
     i := self - 1
-    while k > 0 and k < end and needle.at (end - 1 - k) != buf.at i:
-      k := border.at (self - 1)
-    if k < end and needle.at (end - 1 - k) == buf.at i:
+    while k > 0 and k < end and needle[end - 1 - k] != buf[i]:
+      k := border[self - 1]
+    if k < end and needle[end - 1 - k] == buf[i]:
       k := self + 1
       if k == end:
         return $Just i

@@ -12,8 +12,9 @@ pub func hash_u64 (value: U64): U32 =>
 
 pub func hash_u32 (value: U32): U32 => hash_u64 (U32.to_u64 value)
 
+@[inline]
 func read_word (buf: #[U8]) -> (i: U32): U32 =>
-  return U8.to_u32 buf[i] | (U8.to_u32 buf[i + 1] << 8) | (U8.to_u32 buf[i + 2] << 16) | (U8.to_u32 buf[i + 3] << 24)
+  return buf.load_u32_le i
 
 pub func hash_bytes_range (buf: #[U8]) -> (start: U32) -> (end: U32): U32 =>
   if start >= end:

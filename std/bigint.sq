@@ -48,6 +48,7 @@ pub type BigInt is data = $BigInt {
 
 // Reusable precomputed 2-prime NTT twiddle tables supporting any transform
 // size 4 <= n <= max_n without rebuilding roots across repeated large multiplies.
+@[invariant(rw1.length == rws1.length and irw1.length == irws1.length and rw2.length == rws2.length and irw2.length == irws2.length and inv1.length == inv1s.length and inv2.length == inv2s.length)]
 pub type NttPlan is data = $NttPlan {
   max_n: U32,
   rw1: #[U64],

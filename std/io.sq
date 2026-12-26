@@ -115,9 +115,7 @@ pub func Cursor.read (c: own Cursor) -> (max_bytes: U32): (Cursor, Result [#[U8]
   let $Cursor { buf, pos } = c
   let avail = if pos >= buf.length then 0 else buf.length - pos
   let take = min max_bytes avail
-  let out: #[U8] = Array.with_capacity take
-  for i in 0..take:
-    out := @storage.push self buf[pos + i]
+  let out: #[U8] = Array.extend_view (Array.with_capacity take) (&buf[pos..(pos + take)])
   return ($Cursor { buf, pos: pos + take }, $Ok out)
 
 /// Read exactly `count` bytes, or return `$Err $UnexpectedEof` without advancing past EOF.
@@ -126,9 +124,7 @@ pub func Cursor.read_exact (c: own Cursor) -> (count: U32): (Cursor, Result [#[U
   let avail = if pos >= buf.length then 0 else buf.length - pos
   if avail < count:
     return ($Cursor { buf, pos }, $Err $UnexpectedEof)
-  let out: #[U8] = Array.with_capacity count
-  for i in 0..count:
-    out := @storage.push self buf[pos + i]
+  let out: #[U8] = Array.extend_view (Array.with_capacity count) (&buf[pos..(pos + count)])
   return ($Cursor { buf, pos: pos + count }, $Ok out)
 
 /// Read all remaining bytes from `pos` to end of buffer.
@@ -136,9 +132,7 @@ pub func Cursor.read_to_end (c: own Cursor): (Cursor, #[U8]) =>
   let $Cursor { buf, pos } = c
   let end_pos = buf.length
   let avail = if pos >= end_pos then 0 else end_pos - pos
-  let out: #[U8] = Array.with_capacity avail
-  for i in 0..avail:
-    out := @storage.push self buf[pos + i]
+  let out: #[U8] = Array.extend_view (Array.with_capacity avail) (&buf[pos..end_pos])
   return ($Cursor { buf, pos: end_pos }, out)
 
 /// Read the next LF- or CRLF-delimited line (stripping the trailing line ending),

@@ -6,7 +6,7 @@
 
 import { rotate_left } from "./array"
 
-@[invariant(cap == mask + 1)]
+@[invariant(cap == mask + 1 and (cap & (cap - 1)) == 0)]
 pub type Pow2 is data = $Pow2 { cap: U32, mask: U32 }
 
 // Smallest power of two >= `min_cap` (at least 1, capped at 2^30).
@@ -55,7 +55,7 @@ pub func masked_index (values: #[n; a]) -> (raw: U32): Index n =>
 
 // O(1) masked circular queue / sliding window backed by a power-of-two array.
 // Invariant: `buf.length` is a non-zero power of two and `ring_mask == buf.length - 1`.
-@[invariant(buf.length == ring_mask + 1 and count <= buf.length)]
+@[invariant(buf.length == ring_mask + 1 and count <= buf.length and (buf.length & (buf.length - 1)) == 0)]
 pub type Ring a is data = $Ring {
   buf: #[a],
   ring_mask: U32,

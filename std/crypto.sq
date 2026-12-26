@@ -448,11 +448,15 @@ func b3_compress (cv: &[8; U32]) -> (m_in: &[16; U32]) -> (counter: U64) -> (blo
     counter.to_u32, (counter >> 32u64).to_u32, block_len, flags,
   ]
   let m: #[16; U32] = @array.generate 16 (func i => m_in[i])
+  let tmp: #[16; U32] = @array.fill 16 0u32
   for r in 0..7:
     st := b3_round self (&m[..])
     if r < 6:
-      let next_m: #[16; U32] = @array.generate 16 (func i => m[B3_PERM[i]])
-      m := next_m
+      for i in 0..16:
+        tmp[i] := m[B3_PERM[i]]
+      for i in 0..16:
+        m[i] := tmp[i]
+  @crypto.zeroize tmp
   @crypto.zeroize m
   for i in 0..8:
     st[i] := st[i] ^ st[i + 8]
@@ -460,6 +464,11 @@ func b3_compress (cv: &[8; U32]) -> (m_in: &[16; U32]) -> (counter: U64) -> (blo
   return st
 
 func b3_words_from_slice (input: &[U8]) -> (start: U32) -> (len: U32): #[16; U32] =>
+  if len == 64 and start <= input.length and input.length - start >= 64:
+    let words: #[16; U32] = @array.fill 16 0u32
+    for i in 0..16:
+      words[i] := bytes.read_u32_le_view (start + (i << 2)) input
+    return words
   let block: #[64; U8] = @array.fill 64 0u8
   for i in 0..len:
     block[i] := input[start + i]
