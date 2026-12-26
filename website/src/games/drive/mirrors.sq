@@ -1,0 +1,134 @@
+// Convex rear-view glasses, rubber lips and painted or plated shells.
+// The shared profiles use millimetres. Outside, scale into the car's
+// metre frame. The close cockpit has its own eye and a shorter mount.
+import { Vec3 } from "std/vector"
+import * as fleet from "./fleet"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, corner, rod, stuff, triangle, weave } from "./shape"
+
+const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+const black = stuff 0x17181b 0.47 0.06 0 0.65
+const chrome = stuff 0xb9bdbb 0.24 0.94 0 0.89
+const silver = stuff 0xc3d0d5 0.056 0.97 0 0.96
+const inside: U32 = 6
+
+type Head is data = $Head {
+  w: F32, h: F32, round: F32, taper: F32, depth: F32, radius: F32,
+}
+
+func profile (id: U32): Head => case id of
+  1 => $Head { w: 86.0, h: 48.0, round: 12.0, taper: 0.111, depth: 66.0, radius: 835.0 }
+  2 => $Head { w: 77.0, h: 49.0, round: 10.0, taper: 0.054, depth: 58.0, radius: 796.0 }
+  3 => $Head { w: 66.0, h: 60.0, round: 58.0, taper: 0.0, depth: 41.0, radius: 864.0 }
+  4 => $Head { w: 81.0, h: 45.0, round: 17.0, taper: 0.208, depth: 76.0, radius: 758.0 }
+  5 => $Head { w: 71.0, h: 49.0, round: 21.0, taper: 0.046, depth: 44.0, radius: 732.0 }
+  6 => $Head { w: 114.0, h: 31.0, round: 10.0, taper: 0.031, depth: 28.0, radius: 697.0 }
+  _ => $Head { w: 84.0, h: 44.0, round: 12.0, taper: 0.085, depth: 73.0, radius: 806.0 }
+
+// Normal bisects the unit rays to the eye and to the desired view.
+// Turning towards the driver changes both the foreshortening of the
+// shell and the direction reflected at every point on the curved glass.
+func head (out: own Shape) -> (id: U32) -> (p: Vec3) -> (eye: Vec3) -> (toward: Vec3) -> (near: Bool): Shape =>
+  let centre = id == inside
+  let plated = id == fleet.escort
+  let scale = if near then 1.0 else 0.001
+  let h = profile id
+  let n = ((eye - p).normalized + toward.normalized).normalized
+  let right = (up.cross n).normalized
+  let high = n.cross right
+  let face = if near then stuff 0xc3d0d5 0.047 0.91 (if centre then 15 else 14) 0.0 else silver
+  let shell = if near then (if plated then stuff 0xd4d8d6 0.20 0.96 16 0.86 else stuff 0x242527 0.39 0.16 16 0.72) else if plated then chrome else black
+  let seal = if near then stuff 0x0d0e10 0.58 0.03 16 0.12 else black
+  let steps = if near then 7u32 else 4u32
+  let count = steps * 4
+  let bands = if near then 3u32 else 2u32
+  let first = out.count
+  let rim = if plated then 7.0 else if centre then 8.0 else 11.0
+  for ring in 0u32..bands + 8:
+    let in_glass = ring < bands
+    let row = max ring bands - bands
+    let t = if in_glass then U32.to_f32 (ring + 1) / U32.to_f32 bands else 1.0
+    // Offset, depth, and two components of the surface normal.
+    let (width,reach,side,front) = case row of
+      0 => (0.0, 0.0, -0.84, 0.24)
+      1 => (1.3, 3.2, -0.38, 0.98)
+      2 => (3.4, 3.5, 0.04, 1.0)
+      3 => (rim - 2.4, 3.2, 0.26, 0.94)
+      4 => (rim, 0.6, 0.93, 0.42)
+      5 => (rim - 0.3, -0.43 * h.depth, 0.98, -0.18)
+      6 => (rim - 0.21 * h.depth, -0.84 * h.depth, 0.68, -0.72)
+      _ => (rim - 0.41 * h.depth, 0.0 - h.depth, 0.22, -0.98)
+    let made = if in_glass then face else if row < 2 then seal else shell
+    let radius = max 3.0 (h.round + width)
+    for i in 0..count + 1:
+      let k = i % count
+      let quarter = k / steps
+      let f = U32.to_f32 quarter + U32.to_f32 (k % steps) / U32.to_f32 (steps - 1)
+      let (s,c) = sin_cos (f * 1.57079633)
+      let x = (h.w + width - radius) * (if quarter == 0 or quarter == 3 then 1.0 else -1.0) + radius * c
+      let y = (h.h + width - radius) * (if quarter < 2 then 1.0 else -1.0) + radius * s
+      let dx = x * (1.0 - h.taper * y / h.w) * t
+      let dy = y * t
+      let xy = right * dx + high * dy
+      let sag = sqrt (h.radius*h.radius - dx*dx - dy*dy) - h.radius
+      let place = p + (xy + n * (sag + reach)) * scale
+      let outward = right * c + high * (s + h.taper * x * c / h.w)
+      let normal = if in_glass then xy + n * (sag + h.radius) else outward * side + n * front
+      out := corner self place normal (0.5 + dx / (h.w * 2.0)) (0.5 + dy / (h.h * 2.0)) made
+  let shell_start = first + bands * (count + 1)
+  out := weave self first bands (count + 1) true
+  out := weave self shell_start 8 (count + 1) true
+  let back = shell_start + 7 * (count + 1)
+  let centre_index = out.count
+  out := corner self p n 0.5 0.5 face
+  out := corner self (p - n * ((h.depth + 8.0) * scale)) (n * (-1.0)) 0.5 0.5 shell
+  for i in 0u32..count:
+    out := triangle self centre_index (first+i) (first+i+1)
+    out := triangle self (centre_index+1) (back+i+1) (back+i)
+  return out
+
+pub func outside (out: own Shape) -> (id: U32) -> (base: Vec3) -> (way: F32) -> (w: F32): Shape =>
+  let plated = id == fleet.escort
+  let stem = plated or id == fleet.trabant
+  let z = if id == fleet.golf then 0.428 else base.z - (if stem then 0.270 else 0.318)
+  let pivot = vec (way * (w - (if stem then 0.006 else 0.037))) (base.y + (if stem then -0.035 else 0.018)) z
+  let x = vec way 0.0 0.0
+  let right = vec 0.0 0.0 (0.0 - way)
+  let pad = if plated then chrome else black
+  let foot = pivot + x * 0.009
+  if stem:
+    out := shape.oriented self pivot right up 0.058 0.021 0.012 0.020 0.0 5 pad
+    for end in #[-0.038,0.038]:
+      let at = foot + right * end
+      out := shape.beading self at (at + x * 0.005) 0.005 0.004 6 chrome
+  else:
+    out := shape.oriented self pivot right up 0.080 0.036 0.025 0.015 0.45 4 black
+  let p = vec (way * (w + 0.104)) (base.y + (if stem then 0.090 else 0.097)) (z - 0.047)
+  let socket = p + vec (way * (-0.026)) (-0.036) (if stem then 0.032 else 0.042)
+  let r = if plated then 0.013 else if stem then 0.016 else 0.028
+  let elbow = foot + vec (way * 0.045) 0.011 (-0.007)
+  out := shape.beading self foot elbow (r * 1.24) r 10 pad
+  out := shape.beading self elbow socket r (r * 0.69) 10 pad
+  out := rod self (socket - up * 0.010) (socket + up * 0.016) (r * 1.07) (r * 1.35) 10 pad
+  let eye = vec (-0.317 * fleet.seat id) 1.116 (-0.152)
+  return head out id p eye (vec (way * 0.46) (-0.044) (-1.0)) false
+
+pub func cabin (id: U32): Shape =>
+  let out = shape.blank ()
+  let eye = vec 0.0 0.0 0.0
+  let cap = stuff 0x1d1d1f 0.45 0.03 16 0.1
+  let arm = if id == fleet.escort then stuff 0xbdc1c1 0.20 0.95 16 0.82 else cap
+  let pivot = vec (-214.0) 257.0 594.0
+  let root = pivot + vec (-12.0) 34.0 46.0
+  out := shape.beading self root (root + vec 0.0 113.0 42.0) 8.5 12.0 16 cap
+  out := shape.beading self root (pivot + vec 0.0 8.0 14.0) 10.5 13.0 16 cap
+  out := shape.rounded self (pivot + vec 0.0 (-39.5) 10.0) 13.0 6.0 9.0 5.0 cap
+  out := head self inside pivot eye (vec 0.0 (-0.044) (-1.0)) true
+  let wing = vec 633.0 (-77.0) 754.0
+  let socket = wing + vec (-25.0) (-36.0) 38.0
+  let stem = vec 586.0 (-156.0) 803.0
+  let r = if id == fleet.escort then 12.0 else if id == fleet.trabant then 16.0 else 24.0
+  out := shape.beading self stem socket r (r * 0.73) 18 arm
+  out := shape.beading self (stem - vec 5.0 88.0 0.0) stem (r + 9.0) r 18 arm
+  return head out id wing eye (vec 0.47 (-0.044) (-1.0)) true

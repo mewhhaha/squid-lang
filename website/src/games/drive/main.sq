@@ -17,6 +17,7 @@ import * as dash from "./dash"
 import * as cluster from "./cluster"
 import * as hud from "./hud"
 import * as fleet from "./fleet"
+import * as mirrors from "./mirrors"
 import * as gauges from "./gauges"
 import * as land from "./land"
 import * as motion from "./motion"
@@ -267,6 +268,7 @@ func load (state: own State): (State, #[U32]) =>
     for i in 0..fleet.count:
       out := send_shape self (540 + i) (cabin.cluster i)
       out := send_shape self (546 + i) (cabin.centre i)
+      out := send_shape self (571 + i) (mirrors.cabin i)
   else if n == 7:
     state.firs := land.trees state.road state.hills
     for wood in 0u32..64u32:

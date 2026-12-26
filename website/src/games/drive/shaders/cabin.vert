@@ -185,5 +185,9 @@ void main() {
   float scale = min(viewport.y / 720.0, viewport.x / 1050.0);
   vec2 projected = p.xy * 668.0 * scale;
   projected.y += (358.0 * scale - 0.5 * viewport.y) * p.z;
+  // Extra height on a portrait screen belongs above and below
+  // the dash. Anchor the rear-view mirror to the headlining.
+  bool overhead = !steering && trait.z >= 14u && place.y > 140.0;
+  projected.y += (overhead ? 1.0 : 0.35)*max(0.0,viewport.y - 720.0*scale)*p.z;
   gl_Position = vec4(projected * 2.0 / viewport, p.z - 400.0, p.z);
 }

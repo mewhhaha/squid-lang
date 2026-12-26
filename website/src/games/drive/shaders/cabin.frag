@@ -15,6 +15,7 @@ uniform sampler2D instruments;
 uniform sampler2D grain;
 uniform sampler2DArray materials;
 uniform samplerCube mirror;
+uniform sampler2D rearview;
 uniform sampler2D metered;
 uniform sampler2DArrayShadow shadows;
 layout(location = 0) out vec4 result;
@@ -91,6 +92,42 @@ vec3 nap(vec3 n, float relief) {
   return normalize(n-sign(unit)*slope / max(0.06,abs(unit)));
 }
 
+// The centre and outside mirrors sample different angular ranges of
+// the same exposure. A little light from hot bulbs spreads in the glass.
+vec3 silver(vec2 ray, float exposure) {
+  vec2 st = ray / vec2(2.30,0.46) + 0.5;
+  vec3 c = textureLod(rearview,st,0.0).rgb;
+  // Diffusion in the glass and the driver's eye. Average radiance
+  // before tone mapping so the halo dims as a lamp recedes.
+  float lod = log2(float(textureSize(rearview,0).y)/96.0);
+  vec3 near = textureLod(rearview,st,1.8+lod).rgb;
+  vec3 far = textureLod(rearview,st,3.8+lod).rgb;
+  c = 0.93*c + 0.07*near;
+  c += max(near-vec3(0.9),vec3(0.0))*0.14 + max(far-vec3(0.21),vec3(0.0))*0.16;
+  return pow(film(c * exposure),vec3(0.455))*vec3(0.86,0.96,1.0);
+}
+
+// Rotate the reflected ray into the lightly downward-facing camera.
+// The same glass still works when the driver leans towards the door.
+vec3 in_mirror(vec3 d, bool centre) {
+  vec2 ray = vec2(d.x*1.0009675,d.y-0.044*d.z)/max(0.001,-d.z-0.044*d.y);
+  float meter = clamp(exp2((-0.55 - texelFetch(metered,ivec2(0),0).r)*0.62),0.5,3.0);
+  vec3 c = silver(ray, mood.w*mix(1.34,meter,0.64));
+  if (centre) {
+    float brace = abs(abs(ray.x) - (0.50-0.40*ray.y));
+    float edge = 1.0-smoothstep(0.008,0.016,brace);
+    float seal = 1.0-smoothstep(0.0,0.012,0.16-abs(ray.y));
+    c = mix(c,vec3(0.030,0.036,0.042),max(edge,seal)*0.95);
+    float heat = abs(fract((ray.y-0.017*ray.x)*22.0)-0.5);
+    c *= 1.0-0.086*(1.0-smoothstep(0.01,0.10,heat));
+    c += vec3(0.014,0.017,0.021)*smoothstep(-0.15,0.18,ray.y);
+  } else {
+    c += vec3(0.018,0.026,0.035);
+  }
+  vec2 off = smoothstep(vec2(1.07,0.203),vec2(1.15,0.23),abs(ray));
+  return mix(c,vec3(0.061,0.078,0.087),max(off.x,off.y));
+}
+
 void main() {
   vec3 n = normalize(facing);
   vec3 v = normalize(-position);
@@ -98,6 +135,10 @@ void main() {
   float rough = float(made.x) / 255.0;
   float metal = float(made.y) / 255.0;
   uint kind = made.z;
+  if (kind == 14u || kind == 15u) {
+    result = vec4(in_mirror(reflect(-v,n),kind==15u),1.0);
+    return;
+  }
   vec2 st = local.xy + local.z * vec2(0.43,0.89);
   vec3 grit = texture(grain, st / 148.0).rgb - 0.5;
   float shade = proximity(n);
