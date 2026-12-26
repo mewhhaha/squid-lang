@@ -41,11 +41,14 @@ io range_truncate_must_trap (): U32 =>
 
 io indexed_update_rhs_promotes_to_heap (): U32 =>
   let xs: #[U32] = #[10]
+  let more: #[U32] = #[]
   xs[0] := do:
+    let grown: #[U32] = #[]
     for i in 0..64:
-      xs := @storage.push self i
-    return self + 32
-  return xs.at 0 + xs.length + xs.at 64
+      grown := @storage.push self i
+    return self + grown.length - 32
+  more := @storage.push self xs[0]
+  return xs.at 0 + xs.length + more.length
 
 io indexed_update_rhs_pop_must_trap (): U32 =>
   let xs: #[U32] = #[10]
@@ -59,7 +62,7 @@ test "loop borrows, backedge reloads and indexed update promotion":
   use test.eq "early_return_scalar_loop_test" 103 (early_return_scalar_loop_test ())
   use test.eq "sibling_field_loop" (11 + 21 + 31) (sibling_field_loop ())
   use test.eq "loop_backedge_reloads_base_and_len" 54 (loop_backedge_reloads_base_and_len ())
-  use test.eq "indexed_update_rhs_promotes_to_heap" 170 (indexed_update_rhs_promotes_to_heap ())
+  use test.eq "indexed_update_rhs_promotes_to_heap" 44 (indexed_update_rhs_promotes_to_heap ())
 
 test expect_trap "range traversal traps after the array is truncated" => range_truncate_must_trap ()
 test expect_trap "indexed update traps after its RHS pops the target" => indexed_update_rhs_pop_must_trap ()

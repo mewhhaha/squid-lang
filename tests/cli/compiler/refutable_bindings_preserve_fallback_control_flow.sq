@@ -51,8 +51,8 @@ io const evaluated = func (value: U32): Array U32 => return do:
   ticks[0] := self + 1
   let needle = value
   let absent: Maybe U32 = $Nothing
+  ticks[0] := self + 1
   let second = do:
-    ticks[0] := self + 1
     return value
   let ($Just item, ^needle) = (absent, second) else:
     ticks[0] := self + 1
@@ -60,8 +60,9 @@ io const evaluated = func (value: U32): Array U32 => return do:
   return #[item, ticks[0]]
 io const dynamic = func (value: U32): Array U32 => return do:
   let ticks: Array U32 = #[0]
-  let candidate: Maybe U32 = if value == 0 then $Nothing else do:
+  if value != 0:
     ticks[0] := self + 1
+  let candidate: Maybe U32 = if value == 0 then $Nothing else do:
     return $Just value
   let $Just item = candidate else:
     ticks[0] := self + 1

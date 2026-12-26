@@ -219,9 +219,15 @@ export class RallyMix {
       for (const key of engines) this.#loop(key, 0, 1, when);
       this.#car = car;
     }
+    const time = head[15] ?? 0;
+    // A replay rewinds the race clock. Clear old one-shot deadlines
+    // and close the intercom before the next countdown.
+    if (time < this.#last) {
+      this.#strike = this.#splash = this.#glass = this.#grit = -1;
+      if (this.#intercom) this.#call(-1, when);
+    }
     if (call > 0 || (call < 0 && this.#intercom)) this.#call(call, when);
     const cabin = head[28] === 1;
-    const time = head[15] ?? 0;
     const rpm = Math.max(600, head[30] ?? 950);
     const speed = head[31] ?? 0;
     const gas = shift > 0 ? 0 : (head[34] ?? 0);

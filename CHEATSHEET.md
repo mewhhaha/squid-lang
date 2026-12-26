@@ -68,7 +68,9 @@ io main (): U32 =>  // 6
 - `@copy rows` separates nested writable arrays, including repeated rows.
   A copied view still borrows. `@freeze` consumes a suitable owner.
 - Loop and statement branch rebindings carry forward. In a nested `do:`
-  or `region:`, edit a local value and return it. See `squid idioms blocks`.
+  or `region:`, edit a local copy and return it. Put a fixed length on
+  the original or check the result's length before indexing it.
+  See `squid idioms blocks`.
 
 ## Effects and parallel work
 
@@ -81,7 +83,7 @@ io main (): U32 =>  // 6
 
 ## CLI — check, run and inspect
 
-Save a program from `squid guide` as `main.sq` first.
+Save the first program from `squid guide` as `main.sq`.
 
 ```sh
 squid check main.sq
@@ -93,5 +95,6 @@ squid guide --list
 squid idioms ownership
 ```
 
+For the tour's `io main (limit: U32)`, run `squid run main.sq main 7`.
 Use `squid build --help` for target options and `squid test --help` for
 test selection. `squid guide --full` prints the language reference.

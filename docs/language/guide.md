@@ -1,12 +1,15 @@
 # Squid language guide
 
-Save any one Squid block below as `main.sq`. Check it with `squid check main.sq`,
-then run `squid run main.sq`. The comment on `main` shows the result.
+Save any one block as `main.sq` and check it with `squid check main.sq`.
+Run `squid run main.sq` for a no-argument program. For a program with
+an input, use the command in its first comment. The comment on `main`
+shows the expected result.
 
 ## Functions and values
 
-`io` exposes an entry point. Call a function by writing its arguments after
-its name. Each `->` introduces another argument. Use `=>` for the body.
+Use `io main` for a runnable entry point. Use `func` for helpers.
+Call a function by writing its arguments after its name. Each `->`
+introduces another argument. Use `=>` for the body.
 
 ```squid
 func price (count: U32) -> (each: U32): U32 => count * each
@@ -20,10 +23,15 @@ Indent a suite and return its result explicitly. `let` introduces a fresh
 name. `:=` gives an existing name its next value. On the right, `self`
 means the old value of the target. A loop carries each update forward.
 
+The range `0..limit` excludes `limit`. Here the loop visits 0 through 6.
+If the start is at least the end, the range is empty. To include an
+endpoint `n`, use `0..(n + 1)` when `n + 1` fits.
+
 ```squid
-io main (): U32 =>  // 12
+// squid run main.sq main 7
+io main (limit: U32): U32 =>  // 12
   let total = 0u32
-  for n in 0..7:
+  for n in 0..limit:
     if n % 2 == 0:
       total := self + n
   return total
@@ -49,8 +57,11 @@ io main (): #[U32] =>  // #[4, 8, 2]
 
 An outer array can hold shared rows. Replacing a row and editing a cell
 require different access. `squid idioms ownership` shows how `@copy` makes
-rows independent. In a nested `do:`, build or copy the array locally and
-return it. See `squid idioms blocks`.
+rows independent.
+
+To index a copy returned by `do:`, give the original a fixed length
+such as `let pair: #[2; U32] = #[3, 5]`. For dynamic lengths, guard the
+index against `.length` before reading. See `squid idioms blocks`.
 
 ## Patterns and effects
 
@@ -76,6 +87,7 @@ sequential execution. For pure maps and reductions see `squid idioms parallel`.
 - `squid guide --list` lists topics. Try `squid guide types`.
 - `squid guide --cheatsheet` gives syntax at a glance.
 - `squid idioms` shows practical patterns. Try `squid idioms streams`.
+  Shared topics such as `squid guide streams` print the same recipe.
 - `squid guide --full` prints the complete reference.
 - `squid explain SPENT_VALUE` explains a diagnostic.
 
@@ -553,8 +565,13 @@ that is never read inside that block is rejected with `dead_rebinding`. Rebind
 with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
-A range loop in a nested `do:` that writes an array from outside the
-block is rejected with `outer_update`. Build the array locally and return it.
+If you read an outer array again after the block, the checker reports
+`outer_update` for an indexed write inside a block whose value you use,
+such as `let x = do:` or `f (do: ...)`. In v0.25.0 a single write there
+can still change the outer array. A range loop that writes the outer
+array can trigger the diagnostic even in a standalone block.
+
+Build the array inside the block and return it.
 
 ```squid
 func evens (limit: U32): #[U32] =>
@@ -567,12 +584,16 @@ func evens (limit: U32): #[U32] =>
 ```
 
 To add to an array that exists already, start with `@copy` of it inside the
-block, or leave out the `do:`.
+block, or leave out the `do:`. Single writes such as `out[0] := 9` stay
+allowed in a block that is a statement of its own, and in a `#for` builder. A
+loop around that block, inside another one, counts as a loop in the outer
+block. After such a write the outer name still shows the array, so in the rest
+of the block a loop, a call or another name cannot change it.
 
-Use the same discipline in `region:`. The diagnostic does not catch
-every write. A direct indexed write in a nested `do:` or a loop over
-`(0u32..1u32).step 1` can still change the outer array. Avoid relying on that
-behavior.
+The same rules apply to `region:`. Handler operations share state, so a
+block inside one can still change that state. A loop over a producer such
+as `(0u32..1u32).step 1` can still change the outer array. To preserve the
+input, follow the local copy pattern in `squid idioms blocks`.
 
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
 `region:` or a field of a `#for ... in #fields` builder); a loop creates no new result scope. `break` / `break[label]`
@@ -3156,9 +3177,15 @@ outer array and copy any borrowed rows before editing their contents.
 
 Run `squid lint src` to preview suggestions. `squid lint --simplify src`
 edits files in place. It shortens whole views on matching names or field
-paths and removes redundant copies of scalar literals, simple scalar array
-literals and already copied locals. A `COPY_FOR_VIEW` hint requires individual
-review. Keep the copy if later writes must remain invisible to the view.
+paths and removes redundant copies of scalar literals. Array literals
+and nested copies retain their allocation and ownership behavior.
+
+By default, the CLI also checks selected copies, temporary slices and
+repeated scans against two compiled versions of the function.
+[Performance hints](../../tools/squid-cli-goose/README.md#checking-array-traffic)
+require individual review. Keep snapshots when later writes must remain
+invisible, and check bounds, effects and trap order before changing a loop.
+Use `--no-performance` for a quick pass without compiler probes.
 
 When iterating a field of an owned record, a loop over scalar items can
 update sibling fields and then pass the record to an `own` parameter after
@@ -4228,10 +4255,12 @@ io answer value => return case $Second value of
 Indented expression continuations extend the preceding expression; `:` and `of`
 open statement and case suites. Leading `|` can align with the first alternative
 in a case arm. Parentheses also allow continuation across lines.
-`squid fmt path.sq` normalizes spacing and blank lines, separates long data
-alternatives, and removes parentheses that do not affect expression grouping.
-`--check` checks without writing. The formatter verifies that the parsed
-structure is unchanged before writing.
+`squid fmt path.sq` and editor formatting share one style. They use two
+spaces per level and wrap long signatures, lists and data alternatives
+at a soft limit of 100 UTF-8 bytes. They preserve parentheses, commas,
+comments and literal spelling. `--check` checks without writing. An edit
+must preserve compiler tokens, layout and parsed structure and produce
+the same output on a second pass. See the [examples](../../tools/squid-cli-goose/README.md#formatting).
 
 ## Sparks, parallel comprehensions, regions, kernels and isolated processes
 

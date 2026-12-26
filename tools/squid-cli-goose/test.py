@@ -629,6 +629,7 @@ io noop (): Unit => ()
                     self.assertEqual(section, cli("guide", topic.upper()))
                     if command == "idioms":
                         self.assertIn(section, patterns)
+                        self.assertIn("```squid", section)
                 for args, code, error in [(("unknown",), 1, "Unknown topic"),
                                           (("ownership", "extra"), 2, "Expected a single topic")]:
                     result = subprocess.run([CLI, command, *args], capture_output=True,
@@ -650,8 +651,10 @@ io noop (): Unit => ()
                     with self.subTest(args=args, example=i):
                         expected = re.search(r"^io main .*?  // (.+)$", example, re.MULTILINE)
                         self.assertIsNotNone(expected, example)
+                        command = re.match(r"// squid run main\.sq main (\d+)\n", example)
+                        inputs = ("main", command[1]) if command else ()
                         source.write_text(example, encoding="utf-8")
-                        self.assertEqual(cli("run", source), expected[1] + "\n")
+                        self.assertEqual(cli("run", source, *inputs), expected[1] + "\n")
 
     def test_guide(self):
         streams = cli("guide", "streams")
@@ -694,6 +697,168 @@ io noop (): Unit => ()
             self.assertEqual(lock["packages"]["helper"]["source"], str(git))
 
 
+class Performance(unittest.TestCase):
+    fixture = Path(__file__).with_name("performance.sq")
+    codes = {"BORROWED_ARRAY_COPY", "FULL_SLICE_READ", "LOOP_ARRAY_COPY", "SLICE_TRAVERSAL",
+             "REPEATED_ARRAY_SCAN"}
+
+    def findings(self, path, *args):
+        return [d for d in json.loads(cli("lint", "--json", *args, path))
+                if d["code"] in self.codes]
+
+    def test_stable_locations_and_no_automatic_fixes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cost.sq"
+            original = "// 🦑\n".encode() + self.fixture.read_bytes()
+            path.write_bytes(original)
+            result = self.findings(path, "--deny-warnings")
+            self.assertEqual([(d["line"], d["col"], d["code"]) for d in result], [
+                (5, 12, "BORROWED_ARRAY_COPY"), (11, 12, "FULL_SLICE_READ"),
+                (24, 23, "LOOP_ARRAY_COPY"), (34, 13, "BORROWED_ARRAY_COPY"),
+                (44, 12, "SLICE_TRAVERSAL"), (65, 22, "REPEATED_ARRAY_SCAN"),
+                (76, 15, "BORROWED_ARRAY_COPY"), (82, 12, "SLICE_TRAVERSAL"),
+                (95, 10, "BORROWED_ARRAY_COPY"), (101, 12, "SLICE_TRAVERSAL")])
+            self.assertEqual([original[d["start"]:d["end"]] for d in result],
+                             [b"@copy xs", b"@array.slice xs 0 xs.length", b"@copy xs",
+                              b"@copy xs", b"@array.slice xs 1 (xs.length - 1)", b"sum xs",
+                              b"@copy xs", b"@array.slice xs 1 3", b"xs.copy", b"xs.slice 1 3"])
+            self.assertIn("&xs[1..4]", result[-1]["message"])
+            self.assertTrue(all(d["severity"] == "hint" and "trap" in d["message"] for d in result))
+            self.assertEqual(result, self.findings(tmp, "--simplify"))
+            self.assertEqual(path.read_bytes(), original)
+            self.assertFalse(any(d["code"] in self.codes for d in json.loads(cli("lint", "--no-performance", "--json", path))))
+            self.assertIn("hint [LOOP_ARRAY_COPY]", cli("lint", path))
+            cli("check", path)
+
+    def test_independent_sites_and_manual_recheck(self):
+        src = """io twice (xs: #[U32]): U32 =>
+  return (@copy xs).length + (@copy xs).length
+io mixed (xs: #[U32]): U32 =>
+  let total = (@copy xs).length
+  for i in 0..xs.length:
+    total := total + (@copy xs)[i]
+  return total
+io traverse (xs: #[U32]): U32 =>
+  let tmp = @copy xs
+  let total = 0
+  for x in tmp:
+    total := total + x
+  return total
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mixed.sq"
+            path.write_text(src)
+            results = self.findings(path)
+            self.assertEqual([(d["line"], d["col"], d["code"]) for d in results], [
+                (2, 11, "BORROWED_ARRAY_COPY"), (2, 31, "BORROWED_ARRAY_COPY"),
+                (4, 16, "BORROWED_ARRAY_COPY"), (6, 23, "LOOP_ARRAY_COPY"),
+                (9, 13, "BORROWED_ARRAY_COPY")])
+            self.assertEqual(results, self.findings(path))
+            path.write_text(src.replace("@copy xs", "xs"))
+            cli("check", path)
+            self.assertEqual(self.findings(path), [])
+
+    def test_simplify_keeps_allocations_and_rechecks_scalars(self):
+        src = """io value (xs: #[U32]): U32 =>
+  let tmp = @copy (@copy xs)
+  let more = @copy #[1, 2]
+  let n = @copy 5
+  return tmp.length + more.length + n
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "literal.sq"
+            path.write_text(src)
+            before = cli("run", path, "value", "[1,2,3]")
+            cli("lint", "--simplify", path)
+            self.assertEqual(path.read_text(), src.replace("@copy 5", "5"))
+            cli("check", path)
+            self.assertEqual(cli("run", path, "value", "[1,2,3]"), before)
+
+    def test_counterexamples(self):
+        # The owned argument may be moved at its last read. A mutated
+        # snapshot, an escaped owner and a partial slice need distinct storage.
+        src = """io owned (xs: own #[U32]): U32 =>
+  return (@copy xs).length
+io written (xs: #[U32]): U32 =>
+  let tmp = @copy xs
+  if tmp.length > 0:
+    tmp[0] := 1
+  return tmp.length
+io escaped (xs: #[U32]): #[U32] =>
+  return @copy xs
+io prefix (xs: #[U32]): U32 =>
+  if xs.length == 0:
+    return 0
+  return (@array.slice xs 0 1).length
+func size (xs: #[U32]): U32 => xs.length
+io cheap (xs: #[U32]): U32 =>
+  let total = 0
+  for x in xs:
+    total := total + size xs + x
+  return total
+func unrelated (xs: #[U32]): U32 =>
+  let ys = #[xs.length, xs.length + 1]
+  let total = 0
+  for y in ys:
+    total := total + y
+  return total
+io other_input (xs: #[U32]): U32 =>
+  let total = 0
+  for x in xs:
+    total := total + unrelated xs + x
+  return total
+io parallel (xs: #[U32]): U32 =>
+  let nums = @par_spark #[i | i <- 0..xs.length]
+  return nums.length + (@copy xs).length
+io dynamic (xs: #[U32]): U32 =>
+  let total = 0
+  for x in @array.slice xs 0 (xs.length / 2):
+    total := total + x
+  return total
+io dead (xs: #[U32]): U32 =>
+  if false:
+    return (@copy xs).length
+  return 0
+io scalar (v: U32): U32 =>
+  return @copy v
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "other.sq"
+            path.write_text(src)
+            cli("build", "--no-cache", path, path.with_suffix(".wasm"))
+            self.assertEqual(self.findings(path), [])
+            for body in ["return (@copy xs).length + undefined_name",
+                         "return (@copy xs).length + true", "return (@copy xs).length +"]:
+                path.write_text("io bad (xs: #[U32]): U32 =>\n  " + body + "\n")
+                self.assertEqual(self.findings(path), [])
+
+    def test_unsaved_performance_pull(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text("io size (xs: #[U32]): U32 => xs.length\n")
+            buffer = "io size (xs: #[U32]): U32 =>\n  return (@copy xs).length\n"
+            replies = editor_session({path.as_uri(): buffer}, {
+                "probe": ("diagnostic", 0, 0, {"identifier": "squid-performance"}),
+            })
+            item, = replies["probe"]["items"]
+            self.assertEqual(item["code"], "BORROWED_ARRAY_COPY")
+            self.assertEqual(item["range"]["start"], {"line": 1, "character": 10})
+            self.assertEqual(item["severity"], 4)
+            self.assertNotIn("@copy", path.read_text())
+
+    def test_manual_recheck_and_cli_equivalence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.sq"
+            path.write_text("io size (xs: #[U8]): U32 =>\n  return (@copy xs).length\n")
+            self.assertEqual(len(self.findings(path)), 1)
+            inputs = ["[]", "[255]", "[0,2,4,255]"]
+            actual = [cli("run", path, "size", arg) for arg in inputs]
+            path.write_text(path.read_text().replace("(@copy xs)", "xs"))
+            cli("check", path)
+            self.assertEqual(self.findings(path), [])
+            self.assertEqual(actual, [cli("run", path, "size", arg) for arg in inputs])
+
+
 class Editor(unittest.TestCase):
     def test_formatter_examples(self):
         cases = json.loads((ROOT / "tests/cli/formatter.json").read_text())
@@ -731,8 +896,8 @@ class Editor(unittest.TestCase):
              "func f () =>\n  use value :U32\n  use next: U32 <- 42"),
             ("func f " + " -> ".join(params) + ": U32 =>\n  return 42",
              "func f " + "\n  -> ".join(params) + ": U32 =>\n    return 42"),
-            ("let r = { " + ", ".join(fields) + " }", "let r = {\n  " + ",\n  ".join(fields) + ",\n}"),
-            ("@[inline] func f x => x |> g |> h", "@[inline]\nfunc f x => x\n  |> g\n  |> h"),
+            ("let r = { " + ", ".join(fields) + " }", "let r = {\n  " + ",\n  ".join(fields) + "\n}"),
+            ("@[inline] func f x => x |> g |> h", "@[inline] func f x => x\n  |> g\n  |> h"),
         ]
         for source, expected in cases:
             with self.subTest(source=source):
@@ -742,13 +907,13 @@ class Editor(unittest.TestCase):
 
     def test_expression_grouping(self):
         for before, after in [
-            ("(a*b)+c or b and c", "a * b + c or (b and c)"),
-            ("a | b & c", "a | (b & c)"),
-            ("x << 1+2", "x << (1 + 2)"),
+            ("(a*b)+c or b and c", "(a * b) + c or b and c"),
+            ("a | b & c", "a | b & c"),
+            ("x << 1+2", "x << 1 + 2"),
             ("solve ((a+1) * (b+1))", "solve ((a + 1) * (b + 1))"),
             ("(x+y).to_u8", "(x + y).to_u8"),
             ("#[(+ 1),(* 3),(10 -)]", "#[(+ 1), (* 3), (10 -)]"),
-            ("increment<$>$Just value", "increment <$> $Just value"),
+            ("increment<$>$Just value", "increment <$>$Just value"),
             ("case x of\n  -10 ..= -1 => false", "case x of\n  -10..= -1 => false"),
         ]:
             with self.subTest(before=before):
@@ -808,7 +973,8 @@ class Editor(unittest.TestCase):
                 "func gather (n: U32): #[U32] =>\n  let xs = #[]\n  for i in 0..n:\n    xs := self.push i\n  return xs\n"
             )
             issues = json.loads(cli("lint", src, "--json"))
-            self.assertEqual([(x["line"], x["code"]) for x in issues], [(16, "LOOP_PUSH_WITHOUT_CAPACITY")])
+            # Squid can reserve once for unconditional push loops.
+            self.assertEqual(issues, [])
 
     def test_use_bindings_and_witnesses(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -851,7 +1017,7 @@ class Editor(unittest.TestCase):
             )
             issues = json.loads(cli("lint", src, "--json"))
             self.assertEqual([(x["line"], x["code"]) for x in issues], [
-                (3, "UNUSED_LOCAL"), (4, "COLLAPSIBLE_IF"), (4, "INEFFICIENT_LENGTH_CHECK"),
+                (3, "UNUSED_LOCAL"), (4, "COLLAPSIBLE_IF"), (4, "PREFER_IS_EMPTY"),
                 (13, "PREFER_PRELUDE"),
             ])
             src.write_text("func read (x: *U32) -> (xs: *#[U32]) => return x\n")
@@ -878,7 +1044,7 @@ class Editor(unittest.TestCase):
                 'func mag (x: F64) => F64.abs x\n'
             )
             self.assertEqual([x["code"] for x in json.loads(cli("lint", src, "--json"))], [
-                "UNUSED_IMPORT", "INEFFICIENT_LENGTH_CHECK", "SELF_COMPARISON",
+                "UNUSED_IMPORT", "PREFER_IS_EMPTY", "SELF_COMPARISON",
                 "RAW_INTRINSIC", "PREFER_PRELUDE",
             ])
             std = Path(tmp) / "std"
@@ -918,6 +1084,50 @@ def editor_session(docs, requests, root=None):
         if "id" in response:
             replies[response["id"]] = response.get("result", response.get("error"))
     return replies
+
+
+class Formatting(unittest.TestCase):
+    def test_examples(self):
+        params = ["(very_long_parameter_name_" + str(i) + ": U32)" for i in range(3)]
+        fields = ["very_long_field_name_" + str(i) + ": 100" for i in range(4)]
+        cases = [
+            ("func f " + " -> ".join(params) + ": U32 =>\n    return 42",
+             "func f " + "\n  -> ".join(params) + ": U32 =>\n    return 42\n"),
+            ("func f () =>\n  return $Just { " + ", ".join(fields) + " }",
+             "func f () =>\n  return $Just {\n    " + ",\n    ".join(fields) + "\n  }\n"),
+            ("func f x =>\n    let r = { a: 1, b: 2, // note\n         c: x }\n    return (r) |> first |> second",
+             "func f x =>\n  let r = {\n    a: 1,\n    b: 2,  // note\n    c: x\n  }\n"
+             "  return (r)\n    |> first\n    |> second\n"),
+            ('func f x =>\n    return $"🐙  // {x}" // α', 'func f x =>\n  return $"🐙  // {x}"  // α\n'),
+            ('func f xs =>\n    return size &xs[..]', 'func f xs =>\n  return size &xs[..]\n'),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(cli("fmt", "-", source=source), expected)
+                cli("fmt", "--stdin", "--check", source=expected)
+        for bad in ['func f x => "unclosed', "func f x =>\n    return (", "func f x =>\nreturn 1"]:
+            self.assertEqual(cli("fmt", "-", source=bad), bad)
+
+    def test_check_write_and_unsaved_document(self):
+        src = "io answer ():U32 =>\n    return (42)"
+        expected = "io answer (): U32 =>\n  return (42)\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            cli("fmt", "--check", tmp, status=1)
+            self.assertEqual(path.read_text(), src)
+            self.assertEqual(cli("fmt", "--stdout", path), expected)
+            cli("fmt", tmp)
+            self.assertEqual(path.read_text(), expected)
+            cli("fmt", "--check", path)
+            cli("check", path)
+            self.assertEqual(cli("run", path, "answer").strip(), "42")
+            response = editor_session({path.as_uri(): src}, {
+                "style": ("formatting", 0, 0, {"options": {"tabSize": 8, "insertSpaces": False}}),
+                "default": ("formatting", 0, 0, {"options": {}}),
+            })
+            self.assertEqual(response["style"][0]["newText"], expected)
+            self.assertEqual(response["default"][0]["newText"], cli("fmt", "-", source=src))
 
 
 class LanguageServer(unittest.TestCase):

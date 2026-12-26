@@ -8,7 +8,8 @@ Pick a pattern with `squid idioms --list` or read the language tour with
 
 Use `#[T]` for indexing and `&[T]` to read a window. Reach for `%[T]`
 when you only scan packed data or `~[T]` for a reversible sequence.
-A comprehension with `#[...]` collects now. Drop the `#` for a lazy stream.
+An ordinary `#[...]` comprehension collects now. Drop the `#` for a lazy
+stream. See `squid idioms parallel` for a reduction over a range.
 
 ```squid
 func hits (xs: &[U32]): #[U32] => #[x | x <- xs, x > 0]
@@ -58,17 +59,23 @@ io main (): #[U32] =>  // #[4, 5]
   return #[before, xs[0]]
 ```
 
+The full view keeps the literal's known length, so `view[0]` is safe.
+After the last read you can also grow a dynamic array with
+`xs := self.push value`. See `squid guide` for a helper that appends.
+
 With exclusive access to a slot, you can replace a shared row there.
 Editing `rows[i][j]` also requires exclusive access to that cell. Here
 both slots start with the same row. `@copy` copies mutable storage
 recursively, so changing one copy leaves the other and the original intact.
+The fixed row length proves that index 0 exists in each copied row.
+Here `self` is the old cell value, 7.
 
 ```squid
 io main (): #[U32] =>  // #[7, 9, 7]
   let row: #[1; U32] = #[7]
   let rows = #[row, row]
   let draft = @copy rows
-  draft[0][0] := 9
+  draft[0][0] := self + 2
   return #[row[0], draft[0][0], draft[1][0]]
 ```
 
@@ -79,22 +86,36 @@ views preserves their borrows. Collecting borrowed rows or calling
 ## Blocks — return a local edit
 
 A statement `if`, statement `case` or loop can carry updates forward.
-A nested `do:` has its own scope. A range loop in it that writes an
-outer array can fail with `outer_update`. Start fresh or copy inside the
-block and return the result. Use the same pattern for `region:`.
-A direct indexed write inside `do:` can still change the outer array.
-Do not rely on the checker to catch every such write.
+To preserve an array across a nested `do:` or `region:`, copy it inside
+the block, edit the copy and return it.
+
+If you read the outer array later, a direct write such as `xs[0] := 9`
+inside `let x = do:` now fails with `outer_update`. A standalone `do:`
+statement can still change the array with a single write. With that later
+read, a range loop that writes the outer array fails in either block.
+
+A producer loop over `(0u32..1u32).step 1` can still change the input.
+In v0.25.0 even the direct write can change it inside `let x = do:`.
+
+If you index the result, put the length on the **original** array.
+Here `@copy` preserves `#[3; U32]` through the block. The final read
+can use index 2 on both versions.
 
 ```squid
-io main (): #[U32] =>  // #[2, 3, 4]
-  let original = #[1u32, 2, 3]
+io main (): #[U32] =>  // #[8, 9]
+  let original: #[3; U32] = #[6, 4, 8]
   let raised = do:
     let work = @copy original
     for i in 0..work.length:
       work[i] := self + 1
     return work
-  return raised
+  return #[original[2], raised[2]]
 ```
+
+With a dynamic `#[U32]`, the loop proves `work[i]` is in bounds only
+inside the loop. If you see `index_proof_required` after the block,
+guard the result before indexing. For example, put
+`if raised.length < 3: return #[]` before reading `raised[2]`.
 
 ## SIMD — express a pure map
 
@@ -125,10 +146,14 @@ io main (): U32 =>  // 14
   return @par_reduce 0u32 (+) #[i * i | i <- 0u32..4u32]
 ```
 
+Here `@par_reduce` folds the squares as it computes them, without building
+an array of squares. Parallel workers keep partial sums for their chunks.
+
 The execution host decides how to schedule the chunks. On Linux x64,
 `squid run --aot main.sq` also runs these examples with the native runner.
-Test composed operations on your target. In v0.25.0, reducing a local view
-of a parallel map result can pass `squid check` and still trap at runtime.
+Test composed operations on your target. Reducing a local view of a
+parallel map result can pass `squid check` and still trap at runtime.
+This also affects v0.25.0.
 
 ## Batches — group independent calls
 
@@ -152,13 +177,15 @@ An early failure cannot undo work already performed.
 
 ## Operators — read transformations left to right
 
-Put the data last so `|>` can feed each step. An operator section such
-as `(+ 1)` is a one-argument function.
+Declare a custom infix operator as a function with its name in
+parentheses. Here `><` combines two decimal digits. The pipe `|>`
+passes each result to the next function. The section `(+ 1)` adds one.
 
 ```squid
+func (><) (tens: U32) -> (ones: U32): U32 => tens * 10 + ones
 func double (x: U32): U32 => x * 2
 
-io main (): U32 => 20u32 |> (+ 1) |> double  // 42
+io main (): U32 => (2 >< 0) |> (+ 1) |> double  // 42
 ```
 
 ## Effects — test with a repeatable clock

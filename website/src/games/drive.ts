@@ -18,6 +18,9 @@ import meter from "./drive/shaders/meter.frag?raw";
 import mist from "./drive/shaders/mist.frag?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
+import pressureVertex from "./drive/shaders/pressure.vert?raw";
+import pressureFragment from "./drive/shaders/pressure.frag?raw";
+import ripples from "./drive/shaders/ripples.frag?raw";
 import screen from "./drive/shaders/screen.vert?raw";
 import cabinVertex from "./drive/shaders/cabin.vert?raw";
 import cabinFragment from "./drive/shaders/cabin.frag?raw";
@@ -55,6 +58,7 @@ const DROPS = 13;
 const CONDITION = 14;
 const MOTOR = 15;
 const FILM = 16;
+const PRESSURE = 17;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -126,6 +130,7 @@ const UNITS = [
   "droplets",
   "rearview",
   "cabin_depth",
+  "ripples",
 ] as const;
 type Unit = (typeof UNITS)[number];
 const unit = (name: Unit) => UNITS.indexOf(name);
@@ -363,6 +368,13 @@ class Painter {
   #meter: Target;
   #displays: Target;
   #droplets: Target;
+  #pressure: Target;
+  #waves: [Target, Target];
+  #waterX = 0;
+  #waterZ = 0;
+  #waterStep = 0;
+  #waterTime = -1;
+  #wetFor = 0;
   #rearview: Target;
   #cabinDepth: Target;
   #angle = 0;
@@ -423,6 +435,8 @@ class Painter {
     const tile = this.#weak ? 256 : 512;
     this.#cabinDepth = this.#target(3 * tile, tile, [gl.DEPTH_COMPONENT24]);
     this.#bind("cabin_depth", this.#cabinDepth.textures[0] as WebGLTexture);
+    this.#pressure = this.#target(tile, tile, [gl.RG8], false);
+    this.#waves = [this.#target(tile, tile, [gl.RGBA16F]), this.#target(tile, tile, [gl.RGBA16F])];
     this.#droplets = this.#target(1920, 896, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8]);
@@ -432,6 +446,7 @@ class Painter {
       ["puffs", 1],
       ["drops", 1],
       ["film", 1],
+      ["pressure", 1],
       ["skids", 0],
       ["flat", 1],
       ["instruments", 1],
@@ -769,7 +784,7 @@ class Painter {
   }
 
   loose(
-    name: "drops" | "film" | "puffs" | "skids" | "flat" | "instruments",
+    name: "pressure" | "drops" | "film" | "puffs" | "skids" | "flat" | "instruments",
     words: Uint32Array,
   ): void {
     const gl = this.#gl;
@@ -779,6 +794,77 @@ class Painter {
     if (name === "flat" || name === "instruments") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
+  }
+
+  pressure(words: Uint32Array): void {
+    this.#waterStep = new Float32Array(words.buffer, words.byteOffset, 1)[0] ?? 0;
+    this.loose("pressure", words.subarray(1));
+  }
+
+  // The field lives in world XZ. Shift its origin in whole cells so a
+  // moving camera cannot tow waves along or blur the surface each frame.
+  #pools(eye: V3, time: number): void {
+    const gl = this.#gl;
+    const target = this.#pressure;
+    const n = target.width;
+    const cell = 32 / n;
+    const x = Math.round(eye[0] / cell);
+    const z = Math.round(eye[2] / cell);
+    const elapsed = this.#waterStep;
+    this.#waterStep = 0;
+    const reset = Math.abs(time - this.#waterTime - elapsed) > 0.01;
+    this.#waterTime = time;
+    const pushed = elapsed > 0 && (this.#loose.get("pressure")?.count ?? 0) > 0;
+    const wasWet = this.#wetFor > 0;
+    this.#wetFor = pushed ? 3.5 : reset ? 0 : Math.max(0, this.#wetFor - elapsed);
+    let [old, next] = this.#waves;
+    this.#bind("ripples", old.textures[0] as WebGLTexture);
+    if (!wasWet && !pushed) return;
+    if (!this.#wetFor) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, old.frame);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return;
+    }
+
+    let dx = reset ? n : x - this.#waterX;
+    let dz = reset ? n : z - this.#waterZ;
+    this.#waterX = x;
+    this.#waterZ = z;
+    if (elapsed === 0 && dx === 0 && dz === 0) return;
+    const steps = Math.max(1, Math.ceil(elapsed * 20 - 0.00001));
+    const dt = elapsed / steps;
+    const stamp = this.#program("pressure", pressureVertex, pressureFragment);
+    gl.disable(gl.DEPTH_TEST);
+    gl.viewport(0, 0, n, n);
+    for (let i = 0; i < steps; i++) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (pushed) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        gl.useProgram(stamp.program);
+        gl.uniform2f(stamp.at("centre"), x * cell, z * cell);
+        gl.uniform2f(stamp.at("interval"), i * dt, (i + 1) * dt);
+        this.#drawLoose("pressure", stamp, gl.TRIANGLE_STRIP, true);
+        gl.disable(gl.BLEND);
+      }
+
+      // Reuse the colour pass's unit before its inputs are bound.
+      this.#bind("fresh", target.textures[0] as WebGLTexture);
+      const { at } = this.#pass(next, "ripples", ripples);
+      gl.uniform1i(at("pressure"), unit("fresh"));
+      gl.uniform2i(at("offset"), dx, dz);
+      gl.uniform1f(at("dt"), dt);
+      this.#cover();
+      this.#bind("ripples", next.textures[0] as WebGLTexture);
+      [old, next] = [next, old];
+      dx = dz = 0;
+    }
+    this.#waves[0] = old;
+    this.#waves[1] = next;
+    gl.enable(gl.DEPTH_TEST);
   }
 
   rain(words: Uint32Array): void {
@@ -1521,6 +1607,8 @@ class Painter {
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
+    this.#pools(eye, time);
+
     // What every pixel is made of.
     gl.bindFramebuffer(gl.FRAMEBUFFER, gbuffer.frame);
     gl.viewport(0, 0, this.#width, this.#height);
@@ -1699,7 +1787,7 @@ export const startDrive: Start = async (
     throw error;
   });
 
-  const panels = ["garage", "race", "demo", "results"] as const;
+  const panels = ["garage", "race", "demo", "results", "replay", "finish"] as const;
   let panel = -1;
   let selection = -1;
   let manual = false;
@@ -1727,6 +1815,7 @@ export const startDrive: Start = async (
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);
       else if (kind === FLAT) painter.loose("flat", body);
       else if (kind === DROPS) painter.rain(body);
+      else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === FILM) painter.loose("film", body);
       else if (kind === CUES) {
         const cues = new Float32Array(body.buffer, body.byteOffset, body.length);
@@ -1840,6 +1929,7 @@ export const startDrive: Start = async (
     if (pressed(0) || pressed(1)) bits |= 16;
     if (pressed(3)) bits |= 32;
     if (pressed(2)) bits |= MANUAL;
+    if (pressed(10)) bits |= 2048;
     if (pressed(11)) bits |= ASSISTS;
     if (pressed(4)) bits |= LOWER;
     if (pressed(5)) bits |= RAISE;

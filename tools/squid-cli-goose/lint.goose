@@ -20,17 +20,9 @@ fn scalar(t: Word) -> bool {
 }
 
 fn redundant_copy(row: const Word[:]) -> bool {
-    if row.len < 2 { return false; }
-    var end = 2;
-    if at(row,1) == "#" && at(row,2) == "[" {
-        end = 3;
-        while end < row.len && (scalar(row[end]) || row[end].text == ",") { end++; }
-        if at(row,end) != "]" { return false; }
-        end++;
-    } else if at(row,1) == "(" && at(row,2) == "@copy" && at(row,4) == ")" && row[3].tag == tok::identifier {
-        end = 5;
-    } else if !scalar(row[1]) { return false; }
-    return end == row.len || one_of(at(row,end),", ) ] }") || row[end].tag == tok::comment;
+    // A nested copy or array literal may allocate, trap or be moved.
+    return row.len >= 2 && scalar(row[1]) &&
+           (row.len == 2 || one_of(at(row,2),", ) ] }") || row[2].tag == tok::comment);
 }
 
 fn view_range(row: const Word[:]) -> i64,i64 {
@@ -193,32 +185,6 @@ fn maybe_helper(s: Text, arms: const Word[:], base: i64, subject: const Word[:],
     if helper == "Maybe.unwrap_or_else" { format(replacement," (func () => ",fallback,")"); }
     append_argument(replacement,s,subject);
     return helper,last;
-}
-
-fn range_push(w: const Word[:], indent: i64, name: Text) -> bool {
-    var depth = -1;
-    var assigned = -1;
-    var start = 0;
-    while start < w.len {
-        let end = row_end(w,start);
-        let row = w[start..end];
-        start = end;
-        if row[0].indent < indent { break; }
-        if row[0].indent <= depth { depth = -1; }
-        if assigned >= 0 && row[0].indent < assigned { assigned = -1; }
-        if row[0].text == "for" {
-            var nested = 0;
-            for t in row {
-                if one_of(t.text,"( [ {") { nested++; }
-                if one_of(t.text,") ] }") { nested--; }
-                if nested == 0 && t.text == ".." { depth = t.indent; break; }
-            }
-        }
-        if row[0].text != name || at(row,1) != ":=" { continue; }
-        if assigned < 0 && depth >= indent && at(row,2) == "self" && at(row,3) == "." && at(row,4) == "push" { return true; }
-        if assigned < 0 { assigned = row[0].indent; }
-    }
-    return false;
 }
 
 fn updates_element(rest: const Word[:], name: Text, indent: i64, line: i64) -> bool {
@@ -467,9 +433,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
             }
             if a == "let" && row.len >= i+6 && at(row,row.len-4) == "=" && row[row.len-3].text == "#" &&
                row[row.len-2].text == "[" && row[row.len-1].text == "]" {
-                if suite_body && range_push(w[end..],t.indent,b) {
-                    emit(t.start,row[row.len-1].end,"LOOP_PUSH_WITHOUT_CAPACITY",str("`",b,"` is initialized as `#[]` and pushed inside a range loop — consider `Array.with_capacity` or `.reserve`"),true);
-                } else if !prelude && at(w,end) == "for" && at(w,end+2) == "in" && at(w,end+4) == ":" &&
+                if !prelude && at(w,end) == "for" && at(w,end+2) == "in" && at(w,end+4) == ":" &&
                           at(w,end+5) == b && at(w,end+6) == ":=" && at(w,end+7) == "self" &&
                           at(w,end+8) == "." && at(w,end+9) == "push" && at(w,end+10) == at(w,end+1) &&
                           row_end(w,end+5) == end+11 && (end+11 == w.len || w[end+11].indent <= t.indent) {
@@ -564,7 +528,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                     if array && !referenced(w[decl..end-row.len+i],"is_empty",0) {
                         let op = row[i+3].text;
                         let repl = if op == "==" { str(a,".is_empty") } else { str("not ",a,".is_empty") };
-                        emit(t.start,row[i+4].end,"INEFFICIENT_LENGTH_CHECK",str("Length comparison `",a,".length ",op," 0` can be written as `",repl,"`"),true,repl);
+                        emit(t.start,row[i+4].end,"PREFER_IS_EMPTY",str("Length comparison `",a,".length ",op," 0` can be written as `",repl,"` when is_empty is available"),true);
                     }
                 }
                 let param = header && ((prev == "(" && b == ":") ||

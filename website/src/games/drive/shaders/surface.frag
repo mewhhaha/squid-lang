@@ -13,6 +13,7 @@ in vec4 before;
 
 uniform sampler2D grain;  // tarmac: slant, tone, height
 uniform sampler2D soil;   // earth and grass, the same way
+uniform sampler2D ripples;
 uniform sampler2D clouds; // four soft noises
 // Interleaved colour / tangent normal + ambient occlusion, then cutouts.
 uniform sampler2DArray materials;
@@ -124,6 +125,27 @@ void ground(inout Skin s, vec3 w, float far) {
   s.tint *= mix(1.0, 0.52, smoothstep(20.0, 115.0, far));
 }
 
+// The die-away behind each crest fits inside its cell. Give every
+// impact a new centre and filter the closely spaced crests across the
+// footprint of the pixel, especially in grazing reflections.
+vec2 rings(vec2 cell, mat2 footprint, float rate) {
+  vec2 id = floor(cell);
+  float phase = eye.w * rate + hash12(id);
+  float age = fract(phase);
+  float cycle = mod(floor(phase), rate * 1000.0);
+  vec2 seed = id + vec2(cycle,-cycle*0.484375);
+  vec2 origin = vec2(hash12(seed + 47.31),hash12(seed - 9.18));
+  vec2 p = fract(cell) - 0.5 - (origin - 0.5) * 0.434;
+  float r = length(p);
+  vec2 dir = p / max(r,0.008);
+  float size = hash12(seed - 27.1);
+  float front = r - age * (0.209 + 0.061*size);
+  float frequency = 91.0 + 29.0 * size;
+  vec2 span = dir * footprint * frequency;
+  float fade = exp(-dot(span,span)/16.0 - 379.0*front*front);
+  float pulse = sin(front*frequency) * fade * (1.0 - age) * (0.045 + 0.039*size);
+  return dir * pulse * smoothstep(0.0,0.07,age) * (1.0-smoothstep(0.23,0.28,r));
+}
 // A crown, two wheel paths and the ragged, stony shoulders of a logging
 // road. Project the larger texture in world space so the repeats never
 // line up with the finer texture, which follows the bends.
@@ -161,11 +183,28 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
   float rough = mix(0.71 - 0.13 * worn, 0.31, damp);
   rough = mix(rough, 0.051, pool);
   tilt *= (1.0 - pool) * (1.0 - 0.48 * damp);
-  vec2 cell = w.xz * 3.1;
-  float age = fract(eye.w * 1.6 + hash12(floor(cell)));
-  vec2 ripple = fract(cell) - 0.5;
-  float wave = length(ripple) - age * 0.42;
-  tilt += ripple * sin(wave * 117.0) * exp(-abs(wave)*25.0) * 0.20 * pool * (1.0-age);
+  mat2 footprint = mat2(dFdx(w.xz),dFdy(w.xz));
+  if (pool > 0.001 && far < 24.0) {
+    vec2 rain = rings(w.xz * 2.08, footprint * 2.08, 1.83);
+    #ifndef LOW_COST
+    mat2 shift = mat2(0.8,0.6,-0.6,0.8);
+    rain += 0.64 * (rings(shift * w.xz * 3.27, shift * footprint * 3.27, 2.76) * shift);
+    #endif
+    tilt += vec2(-rain.x,rain.y) * pool * (1.0 - smoothstep(12.0,24.0,far));
+
+    // The tyre wake stores height, vertical speed and both surface
+    // slopes. Project the wave onto the same irregular flooded areas
+    // that drive tyre grip. No water sheen reaches the dry gravel.
+    float cellSize = 32.0 / float(textureSize(ripples,0).x);
+    vec2 centre = floor(eye.xz/cellSize+0.5)*cellSize;
+    vec2 q = (w.xz-centre)/32.0;
+    float fade = 1.0 - smoothstep(0.39,0.49,max(abs(q.x),abs(q.y)));
+    vec4 wake = textureLod(ripples,q+0.5,0.0) * (fade * pool);
+    float agitated = min(1.0,length(wake.ba)*3.1 + abs(wake.g)*1.8);
+    tilt += vec2(-wake.b,wake.a);
+    rough += agitated*0.19;
+    road += vec3(0.11,0.10,0.089) * (agitated + max(wake.r,0.0)*9.0);
+  }
 
   // The water in the ruts reflects as a dielectric over dark soil.
   s.tint = mix(road, soil * vec3(0.89, 1.20, 0.81), verge);
@@ -229,6 +268,13 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         strip = line(q.y - 0.014*q.z, trabi ? 0.728 : 0.456, trabi ? 0.007 : 0.026);
         if (escort) strip = max(strip, line(q.y, 0.36, 0.051));
       }
+    }
+    if (trabi && q.z < -1.25) {
+      // The boot shut line follows the rolled panel all the way
+      // around the back of the fin.
+      float lip = line(q.y, 0.812, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
+      float sideCut = line(side,0.57 + 0.008*smoothstep(0.812,0.88,q.y),0.0025);
+      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.806,0.817,q.y)));
     }
     if (m.y > 0.40) {
       gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
@@ -505,15 +551,41 @@ void main() {
     // brightness before they become narrower than a pixel.
     vec2 q = 2.0 * skin - 1.0;
     float rim = extra > 0.5 ? length(q) : max(abs(q.x),abs(q.y));
-    float flute = local.x * 125.0 + 0.08 * floor(local.y * 37.0);
+    // The top and bottom prisms throw a broad fan onto the verge
+    // while the centre of the reflector throws a tighter beam.
+    float split = smoothstep(0.30,0.36,abs(q.y+0.07));
+    float sweep = mix(0.11,0.28,split);
+    float flute = local.x * 126.0 + sweep * floor(q.y * 3.2);
     float rib = cos(6.2832 * flute) * (1.0 - smoothstep(0.10,0.65,fwidth(flute)));
-    float band = cos(59.0 * q.y) * (1.0 - smoothstep(0.026,0.13,fwidth(q.y)));
-    float bulb = dot(q,q);
-    float spot = 21.0 * exp(-12.0 * bulb) + 4.5 * exp(-2.2 * bulb);
-    float energy = (0.65 + spot) * (1.0 + 0.27 * rib + 0.16 * band);
-    energy *= 1.0 - 0.92 * smoothstep(0.80,1.0,rim);
-    s.glow = mix(vec3(1.0,0.69,0.32),vec3(1.0,0.87,0.61),exp(-3.1*bulb)) * energy;
+    float band = cos(20.106 * q.y) * (1.0 - smoothstep(0.052,0.25,fwidth(q.y)));
+    vec2 bulb = q + vec2(0.0,0.052);
+    float r2 = dot(bulb,bulb);
+    float core = 17.0 * exp(-13.0 * r2) + 4.3 * exp(-2.2 * r2);
+    float cut = 0.21 + 0.79 * smoothstep(0.08,0.29, abs(q.y - 0.14 * q.x));
+    float lip = exp(-150.0 * (rim - 0.79) * (rim - 0.79));
+    float energy = (0.25 + core + lip * 0.86) * (1.0 + 0.42 * rib + 0.13 * band);
+    energy *= (1.0 - 0.98 * smoothstep(0.83,0.99,rim)) * mix(1.0,cut,0.51);
+    s.glow = mix(vec3(1.0,0.64,0.25),vec3(1.0,0.87,0.61),exp(-3.1*r2)) * energy;
     s.stuff = 4.0;
+  }
+  else if (kind == 30u) {
+    // Facets under a rolled edge. The amber reflector is passive and
+    // catches other cars' headlights. Only the sidelight has a filament.
+    vec2 q = 2.0 * skin - 1.0;
+    float rim = 1.0 - smoothstep(0.72,1.0,max(abs(q.x),abs(q.y)));
+    vec2 p = local.xy * vec2(117,134);
+    vec2 waves = cos(6.2832 * p) * (1.0 - smoothstep(vec2(0.15),vec2(0.62),fwidth(p)));
+    float facets = (0.63 + 0.21 * waves.x) * (1.0 + 0.26 * waves.y);
+    float centre = exp(-2.7 * dot(q,q));
+    float lens = (0.49 + 0.51 * rim) * (facets + 0.35 * centre);
+    if (extra > 0.5) {
+      s.glow = colour.rgb * lens * (1.14 + 2.22 * centre);
+      s.stuff = 4.0;
+    } else {
+      s.tint *= lens;
+      s.rough = 0.20 - 0.11 * rim;
+      s.stuff = 0.32;
+    }
   }
   else if (kind == 11u) {
     // Twin filament bulbs behind a prismatic reflector. Keep a deep
@@ -523,14 +595,16 @@ void main() {
     float ribs = 0.69 + 0.31 * (1.0 - dot(r,r) * 1.93);
     float rim = mix(0.30,1.0,1.0 - smoothstep(0.8,1.0,max(abs(q.x),abs(q.y))));
     float v = dot(q,q);
-    if (extra > 0.9) {
-      bool end = badge.w == 6.0 || abs(face_local.x) > 0.65;
+    if (extra > 0.7) {
+      bool stacked = badge.w == 6.0;
+      bool end = stacked || abs(face_local.x) > 0.65;
       vec2 bulb = end ? q : vec2((abs(q.x)-0.47)*2.1, q.y);
       float b = dot(bulb,bulb);
       float filament = exp(-1.85*b) * 0.87 + exp(-19.0*b) * 0.54;
       float grid = mix(ribs,0.81,smoothstep(2.8,12.0,length(at)));
-      float boost = min(1.0,coat.w);
-      float red = (0.31 + boost * 0.85 + (0.96 + 2.91 * boost) * filament) * rim * grid;
+      float boost = stacked && extra > 0.9 ? 0.0 : min(1.0,coat.w);
+      float running = extra > 0.9 ? 0.31 + 0.96 * filament : 0.083;
+      float red = (running + boost * (0.85 + 2.91 * filament)) * rim * grid;
       red *= mix(1.0,0.65,abs(face_local.x));
       s.glow = vec3(red, 0.007 + red * 0.002, 0.012 + red * 0.005);
       s.stuff = 4.0;
@@ -582,13 +656,20 @@ void main() {
     s.rough = 0.57 + mud * 0.16;
   }
   else if (kind == 9u) {
-    // Carbon: threads that go over two and under two.
-    vec2 c = (abs(face_local.y) > 0.6 ? local.xz : abs(face_local.x) > 0.6 ? local.zy : local.xy) * 160.0;
-    float over = step(2.0, mod(floor(c.x) + floor(c.y), 4.0));
-    float fade_out = clamp(1.0 - fwidth(c.x), 0.0, 1.0);
-    s.tint = vec3(mix(0.016, mix(0.010, 0.030, over), fade_out));
-    s.rough = 0.24;
-    s.stuff = 3.0;
+    // A stamped mesh in front of the radiator, behind the grille
+    // slats. Integrate the openings as the wires become subpixel.
+    bool silver = badge.w == 6.0;
+    vec2 cell = local.xy * (silver ? vec2(75,54) : vec2(68,95));
+    if (!silver) cell = mat2(0.707,0.707,-0.707,0.707) * cell;
+    vec2 spread = max(fwidth(cell),0.012);
+    vec2 dist = abs(fract(cell)-0.5);
+    vec2 coverage = smoothstep(vec2(0.38)-0.5*spread,vec2(0.38)+0.5*spread,dist);
+    coverage = mix(coverage,vec2(0.24),smoothstep(vec2(0.48),vec2(1.0),spread));
+    float wire = 1.0 - (1.0 - coverage.x) * (1.0 - coverage.y);
+    s.tint = vec3(0.005) + (silver ? vec3(0.47,0.48,0.46) : vec3(0.037)) * wire;
+    s.open = 0.52 + 0.48 * wire;
+    s.rough = 0.52 - 0.19 * wire;
+    s.stuff = silver ? 0.56 : 0.24;
   }
   else if (kind == 17u || kind == 20u || kind == 23u) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);

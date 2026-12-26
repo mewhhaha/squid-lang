@@ -2908,6 +2908,113 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
                 self.compile(source.replace("BODY", body))
                 self.assertEqual(cli("run", self.module, "run", "7"), answer)
 
+    def test_a_return_takes_an_outer_array_along(self):
+        # Nothing reads the names outside the block after it.
+        self.compile("func f (n: U32) -> (own out: #[U32]): #[U32] =>\n  do:\n    if n > 3:\n      if out.length > 0: out[0] := 9\n      return[f] out\n  return out\nio run (n: U32): U32 => (f n #[1, 2]).at 0 * 10 + (f 1 #[1, 2]).at 0\n")
+        self.assertEqual(cli("run", self.module, "run", "7"), "91")
+        self.compile("type R = { a: #[U32], k: U32 }\nfunc f (n: U32) -> (own r: R): R =>\n  do:\n    r.k := 5\n    if n > 3: return[f] r\n  return r\nio run (n: U32): U32 => (f n { a: #[1], k: 2 }).k * 10 + (f 1 { a: #[1], k: 2 }).k\n")
+        self.assertEqual(cli("run", self.module, "run", "7"), "52")
+
+    def test_a_block_leaves_an_outer_array_alone(self):
+        source = "io run (n: U32): U32 =>\n  let out: #[U32] = #[1, 2]\n  let r = { a: #[1u32], b: 2u32 }\n  BODY\n"
+        maybe = "let $Just x = (if n > 3 then $Nothing else $Just 3) else:"
+        for body in [
+            "let d = do:\n    out[0] := 9\n    return 3u32\n  return d + out[0]",
+            "let d = do:\n    if n > 3:\n      out[0] := 9\n      return 3u32\n    return 4u32\n  return d + out[0]",
+            "let d = do:\n    if n > 3:\n      out[0] := 9\n      return 3u32\n    else:\n      return 4u32\n  return d + out[0]",
+            f"let d = do:\n    {maybe}\n      out[0] := 9\n      return 3u32\n    return x\n  return d + out[0]",
+            f"let d = do:\n    {maybe}\n      for i in 0..2:\n        out[i] := 9\n      return 3u32\n    return x\n  return d + out[0]",
+            "let d = case n of\n    7 => do:\n      out[0] := 9\n      return out[0]\n    _ => 3u32\n  return d + out[0]",
+            "let d = do:\n    case n of\n      7 => out[0] := 9\n      _ => out[0] := 8\n    return out.length\n  return d + out[0]",
+            "let d = do:\n    r.a := self.push 1\n    return r.a.length\n  return d + r.a.length",
+            "let d = region:\n    out[0] := 9\n    return 3u32\n  return d + out[0]",
+            "let d = do:\n    do:\n      out[0] := 9\n    return 3u32\n  return d + out[0]",
+            "do:\n    let d = do:\n      out[0] := 9\n      return 3u32\n    out[1] := d\n  return out[0]",
+            # An earlier write in the statement block shares the outer array.
+            "do:\n    out[1] := 5\n    let d = do:\n      out[0] := 9\n      return 3u32\n  return out[0]",
+            "do:\n    out[1] := 5\n    for i in 0..2:\n      out[i] := 9\n  return out[0]",
+            "do:\n    out[1] := 5\n    for x := in out: x := 9\n  return out[0]",
+            "do:\n    if n > 1: out[1] := 5\n    let d = do:\n      out[0] := 9\n      return 3u32\n  return out[0]",
+            "let g = #[#[1u32], #[2]]\n  do:\n    if g[1].length > 0: g[1][0] := 4\n    for x := in g[0]: x := 9\n  return g[0].at 0",
+            # So does a new record around it, a loop's result or an `if`.
+            "do:\n    out[1] := 5\n    out := self.push 3\n    if out.length > 0: out[0] := 9\n  return out[0]",
+            "do:\n    for i in 0..3:\n      do:\n        out[0] := self + 9\n  return out[0]",
+            "do:\n    out[1] := 5\n    for i in 0..3:\n      do:\n        if n > i:\n          out[0] := self + 9\n          break\n  return out[0]",
+            "let g = #[#[1u32], #[2]]\n  do:\n    if g[1].length > 0: g[1][0] := 4\n    let d = do:\n      if g[0].length > 0: g[0][0] := 9\n      return 3u32\n    let e = d + 1\n  return g[0].at 0",
+            # Another path goes on after the block.
+            "let d = do:\n    out[0] := 9\n    if n == 3: return[run] 5\n    return 3u32\n  return d + out[0]",
+            "let d = do:\n    out[0] := 9\n    for i in 0..3:\n      if i == n: return[run] 5\n    return 3u32\n  return d + out[0]",
+            f"let d = do:\n    out[0] := 9\n    {maybe}\n      return[run] 5\n    return x\n  return d + out[0]",
+            "for i in 0..3:\n    let d = do:\n      if n > 1:\n        out[0] := 9\n        break\n      return 3u32\n    out[1] := d\n  return out[0]",
+            # The call reads its first argument after the block.
+            "let f = func (a: #[U32]) -> (k: U32): U32 => a.at 0 * 10 + k\n  return f out (do:\n    out[0] := 9\n    return 5u32)",
+            "let f = func (a: #[U32]) -> (k: U32): U32 => a.at 0 * 10 + k\n  return f out (do:\n    for i in 0..2:\n      out[i] := 9\n    return 5u32)",
+            # The update around the block keeps the other parts of the outer array.
+            "out[0] := do:\n    out[1] := 9\n    return 5\n  return out[0] * 10 + out[1]",
+            "out[0] := do:\n    for i in 0..2:\n      out[i] := 9\n    return 5\n  return out[0] * 10 + out[1]",
+            "let g = #[#[1u32], #[2]]\n  g[0] := do:\n    for x := in g[1]: x := 9\n    return self.push 1\n  return g[0].length * 10 + g[1].at 0",
+            "let t = 0\n  for i in 0..2:\n    t := self + out[0]\n    let d = do:\n      out[0] := 9\n      return 1u32\n    t := self + d\n  return t",
+        ]:
+            with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
+        # Another name for the array cannot change it after that either.
+        for body in [
+            "do:\n    out[1] := 5\n    let q = out\n    let d = do:\n      q[0] := 9\n      return q[0]\n    let e = d + q[0]\n  return out[0]",
+            "do:\n    out[1] := 5\n    let q = out\n    for x := in q: x := 9\n    let e = q[0]\n  return out[0]",
+            "do:\n    out[1] := 5\n    let q = { a: out, b: 1u32 }\n    for x := in q.a: x := 9\n    let e = q.a.at 0\n  return out[0]",
+            "do:\n    out[1] := 5\n    let q = if n > 1 then out else #[3, 4]\n    for x := in q: x := 9\n    let e = q.at 0\n  return out[0]",
+            "do:\n    r.b := 5\n    let q = r.a\n    for x := in q: x := 9\n    let e = q.at 0\n  return r.a.at 0",
+            "do:\n    out[1] := 5\n    r.a := out\n    for x := in r.a: x := 9\n    let e = r.a.at 0\n  return out[0]",
+            "let g = #[#[1u32], #[2]]\n  let q = #[4u32]\n  do:\n    g[0] := q\n    if g[0].length > 0: g[0][0] := 9\n  return q[0]",
+            # A name in the value still holds what `self` stands for.
+            "let g = #[#[1u32], #[2]]\n  do:\n    g[1] := #[5]\n    g[0] := do:\n      let k = g[0]\n      for x := in self: x := 9\n      return #[k.at 0]\n  return g[0].at 0",
+            "let g = #[#[1u32], #[2]]\n  if n > 1:\n    g[0] := do:\n      let k = g[0]\n      for x := in self: x := 9\n      return #[k.at 0]\n  return g[0].at 0",
+            "let g = #[#[1u32], #[2]]\n  do:\n    g[1] := #[5]\n    let q = g[0]\n    for x := in q: x := 9\n    let e = q.at 0\n  return g[0].at 0",
+        ]:
+            with self.subTest(body=body): self.compile(source.replace("BODY", body), "aliased_update")
+        for body, answer in [
+            # A new array in a field may change until the block ends.
+            ("let d = do:\n    r.a := #[]\n    for i in 0..3:\n      r.a := self.push i\n    return r.a.length\n  return d * 10 + r.a.length", "31"),
+            ("let d = do:\n    r.a := @copy self\n    for i in 0..3:\n      r.a := self.push i\n    return r.a.length\n  return d * 10 + r.a.length", "41"),
+            ("let d = do:\n    r.a := #[7, 8]\n    if r.a.length > 0: r.a[0] := 9\n    return r.a.at 0\n  return d * 10 + r.a.at 0", "91"),
+            ("do:\n    r.a := #[7, 8]\n    for x := in r.a: x := 9\n    let e = r.a.at 0\n  return r.a.at 0", "1"),
+            ("do:\n    for x := in r.a: x := self + 1\n    for x := in r.a: x := self + 1\n    let e = r.a.at 0\n  return n", "7"),
+            # Single writes in a statement, one after the other.
+            ("do:\n    out[1] := 5\n    out[0] := out[1] + self\n    if n > 2: out[0] := self + 1\n    out[1] := 3\n  return out[0] * 10 + out[1]", "73"),
+            # The outer name shows the new element, so the old one is free.
+            ("let g = #[#[1u32], #[2]]\n  do:\n    g[0] := self.push 3\n    g[0] := self.push 4\n  return g[0].length", "3"),
+            ("let g = #[#[1u32], #[2]]\n  for i in 0..2:\n    do:\n      g[i] := self.push 1\n  return g[0].length * 10 + g[1].length", "22"),
+            # Shared elements leave the array itself open to single writes.
+            ("let s = \"ccc\"\n  let g = #[\"a\", \"b\"]\n  do:\n    g[0] := s\n    g[1] := s\n  return g[0].length + g[1].length", "6"),
+            ("let q = #[4u32]\n  let g = #[#[1u32], #[2]]\n  for i in 0..2:\n    do:\n      g[i] := q\n      if i == 0: continue\n    g[0] := #[3]\n  return g[0].at 0 * 10 + g[1].at 0", "34"),
+            # `continue` and `break` pass the changed array on to the loop.
+            ("for i in 0..3:\n    do:\n      if n > i + 5:\n        out[0] := self + 9\n        continue\n    out[1] := self + 1\n  return out[0] * 100 + out[1]", "1903"),
+            ("for i in 0..3:\n    do:\n      if n > i:\n        out[0] := self + 9\n        break\n    out[1] := self + 1\n  for x := in out: x := self + 1\n  return out[0] * 100 + out[1]", "1103"),
+            # The path that writes leaves the function.
+            ("let d = do:\n    if n > 1:\n      out[0] := 9\n      let k = out[0] + 1\n      return[run] k\n    return 3u32\n  return d + out[0]", "10"),
+            ("let t = 0u32\n  for i in 0..3:\n    let d = do:\n      if i == 1:\n        out[0] := 9\n        return[run] out[0] + t\n      return out[0]\n    t := self + d\n  return t", "10"),
+            # A `#for` builder carries outer names on, like a statement.
+            ("let c: { x: U32, y: U32 } = #for f in #fields { x: U32, y: U32 }:\n    if f.index == 0:\n      if out.length > 0: out[0] := self + 1\n      return 7\n    return 8\n  return c.x * 10 + out.at 0", "72"),
+            # Nothing uses the value of a block that is a statement.
+            ("do:\n    out[0] := 9\n  return out[0]", "9"),
+            ("region:\n    let k = #[4u32]\n    out[0] := k[0]\n  return out[0]", "4"),
+            ("for i in 0..2:\n    do:\n      out[0] := self + 1\n  return out[0]", "3"),
+            ("let d = do:\n    region:\n      out[0] := 9\n    return out[0]\n  return d", "9"),
+            # A new array in the record's place leaves the old one alone.
+            ("let d = do:\n    r.a := #[5, 6]\n    r.b := self + 1\n    return r.a.length + r.b\n  return d * 10 + r.a.length", "51"),
+            ("out := do:\n    for i in 0..2:\n      out := self.push i\n    return out.push 9\n  return out.length * 10 + out.at 0", "51"),
+            # There is no block, so `r.b` may still come from the old record.
+            ("let f = func (own r: { a: #[U32], b: #[U32], c: #[U32] }) =>\n    r.a := @storage.truncate self 0\n    let (p, q) = (r.a.push 1, r.b.push 2)\n    r.a := p\n    r.b := q\n    return r\n  let s = f { a: #[1], b: #[2], c: #[3] }\n  return s.a.length * 100 + s.b.length * 10 + s.c.length", "121"),
+            # Nothing reads the outer name afterwards.
+            ("let d = do:\n    out[0] := out[1] + 1\n    out[1] := self + out[0]\n    return out[0] * 10 + out[1]\n  return d", "35"),
+            # The `else` leaves, so what follows never sees its change.
+            (f"{maybe}\n    out[0] := 5\n    return out[0]\n  out[0] := x\n  return out[0]", "5"),
+            (f"{maybe}\n    for i in 0..3:\n      out := self.push i\n    return out.length\n  out[0] := x\n  return out[0]", "5"),
+            (f"for i in 0..2:\n    {maybe}\n      out[0] := self + 5\n      continue\n    out[0] := x\n  return out[0]", "11"),
+        ]:
+            with self.subTest(body=body):
+                self.compile(source.replace("BODY", body))
+                self.assertEqual(cli("run", self.module, "run", "7"), answer)
+
     def test_what_a_call_gives_back_is_a_value_of_its_own(self):
         main = """
 func edit (own rows: #[#[U32]]): U32 =>

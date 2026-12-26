@@ -28,8 +28,8 @@ fn manual(argv: u8[:][:]) -> i32 {
             print(str("Usage: squid guide [--full | --cheatsheet | --idioms | --list | <topic>]\n",basics," ",patterns));
         }
         if query[..] != "--list" {
-            print("Start with squid guide. Use squid guide --full for the reference.");
-            print("For runnable patterns, try squid idioms ownership.");
+            print("Run squid guide for the language tour or squid guide --full for the reference.");
+            print("Run squid idioms for recipes. Shared topics print the same recipe in both commands.");
         }
         return 0;
     } else {

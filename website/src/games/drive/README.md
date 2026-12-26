@@ -12,6 +12,28 @@ overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip compute
 start lamps stay on. The orange line on the route shows the next 180 m.
 The red and green bars under the rev counter show braking and throttle.
 
+At the finish, click Replay, press V or click the left stick to watch
+your race. Press C to switch between the trackside broadcast, the
+driver's seat and two chase cameras. H hides the strip, R restarts the
+replay and V returns to the results. The touch pad has the same controls.
+You can still pause the game while watching.
+
+[Race timing](timing.sq) starts on green. During the countdown the replay
+shows GRID. The clocks accumulate the simulated driving steps in double
+precision. The finish order and lap splits use the instant each car's
+centre crosses the line, interpolated between successive positions.
+Any time left in the step continues into the next lap. The replay bar
+and result card share the same finishing time.
+
+[Replay](replay.sq) stores the inputs and the duration of each driving
+step in memory. All six cars run the physics again with that timing.
+The display can draw several steps together or repeat a picture while
+waiting for the next one. You can move the camera and listen to the
+co-driver without changing the saved result or setting a new best lap.
+Starting another race, returning to the garage or closing the page
+clears the recording. The 262,144-step limit fits just over 18 minutes
+at 240 Hz. A longer run still counts, with the replay button omitted.
+
 The garage has two independent switches. Tap either one or press the
 indicated key in the garage or during a race.
 
@@ -76,6 +98,10 @@ the Japanese gross output of the 4A-GEU.
   [Figure 20 on page 17](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=18)
   shows the dash linkage. The grip swings up for second and fourth and
   pulls out from the dash to reach third and fourth.
+  The cover shows the tapered grille and rectangular indicators.
+  [Figure 60 on page 51](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=52)
+  shows the three rear bulbs. Braking lights the lowest bulb and moves
+  the red glare and reflection down with it.
 
 The engine curve interpolates rated power and peak torque. The solver adds
 a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
@@ -169,7 +195,10 @@ The ground cover, logs and rocks follow the banks in
 details can drop out with distance. [frustum.ts](frustum.ts) tests the
 actual six clip planes for each shadow, mirror and view. It keeps whole
 cars, offsets for moving spectators and full plant sizes through the
-distance fade. Patches retain their original ordering and random seeds.
+distance fade. The tallest brush and outcrops still shape the skyline
+up to 148 and 96 metres away, respectively. In clearings, low shrubs
+follow the actual triangles at the lip of the valley floor. The nearest
+and outermost plants are interleaved so the smaller preset keeps both.
 
 The game serves local WebP textures prepared from [CC0 Poly Haven
 assets](https://polyhaven.com/license). Each ground or bark relief map packs
@@ -237,6 +266,25 @@ their own curved covers above the printed scales. The four trip drums
 measure course progress from the start line in kilometres, with two light
 drums showing tenths and hundredths.
 
+## Tyre wakes
+
+Each loaded tyre traces a segment between successive road contacts. Width,
+wheel load, speed and standing water determine the impulse. The GPU spreads
+it across the tread and banks displaced water on both sides. A damped
+shallow-water wave equation carries that disturbance into the reflections
+of nearby puddles. Its reference depth of 29 mm models a flooded rut.
+The field covers 32 metres around the camera, shifts by whole texels as
+the car moves and advances in steps no longer than 50 ms. This keeps
+the waves fixed to the road as the view changes. The smaller graphics
+preset uses 256 cells per side in place of 512.
+
+Smaller waves come from raindrops. The impact point changes with every
+drop. The crests fade when the projected width of a pixel is too large
+to resolve them. In flight, [larger drops](shaders/puff.frag) reflect and
+refract the local environment map through two spherical interfaces using
+a water refractive index of 1.333. The sunlight on each drop depends on
+the shadow at its centre.
+
 ## Wet glass and sound
 
 [rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,
@@ -295,7 +343,8 @@ Zero means no new call, −1 silences the intercom.
 
 From `website/`, run `pnpm build:games squid drive` after Squid changes.
 Run `squid test src/games/drive/checks.sq` for the six engine curves,
-ratios, acceleration, braking, weight transfer, assists and freewheel. Run
+ratios, acceleration, braking, weight transfer, assists, freewheel,
+contacts, passing, spray, sound and replay timing. Run
 `node scripts/test-drive.mjs` to exercise the compiled process and
 `pnpm check` to check the site. Run `pnpm dev`, open the examples page
 at `#drive` and press Play to test the renderer. The game uses WebGL 2 with
