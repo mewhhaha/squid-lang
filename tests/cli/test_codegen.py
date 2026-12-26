@@ -46,6 +46,51 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "stored", "0"), "3")
         self.assertEqual(cli("run", module, "stored", "7"), "5")
 
+    def test_let_order(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/let_order", "--no-cache")
+        # A separated producer now feeds its consumer on the operand stack.
+        chain = named_body(wat, "chain")
+        self.assertEqual(chain, named_body(wat, "adjacent"))
+        self.assertEqual(chain.count("local.set"), 1)
+        self.assertRegex(named_body(wat, "nested"), r"i32\.add\s+local\.get \d+\s+i32\.add")
+        for name in ("ordered", "strict_first", "versions"):
+            body = named_body(wat, name)
+            self.assertLess(body.index("i32.add"), body.index("i32.mul"))
+            self.assertEqual(cli("run", module, name, "1"), "2")
+        for name, first, second in [("divide", "i32.add", "i32.div_u"),
+                                    ("trap_first", "i32.div_u", "i32.add")]:
+            body = named_body(wat, name)
+            self.assertLess(body.index(first), body.index(second))
+            cli("run", module, name, "0", status=3)
+            self.assertEqual(cli("run", module, name, "3"), "14")
+        for n in (0, 1, 7, 99):
+            for name, result in [("chain", (n + 4) * 11 - n * 3),
+                                 ("nested", (n + 4 + n * 3) * n * 7),
+                                 ("shared", n + 4 + n * (n + 7))]:
+                self.assertEqual(cli("run", module, name, str(n)), str(result))
+
+    def test_let_order_in_long_suites(self):
+        # Exercise the pooled statement buffer. The distant input must
+        # survive a search that runs out of budget before reaching it.
+        source = self.work / "wide.sq"
+        rows = ["io run (n: U32): U32 =>", "  let first = n + 4"]
+        previous = "n"
+        for i in range(32):
+            rows.extend([f"  let a{i} = {previous} + 4", f"  let b{i} = n * 3",
+                         f"  let c{i} = a{i} * 11", f"  let next{i} = c{i} - b{i}"])
+            previous = f"next{i}"
+        rows.append(f"  return first + {previous}")
+        source.write_text("\n".join(rows) + "\n")
+        module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+        body = named_body(wat, "run")
+        # Forward at least half the pairs without pinning the search budget.
+        self.assertGreaterEqual(len(re.findall(r"i32\.add\s+i32\.const 11\s+i32\.mul", body)), 16)
+        for n in (0, 3, 37):
+            value = n
+            for _ in range(32):
+                value = ((value + 4) * 11 - n * 3) & 0xffffffff
+            self.assertEqual(cli("run", module, "run", str(n)), str((n + 4 + value) & 0xffffffff))
+
     def test_owner_with_result_snapshots(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/result_snapshot", "--no-cache")
         # Mutating the returned owner changes neither the scalar observations

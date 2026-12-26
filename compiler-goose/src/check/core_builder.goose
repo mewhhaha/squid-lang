@@ -1652,6 +1652,71 @@ recursive fn flushLazyUseBatch(self_:Builder&,pending:const u32[:],depth:i64)->u
  if rerr!=Error.none {return 0,rerr;}
  return self_.make(pending[0],core::Node{tag:core::Tag.use_batch,ty:types::unit,a:range.start,b:range.len, ..});
 }
+// A scalar expression may be crossed only if it cannot trap, call user
+// code or read the producer we want to delay. Charge the whole search to
+// one small budget, including constants and both sides of each operation.
+recursive fn independentScalar(self_:const Builder&,id:u32,producer:u32,budget:i64&)->bool {
+ if id==0 || budget==0 {return false;}
+ budget-=1;
+ let n=self_.tables.nodes[id];
+ if !types::isNumericId(n.ty) && n.ty!=types::boolean {return false;}
+ match n.tag {
+  constant=>{return true;},
+  reference=>{
+   let ref=self_.tables.references[n.a];
+   if ref.unit!=0 || ref.binding==0 || ref.binding==producer {return false;}
+   let kind=self_.tables.bindings[ref.binding].kind;
+   return kind==iface::Kind.local || kind==iface::Kind.parameter;
+  },
+  scalar=>{
+   return core::isSafeNonTrappingOp(n.op) && independentScalar(self_,n.a,producer,budget)
+       && (n.b==0 || independentScalar(self_,n.b,producer,budget));
+  },
+  _=>{return false;},
+ }
+}
+
+// Place a scalar let just before a consumer's left operand. The Wasm
+// emitter can then leave a single-use result on the stack. Work backwards
+// so chains move together. Only rotate let IDs within the same suite:
+// strict use lowers to bind too, so its source tag matters here.
+fn scheduleLets(self_:const Builder&,syntax:const u32[:],ids:u32[:]) {
+ var at=ids.len;
+ while at>2 {
+  at-=1;
+  let consumer=self_.tables.nodes[ids[at]];
+  var rhs:u32=0;
+  if consumer.tag==core::Tag.return_ {rhs=consumer.a;}
+  else if consumer.tag==core::Tag.bind && self_.source.tree.node(syntax[at]).tag==ast::tag_let_stmt {rhs=consumer.b;}
+  else {continue;}
+  var budget:i64=24;
+  var left=self_.tables.nodes[rhs];
+  if left.tag!=core::Tag.scalar {continue;}
+  while left.tag==core::Tag.scalar && budget>0 {
+   left=self_.tables.nodes[left.a];
+   budget-=1;
+  }
+  if left.tag!=core::Tag.reference {continue;}
+  let ref=self_.tables.references[left.a];
+  if ref.unit!=0 || ref.binding==0 {continue;}
+  let producer=self_.tables.bindings[ref.binding];
+  if producer.kind!=iface::Kind.local || producer.initializer==0 ||
+     self_.tables.nodes[producer.initializer].tag!=core::Tag.scalar {continue;}
+  var pos=at;
+  while pos>0 {
+   pos-=1;
+   let id=ids[pos];
+   let candidate=self_.tables.nodes[id];
+   if candidate.tag!=core::Tag.bind || self_.source.tree.node(syntax[pos]).tag!=ast::tag_let_stmt {break;}
+   if candidate.a==ref.binding && pos+1==at {break;}
+   if !independentScalar(self_,candidate.b,ref.binding,budget) {break;}
+   if candidate.a!=ref.binding {continue;}
+   for j in pos..at-1 {ids[j]=ids[j+1];}
+   ids[at-1]=id;
+   break;
+  }
+ }
+}
 recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool=false)->List,Error {
  let syntax_children=if include_adapter {self_.source.tree.blockChildren(source,true)} else {self_.source.tree.children(source)};
  let ast_walk_14_count=syntax_children.len;
@@ -1659,6 +1724,8 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
  for idx in 0..ast_walk_14_count {
   if self_.source.tree.node(syntax_children[idx]).tag==ast::tag_lazy_use_stmt { has_lazy=true; break; }
  }
+ // Deferred batches have their own placement rules and no longer have
+ // a one-to-one syntax-to-statement mapping. Keep their order intact.
  if !has_lazy {
   if ast_walk_14_count<=16 {
    var small_kids:u32[16]=[0;16];
@@ -1667,10 +1734,12 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
     let value,error=self_.statement(child,depth+1);if error!=Error.none {return List{..},error;}
     small_kids[idx]=value;
    }
+   scheduleLets(self_,syntax_children,small_kids[..ast_walk_14_count]);
    return self_.save(small_kids[..ast_walk_14_count]);
   }
   var children=WordBuffer{..};
   for ast_walk_14_index in 0..ast_walk_14_count {let child=syntax_children[ast_walk_14_index];let value,error=self_.statement(child,depth+1);if error!=Error.none {builder::deinit(children);return List{..},error;}let error=builder::append(children,value);if error!=Error.none {builder::deinit(children);return List{..},error;}}
+  scheduleLets(self_,syntax_children,children.items);
   let result,error=self_.save(children.items);builder::deinit(children);return result,error;
  }
  var children=WordBuffer{..};

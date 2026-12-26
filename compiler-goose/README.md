@@ -40,6 +40,30 @@ For unchanged projects, the [CLI build cache](../tools/squid-cli-goose/README.md
 can skip the frontend entirely. Use `--no-cache` to [measure a fresh build](../benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
 with the shipped standard library and no previously compiled application.
 
+## Scheduling scalar lets
+
+Core lowering can move an independent definition next to its first
+operand use. In this example the compiler emits `b`, then `a`, then `c`.
+
+```squid
+io chain (n: U32): U32 =>
+  let a = n + 4
+  let b = n * 3
+  let c = a * 11
+  return c - b
+```
+
+The Wasm emitter can leave `a` on the operand stack for the multiply.
+The existing read count still decides whether the local can disappear.
+
+The scheduler walks each statement list backwards after resolving names.
+It moves only primitive scalar operations across independent scalar lets.
+A dependency, strict `use`, rebind, call, possible trap or control-flow
+boundary stops the search. Suites containing `<~` keep their batch plan.
+Each search inspects at most 24 expression nodes and rotates statement IDs
+in place. A failed search leaves the order unchanged. These are compiler
+choices under [the language's placement rule](../docs/language/spec.md#91-let-always-new-names).
+
 ## Build
 
 From the repository root:
