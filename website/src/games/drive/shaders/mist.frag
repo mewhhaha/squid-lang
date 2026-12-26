@@ -57,7 +57,8 @@ void main() {
       headlights += exp(-dot(spread,spread)) * beam_clear(shadows,pos) / (1.0+z*z*0.039);
     }
   }
-  shafts /= float(STEPS);
+  // A little light has scattered more than once, even in deep shade.
+  shafts = mix(0.13, 1.0, shafts / float(STEPS));
 
   float low = exp(-max(eye.y + d.y * reach_to * 0.5 - 6.0, 0.0) / 60.0);
   c += SUN * phase * shafts * (1.0 - exp(-reach_to * 0.0040 * low)) * 0.82;

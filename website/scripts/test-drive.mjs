@@ -5,8 +5,8 @@ import { loadGuest } from "../src/games/guest.ts";
 
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
-const fleet = Array.from({ length: 18 }, (_, i) => 272 + i);
-const meshes = new Set([260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, ...fleet]);
+const fleet = Array.from({ length: 24 }, (_, i) => 272 + i);
+const meshes = new Set([259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, ...fleet]);
 const vegetation = new Set();
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.555];
@@ -23,7 +23,7 @@ for (let batch = 0; batch < 64; batch++) {
         );
         assert.equal(plants.length % 4, 0);
         assert(plants.every(Number.isFinite));
-        if (plants.length) vegetation.add((words[i + 2] - 700) % 5);
+        if (plants.length) vegetation.add((words[i + 2] - 700) % 6);
         for (let j = 0; j < plants.length; j += 4) {
           const size = Math.floor(plants[j + 3]) / 1024;
           assert(size > 0 && size < 2.2);
@@ -50,7 +50,7 @@ for (let batch = 0; batch < 64; batch++) {
 }
 assert(ready);
 assert.equal(meshes.size, 0);
-assert.equal(vegetation.size, 5);
+assert.equal(vegetation.size, 6);
 
 const debris = new Set();
 let tracks = 0;
@@ -60,45 +60,63 @@ let parked = false,
   extended = false,
   runningWater = false,
   shifted = false;
-function frame(held = 0, pressed = 0) {
+function frame(held = 0, pressed = 0, economy = false) {
   let head, models, audio, instruments, lights, water, cues;
   const samples = 533;
-  game.step(new Float32Array([1 / 60, held, pressed, 1280, 720, samples, 0, 0, 0]), (reply) => {
-    const data = new Float32Array(reply.slice().buffer);
-    head = data.subarray(0, 40);
-    for (let i = 40; i < reply.length; i += 2 + reply[i + 1]) {
-      const parcel = data.subarray(i + 2, i + 2 + reply[i + 1]);
-      if (reply[i] === 5) models = parcel;
-      if (reply[i] === 6) {
-        assert.equal(parcel.length % 12, 0);
-        assert(parcel.length <= 1856 * 12 && parcel.every(Number.isFinite));
-        for (let j = 0; j < parcel.length; j += 12) {
-          debris.add(parcel[j + 4]);
-          assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
+  game.step(
+    new Float32Array([1 / 60, held, pressed, 1280, 720, samples, 0, 0, 0, +economy]),
+    (reply) => {
+      const data = new Float32Array(reply.slice().buffer);
+      head = data.subarray(0, 40);
+      for (let i = 40; i < reply.length; i += 2 + reply[i + 1]) {
+        const parcel = data.subarray(i + 2, i + 2 + reply[i + 1]);
+        if (reply[i] === 4) {
+          let crown = false;
+          for (let j = 0; j < parcel.length; j += 8) {
+            const mesh = reply[i + 3 + j];
+            const herd = reply[i + 4 + j];
+            const passes = reply[i + 6 + j];
+            if (herd === 598) {
+              assert.equal(mesh, economy ? 261 : 260);
+              crown = true;
+            }
+            if (mesh >= 272 && mesh < 284) assert.equal(passes, 1);
+            if (mesh >= 290 && mesh < 296) assert.equal(passes & 1, 0);
+          }
+          assert(crown);
         }
-      }
-      if (reply[i] === 7) {
-        assert.equal(parcel.length % 48, 0);
-        assert(parcel.length <= 768 * 48 && parcel.every(Number.isFinite));
-        tracks = Math.max(tracks, parcel.length / 48);
-        // No streak may connect different tyres, cross the circuit at
-        // recovery or reach back to a slot reused by the ring buffer.
-        for (let j = 0; j < parcel.length; j += 48) {
-          const distance = Math.hypot(
-            parcel[j] - parcel[j + 16],
-            parcel[j + 1] - parcel[j + 17],
-            parcel[j + 2] - parcel[j + 18],
-          );
-          assert(distance > 0.3 && distance < 4.2);
+        if (reply[i] === 5) models = parcel;
+        if (reply[i] === 6) {
+          assert.equal(parcel.length % 12, 0);
+          assert(parcel.length <= 1856 * 12 && parcel.every(Number.isFinite));
+          for (let j = 0; j < parcel.length; j += 12) {
+            debris.add(parcel[j + 4]);
+            assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
+          }
         }
+        if (reply[i] === 7) {
+          assert.equal(parcel.length % 48, 0);
+          assert(parcel.length <= 768 * 48 && parcel.every(Number.isFinite));
+          tracks = Math.max(tracks, parcel.length / 48);
+          // No streak may connect different tyres, cross the circuit at
+          // recovery or reach back to a slot reused by the ring buffer.
+          for (let j = 0; j < parcel.length; j += 48) {
+            const distance = Math.hypot(
+              parcel[j] - parcel[j + 16],
+              parcel[j + 1] - parcel[j + 17],
+              parcel[j + 2] - parcel[j + 18],
+            );
+            assert(distance > 0.3 && distance < 4.2);
+          }
+        }
+        if (reply[i] === 9) audio = parcel;
+        if (reply[i] === 10) instruments = parcel;
+        if (reply[i] === 11) lights = parcel;
+        if (reply[i] === 12) cues = parcel;
+        if (reply[i] === 13) water = parcel;
       }
-      if (reply[i] === 9) audio = parcel;
-      if (reply[i] === 10) instruments = parcel;
-      if (reply[i] === 11) lights = parcel;
-      if (reply[i] === 12) cues = parcel;
-      if (reply[i] === 13) water = parcel;
-    }
-  });
+    },
+  );
   assert(cues.length >= 9 && cues.every(Number.isFinite));
   assert(cues[0] >= 1 && cues[0] <= 5);
   shifted ||= cues[0] > 1 && cues[1] > 0;
@@ -167,7 +185,7 @@ const alignment = (i) => pose(i)[0] * pose(0)[0] + pose(i)[2] * pose(0)[2];
 assert(Math.abs(alignment(1)) < Math.abs(alignment(2)));
 for (const wheel of [1, 2]) assert.deepEqual(pose(wheel).slice(9), pose(wheel + 4).slice(9));
 for (const mode of [0, 0, 1]) assert.equal(frame(0, 32).cockpit, mode);
-assert(frame(0, 128).speed < 0.1);
+assert(frame(0, 128, true).speed < 0.1);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5]));
 assert(tracks > 100);
 console.log(

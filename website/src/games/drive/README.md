@@ -92,5 +92,9 @@ From `website/`, run `pnpm build:games squid drive` after Squid changes.
 Run `node scripts/test-drive.mjs` to exercise the compiled process and
 `pnpm check` to check the site. Run `pnpm dev`, open the examples page
 at `#drive` and press Play to test the renderer. The game uses WebGL 2 with
-floating-point colour buffers. A browser with hardware acceleration is
-recommended. The poster is a 960 × 600 capture of the actual game.
+floating-point colour buffers. Use a browser with hardware acceleration.
+The road resolution follows frame times. Instruments and overlays keep
+the canvas resolution. Software renderers and touch devices reporting at
+most 4 GB of memory use smaller maps, fewer nearby trees and a reflection
+probe in place of screen-space ray marching. CPU rasterisation can still
+be too slow for real-time driving. The poster is a 960 × 600 capture of the actual game.

@@ -374,3 +374,48 @@ pub func caliper (_: Unit): Shape =>
     let along = vec 0.0 (0.0 - s) c
     out := box self (away * 0.115) (vec 0.024 0.0 0.0) (away * 0.027) (along * 0.013) made
   return out
+
+// Low-cost closed shell for depth maps and the reflection cube. Keep
+// its exact profile, lights and tyre placement. The viewer never sees
+// the backs of the lamps, suspension or cabin through these surfaces.
+pub func silhouette (car: Chassis): Shape =>
+  let p = profile car.id
+  let out = shape.blank ()
+  let w = car.width * 0.5
+  let end = car.length * 0.5
+  for i in 0u32..9u32:
+    let z = (U32.to_f32 i * 0.25 - 1.0) * (end - 0.028)
+    let top = shoulder p end z
+    let x = w - 0.023 - 0.024 * smoothstep (end - 0.4) end (abs z)
+    for way in #[-1.0,1.0]:
+      let n = vec way 0.0 0.0
+      let low = vec (way * x) 0.18 z
+      let belt = vec (way * (x - 0.035)) top z
+      if way < 0.0:
+        out := corner self low n 0.0 0.0 skin
+        out := corner self belt (n + vertical) 0.0 0.0 skin
+      else:
+        out := corner self belt (n + vertical) 0.0 0.0 skin
+        out := corner self low n 0.0 0.0 skin
+  out := weave self 0 9 4 true
+  let roof = car.height - 0.018
+  let right = vec (0.0 - p.narrow) roof p.screen_z
+  let left = vec p.narrow roof p.screen_z
+  let back = vec 0.0 0.0 (p.roof_z - p.screen_z)
+  out := quad self right left (left + back) (right + back) enamel
+  out := cabin self car true
+  let red = stuff 0xff2411 0.12 0.0 shape.tail 1.0
+  let warm = stuff 0xffe6b8 0.09 0.0 shape.lamp 0.52
+  out := block self (vec 0.0 (p.nose * 0.5 + 0.105) (end - 0.054)) (w - 0.042) (p.nose * 0.5 - 0.102) 0.043 skin
+  out := block self (vec 0.0 (p.tail * 0.5 + 0.092) (0.043 - end)) (w - 0.044) (p.tail * 0.5 - 0.092) 0.042 skin
+  for way in #[-1.0,1.0]:
+    let y = if car.id == fleet.trueno then p.nose + 0.11 else p.nose - 0.115
+    out := block self (vec (way * (w - 0.22)) y (end - 0.067)) 0.134 0.073 0.070 warm
+    out := block self (vec (way * (w - 0.25)) (p.tail - 0.135) (0.0 - end)) 0.18 0.062 0.012 red
+    for axle in #[-1.0,1.0]:
+      let track = if axle > 0.0 then car.track else car.rear
+      let centre = vec (way * track) car.radius (axle * car.wheelbase * 0.5)
+      let side = vec (way * car.tyre * 0.5) 0.0 0.0
+      out := rod self (centre - side) (centre + side) car.radius car.radius 14 tyre
+      out := rod self (centre + side) centre car.radius 0.0 14 tyre
+  return out

@@ -22,7 +22,11 @@ void main() {
     float own = textureLod(depths, uv, 0.0).r;
     float w = 1.0;
     float jump = scatter(gl_FragCoord.xy, sun.w) - 0.5;
-    const int TAPS = 11;
+    #ifdef LOW_COST
+  const int TAPS = 5;
+  #else
+  const int TAPS = 11;
+  #endif
     for (int i = 0; i < TAPS; i++) {
       float t = (float(i) + 0.5 + jump) / float(TAPS) - 0.5;
       vec2 u = uv + m * t;

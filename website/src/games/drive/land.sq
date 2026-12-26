@@ -190,6 +190,18 @@ pub func chart (land: Land): #[F32] =>
 
 const earth = stuff 0x7a7f5a 0.95 0.0 shape.land 0.0
 
+// The camera stays within a few metres of the road. Test the same
+// 245 m draw bounds as main.draws, with room for a camera offset and
+// half the gap between the samples. No mesh is needed beyond that.
+pub func reachable (road: circuit.Circuit) -> (tx: U32) -> (tz: U32): Bool =>
+  let x = U32.to_f32 tx * 192.0 - 1440.0
+  let z = U32.to_f32 tz * 192.0 - 1440.0
+  for i in 0..road.count / 12:
+    let k = i * 12
+    if abs (at road.x k - x) < 280.0 and abs (at road.z k - z) < 280.0:
+      return true
+  return false
+
 // One tile of the near land, 32 cells a side.
 pub func tile (land: Land) -> (tx: U32) -> (tz: U32): shape.Shape =>
   let out = shape.blank ()
@@ -212,13 +224,13 @@ pub func tile (land: Land) -> (tx: U32) -> (tz: U32): shape.Shape =>
 // The mountains around it, on a grid that gets coarser with distance.
 pub func mountains (_: Unit): shape.Shape =>
   let out = shape.blank ()
-  let rings = 110u32
-  let spokes = 360u32
+  let rings = 32u32
+  let spokes = 144u32
   let reach = (func (r: U32): F32 =>
-    let t = U32.to_f32 r / 109.0
+    let t = U32.to_f32 r / U32.to_f32 (rings - 1)
     return 1380.0 + 1700.0 * t + 12500.0 * t * t * t)
   let peak = (func (r: U32) -> (s: U32): Vec3 =>
-    let (sy, cy) = sin_cos (U32.to_f32 s / 360.0 * 6.2831853)
+    let (sy, cy) = sin_cos (U32.to_f32 s / U32.to_f32 spokes * 6.2831853)
     // Square off the innermost rings so that they meet the edge of the grid.
     let far = reach r
     let square = 1.0 / max (abs sy) (abs cy)
@@ -383,6 +395,19 @@ pub func rock (_: Unit): shape.Shape =>
     out := shape.triangle self a centre (a + 1)
   return out
 
+// A gravel chip is only a few pixels wide. Give it a broken top
+// and six sides without sending a whole outcrop through the GPU.
+pub func chip (_: Unit): shape.Shape =>
+  let made = stuff 0x918977 0.62 0.0 shape.stone 0.0
+  let out = corner (shape.blank ()) (vec 0.18 0.81 0.1) (vec 0.0 1.0 0.0) 0.0 0.0 made
+  for i in 0u32..6u32:
+    let (a,b) = sin_cos (U32.to_f32 i * 1.04719755)
+    let n = vec a 0.25 b
+    out := corner self (vec a (-0.16) b) n 0.0 0.0 made
+  for i in 0u32..6u32:
+    out := shape.triangle self 0 (i + 1) ((i + 1) % 6 + 1)
+  return out
+
 // Rest the small objects on the actual triangles of the road strip.
 // At a crest the continuous road can be above the chord of the mesh.
 func on_strip (road: circuit.Circuit) -> (land: Land) -> (along: F32) -> (left: F32): Vec3 =>
@@ -408,7 +433,7 @@ func on_strip (road: circuit.Circuit) -> (land: Land) -> (along: F32) -> (left: 
 // smaller species first. The last number packs size and a random seed.
 pub func scatter (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps: U32) -> (layer: U32): #[F32] =>
   let long = U32.to_f32 steps * road.step
-  let count = if layer == 0 then 2340u32 else if layer == 1 then 530u32 else if layer == 2 then 216u32 else if layer == 3 then 580u32 else 490u32
+  let count = if layer == 0 then 2340u32 else if layer == 1 then 530u32 else if layer == 2 then 216u32 else if layer == 3 then 580u32 else if layer == 4 then 49u32 else 441u32
   let out: #[F32] = Array.with_capacity (count * 4)
   for n in 0..count:
     let id = first * 24576 + layer * 4096 + n
@@ -419,7 +444,7 @@ pub func scatter (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (ste
       else if layer == 1 then 4.12 + c * 8.3
       else if layer == 2 then 5.85 + c * 6.9
       else if layer == 3 then 4.7 - c * c * 4.7
-      else if n < 49 then 6.5 + 6.0 * c else 4.12 - 4.12 * c * c * c
+      else if layer == 4 then 6.5 + 6.0 * c else 4.12 - 4.12 * c * c * c
     let patch = (bump (along / 5.0) (out_by * way / 4.0)).h
     let variation = chance id 3
     let height = smoothstep 3.48 5.12 (out_by + 0.53 * (patch - 0.5))
@@ -428,16 +453,16 @@ pub func scatter (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (ste
       else if layer == 1 then (0.21 + 0.97 * patch + 0.36 * variation) * height
       else if layer == 2 then 0.53 + 0.88 * variation + 0.66 * patch
       else if layer == 3 then 0.17 + variation * 0.25
-      else if n < 49 then 0.22 + 1.47 * variation * variation else 0.014 + variation * variation * (0.013 + 0.046 * smoothstep 2.8 4.1 out_by)
+      else if layer == 4 then 0.22 + 1.47 * variation * variation else 0.014 + variation * variation * (0.013 + 0.046 * smoothstep 2.8 4.1 out_by)
     let keep = if layer == 0 then patch > 0.18 or out_by < 4.55
       else if layer == 1 then patch > 0.29
       else if layer == 2 then patch > 0.55
       else if layer == 3 then patch < 0.43 and (out_by > 2.65 or chance id 6 < 0.09)
-      else n >= 49 or patch < 0.58
+      else layer == 5 or patch < 0.58
     if keep:
-      let offset = if layer == 4 and n < 49 then max out_by (circuit.fence + tall * 1.53) else out_by
+      let offset = if layer == 4 then max out_by (circuit.fence + tall * 1.53) else out_by
       let p = if small then on_strip road land along (way * offset) else ground road land along (way * offset)
-      let drop = if layer == 3 then -0.009 else if layer == 4 then 0.07 * tall else min 0.096 (0.13 * tall)
+      let drop = if layer == 3 then -0.009 else if layer >= 4 then 0.07 * tall else min 0.096 (0.13 * tall)
       out := self.push p.x
       out := self.push (p.y - drop)
       out := self.push p.z

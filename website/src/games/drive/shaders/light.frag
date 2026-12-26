@@ -84,6 +84,10 @@ vec3 around(vec3 p, vec3 d, float rough) {
   return c;
 }
 vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
+  #ifdef LOW_COST
+  // Use the local reflection probe, including the other cars.
+  return vec4(0.0);
+  #else
   // What a ray towards the eye would meet has its back to us.
   float away = 1.0 - smoothstep(0.05, 0.40, -dot(d, normalize(p)));
   if (away <= 0.0) return vec4(0.0);
@@ -121,6 +125,7 @@ vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
     step_long *= 1.22;
   }
   return vec4(0.0);
+  #endif
 }
 
 // Two dipped halogen beams, the warm kick off the tail lenses and

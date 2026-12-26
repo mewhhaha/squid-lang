@@ -37,7 +37,7 @@ void main() {
   float turn = seed * 97.0;
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
   #ifdef LOW_COST
-  const float switch_at = 21.0;
+  const float switch_at = 17.0;
   #else
   const float switch_at = 36.0;
   #endif

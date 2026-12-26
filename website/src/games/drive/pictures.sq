@@ -79,13 +79,13 @@ func relief (side: U32) -> (heights: #[F32]) -> (tones: #[F32]) -> (steep: F32):
 
 // Tarmac: two sizes of stone pressed into tar.
 pub func tarmac (_: Unit): Picture =>
-  let side = 512u32
+  let side = 256u32
   let heights: #[F32] = Array.with_capacity (side * side)
   let tones: #[F32] = Array.with_capacity (side * side)
   for y in 0..side:
     for x in 0..side:
-      let u = U32.to_f32 x / 512.0
-      let v = U32.to_f32 y / 512.0
+      let u = U32.to_f32 x / U32.to_f32 side
+      let v = U32.to_f32 y / U32.to_f32 side
       let big = stone (u * 74.0) (v * 74.0) 74 1
       let small = stone (u * 150.0) (v * 150.0) 150 2
       let a = smoothstep 0.02 0.34 (big.next - big.near) * (0.62 + 0.38 * U32.to_f32 (big.name >> 24) / 255.0)
@@ -98,13 +98,13 @@ pub func tarmac (_: Unit): Picture =>
 
 // Earth, roots and short grass.
 pub func soil (_: Unit): Picture =>
-  let side = 512u32
+  let side = 256u32
   let heights: #[F32] = Array.with_capacity (side * side)
   let tones: #[F32] = Array.with_capacity (side * side)
   for y in 0..side:
     for x in 0..side:
-      let u = U32.to_f32 x / 512.0
-      let v = U32.to_f32 y / 512.0
+      let u = U32.to_f32 x / U32.to_f32 side
+      let v = U32.to_f32 y / U32.to_f32 side
       let warp = layers (u * 8.0) (v * 8.0) 8 3 31
       let rough = layers (u * 9.0 + warp * 0.7) (v * 9.0 + warp * 0.7) 9 6 40
       let clump = stone (u * 38.0) (v * 38.0) 38 5

@@ -63,13 +63,15 @@ const tuft: U32 = 262
 const shell: U32 = 272
 const wheel_mesh: U32 = 278
 const glass: U32 = 284
-const claw: U32 = 267
+const relief: U32 = 290
+const claw: U32 = 259
 const strips: U32 = 300
 const fences: U32 = 400
 const patches: U32 = 700
-const layers: U32 = 5
+const layers: U32 = 6
 const woods: U32 = 600
 const near_woods: U32 = 599
+const canopy: U32 = 598
 
 const header: U32 = 40
 const laps: U32 = 2
@@ -209,11 +211,13 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self (tuft + 2) (plants.bush false)
     out := send_shape self (tuft + 3) (plants.litter ())
     out := send_shape self (tuft + 4) (land.rock ())
+    out := send_shape self (tuft + 5) (land.chip ())
     for i in 0..fleet.count:
       let type_of_car = fleet.spec i
       out := send_shape self (shell + i) (body.car type_of_car)
       out := send_shape self (wheel_mesh + i) (body.wheel type_of_car)
       out := send_shape self (glass + i) (body.windows type_of_car)
+      out := send_shape self (relief + i) (body.silhouette type_of_car)
     out := send_shape self claw (body.caliper ())
     out := send_shape self lake (land.pond ())
     out := send_shape self stands (trackside.all state.road state.hills)
@@ -241,7 +245,8 @@ func load (state: own State): (State, #[U32]) =>
   else if n < 24:
     for i in 0u32..16u32:
       let tile = (n - 8) * 16 + i
-      out := send_shape self (tiles + tile) (land.tile state.hills (tile & 15) (tile >> 4))
+      if land.reachable state.road (tile & 15) (tile >> 4):
+        out := send_shape self (tiles + tile) (land.tile state.hills (tile & 15) (tile >> 4))
   else:
     // The road and what lines it, a few stretches at a time.
     let all = state.road.count / stretch
@@ -464,7 +469,7 @@ func skid_words (skids: #[Skid]) -> (next: U32): #[U32] =>
 
 // --- The race ---
 
-type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, steer: F32, gas: F32, brake: F32 }
+type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, steer: F32, gas: F32, brake: F32, economy: Bool }
 
 const key_left: U32 = 1
 const key_right: U32 = 2
@@ -736,7 +741,7 @@ const stripes: #[U32] = #[0x561b1b1b, 0x17f7f5ea, 0x09d52f1c, 0x1240404a, 0x15c0
 
 func onboard (state: State): Bool => state.camera == 1 and (state.mode == $Lights or state.mode == $Racing)
 
-func draws (state: State) -> (view: View): #[U32] =>
+func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
   let out: #[U32] = Array.with_capacity 2400
   let me = view.place
   for i in 0u32..256u32:
@@ -749,6 +754,7 @@ func draws (state: State) -> (view: View): #[U32] =>
   if sees view (vec (-220.0) 3.0 55.0) 280.0:
     out := draw self solid lake no_herd no_model (seen | mirrored) 0 0 0.0
   out := draw self solid stands no_herd no_model (seen | mid_shadow | far_shadow | mirrored | headlight) 0 0 0.0
+  let cover: #[U32] = #[]
   for i in 0..state.road.count / stretch:
     let k = i * stretch + stretch / 2
     let p = vec (at state.road.x k) (at state.road.y k) (at state.road.z k)
@@ -760,18 +766,26 @@ func draws (state: State) -> (view: View): #[U32] =>
     out := draw self solid (fences + i) no_herd no_model ((if shows then seen else 0) | shade | mirror) 0 0 0.0
     if far < 88.0:
       for layer in 0..layers:
-        let range = if layer == 3 then 46.0 else if layer == 2 or layer == 4 then 88.0 else 68.0
-        let cast = if layer == 2 or layer == 4 then shade & (near_shadow | mid_shadow) else 0
+        let range = if layer == 3 or layer == 5 then 46.0 else if layer == 2 or layer == 4 then 88.0 else 68.0
+        let cast = if not economy and (layer == 2 or layer == 4) then shade & (near_shadow | mid_shadow) else 0
         let visible = if shows and far < range then seen else 0
-        out := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast) 0 0 0.0
-  out := draw self tree fir near_woods no_model (seen | near_shadow | mid_shadow | headlight) 0 0 0.0
+        cover := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast) 0 0 0.0
+  out := self.extend cover
+  out := draw self tree fir near_woods no_model seen 0 0 0.0
+  if economy:
+    out := draw self far_tree fir_card canopy no_model near_shadow 0 0 0.0
+  else:
+    out := draw self tree fir canopy no_model near_shadow 0 0 0.0
   for i in 0..state.flock.length:
     if word state.flock i > 0:
       let x = U32.to_f32 (i & 7) * 160.0 - 560.0
       let z = U32.to_f32 (i >> 3) * 160.0 - 560.0
       let y = land.level state.hills x z
       let near = abs (x - me.x) < 243.0 and abs (z - me.z) < 243.0
-      out := draw self far_tree fir_card (woods + i) no_model ((if near and sees view (vec x y z) 152.0 then seen else 0) | (if near then far_shadow | mirrored else 0)) 0 0 0.0
+      // A photographed crown suffices for distant shade and dipped beams.
+      let shade = if abs (x - me.x) < 169.0 and abs (z - me.z) < 169.0 then mid_shadow | headlight else 0
+      let visible = if near and sees view (vec x y z) 152.0 then seen else 0
+      out := draw self far_tree fir_card (woods + i) no_model (visible | shade | (if near then far_shadow | mirrored else 0)) 0 0 0.0
   for i in 0..state.cars.length:
     let car = state.cars[i]
     let p = vec car.x car.y car.z
@@ -786,26 +800,41 @@ func draws (state: State) -> (view: View): #[U32] =>
     let badge = word stripes i
     let inside_it = i == 0 and onboard state
     let brake = if inside_it then 2.0 else if car.brake > 0.05 then 1.0 else 0.0
-    out := draw self solid (shell + car.chassis.id) no_herd first (shows | shade | mirror) coat badge brake
+    out := draw self solid (relief + car.chassis.id) no_herd first (shade | mirror) coat badge brake
+    out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
     if not inside_it:
       out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
       for n in 0u32..4u32:
-        out := draw self solid (wheel_mesh + car.chassis.id) no_herd (first + 1 + n) (shows | shade | mirror) 0 0 0.0
+        out := draw self solid (wheel_mesh + car.chassis.id) no_herd (first + 1 + n) shows 0 0 0.0
       for n in 0u32..2u32:
         out := draw self solid claw no_herd (first + 5 + n) shows 0 0 0.0
   return out
 
-func close_trees (firs: #[F32]) -> (p: Vec3): #[F32] =>
-  let out: #[F32] = #[]
+// Send just the crowns in the view and those that could cast a
+// shadow in the innermost 11 m sun cascade. A tree behind the camera
+// may shade the road, and a tree in front can miss it entirely.
+func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy: Bool): #[U32] =>
+  let visible: #[F32] = #[]
+  let shade: #[F32] = #[]
+  let across = (vec land.sun_z 0.0 (0.0 - land.sun_x)).normalized
+  let above = (vec land.sun_x land.sun_y land.sun_z).cross across
+  let centre = view.place - view.back * (11.0 * 0.78)
   for i in 0..firs.length / 4:
-    let dx = at firs (i * 4) - p.x
-    let dz = at firs (i * 4 + 2) - p.z
+    let dx = at firs (i * 4) - view.place.x
+    let dz = at firs (i * 4 + 2) - view.place.z
     if dx * dx + dz * dz < 1296.0:
-      out := self.push (at firs (i * 4))
-      out := self.push (at firs (i * 4 + 1))
-      out := self.push (at firs (i * 4 + 2))
-      out := self.push (at firs (i * 4 + 3))
-  return out
+      let foot = vec (at firs (i * 4)) (at firs (i * 4 + 1)) (at firs (i * 4 + 2))
+      let word = at firs (i * 4 + 3)
+      let h = floor word / 16.0
+      let r = h * 0.31
+      let ball = foot + up_by (h * 0.48)
+      if (not economy or dx * dx + dz * dz < 289.0) and sees view ball (h * 0.59):
+        visible := self.extend #[foot.x, foot.y, foot.z, word]
+      let offset = ball - centre
+      if abs (across.dot offset) < 11.1 + r and abs (above.dot offset) < 11.1 + h * 0.56:
+        shade := self.extend #[foot.x, foot.y, foot.z, word]
+  out := send_herd self near_woods visible
+  return send_herd out canopy shade
 
 func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   if (told.pressed & key_eye) != 0:
@@ -882,8 +911,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let k = i * 7 * 12 + 6
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), state.cars[i].chassis.length * 0.5]
   out := parcel self the_lights (numbers lamps)
-  out := send_herd self near_woods (close_trees state.firs view.place)
-  out := parcel self the_draws (draws state view)
+  out := close_trees self state.firs view told.economy
+  out := parcel self the_draws (draws state view told.economy)
   out := parcel self the_puffs (numbers (wake.describe state.wake))
   if state.skids_moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
@@ -951,6 +980,7 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
     steer: clamp (-1.0) 1.0 (at input 6),
     gas: clamp 0.0 1.0 (at input 7),
     brake: clamp 0.0 1.0 (at input 8),
+    economy: at input 9 > 0.5,
   }
   return frame state told
 

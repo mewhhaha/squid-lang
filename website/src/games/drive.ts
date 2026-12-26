@@ -321,13 +321,20 @@ class Painter {
   #loose = new Map<string, { array: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }>();
   #skySteps: Array<() => void> = [];
 
+  get economy(): boolean {
+    return this.#weak;
+  }
+
   constructor(gl: WebGL2RenderingContext) {
     this.#gl = gl;
     if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("no float pictures");
     gl.getExtension("OES_texture_float_linear");
     const info = gl.getExtension("WEBGL_debug_renderer_info");
     const card = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
-    this.#weak = /swiftshader|llvmpipe|software/i.test(card);
+    const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    this.#weak =
+      /swiftshader|llvmpipe|software/i.test(card) ||
+      (navigator.maxTouchPoints > 0 && memory !== undefined && memory <= 4);
     this.#block = gl.createBuffer();
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.#block);
     gl.bufferData(gl.UNIFORM_BUFFER, this.#blockData.byteLength, gl.DYNAMIC_DRAW);
@@ -725,9 +732,9 @@ class Painter {
     const gl = this.#gl;
     const texture = gl.createTexture();
     const target = gl.TEXTURE_2D_ARRAY;
-    const side = 1024;
+    const side = this.#weak ? 512 : 1024;
     this.#bind("materials", texture, target);
-    gl.texStorage3D(target, 11, gl.RGBA8, side, side, MATERIALS.length);
+    gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length);
     await Promise.all(
       MATERIALS.map(async (url, layer) => {
         const response = await fetch(url, { signal });
@@ -735,6 +742,9 @@ class Painter {
         const map = await createImageBitmap(await response.blob(), {
           colorSpaceConversion: "none",
           premultiplyAlpha: "none",
+          resizeWidth: side,
+          resizeHeight: side,
+          resizeQuality: "high",
         });
         try {
           if (signal.aborted) return;
@@ -1015,8 +1025,12 @@ class Painter {
         badge >>> 24,
       );
       gl.bindVertexArray(this.#array(mesh, draw.herd));
-      if (herd) gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, herd.count);
-      else gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+      if (herd) {
+        // Plants are scattered in random order so a shorter instance
+        // range still covers the whole bank on constrained devices.
+        const count = this.#weak && draw.program === 3 ? Math.ceil(herd.count * 0.58) : herd.count;
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, count);
+      } else gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
     }
   }
 
@@ -1521,7 +1535,11 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       canvas.width = width;
       canvas.height = height;
     }
-    painter.resize(Math.round(width * detail), Math.round(height * detail));
+    // The cockpit and HUD always use the full canvas. Limit the
+    // offscreen buffers independently for software and small devices.
+    const cap = painter.economy ? Math.sqrt(400_000 / (width * height)) : 1;
+    const scale = Math.min(cap, detail);
+    painter.resize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
     return true;
   }
 
@@ -1563,6 +1581,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       steer,
       gas,
       brake,
+      painter.economy ? 1 : 0,
     ]);
     tapped = 0;
     guest.step(input, take);
