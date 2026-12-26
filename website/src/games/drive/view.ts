@@ -58,6 +58,7 @@ export function glassView(
     out[3 * i + 1] = scale * 1000 * (y * w - z * dot(ray, along));
     out[3 * i + 2] = scale * w;
   }
+  return -z;
 }
 
 // The four loaded hubs do not sit at equal heights above the road.
@@ -67,6 +68,26 @@ export const TREADS = 264;
 export const TYRE_FLOATS = 8;
 export const BLADES = TREADS + 6 * 4 * TYRE_FLOATS;
 export const GRIPS = BLADES + 6 * 4;
+export const GAZE = GRIPS + 6 * 4;
+export const PEDALS = GAZE + 6 * 4;
+export const SHOES = PEDALS + 6 * 4;
+// Save one pose per car per presented picture. A replay may simulate
+// several inputs between draws, or show the same state twice.
+export const DRIVER_WORDS = 24;
+const PARTS = [0, GAZE, 24, GRIPS, PEDALS];
+export function rememberDrivers(previous: Float32Array, condition: Float32Array) {
+  for (let car = 0; car < 6; car++) {
+    let dst = car * DRIVER_WORDS;
+    for (const start of PARTS) {
+      const offset = start + car * 4;
+      for (let i = 0; i < 4; i++) previous[dst++] = condition[offset + i]!;
+    }
+    previous[dst++] = condition[SHOES + car * 2]!;
+    previous[dst++] = condition[SHOES + car * 2 + 1]!;
+    previous[dst] = 1;
+  }
+}
+
 export function roadNormal(
   poses: Float32Array,
   car: number,

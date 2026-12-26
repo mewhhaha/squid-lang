@@ -3452,3 +3452,106 @@ io run (n: U32): #[U32] =>
                      .replace("let ((a, b), (c, d))", "let ((a, b), (c, d), _)"), "own_argument")
         self.compile(source.replace("let (a, _) = rows.(f)", "let (other, _) = rows.(f)\n    let (a, _) = rows.(f)"),
                      "own_argument")
+
+    def test_wave5_polymorphic_plain_field_and_open_rhs_update(self):
+        source = """type State is data = $State { clock: U32, counts: #[2; U32], order: #[U32] }
+
+func step (own access) =>
+  let now = access.clock
+  access.counts[0] := access.order.length + now
+  access.order := self.push now
+  return access
+
+io run (n: U32): U32 =>
+  let s = step ($State { clock: n, counts: #[0u32, 0], order: #[10u32, 20] })
+  return s.counts[0] + s.order.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "10")
+        # Negative: when the open-typed field holds an array, reading it into a kept local
+        # and then mutating the owner must still be rejected by emit!
+        bad_plain = """type Bad is data = $Bad { clock: #[U32], order: #[U32] }
+func step (own access) =>
+  let now = access.clock
+  access.clock := self.push 1u32
+  return (access, now)
+io run (n: U32): U32 =>
+  let (s, old) = step ($Bad { clock: #[n], order: #[] })
+  return s.clock.length + old.length
+"""
+        self.compile(bad_plain, "own_argument")
+        bad_poly_own = """type Bad is data = $Bad { clock: #[U32], order: #[U32] }
+func consume (own x) => x
+func step (own access) =>
+  let now = access.clock
+  let s = consume access
+  return (s, now.length)
+io run (n: U32): U32 =>
+  let (s, old) = step ($Bad { clock: #[n], order: #[] })
+  return s.clock.length + old
+"""
+        self.compile(bad_poly_own, "own_argument")
+        # Negative: open-typed field-index RHS aliasing the owner's array must be rejected!
+        bad_rhs = """type BadRhs is data = $BadRhs { rows: #[1; #[U32]], src: #[U32] }
+func step (own access) =>
+  access.rows[0] := access.src
+  return access.rows[0].length
+io run (n: U32): U32 =>
+  return step ($BadRhs { rows: #[#[0u32]], src: #[n] })
+"""
+        self.compile(bad_rhs, "aliased_update")
+
+    def test_wave5_loop_over_field_slice_and_branch_join_disjoint_fields(self):
+        source = """type Station is data = $Station { order: #[U32], out: #[U32], count: U32 }
+
+func scan (own s: Station) -> (flag: Bool): Station =>
+  let lo: U32 = 0
+  let hi = s.order.length
+  let picked = &s.order[lo..hi]
+  if flag:
+    s.count := self + 1
+  else:
+    s.count := self + 2
+  for x in &s.order[lo..hi]:
+    s.out := self.push (x + s.count)
+  if picked.length > 0:
+    s.out := self.push picked[0]
+  return s
+
+io run (n: U32): U32 =>
+  let r = scan ($Station { order: #[n, 10u32], out: #[], count: 0 }) true
+  if r.out.length < 3: return 0
+  return r.out[0] + r.out[1] + r.out[2]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "4"), "20")
+        # Mutating the sliced field itself inside the slice loop must still be rejected.
+        self.compile(source.replace("s.out := self.push (x + s.count)", "s.order := self.push x"), "own_argument")
+
+    def test_wave5_generic_loop_over_field_with_early_return_keeps_owner(self):
+        source = """type StoredAsked w is data = $StoredAsked { id: U32, start: U32, count: U32, waiting: w }
+type Console w is data = $Console { asked: #[StoredAsked w], asked_payload: #[U32] }
+type Access w is data = $Access { console: Console w }
+
+func track (own access) -> (id: U32) -> name -> waiting =>
+  if id == 0:
+    return access
+  for row in access.console.asked:
+    if row.id == id:
+      return access
+  let start = access.console.asked_payload.length
+  for code in name:
+    access.console.asked_payload := @storage.push self code
+  access.console.asked := @storage.push self ($StoredAsked { id, start, count: name.length, waiting })
+  return access
+
+io run (n: U32): U32 =>
+  let a = $Access { console: $Console { asked: #[$StoredAsked { id: 1u32, start: 0, count: 1, waiting: 0u32 }], asked_payload: #[9u32] } }
+  let b = track a n #[7u32, 8] 2u32
+  return b.console.asked.length * 10 + b.console.asked_payload.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "11")
+        self.assertEqual(cli("run", self.module, "run", "2"), "23")
+
+

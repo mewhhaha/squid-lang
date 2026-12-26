@@ -15,7 +15,9 @@ import * as cabin from "./cabin"
 import * as circuit from "./circuit"
 import * as dash from "./dash"
 import * as drift from "./drift"
+import * as driver from "./driver"
 import * as cluster from "./cluster"
+import * as helmet from "./helmet"
 import * as hud from "./hud"
 import * as fleet from "./fleet"
 import * as mirrors from "./mirrors"
@@ -27,6 +29,9 @@ import * as plants from "./plants"
 import * as shape from "./shape"
 import * as rain from "./rain"
 import * as replay from "./replay"
+import * as suit from "./suit"
+import * as bucket from "./bucket"
+import * as footwell from "./footwell"
 import * as timing from "./timing"
 import * as wake from "./spray"
 import * as sound from "./sound"
@@ -82,6 +87,11 @@ const stub_shade: U32 = 593
 const fir: U32 = 260
 const fir_card: U32 = 261
 const tuft: U32 = 262
+const trip: U32 = 270
+const clocks: U32 = 540
+const hub: U32 = 546
+const occupant: U32 = 577
+const headgear: U32 = 578
 const shell: U32 = 272
 const wheel_mesh: U32 = 278
 const glass: U32 = 284
@@ -269,10 +279,12 @@ func load (state: own State): (State, #[U32]) =>
     // Camera-space mesh IDs shared with drive.ts.
     out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
-    out := send_shape self 270 (cabin.panel ())
+    out := send_shape self trip (cabin.panel ())
+    out := send_shape self occupant (footwell.build (bucket.pair (suit.dress (driver.figure ()))))
+    out := send_shape self headgear (helmet.build ())
     for i in 0..fleet.count:
-      out := send_shape self (540 + i) (cabin.cluster i)
-      out := send_shape self (546 + i) (cabin.centre i)
+      out := send_shape self (clocks + i) (cabin.cluster i)
+      out := send_shape self (hub + i) (cabin.centre i)
       out := send_shape self (571 + i) (mirrors.cabin i)
   else if n == 7:
     state.firs := land.trees state.road state.hills
@@ -406,6 +418,28 @@ func clear_rail (road: circuit.Circuit) -> (car: motion.Car) -> (p: Vec3): Vec3 
   let edge = circuit.place road spot.along (clamp (-4.82) 4.82 spot.left)
   return vec edge.x (max p.y (edge.y + 1.17)) edge.z
 
+// Two small fixed cameras in the passenger compartment. Both point
+// across the car from the other seat. Keep the driver's view and both
+// chase views in their usual order while racing.
+func passenger (state: State): Bool =>
+  return if state.mode == $Garage then state.angle >= 3 else state.tape.playing and state.camera >= 4
+
+func in_car (state: State): Bool => onboard state or passenger state
+
+func mounted (state: State) -> (aspect: F32): Eye =>
+  if state.cars.length == 0: return state.eye
+  let car = state.cars[0]
+  let t = turn_of car
+  let base = body_origin car t
+  let across = t.left * fleet.seat car.chassis.id
+  let side = if state.mode == $Garage then state.angle == 3 else state.camera == 4
+  let eye = if side then base + across*0.484 + t.up*1.14 + t.ahead*0.296
+    else base + across*0.108 + t.up*1.152 - t.ahead*0.256
+  let aim = if side then base - across*0.305 + t.up*0.906 + t.ahead*0.108
+    else base - across*0.226 + t.up*0.945 + t.ahead*0.381
+  let lens = if side then max 0.499 (0.569/max 0.71 aspect) else max 0.525 (0.620/max 0.75 aspect)
+  return $Eye { place: eye, to: aim, lens, cut: state.eye.cut }
+
 func chase (state: State) -> (dt: F32): (Vec3, Eye) =>
   if state.cars.length < 1:
     return (state.arm, state.eye)
@@ -416,8 +450,10 @@ func chase (state: State) -> (dt: F32): (Vec3, Eye) =>
     // Match the exterior seat and wheel. Braking pulls the driver forward.
     let side = clamp (-0.075) 0.075 (car.push_side * 0.005)
     let nod = clamp (-0.08) 0.08 (car.push_long * 0.006)
-    let eye = vec car.x car.y car.z + t.up * 1.116 + t.left * (-0.317 * fleet.seat car.chassis.id - side) - t.ahead * (0.152 + nod)
-    let look = t.ahead + t.left * (car.steer * 0.16) - t.up * (0.064 - nod * 0.32)
+    let eye = body_origin car t + t.up * 1.116 + t.left * (-0.317 * fleet.seat car.chassis.id - side) - t.ahead * (0.152 + nod)
+    // Stabilise the first-person view. Only part of a head turn
+    // moves the whole picture. The rest is the driver's eye movement.
+    let look = t.ahead + t.left * (car.gaze.yaw.angle * 0.20) - t.up * (0.064 - nod * 0.32 - car.gaze.pitch.angle*0.15)
     return (state.arm, $Eye { place: eye, to: eye + look, lens: 0.55 + speed * 0.0007, cut: state.eye.cut })
   // The arm swings after the way the car goes, not after the way it points.
   let heading = if speed > 4.0 then (vec (car.vx / speed) 0.0 (car.vz / speed)) * 0.62 + (vec t.ahead.x 0.0 t.ahead.z) * 0.38 else vec t.ahead.x 0.0 t.ahead.z
@@ -837,6 +873,10 @@ func race (state: own State) -> (told: Told): State =>
     if not state.tape.playing and not state.tape.full:
       let seconds = F64.to_f32 (if crossed then state.watch.line else state.watch.running)
       state.tape := replay.note self seconds (place_of state.cars) crossed
+      if state.cup:
+        let fraction = max 0.0 state.cars[0].gone / state.road.length
+        let sector = min (4*laps-1) (F32.to_u32 (4.0*fraction))
+        state.tape := replay.slide self seconds sector state.cars[0].run
     let gone = state.cars[0].gone
     if crossed:
       let last = state.watch.last
@@ -882,7 +922,7 @@ func instruments (state: State): #[F32] =>
   let cyan = $dash.Ink { r: 0.94, g: 0.77, b: 0.52, a: 1.0 }
   let dim = $dash.Ink { r: 0.29, g: 0.23, b: 0.15, a: 0.78 }
   let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
-  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and car.brake > 0.05) elapsed
+  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and (car.brake > 0.05 or car.locked > 0.0)) elapsed
 
   out := dash.write self (&b"POS"[..]) 742.0 18.0 20.0 cyan
   out := dash.number self (place_of state.cars) 1 816.0 12.0 32.0 dash.white
@@ -915,7 +955,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   let car = state.cars[0]
   if state.mode == $Garage:
     if state.overlay:
-      return hud.garage car.chassis state.manual state.assisted w h s
+      return hud.garage car.chassis state.angle state.manual state.assisted w h s
     return out
   if state.mode == $Title:
     return hud.title w h s
@@ -923,7 +963,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car w h s
   if state.tape.playing:
     if state.overlay:
-      out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (place_of state.cars) car.speed w h s
+      out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (place_of state.cars) car (gear_letter car) w h s
       if state.cup and state.mode == $Racing:
         out := hud.slide self car false true w s
       if state.notify > 0.0 and state.notice == $hud.Intercom:
@@ -1029,6 +1069,15 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     if not distant:
       out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
     if not inside_it and not distant:
+      // Share the horn pad and spokes with the driver's view.
+      out := draw self solid (hub + car.chassis.id) no_herd first shows coat badge brake
+      if i == 0 and passenger state:
+        // At arm's length the display, bezels, toggles and LEDs are
+        // the very same geometry used in the driver's view.
+        out := draw self solid trip no_herd first shows coat badge brake
+        out := draw self solid (clocks + car.chassis.id) no_herd first shows coat badge brake
+      out := draw self solid occupant no_herd first shows coat badge brake
+      out := draw self solid headgear no_herd first shows coat badge brake
       out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
       // Projected size in a 720-line view. A long lens on a trackside
       // camera keeps the close detail for longer than a wide chase view.
@@ -1161,6 +1210,13 @@ func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy
 func driver_view (state: State) -> (told: Told): View =>
   let shape = told.wide / max 1.0 told.high
   let eye = @copy state.eye
+  if passenger state and state.cars.length > 0:
+    // The mount pitches and rolls with the car. Airborne and on a
+    // banked turn, the interior stays fixed relative to the lens.
+    let t = turn_of state.cars[0]
+    let back = (eye.place-eye.to).normalized
+    let right = (t.up.cross back).normalized
+    return $View { place: eye.place, right, up: back.cross right, back, high: eye.lens, wide: eye.lens*shape }
   if state.cars.length > 0 and state.mode == $Racing and not television state:
     // The road comes through the seat.
     let car = state.cars[0]
@@ -1251,7 +1307,9 @@ func leave_replay (state: own State): State =>
   return state
 
 func frame_camera (state: own State) -> (told: Told): State =>
-  if state.mode == $Garage:
+  if passenger state:
+    state.eye := mounted state (told.wide/told.high)
+  else if state.mode == $Garage:
     state.eye := inspection state (told.wide / told.high)
   else if television state:
     state := watch self
@@ -1263,12 +1321,14 @@ func frame_camera (state: own State) -> (told: Told): State =>
 func camera_controls (state: own State) -> (told: Told): State =>
   if (told.pressed & key_eye) != 0:
     if state.mode == $Garage and (told.pressed & (key_start | key_hand | key_gas)) == 0:
-      state.angle := (self + 1) % 3
+      state.angle := (self + 1) % 5
     else if state.tape.playing:
       state.camera := case self of
         3 => 1
         1 => 0
         0 => 2
+        2 => 4
+        4 => 5
         _ => 3
       if state.camera == 3:
         state.spot_from := -1000.0
@@ -1309,7 +1369,7 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
   state.poses := poses state.cars
   let strike = 0.0
   let side = 0.0
-  if onboard state and state.cars.length > 0:
+  if in_car state and state.cars.length > 0:
     let me = state.cars[0]
     let spray = (me.a.water + me.b.water + me.c.water + me.d.water) * 0.25
     let steady = before.length == state.poses.length and not state.eye.cut
@@ -1357,14 +1417,14 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     sub.pressed := tap & key_garage
     sub.held := 0
   else if state.tape.playing:
-    let pick = if state.overlay then hud.playback_pick told.wide told.high told.touch_x told.touch_y else -1.0
+    let (pick,lower) = if state.overlay then hud.playback_pick told.wide told.high told.touch_x told.touch_y else (-1.0,false)
     if (tap & key_reset) != 0:
       state := rewind self
       jumped := true
     else if state.tape.points.length > 0:
       if pick >= 0.0:
         let end = F64.to_f32 state.tape.finish.watch.line
-        let target = min (end - 1.0) (pick * end)
+        let target = replay.target state.tape.marks pick end lower
         let at = replay.locate state.tape.points target
         state := seek self at
         jumped := true
@@ -1452,7 +1512,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     car.x, car.y, car.z, min 0.36 (0.006 / told.dt),
     land.sun_x, land.sun_y, land.sun_z, 0.175,
     // Cockpit, controller feedback and chassis motion, words 28–39.
-    if onboard state then 1.0 else 0.0, me.steer, me.revs, me.speed,
+    // A negative seat code looks through the insides of the world
+    // windows. Only the driver gets the first-person dashboard.
+    if onboard state then 1.0 else if passenger state then -1.0 else 0.0, me.steer, me.revs, me.speed,
     if state.mode == $Racing and not playing then impact else 0.0,
     if state.mode == $Racing and not playing then buzz else 0.0,
     me.throttle, if state.mode == $Racing then me.brake else 0.0,
@@ -1487,12 +1549,12 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 504
+  let condition: #[F32] = Array.with_capacity 552
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   // One identical lever motion for the outside and cockpit views.
   for car in state.cars:
-    condition := self.extend #[U32.to_f32 car.previous, U32.to_f32 car.gear, car.changing, smoothstep 0.0 1.0 car.hand]
+    condition := self.extend #[U32.to_f32 car.previous, U32.to_f32 car.gear, car.changing, smoothstep 0.0 1.0 car.hand.reach]
   // The driver's pair follows the exact same linkage as rain.step.
   // Offset the rivals' motors so they sweep independently.
   for i in 0..state.cars.length:
@@ -1535,6 +1597,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for car in state.cars:
     let hold = car.grip
     condition := self.extend #[hold.left.angle, hold.right.angle, hold.left.open, hold.right.open]
+  for car in state.cars:
+    let look_at = car.gaze
+    condition := self.extend #[look_at.yaw.angle, look_at.pitch.angle, look_at.roll.angle, car.push_long]
+  for car in state.cars:
+    condition := self.extend #[smoothstep 0.0 1.0 car.hand.across, smoothstep 0.0 1.0 car.hand.stroke, car.feet.gas, car.feet.brake]
+  for car in state.cars:
+    condition := self.extend #[car.feet.clutch, smoothstep 0.0 1.0 car.feet.across]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)
@@ -1544,7 +1613,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   if moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
-  if onboard state:
+  if in_car state:
     let (low, high) = body.front_glass me.chassis
     out := parcel self the_water (numbers (rain.patches state.screen (rain.dimensions low high)))
     out := parcel self the_film (numbers (rain.streaks state.screen))
@@ -1597,7 +1666,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let noise = $sound.Noise {
       revs: me.revs * pitch_of_car, gas: me.throttle, speed: me.speed, slip: slide,
       knock: me.knock, turf, spray, shift: me.shift, distance_gain: mine,
-      cabin: onboard state, wiper: rain.swish me.wiper tempo, rain: fall,
+      cabin: in_car state, wiper: rain.swish me.wiper tempo, rain: fall,
       other_revs: other.revs * pitch_of_rival,
       other_gain: level, other_pan: pan * 0.82,
       other_cylinders: fleet.cylinders other.chassis.id,

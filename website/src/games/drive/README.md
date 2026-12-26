@@ -1,7 +1,8 @@
 # Apex Ink · forest rally
 
 Pick any of six cars with the arrows, A and D, keys 1 to 6, the D-pad or
-a tap on its name. C changes the garage view. Start with Enter, Space, the
+a tap on its name. C cycles through three exterior views, a camera facing
+the driver and a view over the shoulder. Start with Enter, Space, the
 accelerator or the Race button. V lets you watch a demonstration. G or D-pad
 down returns to the garage and ends the current race.
 
@@ -27,17 +28,34 @@ the touch pads or a controller. Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. The orange line on the route shows the next 180 m.
-The red and green bars under the rev counter show braking and throttle.
+The red and green bars under the rev counter show brake and throttle
+travel. An amber (!) shows a handbrake application. The foot brake
+operates the rear stop lamps independently.
 
 At the finish, click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
-driver's seat and two chase cameras. H hides the strip, R restarts the
+driver's seat, two chase distances, DRIVER and SHOULDER. H hides the strip, R restarts the
 replay and V returns to the results. The touch pad has the same controls.
 You can still pause the game while watching. Use left and right on the
 keyboard, D-pad or touch pad to jump between highlights. Each jump starts
-a few seconds before a pass or line crossing. Click or tap the progress
-bar to seek elsewhere. Amber dots mark new positions held for at least a
-second. The white ticks mark the end of each lap.
+a few seconds before turn-in, a pass or a line crossing. Amber dots mark
+new positions held for at least a second. White ticks mark lap endings.
+Green flags mark the drift that saved the most time in each quarter of
+each lap. Tap a flag to watch the entry through the exit, or tap anywhere
+on the bar to seek. Unbanked slides leave no flag.
+
+The two passenger cameras are bolted to the car and switch sides
+with the driver. DRIVER shows the steering and gear changes. SHOULDER
+looks past the helmet and out onto the road. Both use the interior mix
+and see the same splashes through the windscreen. A depth test keeps
+the water behind the controls and the driver. The live instrument
+texture, clock covers, shift lights and switches are shared between the
+cockpit and the passenger views. The interior cameras leave the centre
+of the garage view clear. H hides the remaining controls.
+
+The replay wheel shows the actual steering wheel angle after assists.
+It turns green during opposite lock. The number in the hub is the gear.
+The three bars on the right separate the gas, foot brake and handbrake.
 
 [Race timing](timing.sq) starts on green. During the countdown the replay
 shows GRID. The clocks accumulate the simulated driving steps in double
@@ -199,8 +217,39 @@ accepts a continuous position. Neither control reads the racing line.
 The rally rack has a 9.4 to 1 ratio. [rack.sq](rack.sq) moves the hands
 independently. During a long turn, one hand guides the leather while the
 other grips it. Both settle when the driver holds the wheel steady.
-The elbows follow the moving wrists with a fixed arm span. The column
-lever and the fingers use the same path in the exterior and cabin views.
+The palms roll about the rim as the elbows rise, feeding a fresh grip
+before the lower hand reaches the lap. A two-bone solve keeps each cuff
+in line with the forearm. The driver tucks the outer elbow under the
+window on the upstroke, allowing for the narrower 601 door. The column lever and the fingers use the same
+path in the exterior and cabin views.
+
+For the views inside the car and alongside it, the renderer saves all six
+driver poses once per displayed frame. It solves the joints again for the
+previous pose to follow the motion of the hands, controls, feet and helmet
+through temporal filtering and motion blur. A camera cut clears that history.
+
+All six rally builds have an upright handbrake. The inboard hand lets go
+of the wheel, wraps the grip and pivots the lever. If a change follows,
+the driver opens the fingers and reaches straight for the selector.
+Gear changes take priority when the controls overlap. Even a short tap
+can play a complete pull. The tyres respond immediately to the actual
+press and release, independently of the animation. The floor shifter
+has a 42 mm ball, with the centres of the rubber bellows following the
+shaft at each fold. The base stays on the tunnel as the driver changes gear.
+
+[footwell.sq](footwell.sq) fits the suit legs, driving shoes and three
+floor-hinged pedals to the bucket seat. The left foot operates the
+clutch on starts and shifts and disengages it when the driven rear axle
+locks. The right shoe lifts off the accelerator before moving to the
+brake. Braking takes priority in the animation if both pedals are held.
+The 601 pedal box sits 61 mm farther back to clear its front arches.
+
+The eye sits relative to the body, independent of front axle load.
+At speed the driver looks ahead along the road and follows the direction
+of travel during a slide. A damped head turn follows that point. The
+first-person camera follows one fifth of the turn, with the wheel,
+dashboard and mirrors moving in the same frame. The gaze is purely
+visual and does not affect the steering, pace or drift score.
 
 The rear and door mirrors use one live rear camera. The two curved
 glasses reflect different parts of its field as the driver's head moves.
@@ -216,23 +265,35 @@ visual estimates within the published dimensions.
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
 panel. The top of the glass is 72 mm below the crown on the two-tone 601,
 42 mm below on the other cars. The upper rubber seal follows the slope
-of each windscreen and back window.
+of each windscreen and back window. At the base of each pane the
+bonnet or boot curves down to meet the rubber. The host test slices
+each of these panels through the seal to check the clearance.
 
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
 use the foot of the same centre post. The early Golf has a separate front
 quarter light. The E30 reverses the rake of the rear window at the sill.
+
 The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
 raised lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
 follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
 See the side view of the three-door on pages 6–7, the raised lamps on
 8–9 and the hatch on 15. The lights stay raised throughout the stage.
+
+[bmw.sq](bmw.sq) uses the slim steel bumpers, smaller paired lights
+and shallow rear clusters in [325i A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
+The two rows of indicators turn around each rear wing. The boot
+carries a raised metal badge.
+
 The pinched grille, two chrome quarter bumpers and side stripe in
 [escort.sq](escort.sq) follow [the Mk I RS2000](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg).
 The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
-shows the boot vents and inset tail lamps. The short bumpers, two main beams, narrow pillars and sloped rear lamps
+shows the boot vents and inset tail lamps.
+
+The short bumpers, two main beams, narrow pillars and sloped rear lamps
 in [golf.sq](golf.sq) follow [Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
+
 The short roof, rounded quarter glass and two side inserts of the 205
 follow the white car on the first spread of the 1985 brochure.
 [peugeot.sq](peugeot.sq) builds the sloped main lamps, painted grille
@@ -240,9 +301,18 @@ and separate yellow driving lights. The rear glass ends above a sloping
 hatch, a ribbed insert and early wraparound amber lights. The number
 plates are fictional. Proportions and trim details are visual estimates.
 
-[crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
-for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms
-and individual fingers. Each grip follows the oval cross-section of the
+[crew.sq](crew.sq) builds the seated driver and steering assembly.
+[bucket.sq](bucket.sq) shapes the two reclined seats. Each shoulder strap
+runs from the central release over the driver's suit, through a radiused
+slot and around the crossbar. [suit.sq](suit.sq) builds the webbing,
+adjusters and stitched collar in seat coordinates so the same harness
+can switch driving sides.
+
+[helmet.sq](helmet.sq) forms the shell, gasket, smoked visor and catches.
+Each driver wears their car number on the helmet. [driver.sq](driver.sq) makes the sleeves, palms and
+individual fingers at two resolutions. Both views use [steering.glsl](shaders/steering.glsl)
+to solve the 317 mm upper arm and 307 mm forearm from the hand positions.
+The sleeve wraps around their shared elbow. Each grip follows the oval cross-section of the
 rim, including the thicker pads behind the spokes. The cuff, woven strap
 and embroidered tab curve around the same wrist. Three joints in each
 finger open before the wrist clears the rim. The shifting hand closes on
@@ -683,6 +753,23 @@ are trimmed, levelled and filtered for a helmet intercom. The engine
 drops a few decibels during each call. Cues in the mixer's tenth word
 are 1–6 left, 7–12 right, 13–16 countdown, 17 final lap, 18 finish.
 Zero means no new call, −1 silences the intercom.
+
+## Car detail at a distance
+
+The full-size body is available as soon as the guest builds it. With the
+driver's camera, [the index buffer](elements.ts) skips bodywork behind the
+bonnet cut while keeping both articulated wipers. It shares the vertex
+buffer with the exterior views.
+
+A background worker uses [meshoptimizer](meshoptimizer-MIT.txt) to build
+a second set of triangles for each rival's body and helmet. It keeps the
+same vertex positions, the steering, levers, wipers, lamps and plates.
+The renderer projects the [error estimate](distance.ts) onto the near end
+of the car through the current lens. It switches down at 0.68 render pixels
+and back up at 0.83 pixels. Close passes, the player's car and the animated
+arms use the full mesh. If workers are unavailable the full mesh stays in use.
+The simplified closed shells used for shadows, reflections and very
+distant traffic come from [body.sq](body.sq).
 
 ## Working on the race
 

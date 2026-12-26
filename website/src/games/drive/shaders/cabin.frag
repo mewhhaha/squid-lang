@@ -348,18 +348,7 @@ void main() {
   }
   if (kind == 6u) {
     float stepAt = float(made.w) / 255.0;
-    vec3 lamp = mix(vec3(0.23,1.0,0.54),vec3(1.0,0.57,0.03),step(0.55,stepAt));
-    if (stepAt > 0.80) lamp = vec3(1.0,0.16,0.02);
-    float lit = step(mix(cluster.y * 0.47, cluster.y - 450.0, stepAt), driver.z);
-    if (start_lights > 0.0) {
-      lamp = vec3(1.0,0.10,0.04);
-      lit = step(stepAt * 4.0 + 0.5, start_lights);
-    }
-    if (start_lights < 0.0) {
-      lamp = vec3(0.23,1.0,0.54);
-      lit = 1.0;
-    }
-    result = vec4(lamp * (0.18 + 0.82 * lit),1.0);
+    result = vec4(shift_light(stepAt,driver.z,cluster.y),1.0);
     return;
   }
   vec3 light = sun.xyz;

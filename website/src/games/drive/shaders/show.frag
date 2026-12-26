@@ -62,14 +62,18 @@ void main() {
   float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
   vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
   vec2 centre;
-  vec4 bead = driver.x > 0.5 ? water_lens(uv,centre) : vec4(0);
+  vec4 bead = driver.x != 0.0 ? water_lens(uv,centre) : vec4(0);
   vec2 px = size.zw;
   vec2 mid = uv - 0.5;
   // Glass bends red and blue a little differently towards the edge.
   vec2 fringe = mid * dot(mid, mid) * 0.0035;
   vec3 c = vec3(look(uv - fringe).r, look(uv).g, look(uv + fringe).b);
   vec3 soft = (look(uv + vec2(px.x, 0.0)) + look(uv - vec2(px.x, 0.0)) + look(uv + vec2(0.0, px.y)) + look(uv - vec2(0.0, px.y))) * 0.25;
-  vec3 crisp = c + (c - soft) * 0.38;
+  // Sharpen gravel and bark without a dark fringe around rooflines,
+  // lettering or thin branches against the bright sky.
+  vec3 contrast = abs(c-soft)/(c+soft+0.014);
+  float line = max(contrast.x,max(contrast.y,contrast.z));
+  vec3 crisp = c + (c - soft) * (0.41*(1.0-smoothstep(0.065,0.39,line)));
   c = clamp(crisp, min(c, soft) * 0.6, max(c, soft) * 1.35);
   if (bead.z > 0.0) {
     vec3 drop = through_water(c,uv,bead);

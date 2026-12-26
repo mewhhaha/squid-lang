@@ -626,6 +626,14 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
             return container, Error.none;
         }
     }
+    if at > 0 && !f.exported && !(g.s.has_rt && mayFork(g, f)) &&
+        isMutableOwnerTag(tagOf(g, container.ty)) && !g.types.arrayFrozen(container.ty) &&
+        !squid_check_storage_types::isShared(m.types, container_core_ty) {
+        let rb = localRef(m, info.root);
+        if rb != 0 && (isUniqueOwned(g, f, rb) || isUniqueBoxed(g, f, rb)) {
+            recordMutableScoped(g, f, container);
+        }
+    }
     let address, error = elementAddress(g, f, container, index, id, container_core_ty, true, proven);
     if error != Error.none { return neverVal(), error; }
     checkMutableOwner(g, f, container);
@@ -866,8 +874,16 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
     let offset, error = fieldOffset(g, f, record_ty, position, id);
     if error != Error.none { return neverVal(), error; }
     let field_ty = g.types.recordField(record_ty, position).ty;
-    let old, error = readFlat(g, f, w(g, value, 0), offset, field_ty, id);
-    if error != Error.none { return neverVal(), error; }
+    let cached_fv = findCheckedFieldVal(f, w(g, value, 0), offset, field_ty);
+    var old = Val {};
+    if cached_fv >= 0 {
+        old = f.checked_field_vals[cached_fv].val;
+    } else {
+        let read_v, rerr = readFlat(g, f, w(g, value, 0), offset, field_ty, id);
+        if rerr != Error.none { return neverVal(), rerr; }
+        old = read_v;
+        recordCheckedFieldVal(f, w(g, value, 0), offset, old);
+    }
     let prev_nested_noop = f.boxed_noop_alias;
     var replacement, error = updateAt(g, f, id, old, at + 1);
     f.boxed_noop_alias = prev_nested_noop;
@@ -906,7 +922,18 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
             if nerr != Error.none { return neverVal(), nerr; }
         }
         let written = writeFlat(g, f, w(g, value, 0), offset, replacement, id);
-        f.checked_field_vals_len = 0;
+        if f.checked_field_vals_len != 0 {
+            var fout: i64 = 0;
+            for fi in 0..f.checked_field_vals_len {
+                let entry = f.checked_field_vals[fi];
+                if entry.offset != offset {
+                    f.checked_field_vals[fout] = entry;
+                    fout += 1;
+                }
+            }
+            f.checked_field_vals_len = fout;
+        }
+        recordCheckedFieldVal(f, w(g, value, 0), offset, replacement);
         if written != Error.none { return neverVal(), written; }
         return value, Error.none;
     }
@@ -2606,6 +2633,12 @@ fn unwrapVariant(g: Generator&, f: const Fn&, value: Val, tag: u32, id: u32) -> 
             lset(g, ptr);
             return readOutlinedPayload(g, f, ptr, payload_ty, id);
         }
+        if offset == 0 {
+            let copied, cerr = copiedBox(g, f, payload_ty, id);
+            if cerr == Error.none && copied {
+                return Val { payload_ty, value.start, value.len }, Error.none;
+            }
+        }
         return readFlat(g, f, w(g, value, 0), offset, payload_ty, id);
     }
     if cases.len == 1 { return Val { payload_ty, value.start, value.len }, Error.none; }
@@ -2793,7 +2826,7 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         var cache_off: u32 = 0;
         var field_val = neverVal();
         var error = Error.none;
-        if record.len == 1 && (ftag == wasmty::Tag.array || ftag == wasmty::Tag.view) {
+        if record.len == 1 && (ftag == wasmty::Tag.array || ftag == wasmty::Tag.view || ftag == wasmty::Tag.packed || ftag == wasmty::Tag.seq) {
             let rec_boxed, rberr = isBoxed(g, f, record.ty, id);
             if rberr == Error.none && rec_boxed {
                 let foff, foerr = fieldOffset(g, f, record.ty, position, id);

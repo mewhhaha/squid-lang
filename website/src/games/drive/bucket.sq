@@ -1,0 +1,163 @@
+// A pair of reclined glass-fibre seats. Both openings pass right
+// through the back to the harness bar. All dimensions in metres.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, corner, oriented, quad, rod, stuff, weave } from "./shape"
+
+const right = vec 1.0 0.0 0.0
+const up = vec 0.0 1.0 0.0
+const front = vec 0.0 0.0 1.0
+const shell = stuff 0x191c24 0.37 0.08 shape.plain 0.82
+const alcantara = stuff 0x29303c 0.86 0.0 shape.cloth 0.86
+const rib = stuff 0x15181f 0.82 0.0 shape.cloth 0.74
+const rim = stuff 0x373a40 0.38 0.15 shape.plain 0.78
+const inside = stuff 0x0b0c11 0.61 0.0 shape.plain 0.72
+const thread = stuff 0xc04928 0.77 0.0 shape.cloth 0.79
+const bright = stuff 0xb7b6ac 0.30 0.84 shape.plain 0.88
+
+func back (x: F32) -> (h: F32): Vec3 => vec x h (-0.386-0.24*(h-0.946))
+
+// The perimeter starts on the rectangular panel, rounds over the
+// moulded insert, goes through the slot then flares at the rear.
+func opening (out: own Shape) -> (x: F32): Shape =>
+  let profile = #[
+    (0.065,0.048,0.042,0.0,1.0,alcantara),
+    (0.062,0.034,0.042,0.0,1.0,alcantara),
+    (0.060,0.032,0.045,0.62,0.78,rim),
+    (0.058,0.030,0.046,0.0,1.0,rim),
+    (0.052,0.024,0.045,-0.42,0.90,rim),
+    (0.049,0.021,0.041,-0.92,0.39,inside),
+    (0.049,0.021,0.001,-0.92,-0.39,inside),
+    (0.052,0.024,-0.003,-0.42,-0.90,rim),
+    (0.058,0.030,-0.004,0.0,-1.0,rim),
+    (0.060,0.032,-0.003,0.62,-0.78,rim),
+    (0.062,0.034,0.0,0.0,-1.0,shell),
+    (0.065,0.048,0.0,0.0,-1.0,shell),
+  ]
+  let first = out.count
+  for i in 0..profile.length:
+    let (a,b,z,side,face,made) = profile[i]
+    for j in 0u32..25u32:
+      let (s,c) = sin_cos (U32.to_f32 (j%24)*0.261799388)
+      let rect = i == 0 or i+1 == profile.length
+      let radius = if rect then max (abs s) (abs c) else sqrt (sqrt (s*s*s*s+c*c*c*c))
+      let p = back (x+a*c/radius) (0.946+b*s/radius) + front*z
+      let edge = (vec (c*c*c/a) (s*s*s/b) 0.0).normalized
+      let n = edge*side + vec 0.0 (face*0.24) face
+      out := corner self p n p.x p.y made
+  return weave out first profile.length 25 false
+
+// From hips to shoulders the outer wings turn forward around the
+// ribs. At the top the sides taper in and curl around the head pad.
+const lower: #[(F32,F32,F32)] = #[
+  (0.350,0.190,0.018),(0.420,0.202,0.035),(0.510,0.204,0.047),
+  (0.553,0.205,0.062),(0.617,0.215,0.108),(0.704,0.220,0.128),
+  (0.811,0.224,0.126),(0.855,0.222,0.091),(0.882,0.218,0.044),
+  (0.898,0.212,0.0),
+]
+const upper: #[(F32,F32,F32)] = #[
+  (0.994,0.212,0.0),(1.012,0.208,0.019),(1.040,0.191,0.036),
+  (1.087,0.163,0.041),(1.136,0.151,0.033),(1.174,0.144,0.027),
+  (1.195,0.133,0.021),(1.211,0.110,0.013),(1.218,0.083,0.005),
+  (1.221,0.040,0.0),
+]
+
+func profile (x: F32) -> (section: (F32,F32,F32)) -> (u: F32) -> (face: F32): Vec3 =>
+  let (h,w,depth) = section
+  let wing = abs u
+  let sweep = smoothstep 0.547 1.029 wing
+  let roll = smoothstep 0.924 1.0 wing
+  let lip = sweep - roll*face*0.11
+  return back (x+w*u) h + front*(0.042*face+depth*lip)
+
+func panel (out: own Shape) -> (x: F32) -> (path: #[(F32,F32,F32)]): Shape =>
+  if path.length < 2:
+    return out
+  let widths = #[-1.0,-0.967,-0.927,-0.851,-0.752,-0.656,-0.547,0.0,0.547,0.656,0.752,0.851,0.927,0.967,1.0]
+  for face in #[0.0,1.0]:
+    let first = out.count
+    for i in 0..path.length:
+      let row = path[i]
+      for k in 0..widths.length:
+        let u = widths[k]
+        let p = profile x row u face
+        let a = profile x row widths[max 1 k-1] face
+        let b = profile x row widths[min (widths.length-1) (k+1)] face
+        let c = profile x (if i > 0 then path[i-1] else row) u face
+        let d = profile x (if i+1 < path.length then path[i+1] else row) u face
+        let n = (b-a).cross (d-c) * (face*2.0-1.0)
+        let made = if face == 0.0 then shell else if abs u > 0.851 then rib else alcantara
+        out := corner self p n (u*0.5+0.5) p.y made
+    out := weave self first path.length widths.length (face == 0.0)
+  for side in #[-1.0,1.0]:
+    for i in 1..path.length:
+      let a = path[i-1]
+      let b = path[i]
+      let q = if side < 0.0 then 1.0 else 0.0
+      out := quad self (profile x a side q) (profile x b side q) (profile x b side (1.0-q)) (profile x a side (1.0-q)) shell
+      let u = side*0.927
+      out := shape.beading self (profile x a u 1.0) (profile x b u 1.0) 0.0026 0.0026 5 thread
+  let (start,_,_) = path[0]
+  let (h,w,_) = if start > 0.9 then path[path.length-1] else path[0]
+  let a = back (x-w) h
+  let b = back (x+w) h
+  let depth = front*0.042
+  return if h > 0.9 then quad out b a (a+depth) (b+depth) shell else quad out a b (b+depth) (a+depth) shell
+
+// Flat webs joining the two radiused inserts. Only the outboard
+// edges need a return across the thickness of the fibreglass.
+func bridge (out: own Shape) -> (x: F32) -> (w: F32) -> (side: F32): Shape =>
+  let a = back (x-w) 0.898
+  let b = back (x+w) 0.898
+  let c = back (x+w) 0.994
+  let d = back (x-w) 0.994
+  let z = front*0.042
+  out := quad self a d c b shell
+  out := quad self (a+z) (b+z) (c+z) (d+z) alcantara
+  if side < 0.0:
+    out := quad self a (a+z) (d+z) d shell
+  if side > 0.0:
+    out := quad self b c (c+z) (b+z) shell
+  return out
+
+func seat (out: own Shape) -> (x: F32): Shape =>
+  out := panel self x lower
+  out := panel self x upper
+  let rise = vec 0.0 0.048 (-0.01152)
+  let centre = back x 0.946 + front*0.021
+  out := bridge self x 0.046 0.0
+  let slope = rise.normalized
+  let normal = right.cross slope
+  let pad = stuff 0x313947 0.83 0.0 shape.cloth 0.93
+  out := oriented self (back x 1.099+front*0.071) right slope 0.131 0.096 0.039 0.047 0.10 6 pad
+  for i in 0u32..4u32:
+    let h = 0.492 + U32.to_f32 i * 0.116
+    let at = back x h + normal*0.056
+    out := oriented self at right slope 0.151 0.062 0.031 0.030 0.0 4 alcantara
+  // Leave two channels between the hip pads and bolsters for the
+  // short straps, with the runners mounted directly on the carpet.
+  let pan = vec x 0.327 0.002
+  out := shape.rounded self pan 0.214 0.025 0.262 0.022 shell
+  for i in 0u32..3u32:
+    let z = U32.to_f32 i * 0.153 - 0.132
+    let p = vec x (0.376+0.078*z) z
+    out := oriented self p right front 0.175 0.083 0.042 0.035 0.0 4 alcantara
+  for side in #[-1.0,1.0]:
+    out := opening self (x+side*0.111)
+    out := bridge self (x+side*0.194) 0.018 side
+    let top = centre + right*(side*0.203) + front*0.023
+    out := rod self (top-up*0.048+front*0.01152) (top+up*0.048-front*0.01152) 0.0022 0.0022 5 thread
+    let base = vec (x+side*0.207) 0.430 0.075
+    out := oriented self base up front 0.099 0.190 0.031 0.078 0.05 5 rib
+    let rail = vec (x+side*0.157) 0.284 0.005
+    out := shape.rounded self rail 0.018 0.020 0.218 0.006 inside
+    for end in #[-1.0,1.0]:
+      let bolt = pan + right*(side*0.212) + front*(0.174*end)
+      out := rod self bolt (bolt+right*(side*0.007)) 0.011 0.010 6 bright
+  return out
+
+// Share the geometry across all six cars with the driver's suit.
+pub func pair (out: own Shape): Shape =>
+  out := seat self (-0.317)
+  return seat out 0.317

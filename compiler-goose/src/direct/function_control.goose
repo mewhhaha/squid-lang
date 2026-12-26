@@ -807,6 +807,147 @@ fn tryIfShortCircuitBreak(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     return unitVal(), true, Error.none;
 }
 
+// Returns true if executing `id` always diverges (return, break, or panic).
+recursive fn stmtAlwaysDiverges(m: const Module&, id: u32, depth: i64 = 0) -> bool {
+    if id == 0 || depth > 8 { return false; }
+    let n = m.node(id);
+    match n.tag {
+        return_, break_, panic => { return true; },
+        suite, block_ => {
+            if n.tag == core::Tag.block_ && n.c != 0 { return false; }
+            let ch = m.children(id);
+            if ch.len == 0 { return false; }
+            return stmtAlwaysDiverges(m, ch[ch.len - 1], depth + 1);
+        },
+        if_stmt => {
+            return n.c != 0 && stmtAlwaysDiverges(m, n.b, depth + 1) && stmtAlwaysDiverges(m, n.c, depth + 1);
+        },
+        _ => { return false; },
+    }
+}
+
+recursive fn collectOrTerms(m: const Module&, id: u32, out: u32[16]&, len: i64&) -> bool {
+    if id == 0 || len >= 16 { return false; }
+    let n = m.node(id);
+    if n.tag == core::Tag.logical && n.op == core::Op.or_ {
+        return collectOrTerms(m, n.a, out, len) && collectOrTerms(m, n.b, out, len);
+    }
+    out[len] = id;
+    len += 1;
+    return true;
+}
+
+// Short-circuit `if (c1 or c2 or ... or ck) then <diverging_body>` without
+// duplicating `body` or popping checked array/view/bound facts from `c2..ck`.
+fn tryIfShortCircuitDiverge(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
+    var terms: u32[16] = [0; 16];
+    var terms_len: i64 = 0;
+    var body_id: u32 = 0;
+    var cond_id: u32 = 0;
+    {
+        let m .= g.units[f.unit - 1];
+        let n = m.node(id);
+        if n.tag != core::Tag.if_stmt || n.c != 0 || m.branchMerges(id).len != 0 {
+            return neverVal(), false, Error.none;
+        }
+        if isBreakBody(m, n.b) || !stmtAlwaysDiverges(m, n.b) {
+            return neverVal(), false, Error.none;
+        }
+        let cn = m.node(n.a);
+        if cn.tag != core::Tag.logical || cn.op != core::Op.or_ {
+            return neverVal(), false, Error.none;
+        }
+        if !collectOrTerms(m, n.a, terms, terms_len) || terms_len < 2 {
+            return neverVal(), false, Error.none;
+        }
+        // Skip trivial pure branchless range tests (handled by logical range folding).
+        var all_branchless = true;
+        for ti in 1..terms_len {
+            if !isPureBranchlessLogicalRhs(g, f, m, terms[ti]) {
+                all_branchless = false;
+                break;
+            }
+        }
+        if all_branchless { return neverVal(), false, Error.none; }
+        cond_id = n.a;
+        body_id = n.b;
+    }
+    var saved_ce: CheckedElem[8] = [CheckedElem {}; 8];
+    let saved_ce_len = f.checked_elems_len;
+    for ci in 0..saved_ce_len { saved_ce[ci] = f.checked_elems[ci]; }
+
+    let outer_depth = f.depth;
+    let done_d = open(g, f, OP_block);
+    let fail_d = open(g, f, OP_block);
+    var fell_through = true;
+    for ti in 0..terms_len {
+        let tv, terr = pushCondition(g, f, terms[ti], ti > 0);
+        if terr != Error.none { return tv, true, terr; }
+        if tv.ty == wasmty::never {
+            fell_through = false;
+            break;
+        }
+        br(g, f, OP_br_if, fail_d);
+        recordCondBounds(g, f, g.units[f.unit - 1], terms[ti], true);
+    }
+    if fell_through {
+        recordCondBounds(g, f, g.units[f.unit - 1], cond_id, true);
+        br(g, f, OP_br, done_d);
+    }
+    let snap_arrays = f.checked_arrays;
+    let snap_arrays_len = f.checked_arrays_len;
+    let snap_grows = f.checked_grows;
+    let snap_grows_len = f.checked_grows_len;
+    let snap_views = f.checked_views;
+    let snap_views_len = f.checked_views_len;
+    let snap_pviews = f.proven_views;
+    let snap_pviews_len = f.proven_views_len;
+    let snap_pools = f.checked_pools;
+    let snap_pools_len = f.checked_pools_len;
+    let snap_fields = f.checked_field_vals;
+    let snap_fields_len = f.checked_field_vals_len;
+    let snap_bounds = f.checked_bounds;
+    let snap_bounds_len = f.checked_bounds_len;
+    let snap_le = f.checked_le;
+    let snap_le_len = f.checked_le_len;
+    let snap_ge = f.checked_ge_const;
+    let snap_ge_len = f.checked_ge_const_len;
+    let snap_masks = f.checked_masks;
+    let snap_masks_len = f.checked_masks_len;
+    close(g, f);
+    let bval, berr = stmt(g, f, body_id);
+    if berr != Error.none { return bval, true, berr; }
+    close(g, f);
+    if fell_through && bval.ty == wasmty::never {
+        f.checked_arrays = snap_arrays;
+        f.checked_arrays_len = snap_arrays_len;
+        f.checked_grows = snap_grows;
+        f.checked_grows_len = snap_grows_len;
+        f.checked_views = snap_views;
+        f.checked_views_len = snap_views_len;
+        f.proven_views = snap_pviews;
+        f.proven_views_len = snap_pviews_len;
+        f.checked_pools = snap_pools;
+        f.checked_pools_len = snap_pools_len;
+        f.checked_field_vals = snap_fields;
+        f.checked_field_vals_len = snap_fields_len;
+        f.checked_bounds = snap_bounds;
+        f.checked_bounds_len = snap_bounds_len;
+        f.checked_le = snap_le;
+        f.checked_le_len = snap_le_len;
+        f.checked_ge_const = snap_ge;
+        f.checked_ge_const_len = snap_ge_len;
+        f.checked_masks = snap_masks;
+        f.checked_masks_len = snap_masks_len;
+        promoteCheckedFactsTo(f, done_d, outer_depth);
+        f.checked_elems_len = saved_ce_len;
+        for ci in 0..saved_ce_len { f.checked_elems[ci] = saved_ce[ci]; }
+    } else {
+        f.checked_elems_len = 0;
+    }
+    return unitVal(), true, Error.none;
+}
+
 // 5A: Collect unconditional `arr[idx]` reads inside a pure comparison condition.
 recursive fn collectUncondCondReads(
     m: const Module&,
@@ -1074,6 +1215,9 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let sc_val, sc_done, sc_err = tryIfShortCircuitBreak(g, f, id);
     if sc_err != Error.none { return sc_val, sc_err; }
     if sc_done { return sc_val, Error.none; }
+    let sd_val, sd_done, sd_err = tryIfShortCircuitDiverge(g, f, id);
+    if sd_err != Error.none { return sd_val, sd_err; }
+    if sd_done { return sd_val, Error.none; }
     let sel_val, converted, sel_err = tryIfSelectConvert(g, f, id);
     if sel_err != Error.none { return sel_val, sel_err; }
     if converted { return sel_val, Error.none; }
@@ -1117,8 +1261,14 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     let incoming_arrays = f.checked_arrays;
     let incoming_arrays_len = f.checked_arrays_len;
+    let incoming_grows = f.checked_grows;
+    let incoming_grows_len = f.checked_grows_len;
     let incoming_views = f.checked_views;
     let incoming_views_len = f.checked_views_len;
+    let incoming_pviews = f.proven_views;
+    let incoming_pviews_len = f.proven_views_len;
+    let incoming_pools = f.checked_pools;
+    let incoming_pools_len = f.checked_pools_len;
     let incoming_fields = f.checked_field_vals;
     let incoming_fields_len = f.checked_field_vals_len;
     let incoming_bounds = f.checked_bounds;
@@ -1189,8 +1339,14 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     popCheckedArraysAt(f, opened);
     let then_arrays = f.checked_arrays;
     let then_arrays_len = f.checked_arrays_len;
+    let then_grows = f.checked_grows;
+    let then_grows_len = f.checked_grows_len;
     let then_views = f.checked_views;
     let then_views_len = f.checked_views_len;
+    let then_pviews = f.proven_views;
+    let then_pviews_len = f.proven_views_len;
+    let then_pools = f.checked_pools;
+    let then_pools_len = f.checked_pools_len;
     let then_fields = f.checked_field_vals;
     let then_fields_len = f.checked_field_vals_len;
     let then_bounds = f.checked_bounds;
@@ -1205,8 +1361,14 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     // arm. Keep only descriptors valid on every continuing path at the join.
     f.checked_arrays = incoming_arrays;
     f.checked_arrays_len = incoming_arrays_len;
+    f.checked_grows = incoming_grows;
+    f.checked_grows_len = incoming_grows_len;
     f.checked_views = incoming_views;
     f.checked_views_len = incoming_views_len;
+    f.proven_views = incoming_pviews;
+    f.proven_views_len = incoming_pviews_len;
+    f.checked_pools = incoming_pools;
+    f.checked_pools_len = incoming_pools_len;
     f.checked_field_vals = incoming_fields;
     f.checked_field_vals_len = incoming_fields_len;
     f.checked_bounds = incoming_bounds;
@@ -1304,8 +1466,14 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if !else_falls {
         f.checked_arrays = then_arrays;
         f.checked_arrays_len = then_arrays_len;
+        f.checked_grows = then_grows;
+        f.checked_grows_len = then_grows_len;
         f.checked_views = then_views;
         f.checked_views_len = then_views_len;
+        f.proven_views = then_pviews;
+        f.proven_views_len = then_pviews_len;
+        f.checked_pools = then_pools;
+        f.checked_pools_len = then_pools_len;
         f.checked_field_vals = then_fields;
         f.checked_field_vals_len = then_fields_len;
         f.checked_bounds = then_bounds;
@@ -1330,6 +1498,18 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
         f.checked_arrays_len = out;
+        var grow_out: i64 = 0;
+        for at in 0..f.checked_grows_len {
+            let right = f.checked_grows[at];
+            for left in then_grows[..then_grows_len] {
+                if left.slot == right.slot && left.generation == right.generation && left.entry == right.entry {
+                    f.checked_grows[grow_out] = right;
+                    grow_out += 1;
+                    break;
+                }
+            }
+        }
+        f.checked_grows_len = grow_out;
         var vout: i64 = 0;
         for at in 0..f.checked_views_len {
             let right = f.checked_views[at];
@@ -1343,6 +1523,33 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
         f.checked_views_len = vout;
+        var pvout: i64 = 0;
+        for at in 0..f.proven_views_len {
+            let right = f.proven_views[at];
+            for left in then_pviews[..then_pviews_len] {
+                if left.slot == right.slot && left.generation == right.generation &&
+                    left.start == right.start && left.length == right.length {
+                    f.proven_views[pvout] = right;
+                    pvout += 1;
+                    break;
+                }
+            }
+        }
+        f.proven_views_len = pvout;
+        var pout: i64 = 0;
+        for at in 0..f.checked_pools_len {
+            let right = f.checked_pools[at];
+            for left in then_pools[..then_pools_len] {
+                if left.unit == right.unit && left.binding == right.binding && left.ty == right.ty &&
+                    left.slot == right.slot && left.generation == right.generation &&
+                    left.base == right.base && left.length == right.length {
+                    f.checked_pools[pout] = right;
+                    pout += 1;
+                    break;
+                }
+            }
+        }
+        f.checked_pools_len = pout;
         var fout: i64 = 0;
         for at in 0..f.checked_field_vals_len {
             let right = f.checked_field_vals[at];
@@ -4130,6 +4337,9 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if error != Error.none { if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } return neverVal(), error; }
     }
     s.labels.resize(mark);
+    if last.ty != wasmty::never && !is_region && !is_do_block && !use_flat && g.s.slots[result].deliver_count == 0 {
+        promoteCheckedFactsTo(f, depth, depth - 1);
+    }
     close(g, f);
     restoreArrays(g, f, held);
     if use_flat {
@@ -5604,6 +5814,26 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         let left = leaveHandles(g, f, label.depth);
         if left != Error.none { return neverVal(), left; }
+        if f.promote_tail_return_depth != 0 &&
+            (label.depth == f.promote_tail_return_depth ||
+             (label.target == f.inlined_body_root && label.depth == f.promote_tail_return_depth + 1)) &&
+            n.c == 0 && !releases && f.handles_len == 0 && g.s.slots[label.result].deliver_count == 1 &&
+            f.depth >= label.depth && (f.depth - label.depth) == ((g.s.labels.len - 1 - at) as u32) {
+            var clean_enclosing = true;
+            var li = at + 1;
+            while li < g.s.labels.len {
+                let enc = g.s.labels[li];
+                if enc.kind != emit::LabelKind.block_ || enc.escape_barrier || g.s.slots[enc.result].deliver_count != 0 {
+                    clean_enclosing = false;
+                    break;
+                }
+                li += 1;
+            }
+            if clean_enclosing {
+                propagateValOwnerFacts(g, f, value, g.s.slots[label.result].value);
+                promoteCheckedFactsTo(f, label.depth, label.depth - 1);
+            }
+        }
         br(g, f, OP_br, label.depth);
         return neverVal(), Error.none;
     }
@@ -10076,7 +10306,7 @@ fn isCheckReadContainer(m: const Module&, tid: TId) -> bool {
     }
     return false;
 }
-fn pureFunctionArrow(m: const Module&, raw_ty: u32) -> bool, bool, u32 {
+fn pureFunctionArrow(m: const Module&, raw_ty: u32, allow_open_tail: bool = false) -> bool, bool, u32 {
     if raw_ty == 0 || raw_ty >= m.types.nodes.len { return false, false, 0; }
     var cur = raw_ty;
     var steps: i64 = 0;
@@ -10090,16 +10320,16 @@ fn pureFunctionArrow(m: const Module&, raw_ty: u32) -> bool, bool, u32 {
     if fn_node.c != 0 {
         if fn_node.c >= m.types.effects.rows.len { return false, false, 0; }
         let row = m.types.effects.rows[fn_node.c];
-        if row.labels.len != 0 || row.tail != effects::Tail.closed { return false, false, 0; }
+        if row.labels.len != 0 || (!allow_open_tail && row.tail != effects::Tail.closed) { return false, false, 0; }
     }
     let takes_own = fn_node.a != 0 && fn_node.a < m.types.nodes.len && m.types.node(fn_node.a).tag == types::Tag.usage;
     return true, takes_own, fn_node.b;
 }
 
 // `resized` every direct local `Tag.array` binding that may be pushed/popped/truncated.
-recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, resized: u32[16]&, resized_len: i64&, left: i64&) -> bool {
+recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, resized: u32[16]&, resized_len: i64&, left: i64&, allow_open_tail: bool = false) -> bool {
     fn scan(node: u32) -> bool {
-        return scanLoopResize(g, m, env, node, resized, resized_len, left);
+        return scanLoopResize(g, m, env, node, resized, resized_len, left, allow_open_tail);
     }
     if id == 0 { return true; }
     if left <= 0 { return false; }
@@ -10159,6 +10389,22 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
             if receiver_ty == types::Tag.record || receiver_ty == types::Tag.product {
                 return scan(n.a);
             }
+            let lowered_recv, lrok = lowerInEnv(g, m, m.typeOf(n.a), env);
+            if lrok {
+                let ltag = tagOf(g, lowered_recv);
+                if ltag == wasmty::Tag.record && proj.field != 0 && g.types.findField(lowered_recv, proj.field) >= 0 {
+                    return scan(n.a);
+                }
+                if ltag == wasmty::Tag.nominal && proj.field != 0 {
+                    let cases, cerr = g.types.variants(lowered_recv);
+                    if cerr == Error.none && cases.len == 1 {
+                        let pay = g.types.variant_payloads[cases.payloads];
+                        if tagOf(g, pay) == wasmty::Tag.record && g.types.findField(pay, proj.field) >= 0 {
+                            return scan(n.a);
+                        }
+                    }
+                }
+            }
             let receiver_local = localRef(m, n.a);
             if receiver_local != 0 {
                 let spelling = m.fieldSpelling(proj.field);
@@ -10171,12 +10417,11 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
         scalar, associated, logical => {
             if n.tag == core::Tag.associated && n.op == core::Op.none {
                 let sp = m.fieldSpelling(n.c);
+                if sp.present && (sp.value == "length" || readsElement(g, m, n.a, n.c, env, true)) {
+                    return scan(n.a) && scan(n.b);
+                }
                 let recv_b = localRef(m, n.a);
                 if sp.present && recv_b != 0 && isCheckMutableContainer(m, m.typeOf(n.a)) {
-                    if sp.value == "length" || readsElement(g, m, n.a, n.c, env, true) {
-                        return scan(n.a) &&
-                            scan(n.b);
-                    }
                     let owner, _ = resizedReceiver(g, m, id, env);
                     if owner != 0 {
                         if !addResizedSet(resized, resized_len, recv_b) { return false; }
@@ -10273,7 +10518,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
             // resize arrays passed to its `own` parameters.
             var cur_ty = call.callee_type;
             for pi in 0..call.arguments.len {
-                let is_pure, takes_own, next_ty = pureFunctionArrow(m, cur_ty);
+                let is_pure, takes_own, next_ty = pureFunctionArrow(m, cur_ty, allow_open_tail);
                 if !is_pure { return false; }
                 if takes_own {
                     let arg_id = call.arguments[pi];
@@ -10305,7 +10550,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
             }
             // A pure function value (no effects, not a `once` closure) can only
             // resize an argument passed to an `own` parameter.
-            let is_pure, takes_own, _ = pureFunctionArrow(m, m.typeOf(n.a));
+            let is_pure, takes_own, _ = pureFunctionArrow(m, m.typeOf(n.a), allow_open_tail);
             if is_pure {
                 if takes_own {
                     let arg_b = localRef(m, n.b);
@@ -11743,7 +11988,7 @@ recursive fn tryEmitForeverSimdWindowLoop(
                     let step, serr = stride(g, f, elem_ty, id);
                     if serr == Error.none {
                         let arr_base, arr_len = ensureCheckedArray(g, f, wav);
-                        checkViewExtent(g, f, w(g, wav, 2), w(g, wav, 3), arr_len, id);
+                        ensureViewExtent(g, f, w(g, wav, 0), w(g, wav, 1), w(g, wav, 2), w(g, wav, 3), arr_len, id);
                         let vbase = emitOffsetAddress(g, f, arr_base, w(g, wav, 2), step);
                         recordCheckedView(f, w(g, wav, 0), w(g, wav, 1), w(g, wav, 2), w(g, wav, 3), vbase);
                     }
@@ -21898,9 +22143,7 @@ fn hoistViewCheck(g: Generator&, f: Fn&, view: Val, id: u32) {
     lget(g, length);
     let filled = open(g, f, OP_if_);
     let array_base, array_length = ensureCheckedArray(g, f, view);
-    if findProvenView(f, slot, generation, start, length) < 0 {
-        checkViewExtent(g, f, start, length, array_length, id);
-    }
+    ensureViewExtent(g, f, slot, generation, start, length, array_length, id);
     lget(g, emitOffsetAddress(g, f, array_base, start, step));
     lset(g, base);
     close(g, f);
@@ -22240,7 +22483,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     var selective_resize = body_no_resize;
     if !body_no_resize {
         var sel_budget: i64 = 2048;
-        selective_resize = scanLoopResize(g, m, f.env, info.body, resized_bindings, resized_len, sel_budget);
+        let allow_open = f.evidence_context == 0 && !mayFork(g, f);
+        selective_resize = scanLoopResize(g, m, f.env, info.body, resized_bindings, resized_len, sel_budget, allow_open);
         if selective_resize && resized_len > 0 {
             var prop_iter: i64 = 0;
             var prop_changed = true;
@@ -22632,9 +22876,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                                 lget(g, vlen);
                                 let filled = open(g, f, OP_if_);
                                 let arr_base, arr_len = ensureCheckedArray(g, f, source);
-                                if findProvenView(f, vslot, vgen, vstart, vlen) < 0 {
-                                    checkViewExtent(g, f, vstart, vlen, arr_len, id);
-                                }
+                                ensureViewExtent(g, f, vslot, vgen, vstart, vlen, arr_len, id);
                                 lget(g, emitOffsetAddress(g, f, arr_base, vstart, step));
                                 lset(g, view_base);
                                 close(g, f);
@@ -22701,7 +22943,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let val, found = bindGet(g, f, b);
             if !found { continue; }
             if tagOf(g, val.ty) == wasmty::Tag.view {
-                if f.checked_views_len < view_limit && !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len) {
+                if f.checked_views_len < view_limit &&
+                    (body_no_resize || !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len)) {
                     hoistViewCheck(g, f, val, id);
                 }
                 continue;
