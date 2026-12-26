@@ -48,6 +48,19 @@ let owner_directory_entries: u32 = 4096;
 let owner_directory_mask: u32 = (owner_directory_entries - 1) * 4;
 let arena_start: u32 = 1024 + owner_directory_entries * 4;
 let initial_page_bytes: u32 = 65536;
+// A program with a heap budget from this size on has all owner blocks one after the other before the arena, so that a check
+// finds an owner without the directory. The rest of the memory is reserved anyway, and untouched pages cost nothing. The
+// directory stays for everything that is not a check. A small program keeps its first page instead.
+let flat_owner_heap: u32 = 0x20000000;
+let flat_owner_base: u32 = 20480;
+fn flatOwners() -> u32 {
+    let is_flat = wasm::heapBudget() >= flat_owner_heap && !wasm::singleShotEnabled() && !wasm::memory64Enabled();
+    return if is_flat { flat_owner_base } else { 0 };
+}
+fn arenaStart() -> u32 {
+    let owners = flatOwners();
+    return if owners == 0 { arena_start } else { owners + owner_directory_entries * owner_block_bytes };
+}
 // Active-only chunked stack: 32-byte header (+0=prev, +4=next/free_next,
 // +8=limit, +12=cap, +16=used_end). The last word can hold a result packet length.
 let stack_header_bytes: u32 = 32;
@@ -67,6 +80,8 @@ struct Layout {
     transport_free_lists: u32 = 644,
     trap_site_offset: u32 = 772,
     owner_table: u32 = 1024,
+    // The first owner block when all follow each other, or 0.
+    flat_owners: u32 = 0,
     owner_capacity: u32 = 0,
     persistent_split: u32 = 0,
     persistent_base: u32 = 0,
@@ -82,6 +97,7 @@ struct Layout {
     total: u32 = 0
 }
 fn init(budgets: Budgets) -> Layout { return initWithFork(budgets, false); }
+fn initialPages(layout: Layout) -> u32 { return if layout.flat_owners == 0 { 1 } else { (arenaStart() + initial_page_bytes) / initial_page_bytes }; }
 fn initWithFork(budgets: Budgets, has_fork: bool) -> Layout {
     let owner_bytes = budgets.owners * entry_bytes;
     var split = ((budgets.owners * 3) / 4) & 0xffffff00;
@@ -98,6 +114,7 @@ fn initWithFork(budgets: Budgets, has_fork: bool) -> Layout {
     var total = undo_end + 262144;
     if total < initial_page_bytes { total = initial_page_bytes; }
     return Layout {
+        flat_owners: flatOwners(),
         owner_capacity: budgets.owners,
         persistent_split: split,
         persistent_base: persistent_base,
@@ -327,24 +344,46 @@ fn emitOwnerEntryFromBlock(h: H&, block_local: u32, slot_local: u32) {
     op(h, wasm::OP_i32_shl);
     op(h, wasm::OP_i32_add);
 }
+// Leaves the table entry of a slot whose block exists.
+fn emitOwner(h: H&, layout: const Layout&, slot_local: u32, block_local: u32) {
+    if layout.flat_owners != 0 {
+        emitFlatOwner(h, layout, slot_local);
+        return;
+    }
+    emitOwnerDirAddr(h, slot_local, layout.owner_table);
+    load(h, 0);
+    set(h, block_local);
+    emitOwnerEntryFromBlock(h, block_local, slot_local);
+}
+fn emitFlatOwner(h: H&, layout: const Layout&, slot_local: u32) {
+    get(h, slot_local);
+    k(h, 4);
+    op(h, wasm::OP_i32_shl);
+    k(h, layout.flat_owners);
+    op(h, wasm::OP_i32_add);
+}
 // Leaves the table entry of the owner in parameters 0 (slot) and 1 (generation).
 // Closing an owner changes its generation, so a match also means that the slot
 // is open. Handles only come from `open`, so the slot is in range and its block
 // exists.
 fn emitCheck(h: H&, r: const Runtime&) {
     let entry = temp(h);
-    get(h, 0);
-    k(h, 6);
-    op(h, wasm::OP_i32_shr_u);
-    k(h, owner_directory_mask);
-    op(h, wasm::OP_i32_and);
-    load(h, r.layout.owner_table);
-    get(h, 0);
-    k(h, 255);
-    op(h, wasm::OP_i32_and);
-    k(h, 4);
-    op(h, wasm::OP_i32_shl);
-    op(h, wasm::OP_i32_add);
+    if r.layout.flat_owners != 0 {
+        emitFlatOwner(h, r.layout, 0);
+    } else {
+        get(h, 0);
+        k(h, 6);
+        op(h, wasm::OP_i32_shr_u);
+        k(h, owner_directory_mask);
+        op(h, wasm::OP_i32_and);
+        load(h, r.layout.owner_table);
+        get(h, 0);
+        k(h, 255);
+        op(h, wasm::OP_i32_and);
+        k(h, 4);
+        op(h, wasm::OP_i32_shl);
+        op(h, wasm::OP_i32_add);
+    }
     tee(h, entry);
     load(h, entry_generation);
     get(h, 1);
@@ -412,6 +451,63 @@ fn emitPushStackFree(h: H&, r: const Runtime&, chunk_local: u32, std_cap: u32) {
 // open(base, length, capacity) -> (slot, generation)
 // Initializes generation = 1 when 0, ORs `live_flag` into capacity.
 // Persistent variant pops `persistent_free_head` before bumping `persistent_bottom`.
+// Replaces the number of an owner block on the stack by the address of its new block.
+fn emitNewOwnerBlock(h: H&, r: const Runtime&) {
+    if r.layout.flat_owners != 0 {
+        k(h, owner_block_bytes);
+        op(h, wasm::OP_i32_mul);
+        k(h, r.layout.flat_owners);
+        op(h, wasm::OP_i32_add);
+        return;
+    }
+    op(h, wasm::OP_drop);
+    k(h, owner_block_bytes);
+    call(h, r.alloc_raw);
+}
+// Takes the next temporary slot and leaves its table entry.
+fn emitTempSlot(h: H&, r: const Runtime&, slot: u32, dir: u32, blk: u32) {
+    gget(h, r.owner_top);
+    tee(h, slot);
+    k(h, r.layout.persistent_split);
+    op(h, wasm::OP_i32_ge_u);
+    trapIf(h);
+    emitOwnerDirAddr(h, slot, r.layout.owner_table);
+    tee(h, dir);
+    load(h, 0);
+    tee(h, blk);
+    op(h, wasm::OP_i32_eqz);
+    open(h, wasm::OP_if_);
+    get(h, slot);
+    k(h, 8);
+    op(h, wasm::OP_i32_shr_u);
+    emitNewOwnerBlock(h, r);
+    tee(h, blk);
+    get(h, dir);
+    get(h, blk);
+    store(h, 0);
+    op(h, wasm::OP_drop);
+    op(h, wasm::OP_end);
+    get(h, slot);
+    k(h, 1);
+    op(h, wasm::OP_i32_add);
+    gset(h, r.owner_top);
+    emitOwnerEntryFromBlock(h, blk, slot);
+}
+// Sets `gen` to the generation of a slot, which starts at 1.
+fn emitFirstGeneration(h: H&, entry: u32, gen: u32) {
+    get(h, entry);
+    load(h, entry_generation);
+    tee(h, gen);
+    op(h, wasm::OP_i32_eqz);
+    open(h, wasm::OP_if_);
+    k(h, 1);
+    tee(h, gen);
+    get(h, entry);
+    get(h, gen);
+    store(h, entry_generation);
+    op(h, wasm::OP_drop);
+    op(h, wasm::OP_end);
+}
 fn emitOpen(module: wasm::Module&, r: const Runtime&, function: u32, persistent: bool) {
     var h = H { parameters: 3, locals: 3, .. };
     let slot = temp(h);
@@ -423,10 +519,7 @@ fn emitOpen(module: wasm::Module&, r: const Runtime&, function: u32, persistent:
         gget(h, r.persistent_free_head);
         tee(h, slot);
         open(h, wasm::OP_if_);
-        emitOwnerDirAddr(h, slot, r.layout.owner_table);
-        load(h, 0);
-        set(h, blk);
-        emitOwnerEntryFromBlock(h, blk, slot);
+        emitOwner(h, r.layout, slot, blk);
         tee(h, entry);
         load(h, entry_base);
         gset(h, r.persistent_free_head);
@@ -446,8 +539,10 @@ fn emitOpen(module: wasm::Module&, r: const Runtime&, function: u32, persistent:
         tee(h, blk);
         op(h, wasm::OP_i32_eqz);
         open(h, wasm::OP_if_);
-        k(h, owner_block_bytes);
-        call(h, r.alloc_raw);
+        get(h, slot);
+        k(h, 8);
+        op(h, wasm::OP_i32_shr_u);
+        emitNewOwnerBlock(h, r);
         tee(h, blk);
         get(h, dir);
         get(h, blk);
@@ -463,30 +558,7 @@ fn emitOpen(module: wasm::Module&, r: const Runtime&, function: u32, persistent:
         set(h, entry);
         op(h, wasm::OP_end);
     } else {
-        gget(h, r.owner_top);
-        tee(h, slot);
-        k(h, r.layout.persistent_split);
-        op(h, wasm::OP_i32_ge_u);
-        trapIf(h);
-        emitOwnerDirAddr(h, slot, r.layout.owner_table);
-        tee(h, dir);
-        load(h, 0);
-        tee(h, blk);
-        op(h, wasm::OP_i32_eqz);
-        open(h, wasm::OP_if_);
-        k(h, owner_block_bytes);
-        call(h, r.alloc_raw);
-        tee(h, blk);
-        get(h, dir);
-        get(h, blk);
-        store(h, 0);
-        op(h, wasm::OP_drop);
-        op(h, wasm::OP_end);
-        get(h, slot);
-        k(h, 1);
-        op(h, wasm::OP_i32_add);
-        gset(h, r.owner_top);
-        emitOwnerEntryFromBlock(h, blk, slot);
+        emitTempSlot(h, r, slot, dir, blk);
         set(h, entry);
     }
     get(h, entry);
@@ -505,18 +577,7 @@ fn emitOpen(module: wasm::Module&, r: const Runtime&, function: u32, persistent:
     op(h, wasm::OP_i32_and);
     op(h, wasm::OP_select);
     store(h, entry_capacity);
-    get(h, entry);
-    load(h, entry_generation);
-    tee(h, gen);
-    op(h, wasm::OP_i32_eqz);
-    open(h, wasm::OP_if_);
-    k(h, 1);
-    tee(h, gen);
-    get(h, entry);
-    get(h, gen);
-    store(h, entry_generation);
-    op(h, wasm::OP_drop);
-    op(h, wasm::OP_end);
+    emitFirstGeneration(h, entry, gen);
     get(h, slot);
     get(h, gen);
     finish(h, module, function);
@@ -533,8 +594,8 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     var r = Runtime { layout: layout, has_fork: has_fork, has_persistent_state: has_persistent_state, .. };
     r.owner_top = wasm::addGlobal(module, i32t, true, 1);
     r.persistent_bottom = wasm::addGlobal(module, i32t, true, layout.persistent_split);
-    r.arena_top = wasm::addGlobal(module, i32t, true, arena_start);
-    r.page_top = wasm::addGlobal(module, i32t, true, initial_page_bytes);
+    r.arena_top = wasm::addGlobal(module, i32t, true, arenaStart());
+    r.page_top = wasm::addGlobal(module, i32t, true, initialPages(layout) * initial_page_bytes);
     r.stack_head = wasm::addGlobal(module, i32t, true, 0);
     r.stack_chunk = wasm::addGlobal(module, i32t, true, 0);
     r.stack_pointer = wasm::addGlobal(module, i32t, true, 0);
@@ -787,21 +848,16 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         let size = temp(h);
         let blk = temp(h);
         let entry = temp(h);
-        k(h, 0);
-        k(h, 0);
-        k(h, 0);
-        call(h, r.open);
-        set(h, gen);
-        set(h, slot);
+        let dir = temp(h);
+        // A free slot has no base, length or capacity, so that it needs none until the allocation succeeds.
+        emitTempSlot(h, r, slot, dir, blk);
+        set(h, entry);
+        emitFirstGeneration(h, entry, gen);
         get(h, 0);
         call(h, r.alloc_transport);
         set(h, size);
         set(h, base);
-        emitOwnerDirAddr(h, slot, ot);
-        load(h, 0);
-        set(h, blk);
-        emitOwnerEntryFromBlock(h, blk, slot);
-        tee(h, entry);
+        get(h, entry);
         get(h, base);
         store(h, entry_base);
         get(h, entry);
@@ -829,21 +885,15 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         let size = temp(h);
         let blk = temp(h);
         let entry = temp(h);
-        k(h, 0);
-        k(h, 0);
-        k(h, 0);
-        call(h, r.open);
-        set(h, gen);
-        set(h, slot);
+        let dir = temp(h);
+        emitTempSlot(h, r, slot, dir, blk);
+        set(h, entry);
+        emitFirstGeneration(h, entry, gen);
         get(h, 0);
         call(h, r.heap_alloc);
         set(h, size);
         set(h, base);
-        emitOwnerDirAddr(h, slot, ot);
-        load(h, 0);
-        set(h, blk);
-        emitOwnerEntryFromBlock(h, blk, slot);
-        tee(h, entry);
+        get(h, entry);
         get(h, base);
         store(h, entry_base);
         get(h, entry);
@@ -895,12 +945,10 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         let next_live = temp(h);
         let blk = temp(h);
         let entry = temp(h);
-        k(h, 0);
-        k(h, 0);
-        k(h, 0);
-        call(h, r.open);
-        set(h, gen);
-        set(h, slot);
+        let dir = temp(h);
+        emitTempSlot(h, r, slot, dir, blk);
+        set(h, entry);
+        emitFirstGeneration(h, entry, gen);
         get(h, 0);
         op(h, wasm::OP_i32_eqz);
         open(h, wasm::OP_if_);
@@ -966,11 +1014,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         set(h, base);
         op(h, wasm::OP_end);
         op(h, wasm::OP_end);
-        emitOwnerDirAddr(h, slot, ot);
-        load(h, 0);
-        set(h, blk);
-        emitOwnerEntryFromBlock(h, blk, slot);
-        tee(h, entry);
+        get(h, entry);
         get(h, base);
         store(h, entry_base);
         get(h, entry);
@@ -990,10 +1034,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         var h = H { parameters: 1, locals: 1, .. };
         let blk = temp(h);
         let entry = temp(h);
-        emitOwnerDirAddr(h, 0, ot);
-        load(h, 0);
-        set(h, blk);
-        emitOwnerEntryFromBlock(h, blk, 0);
+        emitOwner(h, layout, 0, blk);
         tee(h, entry);
         k(h, 0);
         store(h, entry_base);
@@ -1026,10 +1067,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         op(h, wasm::OP_i32_sub);
         tee(h, slot);
         gset(h, r.owner_top);
-        emitOwnerDirAddr(h, slot, ot);
-        load(h, 0);
-        set(h, blk);
-        emitOwnerEntryFromBlock(h, blk, slot);
+        emitOwner(h, layout, slot, blk);
         tee(h, entry);
         load(h, entry_generation);
         k(h, 1);
@@ -2081,15 +2119,17 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         k(h, max_elements);
         op(h, wasm::OP_i32_gt_u);
         trapIf(h);
-        get(h, 1);
-        open(h, wasm::OP_if_);
+        // More bytes than `capacity_mask`, without a division.
         get(h, 0);
-        k(h, capacity_mask);
+        op(h, wasm::OP_i64_extend_i32_u);
         get(h, 1);
-        op(h, wasm::OP_i32_div_u);
-        op(h, wasm::OP_i32_gt_u);
+        op(h, wasm::OP_i64_extend_i32_u);
+        op(h, wasm::OP_i64_mul);
+        op(h, wasm::OP_i64_const);
+        wasm::sleb(h.code, 30);
+        op(h, wasm::OP_i64_shr_u);
+        op(h, wasm::OP_i32_wrap_i64);
         trapIf(h);
-        op(h, wasm::OP_end);
         get(h, 0);
         get(h, 1);
         op(h, wasm::OP_i32_mul);
@@ -2218,10 +2258,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         load(h, entry_base);
         get(h, bytes);
         memoryCopy(h);
-        emitOwnerDirAddr(h, p_slot, ot);
-        load(h, 0);
-        set(h, blk);
-        emitOwnerEntryFromBlock(h, blk, p_slot);
+        emitOwner(h, layout, p_slot, blk);
         tee(h, p_entry);
         get(h, address);
         store(h, entry_base);
@@ -2570,8 +2607,8 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             op(h, wasm::OP_i32_eqz);
             open(h, wasm::OP_if_);
             get(h, dir);
-            k(h, owner_block_bytes);
-            call(h, r.alloc_raw);
+            get(h, block_idx);
+            emitNewOwnerBlock(h, r);
             store(h, 0);
             op(h, wasm::OP_end);
             get(h, block_idx);
@@ -2729,10 +2766,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             let new_base = temp(h);
             let new_cap = temp(h);
             let old_base = temp(h);
-            emitOwnerDirAddr(h, 0, ot);
-            load(h, 0);
-            set(h, blk);
-            emitOwnerEntryFromBlock(h, blk, 0);
+            emitOwner(h, layout, 0, blk);
             tee(h, entry);
             load(h, entry_length);
             set(h, len);
@@ -2828,10 +2862,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             let idx_loc = temp(h);
             let cell = temp(h);
             let ck0 = temp(h);
-            emitOwnerDirAddr(h, 0, ot);
-            load(h, 0);
-            set(h, blk);
-            emitOwnerEntryFromBlock(h, blk, 0);
+            emitOwner(h, layout, 0, blk);
             tee(h, entry);
             load(h, entry_base);
             set(h, base);
@@ -2923,10 +2954,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             let rval = temp(h);
             let pidx = temp(h);
             let dst = temp(h);
-            emitOwnerDirAddr(h, 0, ot);
-            load(h, 0);
-            set(h, blk);
-            emitOwnerEntryFromBlock(h, blk, 0);
+            emitOwner(h, layout, 0, blk);
             tee(h, entry);
             load(h, entry_length);
             set(h, count);
@@ -3297,7 +3325,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     }
 
     module.has_memory = true;
-    module.memory_pages = 1;
+    module.memory_pages = initialPages(layout);
     module.memory_max_pages = (layout.total + 0xffff) / 0x10000;
     // Helper names for traces, in the order of the struct's fields.
     wasm::setName(module, r.alloc_raw, "runtime.alloc_raw");

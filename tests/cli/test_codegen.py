@@ -217,6 +217,17 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "divided", "4"), "7")
         cli("run", module, "divided", "0", status=3)
 
+    def test_owner_table(self):
+        # From a heap of 512 MiB on, the owners are in one table, and a check does not need the directory.
+        for heap, is_flat in [("511", False), ("512", True)]:
+            module, wat = self.build("../../compiler-goose/tests/fixtures/owner_table", "--no-cache", "--heap-mb", heap)
+            self.assertEqual("i32.const 20480" in wat, is_flat)
+            for count in (0, 10, 300, 70000):
+                kept = [[i + k for k in range(i % 5)] for i in range(count)]
+                kept[::3] = [[i * 2 + k for k in range(9)] for i in range(0, count, 3)]
+                expected = sum(map(sum, kept)) + sum(i * 2 + 1 for i in range(count))
+                self.assertEqual(cli("run", module, "rows", str(count)), str(expected % 2**32))
+
     def test_state_call_exits(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/handler_state_call", "--no-cache")
         counts = re.findall(r"^  \(func \$named\.count#.*?(?=^  \()", wat, re.M | re.S)

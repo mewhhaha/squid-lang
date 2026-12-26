@@ -402,11 +402,11 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         g.s.staged_dep_units[sj] = key;
     }
     g.s.staged_dep_units_valid = true;
-    var ss_rodata_end: u32 = squid_direct_runtime::arena_start;
+    var ss_rodata_end: u32 = squid_direct_runtime::arenaStart();
     if g.s.ss_static_cursor > ss_rodata_end {
         ss_rodata_end = (g.s.ss_static_cursor + 15) & 0xfffffff0;
     } else if g.s.ss_bss_bytes != 0 {
-        ss_rodata_end = (squid_direct_runtime::arena_start + g.s.ss_bss_bytes + 15) & 0xfffffff0;
+        ss_rodata_end = (squid_direct_runtime::arenaStart() + g.s.ss_bss_bytes + 15) & 0xfffffff0;
     }
     if g.module.data.len != 0 && g.module.data_segments.len == 0 {
         let rbase = if g.s.rodata_started { g.s.rodata_base } else { ss_rodata_end };
@@ -414,7 +414,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         let rodata_end = (rbase + (g.module.data.len as u32) + 15) & 0xfffffff0;
         if rodata_end > ss_rodata_end { ss_rodata_end = rodata_end; }
     }
-    if g.module.data.len != 0 || g.s.ss_bss_bytes != 0 || g.s.ss_static_cursor > squid_direct_runtime::arena_start {
+    if g.module.data.len != 0 || g.s.ss_bss_bytes != 0 || g.s.ss_static_cursor > squid_direct_runtime::arenaStart() {
         if !g.module.has_memory {
             g.module.has_memory = true;
             g.module.memory_pages = 1;

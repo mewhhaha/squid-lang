@@ -2836,7 +2836,7 @@ fn proposeTableSmall(g: Generator&, key: u64, elem_ty: Ty, step: u32, count: u32
 }
 
 fn tableAddress(cursor: u32) -> u32 {
-    let start = if cursor < rt::arena_start { rt::arena_start } else { cursor };
+    let start = if cursor < rt::arenaStart() { rt::arenaStart() } else { cursor };
     return (start + 7) & 0xfffffff8;
 }
 

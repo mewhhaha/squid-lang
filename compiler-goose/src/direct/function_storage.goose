@@ -1067,17 +1067,24 @@ fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32)
         ltee(g, entry);
         return;
     }
-    lget(g, slot);
-    i32Const(g, 6);
-    op(g, OP_i32_shr_u);
-    i32Const(g, rt::owner_directory_mask);
-    op(g, OP_i32_and);
-    loadI32(g, rt.layout.owner_table);
-    lget(g, slot);
-    i32Const(g, 255);
-    op(g, OP_i32_and);
-    i32Const(g, 4);
-    op(g, OP_i32_shl);
+    if rt.layout.flat_owners != 0 {
+        lget(g, slot);
+        i32Const(g, 4);
+        op(g, OP_i32_shl);
+        i32Const(g, rt.layout.flat_owners);
+    } else {
+        lget(g, slot);
+        i32Const(g, 6);
+        op(g, OP_i32_shr_u);
+        i32Const(g, rt::owner_directory_mask);
+        op(g, OP_i32_and);
+        loadI32(g, rt.layout.owner_table);
+        lget(g, slot);
+        i32Const(g, 255);
+        op(g, OP_i32_and);
+        i32Const(g, 4);
+        op(g, OP_i32_shl);
+    }
     op(g, OP_i32_add);
     ltee(g, entry);
     loadI32(g, rt::entry_generation);
@@ -3539,8 +3546,8 @@ fn tryAllocSingleShotStaticScratch(g: Generator&, f: Fn&, bytes: u32) -> u32, u3
     if bodyCallsTarget(g, m, body.root, BindingRef { f.unit, inst.key.id }, bud, 0, visited, visited_len, host_view_param) {
         return 0, 0, false;
     }
-    if g.s.ss_static_cursor < rt::arena_start {
-        g.s.ss_static_cursor = rt::arena_start;
+    if g.s.ss_static_cursor < rt::arenaStart() {
+        g.s.ss_static_cursor = rt::arenaStart();
     }
     let addr = (g.s.ss_static_cursor + 15) & 0xfffffff0;
     let aligned_bytes = (bytes + 15) & 0xfffffff0;
