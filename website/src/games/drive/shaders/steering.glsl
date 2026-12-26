@@ -199,6 +199,12 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   float room = 0.42-(columnShift ? 0.16 : 0.10)*raisedHand;
   float resting = outsideArm ? 0.29 : 0.04;
   float curl = side*clamp(-0.54*(side*hold.angle+resting),-0.19,0.158)*follow;
+  // The door-side hand carries a longer stroke with the other hand
+  // on a lever. Roll around the leather as it approaches the top.
+  if (outsideArm) {
+    curl -= side*0.31*smoothstep(0.0,0.54,side*hold.angle);
+    room = mix(room,0.435,smoothstep(0.16,0.44,side*hold.angle));
+  }
   mat2 twist = rotation(curl);
   mat3 hinge = mat3(rotation(0.34906585*side));
   palm = palm * hinge * mat3(twist[0].x,0,twist[0].y, 0,1,0, twist[1].x,0,twist[1].y) * transpose(hinge);

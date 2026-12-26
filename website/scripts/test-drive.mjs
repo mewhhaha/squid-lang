@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reduceBody } from "../src/games/drive/distance.ts";
-import { elements } from "../src/games/drive/elements.ts";
+import { elements, lensRadii } from "../src/games/drive/elements.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
   beamTile,
@@ -12,6 +12,7 @@ import {
   reflectedView,
   roadNormal,
   glassView,
+  paneArea,
   TREADS,
   TYRE_FLOATS,
   BLADES,
@@ -256,6 +257,9 @@ const meshes = new Set([
   ...Array.from({ length: 6 }, (_, i) => 571 + i),
   577,
   578,
+  579,
+  580,
+  581,
   261,
   262,
   263,
@@ -268,6 +272,7 @@ const meshes = new Set([
   270,
   271,
   296,
+  297,
   ...Array.from({ length: 11 }, (_, i) => 500 + i),
   ...fleet,
 ]);
@@ -508,7 +513,37 @@ function checkHarness(points, indices) {
   }
 }
 
+// Trace every glass vertex through the projection at different angles.
+// Even the most deflected ray (3% of image height) must land inside
+// the region copied before the forward pass.
+function checkWetArea(car, points) {
+  const box = bounds(new Uint32Array(points.buffer, points.byteOffset, points.length), 0);
+  const models = new Float32Array(6 * POSE_STRIDE);
+  const lens = new Float32Array(16);
+  lens[0] = 1.2;
+  lens[5] = 2;
+  lens[11] = -1;
+  for (let i = 0; i < 16; i++) {
+    const c = Math.cos((i * Math.PI) / 8),
+      s = Math.sin((i * Math.PI) / 8);
+    models.set([c, 0, s, 0, 1, 0, -s, 0, c, 15, 2, -3], car * POSE_STRIDE);
+    const cover = (eye) => paneArea(box, lens, models, car, eye, 1280, 720);
+    assert.deepEqual(cover([15, 3, -3]), [0, 0, 1280, 720]);
+    assert.equal(cover([15, 3, -8]), undefined);
+    assert.equal(cover([15, 3, 11]), undefined);
+    const [x, y, w, h] = cover([15, 3, 1]);
+    assert(w * h < 1280 * 720 * 0.6);
+    for (let j = 0; j < points.length; j += 8) {
+      const depth = 4 - s * points[j] - c * points[j + 2];
+      const px = 640 * (1 + (1.2 * (c * points[j] - s * points[j + 2])) / depth);
+      const py = 360 * (1 + (2 * (points[j + 1] - 1)) / depth);
+      assert(px >= x + 22 && px <= x + w - 22 && py >= y + 22 && py <= y + h - 22);
+    }
+  }
+}
+
 function checkSideGlass(car, points, indices) {
+  checkWetArea(car, points);
   checkHatchWiper(car, points);
   const { edges: rimEdges, deck } = windowFrames.get(car);
   checkGlassSills(points, deck);
@@ -663,6 +698,45 @@ for (let batch = 0; batch < 64; batch++) {
           assert([...kinds].every((kind) => kind < 8));
         }
         const name = words[i + 2];
+        if (name === 297) {
+          // Each terminal shoot reads one of three photographed sprigs
+          // from stem to tip. Bark and needles share the bake target.
+          assert.deepEqual(kinds, new Set([0, 2]));
+          const shoots = new Set();
+          let count = 0;
+          for (let j = 0; j < points.length; j += 4 * 8) {
+            if (((words[i + 4 + j + 7] >>> 16) & 255) !== 2) continue;
+            const left = points[j + 4],
+              right = points[j + 12];
+            const base = points[j + 5],
+              tip = points[j + 21];
+            assert(left > 0 && right <= 1 && right - left > 0.22);
+            assert(tip > 0 && base <= 1 && base - tip > 0.25);
+            assert.equal(points[j + 29], tip);
+            assert.equal(points[j + 28], left);
+            shoots.add(left);
+            count++;
+          }
+          assert.equal(shoots.size, 3);
+          assert(count >= 120);
+        }
+        if (name === 260) {
+          // Both side shoots must move with the main bough. A change
+          // of growth code midway through the group tears it apart.
+          const codes = new Set();
+          let count = 0,
+            code;
+          for (let j = 0; j < points.length; j += 8) {
+            const trait = words[i + 4 + j + 7];
+            if (((trait >>> 16) & 255) !== 1) continue;
+            if (count % 17 === 0) code = trait >>> 24;
+            assert.equal(trait >>> 24, code);
+            codes.add(code);
+            count++;
+          }
+          assert.equal(count % 17, 0);
+          assert(codes.size > 70);
+        }
         if (name >= 571 && name <= 576) {
           assert.deepEqual(kinds, new Set([14, 15, 16]));
           // Trace rays from the eye to the moulded glasses. Their
@@ -861,6 +935,19 @@ for (let batch = 0; batch < 64; batch++) {
           assert(bonnet > indices.length && bonnet < indices.length * 1.5);
           checkPanelRims(points, indices, car);
           lenses.set(car, lensFaces(points, indices));
+          // Physical half-extents in mm, including the pair of BMW
+          // headlights on one side and excluding Peugeot's fog lamps.
+          const radii = lensRadii(new Uint32Array(points.buffer, points.byteOffset, points.length));
+          const widths = [
+            [97, 65, 191, 74],
+            [162, 71, 146, 84],
+            [89, 89, 165, 53],
+            [90, 90, 57, 48],
+            [142, 78, 62, 49],
+            [92, 92, 51, 39],
+          ];
+          for (let k = 0; k < 4; k++)
+            assert(Math.abs(1000 * radii[k] - widths[car][k]) < 1.1, "lamp size " + car + "/" + k);
           windowFrames.set(car, frameEdges(points, indices));
         }
         if ((name >= 272 && name < 278) || name === 578)
@@ -911,7 +998,47 @@ let parked = false,
   shifted = false;
 // The worklet gets only a control packet. Compare its independent Squid
 // process with the in-frame PCM throughout car changes and a race start.
-const motor = connectProcess(new WebAssembly.Instance(game.module, {}), "motor", 0);
+const microphone = () => connectProcess(new WebAssembly.Instance(game.module, {}), "motor", 0);
+const motor = microphone();
+function archChannels() {
+  const centre = microphone();
+  const left = microphone();
+  const right = microphone();
+  // Identical engine and noise histories. Move one point of tyre
+  // contact at a time across the stereo field and leave the rest quiet.
+  for (let wheel = 0; wheel < 4; wheel++) {
+    let near = 0;
+    let far = 0;
+    const packet = new Float32Array(48);
+    packet[0] = 1100;
+    packet[8] = 1;
+    const k = 20 + wheel * 7;
+    const read = (guest) => {
+      let pcm;
+      guest.step(packet, (words) => {
+        pcm = new Float32Array(words.slice().buffer);
+      });
+      return pcm;
+    };
+    for (let i = 0; i < 30; i++) {
+      packet.fill(0, 20);
+      const base = read(centre);
+      packet.set([0, 1, 0.6, 0.25, 0, 872, -0.75], k);
+      const a = read(left);
+      packet[k + 6] = 0.75;
+      const b = read(right);
+      if (i < 10) continue;
+      for (let j = 0; j < 512; j += 2) {
+        assert.equal(a[j], b[j + 1]);
+        assert.equal(a[j + 1], b[j]);
+        near += (a[j] - base[j]) ** 2;
+        far += (a[j + 1] - base[j + 1]) ** 2;
+      }
+    }
+    assert(near > 1 && near > 16 * far && far > 0, "directional tyre " + wheel);
+  }
+}
+archChannels();
 let matched = 0;
 function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60) {
   const skins = new Map();
@@ -1170,7 +1297,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 36 && cues.every(Number.isFinite));
+  assert(cues.length === 44 && cues.every(Number.isFinite));
   assert(cues[30] === 0 || cues[30] === 1);
   assert(Number.isInteger(cues[31]) && cues[31] >= 0);
   assert(cues[32] >= 0 && cues[33] >= 0);
@@ -1408,7 +1535,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   if (compare) {
-    assert.equal(controls.length, 18);
+    assert.equal(controls.length, 48);
+    assert.equal(controls[19], cues[43]);
+    assert(controls[18] >= 0 && controls[18] <= 3800);
+    for (let i = 20; i < 48; i += 7) {
+      const [roll, rub, stones, wetHiss, pitch, frequency, pan] = controls.subarray(i, i + 7);
+      assert(roll >= 0 && rub >= 0 && stones >= 0 && wetHiss >= 0);
+      assert(pitch >= 0 && pitch <= 3200);
+      assert(frequency >= 270 && frequency < 2400);
+      assert(Math.abs(pan) <= 0.901);
+    }
     assert.equal(controls[17], cues[27]);
     assert(Math.abs(controls[10]) <= cues[28] + 0.0001);
     assert.equal(controls[16], choice);
@@ -1676,6 +1812,129 @@ assert.equal(coast.gear, 4);
 assert(Math.abs(coast.rpm - 650) < 1);
 assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
+
+function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0) {
+  let report;
+  game.step(
+    new Float32Array([1 / 30, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y]),
+    (words) => {
+      const f = new Float32Array(words.buffer, words.byteOffset, words.length);
+      const boards = [];
+      let cues, poses, bulbs, material;
+      for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
+        const part = f.subarray(i + 2, i + 2 + words[i + 1]);
+        if (words[i] === 4) {
+          for (let j = 0; j < part.length; j += 8) {
+            const mesh = words[i + j + 3];
+            if (mesh >= 579 && mesh <= 581) boards.push(mesh);
+          }
+        }
+        if (words[i] === 5) poses = part;
+        if (words[i] === 11) bulbs = part;
+        if (words[i] === 12) cues = part;
+        if (words[i] === 14) material = part;
+      }
+      const lesson = cues[36];
+      assert.equal(cues.length, 44);
+      assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : 6));
+      assert.equal(bulbs.length, 96);
+      assert.equal(material.length, SHOES + 12);
+      assert.deepEqual(boards, lesson ? [578 + lesson] : []);
+      assert.equal(bulbs[2], poses[11]);
+      if (lesson) {
+        assert.equal(cues[30], 1);
+        for (let i = 1; i < 6; i++) assert(bulbs[4 * i + 1] < -8000);
+      }
+      assert(
+        cues.every(Number.isFinite) &&
+          poses.every(Number.isFinite) &&
+          material.every(Number.isFinite),
+      );
+      report = {
+        panel: cues[13],
+        cup: cues[30],
+        lesson,
+        credit: cues[32],
+        mask: cues[37],
+        grade: cues[38],
+        best: cues[39],
+        record: cues[41],
+        gone: material[51],
+        camera: f[28],
+      };
+    },
+  );
+  return report;
+}
+
+// Enter the lesson from a Factory grid. The course temporarily uses
+// the same Cup chassis and scoring as the race. Keep the vehicle count
+// dynamic while the lighting and material rows retain their fixed stride.
+function checkSchool() {
+  const showroom = frame(0, 1024);
+  const preset =
+    4096 |
+    (showroom.manual ? 1048576 : 0) |
+    (showroom.assisted ? 0 : 2097152) |
+    (showroom.cup ? 4194304 : 0);
+  assert(!frame(0, preset).cup);
+  assert.equal(schoolFrame(0, 0, 129, 583).panel, 6);
+  assert.equal(schoolFrame(0, 2).lesson, 2);
+  assert.equal(schoolFrame(0, 0, 879, 213).lesson, 3);
+  assert.equal(schoolFrame(0, 0, 364, 214).lesson, 1);
+  // Six periods of held keys. Enter on the gas, turn right, briefly
+  // lock the rear, countersteer left and unwind before the finish.
+  const plan = [
+    [4, 27],
+    [6, 43],
+    [18, 9],
+    [5, 10],
+    [6, 17],
+    [4, 100],
+  ];
+  let first = schoolFrame(4, 64);
+  assert.equal(first.panel, 1);
+  assert.equal(schoolFrame(4, 128).gone, first.gone);
+  let result;
+  let steps = 0;
+  for (const [keys, duration] of plan) {
+    for (let i = 0; i < duration && result?.panel !== 7; i++) {
+      result = schoolFrame(keys, steps++ === 0 ? 128 : 0);
+    }
+  }
+  assert.equal(result.panel, 7);
+  assert.equal(result.mask, 1);
+  assert.equal(result.grade, 3);
+  assert(result.credit > 0.8 && result.credit < 1.0);
+  assert.equal(result.record, 1);
+  // Replay from the result card, including a view of the driver.
+  let replay = schoolFrame(0, 0, 601, 553);
+  assert.equal(replay.panel, 4);
+  assert.equal(replay.gone, first.gone);
+  for (let i = 1; i < steps; i++) {
+    replay = schoolFrame(0, i <= 4 ? 32 : 0);
+    if (i === 4) assert.equal(replay.camera, -1);
+  }
+  assert.deepEqual(replay, result);
+  // A last correction at the line should leave the results alone.
+  // Deliberate taps on numbered tabs work immediately, even after
+  // watching only part of the run and skipping back to the card.
+  assert.equal(schoolFrame(0, 2).panel, 7);
+  assert.equal(schoolFrame(0, 2048).panel, 4);
+  assert.equal(schoolFrame(0, 2048).panel, 7);
+  assert.equal(schoolFrame(0, 0, 879, 213).lesson, 3);
+  assert.equal(schoolFrame(0, 4096).lesson, 1);
+  const retry = schoolFrame(0, 64);
+  assert.equal(retry.best, 3);
+  assert.equal(retry.record, 0);
+  assert.equal(retry.credit, 0);
+  assert.equal(retry.mask, 0);
+  assert.equal(schoolFrame(0, 1024).cup, 0);
+  assert.equal(schoolFrame(0, 8388608).best, 3);
+  assert.equal(schoolFrame(0, 0, 353, 551).panel, 0);
+}
+checkSchool();
+
 console.log(
-  "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
 );

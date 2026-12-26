@@ -1223,6 +1223,14 @@
       grid-column: span 2;
     }
 
+    .game[data-road="garage"] .pad [data-button="64"] {
+      grid-column: auto;
+    }
+
+    .game:is([data-road="school"], [data-road="summary"]) .pad [data-button="1024"] {
+      grid-column: span 2;
+    }
+
     .game[data-road] .pad :is([data-button="64"], [data-button="4"]) {
       background: #ffbc26;
       color: #101316;

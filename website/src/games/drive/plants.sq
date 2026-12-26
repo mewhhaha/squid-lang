@@ -103,20 +103,30 @@ pub func snags (_: Unit): shape.Shape =>
         out := shape.rod self stub tine 0.00046 0.00012 3 grain
   return out
 
-// A curved spray of needles. Texture coordinates pick one cluster out of
-// the photographed twig sheet. The vertex shade represents occlusion by
-// the rest of the crown.
-func bough (out: own shape.Shape) -> (p: Vec3) -> (away: Vec3) -> (across: Vec3) -> (open: F32): shape.Shape =>
+// The crown carries arched sprays. The two shorter secondary sprays
+// turn underneath the leading shoot, exposing small gaps to the sky.
+func bough (out: own shape.Shape) -> (p: Vec3) -> (away: Vec3) -> (across: Vec3) -> (open: F32) -> (id: U32) -> (lead: Bool): shape.Shape =>
   let first = out.count
-  let shade = shape.byte (sqrt open)
-  let made = stuff (shade | (shade << 8) | (shade << 16)) 0.72 0.0 1 0.0
-  let n = (away + up * 0.048).normalized
-  let top = p + away
-  out := corner self (p - across) n 0.30 0.78 made
-  out := corner self (p + across) n 0.66 0.78 made
-  out := corner self (top - across) (n - across * 6.0) 0.30 0.395 made
-  out := corner self (top + across) (n + across * 6.0) 0.66 0.395 made
-  return weave out first 2 2 false
+  let n = (away + up * (0.048 + 0.063 * chance id 11)).normalized
+  let span = away.length
+  let width = if lead then 3u32 else 2u32
+  let tiers = if lead then 3u32 else 2u32
+  let curl = if lead then 0.115 else 0.0
+  let mirror = chance id 19 < 0.5
+  let tone = chance (id % 407) 20
+  for i in 0u32..tiers:
+    let k = U32.to_f32 i / U32.to_f32 (tiers-1)
+    let at = p + away*k - up * (k * (1.0-k) * span * (0.25 + 0.24 * tone))
+    let point = n + up * ((k - 0.5) * 0.52)
+    let shade = shape.byte (sqrt (min 1.0 (open * (0.60+0.57*k))))
+    let made = stuff (shade | (shade << 8) | (shade << 16)) 0.72 0.0 1 tone
+    for j in 0..width:
+      let u = U32.to_f32 j / U32.to_f32 (width-1)
+      let side = 2.0*u - 1.0
+      let turned = across*side - (up + n*0.49) * (side*side*span*curl)
+      let tip = at + turned * (1.06 - 0.13*k)
+      out := corner self tip (point + across*(side*6.4)) (if mirror then 1.0-u else u) k made
+  return weave out first tiers width false
 
 pub func fir (_: Unit): shape.Shape =>
   let out = trunk ()
@@ -129,21 +139,22 @@ pub func fir (_: Unit): shape.Shape =>
       let id = w * 16 + a
       let (s, c) = sin_cos ((U32.to_f32 a + 0.68 * chance id 1) / U32.to_f32 arms * 6.2831853 + U32.to_f32 w * 2.4)
       let reach = long * (0.60 + 0.71 * chance id 2)
-      let droop = lerp 0.47 (-0.74) t + 0.48 * (chance id 3 - 0.5)
+      let droop = lerp 0.58 (-0.56) t + 0.59 * (chance id 3 - 0.5)
       let radial = vec c (0.0 - droop) s
       let side = vec (0.0 - s) (chance id 4 - 0.5) c
-      let root = vec (sin (height * 6.0) * 0.005) (height + 0.018 * chance id 0) (height * height * 0.016)
+      let root = spine (height + 0.018 * chance id 0)
       let branch = radial * reach
-      let base = root - branch * 0.09
+      let base = root - branch * 0.06
       let light = 0.52 + 0.32 * t + 0.14 * chance id 8
-      out := bough self base branch (side * (reach * 0.54)) light
-      out := bough self base (branch + up * (0.009 * (1.0 - t))) (up * (reach * 0.45)) (light * 0.68)
+      out := bough self base branch (side * (reach * 0.49)) light id true
       for sign in #[-1.0, 1.0]:
-        let start = base + branch * (0.18 + 0.18 * chance id 5)
-        let tip = branch * 0.60 + (side * (0.31 * sign) - up * 0.16) * reach
-        out := bough self start tip ((side * 0.25 + up * (0.25 * sign)) * reach) light
+        let code = if sign < 0.0 then id + 407 else id + 814
+        let start = base + branch * (0.18 + 0.27 * chance code 5) - up*(0.059*reach)
+        let fall = 0.14 + 0.36 * chance code 16
+        let tip = branch * (0.42 + 0.28 * chance code 7) + (side * (0.34 * sign) - up * fall) * reach
+        let spread = side * (0.12 * sign) - up * (0.22 + 0.16 * chance code 15)
+        out := bough self start tip (spread * reach) (light * 0.84) code false
   return out
-
 // A distant fir is a cutout photographed from the geometry above.
 pub func card (_: Unit): shape.Shape =>
   let made = stuff 0xffffff 0.7 0.0 1 0.0
@@ -228,6 +239,53 @@ func twig (out: own shape.Shape) -> (p: Vec3) -> (q: Vec3) -> (size: F32): shape
   let wide = (vec dir.y (0.0 - dir.x) 0.0).normalized * size
   return shape.quad out (p - wide) (p + wide) (q + wide * 0.55) (q - wide * 0.55) (stuff 0x564633 0.84 0.0 0 0.0)
 
+// Bake a whole fir bough into the canopy array once. The source
+// sheet holds short terminal shoots, about a hand's breadth apiece.
+// Put their stems along tapering woody fans on a crooked leader.
+func shoot (out: own shape.Shape) -> (p: Vec3) -> (angle: F32) -> (size: F32) -> (id: U32): shape.Shape =>
+  let (s,c) = sin_cos angle
+  let axis = vec s c 0.0
+  let across = vec c (0.0 - s) 0.0 * (size * (0.34 + 0.21 * chance id 4))
+  let tip = p + axis*size
+  let (l,r,top,base) = case id % 3 of
+    0 => (0.178,0.426,0.037,0.318)
+    1 => (0.633,0.949,0.038,0.380)
+    _ => (0.302,0.653,0.394,0.780)
+  let value = shape.byte (0.56 + 0.44 * chance id 5)
+  let shade = shape.byte (0.58 + 0.42 * chance id 6)
+  let made = stuff ((value << 16) | (value << 8) | shade) 0.71 0.0 2 0.0
+  let n = vec 0.0 0.0 1.0
+  out := corner self (p - across) n l base made
+  out := corner self (p + across) n r base made
+  out := corner self (tip + across) n r top made
+  out := corner self (tip - across) n l top made
+  return shape.weave_card out
+
+pub func needles (_: Unit): shape.Shape =>
+  let out = shape.blank ()
+  let point = func (k: F32): Vec3 => vec (0.532 + 0.019 * sin (k*9.0) + 0.008 * sin (k*17.0)) (0.046+0.818*k) 0.0
+  for i in 0u32..15u32:
+    let k = U32.to_f32 i / 15.0
+    let at = point k
+    out := twig self at (point (k+1.0/15.0)) (0.0074 - 0.0059*k)
+    let way = if i % 2 == 0 then -1.0 else 1.0
+    let reach = (0.363 - 0.305*k*k) * (0.62 + 0.39 * chance i 1)
+    let end = at + vec (reach * way) ((0.19 - 0.13*k) * (0.51 + 0.79*chance i 2)) 0.0
+    out := twig self at end (0.0037 - 0.002*k)
+    let tips = if k < 0.74 then 7u32 else 5u32
+    for j in 0..tips:
+      let code = i * 13 + j
+      let f = U32.to_f32 j / U32.to_f32 tips
+      let span = 0.09 + 0.94*f
+      let stem = at + (end - at) * span
+      let high = if j % 2 == 0 then 0.22 else 1.19
+      let aim = way * (high + 0.71 * chance code 10 - 0.36*k)
+      let size = (0.141 + 0.085 * chance code 9) * (1.0 - 0.53*k)
+      out := shoot self stem aim size code
+      if j % 5 == 2:
+        out := shoot self stem (aim + way*0.49) (size*0.73) (code+312)
+    out := shoot self at (way * (0.02 + 0.42*chance i 14)) 0.118 (i+620)
+  return shoot out (point 0.944) 0.11 0.17 703
 func leaf (out: own shape.Shape) -> (at: Vec3) -> (aim: F32) -> (id: U32): shape.Shape =>
   let size = 0.039 + chance id 0 * 0.038
   let (s,c) = sin_cos aim

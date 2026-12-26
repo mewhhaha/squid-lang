@@ -1,5 +1,5 @@
 import type { Reduced } from "./drive/distance";
-import { elements } from "./drive/elements";
+import { elements, lensRadii } from "./drive/elements";
 import streamVertex from "./drive/shaders/stream.vert?raw";
 import streamFragment from "./drive/shaders/stream.frag?raw";
 import impactVertex from "./drive/shaders/impact.vert?raw";
@@ -19,6 +19,7 @@ import {
   workView,
   roadNormal,
   glassView,
+  paneArea,
   TREADS,
   TYRE_FLOATS,
   BLADES,
@@ -60,7 +61,8 @@ import ripples from "./drive/shaders/ripples.frag?raw";
 import screen from "./drive/shaders/screen.vert?raw";
 import steering from "./drive/shaders/steering.glsl?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
-import cabinFragment from "./drive/shaders/cabin.frag?raw";
+import wetPane from "./drive/shaders/pane.glsl?raw";
+import cabinSurface from "./drive/shaders/cabin.frag?raw";
 import cockpit from "./drive/shaders/cockpit.glsl?raw";
 import show from "./drive/shaders/show.frag?raw";
 import skidFragment from "./drive/shaders/skid.frag?raw";
@@ -71,7 +73,7 @@ import twigVertex from "./drive/shaders/twig.vert?raw";
 import twigFragment from "./drive/shaders/twig.frag?raw";
 import surface from "./drive/shaders/surface.frag?raw";
 import taa from "./drive/shaders/taa.frag?raw";
-import windowFragment from "./drive/shaders/window.frag?raw";
+import windowSurface from "./drive/shaders/window.frag?raw";
 import up from "./drive/shaders/up.frag?raw";
 
 // The page's half of Apex Ink. The Squid program says what there is and where;
@@ -186,6 +188,7 @@ const RAISE = 524288;
 const MANUAL = 1048576;
 const ASSISTS = 2097152;
 const CLASS = 4194304;
+const SCHOOL = 8388608;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -215,6 +218,7 @@ const KEYS: Record<string, number> = {
   KeyM: MANUAL,
   KeyT: ASSISTS,
   KeyB: CLASS,
+  KeyF: SCHOOL,
 };
 
 // --- Four by four matrices, column after column ---
@@ -360,6 +364,8 @@ type Draw = {
 type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
 
 const cabinVertex = steering + cabinMesh;
+const cabinFragment = wetPane + cabinSurface;
+const windowFragment = wetPane + windowSurface;
 const carVertex = steering + solid;
 
 // Isolate the bonnet cutout. The undisturbed opaque surfaces can then
@@ -392,6 +398,8 @@ class Painter {
   #rpm = 0;
   #chassis = 0;
   #draws: Draw[] = [];
+  #lenses = new Map<number, Float32Array>();
+  #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
   #panorama: WebGLTexture | null = null;
   #heaven: WebGLTexture;
@@ -781,8 +789,13 @@ class Painter {
     const points = body.subarray(2, 2 + words);
     const corners = body.subarray(2 + words);
     const indices = elements(name, points, corners);
+    if (name >= 272 && name < 278) {
+      // The lighting and shadow passes use the closed shell (290–295).
+      this.#lenses.set(290 + name - 272, lensRadii(points));
+    }
     const mesh: Mesh = {
-      bounds: bounds(points),
+      // Rigid panes need no margin for wind or arm movement.
+      bounds: bounds(points, name >= 284 && name < 290 ? 0 : undefined),
       buffer: gl.createBuffer(),
       corners: gl.createBuffer(),
       count: corners.length,
@@ -1017,7 +1030,7 @@ class Painter {
 
   condition(words: Uint32Array): void {
     this.#condition.set(new Float32Array(words.buffer, words.byteOffset, words.length));
-    for (let car = 0; car < 6; car++) {
+    for (let car = 0; car < this.#models.length / POSE_STRIDE; car++) {
       this.#roadUp.set(roadNormal(this.#models, car, this.#condition), car * 6);
       this.#roadUp.set(roadNormal(this.#models, car, this.#condition, 1), car * 6 + 3);
     }
@@ -1031,6 +1044,8 @@ class Painter {
     const numbers = new Float32Array(words.buffer, words.byteOffset, words.length);
     this.#draws = [];
     for (let i = 0; i + 7 < words.length; i += 8) {
+      const radii = this.#lenses.get(words[i + 1]!);
+      if (radii) this.#lightSize.set(radii, 4 * (words[i + 3]! / FRAMES_PER_CAR));
       this.#draws.push({
         program: words[i] ?? 0,
         mesh: words[i + 1] ?? 0,
@@ -1053,7 +1068,7 @@ class Painter {
     const target = gl.TEXTURE_2D_ARRAY;
     const side = this.#weak ? 512 : 1024;
     this.#bind("materials", texture, target);
-    gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length + 1);
+    gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length + 2);
     const skyMap = new URL("./drive/materials/overcast.webp", import.meta.url).href;
     const sheets = [...MATERIALS, skyMap];
     await Promise.all(
@@ -1216,27 +1231,40 @@ class Painter {
     });
   }
 
-  // Paint overlapping leaves in a separate target, then copy them
-  // into the array's last layer. The result has premultiplied alpha.
+  // The final two layers are assembled once from smaller shoots.
+  // Mipmaps filter premultiplied colours and coverage together.
   #takeBranch(): void {
     const gl = this.#gl;
-    const mesh = this.#meshes.get(296);
-    if (!mesh) return;
+    const sprays = [296, 297];
     const side = this.#weak ? 512 : 1024;
     const target = this.#target(side, side, [gl.RGBA8]);
     gl.viewport(0, 0, side, side);
     gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const branch = this.#program("branch", twigVertex, twigFragment);
     gl.useProgram(branch.program);
-    gl.bindVertexArray(this.#array(mesh, NONE));
-    gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
-    gl.disable(gl.BLEND);
     gl.activeTexture(gl.TEXTURE0 + unit("materials"));
-    gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, MATERIALS.length, 0, 0, side, side);
+    for (const [layer, name] of sprays.entries()) {
+      const mesh = this.#meshes.get(name);
+      if (!mesh) throw new Error("Missing branch mesh " + name);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindVertexArray(this.#array(mesh, NONE));
+      gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
+      gl.copyTexSubImage3D(
+        gl.TEXTURE_2D_ARRAY,
+        0,
+        0,
+        0,
+        MATERIALS.length + layer,
+        0,
+        0,
+        side,
+        side,
+      );
+    }
+    gl.disable(gl.BLEND);
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
     this.#drop(target);
   }
@@ -1960,10 +1988,36 @@ class Painter {
     this.#bind("sharp", first(air));
     const lighting = this.#pass(lit, "light", light);
     gl.uniform1i(lighting.at("volume"), unit("sharp"));
+    gl.uniform4fv(lighting.at("light_size[0]"), this.#lightSize);
     gl.uniform1i(lighting.at("car_image"), unit("fresh"));
     gl.uniform1i(lighting.at("car_depth"), unit("mist"));
     gl.uniformMatrix4fv(lighting.at("road_views[0]"), false, this.#roadViews);
     this.#cover();
+
+    // Reuse the motion blur target until the glass pass is complete.
+    // Copy before drawing any of the panes so distant cars, door
+    // frames and the driver can all appear inside a refracted drop.
+    if (!this.#weak) {
+      this.#bind("sharp", first(sharp));
+      for (const draw of this.#draws) {
+        if (!(draw.passes & GLAZING)) continue;
+        const mesh = this.#meshes.get(draw.mesh);
+        if (!mesh) continue;
+        const area = paneArea(
+          mesh.bounds,
+          this.#blockData,
+          this.#models,
+          draw.model / FRAMES_PER_CAR,
+          eye,
+          this.#width,
+          this.#height,
+        );
+        if (area) {
+          const [x, y, w, h] = area;
+          gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x, y, w, h);
+        }
+      }
+    }
 
     // Smoke and spray hang in front of what is lit.
     gl.enable(gl.BLEND);
@@ -1987,7 +2041,7 @@ class Painter {
     gl.useProgram(bulbs.program);
     gl.bindVertexArray(this.#empty);
     gl.blendFunc(gl.ONE, gl.ONE);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 6 * 4);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, (this.#models.length / POSE_STRIDE) * 4);
     gl.disable(gl.BLEND);
 
     this.#bind("fresh", first(lit));
@@ -2134,8 +2188,19 @@ export const startDrive: Start = async (
     throw error;
   });
 
-  const panels = ["garage", "race", "demo", "results", "replay", "finish"] as const;
+  const panels = [
+    "garage",
+    "race",
+    "demo",
+    "results",
+    "replay",
+    "finish",
+    "school",
+    "review",
+    "summary",
+  ] as const;
   let panel = -1;
+  let drill = 0;
   let selection = -1;
   let manual = false;
   let assisted = true;
@@ -2174,12 +2239,14 @@ export const startDrive: Start = async (
         painter.dashboard(cues);
         if (
           panel !== cues[13] ||
+          drill !== cues[36] ||
           selection !== cues[10] ||
           manual !== (cues[16] === 1) ||
           assisted !== (cues[20] === 1) ||
           cup !== (cues[30] === 1)
         ) {
           panel = cues[13] ?? 0;
+          drill = cues[36] ?? 0;
           selection = cues[10] ?? 0;
           manual = cues[16] === 1;
           assisted = cues[20] === 1;
@@ -2191,6 +2258,16 @@ export const startDrive: Start = async (
             manual,
             assisted,
             cup,
+            ...(drill > 0
+              ? {
+                  school: {
+                    lesson: drill,
+                    grade: cues[38] ?? 0,
+                    best: cues[39] ?? 0,
+                    credit: cues[32] ?? 0,
+                  },
+                }
+              : {}),
             ...(status === "results" || status === "finish"
               ? {
                   result: {
@@ -2297,7 +2374,8 @@ export const startDrive: Start = async (
     const steady = Math.abs(stick) < 0.09 ? 0 : stick;
     const pressed = (index: number) => pad.buttons[index]?.pressed ?? false;
     let bits = 0;
-    if (pressed(0) || pressed(1)) bits |= 16;
+    if (pressed(0)) bits |= 16;
+    if (pressed(1)) bits |= panel === 0 ? SCHOOL : panel >= 6 ? 1024 : 16;
     if (pressed(3)) bits |= 32;
     if (pressed(2)) bits |= MANUAL;
     if (pressed(10)) bits |= 2048;

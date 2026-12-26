@@ -6,6 +6,7 @@ import * as body from "./body"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
 import * as drift from "./drift"
+import * as school from "./school"
 import * as rack from "./rack"
 import * as rain from "./rain"
 import * as spray from "./spray"
@@ -896,6 +897,48 @@ func check_pass (): Unit ! { test.Test } =>
 
 io test_pass (): test.Report => test.run check_pass
 
+// Rolling tones follow wheel speed. The scuff and the stone strikes
+// require a patch on the ground, including when a brake is locked.
+func check_arch (): Unit ! { test.Test } =>
+  let spin = 6.2831853 * 10.0
+  for i in 0..fleet.count:
+    let chassis = fleet.spec i
+    let w = $motion.Wheel {
+      rubber: motion.new_tread, water: 0.0, turf: 0.0, spin, turn: 0.0,
+      press: 0.0, load: 2400.0, slip: 0.04, slide: 0.10,
+    }
+    let dry = sound.patch w chassis 1.0 (-0.72)
+    use test.near "tread passes" 0.0001 680.0 dry.blocks
+    use test.eq "straight rolling" 0.0 dry.scrub
+    use test.eq "left" (-0.72) dry.pan
+    use test.holds "dry" (dry.water == 0.0 and dry.grit > 0.0 and dry.roll > 0.0)
+    w.spin := -spin
+    let reverse = sound.patch w chassis 0.9 0.72
+    use test.near "receding in reverse" 0.0001 612.0 reverse.blocks
+    w.spin := 0.0
+    w.slide := 18.0
+    w.slip := 5.0
+    let lock = sound.patch w chassis 1.0 0.72
+    use test.holds "rolling tone gone" (lock.roll == 0.0 and lock.blocks == 0.0)
+    use test.holds "scuff at contact" (lock.scrub > 0.0 and lock.grit > dry.grit)
+    w.water := 1.0
+    let pool = sound.patch w chassis 1.0 0.72
+    use test.holds "standing water" (pool.water > 0.0 and pool.scrub < lock.scrub and pool.grit < lock.grit)
+    w.load := 0.0
+    w.spin := spin
+    let air = sound.patch w chassis 1.0 0.72
+    use test.eq "unloaded" 0.0 (air.roll + air.grit + air.scrub + air.water)
+    let mesh = sound.mesh chassis spin spin spin spin 1.0
+    let hand = sound.mesh chassis spin spin 0.0 0.0 1.0
+    use test.eq "brake locks rear" (if chassis.front_drive then mesh else 0.0) hand
+    use test.near "differential" 0.0001 (mesh * 0.5) (sound.mesh chassis spin 0.0 spin 0.0 1.0)
+    use test.near "same pitch in reverse" 0.0001 mesh (sound.mesh chassis (-spin) (-spin) (-spin) (-spin) 1.0)
+    if i == fleet.trueno:
+      use test.near "ten turns of the ring gear" 0.0001 430.0 mesh
+  return ()
+
+io test_arch (): test.Report => test.run check_arch
+
 // Two nearly identical gaps used to flip a following driver between a
 // braking jab and full throttle. Keep the response continuous at 5.2 m.
 func check_follow (): Unit ! { test.Test } =>
@@ -1416,8 +1459,8 @@ func check_grips (): Unit ! { test.Test } =>
     for k in 0u32..110u32:
       let last = pose.right
       let steer = aim * smoothstep 0.0 43.0 (U32.to_f32 k)
-      pose := rack.turn pose steer dt
-      mirror := rack.turn mirror (0.0 - steer) dt
+      pose := rack.turn pose steer 0.0 dt
+      mirror := rack.turn mirror (0.0 - steer) 0.0 dt
       high := max high pose.right.angle
       low := min low pose.right.angle
       feel := max feel pose.right.open
@@ -1430,6 +1473,32 @@ func check_grips (): Unit ! { test.Test } =>
   use test.holds "stay within reach" (high < 0.34 and low > -0.85)
   use test.holds "feed the rim" (feel > 0.65)
   use test.near "hands at rest" 0.001 0.0 pose.left.angle
+  // Drive through the first re-grip with the inboard hand off the rim.
+  // The door-side hand cannot reverse until the other one is planted.
+  // Try both sides of the cabin, then stop in mid-stroke.
+  pose := rack.resting
+  mirror := rack.resting
+  for i in 0u32..256u32:
+    let wheel = min 1.12 (U32.to_f32 i * 0.008)
+    let support = if i < 114 then 1.0 else 0.0
+    let before = pose.right
+    pose := rack.turn pose (wheel / rack.ratio) support dt
+    mirror := rack.turn mirror (0.0 - wheel / rack.ratio) (0.0 - support) dt
+    use test.near "outside palm mirrors" 0.00001 pose.right.angle (0.0 - mirror.left.angle)
+    use test.holds "hand-off has support" (pose.left.open + pose.right.open <= 1.0001)
+    if i < 141:
+      use test.holds "guide through release" (pose.right.angle >= before.angle - 0.00001)
+      use test.near "support on rim" 0.001 0.0 pose.right.open
+    if i == 34:
+      // Once the arm is up to speed the glove stays on the same
+      // point, within 1.25 mm of the nominal patch on a 175 mm rim.
+      use test.near "match leather speed" 0.001 1.92 pose.right.velocity
+      use test.near "follow one point of leather" 0.00125 0.0 (0.175 * (wheel-pose.right.angle))
+    if i == 128:
+      use test.near "arm clears shoulder strap" 0.001 0.44 pose.right.angle
+  let (target,_) = rack.contact 1.12 1.0
+  use test.near "resume two hands" 0.001 target pose.right.angle
+  use test.near "release settled" 0.001 0.0 pose.right.open
   let hand = rack.idle
   let peak = 0.0
   for i in 0u32..151u32:
@@ -1575,3 +1644,62 @@ func check_gaze (): Unit ! { test.Test } =>
   return ()
 
 io test_gaze (): test.Report => test.run check_gaze
+
+func check_school (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  for id in 1..school.count+1:
+    let course = school.course id
+    use test.holds "lesson stays on the stage" (course.from > 150.0 and course.to > course.from and course.to < road.length)
+    for bend in 0..id:
+      let entry = school.turn_in id bend
+      use test.holds "approach on the stage" (course.from < entry and entry < course.to)
+    for i in 0..fleet.count:
+      let setup = fleet.cup i
+      let car = school.rolling road course setup
+      use test.near "rolling start" 0.001 course.speed (car.speed * 3.6)
+      use test.near "no credited lead in" 0.001 car.gone car.run.farthest
+      use test.near "transponder" 0.001 (course.to - course.from) (school.gate course - car.gone)
+      use test.holds "legal gear" (car.gear > 0 and car.gear <= setup.gears and car.revs < setup.limit and car.gear == car.previous)
+      use test.near "no clutch slip" 0.002 car.revs (car.c.spin * fleet.ratio setup car.gear * 9.549297)
+      for wheel in #[car.a, car.b, car.c, car.d]:
+        use test.near "rolling tyre" 0.001 car.speed (wheel.spin * setup.radius)
+      let mark = school.finish (school.ready id) 2.0 10.0 school.blank
+      use test.holds "must catch every bend" (mark.mark.grade == 0 and not mark.record)
+  // Two catches in the same right hander are only one of the targets.
+  let run = school.ready 3
+  let a = school.rolling road (school.course 3) (fleet.cup 0)
+  a.run.pending := 0.30
+  a.run.direction := -1.0
+  a.run.chain := 1
+  let b = @copy a
+  b.run.count := 1
+  b.run.direction := 1.0
+  b.run.chain := 2
+  b.gone := 3090.0
+  run.entry := 3134.0
+  run := school.update self a b
+  use test.eq "direct switch awards old direction" 1u32 run.caught
+  use test.near "new entry after direct switch" 0.001 3240.0 run.entry
+  run.entry := 3190.0
+  run := school.update self a b
+  use test.eq "two in the same turn" 1u32 run.caught
+  let c = @copy b
+  c.run.count := 2
+  c.run.pending := 0.0
+  run := school.update self b c
+  use test.eq "missing the hairpin" 3u32 run.caught
+  run.entry := 3380.0
+  run := school.update self a b
+  use test.holds "all three targets" (school.complete run)
+  let silver = school.finish run 0.95 20.0 school.blank
+  use test.eq "caught a clean pair" 2u32 silver.mark.grade
+  let gold = school.finish run (school.credit 3) 21.0 silver.mark
+  use test.holds "more credit beats quicker road time" (gold.record and gold.mark.grade == 3)
+  use test.holds "same run cannot beat itself" (not school.better gold.mark gold.mark)
+  c.hit := true
+  run := school.update self b c
+  let bronze = school.finish run 1.8 19.0 silver.mark
+  use test.holds "a hit costs the clean-run medal" (bronze.mark.grade == 1 and not bronze.record)
+  return ()
+
+io test_school (): test.Report => test.run check_school

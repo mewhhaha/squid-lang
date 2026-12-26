@@ -5,6 +5,7 @@ import { Vec3 } from "std/vector"
 import { at, vec } from "./bits"
 import * as circuit from "./circuit"
 import * as land from "./land"
+import * as school from "./school"
 import * as shape from "./shape"
 import { block, box, corner, quad, rod, stuff } from "./shape"
 
@@ -133,4 +134,51 @@ pub func all (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
         let cross = up * (0.055 * sign) + side * 0.070
         let long = side * (-0.136) + up * (0.165 * sign)
         out := quad self (mid - cross - long) (mid + cross - long) (mid + cross + long) (mid - cross + long) yellow
+  return out
+
+// Paired boards outside the barrier line up with the training map.
+// A chevron points the way in. A pair of checked boards marks the beam.
+func marshal (out: own shape.Shape) -> (f: Frame) -> (side: F32) -> (bend: U32) -> (finish: Bool): shape.Shape =>
+  let pole = stuff 0x9ca5a7 0.48 0.73 shape.plain 0.95
+  let backing = stuff 0x1b1c21 0.33 0.25 shape.plain 0.65
+  let white = stuff 0xfff9df 0.33 0.0 shape.lamp 0.024
+  let amber = stuff 0xffaa15 0.34 0.0 shape.lamp 0.049
+  let red = stuff 0xed3518 0.32 0.0 shape.lamp 0.037
+  let front = (f.ahead * (-1.0) - f.left * (side * 0.20)).normalized
+  let right = up.cross front
+  let high = f.foot + up * 1.65
+  out := rod self (f.foot - up*0.17) (high + up*0.51) 0.041 0.037 8 pole
+  out := rod self (high + up*0.51) (high + up*0.55) 0.04 0.028 8 backing
+  let centre = high + front*0.071
+  out := box self centre (right*0.353) (up*0.53) (front*0.022) backing
+  // Bands at top and bottom bracket the graphic, with a matte back.
+  for sign in #[-1.0,1.0]:
+    let middle = centre + up*(0.427*sign) + front*0.025
+    out := quad self (middle-right*0.337-up*0.086) (middle+right*0.337-up*0.086) (middle+right*0.337+up*0.086) (middle-right*0.337+up*0.086) (if finish then red else amber)
+  let face = centre + front*0.026
+  if finish:
+    for row in 0u32..4u32:
+      for column in 0u32..4u32:
+        if ((row+column) & 1) == 0:
+          let low = face + up*(0.157*(U32.to_f32 row-2.0)) + right*(0.157*(U32.to_f32 column-2.0))
+          out := quad self low (low+right*0.157) (low+right*0.157+up*0.157) (low+up*0.157) white
+  else:
+    let direction = if bend == 1 then -1.0 else 1.0
+    for sign in #[-1.0,1.0]:
+      let tip = face + right*(0.14*direction)
+      let end = face - right*(0.116*direction) + up*(0.289*sign)
+      let half = right*0.118
+      let low = if sign>0.0 then tip else end
+      let top = if sign>0.0 then end else tip
+      out := quad self (low-half) (low+half) (top+half) (top-half) white
+  return out
+
+pub func markers (road: circuit.Circuit) -> (hills: land.Land) -> (id: U32): shape.Shape =>
+  let out = shape.blank ()
+  let c = school.course id
+  for i in 0..id+1:
+    let along = if i == id then c.to else school.turn_in id i
+    for side in #[-1.0,1.0]:
+      let f = stand road hills along (side * (circuit.fence + 0.27))
+      out := marshal self f side i (i == id)
   return out

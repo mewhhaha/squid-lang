@@ -10,6 +10,7 @@ uniform sampler2D drift;
 uniform sampler2D car_image;
 uniform highp sampler2D car_depth;
 uniform mat4 road_views[6];
+uniform vec4 light_size[6]; // half width and height of head, tail lenses
 uniform sampler2D past;      // the last picture, for reflections of what is on the screen
 uniform samplerCube heaven;
 uniform samplerCube mirror;
@@ -144,16 +145,39 @@ vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
   #endif
 }
 
-// Reflection of a lamp with finite size. Measure the miss distance
-// between the mirror ray and the bulb. Rough stones scatter the same
-// light over a wider patch, with a much fainter centre.
-float reflected_lamp(vec3 toLamp, vec3 ray, float rough, float radius) {
+// Scatter the outline of each lens by a distribution of small
+// surface slopes. A facet that tilts towards the eye sends light
+// twice that angle along the road. Across the road a tilt moves
+// the reflection by only 2*cos(view angle). At grazing angles a
+// wet stone path therefore resolves into long, narrow highlights.
+float reflected_lamp(vec3 toLamp, vec3 ray, vec3 n, float rough, vec2 radius) {
   float t = dot(toLamp, ray);
-  if (t <= 0.0 || rough > 0.56) return 0.0;
+  float vn = dot(ray,n);
+  if (t <= 0.0 || vn <= 0.0 || rough >= 0.57) return 0.0;
   vec3 miss = toLamp - ray * t;
-  float width = radius + t * (0.023 + 1.15 * rough * rough);
-  float core = radius * width / (width * width + dot(miss, miss));
-  return core * core * (1.0 - smoothstep(0.32,0.56,rough));
+  vec3 across = cross(ray,n);
+  float side = dot(miss,across)*inversesqrt(max(dot(across,across),0.0001));
+  vec2 error = vec2(side*side,max(0.0,dot(miss,miss)-side*side));
+  // Integrate over the emitting area. Squared widths add as the
+  // image of the lamp spreads. Conserve its flux in the wider lobe.
+  float scatter = t*(0.059 + 2.45*rough*rough);
+  vec2 spread = vec2(max(0.10,vn),1.0)*scatter;
+  vec2 width2 = radius*radius + spread*spread;
+  float image = 1.0 / (1.0 + dot(error,1.0/width2));
+  float area = radius.x*radius.y;
+  // A small lens radiates more per unit area for a given bulb.
+  float flux = sqrt(area*0.013 + 0.00006);
+  float core = image*image*flux*inversesqrt(width2.x*width2.y);
+  // A second, much wider set of slopes comes from the shallow
+  // menisci on the sides of stones and the rippled margins of ruts.
+  float margin = 1.20 + 0.56*rough;
+  float ripple = t*(0.31+0.40*rough*rough);
+  vec2 edge = vec2(0.42*vn,1.0)*ripple;
+  vec2 wide = radius*radius + edge*edge;
+  float tail = 1.0 / (1.0 + dot(error,1.0/wide));
+  float streak = tail*tail*flux*inversesqrt(wide.x*wide.y);
+  float fresnel = 0.70 + 3.3*pow(1.0-min(1.0,vn),5.0);
+  return (0.74*core + margin*streak)*fresnel*(1.0-smoothstep(0.34,0.57,rough));
 }
 
 float rear_light(vec3 toLamp, vec3 n, float behind) {
@@ -224,13 +248,16 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
       float extent = (abs(side) - lamps[i].x) / spread;
       float cone = (1.0 - smoothstep(0.06, 0.18, (y + 0.01 * z) / (z + 0.9)))
                  * smoothstep(-0.49, -0.17, y / (z + 1.2)) * exp(-extent * extent);
-      vec3 bulb = left * (sign(side) * lamps[i].x - side) - axis * z - up * y;
+      float lens = side < 0.0 ? -lamps[i].x : lamps[i].x;
+      vec3 bulb = left * (lens - side) - axis * z - up * y;
       float forward = smoothstep(0.0,0.22,z);
       float clear = beam_clear(shadows,p+n*0.025,i);
       if (clear <= 0.001) continue;
       forward *= clear;
-      if (height < 0.36 && z < 22.0 && ray.y > -0.02) {
-        float spot = reflected_lamp(bulb,ray,rough,0.119);
+      if (height < 0.36 && z < 22.0 && rough < 0.57 && ray.y > -0.02) {
+        vec3 other = bulb - left * (2.0 * lens);
+        float spot = reflected_lamp(bulb,ray,n,rough,light_size[i].xy)
+                   + reflected_lamp(other,ray,n,rough,light_size[i].xy);
         lit += vec3(1.0,0.74,0.43) * spot * (1.12 + 5.2 * cone) * forward;
       }
       cone *= forward;
@@ -258,10 +285,11 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
                 * (1.0 - smoothstep(1.05,1.65,height));
       float lobe = rear_light(a,n,behind) + rear_light(b,n,behind);
       lit += vec3(1.0,0.025,0.004) * (0.32 + 1.7 * stop) * (base + 0.017) * (cut * lobe);
-      if (height < 0.42 && n.y > 0.25 && rough < 0.56) {
-        float spot = reflected_lamp(a,ray,rough,0.16) + reflected_lamp(b,ray,rough,0.16);
+      if (height < 0.42 && n.y > 0.25 && rough < 0.57) {
+        float spot = reflected_lamp(a,ray,n,rough,light_size[i].zw)
+                   + reflected_lamp(b,ray,n,rough,light_size[i].zw);
         float roadFacing = smoothstep(0.25,0.58,n.y) * (1.0 - smoothstep(0.30,0.42,height));
-        lit += vec3(1.0,0.018,0.004) * (0.93 + 4.25 * stop) * (cut * roadFacing * spot);
+        lit += vec3(1.0,0.018,0.004) * (1.65 + 6.40 * stop) * (cut * roadFacing * spot);
       }
     }
   }

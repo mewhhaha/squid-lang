@@ -75,7 +75,9 @@ state stays in the module, and the module imports nothing.
   arrows or numbers 1 to 6. Drift Cup pairs the six tuned cars and credits
   clean slides against your time. B in the garage switches to Factory
   for original power outputs, gearing and a race to the line.
-  Press Enter to start the two-lap forest rally.
+  Press Enter to start the two-lap forest rally. F opens Drift School.
+  Choose one of three rolling starts, slide through the marked turns
+  and try for gold. R retries an exercise and V replays it at the finish.
   Use WASD, arrows or a gamepad. Space applies the handbrake and R recovers
   the car. C changes views, N toggles the co-driver and G returns to the garage.
   After the finish, V replays your race. Left and right jump between highlights.

@@ -7,6 +7,7 @@ import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import * as replay from "./replay"
 import * as rack from "./rack"
+import * as school from "./school"
 import { Car } from "./motion"
 
 const ice: Ink = $Ink { r: 0.977, g: 0.981, b: 0.949, a: 1.0 }
@@ -429,8 +430,11 @@ pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (e
   let after = 49.0 * s + width (&b"REPLAY"[..]) (24.0 * s)
   out := text self view (after + 16.0 * s) (37.0 * s) (15.0 * s) amber
   out := darken self end (27.0 * s) (290.0 * s) (116.0 * s) 0.71
-  out := digits self place 1 (end - 159.0 * s) (29.0 * s) (26.0 * s) ice
-  out := text self (&b"/ 6"[..]) (end - 154.0 * s) (37.0 * s) (17.0 * s) soft
+  if place == 0:
+    out := right self (&b"SOLO"[..]) (end - 128.0*s) (34.0*s) (18.0*s) ice
+  else:
+    out := digits self place 1 (end - 159.0 * s) (29.0 * s) (26.0 * s) ice
+    out := text self (&b"/ 6"[..]) (end - 154.0 * s) (37.0 * s) (17.0 * s) soft
   out := strip self (end - 112.0 * s) (30.0 * s) (1.3 * s) (25.0 * s) rule
   out := digits self (F32.to_u32 (car.speed * 3.6 + 0.5)) 1 (end - 44.0 * s) (29.0 * s) (26.0 * s) ice
   out := right self (&b"KM/H"[..]) end (40.0 * s) (13.0 * s) soft
@@ -538,10 +542,12 @@ func engine (id: U32): &[U8] => case id of
 func track_width (w: F32) -> (s: F32): F32 => (w - 336.0 * s) / U32.to_f32 fleet.count
 
 // Zero misses, 1–6 choose a car, 7 starts, 8 to 10 toggle the
-// gearbox, aids and class. Keep the hit areas in the same HUD coordinates.
+// gearbox, aids and class, 11 opens the practice road.
 pub func pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
   let s = min (h / 720.0) (w / 1050.0)
   if y >= h - 157.0 * s and y < h - 109.0 * s:
+    if x >= 36.0*s and x < 222.0*s:
+      return 11
     if x >= w - 249.0 * s and x < w - 58.0 * s:
       return 10
     let dx = x - w * 0.5
@@ -619,7 +625,9 @@ pub func garage (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assis
 
   let bottom = h - 99.0 * s
   let slot = track_width w s
-  out := text self (&b"A  D   SELECT     C   VIEW"[..]) x (bottom - 34.0 * s) (14.0 * s) ice
+  out := switch self (x + 86.0*s) (bottom - 40.0*s) s 70 (&b"DRIFT SCHOOL"[..]) false
+  out := text self (&b"A D   CAR"[..]) (x + 193.0*s) (bottom - 49.0*s) (12.0*s) soft
+  out := text self (&b"C      VIEW"[..]) (x + 193.0*s) (bottom - 29.0*s) (12.0*s) soft
   let shift = if manual then &b"MANUAL"[..] else &b"AUTO"[..]
   let aids = if assisted then &b"ASSISTS ON"[..] else &b"ASSISTS OFF"[..]
   out := switch self (w * 0.5 - 91.0 * s) (bottom - 40.0 * s) s 77 shift manual
@@ -636,3 +644,252 @@ pub func garage (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assis
   out := strip self (start - 111.0 * s) bottom (222.0 * s) (60.0 * s) amber
   out := centre self (&b"RACE"[..]) (start - 53.0 * s) (bottom + 18.0 * s) (24.0 * s) black
   return centre out (&b"ENTER  /  GAS"[..]) (start + 46.0 * s) (bottom + 24.0 * s) (12.5 * s) black
+
+// --- Drift school ---
+
+func drill (id: U32): &[U8] => case id of
+  1 => &b"SWEEPER"[..]
+  2 => &b"SWITCHBACK"[..]
+  _ => &b"HAIRPIN"[..]
+
+func medal (grade: U32): &[U8] => case grade of
+  3 => &b"GOLD"[..]
+  2 => &b"SILVER"[..]
+  1 => &b"BRONZE"[..]
+  _ => &b"TRY AGAIN"[..]
+
+func metal (grade: U32): Ink => case grade of
+  3 => amber
+  2 => ice
+  1 => $Ink {r: 0.966, g: 0.57, b: 0.31, a: 1.0}
+  _ => soft
+
+// Rotate a small map of each piece of the stage so the driver enters
+// from the left. Keep the road's actual proportions and handedness.
+func training_map (out: own #[F32]) -> (road: circuit.Circuit) -> (id: U32) -> (x: F32) -> (y: F32) -> (s: F32) -> (selected: Bool): #[F32] =>
+  let c = school.course id
+  let a = circuit.place road c.from 0.0
+  let b = circuit.place road c.to 0.0
+  let dir = (b-a).normalized
+  let wide = 0.0
+  let narrow = 0.0
+  let high = 0.0
+  let low = 0.0
+  let points: #[(F32,F32)] = Array.with_capacity 49
+  for i in 0u32..49u32:
+    let p = circuit.place road (lerp c.from c.to (U32.to_f32 i/48.0)) 0.0 - a
+    let u = p.x*dir.x + p.z*dir.z
+    let v = p.z*dir.x - p.x*dir.z
+    wide := max self u
+    narrow := min self u
+    high := max self v
+    low := min self v
+    points := self.push (u,v)
+  let scale = min (195.0/max 1.0 (wide-narrow)) (68.0/max 1.0 (high-low))*s
+  let dx = x - (wide+narrow)*0.5*scale
+  let dy = y - (high+low)*0.5*scale
+  let prev_x = dx
+  let prev_y = dy
+  let ink = if selected then ice else $Ink {r:0.61, g:0.68, b:0.69, a:1.0}
+  for i in 0..points.length:
+    let (u,v) = points[i]
+    let px = dx + u*scale
+    let py = dy + v*scale
+    if i != 0:
+      out := line self prev_x prev_y px py (4.0*s) ink
+    prev_x := px
+    prev_y := py
+  out := panel self (dx-5.0*s) (dy-5.0*s) (10.0*s) (10.0*s) (5.0*s) green
+  for bend in 0..id:
+    let p = circuit.place road (school.turn_in id bend) 0.0 - a
+    let xx = dx + (p.x*dir.x + p.z*dir.z)*scale
+    let yy = dy + (p.z*dir.x - p.x*dir.z)*scale
+    out := panel self (xx-5.4*s) (yy-5.4*s) (10.8*s) (10.8*s) (5.4*s) (if selected then amber else soft)
+  return panel out (prev_x-5.0*s) (prev_y-5.0*s) (10.0*s) (10.0*s) 0.0 ember
+
+// Tabs 1 to 3, start, replay and garage. Relative to the briefing card.
+pub func school_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
+  let s = max 0.001 (min (w/1050.0) (h/720.0))
+  let u = (x - 0.5*w)/s + 410.0
+  let v = (y - 0.5*h)/s + 257.0
+  if u < 29.0 or u > 791.0:
+    return 0
+  if v >= 75.0 and v <= 223.0:
+    return min 3 (1 + F32.to_u32 ((u-29.0)/254.0))
+  if v >= 418.0 and v <= 489.0:
+    if u >= 504.0: return 4
+    if u >= 274.0: return 5
+    if u <= 235.0: return 6
+  return 0
+
+func tip (run: school.Attempt): &[U8] =>
+  if run.mark.grade == 3:
+    return if run.record then &b"NEW BEST FOR THIS CAR"[..] else &b"ALL TARGETS MET"[..]
+  if not run.clean:
+    return &b"KEEP THE CAR ON THE GRAVEL"[..]
+  if run.mark.grade == 2:
+    return &b"HOLD 17 TO 30 DEGREES LONGER"[..]
+  if run.mark.grade == 1:
+    return if run.id == 1 then &b"CARRY MORE SPEED INTO THE BEND"[..] else &b"SWITCH SIDES WITHIN FIVE SECONDS"[..]
+  if run.locked > 0.8:
+    return &b"RELEASE THE HANDBRAKE SOONER"[..]
+  if run.peak > 40.0:
+    return &b"CATCH IT BEFORE THE CAR SPINS"[..]
+  if run.peak < 9.0:
+    return &b"TAP THE HANDBRAKE AS YOU TURN"[..]
+  if not run.caught_lock:
+    return &b"TURN BACK AGAINST THE SLIDE"[..]
+  if (run.caught & 1) == 0:
+    return &b"STRAIGHTEN AFTER THE FIRST RIGHT"[..]
+  if (run.caught & 2) == 0:
+    return &b"CATCH THE LEFT BEFORE THE EXIT"[..]
+  return &b"BRAKE EARLIER FOR THE HAIRPIN"[..]
+
+pub func school_card (road: circuit.Circuit) -> (car: Car) -> (run: school.Attempt) -> (marks: #[school.Mark]) -> (done: Bool) -> (replay: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+  let out: #[F32] = #[]
+  let x = w*0.5 - 410.0*s
+  let y = h*0.5 - 257.0*s
+  let lo = x+34.0*s
+  let hi = x+786.0*s
+  let c = school.course run.id
+  let best = school.blank
+  out := darken self (w*0.5) (h*0.5) (760.0*s) (590.0*s) 0.79
+  out := panel self x y (820.0*s) (514.0*s) (2.0*s) (alpha shade 0.90)
+  out := strip self (x+32.0*s) y (756.0*s) (3.3*s) amber
+  out := racing_stripe self lo (y+26.0*s) (30.0*s)
+  out := text self (&b"DRIFT SCHOOL"[..]) (lo+23.0*s) (y+26.0*s) (30.0*s) ice
+  out := right self (&b"DRIFT CUP"[..]) hi (y+34.0*s) (17.0*s) amber
+  out := right self (make car.chassis.id) (hi-124.0*s) (y+34.0*s) (17.0*s) ice
+  for i in 0..school.count:
+    let id = i+1
+    let selected = id == run.id
+    let at = lo + U32.to_f32 i * 254.0*s
+    let slot = school.index id car.chassis.id
+    let mark = if slot < marks.length then marks[slot] else school.blank
+    if selected:
+      best := mark
+    out := strip self at (y+78.0*s) (244.0*s) (141.0*s) (alpha ice (if selected then 0.15 else 0.05))
+    out := strip self at (y+78.0*s) (244.0*s) (3.0*s) (if selected then amber else rule)
+    out := training_map self road id (at+122.0*s) (y+135.0*s) s selected
+    out := digits self id 2 (at+39.0*s) (y+185.0*s) (17.0*s) (if selected then amber else soft)
+    out := text self (drill id) (at+53.0*s) (y+185.0*s) (17.0*s) (if selected then ice else soft)
+    if mark.grade > 0:
+      out := right self (medal mark.grade) (at+228.0*s) (y+189.0*s) (13.0*s) (metal mark.grade)
+  let right_col = x+487.0*s
+  let grade = run.mark.grade
+  let title = case run.id of
+    1 => &b"CATCH A SLIDE"[..]
+    2 => &b"LINK TWO BENDS"[..]
+    _ => &b"THREE IN A ROW"[..]
+  if done:
+    out := text self (medal grade) lo (y+250.0*s) (35.0*s) (if grade == 0 then ember else metal grade)
+    out := seconds self run.mark.credit (x+424.0*s) (y+253.0*s) (32.0*s) ice
+    out := text self (tip run) lo (y+309.0*s) (17.0*s) (if run.record then green else ice)
+    out := timer self run.mark.seconds (lo+94.0*s) (y+351.0*s) (21.0*s) soft
+    out := text self (&b"PEAK"[..]) (lo+128.0*s) (y+356.0*s) (14.0*s) soft
+    out := digits self (F32.to_u32 (run.peak+0.5)) 1 (lo+209.0*s) (y+351.0*s) (21.0*s) ice
+    out := arc self (lo+216.0*s) (y+354.0*s) (3.4*s) (-3.5) 3.5 (1.7*s) ice
+  else:
+    out := text self title lo (y+250.0*s) (34.0*s) ice
+    let goal = case run.id of
+      1 => &b"TURN RIGHT AND TAP THE HANDBRAKE."[..]
+      2 => &b"SLIDE RIGHT, THEN LEFT WITHIN 5 S."[..]
+      _ => &b"RIGHT, LEFT, THEN A TIGHT RIGHT."[..]
+    let hint = case run.id of
+      1 => &b"STEER BACK LEFT, THEN STRAIGHTEN."[..]
+      2 => &b"RELEASE THE BRAKE BEFORE EACH CATCH."[..]
+      _ => &b"SLOW DOWN BEFORE THE LAST TURN."[..]
+    out := text self goal lo (y+305.0*s) (17.0*s) ice
+    out := text self hint lo (y+335.0*s) (17.0*s) soft
+    out := text self (&b"SPACE   /   HANDBRAKE"[..]) lo (y+375.0*s) (14.0*s) amber
+  if best.grade > 0:
+    out := text self (&b"BEST"[..]) (lo+257.0*s) (y+((if done then 356.0 else 375.0)*s)) (14.0*s) soft
+    out := seconds self best.credit (lo+389.0*s) (y+((if done then 351.0 else 371.0)*s)) (19.0*s) amber
+  out := panel self (x+455.0*s) (y+247.0*s) (1.2*s) (146.0*s) 0.0 rule
+  let silver = if run.id == 1 then &b"CLEAN + 0.25 S"[..] else &b"CLEAN + LINK X2"[..]
+  for i in 1u32..4u32:
+    let py = y + (221.0+34.0*U32.to_f32 i)*s
+    let ink = metal i
+    out := text self (medal i) right_col py (15.0*s) ink
+    if i == 1:
+      out := right self (&b"CATCH EACH TURN"[..]) hi py (15.0*s) ice
+    if i == 2:
+      out := right self silver hi py (15.0*s) ice
+    if i == 3:
+      out := right self (if run.id == 1 then &b"CLEAN +"[..] else &b"CLEAN X2 +"[..]) (hi-78.0*s) py (15.0*s) ice
+      out := seconds self (school.credit run.id) hi py (15.0*s) amber
+  out := digits self (F32.to_u32 (c.to-c.from)) 1 (right_col+34.0*s) (y+374.0*s) (15.0*s) ice
+  out := text self (&b"M"[..]) (right_col+40.0*s) (y+374.0*s) (15.0*s) soft
+  out := right self (&b"ROLLING START"[..]) (hi-95.0*s) (y+374.0*s) (14.0*s) soft
+  out := digits self (F32.to_u32 c.speed) 1 (hi-55.0*s) (y+374.0*s) (15.0*s) ice
+  out := right self (&b"KM/H"[..]) hi (y+374.0*s) (14.0*s) ice
+  let bar = y+423.0*s
+  out := strip self lo bar (198.0*s) (58.0*s) (alpha ice 0.09)
+  out := centre self (&b"G   GARAGE"[..]) (lo+99.0*s) (bar+20.0*s) (18.0*s) ice
+  if done and replay:
+    out := strip self (x+279.0*s) bar (197.0*s) (58.0*s) (alpha ice 0.12)
+    out := centre self (&b"V   REPLAY"[..]) (x+377.0*s) (bar+20.0*s) (18.0*s) ice
+  else:
+    out := centre self (&b"A  D   SELECT"[..]) (x+374.0*s) (bar+21.0*s) (15.0*s) soft
+  out := strip self (x+515.0*s) bar (271.0*s) (58.0*s) amber
+  let start = if done then &b"ENTER    RETRY"[..] else &b"ENTER    START"[..]
+  return centre out start (x+650.0*s) (bar+19.0*s) (20.0*s) black
+
+// A short call at the top of the windscreen. The dots show the same
+// turn-in points as the route card and the boards beside the guardrail.
+pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F32) -> (s: F32): #[F32] =>
+  let c = school.course run.id
+  let along = car.gone + 150.0
+  let span = c.to - c.from
+  let left = x-153.0*s
+  let progress = clamp 0.0 1.0 ((along-c.from)/span)
+  out := darken self x (30.0*s) (267.0*s) (108.0*s) 0.81
+  out := text self (drill run.id) left (21.0*s) (14.0*s) ice
+  out := right self (&b"R    RETRY"[..]) (x+153.0*s) (21.0*s) (13.0*s) soft
+  out := digits self (F32.to_u32 (max 0.0 (c.to-along) + 0.5)) 1 (x+12.0*s) (20.0*s) (15.0*s) ice
+  out := glyph self 77 (x+22.0*s) (23.0*s) (12.0*s) soft
+  out := panel self left (52.0*s) (306.0*s) (3.0*s) 0.0 rule
+  out := panel self left (52.0*s) (306.0*s*progress) (3.0*s) 0.0 ice
+  let next = run.id
+  for i in 0..run.id:
+    let at = school.turn_in run.id i
+    let px = left + 306.0*s*(at-c.from)/span
+    let caught = (run.caught & (1 << i)) != 0
+    let pending = car.run.pending > 0.0 and (if i==1 then car.run.direction > 0.0 else car.run.direction < 0.0 and (i==2) == (run.entry >= 3210.0))
+    let open = along <= at + 29.0
+    if next == run.id and open and not caught:
+      next := i
+    let ink = if caught then green else if pending or open then amber else ember
+    out := panel self (px-6.0*s) (47.5*s) (12.0*s) (12.0*s) (6.0*s) ink
+  out := panel self (left+306.0*s*progress-2.0*s) (45.5*s) (4.0*s) (16.0*s) 0.0 ice
+  let slip = car.run.angle
+  let sliding = car.run.pending > 0.0 or abs slip > 7.0
+  let turns_right = next != 1
+  let gap = if next < run.id then school.turn_in run.id next - along else 1000.0
+  let soon = gap <= max 3.0 (car.speed*0.25)
+  let py = 72.0*s
+  let h = 20.0*s
+  if abs car.spot.left > circuit.half:
+    return centre out (&b"BACK TO THE GRAVEL"[..]) x py h ember
+  if car.locked >= 0.16 or (car.locked > 0.0 and abs slip > 10.0):
+    return centre out (&b"RELEASE HANDBRAKE"[..]) x py h amber
+  if sliding:
+    if abs slip < 6.5:
+      return centre out (&b"STRAIGHTEN"[..]) x py h ice
+    if car.steer * slip < 0.0 and abs car.steer > 0.012:
+      return centre out (if abs slip < 12.0 then &b"UNWIND THE WHEEL"[..] else &b"OPPOSITE LOCK"[..]) x py h green
+    return centre out (if slip < 0.0 then &b"STEER BACK LEFT"[..] else &b"STEER BACK RIGHT"[..]) x py h amber
+  if next == run.id:
+    return centre out (if school.complete run then &b"CAUGHT    /    FINISH"[..] else &b"DRIVE TO THE FINISH"[..]) x py h (if school.complete run then green else ice)
+  if soon and car.locked <= 0.0 and gap > -12.0:
+    return centre out (if turns_right then &b"RIGHT   /   TAP HANDBRAKE"[..] else &b"LEFT   /   TAP HANDBRAKE"[..]) x py h amber
+  if car.speed > (if next == 2 then 21.0 else 26.0) and gap > 8.0 and gap < 45.0 and run.id != 1:
+    return centre out (if next == 2 then &b"BRAKE FOR TIGHT RIGHT"[..] else &b"EASE OFF"[..]) x py h amber
+  if gap < 0.0 and car.speed < 10.0:
+    return centre out (&b"MORE SPEED"[..]) x py h ice
+  if gap <= 0.0:
+    return centre out (if turns_right then &b"TURN RIGHT"[..] else &b"TURN LEFT"[..]) x py h ice
+  let turn = if next == 2 then &b"TIGHT RIGHT"[..] else if turns_right then &b"RIGHT"[..] else &b"LEFT"[..]
+  out := right self turn (x+8.0*s) py h ice
+  out := digits self (F32.to_u32 (gap+0.5)) 1 (x+61.0*s) py h amber
+  return glyph out 77 (x+72.0*s) (py+4.0*s) (16.0*s) amber

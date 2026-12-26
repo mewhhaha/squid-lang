@@ -3,6 +3,7 @@
 import { Vec3 } from "std/vector"
 import { at } from "./bits"
 import * as fleet from "./fleet"
+import { Wheel } from "./motion"
 
 pub const rate: F32 = 32000.0
 const tau: F32 = 6.2831853
@@ -18,6 +19,7 @@ pub type Noise is data = $Noise {
   revs: F32, gas: F32, speed: F32, slip: F32, knock: F32, turf: F32, spray: F32,
   shift: F32, distance_gain: F32, cabin: Bool, wiper: F32, rain: F32,
   other_revs: F32, other_pan: F32, other_gain: F32, other_cylinders: F32, other_twin: Bool, engine: U32,
+  gears: F32, pan: F32, a: Patch, b: Patch, c: Patch, d: Patch,
 }
 
 type Mode is data = $Mode { x: F32, v: F32 }
@@ -29,19 +31,105 @@ const quiet: Mode = $Mode { x: 0.0, v: 0.0 }
   let v = m.v + k * (input - m.x) - loss * m.v
   return $Mode { x: m.x + k * v, v }
 
+// A contact patch can lock or leave the ground independently of the
+// others. Use the same instantaneous load, angular speed and surface as
+// the force solver. Send just the targets to the continuous audio clock.
+pub type Patch is data = $Patch {
+  roll: F32, scrub: F32, grit: F32, water: F32,
+  blocks: F32, rubber: F32, pan: F32,
+}
+const lifted: Patch = $Patch { roll: 0.0, scrub: 0.0, grit: 0.0, water: 0.0, blocks: 0.0, rubber: 720.0, pan: 0.0 }
+
+pub func patch (w: Wheel) -> (car: fleet.Chassis) -> (pitch: F32) -> (pan: F32): Patch =>
+  let roll = abs w.spin * car.radius
+  let travel = max roll (w.slide * 0.80)
+  let load = sqrt (min 2.25 (w.load * 4.0 / (9.81 * (car.mass + 75.0))))
+  let force = load * smoothstep 0.5 9.0 travel
+  let slip = smoothstep 0.56 1.65 w.slip * smoothstep 0.3 3.9 w.slide
+  let wet = w.water
+  // The same 68 tread pitches per revolution as the rendered tyre.
+  // A locked tyre loses this note, but the road still scours its shoulder.
+  let blocks = min 3200.0 (abs w.spin * (68.0 / tau) * pitch)
+  let width = car.tyre / 0.185
+  let rub = (469.0 + 162.0 * load + 16.0 * min 20.0 w.slide) / sqrt width
+  let stones = force * (0.18 + 0.42 * min 1.0 (roll/38.0) + 0.64 * slip + 0.62 * w.turf)
+  return $Patch {
+    roll: load * min 1.0 (roll / 37.0) * (1.0 + 0.60 * w.turf),
+    scrub: force * slip * (1.0 - 0.68 * wet) * (1.0 - 0.88 * w.turf),
+    grit: min 1.6 (stones * (1.0 - 0.75 * wet)),
+    water: force * wet * min 1.4 (travel / 23.0),
+    blocks, rubber: pitch * rub, pan: clamp (-0.90) 0.90 pan,
+  }
+
+// Pitch of the final-drive mesh. Cup ratios are tuned continuously,
+// so they use the same nominal pinion as the corresponding road car.
+pub func mesh (car: fleet.Chassis) -> (a: F32) -> (b: F32) -> (c: F32) -> (d: F32) -> (pitch: F32): F32 =>
+  let spin = if car.front_drive then a + b else c + d
+  let teeth = case car.id of
+    1 => 11.0
+    2 => 18.0
+    3 => 13.0
+    4 => 16.0
+    5 => 19.0
+    _ => 10.0
+  return min 3800.0 (abs spin * (0.5/tau) * car.final * teeth * pitch)
+
+// Each wheel arch has persistent resonances, even as the tyre locks
+// or leaves the ground. Smooth the targets on the audio clock.
+type Arch is data = $Arch {
+  at: Patch, tread: Mode, scuff: Mode, chips: Mode, cavity: Mode, noise: F32, dice: U32,
+}
+func arch (dice: U32): Arch => $Arch {
+  at: lifted, tread: quiet, scuff: quiet, chips: quiet, cavity: quiet, noise: 0.0, dice,
+}
+
+@[inline] func settle (a: F32) -> (b: F32) -> (amount: F32): F32 => a + (b - a) * amount
+
+@[inline] func listen (s: own Arch) -> (p: Patch) -> (front: Bool): (Arch, F32, F32) =>
+  // Each arch has its own sequence. Scramble the short-period low
+  // bits with the high half before choosing individual stones.
+  s.dice := self * 1664525 + 1013904223
+  let hiss = U32.to_f32 (s.dice >> 16) / 32768.0 - 1.0
+  let stone = U32.to_f32 ((s.dice ^ (s.dice >> 16)) & 65535) / 65536.0
+  s.at.roll := settle self p.roll 0.0025
+  s.at.scrub := settle self p.scrub 0.0037
+  s.at.water := settle self p.water 0.005
+  s.at.grit := settle self p.grit 0.003
+  s.at.blocks := settle self p.blocks 0.004
+  s.at.rubber := settle self p.rubber 0.002
+  s.at.pan := settle self p.pan 0.004
+  // Excite the contact and sidewall bands from different parts of
+  // the tyre's broadband noise. The tread note follows wheel speed.
+  s.noise := self + 0.34 * (hiss - self)
+  let high = hiss - s.noise
+  s.tread := ring self s.noise (max 76.0 s.at.blocks) 0.054
+  s.scuff := ring self s.noise s.at.rubber 0.026
+  s.cavity := ring self (hiss * (s.at.roll + 0.52 * s.at.grit)) (if front then 121.0 else 96.0) 0.006
+  // Sparse gravel thrown against the wheel well and a wide wet hiss.
+  let hit = if stone > 1.0 - 0.0037 * s.at.grit then hiss * 1.45 else 0.0
+  s.chips := ring self hit (if front then 1940.0 else 1630.0) 0.032
+  let bump = s.cavity.x * 0.12 + s.chips.v * 0.23 + hit * 0.084
+  let roll = s.at.roll * (0.037 * s.tread.v + 0.019 * s.noise)
+  let drag = s.at.scrub * (0.103 * s.scuff.v + 0.023 * s.noise + 0.014 * high)
+  let spray = s.at.water * (s.noise * 0.122 + high * 0.080)
+  let pressure = bump + roll + drag + spray
+  return (s, pressure * (1.0 - s.at.pan), pressure * (1.0 + s.at.pan))
+
 pub type Sound is data = $Sound {
-  cam: F32, rival: F32, shaft: F32,
-  revs: F32, gas: F32, other: F32, slip: F32, road: F32,
+  cam: F32, rival: F32, shaft: F32, gears: F32, pan: F32,
+  a: Arch, b: Arch, c: Arch, d: Arch,
+  revs: F32, gas: F32, other: F32, road: F32,
   shift: F32, impact: F32, wind: F32, wiper: F32,
-  exhaust: Mode, intake: Mode, tyre: Mode, shell: Mode,
+  exhaust: Mode, intake: Mode, shell: Mode,
   roof_l: Mode, roof_r: Mode, dice: U32,
 }
 
 pub func tune (_: Unit): Sound => $Sound {
-  cam: 0.0, rival: 0.0, shaft: 0.0,
-  revs: 1100.0, gas: 0.0, other: 1100.0, slip: 0.0, road: 0.0,
+  cam: 0.0, rival: 0.0, shaft: 0.0, gears: 0.0, pan: 0.0,
+  a: arch 4625, b: arch 183249, c: arch 225811, d: arch 56551,
+  revs: 1100.0, gas: 0.0, other: 1100.0, road: 0.0,
   shift: 0.0, impact: 0.0, wind: 0.0, wiper: 0.0,
-  exhaust: quiet, intake: quiet, tyre: quiet, shell: quiet,
+  exhaust: quiet, intake: quiet, shell: quiet,
   roof_l: quiet, roof_r: quiet, dice: 1297,
 }
 
@@ -66,8 +154,7 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     s.impact := max self 0.34
   s.shift := now.shift
   s.impact := max self (min 1.0 (now.knock * 0.16))
-  let slide = smoothstep 0.85 2.4 now.slip * (1.0 - now.turf) * smoothstep 1.0 8.0 now.speed
-  let roar = rush * (0.25 + 0.95 * now.spray + 2.0 * now.turf)
+  let roar = rush * (0.25 + 0.95 * now.spray + 2.0 * now.turf + 0.23 * min 2.0 now.slip)
   let sweep = if now.cabin then now.wiper else 0.0
   let threshold = 1.0 - 0.009 * now.rain
   let rain = (0.012 + rush * 0.021) * sqrt now.rain
@@ -85,18 +172,21 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     _ => 108.0
   let intake = if twin then 611.0 else if six then 300.0 else 390.0
   let wiper_side = fleet.seat now.engine
-  let start = @copy s
+  // Local values keep the four filters resident through the block.
+  let lf = @copy s.a
+  let rf = @copy s.b
+  let lr = @copy s.c
+  let rr = @copy s.d
   for i in 0..count:
     let t = U32.to_f32 (i + 1) / U32.to_f32 count
-    let rpm = lerp start.revs now.revs t
-    let gas = lerp start.gas load t
-    let slip = lerp start.slip slide t
-    let wipe = lerp start.wiper sweep t
+    let rpm = lerp s.revs now.revs t
+    let gas = lerp s.gas load t
+    let wipe = lerp s.wiper sweep t
     s.dice := self * 1664525 + 1013904223
     let a = U32.to_f32 (s.dice >> 16) / 32768.0 - 1.0
-    let b = U32.to_f32 (s.dice & 65535) / 32768.0 - 1.0
+    let b = U32.to_f32 ((s.dice ^ (s.dice >> 16)) & 65535) / 32768.0 - 1.0
     s.cam := wrap 1.0 (self + rpm / (rev_time * rate))
-    s.rival := wrap 1.0 (self + lerp start.other now.other_revs t / (revolutions * rate))
+    s.rival := wrap 1.0 (self + lerp s.other now.other_revs t / (revolutions * rate))
     // One firing per cylinder per crank revolution in the 601.
     // The intake charge is less even at its low two-stroke idle.
     let rough = if twin then 0.21 + 0.15 * (1.0 - gas) else if six then 0.045 else 0.075
@@ -105,15 +195,20 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     s.intake := ring self fire (intake + 160.0 * gas) 0.057
     let engine = soft (1.3 * fire + s.exhaust.x * 1.8 + s.intake.v * 0.82)
 
-    // A narrow, speed-dependent whine
-    // comes from the gears on the output shaft, even when coasting.
-    s.shaft := wrap 1.0 (self + now.speed * 23.0 / rate)
-    let whine = (sin (s.shaft * tau) + 0.25 * sin (s.shaft * (2.0 * tau))) * rush * (0.020 + gas * 0.016)
+    // Gear mesh follows the driven axle through wheelspin, a
+    // locked handbrake, clutch disengagement and reverse.
+    s.gears := settle self now.gears 0.003
+    s.shaft := wrap 1.0 (self + s.gears / rate)
+    let whine = (sin (s.shaft * tau) + 0.25 * sin (s.shaft * (2.0 * tau))) * min 1.0 (s.gears * 0.00072) * (0.020 + gas * 0.016)
     s.wind := self + (a - self) * (0.028 + 0.13 * rush)
-    s.tyre := ring self b (510.0 + 280.0 * rush + 170.0 * slip) 0.019
-    let skid = s.tyre.v * slip * 0.19
-    let road = lerp start.road roar t
-    let wash = s.wind * (rush * rush * 0.50 + road * 0.66) + b * road * 0.084
+    let road = lerp s.road roar t
+    let wash = s.wind * (rush * rush * 0.46 + road * 0.29) + b * road * 0.021
+    (lf, let lf_l, let lf_r) := listen self now.a true
+    (rf, let rf_l, let rf_r) := listen self now.b true
+    (lr, let lr_l, let lr_r) := listen self now.c false
+    (rr, let rr_l, let rr_r) := listen self now.d false
+    let left_arch = lf_l + rf_l + lr_l + rr_l
+    let right_arch = lf_r + rf_r + lr_r + rr_r
     s.impact := self * 0.99957
     s.shell := ring self (s.impact * a + road * b * 0.16) 76.0 0.003
     let knock = s.shell.x * 0.8 + b * s.impact * s.impact * 0.28
@@ -124,16 +219,20 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     s.roof_r := ring self (if b > threshold then a else 0.0) 1470.0 0.074
     let blade = s.wind * abs wipe * 0.24
     let motor = if now.cabin then 0.41 else 0.55
-    let mine = (engine * motor + whine + wash + skid + knock) * now.distance_gain
+    s.pan := settle self now.pan 0.004
+    let mine = (engine * motor + whine + wash + knock) * now.distance_gain
     let passing = bank s.rival now.other_cylinders * now.other_gain * 0.39
-    let left = mine + passing * (1.0 - now.other_pan) + blade * (1.0 - wipe * wiper_side * 0.4) + a * rain + s.roof_l.x * 0.14
-    let right = mine + passing * (1.0 + now.other_pan) + blade * (1.0 + wipe * wiper_side * 0.4) + b * rain + s.roof_r.x * 0.14
+    let left = mine * (1.0 - s.pan) + left_arch * now.distance_gain + passing * (1.0 - now.other_pan) + blade * (1.0 - wipe * wiper_side * 0.4) + a * rain + s.roof_l.x * 0.14
+    let right = mine * (1.0 + s.pan) + right_arch * now.distance_gain + passing * (1.0 + now.other_pan) + blade * (1.0 + wipe * wiper_side * 0.4) + b * rain + s.roof_r.x * 0.14
     out := self.push (soft left)
     out := self.push (soft right)
+  s.a := lf
+  s.b := rf
+  s.c := lr
+  s.d := rr
   s.revs := now.revs
   s.other := now.other_revs
   s.gas := load
-  s.slip := slide
   s.road := roar
   s.wiper := sweep
   return (s, out)
@@ -145,7 +244,18 @@ pub func controls (v: Noise): #[F32] => #[
   v.shift, v.distance_gain, if v.cabin then 1.0 else 0.0, v.wiper,
   v.other_revs, v.other_pan, v.other_gain, v.other_cylinders,
   if v.other_twin then 1.0 else 0.0, U32.to_f32 v.engine, v.rain,
+  v.gears, v.pan,
+  v.a.roll, v.a.scrub, v.a.grit, v.a.water, v.a.blocks, v.a.rubber, v.a.pan,
+  v.b.roll, v.b.scrub, v.b.grit, v.b.water, v.b.blocks, v.b.rubber, v.b.pan,
+  v.c.roll, v.c.scrub, v.c.grit, v.c.water, v.c.blocks, v.c.rubber, v.c.pan,
+  v.d.roll, v.d.scrub, v.d.grit, v.d.water, v.d.blocks, v.d.rubber, v.d.pan,
 ]
+
+func from_packet (p: #[F32]) -> (i: U32): Patch =>
+  return $Patch {
+    roll: at p i, scrub: at p (i+1), grit: at p (i+2), water: at p (i+3),
+    blocks: at p (i+4), rubber: at p (i+5), pan: at p (i+6),
+  }
 
 pub func begin (_: U32): Sound => tune ()
 
@@ -157,5 +267,7 @@ pub func block (s: own Sound) -> (p: #[F32]): (Sound, #[F32]) =>
     cabin: at p 9 > 0.5, wiper: at p 10, rain: at p 17,
     other_revs: at p 11, other_pan: at p 12, other_gain: at p 13,
     other_cylinders: at p 14, other_twin: at p 15 > 0.5, engine: F32.to_u32 (at p 16),
+    gears: at p 18, pan: at p 19,
+    a: from_packet p 20, b: from_packet p 27, c: from_packet p 34, d: from_packet p 41,
   }
   return s.play now 256

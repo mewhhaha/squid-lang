@@ -1,0 +1,111 @@
+// Short pieces of the actual stage, with a rolling start and a timing
+// beam. Distances use circuit chainage. A Car's transponder starts 150 m
+// further on, at the lap line.
+import * as circuit from "./circuit"
+import * as fleet from "./fleet"
+import * as motion from "./motion"
+
+pub const count: U32 = 3
+
+pub type Course is data = $Course {
+  from: F32, to: F32, speed: F32, side: F32,
+}
+
+pub func course (id: U32): Course => case id of
+  1 => $Course { from: 3065.0, to: 3210.0, speed: 90.0, side: 0.6 }
+  2 => $Course { from: 760.0, to: 1005.0, speed: 72.0, side: 0.9 }
+  _ => $Course { from: 3065.0, to: 3480.0, speed: 90.0, side: 0.6 }
+
+pub func gate (c: Course): F32 => c.to - 150.0
+
+// Couple the crank to pre-spun tyres through an actual gear. Neither
+// the clutch nor the suspension should be kicking the car on entry.
+pub func rolling (road: circuit.Circuit) -> (c: Course) -> (setup: fleet.Chassis): motion.Car =>
+  let car = motion.put road c.from c.side (motion.pace setup) setup
+  let v = c.speed / 3.6
+  let spin = v / setup.radius
+  let (sy, cy) = sin_cos car.yaw
+  car.vx := sy * v
+  car.vz := cy * v
+  car.vy := v * car.pitch
+  car.a.spin := spin
+  car.b.spin := spin
+  car.c.spin := spin
+  car.d.spin := spin
+  let gear = 1u32
+  for i in 1..setup.gears:
+    if spin * fleet.ratio setup i * 9.549297 > setup.limit * 0.89:
+      gear := i + 1
+  car.gear := gear
+  car.previous := gear
+  car.revs := spin * fleet.ratio setup gear * 9.549297
+  car.run.farthest := car.gone
+  car.lane := 0.0
+  return car
+
+pub type Mark is data = $Mark { grade: U32, credit: F32, seconds: F32 }
+pub const blank: Mark = $Mark { grade: 0, credit: 0.0, seconds: 0.0 }
+
+// One, two and three bends respectively. The third exercise repeats
+// the opening arc, then asks for a switch and a much tighter right.
+pub type Attempt is data = $Attempt {
+  id: U32, caught: U32, chain: U32, entry: F32, peak: F32,
+  locked: F32, clean: Bool, caught_lock: Bool, mark: Mark, record: Bool,
+}
+
+pub const off: Attempt = $Attempt {
+  id: 0, caught: 0, chain: 0, entry: 0.0, peak: 0.0,
+  locked: 0.0, clean: true, caught_lock: false, mark: blank, record: false,
+}
+
+pub func ready (id: U32): Attempt =>
+  let run = off
+  run.id := id
+  return run
+
+pub func index (id: U32) -> (car: U32): U32 => (id - 1) * fleet.count + car
+
+pub func credit (id: U32): F32 => if id == 1 then 0.55 else if id == 2 then 0.75 else 1.25
+
+pub func turn_in (id: U32) -> (bend: U32): F32 =>
+  if id == 2:
+    return if bend == 0 then 803.0 else 907.0
+  return if bend == 0 then 3133.0 else if bend == 1 then 3227.0 else 3367.0
+
+pub func complete (run: Attempt): Bool => run.caught == (1 << run.id) - 1
+
+pub func better (score: Mark) -> (best: Mark): Bool =>
+  if score.grade == 0:
+    return false
+  if score.grade != best.grade:
+    return score.grade > best.grade
+  if score.credit != best.credit:
+    return score.credit > best.credit
+  return score.seconds < best.seconds
+
+// Associate the award with its entry, even if the car has crossed
+// the inflection at the exit. In a direct switch the new slide has
+// already replaced the old direction by the time the judge returns.
+pub func update (run: own Attempt) -> (before: motion.Car) -> (car: motion.Car): Attempt =>
+  let old = before.run
+  let now = car.run
+  run.clean := self and not car.hit and abs car.spot.left <= circuit.half
+  run.locked := max self car.locked
+  run.peak := max self (abs now.angle)
+  run.caught_lock := self or now.catch >= 0.12
+  let won = now.count > old.count
+  if won:
+    let bend = if old.direction > 0.0 then 1u32 else if run.entry < 3210.0 then 0u32 else 2u32
+    if bend < run.id:
+      run.caught := self | (1 << bend)
+      run.chain := max self old.chain
+  if now.pending > 0.0 and (old.pending == 0.0 or won):
+    run.entry := car.gone + 150.0
+  return run
+
+pub func finish (run: own Attempt) -> (bank: F32) -> (seconds: F32) -> (best: Mark): Attempt =>
+  let silver = run.clean and (if run.id == 1 then bank >= 0.25 else run.chain >= 2)
+  let grade = if not complete run then 0u32 else if not silver then 1u32 else if bank < credit run.id then 2u32 else 3u32
+  run.mark := $Mark { grade, credit: bank, seconds }
+  run.record := better run.mark best
+  return run

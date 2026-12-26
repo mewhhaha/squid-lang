@@ -14,14 +14,44 @@ In Drift Cup the lowest race time after drift credit wins. The position
 shown while driving is your place on the road. Each class keeps separate
 best laps for each car during the session.
 
-For a first slide, turn into a medium bend, tap Space for about a third of a
-second and release. As the rear steps out, point the front wheels back
-towards the direction of travel. Aim for the green band and unwind as the
-car straightens. A shorter tap is often enough with the assists off.
-Try feeding the throttle back in earlier in a front-drive car to pull
-the nose towards the exit. In a rear-drive car, ease off if the tail
-keeps coming round. The steering keys have extra opposite lock during
-unaided slides. H hides the angle scale along with the rest of the overlay.
+## Drift School
+
+Press **F** in the garage, tap **Drift School** or **Drill**, or press
+the east face button (B on Xbox). Use left and right, 1–3 or a route
+diagram to choose a run. Enter, Space or the accelerator puts you on
+the road at speed. Each run uses the selected car's Cup setup. G or
+D-pad down takes you back to your previous class. R, Retry or Back
+on a controller restarts the exercise immediately.
+
+| Run        |   Start | Distance | Bends to catch           | Gold credit |
+| ---------- | ------: | -------: | ------------------------ | ----------: |
+| Sweeper    | 90 km/h |    145 m | Right                    |      0.55 s |
+| Switchback | 72 km/h |    245 m | Right, left              |      0.75 s |
+| Hairpin    | 90 km/h |    415 m | Right, left, tight right |      1.25 s |
+
+Turn in as you approach the paired amber boards. Tap Space or Slide
+for about a third of a second and release. As the rear steps out, point
+the front wheels back towards the direction of travel. On the first
+right, this means steering left. Aim for 17–30 degrees in the green
+band and unwind as the car straightens. Get straight before the
+chequered boards to bank the last slide.
+
+A shorter tap is often enough with the assists off. Try feeding the
+throttle back in earlier in a front-drive car to pull the nose towards
+the exit. In a rear-drive car, ease off if the tail keeps coming round.
+The steering keys have extra opposite lock during unaided slides.
+H hides the angle scale and coach along with the rest of the overlay.
+
+The [school](school.sq) uses the race's drift judge and timing beam.
+There are no rivals. Bronze requires a catch on each marked bend.
+For silver, stay on the gravel without hitting anything and save at
+least 0.25 s on the Sweeper, or link a pair of opposite turns on the
+other two runs. Gold adds the total credit target in the table.
+Each car keeps its best medal per run during the session. More credit
+breaks a tie, then the quicker finish. V replays a run from the results,
+with the same cameras, controls and steering display as a race.
+
+## Racing and replays
 
 You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
 the touch pads or a controller. Space locks the rear wheels. C cycles between
@@ -220,8 +250,14 @@ other grips it. Both settle when the driver holds the wheel steady.
 The palms roll about the rim as the elbows rise, feeding a fresh grip
 before the lower hand reaches the lap. A two-bone solve keeps each cuff
 in line with the forearm. The driver tucks the outer elbow under the
-window on the upstroke, allowing for the narrower 601 door. The column lever and the fingers use the same
-path in the exterior and cabin views.
+window on the upstroke, allowing for the narrower 601 door. The column
+lever and the fingers use the same path in the exterior and cabin views.
+
+With a hand on either lever, the door-side hand follows one point on
+the leather through a 70-degree stroke. Beyond that reach, the rim
+slides through the palm. The hand waits for the returning fingers to
+grip before moving back into the two-handed sequence. Holding the wheel
+still for 115 ms allows a fresh grip in the middle of a stroke.
 
 For the views inside the car and alongside it, the renderer saves all six
 driver poses once per displayed frame. It solves the joints again for the
@@ -448,10 +484,17 @@ particle spray. Lamp glow spreads across the mirror before tone mapping.
 ## Materials
 
 [plants.sq](plants.sq) builds firs, wild cherries, grass clumps,
-arching ferns and broadleaf shrubs. At startup the renderer bakes curved
-sprays of leaves for the cherry branches and records two views of each
-tree species. Between 78% and 100% of the detail range a shared coverage
-mask blends the near branches into the distant tree images.
+arching ferns and broadleaf shrubs. A fir bough has a crooked leader with
+15 forks. Squid places three kinds of photographed needle shoots along
+the twigs. At startup the renderer bakes these and the curved cherry
+sprays into two layers of the material array. Premultiplied colours keep
+the edges clean as the smaller mip levels average the needles and gaps.
+Each near fir carries 21 whorls. The arched bough and both side sprays
+share a growth code, so their angle, reach and sag vary together from
+tree to tree. The tips flex farther than the trunk in the wind.
+The renderer records two views of each tree species. Between 78% and
+100% of the detail range a shared coverage mask blends the near branches
+into the distant tree images.
 
 The ground cover, logs and rocks follow the banks in
 [land.sq](land.sq). Each road section has its own patches, so smaller
@@ -621,6 +664,14 @@ or tyre to correct the projection through a wave. It blends the two nearest
 reflections where their edges overlap. Screen-space reflections on the rest
 of the scene use the motion of the object at the hit point.
 
+[The renderer](elements.ts) measures the luminous width and height in
+each car's own headlight and tail light meshes. A reflected beam spreads
+with surface slope. At a grazing angle the same slope change moves the
+ray much less across the road than along it. Two ranges of slopes model
+the lens in smoother water and the longer streak from wet stones and the
+edges of a rut. These lobes approximate a distribution of water normals.
+The waves and tyre wakes also bend the central ray itself.
+
 ## Tyre wakes
 
 Each loaded tyre traces a segment between successive road contacts. Width,
@@ -712,8 +763,19 @@ roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each
 park between strokes in drizzle. The swish follows the signed speed of
 the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.
-A separate exterior shader estimates the wetness from the time since a
-blade last passed. On the bonnet, streaks move with distance travelled.
+A separate [exterior pass](shaders/window.frag) estimates the wetness
+from the time since a blade last passed. [Smaller beads](shaders/pane.glsl)
+cling to the window. Heavier drops follow winding paths down the pane,
+leaving narrow trails. Speed and distance pull streaks back along the
+side windows. The exposed wing mirror bends its live rear view under
+the same pattern of water. The interior mirror stays dry.
+
+On the higher setting, the renderer traces the view through both
+interfaces of a drop into the lit cabin or scenery behind the window.
+The blur buffer holds a temporary copy of just the regions behind the
+nearby panes. Refraction reaches up to 3% of the image height and a
+depth test keeps the rays from picking up foreground objects. On the
+bonnet, streaks move with distance travelled.
 
 [spray.sq](spray.sq) intersects the paths of airborne clods, stones and water
 with the moving, tilted windscreen of the selected car. Impacts scatter
@@ -733,7 +795,22 @@ two engines to shift their pitches. Stationary cameras hear each car
 approach and recede. The tracking and cockpit cameras travel with the
 driver. The player's tachometer always reads crankshaft speed.
 
-When AudioWorklet is available, [motor.ts](motor.ts) receives 17 control
+Each wheel excites its own set of filters. Wheel speed sets the 68-block
+tread frequency. Load and slip control a rubber resonance and the strike
+rate of gravel in the wheel well. Water softens the scuff and adds hiss.
+A locked wheel loses the tread tone and continues to scrape. A wheel
+in the air stops exciting all four filters. The ring-down continues across
+audio packets. The front and rear arches have different resonances.
+Their stereo positions follow the camera, so the two front tyres move to
+the same side of the image when looking across the cabin. The position
+of a splash or a stone comes from the tyres throwing it.
+
+The final-drive pitch uses the mean speed of the two driven wheels and
+the final ratio, so locking both rear wheels interrupts the whine on
+a rear-drive car. Pinion counts are nominal for the Ford and BMW and
+stay fixed when changing to Cup gearing.
+
+When AudioWorklet is available, [motor.ts](motor.ts) receives 48 control
 values per update and runs the Squid `motor` process on the audio thread.
 The browser shares the compiled code and gives the synthesizer its own
 memory. Each call generates 256 stereo samples at 32 kHz. Cubic

@@ -6,9 +6,14 @@ pub const ratio: F32 = 9.4
 pub const rate: F32 = 10.8
 pub const acceleration: F32 = 192.0
 pub type Hand is data = $Hand { angle: F32, velocity: F32, open: F32 }
-pub type Grip is data = $Grip { left: Hand, right: Hand }
+// During a one-handed stroke, support is the side still steering.
+// Aim follows its point of contact even when the arm lags behind.
+pub type Grip is data = $Grip {
+  left: Hand, right: Hand, wheel: F32,
+  support: F32, aim: F32, moving: F32,
+}
 const neutral: Hand = $Hand { angle: 0.0, velocity: 0.0, open: 0.0 }
-pub const resting: Grip = $Grip { left: neutral, right: neutral }
+pub const resting: Grip = $Grip { left: neutral, right: neutral, wheel: 0.0, support: 0.0, aim: 0.0, moving: 0.0 }
 
 // Hold a fixed point on the leather during the working stroke. Feed
 // the rim through the other hand. From ten and two the first pass
@@ -27,27 +32,66 @@ pub func contact (wheel: F32) -> (side: F32): (F32, F32) =>
   let open = smoothstep 0.0 0.14 (max (x*(1.0-x)) (y*(1.0-y)))
   return (wheel + (if wheel < 0.0 then reset else 0.0 - reset), open)
 
-// On a fast catch the rim can spin faster than the hands can follow.
-// Limit speed and acceleration, leaving enough room to slow to rest
-// at the new grip. A held wheel settles with both hands closed.
+// Brake over whole simulation steps. With n steps left, the distance
+// covered is dt * (n*v - n*(n-1)*step/2). Solve for the first speed,
+// so the last step lands on the target without a small oscillation.
 func move (hand: Hand) -> (target: F32) -> (feed: F32) -> (dt: F32): Hand =>
-  let d = target - hand.angle
+  let delta = target - hand.angle
   let step = acceleration * dt
-  let braking = sqrt (2.0*abs d*acceleration + step*step*0.25) - step*0.5
-  let desired = min rate braking * (if d < 0.0 then -1.0 else 1.0)
+  let distance = abs delta / max 0.000001 dt
+  let n = 1.0 + floor (sqrt (2.0 * distance / max 0.000001 step + 0.25) - 0.5)
+  let braking = distance/n + (n-1.0)*step*0.5
+  let desired = min rate braking * (if delta < 0.0 then -1.0 else 1.0)
   let v = clamp (hand.velocity-step) (hand.velocity+step) desired
   let open = lerp feed hand.open (fade 38.0 dt)
   return $Hand { angle: hand.angle + dt*v, velocity: v, open }
 
-pub func turn (hands: Grip) -> (steer: F32) -> (dt: F32): Grip =>
+// When the other hand is changing gear or pulling the brake, keep
+// the palm on the same patch of leather until the arm runs out of
+// travel. Let the wheel slip through a cupped hand on a fast catch.
+// Never sweep back to find a fresh grip on an unsupported wheel.
+pub func turn (hands: Grip) -> (steer: F32) -> (support: F32) -> (dt: F32): Grip =>
   let wheel = steer * ratio
   let (l,a) = contact wheel (-1.0)
   let (r,b) = contact wheel 1.0
-  // Only release the hand which is sliding back along the rim.
-  let slip = smoothstep 0.006 0.052 (max (abs (l-hands.left.angle)) (abs (r-hands.right.angle)))
+  let ld = smoothstep 0.006 0.052 (abs (l-hands.left.angle))
+  let rd = smoothstep 0.006 0.052 (abs (r-hands.right.angle))
+  // A held wheel allows a fresh grip even midway through a feeding
+  // stroke. Ignore the brief pauses between steering corrections.
+  let turning = if abs (wheel - hands.wheel) > 0.0005 then 0.115 else max 0.0 (hands.moving - dt)
+  let side = if support != 0.0 then support else hands.support
+  let left = l
+  let right = r
+  let lf = a * ld
+  let rf = b * rd
+  let aim = 0.0
+  let stay = 0.0
+  if side != 0.0:
+    let hold = if side > 0.0 then hands.right else hands.left
+    let other = if side > 0.0 then hands.left else hands.right
+    let slip = if turning <= 0.0 then 0.0 else if side > 0.0 then a else b
+    let start = if side == hands.support then hands.aim else hold.angle
+    // A 70-degree stroke clears both the lap and the shoulder strap.
+    let carried = side * clamp (-0.78) 0.44 ((start + wheel - hands.wheel) * side)
+    let target = if side > 0.0 then right else left
+    // Rejoin a two-handed stroke as the returning hand takes hold.
+    let ready = if support != 0.0 then 0.0 else 1.0 - smoothstep 0.01 0.09 (max slip other.open)
+    let reach = ready * dt * 8.0
+    aim := carried + clamp (0.0 - reach) reach (target - carried)
+    let grip = 1.0 - (if side > 0.0 then lf else rf)
+    let release = min grip (ready * smoothstep 0.012 0.115 (abs (target - hold.angle)))
+    if side > 0.0:
+      right := aim
+      rf := release
+    else:
+      left := aim
+      lf := release
+    if support != 0.0 or abs (target - aim) > 0.0001:
+      stay := side
   return $Grip {
-    left: move hands.left l (a * slip) dt,
-    right: move hands.right r (b * slip) dt,
+    left: move hands.left left lf dt,
+    right: move hands.right right rf dt,
+    wheel, support: stay, aim, moving: turning,
   }
 
 // The hand nearest the tunnel can use either lever. Reach is the

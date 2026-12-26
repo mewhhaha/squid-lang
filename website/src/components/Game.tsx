@@ -132,6 +132,8 @@ export function Game({ game }: { game: GameInfo }) {
   const waiting = !begun || resting;
   const panel = kind === "road" && begun ? (road?.panel ?? "garage") : undefined;
   const selection = road ? roadCars[road.car] : undefined;
+  const practice = road?.school;
+  const review = panel === "review" || panel === "summary";
   return (
     <div
       className="game"
@@ -185,7 +187,15 @@ export function Game({ game }: { game: GameInfo }) {
         <Pad
           canvas={canvasRef}
           move={game.move}
-          act={game.act}
+          act={
+            practice
+              ? game.act.map((b) =>
+                  b.button === 128
+                    ? { label: "Retry", name: "Retry this exercise", button: 128 }
+                    : b,
+                )
+              : game.act
+          }
           panel={panel}
           manual={panel === "race" && road?.manual === true}
         />
@@ -194,6 +204,16 @@ export function Game({ game }: { game: GameInfo }) {
         <output className="road-sr">
           {selection}, {road?.cup ? "Drift Cup" : "Factory"}, {panel},{" "}
           {road?.manual ? "manual" : "automatic"}, assists {road?.assisted ? "on" : "off"}
+          {practice && (
+            <>
+              . Drift School, {lessons[practice.lesson - 1]}.
+              {panel === "school" &&
+                " Choose an exercise with left and right. Enter starts a rolling run."}
+              {review &&
+                ` ${medals[practice.grade]}. ${practice.credit.toFixed(2)} seconds of drift credit.`}
+              {practice.best > 0 && ` Best medal in this car is ${medals[practice.best]}.`}
+            </>
+          )}
           {road?.result && (
             <>
               . Place {road.result.place} of 6 in {road.result.time.toFixed(3)} seconds.
@@ -262,6 +282,16 @@ const roadCars = [
   "Peugeot 205 GTI",
   "Trabant 601",
 ];
+const lessons = [
+  "Sweeper, catch a right slide",
+  "Switchback, link a right and a left",
+  "Hairpin, catch all three turns",
+];
+const medals = ["Try again", "bronze", "silver", "gold"];
+const drills: PadButton[] = [
+  { label: "←", name: "Previous exercise", button: 1 },
+  { label: "→", name: "Next exercise", button: 2 },
+];
 const browse: PadButton[] = [
   { label: "←", name: "Previous car", button: 1 },
   { label: "→", name: "Next car", button: 2 },
@@ -273,6 +303,18 @@ const replayView: PadButton[] = [
   { label: "HUD", name: "Toggle replay display", button: 256 },
 ];
 function options(panel: RoadPanel): PadButton[] {
+  if (panel === "school" || panel === "review" || panel === "summary")
+    return [
+      { label: "Cars", name: "Return to garage", button: 1024 },
+      ...(panel === "review"
+        ? [{ label: "Replay", name: "Replay your exercise", button: 2048 }]
+        : []),
+      {
+        label: panel === "school" ? "Start" : "Retry",
+        name: panel === "school" ? "Start exercise" : "Retry exercise",
+        button: 64,
+      },
+    ];
   if (panel === "replay")
     return [
       { label: "Restart", name: "Restart replay", button: 128 },
@@ -283,6 +325,7 @@ function options(panel: RoadPanel): PadButton[] {
       ? [
           { label: "View", name: "Change camera", button: 32 },
           { label: "Watch", name: "Watch a race", button: 2048 },
+          { label: "Drill", name: "Drift School", button: 8388608 },
         ]
       : [{ label: "Cars", name: "Return to garage", button: 1024 }]),
     ...(panel === "results" ? [{ label: "Replay", name: "Replay your race", button: 2048 }] : []),
@@ -305,6 +348,7 @@ type PadProps = {
 /** Buttons for thumbs. Only shown where the pointer is a finger. */
 function Pad({ canvas, move, act, panel, manual }: PadProps) {
   const menu = panel && panel !== "race";
+  const school = panel === "school" || panel === "review" || panel === "summary";
   const press = (button: number, held: boolean) =>
     canvas.current?.dispatchEvent(new CustomEvent("pad", { detail: { button, held } }));
   const key = ({ label, name, button }: PadButton) => (
@@ -330,7 +374,7 @@ function Pad({ canvas, move, act, panel, manual }: PadProps) {
   return (
     <div className="pad" data-shift={manual ? "manual" : undefined}>
       <div className="pad-move">
-        {(panel === "replay" ? replayView : menu ? browse : move).map(key)}
+        {(panel === "replay" ? replayView : school ? drills : menu ? browse : move).map(key)}
       </div>
       <div className="pad-act">
         {(menu ? options(panel) : act).map(key)}

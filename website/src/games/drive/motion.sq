@@ -734,7 +734,6 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   now.brake := hands.brake
   for _ in 0..steps:
     now.steer := self + clamp (-3.2 * dt) (3.2 * dt) (hands.steer - self)
-    now.grip := rack.turn self now.steer dt
     now := moment road self hands dt neutral
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self
@@ -742,8 +741,14 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   now := gearbox self hands seconds
   // Meet the linkage after 102 ms (see travel in common.glsl).
   // Leave the hand on the lever across consecutive downshifts.
-  for _ in 0..steps:
+  // The shift decision is known now. Use the same time within the
+  // displayed stroke for both the column and the lever hand.
+  let outside = fleet.seat now.chassis.id
+  for i in 0..steps:
     now.hand := rack.operate self (now.changing < 0.217) (now.locked > 0.0) dt
+    let at = lerp car.steer now.steer (U32.to_f32 (i+1) / U32.to_f32 steps)
+    let support = if now.hand.reach > 0.08 then outside else 0.0
+    now.grip := rack.turn self at support dt
   now.gone := self + travelled road before now.spot.along
   let metres = now.speed * seconds
   now.soil_left := coat car.soil_left now.a now.c metres
