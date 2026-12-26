@@ -143,6 +143,23 @@ designs fitted to a shared 350 mm rally wheel. The **601** keeps its
 column lever. The **Escort** spokes are drilled through, with light falling
 on the bevels as they turn.
 
+[wheels.sq](wheels.sq) builds a separate brake assembly for each axle.
+The disc or drum is rotationally symmetric. Its support follows the hub
+and steering without rotating the caliper with the rim. The model uses
+these disc diameters and drum bores, in millimetres.
+
+| Car                                                                                         |      Front |       Rear |
+| ------------------------------------------------------------------------------------------- | ---------: | ---------: |
+| [Trueno A-5275 p. 9](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86) |   234 disc |   231 disc |
+| [325i A-5292 p. 9](https://historicdb.fia.com/car/bmw-325-i-0)                              |   260 disc |   258 disc |
+| [Golf A-5212 p. 9](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                   |   239 disc |   226 disc |
+| [Escort RS2000](https://www.rsownersclub.co.uk/rs-marques/escorts/escort-mk1/mk1-rs2000/)   | 244.5 disc | 203.2 drum |
+| [205 A-5213 pp. 8–9](https://historicdb.fia.com/car/peugeot-205-gti-0)                      |   247 disc |   180 drum |
+| 601, VEB Sachsenring _Reparaturhandbuch Trabant 601_, 12th edition p. 10                    |   200 drum |   200 drum |
+
+The caliper shapes and clearance around the hub are estimates. Braking
+uses the tyre solver and a shared nominal brake bias.
+
 Each side picks up mud according to the slip and
 surface under its two tyres. Recovery retains that dirt. The models are
 built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,

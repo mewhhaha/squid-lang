@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
-import { reflectedView } from "../src/games/drive/view.ts";
+import { reflectedView, FRAMES_PER_CAR, POSE_STRIDE } from "../src/games/drive/view.ts";
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
 
 // A shadow box and mirrored lenses looking both ways from an offset eye.
@@ -63,7 +63,7 @@ for (const bank of [-0.13, 0, 0.07]) {
   const c = Math.cos(bank),
     s = Math.sin(bank);
   const rotate = ([across, up, along]) => [across * c - up * s, across * s + up * c, along];
-  const poses = new Float32Array(168);
+  const poses = new Float32Array(POSE_STRIDE);
   poses.set([...rotate([1, 0, 0]), ...rotate([0, 1, 0]), 0, 0, 1]);
   for (let k = 0; k < 4; k++)
     poses.set(rotate([k & 1 ? -0.68 : 0.68, 0.3, k < 2 ? 1.2 : -1.2]), 33 + 24 * k);
@@ -104,7 +104,7 @@ const meshes = new Set([
   ...summits,
   ...Array.from({ length: 12 }, (_, i) => 540 + i),
   256,
-  259,
+  ...Array.from({ length: 12 }, (_, i) => 552 + i),
   260,
   261,
   262,
@@ -218,6 +218,26 @@ for (let batch = 0; batch < 64; batch++) {
           assert(kinds.has(7));
           assert([...kinds].every((kind) => kind < 8));
         }
+        if (words[i + 2] >= 552 && words[i + 2] < 564) {
+          // Axles listed front, rear in fleet order. Check actual geometry
+          // delivered to the renderer against the dimensions in millimetres.
+          const index = words[i + 2] - 552;
+          const diameter = [234, 231, 260, 258, 239, 226, 244.5, 203.2, 247, 180, 200, 200][index];
+          const drum = [7, 9, 10, 11].includes(index);
+          let ring = 0,
+            extent = 0;
+          for (let j = 0; j < points.length; j += 8) {
+            const size = 2000 * Math.hypot(points[j + 1], points[j + 2]);
+            if (Math.abs(size - diameter) < 0.001) ring++;
+            extent = Math.max(extent, size);
+          }
+          assert(ring >= 28);
+          // The corners of the five straight bridge segments each sit
+          // farther from the axis than the middle of the segment.
+          const span = diameter * (index % 2 ? 0.36 : 0.43) * 0.28;
+          const outside = drum ? diameter + 20 : Math.hypot(diameter + 26, span);
+          assert(Math.abs(extent - outside) < 0.001);
+        }
         // Steering geometry includes gloves, curled fingers, sleeves and the column shifter.
         if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
         // A helmet, visor and moving controls in every exterior cabin.
@@ -227,6 +247,12 @@ for (let batch = 0; batch < 64; batch++) {
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
             if (((trait >>> 16) & 255) === 25) motors.add(trait >>> 24);
+            // The low carpet must stop between the two wheel wells.
+            // At full lock even the inner edge of the rim is visible.
+            if (((trait >>> 16) & 255) === 17 && points[j + 1] < 0.3) {
+              const reach = 0.5 * wheelbases[words[i + 2] - 272];
+              assert(Math.abs(points[j + 2]) < reach - 0.34);
+            }
           }
           const rear = [272, 274, 276].includes(words[i + 2]);
           assert.deepEqual(motors, new Set(rear ? [0, 255, 128] : [0, 255]));
@@ -339,8 +365,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               crown = true;
             }
             if (mesh >= 272 && mesh < 284) assert.equal(passes, 1);
+            if (mesh >= 552 && mesh < 564) {
+              const model = reply[i + 5 + j];
+              const wheel = (model % FRAMES_PER_CAR) - 5;
+              const slot = Math.floor(model / FRAMES_PER_CAR);
+              assert(wheel >= 0 && wheel < 4);
+              assert.equal(mesh, 552 + 2 * skins.get(slot) + Math.floor(wheel / 2));
+            }
             if (mesh >= 290 && mesh < 296) {
-              const slot = reply[i + 5 + j] / 7;
+              const slot = reply[i + 5 + j] / FRAMES_PER_CAR;
               const number = reply[i + 8 + j] >>> 24;
               assert.equal(number, [86, 23, 9, 18, 21, 6][mesh - 290]);
               skins.set(slot, mesh - 290);
@@ -485,7 +518,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const dialX = instruments.filter((_, i) => i % 16 === 0);
     assert(dialX.some((v) => v < 512) && dialX.some((v) => v >= 512));
   }
-  assert.equal(models.length, 6 * 7 * 24);
+  assert.equal(models.length, 6 * POSE_STRIDE);
   assert(models.every(Number.isFinite));
   assert.equal(lights.length, 96);
   assert(lights.every(Number.isFinite));
@@ -548,9 +581,21 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       const tip = id === 0 ? 0.565 : 0.493;
       assert(sill + (0.038 + tip) * up < [1.335, 0, 1.395, 0, 1.355][id] - 0.042);
     } else assert(hatch.every((v) => v === 0));
-    const start = car * 7 * 24;
+    const start = car * POSE_STRIDE;
     const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
     const dir = models.subarray(start + 6, start + 9);
+    for (let k = 1; k <= 4; k++) {
+      const axle = start + k * 24;
+      const brake = axle + 4 * 24;
+      for (const n of [0, 12]) {
+        // Both follow the same hub and steering axis, but only the
+        // tyre turns about that axis. Test current and previous poses.
+        const axis = (i, offset) => models.subarray(i + n + offset, i + n + offset + 3);
+        assert.deepEqual(axis(axle, 9), axis(brake, 9));
+        assert.deepEqual(axis(axle, 0), axis(brake, 0));
+        assert.deepEqual(axis(start, 3), axis(brake, 3));
+      }
+    }
     const separation = dir.reduce((sum, v, i) => sum + v * (loc(1)[i] - loc(3)[i]), 0);
     assert(Math.abs(separation - wheelbases[id]) < 0.0002);
     assert.deepEqual(lights.subarray(4 * car, 4 * car + 3), loc(0));
@@ -801,5 +846,5 @@ assert(Math.abs(coast.rpm - 650) < 1);
 assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
 console.log(
-  "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
 );

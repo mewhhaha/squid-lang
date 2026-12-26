@@ -1,3 +1,6 @@
+export const FRAMES_PER_CAR = 9;
+export const POSE_STRIDE = FRAMES_PER_CAR * 24;
+
 export type V3 = [number, number, number];
 export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const cross = (a: V3, b: V3): V3 => [
@@ -12,7 +15,7 @@ export const unitLong = (a: V3): V3 => {
 
 // The road around each vehicle has its own pitch and camber. Reflect the
 // eye across the four contact patches to capture the sides and underside.
-// The input poses are body, four wheels and two calipers, 24 floats each.
+// The input poses are body, four wheels and four brake assemblies, 24 floats each.
 export function reflectedView(
   view: Float32Array,
   poses: Float32Array,
@@ -20,7 +23,7 @@ export function reflectedView(
   eye: V3,
   nose: number,
 ): boolean {
-  const index = car * 168;
+  const index = car * POSE_STRIDE;
   const point = (k: number): V3 => [
     poses[index + k]!,
     poses[index + k + 1]!,

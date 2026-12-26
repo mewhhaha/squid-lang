@@ -1,0 +1,87 @@
+// Wheel coordinates in metres. The hub is at the origin and +x
+// faces outwards. A second frame follows the steering knuckle without
+// the rim's rotation, so the caliper stays fixed behind the spokes.
+import * as fleet from "./fleet"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, box, rod, stuff, turned } from "./shape"
+
+const iron = stuff 0x45423b 0.53 0.73 shape.plain 0.66
+const dark = stuff 0x18181a 0.76 0.18 shape.plain 0.33
+const track = stuff 0xa39e92 0.31 0.76 shape.plain 0.85
+const clamp_paint = stuff 0x686457 0.44 0.63 shape.plain 0.89
+const clip = stuff 0xa7a89d 0.27 0.74 shape.plain 0.82
+
+pub type Brake is data = $Brake { drum: Bool, diameter: F32, thick: F32 }
+
+// Friction diameter and disc thickness, or drum bore and shoe width.
+// The raised bell, casting and caliper clearances are approximations.
+pub func brake (id: U32) -> (front: Bool): Brake =>
+  if id == fleet.trabant:
+    return $Brake { drum: true, diameter: 0.200, thick: 0.030 }
+  if not front and id == fleet.peugeot:
+    return $Brake { drum: true, diameter: 0.180, thick: 0.040 }
+  if not front and id == fleet.escort:
+    return $Brake { drum: true, diameter: 0.2032, thick: 0.038 }
+  if front:
+    let diameter = case id of
+      0 => 0.234
+      1 => 0.260
+      2 => 0.239
+      3 => 0.2445
+      _ => 0.247
+    let thick = case id of
+      0 => 0.018
+      1 => 0.022
+      2 => 0.020
+      3 => 0.0127
+      _ => 0.0205
+    return $Brake { drum: false, diameter, thick }
+  let diameter = if id == fleet.bmw then 0.258 else if id == fleet.golf then 0.226 else 0.231
+  return $Brake { drum: false, diameter, thick: 0.010 }
+
+// The discs and drums are surfaces of revolution. The machined track
+// runs between a dark inner hat and a thin ridge at its outside edge.
+pub func hardware (id: U32) -> (front: Bool): Shape =>
+  let b = brake id front
+  let r = b.diameter * 0.5
+  let out = shape.blank ()
+  if b.drum:
+    let inside = 0.024 - b.thick
+    out := turned self #[
+      inside, 0.0, inside, r + 0.010, inside + 0.008, r + 0.010,
+      inside + 0.009, r + 0.006, 0.019, r + 0.006, 0.025, r,
+      0.025, 0.069, 0.029, 0.062, 0.029, 0.0,
+    ] 28 iron
+    return out
+  let face = 0.5 * b.thick
+  let start = if front then r - 0.045 else r - 0.032
+  let lip = r - 0.0014
+  out := turned self #[
+    0.0 - face, 0.0, 0.0 - face, r, face + 0.0007, r,
+    face + 0.0007, lip, face, lip,
+  ] 36 iron
+  out := turned self #[face, lip, face, start] 36 track
+  out := turned self #[face, start, face, start - 0.006, 0.026, start - 0.011, 0.030, start - 0.014, 0.030, 0.0] 36 iron
+
+  // Two jaws straddle the swept ring. The bridge follows its curvature.
+  let centre = if front then -1.32 else 1.27
+  let reach = if front then 0.43 else 0.36
+  let axial = vec 1.0 0.0 0.0
+  for i in 0u32..5u32:
+    let angle = centre + reach * (U32.to_f32 i * 0.5 - 1.0)
+    let (s,c) = sin_cos angle
+    let radial = vec 0.0 c s
+    let along = vec 0.0 (0.0 - s) c * (r * reach * 0.28)
+    let middle = radial * ((start + r) * 0.5)
+    let height = radial * ((r - start) * 0.49)
+    out := box self (radial * (r + 0.007)) (axial * (face + 0.012)) (radial * 0.006) along clamp_paint
+    for side in #[-1.0,1.0]:
+      out := box self (middle + axial * ((face + 0.004) * side)) (axial * 0.003) height along dark
+      let length = if i == 0 or i == 4 then 0.70 else 1.0
+      out := box self (middle + axial * ((face + 0.012) * side)) (axial * 0.005) (height * length) along clamp_paint
+    if i == 1 or i == 3:
+      let bolt = middle + axial * (face + 0.016)
+      out := rod self bolt (bolt + axial * 0.004) 0.006 0.005 6 clip
+      out := rod self (bolt + axial * 0.004) (bolt + axial * 0.0044) 0.005 0.0 6 clip
+  return out
